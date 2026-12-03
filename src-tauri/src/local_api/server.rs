@@ -9,9 +9,12 @@ use axum::Router;
 use super::attachment::MediaFetcher;
 use super::auth::{guard, json_errors, MAX_BODY_BYTES};
 use super::clients::ClientStore;
-use super::handlers::{get_attachment, get_inbox, get_timeline, mark_read, send_message, ApiState};
+use super::handlers::{
+    get_attachment, get_inbox, get_timeline, mark_read, send_image, send_message, ApiState,
+};
 use super::mcp;
 use super::rate_limit::RateLimiter;
+use super::send_image::ImageRoots;
 use crate::conversation::commands::ConversationState;
 
 const DEFAULT_PORT: u16 = 8787;
@@ -27,6 +30,7 @@ pub fn build_router(state: ApiState) -> Router {
         .route("/api/attachments/{id}", get(get_attachment))
         .route("/api/conversations/{id}/read", post(mark_read))
         .route("/api/conversations/{id}/messages", post(send_message))
+        .route("/api/conversations/{id}/images", post(send_image))
         .route("/mcp", post(mcp::handle))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), guard))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -74,6 +78,7 @@ pub fn spawn(conversation: Arc<ConversationState>) {
         clients: Arc::new(ClientStore::new(path, legacy)),
         limiter: Arc::new(RateLimiter::default()),
         media: Arc::new(MediaFetcher::production()),
+        image_roots: Arc::new(ImageRoots::from_env()),
     };
     let router = build_router(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
