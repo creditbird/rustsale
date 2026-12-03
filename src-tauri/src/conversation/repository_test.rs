@@ -4268,6 +4268,82 @@ fn repeated_client_batch_id_returns_existing_batch_without_duplicates() {
 }
 
 #[test]
+fn enqueue_outbound_batches_is_all_or_nothing() {
+    use crate::conversation::types::{
+        ConversationSendPartContent, ConversationSendPartRequest, SendConversationBatchRequest,
+    };
+
+    let db_path =
+        std::env::temp_dir().join(format!("repo-batches-atomic-{}.db", rand::random::<u64>()));
+    let conn = open_db_connection(db_path.to_str().unwrap()).unwrap();
+    migrate(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO channel_accounts (id, channel, provider_account_key, created_at, updated_at) VALUES (1, 'zalo', 'imei-a', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, created_at, updated_at) VALUES (1, 1, 'peer-1', 'direct', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z')",
+        [],
+    ).unwrap();
+
+    let repo = ConversationRepository::new(db_path.to_str().unwrap().to_string());
+    repo.insert_staged_attachment(&StagedAttachmentRecord {
+        id: "rec-1".into(),
+        conversation_id: 1,
+        staged_attachment_id: "stage-1".into(),
+        media_type: "image".into(),
+        mime_type: "image/png".into(),
+        file_name: "a.png".into(),
+        file_size_bytes: 100,
+        local_path: "/tmp/a.png".into(),
+        thumbnail_path: None,
+        width: Some(50),
+        height: Some(50),
+        duration_seconds: None,
+        status: "staged".into(),
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        created_at: "2026-08-01T00:00:00Z".into(),
+        claimed_at: None,
+    })
+    .unwrap();
+
+    let attachment = |client_batch_id: &str, staged: &str| SendConversationBatchRequest {
+        conversation_id: 1,
+        client_batch_id: client_batch_id.into(),
+        reply_to_message_id: None,
+        parts: vec![ConversationSendPartRequest {
+            client_part_id: "part-1".into(),
+            content: ConversationSendPartContent::Attachment {
+                staged_attachment_id: staged.into(),
+            },
+        }],
+        message_tag: None,
+    };
+
+    // Second batch points at a staging token that does not exist: nothing may be queued.
+    let result = repo.enqueue_outbound_batches(
+        &[
+            attachment("b-1", "stage-1"),
+            attachment("b-2", "stage-missing"),
+        ],
+        "2026-08-01T00:00:00Z",
+    );
+    assert!(result.is_err());
+
+    let check = open_db_connection(db_path.to_str().unwrap()).unwrap();
+    let count = |sql: &str| -> i64 { check.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM message_send_batches"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM messages"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM message_outbox_jobs"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM conversation_staged_attachments WHERE status = 'staged'"),
+        1
+    );
+
+    let _ = std::fs::remove_file(db_path);
+}
+
+#[test]
 fn sticker_must_be_the_only_part_in_phase_one() {
     let db_path =
         std::env::temp_dir().join(format!("repo-sticker-test-{}.db", rand::random::<u64>()));

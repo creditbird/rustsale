@@ -307,46 +307,24 @@ pub async fn send_images(
         });
     }
 
-    let mut queued: Vec<ConversationMessage> = Vec::with_capacity(parts.len());
-    let mut remaining = parts.as_slice();
-    while !remaining.is_empty() {
-        let take = remaining.len().min(PARTS_PER_BATCH);
-        let (chunk, rest) = remaining.split_at(take);
-        let request = SendConversationBatchRequest {
+    let requests: Vec<SendConversationBatchRequest> = parts
+        .chunks(PARTS_PER_BATCH)
+        .map(|chunk| SendConversationBatchRequest {
             conversation_id,
             client_batch_id: format!("img-{:032x}", rand::random::<u128>()),
             reply_to_message_id: None,
             parts: chunk.to_vec(),
             message_tag: None,
-        };
-        match state.service.enqueue_batch(&request) {
-            Ok(result) => queued.extend(result.messages),
-            Err(error) => {
-                // Unclaimed images (this batch and later ones) would idle until the 24 h TTL.
-                let unclaimed: Vec<String> = remaining
-                    .iter()
-                    .filter_map(|part| match &part.content {
-                        ConversationSendPartContent::Attachment {
-                            staged_attachment_id,
-                        } => Some(staged_attachment_id.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                discard_all(state, &unclaimed).await;
-                notify(state);
-                let mut api_error = ApiError::from(error);
-                if !queued.is_empty() {
-                    api_error.message = format!(
-                        "{} (earlier batches were already queued: {} messages)",
-                        api_error.message,
-                        queued.len()
-                    );
-                }
-                return Err(api_error);
-            }
+        })
+        .collect();
+    // One transaction for every batch: all images are queued, or none are.
+    let queued: Vec<ConversationMessage> = match state.service.enqueue_batches(&requests) {
+        Ok(results) => results.into_iter().flat_map(|r| r.messages).collect(),
+        Err(error) => {
+            discard_all(state, &staged_ids).await;
+            return Err(ApiError::from(error));
         }
-        remaining = rest;
-    }
+    };
     notify(state);
     Ok(queued)
 }
