@@ -1369,6 +1369,84 @@ mod send_image_tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
+    /// B1: concurrent writers must wait on the write lock instead of failing with
+    /// `database is locked`, and a multi-batch send must be all-or-nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_send_image_and_send_message_all_succeed() {
+        const IMAGE_CALLS: usize = 3;
+        const IMAGES_PER_CALL: usize = 11; // caption + 11 images = 12 parts = 2 batches
+        const TEXT_CALLS: usize = 3;
+        let fx = fixture();
+        let png = png_bytes();
+        let router = fx.harness.router.clone();
+        let conversation_id = fx.conversation_id;
+
+        let mut tasks = Vec::new();
+        for call in 0..IMAGE_CALLS {
+            let paths: Vec<String> = (0..IMAGES_PER_CALL)
+                .map(|i| fx.write(&format!("c{call}-{i}.png"), &png))
+                .collect();
+            let router = router.clone();
+            tasks.push(tokio::spawn(async move {
+                send(
+                    &router,
+                    "POST",
+                    &format!("/api/conversations/{conversation_id}/images"),
+                    Some(TOKEN),
+                    Some(serde_json::json!({"paths": paths, "caption": "c"})),
+                )
+                .await
+            }));
+        }
+        for call in 0..TEXT_CALLS {
+            let router = router.clone();
+            tasks.push(tokio::spawn(async move {
+                send(
+                    &router,
+                    "POST",
+                    &format!("/api/conversations/{conversation_id}/messages"),
+                    Some(TOKEN),
+                    Some(serde_json::json!({"text": format!("hello {call}")})),
+                )
+                .await
+            }));
+        }
+        for task in tasks {
+            let (status, body) = task.await.unwrap();
+            assert!(status.is_success(), "{status}: {body}");
+        }
+
+        let expected_jobs = (IMAGE_CALLS * (IMAGES_PER_CALL + 1) + TEXT_CALLS) as i64;
+        assert_eq!(fx.outbox_jobs(), expected_jobs);
+        assert_eq!(fx.staged("claimed"), (IMAGE_CALLS * IMAGES_PER_CALL) as i64);
+        assert_eq!(fx.staged("staged"), 0);
+    }
+
+    /// B2: spool quota counts only `staged` rows; `claimed` rows belong to the outbox.
+    #[tokio::test]
+    async fn claimed_attachments_do_not_block_later_sends() {
+        let fx = fixture();
+        let png = png_bytes();
+        let first = fx.write("first.png", &png);
+        let (status, body) = fx.post(serde_json::json!({"paths": [first]})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(fx.staged("claimed"), 1);
+
+        // Pretend the claimed rows already fill the whole spool quota.
+        {
+            let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
+            conn.execute(
+                "UPDATE conversation_staged_attachments SET file_size_bytes = ?1 WHERE status = 'claimed'",
+                [crate::conversation::staging::MAX_SPOOL_BYTES as i64],
+            )
+            .unwrap();
+        }
+        let second = fx.write("second.png", &png);
+        let (status, body) = fx.post(serde_json::json!({"paths": [second]})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(fx.staged("claimed"), 2);
+    }
+
     #[test]
     fn relative_or_dotdot_roots_are_dropped() {
         let roots = ImageRoots::new([
