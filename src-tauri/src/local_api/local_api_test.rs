@@ -1443,14 +1443,23 @@ mod send_image_tests {
                 .collect();
             assert_eq!(ids.len(), images + 1, "caption + {images} images");
 
+            // The claim query only serves connected accounts; the schema default is
+            // 'disconnected', so mark the fixture account connected first.
             let account_id: i64 = {
                 let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
-                conn.query_row(
-                    "SELECT channel_account_id FROM channel_conversations WHERE id = ?1",
-                    [fx.conversation_id],
-                    |r| r.get(0),
+                let account_id: i64 = conn
+                    .query_row(
+                        "SELECT channel_account_id FROM channel_conversations WHERE id = ?1",
+                        [fx.conversation_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                conn.execute(
+                    "UPDATE channel_accounts SET connection_status = 'connected' WHERE id = ?1",
+                    [account_id],
                 )
-                .unwrap()
+                .unwrap();
+                account_id
             };
             let repo = &fx.harness._service_harness.repository;
             let mut claimed = Vec::new();
