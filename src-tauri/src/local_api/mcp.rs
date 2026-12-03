@@ -12,6 +12,7 @@ use super::clients::{Client, SCOPE_INBOX, SCOPE_READ, SCOPE_SEND, SCOPE_TIMELINE
 use super::error::{ApiError, ApiResult};
 use super::handlers::ApiState;
 use super::intake;
+use super::rate_limit::SendCost;
 use super::send_image;
 
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -77,14 +78,25 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
-/// Cheap peek used by the middleware to apply the send limit before the handler runs.
-pub fn is_send_call(body: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(body)
-        .map(|v| {
-            v["method"] == "tools/call"
-                && (v["params"]["name"] == TOOL_SEND || v["params"]["name"] == TOOL_SEND_IMAGE)
-        })
-        .unwrap_or(false)
+/// Cheap peek used by the middleware to apply the send and per-image limits before the handler runs.
+pub fn send_cost(body: &[u8]) -> SendCost {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return SendCost::NONE;
+    };
+    if v["method"] != "tools/call" {
+        return SendCost::NONE;
+    }
+    match v["params"]["name"].as_str() {
+        Some(TOOL_SEND) => SendCost::TEXT_SEND,
+        Some(TOOL_SEND_IMAGE) => {
+            let count = v["params"]["arguments"]["paths"]
+                .as_array()
+                .map(|paths| paths.len().min(send_image::MAX_IMAGES) as u32)
+                .unwrap_or(0);
+            SendCost::images(count)
+        }
+        _ => SendCost::NONE,
+    }
 }
 
 fn arg_i64(args: &Value, key: &str) -> ApiResult<i64> {

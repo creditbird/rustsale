@@ -1509,6 +1509,226 @@ mod send_image_tests {
             PathBuf::from("/ok/dir"),
         ]);
         assert_eq!(roots.roots(), [PathBuf::from("/ok/dir")]);
-        assert_eq!(ImageRoots::defaults().roots().len(), 2);
+        let defaults = ImageRoots::defaults();
+        assert_eq!(defaults.roots().len(), 2);
+        assert!(
+            !defaults
+                .roots()
+                .iter()
+                .any(|p| p.to_string_lossy().contains("task-workspaces")),
+            "default allowlist must not expose task-workspaces: {:?}",
+            defaults.roots()
+        );
+        assert!(defaults.roots().contains(&PathBuf::from(
+            super::super::send_image::DEFAULT_OUTBOUND_IMAGE_DIR
+        )));
+        assert!(defaults
+            .roots()
+            .contains(&PathBuf::from("/home/arch/creditbird/Agency/kh")));
+
+        // Explicit env override parses path-separated roots and fails closed when empty.
+        let custom = ImageRoots::from_os_str(Some(std::ffi::OsStr::new("/srv/out:/tmp/imgs")));
+        assert_eq!(
+            custom.roots(),
+            [PathBuf::from("/srv/out"), PathBuf::from("/tmp/imgs")]
+        );
+        let empty = ImageRoots::from_os_str(Some(std::ffi::OsStr::new("")));
+        assert!(empty.roots().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fifo_is_rejected_without_blocking() {
+        let fx = fixture();
+        let fifo = fx.root.join("hang.png");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c_path` is NUL-terminated.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            fx.post(serde_json::json!({"paths": [fifo.to_string_lossy()]})),
+        )
+        .await
+        .expect("send_image must not hang on a FIFO");
+        let (status, body) = result;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "bad_request");
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nested_symlink_in_subdirectory_is_rejected() {
+        use std::os::unix::fs::symlink;
+        let fx = fixture();
+        let nested = fx.root.join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("escape.png"), png_bytes()).unwrap();
+        symlink(outside.path(), nested.join("jump")).unwrap();
+
+        let sneaky = nested.join("jump").join("escape.png");
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": [sneaky.to_string_lossy()]}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "PATH_NOT_ALLOWED");
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn truncated_jpeg_with_intact_header_is_rejected() {
+        let fx = fixture();
+        let full = jpeg_bytes();
+        assert!(full.len() > 20);
+        // Strip the trailing EOI marker and part of the scan body while keeping SOI + SOF header.
+        let truncated = &full[..full.len() - 4];
+        let path = fx.write("trunc.jpg", truncated);
+        let (status, body) = fx.post(serde_json::json!({"paths": [path]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
+        assert_eq!(body["code"], "UNSUPPORTED_IMAGE");
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn outbound_filenames_are_sanitized_and_hide_local_names() {
+        let fx = fixture();
+        let a = fx.write("internal-secret-margin-v2.png", &png_bytes());
+        let b = fx.write("private_client_notes.jpg", &jpeg_bytes());
+        let (status, body) = fx.post(serde_json::json!({"paths": [a, b]})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+
+        let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT file_name FROM conversation_staged_attachments ORDER BY id ASC")
+            .unwrap();
+        let staged_names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(staged_names, vec!["image-1.png", "image-2.jpg"]);
+
+        let mut stmt = conn
+            .prepare("SELECT file_name FROM message_attachments ORDER BY id ASC")
+            .unwrap();
+        let msg_names: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(msg_names, vec!["image-1.png", "image-2.jpg"]);
+    }
+
+    #[tokio::test]
+    async fn mid_flight_staging_and_enqueue_errors_report_structured_details() {
+        // 1. Mid-flight staging failure: paths[0] staged, paths[1] rejected -> discarded & reported.
+        let fx = fixture();
+        let good = fx.write("good.png", &png_bytes());
+        let bad = fx.write("bad.png", b"not-an-image");
+        let (status, body) = fx.post(serde_json::json!({"paths": [good, bad]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
+        assert_eq!(body["code"], "UNSUPPORTED_IMAGE");
+        assert_eq!(body["details"]["stage"], "staging");
+        assert_eq!(body["details"]["failedPathIndex"], 1);
+        assert_eq!(body["details"]["totalImages"], 2);
+        assert_eq!(body["details"]["totalBatches"], 1);
+        assert_eq!(body["details"]["queuedBatches"], 0);
+        assert_eq!(body["details"]["queuedIds"], serde_json::json!([]));
+        assert_eq!(body["details"]["discardedStaged"], 1);
+
+        // 2. Mid-flight multi-batch enqueue failure: 20 images + caption (3 batches), fail on
+        //    the 11th outbound message (batch index 1) -> atomic rollback, 0 queued, 20 discarded.
+        let fx = fixture();
+        let png = png_bytes();
+        let paths: Vec<String> = (0..MAX_IMAGES)
+            .map(|i| fx.write(&format!("b{i:02}.png"), &png))
+            .collect();
+        {
+            let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_on_second_batch
+                 BEFORE INSERT ON messages
+                 WHEN (SELECT COUNT(*) FROM messages WHERE direction = 'outbound') >= 10
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated batch 2 failure');
+                 END;",
+            )
+            .unwrap();
+        }
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": paths, "caption": "hello"}))
+            .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_eq!(body["code"], "internal_error");
+        assert_eq!(body["details"]["stage"], "enqueue");
+        assert_eq!(body["details"]["failedBatchIndex"], 1);
+        assert_eq!(body["details"]["totalImages"], MAX_IMAGES);
+        assert_eq!(body["details"]["totalBatches"], 3);
+        assert_eq!(body["details"]["queuedBatches"], 0);
+        assert_eq!(body["details"]["queuedIds"], serde_json::json!([]));
+        assert_eq!(body["details"]["discardedStaged"], MAX_IMAGES);
+        assert_eq!(fx.outbox_jobs(), 0);
+        assert_eq!(fx.staged("staged"), 0);
+        assert_eq!(fx.staged("discarded"), MAX_IMAGES as i64);
+    }
+
+    #[tokio::test]
+    async fn per_image_rate_limit_caps_total_images_per_minute_on_rest_and_mcp() {
+        // REST: 3 x 20 = 60 images allowed (IMAGES_PER_MINUTE = 60); 4th call (even 1 image) -> 429.
+        let fx = fixture();
+        let png = png_bytes();
+        let batch20: Vec<String> = (0..MAX_IMAGES)
+            .map(|i| fx.write(&format!("rl-{i:02}.png"), &png))
+            .collect();
+        for round in 0..3 {
+            let (status, body) = fx.post(serde_json::json!({"paths": batch20})).await;
+            assert_eq!(status, StatusCode::CREATED, "round {round}: {body}");
+        }
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": [batch20[0].clone()]}))
+            .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+        assert_eq!(body["code"], "rate_limited");
+
+        // MCP: same per-image budget applies to `tools/call` send_image.
+        let fx_mcp = fixture();
+        let batch20_mcp: Vec<String> = (0..MAX_IMAGES)
+            .map(|i| fx_mcp.write(&format!("mrl-{i:02}.png"), &png))
+            .collect();
+        for round in 0..3 {
+            let (status, body) = mcp(
+                &fx_mcp.harness.router,
+                TOKEN,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": round + 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "send_image",
+                        "arguments": {"id": fx_mcp.conversation_id, "paths": batch20_mcp}
+                    }
+                }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "mcp round {round}: {body}");
+        }
+        let (status, body) = mcp(
+            &fx_mcp.harness.router,
+            TOKEN,
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "send_image",
+                    "arguments": {"id": fx_mcp.conversation_id, "paths": [batch20_mcp[0].clone()]}
+                }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+        assert_eq!(body["code"], "rate_limited");
     }
 }

@@ -13,7 +13,7 @@ Body limit 64 KB. Errors are always JSON `{"code","message"}`.
 - List: `scripts/local-api-token.sh list` (never shows tokens).
 
 ## Limits
-Per client, fixed 1-minute window: 60 requests, 10 sends. Over budget → `429` + `Retry-After`. Counted before the handler, including failed requests.
+Per client, fixed 1-minute window: 60 requests, 10 sends, and 60 images across `send_image` calls. Over budget → `429` + `Retry-After`. Counted before the handler, including failed requests.
 
 ## REST
 | Method | Path | Scope | Notes |
@@ -40,7 +40,7 @@ Tool failures come back as `result.isError: true` with text `{"code","message"}`
 | `read_timeline` | `id, limit?, before?` | timeline | same as compact timeline |
 | `mark_read` | `id` | read | `{ok, marked}` |
 | `send_message` | `id, text, replyTo?` | send | `{ok, id, status:"queued"}` |
-| `send_image` | `id, paths (1..20), caption?` | send | `{ok, ids, status:"queued"}`; counts as a send (10/min) |
+| `send_image` | `id, paths (1..20), caption?` | send | `{ok, ids, status:"queued"}`; counts against send (10/min) and image (60/min) budgets |
 | `read_attachment` | `attachment_id` | timeline | MCP image block `{"type":"image","data":<base64>,"mimeType":"image/jpeg"}`; same limits as REST. Counts against the timeline budget |
 
 ### `read_attachment` / `GET /api/attachments/{id}` errors
@@ -58,10 +58,11 @@ Bytes come from the stored local file, else the provider URL (http/https, public
 Queues local image files exactly like the app: each file is copied into the staging spool, then queued in the same outbox on the conversation's own channel (Zalo, …). The optional `caption` (≤ 2000 chars) is queued first as its own text message; each image is one message. `ids` lists the queued messages in order. Nothing is queued if any file is rejected. Needs the `send` scope.
 
 Rules, checked before anything is queued:
-- `paths`: 1–20 absolute paths. No `..`, no symlink (file or any directory below the allowed root).
-- Only files inside the allowed directories. Default: `/home/arch/creditbird/Agency/kh`, `/home/arch/.openmausbot/task-workspaces`. Override with `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list, `:` on Linux/macOS, absolute, no `..`). A set-but-empty value rejects every path. Note: the default `task-workspaces` root covers every bot workspace under it, so any image a bot holds there can be sent; narrow it with the env var if that is too wide.
-- Only jpg, png, webp, decided by file content (not the extension) and a header parse; max 10 MiB per image.
-- Errors name the index (`paths[2]`), never the path.
+- `paths`: 1–20 absolute paths. No `..`, no symlink (file or any directory below the allowed root). On Linux, files are opened atomically relative to the allowed root via `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`, `O_NONBLOCK`), with component-wise `openat` (`O_NOFOLLOW | O_NONBLOCK`) fallback on `ENOSYS`/other Unix, then verified as regular files on the open descriptor (preventing symlink TOCTOU races and FIFO hangs).
+- Only files inside the allowed directories. Default: `/home/arch/creditbird/Agency/kh`, `/home/arch/.openmausbot/outbound-images` (`task-workspaces` is excluded by default so bots cannot read other bots' workspaces). Override with `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list, `:` on Linux/macOS, absolute, no `..`). A set-but-empty value rejects every path.
+- Only jpg, png, webp, decided by file content (not the extension) and a bounded full decode (plus JPEG EOI verification to reject truncated JPEGs); max 10 MiB per image.
+- Outbound filenames are sanitized (`image-1.<ext>`, …) so local host filenames are never exposed to customers.
+- Errors name the index (`paths[2]`), never the path. Multi-batch enqueue is atomic (all or none); mid-flight staging or enqueue errors include a structured `details` object (`stage`, `failedPathIndex`/`failedBatchIndex`, `totalImages`, `totalBatches`, `queuedBatches`, `queuedIds`, `discardedStaged`).
 
 | `code` | HTTP | When |
 |---|---|---|

@@ -13,7 +13,9 @@ use axum::Json;
 use super::clients::{SCOPE_INBOX, SCOPE_READ, SCOPE_SEND, SCOPE_TIMELINE};
 use super::error::{code_for_status, ApiError, ErrorBody};
 use super::handlers::ApiState;
-use super::mcp::{is_send_call, McpTool};
+use super::mcp::{send_cost, McpTool};
+use super::rate_limit::SendCost;
+use super::send_image;
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
@@ -76,13 +78,18 @@ pub async fn guard(State(state): State<ApiState>, request: Request, next: Next) 
         return response;
     };
 
-    let (request, is_send) = if route == "/mcp" {
-        // Buffer (≤64KB) so the send budget is enforced before the handler runs.
+    let is_rest_send_image = method == Method::POST && route == "/api/conversations/{id}/images";
+    let (request, cost) = if route == "/mcp" || is_rest_send_image {
+        // Buffer (≤64KB) so send and per-image budgets are enforced before the handler runs.
         let (parts, body) = request.into_parts();
         match to_bytes(body, MAX_BODY_BYTES).await {
             Ok(bytes) => {
-                let send = is_send_call(&bytes);
-                (Request::from_parts(parts, Body::from(bytes)), send)
+                let cost = if route == "/mcp" {
+                    send_cost(&bytes)
+                } else {
+                    rest_send_image_cost(&bytes)
+                };
+                (Request::from_parts(parts, Body::from(bytes)), cost)
             }
             Err(_) => {
                 let response = ApiError::new(
@@ -103,11 +110,15 @@ pub async fn guard(State(state): State<ApiState>, request: Request, next: Next) 
             }
         }
     } else {
-        let send = route_scope(&method, &route) == Some(SCOPE_SEND);
-        (request, send)
+        let cost = if route_scope(&method, &route) == Some(SCOPE_SEND) {
+            SendCost::TEXT_SEND
+        } else {
+            SendCost::NONE
+        };
+        (request, cost)
     };
 
-    let outcome = if let Err(retry) = state.limiter.check(&client.name, is_send) {
+    let outcome = if let Err(retry) = state.limiter.check_with_cost(&client.name, cost) {
         Err(ApiError::rate_limited(retry))
     } else {
         match route_scope(&method, &route) {
@@ -173,6 +184,7 @@ pub async fn json_errors(request: Request, next: Next) -> Response {
     let body = Json(ErrorBody {
         code: code_for_status(status),
         message: &message,
+        details: None,
     })
     .into_response()
     .into_body();
@@ -183,4 +195,16 @@ pub async fn json_errors(request: Request, next: Next) -> Response {
         HeaderValue::from_static("application/json"),
     );
     Response::from_parts(parts, body)
+}
+
+fn rest_send_image_cost(body: &[u8]) -> SendCost {
+    let count = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("paths")
+                .and_then(|p| p.as_array())
+                .map(|paths| paths.len().min(send_image::MAX_IMAGES) as u32)
+        })
+        .unwrap_or(0);
+    SendCost::images(count)
 }

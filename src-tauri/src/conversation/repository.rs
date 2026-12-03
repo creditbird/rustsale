@@ -3587,20 +3587,48 @@ impl ConversationRepository {
         requests: &[SendConversationBatchRequest],
         now: &str,
     ) -> Result<Vec<SendConversationBatchResult>, ConversationError> {
-        let mut conn = open_db_connection(&self.db_path).map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
+        self.enqueue_outbound_batches_tracked(requests, now)
+            .map_err(|err| err.error)
+    }
+
+    /// Enqueues every batch in one `BEGIN IMMEDIATE` transaction and reports which batch index
+    /// failed before the transaction rolled back.
+    pub fn enqueue_outbound_batches_tracked(
+        &self,
+        requests: &[SendConversationBatchRequest],
+        now: &str,
+    ) -> Result<Vec<SendConversationBatchResult>, super::error::BatchEnqueueError> {
+        let mut conn =
+            open_db_connection(&self.db_path).map_err(|e| super::error::BatchEnqueueError {
+                failed_batch_index: 0,
+                error: ConversationError::new(
+                    ConversationErrorCode::ProviderFailure,
+                    e.to_string(),
+                ),
+            })?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
+            .map_err(|e| super::error::BatchEnqueueError {
+                failed_batch_index: 0,
+                error: ConversationError::new(
+                    ConversationErrorCode::ProviderFailure,
+                    e.to_string(),
+                ),
             })?;
         let mut results = Vec::with_capacity(requests.len());
-        for request in requests {
-            results.push(Self::enqueue_outbound_batch_in_tx(&tx, request, now)?);
+        for (batch_index, request) in requests.iter().enumerate() {
+            let res = Self::enqueue_outbound_batch_in_tx(&tx, request, now).map_err(|error| {
+                super::error::BatchEnqueueError {
+                    failed_batch_index: batch_index,
+                    error,
+                }
+            })?;
+            results.push(res);
         }
-        tx.commit().map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
+        let last_batch_index = requests.len().saturating_sub(1);
+        tx.commit().map_err(|e| super::error::BatchEnqueueError {
+            failed_batch_index: last_batch_index,
+            error: ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()),
         })?;
         Ok(results)
     }
