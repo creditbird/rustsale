@@ -5082,6 +5082,7 @@ impl ConversationRepository {
                      OR (oj.status = 'retry_wait' AND (oj.next_attempt_at IS NULL OR oj.next_attempt_at <= ?2))
                    )
                  ORDER BY COALESCE((SELECT created_at FROM message_send_batches WHERE id = m.send_batch_id), m.ingested_at) ASC,
+                          COALESCE((SELECT rowid FROM message_send_batches WHERE id = m.send_batch_id), 0) ASC,
                           COALESCE(m.batch_index, 0) ASC,
                           oj.created_at ASC,
                           m.id ASC
