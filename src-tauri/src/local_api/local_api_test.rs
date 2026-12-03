@@ -10,6 +10,7 @@ use super::attachment::MediaFetcher;
 use super::clients::{sha256, ClientStore};
 use super::handlers::ApiState;
 use super::rate_limit::RateLimiter;
+use super::send_image::ImageRoots;
 use super::server::build_router;
 use crate::conversation::commands_test::{direct_message, ServiceHarness};
 use crate::conversation::service::ConversationService;
@@ -40,6 +41,10 @@ fn write_clients(path: &std::path::Path, disabled: bool) {
 }
 
 fn build_harness() -> Harness {
+    build_harness_with(ImageRoots::default())
+}
+
+fn build_harness_with(image_roots: ImageRoots) -> Harness {
     let service_harness = ServiceHarness::new();
     let conversation_service = Arc::new(ConversationService::new(
         service_harness.repository.clone(),
@@ -68,6 +73,7 @@ fn build_harness() -> Harness {
         limiter: Arc::new(RateLimiter::default()),
         // Loopback is allowed so tests can serve attachments from a fake CDN.
         media: Arc::new(MediaFetcher::new(true, FAKE_LIMIT)),
+        image_roots: Arc::new(image_roots),
     };
     let router = build_router(api_state);
     Harness {
@@ -446,6 +452,7 @@ async fn mcp_protocol_basics() {
             "read_timeline",
             "mark_read",
             "send_message",
+            "send_image",
             "read_attachment"
         ]
     );
@@ -955,4 +962,420 @@ async fn private_hosts_are_not_fetched_in_production_mode() {
     let strict = MediaFetcher::new(false, FAKE_LIMIT);
     let outcome = strict.fetch(&format!("{cdn}/ok.png")).await;
     assert_eq!(outcome.err().map(|e| e.code), Some("DOWNLOAD_FAILED"));
+}
+
+// ---- send_image -------------------------------------------------------------------------
+
+mod send_image_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    use crate::local_api::send_image::{MAX_IMAGES, MAX_IMAGE_BYTES};
+
+    fn png_bytes() -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 3, image::Rgb([200, 10, 10]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn jpeg_bytes() -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([10, 200, 10]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    // 1x1 lossless WebP.
+    fn webp_bytes() -> Vec<u8> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+            .unwrap()
+    }
+
+    struct Fixture {
+        harness: Harness,
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        conversation_id: i64,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let harness = build_harness_with(ImageRoots::new([root.clone()]));
+        let conversation_id = harness
+            ._service_harness
+            .repository
+            .apply_normalized_message(&direct_message("imei-send-image", "message-img-1"))
+            .unwrap()
+            .conversation_id;
+        Fixture {
+            harness,
+            _dir: dir,
+            root,
+            conversation_id,
+        }
+    }
+
+    impl Fixture {
+        fn write(&self, name: &str, bytes: &[u8]) -> String {
+            let path = self.root.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().to_string()
+        }
+
+        fn uri(&self) -> String {
+            format!("/api/conversations/{}/images", self.conversation_id)
+        }
+
+        fn outbox_jobs(&self) -> i64 {
+            let conn = rusqlite::Connection::open(&self.harness._service_harness.path).unwrap();
+            conn.query_row("SELECT COUNT(*) FROM message_outbox_jobs", [], |r| r.get(0))
+                .unwrap()
+        }
+
+        fn staged(&self, status: &str) -> i64 {
+            let conn = rusqlite::Connection::open(&self.harness._service_harness.path).unwrap();
+            conn.query_row(
+                "SELECT COUNT(*) FROM conversation_staged_attachments WHERE status = ?1",
+                [status],
+                |r| r.get(0),
+            )
+            .unwrap()
+        }
+
+        async fn post(&self, body: Value) -> (StatusCode, Value) {
+            send(
+                &self.harness.router,
+                "POST",
+                &self.uri(),
+                Some(TOKEN),
+                Some(body),
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn queues_each_image_like_the_app_with_caption_first() {
+        let fx = fixture();
+        let a = fx.write("a.png", &png_bytes());
+        let b = fx.write("b.jpg", &jpeg_bytes());
+        let c = fx.write("c.webp", &webp_bytes());
+
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": [a, b, c], "caption": "Anh bang chung"}))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["status"], "queued");
+        assert_eq!(body["ids"].as_array().unwrap().len(), 4);
+        // Same outbox the app uses: one pending job per message.
+        assert_eq!(fx.outbox_jobs(), 4);
+        assert_eq!(fx.staged("claimed"), 3);
+
+        let (_, timeline) = send(
+            &fx.harness.router,
+            "GET",
+            &format!(
+                "/api/conversations/{}/timeline?view=compact&limit=10",
+                fx.conversation_id
+            ),
+            Some(TOKEN),
+            None,
+        )
+        .await;
+        let out: Vec<&Value> = timeline["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["dir"] == "out")
+            .collect();
+        assert_eq!(out.len(), 4);
+        let images = out
+            .iter()
+            .filter(|m| {
+                m["att"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|k| k == "image"))
+            })
+            .count();
+        assert_eq!(images, 3);
+        assert!(out.iter().any(|m| m["text"] == "Anh bang chung"));
+    }
+
+    #[tokio::test]
+    async fn more_than_ten_parts_are_split_into_batches() {
+        let fx = fixture();
+        let png = png_bytes();
+        let paths: Vec<String> = (0..MAX_IMAGES - 1)
+            .map(|i| fx.write(&format!("img-{i}.png"), &png))
+            .collect();
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": paths, "caption": "c"}))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["ids"].as_array().unwrap().len(), MAX_IMAGES);
+        assert_eq!(fx.outbox_jobs(), MAX_IMAGES as i64);
+    }
+
+    #[tokio::test]
+    async fn path_outside_allowed_dirs_is_forbidden_and_queues_nothing() {
+        let fx = fixture();
+        let other = tempfile::tempdir().unwrap();
+        let outside = other.path().join("x.png");
+        std::fs::write(&outside, png_bytes()).unwrap();
+        let ok = fx.write("ok.png", &png_bytes());
+
+        let (status, body) = fx
+            .post(serde_json::json!({"paths": [ok, outside.to_string_lossy()]}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "PATH_NOT_ALLOWED");
+        assert!(!body["message"].as_str().unwrap().contains("x.png"));
+        assert_eq!(fx.outbox_jobs(), 0);
+        assert_eq!(fx.staged("staged"), 0);
+    }
+
+    #[tokio::test]
+    async fn system_files_and_relative_paths_are_rejected() {
+        let fx = fixture();
+        let (status, body) = fx.post(serde_json::json!({"paths": ["/etc/passwd"]})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "PATH_NOT_ALLOWED");
+        let (status, _) = fx.post(serde_json::json!({"paths": ["a.png"]})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn dot_dot_is_rejected_even_when_it_stays_inside() {
+        let fx = fixture();
+        std::fs::create_dir(fx.root.join("sub")).unwrap();
+        fx.write("real.png", &png_bytes());
+        let sneaky = format!("{}/sub/../real.png", fx.root.display());
+        let (status, body) = fx.post(serde_json::json!({"paths": [sneaky]})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["message"].as_str().unwrap().contains(".."));
+        let escape = format!("{}/../etc/passwd", fx.root.display());
+        let (status, _) = fx.post(serde_json::json!({"paths": [escape]})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlinks_are_rejected_for_files_and_directories() {
+        use std::os::unix::fs::symlink;
+        let fx = fixture();
+        let real = fx.write("real.png", &png_bytes());
+        symlink(&real, fx.root.join("link.png")).unwrap();
+        let outside_dir = tempfile::tempdir().unwrap();
+        std::fs::write(outside_dir.path().join("secret.png"), png_bytes()).unwrap();
+        symlink(outside_dir.path(), fx.root.join("dirlink")).unwrap();
+
+        for path in [
+            format!("{}/link.png", fx.root.display()),
+            format!("{}/dirlink/secret.png", fx.root.display()),
+        ] {
+            let (status, body) = fx.post(serde_json::json!({"paths": [path]})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(body["code"], "PATH_NOT_ALLOWED");
+        }
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn non_image_content_is_rejected_whatever_the_extension() {
+        let fx = fixture();
+        let fake = fx.write("fake.png", b"this is not an image at all");
+        let (status, body) = fx.post(serde_json::json!({"paths": [fake]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body["code"], "UNSUPPORTED_IMAGE");
+
+        // Right extension is irrelevant; magic bytes without a real image are refused too.
+        let magic_only = fx.write(
+            "magic.jpg",
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a],
+        );
+        let (status, _) = fx.post(serde_json::json!({"paths": [magic_only]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        // Valid image types that are not accepted (gif).
+        let mut gif = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(2, 2, image::Rgb([1, 2, 3]))
+            .write_to(&mut gif, image::ImageFormat::Gif)
+            .unwrap();
+        let gif_path = fx.write("anim.gif", &gif.into_inner());
+        let (status, _) = fx.post(serde_json::json!({"paths": [gif_path]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn rejected_image_after_good_ones_leaves_nothing_behind() {
+        let fx = fixture();
+        let good = fx.write("good.png", &png_bytes());
+        let bad = fx.write("bad.png", b"nope");
+        let (status, _) = fx.post(serde_json::json!({"paths": [good, bad]})).await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(fx.outbox_jobs(), 0);
+        assert_eq!(fx.staged("staged"), 0);
+        assert_eq!(fx.staged("discarded"), 1);
+    }
+
+    #[tokio::test]
+    async fn file_over_ten_mib_is_too_large() {
+        let fx = fixture();
+        let mut big = png_bytes();
+        big.resize(MAX_IMAGE_BYTES as usize + 1, 0);
+        let path = fx.write("big.png", &big);
+        let (status, body) = fx.post(serde_json::json!({"paths": [path]})).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["code"], "TOO_LARGE");
+
+        // Exactly at the limit still passes the size check (png header, padded).
+        let mut exact = png_bytes();
+        exact.resize(MAX_IMAGE_BYTES as usize, 0);
+        let path = fx.write("exact.png", &exact);
+        let (status, _) = fx.post(serde_json::json!({"paths": [path]})).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn missing_file_and_bad_counts_are_clear_errors() {
+        let fx = fixture();
+        let missing = format!("{}/nope.png", fx.root.display());
+        let (status, body) = fx.post(serde_json::json!({"paths": [missing]})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "FILE_NOT_FOUND");
+
+        let (status, _) = fx.post(serde_json::json!({"paths": []})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let many: Vec<String> = (0..=MAX_IMAGES)
+            .map(|i| format!("{}/{i}.png", fx.root.display()))
+            .collect();
+        let (status, _) = fx.post(serde_json::json!({"paths": many})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let dir_path = fx.root.join("folder");
+        std::fs::create_dir(&dir_path).unwrap();
+        let (status, _) = fx
+            .post(serde_json::json!({"paths": [dir_path.to_string_lossy()]}))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let ok = fx.write("ok.png", &png_bytes());
+        let long = "x".repeat(2001);
+        let (status, _) = fx
+            .post(serde_json::json!({"paths": [ok], "caption": long}))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn unknown_conversation_is_not_found() {
+        let fx = fixture();
+        let ok = fx.write("ok.png", &png_bytes());
+        let (status, _) = send(
+            &fx.harness.router,
+            "POST",
+            "/api/conversations/999999/images",
+            Some(TOKEN),
+            Some(serde_json::json!({"paths": [ok]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn send_scope_is_required_on_rest_and_mcp() {
+        let fx = fixture();
+        let ok = fx.write("ok.png", &png_bytes());
+        let (status, body) = send(
+            &fx.harness.router,
+            "POST",
+            &fx.uri(),
+            Some(READER_TOKEN),
+            Some(serde_json::json!({"paths": [ok]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "forbidden");
+
+        let (_, body) = mcp(
+            &fx.harness.router,
+            READER_TOKEN,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_image","arguments":{"id":fx.conversation_id,"paths":[ok]}}}),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true);
+        assert_eq!(tool_payload(&body)["code"], "forbidden");
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
+
+    #[tokio::test]
+    async fn mcp_send_image_queues_into_the_outbox() {
+        let fx = fixture();
+        let ok = fx.write("ok.jpg", &jpeg_bytes());
+        let (_, body) = mcp(
+            &fx.harness.router,
+            TOKEN,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_image","arguments":{"id":fx.conversation_id,"paths":[ok]}}}),
+        )
+        .await;
+        assert!(body["result"]["isError"].is_null(), "{body}");
+        let payload = tool_payload(&body);
+        assert_eq!(payload["ok"], true);
+        assert_eq!(payload["status"], "queued");
+        assert_eq!(payload["ids"].as_array().unwrap().len(), 1);
+        assert_eq!(fx.outbox_jobs(), 1);
+
+        let (_, body) = mcp(
+            &fx.harness.router,
+            TOKEN,
+            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_image","arguments":{"id":fx.conversation_id,"paths":"not-an-array"}}}),
+        )
+        .await;
+        assert_eq!(body["result"]["isError"], true);
+        assert_eq!(tool_payload(&body)["code"], "bad_request");
+    }
+
+    #[tokio::test]
+    async fn empty_allowlist_rejects_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        let harness = build_harness_with(ImageRoots::new(Vec::<PathBuf>::new()));
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, png_bytes()).unwrap();
+        let applied = harness
+            ._service_harness
+            .repository
+            .apply_normalized_message(&direct_message("imei-empty", "m-1"))
+            .unwrap();
+        let (status, _) = send(
+            &harness.router,
+            "POST",
+            &format!("/api/conversations/{}/images", applied.conversation_id),
+            Some(TOKEN),
+            Some(serde_json::json!({"paths": [path.to_string_lossy()]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn relative_or_dotdot_roots_are_dropped() {
+        let roots = ImageRoots::new([
+            PathBuf::from("relative/dir"),
+            PathBuf::from("/ok/../escape"),
+            PathBuf::from("/ok/dir"),
+        ]);
+        assert_eq!(roots.roots(), [PathBuf::from("/ok/dir")]);
+        assert_eq!(ImageRoots::defaults().roots().len(), 2);
+    }
 }

@@ -12,6 +12,7 @@ use super::clients::{Client, SCOPE_INBOX, SCOPE_READ, SCOPE_SEND, SCOPE_TIMELINE
 use super::error::{ApiError, ApiResult};
 use super::handlers::ApiState;
 use super::intake;
+use super::send_image;
 
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -20,6 +21,7 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 pub struct McpTool(pub &'static str);
 
 pub const TOOL_SEND: &str = "send_message";
+pub const TOOL_SEND_IMAGE: &str = "send_image";
 const TOOL_READ_ATTACHMENT: &str = "read_attachment";
 
 fn tool_scope(name: &str) -> Option<(&'static str, &'static str)> {
@@ -28,6 +30,7 @@ fn tool_scope(name: &str) -> Option<(&'static str, &'static str)> {
         "read_timeline" => Some(("read_timeline", SCOPE_TIMELINE)),
         "mark_read" => Some(("mark_read", SCOPE_READ)),
         TOOL_SEND => Some((TOOL_SEND, SCOPE_SEND)),
+        TOOL_SEND_IMAGE => Some((TOOL_SEND_IMAGE, SCOPE_SEND)),
         TOOL_READ_ATTACHMENT => Some((TOOL_READ_ATTACHMENT, SCOPE_TIMELINE)),
         _ => None,
     }
@@ -44,6 +47,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]}},
         {"name": TOOL_SEND, "description": "Queue a text reply to a chat.",
          "inputSchema": {"type": "object", "properties": {"id": id, "text": {"type": "string", "minLength": 1, "maxLength": intake::TEXT_MAX_CHARS}, "replyTo": {"type": "integer"}}, "required": ["id", "text"]}},
+        {"name": TOOL_SEND_IMAGE, "description": "Queue 1-20 local image files (jpg, png, webp, max 10 MB each, inside the allowed directories) to a chat, with an optional caption sent first.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "paths": {"type": "array", "minItems": 1, "maxItems": send_image::MAX_IMAGES, "items": {"type": "string"}, "description": "absolute paths of image files on this machine"}, "caption": {"type": "string", "maxLength": intake::TEXT_MAX_CHARS}}, "required": ["id", "paths"]}},
         {"name": TOOL_READ_ATTACHMENT, "description": "Read one image attachment (id from read_timeline atts) and return it as an image.",
          "inputSchema": {"type": "object", "properties": {"attachment_id": {"type": "integer", "description": "attachment id from read_timeline atts"}}, "required": ["attachment_id"]}}
     ])
@@ -75,7 +80,10 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
 /// Cheap peek used by the middleware to apply the send limit before the handler runs.
 pub fn is_send_call(body: &[u8]) -> bool {
     serde_json::from_slice::<Value>(body)
-        .map(|v| v["method"] == "tools/call" && v["params"]["name"] == TOOL_SEND)
+        .map(|v| {
+            v["method"] == "tools/call"
+                && (v["params"]["name"] == TOOL_SEND || v["params"]["name"] == TOOL_SEND_IMAGE)
+        })
         .unwrap_or(false)
 }
 
@@ -115,6 +123,26 @@ async fn run_tool(state: &ApiState, name: &str, args: &Value) -> ApiResult<ToolO
             data: base64::engine::general_purpose::STANDARD.encode(&image.bytes),
             mime: image.mime,
         });
+    }
+    if name == TOOL_SEND_IMAGE {
+        let paths = args
+            .get("paths")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ApiError::bad_request("'paths' must be an array of strings"))?
+            .iter()
+            .map(|p| p.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| ApiError::bad_request("'paths' must be an array of strings"))?;
+        let caption = match args.get("caption") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => return Err(ApiError::bad_request("'caption' must be a string")),
+        };
+        let view =
+            super::handlers::queue_images(state, arg_i64(args, "id")?, paths, caption).await?;
+        return serde_json::to_value(view)
+            .map(ToolOutput::Json)
+            .map_err(ApiError::internal);
     }
     run_json_tool(state, name, args).map(ToolOutput::Json)
 }

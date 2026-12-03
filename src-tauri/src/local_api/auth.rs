@@ -25,6 +25,7 @@ fn route_scope(method: &Method, route: &str) -> Option<&'static str> {
         ("GET", "/api/attachments/{id}") => Some(SCOPE_TIMELINE),
         ("POST", "/api/conversations/{id}/read") => Some(SCOPE_READ),
         ("POST", "/api/conversations/{id}/messages") => Some(SCOPE_SEND),
+        ("POST", "/api/conversations/{id}/images") => Some(SCOPE_SEND),
         _ => None,
     }
 }
