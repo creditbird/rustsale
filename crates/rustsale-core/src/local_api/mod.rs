@@ -10,6 +10,7 @@ pub mod handlers;
 pub mod intake;
 pub mod mcp;
 pub mod rate_limit;
+pub mod send_image;
 pub mod server;
 
 #[cfg(test)]
