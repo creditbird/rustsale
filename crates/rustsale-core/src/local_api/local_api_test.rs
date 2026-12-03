@@ -1422,6 +1422,52 @@ mod send_image_tests {
         assert_eq!(fx.staged("staged"), 0);
     }
 
+    /// Batches of one call share a single `created_at`; the claim order must still follow the
+    /// insert order (batch rowid, then batch_index) so photos reach the customer in order.
+    #[tokio::test]
+    async fn multi_batch_send_image_is_claimed_in_returned_id_order() {
+        for images in [20usize, 17] {
+            let fx = fixture();
+            let png = png_bytes();
+            let paths: Vec<String> = (0..images)
+                .map(|i| fx.write(&format!("p{i:02}.png"), &png))
+                .collect();
+            let (status, body) = fx
+                .post(serde_json::json!({"paths": paths, "caption": "caption"}))
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            let ids: Vec<i64> = body["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_i64().unwrap())
+                .collect();
+            assert_eq!(ids.len(), images + 1, "caption + {images} images");
+
+            let account_id: i64 = {
+                let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
+                conn.query_row(
+                    "SELECT channel_account_id FROM channel_conversations WHERE id = ?1",
+                    [fx.conversation_id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            };
+            let repo = &fx.harness._service_harness.repository;
+            let mut claimed = Vec::new();
+            while let Some(job) = repo
+                .claim_next_outbox_job(account_id, "2099-01-01T00:00:00Z")
+                .unwrap()
+            {
+                claimed.push(job.message_id);
+            }
+            assert_eq!(
+                claimed, ids,
+                "dispatch order must equal the returned ids ({images} images + caption)"
+            );
+        }
+    }
+
     /// B2: spool quota counts only `staged` rows; `claimed` rows belong to the outbox.
     #[tokio::test]
     async fn claimed_attachments_do_not_block_later_sends() {
