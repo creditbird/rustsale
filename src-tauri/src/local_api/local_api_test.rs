@@ -1601,7 +1601,7 @@ mod send_image_tests {
 
         let conn = rusqlite::Connection::open(&fx.harness._service_harness.path).unwrap();
         let mut stmt = conn
-            .prepare("SELECT file_name FROM conversation_staged_attachments ORDER BY id ASC")
+            .prepare("SELECT file_name FROM conversation_staged_attachments ORDER BY rowid ASC")
             .unwrap();
         let staged_names: Vec<String> = stmt
             .query_map([], |r| r.get(0))
@@ -1611,7 +1611,7 @@ mod send_image_tests {
         assert_eq!(staged_names, vec!["image-1.png", "image-2.jpg"]);
 
         let mut stmt = conn
-            .prepare("SELECT file_name FROM message_attachments ORDER BY id ASC")
+            .prepare("SELECT file_name FROM message_attachments ORDER BY rowid ASC")
             .unwrap();
         let msg_names: Vec<String> = stmt
             .query_map([], |r| r.get(0))

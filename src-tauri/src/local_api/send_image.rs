@@ -220,6 +220,15 @@ fn os_str_to_cstring(value: &OsStr, index: usize) -> ApiResult<std::ffi::CString
 }
 
 #[cfg(unix)]
+fn component_is_symlink(dir_fd: std::os::fd::RawFd, name: &std::ffi::CStr) -> bool {
+    // SAFETY: an all-zero `stat` is a valid out-parameter for `fstatat`.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir_fd` is a valid open directory fd, `name` is NUL-terminated and `st` is writable.
+    let rc = unsafe { libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
+    rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK
+}
+
+#[cfg(unix)]
 fn open_root_dir_fd(root: &Path, index: usize) -> ApiResult<std::os::fd::OwnedFd> {
     use std::os::fd::FromRawFd;
     let c_root = os_str_to_cstring(root.as_os_str(), index)?;
@@ -266,7 +275,18 @@ fn open_beneath_root_fd_walk(
             )
         };
         if next_fd < 0 {
-            return Err(map_open_errno(index, &std::io::Error::last_os_error()));
+            let error = std::io::Error::last_os_error();
+            // `O_DIRECTORY | O_NOFOLLOW` reports a symlinked directory as ENOTDIR, not ELOOP.
+            // Tell it apart from a plain regular file so both walk and openat2 paths agree.
+            if error.raw_os_error() == Some(libc::ENOTDIR)
+                && component_is_symlink(dir_fd.as_raw_fd(), &c_part)
+            {
+                return Err(ApiError::path_not_allowed(format!(
+                    "{}: symlinks are not allowed",
+                    label(index)
+                )));
+            }
+            return Err(map_open_errno(index, &error));
         }
         // SAFETY: `next_fd` is a valid, newly opened fd.
         dir_fd = unsafe { OwnedFd::from_raw_fd(next_fd) };
