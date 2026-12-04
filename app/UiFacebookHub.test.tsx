@@ -34,7 +34,8 @@ interface StubState {
   healthByPage: Record<string, PageHealth>;
   healthFail: boolean;
   scheduleFail: boolean;
-  scheduleDelayMs: number;
+  /** When set, schedulePost parks on this promise until the test releases it (deterministic busy window). */
+  scheduleGate: Promise<void> | null;
   scheduleCalls: CreateFacebookPostPayload[];
   publishCalls: number[];
   cancelCalls: number[];
@@ -100,7 +101,7 @@ function makeState(overrides: Partial<StubState> = {}): StubState {
     },
     healthFail: false,
     scheduleFail: false,
-    scheduleDelayMs: 0,
+    scheduleGate: null,
     scheduleCalls: [],
     publishCalls: [],
     cancelCalls: [],
@@ -131,8 +132,8 @@ function modulesFor(state: StubState) {
         },
         "Facebook.schedulePost": async (payload: CreateFacebookPostPayload) => {
           state.scheduleCalls.push(payload);
-          if (state.scheduleDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, state.scheduleDelayMs));
+          if (state.scheduleGate !== null) {
+            await state.scheduleGate;
           }
           if (state.scheduleFail) {
             throw Object.assign(new Error("meta unavailable"), { code: "unavailable" });
@@ -555,22 +556,30 @@ test("page health metrics load and refresh on sub-tab 3 with compliance banner",
 
 test("submit prevents double-click and surfaces core/API errors for post and page health", async () => {
   const stamp = Date.now();
-  const state = makeState({ scheduleDelayMs: 250 });
+  const state = makeState();
+  let releaseSchedule: () => void = () => undefined;
+  state.scheduleGate = new Promise<void>((resolve) => {
+    releaseSchedule = resolve;
+  });
   const app = await openFacebookHub(state);
   await app.waitFor("id:fb-post-message");
 
-  // Double-click guard while submit is in flight
+  // Double-click guard while submit is in flight: schedulePost stays parked until released, so the
+  // busy state is observable without racing a timer.
   await app.type("id:fb-post-message", `Chặn bấm lặp ${stamp}`);
   await app.press("id:fb-post-submit");
   await app.waitUntil(() => has(app, "Đang gửi…"));
   await app.press("id:fb-post-submit").catch(() => undefined);
+  expect(state.scheduleCalls.length).toBe(1);
+  expect(state.publishCalls.length).toBe(0);
+  releaseSchedule();
   await eventually(async () => state.publishCalls.length === 1);
   await app.waitFor("id:fb-post-success");
   await app.waitUntil(() => !has(app, "Đang gửi…"));
   expect(state.scheduleCalls.length).toBe(1);
 
   // Core/API failure on schedulePost shows user-facing error
-  state.scheduleDelayMs = 0;
+  state.scheduleGate = null;
   state.scheduleFail = true;
   await app.type("id:fb-post-message", `Lỗi API ${stamp}`);
   await app.press("id:fb-post-submit");
