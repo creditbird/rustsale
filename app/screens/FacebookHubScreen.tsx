@@ -1,7 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { Button as Base, Select } from "nsh/base";
 import { Facebook } from "rustsale/native";
-import { Button, Checkbox, EmptyState, ErrorState, Input, Modal, Skeleton } from "../ui";
+import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FIELD, Input, Modal, Select, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, startCore } from "../stores/core";
 import { route } from "../stores/nav";
@@ -69,7 +68,7 @@ function StatusPill(props: { label: string; tone?: BadgeTone; testID?: string })
 
 function MetricCard(props: { testID: string; label: string; value: string }) {
   return (
-    <View class="min-w-[160px] flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
+    <View class="min-w-[160px] flex-1 gap-1 rounded-[8px] bg-inset p-4">
       <Text class="text-xs font-medium text-ink-secondary">{props.label}</Text>
       <Text testID={props.testID} class="text-[20px] font-semibold text-ink">{props.value}</Text>
     </View>
@@ -635,11 +634,11 @@ export function FacebookHubScreen() {
       <If when={accounts().length > 0}>
         <View class="flex-1">
           {/* Page Header & Selector */}
-          <View testID="fb-page-header" class="gap-3 border-b border-edge bg-card px-6 py-4">
+          <View testID="fb-page-header" class="gap-3 px-6 pt-5">
             <View class="flex-row flex-wrap items-center justify-between gap-3">
-              <View class="min-w-0 flex-1 gap-1">
+              <View class="min-w-0 flex-1 gap-0.5">
                 <View class="flex-row flex-wrap items-center gap-2">
-                  <Text testID="fb-active-page-name" class="text-[17px] font-semibold text-ink">
+                  <Text testID="fb-active-page-name" class="text-[20px] font-semibold text-ink">
                     {currentAccount()?.pageName?.trim() || currentAccount()?.pageId || "Facebook Hub"}
                   </Text>
                   <StatusPill
@@ -654,33 +653,20 @@ export function FacebookHubScreen() {
               </View>
 
               <View class="flex-row flex-wrap items-center gap-2">
-                <Select
-                  testID="fb-page-select"
-                  items={pageSelectItems()}
-                  value={selectedPageId()}
-                  placeholder="Chọn Fanpage"
-                  onChange={({ value }) => { if (value) selectPage(value); }}
-                  trigger={
-                    <View
-                      testID="fb-page-select-trigger"
-                      class="h-9 w-56 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3"
-                    >
-                      <Text class="truncate text-[13px] text-ink">
-                        {currentAccount()?.pageName?.trim() || selectedPageId() || "Chọn Fanpage"}
-                      </Text>
-                      <Text class="text-xs text-ink-secondary">▾</Text>
-                    </View>
-                  }
-                  itemClass="px-3 py-2 selected:bg-ink/8"
-                  renderItem={(entry) => (
-                    <View testID={`fb-page-select-item-${entry.value}`}>
-                      <Text class="text-[13px] text-ink">{entry.title}</Text>
-                    </View>
-                  )}
-                />
+                <View class="w-56">
+                  <Select
+                    testID="fb-page-select"
+                    label="Fanpage"
+                    items={pageSelectItems()}
+                    value={selectedPageId()}
+                    placeholder="Chọn Fanpage"
+                    onValue={(value) => { if (value) selectPage(value); }}
+                  />
+                </View>
                 <Button
                   testID="fb-refresh"
                   size="sm"
+                  icon="refresh-cw"
                   label={loadingAccounts() ? "Đang tải…" : "Làm mới"}
                   disabled={loadingAccounts()}
                   onPress={() => { void loadAccounts(); }}
@@ -688,34 +674,24 @@ export function FacebookHubScreen() {
                 <Button
                   testID="fb-open-settings"
                   size="sm"
+                  variant="ghost"
                   label="Cài đặt"
                   onPress={() => route.set("settings")}
                 />
               </View>
             </View>
 
-            {/* Sub-tabs */}
-            <View testID="fb-subtabs" class="flex-row flex-wrap gap-2">
-              <Each of={SUB_TABS} key={(t) => t.id}>
-                {(t) => (
-                  <Base
-                    testID={`fb-tab-${t().id}`}
-                    accessibilityLabel={t().label}
-                    onPress={() => activeTab.set(t().id)}
-                    class={`rounded-full border px-3 py-1.5 ${
-                      activeTab() === t().id ? "border-ink bg-ink" : "border-edge bg-app"
-                    }`}
-                  >
-                    <Text class={`text-[13px] font-medium ${activeTab() === t().id ? "text-app" : "text-ink"}`}>
-                      {t().label}
-                    </Text>
-                  </Base>
-                )}
-              </Each>
+            <View testID="fb-subtabs">
+              <Tabs
+                label="Mục Facebook Hub"
+                value={activeTab()}
+                onValue={(id) => activeTab.set(id as FacebookHubTab)}
+                items={SUB_TABS.map((t) => ({ id: t.id, label: t.label, testID: `fb-tab-${t.id}` }))}
+              />
             </View>
           </View>
 
-          <Scroll class="flex-1">
+          <Scroll class="min-h-0 flex-1">
             <View class="gap-5 p-6">
               {/* ============ SUB-TAB 1: COMPOSER & SCHEDULED POSTS ============ */}
               <If when={activeTab() === "composer"}>
@@ -724,18 +700,17 @@ export function FacebookHubScreen() {
                     {/* Left: Composer Form */}
                     <View
                       testID="fb-composer"
-                      class="min-w-[380px] flex-1 gap-4 rounded-[8px] border border-edge bg-card p-5"
+                      class={`min-w-[380px] flex-1 gap-4 ${CARD} p-5`}
                     >
                       <View class="gap-2">
                         <Text class="text-[15px] font-semibold text-ink">Tạo bài đăng Facebook</Text>
                         <View class="flex-row flex-wrap gap-1.5">
                           <Each of={POST_TYPES} key={(pt) => pt.id}>
                             {(pt) => (
-                              <Button
+                              <Chip
                                 testID={`fb-post-type-${pt().id}`}
-                                size="sm"
                                 label={pt().label}
-                                variant={postType() === pt().id ? "primary" : "secondary"}
+                                selected={postType() === pt().id}
                                 onPress={() => postType.set(pt().id)}
                               />
                             )}
@@ -751,7 +726,7 @@ export function FacebookHubScreen() {
                           value={postMessage()}
                           onValue={(v) => postMessage.set(v)}
                           placeholder="Bạn đang nghĩ gì? Nhập nội dung bài đăng tại đây…"
-                          class="h-28 rounded-[8px] border border-hairline bg-app p-3 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                          class={`h-28 p-3 text-[13px] ${FIELD}`}
                         />
                       </View>
 
@@ -788,7 +763,7 @@ export function FacebookHubScreen() {
                                 {(path, idx) => (
                                   <View
                                     testID={`fb-media-item-${idx()}`}
-                                    class="flex-row items-center justify-between gap-2 rounded-[8px] border border-edge bg-ink/6 px-3 py-1.5"
+                                    class="flex-row items-center justify-between gap-2 rounded-[8px] bg-inset px-3 py-1.5"
                                   >
                                     <Text class="flex-1 truncate text-xs text-ink">{path()}</Text>
                                     <Button
@@ -806,7 +781,7 @@ export function FacebookHubScreen() {
                         </View>
                       </If>
 
-                      <View class="gap-2 border-t border-edge pt-3">
+                      <View class="gap-2 border-t-[0.5px] border-edge pt-3">
                         <Checkbox
                           testID="fb-schedule-toggle"
                           checked={isScheduled()}
@@ -856,18 +831,16 @@ export function FacebookHubScreen() {
                       <View class="flex-row items-center justify-between">
                         <Text class="text-[13px] font-semibold text-ink">Xem trước Bảng tin</Text>
                         <View class="flex-row gap-1">
-                          <Button
+                          <Chip
                             testID="fb-preview-desktop"
-                            size="sm"
                             label="Máy tính"
-                            variant={previewDevice() === "desktop" ? "primary" : "secondary"}
+                            selected={previewDevice() === "desktop"}
                             onPress={() => previewDevice.set("desktop")}
                           />
-                          <Button
+                          <Chip
                             testID="fb-preview-mobile"
-                            size="sm"
                             label="Di động"
-                            variant={previewDevice() === "mobile" ? "primary" : "secondary"}
+                            selected={previewDevice() === "mobile"}
                             onPress={() => previewDevice.set("mobile")}
                           />
                         </View>
@@ -875,7 +848,7 @@ export function FacebookHubScreen() {
 
                       <View
                         testID="fb-preview-card"
-                        class={`gap-3 rounded-[8px] border border-edge bg-card p-4 ${
+                        class={`gap-3 ${CARD} p-4 ${
                           previewDevice() === "mobile" ? "w-[300px] self-center" : "w-full"
                         }`}
                       >
@@ -911,7 +884,7 @@ export function FacebookHubScreen() {
                         </Text>
 
                         <If when={postType() === "link"}>
-                          <View class="gap-1 rounded-[8px] border border-edge bg-ink/6 p-3">
+                          <View class="gap-1 rounded-[8px] bg-inset p-3">
                             <Text class="text-xs font-semibold text-ink">{extractHostname(postLinkUrl())}</Text>
                             <Text class="text-[13px] font-medium text-ink">Liên kết đính kèm</Text>
                             <Text class="truncate text-xs text-ink-secondary">
@@ -921,7 +894,7 @@ export function FacebookHubScreen() {
                         </If>
 
                         <If when={postType() === "photo" || postType() === "multi_photo"}>
-                          <View class="h-32 items-center justify-center rounded-[8px] border border-edge bg-ink/6 p-3">
+                          <View class="h-32 items-center justify-center rounded-[8px] bg-inset p-3">
                             <Text class="text-xs font-medium text-ink-secondary">
                               {mediaPaths().length > 0
                                 ? `Đã đính kèm ${mediaPaths().length} ảnh`
@@ -931,7 +904,7 @@ export function FacebookHubScreen() {
                         </If>
 
                         <If when={postType() === "video" || postType() === "reel"}>
-                          <View class="h-32 items-center justify-center rounded-[8px] border border-edge bg-ink/6 p-3">
+                          <View class="h-32 items-center justify-center rounded-[8px] bg-inset p-3">
                             <Text class="text-xs font-medium text-ink">
                               {postType() === "reel" ? "Khung xem trước Reel dọc 9:16" : "Khung xem trước Video"}
                             </Text>
@@ -941,7 +914,7 @@ export function FacebookHubScreen() {
                           </View>
                         </If>
 
-                        <View class="flex-row justify-between border-t border-edge pt-2">
+                        <View class="flex-row justify-between border-t-[0.5px] border-edge pt-2">
                           <Text class="text-xs text-ink-secondary">Thích</Text>
                           <Text class="text-xs text-ink-secondary">Bình luận</Text>
                           <Text class="text-xs text-ink-secondary">Chia sẻ</Text>
@@ -951,7 +924,7 @@ export function FacebookHubScreen() {
                   </View>
 
                   {/* Scheduled Posts List */}
-                  <View testID="fb-scheduled-posts" class="gap-3 rounded-[8px] border border-edge bg-card p-5">
+                  <View testID="fb-scheduled-posts" class={`gap-3 ${CARD} p-5`}>
                     <View class="flex-row items-center justify-between">
                       <View class="gap-0.5">
                         <Text class="text-[15px] font-semibold text-ink">Bài viết đã lên lịch & gần đây</Text>
@@ -994,7 +967,7 @@ export function FacebookHubScreen() {
                           {(p) => (
                             <View
                               testID={`fb-post-row-${p().id}`}
-                              class="gap-2 rounded-[8px] border border-edge bg-app p-3"
+                              class="gap-2 rounded-[8px] bg-inset p-3"
                             >
                               <View class="flex-row flex-wrap items-center justify-between gap-2">
                                 <View class="flex-row flex-wrap items-center gap-2">
@@ -1015,7 +988,6 @@ export function FacebookHubScreen() {
                                     <Button
                                       testID={`fb-post-publish-${p().id}`}
                                       size="sm"
-                                      variant="primary"
                                       label="Đăng ngay"
                                       disabled={actingPostId() !== null}
                                       onPress={() => { void publishNow(p().id); }}
@@ -1052,7 +1024,7 @@ export function FacebookHubScreen() {
               <If when={activeTab() === "automations"}>
                 <View class="gap-5">
                   {/* Automation Rules Card */}
-                  <View testID="fb-rules-card" class="gap-3 rounded-[8px] border border-edge bg-card p-5">
+                  <View testID="fb-rules-card" class={`gap-3 ${CARD} p-5`}>
                     <View class="flex-row flex-wrap items-center justify-between gap-2">
                       <View class="gap-0.5">
                         <Text class="text-[15px] font-semibold text-ink">Quy tắc Tự động hóa Bình luận</Text>
@@ -1104,7 +1076,7 @@ export function FacebookHubScreen() {
                           {(r) => (
                             <View
                               testID={`fb-rule-row-${r().id}`}
-                              class="gap-2 rounded-[8px] border border-edge bg-app p-3"
+                              class="gap-2 rounded-[8px] bg-inset p-3"
                             >
                               <View class="flex-row flex-wrap items-center justify-between gap-2">
                                 <View class="flex-row flex-wrap items-center gap-2">
@@ -1174,7 +1146,7 @@ export function FacebookHubScreen() {
                   </View>
 
                   {/* Comment Audit Logs Card */}
-                  <View testID="fb-logs-card" class="gap-3 rounded-[8px] border border-edge bg-card p-5">
+                  <View testID="fb-logs-card" class={`gap-3 ${CARD} p-5`}>
                     <View class="flex-row flex-wrap items-center justify-between gap-2">
                       <View class="gap-0.5">
                         <Text class="text-[15px] font-semibold text-ink">Nhật ký Hoạt động Bình luận</Text>
@@ -1203,11 +1175,10 @@ export function FacebookHubScreen() {
                       <View class="flex-row flex-wrap gap-1.5">
                         <Each of={LOG_FILTERS} key={(f) => f.id}>
                           {(f) => (
-                            <Button
+                            <Chip
                               testID={`fb-logs-filter-${f().id}`}
-                              size="sm"
                               label={f().label}
-                              variant={logFilter() === f().id ? "primary" : "secondary"}
+                              selected={logFilter() === f().id}
                               onPress={() => logFilter.set(f().id)}
                             />
                           )}
@@ -1241,7 +1212,7 @@ export function FacebookHubScreen() {
                           {(l) => (
                             <View
                               testID={`fb-log-row-${l().id}`}
-                              class="gap-1.5 rounded-[8px] border border-edge bg-app p-3"
+                              class="gap-1.5 rounded-[8px] bg-inset p-3"
                             >
                               <View class="flex-row flex-wrap items-center justify-between gap-2">
                                 <View class="flex-row flex-wrap items-center gap-2">
@@ -1286,7 +1257,7 @@ export function FacebookHubScreen() {
               <If when={activeTab() === "compliance"}>
                 <View class="gap-5">
                   {/* Page Health Card */}
-                  <View testID="fb-health-card" class="gap-4 rounded-[8px] border border-edge bg-card p-5">
+                  <View testID="fb-health-card" class={`gap-4 ${CARD} p-5`}>
                     <View class="flex-row items-center justify-between">
                       <View class="gap-0.5">
                         <Text class="text-[15px] font-semibold text-ink">Sức khoẻ Page & Quyền Token</Text>
@@ -1331,7 +1302,7 @@ export function FacebookHubScreen() {
                         <View class="gap-4">
                           <View class="flex-row flex-wrap gap-3">
                             <MetricCard testID="fb-health-page-id" label="Page ID" value={h().page_id} />
-                            <View class="min-w-[160px] flex-1 gap-1.5 rounded-[8px] border border-edge bg-card p-4">
+                            <View class="min-w-[160px] flex-1 gap-1.5 rounded-[8px] bg-inset p-4">
                               <Text class="text-xs font-medium text-ink-secondary">Trạng thái Token</Text>
                               <StatusPill
                                 testID="fb-health-token-status"
@@ -1351,7 +1322,7 @@ export function FacebookHubScreen() {
                             />
                           </View>
 
-                          <View class="gap-2 rounded-[8px] border border-edge bg-app p-3">
+                          <View class="gap-2 rounded-[8px] bg-inset p-3">
                             <View class="flex-row items-center justify-between">
                               <Text class="text-xs font-semibold text-ink">Quyền (Granted Scopes)</Text>
                               <Text testID="fb-health-updated-at" class="text-xs text-ink-secondary">
@@ -1375,7 +1346,7 @@ export function FacebookHubScreen() {
                   </View>
 
                   {/* Compliance & Multi-Device Banner */}
-                  <View testID="fb-compliance-card" class="gap-4 rounded-[8px] border border-edge bg-card p-5">
+                  <View testID="fb-compliance-card" class={`gap-4 ${CARD} p-5`}>
                     <View class="gap-1">
                       <Text class="text-[15px] font-semibold text-ink">
                         Tuân thủ Xóa dữ liệu Meta & Kiến trúc Đa thiết bị
@@ -1386,7 +1357,7 @@ export function FacebookHubScreen() {
                     </View>
 
                     <View class="flex-row flex-wrap gap-3">
-                      <View class="min-w-[260px] flex-1 gap-1.5 rounded-[8px] border border-edge bg-ink/6 p-4">
+                      <View class="min-w-[260px] flex-1 gap-1.5 rounded-[8px] bg-inset p-4">
                         <Text class="text-xs font-semibold text-ink">
                           Cổng xác thực Chữ ký HMAC Signed-Request
                         </Text>
@@ -1394,7 +1365,7 @@ export function FacebookHubScreen() {
                           Yêu cầu xoá dữ liệu từ Meta được xác thực chữ ký HMAC-SHA256 tại Edge Function và ghi nhận vào bảng meta_data_deletion_requests.
                         </Text>
                       </View>
-                      <View class="min-w-[260px] flex-1 gap-1.5 rounded-[8px] border border-edge bg-ink/6 p-4">
+                      <View class="min-w-[260px] flex-1 gap-1.5 rounded-[8px] bg-inset p-4">
                         <Text class="text-xs font-semibold text-ink">
                           Phân phối Tác vụ Xóa tới Thiết bị Cục bộ
                         </Text>
@@ -1404,14 +1375,14 @@ export function FacebookHubScreen() {
                       </View>
                     </View>
 
-                    <View class="gap-1.5 border-t border-edge pt-3">
+                    <View class="gap-1.5 border-t-[0.5px] border-edge pt-3">
                       <Text class="text-xs font-semibold text-ink">
                         Điểm cuối Kiểm tra Trạng thái Xóa Dữ liệu
                       </Text>
                       <Text class="text-xs text-ink-secondary">
                         Người dùng Meta có thể kiểm tra trạng thái hoàn tất của yêu cầu xoá dữ liệu qua liên kết xác nhận công khai:
                       </Text>
-                      <View class="rounded-[8px] border border-edge bg-ink/6 p-2.5">
+                      <View class="rounded-[8px] bg-inset p-2.5">
                         <Text class="text-xs text-ink">
                           {"https://<project>.supabase.co/functions/v1/meta-data-deletion/deletion-status?code=<CONFIRMATION_CODE>"}
                         </Text>
@@ -1438,6 +1409,7 @@ export function FacebookHubScreen() {
           <View class="flex-row justify-end gap-2">
             <Button
               testID="fb-post-cancel-dismiss"
+              autoFocus
               label="Giữ lại"
               onPress={() => confirmingCancelPost.set(null)}
             />
@@ -1457,10 +1429,10 @@ export function FacebookHubScreen() {
         open={ruleModalOpen()}
         title={editingRuleId() !== null ? "Chỉnh sửa Quy tắc Tự động hóa" : "Tạo Quy tắc Tự động hóa Bình luận"}
         onClose={() => ruleModalOpen.set(false)}
-        class="m-auto h-[620px] w-[580px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
+        class="m-auto max-h-full w-[580px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
-        <View class="flex-1 gap-3">
-          <Scroll class="h-[460px]">
+        <View class="min-h-0 flex-1 gap-3">
+          <Scroll class="min-h-0 flex-1">
             <View class="gap-3 pr-1">
               <View class="gap-1">
                 <Text class="text-xs font-medium text-ink">Tên Quy tắc</Text>
@@ -1497,11 +1469,10 @@ export function FacebookHubScreen() {
                 <View class="flex-row flex-wrap gap-1.5">
                   <Each of={MATCH_MODES} key={(m) => m.id}>
                     {(m) => (
-                      <Button
+                      <Chip
                         testID={`fb-rule-mode-${m().id}`}
-                        size="sm"
                         label={m().label}
-                        variant={ruleMatchMode() === m().id ? "primary" : "secondary"}
+                        selected={ruleMatchMode() === m().id}
                         onPress={() => ruleMatchMode.set(m().id)}
                       />
                     )}
@@ -1534,7 +1505,7 @@ export function FacebookHubScreen() {
                   value={rulePublicReply()}
                   onValue={(v) => rulePublicReply.set(v)}
                   placeholder="Chào {{name}}, cảm ơn bạn đã quan tâm!"
-                  class="h-20 rounded-[8px] border border-hairline bg-app p-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                  class={`h-20 p-2.5 text-[13px] ${FIELD}`}
                 />
               </View>
 
@@ -1548,7 +1519,7 @@ export function FacebookHubScreen() {
                   value={rulePrivateReply()}
                   onValue={(v) => rulePrivateReply.set(v)}
                   placeholder="Chào {{name}}, shop đã gửi thông tin chi tiết qua tin nhắn cho bạn ạ!"
-                  class="h-20 rounded-[8px] border border-hairline bg-app p-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                  class={`h-20 p-2.5 text-[13px] ${FIELD}`}
                 />
               </View>
 
@@ -1560,7 +1531,7 @@ export function FacebookHubScreen() {
             </View>
           </Scroll>
 
-          <View class="flex-row justify-end gap-2 border-t border-edge pt-3">
+          <View class="flex-row justify-end gap-2 border-t-[0.5px] border-edge pt-3">
             <Button
               testID="fb-rule-cancel"
               label="Huỷ"
@@ -1590,6 +1561,7 @@ export function FacebookHubScreen() {
           <View class="flex-row justify-end gap-2">
             <Button
               testID="fb-rule-delete-dismiss"
+              autoFocus
               label="Giữ lại"
               onPress={() => confirmingDeleteRule.set(null)}
             />
