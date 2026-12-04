@@ -81,20 +81,32 @@ shlibs_depends() {
 # .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed, never sourced. Values are
 # only ever compared, never printed.
 supabase_value() {
-  local key="$1" v="${!1:-}"
-  if [[ -z "$v" && -f "$REPO/.env" ]]; then
-    v="$(awk -v k="$key" '
-      /^[[:space:]]*#/ { next }
-      { sub(/^[[:space:]]*export[[:space:]]+/, "") }
-      { i = index($0, "="); if (i == 0) next
-        name = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
-        if (name != k) next
-        val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-        if (val ~ /^".*"$/ || val ~ /^\047.*\047$/) val = substr(val, 2, length(val) - 2)
-        print val; exit }' "$REPO/.env")"
+  local key="$1" v="${!1:-}" f files=()
+  # Same rule as native/build_env.rs: the environment wins when it holds a real value; otherwise the first
+  # `KEY=` line of native/.env then the repo-root .env (build.rs reads them in that order) is used, if real.
+  if ! supabase_is_real "$v"; then
+    for f in "$REPO/native/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
+    v=""
+    if (( ${#files[@]} )); then
+      v="$(awk -v k="$key" '
+        /^[[:space:]]*#/ { next }
+        { sub(/^[[:space:]]*export[[:space:]]+/, "") }
+        { i = index($0, "="); if (i == 0) next
+          name = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+          if (name != k) next
+          val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val ~ /^".*"$/ || val ~ /^\047.*\047$/) val = substr(val, 2, length(val) - 2)
+          print val; exit }' "${files[@]}")"
+    fi
+    supabase_is_real "$v" || v=""
   fi
-  case "$v" in *your-project-ref*|*your_supabase*|*xyzcompany*) v="" ;; esac
   printf '%s' "$v"
+}
+
+# build_env::is_real: not blank (spaces only count as blank) and not a .env.example placeholder.
+supabase_is_real() {
+  [[ -n "${1//[[:space:]]/}" ]] || return 1
+  case "$1" in *your-project-ref*|*your_supabase*|*xyzcompany*) return 1 ;; esac
 }
 
 # True when the release may go out without login: RUSTSALE_DEV_BUILD=1 (demo artifacts only).

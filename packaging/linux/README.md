@@ -66,7 +66,8 @@ The release reads two values when it is built, never at run time:
 | `VITE_SUPABASE_ANON_KEY` | the project's public anon key |
 
 Set them in the shell that runs the build, or put them in a `.env` at the repo root (git-ignored, mode 0600; start
-from `.env.example`). The environment wins over `.env`. `native/build.rs` hands them to the crate, and
+from `.env.example`). The environment wins over `.env` unless its value is blank or the placeholder; `native/.env`, if
+present, is read before the repo-root `.env` (the packaging scripts read both the same way as `build.rs`). `native/build.rs` hands them to the crate, and
 `nsh_app_rustsale::config::supabase()` returns them, or `None` when either is missing, empty, `http://`, or still the
 placeholder from `.env.example`.
 
@@ -81,7 +82,8 @@ build without usable values stops instead of producing a package:
 
 On success they print only `supabase settings: baked into RustSale (url + anon key found, values not shown)`; no
 value is ever printed. `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated, so CI
-without secrets stays green. A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check
+without secrets stays green. Any other release-profile build of `native/` (`cargo build --release`, `cargo clippy
+--release`, `cargo test --release` run by hand) is gated too and needs the settings or `RUSTSALE_DEV_BUILD=1`. A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check
 then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
 
