@@ -1,6 +1,6 @@
 import { List, Scroll, Text, View } from "nsh";
 import { Progress } from "nsh/base";
-import { Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Input, Modal, Page as PageFrame, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { OutreachLeads } from "./OutreachLeads";
 import { route } from "../stores/nav";
@@ -38,10 +38,10 @@ function accountLabel(account: WhatsAppAccount): string {
 
 function Metric(props: { testID: string; label: string; value: string; hint?: string }) {
   return (
-    <View class="min-w-[160px] flex-1 gap-1 rounded-[8px] border border-edge bg-card p-3">
-      <Text class="text-[11px] font-medium uppercase text-ink-secondary">{props.label}</Text>
+    <View class={`min-w-[160px] flex-1 gap-1 p-3 ${CARD}`}>
+      <Text class="truncate text-xs font-medium text-ink-secondary">{props.label}</Text>
       <Text testID={props.testID} class="text-[20px] font-semibold text-ink">{props.value}</Text>
-      {props.hint ? <Text class="text-[10px] text-ink-secondary">{props.hint}</Text> : null}
+      {props.hint ? <Text class="text-xs text-ink-secondary">{props.hint}</Text> : null}
     </View>
   );
 }
@@ -52,9 +52,9 @@ function StatusPills(props: { wa: WhatsAppState }) {
     <View class="flex-row flex-wrap items-center gap-1.5">
       <Each of={CAMPAIGN_STATUSES} key={(s) => s.id}>
         {(s) => (
-          <Button testID={`wa-filter-${s().id}`} size="sm"
+          <Chip testID={`wa-filter-${s().id}`}
             label={s().id === "all" ? s().label : `${s().label} (${wa.statusCount(s().id)})`}
-            variant={wa.statusFilter() === s().id ? "primary" : "ghost"}
+            selected={wa.statusFilter() === s().id}
             onPress={() => wa.statusFilter.set(s().id)} />
         )}
       </Each>
@@ -68,11 +68,11 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
   const status = () => c().status.toLowerCase();
   return (
     <View testID={`wa-campaign-${c().id}`}
-      class="min-w-[280px] max-w-[440px] flex-1 gap-3 rounded-[8px] border border-edge bg-card p-4">
+      class={`min-w-[280px] max-w-[440px] flex-1 gap-3 p-4 ${CARD}`}>
       <View class="flex-row items-start justify-between gap-2">
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="truncate text-[13px] font-semibold text-ink">{c().name}</Text>
-          <Text class="text-[10px] text-ink-secondary">{`#${c().id} · ${dayLabel(c().created_at)}`}</Text>
+          <Text class="text-xs text-ink-secondary">{`#${c().id} · ${dayLabel(c().created_at)}`}</Text>
         </View>
         <Badge label={c().status} tone={campaignTone(c().status)} />
       </View>
@@ -89,36 +89,36 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
       </View>
 
       <View class="flex-row gap-1">
-        <View class="flex-1 items-center rounded bg-ink/8 py-1">
-          <Text class="text-[10px] text-ink-secondary">Đã gửi</Text>
+        <View class="flex-1 items-center rounded-[6px] bg-inset py-1">
+          <Text class="text-xs text-ink-secondary">Đã gửi</Text>
           <Text class="text-xs font-semibold text-ink">{String(c().sent_count)}</Text>
         </View>
-        <View class="flex-1 items-center rounded bg-ink/8 py-1">
-          <Text class="text-[10px] text-ink-secondary">Đến</Text>
+        <View class="flex-1 items-center rounded-[6px] bg-inset py-1">
+          <Text class="text-xs text-ink-secondary">Đến</Text>
           <Text class="text-xs font-semibold text-ink">{String(c().delivered_count)}</Text>
         </View>
-        <View class="flex-1 items-center rounded bg-ink/8 py-1">
-          <Text class="text-[10px] text-ink-secondary">Đọc</Text>
+        <View class="flex-1 items-center rounded-[6px] bg-inset py-1">
+          <Text class="text-xs text-ink-secondary">Đọc</Text>
           <Text class="text-xs font-semibold text-ink">{String(c().read_count)}</Text>
         </View>
-        <View class="flex-1 items-center rounded bg-ink/8 py-1">
-          <Text class="text-[10px] text-ink-secondary">Lỗi</Text>
+        <View class="flex-1 items-center rounded-[6px] bg-inset py-1">
+          <Text class="text-xs text-ink-secondary">Lỗi</Text>
           <Text class="text-xs font-semibold text-ink">{String(c().failed_count)}</Text>
         </View>
       </View>
 
-      <View class="gap-0.5 border-t border-edge pt-2">
-        <Text class="text-[11px] text-ink-secondary">
+      <View class="gap-0.5 border-t-[0.5px] border-edge pt-2">
+        <Text class="text-xs text-ink-secondary">
           {`Nhịp gửi: ${c().rate_limit_min_delay_secs}s–${c().rate_limit_max_delay_secs}s · lô ${c().burst_limit_per_batch}/${c().burst_pause_secs}s`}
         </Text>
         <If when={c().quiet_hours_enabled}>
-          <Text class="text-[11px] text-ink-secondary">
+          <Text class="text-xs text-ink-secondary">
             {`Giờ yên tĩnh: ${c().quiet_hours_start}–${c().quiet_hours_end} (${c().timezone})`}
           </Text>
         </If>
       </View>
 
-      <View class="flex-row items-center justify-between border-t border-edge pt-2">
+      <View class="flex-row items-center justify-between border-t-[0.5px] border-edge pt-2">
         <Button testID={`wa-detail-${c().id}`} size="sm" variant="ghost" label="Xem chi tiết"
           onPress={() => wa.openDetails(c())} />
         <View class="flex-row items-center gap-1">
@@ -147,13 +147,13 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
 function RecipientRow(props: { row: CampaignRecipient }) {
   const r = props.row;
   return (
-    <View testID={`wa-recipient-${r.id}`} class="flex-row items-center border-b border-edge px-2 py-2">
+    <View testID={`wa-recipient-${r.id}`} class="flex-row items-center border-b-[0.5px] border-edge px-2 py-2">
       <Text class="flex-[2] truncate text-xs text-ink">{r.recipient_phone_e164 || r.recipient_phone_raw}</Text>
       <View class="flex-1"><Badge label={r.status} tone={recipientTone(r.status)} /></View>
-      <Text class="flex-[2] truncate pr-2 text-[11px] text-ink-secondary">
+      <Text class="flex-[2] truncate pr-2 text-xs text-ink-secondary">
         {r.skip_reason ?? r.last_error ?? "—"}
       </Text>
-      <Text class="flex-[3] truncate pr-2 text-[11px] text-ink-secondary">{r.rendered_text ?? "—"}</Text>
+      <Text class="flex-[3] truncate pr-2 text-xs text-ink-secondary">{r.rendered_text ?? "—"}</Text>
       <Text class="w-10 text-center text-xs text-ink">{String(r.attempt_count)}</Text>
     </View>
   );
@@ -163,14 +163,14 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
   const wa = props.wa;
   return (
     <Modal open={wa.createOpen()} title="Tạo chiến dịch WhatsApp" onClose={wa.closeCreate}
-      class="m-auto w-[960px] rounded-[8px] border border-edge bg-menu p-5">
-      <View class="gap-3">
+      class="m-auto max-h-full w-[960px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+      <View class="min-h-0 flex-1 gap-3">
         <If when={wa.createError() !== null}>
           <View testID="wa-create-error" class="rounded-[8px] border border-danger/40 bg-danger/10 p-2">
             <Text class="text-xs text-danger">{wa.createError() ?? ""}</Text>
           </View>
         </If>
-        <Scroll class="h-[560px]">
+        <Scroll class="min-h-0 flex-1">
           <View class="gap-4 pr-2">
             <View class="gap-1">
               <Text class="text-xs font-semibold text-ink">Tên chiến dịch *</Text>
@@ -181,16 +181,16 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
             <View class="gap-1.5">
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-semibold text-ink">Tài khoản gửi *</Text>
-                <Text class="text-[10px] text-ink-secondary">{`${wa.chosenAccounts().length} đã chọn`}</Text>
+                <Text class="text-xs text-ink-secondary">{`${wa.chosenAccounts().length} đã chọn`}</Text>
               </View>
               <If when={wa.accounts().length === 0}>
-                <View class="flex-row items-center justify-between rounded-[8px] border border-edge bg-ink/6 p-3">
+                <View class="flex-row items-center justify-between rounded-[8px] bg-inset p-3">
                   <Text class="text-xs text-ink-secondary">Chưa có tài khoản WhatsApp nào.</Text>
                   <Button testID="wa-open-settings" size="sm" variant="ghost" label="Mở Cài đặt"
                     onPress={() => { wa.closeCreate(); route.set("settings"); }} />
                 </View>
               </If>
-              <View class="max-h-36 flex-row flex-wrap gap-2 overflow-hidden rounded-[8px] border border-edge p-2">
+              <View class="max-h-36 flex-row flex-wrap gap-2 overflow-hidden rounded-[8px] bg-inset p-2">
                 <Each of={wa.accounts()} key={(a) => String(a.id)}>
                   {(a) => (
                     <View class="min-w-[240px] flex-1">
@@ -210,7 +210,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
                 placeholder="Nhập nội dung, dùng {A|B} cho spintax và [name], [company]…"
                 onValue={(v) => wa.template.set(v)} />
               <View class="flex-row flex-wrap items-center gap-1.5">
-                <Text class="text-[11px] text-ink-secondary">Chèn biến:</Text>
+                <Text class="text-xs text-ink-secondary">Chèn biến:</Text>
                 <Each of={TAGS} key={(t) => t}>
                   {(t) => (
                     <Button testID={`wa-tag-${t()}`} size="sm" variant="ghost" label={`+ [${t()}]`}
@@ -218,9 +218,9 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
                   )}
                 </Each>
               </View>
-              <View class="gap-1 rounded-[8px] border border-edge bg-ink/6 p-2.5">
+              <View class="gap-1 rounded-[8px] bg-inset p-2.5">
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-[11px] font-semibold text-ink">Xem trước spintax</Text>
+                  <Text class="text-xs font-semibold text-ink">Xem trước spintax</Text>
                   <Button testID="wa-reroll" size="sm" variant="ghost" label="Đổi mẫu"
                     onPress={wa.shufflePreview} />
                 </View>
@@ -228,23 +228,23 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
               </View>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge p-3">
+            <View class="gap-2 rounded-[8px] bg-inset p-3">
               <Text class="text-xs font-semibold text-ink">Chống chặn: nhịp gửi và giờ yên tĩnh</Text>
               <View class="flex-row flex-wrap gap-2">
                 <View class="min-w-[120px] flex-1 gap-1">
-                  <Text class="text-[11px] text-ink-secondary">Trễ tối thiểu (giây)</Text>
+                  <Text class="text-xs text-ink-secondary">Trễ tối thiểu (giây)</Text>
                   <Input testID="wa-min-delay" value={wa.minDelay()} onValue={(v) => wa.minDelay.set(v)} />
                 </View>
                 <View class="min-w-[120px] flex-1 gap-1">
-                  <Text class="text-[11px] text-ink-secondary">Trễ tối đa (giây)</Text>
+                  <Text class="text-xs text-ink-secondary">Trễ tối đa (giây)</Text>
                   <Input testID="wa-max-delay" value={wa.maxDelay()} onValue={(v) => wa.maxDelay.set(v)} />
                 </View>
                 <View class="min-w-[120px] flex-1 gap-1">
-                  <Text class="text-[11px] text-ink-secondary">Số tin mỗi lô</Text>
+                  <Text class="text-xs text-ink-secondary">Số tin mỗi lô</Text>
                   <Input testID="wa-burst-limit" value={wa.burstLimit()} onValue={(v) => wa.burstLimit.set(v)} />
                 </View>
                 <View class="min-w-[120px] flex-1 gap-1">
-                  <Text class="text-[11px] text-ink-secondary">Nghỉ giữa lô (giây)</Text>
+                  <Text class="text-xs text-ink-secondary">Nghỉ giữa lô (giây)</Text>
                   <Input testID="wa-burst-pause" value={wa.burstPause()} onValue={(v) => wa.burstPause.set(v)} />
                 </View>
               </View>
@@ -253,34 +253,36 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
               <If when={wa.quietEnabled()}>
                 <View class="flex-row flex-wrap gap-2 pl-6">
                   <View class="min-w-[120px] flex-1 gap-1">
-                    <Text class="text-[11px] text-ink-secondary">Bắt đầu</Text>
+                    <Text class="text-xs text-ink-secondary">Bắt đầu</Text>
                     <Input testID="wa-quiet-start" value={wa.quietStart()} onValue={(v) => wa.quietStart.set(v)} />
                   </View>
                   <View class="min-w-[120px] flex-1 gap-1">
-                    <Text class="text-[11px] text-ink-secondary">Kết thúc</Text>
+                    <Text class="text-xs text-ink-secondary">Kết thúc</Text>
                     <Input testID="wa-quiet-end" value={wa.quietEnd()} onValue={(v) => wa.quietEnd.set(v)} />
                   </View>
                   <View class="min-w-[160px] flex-1 gap-1">
-                    <Text class="text-[11px] text-ink-secondary">Múi giờ</Text>
+                    <Text class="text-xs text-ink-secondary">Múi giờ</Text>
                     <Input testID="wa-timezone" value={wa.timezone()} onValue={(v) => wa.timezone.set(v)} />
                   </View>
                 </View>
               </If>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge p-3">
+            <View class="gap-2 rounded-[8px] bg-inset p-3">
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-semibold text-ink">Người nhận</Text>
                 <Badge label={`${wa.recipientCount()} người nhận`} tone="neutral" />
               </View>
-              <View class="flex-row items-center gap-2">
-                <Button testID="wa-mode-crm" size="sm" label="Từ CRM"
-                  variant={wa.recipientMode() === "crm" ? "primary" : "secondary"}
-                  onPress={() => wa.recipientMode.set("crm")} />
-                <Button testID="wa-mode-manual" size="sm" label="Số thủ công"
-                  variant={wa.recipientMode() === "manual" ? "primary" : "secondary"}
-                  onPress={() => wa.recipientMode.set("manual")} />
-              </View>
+              <Tabs
+                kind="pill"
+                label="Nguồn người nhận"
+                value={wa.recipientMode()}
+                onValue={(id) => wa.recipientMode.set(id === "manual" ? "manual" : "crm")}
+                items={[
+                  { id: "crm", label: "Từ CRM", testID: "wa-mode-crm" },
+                  { id: "manual", label: "Số thủ công", testID: "wa-mode-manual" },
+                ]}
+              />
 
               <If when={wa.recipientMode() === "crm"}>
                 <View class="gap-2">
@@ -300,8 +302,8 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
                     placeholder="Mỗi dòng một số, hoặc cách nhau bằng dấu phẩy/chấm phẩy"
                     onValue={(v) => wa.manualPhones.set(v)} />
                   <If when={wa.parsedManual().length > 0}>
-                    <View class="gap-1 rounded-[8px] border border-edge bg-ink/6 p-2">
-                      <Text testID="wa-manual-count" class="text-[11px] font-semibold text-ink">
+                    <View class="gap-1 rounded-[8px] bg-inset p-2">
+                      <Text testID="wa-manual-count" class="text-xs font-semibold text-ink">
                         {`Số hợp lệ sau chuẩn hoá (${wa.parsedManual().length}):`}
                       </Text>
                       <View class="flex-row flex-wrap gap-1">
@@ -316,7 +318,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
             </View>
           </View>
         </Scroll>
-        <View class="flex-row items-center justify-end gap-2 border-t border-edge pt-3">
+        <View class="flex-row items-center justify-end gap-2 border-t-[0.5px] border-edge pt-3">
           <Button label="Huỷ" onPress={wa.closeCreate} disabled={wa.creating()} />
           <Button testID="wa-create-submit" variant="primary" disabled={wa.creating()}
             label={wa.creating() ? "Đang tạo…" : "Tạo chiến dịch"}
@@ -336,8 +338,8 @@ function DetailsModal(props: { wa: WhatsAppState }) {
   const wa = props.wa;
   return (
     <Modal open={wa.detailsOpen()} title="Chi tiết chiến dịch" onClose={wa.closeDetails}
-      class="m-auto w-[900px] rounded-[8px] border border-edge bg-menu p-5">
-      <View class="gap-3">
+      class="m-auto max-h-full w-[900px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+      <View class="min-h-0 flex-1 gap-3">
         <If when={wa.selected()}>
           {(c) => (
             <View class="flex-row items-center justify-between gap-2">
@@ -356,23 +358,23 @@ function DetailsModal(props: { wa: WhatsAppState }) {
           )}
         </If>
 
-        <View class="flex-row items-center border-b border-edge bg-ink/8 px-2 py-2">
-          <Text class="flex-[2] text-[11px] font-medium text-ink-secondary">Số điện thoại</Text>
-          <Text class="flex-1 text-[11px] font-medium text-ink-secondary">Trạng thái</Text>
-          <Text class="flex-[2] text-[11px] font-medium text-ink-secondary">Lý do / lỗi</Text>
-          <Text class="flex-[3] text-[11px] font-medium text-ink-secondary">Tin đã render</Text>
-          <Text class="w-10 text-center text-[11px] font-medium text-ink-secondary">Thử</Text>
+        <View class="flex-row items-center border-b-[0.5px] border-edge bg-inset px-2 py-2">
+          <Text class="flex-[2] text-xs font-medium text-ink-secondary">Số điện thoại</Text>
+          <Text class="flex-1 text-xs font-medium text-ink-secondary">Trạng thái</Text>
+          <Text class="flex-[2] text-xs font-medium text-ink-secondary">Lý do / lỗi</Text>
+          <Text class="flex-[3] text-xs font-medium text-ink-secondary">Tin đã render</Text>
+          <Text class="w-10 text-center text-xs font-medium text-ink-secondary">Thử</Text>
         </View>
 
         <If when={wa.recipientsLoading() && wa.recipients().length === 0}>
           <View class="gap-2 p-2"><Skeleton /><Skeleton /><Skeleton /></View>
         </If>
         <If when={!wa.recipientsLoading() && wa.recipients().length === 0}>
-          <EmptyState title="Chưa có người nhận" hint="Chiến dịch này chưa được nạp danh sách gửi." />
+          <EmptyState icon="users" title="Chưa có người nhận" hint="Chiến dịch này chưa được nạp danh sách gửi." />
         </If>
-        <View class="h-[340px] overflow-hidden rounded-[8px] border border-edge">
+        <View class="min-h-[160px] flex-1 overflow-hidden rounded-[8px] border border-edge">
           <List testID="wa-recipients-list" each={wa.recipients()} keyExtractor={(r) => String(r.id)}
-            estimatedItemSize={40} onLoadMore={wa.moreRecipients} class="flex-1">
+            estimatedItemSize={40} onLoadMore={wa.moreRecipients} class="min-h-0 flex-1">
             {(r) => <RecipientRow row={r()} />}
           </List>
         </View>
@@ -382,7 +384,7 @@ function DetailsModal(props: { wa: WhatsAppState }) {
               onPress={wa.moreRecipients} disabled={wa.recipientsLoading()} />
           </View>
         </If>
-        <View class="flex-row justify-end border-t border-edge pt-2">
+        <View class="flex-row justify-end border-t-[0.5px] border-edge pt-2">
           <Button testID="wa-details-close" label="Đóng" onPress={wa.closeDetails} />
         </View>
       </View>
@@ -394,59 +396,57 @@ function DetailsModal(props: { wa: WhatsAppState }) {
 export function WhatsAppOutreachScreen() {
   const wa = useWhatsAppOutreach();
   return (
-    <View class="flex-1">
-      <Scroll class="flex-1">
-        <View class="gap-4 p-6">
-          <View class="flex-row items-center justify-between gap-3">
-            <View class="min-w-0 flex-1">
-              <Text class="text-[20px] font-semibold text-ink">WhatsApp Outreach</Text>
-              <Text class="text-xs text-ink-secondary">
-                Chiến dịch gửi hàng loạt nhiều tài khoản, có nhịp gửi chống chặn và lọc người nhận.
-              </Text>
+    <View class="min-h-0 flex-1">
+      <PageFrame
+        title="WhatsApp Outreach"
+        subtitle="Chiến dịch gửi hàng loạt nhiều tài khoản, có nhịp gửi chống chặn và lọc người nhận."
+        actions={
+          <View class="flex-row items-center gap-2">
+            <Button testID="wa-refresh" size="sm" icon="refresh-cw" label="Làm mới" disabled={wa.loading()}
+              onPress={() => { void wa.loadCampaigns(); }} />
+            <Button size="sm" variant="ghost" label="Tài khoản" onPress={() => route.set("settings")} />
+            <Button testID="wa-new" size="sm" variant="primary" icon="plus" label="Chiến dịch mới"
+              onPress={wa.openCreate} />
+          </View>
+        }
+      >
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-4 px-6 pb-6">
+            <View class="flex-row flex-wrap gap-3">
+              <Metric testID="wa-metric-total" label="Tổng chiến dịch" value={String(wa.totalCampaigns())} />
+              <Metric testID="wa-metric-running" label="Đang chạy / chờ" value={String(wa.runningCampaigns())} />
+              <Metric testID="wa-metric-sent" label="Tổng đã gửi" value={String(wa.totalSent())} />
+              <Metric testID="wa-metric-rate" label="Tỉ lệ đến + đọc" value={`${wa.deliveryReadRate()}%`}
+                hint={`${wa.totalDelivered()} đến / ${wa.totalRead()} đọc`} />
+              <Metric testID="wa-metric-skipped" label="Bị bỏ qua" value={String(wa.totalSkipped())} />
             </View>
-            <View class="flex-row items-center gap-2">
-              <Button testID="wa-refresh" size="sm" label="Làm mới" disabled={wa.loading()}
-                onPress={() => { void wa.loadCampaigns(); }} />
-              <Button size="sm" variant="ghost" label="Tài khoản" onPress={() => route.set("settings")} />
-              <Button testID="wa-new" size="sm" variant="primary" label="Chiến dịch mới"
-                onPress={wa.openCreate} />
+
+            <View class="flex-row flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-edge pb-3">
+              <StatusPills wa={wa} />
+              <View class="w-64">
+                <Input testID="wa-search" value={wa.searchQuery()} placeholder="Tìm tên chiến dịch…"
+                  onValue={(v) => wa.searchQuery.set(v)} />
+              </View>
+            </View>
+
+            <If when={!wa.ready() && !wa.loadFailed()}>
+              <View class="flex-row flex-wrap gap-3"><Skeleton class="h-40 flex-1" /><Skeleton class="h-40 flex-1" /></View>
+            </If>
+            <If when={wa.loadFailed() && !wa.ready()}>
+              <ErrorState message="Chưa tải được danh sách chiến dịch." onRetry={() => { void wa.loadCampaigns(); }} />
+            </If>
+            <If when={wa.ready() && wa.filtered().length === 0}>
+              <EmptyState icon="megaphone" title="Chưa có chiến dịch nào"
+                hint="Tạo chiến dịch mới để gửi WhatsApp hàng loạt có kiểm soát." />
+            </If>
+            <View class="flex-row flex-wrap gap-3">
+              <Each of={wa.filtered()} key={(c) => String(c.id)}>
+                {(c) => <CampaignCard wa={wa} campaign={c()} />}
+              </Each>
             </View>
           </View>
-
-          <View class="flex-row flex-wrap gap-3">
-            <Metric testID="wa-metric-total" label="Tổng chiến dịch" value={String(wa.totalCampaigns())} />
-            <Metric testID="wa-metric-running" label="Đang chạy / chờ" value={String(wa.runningCampaigns())} />
-            <Metric testID="wa-metric-sent" label="Tổng đã gửi" value={String(wa.totalSent())} />
-            <Metric testID="wa-metric-rate" label="Tỉ lệ đến + đọc" value={`${wa.deliveryReadRate()}%`}
-              hint={`${wa.totalDelivered()} đến / ${wa.totalRead()} đọc`} />
-            <Metric testID="wa-metric-skipped" label="Bị bỏ qua" value={String(wa.totalSkipped())} />
-          </View>
-
-          <View class="flex-row flex-wrap items-center justify-between gap-3 border-b border-edge pb-3">
-            <StatusPills wa={wa} />
-            <View class="w-64">
-              <Input testID="wa-search" value={wa.searchQuery()} placeholder="Tìm tên chiến dịch…"
-                onValue={(v) => wa.searchQuery.set(v)} />
-            </View>
-          </View>
-
-          <If when={!wa.ready() && !wa.loadFailed()}>
-            <View class="flex-row flex-wrap gap-3"><Skeleton class="h-40 flex-1" /><Skeleton class="h-40 flex-1" /></View>
-          </If>
-          <If when={wa.loadFailed() && !wa.ready()}>
-            <ErrorState message="Chưa tải được danh sách chiến dịch." onRetry={() => { void wa.loadCampaigns(); }} />
-          </If>
-          <If when={wa.ready() && wa.filtered().length === 0}>
-            <EmptyState title="Chưa có chiến dịch nào"
-              hint="Tạo chiến dịch mới để gửi WhatsApp hàng loạt có kiểm soát." />
-          </If>
-          <View class="flex-row flex-wrap gap-3">
-            <Each of={wa.filtered()} key={(c) => String(c.id)}>
-              {(c) => <CampaignCard wa={wa} campaign={c()} />}
-            </Each>
-          </View>
-        </View>
-      </Scroll>
+        </Scroll>
+      </PageFrame>
       <CreateCampaignModal wa={wa} />
       <DetailsModal wa={wa} />
     </View>
