@@ -52,15 +52,15 @@ export function OutreachLeads(props: OutreachLeadsProps) {
             placeholder="Tất cả danh mục"
             onChange={({ value }) => p.setCategory(value === null || value === "" ? null : Number(value))}
             trigger={
-              <View testID={t("category-trigger")} class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                <Text class="truncate text-sm text-foreground">{categoryName()}</Text>
-                <Text class="text-xs text-muted-foreground">▾</Text>
+              <View testID={t("category-trigger")} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                <Text class="truncate text-[13px] text-ink">{categoryName()}</Text>
+                <Text class="text-xs text-ink-secondary">▾</Text>
               </View>
             }
-            itemClass="px-3 py-2 selected:bg-accent"
+            itemClass="px-3 py-2 selected:bg-ink/8"
             renderItem={(entry) => (
               <View testID={t(`category-item-${entry.value === "" ? "all" : entry.value}`)}>
-                <Text class="text-sm text-foreground">{entry.title}</Text>
+                <Text class="text-[13px] text-ink">{entry.title}</Text>
               </View>
             )} />
         </View>
@@ -81,15 +81,15 @@ export function OutreachLeads(props: OutreachLeadsProps) {
               placeholder="Chọn mẫu đã gửi"
               onChange={({ value }) => p.setFilterTemplate(value === null ? null : Number(value))}
               trigger={
-                <View testID={t("seg-template-trigger")} class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">{templateName()}</Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                <View testID={t("seg-template-trigger")} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">{templateName()}</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={t(`seg-template-item-${entry.value}`)}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
@@ -109,24 +109,24 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           <Button testID={t("select-all")} label="Chọn tất cả" size="sm" onPress={p.selectAll} />
           <Button testID={t("clear")} label="Bỏ chọn" size="sm" variant="ghost" onPress={p.clearChoice} />
         </View>
-        <Text testID={t("count")} class="text-sm text-muted-foreground">
+        <Text testID={t("count")} class="text-[13px] text-ink-secondary">
           {p.list.ready() ? `Đã chọn ${p.chosenCount()} / ${p.list.total()} lead` : "Đang mở dữ liệu…"}
         </Text>
       </View>
 
-      <View class="flex-1 overflow-hidden rounded-(--radius) border border-border bg-card">
-        <View class="flex-row border-b border-border bg-muted px-3 py-2">
+      <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
+        <View class="flex-row border-b border-edge bg-ink/8 px-3 py-2">
           <View class="w-6" />
           <Each of={COLUMNS} key={(c) => c.label}>
             {(c) => (
               <View class={c().w}>
-                <Text class="text-xs font-medium text-muted-foreground">{c().label}</Text>
+                <Text class="text-xs font-medium text-ink-secondary">{c().label}</Text>
               </View>
             )}
           </Each>
         </View>
-        <View class="border-b border-border px-3 py-1.5">
-          <Text testID={t("page-caption")} class="text-xs text-muted-foreground">
+        <View class="border-b border-edge px-3 py-1.5">
+          <Text testID={t("page-caption")} class="text-xs text-ink-secondary">
             {!p.list.ready() && !p.failed()
               ? "Đang mở dữ liệu…"
               : (p.failed() && !p.list.ready()
@@ -144,15 +144,15 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           estimatedItemSize={40} onLoadMore={p.more} class="flex-1">
           {(row) => (
             <Base testID={t(`row-${row().id}`)} onPress={() => p.toggle(row().id)}
-              class={`flex-row items-center border-b border-border px-3 py-2 hover:bg-accent ${p.isChosen(row().id) ? "bg-primary/5" : ""}`}>
+              class={`flex-row items-center border-b border-edge px-3 py-2 hover:bg-ink/6 ${p.isChosen(row().id) ? "bg-ink/8" : ""}`}>
               <View class="w-6">
-                <Text class={`text-sm ${p.isChosen(row().id) ? "text-primary" : "text-muted-foreground"}`}>
+                <Text class={`text-[13px] ${p.isChosen(row().id) ? "text-ink" : "text-ink-secondary"}`}>
                   {p.isChosen(row().id) ? "✓" : "○"}
                 </Text>
               </View>
-              <Text class="truncate flex-[2] pr-2 text-sm text-foreground">{row().name}</Text>
-              <Text class="truncate flex-[2] pr-2 text-sm text-muted-foreground">{row().company ?? ""}</Text>
-              <Text class="truncate flex-[2] pr-2 text-sm text-muted-foreground">
+              <Text class="truncate flex-[2] pr-2 text-[13px] text-ink">{row().name}</Text>
+              <Text class="truncate flex-[2] pr-2 text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+              <Text class="truncate flex-[2] pr-2 text-[13px] text-ink-secondary">
                 {row().phone ?? row().email ?? "—"}
               </Text>
               <View class="w-28"><Badge label={row().status} tone={tone(row().status)} /></View>
@@ -160,7 +160,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           )}
         </List>
         <If when={p.hasMore()}>
-          <View class="border-t border-border p-2">
+          <View class="border-t border-edge p-2">
             <Button testID={t("more")} label="Xem thêm" size="sm" variant="ghost" onPress={p.more} />
           </View>
         </If>

@@ -81,8 +81,8 @@ export function ContactsScreen() {
     <View class="flex-1 flex-row">
       <View class="flex-1 gap-3 p-6">
         <View class="flex-row items-center justify-between">
-          <Text class="text-xl font-semibold text-foreground">Danh bạ</Text>
-          <Text testID="contact-caption" class="text-sm text-muted-foreground">
+          <Text class="text-[20px] font-semibold text-ink">Danh bạ</Text>
+          <Text testID="contact-caption" class="text-[13px] text-ink-secondary">
             {list.ready() ? `${list.items().length} / ${list.total()} liên hệ` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
           </Text>
         </View>
@@ -91,12 +91,12 @@ export function ContactsScreen() {
             <Input testID="contact-search" value={search()} placeholder="Tìm liên hệ…" onValue={onSearch} />
           </View>
         </View>
-        <View class="flex-1 overflow-hidden rounded-(--radius) border border-border bg-card">
-          <View class="flex-row border-b border-border bg-muted px-4 py-2">
+        <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
+          <View class="flex-row border-b border-edge bg-ink/8 px-4 py-2">
             <Each of={SORTS} key={(c) => c.key}>
               {(c) => (
                 <Base testID={`contact-sort-${c().key}`} class={c().w} onPress={() => setSort(c().key)}>
-                  <Text class="text-xs font-medium text-muted-foreground">
+                  <Text class="text-xs font-medium text-ink-secondary">
                     {c().label + (sort() === c().key ? (desc() ? " ↓" : " ↑") : "")}
                   </Text>
                 </Base>
@@ -114,11 +114,11 @@ export function ContactsScreen() {
             onLoadMore={() => { void list.more(); }} class="flex-1">
             {(row) => (
               <Base testID={`contact-row-${row().id}`} onPress={() => { void open(row()); }}
-                class="flex-row items-center border-b border-border px-4 py-2.5 hover:bg-accent">
-                <Text class="truncate flex-[2] text-sm text-foreground">{row().name}</Text>
-                <Text class="truncate flex-[2] pr-3 text-sm text-muted-foreground">{row().company ?? ""}</Text>
-                <Text class="truncate flex-1 text-sm text-muted-foreground">{row().owner ?? ""}</Text>
-                <Text class="truncate flex-1 text-sm text-foreground">{money(row().value, row().currency)}</Text>
+                class="flex-row items-center border-b border-edge px-4 py-2.5 hover:bg-ink/6">
+                <Text class="truncate flex-[2] text-[13px] text-ink">{row().name}</Text>
+                <Text class="truncate flex-[2] pr-3 text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                <Text class="truncate flex-1 text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
+                <Text class="truncate flex-1 text-[13px] text-ink">{money(row().value, row().currency)}</Text>
               </Base>
             )}
           </List>

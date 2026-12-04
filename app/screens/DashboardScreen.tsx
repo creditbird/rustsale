@@ -85,8 +85,8 @@ export function DashboardScreen() {
         <View class="gap-4 p-6">
           <View class="flex-row items-center justify-between">
             <View class="gap-1">
-              <Text class="text-xl font-semibold text-foreground">Tổng quan</Text>
-              <Text testID="dash-caption" class="text-sm text-muted-foreground">
+              <Text class="text-[20px] font-semibold text-ink">Tổng quan</Text>
+              <Text testID="dash-caption" class="text-[13px] text-ink-secondary">
                 {summary() === null
                   ? (failed() ? "Chưa tải được dữ liệu" : "Đang mở dữ liệu…")
                   : `${summary()!.openCount} deal đang mở · ${activities().length} hoạt động gần đây`}
@@ -102,7 +102,7 @@ export function DashboardScreen() {
           </View>
 
           <View testID="dash-periods" class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-xs text-muted-foreground">Kỳ</Text>
+            <Text class="text-xs text-ink-secondary">Kỳ</Text>
             <Button testID="dash-period-all" label="Tất cả" size="sm"
               variant={period() === "" ? "primary" : "secondary"} onPress={() => applyPeriod("")} />
             <Button testID="dash-period-30" label="30 ngày" size="sm"
@@ -124,7 +124,7 @@ export function DashboardScreen() {
           </If>
 
           <If when={failed() && summary() === null}>
-            <View class="rounded-(--radius) border border-border bg-card">
+            <View class="rounded-[8px] border border-edge bg-card">
               <EmptyState title="Chưa tải được tổng quan" hint="Bấm Làm mới để thử lại." />
             </View>
           </If>
@@ -133,56 +133,56 @@ export function DashboardScreen() {
             {(s) => (
               <View class="gap-4">
                 <View class="flex-row flex-wrap gap-4">
-                  <View testID="dash-kpi-revenue" class="min-w-40 flex-1 gap-1 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-xs font-medium text-muted-foreground">Doanh thu đã chốt</Text>
-                    <Text testID="dash-kpi-revenue-value" class="text-xl font-semibold text-foreground">
+                  <View testID="dash-kpi-revenue" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-xs font-medium text-ink-secondary">Doanh thu đã chốt</Text>
+                    <Text testID="dash-kpi-revenue-value" class="text-[20px] font-semibold text-ink">
                       {displayMoney(s().wonValue, currency().base_currency)}
                     </Text>
                   </View>
-                  <View testID="dash-kpi-won" class="min-w-40 flex-1 gap-1 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-xs font-medium text-muted-foreground">Deal đã thắng</Text>
-                    <Text testID="dash-kpi-won-value" class="text-xl font-semibold text-foreground">{`${s().wonCount} deal`}</Text>
+                  <View testID="dash-kpi-won" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-xs font-medium text-ink-secondary">Deal đã thắng</Text>
+                    <Text testID="dash-kpi-won-value" class="text-[20px] font-semibold text-ink">{`${s().wonCount} deal`}</Text>
                   </View>
-                  <View testID="dash-kpi-leads" class="min-w-40 flex-1 gap-1 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-xs font-medium text-muted-foreground">Lead đang mở</Text>
-                    <Text testID="dash-kpi-leads-value" class="text-xl font-semibold text-foreground">{`${s().activeLeads} lead`}</Text>
+                  <View testID="dash-kpi-leads" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-xs font-medium text-ink-secondary">Lead đang mở</Text>
+                    <Text testID="dash-kpi-leads-value" class="text-[20px] font-semibold text-ink">{`${s().activeLeads} lead`}</Text>
                   </View>
-                  <View testID="dash-kpi-pipeline" class="min-w-40 flex-1 gap-1 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-xs font-medium text-muted-foreground">Giá trị pipeline</Text>
-                    <Text testID="dash-kpi-pipeline-value" class="text-xl font-semibold text-foreground">
+                  <View testID="dash-kpi-pipeline" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-xs font-medium text-ink-secondary">Giá trị pipeline</Text>
+                    <Text testID="dash-kpi-pipeline-value" class="text-[20px] font-semibold text-ink">
                       {displayMoney(s().pipelineValue, currency().base_currency)}
                     </Text>
                   </View>
                 </View>
 
-                <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-                  <Text class="text-sm font-semibold text-foreground">Phân bố theo giai đoạn</Text>
+                <View class="gap-2 rounded-[8px] border border-edge bg-card p-4">
+                  <Text class="text-[13px] font-semibold text-ink">Phân bố theo giai đoạn</Text>
                   <Each of={stages()} key={(row) => row.stage}>
                     {(row) => (
-                      <View testID={`dash-stage-${row().stage}`} class="flex-row items-center gap-3 border-b border-border py-2">
-                        <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{row().label}</Text>
-                        <Text class="text-sm text-muted-foreground">{`${row().count} deal`}</Text>
-                        <Text class="w-40 text-right text-sm text-foreground">
+                      <View testID={`dash-stage-${row().stage}`} class="flex-row items-center gap-3 border-b border-edge py-2">
+                        <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().label}</Text>
+                        <Text class="text-[13px] text-ink-secondary">{`${row().count} deal`}</Text>
+                        <Text class="w-40 text-right text-[13px] text-ink">
                           {displayMoney(row().value, currency().base_currency)}
                         </Text>
-                        <Text class="w-12 text-right text-xs text-muted-foreground">{`${row().pct}%`}</Text>
+                        <Text class="w-12 text-right text-xs text-ink-secondary">{`${row().pct}%`}</Text>
                       </View>
                     )}
                   </Each>
                 </View>
 
                 <View class="flex-row gap-4">
-                  <View class="flex-[3] gap-2 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-sm font-semibold text-foreground">Deal đang mở</Text>
+                  <View class="flex-[3] gap-2 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-[13px] font-semibold text-ink">Deal đang mở</Text>
                     <If when={s().deals.length === 0}>
-                      <Text class="text-sm text-muted-foreground">Chưa có deal nào đang mở.</Text>
+                      <Text class="text-[13px] text-ink-secondary">Chưa có deal nào đang mở.</Text>
                     </If>
                     <Each of={s().deals} key={(d) => String(d.id)}>
                       {(d) => (
-                        <View testID={`dash-deal-${d().id}`} class="flex-row items-center gap-3 border-b border-border py-2">
-                          <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{d().title}</Text>
+                        <View testID={`dash-deal-${d().id}`} class="flex-row items-center gap-3 border-b border-edge py-2">
+                          <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{d().title}</Text>
                           <Badge label={d().stage} tone={tone(d().stage)} />
-                          <Text class="text-sm text-foreground">
+                          <Text class="text-[13px] text-ink">
                             {displayMoney(
                               convertAmount(d().value, d().currency, currency().base_currency, currency().exchange_rate),
                               currency().base_currency,
@@ -193,16 +193,16 @@ export function DashboardScreen() {
                     </Each>
                   </View>
 
-                  <View class="flex-[2] gap-2 rounded-(--radius) border border-border bg-card p-4">
-                    <Text class="text-sm font-semibold text-foreground">Hoạt động gần đây</Text>
+                  <View class="flex-[2] gap-2 rounded-[8px] border border-edge bg-card p-4">
+                    <Text class="text-[13px] font-semibold text-ink">Hoạt động gần đây</Text>
                     <If when={activities().length === 0}>
-                      <Text class="text-sm text-muted-foreground">Chưa có hoạt động.</Text>
+                      <Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text>
                     </If>
                     <Each of={activities()} key={(a) => String(a.id)}>
                       {(a) => (
-                        <View testID={`dash-activity-${a().id}`} class="flex-row items-start gap-2 border-b border-border py-2">
-                          <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{`${a().activity_type}: ${a().content}`}</Text>
-                          <Text class="text-xs text-muted-foreground">{hhmm(a().created_at)}</Text>
+                        <View testID={`dash-activity-${a().id}`} class="flex-row items-start gap-2 border-b border-edge py-2">
+                          <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>
+                          <Text class="text-xs text-ink-secondary">{hhmm(a().created_at)}</Text>
                         </View>
                       )}
                     </Each>

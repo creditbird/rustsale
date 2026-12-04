@@ -254,27 +254,27 @@ export function OutreachScreen() {
 
   return (
     <View class="flex-1 flex-row">
-      <View class="w-[400px] gap-3 border-r border-border p-4">
+      <View class="w-[400px] gap-3 border-r border-edge p-4">
         <View class="gap-0.5">
-          <Text class="text-lg font-semibold text-foreground">Zalo Outreach</Text>
-          <Text class="text-xs text-muted-foreground">Chọn tài khoản, mẫu tin và lead rồi chạy chiến dịch.</Text>
+          <Text class="text-[17px] font-semibold text-ink">Zalo Outreach</Text>
+          <Text class="text-xs text-ink-secondary">Chọn tài khoản, mẫu tin và lead rồi chạy chiến dịch.</Text>
         </View>
 
         <Scroll class="flex-1">
           <View class="gap-3">
-            <View class="gap-2 rounded-(--radius) border border-border bg-card p-3">
-              <Text class="text-xs font-medium text-muted-foreground">Tài khoản Zalo</Text>
+            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+              <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
               <If when={!accountsReady()}><Skeleton /></If>
               <If when={accountsReady() && accounts().length === 0}>
-                <Text testID="zalo-accounts-empty" class="text-sm text-muted-foreground">
+                <Text testID="zalo-accounts-empty" class="text-[13px] text-ink-secondary">
                   Chưa có tài khoản Zalo. Vào Cài đặt để kết nối.
                 </Text>
               </If>
               <Each of={accounts()} key={(account) => account.account_key}>
                 {(account) => (
                   <Base testID={`zalo-account-${account().account_key}`} onPress={() => toggleAccount(account().account_key)}
-                    class={`flex-row items-center gap-2 rounded-(--radius) border px-2 py-1.5 ${chosenAccounts().includes(account().account_key) ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
-                    <Text class="truncate flex-1 text-sm text-foreground">{accountLabel(account())}</Text>
+                    class={`flex-row items-center gap-2 rounded-[8px] border px-2 py-1.5 ${chosenAccounts().includes(account().account_key) ? "border-ink bg-ink/8" : "border-edge bg-app"}`}>
+                    <Text class="truncate flex-1 text-[13px] text-ink">{accountLabel(account())}</Text>
                     <Badge label={runtimeLabel(account().runtime_status)}
                       tone={account().runtime_status === "connected" ? "success" : "neutral"} />
                   </Base>
@@ -282,9 +282,9 @@ export function OutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
               <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-medium text-muted-foreground">Mẫu tin</Text>
+                <Text class="text-xs font-medium text-ink-secondary">Mẫu tin</Text>
                 <Button testID="zalo-tpl-add" label="Thêm mẫu" size="sm" variant="primary" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton /></If>
@@ -306,10 +306,10 @@ export function OutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-(--radius) border border-border bg-card p-3">
-              <Text class="text-xs font-medium text-muted-foreground">Nhịp gửi</Text>
+            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+              <Text class="text-xs font-medium text-ink-secondary">Nhịp gửi</Text>
               <View class="flex-row items-center gap-2">
-                <Text class="text-sm text-foreground">Delay giữa tin (giây)</Text>
+                <Text class="text-[13px] text-ink">Delay giữa tin (giây)</Text>
                 <View class="w-20"><Input testID="zalo-delay" value={interDelay()} onValue={(v) => interDelay.set(v)} /></View>
               </View>
               <View class="flex-row items-center gap-2">
@@ -319,9 +319,9 @@ export function OutreachScreen() {
               </View>
               <If when={burstEnabled()}>
                 <View class="flex-row items-center gap-2">
-                  <Text class="text-sm text-foreground">Tin mỗi đợt</Text>
+                  <Text class="text-[13px] text-ink">Tin mỗi đợt</Text>
                   <View class="w-16"><Input testID="zalo-burst-max" value={burstMax()} onValue={(v) => burstMax.set(v)} /></View>
-                  <Text class="text-sm text-foreground">Nghỉ (giây)</Text>
+                  <Text class="text-[13px] text-ink">Nghỉ (giây)</Text>
                   <View class="w-16"><Input testID="zalo-burst-delay" value={burstDelay()} onValue={(v) => burstDelay.set(v)} /></View>
                 </View>
               </If>
@@ -331,25 +331,25 @@ export function OutreachScreen() {
 
         <View class="gap-2">
           <If when={runError() !== null}>
-            <Text testID="zalo-run-error" class="text-sm text-destructive">{runError() ?? ""}</Text>
+            <Text testID="zalo-run-error" class="text-[13px] text-danger">{runError() ?? ""}</Text>
           </If>
           <Button testID="zalo-run" label={starting() ? "Đang chạy…" : "Chạy chiến dịch"} variant="primary"
             disabled={starting()} onPress={() => { void run(); }} />
           <If when={starting() || progress() > 0}>
             <Progress testID="zalo-progress" value={progress()} accessibilityLabel="Tiến độ gửi Zalo"
-              trackClass="h-2 rounded-full bg-muted" indicatorClass="h-2 rounded-full bg-primary" />
+              trackClass="h-2 rounded-full bg-ink/8" indicatorClass="h-2 rounded-full bg-ink" />
           </If>
-          <Text testID="zalo-status" class="text-xs text-muted-foreground">{status() || "Chưa chạy"}</Text>
+          <Text testID="zalo-status" class="text-xs text-ink-secondary">{status() || "Chưa chạy"}</Text>
           <View testID="zalo-log" class="gap-0.5">
             <Each of={logs().slice(-4)} key={(line) => String(line.id)}>
-              {(line) => <Text class="truncate text-xs text-muted-foreground">{line().text}</Text>}
+              {(line) => <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>}
             </Each>
           </View>
         </View>
       </View>
 
       <View class="flex-1 gap-3 p-5">
-        <Text class="text-xl font-semibold text-foreground">Chọn lead nhận tin</Text>
+        <Text class="text-[20px] font-semibold text-ink">Chọn lead nhận tin</Text>
         <OutreachLeads pick={pick} prefix="zalo" zalo={true} templates={templates()} />
       </View>
 
@@ -360,7 +360,7 @@ export function OutreachScreen() {
           <Input testID="zalo-tpl-body" value={formBody()} placeholder="Nội dung tin" onValue={(v) => formBody.set(v)} />
           <Input testID="zalo-tpl-image" value={formImage()} placeholder="URL ảnh (không bắt buộc)" onValue={(v) => formImage.set(v)} />
           <If when={formError() !== null}>
-            <Text testID="zalo-tpl-form-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+            <Text testID="zalo-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" onPress={() => editing.set(null)} />
@@ -372,7 +372,7 @@ export function OutreachScreen() {
 
       <Modal open={removing() !== null} title="Xoá mẫu tin?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" onPress={() => removing.set(null)} />
             <Button testID="zalo-confirm-del" label="Xoá" variant="destructive" disabled={deleting()}

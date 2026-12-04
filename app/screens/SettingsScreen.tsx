@@ -1,8 +1,7 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
-import { Button as Base, Input as BaseInput } from "nsh/base";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
 import { ConversationNetwork, Desktop, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
-import { Badge, Button, Checkbox, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
 import { facebookTokenFromInput } from "../stores/facebookToken";
@@ -152,6 +151,7 @@ function GeneralSettings() {
   const base = signal("VND");
   const rate = signal("25400");
   const ready = signal(false);
+  const failed = signal(false);
   const busy = signal(false);
   const formError = signal<string | null>(null);
   const testing = signal(false);
@@ -177,7 +177,9 @@ function GeneralSettings() {
       rate.set(String(currency.exchange_rate));
       language.set((lang as { language: string }).language);
       ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -313,10 +315,11 @@ function GeneralSettings() {
   void loadAutostart();
 
   return (
-    <View class="gap-5 p-6">
-      <View class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-        <Text class="text-base font-semibold text-foreground">Thông báo</Text>
-        <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
+    <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Thông báo</Text>
+        <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
+        <If when={!ready() && failed()}><ErrorState message="Chưa tải được dữ liệu. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
         <If when={ready()}>
           <Checkbox testID="settings-notif-enabled" checked={notifications().enabled}
             label="Thông báo trên máy tính"
@@ -330,7 +333,7 @@ function GeneralSettings() {
           <Checkbox testID="settings-notif-mute" checked={notifications().mute_groups}
             label="Tắt thông báo nhóm"
             onChange={(v) => { void saveSettings({ ...notifications(), mute_groups: v }); }} />
-          <View class="my-1 border-t border-border" />
+          <View class="my-1 border-t border-edge" />
           <Checkbox testID="settings-tray-close" checked={tray().close_to_tray}
             label="Đóng cửa sổ thì thu về khay"
             onChange={(v) => { void setTray({ ...tray(), close_to_tray: v }, () => Settings.setCloseToTray(v)); }} />
@@ -341,29 +344,25 @@ function GeneralSettings() {
             <Button testID="settings-test-notify" label="Gửi thử" disabled={testing() || !notifications().enabled}
               onPress={() => { void testNotification(); }} />
             <If when={tray().dnd_enabled}>
-              <Text class="text-sm text-warning">Đang bật Không làm phiền.</Text>
+              <Text class="text-[13px] text-warning">Đang bật Không làm phiền.</Text>
             </If>
           </View>
         </If>
       </View>
 
-      <View class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-        <Text class="text-base font-semibold text-foreground">Tiền tệ</Text>
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Tiền tệ</Text>
         <View class="flex-row gap-2">
           <Each of={["VND", "USD"]} key={(c) => c}>
             {(c) => (
-              <Base testID={`settings-currency-${c()}`} accessibilityLabel={c()}
-                onPress={() => base.set(c())}
-                class={`rounded-full border px-3 py-1 ${base() === c() ? "border-primary bg-primary" : "border-border bg-card"}`}>
-                <Text class={`text-sm ${base() === c() ? "text-primary-foreground" : "text-foreground"}`}>{c()}</Text>
-              </Base>
+              <Chip testID={`settings-currency-${c()}`} label={c()} selected={base() === c()} onPress={() => base.set(c())} />
             )}
           </Each>
         </View>
         <Input testID="settings-rate" value={rate()} placeholder="Tỷ giá USD → VND"
           onValue={(v) => rate.set(v)} onSubmit={() => { void saveCurrency(); }} />
         <If when={formError() !== null}>
-          <Text testID="settings-currency-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+          <Text testID="settings-currency-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
         </If>
         <View class="flex-row justify-end">
           <Button testID="settings-currency-save" variant="primary" label="Lưu" disabled={busy()}
@@ -371,43 +370,39 @@ function GeneralSettings() {
         </View>
       </View>
 
-      <View class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-        <Text class="text-base font-semibold text-foreground">Ngôn ngữ</Text>
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Ngôn ngữ</Text>
         <View class="flex-row gap-2">
           <Each of={LANGUAGES} key={(l) => l.id}>
             {(l) => (
-              <Base testID={`settings-lang-${l().id}`} accessibilityLabel={l().label}
-                onPress={() => { void chooseLanguage(l().id); }}
-                class={`rounded-full border px-3 py-1 ${language() === l().id ? "border-primary bg-primary" : "border-border bg-card"}`}>
-                <Text class={`text-sm ${language() === l().id ? "text-primary-foreground" : "text-foreground"}`}>{l().label}</Text>
-              </Base>
+              <Chip testID={`settings-lang-${l().id}`} label={l().label} selected={language() === l().id} onPress={() => { void chooseLanguage(l().id); }} />
             )}
           </Each>
         </View>
-        <Text class="text-xs text-muted-foreground">Lựa chọn được lưu trên máy này.</Text>
+        <Text class="text-xs text-ink-secondary">Lựa chọn được lưu trên máy này.</Text>
       </View>
 
-      <View class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-        <Text class="text-base font-semibold text-foreground">Khởi động cùng máy</Text>
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Khởi động cùng máy</Text>
         <If when={autostartSupported()}>
           <Checkbox testID="settings-autostart" checked={autostart()}
             label="Mở RustSale khi đăng nhập máy tính"
             onChange={(v) => { void saveAutostart(v); }} />
         </If>
         <If when={!autostartSupported()}>
-          <Text testID="settings-autostart-unsupported" class="text-sm text-muted-foreground">
+          <Text testID="settings-autostart-unsupported" class="text-[13px] text-ink-secondary">
             Chưa hỗ trợ trên hệ điều hành này.
           </Text>
         </If>
       </View>
 
-      <View class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-        <Text class="text-base font-semibold text-foreground">Cập nhật</Text>
-        <Text testID="settings-update-status" class="text-sm text-muted-foreground">{updateStatusText()}</Text>
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Cập nhật</Text>
+        <Text testID="settings-update-status" class="text-[13px] text-ink-secondary">{updateStatusText()}</Text>
         <If when={updaterState().availableVersion !== null}>
-          <Text class="text-sm text-foreground">{`Phiên bản v${updaterState().availableVersion ?? ""}: ${updaterState().releaseNotes ?? ""}`}</Text>
+          <Text class="text-[13px] text-ink">{`Phiên bản v${updaterState().availableVersion ?? ""}: ${updaterState().releaseNotes ?? ""}`}</Text>
           <View class="flex-row justify-end">
-            <Button testID="settings-update-install" variant="primary" label="Tải và cài"
+            <Button testID="settings-update-install" label="Tải và cài"
               disabled={updateBusy()} onPress={openUpdateModal} />
           </View>
         </If>
@@ -424,6 +419,7 @@ function GeneralSettings() {
 function ZaloAccounts() {
   const accounts = signal<ZaloAccount[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const busy = signal(false);
   const removing = signal<ZaloAccount | null>(null);
   const qrOpen = signal(false);
@@ -438,7 +434,9 @@ function ZaloAccounts() {
       await startCore();
       accounts.set((await Zalo.accounts()) as ZaloAccount[]);
       ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -543,34 +541,35 @@ function ZaloAccounts() {
     <View class="gap-3">
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
-          <Text class="text-base font-semibold text-foreground">Tài khoản Zalo</Text>
-          <Text class="text-xs text-muted-foreground">Đăng nhập một lần, RustSale giữ phiên và tự kết nối lại.</Text>
+          <Text class="text-[15px] font-semibold text-ink">Tài khoản Zalo</Text>
+          <Text class="text-xs text-ink-secondary">Đăng nhập một lần, RustSale giữ phiên và tự kết nối lại.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" onPress={() => { void load(); }} />
+          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
           <Button testID="settings-zalo-add" variant="primary" label="Thêm tài khoản Zalo"
             onPress={() => { void startLogin(); }} />
         </View>
       </View>
 
-      <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
+      <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
+      <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
       <If when={ready() && accounts().length === 0}>
         <EmptyState title="Chưa có tài khoản Zalo" hint="Bấm “Thêm tài khoản Zalo” rồi quét mã bằng ứng dụng Zalo." />
       </If>
       <View testID="settings-zalo-list" class="gap-2">
         <Each of={accounts()} key={(a) => a.accountKey}>
           {(a) => (
-            <View testID={`settings-zalo-${a().accountKey}`} class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View testID={`settings-zalo-${a().accountKey}`} class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center gap-2">
-                <View class="flex-1 gap-1">
-                  <Text class="text-sm font-medium text-foreground">{a().displayName?.trim() || a().accountKey}</Text>
-                  <Text class="font-mono text-xs text-muted-foreground">{a().accountKey}</Text>
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="truncate text-[13px] font-medium text-ink">{a().displayName?.trim() || a().accountKey}</Text>
+                  <Text class="truncate font-mono text-xs text-ink-secondary">{a().accountKey}</Text>
                 </View>
                 <Badge label={authLabel(a().authStatus)} tone={authTone(a().authStatus)} />
                 <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
               </View>
               <If when={a().authError !== null || a().lastError !== null}>
-                <Text class="text-xs text-destructive">{a().authError ?? a().lastError ?? ""}</Text>
+                <Text class="text-xs text-danger">{a().authError ?? a().lastError ?? ""}</Text>
               </If>
               <View class="flex-row justify-end gap-2">
                 <Button testID={`settings-zalo-reconnect-${a().accountKey}`} size="sm" label="Kết nối lại"
@@ -587,9 +586,9 @@ function ZaloAccounts() {
 
       <Modal open={removing() !== null} title="Xoá tài khoản Zalo?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`Phiên “${removing()?.displayName ?? removing()?.accountKey ?? ""}” sẽ bị xoá khỏi máy này.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`Phiên “${removing()?.displayName ?? removing()?.accountKey ?? ""}” sẽ bị xoá khỏi máy này.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-zalo-confirm-del" variant="destructive" label="Xoá"
               onPress={() => { void confirmRemove(); }} />
           </View>
@@ -599,12 +598,12 @@ function ZaloAccounts() {
       <Modal open={qrOpen()} title="Thêm tài khoản Zalo" onClose={closeQr}>
         <View testID="settings-zalo-qr" class="items-center gap-3">
           <If when={qrError() !== null}>
-            <Text testID="settings-zalo-qr-error" class="text-sm text-destructive">{qrError() ?? ""}</Text>
+            <Text testID="settings-zalo-qr-error" class="text-[13px] text-danger">{qrError() ?? ""}</Text>
           </If>
           <If when={qrImage() !== null}>
-            <Image src={qrImage() ?? ""} class="h-56 w-56 rounded-(--radius) border border-border bg-background p-2" />
+            <Image src={qrImage() ?? ""} class="h-56 w-56 rounded-[8px] border border-edge bg-qr-plate p-4" />
           </If>
-          <Text class="text-sm text-muted-foreground">{qrStatus()}</Text>
+          <Text class="text-[13px] text-ink-secondary">{qrStatus()}</Text>
           <View class="flex-row justify-end">
             <Button label="Đóng" onPress={closeQr} />
           </View>
@@ -618,6 +617,7 @@ function ZaloAccounts() {
 function SmtpAccounts() {
   const accounts = signal<SmtpAccount[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const formOpen = signal(false);
   const editingId = signal<number | null>(null);
   const name = signal("");
@@ -640,7 +640,9 @@ function SmtpAccounts() {
       const rows = (await Templates.smtpAccounts()) as SmtpAccount[];
       accounts.set(rows.filter((row) => typeof row.id === "number"));
       ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -733,28 +735,29 @@ function SmtpAccounts() {
     <View class="gap-3">
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
-          <Text class="text-base font-semibold text-foreground">Tài khoản email</Text>
-          <Text class="text-xs text-muted-foreground">Mật khẩu đã lưu không hiện lại trên màn này.</Text>
+          <Text class="text-[15px] font-semibold text-ink">Tài khoản email</Text>
+          <Text class="text-xs text-ink-secondary">Mật khẩu đã lưu không hiện lại trên màn này.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" onPress={() => { void load(); }} />
+          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
           <Button testID="settings-smtp-add" variant="primary" label="Thêm tài khoản email"
             onPress={() => openForm()} />
         </View>
       </View>
 
-      <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
+      <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
+      <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
       <If when={ready() && accounts().length === 0}>
         <EmptyState title="Chưa có tài khoản SMTP" hint="Thêm tài khoản SMTP trước khi chạy chiến dịch email." />
       </If>
       <View class="gap-2">
         <Each of={accounts()} key={(a) => String(a.id)}>
           {(a) => (
-            <View testID={`settings-smtp-${a().id}`} class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View testID={`settings-smtp-${a().id}`} class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center gap-2">
-                <View class="flex-1 gap-1">
-                  <Text class="text-sm font-medium text-foreground">{a().name}</Text>
-                  <Text class="text-xs text-muted-foreground">{`${a().host}:${a().port} · ${a().from_email}`}</Text>
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="truncate text-[13px] font-medium text-ink">{a().name}</Text>
+                  <Text class="truncate text-xs text-ink-secondary">{`${a().host}:${a().port} · ${a().from_email}`}</Text>
                 </View>
                 <Badge label={a().security} tone="neutral" />
               </View>
@@ -770,7 +773,7 @@ function SmtpAccounts() {
       </View>
 
       <Modal open={formOpen()} title={editingId() === null ? "Thêm tài khoản email" : "Sửa tài khoản email"}
-        onClose={() => formOpen.set(false)} class="m-auto w-[560px] max-w-full rounded-(--radius) border border-border bg-popover p-5">
+        onClose={() => formOpen.set(false)} class="m-auto max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="gap-3">
           <Input testID="settings-smtp-name" value={name()} placeholder="Tên tài khoản (vd: SMTP chính)"
             onValue={(v) => name.set(v)} />
@@ -784,10 +787,7 @@ function SmtpAccounts() {
             <View class="flex-1"><Input testID="settings-smtp-username" value={username()} placeholder="Username"
               onValue={(v) => username.set(v)} /></View>
             <View class="flex-1">
-              <BaseInput testID="settings-smtp-password" masked value={password()}
-                placeholder={editingId() === null ? "Mật khẩu" : "Để trống giữ mật khẩu cũ"}
-                onChange={({ value }) => password.set(value)}
-                class="h-9 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring" />
+              <Input testID="settings-smtp-password" masked value={password()} placeholder={editingId() === null ? "Mật khẩu" : "Để trống giữ mật khẩu cũ"} onValue={(v) => password.set(v)} />
             </View>
           </View>
           <View class="flex-row gap-2">
@@ -799,21 +799,15 @@ function SmtpAccounts() {
           <View class="flex-row gap-2">
             <Each of={SECURITY} key={(s) => s}>
               {(s) => (
-                <Base testID={`settings-smtp-sec-${s()}`} accessibilityLabel={s()}
-                  onPress={() => security.set(s())}
-                  class={`rounded-full border px-3 py-1 ${security() === s() ? "border-primary bg-primary" : "border-border bg-card"}`}>
-                  <Text class={`text-sm ${security() === s() ? "text-primary-foreground" : "text-foreground"}`}>
-                    {s() === "NONE" ? "Không mã hoá" : s()}
-                  </Text>
-                </Base>
+                <Chip testID={`settings-smtp-sec-${s()}`} label={s() === "NONE" ? "Không mã hoá" : s()} selected={security() === s()} onPress={() => security.set(s())} />
               )}
             </Each>
           </View>
           <If when={formError() !== null}>
-            <Text testID="settings-smtp-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+            <Text testID="settings-smtp-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>
           <If when={testResult() !== null}>
-            <Text testID="settings-smtp-test-result" class="text-sm text-muted-foreground">{testResult() ?? ""}</Text>
+            <Text testID="settings-smtp-test-result" class="text-[13px] text-ink-secondary">{testResult() ?? ""}</Text>
           </If>
           <View class="flex-row items-center justify-between gap-2">
             <Button testID="settings-smtp-test" size="sm" label="Kiểm tra kết nối" disabled={testing()}
@@ -829,9 +823,9 @@ function SmtpAccounts() {
 
       <Modal open={removing() !== null} title="Xoá tài khoản email?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-smtp-confirm-del" variant="destructive" label="Xoá"
               onPress={() => { void confirmRemove(); }} />
           </View>
@@ -845,6 +839,7 @@ function SmtpAccounts() {
 function FacebookAccounts() {
   const accounts = signal<FacebookAccount[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const formOpen = signal(false);
   const pageId = signal("");
   const pageName = signal("");
@@ -863,7 +858,9 @@ function FacebookAccounts() {
       await startCore();
       accounts.set((await Facebook.accounts()) as FacebookAccount[]);
       ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -977,33 +974,34 @@ function FacebookAccounts() {
     <View class="gap-3">
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
-          <Text class="text-base font-semibold text-foreground">Trang Facebook</Text>
-          <Text class="text-xs text-muted-foreground">Kết nối bằng Page ID và access token; RustSale kiểm tra token với Meta.</Text>
+          <Text class="text-[15px] font-semibold text-ink">Trang Facebook</Text>
+          <Text class="text-xs text-ink-secondary">Kết nối bằng Page ID và access token; RustSale kiểm tra token với Meta.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" onPress={() => { void load(); }} />
+          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
           <Button testID="settings-fb-add" variant="primary" label="Thêm trang" onPress={openForm} />
         </View>
       </View>
 
-      <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
+      <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
+      <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
       <If when={ready() && accounts().length === 0}>
         <EmptyState title="Chưa có trang Facebook" hint="Bấm “Thêm trang” và dán Page ID cùng access token." />
       </If>
       <View class="gap-2">
         <Each of={accounts()} key={(a) => a.pageId}>
           {(a) => (
-            <View testID={`settings-fb-${a().pageId}`} class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View testID={`settings-fb-${a().pageId}`} class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center gap-2">
-                <View class="flex-1 gap-1">
-                  <Text class="text-sm font-medium text-foreground">{a().pageName?.trim() || a().pageId}</Text>
-                  <Text class="text-xs text-muted-foreground">{`ID: ${a().pageId}`}</Text>
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="truncate text-[13px] font-medium text-ink">{a().pageName?.trim() || a().pageId}</Text>
+                  <Text class="truncate text-xs text-ink-secondary">{`ID: ${a().pageId}`}</Text>
                 </View>
                 <Badge label={tokenLabel(a().tokenStatus)} tone={authTone(a().tokenStatus)} />
                 <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
               </View>
               <If when={a().lastError !== null}>
-                <Text class="text-xs text-destructive">{a().lastError ?? ""}</Text>
+                <Text class="text-xs text-danger">{a().lastError ?? ""}</Text>
               </If>
               <View class="flex-row justify-end gap-2">
                 <Button testID={`settings-fb-del-${a().pageId}`} size="sm" variant="destructive" label="Xoá"
@@ -1015,17 +1013,14 @@ function FacebookAccounts() {
       </View>
 
       <Modal open={formOpen()} title="Thêm trang Facebook" onClose={() => formOpen.set(false)}
-        class="m-auto w-[620px] max-w-full rounded-(--radius) border border-border bg-popover p-5">
-        <View class="gap-3">
-          <View class="gap-2 rounded-(--radius) border border-border p-3">
-            <Text class="text-sm font-medium text-foreground">Tìm trang từ token</Text>
-            <Text class="text-xs text-muted-foreground">
+        class="m-auto max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+        <Scroll class="min-h-0 flex-1"><View class="gap-3">
+          <View class="gap-2 rounded-[8px] bg-inset p-3">
+            <Text class="text-[13px] font-medium text-ink">Tìm trang từ token</Text>
+            <Text class="text-xs text-ink-secondary">
               Dán access token của người dùng hoặc URL chuyển hướng sau khi đăng nhập Meta.
             </Text>
-            <BaseInput testID="settings-fb-discover-token" masked value={discoverToken()}
-              placeholder="Access token hoặc URL chuyển hướng"
-              onChange={({ value }) => discoverToken.set(value)}
-              class="h-9 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring" />
+            <Input testID="settings-fb-discover-token" masked value={discoverToken()} placeholder="Access token hoặc URL chuyển hướng" onValue={(v) => discoverToken.set(v)} />
             <View class="flex-row justify-end">
               <Button testID="settings-fb-discover" size="sm" label="Tìm trang" disabled={discovering()}
                 onPress={() => { void discover(); }} />
@@ -1045,30 +1040,28 @@ function FacebookAccounts() {
               </View>
             </If>
           </View>
-          <Text class="text-xs text-muted-foreground">Hoặc thêm thủ công:</Text>
+          <Text class="text-xs text-ink-secondary">Hoặc thêm thủ công:</Text>
           <Input testID="settings-fb-page" value={pageId()} placeholder="Page ID" onValue={(v) => pageId.set(v)} />
           <Input testID="settings-fb-name" value={pageName()} placeholder="Tên trang (không bắt buộc)"
             onValue={(v) => pageName.set(v)} />
-          <BaseInput testID="settings-fb-token" masked value={token()} placeholder="Access token"
-            onChange={({ value }) => token.set(value)}
-            class="h-9 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring" />
-          <Text class="text-xs text-muted-foreground">Cần mạng để Meta kiểm tra token trước khi lưu.</Text>
+          <Input testID="settings-fb-token" masked value={token()} placeholder="Access token" onValue={(v) => token.set(v)} />
+          <Text class="text-xs text-ink-secondary">Cần mạng để Meta kiểm tra token trước khi lưu.</Text>
           <If when={formError() !== null}>
-            <Text testID="settings-fb-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+            <Text testID="settings-fb-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" onPress={() => formOpen.set(false)} />
             <Button testID="settings-fb-save" variant="primary" label="Lưu" disabled={saving()}
               onPress={() => { void submit(); }} />
           </View>
-        </View>
+        </View></Scroll>
       </Modal>
 
       <Modal open={removing() !== null} title="Xoá trang Facebook?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.pageName ?? removing()?.pageId ?? ""}” sẽ bị ngắt khỏi RustSale.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.pageName ?? removing()?.pageId ?? ""}” sẽ bị ngắt khỏi RustSale.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-fb-confirm-del" variant="destructive" label="Xoá"
               onPress={() => { void confirmRemove(); }} />
           </View>
@@ -1082,6 +1075,7 @@ function FacebookAccounts() {
 function WhatsAppAccounts() {
   const accounts = signal<WhatsAppAccount[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const qrOpen = signal(false);
   const qrStarting = signal(false);
   const qrRaw = signal<string | null>(null);
@@ -1098,7 +1092,9 @@ function WhatsAppAccounts() {
       await startCore();
       accounts.set((await ConversationNetwork.whatsappAccounts()) as WhatsAppAccount[]);
       ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -1188,30 +1184,31 @@ function WhatsAppAccounts() {
     <View class="gap-3">
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
-          <Text class="text-base font-semibold text-foreground">Tài khoản WhatsApp</Text>
-          <Text class="text-xs text-muted-foreground">Quét mã một lần để nhận và gửi tin qua WhatsApp.</Text>
+          <Text class="text-[15px] font-semibold text-ink">Tài khoản WhatsApp</Text>
+          <Text class="text-xs text-ink-secondary">Quét mã một lần để nhận và gửi tin qua WhatsApp.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" onPress={() => { void load(); }} />
+          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
           <Button testID="settings-wa-add" variant="primary" label="Thêm tài khoản WhatsApp"
             onPress={() => { void startLogin(); }} />
         </View>
       </View>
 
-      <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
+      <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
+      <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
       <If when={ready() && accounts().length === 0}>
         <EmptyState title="Chưa có tài khoản WhatsApp" hint="Bấm “Thêm tài khoản WhatsApp” rồi quét mã trên điện thoại." />
       </If>
       <View class="gap-2">
         <Each of={accounts()} key={(a) => String(a.id)}>
           {(a) => (
-            <View testID={`settings-wa-${a().id}`} class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View testID={`settings-wa-${a().id}`} class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center gap-2">
-                <View class="flex-1 gap-1">
-                  <Text class="text-sm font-medium text-foreground">
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="truncate text-[13px] font-medium text-ink">
                     {a().display_name?.trim() || a().phone_number?.trim() || a().provider_account_key}
                   </Text>
-                  <Text class="font-mono text-xs text-muted-foreground">{a().phone_number ?? a().provider_account_key}</Text>
+                  <Text class="truncate font-mono text-xs text-ink-secondary">{a().phone_number ?? a().provider_account_key}</Text>
                 </View>
                 <Badge label="Đã kết nối" tone="success" />
               </View>
@@ -1227,22 +1224,22 @@ function WhatsAppAccounts() {
       <Modal open={qrOpen()} title="Kết nối WhatsApp" onClose={closeQr}>
         <View testID="settings-wa-qr" class="items-center gap-3">
           <If when={qrError() !== null}>
-            <Text testID="settings-wa-qr-error" class="text-sm text-destructive">{qrError() ?? ""}</Text>
+            <Text testID="settings-wa-qr-error" class="text-[13px] text-danger">{qrError() ?? ""}</Text>
           </If>
           <If when={qrImage() !== null}>
             <Image testID="settings-wa-qr-image" src={qrImage() ?? ""}
-              class="h-56 w-56 rounded-(--radius) border border-border bg-background p-2" />
+              class="h-56 w-56 rounded-[8px] border border-edge bg-qr-plate p-4" />
           </If>
           <If when={qrImage() === null && qrRaw() !== null}>
-            <View class="w-[360px] gap-1 rounded-(--radius) border border-border bg-background p-3">
-              <Text class="text-xs font-medium text-foreground">Nội dung mã QR</Text>
-              <Text testID="settings-wa-qr-raw" class="text-xs font-mono text-muted-foreground">{qrRaw() ?? ""}</Text>
+            <View class="w-[360px] gap-1 rounded-[8px] border border-edge bg-app p-3">
+              <Text class="text-xs font-medium text-ink">Nội dung mã QR</Text>
+              <Text testID="settings-wa-qr-raw" class="text-xs font-mono text-ink-secondary">{qrRaw() ?? ""}</Text>
             </View>
           </If>
           <If when={qrRaw() !== null}>
-            <Text class="text-xs text-muted-foreground">{`Mã #${qrSequence()} · còn ${qrSeconds()} giây`}</Text>
+            <Text class="text-xs text-ink-secondary">{`Mã #${qrSequence()} · còn ${qrSeconds()} giây`}</Text>
           </If>
-          <Text class="text-sm text-muted-foreground">{qrStatus()}</Text>
+          <Text class="text-[13px] text-ink-secondary">{qrStatus()}</Text>
           <View class="flex-row justify-end">
             <Button label="Đóng" onPress={closeQr} />
           </View>
@@ -1251,11 +1248,11 @@ function WhatsAppAccounts() {
 
       <Modal open={removing() !== null} title="Ngắt tài khoản WhatsApp?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">
+          <Text class="text-[13px] text-ink-secondary">
             {`“${removing()?.display_name ?? removing()?.phone_number ?? removing()?.provider_account_key ?? ""}” sẽ ngừng nhận và gửi tin.`}
           </Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-wa-confirm-del" variant="destructive" label="Ngắt"
               onPress={() => { void confirmRemove(); }} />
           </View>
@@ -1276,15 +1273,11 @@ function AccountsSettings() {
   ] as const;
 
   return (
-    <View class="gap-4">
-      <View class="flex-row gap-2">
+    <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
+      <View class="flex-row flex-wrap gap-2">
         <Each of={TABS} key={(t) => t.id}>
           {(t) => (
-            <Base testID={`settings-tab-${t().id}`} accessibilityLabel={t().label}
-              onPress={() => channel.set(t().id)}
-              class={`rounded-full border px-3 py-1 ${channel() === t().id ? "border-primary bg-primary" : "border-border bg-card"}`}>
-              <Text class={`text-sm ${channel() === t().id ? "text-primary-foreground" : "text-foreground"}`}>{t().label}</Text>
-            </Base>
+            <Chip testID={`settings-tab-${t().id}`} label={t().label} selected={channel() === t().id} onPress={() => channel.set(t().id)} />
           )}
         </Each>
       </View>
@@ -1300,26 +1293,18 @@ function AccountsSettings() {
 export function SettingsScreen() {
   const tab = signal<"general" | "accounts">("general");
   return (
-    <View class="flex-1">
-      <View class="flex-row items-center justify-between px-6 pt-6">
-        <Text class="text-xl font-semibold text-foreground">Cài đặt</Text>
-        <View class="flex-row gap-2">
-          <Base testID="settings-tab-general" accessibilityLabel="Chung"
-            onPress={() => tab.set("general")}
-            class={`rounded-full border px-3 py-1 ${tab() === "general" ? "border-primary bg-primary" : "border-border bg-card"}`}>
-            <Text class={`text-sm ${tab() === "general" ? "text-primary-foreground" : "text-foreground"}`}>Chung</Text>
-          </Base>
-          <Base testID="settings-tab-accounts" accessibilityLabel="Tài khoản kênh"
-            onPress={() => tab.set("accounts")}
-            class={`rounded-full border px-3 py-1 ${tab() === "accounts" ? "border-primary bg-primary" : "border-border bg-card"}`}>
-            <Text class={`text-sm ${tab() === "accounts" ? "text-primary-foreground" : "text-foreground"}`}>Tài khoản kênh</Text>
-          </Base>
-        </View>
+    <PageFrame title="Cài đặt">
+      <View class="px-6">
+        <Tabs label="Nhóm cài đặt" value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
+          items={[
+            { id: "general", label: "Chung", testID: "settings-tab-general" },
+            { id: "accounts", label: "Tài khoản kênh", testID: "settings-tab-accounts" },
+          ]} />
       </View>
-      <Scroll class="flex-1">
+      <Scroll class="min-h-0 flex-1">
         <If when={tab() === "general"}><GeneralSettings /></If>
         <If when={tab() === "accounts"}><AccountsSettings /></If>
       </Scroll>
-    </View>
+    </PageFrame>
   );
 }

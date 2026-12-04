@@ -254,12 +254,12 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             <Badge label={leadDetail()?.status ?? "Lead"} tone="success" />
           </If>
           <If when={leadDetail() !== null && (leadDetail()?.name ?? "").trim() !== "" && leadDetail()?.name !== props.item().title}>
-            <Text testID="linked-lead-name" class="text-xs font-medium text-foreground">
+            <Text testID="linked-lead-name" class="text-xs font-medium text-ink">
               {leadDetail()?.name ?? ""}
             </Text>
           </If>
           <If when={leadDetail() !== null && ((leadDetail()?.company ?? "") !== "" || (leadDetail()?.phone ?? "") !== "")}>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-xs text-ink-secondary">
               {[leadDetail()?.company, leadDetail()?.phone].filter((v) => v && v.trim() !== "").join(" · ")}
             </Text>
           </If>
@@ -294,7 +294,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
       <Modal open={dialog() === "create"} title="Tạo khách hàng từ liên hệ" onClose={closeDialog}>
         <View class="gap-3">
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Họ tên *</Text>
+            <Text class="text-xs font-medium text-ink">Họ tên *</Text>
             <Input
               testID="create-lead-name"
               value={name()}
@@ -304,7 +304,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             />
           </View>
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Công ty</Text>
+            <Text class="text-xs font-medium text-ink">Công ty</Text>
             <Input
               testID="create-lead-company"
               value={company()}
@@ -313,7 +313,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             />
           </View>
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Số điện thoại</Text>
+            <Text class="text-xs font-medium text-ink">Số điện thoại</Text>
             <Input
               testID="create-lead-phone"
               value={phone()}
@@ -322,7 +322,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             />
           </View>
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Email</Text>
+            <Text class="text-xs font-medium text-ink">Email</Text>
             <Input
               testID="create-lead-email"
               value={email()}
@@ -332,7 +332,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             />
           </View>
           <If when={createError() !== null}>
-            <Text testID="create-lead-error" class="text-xs text-destructive">{createError() ?? ""}</Text>
+            <Text testID="create-lead-error" class="text-xs text-danger">{createError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button testID="create-lead-cancel" variant="ghost" label="Huỷ" onPress={closeDialog} />
@@ -352,7 +352,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
         open={dialog() === "link" || dialog() === "relink"}
         title={dialog() === "relink" ? "Đổi khách hàng liên kết" : "Liên kết với khách hàng có sẵn"}
         onClose={closeDialog}
-        class="m-auto w-[480px] max-w-full rounded-(--radius) border border-border bg-popover p-5"
+        class="m-auto w-[480px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
       >
         <View class="gap-3">
           <Input
@@ -366,12 +366,12 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             autoFocus
           />
           <If when={loadingLeads()}>
-            <Text class="text-xs text-muted-foreground">Đang tải danh sách khách hàng…</Text>
+            <Text class="text-xs text-ink-secondary">Đang tải danh sách khách hàng…</Text>
           </If>
           <If when={!loadingLeads() && leadOptions().length === 0}>
-            <Text testID="link-lead-empty" class="text-xs text-muted-foreground">Không tìm thấy khách hàng phù hợp.</Text>
+            <Text testID="link-lead-empty" class="text-xs text-ink-secondary">Không tìm thấy khách hàng phù hợp.</Text>
           </If>
-          <Scroll class="max-h-[240px] rounded-(--radius) border border-border p-1">
+          <Scroll class="max-h-[240px] rounded-[8px] border border-edge p-1">
             <View class="gap-1">
               <Each of={leadOptions()} key={(l) => String(l.id)}>
                 {(lead) => (
@@ -379,16 +379,16 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
                     testID={`link-lead-option-${lead().id}`}
                     accessibilityLabel={lead().name}
                     onPress={() => selectedLeadId.set(lead().id)}
-                    class={`flex-row items-center justify-between rounded-(--radius) px-3 py-2 ${selectedLeadId() === lead().id ? "bg-accent" : "hover:bg-muted"}`}
+                    class={`flex-row items-center justify-between rounded-[8px] px-3 py-2 ${selectedLeadId() === lead().id ? "bg-ink/8" : "hover:bg-ink/8"}`}
                   >
                     <View class="min-w-0 flex-1">
-                      <Text class="truncate text-sm font-medium text-foreground">{lead().name}</Text>
-                      <Text class="truncate text-xs text-muted-foreground">
+                      <Text class="truncate text-[13px] font-medium text-ink">{lead().name}</Text>
+                      <Text class="truncate text-xs text-ink-secondary">
                         {[lead().company || "Cá nhân", lead().phone].filter((v) => v && v.trim() !== "").join(" · ")}
                       </Text>
                     </View>
                     <If when={selectedLeadId() === lead().id}>
-                      <Text class="text-xs font-semibold text-primary">Đã chọn</Text>
+                      <Text class="text-xs font-semibold text-ink">Đã chọn</Text>
                     </If>
                   </Base>
                 )}
@@ -396,7 +396,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             </View>
           </Scroll>
           <If when={linkError() !== null}>
-            <Text testID="link-lead-error" class="text-xs text-destructive">{linkError() ?? ""}</Text>
+            <Text testID="link-lead-error" class="text-xs text-danger">{linkError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button testID="link-lead-cancel" variant="ghost" label="Huỷ" onPress={closeDialog} />
@@ -414,7 +414,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
       {/* Modal 3: Confirm Unlink */}
       <Modal open={dialog() === "unlink"} title="Bỏ liên kết khách hàng" onClose={closeDialog}>
         <View class="gap-3">
-          <Text class="text-sm text-foreground">
+          <Text class="text-[13px] text-ink">
             {`Bỏ liên kết hội thoại với "${props.item().title}"? Tin nhắn vẫn được giữ nguyên và hội thoại chuyển sang nhóm Chưa liên kết.`}
           </Text>
           <View class="flex-row justify-end gap-2">

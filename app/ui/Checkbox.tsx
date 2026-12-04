@@ -1,5 +1,6 @@
 import { Text } from "nsh";
 import { Checkbox as Base } from "nsh/base";
+import { FOCUS } from "./recipes";
 
 export interface CheckboxProps {
   checked: boolean;
@@ -15,10 +16,10 @@ export function Checkbox(props: CheckboxProps) {
       testID={props.testID}
       checked={props.checked}
       onChange={(e) => props.onChange(e.checked)}
-      class="flex-row items-center gap-2"
-      indicatorClass="h-4 w-4 items-center justify-center rounded-sm border border-input bg-background checked:border-primary checked:bg-primary"
+      class={`flex-row items-center gap-2 rounded-[6px] ${FOCUS}`}
+      indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app checked:border-ink checked:bg-ink"
     >
-      {props.label ? <Text class="text-sm text-foreground">{props.label}</Text> : null}
+      {props.label ? <Text class="text-[13px] text-ink">{props.label}</Text> : null}
     </Base>
   );
 }

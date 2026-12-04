@@ -1,7 +1,7 @@
 import { computed, List, Scroll, signal, Text, View } from "nsh";
 import { Deals, Leads, LeadsMore } from "rustsale/native";
 import { Button as Base } from "nsh/base";
-import { Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Button, CARD, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame } from "../ui";
 import { money, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { notify, report } from "../stores/toast";
@@ -18,6 +18,7 @@ export function PipelineScreen() {
   const deals = signal<Deal[]>([]);
   const leads = signal<Map<number, Lead>>(new Map());
   const ready = signal(false);
+  const failed = signal(false);
   const search = signal("");
   const busy = signal(false);
   const removing = signal<Deal | null>(null);
@@ -41,8 +42,10 @@ export function PipelineScreen() {
       const [d, l] = await Promise.all([Deals.list(), LeadsMore.list()]);
       deals.set(d as Deal[]);
       leads.set(new Map((l as Lead[]).map((x) => [x.id, x])));
+      failed.set(false);
       ready.set(true);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -131,43 +134,50 @@ export function PipelineScreen() {
   void load();
 
   return (
-    <View class="flex-1 gap-3 p-6">
-      <View class="flex-row items-center justify-between gap-3">
-        <View>
-          <Text class="text-xl font-semibold text-foreground">Pipeline</Text>
-          <Text testID="pipe-caption" class="text-sm text-muted-foreground">
-            {ready() ? `${deals().length} deal` : "Đang mở…"}
-          </Text>
+    <PageFrame
+      title="Pipeline"
+      subtitle={ready() ? `${deals().length} deal` : (failed() ? "Chưa tải được" : "Đang mở…")}
+      subtitleTestID="pipe-caption"
+      actions={
+        <View class="flex-row items-center gap-2">
+          <View class="w-64"><Input testID="pipe-search" value={search()} placeholder="Tìm deal, khách, công ty…" onValue={(v) => search.set(v)} /></View>
+          <Button testID="pipe-create" label="Tạo deal" icon="plus" variant="primary" size="sm" onPress={() => openCreate(STAGES[0].key)} />
         </View>
-        <View class="w-72"><Input testID="pipe-search" value={search()} placeholder="Tìm deal, khách, công ty…" onValue={(v) => search.set(v)} /></View>
-        <Button testID="pipe-create" label="Tạo deal" variant="primary" onPress={() => openCreate(STAGES[0].key)} />
-      </View>
-
-      <If when={!ready()}><View class="gap-2"><Skeleton /><Skeleton /></View></If>
-      <If when={ready()}>
-        <Scroll horizontal class="flex-1">
-          <View class="flex-1 flex-row gap-3">
+      }
+    >
+      <If when={!ready() && !failed()}><LoadingState rows={5} /></If>
+      <If when={failed() && !ready()}>
+        <ErrorState message="Chưa tải được các deal. Kiểm tra kết nối dữ liệu rồi thử lại." onRetry={() => { void load(); }} />
+      </If>
+      <If when={ready() && deals().length === 0}>
+        <EmptyState icon="kanban" title="Chưa có deal nào" hint="Tạo deal đầu tiên từ một khách hàng để theo dõi qua các giai đoạn." />
+      </If>
+      <If when={ready() && deals().length > 0}>
+        <Scroll horizontal class="min-h-0 flex-1">
+          <View class="min-h-0 flex-1 flex-row gap-4 px-6 pb-6">
             <Each of={COLUMNS} key={(c) => c.key}>
               {(col) => (
                 <If when={col().key !== OTHER || (columns()[OTHER] ?? []).length > 0}>
-                  <View testID={`pipe-col-${col().key}`} class="w-64 overflow-hidden rounded-(--radius) border border-border bg-muted">
-                    <View class="gap-0.5 border-b border-border px-3 py-2">
+                  <View testID={`pipe-col-${col().key}`} class="min-h-0 w-64 shrink-0">
+                    <View class="gap-0.5 px-1 pb-2">
                       <View class="flex-row items-center justify-between">
-                        <Text class="text-sm font-semibold text-foreground">{`${col().label} · ${(columns()[col().key] ?? []).length}`}</Text>
+                        <Text class="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{`${col().label} · ${(columns()[col().key] ?? []).length}`}</Text>
                         <If when={col().key !== OTHER}>
-                          <Button testID={`pipe-add-${col().key}`} label="+" size="sm" variant="ghost" onPress={() => openCreate(col().key)} />
+                          <IconButton testID={`pipe-add-${col().key}`} label={`Thêm deal vào ${col().label}`} icon="plus" onPress={() => openCreate(col().key)} />
                         </If>
                       </View>
-                      <Text testID={`pipe-total-${col().key}`} class="text-xs text-muted-foreground">
+                      <Text testID={`pipe-total-${col().key}`} class="truncate text-xs text-ink-secondary">
                         {`${totalOf(columns()[col().key] ?? [])}${col().hint ? ` · xác suất ${col().hint}` : ""}`}
                       </Text>
                     </View>
                     <If when={(columns()[col().key] ?? []).length === 0}>
-                      <EmptyState title="Chưa có deal" />
+                      <View class="items-center rounded-[12px] border border-dashed border-hairline p-4">
+                        <Text class="text-xs text-ink-secondary">Chưa có deal</Text>
+                      </View>
                     </If>
-                    <List testID={`pipe-list-${col().key}`} each={columns()[col().key] ?? []} keyExtractor={(d) => String(d.id)} estimatedItemSize={112} class="flex-1">
+                    <List testID={`pipe-list-${col().key}`} each={columns()[col().key] ?? []} keyExtractor={(d) => String(d.id)} estimatedItemSize={112} class="min-h-0 flex-1">
                       {(row) => (
-                        <View class="p-2">
+                        <View class="pb-2">
                           <View
                             testID={`deal-${row().id}`}
                             onKeyDown={(e: { key: string }) => {
@@ -175,23 +185,23 @@ export function PipelineScreen() {
                               else if (e.key === "ArrowRight" || e.key === "]") void move(row(), neighbour(row().stage, 1));
                               else if (e.key === "Delete" || e.key === "Backspace") removing.set(row());
                             }}
-                            class="gap-1 rounded-(--radius) border border-border bg-card p-3"
+                            class={`gap-1 p-3 ${CARD}`}
                           >
-                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class="rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring">
-                              <Text class="truncate text-sm font-medium text-card-foreground">{row().title}</Text>
+                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class={`rounded-[6px] ${FOCUS}`}>
+                              <Text class="truncate text-[13px] font-medium text-ink">{row().title}</Text>
                             </Base>
-                            <Text class="truncate text-xs text-muted-foreground">
+                            <Text class="truncate text-xs text-ink-secondary">
                               {`${leads().get(row().lead_id)?.name ?? "Khách đã xoá"}${leads().get(row().lead_id)?.company ? ` · ${leads().get(row().lead_id)?.company}` : ""}`}
                             </Text>
-                            <Text class="text-sm font-medium text-foreground">{money(row().value, row().currency)}</Text>
+                            <Text class="truncate text-[13px] font-medium text-ink">{money(row().value, row().currency)}</Text>
                             <View class="flex-row items-center justify-between pt-1">
                               <View class="flex-row gap-1">
-                                <Button testID={`deal-prev-${row().id}`} label="‹" size="sm" variant="ghost" disabled={neighbour(row().stage, -1) === null}
+                                <IconButton testID={`deal-prev-${row().id}`} label="Chuyển về giai đoạn trước" icon="chevron-left" disabled={neighbour(row().stage, -1) === null}
                                   onPress={() => { void move(row(), neighbour(row().stage, -1)); }} />
-                                <Button testID={`deal-next-${row().id}`} label="›" size="sm" variant="ghost" disabled={neighbour(row().stage, 1) === null}
+                                <IconButton testID={`deal-next-${row().id}`} label="Chuyển sang giai đoạn sau" icon="chevron-right" disabled={neighbour(row().stage, 1) === null}
                                   onPress={() => { void move(row(), neighbour(row().stage, 1)); }} />
                               </View>
-                              <Button testID={`deal-del-${row().id}`} label="Xoá" size="sm" variant="ghost" onPress={() => removing.set(row())} />
+                              <IconButton testID={`deal-del-${row().id}`} label="Xoá deal" icon="trash-2" onPress={() => removing.set(row())} />
                             </View>
                           </View>
                         </View>
@@ -216,16 +226,16 @@ export function PipelineScreen() {
           <Input testID="deal-title" value={title()} placeholder="Tên deal" onValue={(v) => title.set(v)} />
           <View class="flex-row items-center gap-2">
             <View class="flex-1"><Input testID="deal-value" value={value()} placeholder="Giá trị" onValue={(v) => value.set(v)} /></View>
-            <Button testID="deal-cur-VND" label="VND" variant={currency() === "VND" ? "primary" : "secondary"} onPress={() => { value.set(valueAfterCurrencyChange(value(), "VND")); currency.set("VND"); }} />
-            <Button testID="deal-cur-USD" label="USD" variant={currency() === "USD" ? "primary" : "secondary"} onPress={() => { value.set(valueAfterCurrencyChange(value(), "USD")); currency.set("USD"); }} />
+            <Chip testID="deal-cur-VND" label="VND" selected={currency() === "VND"} onPress={() => { value.set(valueAfterCurrencyChange(value(), "VND")); currency.set("VND"); }} />
+            <Chip testID="deal-cur-USD" label="USD" selected={currency() === "USD"} onPress={() => { value.set(valueAfterCurrencyChange(value(), "USD")); currency.set("USD"); }} />
           </View>
-          <View class="flex-row flex-wrap gap-1">
+          <View class="flex-row flex-wrap gap-2">
             <Each of={STAGES} key={(s) => s.key}>
-              {(s) => <Button testID={`deal-stage-${s().key}`} label={s().label} size="sm" variant={stage() === s().key ? "primary" : "secondary"} onPress={() => stage.set(s().key)} />}
+              {(s) => <Chip testID={`deal-stage-${s().key}`} label={s().label} selected={stage() === s().key} onPress={() => stage.set(s().key)} />}
             </Each>
           </View>
           <If when={formError() !== null}>
-            <Text testID="deal-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+            <Text testID="deal-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" onPress={() => creating.set(false)} />
@@ -236,13 +246,13 @@ export function PipelineScreen() {
 
       <Modal open={removing() !== null} title="Xoá deal?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.title ?? ""}” sẽ bị xoá. Khách hàng vẫn được giữ.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.title ?? ""}” sẽ bị xoá. Khách hàng vẫn được giữ.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="deal-confirm-del" variant="destructive" label="Xoá" onPress={() => { void confirmRemove(); }} />
           </View>
         </View>
       </Modal>
-    </View>
+    </PageFrame>
   );
 }

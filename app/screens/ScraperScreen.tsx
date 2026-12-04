@@ -260,10 +260,10 @@ export function ScraperScreen() {
     <View class="flex-1 flex-row">
       <View class="flex-1 gap-4 p-6">
         <View class="flex-row items-center justify-between">
-          <Text class="text-xl font-semibold text-foreground">Thu thập Google Maps</Text>
-          <Text testID="runtime-status" class="text-sm text-muted-foreground">{`Trình duyệt: ${runtime()}`}</Text>
+          <Text class="text-[20px] font-semibold text-ink">Thu thập Google Maps</Text>
+          <Text testID="runtime-status" class="text-[13px] text-ink-secondary">{`Trình duyệt: ${runtime()}`}</Text>
         </View>
-        <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
+        <View class="gap-2 rounded-[8px] border border-edge bg-card p-4">
           <View class="flex-row gap-2">
             <Button testID="scraper-mode-keyword" size="sm" variant={mode() === "keyword" ? "primary" : "secondary"} label="Theo từ khoá" onPress={() => mode.set("keyword")} />
             <Button testID="scraper-mode-grid" size="sm" variant={mode() === "grid" ? "primary" : "secondary"} label="Quét theo lưới" onPress={() => { mode.set("grid"); void replan(); }} />
@@ -289,7 +289,7 @@ export function ScraperScreen() {
               <If when={planNote()}>
                 {(note) => (
                   <View class="flex-row items-center gap-2">
-                    <Text testID="grid-plan" class={`flex-1 text-sm ${plan()?.exceeds_limit || plan() === null ? "text-destructive" : "text-muted-foreground"}`}>{note()}</Text>
+                    <Text testID="grid-plan" class={`flex-1 text-[13px] ${plan()?.exceeds_limit || plan() === null ? "text-danger" : "text-ink-secondary"}`}>{note()}</Text>
                     <If when={plan()?.exceeds_limit && plan()?.recommended_step_km !== null}>
                       <Button testID="grid-use-step" size="sm" label="Dùng bước gợi ý" onPress={useRecommendedStep} />
                     </If>
@@ -298,22 +298,22 @@ export function ScraperScreen() {
               </If>
             </View>
           </If>
-          <If when={formError()}>{(m) => <Text testID="scraper-error" class="text-sm text-destructive">{m()}</Text>}</If>
+          <If when={formError()}>{(m) => <Text testID="scraper-error" class="text-[13px] text-danger">{m()}</Text>}</If>
         </View>
         <If when={!ready()}><View class="gap-3"><Skeleton /><Skeleton /></View></If>
         <If when={ready() && jobs().length === 0}><EmptyState title="Chưa có job nào" hint="Nhập từ khoá rồi bấm “Tạo job”." /></If>
         <List testID="job-list" each={jobs()} keyExtractor={(j) => j.id} estimatedItemSize={104} class="flex-1">
             {(j) => (
-              <View class="mb-2 gap-2 rounded-(--radius) border border-border bg-card p-3">
+              <View class="mb-2 gap-2 rounded-[8px] border border-edge bg-card p-3">
                 <View class="flex-row items-center gap-3">
                   <Base testID={`job-${j().id}`} onPress={() => show(j())} class="flex-1 gap-1">
-                    <Text class="text-sm font-medium text-foreground">{`${j().keyword}${j().location ? ` · ${j().location}` : ""}`}</Text>
-                    <Text testID={`job-progress-${j().id}`} class="text-xs text-muted-foreground">{progressLine(j())}</Text>
+                    <Text class="text-[13px] font-medium text-ink">{`${j().keyword}${j().location ? ` · ${j().location}` : ""}`}</Text>
+                    <Text testID={`job-progress-${j().id}`} class="text-xs text-ink-secondary">{progressLine(j())}</Text>
                   </Base>
                   <Badge label={STATUS_LABEL[j().status] ?? j().status} tone={tone(j().status)} />
                 </View>
                 <If when={j().last_error_message}>
-                  {(m) => <Text testID={`job-error-${j().id}`} class="text-xs text-destructive">{m()}</Text>}
+                  {(m) => <Text testID={`job-error-${j().id}`} class="text-xs text-danger">{m()}</Text>}
                 </If>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <If when={active(j().status)}>
@@ -341,20 +341,20 @@ export function ScraperScreen() {
       </View>
       <If when={selected()}>
         {(job) => (
-          <View testID="results-panel" class="w-[380px] border-l border-border bg-card">
-            <View class="flex-row items-center justify-between border-b border-border px-4 py-3">
+          <View testID="results-panel" class="w-[380px] border-l border-edge bg-card">
+            <View class="flex-row items-center justify-between border-b border-edge px-4 py-3">
               <View>
-                <Text class="text-base font-semibold text-foreground">Kết quả</Text>
-                <Text testID="results-caption" class="text-xs text-muted-foreground">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
+                <Text class="text-[15px] font-semibold text-ink">Kết quả</Text>
+                <Text testID="results-caption" class="text-xs text-ink-secondary">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
               </View>
               <Button label="Đóng" variant="ghost" size="sm" onPress={() => selected.set(null)} />
             </View>
             <List testID="results-list" each={places.items()} keyExtractor={(p) => p.id} estimatedItemSize={52}
               onLoadMore={() => { void places.more(); }} class="flex-1">
               {(p) => (
-                <View class="gap-0.5 border-b border-border px-4 py-2.5">
-                  <Text class="truncate text-sm font-medium text-foreground">{p().name}</Text>
-                  <Text class="truncate text-xs text-muted-foreground">{`${p().phone ?? "Chưa có SĐT"} · ${p().address ?? ""}`}</Text>
+                <View class="gap-0.5 border-b border-edge px-4 py-2.5">
+                  <Text class="truncate text-[13px] font-medium text-ink">{p().name}</Text>
+                  <Text class="truncate text-xs text-ink-secondary">{`${p().phone ?? "Chưa có SĐT"} · ${p().address ?? ""}`}</Text>
                 </View>
               )}
             </List>

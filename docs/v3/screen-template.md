@@ -14,7 +14,7 @@ Test mẫu: `app/App.test.tsx`, `app/Templates.test.tsx`.
 | `$props()` | tham số `props` của hàm component |
 | `{@render children()}` | `props.children` |
 | `{#if}` / `{#each}` | `<If when={() => …}>` / `<Each each={…} keyExtractor={…}>`; danh sách dài dùng `List` |
-| `class="…"` Tailwind | `class="…"` cùng cú pháp, chỉ dùng token (`bg-card`, `text-muted-foreground`); cấm mã màu thô |
+| `class="…"` Tailwind | `class="…"` cùng cú pháp, chỉ dùng token của `docs/v3/DESIGN.md` (`bg-card`, `text-ink-secondary`); cấm mã màu thô |
 | `onclick` | `onPress` |
 | `bind:value` | `value` + `onChange`/`onValue` |
 | `fetch`/`invoke` Tauri | gọi module Rust `rustsale/native` (xem mục 4) |
@@ -29,17 +29,18 @@ Test mẫu: `app/App.test.tsx`, `app/Templates.test.tsx`.
 
 ## 2. Design system (app/ui)
 
-`Button` (primary/secondary/ghost/destructive, sm/md), `Input`, `Badge` (neutral/success/warning/danger), `Modal`,
-`Skeleton`, `EmptyState`, `ErrorState`. Màu chỉ đến từ `app/theme.json` (token v2 dạng oklch, sáng + tối).
-Cần token mới: thêm vào `theme.json` cả `light` và `dark`, rồi dùng class `bg-<token>`.
+Quy tắc và bảng token đầy đủ: `docs/v3/DESIGN.md`. Dùng bản bọc trong `app/ui` (`Page`, `Button`, `IconButton`, `Chip`, `Tabs`,
+`Input`, `Select`, `Checkbox`, `DataTable`, `Badge`, `Modal`, `LoadingState`, `EmptyState`, `ErrorState`), không dùng `nsh/base` trực tiếp
+trừ khi cần một dòng bấm được tuỳ biến (khi đó ghép `ROW` và `FOCUS` từ `ui/recipes.ts`).
+Màu chỉ đến từ `app/theme.json` (Daylight/Midnight). Cần token mới: thêm vào cả `light` và `dark`.
 
 ## 3. Mỗi màn production phải có
 
-- Trạng thái **đang tải** (Skeleton), **rỗng** (EmptyState có gợi ý), **lỗi** (ErrorState có “Thử lại”).
+- Trạng thái **đang tải** (`LoadingState`), **rỗng** (`EmptyState` có gợi ý), **lỗi** (`ErrorState` có “Thử lại”); nhớ giữ một signal `failed` để lỗi không bị kẹt ở màn đang tải.
 - `testID` cho mọi phần tử mà test cần bấm hoặc đọc.
 - Form: kiểm tra đầu vào trước khi lưu, hiện lỗi ngay dưới form (`tpl-error`), Enter gửi form, Hủy đóng mà không lưu.
-- Xóa: luôn qua Modal xác nhận, nút `destructive`.
-- Chạy được ở cả sáng và tối.
+- Xóa: luôn qua Modal xác nhận, nút `destructive`, nút Huỷ có `autoFocus`.
+- Chạy được ở cả sáng và tối, và vừa cửa sổ 960x600 (chữ dài `truncate` + `min-w-0`, vùng cuộn `min-h-0 flex-1`).
 
 ## 4. Gọi dữ liệu
 

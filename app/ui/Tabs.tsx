@@ -1,0 +1,45 @@
+import { Text } from "nsh";
+import { Tab, Tabs as BaseTabs } from "nsh/base";
+import { FOCUS } from "./recipes";
+
+export interface TabItem {
+  id: string;
+  label: string;
+  testID?: string;
+}
+
+export interface TabsProps {
+  items: TabItem[];
+  value: string;
+  onValue: (id: string) => void;
+  /** What screen readers call the list: what the tabs switch. */
+  label: string;
+  /** "line" underlines the chosen tab; "pill" is a segmented control. Default "line". */
+  kind?: "line" | "pill";
+}
+
+/** Tabs that switch the sections of one place. Arrow keys move between them; the indicator follows the chosen tab. */
+export function Tabs(props: TabsProps) {
+  const pill = props.kind === "pill";
+  return (
+    <BaseTabs
+      orientation="horizontal"
+      accessibilityLabel={props.label}
+      class={pill ? "flex-row self-start gap-1 rounded-[8px] bg-ink/6 p-1" : "flex-row gap-4 border-b border-edge"}
+      indicatorClass={pill ? "inset-y-1 rounded-[6px] bg-app" : "bottom-0 h-0.5 bg-ink"}
+    >
+      <Each of={props.items} key={(t) => t.id}>
+        {(t) => (
+          <Tab
+            testID={t().testID}
+            selected={props.value === t().id}
+            onPress={() => props.onValue(t().id)}
+            class={`group ${pill ? "rounded-[6px] px-3 py-1" : "px-1 py-2"} ${FOCUS}`}
+          >
+            <Text class="text-[13px] font-medium text-ink-secondary group-selected:text-ink">{t().label}</Text>
+          </Tab>
+        )}
+      </Each>
+    </BaseTabs>
+  );
+}

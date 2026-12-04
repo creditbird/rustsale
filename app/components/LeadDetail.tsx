@@ -367,9 +367,9 @@ export function LeadDetail(props: LeadDetailProps) {
   };
 
   return (
-    <View testID="lead-detail" class="w-[360px] gap-3 border-l border-border bg-card p-5">
+    <View testID="lead-detail" class="w-[360px] gap-3 border-l border-edge bg-card p-5">
       <View class="flex-row items-center gap-2">
-        <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-lg font-semibold text-foreground">{props.lead().name}</Text>
+        <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{props.lead().name}</Text>
         <If when={!editing() && props.onSave !== undefined}>
           <View class="shrink-0"><Button testID="lead-edit" label="Sửa" variant="secondary" size="sm" onPress={startEdit} /></View>
         </If>
@@ -388,7 +388,7 @@ export function LeadDetail(props: LeadDetailProps) {
           <Input testID="lead-edit-about" value={about()} placeholder="Ghi chú" onValue={(v) => about.set(v)} multiline />
           <Input testID="lead-edit-address" value={address()} placeholder="Địa chỉ" onValue={(v) => address.set(v)} />
           <If when={localError() ?? props.saveError?.() ?? null}>
-            {(message) => <Text testID="lead-edit-error" class="text-sm text-destructive">{message()}</Text>}
+            {(message) => <Text testID="lead-edit-error" class="text-[13px] text-danger">{message()}</Text>}
           </If>
           <View class="flex-row justify-end gap-2">
             <Button testID="lead-edit-cancel" label="Huỷ" disabled={props.saving?.() ?? false} onPress={stopEdit} />
@@ -400,9 +400,9 @@ export function LeadDetail(props: LeadDetailProps) {
 
       <If when={!editing()}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{props.lead().company ?? "—"}</Text>
-          <Text class="text-sm text-foreground">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
-          <Text class="text-sm text-muted-foreground">{props.lead().about ?? ""}</Text>
+          <Text class="text-[13px] text-ink-secondary">{props.lead().company ?? "—"}</Text>
+          <Text class="text-[13px] text-ink">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{props.lead().about ?? ""}</Text>
           <View class="flex-row flex-wrap gap-2">
             <Each of={STATUSES} key={(s) => s}>
               {(s) => (
@@ -420,21 +420,21 @@ export function LeadDetail(props: LeadDetailProps) {
                 onPress={() => { void openEmail(); }} />
             </View>
           </If>
-          <Text class="mt-2 text-xs font-medium text-muted-foreground">Hoạt động gần đây</Text>
-          <If when={props.activities().length === 0}><Text class="text-sm text-muted-foreground">Chưa có hoạt động.</Text></If>
+          <Text class="mt-2 text-xs font-medium text-ink-secondary">Hoạt động gần đây</Text>
+          <If when={props.activities().length === 0}><Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text></If>
           <Each of={props.activities().slice(0, 6)} key={(a) => String(a.id)}>
-            {(a) => <Text class="text-sm text-foreground">{`${a().activity_type}: ${a().content}`}</Text>}
+            {(a) => <Text class="text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>}
           </Each>
-          <Text class="mt-2 text-xs font-medium text-muted-foreground">Deal</Text>
+          <Text class="mt-2 text-xs font-medium text-ink-secondary">Deal</Text>
           <If when={(props.deals?.() ?? []).length === 0}>
-            <Text testID="lead-deals-empty" class="text-sm text-muted-foreground">Chưa có deal.</Text>
+            <Text testID="lead-deals-empty" class="text-[13px] text-ink-secondary">Chưa có deal.</Text>
           </If>
           <Each of={props.deals?.() ?? []} key={(d) => String(d.id)}>
             {(d) => (
               <View testID={`lead-deal-${d().id}`} class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{d().title}</Text>
+                <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{d().title}</Text>
                 <Badge label={d().stage} tone="neutral" />
-                <Text class="shrink-0 text-sm text-muted-foreground">{money(d().value, d().currency)}</Text>
+                <Text class="shrink-0 text-[13px] text-ink-secondary">{money(d().value, d().currency)}</Text>
               </View>
             )}
           </Each>
@@ -443,7 +443,7 @@ export function LeadDetail(props: LeadDetailProps) {
 
       <Modal open={zaloOpen()} title="Gửi Zalo" onClose={closeZalo}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`Gửi một tin Zalo cho ${props.lead().name}.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`Gửi một tin Zalo cho ${props.lead().name}.`}</Text>
           <View class="w-full">
             <Select testID="send-zalo-account"
               items={zaloAccounts().map((account) => ({ value: account.account_key, title: zaloLabel(account) }))}
@@ -454,19 +454,19 @@ export function LeadDetail(props: LeadDetailProps) {
                 if (value) zaloError.set(null);
               }}
               trigger={
-                <View testID="send-zalo-account-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">
+                <View testID="send-zalo-account-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">
                     {zaloAccounts().find((account) => account.account_key === zaloAccount())?.display_name
                       ?? zaloAccounts().find((account) => account.account_key === zaloAccount())?.account_key
                       ?? "Chọn tài khoản Zalo"}
                   </Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={`send-zalo-account-item-${entry.value}`}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
@@ -477,20 +477,20 @@ export function LeadDetail(props: LeadDetailProps) {
               placeholder="Chọn mẫu tin"
               onChange={({ value }) => zaloTemplate.set(value === null ? null : Number(value))}
               trigger={
-                <View testID="send-zalo-template-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">{zaloTemplateName()}</Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                <View testID="send-zalo-template-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">{zaloTemplateName()}</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={`send-zalo-template-item-${entry.value}`}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
           <If when={zaloError() !== null}>
-            <Text testID="send-zalo-error" class="text-sm text-destructive">{zaloError() ?? ""}</Text>
+            <Text testID="send-zalo-error" class="text-[13px] text-danger">{zaloError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" disabled={zaloBusy()} onPress={closeZalo} />
@@ -503,7 +503,7 @@ export function LeadDetail(props: LeadDetailProps) {
 
       <Modal open={emailOpen()} title="Gửi email" onClose={closeEmail}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`Gửi email tới ${props.lead().email ?? ""}.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`Gửi email tới ${props.lead().email ?? ""}.`}</Text>
           <View class="w-full">
             <Select testID="send-email-smtp"
               items={smtpAccounts().map((account) => ({ value: String(account.id), title: `${account.name} · ${account.from_email}` }))}
@@ -511,17 +511,17 @@ export function LeadDetail(props: LeadDetailProps) {
               placeholder="Chọn tài khoản SMTP"
               onChange={({ value }) => smtpId.set(value === null ? null : Number(value))}
               trigger={
-                <View testID="send-email-smtp-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">
+                <View testID="send-email-smtp-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">
                     {smtpAccounts().find((account) => account.id === smtpId())?.name ?? "Chọn tài khoản SMTP"}
                   </Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={`send-email-smtp-item-${entry.value}`}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
@@ -532,20 +532,20 @@ export function LeadDetail(props: LeadDetailProps) {
               placeholder="Chọn mẫu email"
               onChange={({ value }) => emailTemplateId.set(value === null ? null : Number(value))}
               trigger={
-                <View testID="send-email-template-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">{emailTemplateName()}</Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                <View testID="send-email-template-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">{emailTemplateName()}</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={`send-email-template-item-${entry.value}`}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
           <If when={emailError() !== null}>
-            <Text testID="send-email-error" class="text-sm text-destructive">{emailError() ?? ""}</Text>
+            <Text testID="send-email-error" class="text-[13px] text-danger">{emailError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" disabled={emailBusy()} onPress={closeEmail} />
