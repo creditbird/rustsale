@@ -20,6 +20,10 @@ const has = (app: App, text: string) => app.texts().some((t) => t.includes(text)
 interface Calls {
   zalo: unknown[][];
   email: unknown[][];
+  /** When set, the stubbed Zalo send parks on this promise until the test releases it. */
+  zaloGate?: Promise<void>;
+  /** Called synchronously when the stubbed Zalo send receives a call, before awaiting zaloGate. */
+  onZaloEntered?: () => void;
 }
 
 interface StubZaloAccount {
@@ -61,6 +65,10 @@ async function openLead(
         ],
         "Campaigns.startZaloOutreach": (...args: unknown[]) => {
           state.zalo.push(args);
+          state.onZaloEntered?.();
+          if (state.zaloGate !== undefined) {
+            return state.zaloGate.then(() => zaloResult);
+          }
           return new Promise((resolve) => setTimeout(() => resolve(zaloResult), 300));
         },
         "Templates.smtpAccounts": () => [
@@ -171,16 +179,42 @@ test("one Zalo message is queued with the chosen account and template, then logg
   const name = `Gui Zalo ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;
   try {
-    const state: Calls = { zalo: [], email: [] };
+    let releaseZalo: () => void = () => undefined;
+    let enteredZalo: () => void = () => undefined;
+    const zaloEntered = new Promise<void>((resolve) => {
+      enteredZalo = resolve;
+    });
+    const state: Calls = {
+      zalo: [],
+      email: [],
+      zaloGate: new Promise<void>((resolve) => {
+        releaseZalo = resolve;
+      }),
+      onZaloEntered: enteredZalo,
+    };
     const app = await openLead(state, name, id);
 
     await app.press("id:lead-send-zalo");
     await app.waitFor("id:send-zalo-account-trigger");
     await app.waitUntil(() => has(app, "Zalo Một"));
-    await app.press("id:send-zalo-confirm");
-    await app.waitUntil(() => has(app, "Đang gửi…"));
-    await eventually(async () => state.zalo.length === 1);
-    await app.waitFor("id:send-zalo-confirm", { state: "gone" });
+    // The send stays parked until released, so the busy label is observable without a timing race.
+    // On NSH 0.8.1, `app.press` awaits the stubbed native module promise invoked during the step,
+    // so keep `firstPress` pending until the busy state is verified and the gate is released.
+    const firstPress = app.press("id:send-zalo-confirm");
+    try {
+      await Promise.race([
+        zaloEntered,
+        firstPress.then(() => {
+          throw new Error("send-zalo-confirm press resolved before startZaloOutreach was called");
+        }),
+      ]);
+      await app.waitUntil(() => state.zalo.length === 1 && has(app, "Đang gửi…"), { timeout: 8000 });
+      expect(app.enabled("id:send-zalo-confirm")).toBe(false);
+    } finally {
+      releaseZalo();
+    }
+    await firstPress;
+    await app.waitFor("id:send-zalo-confirm", { state: "gone", timeout: 8000 });
 
     expect(state.zalo[0][0]).toEqual(["acc-z"]);
     expect(state.zalo[0][1]).toBe(7);

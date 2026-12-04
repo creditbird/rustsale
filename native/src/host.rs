@@ -195,7 +195,7 @@ async fn pump(mut requests: mpsc::UnboundedReceiver<Request>) {
     }
 }
 
-/// Ports with no NSH 0.6.1 service behind them, by name.
+/// Ports with no NSH 0.8.1 service behind them, by name.
 fn noop_ports() -> Vec<String> {
     // Every port has a real NSH service or a TSX bridge; the updater serves
     // only while a TSX listener (`onUpdaterRequest`) is registered, and the

@@ -4,10 +4,10 @@ Ngày đo: 2026-11-22. Máy: Linux (CachyOS), X server phần mềm không có c
 Dữ liệu: bản sao chỉ-đọc `~/.local/share/com.rustsale.crm.v3-dev/rustsale.db` (342 MB; 4.607 khách; hội thoại dài nhất 31.983 tin).
 Không mở thư mục dữ liệu thật, không đăng nhập Zalo/WhatsApp.
 
-## 1. Phiên bản NSH: 0.6.1
+## 1. Phiên bản NSH: 0.8.1 (đo ở mục này và các mục sau là trên 0.6.1)
 
-- 0.6.1 là bản ổn định mới nhất của 0.6.x, trùng tag của skill `nsh`/`nsh-design-guides` đã nạp (`.agents/skills`, thay bằng bản v0.6.1).
-- `nsh-core` và `nsh-base` 0.6.1 có trên crates.io; build mixed (TSX + crate Rust `#[native_module]`) chạy thật.
+- Từ #86 (04/12/2026) v3 chạy trên NSH 0.8.1, trùng tag của skill `nsh`/`nsh-design-guides` trong `.agents/skills`. Các số đo bên dưới do 22 đến 24/11 trên 0.6.1 và chưa đo lại.
+- `nsh-core` và `nsh-base` ghim `=0.8.1` trong `native/Cargo.toml`; build mixed (TSX + crate Rust `#[native_module]`) chạy thật.
 - CLI đang cài cũ hơn (0.4) không có đủ lệnh mixed; đã dùng CLI cập nhật để chạy `check`, `test`, `run`.
 - Framework còn ở 0.x và đổi nhanh: khóa phiên bản trong `native/Cargo.toml` và đọc https://nsh.dev/docs trước khi nâng.
 
@@ -130,7 +130,7 @@ Cuộn bảng p95 đạt mục tiêu (< 16,7 ms) trên cả hai host, và p95 GT
 
 ```
 cd bench
-CARGO_TARGET_DIR=/home/arch/Project/test/.target-rustsale-v3 nsh test perf.test.tsx          # headless: sort, mở và cuộn hội thoại
+CARGO_TARGET_DIR=/home/arch/Project/test/.target-rustsale-v3 nsh test -j 1 perf.test.tsx          # headless: sort, mở và cuộn hội thoại
 CARGO_TARGET_DIR=... nsh test --target gpui screens.test.tsx                                # chụp ảnh (docs/v3/screens)
 cd ../native && cargo test --release -- --include-ignored --nocapture                       # số Rust
 ```
@@ -156,5 +156,5 @@ nsh writes the GPUI host's own workspace and lockfile under `native/.nsh/rust/gp
 requirements (not from `native/Cargo.lock`); `cfg(any())` is false on every target, so the two crates are resolved but
 never compiled or linked into the app. Checked: the host builds (9 min cold), connects and draws its first frame.
 
-To drop the pin: delete that table once an `nsh-platform-gpui` release fixes the call for gpui-fast 0.1.19, then delete
+Historical: the pin was removed in #86 (NSH 0.8.1 asks for `gpui-fast ^0.1.19`). To drop the pin: delete that table once an `nsh-platform-gpui` release fixes the call for gpui-fast 0.1.19, then delete
 `native/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.

@@ -1,4 +1,4 @@
-//! The core's ports on NSH 0.6.1.
+//! The core's ports on NSH 0.8.1.
 //!
 //! NSH's platform services (notifications, dialogs, tray, window, launch at
 //! login, open URL) answer only on the engine thread, in the reactive
@@ -7,8 +7,8 @@
 //! a task on the engine thread (see [`crate::host`]), and blocking ports wait
 //! for the answer. The pump is the only code that touches NSH services.
 //!
-//! The updater has no Rust-callable face in NSH 0.6.1: `nsh/updater` exists
-//! for TSX only. The updater port therefore asks TSX, which calls
+//! This bridge still reaches the updater only through TSX (`nsh/updater`; NSH 0.8.1
+//! also has `nsh_core::runtime::prompt_for_update` for Rust, not used here). The updater port therefore asks TSX, which calls
 //! `checkForUpdate`, `downloadUpdate` and `installAndRestart` of
 //! `nsh/updater` (the API of the packaged native build) and answers back;
 //! without a listener it reports `Unsupported`.

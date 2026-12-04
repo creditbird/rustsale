@@ -18,7 +18,7 @@ is preserved alongside this file.
 
 ## Why `.cargo/config.toml` is also used
 
-`nsh 0.6.1` generates its own host Cargo workspaces under `.nsh/rust/Cargo.toml`
+`nsh` (0.6.1; kept for 0.8.1 until checked again) generates its own host Cargo workspaces under `.nsh/rust/Cargo.toml`
 without forwarding `[patch.crates-io]` from `native/Cargo.toml`. Placing
 `[patch.crates-io]` in `.cargo/config.toml` at the repository root ensures Cargo
 applies the patch consistently across the root workspace, `native/`, and all

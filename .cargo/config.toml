@@ -1,4 +1,4 @@
-# RUSTSEC-2026-0459: nsh 0.6.1 generates its own Cargo workspace under `.nsh/rust/Cargo.toml`
+# RUSTSEC-2026-0459: nsh (0.6.1 and, until checked again, 0.8.1) generates its own Cargo workspace under `.nsh/rust/Cargo.toml`
 # without forwarding `[patch.crates-io]` from `native/Cargo.toml`. Placing `[patch.crates-io]`
 # here lets Cargo automatically apply the vendored patch across the root workspace, `native/`,
 # and all `nsh`-generated host workspaces using a path relative to the repository root.

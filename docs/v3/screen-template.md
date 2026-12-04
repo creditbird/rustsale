@@ -1,4 +1,4 @@
-# Port một màn Svelte sang TSX (NSH 0.6.1)
+# Port một màn Svelte sang TSX (NSH 0.8.1)
 
 Mẫu thật để copy: `app/screens/TemplatesScreen.tsx` (danh sách + form + dialog + xác nhận xóa),
 `app/screens/LeadsScreen.tsx` (bảng lớn, lọc/sắp xếp ở Rust), `app/screens/ConversationScreen.tsx` (danh sách ảo).
@@ -59,7 +59,7 @@ Không `unwrap`/`expect`; lỗi đi qua `thiserror` (`native/src/error.rs`). L�
 3. Tạo `app/screens/<Ten>Screen.tsx` theo `TemplatesScreen.tsx`.
 4. Thêm vào `pick()` trong `app/Shell.tsx`.
 5. Viết test headless `app/<Ten>.test.tsx` (mở màn, bấm, nhập, kiểm tra chữ trên màn hình).
-6. Chạy: `nsh check`, `nsh test`; nếu đụng Rust: `cargo clippy --all-targets -- -D warnings` và `cargo test` trong `native/`.
+6. Chạy: `nsh check`, `nsh test -j 1` (NSH 0.8 chạy song song các file test theo số lõi; các test dùng chung một `Host.start`/`Demo.prepare`, nên phải `-j 1`); nếu đụng Rust: `cargo clippy --all-targets -- -D warnings` và `cargo test` trong `native/`.
 7. Chụp ảnh thật: `(cd bench && nsh test --target gpui screens.test.tsx)` (xem `bench/screens.test.tsx`).
    Test headless qua chưa có nghĩa là giao diện đẹp; phải nhìn ảnh.
 
