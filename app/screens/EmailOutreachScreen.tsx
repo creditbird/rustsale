@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Templates } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -31,10 +31,12 @@ interface EmailTemplate {
 export function EmailOutreachScreen() {
   const smtp = signal<SmtpAccount[]>([]);
   const smtpReady = signal(false);
+  const smtpFailed = signal(false);
   const chosenSmtp = signal<number | null>(null);
 
   const templates = signal<EmailTemplate[]>([]);
   const templatesReady = signal(false);
+  const templatesFailed = signal(false);
   const chosenTemplate = signal<number | null>(null);
   const editing = signal<number | "new" | null>(null);
   const formName = signal("");
@@ -57,14 +59,17 @@ export function EmailOutreachScreen() {
       const rows = ((await Templates.smtpAccounts()) as SmtpAccount[])
         .filter((row) => typeof row.id === "number");
       smtp.set(rows);
-      smtpReady.set(true);
+      smtpFailed.set(false);
       const current = chosenSmtp();
       if (rows.length > 0 && (current === null || !rows.some((row) => row.id === current))) {
         chosenSmtp.set(rows[0].id);
       }
       if (rows.length === 0) chosenSmtp.set(null);
     } catch (e) {
+      smtpFailed.set(true);
       report(e, { retry: () => { void loadSmtp(); } });
+    } finally {
+      smtpReady.set(true);
     }
   };
   const loadTemplates = async () => {
@@ -73,14 +78,17 @@ export function EmailOutreachScreen() {
       const rows = ((await Templates.emailTemplates()) as EmailTemplate[])
         .filter((row) => typeof row.id === "number");
       templates.set(rows);
-      templatesReady.set(true);
+      templatesFailed.set(false);
       const current = chosenTemplate();
       if (rows.length > 0 && (current === null || !rows.some((row) => row.id === current))) {
         chosenTemplate.set(rows[0].id);
       }
       if (rows.length === 0) chosenTemplate.set(null);
     } catch (e) {
+      templatesFailed.set(true);
       report(e, { retry: () => { void loadTemplates(); } });
+    } finally {
+      templatesReady.set(true);
     }
   };
 
@@ -181,27 +189,34 @@ export function EmailOutreachScreen() {
 
   return (
     <View class="flex-1 flex-row">
-      <View class="w-[400px] gap-3 border-r border-edge p-4">
+      <View class="w-[400px] shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
         <View class="gap-0.5">
-          <Text class="text-[17px] font-semibold text-ink">Email Outreach</Text>
+          <Text class="text-[20px] font-semibold text-ink">Email Outreach</Text>
           <Text class="text-xs text-ink-secondary">Chọn tài khoản gửi, mẫu email và lead rồi chạy chiến dịch.</Text>
         </View>
 
-        <Scroll class="flex-1">
-          <View class="gap-3">
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-4">
+            <View class="gap-2">
               <Text class="text-xs font-medium text-ink-secondary">Tài khoản SMTP</Text>
-              <If when={!smtpReady()}><Skeleton /></If>
-              <If when={smtpReady() && smtp().length === 0}>
+              <If when={!smtpReady()}><Skeleton class="h-10 w-full" /></If>
+              <If when={smtpReady() && smtpFailed() && smtp().length === 0}>
+                <View testID="email-smtp-error" class="flex-row items-center gap-2 rounded-[8px] bg-danger/10 p-3">
+                  <Text class="min-w-0 flex-1 text-xs text-danger">Chưa tải được tài khoản SMTP.</Text>
+                  <Button label="Thử lại" size="sm" onPress={() => { void loadSmtp(); }} />
+                </View>
+              </If>
+              <If when={smtpReady() && !smtpFailed() && smtp().length === 0}>
                 <Text testID="email-smtp-empty" class="text-[13px] text-ink-secondary">
                   Chưa có tài khoản SMTP. Vào Cài đặt để thêm tài khoản gửi.
                 </Text>
               </If>
               <Each of={smtp()} key={(account) => String(account.id)}>
                 {(account) => (
-                  <Base testID={`email-smtp-${account().id}`} onPress={() => chosenSmtp.set(account().id)}
-                    class={`flex-row items-center gap-2 rounded-[8px] border px-2 py-1.5 ${chosenSmtp() === account().id ? "border-ink bg-ink/8" : "border-edge bg-app"}`}>
-                    <View class="flex-1 gap-0.5">
+                  <Base testID={`email-smtp-${account().id}`} accessibilityLabel={account().name}
+                    selected={chosenSmtp() === account().id} onPress={() => chosenSmtp.set(account().id)}
+                    class={`flex-row items-center gap-2 px-3 py-2 ${ROW}`}>
+                    <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="truncate text-[13px] text-ink">{account().name}</Text>
                       <Text class="truncate text-xs text-ink-secondary">
                         {`${account().host}:${account().port} · ${account().from_email || "—"}`}
@@ -213,21 +228,29 @@ export function EmailOutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+            <View class="gap-2">
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-ink-secondary">Mẫu email</Text>
-                <Button testID="email-tpl-add" label="Thêm mẫu" size="sm" variant="primary" onPress={openCreate} />
+                <Button testID="email-tpl-add" label="Thêm mẫu" icon="plus" size="sm" onPress={openCreate} />
               </View>
-              <If when={!templatesReady()}><Skeleton /></If>
-              <If when={templatesReady() && templates().length === 0}>
-                <EmptyState title="Chưa có mẫu email" hint="Bấm “Thêm mẫu” để tạo mẫu đầu tiên." />
+              <If when={!templatesReady()}><Skeleton class="h-10 w-full" /></If>
+              <If when={templatesReady() && templatesFailed() && templates().length === 0}>
+                <View testID="email-tpl-error" class="flex-row items-center gap-2 rounded-[8px] bg-danger/10 p-3">
+                  <Text class="min-w-0 flex-1 text-xs text-danger">Chưa tải được mẫu email.</Text>
+                  <Button label="Thử lại" size="sm" onPress={() => { void loadTemplates(); }} />
+                </View>
+              </If>
+              <If when={templatesReady() && !templatesFailed() && templates().length === 0}>
+                <EmptyState icon="inbox" title="Chưa có mẫu email" hint="Bấm “Thêm mẫu” để tạo mẫu đầu tiên." />
               </If>
               <Each of={templates()} key={(template) => String(template.id)}>
                 {(template) => (
                   <View class="flex-row items-center gap-1">
-                    <Button testID={`email-tpl-${template().id}`} label={template().name} size="sm"
-                      variant={chosenTemplate() === template().id ? "primary" : "secondary"}
-                      onPress={() => chosenTemplate.set(template().id)} />
+                    <View class="min-w-0 flex-1 flex-row">
+                      <Chip testID={`email-tpl-${template().id}`} label={template().name}
+                        selected={chosenTemplate() === template().id}
+                        onPress={() => chosenTemplate.set(template().id)} />
+                    </View>
                     <Button testID={`email-tpl-edit-${template().id}`} label="Sửa" size="sm" variant="ghost"
                       onPress={() => openEdit(template())} />
                     <Button testID={`email-tpl-del-${template().id}`} label="Xoá" size="sm" variant="ghost"
@@ -239,7 +262,7 @@ export function EmailOutreachScreen() {
           </View>
         </Scroll>
 
-        <View class="gap-2">
+        <View class="gap-2 border-t-[0.5px] border-edge pt-3">
           <If when={runError() !== null}>
             <Text testID="email-run-error" class="text-[13px] text-danger">{runError() ?? ""}</Text>
           </If>
@@ -258,14 +281,15 @@ export function EmailOutreachScreen() {
         </View>
       </View>
 
-      <View class="flex-1 gap-3 p-5">
+      <View class="min-w-0 flex-1 gap-3 p-6">
         <Text class="text-[20px] font-semibold text-ink">Chọn lead nhận email</Text>
         <OutreachLeads pick={pick} prefix="email" zalo={false} templates={templates()} />
       </View>
 
       <Modal open={editing() !== null} title={editing() === "new" ? "Thêm mẫu email" : "Sửa mẫu email"}
-        onClose={() => editing.set(null)}>
-        <View class="gap-3">
+        onClose={() => editing.set(null)}
+        class="m-auto max-h-full w-[520px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+        <View class="min-h-0 flex-1 gap-3">
           <Input testID="email-tpl-name" value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
           <Input testID="email-tpl-subject" value={formSubject()} placeholder="Tiêu đề email" onValue={(v) => formSubject.set(v)} />
           <Input testID="email-tpl-body" value={formBody()} placeholder="Nội dung email" onValue={(v) => formBody.set(v)} />
@@ -284,7 +308,7 @@ export function EmailOutreachScreen() {
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="email-tpl-confirm-del" label="Xoá" variant="destructive" disabled={deleting()}
               onPress={() => { void confirmRemove(); }} />
           </View>
