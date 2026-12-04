@@ -25,7 +25,7 @@ export function Tabs(props: TabsProps) {
     <BaseTabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class={pill ? "flex-row self-start gap-1 rounded-[8px] bg-ink/6 p-1" : "flex-row gap-4 border-b border-edge"}
+      class={pill ? "flex-row self-start gap-1 rounded-[8px] bg-ink/6 p-1" : "flex-row gap-4 border-b-[0.5px] border-edge"}
       indicatorClass={pill ? "inset-y-1 rounded-[6px] bg-app" : "bottom-0 h-0.5 bg-ink"}
     >
       <Each of={props.items} key={(t) => t.id}>

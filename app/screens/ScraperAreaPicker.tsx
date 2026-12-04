@@ -1,7 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMapsMore } from "rustsale/native";
-import { Button, EmptyState, Input, Modal } from "../ui";
+import { Button, EmptyState, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
 
@@ -146,24 +146,19 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
     props.onPick(presetBbox(p), name);
   };
 
-  const tabButton = (id: Tab, label: string) => (
-    <Base
-      testID={`area-tab-${id}`}
-      accessibilityLabel={label}
-      onPress={() => tab.set(id)}
-      class={`rounded-full border px-3 py-1 ${tab() === id ? "border-ink bg-ink" : "border-edge bg-card"}`}
-    >
-      <Text class={`text-[13px] ${tab() === id ? "text-app" : "text-ink"}`}>{label}</Text>
-    </Base>
-  );
-
   return (
-    <Modal open={props.open} title="Chọn vùng quét" onClose={props.onClose} class="m-auto w-[560px] max-w-full rounded-[8px] border border-edge bg-menu p-5">
+    <Modal open={props.open} title="Chọn vùng quét" onClose={props.onClose} class="m-auto max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
       <View class="gap-3">
-        <View class="flex-row gap-2">
-          {tabButton("province", "Tỉnh/thành Việt Nam")}
-          {tabButton("area", "Khu vực hành chính")}
-        </View>
+        <Tabs
+          kind="pill"
+          label="Cách chọn vùng"
+          value={tab()}
+          onValue={(id) => tab.set(id as Tab)}
+          items={[
+            { id: "province", label: "Tỉnh/thành Việt Nam", testID: "area-tab-province" },
+            { id: "area", label: "Khu vực hành chính", testID: "area-tab-area" },
+          ]}
+        />
 
         <If when={tab() === "province"}>
           <View class="gap-2">
@@ -171,7 +166,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
             <View class="h-[300px]">
               <List testID="province-list" each={provinceNames()} keyExtractor={(n) => n} estimatedItemSize={40} class="flex-1">
                 {(n) => (
-                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class="border-b border-edge px-3 py-2.5 hover:bg-ink/6">
+                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class={`border-b-[0.5px] border-edge px-3 py-2.5 ${ROW}`}>
                     <Text class="text-[13px] text-ink">{n()}</Text>
                   </Base>
                 )}
@@ -187,7 +182,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                 <Input testID="country-search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
                 <Each of={visibleCountries()} key={(c) => c.code}>
                   {(c) => (
-                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class="rounded-[8px] border border-edge px-3 py-2 hover:bg-ink/6">
+                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class={`border border-edge px-3 py-2 ${ROW}`}>
                       <Text class="text-[13px] text-ink">{`${c().name} (${c().code})`}</Text>
                     </Base>
                   )}
@@ -204,7 +199,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                   </View>
 
                   <If when={status() !== null && status()?.state !== "ready"}>
-                    <View class="gap-2 rounded-[8px] border border-edge p-3">
+                    <View class="gap-2 rounded-[8px] bg-inset p-3">
                       <Text testID="area-not-loaded" class="text-[13px] text-ink-secondary">
                         {status()?.state === "failed"
                           ? `Lần nạp trước bị lỗi: ${status()?.last_error ?? "không rõ"}`
@@ -227,8 +222,8 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                       <View class="h-[260px]">
                         <List testID="area-list" each={areas()} keyExtractor={(a) => String(a.geoname_id)} estimatedItemSize={52} class="flex-1">
                           {(a) => (
-                            <View class="flex-row items-center gap-2 border-b border-edge px-3 py-2">
-                              <View class="flex-1">
+                            <View class="flex-row items-center gap-2 border-b-[0.5px] border-edge px-3 py-2">
+                              <View class="min-w-0 flex-1">
                                 <Text class="truncate text-[13px] font-medium text-ink">{a().name}</Text>
                                 <Text class="truncate text-xs text-ink-secondary">{a().canonical_path}</Text>
                               </View>

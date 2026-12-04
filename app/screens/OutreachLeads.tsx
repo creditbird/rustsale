@@ -1,6 +1,6 @@
 import { List, Text, View } from "nsh";
 import { Button as Base, Select } from "nsh/base";
-import { Badge, Button, EmptyState, Input, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, ROW } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { SEGMENTATIONS, type OutreachPicker, type Segmentation } from "../stores/outreach";
 
@@ -67,9 +67,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         <If when={props.showSegmentation ?? true}>
           <Each of={SEGMENTATIONS} key={(s) => s.key}>
             {(s) => (
-              <Button testID={t(`seg-${s().key}`)} label={s().label} size="sm"
-                variant={p.segmentation() === s().key ? "primary" : "secondary"}
-                onPress={() => chooseSegmentation(s().key)} />
+              <Chip testID={t(`seg-${s().key}`)} label={s().label} selected={p.segmentation() === s().key} onPress={() => chooseSegmentation(s().key)} />
             )}
           </Each>
         </If>
@@ -95,13 +93,10 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           </View>
         </If>
         <If when={props.zalo}>
-          <Button testID={t("filter-verified")} label="Có Zalo" size="sm"
-            variant={p.verifiedZalo() ? "primary" : "secondary"} onPress={p.toggleVerified} />
-          <Button testID={t("filter-unreached")} label="Chưa nhắn" size="sm"
-            variant={p.unreached() ? "primary" : "secondary"} onPress={p.toggleUnreached} />
+          <Chip testID={t("filter-verified")} label="Có Zalo" selected={p.verifiedZalo()} onPress={p.toggleVerified} />
+          <Chip testID={t("filter-unreached")} label="Chưa nhắn" selected={p.unreached()} onPress={p.toggleUnreached} />
         </If>
-        <Button testID={t("filter-mobile")} label="Số di động" size="sm"
-          variant={p.mobileOnly() ? "primary" : "secondary"} onPress={p.toggleMobile} />
+        <Chip testID={t("filter-mobile")} label="Số di động" selected={p.mobileOnly()} onPress={p.toggleMobile} />
       </View>
 
       <View class="flex-row items-center justify-between">
@@ -114,8 +109,8 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         </Text>
       </View>
 
-      <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
-        <View class="flex-row border-b border-edge bg-ink/8 px-3 py-2">
+      <View class={`min-h-0 flex-1 overflow-hidden ${CARD}`}>
+        <View class="flex-row border-b-[0.5px] border-edge bg-inset px-3 py-2">
           <View class="w-6" />
           <Each of={COLUMNS} key={(c) => c.label}>
             {(c) => (
@@ -125,7 +120,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
             )}
           </Each>
         </View>
-        <View class="border-b border-edge px-3 py-1.5">
+        <View class="border-b-[0.5px] border-edge px-3 py-1.5">
           <Text testID={t("page-caption")} class="text-xs text-ink-secondary">
             {!p.list.ready() && !p.failed()
               ? "Đang mở dữ liệu…"
@@ -135,16 +130,19 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           </Text>
         </View>
         <If when={!p.list.ready() && !p.failed()}>
-          <View class="gap-2 p-3"><Skeleton /><Skeleton /></View>
+          <LoadingState rows={4} />
+        </If>
+        <If when={p.failed() && !p.list.ready()}>
+          <ErrorState message="Chưa tải được danh sách lead. Thử lại." onRetry={() => { void p.list.reload(); }} />
         </If>
         <If when={p.list.ready() && p.list.total() === 0}>
-          <EmptyState title="Không có lead phù hợp" hint="Thử bỏ bớt bộ lọc hoặc đổi từ khoá." />
+          <EmptyState icon="search" title="Không có lead phù hợp" hint="Thử bỏ bớt bộ lọc hoặc đổi từ khoá." />
         </If>
         <List testID={t("list")} each={p.list.items()} keyExtractor={(lead) => String(lead.id)}
-          estimatedItemSize={40} onLoadMore={p.more} class="flex-1">
+          estimatedItemSize={40} onLoadMore={p.more} class="min-h-0 flex-1">
           {(row) => (
             <Base testID={t(`row-${row().id}`)} onPress={() => p.toggle(row().id)}
-              class={`flex-row items-center border-b border-edge px-3 py-2 hover:bg-ink/6 ${p.isChosen(row().id) ? "bg-ink/8" : ""}`}>
+              selected={p.isChosen(row().id)} class={`flex-row items-center border-b-[0.5px] border-edge px-3 py-2 ${ROW}`}>
               <View class="w-6">
                 <Text class={`text-[13px] ${p.isChosen(row().id) ? "text-ink" : "text-ink-secondary"}`}>
                   {p.isChosen(row().id) ? "✓" : "○"}
@@ -160,7 +158,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           )}
         </List>
         <If when={p.hasMore()}>
-          <View class="border-t border-edge p-2">
+          <View class="border-t-[0.5px] border-edge p-2">
             <Button testID={t("more")} label="Xem thêm" size="sm" variant="ghost" onPress={p.more} />
           </View>
         </If>

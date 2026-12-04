@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Zalo } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -253,16 +253,16 @@ export function OutreachScreen() {
   void loadTemplates();
 
   return (
-    <View class="flex-1 flex-row">
-      <View class="w-[400px] gap-3 border-r border-edge p-4">
+    <View class="min-h-0 flex-1 flex-row">
+      <View class="w-[400px] shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
         <View class="gap-0.5">
-          <Text class="text-[17px] font-semibold text-ink">Zalo Outreach</Text>
+          <Text class="text-[20px] font-semibold text-ink">Zalo Outreach</Text>
           <Text class="text-xs text-ink-secondary">Chọn tài khoản, mẫu tin và lead rồi chạy chiến dịch.</Text>
         </View>
 
-        <Scroll class="flex-1">
+        <Scroll class="min-h-0 flex-1">
           <View class="gap-3">
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
               <If when={!accountsReady()}><Skeleton /></If>
               <If when={accountsReady() && accounts().length === 0}>
@@ -273,8 +273,9 @@ export function OutreachScreen() {
               <Each of={accounts()} key={(account) => account.account_key}>
                 {(account) => (
                   <Base testID={`zalo-account-${account().account_key}`} onPress={() => toggleAccount(account().account_key)}
-                    class={`flex-row items-center gap-2 rounded-[8px] border px-2 py-1.5 ${chosenAccounts().includes(account().account_key) ? "border-ink bg-ink/8" : "border-edge bg-app"}`}>
-                    <Text class="truncate flex-1 text-[13px] text-ink">{accountLabel(account())}</Text>
+                    selected={chosenAccounts().includes(account().account_key)}
+                    class={`flex-row items-center gap-2 px-2 py-1.5 ${ROW}`}>
+                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{accountLabel(account())}</Text>
                     <Badge label={runtimeLabel(account().runtime_status)}
                       tone={account().runtime_status === "connected" ? "success" : "neutral"} />
                   </Base>
@@ -282,10 +283,10 @@ export function OutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-ink-secondary">Mẫu tin</Text>
-                <Button testID="zalo-tpl-add" label="Thêm mẫu" size="sm" variant="primary" onPress={openCreate} />
+                <Button testID="zalo-tpl-add" label="Thêm mẫu" size="sm" icon="plus" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton /></If>
               <If when={templatesReady() && templates().length === 0}>
@@ -294,9 +295,7 @@ export function OutreachScreen() {
               <Each of={templates()} key={(template) => String(template.id)}>
                 {(template) => (
                   <View class="flex-row items-center gap-1">
-                    <Button testID={`zalo-tpl-${template().id}`} label={template().name} size="sm"
-                      variant={chosenTemplate() === template().id ? "primary" : "secondary"}
-                      onPress={() => chosenTemplate.set(template().id)} />
+                    <View class="min-w-0 flex-1 flex-row"><Chip testID={`zalo-tpl-${template().id}`} label={template().name} selected={chosenTemplate() === template().id} onPress={() => chosenTemplate.set(template().id)} /></View>
                     <Button testID={`zalo-tpl-edit-${template().id}`} label="Sửa" size="sm" variant="ghost"
                       onPress={() => openEdit(template())} />
                     <Button testID={`zalo-tpl-del-${template().id}`} label="Xoá" size="sm" variant="ghost"
@@ -306,16 +305,14 @@ export function OutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Nhịp gửi</Text>
               <View class="flex-row items-center gap-2">
                 <Text class="text-[13px] text-ink">Delay giữa tin (giây)</Text>
                 <View class="w-20"><Input testID="zalo-delay" value={interDelay()} onValue={(v) => interDelay.set(v)} /></View>
               </View>
               <View class="flex-row items-center gap-2">
-                <Button testID="zalo-burst-toggle" label={burstEnabled() ? "Giới hạn đợt: bật" : "Giới hạn đợt: tắt"}
-                  size="sm" variant={burstEnabled() ? "primary" : "secondary"}
-                  onPress={() => burstEnabled.set(!burstEnabled())} />
+                <Chip testID="zalo-burst-toggle" label={burstEnabled() ? "Giới hạn đợt: bật" : "Giới hạn đợt: tắt"} selected={burstEnabled()} onPress={() => burstEnabled.set(!burstEnabled())} />
               </View>
               <If when={burstEnabled()}>
                 <View class="flex-row items-center gap-2">
@@ -348,7 +345,7 @@ export function OutreachScreen() {
         </View>
       </View>
 
-      <View class="flex-1 gap-3 p-5">
+      <View class="min-h-0 min-w-0 flex-1 gap-3 bg-app p-5">
         <Text class="text-[20px] font-semibold text-ink">Chọn lead nhận tin</Text>
         <OutreachLeads pick={pick} prefix="zalo" zalo={true} templates={templates()} />
       </View>
