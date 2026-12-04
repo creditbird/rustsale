@@ -20,6 +20,8 @@ RustSale Desktop provides secure Facebook Page & Messenger connectivity without 
      - `scope`: `pages_show_list,pages_read_engagement,pages_manage_posts,pages_messaging`
 3. **Callback & State Verification**:
    - When the authorization response is received, the client strictly validates that `state` matches the session nonce to prevent cross-site request forgery (CSRF) and injection attacks. Callbacks lacking `state` or with mismatched nonces are rejected fail-closed.
+4. **Short-Lived Token Exchange (Runtime Secret Only)**:
+   - Without `FACEBOOK_APP_SECRET` / `META_APP_SECRET` (or `APP_SECRET` / `VITE_FACEBOOK_APP_SECRET`) set at runtime, a pasted short-lived token is not exchanged for a long-lived one and the app continues with the provided token as-is.
 
 ---
 
