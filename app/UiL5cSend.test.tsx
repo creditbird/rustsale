@@ -191,10 +191,10 @@ test("one Zalo message is queued with the chosen account and template, then logg
     await app.waitUntil(() => has(app, "Zalo Một"));
     await app.press("id:send-zalo-confirm");
     // The send stays parked until released, so the busy label is observable without a timing race.
-    await app.waitUntil(() => has(app, "Đang gửi…"));
-    await eventually(async () => state.zalo.length === 1);
+    // `app.waitUntil` drives the app (a plain timer poll does not), so the stubbed send is delivered first.
+    await app.waitUntil(() => state.zalo.length === 1 && has(app, "Đang gửi…"), { timeout: 8000 });
     releaseZalo();
-    await app.waitFor("id:send-zalo-confirm", { state: "gone" });
+    await app.waitFor("id:send-zalo-confirm", { state: "gone", timeout: 8000 });
 
     expect(state.zalo[0][0]).toEqual(["acc-z"]);
     expect(state.zalo[0][1]).toBe(7);

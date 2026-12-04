@@ -568,12 +568,18 @@ test("submit prevents double-click and surfaces core/API errors for post and pag
   // busy state is observable without racing a timer.
   await app.type("id:fb-post-message", `Chặn bấm lặp ${stamp}`);
   await app.press("id:fb-post-submit");
-  await app.waitUntil(() => has(app, "Đang gửi…"));
-  await app.press("id:fb-post-submit").catch(() => undefined);
+  // The app runs only while a step or wait drives it: wait with `app.waitUntil` (not a plain timer poll), so the
+  // stubbed call is delivered and the busy label is drawn before the gate is touched.
+  await app.waitUntil(() => state.scheduleCalls.length === 1 && has(app, "Đang gửi…"), { timeout: 8000 });
+  // A second press while the first is parked: never let this step wait on the parked request.
+  await Promise.race([
+    app.press("id:fb-post-submit").catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ]);
   expect(state.scheduleCalls.length).toBe(1);
   expect(state.publishCalls.length).toBe(0);
   releaseSchedule();
-  await eventually(async () => state.publishCalls.length === 1);
+  await app.waitUntil(() => state.publishCalls.length === 1, { timeout: 8000 });
   await app.waitFor("id:fb-post-success");
   await app.waitUntil(() => !has(app, "Đang gửi…"));
   expect(state.scheduleCalls.length).toBe(1);
