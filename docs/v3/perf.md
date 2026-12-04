@@ -130,7 +130,7 @@ Cuộn bảng p95 đạt mục tiêu (< 16,7 ms) trên cả hai host, và p95 GT
 
 ```
 cd bench
-CARGO_TARGET_DIR=/home/arch/Project/test/.target-rustsale-v3 nsh test perf.test.tsx          # headless: sort, mở và cuộn hội thoại
+CARGO_TARGET_DIR=/home/arch/Project/test/.target-rustsale-v3 nsh test -j 1 perf.test.tsx          # headless: sort, mở và cuộn hội thoại
 CARGO_TARGET_DIR=... nsh test --target gpui screens.test.tsx                                # chụp ảnh (docs/v3/screens)
 cd ../native && cargo test --release -- --include-ignored --nocapture                       # số Rust
 ```

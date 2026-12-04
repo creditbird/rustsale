@@ -48,7 +48,15 @@ test("the newest message is at the bottom, the oldest is not on screen", async (
   const app = await openConversation();
   await app.press("id:inbox-lead:1");
   await app.waitUntil(() => has(app, "báo giá lô 29"), { timeout: 8000 });
-  expect(has(app, "lô hàng số 0 ạ")).toBe(false);
+  // NSH 0.8.1: `texts()` lists the content of a scroll view or list the user can scroll (scrolling brings it in), so the
+  // oldest row is in `texts()` even when it is above the viewport. "Not on screen" is now where layout puts it: the list
+  // opens at its end, so the oldest message lies wholly above the list's visible area.
+  const list = app.layout("id:chat-list");
+  const oldest = app.layout("text:lô hàng số 0 ạ");
+  if (!list || !oldest) throw new Error("the chat list and its oldest message must both be laid out");
+  const overlaps = oldest.y < list.y + list.height && oldest.y + oldest.height > list.y;
+  expect(overlaps).toBe(false);
+  expect(oldest.y + oldest.height <= list.y).toBe(true);
 });
 
 test("a sticker and a photo show a label, not an empty bubble", async () => {

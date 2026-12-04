@@ -18,9 +18,9 @@ A newer push to the same branch cancels the older run. No secrets are used. `RUS
 | Job | Commands |
 |---|---|
 | `core` | `cargo fmt -p rustsale-core --check`, `cargo clippy -p rustsale-core --all-targets -- -D warnings`, `cargo test -p rustsale-core --lib` |
-| `native` | in `native/`: `cargo clippy --all-targets -- -D warnings`, `cargo test`; also checks `gpui-fast =0.1.17` is still pinned in `native/Cargo.toml` |
-| `native-tests` | in `native/` (no demo data): `nsh test` of `native/*.test.tsx`; the last 15 log lines go to the run Summary |
-| `app` | in `app/` with `RUSTSALE_DEMO=1`: `nsh check`, `nsh test` |
+| `native` | in `native/`: `cargo clippy --all-targets -- -D warnings`, `cargo test`; also checks `nsh-core`/`nsh-base` are pinned (`=0.8.1`) to the workflow's `NSH_VERSION` |
+| `native-tests` | in `native/` (no demo data): `nsh test -j 1` of `native/*.test.tsx`; the last 15 log lines go to the run Summary |
+| `app` | in `app/` with `RUSTSALE_DEMO=1`: `nsh check`, `nsh test -j 1` |
 | `gate summary` | table of the four results and their durations (Summary page of the run); fails if any gate failed |
 
 Toolchain: Rust 1.98.1 (same as the .deb container), nsh v0.8.1. Cargo caches (`Swatinem/rust-cache`) and the nsh

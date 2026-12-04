@@ -150,7 +150,9 @@ jobs:
         run: nsh check
       - name: nsh test
         working-directory: app
-        run: nsh test
+        # -j 1: NSH 0.8 runs the test files in parallel (-j <cores>) inside one process, but the screens' tests share
+        # one Host.start(dir) / Demo.prepare(dir) singleton and one demo database. One file at a time keeps them apart.
+        run: nsh test -j 1
 
   # ---- native-tests: `nsh test` of native/*.test.tsx against the real native module (no demo data) ----
   # Separate from `app` (no RUSTSALE_DEMO) so a failure here names the native tests, and so it runs in parallel.
@@ -204,7 +206,7 @@ jobs:
         working-directory: native
         run: |
           set -o pipefail
-          nsh test 2>&1 | tee "$RUNNER_TEMP/native-nsh-test.log"
+          nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/native-nsh-test.log"
       - name: nsh test (native) result lines
         if: always()
         run: |
