@@ -1,7 +1,7 @@
 import { List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMaps, GoogleMapsMore, Host } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Skeleton } from "../ui";
+import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
@@ -98,6 +98,7 @@ export function ScraperScreen() {
   let planGeneration = 0;
   const jobs = signal<Job[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const selected = signal<Job | null>(null);
   const runtime = signal<string>("đang kiểm tra…");
 
@@ -114,9 +115,12 @@ export function ScraperScreen() {
     try {
       await startCore();
       jobs.set((await GoogleMaps.listJobs()) as Job[]);
-      ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void refresh(); } });
+    } finally {
+      ready.set(true);
     }
   };
   const checkRuntime = async () => {
@@ -257,17 +261,25 @@ export function ScraperScreen() {
   void checkRuntime();
 
   return (
-    <View class="flex-1 flex-row">
-      <View class="flex-1 gap-4 p-6">
-        <View class="flex-row items-center justify-between">
-          <Text class="text-[20px] font-semibold text-ink">Thu thập Google Maps</Text>
-          <Text testID="runtime-status" class="text-[13px] text-ink-secondary">{`Trình duyệt: ${runtime()}`}</Text>
-        </View>
-        <View class="gap-2 rounded-[8px] border border-edge bg-card p-4">
-          <View class="flex-row gap-2">
-            <Button testID="scraper-mode-keyword" size="sm" variant={mode() === "keyword" ? "primary" : "secondary"} label="Theo từ khoá" onPress={() => mode.set("keyword")} />
-            <Button testID="scraper-mode-grid" size="sm" variant={mode() === "grid" ? "primary" : "secondary"} label="Quét theo lưới" onPress={() => { mode.set("grid"); void replan(); }} />
-          </View>
+    <View class="min-h-0 flex-1 flex-row">
+      <View class="min-w-0 flex-1">
+      <PageFrame
+        title="Thu thập Google Maps"
+        subtitle={`Trình duyệt: ${runtime()}`}
+        subtitleTestID="runtime-status"
+      >
+      <View class="min-h-0 flex-1 gap-4 px-6 pb-6">
+        <View class={`gap-3 p-4 ${CARD}`}>
+          <Tabs
+            kind="pill"
+            label="Chế độ thu thập"
+            value={mode()}
+            onValue={(id) => { if (id === "grid") { mode.set("grid"); void replan(); } else mode.set("keyword"); }}
+            items={[
+              { id: "keyword", label: "Theo từ khoá", testID: "scraper-mode-keyword" },
+              { id: "grid", label: "Quét theo lưới", testID: "scraper-mode-grid" },
+            ]}
+          />
           <View class="flex-row items-center gap-2">
             <View class="flex-1"><Input testID="scraper-keyword" value={keyword()} placeholder="Từ khoá (vd: quán cà phê)" onValue={(v) => keyword.set(v)} onSubmit={() => { void create(); }} /></View>
             <View class="flex-1"><Input testID="scraper-location" value={location()} placeholder="Khu vực (vd: Quận 1, TP.HCM)" onValue={(v) => location.set(v)} /></View>
@@ -300,11 +312,12 @@ export function ScraperScreen() {
           </If>
           <If when={formError()}>{(m) => <Text testID="scraper-error" class="text-[13px] text-danger">{m()}</Text>}</If>
         </View>
-        <If when={!ready()}><View class="gap-3"><Skeleton /><Skeleton /></View></If>
-        <If when={ready() && jobs().length === 0}><EmptyState title="Chưa có job nào" hint="Nhập từ khoá rồi bấm “Tạo job”." /></If>
-        <List testID="job-list" each={jobs()} keyExtractor={(j) => j.id} estimatedItemSize={104} class="flex-1">
+        <If when={!ready()}><LoadingState rows={3} /></If>
+        <If when={ready() && failed() && jobs().length === 0}><ErrorState message="Chưa tải được danh sách job. Thử lại." onRetry={() => { void refresh(); }} /></If>
+        <If when={ready() && !failed() && jobs().length === 0}><EmptyState icon="map-pin" title="Chưa có job nào" hint="Nhập từ khoá rồi bấm “Tạo job”." /></If>
+        <List testID="job-list" each={jobs()} keyExtractor={(j) => j.id} estimatedItemSize={104} class="min-h-0 flex-1">
             {(j) => (
-              <View class="mb-2 gap-2 rounded-[8px] border border-edge bg-card p-3">
+              <View class={`mb-2 gap-2 p-3 ${CARD}`}>
                 <View class="flex-row items-center gap-3">
                   <Base testID={`job-${j().id}`} onPress={() => show(j())} class="flex-1 gap-1">
                     <Text class="text-[13px] font-medium text-ink">{`${j().keyword}${j().location ? ` · ${j().location}` : ""}`}</Text>
@@ -339,20 +352,22 @@ export function ScraperScreen() {
             )}
         </List>
       </View>
+      </PageFrame>
+      </View>
       <If when={selected()}>
         {(job) => (
-          <View testID="results-panel" class="w-[380px] border-l border-edge bg-card">
-            <View class="flex-row items-center justify-between border-b border-edge px-4 py-3">
-              <View>
+          <View testID="results-panel" class="w-[380px] shrink-0 border-l-[0.5px] border-edge bg-panel">
+            <View class="flex-row items-center justify-between border-b-[0.5px] border-edge px-4 py-3">
+              <View class="min-w-0 flex-1">
                 <Text class="text-[15px] font-semibold text-ink">Kết quả</Text>
-                <Text testID="results-caption" class="text-xs text-ink-secondary">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
+                <Text testID="results-caption" class="truncate text-xs text-ink-secondary">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
               </View>
               <Button label="Đóng" variant="ghost" size="sm" onPress={() => selected.set(null)} />
             </View>
             <List testID="results-list" each={places.items()} keyExtractor={(p) => p.id} estimatedItemSize={52}
               onLoadMore={() => { void places.more(); }} class="flex-1">
               {(p) => (
-                <View class="gap-0.5 border-b border-edge px-4 py-2.5">
+                <View class="gap-0.5 border-b-[0.5px] border-edge px-4 py-2.5">
                   <Text class="truncate text-[13px] font-medium text-ink">{p().name}</Text>
                   <Text class="truncate text-xs text-ink-secondary">{`${p().phone ?? "Chưa có SĐT"} · ${p().address ?? ""}`}</Text>
                 </View>
