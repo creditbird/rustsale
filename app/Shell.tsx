@@ -1,7 +1,7 @@
 import { Scroll, cleanup, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Host } from "rustsale/native";
-import { Toast } from "./ui";
+import { Icon, ROW, Toast, type IconName } from "./ui";
 import { UpdateModal } from "./components/UpdateModal";
 import { LicenseModal } from "./components/LicenseModal";
 import { NAV, route, type RouteId } from "./stores/nav";
@@ -14,8 +14,7 @@ import {
 import {
   cleanupLicenseTimers,
   licenseConfigured,
-  licenseInitials,
-  licenseUser,
+    licenseUser,
   licenseVerification,
   licenseVerified,
   openLicenseModal,
@@ -37,17 +36,17 @@ import { DashboardScreen } from "./screens/DashboardScreen";
 import { CampaignCenterScreen } from "./screens/CampaignCenterScreen";
 import { FacebookHubScreen } from "./screens/FacebookHubScreen";
 
-function SidebarItem(props: { id: (typeof NAV)[number]["id"]; label: string; glyph: string }) {
+function SidebarItem(props: { id: (typeof NAV)[number]["id"]; label: string; icon: IconName }) {
   return (
     <Base
       testID={`nav-${props.id}`}
       selected={route() === props.id}
       accessibilityLabel={props.label}
       onPress={() => route.set(props.id)}
-      class="group flex-row items-center gap-3 rounded-(--radius) px-3 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent"
+      class={`group h-8 flex-row items-center gap-2.5 px-2.5 ${ROW}`}
     >
-      <Text class="w-4 text-center text-sm text-muted-foreground group-selected:text-sidebar-primary">{props.glyph}</Text>
-      <Text class="truncate text-sm text-sidebar-foreground group-selected:font-medium">{props.label}</Text>
+      <Icon name={props.icon} class="tint-ink-secondary group-selected:tint-ink" />
+      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary group-selected:font-medium group-selected:text-ink">{props.label}</Text>
     </Base>
   );
 }
@@ -123,54 +122,47 @@ export function Shell() {
   void runStartupLicenseGate();
 
   return (
-    <View class="flex-1 flex-row bg-background">
-      <View testID="sidebar" class="w-60 gap-2 border-r border-sidebar-border bg-sidebar p-3">
-        <View class="flex-row items-center justify-between gap-2 px-2 py-1">
-          <View class="min-w-0 flex-1">
-            <View class="flex-row items-center gap-1.5">
-              <Text class="text-base font-semibold text-sidebar-foreground">RustSale</Text>
-              <Text testID="sidebar-version" class="font-mono text-xs text-muted-foreground">
-                {`v${updaterState().currentVersion}`}
-              </Text>
-            </View>
+    <View class="flex-1 flex-row bg-app">
+      <View testID="sidebar" class="w-56 shrink-0 gap-2 border-r-[0.5px] border-edge bg-panel p-3">
+        <View class="flex-row items-baseline gap-1.5 px-2.5 py-1">
+          <Text class="text-[15px] font-semibold text-ink">RustSale</Text>
+          <Text testID="sidebar-version" class="text-xs text-ink-tertiary">
+            {`v${updaterState().currentVersion}`}
+          </Text>
+        </View>
+
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-0.5">
+            <Each of={NAV} key={(n) => n.id}>
+              {(n) => <SidebarItem id={n().id} label={n().label} icon={n().icon} />}
+            </Each>
           </View>
+        </Scroll>
+
+        <View class="gap-0.5 border-t-[0.5px] border-edge pt-2">
           <If when={hasUpdateBadge()}>
             <Base
               testID="sidebar-update-badge"
               accessibilityLabel="Có bản cập nhật mới"
               onPress={openUpdateModal}
-              class="rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 hover:bg-primary/25"
+              class={`h-8 flex-row items-center gap-2.5 px-2.5 ${ROW}`}
             >
-              <Text class="text-xs font-semibold text-primary">{updateBadgeLabel()}</Text>
+              <Icon name="refresh-cw" class="tint-accent-text" />
+              <Text class="min-w-0 flex-1 truncate text-[13px] text-accent-text">{`Cập nhật ${updateBadgeLabel()}`}</Text>
             </Base>
           </If>
-        </View>
-
-        <Scroll class="flex-1">
-          <View class="gap-0.5">
-            <Each of={NAV} key={(n) => n.id}>
-              {(n) => <SidebarItem id={n().id} label={n().label} glyph={n().glyph} />}
-            </Each>
-          </View>
-        </Scroll>
-
-        <View class="border-t border-sidebar-border pt-2">
           <Base
             testID="sidebar-license-btn"
             accessibilityLabel="Bản quyền & HWID"
             onPress={openLicenseModal}
-            class="flex-row items-center gap-2.5 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
+            class={`flex-row items-center gap-2.5 px-2.5 py-1.5 ${ROW}`}
           >
-            <View class="h-7 w-7 items-center justify-center rounded-full border border-success/30 bg-success/15">
-              <Text class="text-xs font-semibold text-success">
-                {licenseInitials(licenseUser()?.email)}
-              </Text>
-            </View>
+            <Icon name={licenseVerified() ? "shield-check" : "key-round"} class={licenseVerified() ? "tint-success" : "tint-ink-secondary"} />
             <View class="min-w-0 flex-1">
-              <Text class="truncate text-xs font-medium text-sidebar-foreground">
-                {licenseUser()?.email ?? "Bản quyền & HWID"}
+              <Text class="truncate text-[13px] font-medium text-ink">
+                {licenseUser()?.email ?? "Bản quyền"}
               </Text>
-              <Text testID="sidebar-license-status" class="truncate text-xs text-muted-foreground">
+              <Text testID="sidebar-license-status" class="truncate text-xs text-ink-secondary">
                 {licenseStatusSubtitle()}
               </Text>
             </View>
@@ -178,7 +170,7 @@ export function Shell() {
         </View>
       </View>
 
-      <View class="flex-1">{pick(route())}</View>
+      <View class="min-w-0 min-h-0 flex-1">{pick(route())}</View>
       <UpdateModal />
       <LicenseModal />
       <Toast />

@@ -167,19 +167,19 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
 
   return (
     <Modal open={props.open} title="Nhập khách từ tệp" onClose={close}
-      class="m-auto w-[760px] max-w-full rounded-(--radius) border border-border bg-popover p-5">
+      class="m-auto w-[760px] max-w-full rounded-[8px] border border-edge bg-menu p-5">
       <View class="gap-3">
         <View class="flex-row items-center gap-3">
           <Button testID="import-pick" label="Chọn tệp CSV / Excel" variant="secondary"
             onPress={() => { void pick(); }} />
-          <Text testID="import-file" class="truncate text-sm text-muted-foreground">
+          <Text testID="import-file" class="truncate text-[13px] text-ink-secondary">
             {path() ?? "Chưa chọn tệp"}
           </Text>
         </View>
 
         <If when={inspection() !== null}>
           <View class="gap-1">
-            <Text testID="import-estimate" class="text-sm text-foreground">
+            <Text testID="import-estimate" class="text-[13px] text-ink">
               {`${inspection()?.file_type === "csv" ? "CSV" : "Excel"} · khoảng ${inspection()?.total_rows_estimate ?? 0} dòng`}
             </Text>
             <If when={(inspection()?.sheets.length ?? 0) > 1}>
@@ -190,15 +190,15 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
                   placeholder="Chọn sheet"
                   onChange={({ value }) => { if (value !== null) pickSheet(value); }}
                   trigger={
-                    <View testID="import-sheet-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                      <Text class="truncate text-sm text-foreground">{sheetName()}</Text>
-                      <Text class="text-xs text-muted-foreground">▾</Text>
+                    <View testID="import-sheet-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                      <Text class="truncate text-[13px] text-ink">{sheetName()}</Text>
+                      <Text class="text-xs text-ink-secondary">▾</Text>
                     </View>
                   }
-                  itemClass="px-3 py-2 selected:bg-accent"
+                  itemClass="px-3 py-2 selected:bg-ink/8"
                   renderItem={(entry) => (
                     <View testID={`import-sheet-item-${entry.value}`}>
-                      <Text class="text-sm text-foreground">{entry.title}</Text>
+                      <Text class="text-[13px] text-ink">{entry.title}</Text>
                     </View>
                   )} />
               </View>
@@ -211,22 +211,22 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
             <Each of={MAPPING_FIELDS} key={(f) => f.key}>
               {(field) => (
                 <View class="w-[214px] gap-1">
-                  <Text class="text-xs text-muted-foreground">{field().label}</Text>
+                  <Text class="text-xs text-ink-secondary">{field().label}</Text>
                   <Select testID={`import-map-${field().key}`}
                     items={columnItems(mapping()[field().key])}
                     value={mapping()[field().key] === null ? "" : String(mapping()[field().key])}
                     placeholder="— Không dùng —"
                     onChange={({ value }) => pickColumn(field().key, value ?? "")}
                     trigger={
-                      <View testID={`import-map-${field().key}-trigger`} class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                        <Text class="truncate text-sm text-foreground">{headerName(mapping()[field().key])}</Text>
-                        <Text class="text-xs text-muted-foreground">▾</Text>
+                      <View testID={`import-map-${field().key}-trigger`} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                        <Text class="truncate text-[13px] text-ink">{headerName(mapping()[field().key])}</Text>
+                        <Text class="text-xs text-ink-secondary">▾</Text>
                       </View>
                     }
-                    itemClass="px-3 py-2 selected:bg-accent"
+                    itemClass="px-3 py-2 selected:bg-ink/8"
                     renderItem={(entry) => (
                       <View testID={`import-map-${field().key}-item-${entry.value === "" ? "none" : entry.value}`}>
-                        <Text class="text-sm text-foreground">{entry.title}</Text>
+                        <Text class="text-[13px] text-ink">{entry.title}</Text>
                       </View>
                     )} />
                 </View>
@@ -242,17 +242,17 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
                 placeholder="Bỏ qua dòng trùng"
                 onChange={({ value }) => { conflict.set(value ?? "skip"); }}
                 trigger={
-                  <View testID="import-conflict-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                    <Text class="truncate text-sm text-foreground">
+                  <View testID="import-conflict-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                    <Text class="truncate text-[13px] text-ink">
                       {CONFLICTS.find((c) => c.key === conflict())?.label ?? "Bỏ qua dòng trùng"}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">▾</Text>
+                    <Text class="text-xs text-ink-secondary">▾</Text>
                   </View>
                 }
-                itemClass="px-3 py-2 selected:bg-accent"
+                itemClass="px-3 py-2 selected:bg-ink/8"
                 renderItem={(entry) => (
                   <View testID={`import-conflict-item-${entry.value}`}>
-                    <Text class="text-sm text-foreground">{entry.title}</Text>
+                    <Text class="text-[13px] text-ink">{entry.title}</Text>
                   </View>
                 )} />
             </View>
@@ -266,17 +266,17 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
         </If>
 
         <If when={progress() !== null}>
-          <Text testID="import-progress" class="text-sm text-muted-foreground">
+          <Text testID="import-progress" class="text-[13px] text-ink-secondary">
             {`Đang nhập ${progress()?.processed_rows ?? 0}/${progress()?.total_rows ?? 0} (${progress()?.percentage ?? 0}%)`}
           </Text>
         </If>
         <If when={summary() !== null}>
-          <Text testID="import-summary" class="text-sm text-foreground">
+          <Text testID="import-summary" class="text-[13px] text-ink">
             {`Đã nhập ${summary()?.inserted ?? 0}, cập nhật ${summary()?.updated ?? 0}, bỏ qua ${summary()?.skipped_duplicates ?? 0}, lỗi ${summary()?.failed ?? 0} / ${summary()?.total_rows ?? 0} dòng`}
           </Text>
         </If>
         <If when={error() !== null}>
-          <Text testID="import-error" class="text-sm text-destructive">{error() ?? ""}</Text>
+          <Text testID="import-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
         </If>
 
         <View class="flex-row justify-end gap-2">

@@ -1,4 +1,5 @@
 import { Input as BaseInput } from "nsh/base";
+import { FIELD, FOCUS } from "./recipes";
 
 export interface InputProps {
   value: string;
@@ -14,7 +15,7 @@ export interface InputProps {
   autoFocus?: boolean;
 }
 
-/** A single-line text field on the theme's input tokens. */
+/** A single-line text field on the theme's field recipe (32px, 8px radius). */
 export function Input(props: InputProps) {
   return (
     <BaseInput
@@ -27,7 +28,7 @@ export function Input(props: InputProps) {
       returnKeyType={props.multiline ? "default" : "search"}
       onChange={({ value }) => props.onValue(value)}
       onSubmit={() => props.onSubmit?.()}
-      class={props.class ?? "h-9 rounded-(--radius) border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring"}
+      class={props.class ?? `h-8 px-3 text-[13px] ${FIELD} ${FOCUS}`}
     />
   );
 }

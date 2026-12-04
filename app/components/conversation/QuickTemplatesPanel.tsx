@@ -29,10 +29,10 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
     <If when={props.open()}>
       <View
         testID="quick-template-popover"
-        class="gap-2 border-t border-border bg-popover px-3 py-2"
+        class="gap-2 border-t border-edge bg-menu px-3 py-2"
       >
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs font-semibold text-popover-foreground">Mẫu trả lời nhanh</Text>
+          <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
           <View class="flex-row items-center gap-1.5">
             <Button
               testID="manage-quick-templates-btn"
@@ -59,13 +59,13 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
         />
 
         <If when={ranked().length === 0}>
-          <Text testID="quick-tpl-picker-empty" class="py-2 text-center text-xs text-muted-foreground">
+          <Text testID="quick-tpl-picker-empty" class="py-2 text-center text-xs text-ink-secondary">
             Không có mẫu trả lời nhanh phù hợp.
           </Text>
         </If>
 
         <If when={ranked().length > 0}>
-          <Scroll class="max-h-[180px] rounded-(--radius) border border-border">
+          <Scroll class="max-h-[180px] rounded-[8px] border border-edge">
             <View class="gap-0.5 p-1">
               <Each of={ranked().slice(0, 50)} key={(t) => String(t.id)}>
                 {(item) => (
@@ -73,16 +73,16 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
                     testID={`quick-tpl-item-${item().id}`}
                     accessibilityLabel={`${item().shortcut} ${item().title}`}
                     onPress={() => props.onSelect(item())}
-                    class="gap-0.5 rounded-(--radius) px-2.5 py-1.5 hover:bg-accent"
+                    class="gap-0.5 rounded-[8px] px-2.5 py-1.5 hover:bg-ink/6"
                   >
                     <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs font-semibold text-primary">{`/${item().shortcut}`}</Text>
+                      <Text class="text-xs font-semibold text-ink">{`/${item().shortcut}`}</Text>
                       <If when={(item().category ?? "") !== ""}>
                         <Badge label={item().category ?? ""} tone="neutral" />
                       </If>
                     </View>
-                    <Text class="truncate text-xs font-medium text-foreground">{item().title}</Text>
-                    <Text class="truncate text-xs text-muted-foreground">{item().bodyText}</Text>
+                    <Text class="truncate text-xs font-medium text-ink">{item().title}</Text>
+                    <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
                   </Base>
                 )}
               </Each>
@@ -262,14 +262,14 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             : "Quản lý mẫu trả lời nhanh"
       }
       onClose={closeAll}
-      class="m-auto w-[620px] max-w-full rounded-(--radius) border border-border bg-popover p-5"
+      class="m-auto w-[620px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
     >
       <View class="gap-3">
         {/* View 1: List */}
         <If when={mode() === "list"}>
           <View class="gap-3">
             <View class="flex-row items-center justify-between gap-2">
-              <Text testID="qt-count-badge" class="text-xs text-muted-foreground">
+              <Text testID="qt-count-badge" class="text-xs text-ink-secondary">
                 {`${props.templates().length} / ${MAX_QUICK_TEMPLATES} mẫu`}
               </Text>
               <Button
@@ -283,7 +283,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             </View>
 
             <If when={props.templates().length >= MAX_QUICK_TEMPLATES}>
-              <View testID="qt-limit-warning" class="rounded-(--radius) border border-warning bg-warning/15 px-3 py-2">
+              <View testID="qt-limit-warning" class="rounded-[8px] border border-warning bg-warning/15 px-3 py-2">
                 <Text class="text-xs text-warning">
                   {`Đã đạt giới hạn ${MAX_QUICK_TEMPLATES} mẫu trả lời nhanh. Xoá bớt trước khi thêm mới.`}
                 </Text>
@@ -298,30 +298,30 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             />
 
             <If when={filtered().length === 0}>
-              <Text testID="qt-manager-empty" class="py-6 text-center text-xs text-muted-foreground">
+              <Text testID="qt-manager-empty" class="py-6 text-center text-xs text-ink-secondary">
                 {search().trim() !== "" ? "Không tìm thấy mẫu khớp." : "Chưa có mẫu trả lời nhanh nào."}
               </Text>
             </If>
 
             <If when={filtered().length > 0}>
-              <Scroll class="max-h-[320px] rounded-(--radius) border border-border">
+              <Scroll class="max-h-[320px] rounded-[8px] border border-edge">
                 <View class="p-1">
                   <Each of={filtered().slice(0, 100)} key={(t) => String(t.id)}>
                     {(item) => (
                       <View
                         testID={`qt-row-${item().id}`}
-                        class="flex-row items-start justify-between gap-3 border-b border-border px-2.5 py-2"
+                        class="flex-row items-start justify-between gap-3 border-b border-edge px-2.5 py-2"
                       >
                         <View class="min-w-0 flex-1 gap-0.5">
                           <View class="flex-row flex-wrap items-center gap-1.5">
-                            <Text class="text-xs font-semibold text-primary">{`/${item().shortcut}`}</Text>
-                            <Text class="truncate text-xs font-medium text-foreground">{item().title}</Text>
+                            <Text class="text-xs font-semibold text-ink">{`/${item().shortcut}`}</Text>
+                            <Text class="truncate text-xs font-medium text-ink">{item().title}</Text>
                             <If when={(item().category ?? "") !== ""}>
                               <Badge label={item().category ?? ""} tone="neutral" />
                             </If>
                           </View>
-                          <Text class="truncate text-xs text-muted-foreground">{item().bodyText}</Text>
-                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-muted-foreground">
+                          <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
+                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-ink-secondary">
                             {`Đã dùng ${item().usageCount} lần`}
                           </Text>
                         </View>
@@ -372,7 +372,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
           <View class="gap-3">
             <View class="flex-row gap-2">
               <View class="flex-1 gap-1">
-                <Text class="text-xs font-medium text-foreground">Phím tắt *</Text>
+                <Text class="text-xs font-medium text-ink">Phím tắt *</Text>
                 <Input
                   testID="qt-form-shortcut"
                   value={shortcut()}
@@ -382,7 +382,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
                 />
               </View>
               <View class="flex-1 gap-1">
-                <Text class="text-xs font-medium text-foreground">Danh mục</Text>
+                <Text class="text-xs font-medium text-ink">Danh mục</Text>
                 <Input
                   testID="qt-form-category"
                   value={category()}
@@ -393,7 +393,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             </View>
 
             <View class="gap-1">
-              <Text class="text-xs font-medium text-foreground">Tiêu đề *</Text>
+              <Text class="text-xs font-medium text-ink">Tiêu đề *</Text>
               <Input
                 testID="qt-form-title"
                 value={title()}
@@ -403,19 +403,19 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             </View>
 
             <View class="gap-1">
-              <Text class="text-xs font-medium text-foreground">Nội dung *</Text>
+              <Text class="text-xs font-medium text-ink">Nội dung *</Text>
               <Input
                 testID="qt-form-body"
                 value={bodyText()}
                 onValue={(v) => bodyText.set(v)}
                 placeholder="Nhập nội dung sẽ chèn khi chọn mẫu…"
                 multiline
-                class="h-24 rounded-(--radius) border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-ring"
+                class="h-24 rounded-[8px] border border-hairline bg-app px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
               />
             </View>
 
             <If when={formError() !== null}>
-              <Text testID="qt-form-error" class="text-xs text-destructive">{formError() ?? ""}</Text>
+              <Text testID="qt-form-error" class="text-xs text-danger">{formError() ?? ""}</Text>
             </If>
 
             <View class="flex-row justify-end gap-2">
@@ -434,7 +434,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
         {/* View 3: Confirm Delete */}
         <If when={mode() === "delete"}>
           <View class="gap-3">
-            <Text class="text-sm text-foreground">
+            <Text class="text-[13px] text-ink">
               {`Xoá mẫu "/${deleting()?.shortcut ?? ""}" (${deleting()?.title ?? ""})? Hành động này không thể hoàn tác.`}
             </Text>
             <View class="flex-row justify-end gap-2">

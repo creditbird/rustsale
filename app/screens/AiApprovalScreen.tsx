@@ -31,45 +31,45 @@ function EvidencePanel(props: { proposal: AiProposal; state: AiApprovalState }) 
   const st = props.state;
   const ev = () => st.evidence();
   return (
-    <View testID={`ai-evidence-panel-${props.proposal.id ?? 0}`} class="gap-1.5 rounded-(--radius) border border-border bg-muted/30 p-3">
+    <View testID={`ai-evidence-panel-${props.proposal.id ?? 0}`} class="gap-1.5 rounded-[8px] border border-edge bg-ink/6 p-3">
       <View class="flex-row items-center justify-between">
-        <Text class="text-[11px] font-semibold text-foreground">Bằng chứng từ CRM</Text>
+        <Text class="text-[11px] font-semibold text-ink">Bằng chứng từ CRM</Text>
         <Button size="sm" variant="ghost" label="Đóng" onPress={st.closeEvidence} />
       </View>
       <If when={st.evidenceLoading()}>
         <View class="gap-1"><Skeleton /><Skeleton /></View>
       </If>
       <If when={st.evidenceError() !== null}>
-        <Text class="text-xs text-destructive">{st.evidenceError() ?? ""}</Text>
+        <Text class="text-xs text-danger">{st.evidenceError() ?? ""}</Text>
       </If>
       <If when={ev()}>
         {(e: () => LeadEvidence) => (
           <View class="gap-1">
-            <Text class="text-xs text-foreground">
+            <Text class="text-xs text-ink">
               {`Khách: ${e().lead_name}${e().lead_company ? ` · ${e().lead_company}` : ""}`}
             </Text>
-            <Text class="text-[11px] text-muted-foreground">
+            <Text class="text-[11px] text-ink-secondary">
               {`${e().lead_phone || "chưa có SĐT"} · ${e().lead_email || "chưa có email"} · ${e().lead_status}`}
             </Text>
             <If when={e().deal_title !== null || e().deal_stage !== null}>
-              <Text class="text-[11px] text-muted-foreground">
+              <Text class="text-[11px] text-ink-secondary">
                 {`Deal: ${e().deal_title ?? "—"}${e().deal_stage ? ` · ${e().deal_stage}` : ""}${e().deal_value !== null ? ` · ${e().deal_value} ${e().lead_currency}` : ""}`}
               </Text>
             </If>
             <If when={e().journey_stage !== null}>
-              <Text class="text-[11px] text-muted-foreground">{`Hành trình: ${e().journey_stage}`}</Text>
+              <Text class="text-[11px] text-ink-secondary">{`Hành trình: ${e().journey_stage}`}</Text>
             </If>
             <If when={e().categories.length > 0}>
-              <Text class="text-[11px] text-muted-foreground">{`Danh mục: ${e().categories.join(", ")}`}</Text>
+              <Text class="text-[11px] text-ink-secondary">{`Danh mục: ${e().categories.join(", ")}`}</Text>
             </If>
             <If when={e().verified_channels.length > 0}>
-              <Text class="text-[11px] text-muted-foreground">{`Kênh đã xác minh: ${e().verified_channels.join(", ")}`}</Text>
+              <Text class="text-[11px] text-ink-secondary">{`Kênh đã xác minh: ${e().verified_channels.join(", ")}`}</Text>
             </If>
             <If when={e().recent_messages.length > 0}>
-              <Text class="mt-1 text-[11px] font-medium text-muted-foreground">Tin gần đây</Text>
+              <Text class="mt-1 text-[11px] font-medium text-ink-secondary">Tin gần đây</Text>
               <Each of={e().recent_messages.slice(-3)} key={(m) => String(m.id)}>
                 {(m) => (
-                  <Text class="text-[11px] text-foreground">
+                  <Text class="text-[11px] text-ink">
                     {`${m().direction === "inbound" ? "←" : "→"} ${m().text_content}`}
                   </Text>
                 )}
@@ -92,30 +92,30 @@ function ProposalCard(props: { proposal: AiProposal; state: AiApprovalState }) {
     return name !== "" ? name : `Lead #${p.lead_id}`;
   };
   return (
-    <View testID={`ai-proposal-${p.id ?? 0}`} class="gap-3 rounded-(--radius) border border-border bg-card p-4">
-      <View class="flex-row items-center justify-between gap-2 border-b border-border pb-2">
+    <View testID={`ai-proposal-${p.id ?? 0}`} class="gap-3 rounded-[8px] border border-edge bg-card p-4">
+      <View class="flex-row items-center justify-between gap-2 border-b border-edge pb-2">
         <View class="min-w-0 flex-1 gap-0.5">
           <View class="flex-row items-center gap-2">
             <Badge label={platformLabel(p.platform)} tone="neutral" />
-            <Text class="truncate text-sm font-semibold text-foreground">{leadLabel()}</Text>
+            <Text class="truncate text-[13px] font-semibold text-ink">{leadLabel()}</Text>
           </View>
-          <Text class="text-[11px] text-muted-foreground">
+          <Text class="text-[11px] text-ink-secondary">
             {`${info()?.phone ? `${info()?.phone} · ` : ""}${platformLabel(p.platform)}`}
           </Text>
         </View>
         <View class="flex-row items-center gap-2">
           <Badge label={statusLabel(p.status)} tone={statusTone(p.status)} />
-          <Text class="text-[11px] text-muted-foreground">{hhmm(p.created_at)}</Text>
+          <Text class="text-[11px] text-ink-secondary">{hhmm(p.created_at)}</Text>
         </View>
       </View>
 
-      <View class="rounded-(--radius) bg-muted/40 p-3">
-        <Text testID={`ai-content-${p.id ?? 0}`} class="text-xs text-foreground">{p.proposed_content}</Text>
+      <View class="rounded-[8px] bg-ink/6 p-3">
+        <Text testID={`ai-content-${p.id ?? 0}`} class="text-xs text-ink">{p.proposed_content}</Text>
       </View>
 
-      <View class="gap-0.5 rounded-(--radius) border border-border bg-muted/20 p-2.5">
-        <Text class="text-[11px] font-semibold text-foreground">Lý giải từ AI Agent (Evidence Ledger)</Text>
-        <Text class="text-[11px] text-muted-foreground">{p.reasoning}</Text>
+      <View class="gap-0.5 rounded-[8px] border border-edge bg-ink/6 p-2.5">
+        <Text class="text-[11px] font-semibold text-ink">Lý giải từ AI Agent (Evidence Ledger)</Text>
+        <Text class="text-[11px] text-ink-secondary">{p.reasoning}</Text>
       </View>
 
       <View class="flex-row items-center justify-between gap-2 pt-1">
@@ -148,19 +148,19 @@ function EditModal(props: { state: AiApprovalState }) {
   const st = props.state;
   return (
     <Modal open={st.editOpen()} title="Chỉnh sửa tin nhắn trước khi duyệt" onClose={st.closeEdit}
-      class="m-auto w-[560px] rounded-(--radius) border border-border bg-popover p-5">
+      class="m-auto w-[560px] rounded-[8px] border border-edge bg-menu p-5">
       <View class="gap-3">
-        <Text class="text-xs font-semibold text-muted-foreground">Nội dung tin nhắn</Text>
+        <Text class="text-xs font-semibold text-ink-secondary">Nội dung tin nhắn</Text>
         <Input testID="ai-edit-text" multiline value={st.editedContent()}
-          class="h-32 rounded-(--radius) border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-ring"
+          class="h-32 rounded-[8px] border border-hairline bg-app px-3 py-2 text-[13px] text-ink focus:border-focus"
           onValue={(v) => st.editedContent.set(v)} />
-        <Text testID="ai-edit-note" class={st.editProblem() !== null || st.editError() !== null ? "text-[11px] text-destructive" : "text-[11px] text-muted-foreground"}>
+        <Text testID="ai-edit-note" class={st.editProblem() !== null || st.editError() !== null ? "text-[11px] text-danger" : "text-[11px] text-ink-secondary"}>
           {st.editProblem() ?? st.editError()
             ?? (st.editChanged()
               ? "Nội dung đã sửa sẽ được lưu lại trước khi duyệt."
               : "Giữ nguyên nội dung gốc hoặc sửa trước khi duyệt.")}
         </Text>
-        <View class="flex-row items-center justify-between border-t border-border pt-2">
+        <View class="flex-row items-center justify-between border-t border-edge pt-2">
           <Button label="Huỷ" onPress={st.closeEdit} disabled={st.reviewing()} />
           <Button testID="ai-edit-save" variant="primary" label="Lưu & Duyệt"
             disabled={st.reviewing() || st.editProblem() !== null} onPress={() => { void st.saveAndApprove(); }} />
@@ -178,25 +178,25 @@ export function AiApprovalScreen() {
       <Scroll class="flex-1">
         <View class="mx-auto w-full max-w-[1100px] gap-4 p-6">
           <If when={st.error() !== null}>
-            <View testID="ai-error" class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-destructive/40 bg-destructive/10 p-3">
-              <Text class="flex-1 text-xs text-destructive">{st.error() ?? ""}</Text>
+            <View testID="ai-error" class="flex-row items-center justify-between gap-2 rounded-[8px] border border-danger/40 bg-danger/10 p-3">
+              <Text class="flex-1 text-xs text-danger">{st.error() ?? ""}</Text>
               <Button size="sm" variant="ghost" label="Đóng" onPress={() => st.error.set(null)} />
             </View>
           </If>
           <If when={st.success() !== null}>
-            <View testID="ai-success" class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-success/40 bg-success/10 p-3">
+            <View testID="ai-success" class="flex-row items-center justify-between gap-2 rounded-[8px] border border-success/40 bg-success/10 p-3">
               <Text class="flex-1 text-xs text-success">{st.success() ?? ""}</Text>
               <Button size="sm" variant="ghost" label="Đóng" onPress={() => st.success.set(null)} />
             </View>
           </If>
 
-          <View class="flex-row items-center justify-between gap-3 rounded-(--radius) border border-border bg-card p-4">
+          <View class="flex-row items-center justify-between gap-3 rounded-[8px] border border-edge bg-card p-4">
             <View class="min-w-0 flex-1 gap-1">
               <View class="flex-row items-center gap-2">
-                <Text class="text-lg font-semibold text-foreground">Hàng đợi duyệt tin AI (Human-in-the-Loop)</Text>
+                <Text class="text-[17px] font-semibold text-ink">Hàng đợi duyệt tin AI (Human-in-the-Loop)</Text>
                 <Badge label={`${st.pendingCount()} tin chờ duyệt`} tone="neutral" />
               </View>
-              <Text class="text-xs text-muted-foreground">
+              <Text class="text-xs text-ink-secondary">
                 Mọi tin nhắn outbound do AI Agent soạn đều dừng ở đây để nhân viên kiểm duyệt. Bản v3 chỉ ghi trạng thái duyệt, chưa tự gửi tin.
               </Text>
             </View>
@@ -204,7 +204,7 @@ export function AiApprovalScreen() {
               onPress={() => { void st.load(); }} />
           </View>
 
-          <View class="flex-row flex-wrap items-center justify-between gap-3 rounded-(--radius) border border-border bg-card p-3">
+          <View class="flex-row flex-wrap items-center justify-between gap-3 rounded-[8px] border border-edge bg-card p-3">
             <View class="w-80">
               <Input testID="ai-search" value={st.search()} placeholder="Tìm theo nội dung, lý do AI, khách hàng…"
                 onValue={(v) => st.search.set(v)} />

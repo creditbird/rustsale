@@ -15,7 +15,7 @@ export interface ModalProps {
   testID?: string;
 }
 
-/** A centered dialog on the card surface with a dimmed backdrop. */
+/** A centered dialog on the menu surface: 16px radius, hairline edge, floating so it may cast a shadow. */
 export function Modal(props: ModalProps) {
   return (
     <Dialog
@@ -28,11 +28,11 @@ export function Modal(props: ModalProps) {
       closeOnBackdropPress={!props.preventClose}
       closeOnSwipe={!props.preventClose}
       onOpenChange={(e) => { if (!e.open && !props.preventClose) props.onClose(); }}
-      backdropClass="bg-foreground/40"
-      class={props.class ?? "m-auto w-[420px] max-w-full rounded-(--radius) border border-border bg-popover p-5"}
+      backdropClass="bg-ink/40"
+      class={props.class ?? "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"}
     >
-      <View class="gap-4">
-        <Text class="text-lg font-semibold text-popover-foreground">{props.title}</Text>
+      <View class="min-h-0 flex-1 gap-4">
+        <Text class="text-[17px] font-semibold text-ink">{props.title}</Text>
         {props.children}
       </View>
     </Dialog>

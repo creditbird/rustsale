@@ -156,7 +156,7 @@ export function TemplatesScreen() {
   return (
     <View class="flex-1">
       <View class="flex-row items-center justify-between p-6">
-        <Text class="text-xl font-semibold text-foreground">Thư viện Mẫu</Text>
+        <Text class="text-[20px] font-semibold text-ink">Thư viện Mẫu</Text>
         <View class="flex-row items-center gap-2">
           <Button testID="tpl-folders-open" label="Quản lý thư mục" onPress={() => folderOpen.set(true)} />
           <Button testID="tpl-add" variant="primary" label="Thêm mẫu" onPress={() => openForm()} />
@@ -164,7 +164,7 @@ export function TemplatesScreen() {
       </View>
 
       <View class="flex-row flex-wrap items-center gap-2 px-6 pb-3">
-        <Text class="text-xs text-muted-foreground">Thư mục</Text>
+        <Text class="text-xs text-ink-secondary">Thư mục</Text>
         <Button testID="tpl-folder-all" label="Tất cả" size="sm"
           variant={folderId() === null && !unfiled() ? "primary" : "secondary"} onPress={() => pickFolder(null)} />
         <Button testID="tpl-folder-unfiled" label="Chưa xếp" size="sm"
@@ -186,11 +186,11 @@ export function TemplatesScreen() {
         <View class="gap-2 px-6" testID="tpl-list">
           <Each of={items()} key={(t) => String(t.id)}>
             {(t) => (
-              <View testID={`tpl-item-${t().id}`} class="flex-row items-center gap-3 rounded-(--radius) border border-border bg-card p-3">
+              <View testID={`tpl-item-${t().id}`} class="flex-row items-center gap-3 rounded-[8px] border border-edge bg-card p-3">
                 <View class="flex-1 gap-1">
-                  <Text class="font-medium text-card-foreground">{t().name}</Text>
-                  <Text class="truncate text-sm text-muted-foreground">{t().content}</Text>
-                  <Text class="text-xs text-muted-foreground">{folderLabel(t().folder_id)}</Text>
+                  <Text class="font-medium text-ink">{t().name}</Text>
+                  <Text class="truncate text-[13px] text-ink-secondary">{t().content}</Text>
+                  <Text class="text-xs text-ink-secondary">{folderLabel(t().folder_id)}</Text>
                 </View>
                 <Badge label={CHANNELS.find((c) => c.id === t().channel)?.label ?? t().channel} tone="neutral" />
                 <Button size="sm" variant="ghost" label="Sửa" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
@@ -213,15 +213,15 @@ export function TemplatesScreen() {
               placeholder="— Không thư mục —"
               onChange={({ value }) => formFolder.set(value === null || value === "" ? null : Number(value))}
               trigger={
-                <View testID="tpl-folder-trigger" class="h-9 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-                  <Text class="truncate text-sm text-foreground">{formFolder() === null ? "— Không thư mục —" : folderLabel(formFolder())}</Text>
-                  <Text class="text-xs text-muted-foreground">▾</Text>
+                <View testID="tpl-folder-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
+                  <Text class="truncate text-[13px] text-ink">{formFolder() === null ? "— Không thư mục —" : folderLabel(formFolder())}</Text>
+                  <Text class="text-xs text-ink-secondary">▾</Text>
                 </View>
               }
-              itemClass="px-3 py-2 selected:bg-accent"
+              itemClass="px-3 py-2 selected:bg-ink/8"
               renderItem={(entry) => (
                 <View testID={`tpl-folder-item-${entry.value === "" ? "none" : entry.value}`}>
-                  <Text class="text-sm text-foreground">{entry.title}</Text>
+                  <Text class="text-[13px] text-ink">{entry.title}</Text>
                 </View>
               )} />
           </View>
@@ -232,15 +232,15 @@ export function TemplatesScreen() {
                   testID={`tpl-channel-${c().id}`}
                   accessibilityLabel={c().label}
                   onPress={() => channel.set(c().id)}
-                  class={`rounded-full border px-3 py-1 ${channel() === c().id ? "border-primary bg-primary" : "border-border bg-card"}`}
+                  class={`rounded-full border px-3 py-1 ${channel() === c().id ? "border-ink bg-ink" : "border-edge bg-card"}`}
                 >
-                  <Text class={`text-sm ${channel() === c().id ? "text-primary-foreground" : "text-foreground"}`}>{c().label}</Text>
+                  <Text class={`text-[13px] ${channel() === c().id ? "text-app" : "text-ink"}`}>{c().label}</Text>
                 </Base>
               )}
             </Each>
           </View>
           <If when={error() !== null}>
-            <Text testID="tpl-error" class="text-sm text-destructive">{error() ?? ""}</Text>
+            <Text testID="tpl-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Hủy" onPress={() => editing.set(null)} />
@@ -257,21 +257,21 @@ export function TemplatesScreen() {
                 onValue={(v) => folderName.set(v)} />
             </View>
             <View class="w-24">
-              <Input testID="tpl-folder-new-color" value={folderColor()} placeholder="#22c55e"
+              <Input testID="tpl-folder-new-color" value={folderColor()} placeholder="#RRGGBB"
                 onValue={(v) => folderColor.set(v)} />
             </View>
             <Button testID="tpl-folder-create" label="Tạo" variant="primary" onPress={() => { void createFolder(); }} />
           </View>
           <If when={folderError() !== null}>
-            <Text testID="tpl-folder-error" class="text-sm text-destructive">{folderError() ?? ""}</Text>
+            <Text testID="tpl-folder-error" class="text-[13px] text-danger">{folderError() ?? ""}</Text>
           </If>
           <If when={folders().length === 0}>
-            <Text class="text-sm text-muted-foreground">Chưa có thư mục.</Text>
+            <Text class="text-[13px] text-ink-secondary">Chưa có thư mục.</Text>
           </If>
           <Each of={folders()} key={(f) => String(f.id)}>
             {(f) => (
               <View class="flex-row items-center gap-2">
-                <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-sm text-foreground">{f().name}</Text>
+                <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
                 <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
                   onPress={() => { void removeFolder(f().id); }} />
               </View>
@@ -285,7 +285,7 @@ export function TemplatesScreen() {
 
       <Modal open={removing() !== null} title="Xóa mẫu?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.name ?? ""}” sẽ bị xóa.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xóa.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" onPress={() => removing.set(null)} />
             <Button testID="tpl-confirm-del" variant="destructive" label="Xóa" onPress={() => { void confirmRemove(); }} />

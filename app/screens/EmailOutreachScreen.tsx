@@ -181,29 +181,29 @@ export function EmailOutreachScreen() {
 
   return (
     <View class="flex-1 flex-row">
-      <View class="w-[400px] gap-3 border-r border-border p-4">
+      <View class="w-[400px] gap-3 border-r border-edge p-4">
         <View class="gap-0.5">
-          <Text class="text-lg font-semibold text-foreground">Email Outreach</Text>
-          <Text class="text-xs text-muted-foreground">Chọn tài khoản gửi, mẫu email và lead rồi chạy chiến dịch.</Text>
+          <Text class="text-[17px] font-semibold text-ink">Email Outreach</Text>
+          <Text class="text-xs text-ink-secondary">Chọn tài khoản gửi, mẫu email và lead rồi chạy chiến dịch.</Text>
         </View>
 
         <Scroll class="flex-1">
           <View class="gap-3">
-            <View class="gap-2 rounded-(--radius) border border-border bg-card p-3">
-              <Text class="text-xs font-medium text-muted-foreground">Tài khoản SMTP</Text>
+            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+              <Text class="text-xs font-medium text-ink-secondary">Tài khoản SMTP</Text>
               <If when={!smtpReady()}><Skeleton /></If>
               <If when={smtpReady() && smtp().length === 0}>
-                <Text testID="email-smtp-empty" class="text-sm text-muted-foreground">
+                <Text testID="email-smtp-empty" class="text-[13px] text-ink-secondary">
                   Chưa có tài khoản SMTP. Vào Cài đặt để thêm tài khoản gửi.
                 </Text>
               </If>
               <Each of={smtp()} key={(account) => String(account.id)}>
                 {(account) => (
                   <Base testID={`email-smtp-${account().id}`} onPress={() => chosenSmtp.set(account().id)}
-                    class={`flex-row items-center gap-2 rounded-(--radius) border px-2 py-1.5 ${chosenSmtp() === account().id ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
+                    class={`flex-row items-center gap-2 rounded-[8px] border px-2 py-1.5 ${chosenSmtp() === account().id ? "border-ink bg-ink/8" : "border-edge bg-app"}`}>
                     <View class="flex-1 gap-0.5">
-                      <Text class="truncate text-sm text-foreground">{account().name}</Text>
-                      <Text class="truncate text-xs text-muted-foreground">
+                      <Text class="truncate text-[13px] text-ink">{account().name}</Text>
+                      <Text class="truncate text-xs text-ink-secondary">
                         {`${account().host}:${account().port} · ${account().from_email || "—"}`}
                       </Text>
                     </View>
@@ -213,9 +213,9 @@ export function EmailOutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2 rounded-(--radius) border border-border bg-card p-3">
+            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
               <View class="flex-row items-center justify-between">
-                <Text class="text-xs font-medium text-muted-foreground">Mẫu email</Text>
+                <Text class="text-xs font-medium text-ink-secondary">Mẫu email</Text>
                 <Button testID="email-tpl-add" label="Thêm mẫu" size="sm" variant="primary" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton /></If>
@@ -241,25 +241,25 @@ export function EmailOutreachScreen() {
 
         <View class="gap-2">
           <If when={runError() !== null}>
-            <Text testID="email-run-error" class="text-sm text-destructive">{runError() ?? ""}</Text>
+            <Text testID="email-run-error" class="text-[13px] text-danger">{runError() ?? ""}</Text>
           </If>
           <Button testID="email-run" label={starting() ? "Đang gửi…" : "Chạy chiến dịch"} variant="primary"
             disabled={starting()} onPress={() => { void run(); }} />
           <If when={starting() || progress() > 0}>
             <Progress testID="email-progress" value={progress()} accessibilityLabel="Tiến độ gửi email"
-              trackClass="h-2 rounded-full bg-muted" indicatorClass="h-2 rounded-full bg-primary" />
+              trackClass="h-2 rounded-full bg-ink/8" indicatorClass="h-2 rounded-full bg-ink" />
           </If>
-          <Text testID="email-status" class="text-xs text-muted-foreground">{status() || "Chưa chạy"}</Text>
+          <Text testID="email-status" class="text-xs text-ink-secondary">{status() || "Chưa chạy"}</Text>
           <View testID="email-log" class="gap-0.5">
             <Each of={logs().slice(-4)} key={(line) => String(line.id)}>
-              {(line) => <Text class="truncate text-xs text-muted-foreground">{line().text}</Text>}
+              {(line) => <Text class="truncate text-xs text-ink-secondary">{line().text}</Text>}
             </Each>
           </View>
         </View>
       </View>
 
       <View class="flex-1 gap-3 p-5">
-        <Text class="text-xl font-semibold text-foreground">Chọn lead nhận email</Text>
+        <Text class="text-[20px] font-semibold text-ink">Chọn lead nhận email</Text>
         <OutreachLeads pick={pick} prefix="email" zalo={false} templates={templates()} />
       </View>
 
@@ -270,7 +270,7 @@ export function EmailOutreachScreen() {
           <Input testID="email-tpl-subject" value={formSubject()} placeholder="Tiêu đề email" onValue={(v) => formSubject.set(v)} />
           <Input testID="email-tpl-body" value={formBody()} placeholder="Nội dung email" onValue={(v) => formBody.set(v)} />
           <If when={formError() !== null}>
-            <Text testID="email-tpl-form-error" class="text-sm text-destructive">{formError() ?? ""}</Text>
+            <Text testID="email-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" onPress={() => editing.set(null)} />
@@ -282,7 +282,7 @@ export function EmailOutreachScreen() {
 
       <Modal open={removing() !== null} title="Xoá mẫu email?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-sm text-muted-foreground">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" onPress={() => removing.set(null)} />
             <Button testID="email-tpl-confirm-del" label="Xoá" variant="destructive" disabled={deleting()}

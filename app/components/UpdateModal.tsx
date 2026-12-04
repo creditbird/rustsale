@@ -18,11 +18,11 @@ export function UpdateModal() {
       title="Cập nhật phần mềm mới"
       preventClose={updaterState().status === "downloading"}
       onClose={closeUpdateModal}
-      class="m-auto w-[520px] max-w-full rounded-(--radius) border border-border bg-popover p-5"
+      class="m-auto w-[520px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
     >
       <View class="gap-4">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs text-muted-foreground">
+          <Text class="text-xs text-ink-secondary">
             RustSale CRM & Outreach Pro
           </Text>
           <If when={updaterState().availableVersion !== null}>
@@ -33,34 +33,34 @@ export function UpdateModal() {
           </If>
         </View>
 
-        <View class="flex-row gap-3 rounded-(--radius) border border-border bg-muted/40 p-3">
+        <View class="flex-row gap-3 rounded-[8px] border border-edge bg-ink/6 p-3">
           <View class="flex-1 gap-1">
-            <Text class="text-xs text-muted-foreground">Phiên bản hiện tại</Text>
-            <Text testID="update-current-version" class="text-sm font-semibold text-foreground">
+            <Text class="text-xs text-ink-secondary">Phiên bản hiện tại</Text>
+            <Text testID="update-current-version" class="text-[13px] font-semibold text-ink">
               {`v${updaterState().currentVersion}`}
             </Text>
           </View>
-          <View class="flex-1 gap-1 border-l border-border pl-3">
-            <Text class="text-xs text-muted-foreground">Phiên bản mới nhất</Text>
-            <Text testID="update-available-version" class="text-sm font-semibold text-success">
+          <View class="flex-1 gap-1 border-l border-edge pl-3">
+            <Text class="text-xs text-ink-secondary">Phiên bản mới nhất</Text>
+            <Text testID="update-available-version" class="text-[13px] font-semibold text-success">
               {`v${updaterState().availableVersion ?? "---"}`}
             </Text>
           </View>
         </View>
 
         <View class="gap-1.5">
-          <Text class="text-xs font-semibold uppercase text-foreground">
+          <Text class="text-xs font-semibold uppercase text-ink">
             Ghi chú phát hành
           </Text>
-          <View class="rounded-(--radius) border border-border bg-background">
+          <View class="rounded-[8px] border border-edge bg-app">
             <Scroll class="h-32 p-3">
               <If when={(updaterState().releaseNotes ?? "").trim() !== ""}>
-                <Text testID="update-release-notes" class="text-xs text-foreground">
+                <Text testID="update-release-notes" class="text-xs text-ink">
                   {updaterState().releaseNotes ?? ""}
                 </Text>
               </If>
               <If when={(updaterState().releaseNotes ?? "").trim() === ""}>
-                <Text testID="update-release-notes" class="text-xs text-muted-foreground">
+                <Text testID="update-release-notes" class="text-xs text-ink-secondary">
                   Không có ghi chú phát hành chi tiết.
                 </Text>
               </If>
@@ -69,12 +69,12 @@ export function UpdateModal() {
         </View>
 
         <If when={updaterState().status === "downloading"}>
-          <View testID="update-progress-box" class="gap-2 rounded-(--radius) border border-primary/30 bg-primary/5 p-3">
+          <View testID="update-progress-box" class="gap-2 rounded-[8px] border border-ink/30 bg-ink/8 p-3">
             <View class="flex-row items-center justify-between">
-              <Text class="text-xs font-medium text-foreground">
+              <Text class="text-xs font-medium text-ink">
                 Đang tải bản cập nhật…
               </Text>
-              <Text testID="update-progress-pct" class="text-xs font-semibold text-primary">
+              <Text testID="update-progress-pct" class="text-xs font-semibold text-ink">
                 {`${updaterState().progress.percentage}%`}
               </Text>
             </View>
@@ -82,15 +82,15 @@ export function UpdateModal() {
               value={updaterState().progress.percentage}
               indeterminate={updaterState().progress.total <= 0}
               accessibilityLabel="Tiến độ tải bản cập nhật"
-              trackClass="h-2 rounded-full bg-muted"
-              indicatorClass="h-2 rounded-full bg-primary"
+              trackClass="h-2 rounded-full bg-ink/8"
+              indicatorClass="h-2 rounded-full bg-ink"
             />
             <View class="flex-row items-center justify-between">
-              <Text testID="update-progress-bytes" class="text-xs text-muted-foreground">
+              <Text testID="update-progress-bytes" class="text-xs text-ink-secondary">
                 {`Đã tải: ${formatBytes(updaterState().progress.received)}`}
               </Text>
               <If when={updaterState().progress.total > 0}>
-                <Text class="text-xs text-muted-foreground">
+                <Text class="text-xs text-ink-secondary">
                   {`Tổng: ${formatBytes(updaterState().progress.total)}`}
                 </Text>
               </If>
@@ -99,33 +99,33 @@ export function UpdateModal() {
         </If>
 
         <If when={updaterState().status === "downloaded"}>
-          <View testID="update-downloaded-banner" class="gap-1 rounded-(--radius) border border-success/30 bg-success/10 p-3">
+          <View testID="update-downloaded-banner" class="gap-1 rounded-[8px] border border-success/30 bg-success/10 p-3">
             <Text class="text-xs font-semibold text-success">
               Tải bản cập nhật thành công!
             </Text>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-xs text-ink-secondary">
               Khởi động lại ứng dụng để hoàn tất cài đặt phiên bản mới.
             </Text>
           </View>
         </If>
 
         <If when={updaterState().status === "error"}>
-          <View testID="update-error-banner" class="gap-1 rounded-(--radius) border border-destructive/30 bg-destructive/10 p-3">
-            <Text class="text-xs font-semibold text-destructive">
+          <View testID="update-error-banner" class="gap-1 rounded-[8px] border border-danger/30 bg-danger/10 p-3">
+            <Text class="text-xs font-semibold text-danger">
               Cập nhật thất bại
             </Text>
-            <Text class="text-xs text-destructive">
+            <Text class="text-xs text-danger">
               {updaterState().errorMessage ?? "Vui lòng kiểm tra kết nối mạng và thử lại."}
             </Text>
           </View>
         </If>
 
         <If when={updaterState().status === "available" && !updaterState().canInstall}>
-          <View testID="update-manual-banner" class="gap-1 rounded-(--radius) border border-warning/30 bg-warning/10 p-3">
+          <View testID="update-manual-banner" class="gap-1 rounded-[8px] border border-warning/30 bg-warning/10 p-3">
             <Text class="text-xs font-semibold text-warning">
               Cần cập nhật thủ công
             </Text>
-            <Text class="text-xs text-muted-foreground">
+            <Text class="text-xs text-ink-secondary">
               {updaterState().releaseUrl
                 ? `Tải bản mới tại: ${updaterState().releaseUrl}`
                 : "Bản cài đặt hiện tại không hỗ trợ tự ghi đè."}
@@ -133,7 +133,7 @@ export function UpdateModal() {
           </View>
         </If>
 
-        <View class="flex-row items-center justify-end gap-2 border-t border-border pt-3">
+        <View class="flex-row items-center justify-end gap-2 border-t border-edge pt-3">
           <If when={updaterState().status === "downloaded"}>
             <Button
               testID="update-later"

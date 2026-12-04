@@ -151,14 +151,14 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
       testID={`area-tab-${id}`}
       accessibilityLabel={label}
       onPress={() => tab.set(id)}
-      class={`rounded-full border px-3 py-1 ${tab() === id ? "border-primary bg-primary" : "border-border bg-card"}`}
+      class={`rounded-full border px-3 py-1 ${tab() === id ? "border-ink bg-ink" : "border-edge bg-card"}`}
     >
-      <Text class={`text-sm ${tab() === id ? "text-primary-foreground" : "text-foreground"}`}>{label}</Text>
+      <Text class={`text-[13px] ${tab() === id ? "text-app" : "text-ink"}`}>{label}</Text>
     </Base>
   );
 
   return (
-    <Modal open={props.open} title="Chọn vùng quét" onClose={props.onClose} class="m-auto w-[560px] max-w-full rounded-(--radius) border border-border bg-popover p-5">
+    <Modal open={props.open} title="Chọn vùng quét" onClose={props.onClose} class="m-auto w-[560px] max-w-full rounded-[8px] border border-edge bg-menu p-5">
       <View class="gap-3">
         <View class="flex-row gap-2">
           {tabButton("province", "Tỉnh/thành Việt Nam")}
@@ -171,8 +171,8 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
             <View class="h-[300px]">
               <List testID="province-list" each={provinceNames()} keyExtractor={(n) => n} estimatedItemSize={40} class="flex-1">
                 {(n) => (
-                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class="border-b border-border px-3 py-2.5 hover:bg-accent">
-                    <Text class="text-sm text-foreground">{n()}</Text>
+                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class="border-b border-edge px-3 py-2.5 hover:bg-ink/6">
+                    <Text class="text-[13px] text-ink">{n()}</Text>
                   </Base>
                 )}
               </List>
@@ -187,8 +187,8 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                 <Input testID="country-search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
                 <Each of={visibleCountries()} key={(c) => c.code}>
                   {(c) => (
-                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class="rounded-(--radius) border border-border px-3 py-2 hover:bg-accent">
-                      <Text class="text-sm text-foreground">{`${c().name} (${c().code})`}</Text>
+                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class="rounded-[8px] border border-edge px-3 py-2 hover:bg-ink/6">
+                      <Text class="text-[13px] text-ink">{`${c().name} (${c().code})`}</Text>
                     </Base>
                   )}
                 </Each>
@@ -199,13 +199,13 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
               {(c) => (
                 <View class="gap-2">
                   <View class="flex-row items-center justify-between">
-                    <Text testID="area-country" class="text-sm font-medium text-foreground">{c().name}</Text>
+                    <Text testID="area-country" class="text-[13px] font-medium text-ink">{c().name}</Text>
                     <Button testID="area-change-country" size="sm" variant="ghost" label="Đổi quốc gia" onPress={() => { country.set(null); status.set(null); areas.set([]); trail.set([]); }} />
                   </View>
 
                   <If when={status() !== null && status()?.state !== "ready"}>
-                    <View class="gap-2 rounded-(--radius) border border-border p-3">
-                      <Text testID="area-not-loaded" class="text-sm text-muted-foreground">
+                    <View class="gap-2 rounded-[8px] border border-edge p-3">
+                      <Text testID="area-not-loaded" class="text-[13px] text-ink-secondary">
                         {status()?.state === "failed"
                           ? `Lần nạp trước bị lỗi: ${status()?.last_error ?? "không rõ"}`
                           : "Chưa có dữ liệu hành chính của nước này trên máy. Cần tải từ GeoNames (cần mạng, có thể mất vài phút)."}
@@ -220,17 +220,17 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                       <If when={trail().length > 0 && areaQuery().trim() === ""}>
                         <View class="flex-row items-center gap-2">
                           <Button testID="area-up" size="sm" variant="ghost" label="← Lên" onPress={up} />
-                          <Text testID="area-trail" class="flex-1 truncate text-xs text-muted-foreground">{trail().map((t) => t.name).join(" › ")}</Text>
+                          <Text testID="area-trail" class="flex-1 truncate text-xs text-ink-secondary">{trail().map((t) => t.name).join(" › ")}</Text>
                         </View>
                       </If>
                       <If when={!areaBusy() && areas().length === 0}><EmptyState title="Không có khu vực nào" hint="Thử từ khoá khác." /></If>
                       <View class="h-[260px]">
                         <List testID="area-list" each={areas()} keyExtractor={(a) => String(a.geoname_id)} estimatedItemSize={52} class="flex-1">
                           {(a) => (
-                            <View class="flex-row items-center gap-2 border-b border-border px-3 py-2">
+                            <View class="flex-row items-center gap-2 border-b border-edge px-3 py-2">
                               <View class="flex-1">
-                                <Text class="truncate text-sm font-medium text-foreground">{a().name}</Text>
-                                <Text class="truncate text-xs text-muted-foreground">{a().canonical_path}</Text>
+                                <Text class="truncate text-[13px] font-medium text-ink">{a().name}</Text>
+                                <Text class="truncate text-xs text-ink-secondary">{a().canonical_path}</Text>
                               </View>
                               <If when={a().has_children}>
                                 <Button testID={`area-open-${a().geoname_id}`} size="sm" variant="ghost" label="Mở" onPress={() => open(a())} />

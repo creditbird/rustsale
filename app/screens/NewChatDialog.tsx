@@ -66,28 +66,28 @@ export function NewChatDialog(props: NewChatDialogProps) {
     <Modal open={props.open} title="Tin nhắn mới" onClose={props.onClose}>
       <View class="gap-3">
         <If when={loaded() && accounts().length === 0}>
-          <Text testID="newchat-no-account" class="text-sm text-muted-foreground">
+          <Text testID="newchat-no-account" class="text-[13px] text-ink-secondary">
             Chưa có tài khoản Zalo hoặc WhatsApp nào. Thêm tài khoản ở Cài đặt rồi quay lại.
           </Text>
         </If>
         <If when={accounts().length > 0}>
           <View class="gap-3">
             <View class="gap-1">
-              <Text class="text-xs text-muted-foreground">Gửi từ tài khoản</Text>
+              <Text class="text-xs text-ink-secondary">Gửi từ tài khoản</Text>
               <Each of={accounts()} key={(a) => String(a.id)}>
                 {(a) => (
                   <Base
                     testID={`newchat-account-${a().id}`}
                     accessibilityLabel={accountLabel(a())}
                     onPress={() => chosen.set(a().id)}
-                    class={`rounded-(--radius) border px-3 py-2 ${chosen() === a().id ? "border-primary bg-accent" : "border-border"}`}
+                    class={`rounded-[8px] border px-3 py-2 ${chosen() === a().id ? "border-ink bg-ink/8" : "border-edge"}`}
                   >
-                    <Text class="text-sm text-foreground">{`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}</Text>
+                    <Text class="text-[13px] text-ink">{`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}</Text>
                   </Base>
                 )}
               </Each>
               <If when={account() !== null && account()?.connectionStatus !== "connected"}>
-                <Text testID="newchat-offline" class="text-xs text-muted-foreground">
+                <Text testID="newchat-offline" class="text-xs text-ink-secondary">
                   Tài khoản này chưa kết nối: tin nằm trong hàng gửi và đi khi kết nối lại.
                 </Text>
               </If>
@@ -97,7 +97,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
             <Input testID="newchat-message" value={message()} onValue={(v) => message.set(v)} placeholder="Tin nhắn đầu tiên" onSubmit={() => { void submit(); }} />
           </View>
         </If>
-        <If when={error() !== null}><Text testID="newchat-error" class="text-sm text-destructive">{error() ?? ""}</Text></If>
+        <If when={error() !== null}><Text testID="newchat-error" class="text-[13px] text-danger">{error() ?? ""}</Text></If>
         <View class="flex-row justify-end gap-2">
           <Button testID="newchat-cancel" variant="ghost" label="Huỷ" onPress={props.onClose} />
           <Button testID="newchat-send" variant="primary" label={busy() ? "Đang mở…" : "Gửi"} disabled={busy() || accounts().length === 0} onPress={() => { void submit(); }} />

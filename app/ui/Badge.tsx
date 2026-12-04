@@ -1,17 +1,19 @@
 import { Text, View } from "nsh";
 
-export type BadgeTone = "neutral" | "success" | "warning" | "danger";
+export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "accent";
 const TONE: Record<BadgeTone, string> = {
-  neutral: "bg-muted",
+  neutral: "bg-ink/8",
   success: "bg-success/15",
   warning: "bg-warning/15",
-  danger: "bg-destructive/15",
+  danger: "bg-danger/15",
+  accent: "bg-accent/15",
 };
 const TEXT: Record<BadgeTone, string> = {
-  neutral: "text-muted-foreground",
+  neutral: "text-ink-secondary",
   success: "text-success",
   warning: "text-warning",
-  danger: "text-destructive",
+  danger: "text-danger",
+  accent: "text-accent-text",
 };
 
 /** A small status pill; neutral unless the status carries meaning. */

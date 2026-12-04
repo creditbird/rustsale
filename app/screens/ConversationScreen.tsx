@@ -1,7 +1,7 @@
 import { computed, List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Host } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Skeleton } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, ROW } from "../ui";
 import { CHANNELS, TABS, inboxQuery, isFiltered, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { NewChatDialog } from "./NewChatDialog";
 import { startCore, type Page } from "../stores/core";
@@ -57,22 +57,22 @@ function Bubble(props: {
     <View class={`px-4 py-1 ${out() ? "items-end" : "items-start"}`}>
       <View
         testID={`msg-bubble-${r().id}`}
-        class={`max-w-[70%] rounded-(--radius) px-3 py-2 ${out() ? "bg-bubble-out" : "bg-bubble-in"} ${props.isHighlighted() ? "border-2 border-primary" : ""}`}
+        class={`max-w-[70%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : ""}`}
       >
-        <Text class={`text-sm ${out() ? "text-bubble-out-foreground" : "text-bubble-in-foreground"}`}>{bodyOf(r())}</Text>
+        <Text class={`text-[13px] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>{bodyOf(r())}</Text>
         <View class="mt-1 flex-row items-center justify-end gap-2">
           <If when={props.isPinned()}>
-            <Text testID={`msg-pinned-tag-${r().id}`} class="text-xs font-medium text-primary">Đã ghim</Text>
+            <Text testID={`msg-pinned-tag-${r().id}`} class={`text-xs font-medium ${out() ? "text-bubble-user-ink" : "text-ink"}`}>Đã ghim</Text>
           </If>
           <Base
             testID={`msg-pin-${r().id}`}
             accessibilityLabel={props.isPinned() ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
             onPress={() => props.onTogglePin(r())}
-            class="rounded-(--radius) px-1 hover:bg-accent"
+            class="rounded-[8px] px-1 hover:bg-ink/6"
           >
-            <Text class="text-xs text-bubble-out-meta">{props.isPinned() ? "Bỏ ghim" : "Ghim"}</Text>
+            <Text class={`text-xs ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>{props.isPinned() ? "Bỏ ghim" : "Ghim"}</Text>
           </Base>
-          <Text class="text-xs text-bubble-out-meta">{hhmm(r().occurredAt)}</Text>
+          <Text class={`text-xs ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>{hhmm(r().occurredAt)}</Text>
         </View>
       </View>
     </View>
@@ -88,6 +88,8 @@ export function ConversationScreen() {
   const current = signal<InboxItem | null>(null);
   const messages = signal<Message[]>([]);
   const timelineReady = signal(false);
+  const timelineFailed = signal(false);
+  const inboxFailed = signal(false);
   const draft = signal("");
   const sending = signal(false);
   const tab = signal<InboxTab>("all");
@@ -135,7 +137,7 @@ export function ConversationScreen() {
       await startCore();
       return (await Conversations.inboxPage(inboxQuery(tab(), channel(), search()), cursor, 50)) as Page<InboxItem>;
     },
-    (e, retry) => { report(e, { retry }); },
+    (e, retry) => { inboxFailed.set(true); report(e, { retry }); },
   );
 
   const target = (c: InboxItem) => c.replyTargets[0] ?? null;
@@ -233,6 +235,7 @@ export function ConversationScreen() {
     opened += 1;
     const mine = opened;
     timelineReady.set(false);
+    timelineFailed.set(false);
     messages.set([]);
     before = null;
     if (c.kind !== "customer" && c.kind !== "unknown" && !target(c)) {
@@ -247,7 +250,10 @@ export function ConversationScreen() {
       timelineReady.set(true);
       markRead(c);
     } catch (e) {
-      if (mine === opened) report(e, { refresh: () => { current.set(null); void inbox.reload(); }, retry: () => { void loadTimeline(c); } });
+      if (mine === opened) {
+        timelineFailed.set(true);
+        report(e, { refresh: () => { current.set(null); void inbox.reload(); }, retry: () => { void loadTimeline(c); } });
+      }
     }
   };
 
@@ -573,75 +579,67 @@ export function ConversationScreen() {
   void loadQuickTemplates();
 
   return (
-    <View class="flex-1 flex-row">
-      <View class="w-[320px] border-r border-border bg-card">
-        <View class="border-b border-border px-4 py-3">
-          <View class="flex-row items-center justify-between">
-            <Text class="text-base font-semibold text-foreground">Hộp thư</Text>
-            <Button testID="new-chat" size="sm" label="Tin nhắn mới" onPress={() => newChat.set(true)} />
+    <View class="min-h-0 flex-1 flex-row bg-app">
+      <View class="w-[320px] shrink-0 border-r-[0.5px] border-edge bg-panel">
+        <View class="gap-3 px-4 pb-2 pt-4">
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="min-w-0 flex-1">
+              <Text class="truncate text-[20px] font-semibold text-ink">Hộp thư</Text>
+              <Text testID="inbox-caption" class="truncate text-xs text-ink-secondary">{inbox.ready() ? `${inbox.total()} hội thoại` : "Đang mở hộp thư…"}</Text>
+            </View>
+            <Button testID="new-chat" size="sm" label="Tin mới" icon="plus" onPress={() => newChat.set(true)} />
           </View>
-          <Text testID="inbox-caption" class="text-xs text-muted-foreground">{inbox.ready() ? `${inbox.total()} hội thoại` : "Đang mở hộp thư…"}</Text>
-          <View class="mt-2 gap-2">
-            <Input testID="inbox-search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
-            <View class="flex-row flex-wrap gap-1">
-              <Each of={TABS} key={(t) => t.id}>
-                {(t) => (
-                  <Base testID={`inbox-tab-${t().id}`} accessibilityLabel={t().label} onPress={() => setTab(t().id)}
-                    class={`rounded-full border px-2.5 py-1 ${tab() === t().id ? "border-primary bg-primary" : "border-border bg-card"}`}>
-                    <Text class={`text-xs ${tab() === t().id ? "text-primary-foreground" : "text-foreground"}`}>{t().label}</Text>
-                  </Base>
-                )}
-              </Each>
-            </View>
-            <View class="flex-row flex-wrap gap-1">
-              <Each of={CHANNELS} key={(c) => c.id}>
-                {(c) => (
-                  <Base testID={`inbox-channel-${c().id}`} accessibilityLabel={c().label} onPress={() => setChannel(c().id)}
-                    class={`rounded-full border px-2.5 py-1 ${channel() === c().id ? "border-primary bg-accent" : "border-border bg-card"}`}>
-                    <Text class="text-xs text-foreground">{c().label}</Text>
-                  </Base>
-                )}
-              </Each>
-            </View>
+          <Input testID="inbox-search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={TABS} key={(t) => t.id}>
+              {(t) => <Chip testID={`inbox-tab-${t().id}`} label={t().label} selected={tab() === t().id} onPress={() => setTab(t().id)} />}
+            </Each>
+          </View>
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={CHANNELS} key={(c) => c.id}>
+              {(c) => <Chip testID={`inbox-channel-${c().id}`} label={c().label} selected={channel() === c().id} onPress={() => setChannel(c().id)} />}
+            </Each>
           </View>
         </View>
-        <If when={!inbox.ready()}><View class="gap-3 p-4"><Skeleton /><Skeleton /></View></If>
-        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), channel(), search())}><EmptyState title="Hộp thư trống" /></If>
-        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channel(), search())}>
-          <EmptyState title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
+        <If when={!inbox.ready() && !inboxFailed()}><LoadingState rows={6} /></If>
+        <If when={!inbox.ready() && inboxFailed()}>
+          <ErrorState message="Chưa tải được hộp thư. Kiểm tra kết nối rồi thử lại." onRetry={() => { inboxFailed.set(false); void inbox.reload(); }} />
         </If>
-        <List testID="inbox-list" each={inbox.items()} keyExtractor={(c) => c.key} estimatedItemSize={64}
-          onLoadMore={() => { void inbox.more(); }} class="flex-1">
+        <If when={inbox.ready() && inbox.total() === 0 && !isFiltered(tab(), channel(), search())}><EmptyState icon="inbox" title="Hộp thư trống" hint="Tin nhắn mới từ các kênh sẽ hiện ở đây." /></If>
+        <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channel(), search())}>
+          <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
+        </If>
+        <List testID="inbox-list" each={inbox.items()} keyExtractor={(c) => c.key} estimatedItemSize={56}
+          onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
           {(c) => (
-            <Base testID={`inbox-${c().key}`} onPress={() => choose(c())}
-              class="gap-0.5 border-b border-border px-4 py-3 hover:bg-accent">
-              <View class="flex-row items-center justify-between">
-                <Text class="truncate flex-1 text-sm font-medium text-foreground">{c().title}</Text>
+            <Base testID={`inbox-${c().key}`} selected={current()?.key === c().key} accessibilityLabel={c().title} onPress={() => choose(c())}
+              class={`gap-0.5 px-3 py-2 ${ROW}`}>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
                 <If when={c().unreadCount > 0}><Badge label={String(c().unreadCount)} tone="success" /></If>
               </View>
-              <Text class="truncate text-xs text-muted-foreground">{c().lastMessagePreview ?? ""}</Text>
+              <Text class="truncate text-xs text-ink-secondary">{c().lastMessagePreview ?? ""}</Text>
             </Base>
           )}
         </List>
       </View>
 
-      <View class="flex-1 bg-chat-canvas">
-        <If when={!current()}><EmptyState title="Chọn một hội thoại" hint="Tin nhắn hiện ở đây." /></If>
+      <View class="min-w-0 min-h-0 flex-1 bg-app">
+        <If when={!current()}><EmptyState icon="message-circle" title="Chọn một hội thoại" hint="Tin nhắn hiện ở đây." /></If>
         <If when={current()}>
           {(c) => (
-            <View class="flex-1">
+            <View class="min-h-0 flex-1">
               {/* Header: title, caption, in-thread search toggle, UI-47 lead linking actions */}
-              <View class="flex-row flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-5 py-3">
+              <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
                 <View class="min-w-0 flex-1">
-                  <Text testID="chat-title" class="truncate text-base font-semibold text-foreground">{c().title}</Text>
-                  <Text testID="chat-caption" class="text-xs text-muted-foreground">{`${messages().length} tin đã tải`}</Text>
+                  <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
+                  <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">{`${messages().length} tin đã tải`}</Text>
                 </View>
-                <View class="flex-row flex-wrap items-center gap-2">
-                  <Button
+                <View class="flex-row flex-wrap items-center justify-end gap-2">
+                  <Chip
                     testID="conv-search-toggle"
-                    size="sm"
-                    variant={threadSearchOpen() ? "primary" : "ghost"}
                     label="Tìm tin"
+                    selected={threadSearchOpen()}
                     onPress={() => {
                       const next = !threadSearchOpen();
                       threadSearchOpen.set(next);
@@ -687,11 +685,17 @@ export function ConversationScreen() {
                 }}
               />
 
-              <If when={!timelineReady()}><View class="gap-3 p-4"><Skeleton /><Skeleton /></View></If>
+              <If when={!timelineReady() && !timelineFailed()}><LoadingState rows={5} /></If>
+              <If when={timelineFailed()}>
+                <ErrorState message="Chưa tải được tin nhắn của hội thoại này." onRetry={() => { void loadTimeline(c()); }} />
+              </If>
+              <If when={timelineReady() && messages().length === 0}>
+                <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
+              </If>
               {/* Mounted once the page is in, so "start at the end" sees the messages (an empty list has no end). */}
-              <If when={timelineReady()}>
+              <If when={timelineReady() && messages().length > 0}>
                 <List testID="chat-list" each={messages()} keyExtractor={(m) => String(m.id)} estimatedItemSize={56}
-                  initialScrollAtEnd onLoadMoreAtStart={() => { void older(); }} class="flex-1">
+                  initialScrollAtEnd onLoadMoreAtStart={() => { void older(); }} class="min-h-0 flex-1">
                   {(row) => (
                     <Bubble
                       row={row}
@@ -757,12 +761,21 @@ export function ConversationScreen() {
               />
 
               {/* Composer */}
-              <View class="flex-row items-center gap-2 border-t border-border bg-card p-3">
-                <Button
+              <View class="flex-row items-center gap-1 px-4 pb-4 pt-2">
+                <IconButton
+                  testID="composer-attach-btn"
+                  label="Đính kèm tệp"
+                  icon="paperclip"
+                  onPress={() => {
+                    const next = !attachBarOpen();
+                    attachBarOpen.set(next);
+                    if (!next) attachError.set(null);
+                  }}
+                />
+                <IconButton
                   testID="composer-templates-btn"
-                  size="sm"
-                  variant={quickPickerOpen() ? "primary" : "secondary"}
-                  label="Mẫu"
+                  label="Mẫu trả lời nhanh"
+                  icon="message-square"
                   onPress={() => {
                     const next = !quickPickerOpen();
                     quickPickerSlashDriven.set(false);
@@ -772,27 +785,17 @@ export function ConversationScreen() {
                     if (next) void loadQuickTemplates();
                   }}
                 />
-                <Button
-                  testID="composer-attach-btn"
-                  size="sm"
-                  variant={attachBarOpen() ? "primary" : "secondary"}
-                  label="Đính kèm"
-                  onPress={() => {
-                    const next = !attachBarOpen();
-                    attachBarOpen.set(next);
-                    if (!next) attachError.set(null);
-                  }}
-                />
-                <View class="flex-1">
+                <View class="min-w-0 flex-1">
                   <Input
                     testID="composer"
                     value={draft()}
                     placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
                     onValue={handleDraftChange}
                     onSubmit={() => { void send(); }}
+                    class={`h-9 rounded-(--radius-composer) border border-edge bg-composer px-4 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-focus ${FOCUS}`}
                   />
                 </View>
-                <Button testID="send" label="Gửi" variant="primary" disabled={sending()} onPress={() => { void send(); }} />
+                <Button testID="send" label="Gửi" icon="send" variant="primary" disabled={sending()} onPress={() => { void send(); }} />
               </View>
             </View>
           )}

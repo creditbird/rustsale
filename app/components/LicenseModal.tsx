@@ -1,6 +1,6 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Badge, Button, Input, Modal } from "../ui";
+import { Badge, Button, CARD, FOCUS, Input, Modal, Tabs } from "../ui";
 import {
   closeLicenseModal,
   copyLicenseHwid,
@@ -102,11 +102,11 @@ export function LicenseModal() {
       title="Bản quyền & Quản lý HWID"
       preventClose={licensePreventClose()}
       onClose={closeLicenseModal}
-      class="m-auto w-[640px] max-w-full rounded-(--radius) border border-border bg-popover p-5"
+      class="m-auto h-[560px] max-h-full w-[640px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
-      <View class="gap-3">
+      <View class="min-h-0 flex-1 gap-3">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs text-muted-foreground">
+          <Text class="min-w-0 flex-1 text-xs text-ink-secondary">
             Quản lý Hardware ID, thiết bị và gói bản quyền RustSale
           </Text>
           <If when={licensePreventClose()}>
@@ -125,44 +125,28 @@ export function LicenseModal() {
           </If>
         </View>
 
-        <View class="flex-row flex-wrap gap-2 border-b border-border pb-2">
-          <Each of={TABS} key={(t) => t.id}>
-            {(t) => (
-              <Base
-                testID={`license-tab-${t().id}`}
-                accessibilityLabel={t().label}
-                onPress={() => licenseTab.set(t().id)}
-                class={`rounded-full border px-3 py-1 ${
-                  licenseTab() === t().id
-                    ? "border-primary bg-primary"
-                    : "border-border bg-card hover:bg-accent"
-                }`}
-              >
-                <Text
-                  class={`text-xs font-medium ${
-                    licenseTab() === t().id ? "text-primary-foreground" : "text-foreground"
-                  }`}
-                >
-                  {t().id === "devices"
-                    ? `${t().label} (${licenseDevices().length})`
-                    : t().label}
-                </Text>
-              </Base>
-            )}
-          </Each>
-        </View>
+        <Tabs
+          label="Mục bản quyền"
+          value={licenseTab()}
+          onValue={(id) => licenseTab.set(id as LicenseTab)}
+          items={TABS.map((t) => ({
+            id: t.id,
+            testID: `license-tab-${t.id}`,
+            label: t.id === "devices" ? `${t.label} (${licenseDevices().length})` : t.label,
+          }))}
+        />
 
-        <Scroll class="max-h-[560px]">
+        <Scroll class="min-h-0 flex-1">
           <View class="gap-3 pr-1">
             <If when={licensePreventClose()}>
               <View
                 testID="license-gate-banner"
-                class="gap-1 rounded-(--radius) border border-warning/30 bg-warning/10 p-3"
+                class="gap-1 rounded-[8px] border border-warning/30 bg-warning/10 p-3"
               >
                 <Text class="text-xs font-semibold text-warning">
                   Yêu cầu đăng nhập & kích hoạt bản quyền
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text class="text-xs text-ink-secondary">
                   Vui lòng đăng nhập hoặc gia hạn gói thiết bị để tiếp tục sử dụng RustSale.
                 </Text>
               </View>
@@ -171,12 +155,12 @@ export function LicenseModal() {
             <If when={!licenseConfigured()}>
               <View
                 testID="license-unconfigured-banner"
-                class="gap-1 rounded-(--radius) border border-border bg-muted/40 p-3"
+                class="gap-1 rounded-[8px] bg-inset p-3"
               >
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="text-xs font-medium text-ink">
                   Chưa cấu hình máy chủ bản quyền trong bản dựng này.
                 </Text>
-                <Text class="text-xs text-muted-foreground">
+                <Text class="text-xs text-ink-secondary">
                   Bạn vẫn có thể xem và sao chép HWID của thiết bị này bên dưới.
                 </Text>
               </View>
@@ -185,16 +169,16 @@ export function LicenseModal() {
             <If when={licenseError() !== null}>
               <View
                 testID="license-error"
-                class="rounded-(--radius) border border-destructive/30 bg-destructive/10 p-3"
+                class="rounded-[8px] border border-danger/30 bg-danger/10 p-3"
               >
-                <Text class="text-xs text-destructive">{licenseError() ?? ""}</Text>
+                <Text class="text-xs text-danger">{licenseError() ?? ""}</Text>
               </View>
             </If>
 
             <If when={licenseSuccess() !== null}>
               <View
                 testID="license-success"
-                class="rounded-(--radius) border border-success/30 bg-success/10 p-3"
+                class="rounded-[8px] border border-success/30 bg-success/10 p-3"
               >
                 <Text class="text-xs text-success">{licenseSuccess() ?? ""}</Text>
               </View>
@@ -203,9 +187,9 @@ export function LicenseModal() {
             {/* TAB: STATUS */}
             <If when={licenseTab() === "status"}>
               <View class="gap-3">
-                <View class="gap-2 rounded-(--radius) border border-border bg-muted/40 p-3">
+                <View class="gap-2 rounded-[8px] bg-inset p-3">
                   <View class="flex-row items-center justify-between gap-2">
-                    <Text class="text-xs font-medium text-muted-foreground">
+                    <Text class="text-xs font-medium text-ink-secondary">
                       Hardware ID (HWID)
                     </Text>
                     <Button
@@ -217,16 +201,16 @@ export function LicenseModal() {
                       onPress={() => { void copyLicenseHwid(); }}
                     />
                   </View>
-                  <View class="rounded-(--radius) border border-border bg-background px-3 py-2">
-                    <Text testID="license-hwid-value" class="font-mono text-sm font-semibold text-success">
+                  <View class="rounded-[6px] bg-app px-3 py-2">
+                    <Text testID="license-hwid-value" class="font-mono text-[13px] font-semibold text-ink">
                       {licenseHwInfo()?.hardware_id ?? "Đang tải HWID…"}
                     </Text>
                   </View>
                   <View class="flex-row flex-wrap gap-4">
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="text-xs text-ink-secondary">
                       {`Tên máy: ${licenseHwInfo()?.hostname ?? "—"}`}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="text-xs text-ink-secondary">
                       {`Hệ điều hành: ${licenseHwInfo()?.os_info ?? "—"}`}
                     </Text>
                   </View>
@@ -235,19 +219,19 @@ export function LicenseModal() {
                 <If when={licenseVerification() !== null && licenseVerification()?.allowed === true}>
                   <View
                     testID="license-status-valid"
-                    class="gap-2 rounded-(--radius) border border-success/30 bg-success/10 p-3"
+                    class="gap-2 rounded-[8px] border border-success/30 bg-success/10 p-3"
                   >
-                    <Text class="text-sm font-semibold text-success">
+                    <Text class="text-[13px] font-semibold text-success">
                       Bản quyền hợp lệ — Đã cấp quyền truy cập
                     </Text>
                     <View class="gap-1 border-t border-success/20 pt-2">
-                      <Text class="text-xs text-foreground">
+                      <Text class="text-xs text-ink">
                         {`Gói hiện tại: ${(licenseVerification()?.plan_id ?? "—").toUpperCase()}`}
                       </Text>
-                      <Text class="text-xs text-foreground">
+                      <Text class="text-xs text-ink">
                         {`Hiệu lực đến: ${formatLicenseDate(licenseVerification()?.expires_at)}`}
                       </Text>
-                      <Text class="text-xs text-foreground">
+                      <Text class="text-xs text-ink">
                         {`Số thiết bị tối đa: ${licenseVerification()?.max_devices ?? 0} thiết bị`}
                       </Text>
                     </View>
@@ -257,12 +241,12 @@ export function LicenseModal() {
                 <If when={licenseVerification() !== null && licenseVerification()?.allowed === false && licenseConfigured()}>
                   <View
                     testID="license-status-invalid"
-                    class="gap-1 rounded-(--radius) border border-warning/30 bg-warning/10 p-3"
+                    class="gap-1 rounded-[8px] border border-warning/30 bg-warning/10 p-3"
                   >
-                    <Text class="text-sm font-semibold text-warning">
+                    <Text class="text-[13px] font-semibold text-warning">
                       {invalidReasonTitle()}
                     </Text>
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="text-xs text-ink-secondary">
                       Vui lòng đăng nhập, gia hạn gói bản quyền hoặc thu hồi thiết bị cũ trong tab Thiết bị.
                     </Text>
                   </View>
@@ -284,12 +268,12 @@ export function LicenseModal() {
             {/* TAB: DEVICES */}
             <If when={licenseTab() === "devices"}>
               <View class="gap-2.5">
-                <Text class="text-xs text-muted-foreground">
+                <Text class="text-xs text-ink-secondary">
                   Danh sách thiết bị đang liên kết với tài khoản này:
                 </Text>
                 <If when={licenseDevices().length === 0}>
-                  <View testID="license-devices-empty" class="rounded-(--radius) border border-border bg-muted/20 p-4">
-                    <Text class="text-center text-xs text-muted-foreground">
+                  <View testID="license-devices-empty" class="items-center py-8">
+                    <Text class="text-center text-[13px] text-ink-secondary">
                       Chưa có thiết bị nào được đăng ký.
                     </Text>
                   </View>
@@ -298,22 +282,22 @@ export function LicenseModal() {
                   {(dev) => (
                     <View
                       testID={`license-device-${dev().id}`}
-                      class="gap-2 rounded-(--radius) border border-border bg-card p-3"
+                      class={`gap-2 p-3 ${CARD}`}
                     >
                       <View class="flex-row items-center justify-between gap-2">
-                        <View class="flex-1 gap-0.5">
+                        <View class="min-w-0 flex-1 gap-0.5">
                           <View class="flex-row items-center gap-2">
-                            <Text class="text-xs font-semibold text-foreground">
+                            <Text class="min-w-0 truncate text-xs font-semibold text-ink">
                               {dev().device_name}
                             </Text>
                             <If when={licenseHwInfo()?.hardware_id === dev().hardware_id}>
                               <Badge label="Thiết bị hiện tại" tone="success" />
                             </If>
                           </View>
-                          <Text class="font-mono text-xs text-muted-foreground">
+                          <Text class="truncate font-mono text-xs text-ink-secondary">
                             {dev().hardware_id}
                           </Text>
-                          <Text class="text-xs text-muted-foreground">
+                          <Text class="text-xs text-ink-secondary">
                             {`Hoạt động gần nhất: ${formatLicenseDate(dev().last_active)}`}
                           </Text>
                         </View>
@@ -335,6 +319,7 @@ export function LicenseModal() {
                               size="sm"
                               variant="ghost"
                               label="Huỷ"
+                              autoFocus
                               onPress={() => confirmRevokeId.set(null)}
                             />
                             <Button
@@ -357,26 +342,23 @@ export function LicenseModal() {
             {/* TAB: UPGRADE / PAYMENT */}
             <If when={licenseTab() === "upgrade"}>
               <View class="gap-3">
-                <View class="flex-row gap-2">
+                <View class="flex-row flex-wrap gap-2">
                   <Each of={licensePlans()} key={(p) => p.id}>
                     {(plan) => (
                       <Base
+                        selected={licenseSelectedPlan() === plan().id}
                         testID={`license-plan-${plan().id}`}
                         accessibilityLabel={plan().name}
                         onPress={() => selectLicensePlan(plan().id)}
-                        class={`flex-1 gap-1 rounded-(--radius) border p-3 ${
-                          licenseSelectedPlan() === plan().id
-                            ? "border-primary bg-primary/5"
-                            : "border-border bg-card hover:bg-accent"
-                        }`}
+                        class={`group min-w-0 flex-1 gap-1 p-3 ${CARD} hover:bg-ink/6 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
                       >
-                        <Text class="text-sm font-semibold text-foreground">
+                        <Text class="text-[13px] font-semibold text-ink">
                           {plan().name}
                         </Text>
-                        <Text class="text-sm font-semibold text-success">
+                        <Text class="text-[13px] font-semibold text-ink">
                           {`${formatVnd(plan().price)} / ${plan().duration_days} ngày`}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">
+                        <Text class="text-xs text-ink-secondary">
                           {plan().description}
                         </Text>
                       </Base>
@@ -397,9 +379,9 @@ export function LicenseModal() {
                 <If when={licenseTransaction() !== null}>
                   <View
                     testID="license-payment-panel"
-                    class="items-center gap-2.5 rounded-(--radius) border border-border bg-muted/30 p-3"
+                    class="items-center gap-2.5 rounded-[8px] bg-inset p-3"
                   >
-                    <Text class="text-xs font-semibold text-foreground">
+                    <Text class="text-xs font-semibold text-ink">
                       {`Quét mã QR để thanh toán (${activeTransactionPlanName()})`}
                     </Text>
 
@@ -407,19 +389,19 @@ export function LicenseModal() {
                       <Image
                         testID="license-payment-qr"
                         src={licenseTransaction()?.qr_code_url ?? ""}
-                        class="h-36 w-36 rounded-(--radius) border border-border bg-background p-1.5"
+                        class="h-40 w-40 rounded-[8px] border border-edge bg-qr-plate p-3"
                       />
                     </If>
 
-                    <View class="w-full gap-1.5 rounded-(--radius) border border-border bg-card p-3">
-                      <Text testID="license-order-code" class="font-mono text-xs text-foreground">
+                    <View class="w-full gap-1.5 rounded-[8px] bg-app p-3">
+                      <Text testID="license-order-code" class="font-mono text-xs text-ink">
                         {`Mã đơn: ${licenseTransaction()?.order_code ?? ""}`}
                       </Text>
-                      <Text class="text-xs font-semibold text-success">
+                      <Text class="text-xs font-semibold text-ink">
                         {`Số tiền: ${formatVnd(licenseTransaction()?.amount ?? 0)}`}
                       </Text>
                       <View class="flex-row items-center justify-between gap-2 pt-1">
-                        <Text testID="license-transfer-memo" class="font-mono text-xs text-foreground">
+                        <Text testID="license-transfer-memo" class="font-mono text-xs text-ink">
                           {`Nội dung CK: ${transferMemoFor(licenseTransaction()?.order_code ?? 0)}`}
                         </Text>
                         <Button
@@ -436,7 +418,7 @@ export function LicenseModal() {
                     </View>
 
                     <If when={licensePolling()}>
-                      <Text testID="license-payment-polling" class="text-xs font-medium text-primary">
+                      <Text testID="license-payment-polling" class="text-xs font-medium text-ink">
                         Đang chờ xác nhận thanh toán tự động…
                       </Text>
                     </If>
@@ -457,10 +439,10 @@ export function LicenseModal() {
             <If when={licenseTab() === "auth"}>
               <View class="gap-3">
                 <If when={licenseUser() !== null}>
-                  <View class="flex-row items-center justify-between gap-3 rounded-(--radius) border border-border bg-muted/30 p-3">
-                    <View class="gap-0.5">
-                      <Text class="text-xs text-muted-foreground">Đang đăng nhập với:</Text>
-                      <Text testID="license-user-email" class="text-sm font-semibold text-foreground">
+                  <View class="flex-row items-center justify-between gap-3 rounded-[8px] bg-inset p-3">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-xs text-ink-secondary">Đang đăng nhập với:</Text>
+                      <Text testID="license-user-email" class="truncate text-[13px] font-semibold text-ink">
                         {licenseUser()?.email ?? ""}
                       </Text>
                     </View>
@@ -477,11 +459,11 @@ export function LicenseModal() {
 
                 <If when={licenseUser() === null}>
                   <View class="gap-3">
-                    <Text class="text-sm font-semibold text-foreground">
+                    <Text class="text-[13px] font-semibold text-ink">
                       {isRegisterMode() ? "Đăng ký tài khoản mới" : "Đăng nhập tài khoản"}
                     </Text>
                     <View class="gap-1">
-                      <Text class="text-xs text-muted-foreground">Email</Text>
+                      <Text class="text-xs text-ink-secondary">Email</Text>
                       <Input
                         testID="license-auth-email"
                         value={authEmail()}
@@ -491,7 +473,7 @@ export function LicenseModal() {
                       />
                     </View>
                     <View class="gap-1">
-                      <Text class="text-xs text-muted-foreground">Mật khẩu</Text>
+                      <Text class="text-xs text-ink-secondary">Mật khẩu</Text>
                       <Input
                         testID="license-auth-password"
                         value={authPassword()}

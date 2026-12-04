@@ -1,0 +1,104 @@
+import { Image } from "nsh";
+import check from "./icons/check.svg";
+import chevronDown from "./icons/chevron-down.svg";
+import chevronLeft from "./icons/chevron-left.svg";
+import chevronRight from "./icons/chevron-right.svg";
+import chevronUp from "./icons/chevron-up.svg";
+import circleAlert from "./icons/circle-alert.svg";
+import circleCheck from "./icons/circle-check.svg";
+import circleX from "./icons/circle-x.svg";
+import clock from "./icons/clock.svg";
+import contact from "./icons/contact.svg";
+import copy from "./icons/copy.svg";
+import download from "./icons/download.svg";
+import ellipsis from "./icons/ellipsis.svg";
+import externalLink from "./icons/external-link.svg";
+import fileText from "./icons/file-text.svg";
+import globe from "./icons/globe.svg";
+import inbox from "./icons/inbox.svg";
+import info from "./icons/info.svg";
+import kanban from "./icons/kanban.svg";
+import keyRound from "./icons/key-round.svg";
+import layoutDashboard from "./icons/layout-dashboard.svg";
+import mail from "./icons/mail.svg";
+import mapPin from "./icons/map-pin.svg";
+import megaphone from "./icons/megaphone.svg";
+import messageCircle from "./icons/message-circle.svg";
+import messageSquare from "./icons/message-square.svg";
+import paperclip from "./icons/paperclip.svg";
+import pencil from "./icons/pencil.svg";
+import phone from "./icons/phone.svg";
+import pin from "./icons/pin.svg";
+import plus from "./icons/plus.svg";
+import refreshCw from "./icons/refresh-cw.svg";
+import search from "./icons/search.svg";
+import send from "./icons/send.svg";
+import settings from "./icons/settings.svg";
+import shieldCheck from "./icons/shield-check.svg";
+import sparkles from "./icons/sparkles.svg";
+import tag from "./icons/tag.svg";
+import trash2 from "./icons/trash-2.svg";
+import triangleAlert from "./icons/triangle-alert.svg";
+import upload from "./icons/upload.svg";
+import users from "./icons/users.svg";
+import x from "./icons/x.svg";
+
+const ICONS = {
+  "check": check,
+  "chevron-down": chevronDown,
+  "chevron-left": chevronLeft,
+  "chevron-right": chevronRight,
+  "chevron-up": chevronUp,
+  "circle-alert": circleAlert,
+  "circle-check": circleCheck,
+  "circle-x": circleX,
+  "clock": clock,
+  "contact": contact,
+  "copy": copy,
+  "download": download,
+  "ellipsis": ellipsis,
+  "external-link": externalLink,
+  "file-text": fileText,
+  "globe": globe,
+  "inbox": inbox,
+  "info": info,
+  "kanban": kanban,
+  "key-round": keyRound,
+  "layout-dashboard": layoutDashboard,
+  "mail": mail,
+  "map-pin": mapPin,
+  "megaphone": megaphone,
+  "message-circle": messageCircle,
+  "message-square": messageSquare,
+  "paperclip": paperclip,
+  "pencil": pencil,
+  "phone": phone,
+  "pin": pin,
+  "plus": plus,
+  "refresh-cw": refreshCw,
+  "search": search,
+  "send": send,
+  "settings": settings,
+  "shield-check": shieldCheck,
+  "sparkles": sparkles,
+  "tag": tag,
+  "trash-2": trash2,
+  "triangle-alert": triangleAlert,
+  "upload": upload,
+  "users": users,
+  "x": x,
+} as const;
+
+export type IconName = keyof typeof ICONS;
+
+/** A Lucide glyph (ISC licence), drawn bare at 16px by default and tinted from a token class (`tint-ink-secondary`). */
+export function Icon(props: { name: IconName; size?: number; class?: string }) {
+  return (
+    <Image
+      importantForAccessibility="no"
+      src={ICONS[props.name]}
+      style={{ width: props.size ?? 16, height: props.size ?? 16 }}
+      class={props.class ?? "tint-ink-secondary"}
+    />
+  );
+}

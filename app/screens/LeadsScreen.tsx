@@ -1,7 +1,7 @@
 import { List, signal, Text, View } from "nsh";
-import { Button as Base, Select } from "nsh/base";
+import { Button as Base } from "nsh/base";
 import { Deals, Leads, LeadsMore } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, Icon, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
 import { LeadDetail, STATUSES, money, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { LeadImportDialog } from "../components/LeadImportDialog";
 import { startCore, type Page } from "../stores/core";
@@ -49,23 +49,14 @@ interface FilterSelectProps {
 /** One dropdown of the filter row: the trigger names the current choice, each item has its id. */
 function FilterSelect(props: FilterSelectProps) {
   return (
-    <Select testID={props.testID}
-      items={props.items}
-      value={props.value}
-      placeholder={props.title}
-      onChange={({ value }) => props.onChange(value ?? "")}
-      trigger={
-        <View testID={`${props.testID}-trigger`} class="h-9 w-52 flex-row items-center justify-between rounded-(--radius) border border-input bg-background px-3">
-          <Text class="truncate text-sm text-foreground">{props.title}</Text>
-          <Text class="text-xs text-muted-foreground">▾</Text>
-        </View>
-      }
-      itemClass="px-3 py-2 selected:bg-accent"
-      renderItem={(entry) => (
-        <View testID={`${props.testID}-item-${entry.value === "" ? "all" : entry.value}`}>
-          <Text class="text-sm text-foreground">{entry.title}</Text>
-        </View>
-      )} />
+    <View class="w-44">
+      <UiSelect testID={props.testID}
+        label={props.title}
+        items={props.items}
+        value={props.value}
+        placeholder={props.title}
+        onValue={(value) => props.onChange(value ?? "")} />
+    </View>
   );
 }
 
@@ -267,98 +258,109 @@ export function LeadsScreen() {
 
   return (
     <View class="flex-1 flex-row">
-      <View class="flex-1 gap-3 p-6">
-        <View class="flex-row items-center justify-between">
-          <Text class="text-xl font-semibold text-foreground">Khách hàng</Text>
-          <View class="flex-row items-center gap-3">
-            <Text testID="lead-caption" class="text-sm text-muted-foreground">{list.ready() ? `${list.items().length} / ${list.total()} khách` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}</Text>
-            <Button testID="lead-import-open" label="Nhập tệp" size="sm" onPress={() => importOpen.set(true)} />
-            <Button testID="lead-export" label="Xuất CSV" size="sm" onPress={() => { void exportCsv(); }} />
-            <Button testID="lead-add" label="Thêm khách" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
+      <PageFrame
+        title="Khách hàng"
+        subtitle={list.ready() ? `${list.items().length} / ${list.total()} khách` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
+        subtitleTestID="lead-caption"
+        actions={
+          <View class="flex-row items-center gap-2">
+            <Button testID="lead-import-open" label="Nhập tệp" size="sm" variant="ghost" onPress={() => importOpen.set(true)} />
+            <Button testID="lead-export" label="Xuất CSV" size="sm" variant="ghost" onPress={() => { void exportCsv(); }} />
+            <Button testID="lead-add" label="Thêm khách" icon="plus" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
           </View>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <View class="w-72">
-            <Input testID="lead-search" value={search()} placeholder="Tìm tên, công ty, SĐT…" onValue={onSearch} />
-          </View>
-          <Button testID="status-all" label="Tất cả" size="sm" variant={status() === "" ? "primary" : "secondary"}
-            onPress={() => { status.set(""); reload(); }} />
-          <Each of={STATUSES} key={(s) => s}>
-            {(s) => (
-              <Button testID={`status-${s()}`} label={s()} size="sm" variant={status() === s() ? "primary" : "secondary"}
-                onPress={() => { status.set(s()); reload(); }} />
-            )}
-          </Each>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <Text class="text-xs text-muted-foreground">Danh mục</Text>
-          <Button testID="lead-cat-all" label="Tất cả" size="sm" variant={categoryId() === null ? "primary" : "secondary"}
-            onPress={() => pickCategory(null)} />
-          <Each of={categories()} key={(c) => String(c.id)}>
-            {(c) => (
-              <Button testID={`lead-cat-${c().id}`} label={c().name} size="sm"
-                variant={categoryId() === c().id ? "primary" : "secondary"}
-                onPress={() => pickCategory(c().id)} />
-            )}
-          </Each>
-          <FilterSelect testID="lead-filter-owner"
-            title={owner() || "Tất cả phụ trách"}
-            value={owner()}
-            items={[{ value: "", title: "Tất cả phụ trách" },
-              ...owners().map((name) => ({ value: name, title: name }))]}
-            onChange={pickOwner} />
-          <FilterSelect testID="lead-filter-value"
-            title={VALUE_RANGES.find((r) => r.key === valueKey())?.label ?? "Mọi giá trị"}
-            value={valueKey()}
-            items={VALUE_RANGES.map((r) => ({ value: r.key, title: r.label }))}
-            onChange={pickValue} />
-          <FilterSelect testID="lead-filter-zalo"
-            title={ZALO_FILTERS.find((r) => r.key === zalo())?.label ?? "Zalo: tất cả"}
-            value={zalo()}
-            items={ZALO_FILTERS.map((r) => ({ value: r.key, title: r.label }))}
-            onChange={pickZalo} />
-          <FilterSelect testID="lead-filter-outreach"
-            title={OUTREACH_FILTERS.find((r) => r.key === outreach())?.label ?? "Đã nhắn: tất cả"}
-            value={outreach()}
-            items={OUTREACH_FILTERS.map((r) => ({ value: r.key, title: r.label }))}
-            onChange={pickOutreach} />
-          <Button testID="lead-filter-clear" label="Bỏ lọc" size="sm" variant="ghost"
-            onPress={clearFilters} />
-        </View>
-        <View class="flex-1 overflow-hidden rounded-(--radius) border border-border bg-card">
-          <View class="flex-row border-b border-border bg-muted px-4 py-2">
-            <Each of={SORTS} key={(c) => c.key}>
-              {(c) => (
-                <Base testID={`sort-${c().key}`} class={c().w} onPress={() => setSort(c().key)}>
-                  <Text class="text-xs font-medium text-muted-foreground">
-                    {c().label + (sort() === c().key ? (desc() ? " ↓" : " ↑") : "")}
-                  </Text>
-                </Base>
+        }
+      >
+        <View class="min-h-0 flex-1 gap-3 px-6 pb-6">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <View class="w-72">
+              <Input testID="lead-search" value={search()} placeholder="Tìm tên, công ty, SĐT…" onValue={onSearch} />
+            </View>
+            <Chip testID="status-all" label="Tất cả" selected={status() === ""}
+              onPress={() => { status.set(""); reload(); }} />
+            <Each of={STATUSES} key={(s) => s}>
+              {(s) => (
+                <Chip testID={`status-${s()}`} label={s()} selected={status() === s()}
+                  onPress={() => { status.set(s()); reload(); }} />
               )}
             </Each>
           </View>
-          <If when={!list.ready() && !failed()}><View class="gap-3 p-4"><Skeleton /><Skeleton /><Skeleton /></View></If>
-          <If when={failed() && !list.ready()}>
-            <EmptyState title="Chưa tải được danh sách" hint="Bấm Thử lại ở thông báo hoặc đổi bộ lọc." />
-          </If>
-          <If when={list.ready() && list.total() === 0}>
-            <EmptyState title="Không có khách phù hợp" hint="Thử bỏ bớt bộ lọc hoặc đổi từ khoá." />
-          </If>
-          <List testID="lead-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={44}
-            onLoadMore={() => { void list.more(); }} class="flex-1">
-            {(row) => (
-              <Base testID={`lead-row-${row().id}`} onPress={() => { void open(row()); }}
-                class="flex-row items-center border-b border-border px-4 py-2.5 hover:bg-accent">
-                <Text class="truncate flex-[2] text-sm text-foreground">{row().name}</Text>
-                <Text class="truncate flex-[2] pr-3 text-sm text-muted-foreground">{row().company ?? ""}</Text>
-                <View class="flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
-                <Text class="truncate flex-1 text-sm text-muted-foreground">{row().owner ?? ""}</Text>
-                <Text class="truncate flex-1 text-sm text-foreground">{money(row().value, row().currency)}</Text>
-              </Base>
-            )}
-          </List>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Text class="text-xs text-ink-secondary">Danh mục</Text>
+            <Chip testID="lead-cat-all" label="Tất cả" selected={categoryId() === null}
+              onPress={() => pickCategory(null)} />
+            <Each of={categories()} key={(c) => String(c.id)}>
+              {(c) => (
+                <Chip testID={`lead-cat-${c().id}`} label={c().name}
+                  selected={categoryId() === c().id}
+                  onPress={() => pickCategory(c().id)} />
+              )}
+            </Each>
+          </View>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <FilterSelect testID="lead-filter-owner"
+              title={owner() || "Tất cả phụ trách"}
+              value={owner()}
+              items={[{ value: "", title: "Tất cả phụ trách" },
+                ...owners().map((name) => ({ value: name, title: name }))]}
+              onChange={pickOwner} />
+            <FilterSelect testID="lead-filter-value"
+              title={VALUE_RANGES.find((r) => r.key === valueKey())?.label ?? "Mọi giá trị"}
+              value={valueKey()}
+              items={VALUE_RANGES.map((r) => ({ value: r.key, title: r.label }))}
+              onChange={pickValue} />
+            <FilterSelect testID="lead-filter-zalo"
+              title={ZALO_FILTERS.find((r) => r.key === zalo())?.label ?? "Zalo: tất cả"}
+              value={zalo()}
+              items={ZALO_FILTERS.map((r) => ({ value: r.key, title: r.label }))}
+              onChange={pickZalo} />
+            <FilterSelect testID="lead-filter-outreach"
+              title={OUTREACH_FILTERS.find((r) => r.key === outreach())?.label ?? "Đã nhắn: tất cả"}
+              value={outreach()}
+              items={OUTREACH_FILTERS.map((r) => ({ value: r.key, title: r.label }))}
+              onChange={pickOutreach} />
+            <Button testID="lead-filter-clear" label="Bỏ lọc" size="sm" variant="ghost"
+              onPress={clearFilters} />
+          </View>
+          <View class="min-h-0 flex-1">
+            <View class="flex-row items-center gap-3 border-b border-edge px-3 py-2">
+              <Each of={SORTS} key={(c) => c.key}>
+                {(c) => (
+                  <Base testID={`sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
+                    class={`${c().w} min-w-0 flex-row items-center gap-1 rounded-[6px] hover:bg-ink/6`}
+                    onPress={() => setSort(c().key)}>
+                    <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
+                    <If when={sort() === c().key}>
+                      <Icon name={desc() ? "chevron-down" : "chevron-up"} size={12} />
+                    </If>
+                  </Base>
+                )}
+              </Each>
+            </View>
+            <If when={!list.ready() && !failed()}><LoadingState rows={8} /></If>
+            <If when={failed() && !list.ready()}>
+              <ErrorState message="Chưa tải được danh sách khách. Kiểm tra kết nối dữ liệu rồi thử lại." onRetry={reload} />
+            </If>
+            <If when={list.ready() && list.total() === 0}>
+              <EmptyState icon="users" title="Không có khách phù hợp" hint="Thử bỏ bớt bộ lọc hoặc đổi từ khoá." />
+            </If>
+            <List testID="lead-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40}
+              onLoadMore={() => { void list.more(); }} class="min-h-0 flex-1">
+              {(row) => (
+                <Base testID={`lead-row-${row().id}`} accessibilityLabel={row().name}
+                  selected={selected()?.id === row().id}
+                  onPress={() => { void open(row()); }}
+                  class={`h-10 flex-row items-center gap-3 border-b border-edge px-3 ${ROW}`}>
+                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
+                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                  <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{money(row().value, row().currency)}</Text>
+                </Base>
+              )}
+            </List>
+          </View>
         </View>
-      </View>
+      </PageFrame>
       <If when={selected()}>
         {(lead) => (
           <LeadDetail
@@ -378,7 +380,7 @@ export function LeadsScreen() {
         <View class="gap-3">
           <Input testID="new-lead-name" value={newName()} placeholder="Tên khách" onValue={(v) => newName.set(v)} />
           <Input testID="new-lead-company" value={newCompany()} placeholder="Công ty" onValue={(v) => newCompany.set(v)} />
-          <If when={formError()}>{(m) => <Text testID="lead-form-error" class="text-sm text-destructive">{m()}</Text>}</If>
+          <If when={formError()}>{(m) => <Text testID="lead-form-error" class="text-[13px] text-danger">{m()}</Text>}</If>
           <View class="flex-row justify-end gap-2">
             <Button label="Huỷ" onPress={() => adding.set(false)} />
             <Button testID="new-lead-save" label="Lưu" variant="primary" onPress={() => { void submitAdd(); }} />
