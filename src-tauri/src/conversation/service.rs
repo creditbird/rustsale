@@ -776,8 +776,20 @@ impl ConversationService {
         requests: &[super::types::SendConversationBatchRequest],
     ) -> Result<Vec<super::types::SendConversationBatchResult>, super::error::ConversationError>
     {
+        self.enqueue_batches_tracked(requests)
+            .map_err(|err| err.error)
+    }
+
+    /// Queues several batches atomically (all or none), reporting which batch failed on rollback.
+    pub fn enqueue_batches_tracked(
+        &self,
+        requests: &[super::types::SendConversationBatchRequest],
+    ) -> Result<Vec<super::types::SendConversationBatchResult>, super::error::BatchEnqueueError>
+    {
         let now = crate::conversation::types::utc_now();
-        let results = self.repository.enqueue_outbound_batches(requests, &now)?;
+        let results = self
+            .repository
+            .enqueue_outbound_batches_tracked(requests, &now)?;
         for res in &results {
             for msg in &res.messages {
                 let _ = self

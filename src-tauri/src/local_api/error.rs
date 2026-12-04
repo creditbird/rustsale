@@ -13,12 +13,15 @@ pub struct ApiError {
     pub code: &'static str,
     pub message: String,
     pub retry_after: Option<u64>,
+    pub details: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
 pub struct ErrorBody<'a> {
     pub code: &'a str,
     pub message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<&'a serde_json::Value>,
 }
 
 impl ApiError {
@@ -28,7 +31,13 @@ impl ApiError {
             code,
             message: message.into(),
             retry_after: None,
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: impl Serialize) -> Self {
+        self.details = serde_json::to_value(details).ok();
+        self
     }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
@@ -110,6 +119,7 @@ impl ApiError {
         ErrorBody {
             code: self.code,
             message: &self.message,
+            details: self.details.as_ref(),
         }
     }
 }

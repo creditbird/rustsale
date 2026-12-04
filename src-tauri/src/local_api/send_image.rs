@@ -1,10 +1,19 @@
 //! `send_image` (MCP tool + `POST /api/conversations/{id}/images`): queues local image files
 //! through the same staging spool and outbox the app uses, so delivery is identical.
 //!
-//! Safety model: only files inside configured directories, no `..`, no symlinks, jpg/png/webp
-//! decided by file content, 10 MiB per image. Errors name the index of the offending path,
-//! never the path itself.
+//! Safety model:
+//! - Only files inside configured directories (default excludes `task-workspaces` and uses a
+//!   dedicated outbound image directory), no `..`, no symlinks at any component beneath the root.
+//! - Atomic root-relative open via Linux `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
+//!   RESOLVE_NO_MAGICLINKS`, `O_NONBLOCK | O_CLOEXEC`) with an `openat` component-walk fallback
+//!   on `ENOSYS` / non-Linux Unix, eliminating symlink TOCTOU races and FIFO open hangs.
+//! - Regular-file (`fstat`) and 10 MiB size checks run on the opened descriptor before reading.
+//! - Content-based jpg/png/webp detection plus bounded full decode (and JPEG EOI check) rejects
+//!   spoofed, truncated, or decompression-bomb images.
+//! - Customer-facing filenames are sanitized (`image-1.<ext>`, …) so local names are never leaked.
+//! - Errors name only the offending index (`paths[i]`), never the filesystem path.
 
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -19,15 +28,19 @@ use crate::conversation::types::{
 };
 
 pub const IMAGE_DIRS_ENV_VAR: &str = "RUSTSALE_LOCAL_API_IMAGE_DIRS";
+/// Dedicated outbound directory for bot-prepared images (replaces the broad `task-workspaces` root).
+pub const DEFAULT_OUTBOUND_IMAGE_DIR: &str = "/home/arch/.openmausbot/outbound-images";
 pub const DEFAULT_IMAGE_DIRS: [&str; 2] = [
     "/home/arch/creditbird/Agency/kh",
-    "/home/arch/.openmausbot/task-workspaces",
+    DEFAULT_OUTBOUND_IMAGE_DIR,
 ];
 pub const MAX_IMAGES: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The outbox accepts at most 10 parts per batch (`enqueue_outbound_batch`).
 const PARTS_PER_BATCH: usize = 10;
-const MAX_FILE_NAME_CHARS: usize = 100;
+/// Bounds image decoding to prevent decompression bombs (OOM) from small compressed files.
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Directories `send_image` may read from. Empty means every path is rejected.
 #[derive(Debug, Clone, Default)]
@@ -51,13 +64,14 @@ impl ImageRoots {
         Self::new(DEFAULT_IMAGE_DIRS.iter().map(PathBuf::from))
     }
 
-    /// `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list) overrides the defaults.
-    pub fn from_env() -> Self {
-        match std::env::var_os(IMAGE_DIRS_ENV_VAR) {
+    /// Parses an optional `RUSTSALE_LOCAL_API_IMAGE_DIRS` value; `None` falls back to defaults,
+    /// while a set-but-empty value rejects every path (fail closed).
+    pub fn from_os_str(raw: Option<&OsStr>) -> Self {
+        match raw {
             None => Self::defaults(),
-            Some(raw) => {
+            Some(value) => {
                 let roots =
-                    Self::new(std::env::split_paths(&raw).filter(|p| !p.as_os_str().is_empty()));
+                    Self::new(std::env::split_paths(value).filter(|p| !p.as_os_str().is_empty()));
                 if roots.0.is_empty() {
                     tracing::warn!(
                         target: "local_api",
@@ -67,6 +81,12 @@ impl ImageRoots {
                 roots
             }
         }
+    }
+
+    /// `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list) overrides the defaults.
+    pub fn from_env() -> Self {
+        let raw = std::env::var_os(IMAGE_DIRS_ENV_VAR);
+        Self::from_os_str(raw.as_deref())
     }
 
     pub fn roots(&self) -> &[PathBuf] {
@@ -82,6 +102,36 @@ pub struct SendImageView {
     pub status: &'static str,
 }
 
+/// Structured progress details returned under `details` when `send_image` fails mid-flight
+/// during staging or multi-batch enqueue.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendImageErrorDetails {
+    /// Phase where `send_image` stopped: `"staging"` or `"enqueue"`.
+    pub stage: &'static str,
+    /// Zero-based index in `paths` that failed during staging.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_path_index: Option<usize>,
+    /// Zero-based batch index that failed during atomic multi-batch enqueue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_batch_index: Option<usize>,
+    pub total_images: usize,
+    pub total_batches: usize,
+    /// Batches left queued in the outbox (0 when rolled back atomically).
+    pub queued_batches: usize,
+    /// Outbound message IDs left queued in the outbox (empty when rolled back atomically).
+    pub queued_ids: Vec<i64>,
+    /// Previously staged attachments discarded during rollback.
+    pub discarded_staged: usize,
+}
+
+/// Syntactically validated path split into an allowed root and its normal relative components.
+#[derive(Debug, Clone)]
+struct ValidatedPath {
+    root: PathBuf,
+    components: Vec<OsString>,
+}
+
 /// One image that passed every check, ready to stage.
 struct CheckedImage {
     bytes: Vec<u8>,
@@ -92,14 +142,15 @@ fn label(index: usize) -> String {
     format!("paths[{index}]")
 }
 
-/// Path checks that need no file content: absolute, no `..`, inside an allowed root, and no
-/// symlink on any component below that root. Returns the path to open.
-fn check_path(roots: &ImageRoots, index: usize, raw: &str) -> ApiResult<PathBuf> {
+/// Pure syntactic validation (no filesystem I/O): absolute, no NUL, no `..`, inside an allowed
+/// root, and at least one normal path component beneath that root.
+fn resolve_under_root(roots: &ImageRoots, index: usize, raw: &str) -> ApiResult<ValidatedPath> {
     let at = label(index);
-    if raw.trim().is_empty() || raw.contains('\0') {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(ApiError::bad_request(format!("{at} must be a file path")));
     }
-    let path = Path::new(raw.trim());
+    let path = Path::new(trimmed);
     if !path.is_absolute() {
         return Err(ApiError::bad_request(format!(
             "{at} must be an absolute path"
@@ -119,10 +170,218 @@ fn check_path(roots: &ImageRoots, index: usize, raw: &str) -> ApiResult<PathBuf>
         .strip_prefix(root)
         .map_err(|_| ApiError::internal("strip_prefix after starts_with failed"))?;
 
-    let mut current = root.clone();
-    let mut components = relative.components().peekable();
-    while let Some(component) = components.next() {
-        current.push(component);
+    let mut components = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => components.push(part.to_os_string()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(ApiError::bad_request(format!("{at} must not contain '..'")));
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(ApiError::path_not_allowed(format!(
+                    "{at} is outside the allowed image directories"
+                )));
+            }
+        }
+    }
+    if components.is_empty() {
+        return Err(ApiError::bad_request(format!("{at} is not a regular file")));
+    }
+    Ok(ValidatedPath {
+        root: root.clone(),
+        components,
+    })
+}
+
+#[cfg(unix)]
+fn map_open_errno(index: usize, error: &std::io::Error) -> ApiError {
+    let at = label(index);
+    match error.raw_os_error() {
+        Some(libc::ELOOP) => ApiError::path_not_allowed(format!("{at}: symlinks are not allowed")),
+        Some(libc::EXDEV) => {
+            ApiError::path_not_allowed(format!("{at} is outside the allowed image directories"))
+        }
+        Some(libc::ENOENT | libc::ENOTDIR) => {
+            ApiError::file_not_found(format!("{at}: file not found"))
+        }
+        Some(libc::EISDIR | libc::ENXIO) => {
+            ApiError::bad_request(format!("{at} is not a regular file"))
+        }
+        _ => ApiError::bad_request(format!("{at}: cannot access file")),
+    }
+}
+
+#[cfg(unix)]
+fn os_str_to_cstring(value: &OsStr, index: usize) -> ApiResult<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(value.as_bytes())
+        .map_err(|_| ApiError::bad_request(format!("{} must be a file path", label(index))))
+}
+
+#[cfg(unix)]
+fn component_is_symlink(dir_fd: std::os::fd::RawFd, name: &std::ffi::CStr) -> bool {
+    // SAFETY: an all-zero `stat` is a valid out-parameter for `fstatat`.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir_fd` is a valid open directory fd, `name` is NUL-terminated and `st` is writable.
+    let rc = unsafe { libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
+    rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFLNK
+}
+
+#[cfg(unix)]
+fn open_root_dir_fd(root: &Path, index: usize) -> ApiResult<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let c_root = os_str_to_cstring(root.as_os_str(), index)?;
+    // SAFETY: `c_root` is a valid NUL-terminated path and `open` takes no extra args without `O_CREAT`.
+    let fd = unsafe {
+        libc::open(
+            c_root.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(map_open_errno(index, &std::io::Error::last_os_error()));
+    }
+    // SAFETY: `fd` is a newly opened, valid file descriptor owned exclusively by this function.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// Component-by-component `openat` traversal with `O_NOFOLLOW` on every directory and
+/// `O_NOFOLLOW | O_NONBLOCK` on the leaf file. Used on non-Linux Unix and as Linux `ENOSYS` fallback.
+#[cfg(unix)]
+fn open_beneath_root_fd_walk(
+    root_fd: std::os::fd::OwnedFd,
+    components: &[OsString],
+    index: usize,
+) -> ApiResult<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let Some((leaf, parents)) = components.split_last() else {
+        return Err(ApiError::bad_request(format!(
+            "{} is not a regular file",
+            label(index)
+        )));
+    };
+
+    let mut dir_fd = root_fd;
+    for part in parents {
+        let c_part = os_str_to_cstring(part.as_os_str(), index)?;
+        // SAFETY: `dir_fd` is a valid open directory fd and `c_part` is a valid NUL-terminated component.
+        let next_fd = unsafe {
+            libc::openat(
+                dir_fd.as_raw_fd(),
+                c_part.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            let error = std::io::Error::last_os_error();
+            // `O_DIRECTORY | O_NOFOLLOW` reports a symlinked directory as ENOTDIR, not ELOOP.
+            // Tell it apart from a plain regular file so both walk and openat2 paths agree.
+            if error.raw_os_error() == Some(libc::ENOTDIR)
+                && component_is_symlink(dir_fd.as_raw_fd(), &c_part)
+            {
+                return Err(ApiError::path_not_allowed(format!(
+                    "{}: symlinks are not allowed",
+                    label(index)
+                )));
+            }
+            return Err(map_open_errno(index, &error));
+        }
+        // SAFETY: `next_fd` is a valid, newly opened fd.
+        dir_fd = unsafe { OwnedFd::from_raw_fd(next_fd) };
+    }
+
+    let c_leaf = os_str_to_cstring(leaf.as_os_str(), index)?;
+    // SAFETY: `dir_fd` is a valid open directory fd and `c_leaf` is a valid NUL-terminated leaf name.
+    let file_fd = unsafe {
+        libc::openat(
+            dir_fd.as_raw_fd(),
+            c_leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if file_fd < 0 {
+        return Err(map_open_errno(index, &std::io::Error::last_os_error()));
+    }
+    // SAFETY: `file_fd` is a valid, newly opened fd owned exclusively by the returned `File`.
+    Ok(std::fs::File::from(unsafe {
+        OwnedFd::from_raw_fd(file_fd)
+    }))
+}
+
+/// Linux `openat2(2)` UAPI struct (`<linux/openat2.h>`).
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+
+#[cfg(target_os = "linux")]
+const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
+#[cfg(target_os = "linux")]
+const RESOLVE_NO_SYMLINKS: u64 = 0x04;
+#[cfg(target_os = "linux")]
+const RESOLVE_BENEATH: u64 = 0x08;
+
+/// Atomically opens `validated` beneath its allowed root using Linux `openat2` with
+/// `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS` and `O_NONBLOCK`.
+/// Falls back to component-by-component `openat` if the kernel/seccomp returns `ENOSYS`.
+#[cfg(target_os = "linux")]
+fn open_beneath_root(validated: &ValidatedPath, index: usize) -> ApiResult<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let root_fd = open_root_dir_fd(&validated.root, index)?;
+    let mut rel_path = PathBuf::new();
+    for part in &validated.components {
+        rel_path.push(part);
+    }
+    let c_rel = os_str_to_cstring(rel_path.as_os_str(), index)?;
+    let how = OpenHow {
+        flags: (libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) as u64,
+        mode: 0,
+        resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS,
+    };
+
+    // SAFETY: `root_fd` is an open directory fd, `c_rel` is NUL-terminated, and `how` matches
+    // the kernel `struct open_how` layout with exact size `size_of::<OpenHow>()`.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            root_fd.as_raw_fd(),
+            c_rel.as_ptr(),
+            std::ptr::addr_of!(how),
+            std::mem::size_of::<OpenHow>(),
+        )
+    };
+    if fd >= 0 {
+        let raw_fd = i32::try_from(fd)
+            .map_err(|_| ApiError::internal("openat2 returned out-of-range file descriptor"))?;
+        // SAFETY: `raw_fd` is a valid, newly opened file descriptor returned by `openat2`.
+        return Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(raw_fd) }));
+    }
+
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::ENOSYS) {
+        return open_beneath_root_fd_walk(root_fd, &validated.components, index);
+    }
+    Err(map_open_errno(index, &err))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn open_beneath_root(validated: &ValidatedPath, index: usize) -> ApiResult<std::fs::File> {
+    let root_fd = open_root_dir_fd(&validated.root, index)?;
+    open_beneath_root_fd_walk(root_fd, &validated.components, index)
+}
+
+#[cfg(not(unix))]
+fn open_beneath_root(validated: &ValidatedPath, index: usize) -> ApiResult<std::fs::File> {
+    let at = label(index);
+    let mut current = validated.root.clone();
+    for (pos, part) in validated.components.iter().enumerate() {
+        current.push(part);
         let meta = std::fs::symlink_metadata(&current).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 ApiError::file_not_found(format!("{at}: file not found"))
@@ -135,7 +394,7 @@ fn check_path(roots: &ImageRoots, index: usize, raw: &str) -> ApiResult<PathBuf>
                 "{at}: symlinks are not allowed"
             )));
         }
-        let last = components.peek().is_none();
+        let last = pos + 1 == validated.components.len();
         if last && !meta.is_file() {
             return Err(ApiError::bad_request(format!("{at} is not a regular file")));
         }
@@ -143,28 +402,10 @@ fn check_path(roots: &ImageRoots, index: usize, raw: &str) -> ApiResult<PathBuf>
             return Err(ApiError::file_not_found(format!("{at}: file not found")));
         }
     }
-    // Defense in depth: the resolved file must still sit under the resolved root.
-    let resolved_root = root.canonicalize().map_err(ApiError::internal)?;
-    let resolved = current
-        .canonicalize()
-        .map_err(|_| ApiError::file_not_found(format!("{at}: file not found")))?;
-    if !resolved.starts_with(&resolved_root) {
-        return Err(ApiError::path_not_allowed(format!(
-            "{at} is outside the allowed image directories"
-        )));
-    }
-    Ok(current)
-}
-
-fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    options.open(path)
+    std::fs::OpenOptions::new()
+        .read(true)
+        .open(&current)
+        .map_err(|_| ApiError::file_not_found(format!("{at}: file not found")))
 }
 
 /// Extension for a content-detected image MIME; `None` for anything but jpg/png/webp.
@@ -177,35 +418,26 @@ fn extension_for(mime: &str) -> Option<&'static str> {
     }
 }
 
-fn staged_file_name(path: &Path, ext: &str) -> String {
-    let stem: String = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("image")
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take(MAX_FILE_NAME_CHARS)
-        .collect();
-    let stem = if stem.trim().is_empty() {
-        "image".to_string()
-    } else {
-        stem
-    };
-    format!("{stem}.{ext}")
+/// Neutral customer-facing filename so internal host filenames are never leaked.
+fn sanitized_file_name(index: usize, ext: &str) -> String {
+    format!("image-{}.{ext}", index + 1)
 }
 
-/// Reads one validated path (blocking). Size is checked on the open handle and while reading.
-fn read_image(index: usize, path: &Path) -> ApiResult<CheckedImage> {
+/// Verifies that a JPEG byte stream ends with the mandatory EOI (`FF D9`) marker (ignoring
+/// trailing zero padding if any), catching truncated JPEGs that tolerant decoders might accept.
+fn has_jpeg_eoi(bytes: &[u8]) -> bool {
+    let mut end = bytes.len();
+    while end > 0 && bytes.get(end - 1) == Some(&0x00) {
+        end -= 1;
+    }
+    end >= 2 && bytes.get(end - 2..end) == Some(&[0xFF, 0xD9])
+}
+
+/// Atomically opens and validates one image path (blocking). Regular-file and size checks run
+/// on the opened file descriptor itself, eliminating check-then-open races and FIFO hangs.
+fn read_image(index: usize, validated: &ValidatedPath) -> ApiResult<CheckedImage> {
     let at = label(index);
-    let file = open_no_follow(path).map_err(|_| {
-        ApiError::file_not_found(format!("{at}: file not found or not a regular file"))
-    })?;
+    let file = open_beneath_root(validated, index)?;
     let meta = file
         .metadata()
         .map_err(|_| ApiError::bad_request(format!("{at}: cannot access file")))?;
@@ -224,23 +456,34 @@ fn read_image(index: usize, path: &Path) -> ApiResult<CheckedImage> {
     }
     let unsupported =
         || ApiError::unsupported_image(format!("{at}: only jpg, png and webp images are accepted"));
-    let ext = infer::get(&bytes)
-        .and_then(|kind| extension_for(kind.mime_type()))
+    let mime = infer::get(&bytes)
+        .map(|kind| kind.mime_type())
         .ok_or_else(unsupported)?;
-    // Header-only parse: rejects files that merely start with image magic bytes.
-    image::ImageReader::new(std::io::Cursor::new(&bytes))
+    let ext = extension_for(mime).ok_or_else(unsupported)?;
+    if mime == "image/jpeg" && !has_jpeg_eoi(&bytes) {
+        return Err(unsupported());
+    }
+    // Bounded full decode: rejects truncated JPEGs and malformed bodies while preventing
+    // decompression bombs from exhausting memory.
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
-        .map_err(|_| unsupported())?
-        .into_dimensions()
         .map_err(|_| unsupported())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    reader.decode().map_err(|_| unsupported())?;
     Ok(CheckedImage {
-        file_name: staged_file_name(path, ext),
+        file_name: sanitized_file_name(index, ext),
         bytes,
     })
 }
 
 /// Validates every path, stages every image, then queues them (caption first) in batches the
-/// outbox accepts. Nothing is queued if any image is rejected.
+/// outbox accepts. Nothing is queued if any image or batch fails; mid-flight errors include
+/// structured `details` naming the failing step, total batches, queued IDs (empty on rollback),
+/// and discarded staged count.
 pub async fn send_images(
     state: &ConversationState,
     roots: &ImageRoots,
@@ -263,32 +506,39 @@ pub async fn send_images(
     }
     ensure_conversation(state, conversation_id)?;
 
-    let checked: Vec<PathBuf> = {
-        let roots = roots.clone();
-        tokio::task::spawn_blocking(move || {
-            paths
-                .iter()
-                .enumerate()
-                .map(|(index, raw)| check_path(&roots, index, raw))
-                .collect::<ApiResult<Vec<_>>>()
-        })
-        .await
-        .map_err(ApiError::internal)??
-    };
+    let total_images = paths.len();
+    let total_parts = total_images + usize::from(caption.is_some());
+    let total_batches = total_parts.div_ceil(PARTS_PER_BATCH);
 
-    let mut staged_ids: Vec<String> = Vec::with_capacity(checked.len());
-    for (index, path) in checked.into_iter().enumerate() {
-        let staged = stage_one(state, conversation_id, index, path).await;
-        match staged {
+    // Pure syntactic validation of all paths before any disk I/O or staging.
+    let validated: Vec<ValidatedPath> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, raw)| resolve_under_root(roots, index, raw))
+        .collect::<ApiResult<Vec<_>>>()?;
+
+    let mut staged_ids: Vec<String> = Vec::with_capacity(validated.len());
+    for (index, item) in validated.into_iter().enumerate() {
+        match stage_one(state, conversation_id, index, item).await {
             Ok(id) => staged_ids.push(id),
             Err(error) => {
+                let discarded_staged = staged_ids.len();
                 discard_all(state, &staged_ids).await;
-                return Err(error);
+                return Err(error.with_details(SendImageErrorDetails {
+                    stage: "staging",
+                    failed_path_index: Some(index),
+                    failed_batch_index: None,
+                    total_images,
+                    total_batches,
+                    queued_batches: 0,
+                    queued_ids: Vec::new(),
+                    discarded_staged,
+                }));
             }
         }
     }
 
-    let mut parts: Vec<ConversationSendPartRequest> = Vec::with_capacity(staged_ids.len() + 1);
+    let mut parts: Vec<ConversationSendPartRequest> = Vec::with_capacity(total_parts);
     if let Some(text) = caption {
         parts.push(ConversationSendPartRequest {
             client_part_id: "part-caption".to_string(),
@@ -318,11 +568,23 @@ pub async fn send_images(
         })
         .collect();
     // One transaction for every batch: all images are queued, or none are.
-    let queued: Vec<ConversationMessage> = match state.service.enqueue_batches(&requests) {
+    let queued: Vec<ConversationMessage> = match state.service.enqueue_batches_tracked(&requests) {
         Ok(results) => results.into_iter().flat_map(|r| r.messages).collect(),
-        Err(error) => {
+        Err(batch_err) => {
+            let discarded_staged = staged_ids.len();
             discard_all(state, &staged_ids).await;
-            return Err(ApiError::from(error));
+            return Err(
+                ApiError::from(batch_err.error).with_details(SendImageErrorDetails {
+                    stage: "enqueue",
+                    failed_path_index: None,
+                    failed_batch_index: Some(batch_err.failed_batch_index),
+                    total_images,
+                    total_batches,
+                    queued_batches: 0,
+                    queued_ids: Vec::new(),
+                    discarded_staged,
+                }),
+            );
         }
     };
     notify(state);
@@ -333,9 +595,9 @@ async fn stage_one(
     state: &ConversationState,
     conversation_id: i64,
     index: usize,
-    path: PathBuf,
+    validated: ValidatedPath,
 ) -> ApiResult<String> {
-    let image = tokio::task::spawn_blocking(move || read_image(index, &path))
+    let image = tokio::task::spawn_blocking(move || read_image(index, &validated))
         .await
         .map_err(ApiError::internal)??;
     let staged = state
@@ -358,4 +620,52 @@ fn notify(state: &ConversationState) {
     state.zalo_supervisor.notify_outbox();
     state.whatsapp_supervisor.notify_outbox();
     state.facebook_supervisor.notify_outbox();
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn fd_walk_fallback_rejects_symlinks_and_fifo_without_blocking() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("ok.png");
+        std::fs::write(&real, b"hello").unwrap();
+
+        // Valid file succeeds through the openat component-walk fallback.
+        let root_fd = open_root_dir_fd(dir.path(), 0).unwrap();
+        let file = open_beneath_root_fd_walk(root_fd, &[OsString::from("ok.png")], 0).unwrap();
+        assert!(file.metadata().unwrap().is_file());
+
+        // Leaf symlink is rejected with PATH_NOT_ALLOWED.
+        symlink(&real, dir.path().join("leaf_link.png")).unwrap();
+        let root_fd = open_root_dir_fd(dir.path(), 0).unwrap();
+        let err = open_beneath_root_fd_walk(root_fd, &[OsString::from("leaf_link.png")], 0)
+            .expect_err("leaf symlink must fail");
+        assert_eq!(err.code, "PATH_NOT_ALLOWED");
+
+        // Intermediate directory symlink is rejected with PATH_NOT_ALLOWED.
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.png"), b"x").unwrap();
+        symlink(outside.path(), dir.path().join("sub_link")).unwrap();
+        let root_fd = open_root_dir_fd(dir.path(), 0).unwrap();
+        let err = open_beneath_root_fd_walk(
+            root_fd,
+            &[OsString::from("sub_link"), OsString::from("secret.png")],
+            0,
+        )
+        .expect_err("dir symlink must fail");
+        assert_eq!(err.code, "PATH_NOT_ALLOWED");
+
+        // FIFO opens non-blocking and fails fstat regular-file check immediately.
+        let fifo_path = dir.path().join("pipe.png");
+        let c_fifo = std::ffi::CString::new(fifo_path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c_fifo` is NUL-terminated.
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let root_fd = open_root_dir_fd(dir.path(), 0).unwrap();
+        let file = open_beneath_root_fd_walk(root_fd, &[OsString::from("pipe.png")], 0).unwrap();
+        assert!(!file.metadata().unwrap().is_file());
+    }
 }
