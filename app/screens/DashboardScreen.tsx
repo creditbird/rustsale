@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Deals, LeadsMore, Settings } from "rustsale/native";
-import { Badge, Button, EmptyState, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, ErrorState, Page as PageFrame, Skeleton } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { hhmm } from "../stores/format";
 import { startCore } from "../stores/core";
@@ -79,38 +79,42 @@ export function DashboardScreen() {
 
   load();
 
-  return (
-    <View class="flex-1">
-      <Scroll class="flex-1">
-        <View class="gap-4 p-6">
-          <View class="flex-row items-center justify-between">
-            <View class="gap-1">
-              <Text class="text-[20px] font-semibold text-ink">Tổng quan</Text>
-              <Text testID="dash-caption" class="text-[13px] text-ink-secondary">
-                {summary() === null
-                  ? (failed() ? "Chưa tải được dữ liệu" : "Đang mở dữ liệu…")
-                  : `${summary()!.openCount} deal đang mở · ${activities().length} hoạt động gần đây`}
-              </Text>
-            </View>
-            <Button
-              testID="dash-refresh"
-              label={loading() ? "Đang tải…" : "Làm mới"}
-              size="sm"
-              disabled={loading()}
-              onPress={() => { void load(); }}
-            />
-          </View>
+  const caption = () =>
+    summary() === null
+      ? (failed() ? "Chưa tải được dữ liệu" : "Đang mở dữ liệu…")
+      : `${summary()!.openCount} deal đang mở · ${activities().length} hoạt động gần đây`;
 
+  const PERIODS: { id: Period; label: string; testID: string }[] = [
+    { id: "", label: "Tất cả", testID: "dash-period-all" },
+    { id: "30", label: "30 ngày", testID: "dash-period-30" },
+    { id: "90", label: "90 ngày", testID: "dash-period-90" },
+    { id: "year", label: "Năm nay", testID: "dash-period-year" },
+  ];
+
+  return (
+    <PageFrame
+      title="Tổng quan"
+      subtitle={caption()}
+      subtitleTestID="dash-caption"
+      actions={
+        <Button
+          testID="dash-refresh"
+          label={loading() ? "Đang tải…" : "Làm mới"}
+          icon="refresh-cw"
+          size="sm"
+          disabled={loading()}
+          onPress={() => { void load(); }}
+        />
+      }
+    >
+      <Scroll class="min-h-0 flex-1">
+        <View class="gap-4 px-6 pb-6">
           <View testID="dash-periods" class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-xs text-ink-secondary">Kỳ</Text>
-            <Button testID="dash-period-all" label="Tất cả" size="sm"
-              variant={period() === "" ? "primary" : "secondary"} onPress={() => applyPeriod("")} />
-            <Button testID="dash-period-30" label="30 ngày" size="sm"
-              variant={period() === "30" ? "primary" : "secondary"} onPress={() => applyPeriod("30")} />
-            <Button testID="dash-period-90" label="90 ngày" size="sm"
-              variant={period() === "90" ? "primary" : "secondary"} onPress={() => applyPeriod("90")} />
-            <Button testID="dash-period-year" label="Năm nay" size="sm"
-              variant={period() === "year" ? "primary" : "secondary"} onPress={() => applyPeriod("year")} />
+            <Each of={PERIODS} key={(p) => p.id}>
+              {(p) => (
+                <Chip testID={p().testID} label={p().label} selected={period() === p().id} onPress={() => applyPeriod(p().id)} />
+              )}
+            </Each>
           </View>
 
           <If when={summary() === null && !failed()}>
@@ -124,45 +128,31 @@ export function DashboardScreen() {
           </If>
 
           <If when={failed() && summary() === null}>
-            <View class="rounded-[8px] border border-edge bg-card">
-              <EmptyState title="Chưa tải được tổng quan" hint="Bấm Làm mới để thử lại." />
-            </View>
+            <ErrorState message="Chưa tải được tổng quan. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} />
           </If>
 
           <If when={summary()}>
             {(s) => (
               <View class="gap-4">
                 <View class="flex-row flex-wrap gap-4">
-                  <View testID="dash-kpi-revenue" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-xs font-medium text-ink-secondary">Doanh thu đã chốt</Text>
-                    <Text testID="dash-kpi-revenue-value" class="text-[20px] font-semibold text-ink">
-                      {displayMoney(s().wonValue, currency().base_currency)}
-                    </Text>
-                  </View>
-                  <View testID="dash-kpi-won" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-xs font-medium text-ink-secondary">Deal đã thắng</Text>
-                    <Text testID="dash-kpi-won-value" class="text-[20px] font-semibold text-ink">{`${s().wonCount} deal`}</Text>
-                  </View>
-                  <View testID="dash-kpi-leads" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-xs font-medium text-ink-secondary">Lead đang mở</Text>
-                    <Text testID="dash-kpi-leads-value" class="text-[20px] font-semibold text-ink">{`${s().activeLeads} lead`}</Text>
-                  </View>
-                  <View testID="dash-kpi-pipeline" class="min-w-40 flex-1 gap-1 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-xs font-medium text-ink-secondary">Giá trị pipeline</Text>
-                    <Text testID="dash-kpi-pipeline-value" class="text-[20px] font-semibold text-ink">
-                      {displayMoney(s().pipelineValue, currency().base_currency)}
-                    </Text>
-                  </View>
+                  <KpiCard testID="dash-kpi-revenue" label="Doanh thu đã chốt" valueTestID="dash-kpi-revenue-value"
+                    value={displayMoney(s().wonValue, currency().base_currency)} />
+                  <KpiCard testID="dash-kpi-won" label="Deal đã thắng" valueTestID="dash-kpi-won-value"
+                    value={`${s().wonCount} deal`} />
+                  <KpiCard testID="dash-kpi-leads" label="Lead đang mở" valueTestID="dash-kpi-leads-value"
+                    value={`${s().activeLeads} lead`} />
+                  <KpiCard testID="dash-kpi-pipeline" label="Giá trị pipeline" valueTestID="dash-kpi-pipeline-value"
+                    value={displayMoney(s().pipelineValue, currency().base_currency)} />
                 </View>
 
-                <View class="gap-2 rounded-[8px] border border-edge bg-card p-4">
-                  <Text class="text-[13px] font-semibold text-ink">Phân bố theo giai đoạn</Text>
+                <View class={`gap-1 p-4 ${CARD}`}>
+                  <Text class="pb-1 text-[15px] font-semibold text-ink">Phân bố theo giai đoạn</Text>
                   <Each of={stages()} key={(row) => row.stage}>
                     {(row) => (
-                      <View testID={`dash-stage-${row().stage}`} class="flex-row items-center gap-3 border-b border-edge py-2">
+                      <View testID={`dash-stage-${row().stage}`} class="flex-row items-center gap-3 border-t-[0.5px] border-edge py-2">
                         <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().label}</Text>
                         <Text class="text-[13px] text-ink-secondary">{`${row().count} deal`}</Text>
-                        <Text class="w-40 text-right text-[13px] text-ink">
+                        <Text class="w-40 truncate text-right text-[13px] text-ink">
                           {displayMoney(row().value, currency().base_currency)}
                         </Text>
                         <Text class="w-12 text-right text-xs text-ink-secondary">{`${row().pct}%`}</Text>
@@ -172,17 +162,17 @@ export function DashboardScreen() {
                 </View>
 
                 <View class="flex-row gap-4">
-                  <View class="flex-[3] gap-2 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-[13px] font-semibold text-ink">Deal đang mở</Text>
+                  <View class={`min-w-0 flex-[3] gap-1 p-4 ${CARD}`}>
+                    <Text class="pb-1 text-[15px] font-semibold text-ink">Deal đang mở</Text>
                     <If when={s().deals.length === 0}>
-                      <Text class="text-[13px] text-ink-secondary">Chưa có deal nào đang mở.</Text>
+                      <Text class="py-2 text-[13px] text-ink-secondary">Chưa có deal nào đang mở. Tạo deal ở màn Pipeline.</Text>
                     </If>
                     <Each of={s().deals} key={(d) => String(d.id)}>
                       {(d) => (
-                        <View testID={`dash-deal-${d().id}`} class="flex-row items-center gap-3 border-b border-edge py-2">
+                        <View testID={`dash-deal-${d().id}`} class="flex-row items-center gap-3 border-t-[0.5px] border-edge py-2">
                           <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{d().title}</Text>
                           <Badge label={d().stage} tone={tone(d().stage)} />
-                          <Text class="text-[13px] text-ink">
+                          <Text class="max-w-[160px] truncate text-[13px] text-ink">
                             {displayMoney(
                               convertAmount(d().value, d().currency, currency().base_currency, currency().exchange_rate),
                               currency().base_currency,
@@ -193,14 +183,14 @@ export function DashboardScreen() {
                     </Each>
                   </View>
 
-                  <View class="flex-[2] gap-2 rounded-[8px] border border-edge bg-card p-4">
-                    <Text class="text-[13px] font-semibold text-ink">Hoạt động gần đây</Text>
+                  <View class={`min-w-0 flex-[2] gap-1 p-4 ${CARD}`}>
+                    <Text class="pb-1 text-[15px] font-semibold text-ink">Hoạt động gần đây</Text>
                     <If when={activities().length === 0}>
-                      <Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text>
+                      <Text class="py-2 text-[13px] text-ink-secondary">Chưa có hoạt động nào.</Text>
                     </If>
                     <Each of={activities()} key={(a) => String(a.id)}>
                       {(a) => (
-                        <View testID={`dash-activity-${a().id}`} class="flex-row items-start gap-2 border-b border-edge py-2">
+                        <View testID={`dash-activity-${a().id}`} class="flex-row items-start gap-2 border-t-[0.5px] border-edge py-2">
                           <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>
                           <Text class="text-xs text-ink-secondary">{hhmm(a().created_at)}</Text>
                         </View>
@@ -213,6 +203,16 @@ export function DashboardScreen() {
           </If>
         </View>
       </Scroll>
+    </PageFrame>
+  );
+}
+
+/** One KPI: a label over a 20px figure on a flat card. */
+function KpiCard(props: { testID: string; valueTestID: string; label: string; value: string }) {
+  return (
+    <View testID={props.testID} class={`min-w-40 flex-1 gap-1 p-4 ${CARD}`}>
+      <Text class="truncate text-xs font-medium text-ink-secondary">{props.label}</Text>
+      <Text testID={props.valueTestID} class="truncate text-[20px] font-semibold text-ink">{props.value}</Text>
     </View>
   );
 }
