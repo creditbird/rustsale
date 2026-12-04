@@ -9,6 +9,17 @@ Dashboard, Templates, Scraper, Categories, Contacts, Outreach, EmailOutreach, Wh
 cùng các hộp thoại và panel trong `app/components/` (UpdateModal, LeadDetail, NewChatDialog, ThreadPanels, QuickTemplatesPanel, LeadLinkDialogs…).
 Màn nào đã dùng token mới (không còn lỗi màu) nhưng bố cục vẫn kiểu cũ: dựng lại theo mẫu dưới.
 
+## Chia việc Phase B (04/12)
+
+| Nhóm | Người làm | Nhánh | Màn / hộp thoại |
+|---|---|---|---|
+| B1 màn lớn | Ishar | `feat/nsh-v3-design-b` | FacebookHub, WhatsAppOutreach, Outreach + OutreachLeads, Scraper + ScraperAreaPicker, Dashboard |
+| B2 màn vừa | Lữ Bố | `feat/nsh-v3-design-b2` | Templates, Categories, Contacts, EmailOutreach, AiApproval |
+| B3 hộp thoại và panel | Lữ Bố | `feat/nsh-v3-design-b3` | NewChatDialog, UpdateModal, LeadImportDialog, LeadDetail, ThreadPanels, QuickTemplatesPanel, LeadLinkDialogs |
+
+Nhánh B2/B3 tách từ `feat/nsh-v3-design`. Mỗi nhóm một PR, base là nhánh Phase A cho đến khi Phase A vào master.
+Ishar duyệt PR của Lữ Bố; Alice QA sau đó.
+
 ## Mẫu một màn
 
 Copy cấu trúc từ `app/screens/CampaignCenterScreen.tsx` (danh sách + hộp thoại) hoặc `app/screens/LeadsScreen.tsx` (bảng + bảng chi tiết).
