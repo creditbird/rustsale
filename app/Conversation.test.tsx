@@ -55,12 +55,12 @@ test("the newest message is at the bottom, the oldest is not on screen", async (
   // oldest row is either not rendered at all (no layout) or laid out wholly above the visible area; never inside it.
   const list = app.layout("id:chat-list");
   if (!list) throw new Error("the chat list must be laid out");
-  const oldest = app.layout("text:/hàng số 0 ạ\\?$/");
+  const oldest = app.layout("id:chat-list >> text:/hàng số 0 ạ\\?$/");
   if (oldest) {
     expect(oldest.y + oldest.height <= list.y).toBe(true);
   }
   // The newest message must be laid out inside the list, at its bottom edge, and not above the older one it follows.
-  const newest = app.layout("text:/báo giá lô 29 trong hôm nay ạ\\.$/");
+  const newest = app.layout("id:chat-list >> text:/báo giá lô 29 trong hôm nay ạ\\.$/");
   if (!newest) throw new Error("the newest message must be laid out: the list opens at its end");
   expect(newest.y >= list.y).toBe(true);
   expect(newest.y + newest.height <= list.y + list.height + 1).toBe(true);

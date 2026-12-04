@@ -36,6 +36,8 @@ interface StubState {
   scheduleFail: boolean;
   /** When set, schedulePost parks on this promise until the test releases it (deterministic busy window). */
   scheduleGate: Promise<void> | null;
+  /** Called synchronously when schedulePost receives a call, before awaiting scheduleGate. */
+  onScheduleEntered: (() => void) | null;
   scheduleCalls: CreateFacebookPostPayload[];
   publishCalls: number[];
   cancelCalls: number[];
@@ -102,6 +104,7 @@ function makeState(overrides: Partial<StubState> = {}): StubState {
     healthFail: false,
     scheduleFail: false,
     scheduleGate: null,
+    onScheduleEntered: null,
     scheduleCalls: [],
     publishCalls: [],
     cancelCalls: [],
@@ -132,6 +135,7 @@ function modulesFor(state: StubState) {
         },
         "Facebook.schedulePost": async (payload: CreateFacebookPostPayload) => {
           state.scheduleCalls.push(payload);
+          state.onScheduleEntered?.();
           if (state.scheduleGate !== null) {
             await state.scheduleGate;
           }
@@ -558,27 +562,38 @@ test("submit prevents double-click and surfaces core/API errors for post and pag
   const stamp = Date.now();
   const state = makeState();
   let releaseSchedule: () => void = () => undefined;
+  let enteredSchedule: () => void = () => undefined;
+  const scheduleEntered = new Promise<void>((resolve) => {
+    enteredSchedule = resolve;
+  });
   state.scheduleGate = new Promise<void>((resolve) => {
     releaseSchedule = resolve;
   });
+  state.onScheduleEntered = enteredSchedule;
   const app = await openFacebookHub(state);
   await app.waitFor("id:fb-post-message");
 
   // Double-click guard while submit is in flight: schedulePost stays parked until released, so the
-  // busy state is observable without racing a timer.
+  // busy state is observable without racing a timer. On NSH 0.8.1, `app.press` awaits any stubbed
+  // native module promise invoked during the step, so keep `firstPress` pending until the gate opens.
   await app.type("id:fb-post-message", `Chặn bấm lặp ${stamp}`);
-  await app.press("id:fb-post-submit");
-  // The app runs only while a step or wait drives it: wait with `app.waitUntil` (not a plain timer poll), so the
-  // stubbed call is delivered and the busy label is drawn before the gate is touched.
-  await app.waitUntil(() => state.scheduleCalls.length === 1 && has(app, "Đang gửi…"), { timeout: 8000 });
-  // A second press while the first is parked: never let this step wait on the parked request.
-  await Promise.race([
-    app.press("id:fb-post-submit").catch(() => undefined),
-    new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]);
-  expect(state.scheduleCalls.length).toBe(1);
-  expect(state.publishCalls.length).toBe(0);
-  releaseSchedule();
+  const firstPress = app.press("id:fb-post-submit");
+  try {
+    await Promise.race([
+      scheduleEntered,
+      firstPress.then(() => {
+        throw new Error("fb-post-submit press resolved before schedulePost was called");
+      }),
+    ]);
+    await app.waitUntil(() => state.scheduleCalls.length === 1 && has(app, "Đang gửi…"), { timeout: 8000 });
+    expect(app.enabled("id:fb-post-submit")).toBe(false);
+    await expect(app.press("id:fb-post-submit")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    expect(state.scheduleCalls.length).toBe(1);
+    expect(state.publishCalls.length).toBe(0);
+  } finally {
+    releaseSchedule();
+  }
+  await firstPress;
   await app.waitUntil(() => state.publishCalls.length === 1, { timeout: 8000 });
   await app.waitFor("id:fb-post-success");
   await app.waitUntil(() => !has(app, "Đang gửi…"));
@@ -586,6 +601,7 @@ test("submit prevents double-click and surfaces core/API errors for post and pag
 
   // Core/API failure on schedulePost shows user-facing error
   state.scheduleGate = null;
+  state.onScheduleEntered = null;
   state.scheduleFail = true;
   await app.type("id:fb-post-message", `Lỗi API ${stamp}`);
   await app.press("id:fb-post-submit");
