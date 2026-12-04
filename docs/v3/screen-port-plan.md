@@ -93,7 +93,7 @@ Mỗi lô: 1 nhánh `feat/nsh-v3-ui-L<n>` từ `feat/nsh-v3-ui2`; mỗi màn kè
 **Chọn: nút ‹ › trên thẻ + phím (← → hoặc [ ] khi thẻ đang có focus, Delete để xoá). Không làm kéo thả.**
 
 Lý do:
-- NSH 0.6.1 có `onPanStart`/`onPanEnd` và `app.drag` trong test, nhưng không có drop target, không có overlay "thẻ đang bay" và chưa có cách tự cuộn cột khi kéo sát mép. Phải tự dựng hit-test theo toạ độ cột, và bảng nằm trong `Scroll` ngang chứa các `List` dọc, nên cử chỉ kéo tranh với cuộn. Không có cách kiểm chứng độ mượt trên cả gpui và GTK4 trong máy này (GTK4 vẽ bằng CPU, số đo cuộn ở perf.md §4b đã chậm hơn).
+- NSH 0.6.1 (chưa kiểm lại trên 0.8.1) có `onPanStart`/`onPanEnd` và `app.drag` trong test, nhưng không có drop target, không có overlay "thẻ đang bay" và chưa có cách tự cuộn cột khi kéo sát mép. Phải tự dựng hit-test theo toạ độ cột, và bảng nằm trong `Scroll` ngang chứa các `List` dọc, nên cử chỉ kéo tranh với cuộn. Không có cách kiểm chứng độ mượt trên cả gpui và GTK4 trong máy này (GTK4 vẽ bằng CPU, số đo cuộn ở perf.md §4b đã chậm hơn).
 - Nút ‹ › giữ đúng ghi nhận "đã ghi vào core": mỗi lần bấm là một `Deals.updateStage` rồi nạp lại, nên test headless kiểm được từng bước (kéo thả chỉ kiểm được bằng toạ độ giả).
 - Stage kề nhau là 5 bước tuyến tính, nên hai nút đủ cho mọi thao tác thường dùng; nhảy xa thì bấm nhiều lần. Cột "Khác" (stage lạ mà core nhận, v2 ẩn đi) chỉ có nút ›, đưa deal về "Tiềm năng".
 - Bàn phím là phụ: test headless không bắn được `onKeyDown` vào view có focus, nên phím chưa có test tự động, cần thử tay trên host.

@@ -1,4 +1,4 @@
-# Port một màn Svelte sang TSX (NSH 0.6.1)
+# Port một màn Svelte sang TSX (NSH 0.8.1)
 
 Mẫu thật để copy: `app/screens/TemplatesScreen.tsx` (danh sách + form + dialog + xác nhận xóa),
 `app/screens/LeadsScreen.tsx` (bảng lớn, lọc/sắp xếp ở Rust), `app/screens/ConversationScreen.tsx` (danh sách ảo).

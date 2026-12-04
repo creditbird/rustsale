@@ -483,7 +483,7 @@ is rejected, never silently wrong.
 | `list_direct_chat_accounts` | (none, new: the accounts the new-chat dialog can pick) | `Conversations.directChatAccounts` |
 | `list_comment_logs_page` | `list_comment_logs` | not needed for parity; `Facebook.commentLogs` wraps the v2 command |
 
-**Native crate `native/`** (`nsh-app-rustsale`, NSH 0.6.1 mixed mode, own `[workspace]`;
+**Native crate `native/`** (`nsh-app-rustsale`, NSH 0.8.1 mixed mode, own `[workspace]`;
 `import { ... } from "rustsale/native"`). Modules: `Host`, `Leads`, `LeadsMore`, `Deals`,
 `Categories`, `Conversations`, `ConversationActions`, `GoogleMaps`, `Templates`, `Settings`,
 `Campaigns`, `Zalo`, `Facebook`, `Ai`, `ImportLeads`, `Util`, `Desktop`, `GoogleMapsMore` and
