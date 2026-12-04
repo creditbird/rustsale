@@ -224,7 +224,7 @@ export function LicenseModal() {
                     <Text class="text-[13px] font-semibold text-success">
                       Bản quyền hợp lệ — Đã cấp quyền truy cập
                     </Text>
-                    <View class="gap-1 border-t border-success/20 pt-2">
+                    <View class="gap-1 border-t-[0.5px] border-success/20 pt-2">
                       <Text class="text-xs text-ink">
                         {`Gói hiện tại: ${(licenseVerification()?.plan_id ?? "—").toUpperCase()}`}
                       </Text>

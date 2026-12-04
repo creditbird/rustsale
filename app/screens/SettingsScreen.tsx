@@ -333,7 +333,7 @@ function GeneralSettings() {
           <Checkbox testID="settings-notif-mute" checked={notifications().mute_groups}
             label="Tắt thông báo nhóm"
             onChange={(v) => { void saveSettings({ ...notifications(), mute_groups: v }); }} />
-          <View class="my-1 border-t border-edge" />
+          <View class="my-1 border-t-[0.5px] border-edge" />
           <Checkbox testID="settings-tray-close" checked={tray().close_to_tray}
             label="Đóng cửa sổ thì thu về khay"
             onChange={(v) => { void setTray({ ...tray(), close_to_tray: v }, () => Settings.setCloseToTray(v)); }} />

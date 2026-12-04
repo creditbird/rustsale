@@ -322,7 +322,7 @@ export function LeadsScreen() {
               onPress={clearFilters} />
           </View>
           <View class="min-h-0 flex-1">
-            <View class="flex-row items-center gap-3 border-b border-edge px-3 py-2">
+            <View class="flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 py-2">
               <Each of={SORTS} key={(c) => c.key}>
                 {(c) => (
                   <Base testID={`sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
@@ -349,7 +349,7 @@ export function LeadsScreen() {
                 <Base testID={`lead-row-${row().id}`} accessibilityLabel={row().name}
                   selected={selected()?.id === row().id}
                   onPress={() => { void open(row()); }}
-                  class={`h-10 flex-row items-center gap-3 border-b border-edge px-3 ${ROW}`}>
+                  class={`h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 ${ROW}`}>
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
                   <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>

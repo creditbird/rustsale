@@ -488,12 +488,14 @@ export function ConversationScreen() {
       return;
     }
     if (t.channel === "messenger") {
-      const policy = validateFacebookOutbound(
-        evaluateFacebookWindow(facebookLastInbound(), fbNow()),
-        fbSelectedTag(),
-      );
+      const windowStatus = evaluateFacebookWindow(facebookLastInbound(), fbNow());
+      const policy = validateFacebookOutbound(windowStatus, fbSelectedTag());
       if (!policy.allowed) {
-        notify(policy.reason ?? "Không thể gửi tin do chính sách 24 giờ của Facebook.", "warning");
+        // When a HUMAN_AGENT tag can unblock the send, the banner above the composer already says so and holds the
+        // action. A toast at the bottom right would sit on top of that button and block it, so stay quiet.
+        if (windowStatus.freeWindow || !windowStatus.humanAgentEligible) {
+          notify(policy.reason ?? "Không thể gửi tin do chính sách 24 giờ của Facebook.", "warning");
+        }
         return;
       }
     }

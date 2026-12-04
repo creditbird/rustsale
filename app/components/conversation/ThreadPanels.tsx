@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Badge, Button, Input } from "../../ui";
+import { Badge, Button, Chip, Input } from "../../ui";
 import { bodyOf, hhmm, type TimelineMessage } from "../../stores/format";
 import {
   attachmentTypeLabel,
@@ -33,7 +33,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
     <If when={activePin() !== null}>
       <View
         testID="pinned-message-banner"
-        class="flex-row items-center justify-between gap-3 border-b border-edge bg-ink/8 px-4 py-2"
+        class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge bg-inset px-4 py-2"
       >
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-xs font-semibold text-ink">
@@ -92,7 +92,7 @@ export interface InThreadSearchBarProps {
 export function InThreadSearchBar(props: InThreadSearchBarProps) {
   return (
     <If when={props.open()}>
-      <View testID="in-thread-search-bar" class="gap-1.5 border-b border-edge bg-card px-4 py-2">
+      <View testID="in-thread-search-bar" class="gap-1.5 border-b-[0.5px] border-edge bg-panel px-4 py-2">
         <View class="flex-row items-center gap-2">
           <View class="flex-1">
             <Input
@@ -128,7 +128,7 @@ export function InThreadSearchBar(props: InThreadSearchBarProps) {
           <Button testID="thread-search-close" size="sm" variant="ghost" label="Đóng" onPress={props.onClose} />
         </View>
         <If when={props.activeMatch() !== null}>
-          <View testID="thread-search-preview" class="flex-row items-center gap-2 rounded-[8px] bg-ink/8 px-3 py-1.5">
+          <View testID="thread-search-preview" class="flex-row items-center gap-2 rounded-[8px] bg-inset px-3 py-1.5">
             <Text class="text-xs font-semibold text-ink">
               {hhmm(props.activeMatch()?.occurredAt ?? "")}
             </Text>
@@ -157,7 +157,7 @@ export function Facebook24hPolicyBanner(props: Facebook24hPolicyBannerProps) {
 
   return (
     <If when={props.visible()}>
-      <View testID="facebook-policy-banner" class="border-t border-edge bg-card px-3 pt-2">
+      <View testID="facebook-policy-banner" class="border-t-[0.5px] border-edge bg-panel px-3 pt-2">
         <If when={!status().freeWindow && !status().humanAgentEligible}>
           <View
             testID="facebook-policy-expired"
@@ -177,16 +177,12 @@ export function Facebook24hPolicyBanner(props: Facebook24hPolicyBannerProps) {
             <Text class="flex-1 text-xs font-medium text-warning">
               Đã quá 24 giờ kể từ tin cuối của khách. Chọn thẻ HUMAN_AGENT (cửa sổ CSKH 7 ngày) để tiếp tục gửi.
             </Text>
-            <Base
+            <Chip
               testID="fb-tag-human-agent"
-              accessibilityLabel="Chọn thẻ HUMAN_AGENT"
+              label={props.selectedTag() === "HUMAN_AGENT" ? "HUMAN_AGENT ✓" : "Chọn HUMAN_AGENT"}
+              selected={props.selectedTag() === "HUMAN_AGENT"}
               onPress={() => props.onSelectTag(props.selectedTag() === "HUMAN_AGENT" ? null : "HUMAN_AGENT")}
-              class={`rounded-[8px] border px-2.5 py-1 ${props.selectedTag() === "HUMAN_AGENT" ? "border-ink bg-ink" : "border-edge bg-card"}`}
-            >
-              <Text class={`text-xs font-medium ${props.selectedTag() === "HUMAN_AGENT" ? "text-app" : "text-ink"}`}>
-                {props.selectedTag() === "HUMAN_AGENT" ? "HUMAN_AGENT ✓" : "Chọn HUMAN_AGENT"}
-              </Text>
-            </Base>
+            />
           </View>
         </If>
 
@@ -215,7 +211,7 @@ export function AttachmentPreviewQueue(props: AttachmentPreviewQueueProps) {
     <If when={props.items().length > 0}>
       <View
         testID="attachment-preview-queue"
-        class="flex-row flex-wrap gap-2 border-t border-edge bg-ink/8 px-3 py-2"
+        class="flex-row flex-wrap gap-2 border-t-[0.5px] border-edge bg-inset px-3 py-2"
       >
         <Each of={props.items()} key={(it) => it.localId}>
           {(item) => (
@@ -267,7 +263,7 @@ export interface AttachmentStageBarProps {
 export function AttachmentStageBar(props: AttachmentStageBarProps) {
   return (
     <If when={props.open()}>
-      <View testID="attachment-stage-bar" class="gap-1.5 border-t border-edge bg-card px-3 py-2">
+      <View testID="attachment-stage-bar" class="gap-1.5 border-t-[0.5px] border-edge bg-panel px-3 py-2">
         <Text class="text-xs text-ink-secondary">
           Nhập đường dẫn tệp cục bộ để đưa vào hàng chờ đính kèm (hỗ trợ nhiều tệp cách nhau bằng dấu phẩy).
         </Text>

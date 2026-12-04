@@ -1,7 +1,7 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Categories, ConversationActions, Leads } from "rustsale/native";
-import { Badge, Button, Input, Modal } from "../../ui";
+import { Badge, Button, Input, Modal, ROW } from "../../ui";
 import type { Page } from "../../stores/core";
 import {
   itemConversationIds,
@@ -352,7 +352,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
         open={dialog() === "link" || dialog() === "relink"}
         title={dialog() === "relink" ? "Đổi khách hàng liên kết" : "Liên kết với khách hàng có sẵn"}
         onClose={closeDialog}
-        class="m-auto w-[480px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
+        class="m-auto max-h-full w-[480px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
         <View class="gap-3">
           <Input
@@ -371,7 +371,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
           <If when={!loadingLeads() && leadOptions().length === 0}>
             <Text testID="link-lead-empty" class="text-xs text-ink-secondary">Không tìm thấy khách hàng phù hợp.</Text>
           </If>
-          <Scroll class="max-h-[240px] rounded-[8px] border border-edge p-1">
+          <Scroll class="max-h-[240px] rounded-[8px] bg-inset p-1">
             <View class="gap-1">
               <Each of={leadOptions()} key={(l) => String(l.id)}>
                 {(lead) => (
@@ -379,7 +379,8 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
                     testID={`link-lead-option-${lead().id}`}
                     accessibilityLabel={lead().name}
                     onPress={() => selectedLeadId.set(lead().id)}
-                    class={`flex-row items-center justify-between rounded-[8px] px-3 py-2 ${selectedLeadId() === lead().id ? "bg-ink/8" : "hover:bg-ink/8"}`}
+                    selected={selectedLeadId() === lead().id}
+                    class={`flex-row items-center justify-between rounded-[6px] px-3 py-2 ${ROW}`}
                   >
                     <View class="min-w-0 flex-1">
                       <Text class="truncate text-[13px] font-medium text-ink">{lead().name}</Text>
@@ -418,7 +419,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             {`Bỏ liên kết hội thoại với "${props.item().title}"? Tin nhắn vẫn được giữ nguyên và hội thoại chuyển sang nhóm Chưa liên kết.`}
           </Text>
           <View class="flex-row justify-end gap-2">
-            <Button testID="unlink-lead-cancel" variant="ghost" label="Huỷ" onPress={closeDialog} />
+            <Button testID="unlink-lead-cancel" variant="ghost" label="Huỷ" autoFocus onPress={closeDialog} />
             <Button
               testID="unlink-lead-confirm"
               variant="destructive"

@@ -18,7 +18,7 @@ export function UpdateModal() {
       title="Cập nhật phần mềm mới"
       preventClose={updaterState().status === "downloading"}
       onClose={closeUpdateModal}
-      class="m-auto w-[520px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
+      class="m-auto max-h-full w-[520px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
       <View class="gap-4">
         <View class="flex-row items-center justify-between gap-2">
@@ -33,14 +33,14 @@ export function UpdateModal() {
           </If>
         </View>
 
-        <View class="flex-row gap-3 rounded-[8px] border border-edge bg-ink/6 p-3">
+        <View class="flex-row gap-3 rounded-[8px] bg-inset p-3">
           <View class="flex-1 gap-1">
             <Text class="text-xs text-ink-secondary">Phiên bản hiện tại</Text>
             <Text testID="update-current-version" class="text-[13px] font-semibold text-ink">
               {`v${updaterState().currentVersion}`}
             </Text>
           </View>
-          <View class="flex-1 gap-1 border-l border-edge pl-3">
+          <View class="flex-1 gap-1 border-l-[0.5px] border-edge pl-3">
             <Text class="text-xs text-ink-secondary">Phiên bản mới nhất</Text>
             <Text testID="update-available-version" class="text-[13px] font-semibold text-success">
               {`v${updaterState().availableVersion ?? "---"}`}
@@ -52,7 +52,7 @@ export function UpdateModal() {
           <Text class="text-xs font-semibold uppercase text-ink">
             Ghi chú phát hành
           </Text>
-          <View class="rounded-[8px] border border-edge bg-app">
+          <View class="rounded-[8px] bg-inset">
             <Scroll class="h-32 p-3">
               <If when={(updaterState().releaseNotes ?? "").trim() !== ""}>
                 <Text testID="update-release-notes" class="text-xs text-ink">
@@ -69,7 +69,7 @@ export function UpdateModal() {
         </View>
 
         <If when={updaterState().status === "downloading"}>
-          <View testID="update-progress-box" class="gap-2 rounded-[8px] border border-ink/30 bg-ink/8 p-3">
+          <View testID="update-progress-box" class="gap-2 rounded-[8px] bg-inset p-3">
             <View class="flex-row items-center justify-between">
               <Text class="text-xs font-medium text-ink">
                 Đang tải bản cập nhật…
@@ -133,7 +133,7 @@ export function UpdateModal() {
           </View>
         </If>
 
-        <View class="flex-row items-center justify-end gap-2 border-t border-edge pt-3">
+        <View class="flex-row items-center justify-end gap-2 border-t-[0.5px] border-edge pt-3">
           <If when={updaterState().status === "downloaded"}>
             <Button
               testID="update-later"

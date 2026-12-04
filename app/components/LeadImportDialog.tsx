@@ -1,7 +1,6 @@
-import { cleanup, signal, Text, View } from "nsh";
-import { Select } from "nsh/base";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Host, ImportLeads } from "rustsale/native";
-import { Button, Checkbox, Input, Modal } from "../ui";
+import { Button, Checkbox, Input, Modal, Select } from "../ui";
 import {
   MAPPING_FIELDS,
   autoMap,
@@ -155,10 +154,6 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
   };
 
   const headers = () => inspection()?.headers ?? [];
-  const headerName = (index: number | null) => {
-    if (index === null) return "— Không dùng —";
-    return headers()[index] ?? "— Không dùng —";
-  };
   const columnItems = (current: number | null) => [
     { value: "", title: "— Không dùng —" },
     ...headers().map((header, index) => ({ value: String(index), title: header || `Cột ${index + 1}` })),
@@ -167,8 +162,10 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
 
   return (
     <Modal open={props.open} title="Nhập khách từ tệp" onClose={close}
-      class="m-auto w-[760px] max-w-full rounded-[8px] border border-edge bg-menu p-5">
-      <View class="gap-3">
+      class="m-auto max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+      <View class="min-h-0 flex-1 gap-3">
+       <Scroll class="min-h-0 flex-1">
+        <View class="gap-3">
         <View class="flex-row items-center gap-3">
           <Button testID="import-pick" label="Chọn tệp CSV / Excel" variant="secondary"
             onPress={() => { void pick(); }} />
@@ -185,22 +182,11 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
             <If when={(inspection()?.sheets.length ?? 0) > 1}>
               <View class="w-64">
                 <Select testID="import-sheet"
+                  label="Sheet cần nhập"
                   items={(inspection()?.sheets ?? []).map((sheet) => ({ value: sheet, title: sheet }))}
                   value={sheetName()}
                   placeholder="Chọn sheet"
-                  onChange={({ value }) => { if (value !== null) pickSheet(value); }}
-                  trigger={
-                    <View testID="import-sheet-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                      <Text class="truncate text-[13px] text-ink">{sheetName()}</Text>
-                      <Text class="text-xs text-ink-secondary">▾</Text>
-                    </View>
-                  }
-                  itemClass="px-3 py-2 selected:bg-ink/8"
-                  renderItem={(entry) => (
-                    <View testID={`import-sheet-item-${entry.value}`}>
-                      <Text class="text-[13px] text-ink">{entry.title}</Text>
-                    </View>
-                  )} />
+                  onValue={(value) => { if (value !== null) pickSheet(value); }} />
               </View>
             </If>
           </View>
@@ -213,22 +199,11 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
                 <View class="w-[214px] gap-1">
                   <Text class="text-xs text-ink-secondary">{field().label}</Text>
                   <Select testID={`import-map-${field().key}`}
+                    label={`Cột cho ${field().label}`}
                     items={columnItems(mapping()[field().key])}
                     value={mapping()[field().key] === null ? "" : String(mapping()[field().key])}
                     placeholder="— Không dùng —"
-                    onChange={({ value }) => pickColumn(field().key, value ?? "")}
-                    trigger={
-                      <View testID={`import-map-${field().key}-trigger`} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                        <Text class="truncate text-[13px] text-ink">{headerName(mapping()[field().key])}</Text>
-                        <Text class="text-xs text-ink-secondary">▾</Text>
-                      </View>
-                    }
-                    itemClass="px-3 py-2 selected:bg-ink/8"
-                    renderItem={(entry) => (
-                      <View testID={`import-map-${field().key}-item-${entry.value === "" ? "none" : entry.value}`}>
-                        <Text class="text-[13px] text-ink">{entry.title}</Text>
-                      </View>
-                    )} />
+                    onValue={(value) => pickColumn(field().key, value ?? "")} />
                 </View>
               )}
             </Each>
@@ -237,24 +212,11 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
           <View class="flex-row flex-wrap items-center gap-3">
             <View class="w-56">
               <Select testID="import-conflict"
+                label="Cách xử lý dòng trùng"
                 items={CONFLICTS.map((c) => ({ value: c.key, title: c.label }))}
                 value={conflict()}
                 placeholder="Bỏ qua dòng trùng"
-                onChange={({ value }) => { conflict.set(value ?? "skip"); }}
-                trigger={
-                  <View testID="import-conflict-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                    <Text class="truncate text-[13px] text-ink">
-                      {CONFLICTS.find((c) => c.key === conflict())?.label ?? "Bỏ qua dòng trùng"}
-                    </Text>
-                    <Text class="text-xs text-ink-secondary">▾</Text>
-                  </View>
-                }
-                itemClass="px-3 py-2 selected:bg-ink/8"
-                renderItem={(entry) => (
-                  <View testID={`import-conflict-item-${entry.value}`}>
-                    <Text class="text-[13px] text-ink">{entry.title}</Text>
-                  </View>
-                )} />
+                onValue={(value) => { conflict.set(value ?? "skip"); }} />
             </View>
             <View class="w-40">
               <Input testID="import-status" value={defaultStatus()} placeholder="Trạng thái mặc định"
@@ -279,6 +241,8 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
           <Text testID="import-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
         </If>
 
+        </View>
+       </Scroll>
         <View class="flex-row justify-end gap-2">
           <Button label="Đóng" onPress={close} />
           <Button testID="import-run" label="Nhập" variant="primary"

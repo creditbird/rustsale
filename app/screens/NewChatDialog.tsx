@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Conversations, ConversationNetwork } from "rustsale/native";
-import { Button, Input, Modal } from "../ui";
+import { Button, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
 import { accountLabel, parseDirectChat, type DirectChatAccount } from "../stores/inboxFilter";
 import { notify, report } from "../stores/toast";
 
@@ -19,6 +19,7 @@ export interface NewChatDialogProps {
 export function NewChatDialog(props: NewChatDialogProps) {
   const accounts = signal<DirectChatAccount[]>([]);
   const loaded = signal(false);
+  const loadFailed = signal(false);
   const chosen = signal<number | null>(null);
   const target = signal("");
   const name = signal("");
@@ -33,8 +34,10 @@ export function NewChatDialog(props: NewChatDialogProps) {
       const rows = (await Conversations.directChatAccounts()) as DirectChatAccount[];
       accounts.set(rows);
       if (rows.length === 1) chosen.set(rows[0].id);
+      loadFailed.set(false);
       loaded.set(true);
     } catch (e) {
+      loadFailed.set(true);
       report(e, { retry: () => { void load(); } });
     }
   };
@@ -65,6 +68,12 @@ export function NewChatDialog(props: NewChatDialogProps) {
   return (
     <Modal open={props.open} title="Tin nhắn mới" onClose={props.onClose}>
       <View class="gap-3">
+        <If when={!loaded() && !loadFailed()}>
+          <View class="gap-2"><Skeleton class="h-9" /><Skeleton class="h-9" /></View>
+        </If>
+        <If when={loadFailed() && !loaded()}>
+          <ErrorState message="Chưa tải được danh sách tài khoản." onRetry={() => { void load(); }} />
+        </If>
         <If when={loaded() && accounts().length === 0}>
           <Text testID="newchat-no-account" class="text-[13px] text-ink-secondary">
             Chưa có tài khoản Zalo hoặc WhatsApp nào. Thêm tài khoản ở Cài đặt rồi quay lại.
@@ -80,7 +89,8 @@ export function NewChatDialog(props: NewChatDialogProps) {
                     testID={`newchat-account-${a().id}`}
                     accessibilityLabel={accountLabel(a())}
                     onPress={() => chosen.set(a().id)}
-                    class={`rounded-[8px] border px-3 py-2 ${chosen() === a().id ? "border-ink bg-ink/8" : "border-edge"}`}
+                    selected={chosen() === a().id}
+                    class={`rounded-[6px] px-3 py-2 ${ROW}`}
                   >
                     <Text class="text-[13px] text-ink">{`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}</Text>
                   </Base>

@@ -1,7 +1,6 @@
 import { signal, Text, View } from "nsh";
-import { Select } from "nsh/base";
 import { Campaigns, LeadsMore, Templates, Zalo } from "rustsale/native";
-import { Badge, Button, Input, Modal } from "../ui";
+import { Badge, Button, Chip, DetailPanel, Input, Modal, Select } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { notify, report } from "../stores/toast";
 import { hasValidZaloUid, isVnMobile, parseZaloOutreachResult } from "../stores/zaloTarget";
@@ -367,7 +366,7 @@ export function LeadDetail(props: LeadDetailProps) {
   };
 
   return (
-    <View testID="lead-detail" class="w-[360px] gap-3 border-l border-edge bg-card p-5">
+    <DetailPanel testID="lead-detail" width={360}>
       <View class="flex-row items-center gap-2">
         <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{props.lead().name}</Text>
         <If when={!editing() && props.onSave !== undefined}>
@@ -406,8 +405,8 @@ export function LeadDetail(props: LeadDetailProps) {
           <View class="flex-row flex-wrap gap-2">
             <Each of={STATUSES} key={(s) => s}>
               {(s) => (
-                <Button testID={`set-status-${s()}`} label={s()} size="sm"
-                  variant={props.lead().status === s() ? "primary" : "secondary"}
+                <Chip testID={`set-status-${s()}`} label={s()}
+                  selected={props.lead().status === s()}
                   onPress={() => props.onStatus(s())} />
               )}
             </Each>
@@ -420,12 +419,12 @@ export function LeadDetail(props: LeadDetailProps) {
                 onPress={() => { void openEmail(); }} />
             </View>
           </If>
-          <Text class="mt-2 text-xs font-medium text-ink-secondary">Hoạt động gần đây</Text>
+          <Text class="mt-2 text-xs font-semibold text-ink-secondary">Hoạt động gần đây</Text>
           <If when={props.activities().length === 0}><Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text></If>
           <Each of={props.activities().slice(0, 6)} key={(a) => String(a.id)}>
             {(a) => <Text class="text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>}
           </Each>
-          <Text class="mt-2 text-xs font-medium text-ink-secondary">Deal</Text>
+          <Text class="mt-2 text-xs font-semibold text-ink-secondary">Deal</Text>
           <If when={(props.deals?.() ?? []).length === 0}>
             <Text testID="lead-deals-empty" class="text-[13px] text-ink-secondary">Chưa có deal.</Text>
           </If>
@@ -446,48 +445,22 @@ export function LeadDetail(props: LeadDetailProps) {
           <Text class="text-[13px] text-ink-secondary">{`Gửi một tin Zalo cho ${props.lead().name}.`}</Text>
           <View class="w-full">
             <Select testID="send-zalo-account"
+              label="Tài khoản Zalo"
               items={zaloAccounts().map((account) => ({ value: account.account_key, title: zaloLabel(account) }))}
               value={zaloAccount()}
               placeholder="Chọn tài khoản Zalo"
-              onChange={({ value }) => {
-                zaloAccount.set(value ?? "");
-                if (value) zaloError.set(null);
-              }}
-              trigger={
-                <View testID="send-zalo-account-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">
-                    {zaloAccounts().find((account) => account.account_key === zaloAccount())?.display_name
-                      ?? zaloAccounts().find((account) => account.account_key === zaloAccount())?.account_key
-                      ?? "Chọn tài khoản Zalo"}
-                  </Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={`send-zalo-account-item-${entry.value}`}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => {
+              zaloAccount.set(value ?? "");
+              if (value) zaloError.set(null);
+              }} />
           </View>
           <View class="w-full">
             <Select testID="send-zalo-template"
+              label="Mẫu tin Zalo"
               items={zaloTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
               value={zaloTemplate() === null ? null : String(zaloTemplate())}
               placeholder="Chọn mẫu tin"
-              onChange={({ value }) => zaloTemplate.set(value === null ? null : Number(value))}
-              trigger={
-                <View testID="send-zalo-template-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">{zaloTemplateName()}</Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={`send-zalo-template-item-${entry.value}`}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => zaloTemplate.set(value === null ? null : Number(value))} />
           </View>
           <If when={zaloError() !== null}>
             <Text testID="send-zalo-error" class="text-[13px] text-danger">{zaloError() ?? ""}</Text>
@@ -506,43 +479,19 @@ export function LeadDetail(props: LeadDetailProps) {
           <Text class="text-[13px] text-ink-secondary">{`Gửi email tới ${props.lead().email ?? ""}.`}</Text>
           <View class="w-full">
             <Select testID="send-email-smtp"
+              label="Tài khoản SMTP"
               items={smtpAccounts().map((account) => ({ value: String(account.id), title: `${account.name} · ${account.from_email}` }))}
               value={smtpId() === null ? null : String(smtpId())}
               placeholder="Chọn tài khoản SMTP"
-              onChange={({ value }) => smtpId.set(value === null ? null : Number(value))}
-              trigger={
-                <View testID="send-email-smtp-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">
-                    {smtpAccounts().find((account) => account.id === smtpId())?.name ?? "Chọn tài khoản SMTP"}
-                  </Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={`send-email-smtp-item-${entry.value}`}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => smtpId.set(value === null ? null : Number(value))} />
           </View>
           <View class="w-full">
             <Select testID="send-email-template"
+              label="Mẫu email"
               items={emailTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
               value={emailTemplateId() === null ? null : String(emailTemplateId())}
               placeholder="Chọn mẫu email"
-              onChange={({ value }) => emailTemplateId.set(value === null ? null : Number(value))}
-              trigger={
-                <View testID="send-email-template-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">{emailTemplateName()}</Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={`send-email-template-item-${entry.value}`}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => emailTemplateId.set(value === null ? null : Number(value))} />
           </View>
           <If when={emailError() !== null}>
             <Text testID="send-email-error" class="text-[13px] text-danger">{emailError() ?? ""}</Text>
@@ -555,6 +504,6 @@ export function LeadDetail(props: LeadDetailProps) {
           </View>
         </View>
       </Modal>
-    </View>
+    </DetailPanel>
   );
 }
