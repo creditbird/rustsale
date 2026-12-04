@@ -2363,7 +2363,7 @@ pub async fn fetch_facebook_pages_from_token_internal(
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))?;
 
-    // Resolve effective App ID and App Secret strictly from parameters, environment variables, or build-time embedded envs
+    // Resolve effective App ID (parameter, runtime env, or build-time option_env!) and App Secret (runtime env only, never baked into binaries)
     let effective_app_id = app_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -2381,11 +2381,7 @@ pub async fn fetch_facebook_pages_from_token_internal(
         .ok()
         .or_else(|| std::env::var("VITE_FACEBOOK_APP_SECRET").ok())
         .or_else(|| std::env::var("FACEBOOK_APP_SECRET").ok())
-        .or_else(|| std::env::var("META_APP_SECRET").ok())
-        .or_else(|| option_env!("APP_SECRET").map(String::from))
-        .or_else(|| option_env!("VITE_FACEBOOK_APP_SECRET").map(String::from))
-        .or_else(|| option_env!("FACEBOOK_APP_SECRET").map(String::from))
-        .or_else(|| option_env!("META_APP_SECRET").map(String::from));
+        .or_else(|| std::env::var("META_APP_SECRET").ok());
 
     // If App ID and App Secret are available, attempt exchange of Short-Lived Token for Long-Lived Token (60-day / permanent) via POST form.
     // If exchange fails (e.g. token is already long-lived, or Meta API returns an error), gracefully fall back to the provided token.
@@ -8920,6 +8916,9 @@ pub fn increment_template_usage(id: i64, state: State<DbState>) -> Result<(), St
 #[cfg(test)]
 mod security_audit_tests {
     use super::is_valid_release_version;
+    use regex::Regex;
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn validates_release_version_strictly() {
@@ -8931,5 +8930,122 @@ mod security_audit_tests {
         assert!(!is_valid_release_version("0.2.0?foo=bar"));
         assert!(!is_valid_release_version("v0.2.0"));
         assert!(!is_valid_release_version("0.2.0..1"));
+    }
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let entries = fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("failed to read directory {}: {e}", dir.display()));
+        for entry in entries {
+            let entry =
+                entry.unwrap_or_else(|e| panic!("failed to read entry in {}: {e}", dir.display()));
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name == "target" || name.starts_with('.') {
+                    continue;
+                }
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn find_forbidden_compile_time_secrets(source: &str) -> Vec<(usize, String)> {
+        let re = Regex::new(r##"(?s)\boption_env\s*!\s*\(\s*(?:r#*)?"([^"]+)"#*"##)
+            .expect("option_env regex must compile");
+        let mut violations = Vec::new();
+        for caps in re.captures_iter(source) {
+            let full = caps.get(0).expect("regex match must have group 0");
+            let var_name = caps.get(1).expect("regex match must have group 1").as_str();
+            let upper = var_name.to_ascii_uppercase();
+            if upper.contains("SECRET") || upper.contains("TOKEN") || upper.contains("PASSWORD") {
+                let line = source[..full.start()]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
+                    + 1;
+                violations.push((line, var_name.to_string()));
+            }
+        }
+        violations
+    }
+
+    #[test]
+    fn forbidden_option_env_detector_flags_secrets_and_allows_public_keys() {
+        let macro_name = concat!("option_", "env!");
+        let sample = format!(
+            r##"
+            let a = {macro_name}("APP_ID");
+            let b = {macro_name}("VITE_SUPABASE_ANON_KEY");
+            let c = {macro_name}("RUSTSALE_BUILD_SUPABASE_ANON_KEY");
+            let d = {macro_name}("APP_SECRET");
+            let e = std::{macro_name}(
+                "META_APP_SECRET"
+            );
+            let f = {macro_name}("api_token");
+            let g = {macro_name}(r"DB_PASSWORD");
+            let h = {macro_name}(r#"OAUTH_SECRET"#);
+            "##
+        );
+        let found: Vec<String> = find_forbidden_compile_time_secrets(&sample)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                "APP_SECRET",
+                "META_APP_SECRET",
+                "api_token",
+                "DB_PASSWORD",
+                "OAUTH_SECRET",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_option_env_for_secrets_in_crates_or_native() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo_root = manifest_dir
+            .parent()
+            .and_then(Path::parent)
+            .expect("rustsale-core manifest should live under <repo>/crates/rustsale-core");
+
+        let mut rs_files = Vec::new();
+        for subdir in ["crates", "native"] {
+            let scan_root = repo_root.join(subdir);
+            assert!(
+                scan_root.is_dir(),
+                "expected scan directory to exist: {}",
+                scan_root.display()
+            );
+            collect_rs_files(&scan_root, &mut rs_files);
+        }
+        assert!(
+            !rs_files.is_empty(),
+            "expected at least one .rs file under crates/ or native/"
+        );
+        rs_files.sort();
+
+        let mut violations = Vec::new();
+        for path in &rs_files {
+            let source = fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            for (line, var_name) in find_forbidden_compile_time_secrets(&source) {
+                let rel = path.strip_prefix(repo_root).unwrap_or(path);
+                violations.push(format!(
+                    "{}:{line}: option_env!({var_name:?})",
+                    rel.display()
+                ));
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "compile-time option_env! must not embed SECRET/TOKEN/PASSWORD values in crates/ or native/:\n{}",
+            violations.join("\n")
+        );
     }
 }
