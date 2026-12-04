@@ -19,7 +19,26 @@ permissions:
   contents: write
 
 jobs:
+  # This is the v2 Tauri + SvelteKit pipeline; v2 releases come from release/crm-v2. On the v3 line the Svelte
+  # frontend is gone (issue #88), so a tag pushed there must not start a v2 build that can only fail.
+  v2-tree:
+    name: Is this the v2 tree?
+    runs-on: ubuntu-latest
+    outputs:
+      v2: ${{ steps.check.outputs.v2 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: svelte.config.js
+          sparse-checkout-cone-mode: false
+      - id: check
+        run: |
+          if [ -f svelte.config.js ]; then echo "v2=true" >> "$GITHUB_OUTPUT"
+          else echo "v2=false" >> "$GITHUB_OUTPUT"; echo "::notice::No SvelteKit frontend in this commit (v3 line): v2 release skipped"; fi
+
   build-and-release:
+    needs: v2-tree
+    if: needs.v2-tree.outputs.v2 == 'true'
     name: Build & Publish (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     env:

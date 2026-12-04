@@ -14,6 +14,8 @@ OUT="${2:-$REPO/dist/linux-$TAG}"
 CTR="${CONTAINER_CLI:-$(command -v podman || command -v docker)}"
 NSH_HOME="${NSH_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v nsh)")")")}"
 [[ "${RUSTSALE_DEMO:-}" == "1" ]] && { echo "unset RUSTSALE_DEMO: a release must not carry the demo exports" >&2; exit 1; }
+source "$HERE/common.sh"
+assert_supabase_settings
 [[ -x "$NSH_HOME/bin/nsh" ]] || { echo "no nsh at $NSH_HOME/bin/nsh (set NSH_HOME)" >&2; exit 1; }
 
 IMG="rustsale-deb-build:$TAG"
@@ -31,7 +33,7 @@ VOL="rustsale-deb-cache-$TAG"
 
 "$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
   -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup \
-  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
     export PATH=/root/.nsh/bin:/opt/cargo/bin:$PATH
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)

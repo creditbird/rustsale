@@ -3,7 +3,8 @@
 # when rpmbuild exists, .rpm.
 # Usage: build.sh [out-dir]            (default: <repo>/dist/linux, git-ignored)
 # Build settings (not committed, see README.md): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY from the
-# environment or an uncommitted .env at the repo root. Never set RUSTSALE_DEMO here: a release has no Demo.seed.
+# environment or an uncommitted .env at the repo root; without them the build stops (issue #88) unless
+# RUSTSALE_DEV_BUILD=1 (a demo package that cannot log in). Never set RUSTSALE_DEMO here: a release has no Demo.seed.
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 OUT="${1:-$REPO/dist/linux}"
@@ -11,6 +12,7 @@ if [[ "${RUSTSALE_DEMO:-}" == "1" ]]; then
   echo "RUSTSALE_DEMO=1 is set: a release must not carry the demo exports; unset it" >&2
   exit 1
 fi
+assert_supabase_settings
 mkdir -p "$OUT"
 NSH_OUT="$OUT/nsh"
 rm -rf "$NSH_OUT"

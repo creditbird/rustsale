@@ -75,3 +75,77 @@ shlibs_depends() {
   [[ -n "$out" ]] || { echo "dpkg-shlibdeps found no dependencies for $runner" >&2; return 1; }
   printf '%s\n' "$out"
 }
+
+# ---- Supabase build settings (issue #88): a release package must be able to log in. ----
+# The value of VITE_SUPABASE_* the way native/build_env.rs resolves it: the environment wins, then the repo-root
+# .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed, never sourced. Values are
+# only ever compared, never printed.
+supabase_value() {
+  local key="$1" v="${!1:-}" f files=()
+  # Same rule as native/build_env.rs: the environment wins when it holds a real value; otherwise the first
+  # `KEY=` line of native/.env then the repo-root .env (build.rs reads them in that order) is used, if real.
+  if ! supabase_is_real "$v"; then
+    for f in "$REPO/native/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
+    v=""
+    if (( ${#files[@]} )); then
+      v="$(awk -v k="$key" '
+        /^[[:space:]]*#/ { next }
+        { sub(/^[[:space:]]*export[[:space:]]+/, "") }
+        { i = index($0, "="); if (i == 0) next
+          name = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+          if (name != k) next
+          val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+          if (val ~ /^".*"$/ || val ~ /^\047.*\047$/) val = substr(val, 2, length(val) - 2)
+          print val; exit }' "${files[@]}")"
+    fi
+    supabase_is_real "$v" || v=""
+  fi
+  printf '%s' "$v"
+}
+
+# build_env::is_real: not blank (spaces only count as blank) and not a .env.example placeholder.
+supabase_is_real() {
+  [[ -n "${1//[[:space:]]/}" ]] || return 1
+  case "$1" in *your-project-ref*|*your_supabase*|*xyzcompany*) return 1 ;; esac
+}
+
+# True when the release may go out without login: RUSTSALE_DEV_BUILD=1 (demo artifacts only).
+dev_build() { [[ "${RUSTSALE_DEV_BUILD:-}" == "1" ]]; }
+
+# Fails before the long nsh build when either setting is missing or not usable (names only in the message).
+assert_supabase_settings() {
+  local url key bad=0
+  url="$(supabase_value VITE_SUPABASE_URL)"
+  key="$(supabase_value VITE_SUPABASE_ANON_KEY)"
+  if [[ -z "$url" ]]; then echo "  - VITE_SUPABASE_URL is missing, empty or the .env.example placeholder" >&2; bad=1
+  elif [[ "$url" != https://* ]]; then echo "  - VITE_SUPABASE_URL is not an https:// URL" >&2; bad=1; fi
+  if [[ -z "$key" ]]; then echo "  - VITE_SUPABASE_ANON_KEY is missing, empty or the .env.example placeholder" >&2; bad=1; fi
+  if (( bad )); then
+    if dev_build; then
+      echo "warning: RUSTSALE_DEV_BUILD=1: packaging WITHOUT Supabase settings; this package cannot log in (demo only)" >&2
+      return 0
+    fi
+    echo "refusing to package: the Supabase settings are not usable (issue #88). Put them in the environment or the" >&2
+    echo "repo-root .env (mode 0600, git-ignored); for a deliberate demo package set RUSTSALE_DEV_BUILD=1" >&2
+    return 1
+  fi
+  echo "supabase settings: url and anon key present (values not shown)" >&2
+}
+
+# Fails when the runner does not carry the exact URL and anon key that the build was given: proves they were baked
+# in at build time. The patterns go through a file descriptor, so they appear in no command line or log.
+assert_supabase_baked() {
+  local runner="$1" key v
+  if dev_build; then
+    echo "warning: RUSTSALE_DEV_BUILD=1: not checking the Supabase settings in $runner" >&2
+    return 0
+  fi
+  for key in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
+    v="$(supabase_value "$key")"
+    if [[ -z "$v" ]] || ! grep -aqF -f <(printf '%s\n' "$v") "$runner"; then
+      echo "refusing to package: $runner does not contain the build's $key (issue #88)" >&2
+      return 1
+    fi
+  done
+  echo "supabase settings: baked into $(basename "$runner") (url + anon key found, values not shown)" >&2
+}

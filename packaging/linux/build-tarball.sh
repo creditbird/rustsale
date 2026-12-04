@@ -11,6 +11,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/root" "$OUT"
 stage_tree "$SRC" "$WORK/root"
 assert_no_demo "$(find_runner "$SRC")"
+assert_supabase_baked "$(find_runner "$SRC")"
 TAR="$OUT/${PKG_NAME}-${VERSION}-linux-x86_64.tar.gz"
 tar --owner=0 --group=0 --numeric-owner -czf "$TAR" -C "$WORK" root
 echo "$TAR"
