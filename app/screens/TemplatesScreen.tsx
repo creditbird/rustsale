@@ -1,7 +1,6 @@
-import { Text, View, signal } from "nsh";
-import { Button as Base, Select } from "nsh/base";
+import { Scroll, Text, View, signal } from "nsh";
 import { Templates } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, Modal, Page as PageFrame, Select } from "../ui";
 import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
 
@@ -38,6 +37,7 @@ export function validate(name: string, content: string): string | null {
 export function TemplatesScreen() {
   const items = signal<Template[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const editing = signal<number | null | "new">(null);
   const name = signal("");
   const body = signal("");
@@ -61,9 +61,12 @@ export function TemplatesScreen() {
         ? { unfiled: true }
         : current === null ? null : { folder_id: current };
       items.set((await Templates.list(filter)) as Template[]);
-      ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void refresh(); } });
+    } finally {
+      ready.set(true);
     }
   };
   const loadFolders = async () => {
@@ -154,88 +157,73 @@ export function TemplatesScreen() {
   void loadFolders();
 
   return (
-    <View class="flex-1">
-      <View class="flex-row items-center justify-between p-6">
-        <Text class="text-[20px] font-semibold text-ink">Thư viện Mẫu</Text>
-        <View class="flex-row items-center gap-2">
-          <Button testID="tpl-folders-open" label="Quản lý thư mục" onPress={() => folderOpen.set(true)} />
-          <Button testID="tpl-add" variant="primary" label="Thêm mẫu" onPress={() => openForm()} />
-        </View>
-      </View>
-
+    <PageFrame
+      title="Thư viện Mẫu"
+      subtitle={ready() ? `${items().length} mẫu` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
+      actions={
+        <>
+          <Button testID="tpl-folders-open" label="Quản lý thư mục" size="sm" onPress={() => folderOpen.set(true)} />
+          <Button testID="tpl-add" variant="primary" size="sm" icon="plus" label="Thêm mẫu" onPress={() => openForm()} />
+        </>
+      }
+    >
       <View class="flex-row flex-wrap items-center gap-2 px-6 pb-3">
         <Text class="text-xs text-ink-secondary">Thư mục</Text>
-        <Button testID="tpl-folder-all" label="Tất cả" size="sm"
-          variant={folderId() === null && !unfiled() ? "primary" : "secondary"} onPress={() => pickFolder(null)} />
-        <Button testID="tpl-folder-unfiled" label="Chưa xếp" size="sm"
-          variant={unfiled() ? "primary" : "secondary"} onPress={pickUnfiled} />
+        <Chip testID="tpl-folder-all" label="Tất cả" selected={folderId() === null && !unfiled()} onPress={() => pickFolder(null)} />
+        <Chip testID="tpl-folder-unfiled" label="Chưa xếp" selected={unfiled()} onPress={pickUnfiled} />
         <Each of={folders()} key={(f) => String(f.id)}>
           {(f) => (
-            <Button testID={`tpl-folder-${f().id}`} label={f().name} size="sm"
-              variant={folderId() === f().id && !unfiled() ? "primary" : "secondary"}
-              onPress={() => pickFolder(f().id)} />
+            <Chip testID={`tpl-folder-${f().id}`} label={f().name}
+              selected={folderId() === f().id && !unfiled()} onPress={() => pickFolder(f().id)} />
           )}
         </Each>
       </View>
 
-      <If when={!ready()}><View class="gap-3 px-6"><Skeleton /><Skeleton /></View></If>
-      <If when={ready() && items().length === 0}>
-        <EmptyState title="Chưa có mẫu nào" hint="Bấm “Thêm mẫu” để tạo mẫu tin đầu tiên." />
+      <If when={!ready()}><LoadingState rows={3} /></If>
+      <If when={ready() && failed() && items().length === 0}>
+        <ErrorState message="Chưa tải được danh sách mẫu. Thử lại." onRetry={() => { void refresh(); }} />
+      </If>
+      <If when={ready() && !failed() && items().length === 0}>
+        <EmptyState icon="inbox" title="Chưa có mẫu nào" hint="Bấm “Thêm mẫu” để tạo mẫu tin đầu tiên." />
       </If>
       <If when={items().length > 0}>
-        <View class="gap-2 px-6" testID="tpl-list">
-          <Each of={items()} key={(t) => String(t.id)}>
-            {(t) => (
-              <View testID={`tpl-item-${t().id}`} class="flex-row items-center gap-3 rounded-[8px] border border-edge bg-card p-3">
-                <View class="flex-1 gap-1">
-                  <Text class="font-medium text-ink">{t().name}</Text>
-                  <Text class="truncate text-[13px] text-ink-secondary">{t().content}</Text>
-                  <Text class="text-xs text-ink-secondary">{folderLabel(t().folder_id)}</Text>
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-2 px-6 pb-6" testID="tpl-list">
+            <Each of={items()} key={(t) => String(t.id)}>
+              {(t) => (
+                <View testID={`tpl-item-${t().id}`} class={`flex-row items-center gap-3 p-3 ${CARD}`}>
+                  <View class="min-w-0 flex-1 gap-1">
+                    <Text class="truncate text-[13px] font-medium text-ink">{t().name}</Text>
+                    <Text class="truncate text-[13px] text-ink-secondary">{t().content}</Text>
+                    <Text class="text-xs text-ink-tertiary">{folderLabel(t().folder_id)}</Text>
+                  </View>
+                  <Badge label={CHANNELS.find((c) => c.id === t().channel)?.label ?? t().channel} tone="neutral" />
+                  <Button size="sm" variant="ghost" label="Sửa" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
+                  <Button size="sm" variant="ghost" label="Xóa" testID={`tpl-del-${t().id}`} onPress={() => removing.set(t())} />
                 </View>
-                <Badge label={CHANNELS.find((c) => c.id === t().channel)?.label ?? t().channel} tone="neutral" />
-                <Button size="sm" variant="ghost" label="Sửa" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
-                <Button size="sm" variant="ghost" label="Xóa" testID={`tpl-del-${t().id}`} onPress={() => removing.set(t())} />
-              </View>
-            )}
-          </Each>
-        </View>
+              )}
+            </Each>
+          </View>
+        </Scroll>
       </If>
 
       <Modal open={editing() !== null} title={editing() === "new" ? "Thêm mẫu" : "Sửa mẫu"} onClose={() => editing.set(null)}>
         <View class="gap-3">
-          <Input testID="tpl-name" value={name()} onValue={(v) => name.set(v)} placeholder="Tên mẫu" />
+          <Input testID="tpl-name" autoFocus value={name()} onValue={(v) => name.set(v)} placeholder="Tên mẫu" />
           <Input testID="tpl-body" value={body()} onValue={(v) => body.set(v)} placeholder="Nội dung" onSubmit={() => { void submit(); }} />
           <View class="w-64">
-            <Select testID="tpl-folder"
-              items={[{ value: "", title: "— Không thư mục —" },
+            <Select testID="tpl-folder" label="Thư mục của mẫu"
+              items={[{ value: "none", title: "— Không thư mục —" },
                 ...folders().map((f) => ({ value: String(f.id), title: f.name }))]}
-              value={formFolder() === null ? "" : String(formFolder())}
+              value={formFolder() === null ? "none" : String(formFolder())}
               placeholder="— Không thư mục —"
-              onChange={({ value }) => formFolder.set(value === null || value === "" ? null : Number(value))}
-              trigger={
-                <View testID="tpl-folder-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">{formFolder() === null ? "— Không thư mục —" : folderLabel(formFolder())}</Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={`tpl-folder-item-${entry.value === "" ? "none" : entry.value}`}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => formFolder.set(value === null || value === "none" ? null : Number(value))} />
           </View>
           <View class="flex-row gap-2">
             <Each of={CHANNELS} key={(c) => c.id}>
               {(c) => (
-                <Base
-                  testID={`tpl-channel-${c().id}`}
-                  accessibilityLabel={c().label}
-                  onPress={() => channel.set(c().id)}
-                  class={`rounded-full border px-3 py-1 ${channel() === c().id ? "border-ink bg-ink" : "border-edge bg-card"}`}
-                >
-                  <Text class={`text-[13px] ${channel() === c().id ? "text-app" : "text-ink"}`}>{c().label}</Text>
-                </Base>
+                <Chip testID={`tpl-channel-${c().id}`} label={c().label} selected={channel() === c().id}
+                  onPress={() => channel.set(c().id)} />
               )}
             </Each>
           </View>
@@ -249,15 +237,16 @@ export function TemplatesScreen() {
         </View>
       </Modal>
 
-      <Modal open={folderOpen()} title="Thư mục mẫu tin" onClose={() => folderOpen.set(false)}>
-        <View class="gap-3">
+      <Modal open={folderOpen()} title="Thư mục mẫu tin" onClose={() => folderOpen.set(false)}
+        class="m-auto max-h-full w-[480px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+        <View class="min-h-0 flex-1 gap-3">
           <View class="flex-row items-end gap-2">
             <View class="flex-1">
-              <Input testID="tpl-folder-new-name" value={folderName()} placeholder="Tên thư mục"
+              <Input testID="tpl-folder-new-name" autoFocus value={folderName()} placeholder="Tên thư mục"
                 onValue={(v) => folderName.set(v)} />
             </View>
             <View class="w-24">
-              <Input testID="tpl-folder-new-color" value={folderColor()} placeholder="#RRGGBB"
+              <Input testID="tpl-folder-new-color" value={folderColor()} placeholder="Màu"
                 onValue={(v) => folderColor.set(v)} />
             </View>
             <Button testID="tpl-folder-create" label="Tạo" variant="primary" onPress={() => { void createFolder(); }} />
@@ -268,15 +257,21 @@ export function TemplatesScreen() {
           <If when={folders().length === 0}>
             <Text class="text-[13px] text-ink-secondary">Chưa có thư mục.</Text>
           </If>
-          <Each of={folders()} key={(f) => String(f.id)}>
-            {(f) => (
-              <View class="flex-row items-center gap-2">
-                <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
-                <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
-                  onPress={() => { void removeFolder(f().id); }} />
+          <If when={folders().length > 0}>
+            <Scroll class="max-h-[260px] min-h-0 flex-1 rounded-[8px] bg-inset p-2">
+              <View class="gap-1">
+                <Each of={folders()} key={(f) => String(f.id)}>
+                  {(f) => (
+                    <View class="flex-row items-center gap-2 px-2 py-1">
+                      <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
+                      <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
+                        onPress={() => { void removeFolder(f().id); }} />
+                    </View>
+                  )}
+                </Each>
               </View>
-            )}
-          </Each>
+            </Scroll>
+          </If>
           <View class="flex-row justify-end">
             <Button testID="tpl-folders-close" label="Đóng" onPress={() => folderOpen.set(false)} />
           </View>
@@ -287,11 +282,11 @@ export function TemplatesScreen() {
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xóa.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="tpl-confirm-del" variant="destructive" label="Xóa" onPress={() => { void confirmRemove(); }} />
           </View>
         </View>
       </Modal>
-    </View>
+    </PageFrame>
   );
 }

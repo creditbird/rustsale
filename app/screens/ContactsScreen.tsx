@@ -1,7 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Leads, LeadsMore } from "rustsale/native";
-import { EmptyState, Input, Skeleton } from "../ui";
+import { EmptyState, ErrorState, Icon, Input, LoadingState, Page as PageFrame, ROW } from "../ui";
 import { LeadDetail, money, tone, type Activity, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
@@ -78,52 +78,57 @@ export function ContactsScreen() {
   reload();
 
   return (
-    <View class="flex-1 flex-row">
-      <View class="flex-1 gap-3 p-6">
-        <View class="flex-row items-center justify-between">
-          <Text class="text-[20px] font-semibold text-ink">Danh bạ</Text>
-          <Text testID="contact-caption" class="text-[13px] text-ink-secondary">
-            {list.ready() ? `${list.items().length} / ${list.total()} liên hệ` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
-          </Text>
-        </View>
-        <View class="flex-row flex-wrap items-center gap-2">
-          <View class="w-72">
-            <Input testID="contact-search" value={search()} placeholder="Tìm liên hệ…" onValue={onSearch} />
+    <View class="min-h-0 flex-1 flex-row bg-app">
+      <PageFrame
+        title="Danh bạ"
+        subtitle={list.ready() ? `${list.items().length} / ${list.total()} liên hệ` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
+        subtitleTestID="contact-caption"
+      >
+        <View class="min-h-0 flex-1 gap-3 px-6 pb-6">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <View class="w-72">
+              <Input testID="contact-search" value={search()} placeholder="Tìm liên hệ…" onValue={onSearch} />
+            </View>
           </View>
-        </View>
-        <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
-          <View class="flex-row border-b border-edge bg-ink/8 px-4 py-2">
-            <Each of={SORTS} key={(c) => c.key}>
-              {(c) => (
-                <Base testID={`contact-sort-${c().key}`} class={c().w} onPress={() => setSort(c().key)}>
-                  <Text class="text-xs font-medium text-ink-secondary">
-                    {c().label + (sort() === c().key ? (desc() ? " ↓" : " ↑") : "")}
-                  </Text>
+          <View class="min-h-0 flex-1">
+            <View class="flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 py-2">
+              <Each of={SORTS} key={(c) => c.key}>
+                {(c) => (
+                  <Base testID={`contact-sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
+                    class={`${c().w} min-w-0 flex-row items-center gap-1 rounded-[6px] hover:bg-ink/6`}
+                    onPress={() => setSort(c().key)}>
+                    <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
+                    <If when={sort() === c().key}>
+                      <Icon name={desc() ? "chevron-down" : "chevron-up"} size={12} />
+                    </If>
+                  </Base>
+                )}
+              </Each>
+            </View>
+            <If when={!list.ready() && !failed()}><LoadingState rows={6} /></If>
+            <If when={failed() && !list.ready()}>
+              <ErrorState message="Chưa tải được danh bạ. Kiểm tra kết nối dữ liệu rồi thử lại." onRetry={reload} />
+            </If>
+            <If when={list.ready() && list.total() === 0}>
+              <EmptyState icon="users" title="Không có liên hệ phù hợp" hint="Thử đổi từ khoá, hoặc chuyển một khách sang Converted." />
+            </If>
+            <List testID="contact-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40}
+              onLoadMore={() => { void list.more(); }} class="min-h-0 flex-1">
+              {(row) => (
+                <Base testID={`contact-row-${row().id}`} accessibilityLabel={row().name}
+                  selected={selected()?.id === row().id}
+                  onPress={() => { void open(row()); }}
+                  class={`h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 ${ROW}`}>
+                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
+                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{money(row().value, row().currency)}</Text>
                 </Base>
               )}
-            </Each>
+            </List>
           </View>
-          <If when={!list.ready() && !failed()}><View class="gap-3 p-4"><Skeleton /><Skeleton /><Skeleton /></View></If>
-          <If when={failed() && !list.ready()}>
-            <EmptyState title="Chưa tải được danh sách" hint="Bấm Thử lại ở thông báo." />
-          </If>
-          <If when={list.ready() && list.total() === 0}>
-            <EmptyState title="Không có liên hệ phù hợp" hint="Thử đổi từ khoá, hoặc chuyển một khách sang Converted." />
-          </If>
-          <List testID="contact-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={44}
-            onLoadMore={() => { void list.more(); }} class="flex-1">
-            {(row) => (
-              <Base testID={`contact-row-${row().id}`} onPress={() => { void open(row()); }}
-                class="flex-row items-center border-b border-edge px-4 py-2.5 hover:bg-ink/6">
-                <Text class="truncate flex-[2] text-[13px] text-ink">{row().name}</Text>
-                <Text class="truncate flex-[2] pr-3 text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
-                <Text class="truncate flex-1 text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
-                <Text class="truncate flex-1 text-[13px] text-ink">{money(row().value, row().currency)}</Text>
-              </Base>
-            )}
-          </List>
         </View>
-      </View>
+      </PageFrame>
       <If when={selected()}>
         {(lead) => (
           <LeadDetail

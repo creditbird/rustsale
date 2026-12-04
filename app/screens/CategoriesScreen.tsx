@@ -1,7 +1,7 @@
 import { computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Categories, Leads } from "rustsale/native";
-import { Badge, Button, EmptyState, Input, Modal, Skeleton } from "../ui";
+import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
 import { tone, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { notify, report } from "../stores/toast";
@@ -19,9 +19,11 @@ const LEAD_COLUMNS: { label: string; w: string }[] = [
 export function CategoriesScreen() {
   const categories = signal<Category[]>([]);
   const ready = signal(false);
+  const failed = signal(false);
   const selectedId = signal<number | null>(null);
   const leads = signal<Lead[]>([]);
   const leadsReady = signal(false);
+  const leadsFailed = signal(false);
   const creating = signal(false);
   const newName = signal("");
   const formError = signal<string | null>(null);
@@ -38,25 +40,32 @@ export function CategoriesScreen() {
     try {
       await startCore();
       categories.set((await Categories.list()) as Category[]);
-      ready.set(true);
+      failed.set(false);
     } catch (e) {
+      failed.set(true);
       report(e, { retry: () => { void loadCategories(); } });
+    } finally {
+      ready.set(true);
     }
   };
 
   const loadLeads = async (id: number) => {
     leadsReady.set(false);
+    leadsFailed.set(false);
     try {
       const rows = (await Categories.leads(id)) as Lead[];
       if (selectedId() !== id) return;
       leads.set(rows);
-      leadsReady.set(true);
+      leadsFailed.set(false);
     } catch (e) {
       if (selectedId() !== id) return;
+      leadsFailed.set(true);
       report(e, {
         refresh: () => { selectedId.set(null); leads.set([]); void loadCategories(); },
         retry: () => { void loadLeads(id); },
       });
+    } finally {
+      if (selectedId() === id) leadsReady.set(true);
     }
   };
 
@@ -162,23 +171,26 @@ export function CategoriesScreen() {
   void loadCategories();
 
   return (
-    <View class="flex-1 flex-row">
-      <View class="w-72 gap-2 border-r border-edge p-4">
+    <View class="min-h-0 flex-1 flex-row bg-app">
+      <View class="w-72 shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
         <View class="flex-row items-center justify-between">
-          <Text class="text-[17px] font-semibold text-ink">Danh mục</Text>
-          <Button testID="cat-create" label="Tạo" variant="primary" size="sm" onPress={openCreate} />
+          <Text class="text-[20px] font-semibold text-ink">Danh mục</Text>
+          <Button testID="cat-create" label="Tạo" icon="plus" variant="primary" size="sm" onPress={openCreate} />
         </View>
-        <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
-          <If when={!ready()}><View class="gap-2 p-3"><Skeleton /><Skeleton /></View></If>
-          <If when={ready() && categories().length === 0}>
-            <EmptyState title="Chưa có danh mục" hint="Bấm “Tạo” để thêm danh mục đầu tiên." />
+        <View class="min-h-0 flex-1">
+          <If when={!ready()}><LoadingState rows={4} /></If>
+          <If when={ready() && failed() && categories().length === 0}>
+            <ErrorState message="Chưa tải được danh mục. Thử lại." onRetry={() => { void loadCategories(); }} />
           </If>
-          <List testID="cat-list" each={categories()} keyExtractor={(c) => String(c.id)} estimatedItemSize={40} class="flex-1">
+          <If when={ready() && !failed() && categories().length === 0}>
+            <EmptyState icon="inbox" title="Chưa có danh mục" hint="Bấm “Tạo” để thêm danh mục đầu tiên." />
+          </If>
+          <List testID="cat-list" each={categories()} keyExtractor={(c) => String(c.id)} estimatedItemSize={40} class="min-h-0 flex-1">
             {(row) => (
-              <View testID={`cat-row-${row().id}`}
-                class={`flex-row items-center border-b border-edge px-2 py-1 ${selectedId() === row().id ? "bg-ink/8" : ""}`}>
-                <Base testID={`cat-open-${row().id}`} onPress={() => select(row())}
-                  class="min-w-0 flex-1 flex-row items-center gap-2 rounded-[8px] px-2 py-1.5 hover:bg-ink/6">
+              <View testID={`cat-row-${row().id}`} class="flex-row items-center gap-1">
+                <Base testID={`cat-open-${row().id}`} accessibilityLabel={row().name}
+                  selected={selectedId() === row().id} onPress={() => select(row())}
+                  class={`h-9 min-w-0 flex-1 flex-row items-center px-3 ${ROW}`}>
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().name}</Text>
                 </Base>
                 <View class="shrink-0"><Button testID={`cat-del-${row().id}`} label="Xoá" size="sm" variant="ghost" onPress={() => removing.set(row())} /></View>
@@ -188,34 +200,34 @@ export function CategoriesScreen() {
         </View>
       </View>
 
-      <View class="flex-1 gap-3 p-6">
+      <View class="min-w-0 flex-1 gap-3 p-6">
         <If when={selectedId() === null}>
-          <EmptyState title="Chọn một danh mục" hint="Chọn danh mục bên trái để xem lead, hoặc tạo danh mục mới." />
+          <EmptyState icon="inbox" title="Chọn một danh mục" hint="Chọn danh mục bên trái để xem lead, hoặc tạo danh mục mới." />
         </If>
         <If when={selectedId() !== null}>
-          <View class="flex-1 gap-3">
-            <View class="flex-row items-center justify-between">
-              <Text testID="cat-detail-name" class="text-[20px] font-semibold text-ink">
+          <View class="min-h-0 flex-1 gap-3">
+            <View class="flex-row items-center justify-between gap-3">
+              <Text testID="cat-detail-name" class="min-w-0 flex-1 truncate text-[20px] font-semibold text-ink">
                 {categories().find((c) => c.id === selectedId())?.name ?? ""}
               </Text>
-              <Text testID="cat-caption" class="text-[13px] text-ink-secondary">
-                {leadsReady() ? `${leads().length} lead` : "Đang mở…"}
+              <Text testID="cat-caption" class="text-xs text-ink-secondary tabular-nums">
+                {leadsReady() ? (leadsFailed() ? "Chưa tải được" : `${leads().length} lead`) : "Đang mở…"}
               </Text>
             </View>
 
-            <View class="gap-2 rounded-[8px] border border-edge bg-card p-3">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Thêm lead vào danh mục</Text>
               <Input testID="cat-add-search" value={addSearch()} placeholder="Tìm lead theo tên, công ty, SĐT…" onValue={searchAdd} />
               <If when={addSearch().trim() !== ""}>
-                <View class="gap-1">
+                <View class="gap-1 rounded-[8px] bg-inset p-2">
                   <If when={available().length === 0}>
                     <Text class="text-[13px] text-ink-secondary">Không còn lead nào để thêm.</Text>
                   </If>
                   <Each of={available()} key={(l) => String(l.id)}>
                     {(l) => (
                       <View class="flex-row items-center gap-2">
-                        <Text class="flex-1 truncate text-[13px] text-ink">{l().name}</Text>
-                        <Text class="truncate text-[13px] text-ink-secondary">{l().company ?? ""}</Text>
+                        <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{l().name}</Text>
+                        <Text class="min-w-0 truncate text-[13px] text-ink-secondary">{l().company ?? ""}</Text>
                         <Button testID={`cat-add-${l().id}`} label="Thêm" size="sm" onPress={() => { void addLead(l()); }} />
                       </View>
                     )}
@@ -224,28 +236,31 @@ export function CategoriesScreen() {
               </If>
             </View>
 
-            <View class="flex-1 overflow-hidden rounded-[8px] border border-edge bg-card">
-              <View class="flex-row border-b border-edge bg-ink/8 px-4 py-2">
+            <View class="min-h-0 flex-1">
+              <View class="flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 py-2">
                 <Each of={LEAD_COLUMNS} key={(c) => c.label}>
                   {(c) => (
-                    <View class={c().w}>
-                      <Text class="text-xs font-medium text-ink-secondary">{c().label}</Text>
+                    <View class={`${c().w} min-w-0`}>
+                      <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
                     </View>
                   )}
                 </Each>
                 <View class="w-16" />
               </View>
-              <If when={!leadsReady()}><View class="gap-3 p-4"><Skeleton /><Skeleton /></View></If>
-              <If when={leadsReady() && leads().length === 0}>
-                <EmptyState title="Danh mục chưa có lead" hint="Dùng ô tìm phía trên để thêm lead." />
+              <If when={!leadsReady()}><LoadingState rows={4} /></If>
+              <If when={leadsReady() && leadsFailed() && leads().length === 0}>
+                <ErrorState message="Chưa tải được danh sách lead của danh mục này." onRetry={() => { const id = selectedId(); if (id !== null) void loadLeads(id); }} />
               </If>
-              <List testID="cat-leads" each={leads()} keyExtractor={(l) => String(l.id)} estimatedItemSize={44} class="flex-1">
+              <If when={leadsReady() && !leadsFailed() && leads().length === 0}>
+                <EmptyState icon="users" title="Danh mục chưa có lead" hint="Dùng ô tìm phía trên để thêm lead." />
+              </If>
+              <List testID="cat-leads" each={leads()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40} class="min-h-0 flex-1">
                 {(row) => (
-                  <View testID={`cat-lead-${row().id}`} class="flex-row items-center border-b border-edge px-4 py-2.5">
-                    <Text class="truncate flex-[2] text-[13px] text-ink">{row().name}</Text>
-                    <Text class="truncate flex-[2] pr-3 text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
-                    <Text class="truncate flex-1 text-[13px] text-ink-secondary">{row().phone ?? "—"}</Text>
-                    <View class="flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
+                  <View testID={`cat-lead-${row().id}`} class="h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3">
+                    <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
+                    <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().phone ?? "—"}</Text>
+                    <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
                     <View class="w-16 items-end">
                       <Button testID={`cat-remove-${row().id}`} label="Bỏ" size="sm" variant="ghost" onPress={() => { void removeLead(row()); }} />
                     </View>
@@ -274,7 +289,7 @@ export function CategoriesScreen() {
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`“${removing()?.name ?? ""}” sẽ bị xoá. Lead vẫn được giữ.`}</Text>
           <View class="flex-row justify-end gap-2">
-            <Button label="Giữ lại" onPress={() => removing.set(null)} />
+            <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="cat-confirm-del" variant="destructive" label="Xoá" onPress={() => { void confirmRemove(); }} />
           </View>
         </View>
