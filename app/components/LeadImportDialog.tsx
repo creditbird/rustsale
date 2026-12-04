@@ -1,7 +1,6 @@
-import { cleanup, signal, Text, View } from "nsh";
-import { Select } from "nsh/base";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Host, ImportLeads } from "rustsale/native";
-import { Button, Checkbox, Input, Modal } from "../ui";
+import { Button, Checkbox, Input, Modal, Select } from "../ui";
 import {
   MAPPING_FIELDS,
   autoMap,
@@ -113,8 +112,8 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     if (found !== null) inspection.set({ ...found, selected_sheet: sheet });
     void inspect(file, sheet);
   };
-  const pickColumn = (key: keyof ColumnMapping, value: string) => {
-    mapping.set({ ...mapping(), [key]: value === "" ? null : Number(value) });
+  const pickColumn = (key: keyof ColumnMapping, value: string | null) => {
+    mapping.set({ ...mapping(), [key]: value === null || value === "" || value === "none" ? null : Number(value) });
   };
   const run = async () => {
     const file = path();
@@ -155,134 +154,130 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
   };
 
   const headers = () => inspection()?.headers ?? [];
-  const headerName = (index: number | null) => {
-    if (index === null) return "— Không dùng —";
-    return headers()[index] ?? "— Không dùng —";
-  };
-  const columnItems = (current: number | null) => [
-    { value: "", title: "— Không dùng —" },
+  const columnItems = () => [
+    { value: "none", title: "— Không dùng —" },
     ...headers().map((header, index) => ({ value: String(index), title: header || `Cột ${index + 1}` })),
   ];
   const sheetName = () => inspection()?.selected_sheet ?? inspection()?.sheets[0] ?? "";
 
   return (
-    <Modal open={props.open} title="Nhập khách từ tệp" onClose={close}
-      class="m-auto w-[760px] max-w-full rounded-[8px] border border-edge bg-menu p-5">
-      <View class="gap-3">
-        <View class="flex-row items-center gap-3">
-          <Button testID="import-pick" label="Chọn tệp CSV / Excel" variant="secondary"
-            onPress={() => { void pick(); }} />
-          <Text testID="import-file" class="truncate text-[13px] text-ink-secondary">
-            {path() ?? "Chưa chọn tệp"}
-          </Text>
-        </View>
+    <Modal
+      open={props.open}
+      title="Nhập khách từ tệp"
+      onClose={close}
+      class="m-auto max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+    >
+      <View class="min-h-0 flex-1 gap-3">
+        <Scroll class="min-h-0 flex-1">
+          <View class="gap-3">
+            <View class="flex-row items-center gap-3 rounded-[8px] bg-inset p-3">
+              <Button
+                testID="import-pick"
+                label="Chọn tệp CSV / Excel"
+                icon="upload"
+                variant="secondary"
+                onPress={() => { void pick(); }}
+              />
+              <Text testID="import-file" class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">
+                {path() ?? "Chưa chọn tệp"}
+              </Text>
+            </View>
 
-        <If when={inspection() !== null}>
-          <View class="gap-1">
-            <Text testID="import-estimate" class="text-[13px] text-ink">
-              {`${inspection()?.file_type === "csv" ? "CSV" : "Excel"} · khoảng ${inspection()?.total_rows_estimate ?? 0} dòng`}
-            </Text>
-            <If when={(inspection()?.sheets.length ?? 0) > 1}>
-              <View class="w-64">
-                <Select testID="import-sheet"
-                  items={(inspection()?.sheets ?? []).map((sheet) => ({ value: sheet, title: sheet }))}
-                  value={sheetName()}
-                  placeholder="Chọn sheet"
-                  onChange={({ value }) => { if (value !== null) pickSheet(value); }}
-                  trigger={
-                    <View testID="import-sheet-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                      <Text class="truncate text-[13px] text-ink">{sheetName()}</Text>
-                      <Text class="text-xs text-ink-secondary">▾</Text>
-                    </View>
-                  }
-                  itemClass="px-3 py-2 selected:bg-ink/8"
-                  renderItem={(entry) => (
-                    <View testID={`import-sheet-item-${entry.value}`}>
-                      <Text class="text-[13px] text-ink">{entry.title}</Text>
-                    </View>
-                  )} />
+            <If when={inspection() !== null}>
+              <View class="gap-2">
+                <Text testID="import-estimate" class="text-[13px] text-ink tabular-nums">
+                  {`${inspection()?.file_type === "csv" ? "CSV" : "Excel"} · khoảng ${inspection()?.total_rows_estimate ?? 0} dòng`}
+                </Text>
+                <If when={(inspection()?.sheets.length ?? 0) > 1}>
+                  <View class="w-64">
+                    <Select
+                      testID="import-sheet"
+                      label="Chọn sheet"
+                      items={(inspection()?.sheets ?? []).map((sheet) => ({ value: sheet, title: sheet }))}
+                      value={sheetName()}
+                      placeholder="Chọn sheet"
+                      onValue={(value) => { if (value !== null) pickSheet(value); }}
+                    />
+                  </View>
+                </If>
               </View>
             </If>
-          </View>
-        </If>
 
-        <If when={inspection() !== null}>
-          <View class="flex-row flex-wrap gap-2">
-            <Each of={MAPPING_FIELDS} key={(f) => f.key}>
-              {(field) => (
-                <View class="w-[214px] gap-1">
-                  <Text class="text-xs text-ink-secondary">{field().label}</Text>
-                  <Select testID={`import-map-${field().key}`}
-                    items={columnItems(mapping()[field().key])}
-                    value={mapping()[field().key] === null ? "" : String(mapping()[field().key])}
-                    placeholder="— Không dùng —"
-                    onChange={({ value }) => pickColumn(field().key, value ?? "")}
-                    trigger={
-                      <View testID={`import-map-${field().key}-trigger`} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                        <Text class="truncate text-[13px] text-ink">{headerName(mapping()[field().key])}</Text>
-                        <Text class="text-xs text-ink-secondary">▾</Text>
+            <If when={inspection() !== null}>
+              <View class="gap-3 rounded-[8px] bg-inset p-3">
+                <Text class="text-xs font-medium text-ink-secondary">Ghép cột dữ liệu</Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Each of={MAPPING_FIELDS} key={(f) => f.key}>
+                    {(field) => (
+                      <View class="w-[214px] gap-1">
+                        <Text class="text-xs text-ink-secondary">{field().label}</Text>
+                        <Select
+                          testID={`import-map-${field().key}`}
+                          label={field().label}
+                          items={columnItems()}
+                          value={mapping()[field().key] === null ? "none" : String(mapping()[field().key])}
+                          placeholder="— Không dùng —"
+                          onValue={(value) => pickColumn(field().key, value)}
+                        />
                       </View>
-                    }
-                    itemClass="px-3 py-2 selected:bg-ink/8"
-                    renderItem={(entry) => (
-                      <View testID={`import-map-${field().key}-item-${entry.value === "" ? "none" : entry.value}`}>
-                        <Text class="text-[13px] text-ink">{entry.title}</Text>
-                      </View>
-                    )} />
+                    )}
+                  </Each>
                 </View>
-              )}
-            </Each>
-          </View>
 
-          <View class="flex-row flex-wrap items-center gap-3">
-            <View class="w-56">
-              <Select testID="import-conflict"
-                items={CONFLICTS.map((c) => ({ value: c.key, title: c.label }))}
-                value={conflict()}
-                placeholder="Bỏ qua dòng trùng"
-                onChange={({ value }) => { conflict.set(value ?? "skip"); }}
-                trigger={
-                  <View testID="import-conflict-trigger" class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                    <Text class="truncate text-[13px] text-ink">
-                      {CONFLICTS.find((c) => c.key === conflict())?.label ?? "Bỏ qua dòng trùng"}
-                    </Text>
-                    <Text class="text-xs text-ink-secondary">▾</Text>
+                <View class="flex-row flex-wrap items-center gap-3 pt-1">
+                  <View class="w-56">
+                    <Select
+                      testID="import-conflict"
+                      label="Xử lý dòng trùng"
+                      items={CONFLICTS.map((c) => ({ value: c.key, title: c.label }))}
+                      value={conflict()}
+                      placeholder="Bỏ qua dòng trùng"
+                      onValue={(value) => { conflict.set(value ?? "skip"); }}
+                    />
                   </View>
-                }
-                itemClass="px-3 py-2 selected:bg-ink/8"
-                renderItem={(entry) => (
-                  <View testID={`import-conflict-item-${entry.value}`}>
-                    <Text class="text-[13px] text-ink">{entry.title}</Text>
+                  <View class="w-40">
+                    <Input
+                      testID="import-status"
+                      value={defaultStatus()}
+                      placeholder="Trạng thái mặc định"
+                      onValue={(v) => defaultStatus.set(v)}
+                    />
                   </View>
-                )} />
-            </View>
-            <View class="w-40">
-              <Input testID="import-status" value={defaultStatus()} placeholder="Trạng thái mặc định"
-                onValue={(v) => defaultStatus.set(v)} />
-            </View>
-            <Checkbox testID="import-normalize" checked={normalizePhone()}
-              onChange={(checked) => normalizePhone.set(checked)} label="Chuẩn hoá SĐT" />
+                  <Checkbox
+                    testID="import-normalize"
+                    checked={normalizePhone()}
+                    onChange={(checked) => normalizePhone.set(checked)}
+                    label="Chuẩn hoá SĐT"
+                  />
+                </View>
+              </View>
+            </If>
+
+            <If when={progress() !== null}>
+              <Text testID="import-progress" class="text-[13px] text-ink-secondary tabular-nums">
+                {`Đang nhập ${progress()?.processed_rows ?? 0}/${progress()?.total_rows ?? 0} (${progress()?.percentage ?? 0}%)`}
+              </Text>
+            </If>
+            <If when={summary() !== null}>
+              <Text testID="import-summary" class="text-[13px] text-ink tabular-nums">
+                {`Đã nhập ${summary()?.inserted ?? 0}, cập nhật ${summary()?.updated ?? 0}, bỏ qua ${summary()?.skipped_duplicates ?? 0}, lỗi ${summary()?.failed ?? 0} / ${summary()?.total_rows ?? 0} dòng`}
+              </Text>
+            </If>
+            <If when={error() !== null}>
+              <Text testID="import-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
+            </If>
           </View>
-        </If>
+        </Scroll>
 
-        <If when={progress() !== null}>
-          <Text testID="import-progress" class="text-[13px] text-ink-secondary">
-            {`Đang nhập ${progress()?.processed_rows ?? 0}/${progress()?.total_rows ?? 0} (${progress()?.percentage ?? 0}%)`}
-          </Text>
-        </If>
-        <If when={summary() !== null}>
-          <Text testID="import-summary" class="text-[13px] text-ink">
-            {`Đã nhập ${summary()?.inserted ?? 0}, cập nhật ${summary()?.updated ?? 0}, bỏ qua ${summary()?.skipped_duplicates ?? 0}, lỗi ${summary()?.failed ?? 0} / ${summary()?.total_rows ?? 0} dòng`}
-          </Text>
-        </If>
-        <If when={error() !== null}>
-          <Text testID="import-error" class="text-[13px] text-danger">{error() ?? ""}</Text>
-        </If>
-
-        <View class="flex-row justify-end gap-2">
+        <View class="flex-row justify-end gap-2 border-t-[0.5px] border-edge pt-3">
           <Button label="Đóng" onPress={close} />
-          <Button testID="import-run" label="Nhập" variant="primary"
-            onPress={() => { void run(); }} />
+          <Button
+            testID="import-run"
+            label="Nhập"
+            variant="primary"
+            disabled={running()}
+            onPress={() => { void run(); }}
+          />
         </View>
       </View>
     </Modal>

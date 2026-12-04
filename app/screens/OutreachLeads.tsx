@@ -1,6 +1,6 @@
 import { List, Text, View } from "nsh";
-import { Button as Base, Select } from "nsh/base";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, ROW } from "../ui";
+import { Button as Base } from "nsh/base";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, ROW, Select } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { SEGMENTATIONS, type OutreachPicker, type Segmentation } from "../stores/outreach";
 
@@ -34,9 +34,6 @@ export function OutreachLeads(props: OutreachLeadsProps) {
     }
     p.setSegmentation(key);
   };
-  const categoryName = () => p.categories().find((c) => c.id === p.categoryId())?.name ?? "Tất cả danh mục";
-  const templateName = () =>
-    (props.templates ?? []).find((tpl) => tpl.id === p.filterTemplateId())?.name ?? "Chọn mẫu đã gửi";
 
   return (
     <View class="flex-1 gap-2">
@@ -46,23 +43,12 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         </View>
         <View class="w-48">
           <Select testID={t("category")}
-            items={[{ value: "", title: "Tất cả danh mục" },
-              ...p.categories().map((c) => ({ value: String(c.id), title: c.name }))]}
-            value={p.categoryId() === null ? "" : String(p.categoryId())}
+            label="Danh mục"
+            items={[{ value: "all", title: "Tất cả danh mục" },
+            ...p.categories().map((c) => ({ value: String(c.id), title: c.name }))]}
+            value={p.categoryId() === null ? "all" : String(p.categoryId())}
             placeholder="Tất cả danh mục"
-            onChange={({ value }) => p.setCategory(value === null || value === "" ? null : Number(value))}
-            trigger={
-              <View testID={t("category-trigger")} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                <Text class="truncate text-[13px] text-ink">{categoryName()}</Text>
-                <Text class="text-xs text-ink-secondary">▾</Text>
-              </View>
-            }
-            itemClass="px-3 py-2 selected:bg-ink/8"
-            renderItem={(entry) => (
-              <View testID={t(`category-item-${entry.value === "" ? "all" : entry.value}`)}>
-                <Text class="text-[13px] text-ink">{entry.title}</Text>
-              </View>
-            )} />
+            onValue={(value) => p.setCategory(value === null || value === "all" ? null : Number(value))} />
         </View>
         <If when={props.showSegmentation ?? true}>
           <Each of={SEGMENTATIONS} key={(s) => s.key}>
@@ -74,22 +60,11 @@ export function OutreachLeads(props: OutreachLeadsProps) {
         <If when={(props.showSegmentation ?? true) && p.segmentation() === "template_success"}>
           <View class="w-52">
             <Select testID={t("seg-template")}
+              label="Mẫu đã gửi"
               items={(props.templates ?? []).map((tpl) => ({ value: String(tpl.id), title: tpl.name }))}
               value={p.filterTemplateId() === null ? null : String(p.filterTemplateId())}
               placeholder="Chọn mẫu đã gửi"
-              onChange={({ value }) => p.setFilterTemplate(value === null ? null : Number(value))}
-              trigger={
-                <View testID={t("seg-template-trigger")} class="h-9 flex-row items-center justify-between rounded-[8px] border border-hairline bg-app px-3">
-                  <Text class="truncate text-[13px] text-ink">{templateName()}</Text>
-                  <Text class="text-xs text-ink-secondary">▾</Text>
-                </View>
-              }
-              itemClass="px-3 py-2 selected:bg-ink/8"
-              renderItem={(entry) => (
-                <View testID={t(`seg-template-item-${entry.value}`)}>
-                  <Text class="text-[13px] text-ink">{entry.title}</Text>
-                </View>
-              )} />
+              onValue={(value) => p.setFilterTemplate(value === null ? null : Number(value))} />
           </View>
         </If>
         <If when={props.zalo}>

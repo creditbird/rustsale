@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions } from "rustsale/native";
-import { Badge, Button, Input, Modal } from "../../ui";
+import { Badge, Button, FIELD, Input, Modal, ROW } from "../../ui";
 import {
   MAX_QUICK_TEMPLATES,
   rankQuickTemplates,
@@ -29,7 +29,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
     <If when={props.open()}>
       <View
         testID="quick-template-popover"
-        class="gap-2 border-t border-edge bg-menu px-3 py-2"
+        class="gap-2 border-t-[0.5px] border-edge bg-menu px-3 py-2"
       >
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
@@ -65,7 +65,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
         </If>
 
         <If when={ranked().length > 0}>
-          <Scroll class="max-h-[180px] rounded-[8px] border border-edge">
+          <Scroll class="max-h-[180px] rounded-[8px] bg-inset">
             <View class="gap-0.5 p-1">
               <Each of={ranked().slice(0, 50)} key={(t) => String(t.id)}>
                 {(item) => (
@@ -73,7 +73,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
                     testID={`quick-tpl-item-${item().id}`}
                     accessibilityLabel={`${item().shortcut} ${item().title}`}
                     onPress={() => props.onSelect(item())}
-                    class="gap-0.5 rounded-[8px] px-2.5 py-1.5 hover:bg-ink/6"
+                    class={`gap-0.5 rounded-[6px] px-2.5 py-1.5 ${ROW}`}
                   >
                     <View class="flex-row items-center justify-between gap-2">
                       <Text class="text-xs font-semibold text-ink">{`/${item().shortcut}`}</Text>
@@ -262,28 +262,29 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             : "Quản lý mẫu trả lời nhanh"
       }
       onClose={closeAll}
-      class="m-auto w-[620px] max-w-full rounded-[8px] border border-edge bg-menu p-5"
+      class="m-auto max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
       <View class="gap-3">
         {/* View 1: List */}
         <If when={mode() === "list"}>
           <View class="gap-3">
             <View class="flex-row items-center justify-between gap-2">
-              <Text testID="qt-count-badge" class="text-xs text-ink-secondary">
+              <Text testID="qt-count-badge" class="text-xs text-ink-secondary tabular-nums">
                 {`${props.templates().length} / ${MAX_QUICK_TEMPLATES} mẫu`}
               </Text>
               <Button
                 testID="qt-add-btn"
                 size="sm"
                 variant="primary"
-                label="+ Thêm mẫu"
+                icon="plus"
+                label="Thêm mẫu"
                 disabled={props.templates().length >= MAX_QUICK_TEMPLATES}
                 onPress={openCreate}
               />
             </View>
 
             <If when={props.templates().length >= MAX_QUICK_TEMPLATES}>
-              <View testID="qt-limit-warning" class="rounded-[8px] border border-warning bg-warning/15 px-3 py-2">
+              <View testID="qt-limit-warning" class="rounded-[8px] border border-warning/30 bg-warning/10 px-3 py-2">
                 <Text class="text-xs text-warning">
                   {`Đã đạt giới hạn ${MAX_QUICK_TEMPLATES} mẫu trả lời nhanh. Xoá bớt trước khi thêm mới.`}
                 </Text>
@@ -304,13 +305,13 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             </If>
 
             <If when={filtered().length > 0}>
-              <Scroll class="max-h-[320px] rounded-[8px] border border-edge">
+              <Scroll class="max-h-[320px] rounded-[8px] bg-inset">
                 <View class="p-1">
                   <Each of={filtered().slice(0, 100)} key={(t) => String(t.id)}>
                     {(item) => (
                       <View
                         testID={`qt-row-${item().id}`}
-                        class="flex-row items-start justify-between gap-3 border-b border-edge px-2.5 py-2"
+                        class="flex-row items-start justify-between gap-3 border-b-[0.5px] border-edge px-2.5 py-2"
                       >
                         <View class="min-w-0 flex-1 gap-0.5">
                           <View class="flex-row flex-wrap items-center gap-1.5">
@@ -321,7 +322,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
                             </If>
                           </View>
                           <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
-                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-ink-secondary">
+                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-ink-tertiary tabular-nums">
                             {`Đã dùng ${item().usageCount} lần`}
                           </Text>
                         </View>
@@ -410,7 +411,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
                 onValue={(v) => bodyText.set(v)}
                 placeholder="Nhập nội dung sẽ chèn khi chọn mẫu…"
                 multiline
-                class="h-24 rounded-[8px] border border-hairline bg-app px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                class={`h-24 px-3 py-2 text-[13px] ${FIELD}`}
               />
             </View>
 
@@ -438,7 +439,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
               {`Xoá mẫu "/${deleting()?.shortcut ?? ""}" (${deleting()?.title ?? ""})? Hành động này không thể hoàn tác.`}
             </Text>
             <View class="flex-row justify-end gap-2">
-              <Button testID="qt-delete-cancel" variant="ghost" label="Huỷ" onPress={resetToList} />
+              <Button testID="qt-delete-cancel" variant="ghost" label="Huỷ" autoFocus onPress={resetToList} />
               <Button
                 testID="qt-delete-confirm"
                 variant="destructive"
