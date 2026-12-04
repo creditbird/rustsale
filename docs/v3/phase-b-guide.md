@@ -14,11 +14,10 @@ Màn nào đã dùng token mới (không còn lỗi màu) nhưng bố cục vẫ
 | Nhóm | Người làm | Nhánh | Màn / hộp thoại |
 |---|---|---|---|
 | B1 màn lớn | Ishar | `feat/nsh-v3-design-b` | FacebookHub, WhatsAppOutreach, Outreach + OutreachLeads, Scraper + ScraperAreaPicker, Dashboard |
-| B2 màn vừa | Lữ Bố | `feat/nsh-v3-design-b2` | Templates, Categories, Contacts, EmailOutreach, AiApproval |
-| B3 hộp thoại và panel | Lữ Bố | `feat/nsh-v3-design-b3` | NewChatDialog, UpdateModal, LeadImportDialog, LeadDetail, ThreadPanels, QuickTemplatesPanel, LeadLinkDialogs |
+| B2 màn vừa | Ishar | `feat/nsh-v3-design-b2` | Templates, Categories, Contacts, EmailOutreach, AiApproval |
+| B3 hộp thoại và panel | Ishar | `feat/nsh-v3-design-b3` | NewChatDialog, UpdateModal, LeadImportDialog, LeadDetail, ThreadPanels, QuickTemplatesPanel, LeadLinkDialogs |
 
-Nhánh B2/B3 tách từ `feat/nsh-v3-design`. Mỗi nhóm một PR, base là nhánh Phase A cho đến khi Phase A vào master.
-Ishar duyệt PR của Lữ Bố; Alice QA sau đó.
+Ishar làm cả B1, B2 và B3 (Lữ Bố bận VTQA #260, sau đó sang RS #85). Các nhánh xếp chồng: `feat/nsh-v3-design` (Phase A) → `-b` → `-b2` → `-b3`. Mỗi nhóm một PR, base là nhánh trước nó cho đến khi Phase A vào master. Alice QA sau đó.
 
 ## Mẫu một màn
 
