@@ -13,6 +13,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/root" "$WORK/rpmbuild/SOURCES" "$OUT"
 stage_tree "$SRC" "$WORK/root"
 assert_no_demo "$(find_runner "$SRC")"
+assert_supabase_baked "$(find_runner "$SRC")"
 tar --owner=0 --group=0 --numeric-owner -czf "$WORK/rpmbuild/SOURCES/rustsale-root.tar.gz" -C "$WORK/root" .
 rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" "$HERE/rustsale.spec" >/dev/null
 cp "$WORK"/rpmbuild/RPMS/*/*.rpm "$OUT/"

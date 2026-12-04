@@ -16,6 +16,7 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
+assert_supabase_baked "$(find_runner "$SRC")"
 
 RUNNER="$(find_runner "$SRC")"
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then

@@ -41,9 +41,45 @@ pub fn resolve(env: Option<String>, dotenv: Option<&str>, key: &str) -> Option<S
     })
 }
 
+/// What is wrong with the resolved Supabase settings, by name only (a value is never part of the text).
+/// Empty when both are usable: the same rule `config::supabase()` applies at run time
+/// (`https://` URL, non-empty key) plus no line break, which a `cargo:rustc-env` line cannot carry.
+pub fn problems(url: Option<&str>, anon_key: Option<&str>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    match url {
+        None => {
+            out.push("VITE_SUPABASE_URL is missing, empty or still the .env.example placeholder")
+        }
+        Some(u) if u.contains(['\n', '\r']) => out.push("VITE_SUPABASE_URL contains a line break"),
+        Some(u) if !u.starts_with("https://") => {
+            out.push("VITE_SUPABASE_URL is not an https:// URL")
+        }
+        Some(_) => {}
+    }
+    match anon_key {
+        None => out
+            .push("VITE_SUPABASE_ANON_KEY is missing, empty or still the .env.example placeholder"),
+        Some(k) if k.contains(['\n', '\r']) => {
+            out.push("VITE_SUPABASE_ANON_KEY contains a line break")
+        }
+        Some(_) => {}
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn problems_name_each_bad_setting_without_its_value() {
+        assert!(problems(Some("https://p.supabase.co"), Some("k")).is_empty());
+        assert_eq!(problems(None, None).len(), 2);
+        let p = problems(Some("http://secret-ref.supabase.co"), Some("a\nb"));
+        assert_eq!(p.len(), 2);
+        assert!(p.iter().all(|m| !m.contains("secret-ref")));
+        assert_eq!(problems(Some("https://x\n"), Some("k")).len(), 1);
+    }
 
     #[test]
     fn dotenv_values_are_read_with_quotes_and_comments() {

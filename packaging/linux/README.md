@@ -65,11 +65,24 @@ The release reads two values when it is built, never at run time:
 | `VITE_SUPABASE_URL` | Supabase project URL (`https://<ref>.supabase.co`) |
 | `VITE_SUPABASE_ANON_KEY` | the project's public anon key |
 
-Set them in the shell that runs the build, or put them in a `.env` at the repo root (git-ignored; start from
-`.env.example`). The environment wins over `.env`. `native/build.rs` hands them to the crate, and
+Set them in the shell that runs the build, or put them in a `.env` at the repo root (git-ignored, mode 0600; start
+from `.env.example`). The environment wins over `.env`. `native/build.rs` hands them to the crate, and
 `nsh_app_rustsale::config::supabase()` returns them, or `None` when either is missing, empty, `http://`, or still the
-placeholder from `.env.example`. A build without them is a dev build: sync stays off and no default project is used.
-In CI, set them from repository secrets (`.github/workflows/release.yml` already writes the `.env`).
+placeholder from `.env.example`.
+
+A release package must be able to log in (issue #88, after the v2 deploy of PR #84 shipped without `.env`), so a
+build without usable values stops instead of producing a package:
+
+| Where | Check | Without the values |
+|---|---|---|
+| `native/build.rs`, release profile (every `nsh package`, also when run by hand) | URL is `https://`, key not empty, no line break | the build fails with the names of the missing settings |
+| `build.sh`, `build-deb-container.sh` (before the long build) | the same, read the same way | `refusing to package: the Supabase settings are not usable` |
+| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (after it) | the runner contains the exact URL and anon key it was given | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
+
+On success they print only `supabase settings: baked into RustSale (url + anon key found, values not shown)`; no
+value is ever printed. `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated, so CI
+without secrets stays green. A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check
+then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
 
 ## Check an installed package
