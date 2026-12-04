@@ -20,8 +20,8 @@ whatsapp-rust-sqlite-storage = { path = "../vendor/whatsapp-rust-sqlite-storage"
 demo = []
 
 [dependencies]
-nsh-core = "0.6.1"
-nsh-base = "0.6.1"
+nsh-core = "=0.8.0"
+nsh-base = "=0.8.0"
 rustsale-core = { path = "../crates/rustsale-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -33,18 +33,8 @@ qrcode = { version = "0.14", default-features = false, features = ["image"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 async-trait = "0.1"
 
-# Pins for `nsh run --target gpui` (#55). nsh-platform-gpui 0.6.1 asks for `gpui-fast ^0.1.16`, and gpui-fast
-# 0.1.19 (what a fresh resolution picks) no longer has lyon's `FillOptions::even_odd`, which nsh-platform-gpui
-# 0.6.1 calls at render.rs:466 (E0599). nsh resolves the GPUI host's lockfile anew from the app's requirements
-# (it does not read this crate's Cargo.lock), and an optional dependency does not count there, so the exact
-# requirement sits under `cfg(any())`: it is in every resolution but false on every target, so nothing here
-# compiles or links it. Remove this table once nsh-platform-gpui is released with a fix for gpui-fast 0.1.19.
-[target.'cfg(any())'.dependencies]
-gpui-fast = "=0.1.17"
-gpui-fast-platform = "=0.1.17"
-
 [dev-dependencies]
-nsh-core = { version = "0.6.1", features = ["declarations"] }
+nsh-core = { version = "=0.8.0", features = ["declarations"] }
 tempfile = "3"
 
 [lints.clippy]

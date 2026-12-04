@@ -28,9 +28,9 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_NET_RETRY: '10'
   RUST_VERSION: '1.98.1'   # same toolchain as packaging/linux/container/Containerfile.deb
-  NSH_VERSION: 'v0.6.1'
+  NSH_VERSION: 'v0.8.0'
   # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; update both together
-  NSH_LINUX_X86_64_SHA256: '9a7ac692f1c229df476be8ff83a3c5912d271453b644e313f02cb19d18696070'
+  NSH_LINUX_X86_64_SHA256: 'fe6790b05448eae72c31638d998022c11053e5eeca8d01f3a846088e8d266f8c'
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
@@ -83,10 +83,10 @@ jobs:
           workspaces: 'native -> target'
       - name: System deps
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
-      - name: gpui-fast pin is present
+      - name: nsh-core / nsh-base are pinned to the NSH version of this workflow
         run: |
-          grep -q 'gpui-fast = "=0.1.17"' native/Cargo.toml
-          grep -q 'gpui-fast-platform = "=0.1.17"' native/Cargo.toml
+          grep -q 'nsh-core = "=0.8.0"' native/Cargo.toml
+          grep -q 'nsh-base = "=0.8.0"' native/Cargo.toml
       - name: cargo clippy (native)
         working-directory: native
         run: cargo clippy --all-targets -- -D warnings

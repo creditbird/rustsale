@@ -18,6 +18,22 @@
       "sourceType": "github",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
       "computedHash": "e14e276241805c97dbcfe40dcbea1a3035269cc7293cac4b1832dda41a835e60"
+    },
+    "nsh": {
+      "source": "longbridge/nsh",
+      "sourceType": "github",
+      "skillPath": "skills/nsh/SKILL.md",
+      "ref": "v0.8.0",
+      "commit": "9a8afffa70042b74600217e0862ae7e364635e61",
+      "computedHash": "3697be3b7ef311481cbadc984bbb0247426274f843bfee46dddc05024558da0e"
+    },
+    "nsh-design-guides": {
+      "source": "longbridge/nsh",
+      "sourceType": "github",
+      "skillPath": "skills/nsh-design-guides/SKILL.md",
+      "ref": "v0.8.0",
+      "commit": "9a8afffa70042b74600217e0862ae7e364635e61",
+      "computedHash": "1d5549c996bb28400b697c9b1c1e374eb27be0b3d4e3bb44a8bde99bf018fb85"
     }
   }
 }
