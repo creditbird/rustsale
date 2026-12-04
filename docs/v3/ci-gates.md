@@ -23,7 +23,7 @@ A newer push to the same branch cancels the older run. No secrets are used. `RUS
 | `app` | in `app/` with `RUSTSALE_DEMO=1`: `nsh check`, `nsh test` |
 | `gate summary` | table of the four results and their durations (Summary page of the run); fails if any gate failed |
 
-Toolchain: Rust 1.98.1 (same as the .deb container), nsh v0.8.0. Cargo caches (`Swatinem/rust-cache`) and the nsh
+Toolchain: Rust 1.98.1 (same as the .deb container), nsh v0.8.1. Cargo caches (`Swatinem/rust-cache`) and the nsh
 cache are keyed per job; the first run on a new branch family is cold and slower, later runs are warm.
 
 ## Typical durations (GitHub runner, int9 code)
@@ -60,7 +60,7 @@ Runs: https://github.com/creditbird/rustsale/actions/runs/45462177301 and https:
 
 ## Notes
 
-- The workflow checks that `native/Cargo.toml` pins `nsh-core` and `nsh-base` to `=0.8.0`, the same version as `NSH_VERSION`;
+- The workflow checks that `native/Cargo.toml` pins `nsh-core` and `nsh-base` to `=0.8.1`, the same version as `NSH_VERSION`;
   change the three together (and `NSH_LINUX_X86_64_SHA256`). The `gpui-fast =0.1.17` pin of #55 is gone: `nsh-platform-gpui`
-  0.8.0 asks for `gpui-fast ^0.1.19`.
+  0.8.x asks for `gpui-fast ^0.1.19`.
 - To add a gate, add a step to the right job; keep it free of secrets and network side effects.
