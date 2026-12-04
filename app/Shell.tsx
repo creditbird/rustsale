@@ -170,7 +170,7 @@ export function Shell() {
         </View>
       </View>
 
-      <View class="min-w-0 flex-1">{pick(route())}</View>
+      <View class="min-w-0 min-h-0 flex-1">{pick(route())}</View>
       <UpdateModal />
       <LicenseModal />
       <Toast />

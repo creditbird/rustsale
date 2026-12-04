@@ -31,7 +31,8 @@ export function Modal(props: ModalProps) {
       backdropClass="bg-ink/40"
       class={props.class ?? "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"}
     >
-      <View class="min-h-0 flex-1 gap-4">        <Text class="text-[17px] font-semibold text-ink">{props.title}</Text>
+      <View class="min-h-0 flex-1 gap-4">
+        <Text class="text-[17px] font-semibold text-ink">{props.title}</Text>
         {props.children}
       </View>
     </Dialog>
