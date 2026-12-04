@@ -8919,6 +8919,21 @@ mod security_audit_tests {
     use regex::Regex;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    const ALLOWED_PUBLIC_COMPILE_TIME_ENVS: &[&str] =
+        &["VITE_SUPABASE_ANON_KEY", "RUSTSALE_BUILD_SUPABASE_ANON_KEY"];
+
+    const FORBIDDEN_SECRET_KEYWORDS: &[&str] = &[
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PRIVATE",
+        "CREDENTIAL",
+        "API_KEY",
+        "APIKEY",
+    ];
 
     #[test]
     fn validates_release_version_strictly() {
@@ -8938,75 +8953,208 @@ mod security_audit_tests {
         for entry in entries {
             let entry =
                 entry.unwrap_or_else(|e| panic!("failed to read entry in {}: {e}", dir.display()));
+            let file_type = entry
+                .file_type()
+                .unwrap_or_else(|e| panic!("failed to read file type in {}: {e}", dir.display()));
             let path = entry.path();
-            if path.is_dir() {
+            if file_type.is_dir() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
                 if name == "target" || name.starts_with('.') {
                     continue;
                 }
                 collect_rs_files(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
                 out.push(path);
             }
         }
     }
 
-    fn find_forbidden_compile_time_secrets(source: &str) -> Vec<(usize, String)> {
-        let re = Regex::new(r##"(?s)\boption_env\s*!\s*\(\s*(?:r#*)?"([^"]+)"#*"##)
-            .expect("option_env regex must compile");
+    fn is_allowed_public_compile_time_env(upper: &str) -> bool {
+        if ALLOWED_PUBLIC_COMPILE_TIME_ENVS.contains(&upper) {
+            return true;
+        }
+        // Public App IDs (*APP_ID) are allowed unless the name also carries a forbidden keyword.
+        upper.ends_with("APP_ID")
+            && !FORBIDDEN_SECRET_KEYWORDS
+                .iter()
+                .copied()
+                .any(|kw| upper.contains(kw))
+    }
+
+    fn is_forbidden_compile_time_env(var_name: &str) -> bool {
+        let upper = var_name.to_ascii_uppercase();
+        if is_allowed_public_compile_time_env(&upper) {
+            return false;
+        }
+        FORBIDDEN_SECRET_KEYWORDS
+            .iter()
+            .copied()
+            .any(|kw| upper.contains(kw))
+    }
+
+    fn compile_time_env_regex() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| {
+            Regex::new(r##"\b((?:option_)?env)\s*!\s*[\(\[\{]\s*(?:r#*)?"([^"]+)"#*"##)
+                .expect("compile-time env regex must compile")
+        })
+    }
+
+    fn find_forbidden_compile_time_secrets(source: &str) -> Vec<(usize, String, String)> {
         let mut violations = Vec::new();
-        for caps in re.captures_iter(source) {
+        for caps in compile_time_env_regex().captures_iter(source) {
             let full = caps.get(0).expect("regex match must have group 0");
-            let var_name = caps.get(1).expect("regex match must have group 1").as_str();
-            let upper = var_name.to_ascii_uppercase();
-            if upper.contains("SECRET") || upper.contains("TOKEN") || upper.contains("PASSWORD") {
+            let macro_name = caps.get(1).expect("regex match must have group 1").as_str();
+            let var_name = caps.get(2).expect("regex match must have group 2").as_str();
+            if is_forbidden_compile_time_env(var_name) {
                 let line = source[..full.start()]
                     .bytes()
                     .filter(|&b| b == b'\n')
                     .count()
                     + 1;
-                violations.push((line, var_name.to_string()));
+                violations.push((line, macro_name.to_string(), var_name.to_string()));
             }
         }
         violations
     }
 
     #[test]
-    fn forbidden_option_env_detector_flags_secrets_and_allows_public_keys() {
-        let macro_name = concat!("option_", "env!");
+    fn forbidden_compile_time_env_detector_allows_public_keys_and_cargo_vars() {
+        let option_env_macro = concat!("option_", "env!");
+        let env_macro = concat!("e", "nv!");
         let sample = format!(
             r##"
-            let a = {macro_name}("APP_ID");
-            let b = {macro_name}("VITE_SUPABASE_ANON_KEY");
-            let c = {macro_name}("RUSTSALE_BUILD_SUPABASE_ANON_KEY");
-            let d = {macro_name}("APP_SECRET");
-            let e = std::{macro_name}(
-                "META_APP_SECRET"
-            );
-            let f = {macro_name}("api_token");
-            let g = {macro_name}(r"DB_PASSWORD");
-            let h = {macro_name}(r#"OAUTH_SECRET"#);
+            let a = {env_macro}("CARGO_MANIFEST_DIR");
+            let b = {env_macro}("CARGO_PKG_VERSION");
+            let c = {option_env_macro}("APP_ID");
+            let d = {option_env_macro}("VITE_FACEBOOK_APP_ID");
+            let e = {option_env_macro}("META_APP_ID");
+            let f = {option_env_macro}("VITE_SUPABASE_ANON_KEY");
+            let g = {option_env_macro}("RUSTSALE_BUILD_SUPABASE_ANON_KEY");
+            let h = {option_env_macro}("RUSTSALE_BUILD_SUPABASE_URL");
+            let i = my_{env_macro}("APP_SECRET");
+            "##
+        );
+        let found = find_forbidden_compile_time_secrets(&sample);
+        assert!(
+            found.is_empty(),
+            "expected public keys and Cargo build vars to be allowed, got: {found:?}"
+        );
+    }
+
+    #[test]
+    fn forbidden_compile_time_env_detector_flags_all_secret_keywords() {
+        let option_env_macro = concat!("option_", "env!");
+        let sample = format!(
+            r##"
+            let a = {option_env_macro}("APP_SECRET");
+            let b = {option_env_macro}("api_token");
+            let c = {option_env_macro}(r"DB_PASSWORD");
+            let d = {option_env_macro}("DB_PASSWD");
+            let e = {option_env_macro}("TAURI_SIGNING_PRIVATE_KEY");
+            let f = {option_env_macro}("RSA_PRIVATE");
+            let g = {option_env_macro}("AWS_CREDENTIAL");
+            let h = {option_env_macro}("GOOGLE_APPLICATION_CREDENTIALS");
+            let i = {option_env_macro}("OPENAI_API_KEY");
+            let j = {option_env_macro}("STRIPE_APIKEY");
+            let k = {option_env_macro}("SECRET_APP_ID");
             "##
         );
         let found: Vec<String> = find_forbidden_compile_time_secrets(&sample)
             .into_iter()
-            .map(|(_, name)| name)
+            .map(|(_, _, name)| name)
             .collect();
         assert_eq!(
             found,
             vec![
                 "APP_SECRET",
-                "META_APP_SECRET",
                 "api_token",
                 "DB_PASSWORD",
-                "OAUTH_SECRET",
+                "DB_PASSWD",
+                "TAURI_SIGNING_PRIVATE_KEY",
+                "RSA_PRIVATE",
+                "AWS_CREDENTIAL",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "OPENAI_API_KEY",
+                "STRIPE_APIKEY",
+                "SECRET_APP_ID",
             ]
         );
     }
 
     #[test]
-    fn no_option_env_for_secrets_in_crates_or_native() {
+    fn forbidden_compile_time_env_detector_flags_env_and_all_delimiter_forms() {
+        let option_env_macro = concat!("option_", "env!");
+        let env_macro = concat!("e", "nv!");
+        let sample = format!(
+            r##"
+            let a = {env_macro}("APP_SECRET");
+            let b = std::{env_macro}("FACEBOOK_APP_SECRET", "must be set");
+            let c = {env_macro}{{"DB_PASSWD"}};
+            let d = {env_macro}["AWS_CREDENTIAL"];
+            let e = {option_env_macro}{{"META_APP_SECRET"}};
+            let f = {option_env_macro}["TAURI_SIGNING_PRIVATE_KEY"];
+            let g = std::{option_env_macro}(
+                r#"OAUTH_SECRET"#
+            );
+            "##
+        );
+        let found: Vec<(String, String)> = find_forbidden_compile_time_secrets(&sample)
+            .into_iter()
+            .map(|(_, macro_name, name)| (macro_name, name))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("env".to_string(), "APP_SECRET".to_string()),
+                ("env".to_string(), "FACEBOOK_APP_SECRET".to_string()),
+                ("env".to_string(), "DB_PASSWD".to_string()),
+                ("env".to_string(), "AWS_CREDENTIAL".to_string()),
+                ("option_env".to_string(), "META_APP_SECRET".to_string()),
+                (
+                    "option_env".to_string(),
+                    "TAURI_SIGNING_PRIVATE_KEY".to_string()
+                ),
+                ("option_env".to_string(), "OAUTH_SECRET".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn collect_rs_files_skips_hidden_target_and_symlink_loops() {
+        let tmp = tempfile::tempdir().expect("tempdir should be created");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("sub")).expect("create sub/");
+        fs::create_dir_all(root.join("target")).expect("create target/");
+        fs::create_dir_all(root.join(".hidden")).expect("create .hidden/");
+
+        let good = root.join("good.rs");
+        let nested = root.join("sub/nested.rs");
+        fs::write(&good, "// ok\n").expect("write good.rs");
+        fs::write(&nested, "// ok\n").expect("write nested.rs");
+        fs::write(root.join("target/ignored.rs"), "// ignored\n").expect("write target file");
+        fs::write(root.join(".hidden/ignored.rs"), "// ignored\n").expect("write hidden file");
+        fs::write(root.join("README.md"), "# doc\n").expect("write non-rs file");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root, root.join("loop_dir")).expect("create directory symlink loop");
+            symlink(&good, root.join("linked.rs")).expect("create file symlink");
+        }
+
+        let mut collected = Vec::new();
+        collect_rs_files(root, &mut collected);
+        collected.sort();
+
+        let mut expected = vec![good, nested];
+        expected.sort();
+        assert_eq!(collected, expected);
+    }
+
+    #[test]
+    fn no_compile_time_env_for_secrets_in_crates_native_or_tauri() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let repo_root = manifest_dir
             .parent()
@@ -9014,29 +9162,30 @@ mod security_audit_tests {
             .expect("rustsale-core manifest should live under <repo>/crates/rustsale-core");
 
         let mut rs_files = Vec::new();
-        for subdir in ["crates", "native"] {
+        for subdir in ["crates", "native", "src-tauri"] {
             let scan_root = repo_root.join(subdir);
             assert!(
                 scan_root.is_dir(),
                 "expected scan directory to exist: {}",
                 scan_root.display()
             );
+            let before = rs_files.len();
             collect_rs_files(&scan_root, &mut rs_files);
+            assert!(
+                rs_files.len() > before,
+                "expected at least one .rs file under {subdir}/"
+            );
         }
-        assert!(
-            !rs_files.is_empty(),
-            "expected at least one .rs file under crates/ or native/"
-        );
         rs_files.sort();
 
         let mut violations = Vec::new();
         for path in &rs_files {
             let source = fs::read_to_string(path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-            for (line, var_name) in find_forbidden_compile_time_secrets(&source) {
+            for (line, macro_name, var_name) in find_forbidden_compile_time_secrets(&source) {
                 let rel = path.strip_prefix(repo_root).unwrap_or(path);
                 violations.push(format!(
-                    "{}:{line}: option_env!({var_name:?})",
+                    "{}:{line}: {macro_name}!({var_name:?})",
                     rel.display()
                 ));
             }
@@ -9044,7 +9193,7 @@ mod security_audit_tests {
 
         assert!(
             violations.is_empty(),
-            "compile-time option_env! must not embed SECRET/TOKEN/PASSWORD values in crates/ or native/:\n{}",
+            "compile-time env!/option_env! must not embed sensitive values in crates/, native/, or src-tauri/:\n{}",
             violations.join("\n")
         );
     }
