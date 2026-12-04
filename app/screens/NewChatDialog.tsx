@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Conversations, ConversationNetwork } from "rustsale/native";
-import { Button, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Button, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
 import { accountLabel, parseDirectChat, type DirectChatAccount } from "../stores/inboxFilter";
 import { notify, report } from "../stores/toast";
 
@@ -19,7 +19,7 @@ export interface NewChatDialogProps {
 export function NewChatDialog(props: NewChatDialogProps) {
   const accounts = signal<DirectChatAccount[]>([]);
   const loaded = signal(false);
-  const loadFailed = signal(false);
+  const failed = signal(false);
   const chosen = signal<number | null>(null);
   const target = signal("");
   const name = signal("");
@@ -33,12 +33,13 @@ export function NewChatDialog(props: NewChatDialogProps) {
     try {
       const rows = (await Conversations.directChatAccounts()) as DirectChatAccount[];
       accounts.set(rows);
+      failed.set(false);
       if (rows.length === 1) chosen.set(rows[0].id);
-      loadFailed.set(false);
-      loaded.set(true);
     } catch (e) {
-      loadFailed.set(true);
+      failed.set(true);
       report(e, { retry: () => { void load(); } });
+    } finally {
+      loaded.set(true);
     }
   };
   // The list is small and local, so read it once when the screen mounts.
@@ -68,41 +69,43 @@ export function NewChatDialog(props: NewChatDialogProps) {
   return (
     <Modal open={props.open} title="Tin nhắn mới" onClose={props.onClose}>
       <View class="gap-3">
-        <If when={!loaded() && !loadFailed()}>
-          <View class="gap-2"><Skeleton class="h-9" /><Skeleton class="h-9" /></View>
+        <If when={!loaded()}><LoadingState rows={2} /></If>
+        <If when={loaded() && failed() && accounts().length === 0}>
+          <ErrorState message="Chưa tải được danh sách tài khoản nhắn tin." onRetry={() => { void load(); }} />
         </If>
-        <If when={loadFailed() && !loaded()}>
-          <ErrorState message="Chưa tải được danh sách tài khoản." onRetry={() => { void load(); }} />
-        </If>
-        <If when={loaded() && accounts().length === 0}>
+        <If when={loaded() && !failed() && accounts().length === 0}>
           <Text testID="newchat-no-account" class="text-[13px] text-ink-secondary">
             Chưa có tài khoản Zalo hoặc WhatsApp nào. Thêm tài khoản ở Cài đặt rồi quay lại.
           </Text>
         </If>
         <If when={accounts().length > 0}>
           <View class="gap-3">
-            <View class="gap-1">
-              <Text class="text-xs text-ink-secondary">Gửi từ tài khoản</Text>
-              <Each of={accounts()} key={(a) => String(a.id)}>
-                {(a) => (
-                  <Base
-                    testID={`newchat-account-${a().id}`}
-                    accessibilityLabel={accountLabel(a())}
-                    onPress={() => chosen.set(a().id)}
-                    selected={chosen() === a().id}
-                    class={`rounded-[6px] px-3 py-2 ${ROW}`}
-                  >
-                    <Text class="text-[13px] text-ink">{`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}</Text>
-                  </Base>
-                )}
-              </Each>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-ink-secondary">Gửi từ tài khoản</Text>
+              <View class="gap-0.5 rounded-[8px] bg-inset p-1">
+                <Each of={accounts()} key={(a) => String(a.id)}>
+                  {(a) => (
+                    <Base
+                      testID={`newchat-account-${a().id}`}
+                      selected={chosen() === a().id}
+                      accessibilityLabel={accountLabel(a())}
+                      onPress={() => chosen.set(a().id)}
+                      class={`flex-row items-center px-3 py-2 ${ROW}`}
+                    >
+                      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">
+                        {`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}
+                      </Text>
+                    </Base>
+                  )}
+                </Each>
+              </View>
               <If when={account() !== null && account()?.connectionStatus !== "connected"}>
                 <Text testID="newchat-offline" class="text-xs text-ink-secondary">
                   Tài khoản này chưa kết nối: tin nằm trong hàng gửi và đi khi kết nối lại.
                 </Text>
               </If>
             </View>
-            <Input testID="newchat-target" value={target()} onValue={(v) => target.set(v)} placeholder="Số điện thoại hoặc mã người nhận" />
+            <Input testID="newchat-target" autoFocus value={target()} onValue={(v) => target.set(v)} placeholder="Số điện thoại hoặc mã người nhận" />
             <Input testID="newchat-name" value={name()} onValue={(v) => name.set(v)} placeholder="Tên hiển thị (không bắt buộc)" />
             <Input testID="newchat-message" value={message()} onValue={(v) => message.set(v)} placeholder="Tin nhắn đầu tiên" onSubmit={() => { void submit(); }} />
           </View>

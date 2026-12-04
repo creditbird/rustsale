@@ -283,7 +283,8 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
         <Button
           testID="conv-create-lead-btn"
           size="sm"
-          variant="primary"
+          variant="secondary"
+          icon="plus"
           label="Tạo lead"
           disabled={!hasIdentity()}
           onPress={openCreate}

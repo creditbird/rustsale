@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import { Campaigns, LeadsMore, Templates, Zalo } from "rustsale/native";
-import { Badge, Button, Chip, DetailPanel, Input, Modal, Select } from "../ui";
+import { Badge, Button, Chip, DetailPanel, FIELD, FOCUS, Input, Modal, Section, Select } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { notify, report } from "../stores/toast";
 import { hasValidZaloUid, isVnMobile, parseZaloOutreachResult } from "../stores/zaloTarget";
@@ -366,102 +366,142 @@ export function LeadDetail(props: LeadDetailProps) {
   };
 
   return (
-    <DetailPanel testID="lead-detail" width={360}>
-      <View class="flex-row items-center gap-2">
-        <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{props.lead().name}</Text>
-        <If when={!editing() && props.onSave !== undefined}>
-          <View class="shrink-0"><Button testID="lead-edit" label="Sửa" variant="secondary" size="sm" onPress={startEdit} /></View>
-        </If>
-        <View class="shrink-0"><Button testID="lead-close" label="Đóng" variant="ghost" size="sm" onPress={() => props.onClose()} /></View>
-      </View>
-      <If when={editing()}>
-        <View class="gap-2">
-          <Input testID="lead-edit-name" value={name()} placeholder="Tên khách" onValue={(v) => name.set(v)} />
-          <Input testID="lead-edit-company" value={company()} placeholder="Công ty" onValue={(v) => company.set(v)} />
-          <View class="flex-row gap-2">
-            <View class="flex-1"><Input testID="lead-edit-email" value={email()} placeholder="Email" onValue={(v) => email.set(v)} /></View>
-            <View class="flex-1"><Input testID="lead-edit-phone" value={phone()} placeholder="Điện thoại" onValue={(v) => phone.set(v)} /></View>
-          </View>
-          <Input testID="lead-edit-owner" value={owner()} placeholder="Phụ trách" onValue={(v) => owner.set(v)} />
-          <Input testID="lead-edit-value" value={value()} placeholder="Giá trị" onValue={(v) => value.set(v)} />
-          <Input testID="lead-edit-about" value={about()} placeholder="Ghi chú" onValue={(v) => about.set(v)} multiline />
-          <Input testID="lead-edit-address" value={address()} placeholder="Địa chỉ" onValue={(v) => address.set(v)} />
-          <If when={localError() ?? props.saveError?.() ?? null}>
-            {(message) => <Text testID="lead-edit-error" class="text-[13px] text-danger">{message()}</Text>}
-          </If>
-          <View class="flex-row justify-end gap-2">
-            <Button testID="lead-edit-cancel" label="Huỷ" disabled={props.saving?.() ?? false} onPress={stopEdit} />
-            <Button testID="lead-edit-save" variant="primary" label={(props.saving?.() ?? false) ? "Đang lưu…" : "Lưu"}
-              disabled={props.saving?.() ?? false} onPress={() => { void save(); }} />
-          </View>
-        </View>
-      </If>
-
-      <If when={!editing()}>
-        <View class="gap-3">
-          <Text class="text-[13px] text-ink-secondary">{props.lead().company ?? "—"}</Text>
-          <Text class="text-[13px] text-ink">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
-          <Text class="text-[13px] text-ink-secondary">{props.lead().about ?? ""}</Text>
-          <View class="flex-row flex-wrap gap-2">
-            <Each of={STATUSES} key={(s) => s}>
-              {(s) => (
-                <Chip testID={`set-status-${s()}`} label={s()}
-                  selected={props.lead().status === s()}
-                  onPress={() => props.onStatus(s())} />
-              )}
-            </Each>
-          </View>
-          <If when={props.onSent !== undefined}>
-            <View class="flex-row gap-2">
-              <Button testID="lead-send-zalo" label="Gửi Zalo" size="sm" variant="secondary"
-                onPress={() => { void openZalo(); }} />
-              <Button testID="lead-send-email" label="Gửi email" size="sm" variant="secondary"
-                onPress={() => { void openEmail(); }} />
+    <>
+      <DetailPanel testID="lead-detail" width={360}>
+        <View class="flex-row items-center gap-2">
+          <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">
+            {props.lead().name}
+          </Text>
+          <If when={!editing() && props.onSave !== undefined}>
+            <View class="shrink-0">
+              <Button testID="lead-edit" label="Sửa" variant="secondary" size="sm" onPress={startEdit} />
             </View>
           </If>
-          <Text class="mt-2 text-xs font-semibold text-ink-secondary">Hoạt động gần đây</Text>
-          <If when={props.activities().length === 0}><Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text></If>
-          <Each of={props.activities().slice(0, 6)} key={(a) => String(a.id)}>
-            {(a) => <Text class="text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>}
-          </Each>
-          <Text class="mt-2 text-xs font-semibold text-ink-secondary">Deal</Text>
-          <If when={(props.deals?.() ?? []).length === 0}>
-            <Text testID="lead-deals-empty" class="text-[13px] text-ink-secondary">Chưa có deal.</Text>
-          </If>
-          <Each of={props.deals?.() ?? []} key={(d) => String(d.id)}>
-            {(d) => (
-              <View testID={`lead-deal-${d().id}`} class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{d().title}</Text>
-                <Badge label={d().stage} tone="neutral" />
-                <Text class="shrink-0 text-[13px] text-ink-secondary">{money(d().value, d().currency)}</Text>
-              </View>
-            )}
-          </Each>
+          <View class="shrink-0">
+            <Button testID="lead-close" label="Đóng" variant="ghost" size="sm" onPress={() => props.onClose()} />
+          </View>
         </View>
-      </If>
+
+        <If when={editing()}>
+          <View class="gap-2">
+            <Input testID="lead-edit-name" autoFocus value={name()} placeholder="Tên khách" onValue={(v) => name.set(v)} />
+            <Input testID="lead-edit-company" value={company()} placeholder="Công ty" onValue={(v) => company.set(v)} />
+            <View class="flex-row gap-2">
+              <View class="flex-1"><Input testID="lead-edit-email" value={email()} placeholder="Email" onValue={(v) => email.set(v)} /></View>
+              <View class="flex-1"><Input testID="lead-edit-phone" value={phone()} placeholder="Điện thoại" onValue={(v) => phone.set(v)} /></View>
+            </View>
+            <Input testID="lead-edit-owner" value={owner()} placeholder="Phụ trách" onValue={(v) => owner.set(v)} />
+            <Input testID="lead-edit-value" value={value()} placeholder="Giá trị" onValue={(v) => value.set(v)} />
+            <Input
+              testID="lead-edit-about"
+              value={about()}
+              placeholder="Ghi chú"
+              onValue={(v) => about.set(v)}
+              multiline
+              class={`h-20 px-3 py-2 text-[13px] ${FIELD} ${FOCUS}`}
+            />
+            <Input testID="lead-edit-address" value={address()} placeholder="Địa chỉ" onValue={(v) => address.set(v)} />
+            <If when={localError() ?? props.saveError?.() ?? null}>
+              {(msg) => <Text testID="lead-edit-error" class="text-[13px] text-danger">{msg()}</Text>}
+            </If>
+            <View class="flex-row justify-end gap-2 pt-1">
+              <Button testID="lead-edit-cancel" label="Huỷ" size="sm" variant="ghost"
+                disabled={props.saving?.() ?? false} onPress={stopEdit} />
+              <Button testID="lead-edit-save" label={props.saving?.() ? "Đang lưu…" : "Lưu"} size="sm" variant="primary"
+                disabled={props.saving?.() ?? false} onPress={() => { void save(); }} />
+            </View>
+          </View>
+        </If>
+
+        <If when={!editing()}>
+          <View class="gap-4">
+            <View class="gap-1 rounded-[8px] bg-inset p-3">
+              <Text class="text-[13px] font-medium text-ink">{props.lead().company ?? "—"}</Text>
+              <Text class="text-xs text-ink-secondary">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
+              <If when={(props.lead().about ?? "").trim() !== ""}>
+                <Text class="pt-1 text-xs text-ink-secondary">{props.lead().about ?? ""}</Text>
+              </If>
+            </View>
+
+            <View class="flex-row flex-wrap gap-1.5">
+              <Each of={STATUSES} key={(s) => s}>
+                {(s) => (
+                  <Chip
+                    testID={`set-status-${s()}`}
+                    label={s()}
+                    selected={props.lead().status === s()}
+                    onPress={() => props.onStatus(s())}
+                  />
+                )}
+              </Each>
+            </View>
+
+            <If when={props.onSent !== undefined}>
+              <View class="flex-row gap-2">
+                <Button testID="lead-send-zalo" label="Gửi Zalo" icon="send" size="sm" variant="secondary"
+                  onPress={() => { void openZalo(); }} />
+                <Button testID="lead-send-email" label="Gửi email" icon="mail" size="sm" variant="secondary"
+                  onPress={() => { void openEmail(); }} />
+              </View>
+            </If>
+
+            <Section title="Hoạt động gần đây">
+              <If when={props.activities().length === 0}>
+                <Text class="text-[13px] text-ink-secondary">Chưa có hoạt động.</Text>
+              </If>
+              <If when={props.activities().length > 0}>
+                <View class="gap-1.5 rounded-[8px] bg-inset p-3">
+                  <Each of={props.activities().slice(0, 6)} key={(a) => String(a.id)}>
+                    {(a) => <Text class="text-[13px] text-ink">{`${a().activity_type}: ${a().content}`}</Text>}
+                  </Each>
+                </View>
+              </If>
+            </Section>
+
+            <Section title="Deal">
+              <If when={(props.deals?.() ?? []).length === 0}>
+                <Text testID="lead-deals-empty" class="text-[13px] text-ink-secondary">Chưa có deal.</Text>
+              </If>
+              <If when={(props.deals?.() ?? []).length > 0}>
+                <View class="gap-2 rounded-[8px] bg-inset p-3">
+                  <Each of={props.deals?.() ?? []} key={(d) => String(d.id)}>
+                    {(d) => (
+                      <View testID={`lead-deal-${d().id}`} class="flex-row items-center gap-2">
+                        <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{d().title}</Text>
+                        <Badge label={d().stage} tone="neutral" />
+                        <Text class="shrink-0 text-[13px] text-ink-secondary tabular-nums">{money(d().value, d().currency)}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </Section>
+          </View>
+        </If>
+      </DetailPanel>
 
       <Modal open={zaloOpen()} title="Gửi Zalo" onClose={closeZalo}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`Gửi một tin Zalo cho ${props.lead().name}.`}</Text>
-          <View class="w-full">
-            <Select testID="send-zalo-account"
-              label="Tài khoản Zalo"
-              items={zaloAccounts().map((account) => ({ value: account.account_key, title: zaloLabel(account) }))}
-              value={zaloAccount()}
-              placeholder="Chọn tài khoản Zalo"
-              onValue={(value) => {
+          <Select
+            testID="send-zalo-account"
+            label="Tài khoản Zalo"
+            items={zaloAccounts().map((account) => ({ value: account.account_key, title: zaloLabel(account) }))}
+            value={zaloAccount() || null}
+            placeholder="Chọn tài khoản Zalo"
+            onValue={(value) => {
               zaloAccount.set(value ?? "");
               if (value) zaloError.set(null);
-              }} />
-          </View>
-          <View class="w-full">
-            <Select testID="send-zalo-template"
-              label="Mẫu tin Zalo"
-              items={zaloTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
-              value={zaloTemplate() === null ? null : String(zaloTemplate())}
-              placeholder="Chọn mẫu tin"
-              onValue={(value) => zaloTemplate.set(value === null ? null : Number(value))} />
-          </View>
+            }}
+          />
+          <Select
+            testID="send-zalo-template"
+            label="Mẫu tin Zalo"
+            items={zaloTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
+            value={zaloTemplate() === null ? null : String(zaloTemplate())}
+            placeholder="Chọn mẫu tin"
+            onValue={(value) => zaloTemplate.set(value === null ? null : Number(value))}
+          />
           <If when={zaloError() !== null}>
             <Text testID="send-zalo-error" class="text-[13px] text-danger">{zaloError() ?? ""}</Text>
           </If>
@@ -477,22 +517,22 @@ export function LeadDetail(props: LeadDetailProps) {
       <Modal open={emailOpen()} title="Gửi email" onClose={closeEmail}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`Gửi email tới ${props.lead().email ?? ""}.`}</Text>
-          <View class="w-full">
-            <Select testID="send-email-smtp"
-              label="Tài khoản SMTP"
-              items={smtpAccounts().map((account) => ({ value: String(account.id), title: `${account.name} · ${account.from_email}` }))}
-              value={smtpId() === null ? null : String(smtpId())}
-              placeholder="Chọn tài khoản SMTP"
-              onValue={(value) => smtpId.set(value === null ? null : Number(value))} />
-          </View>
-          <View class="w-full">
-            <Select testID="send-email-template"
-              label="Mẫu email"
-              items={emailTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
-              value={emailTemplateId() === null ? null : String(emailTemplateId())}
-              placeholder="Chọn mẫu email"
-              onValue={(value) => emailTemplateId.set(value === null ? null : Number(value))} />
-          </View>
+          <Select
+            testID="send-email-smtp"
+            label="Tài khoản SMTP"
+            items={smtpAccounts().map((account) => ({ value: String(account.id), title: `${account.name} · ${account.from_email}` }))}
+            value={smtpId() === null ? null : String(smtpId())}
+            placeholder="Chọn tài khoản SMTP"
+            onValue={(value) => smtpId.set(value === null ? null : Number(value))}
+          />
+          <Select
+            testID="send-email-template"
+            label="Mẫu email"
+            items={emailTemplates().map((template) => ({ value: String(template.id), title: template.name }))}
+            value={emailTemplateId() === null ? null : String(emailTemplateId())}
+            placeholder="Chọn mẫu email"
+            onValue={(value) => emailTemplateId.set(value === null ? null : Number(value))}
+          />
           <If when={emailError() !== null}>
             <Text testID="send-email-error" class="text-[13px] text-danger">{emailError() ?? ""}</Text>
           </If>
@@ -504,6 +544,6 @@ export function LeadDetail(props: LeadDetailProps) {
           </View>
         </View>
       </Modal>
-    </DetailPanel>
+    </>
   );
 }

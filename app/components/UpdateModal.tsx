@@ -49,7 +49,7 @@ export function UpdateModal() {
         </View>
 
         <View class="gap-1.5">
-          <Text class="text-xs font-semibold uppercase text-ink">
+          <Text class="text-xs font-medium text-ink-secondary">
             Ghi chú phát hành
           </Text>
           <View class="rounded-[8px] bg-inset">
@@ -74,7 +74,7 @@ export function UpdateModal() {
               <Text class="text-xs font-medium text-ink">
                 Đang tải bản cập nhật…
               </Text>
-              <Text testID="update-progress-pct" class="text-xs font-semibold text-ink">
+              <Text testID="update-progress-pct" class="text-xs font-medium text-ink tabular-nums">
                 {`${updaterState().progress.percentage}%`}
               </Text>
             </View>
@@ -86,7 +86,7 @@ export function UpdateModal() {
               indicatorClass="h-2 rounded-full bg-ink"
             />
             <View class="flex-row items-center justify-between">
-              <Text testID="update-progress-bytes" class="text-xs text-ink-secondary">
+              <Text testID="update-progress-bytes" class="text-xs text-ink-secondary tabular-nums">
                 {`Đã tải: ${formatBytes(updaterState().progress.received)}`}
               </Text>
               <If when={updaterState().progress.total > 0}>

@@ -269,21 +269,22 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
         <If when={mode() === "list"}>
           <View class="gap-3">
             <View class="flex-row items-center justify-between gap-2">
-              <Text testID="qt-count-badge" class="text-xs text-ink-secondary">
+              <Text testID="qt-count-badge" class="text-xs text-ink-secondary tabular-nums">
                 {`${props.templates().length} / ${MAX_QUICK_TEMPLATES} mẫu`}
               </Text>
               <Button
                 testID="qt-add-btn"
                 size="sm"
                 variant="primary"
-                label="+ Thêm mẫu"
+                icon="plus"
+                label="Thêm mẫu"
                 disabled={props.templates().length >= MAX_QUICK_TEMPLATES}
                 onPress={openCreate}
               />
             </View>
 
             <If when={props.templates().length >= MAX_QUICK_TEMPLATES}>
-              <View testID="qt-limit-warning" class="rounded-[8px] border border-warning bg-warning/15 px-3 py-2">
+              <View testID="qt-limit-warning" class="rounded-[8px] border border-warning/30 bg-warning/10 px-3 py-2">
                 <Text class="text-xs text-warning">
                   {`Đã đạt giới hạn ${MAX_QUICK_TEMPLATES} mẫu trả lời nhanh. Xoá bớt trước khi thêm mới.`}
                 </Text>
@@ -321,7 +322,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
                             </If>
                           </View>
                           <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
-                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-ink-secondary">
+                          <Text testID={`qt-usage-${item().id}`} class="text-xs text-ink-tertiary tabular-nums">
                             {`Đã dùng ${item().usageCount} lần`}
                           </Text>
                         </View>
