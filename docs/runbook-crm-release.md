@@ -7,8 +7,10 @@ fallback `https://xyzcompany.supabase.co` trong `src/lib/services/supabaseClient
 ```
 heavy-job <bot> "RS: build <sha>" -- scripts/build-crm-release.sh <worktree>
 ```
-Script copy `.env` vào worktree (chmod 600) và **fail** nếu: thiếu `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY`,
-URL là `xyzcompany`, bundle client không chứa host Supabase thật, hoặc bundle còn `xyzcompany.supabase.co`.
+Script copy `.env` vào worktree bằng `install -m 600` (không có lúc nào quyền 644) và **fail** nếu: thiếu dòng hoặc giá trị
+`VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY`, URL là `xyzcompany` hoặc không đúng dạng `^https://[a-z0-9]+\.supabase\.co$`, bundle client không chứa host Supabase thật, hoặc bundle còn `xyzcompany.supabase.co`.
+Tham số `[env-file]` phải là **đường dẫn tuyệt đối** (mặc định `/home/arch/Project/test/RustSale_v2/.env`); script tự
+đổi sang `realpath` trước khi `cd` vào worktree, nhưng đừng dựa vào đó khi chạy qua `heavy-job` (thư mục hiện tại khác).
 Chỉ sau khi bundle đạt mới đóng binary Tauri. Không in secret ra log.
 (Không thể grep trong binary: asset web được nén; kiểm trên `build/`.)
 
