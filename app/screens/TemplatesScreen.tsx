@@ -159,7 +159,7 @@ export function TemplatesScreen() {
   return (
     <PageFrame
       title="Thư viện Mẫu"
-      subtitle={ready() ? `${items().length} mẫu` : "Đang mở dữ liệu…"}
+      subtitle={ready() ? `${items().length} mẫu` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
       actions={
         <>
           <Button testID="tpl-folders-open" label="Quản lý thư mục" size="sm" onPress={() => folderOpen.set(true)} />
@@ -193,9 +193,9 @@ export function TemplatesScreen() {
               {(t) => (
                 <View testID={`tpl-item-${t().id}`} class={`flex-row items-center gap-3 p-3 ${CARD}`}>
                   <View class="min-w-0 flex-1 gap-1">
-                    <Text class="truncate font-medium text-ink">{t().name}</Text>
+                    <Text class="truncate text-[13px] font-medium text-ink">{t().name}</Text>
                     <Text class="truncate text-[13px] text-ink-secondary">{t().content}</Text>
-                    <Text class="text-xs text-ink-secondary">{folderLabel(t().folder_id)}</Text>
+                    <Text class="text-xs text-ink-tertiary">{folderLabel(t().folder_id)}</Text>
                   </View>
                   <Badge label={CHANNELS.find((c) => c.id === t().channel)?.label ?? t().channel} tone="neutral" />
                   <Button size="sm" variant="ghost" label="Sửa" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
@@ -209,7 +209,7 @@ export function TemplatesScreen() {
 
       <Modal open={editing() !== null} title={editing() === "new" ? "Thêm mẫu" : "Sửa mẫu"} onClose={() => editing.set(null)}>
         <View class="gap-3">
-          <Input testID="tpl-name" value={name()} onValue={(v) => name.set(v)} placeholder="Tên mẫu" />
+          <Input testID="tpl-name" autoFocus value={name()} onValue={(v) => name.set(v)} placeholder="Tên mẫu" />
           <Input testID="tpl-body" value={body()} onValue={(v) => body.set(v)} placeholder="Nội dung" onSubmit={() => { void submit(); }} />
           <View class="w-64">
             <Select testID="tpl-folder" label="Thư mục của mẫu"
@@ -242,7 +242,7 @@ export function TemplatesScreen() {
         <View class="min-h-0 flex-1 gap-3">
           <View class="flex-row items-end gap-2">
             <View class="flex-1">
-              <Input testID="tpl-folder-new-name" value={folderName()} placeholder="Tên thư mục"
+              <Input testID="tpl-folder-new-name" autoFocus value={folderName()} placeholder="Tên thư mục"
                 onValue={(v) => folderName.set(v)} />
             </View>
             <View class="w-24">
@@ -257,15 +257,21 @@ export function TemplatesScreen() {
           <If when={folders().length === 0}>
             <Text class="text-[13px] text-ink-secondary">Chưa có thư mục.</Text>
           </If>
-          <Each of={folders()} key={(f) => String(f.id)}>
-            {(f) => (
-              <View class="flex-row items-center gap-2">
-                <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
-                <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
-                  onPress={() => { void removeFolder(f().id); }} />
+          <If when={folders().length > 0}>
+            <Scroll class="max-h-[260px] min-h-0 flex-1 rounded-[8px] bg-inset p-2">
+              <View class="gap-1">
+                <Each of={folders()} key={(f) => String(f.id)}>
+                  {(f) => (
+                    <View class="flex-row items-center gap-2 px-2 py-1">
+                      <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
+                      <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
+                        onPress={() => { void removeFolder(f().id); }} />
+                    </View>
+                  )}
+                </Each>
               </View>
-            )}
-          </Each>
+            </Scroll>
+          </If>
           <View class="flex-row justify-end">
             <Button testID="tpl-folders-close" label="Đóng" onPress={() => folderOpen.set(false)} />
           </View>

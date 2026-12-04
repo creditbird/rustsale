@@ -78,7 +78,7 @@ export function ContactsScreen() {
   reload();
 
   return (
-    <View class="flex-1 flex-row">
+    <View class="min-h-0 flex-1 flex-row bg-app">
       <PageFrame
         title="Danh bạ"
         subtitle={list.ready() ? `${list.items().length} / ${list.total()} liên hệ` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
@@ -122,7 +122,7 @@ export function ContactsScreen() {
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
-                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{money(row().value, row().currency)}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{money(row().value, row().currency)}</Text>
                 </Base>
               )}
             </List>

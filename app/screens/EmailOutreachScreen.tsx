@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Templates } from "rustsale/native";
-import { Badge, Button, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -188,7 +188,7 @@ export function EmailOutreachScreen() {
   void loadTemplates();
 
   return (
-    <View class="flex-1 flex-row">
+    <View class="min-h-0 flex-1 flex-row bg-app">
       <View class="w-[400px] shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
         <View class="gap-0.5">
           <Text class="text-[20px] font-semibold text-ink">Email Outreach</Text>
@@ -196,8 +196,8 @@ export function EmailOutreachScreen() {
         </View>
 
         <Scroll class="min-h-0 flex-1">
-          <View class="gap-4">
-            <View class="gap-2">
+          <View class="gap-3">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Tài khoản SMTP</Text>
               <If when={!smtpReady()}><Skeleton class="h-10 w-full" /></If>
               <If when={smtpReady() && smtpFailed() && smtp().length === 0}>
@@ -228,7 +228,7 @@ export function EmailOutreachScreen() {
               </Each>
             </View>
 
-            <View class="gap-2">
+            <View class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-ink-secondary">Mẫu email</Text>
                 <Button testID="email-tpl-add" label="Thêm mẫu" icon="plus" size="sm" onPress={openCreate} />
@@ -281,7 +281,7 @@ export function EmailOutreachScreen() {
         </View>
       </View>
 
-      <View class="min-w-0 flex-1 gap-3 p-6">
+      <View class="min-h-0 min-w-0 flex-1 gap-3 bg-app p-5">
         <Text class="text-[20px] font-semibold text-ink">Chọn lead nhận email</Text>
         <OutreachLeads pick={pick} prefix="email" zalo={false} templates={templates()} />
       </View>
@@ -290,7 +290,7 @@ export function EmailOutreachScreen() {
         onClose={() => editing.set(null)}
         class="m-auto max-h-full w-[520px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="min-h-0 flex-1 gap-3">
-          <Input testID="email-tpl-name" value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
+          <Input testID="email-tpl-name" autoFocus value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
           <Input testID="email-tpl-subject" value={formSubject()} placeholder="Tiêu đề email" onValue={(v) => formSubject.set(v)} />
           <Input testID="email-tpl-body" value={formBody()} placeholder="Nội dung email" onValue={(v) => formBody.set(v)} />
           <If when={formError() !== null}>

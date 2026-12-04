@@ -23,6 +23,7 @@ export function CategoriesScreen() {
   const selectedId = signal<number | null>(null);
   const leads = signal<Lead[]>([]);
   const leadsReady = signal(false);
+  const leadsFailed = signal(false);
   const creating = signal(false);
   const newName = signal("");
   const formError = signal<string | null>(null);
@@ -50,17 +51,21 @@ export function CategoriesScreen() {
 
   const loadLeads = async (id: number) => {
     leadsReady.set(false);
+    leadsFailed.set(false);
     try {
       const rows = (await Categories.leads(id)) as Lead[];
       if (selectedId() !== id) return;
       leads.set(rows);
-      leadsReady.set(true);
+      leadsFailed.set(false);
     } catch (e) {
       if (selectedId() !== id) return;
+      leadsFailed.set(true);
       report(e, {
         refresh: () => { selectedId.set(null); leads.set([]); void loadCategories(); },
         retry: () => { void loadLeads(id); },
       });
+    } finally {
+      if (selectedId() === id) leadsReady.set(true);
     }
   };
 
@@ -166,7 +171,7 @@ export function CategoriesScreen() {
   void loadCategories();
 
   return (
-    <View class="flex-1 flex-row">
+    <View class="min-h-0 flex-1 flex-row bg-app">
       <View class="w-72 shrink-0 gap-3 border-r-[0.5px] border-edge bg-panel p-4">
         <View class="flex-row items-center justify-between">
           <Text class="text-[20px] font-semibold text-ink">Danh mục</Text>
@@ -205,8 +210,8 @@ export function CategoriesScreen() {
               <Text testID="cat-detail-name" class="min-w-0 flex-1 truncate text-[20px] font-semibold text-ink">
                 {categories().find((c) => c.id === selectedId())?.name ?? ""}
               </Text>
-              <Text testID="cat-caption" class="text-xs text-ink-secondary">
-                {leadsReady() ? `${leads().length} lead` : "Đang mở…"}
+              <Text testID="cat-caption" class="text-xs text-ink-secondary tabular-nums">
+                {leadsReady() ? (leadsFailed() ? "Chưa tải được" : `${leads().length} lead`) : "Đang mở…"}
               </Text>
             </View>
 
@@ -214,7 +219,7 @@ export function CategoriesScreen() {
               <Text class="text-xs font-medium text-ink-secondary">Thêm lead vào danh mục</Text>
               <Input testID="cat-add-search" value={addSearch()} placeholder="Tìm lead theo tên, công ty, SĐT…" onValue={searchAdd} />
               <If when={addSearch().trim() !== ""}>
-                <View class="gap-1">
+                <View class="gap-1 rounded-[8px] bg-inset p-2">
                   <If when={available().length === 0}>
                     <Text class="text-[13px] text-ink-secondary">Không còn lead nào để thêm.</Text>
                   </If>
@@ -243,7 +248,10 @@ export function CategoriesScreen() {
                 <View class="w-16" />
               </View>
               <If when={!leadsReady()}><LoadingState rows={4} /></If>
-              <If when={leadsReady() && leads().length === 0}>
+              <If when={leadsReady() && leadsFailed() && leads().length === 0}>
+                <ErrorState message="Chưa tải được danh sách lead của danh mục này." onRetry={() => { const id = selectedId(); if (id !== null) void loadLeads(id); }} />
+              </If>
+              <If when={leadsReady() && !leadsFailed() && leads().length === 0}>
                 <EmptyState icon="users" title="Danh mục chưa có lead" hint="Dùng ô tìm phía trên để thêm lead." />
               </If>
               <List testID="cat-leads" each={leads()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40} class="min-h-0 flex-1">
