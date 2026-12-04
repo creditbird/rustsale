@@ -96,6 +96,10 @@ impl ApiError {
             message,
         )
     }
+    /// `send_image`: image dimensions or decoded pixel budget exceed the supported limit.
+    pub fn image_too_large(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "IMAGE_TOO_LARGE", message)
+    }
     pub fn rate_limited(retry_after: u64) -> Self {
         Self {
             retry_after: Some(retry_after),

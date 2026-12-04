@@ -38,9 +38,16 @@ pub const MAX_IMAGES: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The outbox accepts at most 10 parts per batch (`enqueue_outbound_batch`).
 const PARTS_PER_BATCH: usize = 10;
-/// Bounds image decoding to prevent decompression bombs (OOM) from small compressed files.
+/// Bounds image resolution and decoding so typical phone/camera photos (24-50 MP, e.g. 6000x4000)
+/// pass validation while decompression bombs (e.g. 16000x16000 = 256 MP) are rejected from their
+/// header before any pixel buffer is allocated.
+const MAX_IMAGE_MEGAPIXELS: u64 = 50;
+const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_MEGAPIXELS * 1_000_000;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
-const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+/// Bounded decode allocation cap: 50 MP RGBA is ~191 MiB; 256 MiB leaves headroom for
+/// JPEG/PNG/WebP decoder scratch buffers. `stage_one` decodes images sequentially one at a time
+/// and drops the decoded bitmap immediately after validation.
+const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Directories `send_image` may read from. Empty means every path is rejected.
 #[derive(Debug, Clone, Default)]
@@ -423,6 +430,19 @@ fn sanitized_file_name(index: usize, ext: &str) -> String {
     format!("image-{}.{ext}", index + 1)
 }
 
+/// Maps `image` crate errors into accurate API errors so dimension/allocation limit failures
+/// return `413 IMAGE_TOO_LARGE` instead of a misleading `UNSUPPORTED_IMAGE` format message.
+fn map_decode_error(at: &str, err: image::ImageError) -> ApiError {
+    match err {
+        image::ImageError::Limits(_) => ApiError::image_too_large(format!(
+            "{at}: image exceeds maximum supported resolution ({MAX_IMAGE_MEGAPIXELS} megapixels, max {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION} px)"
+        )),
+        _ => ApiError::unsupported_image(format!(
+            "{at}: only jpg, png and webp images are accepted"
+        )),
+    }
+}
+
 /// Verifies that a JPEG byte stream ends with the mandatory EOI (`FF D9`) marker (ignoring
 /// trailing zero padding if any), catching truncated JPEGs that tolerant decoders might accept.
 fn has_jpeg_eoi(bytes: &[u8]) -> bool {
@@ -463,8 +483,27 @@ fn read_image(index: usize, validated: &ValidatedPath) -> ApiResult<CheckedImage
     if mime == "image/jpeg" && !has_jpeg_eoi(&bytes) {
         return Err(unsupported());
     }
-    // Bounded full decode: rejects truncated JPEGs and malformed bodies while preventing
-    // decompression bombs from exhausting memory.
+    // Header-first dimension & pixel budget check: rejects oversize dimensions and decompression
+    // bombs with a distinct `IMAGE_TOO_LARGE` error before allocating any pixel buffer.
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|_| unsupported())?
+        .into_dimensions()
+        .map_err(|err| map_decode_error(&at, err))?;
+    if width == 0 || height == 0 {
+        return Err(unsupported());
+    }
+    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+        return Err(ApiError::image_too_large(format!(
+            "{at}: image dimensions {width}x{height} exceed maximum {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION} px"
+        )));
+    }
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(ApiError::image_too_large(format!(
+            "{at}: image resolution {width}x{height} exceeds maximum {MAX_IMAGE_MEGAPIXELS} megapixels"
+        )));
+    }
+    // Bounded full decode: rejects truncated/corrupted bodies while enforcing the allocation cap.
     let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|_| unsupported())?;
@@ -473,7 +512,7 @@ fn read_image(index: usize, validated: &ValidatedPath) -> ApiResult<CheckedImage
     limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
     limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
     reader.limits(limits);
-    reader.decode().map_err(|_| unsupported())?;
+    reader.decode().map_err(|err| map_decode_error(&at, err))?;
     Ok(CheckedImage {
         file_name: sanitized_file_name(index, ext),
         bytes,
