@@ -7,30 +7,23 @@
 # How it works:
 #   * Shots.test.tsx opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
 #     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
-#   * The GPUI host runs on its own Xvfb display, never the real DISPLAY (WAYLAND_DISPLAY is dropped so it cannot use
-#     the desktop's compositor), and the Xvfb is stopped by its own PID at the end. Set XVFB to its path if it is not on PATH.
+#   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
+#     window never touches the desktop; without it the run uses the current DISPLAY.
 #   * The demo data folder is seeded under TMPDIR (ShotsApp asks the host for it), and every `nsh test` is wrapped in `timeout`.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+if [ -z "${RS_SHOTS_XVFB:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+  RS_SHOTS_XVFB=1 exec xvfb-run -a -s "-screen 0 1920x1080x24" "$0" "$@"
+fi
 out="$(mkdir -p "${1:-/tmp/rustsale-shots}" && cd "${1:-/tmp/rustsale-shots}" && pwd)"
 sizes="${SIZES:-1280x800 960x600}"
 schemes="${SCHEMES:-light dark}"
-xvfb="${XVFB:-$(command -v Xvfb || true)}"
-[ -x "$xvfb" ] || { echo "run.sh: Xvfb not found (set XVFB=/path/to/Xvfb)" >&2; exit 2; }
+: "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
 : "${TMPDIR:=/tmp}"
 export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
 ln -sfn "$out" shots/out # the test file writes to shots/out
+trap 'rm -f shots/out' EXIT
 unset WAYLAND_DISPLAY
-
-# A private X display for the GPUI host (first free number from :90).
-n=90
-while [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ]; do n=$((n + 1)); done
-"$xvfb" ":$n" -screen 0 1600x1000x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
-xvfb_pid=$!
-trap 'kill "$xvfb_pid" 2>/dev/null; wait "$xvfb_pid" 2>/dev/null; rm -f shots/out' EXIT
-for _ in $(seq 1 50); do [ -e "/tmp/.X11-unix/X$n" ] && break; sleep 0.1; done
-[ -e "/tmp/.X11-unix/X$n" ] || { echo "run.sh: Xvfb :$n did not start (see $out/xvfb.log)" >&2; exit 2; }
-export DISPLAY=":$n"
 
 fail=0
 for scheme in $schemes; do
