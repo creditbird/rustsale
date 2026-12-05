@@ -258,7 +258,7 @@ where
 ///
 /// For `.xlsx` and `.xlsb`, cells are streamed via calamine's cell reader so sheets
 /// with stray far-out cells (e.g. `XFD1048576`) are rejected before allocating.
-/// For `.xls` and `.ods`, calamine 0.38 eagerly parses sheets into `Range<Data>` during
+/// For `.xls` and `.ods`, calamine 0.39 eagerly parses sheets into `Range<Data>` during
 /// `open_workbook_auto` (no streaming API is exposed); we still enforce
 /// `MAX_IMPORT_ROWS` / `MAX_IMPORT_COLS` on the resulting range before materializing rows.
 pub(crate) fn inspect_excel_sheet(
@@ -333,7 +333,7 @@ pub(crate) fn inspect_excel_sheet(
 
 /// Reads all rows of an Excel/ODS sheet for lead import with bounded sparse loading.
 ///
-/// Same format coverage and calamine 0.38 `.xls`/`.ods` caveat as [`inspect_excel_sheet`].
+/// Same format coverage and calamine 0.39 `.xls`/`.ods` caveat as [`inspect_excel_sheet`].
 pub(crate) fn read_excel_sheet_rows(
     file_path: &Path,
     requested_sheet: Option<&str>,
