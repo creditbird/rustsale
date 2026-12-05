@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Zalo } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -40,9 +40,11 @@ function runtimeLabel(status: string): string {
 export function OutreachScreen() {
   const accounts = signal<ZaloAccount[]>([]);
   const accountsReady = signal(false);
+  const accountsFailed = signal(false);
   const chosenAccounts = signal<string[]>([]);
   const templates = signal<OutreachTemplate[]>([]);
   const templatesReady = signal(false);
+  const templatesFailed = signal(false);
   const chosenTemplate = signal<number | null>(null);
   const editing = signal<number | "new" | null>(null);
   const formName = signal("");
@@ -69,12 +71,15 @@ export function OutreachScreen() {
       await startCore();
       const rows = (await Zalo.accounts()) as ZaloAccount[];
       accounts.set(rows);
-      accountsReady.set(true);
+      accountsFailed.set(false);
       if (rows.length > 0 && chosenAccounts().length === 0) {
         chosenAccounts.set([rows[0].account_key]);
       }
     } catch (e) {
+      accountsFailed.set(true);
       report(e, { retry: () => { void loadAccounts(); } });
+    } finally {
+      accountsReady.set(true);
     }
   };
   const loadTemplates = async () => {
@@ -83,14 +88,17 @@ export function OutreachScreen() {
       const rows = ((await Campaigns.outreachTemplates()) as OutreachTemplate[])
         .filter((row) => typeof row.id === "number");
       templates.set(rows);
-      templatesReady.set(true);
+      templatesFailed.set(false);
       const current = chosenTemplate();
       if (rows.length > 0 && (current === null || !rows.some((row) => row.id === current))) {
         chosenTemplate.set(rows[0].id);
       }
       if (rows.length === 0) chosenTemplate.set(null);
     } catch (e) {
+      templatesFailed.set(true);
       report(e, { retry: () => { void loadTemplates(); } });
+    } finally {
+      templatesReady.set(true);
     }
   };
 
@@ -265,7 +273,11 @@ export function OutreachScreen() {
             <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Tài khoản Zalo</Text>
               <If when={!accountsReady()}><Skeleton /></If>
-              <If when={accountsReady() && accounts().length === 0}>
+              <If when={accountsReady() && accountsFailed() && accounts().length === 0}>
+                <ErrorState testID="zalo-accounts-error" message="Chưa tải được tài khoản Zalo."
+                  onRetry={() => { void loadAccounts(); }} />
+              </If>
+              <If when={accountsReady() && !accountsFailed() && accounts().length === 0}>
                 <Text testID="zalo-accounts-empty" class="text-[13px] text-ink-secondary">
                   Chưa có tài khoản Zalo. Vào Cài đặt để kết nối.
                 </Text>
@@ -289,7 +301,11 @@ export function OutreachScreen() {
                 <Button testID="zalo-tpl-add" label="Thêm mẫu" size="sm" icon="plus" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton /></If>
-              <If when={templatesReady() && templates().length === 0}>
+              <If when={templatesReady() && templatesFailed() && templates().length === 0}>
+                <ErrorState testID="zalo-tpl-error" message="Chưa tải được mẫu tin."
+                  onRetry={() => { void loadTemplates(); }} />
+              </If>
+              <If when={templatesReady() && !templatesFailed() && templates().length === 0}>
                 <EmptyState title="Chưa có mẫu tin" hint="Bấm “Thêm mẫu” để tạo mẫu đầu tiên." />
               </If>
               <Each of={templates()} key={(template) => String(template.id)}>

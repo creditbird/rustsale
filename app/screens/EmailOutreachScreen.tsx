@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Templates } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -201,10 +201,8 @@ export function EmailOutreachScreen() {
               <Text class="text-xs font-medium text-ink-secondary">Tài khoản SMTP</Text>
               <If when={!smtpReady()}><Skeleton class="h-10 w-full" /></If>
               <If when={smtpReady() && smtpFailed() && smtp().length === 0}>
-                <View testID="email-smtp-error" class="flex-row items-center gap-2 rounded-[8px] bg-danger/10 p-3">
-                  <Text class="min-w-0 flex-1 text-xs text-danger">Chưa tải được tài khoản SMTP.</Text>
-                  <Button label="Thử lại" size="sm" onPress={() => { void loadSmtp(); }} />
-                </View>
+                <ErrorState testID="email-smtp-error" message="Chưa tải được tài khoản SMTP."
+                  onRetry={() => { void loadSmtp(); }} />
               </If>
               <If when={smtpReady() && !smtpFailed() && smtp().length === 0}>
                 <Text testID="email-smtp-empty" class="text-[13px] text-ink-secondary">
@@ -235,10 +233,8 @@ export function EmailOutreachScreen() {
               </View>
               <If when={!templatesReady()}><Skeleton class="h-10 w-full" /></If>
               <If when={templatesReady() && templatesFailed() && templates().length === 0}>
-                <View testID="email-tpl-error" class="flex-row items-center gap-2 rounded-[8px] bg-danger/10 p-3">
-                  <Text class="min-w-0 flex-1 text-xs text-danger">Chưa tải được mẫu email.</Text>
-                  <Button label="Thử lại" size="sm" onPress={() => { void loadTemplates(); }} />
-                </View>
+                <ErrorState testID="email-tpl-error" message="Chưa tải được mẫu email."
+                  onRetry={() => { void loadTemplates(); }} />
               </If>
               <If when={templatesReady() && !templatesFailed() && templates().length === 0}>
                 <EmptyState icon="inbox" title="Chưa có mẫu email" hint="Bấm “Thêm mẫu” để tạo mẫu đầu tiên." />

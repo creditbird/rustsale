@@ -1,7 +1,7 @@
 import { List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMaps, GoogleMapsMore, Host } from "rustsale/native";
-import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Page as PageFrame, Tabs } from "../ui";
+import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
@@ -319,7 +319,7 @@ export function ScraperScreen() {
             {(j) => (
               <View class={`mb-2 gap-2 p-3 ${CARD}`}>
                 <View class="flex-row items-center gap-3">
-                  <Base testID={`job-${j().id}`} onPress={() => show(j())} class="flex-1 gap-1">
+                  <Base testID={`job-${j().id}`} onPress={() => show(j())} class={`flex-1 gap-1 ${ROW}`}>
                     <Text class="text-[13px] font-medium text-ink">{`${j().keyword}${j().location ? ` · ${j().location}` : ""}`}</Text>
                     <Text testID={`job-progress-${j().id}`} class="text-xs text-ink-secondary">{progressLine(j())}</Text>
                   </Base>
