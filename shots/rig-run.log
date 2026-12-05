@@ -1,0 +1,150 @@
+Đang chờ lượt (FIFO) — còn 0 người xếp trước; người giữ: Ishar | RS #105: chup anh truoc/sau gpui v3 | từ 05/12 14:17:34 | pid 3444456
+### AFTER (PR #106)
+== light 1280x800 screens-a
+✓ built the Rust crate nsh-app-rustsale (11.0s, 1 warning: -v shows it)
+✓ built the development host for GPUI (27.5s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (16.1s)
+✓ 1 test: 1 passed, 0 failed (44.2s)
+== light 1280x800 screens-b
+✓ built the Rust crate nsh-app-rustsale (10.3s, 1 warning: -v shows it)
+✓ built the development host for GPUI (23.0s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (20.6s)
+✓ 1 test: 1 passed, 0 failed (44.1s)
+== light 1280x800 dialogs
+✓ built the Rust crate nsh-app-rustsale (9.4s, 1 warning: -v shows it)
+✓ built the development host for GPUI (20.3s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+✗ shots/ShotsApp.tsx › steps (6.8s)
+    no pressable view matches `id:new-chat`; on screen: ["RustSale", "v0.1.0", "Tổng quan", "Thu thập Maps", "Khách hàng", "Danh mục", "Hội thoại", "Chiến dịch", "Thư viện Mẫu", "Duyệt AI", "Facebook", "Zalo Outreach", "WhatsApp", "Email", "Pipeline", "Danh bạ", "Cài đặt", "Bản quyền", "HWID & Bản quyền", "Hộp thư", "3 hội thoại", "Tất cả", "Chưa đọc", "Người lạ", "Mọi kênh", "Zalo", "Messenger", "Email", "Sarah Harrington", "Dạ em gửi báo giá lô 29 trong hôm nay ạ.", "lele", "1", "Bên mình còn hàng không ạ?", "Jordan Smith", "Dạ em gửi báo giá lô 3 trong hôm nay ạ."]
+error 1 test: 0 passed, 1 failed (27.1s)
+== light 960x600 screens-a
+✓ built the Rust crate nsh-app-rustsale (10.1s, 1 warning: -v shows it)
+✓ built the development host for GPUI (18.6s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (24.8s)
+✓ 1 test: 1 passed, 0 failed (43.4s)
+== light 960x600 screens-b
+✓ built the Rust crate nsh-app-rustsale (10.8s, 1 warning: -v shows it)
+✓ built the development host for GPUI (33.3s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (13.4s)
+✓ 1 test: 1 passed, 0 failed (46.9s)
+== light 960x600 dialogs
+✓ built the Rust crate nsh-app-rustsale (12.1s, 1 warning: -v shows it)
+✓ built the development host for GPUI (44.4s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+✗ shots/ShotsApp.tsx › steps (6.1s)
+    no pressable view matches `id:new-chat`; on screen: ["RustSale", "v0.1.0", "Tổng quan", "Thu thập Maps", "Khách hàng", "Danh mục", "Hội thoại", "Chiến dịch", "Thư viện Mẫu", "Duyệt AI", "Facebook", "Zalo Outreach", "WhatsApp", "Email", "Pipeline", "Danh bạ", "Cài đặt", "Bản quyền", "HWID & Bản quyền", "Hộp thư", "3 hội thoại", "Tất cả", "Chưa đọc", "Người lạ", "Mọi kênh", "Zalo", "Messenger", "Email", "Sarah Harrington", "Dạ em gửi báo giá lô 29 trong hôm nay ạ.", "lele", "1", "Bên mình còn hàng không ạ?", "Jordan Smith", "Dạ em gửi báo giá lô 3 trong hôm nay ạ."]
+error 1 test: 0 passed, 1 failed (50.6s)
+== dark 1280x800 screens-a
+✓ built the Rust crate nsh-app-rustsale (20.7s, 1 warning: -v shows it)
+✓ built the development host for GPUI (23.9s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (15.1s)
+✓ 1 test: 1 passed, 0 failed (39.1s)
+== dark 1280x800 screens-b
+✓ built the Rust crate nsh-app-rustsale (11.8s, 1 warning: -v shows it)
+✓ built the development host for GPUI (37.1s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (13.3s)
+✓ 1 test: 1 passed, 0 failed (50.5s)
+== dark 1280x800 dialogs
+✓ built the Rust crate nsh-app-rustsale (9.6s, 1 warning: -v shows it)
+✓ built the development host for GPUI (19.3s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+✗ shots/ShotsApp.tsx › steps (5.9s)
+    no pressable view matches `id:new-chat`; on screen: ["RustSale", "v0.1.0", "Tổng quan", "Thu thập Maps", "Khách hàng", "Danh mục", "Hội thoại", "Chiến dịch", "Thư viện Mẫu", "Duyệt AI", "Facebook", "Zalo Outreach", "WhatsApp", "Email", "Pipeline", "Danh bạ", "Cài đặt", "Bản quyền", "HWID & Bản quyền", "Hộp thư", "3 hội thoại", "Tất cả", "Chưa đọc", "Người lạ", "Mọi kênh", "Zalo", "Messenger", "Email", "Sarah Harrington", "Dạ em gửi báo giá lô 29 trong hôm nay ạ.", "lele", "1", "Bên mình còn hàng không ạ?", "Jordan Smith", "Dạ em gửi báo giá lô 3 trong hôm nay ạ."]
+error 1 test: 0 passed, 1 failed (25.4s)
+== dark 960x600 screens-a
+✓ built the Rust crate nsh-app-rustsale (9.5s, 1 warning: -v shows it)
+✓ built the development host for GPUI (24.5s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (15.3s)
+✓ 1 test: 1 passed, 0 failed (39.9s)
+== dark 960x600 screens-b
+✓ built the Rust crate nsh-app-rustsale (10.0s, 1 warning: -v shows it)
+✓ built the development host for GPUI (22.2s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+SHOTS-DONE
+✓ shots/ShotsApp.tsx › steps (14.2s)
+✓ 1 test: 1 passed, 0 failed (36.5s)
+== dark 960x600 dialogs
+✓ built the Rust crate nsh-app-rustsale (9.1s, 1 warning: -v shows it)
+✓ built the development host for GPUI (20.6s, 1 warning: -v shows it)
+warn gpui: Tokens(Tokens is not supported on this platform and is ignored
+✗ shots/ShotsApp.tsx › steps (6.2s)
+    no pressable view matches `id:new-chat`; on screen: ["RustSale", "v0.1.0", "Tổng quan", "Thu thập Maps", "Khách hàng", "Danh mục", "Hội thoại", "Chiến dịch", "Thư viện Mẫu", "Duyệt AI", "Facebook", "Zalo Outreach", "WhatsApp", "Email", "Pipeline", "Danh bạ", "Cài đặt", "Bản quyền", "HWID & Bản quyền", "Hộp thư", "3 hội thoại", "Tất cả", "Chưa đọc", "Người lạ", "Mọi kênh", "Zalo", "Messenger", "Email", "Sarah Harrington", "Dạ em gửi báo giá lô 29 trong hôm nay ạ.", "lele", "1", "Bên mình còn hàng không ạ?", "Jordan Smith", "Dạ em gửi báo giá lô 3 trong hôm nay ạ."]
+error 1 test: 0 passed, 1 failed (27.3s)
+SIZE  ai_approval-dark-1280.png 390x844
+SIZE  ai_approval-dark-960.png 390x844
+SIZE  ai_approval-light-1280.png 390x844
+SIZE  ai_approval-light-960.png 390x844
+SIZE  campaign_center-dark-1280.png 390x844
+SIZE  campaign_center-dark-960.png 390x844
+SIZE  campaign_center-light-1280.png 390x844
+SIZE  campaign_center-light-960.png 390x844
+SIZE  categories-dark-1280.png 390x844
+SIZE  categories-dark-960.png 390x844
+SIZE  categories-light-1280.png 390x844
+SIZE  categories-light-960.png 390x844
+SIZE  contacts-dark-1280.png 390x844
+SIZE  contacts-dark-960.png 390x844
+SIZE  contacts-light-1280.png 390x844
+SIZE  contacts-light-960.png 390x844
+SIZE  conversation-dark-1280.png 390x844
+SIZE  conversation-dark-960.png 390x844
+SIZE  conversation-light-1280.png 390x844
+SIZE  conversation-light-960.png 390x844
+SIZE  dashboard-dark-1280.png 390x844
+SIZE  dashboard-dark-960.png 390x844
+SIZE  dashboard-light-1280.png 390x844
+SIZE  dashboard-light-960.png 390x844
+SIZE  email_outreach-dark-1280.png 390x844
+SIZE  email_outreach-dark-960.png 390x844
+SIZE  email_outreach-light-1280.png 390x844
+SIZE  email_outreach-light-960.png 390x844
+SIZE  facebook_hub-dark-1280.png 390x844
+SIZE  facebook_hub-dark-960.png 390x844
+SIZE  facebook_hub-light-1280.png 390x844
+SIZE  facebook_hub-light-960.png 390x844
+SIZE  leads-dark-1280.png 390x844
+SIZE  leads-dark-960.png 390x844
+SIZE  leads-light-1280.png 390x844
+SIZE  leads-light-960.png 390x844
+SIZE  outreach-dark-1280.png 390x844
+SIZE  outreach-dark-960.png 390x844
+SIZE  outreach-light-1280.png 390x844
+SIZE  outreach-light-960.png 390x844
+SIZE  pipeline-dark-1280.png 390x844
+SIZE  pipeline-dark-960.png 390x844
+SIZE  pipeline-light-1280.png 390x844
+SIZE  pipeline-light-960.png 390x844
+SIZE  scraper-dark-1280.png 390x844
+SIZE  scraper-dark-960.png 390x844
+SIZE  scraper-light-1280.png 390x844
+SIZE  scraper-light-960.png 390x844
+SIZE  settings-dark-1280.png 390x844
+SIZE  settings-dark-960.png 390x844
+SIZE  settings-light-1280.png 390x844
+SIZE  settings-light-960.png 390x844
+SIZE  template_center-dark-1280.png 390x844
+SIZE  template_center-dark-960.png 390x844
+SIZE  template_center-light-1280.png 390x844
+SIZE  template_center-light-960.png 390x844
+SIZE  whatsapp_outreach-dark-1280.png 390x844
+SIZE  whatsapp_outreach-dark-960.png 390x844
+SIZE  whatsapp_outreach-light-1280.png 390x844
+SIZE  whatsapp_outreach-light-960.png 390x844
+size mismatches: 60
+### BEFORE (master 4049cc5)
+== light 1280x800 screens-a
+Terminated                 "$@"
