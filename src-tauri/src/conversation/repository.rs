@@ -5277,6 +5277,13 @@ impl ConversationRepository {
         }))
     }
 
+    /// Finalizes a job after the provider accepted the message.
+    ///
+    /// The transaction is IMMEDIATE on purpose: with a deferred transaction the first
+    /// statement is a SELECT and the UPDATE later has to upgrade to a write lock. If another
+    /// connection committed in between, SQLite fails the upgrade at once with
+    /// SQLITE_BUSY_SNAPSHOT ("database is locked") and ignores `busy_timeout`. The message was
+    /// already delivered at that point, so the job would stay `running` forever (RS #114).
     pub fn complete_outbox_job(
         &self,
         job_id: &str,
@@ -5285,7 +5292,7 @@ impl ConversationRepository {
         now: &str,
     ) -> Result<i64> {
         let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let (message_id, send_batch_id): (i64, Option<String>) = tx.query_row(
             "SELECT oj.message_id, m.send_batch_id
@@ -5334,7 +5341,7 @@ impl ConversationRepository {
         now: &str,
     ) -> Result<()> {
         let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let (message_id, send_batch_id): (i64, Option<String>) = tx.query_row(
             "SELECT oj.message_id, m.send_batch_id
@@ -5375,7 +5382,7 @@ impl ConversationRepository {
         now: &str,
     ) -> Result<()> {
         let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let (message_id, send_batch_id): (i64, Option<String>) = tx.query_row(
             "SELECT oj.message_id, m.send_batch_id
@@ -5413,6 +5420,23 @@ impl ConversationRepository {
         let tx = conn.transaction()?;
 
         let error_msg = "Delivery state unknown after application restart; manual retry required.";
+
+        // A job can stay `running` although the provider already accepted the message (the
+        // finalizing write failed after a successful send, RS #114). Delivery receipts or a
+        // recorded provider id prove the delivery, so finish such jobs instead of reporting
+        // `delivery_unknown`, which would invite a duplicate resend. This must run before the
+        // statements below, which treat every remaining `running` job as undelivered.
+        tx.execute(
+            "UPDATE message_outbox_jobs
+             SET status = 'completed', last_error = NULL, completed_at = ?1, updated_at = ?1
+             WHERE status = 'running'
+               AND message_id IN (
+                   SELECT id FROM messages
+                   WHERE status IN ('sent', 'delivered', 'read')
+                      OR COALESCE(provider_message_id, '') != ''
+               )",
+            params![now],
+        )?;
 
         let mut stmt = tx.prepare(
             "SELECT DISTINCT client_operation_id

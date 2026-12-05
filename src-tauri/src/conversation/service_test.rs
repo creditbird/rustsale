@@ -624,6 +624,30 @@ impl ServiceHarness {
         .unwrap();
     }
 
+    pub fn set_message_delivery(
+        &self,
+        message_id: i64,
+        status: &str,
+        provider_message_id: Option<&str>,
+    ) {
+        let conn = open_db_connection(&self.db_path).unwrap();
+        conn.execute(
+            "UPDATE messages SET status = ?2, provider_message_id = ?3 WHERE id = ?1",
+            rusqlite::params![message_id, status, provider_message_id],
+        )
+        .unwrap();
+    }
+
+    pub fn outbox_job_row(&self, message_id: i64) -> (String, Option<String>, Option<String>) {
+        let conn = open_db_connection(&self.db_path).unwrap();
+        conn.query_row(
+            "SELECT status, last_error, completed_at FROM message_outbox_jobs WHERE message_id = ?1",
+            [message_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
+
     pub fn pending_job_count(&self) -> i64 {
         let conn = open_db_connection(&self.db_path).unwrap();
         conn.query_row(
@@ -764,6 +788,119 @@ fn startup_marks_running_job_delivery_unknown_without_requeue() {
     assert_eq!(harness.message_status(message.id), MessageStatus::Failed);
     assert_eq!(harness.outbox_status_for_message(message.id), "failed");
     assert_eq!(harness.pending_job_count(), 0);
+}
+
+#[test]
+fn startup_completes_running_job_when_message_already_delivered_or_read() {
+    for status in ["sent", "delivered", "read"] {
+        let harness = ServiceHarness::new();
+        let request = harness.direct_send_request("hello");
+        let message = harness.service.enqueue_message(&request).unwrap();
+        harness.mark_job_running(message.id);
+        harness.set_message_delivery(message.id, status, None);
+
+        // Nothing is marked delivery_unknown, so the failed-job count is 0.
+        assert_eq!(
+            harness.service.recover_outbox_startup().unwrap(),
+            0,
+            "{status}"
+        );
+        let (job_status, last_error, completed_at) = harness.outbox_job_row(message.id);
+        assert_eq!(job_status, "completed", "{status}");
+        assert!(last_error.is_none(), "{status}");
+        assert!(completed_at.is_some(), "{status}");
+        // The delivered message must not be rewritten to failed.
+        assert_eq!(
+            harness.message_status(message.id),
+            MessageStatus::from_str(status).unwrap(),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn startup_completes_running_job_when_provider_message_id_is_recorded() {
+    let harness = ServiceHarness::new();
+    let request = harness.direct_send_request("hello");
+    let message = harness.service.enqueue_message(&request).unwrap();
+    harness.mark_job_running(message.id);
+    harness.set_message_delivery(message.id, "sending", Some("8565390810440"));
+
+    assert_eq!(harness.service.recover_outbox_startup().unwrap(), 0);
+    assert_eq!(harness.outbox_job_row(message.id).0, "completed");
+    assert_eq!(harness.message_status(message.id), MessageStatus::Sending);
+}
+
+#[test]
+fn startup_only_reconciles_delivered_jobs_and_still_fails_undelivered_ones() {
+    let harness = ServiceHarness::new();
+    let delivered = harness
+        .service
+        .enqueue_message(&harness.direct_send_request("delivered"))
+        .unwrap();
+    let undelivered = harness
+        .service
+        .enqueue_message(&harness.direct_send_request("undelivered"))
+        .unwrap();
+    harness.mark_job_running(delivered.id);
+    harness.mark_job_running(undelivered.id);
+    harness.set_message_delivery(delivered.id, "read", None);
+    harness.set_message_delivery(undelivered.id, "sending", None);
+
+    assert_eq!(harness.service.recover_outbox_startup().unwrap(), 1);
+    assert_eq!(harness.outbox_job_row(delivered.id).0, "completed");
+    assert_eq!(harness.message_status(delivered.id), MessageStatus::Read);
+    assert_eq!(harness.outbox_job_row(undelivered.id).0, "failed");
+    assert_eq!(
+        harness.message_status(undelivered.id),
+        MessageStatus::Failed
+    );
+}
+
+#[test]
+fn complete_outbox_job_survives_writer_committing_during_finalize() {
+    // Regression for RS #114: the finalizer used a deferred transaction (SELECT, then
+    // UPDATE). When another connection committed in between, SQLite returned
+    // SQLITE_BUSY_SNAPSHOT immediately ("database is locked"), the job stayed
+    // 'running' although the provider had already accepted the message.
+    let harness = ServiceHarness::new();
+    let request = harness.direct_send_request("hello");
+    let message = harness.service.enqueue_message(&request).unwrap();
+    harness.mark_job_running(message.id);
+    let job_id: String = {
+        let conn = open_db_connection(&harness.db_path).unwrap();
+        conn.query_row(
+            "SELECT id FROM message_outbox_jobs WHERE message_id = ?1",
+            [message.id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+
+    let db_path = harness.db_path.clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let mut conn = open_db_connection(&db_path).unwrap();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("UPDATE channel_accounts SET updated_at = updated_at", [])
+            .unwrap();
+        locked_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        tx.commit().unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let now = crate::conversation::types::utc_now();
+    let completed = harness
+        .repository
+        .complete_outbox_job(&job_id, "provider-1", "", &now);
+    writer.join().unwrap();
+
+    completed.expect("finalizing a delivered job must wait for the writer, not fail");
+    assert_eq!(harness.outbox_job_row(message.id).0, "completed");
+    assert_eq!(harness.message_status(message.id), MessageStatus::Sent);
 }
 
 #[tokio::test]
