@@ -10,12 +10,12 @@ import {
 let seeded: Promise<unknown> | undefined;
 const dir = `/tmp/rustsale-v3-scraper-l5-${Date.now()}`;
 
-async function openScraper() {
+async function openScraper(options?: Parameters<typeof open>[1]) {
   await Demo.prepare(dir);
   await Host.start(dir);
   seeded ??= Demo.seed();
   await seeded;
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", options);
   await app.setViewport(1280, 800);
   await app.press("id:nav-scraper");
   await app.waitFor("id:scraper-start");
@@ -147,7 +147,15 @@ test("a box over the cell limit does not start a job", async () => {
 });
 
 test("a province from the dialog fills the box and the job is created in grid mode with it", async () => {
-  const app = await openScraper();
+  // #110: Create job ensures the browser runtime is installed before calling createJob; demo/CI has no sidecar.
+  const app = await openScraper({
+    modules: {
+      "rustsale/native": {
+        "GoogleMaps.runtimeStatus": () => ({ installed: true }),
+        "GoogleMapsMore.prepareRuntime": () => ({ installed: true }),
+      },
+    },
+  });
   await app.press("id:scraper-mode-grid");
   await app.press("id:grid-pick-area");
   await app.waitFor("id:province-search");
