@@ -11,7 +11,7 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(webkitgtk-6.0 gtk4 'openssl>=4' 'glibc>=2.44')` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
 
-Install tree (the same in all three): `/opt/rustsale/` (runner and bundle), `/usr/bin/rustsale` (symlink),
+Install tree (the same in all three): `/opt/rustsale/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale` (symlink),
 `/usr/share/applications/com.rustsale.crm.v3.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale.png`.
 
 ## Build
@@ -28,6 +28,19 @@ packaging/linux/build-rpm.sh     <nsh-output-dir> <out-dir>   # needs rpmbuild (
 
 Without `dpkg-deb` (Arch, for example) `build-deb.sh` assembles the archive with `ar` and `tar`.
 `build-*.sh` refuse a runner that carries `Demo.seed`/`Demo.prepare`, and `build.sh` refuses `RUSTSALE_DEMO=1`.
+
+## The scraper sidecar (issue #111)
+
+Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The runner finds it
+at `<dir of the runner>/cloak-runtime` (`default_sidecar_path()` in `crates/rustsale-core/src/scrapers/browser.rs`), so every package puts it at
+`/opt/rustsale/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
+
+- `build-sidecar.sh <app-dir>` compiles it (`bun`, about 10 s, 83 MB) through `scripts/build-cloak-runtime.ts`, which runs
+  `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
+  `build.sh` calls it right after `nsh package`; `build-deb-container.sh` builds it once on the host and copies it in.
+- `stage_tree` (used by every package script) refuses a tree whose `cloak-runtime` is missing, not executable, not an ELF file, under
+  10 MB (a stub) or carries a build path. `test-sidecar-gate.sh <sidecar>` checks those refusals; CI runs it in the `sidecar` job of `nsh-v3-gates`.
+- The browser itself (Chromium) is not in the package: CloakBrowser downloads it on the first job into its cache (`~/.cloakbrowser`).
 
 ## Where each package runs (checked 24/11/2026)
 
