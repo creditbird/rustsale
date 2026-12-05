@@ -1,11 +1,11 @@
 import { List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMaps, GoogleMapsMore, Host } from "rustsale/native";
-import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
-import { runtimeVerdict } from "../stores/scraperRuntime";
+import { isInstalled, jobRequest, runtimeVerdict, toggleArea, validateAreas, type PickedArea } from "../stores/scraperRuntime";
 import {
   STEP_DEFAULT_KM, canRetryEmail, canRetryUnits, fmtCoord, parseBbox, parseStep, planSummary,
   type Bbox, type GridPlan,
@@ -101,6 +101,18 @@ export function ScraperScreen() {
   const failed = signal(false);
   const selected = signal<Job | null>(null);
   const runtime = signal<string>("đang kiểm tra…");
+  /** True once the core says the browser is installed; Create job installs it first while this is false. */
+  const runtimeReady = signal(false);
+  const installing = signal(false);
+  const runtimeError = signal<string | null>(null);
+  /** Run the browser without a window (default). Off lets the person handle a cookie prompt or CAPTCHA. */
+  const headless = signal(true);
+  /** Keyword tab: one typed location, or several administrative areas (deep scan, v2 parity). */
+  const targeting = signal<"text" | "areas">("text");
+  const areas = signal<PickedArea[]>([]);
+  const pickingAreas = signal(false);
+  /** A Create job in flight: a second press would queue a duplicate job while the browser installs. */
+  const submitting = signal(false);
 
   const places = pager<Place>(
     async (cursor) => {
@@ -125,14 +137,44 @@ export function ScraperScreen() {
   };
   const checkRuntime = async () => {
     try {
-      await GoogleMaps.runtimeStatus();
-      runtime.set("sẵn sàng");
+      const status = await GoogleMaps.runtimeStatus();
+      const ok = isInstalled(status);
+      runtimeReady.set(ok);
+      runtime.set(ok ? "sẵn sàng" : "chưa cài đặt");
     } catch (e) {
+      runtimeReady.set(false);
       // A missing browser is not fatal: jobs can be listed and read, only running one needs it.
       // Only `unavailable` means that; any other code is a broken check and is reported.
       const verdict = runtimeVerdict(e);
       runtime.set(verdict.label);
       if (verdict.toast) report(e, { retry: () => { void checkRuntime(); } });
+    }
+  };
+
+  /**
+   * Downloads and prepares the browser (can take minutes). Resolves true when it is installed; on failure the
+   * reason stays under the form and a toast offers the retry.
+   */
+  const installRuntime = async (): Promise<boolean> => {
+    if (installing()) return false;
+    installing.set(true);
+    runtimeError.set(null);
+    runtime.set("đang cài đặt…");
+    try {
+      const status = await GoogleMapsMore.prepareRuntime();
+      if (!isInstalled(status)) throw new Error("Cài trình duyệt chưa xong: lõi không báo đã cài.");
+      runtimeReady.set(true);
+      runtime.set("sẵn sàng");
+      notify("Đã cài xong trình duyệt", "success");
+      return true;
+    } catch (e) {
+      runtimeReady.set(false);
+      runtime.set("cài đặt lỗi");
+      const f = report(e, { retry: () => { void installRuntime(); } });
+      runtimeError.set(f.message);
+      return false;
+    } finally {
+      installing.set(false);
     }
   };
 
@@ -217,8 +259,14 @@ export function ScraperScreen() {
   };
 
   const create = async () => {
+    if (submitting() || installing()) return;
     const problem = validate(keyword());
     if (problem) { formError.set(problem); return; }
+    const deep = mode() === "keyword" && targeting() === "areas";
+    if (deep) {
+      const bad = validateAreas(areas());
+      if (bad) { formError.set(bad); return; }
+    }
     let box: { bbox: Bbox; step: number } | null = null;
     if (mode() === "grid") {
       const parsed = parseBbox(latMin(), latMax(), lngMin(), lngMax());
@@ -229,23 +277,27 @@ export function ScraperScreen() {
       if (!box) { formError.set(plan()?.exceeds_limit ? "Vùng quá lớn so với bước lưới. Tăng bước hoặc thu nhỏ vùng." : "Chưa ước tính được lưới, xem dòng bên dưới."); return; }
     }
     formError.set(null);
-    let created: { id?: string } | null = null;
+    submitting.set(true);
     try {
-      created = (await GoogleMaps.createJob(box
-        ? { mode: "grid", keyword: keyword().trim(), location: location().trim() || undefined, bbox: box.bbox, step_km: box.step, headless: true }
-        : { mode: "keyword", keyword: keyword().trim(), location: location().trim() || undefined, headless: true })) as { id?: string } | null;
+      // v2 installs the browser on the first Create job instead of failing the job later.
+      if (!runtimeReady() && !(await installRuntime())) {
+        formError.set(runtimeError() ?? "Chưa cài được trình duyệt.");
+        return;
+      }
+      const created = (await GoogleMaps.createJob(jobRequest({ keyword: keyword(), location: location(), areas: deep ? areas() : null, box, headless: headless() }))) as { id?: string } | null;
       keyword.set("");
       notify("Đã tạo job", "success");
+      // The core only queues a new job; like v2, the screen starts it (resume_google_maps_scrape_job) in every mode
+      // (keyword, districts, grid). Without this the job stays "queued" forever (RS #111).
+      const id = created?.id;
+      if (id) await startNew(id);
+      else await refresh();
     } catch (e) {
       const f = report(e, { retry: () => { void create(); } });
       if (f.action === "fix") formError.set(f.message);
-      return;
+    } finally {
+      submitting.set(false);
     }
-    // The core only queues a new job; like v2, the screen starts it (resume_google_maps_scrape_job). Without this
-    // the job stays "queued" forever: there is no button for a queued job (RS #111).
-    const id = created?.id;
-    if (id) await startNew(id);
-    else await refresh();
   };
   const control = async (job: Job, action: "pause" | "resume" | "cancel" | "delete") => {
     if (controlling() !== null) return;
@@ -295,11 +347,55 @@ export function ScraperScreen() {
               { id: "grid", label: "Quét theo lưới", testID: "scraper-mode-grid" },
             ]}
           />
+          <If when={mode() === "keyword"}>
+            <Tabs
+              kind="pill"
+              label="Cách chọn khu vực"
+              value={targeting()}
+              onValue={(id) => targeting.set(id === "areas" ? "areas" : "text")}
+              items={[
+                { id: "text", label: "Nhập tên khu vực", testID: "scraper-target-text" },
+                { id: "areas", label: "Chọn địa danh (quét sâu)", testID: "scraper-target-areas" },
+              ]}
+            />
+          </If>
           <View class="flex-row items-center gap-2">
             <View class="flex-1"><Input testID="scraper-keyword" value={keyword()} placeholder="Từ khoá (vd: quán cà phê)" onValue={(v) => keyword.set(v)} onSubmit={() => { void create(); }} /></View>
-            <View class="flex-1"><Input testID="scraper-location" value={location()} placeholder="Khu vực (vd: Quận 1, TP.HCM)" onValue={(v) => location.set(v)} /></View>
-            <Button testID="scraper-start" label="Tạo job" variant="primary" onPress={() => { void create(); }} />
+            <If when={mode() === "grid" || targeting() === "text"}>
+              <View class="flex-1"><Input testID="scraper-location" value={location()} placeholder="Khu vực (vd: Quận 1, TP.HCM)" onValue={(v) => location.set(v)} /></View>
+            </If>
+            <Button testID="scraper-start" label={installing() ? "Đang cài trình duyệt…" : "Tạo job"} variant="primary" disabled={submitting() || installing()} onPress={() => { void create(); }} />
           </View>
+          <If when={mode() === "keyword" && targeting() === "areas"}>
+            <View testID="areas-form" class="gap-2">
+              <View class="flex-row items-center gap-2">
+                <Button testID="keyword-pick-areas" label="Chọn địa danh…" onPress={() => pickingAreas.set(true)} />
+                <Text testID="areas-count" class="text-[13px] text-ink-secondary">
+                  {areas().length === 0 ? "Chưa chọn địa danh nào" : `Đã chọn ${areas().length} địa danh · ${areas()[0].country}`}
+                </Text>
+                <If when={areas().length > 0}>
+                  <Button testID="areas-clear" size="sm" variant="ghost" label="Bỏ hết" onPress={() => areas.set([])} />
+                </If>
+              </View>
+              <If when={areas().length > 0}>
+                <View testID="areas-chips" class="flex-row flex-wrap gap-2">
+                  <Each of={areas()} key={(a) => String(a.geoname_id)}>
+                    {(a) => <Chip testID={`area-chip-${a().geoname_id}`} label={`${a().name} ×`} selected onPress={() => areas.set(toggleArea(areas(), a()))} />}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          </If>
+          <View class="flex-row flex-wrap items-center gap-3">
+            <Checkbox testID="scraper-headless" checked={headless()} onChange={(v) => headless.set(v)} label="Chạy ngầm (headless): ẩn cửa sổ trình duyệt" />
+            <If when={!runtimeReady() || installing()}>
+              <Button testID="runtime-install" size="sm" label={installing() ? "Đang cài…" : "Cài đặt trình duyệt"} disabled={installing()} onPress={() => { void installRuntime(); }} />
+            </If>
+            <If when={installing()}>
+              <Text testID="runtime-installing" class="text-xs text-ink-secondary">Đang tải trình duyệt, có thể mất vài phút. Đừng đóng ứng dụng.</Text>
+            </If>
+          </View>
+          <If when={runtimeError()}>{(m) => <Text testID="runtime-error" class="text-[13px] text-danger">{`Cài trình duyệt lỗi: ${m()}`}</Text>}</If>
           <If when={mode() === "grid"}>
             <View testID="grid-form" class="gap-2">
               <View class="flex-row items-center gap-2">
@@ -392,6 +488,7 @@ export function ScraperScreen() {
         )}
       </If>
       <ScraperAreaPicker open={picking()} onClose={() => picking.set(false)} onPick={pickArea} />
+      <ScraperAreaPicker multi open={pickingAreas()} onClose={() => pickingAreas.set(false)} selected={areas()} onToggle={(a) => areas.set(toggleArea(areas(), a))} />
     </View>
   );
 }
