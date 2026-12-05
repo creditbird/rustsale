@@ -49,6 +49,11 @@ gpui-fast-scheduler = "=0.1.19"
 nsh-core = { version = "=0.8.1", features = ["declarations"] }
 tempfile = "3"
 
+[build-dependencies]
+# build_env.rs reads the role claim of the anon key (issue #103); same versions as [dependencies].
+base64 = "0.22"
+serde_json = "1"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

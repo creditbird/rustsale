@@ -68,6 +68,11 @@ sidecar, place/lead import, administrative areas) and fix the bugs found in the 
 - App id `com.rustsale.crm.v3`, data dir `~/.local/share/com.rustsale.crm.v3-dev/`
   (a copy of the production DB made 22/11 02:23). Never open
   `~/.local/share/com.rustsale.crm/` from v3.
+- **Decision (issue #103, N3): the release keeps the data dir `com.rustsale.crm.v3-dev`.** The dev data dir
+  holds the migrated database (leads, conversations, Zalo and WhatsApp sessions). Renaming it now would
+  need a data migration step with a real risk of losing or splitting data, and the gain is only a nicer
+  folder name. So the release package, the dev shell and `docs/v3/perf.md` all use the same folder, and
+  no code changes. Revisit only at cutover, as its own task with a backup and a one-way migration test.
 - Local API port: both v3 dev shells bind 8797 by themselves (v2 owns 8787); no env var needed.
 - **Never log the production Zalo / WhatsApp accounts into v3.** A second login can kick
   v2's session, and the VTQA bot depends on it. Use a test account or no login until cutover.
