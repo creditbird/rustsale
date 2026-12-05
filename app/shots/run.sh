@@ -18,7 +18,8 @@ schemes="${SCHEMES:-light dark}"
 xvfb="${XVFB:-$(command -v Xvfb || true)}"
 [ -x "$xvfb" ] || { echo "run.sh: Xvfb not found (set XVFB=/path/to/Xvfb)" >&2; exit 2; }
 : "${TMPDIR:=/tmp}"
-export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_OUT="$out" RS_SHOTS_ONLY="${ONLY:-}"
+export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+ln -sfn "$out" shots/out # the test file writes to shots/out
 unset WAYLAND_DISPLAY
 
 # A private X display for the GPUI host (first free number from :90).
@@ -26,7 +27,7 @@ n=90
 while [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ]; do n=$((n + 1)); done
 "$xvfb" ":$n" -screen 0 1600x1000x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
 xvfb_pid=$!
-trap 'kill "$xvfb_pid" 2>/dev/null; wait "$xvfb_pid" 2>/dev/null' EXIT
+trap 'kill "$xvfb_pid" 2>/dev/null; wait "$xvfb_pid" 2>/dev/null; rm -f shots/out' EXIT
 for _ in $(seq 1 50); do [ -e "/tmp/.X11-unix/X$n" ] && break; sleep 0.1; done
 [ -e "/tmp/.X11-unix/X$n" ] || { echo "run.sh: Xvfb :$n did not start (see $out/xvfb.log)" >&2; exit 2; }
 export DISPLAY=":$n"

@@ -5,8 +5,10 @@
 import { open, test } from "nsh/test";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-const OUT = env?.RS_SHOTS_OUT ?? "/tmp/rustsale-shots";
-const ENABLED = env === undefined || env.RS_SHOTS === "1"; // with no `process`, the screenshot probe below skips CI
+// Shots go to `shots/out` (run.sh links it to the output folder; `screenshot` paths are relative to the current directory).
+const OUT = env?.RS_SHOTS_OUT ?? "shots/out";
+// With `process` the rig runs only when run.sh sets RS_SHOTS=1; without it the screenshot probe below skips headless runs.
+const ENABLED = env === undefined || env.RS_SHOTS === "1";
 const NAV_IDS = [
   "dashboard", "scraper", "leads", "categories", "conversation", "campaign_center", "template_center",
   "ai_approval", "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
