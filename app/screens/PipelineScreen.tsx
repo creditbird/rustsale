@@ -153,7 +153,7 @@ export function PipelineScreen() {
         <EmptyState icon="kanban" title="Chưa có deal nào" hint="Tạo deal đầu tiên từ một khách hàng để theo dõi qua các giai đoạn." />
       </If>
       <If when={ready() && deals().length > 0}>
-        <Scroll horizontal class="min-h-0 flex-1">
+        <Scroll testID="pipe-board" horizontal class="min-h-0 flex-1">
           <View class="min-h-0 flex-1 flex-row gap-4 px-6 pb-6">
             <Each of={COLUMNS} key={(c) => c.key}>
               {(col) => (
