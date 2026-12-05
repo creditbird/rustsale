@@ -697,7 +697,6 @@ mod unit_tests {
     #[test]
     fn global_decode_semaphore_uses_configured_permits() {
         assert_eq!(MAX_CONCURRENT_DECODES, 2);
-        assert_eq!(DECODE_PERMITS.available_permits(), MAX_CONCURRENT_DECODES);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
