@@ -22,6 +22,9 @@ rm -rf "$NSH_OUT"
 APP_DIR="$(find "$NSH_OUT" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 [[ -n "$APP_DIR" ]] || { echo "nsh package produced no app directory in $NSH_OUT" >&2; exit 1; }
 
+# The sidecar goes next to the runner, where default_sidecar_path() looks (issue #111); stage_tree refuses a tree without it.
+"$HERE/build-sidecar.sh" "$APP_DIR"
+
 "$HERE/build-deb.sh" "$APP_DIR" "$OUT"
 "$HERE/build-tarball.sh" "$APP_DIR" "$OUT"
 if command -v rpmbuild >/dev/null 2>&1; then

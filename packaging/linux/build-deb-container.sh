@@ -28,16 +28,21 @@ mkdir -p "$WORK/src" "$OUT"
 git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 [[ -f "$REPO/.env" ]] && cp "$REPO/.env" "$WORK/src/.env"
 cp -a "$NSH_HOME" "$WORK/nsh"
+# The compiled sidecar (bun --compile, no distro libraries linked beyond glibc) is built once on the host and copied next to
+# the runner inside the container: default_sidecar_path() looks for <runner dir>/cloak-runtime (issue #111).
+mkdir -p "$WORK/sidecar"
+"$HERE/build-sidecar.sh" "$WORK/sidecar"
 VOL="rustsale-deb-cache-$TAG"
 "$CTR" volume exists "$VOL" 2>/dev/null || "$CTR" volume create "$VOL" >/dev/null
 
-"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
+"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
   -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup \
   -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
     export PATH=/root/.nsh/bin:/opt/cargo/bin:$PATH
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
+    install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     packaging/linux/build-deb.sh "$APP_DIR" /out
     chmod -R a+rX /out'
 echo "done: $OUT"

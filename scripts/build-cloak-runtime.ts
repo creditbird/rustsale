@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 const targetTriple = process.env.TAURI_ENV_TARGET_TRIPLE || detectHostTriple();
 const bunTarget = bunCompileTarget(targetTriple);
 const extension = targetTriple.includes('windows') ? '.exe' : '';
-const outputDir = resolve('src-tauri/binaries');
+// CLOAK_RUNTIME_OUT_DIR lets packaging build into a scratch folder instead of the (legacy) src-tauri/binaries.
+const outputDir = resolve(process.env.CLOAK_RUNTIME_OUT_DIR || 'src-tauri/binaries');
 const outputPath = resolve(outputDir, `cloak-runtime-${targetTriple}${extension}`);
 mkdirSync(outputDir, { recursive: true });
 

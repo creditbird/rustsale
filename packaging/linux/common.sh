@@ -27,10 +27,26 @@ find_runner() {
   return 1
 }
 
+# The compiled cloak-runtime sidecar must sit next to the runner: default_sidecar_path() looks for
+# <dir of the runner>/cloak-runtime first, and falls back to a path that does not exist (issue #111).
+# Same leak check as scripts/assert-portable-sidecar.ts, without needing bun (the .deb is staged in a container too).
+assert_sidecar() {
+  local dir="$1" f="$1/cloak-runtime" magic
+  [[ -f "$f" && -x "$f" ]] || { echo "refusing to package: no executable cloak-runtime next to the runner in $dir (issue #111; build it with packaging/linux/build-sidecar.sh)" >&2; return 1; }
+  magic="$(head -c 4 "$f" | od -An -c | tr -d ' ')"
+  [[ "$magic" == '177ELF' ]] || { echo "refusing to package: $f is not an ELF binary" >&2; return 1; }
+  [[ "$(stat -c %s "$f")" -gt 10000000 ]] || { echo "refusing to package: $f is smaller than 10 MB (a stub, not the compiled sidecar)" >&2; return 1; }
+  if grep -aqF -e 'playwright-core/package.json' -e 'playwright-core\package.json' "$f"; then
+    echo "refusing to package: $f carries a build path (playwright-core/package.json), see scripts/assert-portable-sidecar.ts" >&2
+    return 1
+  fi
+}
+
 # Copies the nsh output into $2/opt/rustsale and adds the launcher, desktop file and icon.
 stage_tree() {
   local src="$1" root="$2" runner
   runner="$(find_runner "$src")"
+  assert_sidecar "$src"
   install -d "$root/opt/rustsale" "$root/usr/bin" "$root/usr/share/applications" \
     "$root/usr/share/icons/hicolor/512x512/apps"
   cp -a "$src"/. "$root/opt/rustsale/"
