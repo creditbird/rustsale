@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Deals, LeadsMore, Settings } from "rustsale/native";
-import { Badge, Button, CARD, Chip, ErrorState, Page as PageFrame, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Page as PageFrame, Skeleton } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { hhmm } from "../stores/format";
 import { startCore } from "../stores/core";
@@ -165,7 +165,7 @@ export function DashboardScreen() {
                   <View class={`min-w-0 flex-[3] gap-1 p-4 ${CARD}`}>
                     <Text class="pb-1 text-[15px] font-semibold text-ink">Deal đang mở</Text>
                     <If when={s().deals.length === 0}>
-                      <Text class="py-2 text-[13px] text-ink-secondary">Chưa có deal nào đang mở. Tạo deal ở màn Pipeline.</Text>
+                      <EmptyState testID="dash-deals-empty" icon="inbox" title="Chưa có deal nào đang mở" hint="Tạo deal ở màn Pipeline." />
                     </If>
                     <Each of={s().deals} key={(d) => String(d.id)}>
                       {(d) => (
@@ -186,7 +186,7 @@ export function DashboardScreen() {
                   <View class={`min-w-0 flex-[2] gap-1 p-4 ${CARD}`}>
                     <Text class="pb-1 text-[15px] font-semibold text-ink">Hoạt động gần đây</Text>
                     <If when={activities().length === 0}>
-                      <Text class="py-2 text-[13px] text-ink-secondary">Chưa có hoạt động nào.</Text>
+                      <EmptyState testID="dash-activities-empty" icon="inbox" title="Chưa có hoạt động nào" />
                     </If>
                     <Each of={activities()} key={(a) => String(a.id)}>
                       {(a) => (

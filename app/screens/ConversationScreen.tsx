@@ -1,7 +1,7 @@
 import { computed, List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Host } from "rustsale/native";
-import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, ROW } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, PRESS, ROW } from "../ui";
 import { CHANNELS, TABS, inboxQuery, isFiltered, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { NewChatDialog } from "./NewChatDialog";
 import { startCore, type Page } from "../stores/core";
@@ -68,7 +68,7 @@ function Bubble(props: {
             testID={`msg-pin-${r().id}`}
             accessibilityLabel={props.isPinned() ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
             onPress={() => props.onTogglePin(r())}
-            class="rounded-[8px] px-1 hover:bg-ink/6"
+            class={`rounded-[8px] px-1 ${PRESS} ${FOCUS}`}
           >
             <Text class={`text-xs ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>{props.isPinned() ? "Bỏ ghim" : "Ghim"}</Text>
           </Base>

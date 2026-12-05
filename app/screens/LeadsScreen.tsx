@@ -326,7 +326,7 @@ export function LeadsScreen() {
               <Each of={SORTS} key={(c) => c.key}>
                 {(c) => (
                   <Base testID={`sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
-                    class={`${c().w} min-w-0 flex-row items-center gap-1 rounded-[6px] hover:bg-ink/6`}
+                    class={`${c().w} min-w-0 flex-row items-center gap-1 ${ROW}`}
                     onPress={() => setSort(c().key)}>
                     <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
                     <If when={sort() === c().key}>

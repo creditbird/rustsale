@@ -169,7 +169,6 @@ function ProposalCard(props: { proposal: AiProposal; state: AiApprovalState }) {
             <Button
               testID={`ai-approve-${p.id ?? 0}`}
               size="sm"
-              variant="primary"
               label="Duyệt"
               disabled={st.reviewing()}
               onPress={() => { void st.approve(p); }}

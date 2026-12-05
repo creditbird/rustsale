@@ -61,6 +61,6 @@ Runs: https://github.com/creditbird/rustsale/actions/runs/45462177301 and https:
 ## Notes
 
 - The workflow checks that `native/Cargo.toml` pins `nsh-core` and `nsh-base` to `=0.8.1`, the same version as `NSH_VERSION`;
-  change the three together (and `NSH_LINUX_X86_64_SHA256`). The `gpui-fast =0.1.17` pin of #55 is gone: `nsh-platform-gpui`
-  0.8.x asks for `gpui-fast ^0.1.19`.
+  change the three together (and `NSH_LINUX_X86_64_SHA256`). The `gpui-fast*` group is pinned to `=0.1.19` under
+  `[target.'cfg(any())'.dependencies]` (#102): 0.1.20 of `gpui-fast-macros` does not build on Rust stable; see perf.md §4e.
 - To add a gate, add a step to the right job; keep it free of secrets and network side effects.

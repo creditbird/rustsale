@@ -19,9 +19,9 @@ export function LoadingState(props: { rows?: number }) {
 }
 
 /** Centered message when there is nothing to show; one line says why, one says what to do. */
-export function EmptyState(props: { title: string; hint?: string; icon?: IconName }) {
+export function EmptyState(props: { title: string; hint?: string; icon?: IconName; testID?: string }) {
   return (
-    <View testID="empty-state" class="flex-1 items-center justify-center gap-1 p-8">
+    <View testID={props.testID ?? "empty-state"} class="flex-1 items-center justify-center gap-1 p-8">
       <If when={props.icon}>{(name) => <Icon name={name()} size={20} />}</If>
       <Text class="text-center text-[15px] font-medium text-ink">{props.title}</Text>
       {props.hint ? <Text class="max-w-[360px] text-center text-[13px] text-ink-secondary">{props.hint}</Text> : null}
@@ -30,9 +30,9 @@ export function EmptyState(props: { title: string; hint?: string; icon?: IconNam
 }
 
 /** Centered failure with a retry; the message is the user's, not a stack. */
-export function ErrorState(props: { message: string; onRetry: () => void }) {
+export function ErrorState(props: { message: string; onRetry: () => void; testID?: string }) {
   return (
-    <View testID="error-state" class="flex-1 items-center justify-center gap-3 p-8">
+    <View testID={props.testID ?? "error-state"} class="flex-1 items-center justify-center gap-3 p-8">
       <Icon name="circle-alert" size={20} class="tint-danger" />
       <Text class="text-[15px] font-medium text-ink">Đã xảy ra lỗi</Text>
       <Text class="max-w-[420px] text-center text-[13px] text-ink-secondary">{props.message}</Text>

@@ -72,7 +72,7 @@ export function ExampleScreen() {
 8. Giữ nguyên `testID` mà `app/*.test.tsx` đang dùng (đổi thì sửa test cùng PR).
 9. Bàn phím: Tab đi qua mọi điều khiển, vòng focus thấy rõ, Enter gửi form, Esc đóng hộp thoại.
 10. Chạy `nsh check` và `nsh test` (từ `app/`, `RUSTSALE_DEMO=1`), qua `heavy-job`.
-11. Chụp ảnh sáng và tối, 1280x800 và 960x600: `app/shots/Shots.shot.tsx` (thêm màn vào `SCREENS`), chỉ dùng dữ liệu demo. Đính ảnh vào PR.
+11. Chụp ảnh sáng và tối, 1280x800 và 960x600: `app/shots/run.sh <thư mục>` (qua `heavy-job`; xây host GPUI, cần `DISPLAY`). Thêm màn mới vào `NAV_IDS` trong `app/shots/steps.js`, hộp thoại mới vào `DIALOGS`. Chỉ dùng dữ liệu demo (`ShotsApp.tsx` tự `Demo.prepare` + `Host.start` + `Demo.seed` trên thư mục tạm). Đính ảnh vào PR.
 
 ## Quy trình PR
 

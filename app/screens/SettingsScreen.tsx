@@ -1035,7 +1035,7 @@ function FacebookAccounts() {
                 </Each>
               </View>
               <View class="flex-row justify-end">
-                <Button testID="settings-fb-save-pages" variant="primary" size="sm" label="Lưu trang đã chọn"
+                <Button testID="settings-fb-save-pages" size="sm" label="Lưu trang đã chọn"
                   disabled={savingPages()} onPress={() => { void saveDiscovered(); }} />
               </View>
             </If>
