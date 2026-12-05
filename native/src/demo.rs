@@ -44,6 +44,13 @@ fn resolved_temp() -> Result<PathBuf, CoreApiError> {
         .map_err(|e| CoreApiError::internal(format!("cannot resolve the temp folder: {e}")))
 }
 
+fn shots_only_from(enabled: Option<&str>, only: Option<&str>) -> Option<String> {
+    match enabled {
+        Some("1") => Some(only.unwrap_or_default().to_owned()),
+        _ => None,
+    }
+}
+
 /// Makes `dir` a demo sandbox: a new (or empty) folder under the temp folder that gets the marker.
 fn prepare_dir(dir: &Path, temp: &Path) -> Result<(), CoreApiError> {
     // Refuse by the written path first so a bad path creates nothing on disk.
@@ -105,6 +112,16 @@ impl Demo {
     /// check how the UI reacts to an event without a live channel.
     pub fn emit(name: String, payload: JsonValue) {
         crate::host::deliver_event(&name, &payload);
+    }
+
+    /// Returns `Some(RS_SHOTS_ONLY)` (or `""` when unset) when `RS_SHOTS=1` is set in the host
+    /// environment, else `None`. Lets `Shots.test.tsx` stay skipped in headless `nsh test` without
+    /// granting `process.env` capabilities in `app/nsh.json`.
+    pub fn shots_only() -> Option<String> {
+        shots_only_from(
+            std::env::var("RS_SHOTS").ok().as_deref(),
+            std::env::var("RS_SHOTS_ONLY").ok().as_deref(),
+        )
     }
 
     /// The system temp folder (`TMPDIR`), resolved: where `Demo.prepare` accepts a folder, so a
@@ -255,5 +272,17 @@ mod tests {
         let base = std::fs::canonicalize(b.path())?;
         assert!(prepare_dir(&outside.join("demo"), &base).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn shots_only_gates_on_rs_shots_one() {
+        assert_eq!(shots_only_from(None, None), None);
+        assert_eq!(shots_only_from(Some("0"), Some("dashboard")), None);
+        assert_eq!(shots_only_from(Some("true"), None), None);
+        assert_eq!(shots_only_from(Some("1"), None), Some(String::new()));
+        assert_eq!(
+            shots_only_from(Some("1"), Some("dashboard,leads")),
+            Some("dashboard,leads".to_owned())
+        );
     }
 }
