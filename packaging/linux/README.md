@@ -40,7 +40,7 @@ at `<dir of the runner>/cloak-runtime` (`default_sidecar_path()` in `crates/rust
   `build.sh` calls it right after `nsh package`; `build-deb-container.sh` builds it once on the host and copies it in.
 - `stage_tree` (used by every package script) refuses a tree whose `cloak-runtime` is missing, not executable, not an ELF file, under
   10 MB (a stub) or carries a build path. `test-sidecar-gate.sh <sidecar>` checks those refusals; CI runs it in the `sidecar` job of `nsh-v3-gates`.
-- The browser itself (Chromium) is not in the package: CloakBrowser downloads it on the first job into its cache (`~/.cache/cloakbrowser`).
+- The browser itself (Chromium) is not in the package: CloakBrowser downloads it on the first job into its cache (`~/.cloakbrowser`).
 
 ## Where each package runs (checked 24/11/2026)
 
