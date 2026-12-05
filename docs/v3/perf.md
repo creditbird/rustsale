@@ -158,3 +158,61 @@ never compiled or linked into the app. Checked: the host builds (9 min cold), co
 
 Historical: the pin was removed in #86 (NSH 0.8.1 asks for `gpui-fast ^0.1.19`). To drop the pin: delete that table once an `nsh-platform-gpui` release fixes the call for gpui-fast 0.1.19, then delete
 `native/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.
+
+## 4f. Gói Linux v3 trên desktop thật (RS #59, 05/12/2026)
+
+Cây đo: master `0d3803c` + merge cục bộ `feat/nsh-v3-design-b3` `6826630` (chuỗi #93 đến #96), không conflict. Build `packaging/linux/build.sh` qua `heavy-job` (CGO release, NSH 0.8.1). Chạy từ thư mục `nsh/RustSale` của gói, **không cài vào hệ thống**. Máy chính CachyOS, XFCE trên X11 `DISPLAY=:0` (1920x1080), dữ liệu là 1.800 khách và 450 deal **giả** (`XDG_DATA_HOME` tạm, không dùng DB thật), `env` không có khóa AI.
+
+Hai gói, cùng mã nguồn:
+
+| Gói | Cấu hình Supabase | Dùng để đo |
+|---|---|---|
+| release | URL + anon key thật, nhúng lúc build (kiểm bằng `assert_supabase_baked`, giá trị không in ra) | khởi động có cổng bản quyền, màn đăng nhập |
+| dev (`RUSTSALE_DEV_BUILD=1`) | không có, cổng bản quyền tắt (đúng thiết kế `runStartupLicenseGate`) | cuộn bảng, Pipeline, ảnh các màn |
+
+**Vì sao cần gói dev:** gói release bật cổng bản quyền ngay khi mở (`preventClose`): Esc và bấm nền không đóng được, nên không cuộn được bảng phía sau nếu chưa đăng nhập tài khoản thật. Tài khoản đó thuộc chủ, bot không dùng.
+
+### Màn đăng nhập Supabase (gói release)
+
+Nạp đúng cấu hình: hộp "Bản quyền & Quản lý HWID" hiện form Email/Mật khẩu/"Đăng nhập", badge "Cần kích hoạt"; **không có banner "Chưa cấu hình máy chủ bản quyền"**. Ảnh: `screens/rs59/login-{light,dark}-{1280x800,960x600}.png`. Chưa đăng nhập thật nên chưa biết đăng nhập có qua và vào được app không.
+
+### Khởi động (median của 5 lần ấm, lần 0 tách riêng)
+
+Mốc "cửa sổ": từ lúc chạy runner tới khi có cửa sổ X 1280x800 (poll 20 ms). Mốc "bảng có dữ liệu": quay x11grab 30 fps, tính từ khung vẽ đầu tới khung bảng khách đúng với khung cuối (±33 ms). Không có sudo nên không xả được page cache: **lần 0 không phải khởi động nguội thật**, chỉ là lần chạy đầu sau khi dựng gói.
+
+| Gói, lúc đo | load1 | Lần 0: cửa sổ / bảng | median cửa sổ | median bảng có dữ liệu | median CPU tiến trình tới cửa sổ |
+|---|---|---|---|---|---|
+| dev, máy rảnh nhất | 4,8 đến 5,1 | 850 ms / (chưa đo mốc bảng) | **529 ms** | (xem dưới) | 610 ms |
+| dev | 6,5 đến 12,8 | 1.731 / 1.798 ms | 1.263 ms | 1.296 ms | 1.030 ms |
+| dev | 14 đến 17,6 | 3.224 ms / (hỏng mốc) | 1.321 ms | 1.321 ms | 1.040 ms |
+| release (có cổng bản quyền, bảng nằm sau hộp thoại) | 12 đến 14,5 | 1.642 / 2.675 ms | 1.272 ms | 1.438 ms | 1.120 ms |
+
+- Bảng khách có dữ liệu ngay khi cửa sổ vẽ khung đầu: ở 12 lần đo có mốc bảng, bảng đủ dữ liệu sau cửa sổ 0 đến 67 ms (không thấy khung sườn skeleton lâu như bản gpui).
+- **Mốc dưới 1 s: đạt khi máy rảnh (load ~5: cửa sổ 529 ms, bảng ≲ 600 ms), không đạt khi load từ 6,5 trở lên** (1,0 đến 1,8 s). Thời gian tường phụ thuộc mạnh vào tải; CPU cũng tăng theo tải do tranh chấp, nên không dùng CPU để thay mốc tường.
+- Gói release chậm hơn dev khoảng 150 ms ở bảng có dữ liệu, nhưng hai nhóm đo ở tải khác nhau (12 đến 14,5 so với 6,5 đến 12,8), nên chưa kết luận cổng bản quyền tốn bao nhiêu.
+- Cả 12 lần ở tải 4,8 đến 17,6; máy dùng chung với build của bot khác, chưa có phép đo ở tải dưới 4.
+
+### Cuộn (gói dev, 1.800 khách, 450 deal; tải 15 đến 21 trong lúc đo)
+
+Cách đo: xdotool cuộn bánh xe (20 cú mỗi lượt, cách 25 ms) trên cửa sổ app; quay x11grab 60 fps; "cập nhật" là khung khác khung liền trước; "khoảng cách" là thời gian giữa hai cập nhật. Bảng có phân trang (đầu trang hiện "50 / 1800 khách"). Đây là đo ngoài màn hình, có ffmpeg chạy cùng nên chỉ để so tương đối, không phải số fps của app.
+
+| Cảnh (2 lần chạy) | cập nhật/giây | khoảng cách median | p95 | max | số khoảng > 50 ms |
+|---|---|---|---|---|---|
+| Bảng khách, lượt 1 (có nạp thêm trang) | 30 / 26 | 33 ms | 50 / 67 ms | 83 / 100 ms | 6 / 16 |
+| Bảng khách, lượt 2 | 35 / 33 | 33 ms | 50 ms | 100 / 83 ms | 8 / 10 |
+| Pipeline, cuộn dọc cột | 38 / 37 | 17 đến 33 ms | 50 ms | 67 / 83 ms | 1 / 3 |
+| Pipeline, cuộn ngang bảng | 9 / 14 | 17 đến 33 ms | 517 đến 533 ms | 683 ms | 3 / 3 |
+
+- Bảng khách và cột Pipeline: không thấy đứng quá 100 ms; thỉnh thoảng 50 đến 100 ms ở tải 15 đến 21 (6 đến 16 khoảng > 50 ms mỗi 7,5 giây). Chưa thấy giật rõ, nhưng cũng chưa đủ để nói 60 fps.
+- **Cuộn ngang Pipeline chưa kết luận được:** bảng rộng hơn cửa sổ ở 1280 (cột "Đàm phán" bị cắt, 5 cột + "Khác"), nhưng khoảng 520 đến 680 ms không có cập nhật có thể là không có gì để cuộn thêm hoặc nút bánh xe ngang không tới app. Cần đo lại bằng thao tác tay hoặc thanh cuộn.
+
+### Ảnh (dữ liệu giả)
+
+`docs/v3/screens/rs59/`: `leads-`, `pipeline-` (gói dev) và `login-` (gói release), mỗi loại `light` (Daylight) và `dark` (Midnight), 1280x800 và 960x600. Midnight được bật bằng phiên dbus riêng mà portal báo `color-scheme=prefer-dark` (cài đặt desktop của chủ không bị đổi); app đọc scheme qua `settings portal`, `GTK_THEME` không có tác dụng. Điểm thấy trên ảnh: ở 960x600, nhãn trạng thái "Đang chăm sóc" xuống 2 dòng làm dòng cao hơn các dòng khác (`leads-light-960x600.png`).
+
+### Chưa kiểm được
+
+- Đăng nhập Supabase thật, cổng bản quyền sau đăng nhập, và mọi màn sau cổng trên gói release (cần tài khoản của chủ).
+- Khởi động nguội thật (cần `sudo` để xả page cache); tải máy dưới 4; cuộn ngang Pipeline.
+- Gói này dựng trên CachyOS (glibc 2.44, OpenSSL 4): `build.sh` tự cảnh báo chỉ chạy được trên hệ có OpenSSL 4. Gói Debian 13/Ubuntu 24.04 dựng trong container đã có ở #59 trước đó, không đo lại ở đây.
+- Autostart `.desktop`: chưa bật công tắc để đọc file.
