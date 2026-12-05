@@ -4,6 +4,7 @@ import { GoogleMapsMore } from "rustsale/native";
 import { Button, EmptyState, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
+import type { PickedArea } from "../stores/scraperRuntime";
 
 interface Country { code: string; name: string }
 interface CountryStatus { country_code: string; state: string; record_count: number; last_error: string | null }
@@ -21,8 +22,16 @@ const COUNTRY_ROWS = 8;
 export interface AreaPickerProps {
   open: boolean;
   onClose: () => void;
-  /** The chosen region: its bbox and the name the job is listed under. */
-  onPick: (bbox: Bbox, label: string) => void;
+  /** Single mode (grid form): the chosen region, its bbox and the name the job is listed under. */
+  onPick?: (bbox: Bbox, label: string) => void;
+  /**
+   * Multi mode (keyword deep scan): pick any number of districts/wards from one country's tree. The provinces tab
+   * is hidden, nothing is resolved to a bbox, and a pick is a toggle reported through `onToggle`.
+   */
+  multi?: boolean;
+  /** The areas already chosen (multi mode), so their rows read "Bỏ chọn". */
+  selected?: PickedArea[];
+  onToggle?: (area: PickedArea) => void;
 }
 
 /**
@@ -31,7 +40,8 @@ export interface AreaPickerProps {
  * A pick resolves to a bbox; nothing here starts a job.
  */
 export function ScraperAreaPicker(props: AreaPickerProps) {
-  const tab = signal<Tab>("province");
+  const tab = signal<Tab>(props.multi ? "area" : "province");
+  const isSelected = (a: Area) => (props.selected ?? []).some((x) => x.geoname_id === a.geoname_id);
 
   // Provinces: the core keeps them as one object keyed by name.
   const presets = signal<Record<string, PresetBounds>>({});
@@ -132,10 +142,13 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
     void readAreas();
   };
 
+  const toggleArea = (a: Area) => {
+    props.onToggle?.({ geoname_id: a.geoname_id, name: a.name, canonical_path: a.canonical_path || a.name, country: country()?.name ?? "" });
+  };
   const pickArea = async (a: Area) => {
     try {
       const b = (await GoogleMapsMore.resolveBounds(a.geoname_id)) as CatalogBounds;
-      props.onPick(catalogBbox(b), a.canonical_path || a.name);
+      props.onPick?.(catalogBbox(b), a.canonical_path || a.name);
     } catch (e) {
       report(e, { retry: () => { void pickArea(a); } });
     }
@@ -143,24 +156,26 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
   const pickProvince = (name: string) => {
     const p = presets()[name];
     if (!p) { notify("Không có toạ độ của vùng này.", "danger"); return; }
-    props.onPick(presetBbox(p), name);
+    props.onPick?.(presetBbox(p), name);
   };
 
   return (
-    <Modal open={props.open} title="Chọn vùng quét" onClose={props.onClose} class="m-auto max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+    <Modal open={props.open} title={props.multi ? "Chọn địa danh" : "Chọn vùng quét"} onClose={props.onClose} class="m-auto max-h-full w-[560px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
       <View class="gap-3">
-        <Tabs
-          kind="pill"
-          label="Cách chọn vùng"
-          value={tab()}
-          onValue={(id) => tab.set(id as Tab)}
-          items={[
-            { id: "province", label: "Tỉnh/thành Việt Nam", testID: "area-tab-province" },
-            { id: "area", label: "Khu vực hành chính", testID: "area-tab-area" },
-          ]}
-        />
+        <If when={!props.multi}>
+          <Tabs
+            kind="pill"
+            label="Cách chọn vùng"
+            value={tab()}
+            onValue={(id) => tab.set(id as Tab)}
+            items={[
+              { id: "province", label: "Tỉnh/thành Việt Nam", testID: "area-tab-province" },
+              { id: "area", label: "Khu vực hành chính", testID: "area-tab-area" },
+            ]}
+          />
+        </If>
 
-        <If when={tab() === "province"}>
+        <If when={tab() === "province" && !props.multi}>
           <View class="gap-2">
             <Input testID="province-search" value={provinceQuery()} onValue={(v) => provinceQuery.set(v)} placeholder="Tìm tỉnh/thành (vd: hồ chí minh)" />
             <View class="h-[300px]">
@@ -230,7 +245,12 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                               <If when={a().has_children}>
                                 <Button testID={`area-open-${a().geoname_id}`} size="sm" variant="ghost" label="Mở" onPress={() => open(a())} />
                               </If>
-                              <Button testID={`area-pick-${a().geoname_id}`} size="sm" label="Chọn" onPress={() => { void pickArea(a()); }} />
+                              <If when={props.multi}>
+                                <Button testID={`area-pick-${a().geoname_id}`} size="sm" variant={isSelected(a()) ? "ghost" : "secondary"} label={isSelected(a()) ? "Bỏ chọn" : "Chọn"} onPress={() => toggleArea(a())} />
+                              </If>
+                              <If when={!props.multi}>
+                                <Button testID={`area-pick-${a().geoname_id}`} size="sm" label="Chọn" onPress={() => { void pickArea(a()); }} />
+                              </If>
                             </View>
                           )}
                         </List>
@@ -243,7 +263,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
           </View>
         </If>
 
-        <View class="flex-row justify-end"><Button testID="area-close" label="Đóng" onPress={props.onClose} /></View>
+        <View class="flex-row justify-end"><Button testID="area-close" label={props.multi ? `Xong (${(props.selected ?? []).length})` : "Đóng"} onPress={props.onClose} /></View>
       </View>
     </Modal>
   );
