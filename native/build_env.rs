@@ -44,17 +44,28 @@ pub fn resolve(env: Option<String>, dotenv: Option<&str>, key: &str) -> Option<S
 /// Why `VITE_SUPABASE_ANON_KEY` is not an anon key. No variant carries the key or any part of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyIssue {
-    /// Not three dot-separated JWT parts, or the payload is not base64url JSON with a string `role`.
+    /// Neither an `sb_publishable_` key nor a JWT: not three dot-separated parts, or the payload is not
+    /// base64url JSON with a string `role`.
     NotAJwt,
-    /// A well-formed JWT whose `role` claim is not `anon` (for example the `service_role` key).
+    /// A key that is not public: an `sb_secret_` key, or a JWT whose `role` claim is not `anon`
+    /// (for example the `service_role` key).
     WrongRole,
 }
 
-/// Reads the payload of a JWT (base64url, no signature check: the build only needs to know the role)
-/// and accepts it only when `role` is `anon`. Whatever is wrong, the result never echoes the key.
+/// Accepts the two public key shapes Supabase issues: a JWT whose `role` is `anon` (payload read as
+/// base64url, no signature check: the build only needs the role) or a new-style `sb_publishable_` key.
+/// An `sb_secret_` key and a JWT with any other role are refused as the wrong role. Whatever is wrong,
+/// the result never echoes the key.
 pub fn check_anon_key(key: &str) -> Result<(), KeyIssue> {
     use base64::Engine as _;
-    let mut parts = key.trim().split('.');
+    let key = key.trim();
+    if key.starts_with("sb_secret_") {
+        return Err(KeyIssue::WrongRole);
+    }
+    if key.starts_with("sb_publishable_") {
+        return Ok(());
+    }
+    let mut parts = key.split('.');
     let (Some(head), Some(payload), Some(sig), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
@@ -99,10 +110,10 @@ pub fn problems(url: Option<&str>, anon_key: Option<&str>) -> Vec<&'static str> 
         Some(k) => match check_anon_key(k) {
             Ok(()) => {}
             Err(KeyIssue::NotAJwt) => {
-                out.push("VITE_SUPABASE_ANON_KEY is not a JWT with a readable role claim")
+                out.push("VITE_SUPABASE_ANON_KEY is neither an sb_publishable_ key nor a JWT with a readable role claim")
             }
             Err(KeyIssue::WrongRole) => {
-                out.push("VITE_SUPABASE_ANON_KEY is not an anon key (its role claim is not anon)")
+                out.push("VITE_SUPABASE_ANON_KEY is not a public key (a secret key, or a JWT whose role claim is not anon)")
             }
         },
     }
@@ -145,6 +156,34 @@ mod tests {
         assert_eq!(
             check_anon_key(&format!("{}.{}==.{}", parts[0], parts[1], parts[2])),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn a_publishable_key_is_accepted_and_a_secret_key_is_refused() {
+        assert_eq!(check_anon_key("sb_publishable_fake0123456789"), Ok(()));
+        assert_eq!(check_anon_key("  sb_publishable_fake0123456789\n"), Ok(()));
+        assert_eq!(
+            check_anon_key("sb_secret_fake0123456789"),
+            Err(KeyIssue::WrongRole)
+        );
+        assert!(
+            problems(
+                Some("https://p.supabase.co"),
+                Some("sb_publishable_fake0123456789")
+            )
+            .is_empty()
+        );
+        let p = problems(
+            Some("https://p.supabase.co"),
+            Some("sb_secret_fake0123456789"),
+        );
+        assert_eq!(p.len(), 1);
+        assert!(p.iter().all(|m| !m.contains("fake0123456789")));
+        // a lookalike that only contains the prefix later on is not a publishable key
+        assert_eq!(
+            check_anon_key("xsb_publishable_fake"),
+            Err(KeyIssue::NotAJwt)
         );
     }
 
@@ -193,7 +232,7 @@ mod tests {
             "plain-secret-text",
             "one.two",
             "a.b.c.d",
-            "sb_secret_fake",
+            "sb_other_fake",
         ] {
             assert_eq!(check_anon_key(bad), Err(KeyIssue::NotAJwt), "{bad}");
         }

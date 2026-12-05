@@ -38,16 +38,16 @@ fn main() {
     let [url, anon_key] = &values;
     let problems = build_env::problems(url.as_deref(), anon_key.as_deref());
 
-    // A key whose role is not `anon` (the service_role key, say) must never be compiled into a binary:
+    // A key that is not public (an `sb_secret_` key, or a JWT whose role is not `anon`, the service_role key say) must never be compiled into a binary:
     // this stops debug and `RUSTSALE_DEV_BUILD=1` builds too. Names only, never the key (issue #103).
     if anon_key.as_deref().map(build_env::check_anon_key)
         == Some(Err(build_env::KeyIssue::WrongRole))
     {
         eprintln!(
-            "error: build stopped: VITE_SUPABASE_ANON_KEY is not an anon key (its role claim is not anon)"
+            "error: build stopped: VITE_SUPABASE_ANON_KEY is not a public key (a secret key, or a JWT whose role claim is not anon)"
         );
         eprintln!(
-            "  Use the project's anon (public) key in VITE_SUPABASE_ANON_KEY; never the service_role key."
+            "  Use the project's anon (JWT) or publishable (sb_publishable_) key in VITE_SUPABASE_ANON_KEY; never a service_role or sb_secret_ key."
         );
         std::process::exit(1);
     }
