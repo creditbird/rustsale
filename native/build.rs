@@ -2,7 +2,8 @@
 //! - turns the demo exports on when RUSTSALE_DEMO=1 is set while building (tests and screenshots only);
 //! - hands `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` to the crate from the environment or an
 //!   uncommitted `.env` (repo root or `native/`); nothing is read at run time and nothing is committed;
-//! - stops any build whose `VITE_SUPABASE_ANON_KEY` is a JWT with a role other than `anon` (issue #103);
+//! - stops any build whose `VITE_SUPABASE_ANON_KEY` is a secret key (`sb_secret_`) or a JWT with a role
+//!   other than `anon` (issues #103, #116), and only embeds `VITE_SUPABASE_ANON_KEY` after validation;
 //! - stops a release-profile build (what `nsh package` makes) that has no usable Supabase settings, so no
 //!   package ships that cannot log in (issue #88). `RUSTSALE_DEV_BUILD=1` lets such a build through on
 //!   purpose (a demo artifact); `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated.
@@ -10,10 +11,8 @@
 #[path = "build_env.rs"]
 mod build_env;
 
-const SETTINGS: [(&str, &str); 2] = [
-    ("VITE_SUPABASE_URL", "RUSTSALE_BUILD_SUPABASE_URL"),
-    ("VITE_SUPABASE_ANON_KEY", "RUSTSALE_BUILD_SUPABASE_ANON_KEY"),
-];
+const URL_ENV: (&str, &str) = ("VITE_SUPABASE_URL", "RUSTSALE_BUILD_SUPABASE_URL");
+const ANON_KEY_ENV: (&str, &str) = ("VITE_SUPABASE_ANON_KEY", "RUSTSALE_BUILD_SUPABASE_ANON_KEY");
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(rustsale_demo)");
@@ -31,15 +30,21 @@ fn main() {
         .collect::<Vec<_>>()
         .join("\n");
     println!("cargo:rerun-if-env-changed=RUSTSALE_DEV_BUILD");
-    let values = SETTINGS.map(|(key, _)| {
-        println!("cargo:rerun-if-env-changed={key}");
-        build_env::resolve(std::env::var(key).ok(), Some(&dotenv), key)
-    });
-    let [url, anon_key] = &values;
+
+    let (url_key, url_out) = URL_ENV;
+    let (anon_key_name, anon_key_out) = ANON_KEY_ENV;
+    println!("cargo:rerun-if-env-changed={url_key}");
+    println!("cargo:rerun-if-env-changed={anon_key_name}");
+    let url = build_env::resolve(std::env::var(url_key).ok(), Some(&dotenv), url_key);
+    let anon_key = build_env::resolve(
+        std::env::var(anon_key_name).ok(),
+        Some(&dotenv),
+        anon_key_name,
+    );
     let problems = build_env::problems(url.as_deref(), anon_key.as_deref());
 
     // A key that is not public (an `sb_secret_` key, or a JWT whose role is not `anon`, the service_role key say) must never be compiled into a binary:
-    // this stops debug and `RUSTSALE_DEV_BUILD=1` builds too. Names only, never the key (issue #103).
+    // this stops debug and `RUSTSALE_DEV_BUILD=1` builds too. Names only, never the key (issues #103, #116).
     if anon_key.as_deref().map(build_env::check_anon_key)
         == Some(Err(build_env::KeyIssue::WrongRole))
     {
@@ -76,11 +81,13 @@ fn main() {
         }
     }
 
-    for ((_, out), value) in SETTINGS.iter().zip(values) {
-        // A newline would end the directive early, so such a value is dropped, not truncated
-        // (a release build has already stopped on it above).
-        if let Some(value) = value.filter(|v| !v.contains(['\n', '\r'])) {
-            println!("cargo:rustc-env={out}={value}");
-        }
+    // A newline would end the directive early, so such a value is dropped, not truncated
+    // (a release build has already stopped on it above).
+    if let Some(value) = url.as_deref().filter(|v| !v.contains(['\n', '\r'])) {
+        println!("cargo:rustc-env={url_out}={value}");
+    }
+    // Only embed VITE_SUPABASE_ANON_KEY after it passes validation (issue #116).
+    if let Some(value) = build_env::embeddable_anon_key(anon_key.as_deref()) {
+        println!("cargo:rustc-env={anon_key_out}={value}");
     }
 }

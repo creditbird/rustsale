@@ -1,6 +1,30 @@
 //! Reads build-time settings (`VITE_SUPABASE_*`) from the environment or a `.env` file that is never committed.
 //! Shared by `build.rs` and, for its tests, by the library (`#[path]`), so the parsing has one copy.
 
+/// Strips surrounding single or double quotes and an inline `# ...` comment from a dotenv-style value.
+fn strip_quotes_and_comment(raw: &str) -> &str {
+    let value = raw.trim();
+    for quote in ['"', '\''] {
+        if let Some(rest) = value.strip_prefix(quote)
+            && let Some((inner, after)) = rest.split_once(quote)
+        {
+            let trailing = after.trim_start();
+            if trailing.is_empty() || trailing.starts_with('#') {
+                return inner;
+            }
+        }
+    }
+    if value.starts_with('#') {
+        return "";
+    }
+    for (idx, ch) in value.char_indices() {
+        if ch == '#' && value[..idx].ends_with(char::is_whitespace) {
+            return value[..idx].trim_end();
+        }
+    }
+    value
+}
+
 /// A value of `.env` syntax: `KEY=value`, optional `export `, optional single or double quotes, `#` comments.
 pub fn parse_dotenv(text: &str, key: &str) -> Option<String> {
     text.lines().find_map(|line| {
@@ -13,13 +37,7 @@ pub fn parse_dotenv(text: &str, key: &str) -> Option<String> {
         if name.trim() != key {
             return None;
         }
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .unwrap_or(value);
-        Some(value.to_owned())
+        Some(strip_quotes_and_comment(value).to_owned())
     })
 }
 
@@ -52,20 +70,10 @@ pub enum KeyIssue {
     WrongRole,
 }
 
-/// Accepts the two public key shapes Supabase issues: a JWT whose `role` is `anon` (payload read as
-/// base64url, no signature check: the build only needs the role) or a new-style `sb_publishable_` key.
-/// An `sb_secret_` key and a JWT with any other role are refused as the wrong role. Whatever is wrong,
-/// the result never echoes the key.
-pub fn check_anon_key(key: &str) -> Result<(), KeyIssue> {
+/// Decodes a 3-part JWT's payload and checks its string `role` claim.
+fn check_jwt_role(token: &str) -> Result<(), KeyIssue> {
     use base64::Engine as _;
-    let key = key.trim();
-    if key.starts_with("sb_secret_") {
-        return Err(KeyIssue::WrongRole);
-    }
-    if key.starts_with("sb_publishable_") {
-        return Ok(());
-    }
-    let mut parts = key.split('.');
+    let mut parts = token.split('.');
     let (Some(head), Some(payload), Some(sig), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
@@ -84,6 +92,50 @@ pub fn check_anon_key(key: &str) -> Result<(), KeyIssue> {
         Some(_) => Err(KeyIssue::WrongRole),
         None => Err(KeyIssue::NotAJwt),
     }
+}
+
+/// Accepts the two public key shapes Supabase issues: a JWT whose `role` is `anon` (payload read as
+/// base64url, no signature check: the build only needs the role) or a new-style `sb_publishable_` key.
+/// Any value containing `sb_secret_` (including quoted or commented forms) and any JWT with a role
+/// other than `anon` are refused as the wrong role. Whatever is wrong, the result never echoes the key.
+pub fn check_anon_key(key: &str) -> Result<(), KeyIssue> {
+    let trimmed = key.trim();
+    let cleaned = strip_quotes_and_comment(trimmed);
+    if trimmed.contains("sb_secret_") || cleaned.contains("sb_secret_") {
+        return Err(KeyIssue::WrongRole);
+    }
+    // If quotes or an inline comment wrapped a non-anon JWT (e.g. passed directly in an env var),
+    // still report `WrongRole` so every build mode stops. A quoted/commented public key in an env
+    // var is refused as `NotAJwt` so literal quotes or comments are never compiled into the binary.
+    if cleaned != trimmed {
+        return match check_jwt_role(cleaned) {
+            Err(KeyIssue::WrongRole) => Err(KeyIssue::WrongRole),
+            _ => Err(KeyIssue::NotAJwt),
+        };
+    }
+    if trimmed.starts_with("sb_publishable_") {
+        if trimmed.contains(char::is_whitespace) || trimmed.contains(['"', '\'', '#']) {
+            return Err(KeyIssue::NotAJwt);
+        }
+        return Ok(());
+    }
+    if trimmed.contains(char::is_whitespace) || trimmed.contains(['"', '\'', '#']) {
+        return match check_jwt_role(trimmed) {
+            Err(KeyIssue::WrongRole) => Err(KeyIssue::WrongRole),
+            _ => Err(KeyIssue::NotAJwt),
+        };
+    }
+    check_jwt_role(trimmed)
+}
+
+/// Returns `anon_key` only when it is single-line and passes [`check_anon_key`].
+/// `build.rs` emits `RUSTSALE_BUILD_SUPABASE_ANON_KEY` only from this helper so an
+/// unvalidated or non-public key is never compiled into a binary.
+pub fn embeddable_anon_key(anon_key: Option<&str>) -> Option<&str> {
+    anon_key
+        .filter(|v| !v.contains(['\n', '\r']))
+        .filter(|v| check_anon_key(v).is_ok())
+        .map(str::trim)
 }
 
 /// What is wrong with the resolved Supabase settings, by name only (a value is never part of the text).
@@ -188,6 +240,105 @@ mod tests {
     }
 
     #[test]
+    fn quoted_and_commented_secret_keys_are_refused() {
+        // 100% synthetic fake values — never real keys.
+        let fake_secret = "sb_secret_fake_guard_test_0001";
+        let env_cases = [
+            format!("\"{fake_secret}\""),
+            format!("'{fake_secret}'"),
+            format!("\"{fake_secret}\" # new key"),
+            format!("'{fake_secret}' # new key"),
+            format!("  {fake_secret} # inline comment"),
+            format!("sb_publishable_fake # {fake_secret}"),
+            format!("prefix_{fake_secret}"),
+        ];
+        for raw in &env_cases {
+            assert_eq!(check_anon_key(raw), Err(KeyIssue::WrongRole), "{raw}");
+            assert_eq!(embeddable_anon_key(Some(raw)), None, "{raw}");
+            let p = problems(Some("https://p.supabase.co"), Some(raw));
+            assert_eq!(p.len(), 1, "{raw}");
+            assert!(p.iter().all(|m| !m.contains("fake_guard_test_0001")));
+        }
+
+        let dotenv_cases = [
+            format!("VITE_SUPABASE_ANON_KEY=\"{fake_secret}\" # new key\n"),
+            format!("VITE_SUPABASE_ANON_KEY='{fake_secret}' # new key\n"),
+            format!("VITE_SUPABASE_ANON_KEY={fake_secret} # new key\n"),
+            format!("export VITE_SUPABASE_ANON_KEY=\"{fake_secret}\" # new key\n"),
+            format!("VITE_SUPABASE_ANON_KEY=\"  {fake_secret}  \" # padded\n"),
+        ];
+        for file in &dotenv_cases {
+            let resolved = resolve(None, Some(file), "VITE_SUPABASE_ANON_KEY");
+            assert_eq!(
+                resolved.as_deref().map(check_anon_key),
+                Some(Err(KeyIssue::WrongRole)),
+                "{file}"
+            );
+            assert_eq!(embeddable_anon_key(resolved.as_deref()), None, "{file}");
+        }
+
+        let service_jwt = fake_jwt(r#"{"role":"service_role"}"#);
+        for raw in [
+            format!("\"{service_jwt}\" # prod.v2"),
+            format!("'{service_jwt}' # prod.v2"),
+            format!("{service_jwt} # prod.v2"),
+            format!("\"{service_jwt}"),
+        ] {
+            assert_eq!(check_anon_key(&raw), Err(KeyIssue::WrongRole), "{raw}");
+            assert_eq!(embeddable_anon_key(Some(&raw)), None, "{raw}");
+            let p = problems(Some("https://p.supabase.co"), Some(&raw));
+            assert_eq!(p.len(), 1, "{raw}");
+            assert!(p.iter().all(|m| !m.contains("service_role")));
+            assert!(
+                p.iter()
+                    .all(|m| service_jwt.split('.').all(|part| !m.contains(part)))
+            );
+        }
+    }
+
+    #[test]
+    fn only_validated_keys_are_embeddable() {
+        let anon_jwt = fake_jwt(r#"{"role":"anon"}"#);
+        let service_jwt = fake_jwt(r#"{"role":"service_role"}"#);
+
+        assert_eq!(embeddable_anon_key(None), None);
+        assert_eq!(
+            embeddable_anon_key(Some(&anon_jwt)),
+            Some(anon_jwt.as_str())
+        );
+        assert_eq!(
+            embeddable_anon_key(Some("sb_publishable_fake0123456789")),
+            Some("sb_publishable_fake0123456789")
+        );
+        assert_eq!(
+            embeddable_anon_key(Some("  sb_publishable_fake0123456789  ")),
+            Some("sb_publishable_fake0123456789")
+        );
+        // Line breaks, unclassifiable garbage, non-public keys, or literal quotes/comments in env vars
+        // are never embedded into the binary.
+        for rejected in [
+            "sb_publishable_fake0123456789\n".to_owned(),
+            "sb_secret_fake0123456789".to_owned(),
+            "\"sb_secret_fake0123456789\" # comment".to_owned(),
+            service_jwt,
+            "plain-unclassifiable-garbage".to_owned(),
+            "\"sb_publishable_fake0123456789\"".to_owned(),
+            "sb_publishable_fake0123456789 # comment".to_owned(),
+            format!("\"{anon_jwt}\" # comment"),
+        ] {
+            assert_eq!(embeddable_anon_key(Some(&rejected)), None, "{rejected}");
+        }
+
+        // Quoted + commented public keys in `.env` are stripped cleanly by `parse_dotenv` and embed cleanly.
+        let dotenv = "VITE_SUPABASE_ANON_KEY=\"sb_publishable_fake0123456789\" # prod\n";
+        let resolved = resolve(None, Some(dotenv), "VITE_SUPABASE_ANON_KEY");
+        assert_eq!(
+            embeddable_anon_key(resolved.as_deref()),
+            Some("sb_publishable_fake0123456789")
+        );
+    }
+
+    #[test]
     fn a_service_role_jwt_is_refused_as_the_wrong_role() {
         let key = fake_jwt(r#"{"role":"service_role"}"#);
         assert_eq!(check_anon_key(&key), Err(KeyIssue::WrongRole));
@@ -243,13 +394,29 @@ mod tests {
 
     #[test]
     fn dotenv_values_are_read_with_quotes_and_comments() {
-        let text =
-            "# c\nVITE_A=one\nexport VITE_B=\"two words\"\nVITE_C='three'\n  VITE_D = four \n";
+        let text = concat!(
+            "# c\n",
+            "VITE_A=one\n",
+            "export VITE_B=\"two words\"\n",
+            "VITE_C='three'\n",
+            "  VITE_D = four \n",
+            "VITE_F=\"quoted\" # inline comment\n",
+            "VITE_G='single' # inline comment\n",
+            "VITE_H=unquoted # inline comment\n",
+            "VITE_I=\"a # b\" # trailing comment\n",
+            "VITE_J=# only comment\n",
+        );
         assert_eq!(parse_dotenv(text, "VITE_A").as_deref(), Some("one"));
         assert_eq!(parse_dotenv(text, "VITE_B").as_deref(), Some("two words"));
         assert_eq!(parse_dotenv(text, "VITE_C").as_deref(), Some("three"));
         assert_eq!(parse_dotenv(text, "VITE_D").as_deref(), Some("four"));
         assert_eq!(parse_dotenv(text, "VITE_E"), None);
+        assert_eq!(parse_dotenv(text, "VITE_F").as_deref(), Some("quoted"));
+        assert_eq!(parse_dotenv(text, "VITE_G").as_deref(), Some("single"));
+        assert_eq!(parse_dotenv(text, "VITE_H").as_deref(), Some("unquoted"));
+        assert_eq!(parse_dotenv(text, "VITE_I").as_deref(), Some("a # b"));
+        assert_eq!(parse_dotenv(text, "VITE_J").as_deref(), Some(""));
+        assert_eq!(resolve(None, Some(text), "VITE_J"), None);
     }
 
     #[test]
