@@ -22,6 +22,7 @@ Per client, fixed 1-minute window: 60 requests, 10 sends. Over budget → `429` 
 | GET | `/api/conversations/{id}/timeline[?view=compact&limit=10&before=]` | timeline | compact: `{items:[{id,dir,text,at,att?,atts?,st?}],next}`, oldest first, limit ≤ 50, `before` = `next`. Full view: limit ≤ 100, `before` = JSON cursor |
 | GET | `/api/attachments/{id}` | timeline | raw bytes of one **image** attachment, `Content-Type` = detected image MIME; limit 8 MiB. Errors: see below |
 | POST | `/api/conversations/{id}/read` | read | `{rowsMarked}` |
+| POST | `/api/conversations/{id}/images` | send | body `{paths:[…1..20], caption?}`; see "Sending images". `201` + `{ok, ids, status:"queued"}` |
 | POST | `/api/conversations/{id}/messages` | send | body `{text, channelAccountId?, replyToMessageId?}`; text 1..2000 chars; account inferred if omitted, mismatch → 400. `201` + message |
 
 `att` (legacy) lists attachment kinds, e.g. `["image"]`. `atts` lists the same attachments as `[{id,kind,mime?}]`; `id` is the `attachment_id` for `read_attachment`. Neither exposes provider URLs.
@@ -39,6 +40,7 @@ Tool failures come back as `result.isError: true` with text `{"code","message"}`
 | `read_timeline` | `id, limit?, before?` | timeline | same as compact timeline |
 | `mark_read` | `id` | read | `{ok, marked}` |
 | `send_message` | `id, text, replyTo?` | send | `{ok, id, status:"queued"}` |
+| `send_image` | `id, paths (1..20), caption?` | send | `{ok, ids, status:"queued"}`; counts as a send (10/min) |
 | `read_attachment` | `attachment_id` | timeline | MCP image block `{"type":"image","data":<base64>,"mimeType":"image/jpeg"}`; same limits as REST. Counts against the timeline budget |
 
 ### `read_attachment` / `GET /api/attachments/{id}` errors
@@ -51,6 +53,24 @@ Bytes come from the stored local file, else the provider URL (http/https, public
 | `LINK_EXPIRED` | 410 | provider answered 401/403/404/410 — ask the customer to resend |
 | `DOWNLOAD_FAILED` | 502 | network error, provider 5xx, no usable source, not an image, private host |
 | `TOO_LARGE` | 413 | declared or actual size > 8 MiB |
+
+## Sending images (`send_image` / `POST /api/conversations/{id}/images`)
+Queues local image files exactly like the app: each file is copied into the staging spool, then queued in the same outbox on the conversation's own channel (Zalo, …). The optional `caption` (≤ 2000 chars) is queued first as its own text message; each image is one message. `ids` lists the queued messages in order. Nothing is queued if any file is rejected. Needs the `send` scope.
+
+Rules, checked before anything is queued:
+- `paths`: 1–20 absolute paths. No `..`, no symlink (file or any directory below the allowed root).
+- Only files inside the allowed directories. Default: `/home/arch/creditbird/Agency/kh`, `/home/arch/.openmausbot/task-workspaces`. Override with `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list, `:` on Linux/macOS, absolute, no `..`). A set-but-empty value rejects every path.
+- Only jpg, png, webp, decided by file content (not the extension) and a header parse; max 10 MiB per image.
+- Errors name the index (`paths[2]`), never the path.
+
+| `code` | HTTP | When |
+|---|---|---|
+| `bad_request` | 400 | no/too many paths, relative path, `..`, not a regular file, bad caption |
+| `PATH_NOT_ALLOWED` | 403 | outside the allowed directories, or a symlink |
+| `FILE_NOT_FOUND` | 404 | no such file (inside an allowed directory) |
+| `not_found` | 404 | unknown conversation |
+| `TOO_LARGE` | 413 | image > 10 MiB |
+| `UNSUPPORTED_IMAGE` | 415 | content is not a jpg, png or webp image |
 
 ## Zalo webhook payload
 Besides the text fields, each POST carries `attachments: [{messageId, attachmentId, kind}]` for every message of the batch (empty when none). Pass `attachmentId` to `read_attachment`. No provider URL is ever included.

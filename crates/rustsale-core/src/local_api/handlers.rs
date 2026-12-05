@@ -14,6 +14,7 @@ use super::clients::ClientStore;
 use super::error::{ApiError, ApiResult};
 use super::intake;
 use super::rate_limit::RateLimiter;
+use super::send_image::{self, ImageRoots, SendImageView};
 use crate::conversation::commands::ConversationState;
 use crate::conversation::types::TimelineCursor;
 
@@ -26,6 +27,7 @@ pub struct ApiState {
     pub clients: Arc<ClientStore>,
     pub limiter: Arc<RateLimiter>,
     pub media: Arc<MediaFetcher>,
+    pub image_roots: Arc<ImageRoots>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,6 +121,45 @@ pub async fn send_message(
         body.reply_to_message_id,
     )?;
     Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendImageBody {
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+}
+
+pub async fn send_image(
+    State(state): State<ApiState>,
+    Path(conversation_id): Path<i64>,
+    Json(body): Json<SendImageBody>,
+) -> ApiResult<Response> {
+    let view = queue_images(&state, conversation_id, body.paths, body.caption).await?;
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+/// Shared by REST and MCP.
+pub async fn queue_images(
+    state: &ApiState,
+    conversation_id: i64,
+    paths: Vec<String>,
+    caption: Option<String>,
+) -> ApiResult<SendImageView> {
+    let messages = send_image::send_images(
+        &state.conversation,
+        &state.image_roots,
+        conversation_id,
+        paths,
+        caption,
+    )
+    .await?;
+    Ok(SendImageView {
+        ok: true,
+        ids: messages.iter().map(|m| m.id).collect(),
+        status: "queued",
+    })
 }
 
 /// Raw bytes of one image attachment (same scope and limits as the timeline).

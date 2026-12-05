@@ -481,12 +481,13 @@ impl ConversationRepository {
         Ok(results)
     }
 
+    /// Bytes still waiting to be claimed. `claimed` rows belong to the outbox and are not counted.
     pub fn active_spool_bytes(&self) -> Result<u64> {
         let conn = open_db_connection(&self.db_path)?;
         let bytes: i64 = conn.query_row(
             "SELECT COALESCE(SUM(file_size_bytes), 0)
              FROM conversation_staged_attachments
-             WHERE status IN ('staged', 'claimed')",
+             WHERE status = 'staged'",
             [],
             |r| r.get(0),
         )?;
@@ -3671,13 +3672,47 @@ impl ConversationRepository {
         request: &SendConversationBatchRequest,
         now: &str,
     ) -> Result<SendConversationBatchResult, ConversationError> {
+        let mut results = self.enqueue_outbound_batches(std::slice::from_ref(request), now)?;
+        results.pop().ok_or_else(|| {
+            ConversationError::new(
+                ConversationErrorCode::ProviderFailure,
+                "enqueue produced no batch result",
+            )
+        })
+    }
+
+    /// Enqueues every batch in one `BEGIN IMMEDIATE` transaction: all of them are queued, or none.
+    ///
+    /// `IMMEDIATE` takes the write lock up front, so `busy_timeout` makes concurrent writers wait
+    /// instead of failing with `SQLITE_BUSY` when a deferred read lock is upgraded.
+    pub fn enqueue_outbound_batches(
+        &self,
+        requests: &[SendConversationBatchRequest],
+        now: &str,
+    ) -> Result<Vec<SendConversationBatchResult>, ConversationError> {
         let mut conn = open_db_connection(&self.db_path).map_err(|e| {
             ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
         })?;
-        let tx = conn.transaction().map_err(|e| {
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| {
+                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
+            })?;
+        let mut results = Vec::with_capacity(requests.len());
+        for request in requests {
+            results.push(Self::enqueue_outbound_batch_in_tx(&tx, request, now)?);
+        }
+        tx.commit().map_err(|e| {
             ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
         })?;
+        Ok(results)
+    }
 
+    fn enqueue_outbound_batch_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        request: &SendConversationBatchRequest,
+        now: &str,
+    ) -> Result<SendConversationBatchResult, ConversationError> {
         let (channel_account_id, kind): (i64, String) = tx
             .query_row(
                 "SELECT channel_account_id, kind FROM channel_conversations WHERE id = ?1",
@@ -3783,9 +3818,6 @@ impl ConversationRepository {
                 })?);
             }
             drop(stmt);
-            tx.commit().map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?;
 
             return Ok(SendConversationBatchResult {
                 batch_id,
@@ -4015,7 +4047,7 @@ impl ConversationRepository {
                         .collect();
 
                     Self::save_message_mentions_tx(
-                        &tx,
+                        tx,
                         message_id,
                         "zalo",
                         &normalized_mentions,
@@ -4111,7 +4143,7 @@ impl ConversationRepository {
             messages.push(msg);
         }
 
-        crate::conversation::projection::hydrate_messages(&tx, &mut messages).map_err(|e| {
+        crate::conversation::projection::hydrate_messages(tx, &mut messages).map_err(|e| {
             ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
         })?;
 
@@ -4145,18 +4177,17 @@ impl ConversationRepository {
         let mut delta_events = Vec::new();
         for msg in &messages {
             let delta =
-                Self::record_message_delta_tx(&tx, msg.conversation_id, lead_id, channel, msg.id)
+                Self::record_message_delta_tx(tx, msg.conversation_id, lead_id, channel, msg.id)
                     .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
+                        ConversationError::new(
+                            ConversationErrorCode::ProviderFailure,
+                            e.to_string(),
+                        )
+                    })?;
             if let Some(d) = delta {
                 delta_events.push(d);
             }
         }
-
-        tx.commit().map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
 
         Ok(SendConversationBatchResult {
             batch_id,

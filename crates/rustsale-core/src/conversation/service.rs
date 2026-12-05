@@ -834,6 +834,26 @@ impl ConversationService {
         Ok(())
     }
 
+    /// Queues several batches atomically (all or none), then publishes the events.
+    pub fn enqueue_batches(
+        &self,
+        requests: &[super::types::SendConversationBatchRequest],
+    ) -> Result<Vec<super::types::SendConversationBatchResult>, super::error::ConversationError>
+    {
+        let now = crate::conversation::types::utc_now();
+        let results = self.repository.enqueue_outbound_batches(requests, &now)?;
+        for res in &results {
+            for msg in &res.messages {
+                let _ = self
+                    .publish_message_invalidation(msg.id, ConversationInvalidationReason::Message);
+            }
+            for delta in &res.delta_events {
+                self.events.publish_delta(delta.clone());
+            }
+        }
+        Ok(results)
+    }
+
     pub fn enqueue_message(
         &self,
         request: &super::types::SendConversationMessageRequest,
