@@ -152,7 +152,7 @@ picks 0.1.19, and 0.1.19 defines its own `FillOptions` without lyon's `FillOptio
 `nsh-platform-gpui` calls at `render.rs:466` (E0599). 0.1.17 still re-exports lyon's `FillOptions`.
 
 Fix: `native/Cargo.toml` requires `gpui-fast` and `gpui-fast-platform` as `=0.1.17` under `[target.'cfg(any())'.dependencies]`.
-nsh writes the GPUI host's own workspace and lockfile under `native/.nsh/rust/gpui` and resolves it from the app's
+nsh writes the GPUI host's own workspace and lockfile under `app/.nsh/rust/gpui` and resolves it from the app's
 requirements (not from `native/Cargo.lock`); `cfg(any())` is false on every target, so the two crates are resolved but
 never compiled or linked into the app. Checked: the host builds (9 min cold), connects and draws its first frame.
 
@@ -160,9 +160,9 @@ Update (#102, 05/12): the 0.1.17 pin was removed in #86 (NSH 0.8.1 asks for `gpu
 picks `gpui-fast-macros 0.1.20`, which uses the unstable `trim_prefix_suffix` library feature and fails on Rust stable
 (E0658). The pin is back, this time as the whole `gpui-fast*` group at `=0.1.19` (`gpui-fast`, `-platform`, `-macros`,
 `-scheduler`; the four move together, so pinning one alone makes the others fail to resolve), in the same
-`[target.'cfg(any())'.dependencies]` table. Checked: a fresh resolution of `native/.nsh/rust/gpui` gives all 10
+`[target.'cfg(any())'.dependencies]` table. Checked: a fresh resolution of `app/.nsh/rust/gpui` gives all 10
 `gpui-fast*` packages at 0.1.19. To drop the pin: delete that table once a `gpui-fast` release builds on stable, then
-delete `native/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.
+delete `app/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.
 
 ## 4f. Gói Linux v3 trên desktop thật (RS #59, 05/12/2026)
 

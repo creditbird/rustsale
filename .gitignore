@@ -55,6 +55,8 @@ anvien-launcher/logs/
 
 # NSH v3 app
 /app/.nsh/
+/app/shots/out
+/app/shots/_run.test.tsx
 /native/target/
 /bench/.nsh/
 
