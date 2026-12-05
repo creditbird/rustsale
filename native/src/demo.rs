@@ -107,6 +107,12 @@ impl Demo {
         crate::host::deliver_event(&name, &payload);
     }
 
+    /// The system temp folder (`TMPDIR`), resolved: where `Demo.prepare` accepts a folder, so a
+    /// screenshot run seeds under the same temp folder whatever `TMPDIR` is.
+    pub async fn temp_dir() -> Result<String, JsError> {
+        Ok(resolved_temp()?.to_string_lossy().into_owned())
+    }
+
     /// Makes `dir` (a new or empty folder under the system temp folder) a demo sandbox. Call it before
     /// `Host.start(dir)`. Refuses any path that names the app's own data folder (`com.rustsale.crm*`).
     pub async fn prepare(dir: String) -> Result<(), JsError> {

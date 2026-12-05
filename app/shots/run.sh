@@ -1,54 +1,48 @@
 #!/usr/bin/env bash
-# Screenshot rig (nsh 0.8.1): all screens and dialogs, light/dark, 1280x800 and 960x600, demo data only.
-#   cd app && shots/run.sh /path/to/out [sizes]      (wrap it in `heavy-job` + `timeout`: the first run builds the GPUI host)
-#   sizes defaults to "1280x800 960x600"; SCHEMES (default "light dark") and PARTS (default "screens-a screens-b dialogs")
-#   narrow the matrix, e.g. SCHEMES=light PARTS="screens-a screens-b" shots/run.sh /tmp/before 1280x800
-# Needs a display (DISPLAY set) for the GPUI window; the window stays in the background.
-# `nsh test <entry>` ends a step script after 30 s, so each scheme x size runs as three short parts.
-# ShotsApp seeds a data folder under /tmp, and Demo refuses one outside the temp folder: TMPDIR must be /tmp.
-# The GPUI test window opens phone-sized (390x844) and `setViewport` does not resize it on X11, so while a part runs
-# a watcher resizes the new window with `xdotool windowsize`. Without xdotool the shots stay 390x844.
+# Screenshot rig (nsh 0.8.1, GPUI): all 15 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
+# 1280x800 and 960x600, demo data only.
+#   cd app && heavy-job <bot> "<ticket>" -- timeout 2400 shots/run.sh /path/to/out
+# Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600") and ONLY (comma list of screen ids, e.g. "dashboard,leads":
+# only those screens, no dialogs or focus shots).
+# How it works:
+#   * Shots.test.tsx opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
+#     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
+#   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
+#     window never touches the desktop; without it the run uses the current DISPLAY.
+#   * The demo data folder is seeded under TMPDIR (ShotsApp asks the host for it), and every `nsh test` is wrapped in `timeout`.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-out="${1:-/tmp/rustsale-shots}"
-sizes="${2:-1280x800 960x600}"
-mkdir -p "$out"
-export TMPDIR=/tmp RUSTSALE_DEMO=1
-
-watch_resize() { # $1 width, $2 height: resize any phone-sized window until killed
-  command -v xdotool >/dev/null 2>&1 || return 0
-  while :; do
-    for id in $(xdotool search --onlyvisible --name '.' 2>/dev/null); do
-      eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null)"
-      if [ "${WIDTH:-0}" = 390 ] && [ "${HEIGHT:-0}" = 844 ]; then
-        xdotool windowsize "$id" "$1" "$2" 2>/dev/null && echo "resized window $id to $1x$2" >>"$out/resize.log"
-      fi
-    done
-    sleep 0.25
-  done
-}
+if [ -z "${RS_SHOTS_XVFB:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+  RS_SHOTS_XVFB=1 exec xvfb-run -a -s "-screen 0 1920x1080x24" "$0" "$@"
+fi
+out="$(mkdir -p "${1:-/tmp/rustsale-shots}" && cd "${1:-/tmp/rustsale-shots}" && pwd)"
+sizes="${SIZES:-1280x800 960x600}"
+schemes="${SCHEMES:-light dark}"
+: "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
+: "${TMPDIR:=/tmp}"
+export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+ln -sfn "$out" shots/out # the test file writes to shots/out
+trap 'rm -f shots/out' EXIT
+unset WAYLAND_DISPLAY
 
 fail=0
-for scheme in ${SCHEMES:-light dark}; do
+for scheme in $schemes; do
   for size in $sizes; do
-    for part in ${PARTS:-screens-a screens-b dialogs}; do
-      echo "== $scheme $size $part"
-      watch_resize "${size%x*}" "${size#*x}" & watcher=$!
-      sed -e "s#__OUT__#${out}#" -e "s#__SCHEME__#${scheme}#" -e "s#__W__#${size%x*}#" \
-          -e "s#__H__#${size#*x}#" -e "s#__PART__#${part}#" shots/steps.js \
-        | nsh test shots/ShotsApp.tsx --target gpui || fail=1
-      kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
-    done
+    echo "== $scheme $size"
+    timeout 2400 nsh test shots/Shots.test.tsx --target gpui --filter "shots $scheme $size" || fail=1
   done
 done
-# Report the pixel size of every shot (a mismatch with the size in its name means the resize did not take).
+
+# Report the pixel size of every shot against the size in its name (a mismatch means the viewport did not take).
 python3 -I - "$out" <<'PY'
 import glob, os, re, struct, sys
 bad = 0
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.png"))):
+    if os.path.basename(f).startswith("."):
+        continue
     w, h = struct.unpack(">II", open(f, "rb").read(24)[16:24])
-    m = re.search(r"-(\d+)\.png$", f)
-    ok = m and int(m.group(1)) == w
+    m = re.search(r"-(\d+)x(\d+)\.png$", f)
+    ok = bool(m) and (int(m.group(1)), int(m.group(2))) == (w, h)
     bad += 0 if ok else 1
     print(("ok   " if ok else "SIZE "), os.path.basename(f), f"{w}x{h}")
 print(f"size mismatches: {bad}")
