@@ -145,7 +145,7 @@ cd ../native && cargo test --release -- --include-ignored --nocapture           
 
 Ghi chú: Scraper dùng store giả (`app/stores/scraper.ts`) cho tới khi nối core của Toro. Ảnh: `docs/v3/screens/scraper-gpui-form.png`, `scraper-gtk4-release.png`. Ảnh Hội thoại có tin thật từ bản sao nên không đưa vào repo. Máy tải 25 khi chụp, chưa đo cold start lại.
 
-## 4e. GPUI host build: gpui-fast pinned to 0.1.17 (#55, 24/11)
+## 4e. GPUI host build: gpui-fast pinned (#55 to 0.1.17, #102 to 0.1.19)
 
 `nsh run --target gpui` stopped building: `nsh-platform-gpui` 0.6.1 asks for `gpui-fast ^0.1.16`, a fresh resolution
 picks 0.1.19, and 0.1.19 defines its own `FillOptions` without lyon's `FillOptions::even_odd()` that
@@ -156,8 +156,13 @@ nsh writes the GPUI host's own workspace and lockfile under `native/.nsh/rust/gp
 requirements (not from `native/Cargo.lock`); `cfg(any())` is false on every target, so the two crates are resolved but
 never compiled or linked into the app. Checked: the host builds (9 min cold), connects and draws its first frame.
 
-Historical: the pin was removed in #86 (NSH 0.8.1 asks for `gpui-fast ^0.1.19`). To drop the pin: delete that table once an `nsh-platform-gpui` release fixes the call for gpui-fast 0.1.19, then delete
-`native/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.
+Update (#102, 05/12): the 0.1.17 pin was removed in #86 (NSH 0.8.1 asks for `gpui-fast ^0.1.19`). A fresh resolution now
+picks `gpui-fast-macros 0.1.20`, which uses the unstable `trim_prefix_suffix` library feature and fails on Rust stable
+(E0658). The pin is back, this time as the whole `gpui-fast*` group at `=0.1.19` (`gpui-fast`, `-platform`, `-macros`,
+`-scheduler`; the four move together, so pinning one alone makes the others fail to resolve), in the same
+`[target.'cfg(any())'.dependencies]` table. Checked: a fresh resolution of `native/.nsh/rust/gpui` gives all 10
+`gpui-fast*` packages at 0.1.19. To drop the pin: delete that table once a `gpui-fast` release builds on stable, then
+delete `native/.nsh/rust/gpui/Cargo.lock` and run `nsh run --target gpui` again.
 
 ## 4f. Gói Linux v3 trên desktop thật (RS #59, 05/12/2026)
 
