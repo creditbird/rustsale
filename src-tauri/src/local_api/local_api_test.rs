@@ -1731,4 +1731,104 @@ mod send_image_tests {
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
         assert_eq!(body["code"], "rate_limited");
     }
+
+    fn jpeg_bytes_with_size(width: u32, height: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(width, height, image::Rgb([120, 180, 210]))
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn crc32_ieee(data: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn png_chunk(kind: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + payload.len());
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(payload);
+        let mut crc_input = Vec::with_capacity(4 + payload.len());
+        crc_input.extend_from_slice(&kind);
+        crc_input.extend_from_slice(payload);
+        out.extend_from_slice(&crc32_ieee(&crc_input).to_be_bytes());
+        out
+    }
+
+    /// Minimal valid PNG header (signature + IHDR + IDAT + IEND) for testing header-level
+    /// dimension/pixel guards without spending test time deflating hundreds of millions of pixels.
+    fn png_header_with_dimensions(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB, deflate, standard filter, no interlace
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        out.extend_from_slice(&png_chunk(*b"IHDR", &ihdr));
+        // Empty zlib stream in IDAT so `png::Decoder::read_info` stops at the first IDAT chunk.
+        out.extend_from_slice(&png_chunk(
+            *b"IDAT",
+            &[
+                0x78, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x01,
+            ],
+        ));
+        out.extend_from_slice(&png_chunk(*b"IEND", &[]));
+        out
+    }
+
+    #[tokio::test]
+    async fn jpeg_6000x4000_24mp_is_accepted() {
+        let fx = fixture();
+        let bytes = jpeg_bytes_with_size(6000, 4000);
+        assert!(
+            (bytes.len() as u64) <= MAX_IMAGE_BYTES,
+            "fixture must stay under 10 MiB cap, got {} bytes",
+            bytes.len()
+        );
+        let path = fx.write("photo-24mp.jpg", &bytes);
+        let (status, body) = fx.post(serde_json::json!({"paths": [path]})).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["ok"], true);
+        assert_eq!(fx.outbox_jobs(), 1);
+    }
+
+    #[tokio::test]
+    async fn oversize_image_dimensions_and_megapixels_return_image_too_large() {
+        let fx = fixture();
+
+        // 1. Single-axis oversize (> 16,384 px) -> 413 IMAGE_TOO_LARGE, not 415 UNSUPPORTED_IMAGE.
+        let wide = fx.write("wide.png", &png_header_with_dimensions(20_000, 100));
+        let (status, body) = fx.post(serde_json::json!({"paths": [wide]})).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["code"], "IMAGE_TOO_LARGE");
+        let msg = body["message"].as_str().unwrap_or("");
+        assert!(msg.contains("20000x100"), "unexpected message: {msg}");
+        assert!(
+            !msg.contains("only jpg, png and webp"),
+            "must not misreport format error: {msg}"
+        );
+
+        // 2. Decompression-bomb resolution (16000x16000 = 256 MP > 50 MP) -> 413 IMAGE_TOO_LARGE.
+        let bomb = fx.write("bomb.png", &png_header_with_dimensions(16_000, 16_000));
+        let (status, body) = fx.post(serde_json::json!({"paths": [bomb]})).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["code"], "IMAGE_TOO_LARGE");
+        let msg = body["message"].as_str().unwrap_or("");
+        assert!(msg.contains("50 megapixels"), "unexpected message: {msg}");
+        assert!(
+            !msg.contains("only jpg, png and webp"),
+            "must not misreport format error: {msg}"
+        );
+
+        assert_eq!(fx.outbox_jobs(), 0);
+    }
 }

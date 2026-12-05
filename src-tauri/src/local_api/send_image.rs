@@ -16,8 +16,10 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use super::error::{ApiError, ApiResult};
 use super::intake::{ensure_conversation, TEXT_MAX_CHARS};
@@ -38,9 +40,23 @@ pub const MAX_IMAGES: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The outbox accepts at most 10 parts per batch (`enqueue_outbound_batch`).
 const PARTS_PER_BATCH: usize = 10;
-/// Bounds image decoding to prevent decompression bombs (OOM) from small compressed files.
+/// Bounds image resolution and decoding so typical phone/camera photos (24-50 MP, e.g. 6000x4000)
+/// pass validation while decompression bombs (e.g. 16000x16000 = 256 MP) are rejected from their
+/// header before any pixel buffer is allocated.
+const MAX_IMAGE_MEGAPIXELS: u64 = 50;
+const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_MEGAPIXELS * 1_000_000;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
-const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+/// Bounded decode allocation cap: 50 MP RGBA is ~191 MiB; 256 MiB leaves headroom for
+/// JPEG/PNG/WebP decoder scratch buffers. `stage_one` decodes images sequentially one at a time
+/// and drops the decoded bitmap immediately after validation.
+const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_DECODE_ALLOC_MIB: u64 = MAX_DECODE_ALLOC_BYTES / (1024 * 1024);
+/// Process-wide cap on concurrent image decodes across all requests, so parallel `send_image`
+/// calls cannot stack decode buffers (each up to `MAX_DECODE_ALLOC_BYTES`) beyond
+/// `MAX_CONCURRENT_DECODES * MAX_DECODE_ALLOC_BYTES`.
+const MAX_CONCURRENT_DECODES: usize = 2;
+static DECODE_PERMITS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_DECODES)));
 
 /// Directories `send_image` may read from. Empty means every path is rejected.
 #[derive(Debug, Clone, Default)]
@@ -423,6 +439,19 @@ fn sanitized_file_name(index: usize, ext: &str) -> String {
     format!("image-{}.{ext}", index + 1)
 }
 
+/// Maps `image` crate errors into accurate API errors so dimension/allocation limit failures
+/// return `413 IMAGE_TOO_LARGE` instead of a misleading `UNSUPPORTED_IMAGE` format message.
+fn map_decode_error(at: &str, err: image::ImageError) -> ApiError {
+    match err {
+        image::ImageError::Limits(_) => ApiError::image_too_large(format!(
+            "{at}: image exceeds decoding limits (max {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION} px, {MAX_IMAGE_MEGAPIXELS} megapixels, {MAX_DECODE_ALLOC_MIB} MiB decoded size)"
+        )),
+        _ => ApiError::unsupported_image(format!(
+            "{at}: only jpg, png and webp images are accepted"
+        )),
+    }
+}
+
 /// Verifies that a JPEG byte stream ends with the mandatory EOI (`FF D9`) marker (ignoring
 /// trailing zero padding if any), catching truncated JPEGs that tolerant decoders might accept.
 fn has_jpeg_eoi(bytes: &[u8]) -> bool {
@@ -463,8 +492,27 @@ fn read_image(index: usize, validated: &ValidatedPath) -> ApiResult<CheckedImage
     if mime == "image/jpeg" && !has_jpeg_eoi(&bytes) {
         return Err(unsupported());
     }
-    // Bounded full decode: rejects truncated JPEGs and malformed bodies while preventing
-    // decompression bombs from exhausting memory.
+    // Header-first dimension & pixel budget check: rejects oversize dimensions and decompression
+    // bombs with a distinct `IMAGE_TOO_LARGE` error before allocating any pixel buffer.
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|_| unsupported())?
+        .into_dimensions()
+        .map_err(|err| map_decode_error(&at, err))?;
+    if width == 0 || height == 0 {
+        return Err(unsupported());
+    }
+    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+        return Err(ApiError::image_too_large(format!(
+            "{at}: image dimensions {width}x{height} exceed maximum {MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION} px"
+        )));
+    }
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(ApiError::image_too_large(format!(
+            "{at}: image resolution {width}x{height} exceeds maximum {MAX_IMAGE_MEGAPIXELS} megapixels"
+        )));
+    }
+    // Bounded full decode: rejects truncated/corrupted bodies while enforcing the allocation cap.
     let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|_| unsupported())?;
@@ -473,7 +521,7 @@ fn read_image(index: usize, validated: &ValidatedPath) -> ApiResult<CheckedImage
     limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
     limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
     reader.limits(limits);
-    reader.decode().map_err(|_| unsupported())?;
+    reader.decode().map_err(|err| map_decode_error(&at, err))?;
     Ok(CheckedImage {
         file_name: sanitized_file_name(index, ext),
         bytes,
@@ -597,15 +645,34 @@ async fn stage_one(
     index: usize,
     validated: ValidatedPath,
 ) -> ApiResult<String> {
-    let image = tokio::task::spawn_blocking(move || read_image(index, &validated))
-        .await
-        .map_err(ApiError::internal)??;
+    let image =
+        run_with_decode_permit(&DECODE_PERMITS, move || read_image(index, &validated)).await?;
     let staged = state
         .service
         .stager
         .stage_bytes(conversation_id, image.file_name, image.bytes)
         .await?;
     Ok(staged.staged_attachment_id)
+}
+
+/// Runs blocking decode work on the blocking pool while holding one permit from `permits`.
+/// The owned permit moves into the blocking closure, so it is released only when the work
+/// finishes, even if the awaiting request future is dropped (client disconnect) mid-decode.
+async fn run_with_decode_permit<T, F>(permits: &Arc<Semaphore>, work: F) -> ApiResult<T>
+where
+    F: FnOnce() -> ApiResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let permit = Arc::clone(permits)
+        .acquire_owned()
+        .await
+        .map_err(ApiError::internal)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(ApiError::internal)?
 }
 
 async fn discard_all(state: &ConversationState, ids: &[String]) {
@@ -625,6 +692,72 @@ fn notify(state: &ConversationState) {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn global_decode_semaphore_uses_configured_permits() {
+        assert_eq!(MAX_CONCURRENT_DECODES, 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_decodes_never_exceed_permit_count() {
+        const TASKS: usize = 8;
+        let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_DECODES));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        // Released by the first decode only after a second one has started, so the test also
+        // proves two decodes really overlap (a single global mutex would deadlock here).
+        let gate = Arc::new(std::sync::Barrier::new(MAX_CONCURRENT_DECODES));
+        let mut handles = Vec::with_capacity(TASKS);
+        for i in 0..TASKS {
+            let permits = Arc::clone(&permits);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            let gate = Arc::clone(&gate);
+            handles.push(tokio::spawn(async move {
+                run_with_decode_permit(&permits, move || {
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    if i < MAX_CONCURRENT_DECODES {
+                        gate.wait();
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    if i % 3 == 0 {
+                        Err(ApiError::bad_request("simulated decode failure"))
+                    } else {
+                        Ok(i)
+                    }
+                })
+                .await
+            }));
+        }
+        let mut failures = 0;
+        for handle in handles {
+            if handle.await.unwrap().is_err() {
+                failures += 1;
+            }
+        }
+        assert_eq!(failures, 3);
+        assert_eq!(peak.load(Ordering::SeqCst), MAX_CONCURRENT_DECODES);
+        // Every permit is returned, including after failed decodes.
+        assert_eq!(permits.available_permits(), MAX_CONCURRENT_DECODES);
+    }
+
+    #[tokio::test]
+    async fn closed_decode_semaphore_returns_internal_error_without_running_work() {
+        let permits = Arc::new(Semaphore::new(1));
+        permits.close();
+        let ran = Arc::new(AtomicUsize::new(0));
+        let ran_in = Arc::clone(&ran);
+        let result = run_with_decode_permit(&permits, move || {
+            ran_in.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(ran.load(Ordering::SeqCst), 0);
+    }
 
     #[cfg(unix)]
     #[test]
