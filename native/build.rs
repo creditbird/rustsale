@@ -2,6 +2,7 @@
 //! - turns the demo exports on when RUSTSALE_DEMO=1 is set while building (tests and screenshots only);
 //! - hands `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` to the crate from the environment or an
 //!   uncommitted `.env` (repo root or `native/`); nothing is read at run time and nothing is committed;
+//! - stops any build whose `VITE_SUPABASE_ANON_KEY` is a JWT with a role other than `anon` (issue #103);
 //! - stops a release-profile build (what `nsh package` makes) that has no usable Supabase settings, so no
 //!   package ships that cannot log in (issue #88). `RUSTSALE_DEV_BUILD=1` lets such a build through on
 //!   purpose (a demo artifact); `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated.
@@ -36,6 +37,20 @@ fn main() {
     });
     let [url, anon_key] = &values;
     let problems = build_env::problems(url.as_deref(), anon_key.as_deref());
+
+    // A key that is not public (an `sb_secret_` key, or a JWT whose role is not `anon`, the service_role key say) must never be compiled into a binary:
+    // this stops debug and `RUSTSALE_DEV_BUILD=1` builds too. Names only, never the key (issue #103).
+    if anon_key.as_deref().map(build_env::check_anon_key)
+        == Some(Err(build_env::KeyIssue::WrongRole))
+    {
+        eprintln!(
+            "error: build stopped: VITE_SUPABASE_ANON_KEY is not a public key (a secret key, or a JWT whose role claim is not anon)"
+        );
+        eprintln!(
+            "  Use the project's anon (JWT) or publishable (sb_publishable_) key in VITE_SUPABASE_ANON_KEY; never a service_role or sb_secret_ key."
+        );
+        std::process::exit(1);
+    }
 
     let release = std::env::var("PROFILE").is_ok_and(|p| p == "release");
     let dev_build = std::env::var("RUSTSALE_DEV_BUILD").is_ok_and(|v| v == "1");
