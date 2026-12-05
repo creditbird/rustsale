@@ -207,6 +207,15 @@ export function ScraperScreen() {
     await refresh();
   };
 
+  const startNew = async (id: string) => {
+    try {
+      await GoogleMaps.resumeJob(id);
+    } catch (e) {
+      report(e, { refresh: () => { void refresh(); }, retry: () => { void startNew(id); } });
+    }
+    await refresh();
+  };
+
   const create = async () => {
     const problem = validate(keyword());
     if (problem) { formError.set(problem); return; }
@@ -220,17 +229,23 @@ export function ScraperScreen() {
       if (!box) { formError.set(plan()?.exceeds_limit ? "Vùng quá lớn so với bước lưới. Tăng bước hoặc thu nhỏ vùng." : "Chưa ước tính được lưới, xem dòng bên dưới."); return; }
     }
     formError.set(null);
+    let created: { id?: string } | null = null;
     try {
-      await GoogleMaps.createJob(box
+      created = (await GoogleMaps.createJob(box
         ? { mode: "grid", keyword: keyword().trim(), location: location().trim() || undefined, bbox: box.bbox, step_km: box.step, headless: true }
-        : { mode: "keyword", keyword: keyword().trim(), location: location().trim() || undefined, headless: true });
+        : { mode: "keyword", keyword: keyword().trim(), location: location().trim() || undefined, headless: true })) as { id?: string } | null;
       keyword.set("");
       notify("Đã tạo job", "success");
-      await refresh();
     } catch (e) {
       const f = report(e, { retry: () => { void create(); } });
       if (f.action === "fix") formError.set(f.message);
+      return;
     }
+    // The core only queues a new job; like v2, the screen starts it (resume_google_maps_scrape_job). Without this
+    // the job stays "queued" forever: there is no button for a queued job (RS #111).
+    const id = created?.id;
+    if (id) await startNew(id);
+    else await refresh();
   };
   const control = async (job: Job, action: "pause" | "resume" | "cancel" | "delete") => {
     if (controlling() !== null) return;
