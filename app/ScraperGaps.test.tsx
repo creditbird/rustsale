@@ -58,11 +58,11 @@ test("only an installed status counts as an installed browser", () => {
   expect(isInstalled("ok")).toBe(false);
 });
 
-interface Calls { create: Array<Record<string, unknown>>; prepare: number }
+interface Calls { create: Array<Record<string, unknown>>; resume: string[]; prepare: number }
 
 /** The scraper screen on mocks: the browser starts as `installed`, and `prepareResult` is what the install answers. */
 async function openScraper(installed: boolean, prepareResult: () => unknown = () => ({ installed: true })) {
-  const calls: Calls = { create: [], prepare: 0 };
+  const calls: Calls = { create: [], resume: [], prepare: 0 };
   await Host.start(dir);
   const app = await open("./App.tsx", {
     modules: {
@@ -73,6 +73,14 @@ async function openScraper(installed: boolean, prepareResult: () => unknown = ()
           calls.create.push(req);
           return { id: "new" };
         },
+        "GoogleMaps.resumeJob": (id: string) => {
+          calls.resume.push(id);
+          return { id };
+        },
+        "GoogleMapsMore.planGrid": () => ({
+          area_km2: 100, width_km: 10, height_km: 10, requested_step_km: 2, effective_step_km: 2, estimated_cells: 25,
+          recommended_step_km: null, exceeds_limit: false, estimated_chunks: 1,
+        }),
         "GoogleMapsMore.prepareRuntime": () => {
           calls.prepare += 1;
           return prepareResult();
@@ -126,6 +134,9 @@ test("G1: several areas picked in the dialog go to createJob as districts", asyn
     districts: [Q1.canonical_path, Q3.canonical_path],
     headless: true,
   });
+  // #113: the screen starts the job it just created.
+  await app.waitUntil(() => calls.resume.length === 1);
+  expect(calls.resume).toEqual(["new"]);
 });
 
 test("G1: a chip removes its area from the list", async () => {
@@ -202,4 +213,21 @@ test("G3: headless is on by default and the switch turns it off for the job", as
   await app.waitUntil(() => calls.create.length === 2);
   expect(calls.create[1].headless).toBe(false);
   expect(calls.create[1].keyword).toBe("có cửa sổ");
+});
+
+test("the grid path keeps headless and starts the job it created", async () => {
+  const { app, calls } = await openScraper(true);
+  await app.press("id:scraper-headless");
+  await app.press("id:scraper-mode-grid");
+  await app.type("id:scraper-keyword", "lưới");
+  await app.type("id:grid-lat-min", "10");
+  await app.type("id:grid-lat-max", "10.1");
+  await app.type("id:grid-lng-min", "106");
+  await app.type("id:grid-lng-max", "106.1");
+  await app.waitUntil(() => has(app, "~25 ô"));
+  await app.press("id:scraper-start");
+  await app.waitUntil(() => calls.create.length === 1);
+  expect(calls.create[0]).toMatchObject({ mode: "grid", bbox: [10, 10.1, 106, 106.1], headless: false });
+  expect("districts" in calls.create[0]).toBe(false);
+  await app.waitUntil(() => calls.resume.length === 1);
 });
