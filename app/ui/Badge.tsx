@@ -16,12 +16,12 @@ const TEXT: Record<BadgeTone, string> = {
   accent: "text-accent-text",
 };
 
-/** A small status pill; neutral unless the status carries meaning. */
+/** A small status pill; neutral unless the status carries meaning. One line only: a label that does not fit is cut with an ellipsis (the full text is the accessibility label). */
 export function Badge(props: { label: string; tone?: BadgeTone }) {
   const tone = props.tone ?? "neutral";
   return (
-    <View class={`self-start rounded-full px-2 py-0.5 ${TONE[tone]}`}>
-      <Text class={`text-xs font-medium ${TEXT[tone]}`}>{props.label}</Text>
+    <View accessibilityLabel={props.label} class={`min-w-0 max-w-full self-start rounded-full px-2 py-0.5 ${TONE[tone]}`}>
+      <Text class={`truncate text-xs font-medium ${TEXT[tone]}`}>{props.label}</Text>
     </View>
   );
 }

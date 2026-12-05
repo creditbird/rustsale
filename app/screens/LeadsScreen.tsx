@@ -9,10 +9,13 @@ import { fetchAllLeads, saveLeadsCsv } from "../stores/leadCsv";
 import { pager } from "../stores/paged";
 import { notify, report } from "../stores/toast";
 
+/** The status column keeps room for the longest status pill ("Đang chăm sóc") so it never wraps, even at the 960 px minimum window. */
+const STATUS_COL = "w-32 shrink-0";
+
 const SORTS: { key: string; label: string; w: string }[] = [
   { key: "name", label: "Tên", w: "flex-[2]" },
   { key: "company", label: "Công ty", w: "flex-[2]" },
-  { key: "status", label: "Trạng thái", w: "flex-1" },
+  { key: "status", label: "Trạng thái", w: STATUS_COL },
   { key: "owner", label: "Phụ trách", w: "flex-1" },
   { key: "value", label: "Giá trị", w: "flex-1" },
 ];
@@ -352,7 +355,7 @@ export function LeadsScreen() {
                   class={`h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 ${ROW}`}>
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
                   <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
-                  <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
+                  <View class={`min-w-0 ${STATUS_COL}`}><Badge label={row().status} tone={tone(row().status)} /></View>
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{money(row().value, row().currency)}</Text>
                 </Base>
