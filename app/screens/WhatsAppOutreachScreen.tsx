@@ -1,6 +1,6 @@
 import { List, Scroll, Text, View } from "nsh";
 import { Progress } from "nsh/base";
-import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Input, Modal, Page as PageFrame, Skeleton, Tabs } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Page as PageFrame, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { OutreachLeads } from "./OutreachLeads";
 import { route } from "../stores/nav";
@@ -206,7 +206,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
             <View class="gap-1.5">
               <Text class="text-xs font-semibold text-ink">Nội dung tin nhắn *</Text>
               <Input testID="wa-template" multiline value={wa.template()}
-                class="h-24 rounded-[8px] border border-hairline bg-app px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                 placeholder="Nhập nội dung, dùng {A|B} cho spintax và [name], [company]…"
                 onValue={(v) => wa.template.set(v)} />
               <View class="flex-row flex-wrap items-center gap-1.5">
@@ -221,7 +221,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
               <View class="gap-1 rounded-[8px] bg-inset p-2.5">
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-ink">Xem trước spintax</Text>
-                  <Button testID="wa-reroll" size="sm" variant="ghost" label="Đổi mẫu"
+                  <IconButton testID="wa-reroll" icon="refresh-cw" label="Đổi mẫu xem trước"
                     onPress={wa.shufflePreview} />
                 </View>
                 <Text testID="wa-preview" class="text-xs italic text-ink">{wa.renderedPreview()}</Text>
@@ -298,7 +298,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
               <If when={wa.recipientMode() === "manual"}>
                 <View class="gap-2">
                   <Input testID="wa-manual" multiline value={wa.manualPhones()}
-                    class="h-24 rounded-[8px] border border-hairline bg-app px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:border-focus"
+                    class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                     placeholder="Mỗi dòng một số, hoặc cách nhau bằng dấu phẩy/chấm phẩy"
                     onValue={(v) => wa.manualPhones.set(v)} />
                   <If when={wa.parsedManual().length > 0}>
@@ -352,7 +352,7 @@ function DetailsModal(props: { wa: WhatsAppState }) {
                   </Text>
                 </View>
               </View>
-              <Button testID="wa-details-refresh" size="sm" label="Làm mới"
+              <IconButton testID="wa-details-refresh" icon="refresh-cw" label="Làm mới danh sách người nhận"
                 disabled={wa.recipientsLoading()} onPress={() => { void wa.openDetails(c()); }} />
             </View>
           )}
@@ -402,9 +402,9 @@ export function WhatsAppOutreachScreen() {
         subtitle="Chiến dịch gửi hàng loạt nhiều tài khoản, có nhịp gửi chống chặn và lọc người nhận."
         actions={
           <View class="flex-row items-center gap-2">
-            <Button testID="wa-refresh" size="sm" icon="refresh-cw" label="Làm mới" disabled={wa.loading()}
+            <IconButton testID="wa-refresh" icon="refresh-cw" label="Làm mới" disabled={wa.loading()}
               onPress={() => { void wa.loadCampaigns(); }} />
-            <Button size="sm" variant="ghost" label="Tài khoản" onPress={() => route.set("settings")} />
+            <IconButton icon="settings" label="Cài đặt tài khoản WhatsApp" onPress={() => route.set("settings")} />
             <Button testID="wa-new" size="sm" variant="primary" icon="plus" label="Chiến dịch mới"
               onPress={wa.openCreate} />
           </View>

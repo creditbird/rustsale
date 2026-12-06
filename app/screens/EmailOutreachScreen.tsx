@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Templates } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -213,7 +213,7 @@ export function EmailOutreachScreen() {
                 {(account) => (
                   <Base testID={`email-smtp-${account().id}`} accessibilityLabel={account().name}
                     selected={chosenSmtp() === account().id} onPress={() => chosenSmtp.set(account().id)}
-                    class={`flex-row items-center gap-2 px-3 py-2 ${ROW}`}>
+                    class={`flex-row items-center gap-2 px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
                     <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="truncate text-[13px] text-ink">{account().name}</Text>
                       <Text class="truncate text-xs text-ink-secondary">
@@ -229,7 +229,7 @@ export function EmailOutreachScreen() {
             <View class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-ink-secondary">Mẫu email</Text>
-                <Button testID="email-tpl-add" label="Thêm mẫu" icon="plus" size="sm" onPress={openCreate} />
+                <IconButton testID="email-tpl-add" icon="plus" label="Thêm mẫu email" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton class="h-10 w-full" /></If>
               <If when={templatesReady() && templatesFailed() && templates().length === 0}>
@@ -247,9 +247,9 @@ export function EmailOutreachScreen() {
                         selected={chosenTemplate() === template().id}
                         onPress={() => chosenTemplate.set(template().id)} />
                     </View>
-                    <Button testID={`email-tpl-edit-${template().id}`} label="Sửa" size="sm" variant="ghost"
+                    <IconButton testID={`email-tpl-edit-${template().id}`} icon="pencil" label="Chỉnh sửa mẫu email"
                       onPress={() => openEdit(template())} />
-                    <Button testID={`email-tpl-del-${template().id}`} label="Xoá" size="sm" variant="ghost"
+                    <IconButton testID={`email-tpl-del-${template().id}`} icon="trash-2" label="Xoá mẫu email"
                       onPress={() => removing.set(template())} />
                   </View>
                 )}
@@ -288,7 +288,7 @@ export function EmailOutreachScreen() {
         <View class="min-h-0 flex-1 gap-3">
           <Input testID="email-tpl-name" autoFocus value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
           <Input testID="email-tpl-subject" value={formSubject()} placeholder="Tiêu đề email" onValue={(v) => formSubject.set(v)} />
-          <Input testID="email-tpl-body" value={formBody()} placeholder="Nội dung email" onValue={(v) => formBody.set(v)} />
+          <Input testID="email-tpl-body" multiline value={formBody()} placeholder="Nội dung email" class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
           <If when={formError() !== null}>
             <Text testID="email-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>

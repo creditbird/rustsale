@@ -1,7 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
 import { Campaigns, Zalo } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, Modal, ROW, Skeleton } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
 import { useOutreachLeads } from "../stores/outreach";
@@ -286,7 +286,7 @@ export function OutreachScreen() {
                 {(account) => (
                   <Base testID={`zalo-account-${account().account_key}`} onPress={() => toggleAccount(account().account_key)}
                     selected={chosenAccounts().includes(account().account_key)}
-                    class={`flex-row items-center gap-2 px-2 py-1.5 ${ROW}`}>
+                    class={`flex-row items-center gap-2 px-2 py-1.5 cursor-pointer disabled:cursor-default ${ROW}`}>
                     <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{accountLabel(account())}</Text>
                     <Badge label={runtimeLabel(account().runtime_status)}
                       tone={account().runtime_status === "connected" ? "success" : "neutral"} />
@@ -298,7 +298,7 @@ export function OutreachScreen() {
             <View class={`gap-2 p-3 ${CARD}`}>
               <View class="flex-row items-center justify-between">
                 <Text class="text-xs font-medium text-ink-secondary">Mẫu tin</Text>
-                <Button testID="zalo-tpl-add" label="Thêm mẫu" size="sm" icon="plus" onPress={openCreate} />
+                <IconButton testID="zalo-tpl-add" icon="plus" label="Thêm mẫu tin" onPress={openCreate} />
               </View>
               <If when={!templatesReady()}><Skeleton /></If>
               <If when={templatesReady() && templatesFailed() && templates().length === 0}>
@@ -312,9 +312,9 @@ export function OutreachScreen() {
                 {(template) => (
                   <View class="flex-row items-center gap-1">
                     <View class="min-w-0 flex-1 flex-row"><Chip testID={`zalo-tpl-${template().id}`} label={template().name} selected={chosenTemplate() === template().id} onPress={() => chosenTemplate.set(template().id)} /></View>
-                    <Button testID={`zalo-tpl-edit-${template().id}`} label="Sửa" size="sm" variant="ghost"
+                    <IconButton testID={`zalo-tpl-edit-${template().id}`} icon="pencil" label="Chỉnh sửa mẫu tin"
                       onPress={() => openEdit(template())} />
-                    <Button testID={`zalo-tpl-del-${template().id}`} label="Xoá" size="sm" variant="ghost"
+                    <IconButton testID={`zalo-tpl-del-${template().id}`} icon="trash-2" label="Xoá mẫu tin"
                       onPress={() => removing.set(template())} />
                   </View>
                 )}
@@ -370,7 +370,7 @@ export function OutreachScreen() {
         onClose={() => editing.set(null)}>
         <View class="gap-3">
           <Input testID="zalo-tpl-name" value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
-          <Input testID="zalo-tpl-body" value={formBody()} placeholder="Nội dung tin" onValue={(v) => formBody.set(v)} />
+          <Input testID="zalo-tpl-body" multiline value={formBody()} placeholder="Nội dung tin" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
           <Input testID="zalo-tpl-image" value={formImage()} placeholder="URL ảnh (không bắt buộc)" onValue={(v) => formImage.set(v)} />
           <If when={formError() !== null}>
             <Text testID="zalo-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>

@@ -129,7 +129,7 @@ test("the queue shows proposals, filters them and opens the CRM evidence", async
   await app.waitUntil(() => has(app, "Bằng chứng từ CRM"));
   await app.waitUntil(() => has(app, "Gói Enterprise"));
   await app.waitUntil(() => has(app, "Còn giá không?"));
-  await app.press("text:Đóng");
+  await app.press("id:ai-evidence-close-1");
 });
 
 test("approve and reject call the review export and clear the pending queue", async () => {

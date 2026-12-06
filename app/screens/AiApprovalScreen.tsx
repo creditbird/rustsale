@@ -6,8 +6,7 @@ import {
   Chip,
   EmptyState,
   ErrorState,
-  FIELD,
-  FOCUS,
+  IconButton,
   Input,
   LoadingState,
   Modal,
@@ -53,7 +52,7 @@ function EvidencePanel(props: { proposal: AiProposal; state: AiApprovalState }) 
     <View testID={`ai-evidence-panel-${props.proposal.id ?? 0}`} class="gap-1.5 rounded-[8px] bg-inset p-3">
       <View class="flex-row items-center justify-between gap-2">
         <Text class="text-xs font-semibold text-ink">Bằng chứng từ CRM</Text>
-        <Button size="sm" variant="ghost" label="Đóng" onPress={st.closeEvidence} />
+        <IconButton testID={`ai-evidence-close-${props.proposal.id ?? 0}`} icon="x" label="Đóng bằng chứng" onPress={st.closeEvidence} />
       </View>
       <If when={st.evidenceLoading()}>
         <View class="gap-1"><Skeleton /><Skeleton /></View>
@@ -159,10 +158,10 @@ function ProposalCard(props: { proposal: AiProposal; state: AiApprovalState }) {
               disabled={st.reviewing()}
               onPress={() => { void st.reject(p); }}
             />
-            <Button
+            <IconButton
               testID={`ai-edit-${p.id ?? 0}`}
-              size="sm"
-              label="Chỉnh sửa"
+              icon="pencil"
+              label="Chỉnh sửa tin nhắn"
               disabled={st.reviewing()}
               onPress={() => st.openEdit(p)}
             />
@@ -200,7 +199,7 @@ function EditModal(props: { state: AiApprovalState }) {
           multiline
           autoFocus
           value={st.editedContent()}
-          class={`h-32 px-3 py-2 text-[13px] ${FIELD} ${FOCUS}`}
+          class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
           onValue={(v) => st.editedContent.set(v)}
         />
         <Text
@@ -241,9 +240,8 @@ export function AiApprovalScreen() {
             : "Đang mở dữ liệu…"
       }
       actions={
-        <Button
+        <IconButton
           testID="ai-refresh"
-          size="sm"
           icon="refresh-cw"
           label="Làm mới"
           disabled={st.loading()}
@@ -255,13 +253,13 @@ export function AiApprovalScreen() {
         <If when={st.error() !== null}>
           <View testID="ai-error" class="flex-row items-center justify-between gap-2 rounded-[8px] border border-danger/30 bg-danger/10 px-3 py-2">
             <Text class="min-w-0 flex-1 text-xs text-danger">{st.error() ?? ""}</Text>
-            <Button size="sm" variant="ghost" label="Đóng" onPress={() => st.error.set(null)} />
+            <IconButton icon="x" label="Đóng thông báo lỗi" onPress={() => st.error.set(null)} />
           </View>
         </If>
         <If when={st.success() !== null}>
           <View testID="ai-success" class="flex-row items-center justify-between gap-2 rounded-[8px] border border-success/30 bg-success/10 px-3 py-2">
             <Text class="min-w-0 flex-1 text-xs text-success">{st.success() ?? ""}</Text>
-            <Button size="sm" variant="ghost" label="Đóng" onPress={() => st.success.set(null)} />
+            <IconButton icon="x" label="Đóng thông báo" onPress={() => st.success.set(null)} />
           </View>
         </If>
 

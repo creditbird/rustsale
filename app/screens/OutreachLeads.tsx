@@ -117,7 +117,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
           estimatedItemSize={40} onLoadMore={p.more} class="min-h-0 flex-1">
           {(row) => (
             <Base testID={t(`row-${row().id}`)} onPress={() => p.toggle(row().id)}
-              selected={p.isChosen(row().id)} class={`flex-row items-center border-b-[0.5px] border-edge px-3 py-2 ${ROW}`}>
+              selected={p.isChosen(row().id)} class={`flex-row items-center border-b-[0.5px] border-edge px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
               <View class="w-6">
                 <Text class={`text-[13px] ${p.isChosen(row().id) ? "text-ink" : "text-ink-secondary"}`}>
                   {p.isChosen(row().id) ? "✓" : "○"}
