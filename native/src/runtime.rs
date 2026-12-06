@@ -159,6 +159,25 @@ where
         .map_err(JsError::from)
 }
 
+/// Runs an async core command on the core's own runtime and returns its typed
+/// result.
+pub(crate) async fn on_core_value<T, E, F>(
+    f: impl FnOnce(AppHandle) -> F + Send + 'static,
+) -> Result<T, CoreApiError>
+where
+    T: Send + 'static,
+    E: Into<CoreApiError> + Send + 'static,
+    F: Future<Output = Result<T, E>> + Send + 'static,
+{
+    let running = running()?;
+    let handle = running.core.handle().clone();
+    let task = running
+        .runtime
+        .spawn(async move { f(handle).await.map_err(Into::into) });
+    task.await
+        .map_err(|e| CoreApiError::internal(format!("core task failed: {e}")))?
+}
+
 /// Runs an async core command on the core's own runtime and gives its answer
 /// as JSON.
 pub(crate) async fn on_core<T, E, F>(
@@ -169,14 +188,8 @@ where
     E: Into<CoreApiError> + Send + 'static,
     F: Future<Output = Result<T, E>> + Send + 'static,
 {
-    let running = running()?;
-    let handle = running.core.handle().clone();
-    let task = running
-        .runtime
-        .spawn(async move { f(handle).await.map_err(Into::into).and_then(to_json) });
-    task.await
-        .map_err(|e| CoreApiError::internal(format!("core task failed: {e}")))?
-        .map_err(JsError::from)
+    let value = on_core_value(f).await?;
+    to_json(value).map_err(JsError::from)
 }
 
 /// An optional JSON argument as `T`; absent or `null` is `T::default()`.

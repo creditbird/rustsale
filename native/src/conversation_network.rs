@@ -2,11 +2,16 @@
 //! reactions, forwarding, attachments, sync, WhatsApp login and group members.
 
 use crate::error::CoreApiError;
+use crate::media::{
+    self, AttachmentMediaDataUrl, OpenAttachmentResult, SaveAttachmentResult, SaveSource,
+    StagedImageDataUrl,
+};
 use crate::runtime::{
     body, checked_id64, checked_ids32, checked_ids64, checked_optional_id64, id64, limit,
-    on_blocking, on_core, state_of,
+    on_blocking, on_core, on_core_value, state_of,
 };
 use nsh_core::JsonValue;
+use nsh_core::file_dialog::{OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use rustsale_core::commands::{self, BatchImportGroupMembersRequest, DbState};
 use rustsale_core::conversation::commands::{self as conversation, ConversationState};
@@ -15,6 +20,7 @@ use rustsale_core::conversation::types::{
     SetConversationReactionRequest, StageConversationClipboardImageRequest,
     StartDirectConversationRequest,
 };
+use std::path::{Path, PathBuf};
 
 /// A JS number as a sticker id, refusing values a `u32` cannot hold.
 fn sticker_id(value: JsonValue) -> Result<u32, CoreApiError> {
@@ -28,6 +34,53 @@ fn sticker_id(value: JsonValue) -> Result<u32, CoreApiError> {
         Ok(number as u32)
     } else {
         Err(CoreApiError::invalid("sticker id is out of range"))
+    }
+}
+
+/// Opens the native OS multi-file picker asynchronously via NSH's GTK4/portal
+/// dialog, falling back to `zenity`/`kdialog` off the UI thread if the platform
+/// dialog fails on a desktop session.
+async fn pick_attachment_paths_native() -> Result<Vec<String>, CoreApiError> {
+    let dialog = OpenDialog::files()
+        .multiple(true)
+        .title("Chọn tệp đính kèm");
+    match pick_paths(dialog).await {
+        Ok(Some(paths)) => paths
+            .into_iter()
+            .map(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| CoreApiError::invalid("selected file path is not valid UTF-8"))
+            })
+            .collect(),
+        Ok(None) => Ok(Vec::new()),
+        Err(platform_error) if media::is_headless_dialog_error(&platform_error) => {
+            Err(CoreApiError::new("unavailable", platform_error))
+        }
+        Err(_) => {
+            on_core_value(|_h| async move { media::pick_attachment_paths_fallback().await }).await
+        }
+    }
+}
+
+/// Opens the native OS Save File dialog pre-filled with `suggested_name`,
+/// falling back to `zenity --save` / `kdialog --getsavefilename` if the
+/// platform dialog fails on a desktop session.
+async fn pick_save_attachment_path(
+    suggested_name: String,
+) -> Result<Option<PathBuf>, CoreApiError> {
+    let dialog = SaveDialog::new()
+        .file_name(suggested_name.clone())
+        .title("Lưu tệp đính kèm");
+    match pick_save_path(dialog).await {
+        Ok(path) => Ok(path),
+        Err(platform_error) if media::is_headless_dialog_error(&platform_error) => {
+            Err(CoreApiError::new("unavailable", platform_error))
+        }
+        Err(_) => {
+            on_core_value(move |_h| async move { media::save_path_fallback(&suggested_name).await })
+                .await
+        }
     }
 }
 
@@ -314,6 +367,269 @@ impl ConversationNetwork {
         on_core(move |h| async move {
             let state = state_of::<ConversationState>(&h)?;
             Ok::<_, CoreApiError>(conversation::disconnect_whatsapp_account(state, account).await?)
+        })
+        .await
+    }
+
+    /// Opens the OS native multi-file chooser dialog asynchronously without blocking the UI
+    /// thread and resolves an array of selected absolute file paths (`[]` if cancelled).
+    pub async fn pick_attachment_paths() -> Result<JsonValue, JsError> {
+        let paths = pick_attachment_paths_native().await?;
+        serde_json::to_value(paths)
+            .map_err(|e| JsError::from(CoreApiError::internal(format!("cannot encode paths: {e}"))))
+    }
+
+    /// Opens the OS native multi-file chooser dialog and stages the selected files into
+    /// conversation `conversationId`, resolving the staged attachment list (`[]` if cancelled).
+    pub async fn pick_and_stage_attachments(
+        conversation_id: JsonValue,
+    ) -> Result<JsonValue, JsError> {
+        let conversation = id64(conversation_id)?;
+        let paths = pick_attachment_paths_native().await?;
+        if paths.is_empty() {
+            return Ok(JsonValue::Array(Vec::new()));
+        }
+        on_core(move |h| async move {
+            let state = state_of::<ConversationState>(&h)?;
+            Ok::<_, CoreApiError>(
+                conversation::stage_conversation_attachment_paths(state, conversation, paths)
+                    .await?,
+            )
+        })
+        .await
+    }
+
+    /// Reads an image from the OS clipboard off the UI thread and stages it into conversation
+    /// `conversationId`; resolves the staged attachment metadata, or `null` if the clipboard
+    /// holds no image.
+    pub async fn stage_clipboard_image_from_system(
+        conversation_id: JsonValue,
+    ) -> Result<JsonValue, JsError> {
+        let conversation = id64(conversation_id)?;
+        let from_platform = match clipboard_image().await {
+            Some(image) => {
+                let (mime_type, base64_data, _size) =
+                    media::parse_image_data_url(&image.url, media::MAX_CLIPBOARD_IMAGE_BYTES)?;
+                Some((mime_type, base64_data))
+            }
+            None => None,
+        };
+
+        let payload = match from_platform {
+            Some(found) => Some(found),
+            None => {
+                on_core_value(|_h| async move {
+                    Ok::<_, CoreApiError>(media::read_clipboard_image_cli().await)
+                })
+                .await?
+            }
+        };
+
+        let Some((mime_type, base64_data)) = payload else {
+            return Ok(JsonValue::Null);
+        };
+
+        let request = StageConversationClipboardImageRequest {
+            conversation_id: conversation,
+            file_name: media::clipboard_file_name(&mime_type),
+            mime_type,
+            base64_data,
+        };
+        on_core(move |h| async move {
+            let state = state_of::<ConversationState>(&h)?;
+            Ok::<_, CoreApiError>(
+                conversation::stage_conversation_clipboard_image(state, request).await?,
+            )
+        })
+        .await
+    }
+
+    /// Resolves attachment `attachmentId` into a `data:image/...;base64,...` URL ready for NSH
+    /// `<Image src>`, verifying spool path containment and a 15 MiB cap; resolves
+    /// `{ dataUrl, localPath, mimeType, fileName, sizeBytes }`.
+    pub async fn attachment_media_data_url(attachment_id: JsonValue) -> Result<JsonValue, JsError> {
+        let attachment = id64(attachment_id)?;
+        on_core(move |h| async move {
+            let state = state_of::<ConversationState>(&h)?;
+            let spool_root = state.service.stager.root().to_path_buf();
+            let resolved =
+                conversation::download_conversation_attachment(state, attachment).await?;
+
+            if let Some(raw_path) = resolved.local_path {
+                let fallback_mime = resolved.mime_type.clone();
+                let file_name = resolved.file_name.clone();
+                let (data_url, canonical_path, mime_type, size_bytes) =
+                    tokio::task::spawn_blocking(move || {
+                        let canonical =
+                            media::resolve_contained_file(Path::new(&raw_path), &spool_root)?;
+                        let (data_url, mime_type, size_bytes) = media::read_image_file_as_data_url(
+                            &canonical,
+                            Some(&fallback_mime),
+                            media::MAX_MEDIA_DATA_URL_BYTES,
+                        )?;
+                        Ok::<_, CoreApiError>((
+                            data_url,
+                            canonical.to_string_lossy().into_owned(),
+                            mime_type,
+                            size_bytes,
+                        ))
+                    })
+                    .await
+                    .map_err(|e| {
+                        CoreApiError::internal(format!("background media task failed: {e}"))
+                    })??;
+                return Ok::<_, CoreApiError>(AttachmentMediaDataUrl {
+                    data_url,
+                    local_path: Some(canonical_path),
+                    mime_type,
+                    file_name,
+                    size_bytes,
+                });
+            }
+
+            if let Some(thumb) = resolved
+                .thumbnail_url
+                .as_deref()
+                .filter(|url| url.starts_with("data:"))
+            {
+                let (mime_type, _b64, size_bytes) =
+                    media::parse_image_data_url(thumb, media::MAX_MEDIA_DATA_URL_BYTES)?;
+                return Ok(AttachmentMediaDataUrl {
+                    data_url: thumb.to_owned(),
+                    local_path: None,
+                    mime_type,
+                    file_name: resolved.file_name,
+                    size_bytes,
+                });
+            }
+
+            Err(CoreApiError::new(
+                "not_found",
+                "attachment has no local media payload available",
+            ))
+        })
+        .await
+    }
+
+    /// Reads a staged image from RustSale's staging/spool directory (by canonical spool
+    /// `localPath` or `stagedAttachmentId`) and resolves `{ dataUrl, mimeType }` for composer
+    /// thumbnails. Rejects any path outside the staging/spool directory.
+    pub async fn read_staged_image_data_url(local_path: String) -> Result<JsonValue, JsError> {
+        on_blocking(move |h| {
+            let state = state_of::<ConversationState>(&h)?;
+            let spool_root = state.service.stager.root();
+            let candidate = if media::is_staged_attachment_id(&local_path) {
+                let record = state
+                    .service
+                    .repository
+                    .get_staged_attachment(local_path.trim())
+                    .map_err(|e| CoreApiError::internal(format!("database error: {e}")))?
+                    .ok_or_else(|| CoreApiError::new("not_found", "staged attachment not found"))?;
+                PathBuf::from(record.local_path)
+            } else {
+                PathBuf::from(&local_path)
+            };
+
+            let canonical = media::resolve_contained_file(&candidate, spool_root)?;
+            let (data_url, mime_type, _size) = media::read_image_file_as_data_url(
+                &canonical,
+                None,
+                media::MAX_MEDIA_DATA_URL_BYTES,
+            )?;
+            Ok::<_, CoreApiError>(StagedImageDataUrl {
+                data_url,
+                mime_type,
+            })
+        })
+        .await
+    }
+
+    /// Validates that `localPath` canonicalizes inside RustSale's attachment spool/staging
+    /// directory and exists, then launches the OS default viewer (`xdg-open`) detached without
+    /// blocking; resolves `{ opened, localPath }`.
+    pub async fn open_attachment_file(local_path: String) -> Result<JsonValue, JsError> {
+        on_core(move |h| async move {
+            let state = state_of::<ConversationState>(&h)?;
+            let spool_root = state.service.stager.root().to_path_buf();
+            let canonical = tokio::task::spawn_blocking(move || {
+                media::resolve_contained_file(Path::new(&local_path), &spool_root)
+            })
+            .await
+            .map_err(|e| CoreApiError::internal(format!("background open task failed: {e}")))??;
+            media::spawn_open_file_detached(&canonical)?;
+            Ok::<_, CoreApiError>(OpenAttachmentResult {
+                opened: true,
+                local_path: canonical.to_string_lossy().into_owned(),
+            })
+        })
+        .await
+    }
+
+    /// Ensures attachment `attachmentId` is downloaded, opens the OS native Save File dialog
+    /// pre-filled with its filename, copies the file to the chosen destination, and resolves
+    /// `{ savedPath }` (`null` if cancelled).
+    pub async fn save_attachment_as(attachment_id: JsonValue) -> Result<JsonValue, JsError> {
+        let attachment = id64(attachment_id)?;
+        let (source, suggested_name) = on_core_value(move |h| async move {
+            let state = state_of::<ConversationState>(&h)?;
+            let spool_root = state.service.stager.root().to_path_buf();
+            let resolved =
+                conversation::download_conversation_attachment(state, attachment).await?;
+            let suggested_name = media::sanitize_suggested_filename(
+                resolved.file_name.as_deref(),
+                attachment,
+                &resolved.mime_type,
+            );
+
+            if let Some(raw_path) = resolved.local_path {
+                let canonical = tokio::task::spawn_blocking(move || {
+                    media::resolve_contained_file(Path::new(&raw_path), &spool_root)
+                })
+                .await
+                .map_err(|e| {
+                    CoreApiError::internal(format!("background save task failed: {e}"))
+                })??;
+                return Ok::<_, CoreApiError>((SaveSource::LocalFile(canonical), suggested_name));
+            }
+
+            if let Some(thumb) = resolved
+                .thumbnail_url
+                .as_deref()
+                .filter(|url| url.starts_with("data:"))
+            {
+                let bytes = media::decode_data_url_bytes(thumb, media::MAX_SAVE_DATA_URL_BYTES)?;
+                return Ok((SaveSource::Bytes(bytes), suggested_name));
+            }
+
+            Err(CoreApiError::new(
+                "not_found",
+                "attachment has no local file to save",
+            ))
+        })
+        .await?;
+
+        let Some(destination) = pick_save_attachment_path(suggested_name).await? else {
+            return serde_json::to_value(SaveAttachmentResult { saved_path: None }).map_err(|e| {
+                JsError::from(CoreApiError::internal(format!("cannot encode answer: {e}")))
+            });
+        };
+
+        on_core(move |_h| async move {
+            match source {
+                SaveSource::LocalFile(src) => {
+                    tokio::fs::copy(&src, &destination).await.map_err(|e| {
+                        CoreApiError::internal(format!("failed to copy attachment: {e}"))
+                    })?;
+                }
+                SaveSource::Bytes(bytes) => {
+                    tokio::fs::write(&destination, &bytes).await.map_err(|e| {
+                        CoreApiError::internal(format!("failed to write attachment: {e}"))
+                    })?;
+                }
+            }
+            Ok::<_, CoreApiError>(SaveAttachmentResult {
+                saved_path: Some(destination.to_string_lossy().into_owned()),
+            })
         })
         .await
     }
