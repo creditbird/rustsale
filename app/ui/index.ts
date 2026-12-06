@@ -1,9 +1,16 @@
 export { Button, IconButton } from "./Button";
+export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonProps, IconButtonSize } from "./Button";
 export { Input } from "./Input";
+export type { InputProps } from "./Input";
+export { Textarea } from "./Textarea";
+export type { TextareaProps } from "./Textarea";
 export { Select } from "./Select";
+export type { SelectItem, SelectProps } from "./Select";
+export { Tooltip } from "./Tooltip";
+export type { TooltipPlacement, TooltipProps } from "./Tooltip";
 export { Tabs } from "./Tabs";
 export { DataTable } from "./DataTable";
-export type { Column } from "./DataTable";
+export type { Column, DataTableProps } from "./DataTable";
 export { Badge } from "./Badge";
 export { Checkbox } from "./Checkbox";
 export { Icon } from "./Icon";

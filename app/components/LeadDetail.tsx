@@ -1,6 +1,6 @@
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Campaigns, LeadsMore, Templates, Zalo } from "rustsale/native";
-import { Badge, Button, Chip, DetailPanel, FIELD, FOCUS, Input, Modal, Section, Select } from "../ui";
+import { Badge, Button, Chip, DetailPanel, IconButton, Input, Modal, Section, Select, Textarea } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { notify, report } from "../stores/toast";
 import { hasValidZaloUid, isVnMobile, parseZaloOutreachResult } from "../stores/zaloTarget";
@@ -97,6 +97,10 @@ export interface LeadDetailProps {
   saveError?: () => string | null;
   /** When present, the panel offers a one-lead Zalo and email send, and reloads after one. */
   onSent?: () => void;
+  /** Opens directly into edit mode on initial mount (when `onSave` is provided). */
+  initialEditing?: boolean;
+  /** Incremented by the host screen to jump directly into edit mode for the active lead. */
+  editTrigger?: () => number;
 }
 
 interface ZaloAccount {
@@ -341,6 +345,24 @@ export function LeadDetail(props: LeadDetailProps) {
     localError.set(null);
   };
 
+  let lastLeadId: number | null = null;
+  let lastEditTrigger = 0;
+  effect(() => {
+    const lead = props.lead();
+    const trigger = props.editTrigger?.() ?? 0;
+    const isFirstRun = lastLeadId === null;
+    const leadChanged = lastLeadId !== null && lastLeadId !== lead.id;
+    const triggerChanged = trigger !== lastEditTrigger;
+    lastLeadId = lead.id;
+    lastEditTrigger = trigger;
+
+    if (props.onSave !== undefined && ((triggerChanged && trigger > 0) || (isFirstRun && props.initialEditing === true))) {
+      startEdit();
+    } else if (leadChanged || (triggerChanged && trigger === 0)) {
+      stopEdit();
+    }
+  });
+
   const save = async () => {
     if (props.saving?.() === true) return;
     const lead = props.lead();
@@ -368,17 +390,29 @@ export function LeadDetail(props: LeadDetailProps) {
   return (
     <>
       <DetailPanel testID="lead-detail" width={360}>
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center gap-1.5">
           <Text testID="lead-detail-name" class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">
             {props.lead().name}
           </Text>
           <If when={!editing() && props.onSave !== undefined}>
             <View class="shrink-0">
-              <Button testID="lead-edit" label="Sửa" variant="secondary" size="sm" onPress={startEdit} />
+              <IconButton
+                testID="lead-edit"
+                icon="pencil"
+                label="Chỉnh sửa thông tin"
+                tooltip="Chỉnh sửa thông tin"
+                onPress={startEdit}
+              />
             </View>
           </If>
           <View class="shrink-0">
-            <Button testID="lead-close" label="Đóng" variant="ghost" size="sm" onPress={() => props.onClose()} />
+            <IconButton
+              testID="lead-close"
+              icon="x"
+              label="Đóng"
+              tooltip="Đóng"
+              onPress={() => props.onClose()}
+            />
           </View>
         </View>
 
@@ -392,15 +426,18 @@ export function LeadDetail(props: LeadDetailProps) {
             </View>
             <Input testID="lead-edit-owner" value={owner()} placeholder="Phụ trách" onValue={(v) => owner.set(v)} />
             <Input testID="lead-edit-value" value={value()} placeholder="Giá trị" onValue={(v) => value.set(v)} />
-            <Input
+            <Textarea
               testID="lead-edit-about"
               value={about()}
               placeholder="Ghi chú"
               onValue={(v) => about.set(v)}
-              multiline
-              class={`h-20 px-3 py-2 text-[13px] ${FIELD} ${FOCUS}`}
             />
-            <Input testID="lead-edit-address" value={address()} placeholder="Địa chỉ" onValue={(v) => address.set(v)} />
+            <Textarea
+              testID="lead-edit-address"
+              value={address()}
+              placeholder="Địa chỉ"
+              onValue={(v) => address.set(v)}
+            />
             <If when={localError() ?? props.saveError?.() ?? null}>
               {(msg) => <Text testID="lead-edit-error" class="text-[13px] text-danger">{msg()}</Text>}
             </If>
@@ -420,6 +457,9 @@ export function LeadDetail(props: LeadDetailProps) {
               <Text class="text-xs text-ink-secondary">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
               <If when={(props.lead().about ?? "").trim() !== ""}>
                 <Text class="pt-1 text-xs text-ink-secondary">{props.lead().about ?? ""}</Text>
+              </If>
+              <If when={(props.lead().address ?? "").trim() !== ""}>
+                <Text class="text-xs text-ink-secondary">{props.lead().address ?? ""}</Text>
               </If>
             </View>
 

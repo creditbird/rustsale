@@ -1,16 +1,24 @@
 /**
- * Shared class recipes. Tokens only (see docs/v3/DESIGN.md): hover is ink at 6%, pressed 8%, focus is a 2px ring.
- * Components compose these strings; screens reach for the components, not for raw colours.
+ * Shared class recipes. Tokens only (see docs/v3/DESIGN.md and OpenMausBot UI/UX):
+ * hover is ink at 6%, pressed 8%, keyboard focus ring is for buttons/controls only (never inputs/selects).
  */
 export const FOCUS = "focus-visible:ring-2 focus-visible:ring-focus";
 export const PRESS = "hover:bg-ink/6 active:bg-ink/8";
-/** A row inside a list or menu: 6px radius, ink wash on hover and when selected. */
-export const ROW = `rounded-[6px] ${PRESS} selected:bg-ink/8 ${FOCUS}`;
-/** A text field: 8px radius, hairline border that turns to the focus colour. */
-export const FIELD = "rounded-[8px] border border-hairline bg-app text-ink placeholder:text-ink-tertiary focus:border-focus";
+/** A row inside a list or menu: 6px radius, pointer cursor, ink wash on hover and when selected. */
+export const ROW = `rounded-[6px] cursor-pointer disabled:cursor-default ${PRESS} selected:bg-ink/8 ${FOCUS}`;
+/** A text field: 8px radius, subtle edge border on inset surface; border darkens softly on hover/focus (no ring). */
+export const FIELD =
+  "rounded-[8px] border border-edge bg-inset text-[13px] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline disabled:opacity-50";
+/** A multiline text area: OpenMausBot field recipe with comfortable vertical padding and line height (no ring). */
+export const TEXTAREA =
+  "min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline disabled:opacity-50";
+/** A compact search field for toolbars and sidebars: borderless at rest, quiet border on hover/focus (no ring). */
+export const SEARCH_FIELD =
+  "h-8 rounded-[8px] border border-transparent bg-inset px-2.5 text-[13px] text-ink placeholder:text-ink-tertiary hover:border-edge focus:border-hairline";
 /** A card on the panel: 12px radius, flat, hairline edge. Never nest one in another. */
 export const CARD = "rounded-[12px] border border-edge bg-card";
 /** The popup of a Select or menu: floating, so it casts a shadow. */
 export const POPUP = "rounded-[12px] border border-edge bg-menu p-1 shadow-lg";
-/** A row of a Select or menu popup: 6px radius, ink wash for the highlighted and chosen rows. */
-export const POPUP_ITEM = "rounded-[6px] px-3 py-1.5 focus:bg-menu-hover selected:bg-menu-active";
+/** A row of a Select or menu popup: 6px radius, pointer cursor, ink wash for the highlighted and chosen rows. */
+export const POPUP_ITEM =
+  "rounded-[6px] px-3 py-1.5 cursor-pointer disabled:cursor-default focus:bg-menu-hover selected:bg-menu-active";
