@@ -1,6 +1,6 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Badge, Button, CARD, FOCUS, Input, Modal, Tabs } from "../ui";
+import { Badge, Button, CARD, FOCUS, IconButton, Input, Modal, Tabs } from "../ui";
 import {
   closeLicenseModal,
   copyLicenseHwid,
@@ -115,10 +115,9 @@ export function LicenseModal() {
             </View>
           </If>
           <If when={!licensePreventClose()}>
-            <Button
+            <IconButton
               testID="license-close"
-              size="sm"
-              variant="ghost"
+              icon="x"
               label="Đóng"
               onPress={closeLicenseModal}
             />
@@ -192,11 +191,10 @@ export function LicenseModal() {
                     <Text class="text-xs font-medium text-ink-secondary">
                       Hardware ID (HWID)
                     </Text>
-                    <Button
+                    <IconButton
                       testID="license-copy-hwid"
-                      size="sm"
-                      variant="secondary"
-                      label={licenseCopiedHwid() ? "Đã sao chép" : "Sao chép HWID"}
+                      icon={licenseCopiedHwid() ? "check" : "copy"}
+                      label={licenseCopiedHwid() ? "Đã sao chép HWID" : "Sao chép HWID"}
                       disabled={licenseHwInfo() === null}
                       onPress={() => { void copyLicenseHwid(); }}
                     />
@@ -350,7 +348,7 @@ export function LicenseModal() {
                         testID={`license-plan-${plan().id}`}
                         accessibilityLabel={plan().name}
                         onPress={() => selectLicensePlan(plan().id)}
-                        class={`group min-w-0 flex-1 gap-1 p-3 ${CARD} hover:bg-ink/6 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
+                        class={`group min-w-0 flex-1 gap-1 p-3 cursor-pointer disabled:cursor-default ${CARD} hover:bg-ink/6 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
                       >
                         <Text class="text-[13px] font-semibold text-ink">
                           {plan().name}
@@ -404,11 +402,10 @@ export function LicenseModal() {
                         <Text testID="license-transfer-memo" class="font-mono text-xs text-ink">
                           {`Nội dung CK: ${transferMemoFor(licenseTransaction()?.order_code ?? 0)}`}
                         </Text>
-                        <Button
+                        <IconButton
                           testID="license-copy-memo"
-                          size="sm"
-                          variant="secondary"
-                          label={licenseCopiedMemo() ? "Đã sao chép" : "Sao chép"}
+                          icon={licenseCopiedMemo() ? "check" : "copy"}
+                          label={licenseCopiedMemo() ? "Đã sao chép nội dung CK" : "Sao chép nội dung chuyển khoản"}
                           onPress={() => {
                             const code = licenseTransaction()?.order_code;
                             if (code !== undefined) void copyPaymentMemo(code);
