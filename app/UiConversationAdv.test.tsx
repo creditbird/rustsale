@@ -387,29 +387,50 @@ test("UI-48: quick reply templates support create, edit, slash picker insertion,
   }
 });
 
-// ---- 5. UI-48: Staged attachment preview queue ----
+// ---- 5. UI-48 / RS #124: OS file picker stages attachments into composer queue ----
 
-test("UI-48: attachment staging bar stages a file into the preview queue and discards it cleanly", async () => {
-  const app = await openConversation();
+test("UI-48: OS attachment picker stages a file into the composer preview queue and discards it cleanly", async () => {
+  const discarded: string[] = [];
+  let pickedConvId: number | null = null;
+  const app = await openConversation({
+    "rustsale/native": {
+      "ConversationNetwork.pickAndStageAttachments": (convId: unknown) => {
+        pickedConvId = Number(convId);
+        return [
+          {
+            stagedAttachmentId: "staged-doc-1",
+            mediaType: "document",
+            mimeType: "application/pdf",
+            fileName: "bao-gia-2026.pdf",
+            fileSizeBytes: 24576,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        ];
+      },
+      "ConversationNetwork.discardStagedAttachment": (id: unknown) => {
+        discarded.push(String(id));
+        return true;
+      },
+    },
+  });
+
   await app.press("id:inbox-lead:1");
   await app.waitFor("id:composer-attach-btn", { timeout: 8000 });
 
+  // Manual-path AttachmentStageBar must no longer exist
+  expect(app.shows("id:attachment-stage-bar")).toBe(false);
+  expect(app.shows("id:attach-path-input")).toBe(false);
+
+  // Clicking paperclip invokes OS native picker directly and stages into queue
   await app.press("id:composer-attach-btn");
-  await app.waitFor("id:attach-path-input", { timeout: 4000 });
-
-  // Empty path rejected cleanly
-  await app.press("id:attach-stage-btn");
-  await app.waitFor("id:attach-stage-error", { timeout: 4000 });
-
-  // Stage the guaranteed sandbox marker file created by Demo.prepare(dir)
-  await app.type("id:attach-path-input", `${dir}/.rustsale-demo-sandbox`);
-  await app.press("id:attach-stage-btn");
   await app.waitFor("id:attachment-preview-queue", { timeout: 8000 });
-  expect(has(app, ".rustsale-demo-sandbox")).toBe(true);
+  expect(pickedConvId).not.toBeNull();
+  expect(has(app, "bao-gia-2026.pdf")).toBe(true);
 
   // Remove staged attachment via discardStagedAttachment
   await app.press("id:remove-attachment-att-1");
   await app.waitUntil(() => !app.shows("id:attachment-preview-queue"), { timeout: 8000 });
+  expect(discarded).toEqual(["staged-doc-1"]);
 });
 
 // ---- 6. UI-48: Facebook 24h policy banner (all 3 windows, isolated stubs) ----

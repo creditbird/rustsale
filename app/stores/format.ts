@@ -1,16 +1,73 @@
 /** What the conversation and inbox screens need to show a message the way people read it. */
 
+export interface ConversationAttachment {
+  id: number;
+  mediaType: string;
+  mimeType: string;
+  fileName?: string | null;
+  sizeBytes?: number | null;
+  localPath?: string | null;
+  remoteUrl?: string | null;
+  thumbnailUrl?: string | null;
+  width?: number | null;
+  height?: number | null;
+  durationSeconds?: number | null;
+}
+
+export interface ConversationReplyTarget {
+  messageId?: number | null;
+  senderDisplayName?: string | null;
+  contentType: string;
+  textContent?: string | null;
+  mediaType?: string | null;
+  occurredAt?: string | null;
+}
+
+export interface ConversationReactionActor {
+  identityId?: number | null;
+  externalId: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
+
+export interface ConversationReactionGroup {
+  reactionIcon: string;
+  count: number;
+  includesMe: boolean;
+  actors?: ConversationReactionActor[];
+}
+
+export interface ConversationMessageActions {
+  copy: boolean;
+  forward: boolean;
+  react: boolean;
+  recall: boolean;
+  reply: boolean;
+}
+
 export interface TimelineMessage {
   id: number;
   conversationId?: number;
+  channelAccountId?: number;
   channel?: string;
+  accountDisplayName?: string | null;
   direction: string;
   contentType?: string;
   textContent: string | null;
+  content?: Record<string, unknown> | null;
   occurredAt: string;
   status: string;
+  removedAt?: string | null;
+  isRecalled?: boolean;
+  recalled?: boolean;
+  errorMessage?: string | null;
   senderDisplayName?: string | null;
-  attachments?: unknown[];
+  replyToMessageId?: number | null;
+  replyTarget?: ConversationReplyTarget | null;
+  replyTo?: ConversationReplyTarget | null;
+  attachments?: ConversationAttachment[];
+  reactions?: ConversationReactionGroup[];
+  actions?: ConversationMessageActions;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -19,6 +76,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function hhmm(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function isRecalledMessage(
+  m: Partial<Pick<TimelineMessage, "status" | "removedAt" | "isRecalled" | "recalled">>,
+): boolean {
+  const st = (m.status ?? "").toLowerCase();
+  return st === "removed" || st === "recalled" || Boolean(m.removedAt) || Boolean(m.isRecalled) || Boolean(m.recalled);
 }
 
 const KIND: [string, string][] = [
@@ -33,7 +97,11 @@ const KIND: [string, string][] = [
 ];
 
 /** The text of a bubble: the message text, or a label for a message that has none (sticker, photo...). */
-export function bodyOf(m: Pick<TimelineMessage, "textContent" | "contentType" | "attachments">): string {
+export function bodyOf(
+  m: Pick<TimelineMessage, "textContent" | "contentType" | "attachments"> &
+    Partial<Pick<TimelineMessage, "status" | "removedAt" | "isRecalled" | "recalled">>,
+): string {
+  if (isRecalledMessage(m)) return "Tin nhắn đã được thu hồi";
   const text = m.textContent?.trim() ?? "";
   if (text !== "") return m.textContent ?? "";
   const kind = (m.contentType ?? "").toLowerCase();

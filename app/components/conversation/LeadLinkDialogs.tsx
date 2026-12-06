@@ -1,7 +1,7 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Categories, ConversationActions, Leads } from "rustsale/native";
-import { Badge, Button, Input, Modal, ROW } from "../../ui";
+import { Badge, Button, IconButton, Input, Modal, ROW } from "../../ui";
 import type { Page } from "../../stores/core";
 import {
   itemConversationIds,
@@ -267,25 +267,36 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
             {(cat) => <Badge label={cat().name} tone="neutral" />}
           </Each>
         </View>
-        <Button testID="conv-relink-btn" size="sm" variant="secondary" label="Đổi lead" onPress={() => openPicker("relink")} />
-        <Button testID="conv-unlink-btn" size="sm" variant="ghost" label="Bỏ liên kết" onPress={() => dialog.set("unlink")} />
+        <IconButton
+          testID="conv-relink-btn"
+          icon="link"
+          label="Đổi khách hàng liên kết"
+          tooltip="Đổi khách hàng liên kết"
+          onPress={() => openPicker("relink")}
+        />
+        <IconButton
+          testID="conv-unlink-btn"
+          icon="unlink"
+          label="Bỏ liên kết khách hàng"
+          tooltip="Bỏ liên kết khách hàng"
+          onPress={() => dialog.set("unlink")}
+        />
       </If>
 
       <If when={!isGroup() && !isLinked()}>
-        <Button
+        <IconButton
           testID="conv-link-btn"
-          size="sm"
-          variant="secondary"
-          label="Liên kết lead"
+          icon="link"
+          label="Liên kết khách hàng"
+          tooltip="Liên kết khách hàng"
           disabled={!hasIdentity()}
           onPress={() => openPicker("link")}
         />
-        <Button
+        <IconButton
           testID="conv-create-lead-btn"
-          size="sm"
-          variant="secondary"
-          icon="plus"
-          label="Tạo lead"
+          icon="user-plus"
+          label="Tạo hồ sơ khách hàng"
+          tooltip="Tạo hồ sơ khách hàng"
           disabled={!hasIdentity()}
           onPress={openCreate}
         />
@@ -358,6 +369,7 @@ export function LeadLinkActions(props: LeadLinkActionsProps) {
         <View class="gap-3">
           <Input
             testID="link-lead-search"
+            variant="search"
             value={leadSearch()}
             onValue={(v) => {
               leadSearch.set(v);
