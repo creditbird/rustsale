@@ -30,7 +30,7 @@ thiserror = "2"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 qrcode = { version = "0.14", default-features = false, features = ["image"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "fs", "io-util", "process"] }
 async-trait = "0.1"
 
 # Pins for `nsh run|test --target gpui` (#102 N5). `gpui-fast-macros` 0.1.20 calls `str::trim_prefix`, still unstable on

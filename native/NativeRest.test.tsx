@@ -493,3 +493,29 @@ test("conversation network: empty channel state and validation errors", async ()
   const staged = rows(await ConversationNetwork.stageAttachmentPaths(999_999, []));
   expect(staged.length).toBe(0);
 });
+
+test("conversation network: native file picker, media data URLs, and attachment open/save guards", async () => {
+  await Host.start(dir);
+
+  // Headless nsh test has no desktop file dialog service: fails cleanly without hanging.
+  await expect(ConversationNetwork.pickAttachmentPaths()).rejects.toThrow();
+
+  // Invalid IDs fail fast before touching dialogs or clipboard.
+  await expect(ConversationNetwork.pickAndStageAttachments(1.5)).rejects.toThrow();
+  await expect(ConversationNetwork.stageClipboardImageFromSystem(1.5)).rejects.toThrow();
+  await expect(ConversationNetwork.attachmentMediaDataUrl(1.5)).rejects.toThrow();
+  await expect(ConversationNetwork.saveAttachmentAs(1.5)).rejects.toThrow();
+
+  // Missing attachments fail cleanly.
+  await expect(ConversationNetwork.attachmentMediaDataUrl(999_999)).rejects.toThrow();
+  await expect(ConversationNetwork.saveAttachmentAs(999_999)).rejects.toThrow();
+
+  // Strict spool containment: path traversal and outside paths must be rejected.
+  for (const badPath of ["", "../../../etc/passwd", "/etc/passwd", `${dir}/rustsale.db`]) {
+    await expect(ConversationNetwork.readStagedImageDataUrl(badPath)).rejects.toThrow();
+    await expect(ConversationNetwork.openAttachmentFile(badPath)).rejects.toThrow();
+  }
+  await expect(
+    ConversationNetwork.readStagedImageDataUrl("stage-0000000000000000missing")
+  ).rejects.toThrow();
+});
