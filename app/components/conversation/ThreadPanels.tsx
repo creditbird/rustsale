@@ -1,13 +1,9 @@
 import { Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
-import { Badge, Button, Chip, FOCUS, Icon, Input, PRESS } from "../../ui";
+import { Badge, Chip, Icon, IconButton, Input } from "../../ui";
 import { bodyOf, hhmm, type TimelineMessage } from "../../stores/format";
 import {
-  attachmentTypeLabel,
   evaluateFacebookWindow,
-  formatBytes,
   formatRemainingHm,
-  type ComposerAttachmentItem,
   type PinnedMessage,
 } from "../../stores/conversationAdv";
 
@@ -35,7 +31,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
         testID="pinned-message-banner"
         class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge bg-inset px-4 py-2"
       >
-        <Icon name="pin" size={14} class="tint-ink-secondary" />
+        <Icon name="pin" size={14} class="tint-accent-text" />
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-xs font-medium text-ink tabular-nums">
             {props.pins().length > 1
@@ -46,25 +42,34 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
             {`${activePin()?.senderName ? `${activePin()?.senderName}: ` : ""}${activePin()?.messageText || "[Tệp đính kèm]"}`}
           </Text>
         </View>
-        <View class="shrink-0 flex-row items-center gap-1">
+        <View class="shrink-0 flex-row items-center gap-0.5">
           <If when={props.pins().length > 1}>
-            <Button testID="pin-cycle-btn" size="sm" variant="ghost" label="Tiếp" onPress={props.onCycle} />
+            <IconButton
+              testID="pin-cycle-btn"
+              icon="chevron-right"
+              label="Tin ghim tiếp theo"
+              tooltip="Tin ghim tiếp theo"
+              iconSize={14}
+              onPress={props.onCycle}
+            />
           </If>
-          <Button
+          <IconButton
             testID="pin-jump-btn"
-            size="sm"
-            variant="ghost"
-            label="Xem"
+            icon="eye"
+            label="Xem tin đã ghim"
+            tooltip="Xem tin đã ghim"
+            iconSize={14}
             onPress={() => {
               const p = activePin();
               if (p) props.onJump(p.messageId);
             }}
           />
-          <Button
+          <IconButton
             testID="pin-unpin-btn"
-            size="sm"
-            variant="ghost"
-            label="Bỏ ghim"
+            icon="x"
+            label="Bỏ ghim tin nhắn"
+            tooltip="Bỏ ghim tin nhắn"
+            iconSize={14}
             onPress={() => {
               const p = activePin();
               if (p) props.onUnpin(p.messageId);
@@ -94,10 +99,11 @@ export function InThreadSearchBar(props: InThreadSearchBarProps) {
   return (
     <If when={props.open()}>
       <View testID="in-thread-search-bar" class="gap-1.5 border-b-[0.5px] border-edge bg-panel px-4 py-2">
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center gap-1.5">
           <View class="min-w-0 flex-1">
             <Input
               testID="thread-search-input"
+              variant="search"
               value={props.query()}
               onValue={props.onQuery}
               onSubmit={props.onNext}
@@ -106,27 +112,36 @@ export function InThreadSearchBar(props: InThreadSearchBarProps) {
             />
           </View>
           <If when={props.query().trim() !== ""}>
-            <Text testID="thread-search-count" class="text-xs font-medium text-ink-secondary tabular-nums">
+            <Text testID="thread-search-count" class="px-1 text-xs font-medium text-ink-secondary tabular-nums">
               {props.matchCount() > 0 ? `${props.currentIndex() + 1}/${props.matchCount()}` : "0 kết quả"}
             </Text>
           </If>
-          <Button
+          <IconButton
             testID="thread-search-prev"
-            size="sm"
-            variant="secondary"
-            label="Trước"
+            icon="chevron-up"
+            label="Kết quả trước"
+            tooltip="Kết quả trước"
+            iconSize={15}
             disabled={props.matchCount() === 0}
             onPress={props.onPrev}
           />
-          <Button
+          <IconButton
             testID="thread-search-next"
-            size="sm"
-            variant="secondary"
-            label="Sau"
+            icon="chevron-down"
+            label="Kết quả tiếp theo"
+            tooltip="Kết quả tiếp theo"
+            iconSize={15}
             disabled={props.matchCount() === 0}
             onPress={props.onNext}
           />
-          <Button testID="thread-search-close" size="sm" variant="ghost" label="Đóng" onPress={props.onClose} />
+          <IconButton
+            testID="thread-search-close"
+            icon="x"
+            label="Đóng tìm kiếm"
+            tooltip="Đóng tìm kiếm"
+            iconSize={15}
+            onPress={props.onClose}
+          />
         </View>
         <If when={props.activeMatch() !== null}>
           <View testID="thread-search-preview" class="flex-row items-center gap-2 rounded-[8px] bg-inset px-3 py-1.5">
@@ -194,103 +209,6 @@ export function Facebook24hPolicyBanner(props: Facebook24hPolicyBannerProps) {
               {`Cửa sổ miễn phí 24h · còn ${formatRemainingHm(status().remainingMs)}`}
             </Text>
           </View>
-        </If>
-      </View>
-    </If>
-  );
-}
-
-// ---- 4. Attachment Preview Queue + Staging Bar ----
-
-export interface AttachmentPreviewQueueProps {
-  items: () => ComposerAttachmentItem[];
-  onRemove: (item: ComposerAttachmentItem) => void;
-}
-
-export function AttachmentPreviewQueue(props: AttachmentPreviewQueueProps) {
-  return (
-    <If when={props.items().length > 0}>
-      <View
-        testID="attachment-preview-queue"
-        class="flex-row flex-wrap gap-2 border-t-[0.5px] border-edge bg-inset px-4 py-2"
-      >
-        <Each of={props.items()} key={(it) => it.localId}>
-          {(item) => (
-            <View
-              testID={`attachment-item-${item().localId}`}
-              class={`flex-row items-center gap-2 rounded-[8px] border px-2.5 py-1.5 ${item().status === "error" ? "border-danger/40 bg-danger/10" : "border-edge bg-card"}`}
-            >
-              <Badge label={attachmentTypeLabel(item().mediaType)} tone="neutral" />
-              <View class="max-w-[180px]">
-                <Text class="truncate text-xs font-medium text-ink">{item().fileName}</Text>
-                <Text class="text-xs text-ink-tertiary tabular-nums">{formatBytes(item().sizeBytes)}</Text>
-              </View>
-              <If when={item().status === "staging"}>
-                <Text testID={`attachment-status-${item().localId}`} class="text-xs text-ink-secondary">Đang tải…</Text>
-              </If>
-              <If when={item().status === "removing"}>
-                <Text testID={`attachment-status-${item().localId}`} class="text-xs text-ink-secondary">Đang xoá…</Text>
-              </If>
-              <If when={item().status === "error"}>
-                <Text testID={`attachment-status-${item().localId}`} class="text-xs text-danger">Lỗi</Text>
-              </If>
-              <Base
-                testID={`remove-attachment-${item().localId}`}
-                accessibilityLabel={`Gỡ ${item().fileName}`}
-                disabled={item().status === "removing"}
-                onPress={() => props.onRemove(item())}
-                class={`h-6 w-6 items-center justify-center rounded-[6px] ${PRESS} ${FOCUS}`}
-              >
-                <Icon name="x" size={14} class="tint-ink-secondary" />
-              </Base>
-            </View>
-          )}
-        </Each>
-      </View>
-    </If>
-  );
-}
-
-export interface AttachmentStageBarProps {
-  open: () => boolean;
-  staging: () => boolean;
-  pathText: () => string;
-  error: () => string | null;
-  onPathText: (value: string) => void;
-  onStage: () => void;
-  onClose: () => void;
-}
-
-export function AttachmentStageBar(props: AttachmentStageBarProps) {
-  return (
-    <If when={props.open()}>
-      <View testID="attachment-stage-bar" class="gap-1.5 border-t-[0.5px] border-edge bg-panel px-4 py-2">
-        <Text class="text-xs text-ink-secondary">
-          Nhập đường dẫn tệp cục bộ để đưa vào hàng chờ đính kèm (hỗ trợ nhiều tệp cách nhau bằng dấu phẩy).
-        </Text>
-        <View class="flex-row items-center gap-2">
-          <View class="min-w-0 flex-1">
-            <Input
-              testID="attach-path-input"
-              value={props.pathText()}
-              onValue={props.onPathText}
-              onSubmit={props.onStage}
-              placeholder="/đường/dẫn/tới/tệp.png"
-              autoFocus
-            />
-          </View>
-          <Button
-            testID="attach-stage-btn"
-            size="sm"
-            variant="secondary"
-            label={props.staging() ? "Đang nạp…" : "Thêm tệp"}
-            disabled={props.staging()}
-            onPress={props.onStage}
-          />
-          <Button testID="attach-panel-close" size="sm" variant="ghost" label="Đóng" onPress={props.onClose} />
-        </View>
-        <If when={props.error() !== null}>
-          <Text testID="attach-stage-error" class="text-xs text-danger">{props.error() ?? ""}</Text>
         </If>
       </View>
     </If>

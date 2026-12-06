@@ -1,39 +1,58 @@
-import { computed, List, cleanup, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Host } from "rustsale/native";
-import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, PRESS, ROW } from "../ui";
-import { CHANNELS, TABS, inboxQuery, isFiltered, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
-import { NewChatDialog } from "./NewChatDialog";
+import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
+import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
+import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
-import { bodyOf, hhmm, mergeMessages, type TimelineMessage } from "../stores/format";
 import {
+  collectGalleryImages,
   evaluateFacebookWindow,
   findSlashToken,
   findThreadMatches,
+  isGroupConversation,
+  isImageAttachment,
   itemConversationIds,
   mergePinnedMessages,
-  parseAttachmentPaths,
+  normalizeChannelKey,
   replaceSlashToken,
   resolveFacebookLastInboundAt,
   stepMatchIndex,
   validateFacebookOutbound,
+  type AttachmentMediaPayload,
   type ComposerAttachmentItem,
+  type GalleryImageItem,
   type InboxItem,
+  type InboxReplyTarget,
   type PinnedMessage,
   type QuickTemplate,
   type SlashToken,
   type StagedAttachment,
+  type ZaloStickerRef,
 } from "../stores/conversationAdv";
 import { LeadLinkActions, type LeadLinkChange } from "../components/conversation/LeadLinkDialogs";
 import {
-  AttachmentPreviewQueue,
-  AttachmentStageBar,
   Facebook24hPolicyBanner,
   InThreadSearchBar,
   PinnedMessageBanner,
 } from "../components/conversation/ThreadPanels";
-import { QuickTemplateManagerModal, QuickTemplatesPicker } from "../components/conversation/QuickTemplatesPanel";
+import {
+  QuickTemplateManagerModal,
+  QuickTemplatesPicker,
+} from "../components/conversation/QuickTemplatesPanel";
+import { ChannelBadgeRow } from "../components/conversation/ChannelBadge";
+import { MessageBubble } from "../components/conversation/MessageBubble";
+import { ComposerBox } from "../components/conversation/ComposerBox";
+import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
+import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
+import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
+import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
+import {
+  DeleteConversationModal,
+  RecallMessageModal,
+} from "../components/conversation/DeleteConversationModal";
+import { NewChatDialog } from "./NewChatDialog";
 import { dismiss, notify, report } from "../stores/toast";
 
 type Message = TimelineMessage;
@@ -45,47 +64,15 @@ const SEND_SAYS = {
   invalid_request: "Chưa gửi được: kênh này chưa được hỗ trợ hoặc nội dung chưa hợp lệ. Nội dung vẫn được giữ.",
 };
 
-function Bubble(props: {
-  row: () => Message;
-  isPinned: () => boolean;
-  isHighlighted: () => boolean;
-  onTogglePin: (m: Message) => void;
-}) {
-  const r = props.row;
-  const out = () => r().direction === "outbound";
-  return (
-    <View class={`px-4 py-1 ${out() ? "items-end" : "items-start"}`}>
-      <View
-        testID={`msg-bubble-${r().id}`}
-        class={`max-w-[70%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : ""}`}
-      >
-        <Text class={`text-[13px] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>{bodyOf(r())}</Text>
-        <View class="mt-1 flex-row items-center justify-end gap-2">
-          <If when={props.isPinned()}>
-            <Text testID={`msg-pinned-tag-${r().id}`} class={`text-xs font-medium ${out() ? "text-bubble-user-ink" : "text-ink"}`}>Đã ghim</Text>
-          </If>
-          <Base
-            testID={`msg-pin-${r().id}`}
-            accessibilityLabel={props.isPinned() ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
-            onPress={() => props.onTogglePin(r())}
-            class={`rounded-[8px] px-1 ${PRESS} ${FOCUS}`}
-          >
-            <Text class={`text-xs ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>{props.isPinned() ? "Bỏ ghim" : "Ghim"}</Text>
-          </Base>
-          <Text class={`text-xs ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>{hhmm(r().occurredAt)}</Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
 /**
  * Conversations: the inbox (cursor paged in the core) on the left, the chosen timeline on the right.
- * Includes UI-47 (lead linking/creation/relink/unlink) and UI-48 (pinned banner, in-thread search,
- * quick reply templates picker & CRUD, Facebook 24h policy banner, staged attachment preview queue).
+ * Full v2 parity on OpenMausBot design language: ChannelBadge in 3 places, inline media + lightbox,
+ * 22px floating composer with OS file picker/clipboard/emoji/stickers/quick templates, and full
+ * message & thread actions (reply, react, pin, forward, recall, copy, group members, sync, delete).
  */
 export function ConversationScreen() {
   const current = signal<InboxItem | null>(null);
+  const selectedTargetId = signal<number | null>(null);
   const messages = signal<Message[]>([]);
   const timelineReady = signal(false);
   const timelineFailed = signal(false);
@@ -97,17 +84,17 @@ export function ConversationScreen() {
   const search = signal("");
   const newChat = signal(false);
 
-  // UI-48: Pinned messages
+  // Pinned messages
   const pins = signal<PinnedMessage[]>([]);
   const activePinIndex = signal(0);
   const highlightedMessageId = signal<number | null>(null);
 
-  // UI-48: In-thread search
+  // In-thread search
   const threadSearchOpen = signal(false);
   const threadSearchQuery = signal("");
   const threadMatchIndex = signal(0);
 
-  // UI-48: Quick reply templates
+  // Quick reply templates
   const quickTemplates = signal<QuickTemplate[]>([]);
   const quickPickerOpen = signal(false);
   const quickPickerQuery = signal("");
@@ -115,22 +102,36 @@ export function ConversationScreen() {
   const activeSlashToken = signal<SlashToken | null>(null);
   const quickManagerOpen = signal(false);
 
-  // UI-48: Facebook 24h policy
+  // Facebook 24h policy
   const fbNow = signal(Date.now());
   const fbSelectedTag = signal<string | null>(null);
 
-  // UI-48: Staged attachments
+  // Composer: reply, staged attachments, emoji/sticker popover
+  const replyingTo = signal<Message | null>(null);
   const attachments = signal<ComposerAttachmentItem[]>([]);
-  const attachBarOpen = signal(false);
-  const attachPathInput = signal("");
-  const attachStaging = signal(false);
-  const attachError = signal<string | null>(null);
+  const pickingFiles = signal(false);
+  const emojiPickerOpen = signal(false);
+
+  // Inline media cache & ImageGalleryModal lightbox
+  const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
+  const mediaFailedIds = signal<Set<number>>(new Set());
+  const galleryOpen = signal(false);
+  const galleryImages = signal<GalleryImageItem[]>([]);
+  const galleryIndex = signal(0);
+
+  // Message & thread action modals
+  const forwardTargetMsg = signal<Message | null>(null);
+  const recallTargetMsg = signal<Message | null>(null);
+  const groupMembersOpen = signal(false);
+  const syncingGroup = signal(false);
+  const deleteConvOpen = signal(false);
 
   let before: unknown | null = null;
   let loadingOlder = false;
   let opened = 0;
   let pinEpoch = 0;
   let attachmentSeq = 0;
+  const inFlightMedia = new Set<number>();
 
   const inbox = pager<InboxItem>(
     async (cursor) => {
@@ -140,7 +141,16 @@ export function ConversationScreen() {
     (e, retry) => { inboxFailed.set(true); report(e, { retry }); },
   );
 
-  const target = (c: InboxItem) => c.replyTargets[0] ?? null;
+  const resolveActiveTarget = (c: InboxItem | null): InboxReplyTarget | null => {
+    if (!c || c.replyTargets.length === 0) return null;
+    const chosenId = selectedTargetId();
+    if (chosenId !== null) {
+      const found = c.replyTargets.find((t) => t.conversationId === chosenId);
+      if (found) return found;
+    }
+    return c.replyTargets[0] ?? null;
+  };
+
   const cursorOf = (page: TimelinePage) => page.nextCursor ?? page.nextBefore ?? null;
 
   const pinnedIdSet = computed(() => new Set(pins().map((p) => p.messageId)));
@@ -157,12 +167,11 @@ export function ConversationScreen() {
     return messages().find((m) => m.id === id) ?? null;
   });
 
-  const activeTarget = () => {
-    const c = current();
-    return c ? target(c) : null;
-  };
+  const activeTarget = () => resolveActiveTarget(current());
   const isFacebookThread = () => activeTarget()?.channel === "messenger";
   const facebookLastInbound = () => resolveFacebookLastInboundAt(activeTarget(), messages());
+  const isActiveGroup = () => isGroupConversation(current());
+  const isZaloGroup = () => isActiveGroup() && normalizeChannelKey(activeTarget()?.channel) === "zalo";
 
   const fetchTimelinePage = async (c: InboxItem, cursor: unknown | null): Promise<TimelinePage> => {
     if (c.kind === "customer" && typeof c.leadId === "number") {
@@ -174,7 +183,7 @@ export function ConversationScreen() {
     if (c.kind === "unknown" && typeof c.identityId === "number") {
       return (await ConversationActions.identityTimeline(c.identityId, cursor, 50)) as TimelinePage;
     }
-    const t = target(c);
+    const t = resolveActiveTarget(c);
     if (!t) return { items: [], nextCursor: null };
     return (await Conversations.timeline(t.conversationId, cursor, 50)) as TimelinePage;
   };
@@ -213,9 +222,6 @@ export function ConversationScreen() {
   const clearStagedAttachments = () => {
     const prev = attachments();
     attachments.set([]);
-    attachBarOpen.set(false);
-    attachPathInput.set("");
-    attachError.set(null);
     for (const item of prev) {
       if (item.stagedAttachmentId !== null) {
         void ConversationNetwork.discardStagedAttachment(item.stagedAttachmentId).catch(() => {});
@@ -238,7 +244,7 @@ export function ConversationScreen() {
     timelineFailed.set(false);
     messages.set([]);
     before = null;
-    if (c.kind !== "customer" && c.kind !== "unknown" && !target(c)) {
+    if (c.kind !== "customer" && c.kind !== "unknown" && !resolveActiveTarget(c)) {
       timelineReady.set(true);
       return;
     }
@@ -257,7 +263,6 @@ export function ConversationScreen() {
     }
   };
 
-  /** Pulls the newest page again and folds it in, leaving older messages and the scroll where they are. */
   const refreshTimeline = async (c: InboxItem) => {
     const mine = opened;
     try {
@@ -265,7 +270,7 @@ export function ConversationScreen() {
       if (mine !== opened) return;
       messages.set(mergeMessages(messages(), page.items));
     } catch {
-      // The next event or a reopen tries again; a failed background refresh is not worth a toast.
+      // Background refresh failure is non-fatal.
     }
   };
 
@@ -291,78 +296,134 @@ export function ConversationScreen() {
     if (prevKey !== c.key) {
       dismiss();
       clearStagedAttachments();
+      replyingTo.set(null);
+      emojiPickerOpen.set(false);
+      quickPickerOpen.set(false);
       threadSearchOpen.set(false);
       threadSearchQuery.set("");
       threadMatchIndex.set(0);
       highlightedMessageId.set(null);
       fbSelectedTag.set(null);
+      selectedTargetId.set(c.replyTargets[0]?.conversationId ?? null);
     }
     current.set(c);
     void loadTimeline(c);
     void loadPins(c);
   };
 
-  // A filter is asked of the core (it filters and pages), never applied to the rows already loaded.
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
-  const setTab = (t: InboxTab) => { if (tab() === t) return; tab.set(t); void inbox.reload(); };
-  const setChannel = (c: InboxChannel) => { if (channel() === c) return; channel.set(c); void inbox.reload(); };
-  const setSearch = (text: string) => {
-    search.set(text);
-    if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { searchTimer = null; void inbox.reload(); }, 250);
+  // ---- Inline Media & Lightbox handlers ----
+
+  const ensureAttachmentMedia = (att: ConversationAttachment) => {
+    if (att.id <= 0) return;
+    if (resolvedMedia()[att.id] || inFlightMedia.has(att.id)) return;
+    inFlightMedia.add(att.id);
+    void (ConversationNetwork.attachmentMediaDataUrl(att.id) as Promise<AttachmentMediaPayload | null>)
+      .then((res) => {
+        if (res && typeof res.dataUrl === "string" && res.dataUrl !== "") {
+          resolvedMedia.set({ ...resolvedMedia(), [att.id]: res });
+          if (mediaFailedIds().has(att.id)) {
+            const next = new Set(mediaFailedIds());
+            next.delete(att.id);
+            mediaFailedIds.set(next);
+          }
+        } else {
+          const next = new Set(mediaFailedIds());
+          next.add(att.id);
+          mediaFailedIds.set(next);
+        }
+      })
+      .catch(() => {
+        const next = new Set(mediaFailedIds());
+        next.add(att.id);
+        mediaFailedIds.set(next);
+      })
+      .finally(() => {
+        inFlightMedia.delete(att.id);
+      });
   };
 
-  /** After "Tin nhắn mới": show the whole inbox again and open the chat that was just made. */
-  const openStarted = async (conversationId: number) => {
-    newChat.set(false);
-    tab.set("all");
-    channel.set("all");
-    search.set("");
-    await inbox.reload();
-    const row = inbox.items().find((c) => c.replyTargets.some((t) => t.conversationId === conversationId));
-    if (row) choose(row);
+  const retryAttachmentMedia = (att: ConversationAttachment) => {
+    const next = new Set(mediaFailedIds());
+    next.delete(att.id);
+    mediaFailedIds.set(next);
+    ensureAttachmentMedia(att);
   };
 
-  /** After UI-47 link / create / relink / unlink: refresh inbox and re-select the moved thread. */
-  const handleLeadLinkChanged = async (change: LeadLinkChange) => {
-    await inbox.reload();
-    const matchRow = () => inbox.items().find((r) => {
-      if (typeof change.leadId === "number") return r.leadId === change.leadId || r.key === `lead:${change.leadId}`;
-      if (typeof change.unlinkedIdentityId === "number") {
-        return r.identityId === change.unlinkedIdentityId || r.key === `identity:${change.unlinkedIdentityId}`;
-      }
-      if (change.conversationIds && change.conversationIds.length > 0) {
-        const ids = itemConversationIds(r);
-        return change.conversationIds.some((id) => ids.includes(id));
-      }
-      return false;
-    });
-    let row = matchRow();
-    if (!row && isFiltered(tab(), channel(), search())) {
-      tab.set("all");
-      channel.set("all");
-      search.set("");
-      await inbox.reload();
-      row = matchRow();
+  const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
+    const list = collectGalleryImages(messages(), resolvedMedia());
+    const targetKey = `${messageId}-${att.id}`;
+    let idx = list.findIndex((item) => item.key === targetKey);
+    if (idx < 0) {
+      list.push({
+        key: targetKey,
+        attachmentId: att.id,
+        messageId,
+        src,
+        localPath: localPath ?? att.localPath ?? null,
+        remoteUrl: att.remoteUrl ?? null,
+        fileName: att.fileName ?? `anh-${att.id}.jpg`,
+        caption: null,
+        timestamp: messages().find((m) => m.id === messageId)?.occurredAt ?? null,
+      });
+      idx = list.length - 1;
     }
-    if (row) choose(row);
-    else current.set(null);
+    galleryImages.set(list);
+    galleryIndex.set(idx);
+    galleryOpen.set(true);
   };
 
-  // ---- UI-48 actions ----
+  const openAttachmentFileById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
+    let localPath = knownLocalPath ?? (attachmentId ? resolvedMedia()[attachmentId]?.localPath ?? null : null);
+    if (!localPath && attachmentId && attachmentId > 0) {
+      try {
+        const dl = (await ConversationNetwork.downloadAttachment(attachmentId)) as { localPath?: string | null } | null;
+        if (dl?.localPath) localPath = dl.localPath;
+      } catch {
+        // Fall through to clear user message below.
+      }
+    }
+    if (!localPath) {
+      notify("Tệp này chưa có bản cục bộ trên máy để mở trực tiếp.", "warning");
+      return;
+    }
+    try {
+      await ConversationNetwork.openAttachmentFile(localPath);
+    } catch (e) {
+      report(e);
+    }
+  };
+
+  const saveAttachmentById = async (attachmentId: number | null) => {
+    if (!attachmentId || attachmentId <= 0) {
+      notify("Tệp này chưa có mã đính kèm để lưu về máy.", "warning");
+      return;
+    }
+    try {
+      const res = (await ConversationNetwork.saveAttachmentAs(attachmentId)) as { savedPath?: string | null } | null;
+      if (res?.savedPath) {
+        notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
+      }
+    } catch (e) {
+      const f = report(e, {
+        say: { not_found: "Tệp này chưa có bản cục bộ để lưu về máy (chỉ có đường dẫn từ xa)." },
+      });
+      if (f.code === "not_found") return;
+    }
+  };
+
+  // ---- Message interactions ----
 
   const togglePin = async (m: Message) => {
     const c = current();
-    if (!c) return;
-    const convId = m.conversationId ?? target(c)?.conversationId ?? null;
-    if (convId === null) return;
+    const convId = m.conversationId ?? activeTarget()?.conversationId;
+    if (!c || !convId) return;
     const already = pinnedIdSet().has(m.id);
     try {
       if (already) {
         await ConversationActions.unpinMessage({ conversationId: convId, messageId: m.id });
-        notify("Đã bỏ ghim tin nhắn.", "info");
+        notify("Đã bỏ ghim tin nhắn.", "success");
       } else {
-        await ConversationActions.pinMessage({ conversationId: convId, messageId: m.id });
+        await ConversationActions.pinMessage({ conversationId: convId, messageId: m.id, pinnedBy: "Bạn" });
         notify("Đã ghim tin nhắn.", "success");
       }
       await loadPins(c);
@@ -373,27 +434,123 @@ export function ConversationScreen() {
 
   const unpinById = async (messageId: number) => {
     const c = current();
-    if (!c) return;
-    const pin = pins().find((p) => p.messageId === messageId);
-    const convId = pin?.conversationId ?? target(c)?.conversationId ?? null;
-    if (convId === null) return;
+    const p = pins().find((row) => row.messageId === messageId);
+    const convId = p?.conversationId ?? activeTarget()?.conversationId;
+    if (!c || !convId) return;
     try {
       await ConversationActions.unpinMessage({ conversationId: convId, messageId });
-      notify("Đã bỏ ghim tin nhắn.", "info");
+      notify("Đã bỏ ghim tin nhắn.", "success");
       await loadPins(c);
     } catch (e) {
       report(e, { retry: () => { void unpinById(messageId); } });
     }
   };
 
-  const handleDraftChange = (v: string) => {
-    draft.set(v);
-    const tok = findSlashToken(v, v.length);
-    if (tok !== null) {
-      activeSlashToken.set(tok);
-      quickPickerQuery.set(tok.query);
+  const toggleReaction = async (m: Message, reactionCode: string, active: boolean) => {
+    const c = current();
+    try {
+      const mutId = `react-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const res = (await ConversationNetwork.setReaction({
+        messageId: m.id,
+        reaction: reactionCode,
+        active,
+        clientMutationId: mutId,
+      })) as { reactions?: ConversationReactionGroup[] } | null;
+      if (res && Array.isArray(res.reactions)) {
+        const nextReactions = res.reactions;
+        messages.set(messages().map((row) => (row.id === m.id ? { ...row, reactions: nextReactions } : row)));
+      } else if (c) {
+        await refreshTimeline(c);
+      }
+    } catch (e) {
+      report(e, { retry: () => { void toggleReaction(m, reactionCode, active); } });
+    }
+  };
+
+  const copyMessage = async (m: Message) => {
+    const text = isRecalledMessage(m) ? "" : (m.textContent?.trim() || bodyOf(m));
+    if (text === "") {
+      notify("Tin nhắn này không có nội dung văn bản để sao chép.", "info");
+      return;
+    }
+    try {
+      await Clipboard.writeText(text);
+      notify("Đã sao chép nội dung tin nhắn.", "success");
+    } catch (e) {
+      report(e);
+    }
+  };
+
+  const syncZaloGroupHistory = async () => {
+    const c = current();
+    const convId = activeTarget()?.conversationId;
+    if (!c || !convId || syncingGroup()) return;
+    syncingGroup.set(true);
+    try {
+      const added = (await ConversationNetwork.syncZaloGroupHistory(convId)) as number;
+      notify(
+        typeof added === "number" && added > 0
+          ? `Đã đồng bộ thêm ${added} tin nhắn lịch sử nhóm Zalo.`
+          : "Lịch sử nhóm Zalo đã ở trạng thái mới nhất.",
+        "success",
+      );
+      await refreshTimeline(c);
+    } catch (e) {
+      report(e, { retry: () => { void syncZaloGroupHistory(); } });
+    } finally {
+      syncingGroup.set(false);
+    }
+  };
+
+  // ---- Filters & Lead linking ----
+
+  const setTab = (next: InboxTab) => { tab.set(next); inboxFailed.set(false); void inbox.reload(); };
+  const setChannel = (next: InboxChannel) => { channel.set(next); inboxFailed.set(false); void inbox.reload(); };
+
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  const setSearch = (next: string) => {
+    search.set(next);
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { searchTimer = null; inboxFailed.set(false); void inbox.reload(); }, 180);
+  };
+
+  const openStarted = async (conversationId: number) => {
+    newChat.set(false);
+    await inbox.reload();
+    const row = inbox.items().find((i) => i.replyTargets.some((t) => t.conversationId === conversationId));
+    if (row) choose(row);
+  };
+
+  const handleLeadLinkChanged = async (change: LeadLinkChange) => {
+    await inbox.reload();
+    const list = inbox.items();
+    let next: InboxItem | undefined;
+    if (typeof change.leadId === "number") {
+      next = list.find((i) => i.leadId === change.leadId || i.key === `lead:${change.leadId}`);
+    }
+    if (!next && typeof change.unlinkedIdentityId === "number") {
+      next = list.find((i) => i.identityId === change.unlinkedIdentityId || i.key === `identity:${change.unlinkedIdentityId}`);
+    }
+    if (!next && change.conversationIds && change.conversationIds.length > 0) {
+      const idSet = new Set(change.conversationIds);
+      next = list.find((i) => itemConversationIds(i).some((id) => idSet.has(id)));
+    }
+    if (next) choose(next);
+    else current.set(null);
+  };
+
+  // ---- Composer handlers (OS picker, clipboard, quick templates, emoji/sticker, send) ----
+
+  const handleDraftChange = (val: string) => {
+    draft.set(val);
+    const token = findSlashToken(val, val.length);
+    if (token) {
+      activeSlashToken.set(token);
+      quickPickerQuery.set(token.query);
       quickPickerSlashDriven.set(true);
       quickPickerOpen.set(true);
+      emojiPickerOpen.set(false);
+      if (quickTemplates().length === 0) void loadQuickTemplates();
     } else if (quickPickerSlashDriven()) {
       activeSlashToken.set(null);
       quickPickerSlashDriven.set(false);
@@ -402,9 +559,9 @@ export function ConversationScreen() {
   };
 
   const selectQuickTemplate = (tpl: QuickTemplate) => {
-    const tok = activeSlashToken();
-    if (tok !== null) {
-      const next = replaceSlashToken(draft(), tok, tpl.bodyText);
+    const token = activeSlashToken();
+    if (token) {
+      const next = replaceSlashToken(draft(), token, tpl.bodyText);
       draft.set(next.value);
     } else {
       const cur = draft();
@@ -419,42 +576,81 @@ export function ConversationScreen() {
       .catch(() => {});
   };
 
-  const stageAttachments = async () => {
-    const c = current();
-    const t = c ? target(c) : null;
-    if (!c || !t) {
-      attachError.set("Hội thoại này chưa có kênh để đính kèm tệp.");
+  const hydrateStagedThumbnail = (localId: string, staged: StagedAttachment) => {
+    if (!isImageAttachment({ mediaType: staged.mediaType, mimeType: staged.mimeType })) return;
+    void (ConversationNetwork.readStagedImageDataUrl(staged.stagedAttachmentId) as Promise<{ dataUrl?: string } | null>)
+      .then((res) => {
+        if (!res?.dataUrl) return;
+        attachments.set(
+          attachments().map((item) =>
+            item.localId === localId ? { ...item, thumbnailDataUrl: res.dataUrl } : item,
+          ),
+        );
+      })
+      .catch(() => {});
+  };
+
+  const appendStagedAttachments = (stagedList: StagedAttachment[]) => {
+    const added: ComposerAttachmentItem[] = stagedList.map((s) => {
+      attachmentSeq += 1;
+      const localId = `att-${attachmentSeq}`;
+      return {
+        localId,
+        stagedAttachmentId: s.stagedAttachmentId,
+        fileName: s.fileName,
+        mediaType: s.mediaType,
+        mimeType: s.mimeType,
+        sizeBytes: s.fileSizeBytes,
+        status: "ready",
+        thumbnailDataUrl: null,
+      };
+    });
+    attachments.set([...attachments(), ...added]);
+    for (let i = 0; i < stagedList.length; i += 1) {
+      hydrateStagedThumbnail(added[i].localId, stagedList[i]);
+    }
+    notify(`Đã đính kèm ${added.length} tệp vào hàng chờ.`, "success");
+  };
+
+  const pickAttachments = async () => {
+    const t = activeTarget();
+    if (!t) {
+      notify("Hội thoại này chưa có kênh để đính kèm tệp.", "warning");
       return;
     }
-    const paths = parseAttachmentPaths(attachPathInput());
-    if (paths.length === 0) {
-      attachError.set("Nhập ít nhất một đường dẫn tệp.");
-      return;
-    }
-    attachError.set(null);
-    attachStaging.set(true);
+    if (pickingFiles()) return;
+    pickingFiles.set(true);
     try {
-      const staged = (await ConversationNetwork.stageAttachmentPaths(t.conversationId, paths)) as StagedAttachment[];
-      const added: ComposerAttachmentItem[] = staged.map((s) => {
-        attachmentSeq += 1;
-        return {
-          localId: `att-${attachmentSeq}`,
-          stagedAttachmentId: s.stagedAttachmentId,
-          fileName: s.fileName,
-          mediaType: s.mediaType,
-          mimeType: s.mimeType,
-          sizeBytes: s.fileSizeBytes,
-          status: "ready",
-        };
-      });
-      attachments.set([...attachments(), ...added]);
-      attachPathInput.set("");
-      notify(`Đã đính kèm ${added.length} tệp vào hàng chờ.`, "success");
+      const staged = (await ConversationNetwork.pickAndStageAttachments(t.conversationId)) as StagedAttachment[];
+      if (Array.isArray(staged) && staged.length > 0) {
+        appendStagedAttachments(staged);
+      }
     } catch (e) {
-      const f = report(e, { retry: () => { void stageAttachments(); } });
-      attachError.set(f.message);
+      report(e, { retry: () => { void pickAttachments(); } });
     } finally {
-      attachStaging.set(false);
+      pickingFiles.set(false);
+    }
+  };
+
+  const pasteClipboardImage = async () => {
+    const t = activeTarget();
+    if (!t) {
+      notify("Hội thoại này chưa có kênh để dán ảnh.", "warning");
+      return;
+    }
+    if (pickingFiles()) return;
+    pickingFiles.set(true);
+    try {
+      const staged = (await ConversationNetwork.stageClipboardImageFromSystem(t.conversationId)) as StagedAttachment | null;
+      if (!staged) {
+        notify("Clipboard hiện không có hình ảnh.", "info");
+        return;
+      }
+      appendStagedAttachments([staged]);
+    } catch (e) {
+      report(e, { retry: () => { void pasteClipboardImage(); } });
+    } finally {
+      pickingFiles.set(false);
     }
   };
 
@@ -477,9 +673,42 @@ export function ConversationScreen() {
     }
   };
 
+  const sendSticker = async (sticker: ZaloStickerRef) => {
+    const c = current();
+    const t = activeTarget();
+    if (!c || !t || sending()) return;
+    sending.set(true);
+    try {
+      const batchId = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await ConversationActions.sendBatch({
+        conversationId: t.conversationId,
+        clientBatchId: batchId,
+        replyToMessageId: replyingTo()?.id ?? null,
+        parts: [
+          {
+            clientPartId: `${batchId}-p1`,
+            type: "sticker",
+            stickerId: sticker.stickerId,
+            cateId: sticker.cateId,
+            stickerType: sticker.stickerType,
+            url: sticker.url,
+          },
+        ],
+        messageTag: null,
+      });
+      replyingTo.set(null);
+      emojiPickerOpen.set(false);
+      await refreshTimeline(c);
+    } catch (e) {
+      report(e, { say: SEND_SAYS, retry: () => { void sendSticker(sticker); } });
+    } finally {
+      sending.set(false);
+    }
+  };
+
   const send = async () => {
     const c = current();
-    const t = c ? target(c) : null;
+    const t = activeTarget();
     const text = draft().trim();
     const readyAttachments = attachments().filter((a) => a.status === "ready" && a.stagedAttachmentId !== null);
     if (!c || !t) { notify("Hội thoại này chưa có kênh để trả lời.", "warning"); return; }
@@ -491,8 +720,6 @@ export function ConversationScreen() {
       const windowStatus = evaluateFacebookWindow(facebookLastInbound(), fbNow());
       const policy = validateFacebookOutbound(windowStatus, fbSelectedTag());
       if (!policy.allowed) {
-        // When a HUMAN_AGENT tag can unblock the send, the banner above the composer already says so and holds the
-        // action. A toast at the bottom right would sit on top of that button and block it, so stay quiet.
         if (windowStatus.freeWindow || !windowStatus.humanAgentEligible) {
           notify(policy.reason ?? "Không thể gửi tin do chính sách 24 giờ của Facebook.", "warning");
         }
@@ -501,7 +728,8 @@ export function ConversationScreen() {
     }
     sending.set(true);
     try {
-      if (readyAttachments.length > 0 || (t.channel === "messenger" && fbSelectedTag() !== null)) {
+      const replyId = replyingTo()?.id ?? null;
+      if (readyAttachments.length > 0 || replyId !== null || (t.channel === "messenger" && fbSelectedTag() !== null)) {
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const parts: Record<string, unknown>[] = [];
         let partIndex = 0;
@@ -520,7 +748,7 @@ export function ConversationScreen() {
         await ConversationActions.sendBatch({
           conversationId: t.conversationId,
           clientBatchId: batchId,
-          replyToMessageId: null,
+          replyToMessageId: replyId,
           parts,
           messageTag: t.channel === "messenger" ? fbSelectedTag() : null,
         });
@@ -532,18 +760,20 @@ export function ConversationScreen() {
         });
       }
     } catch (e) {
-      // The composer keeps the text/attachments and no bubble is added: nothing was sent.
       report(e, { say: SEND_SAYS, retry: () => { void send(); } });
       sending.set(false);
       return;
     }
     draft.set("");
     attachments.set([]);
-    attachBarOpen.set(false);
+    replyingTo.set(null);
+    emojiPickerOpen.set(false);
     fbSelectedTag.set(null);
     sending.set(false);
     await refreshTimeline(c);
   };
+
+  // ---- Core events & cleanup ----
 
   let inboxTimer: ReturnType<typeof setTimeout> | null = null;
   const reloadInboxSoon = () => {
@@ -554,7 +784,6 @@ export function ConversationScreen() {
     const id = (payload as { conversationId?: unknown } | null)?.conversationId;
     return typeof id === "number" ? id : null;
   };
-  // The core says when a conversation changed: fold a delta in, refetch on an invalidation.
   const stop = Host.onEvent((name, payload) => {
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
     reloadInboxSoon();
@@ -582,6 +811,7 @@ export function ConversationScreen() {
 
   return (
     <View class="min-h-0 flex-1 flex-row bg-app">
+      {/* Left sidebar: Inbox */}
       <View class="w-[320px] shrink-0 border-r-[0.5px] border-edge bg-panel">
         <View class="gap-3 px-4 pb-2 pt-4">
           <View class="flex-row items-center justify-between gap-2">
@@ -591,7 +821,7 @@ export function ConversationScreen() {
             </View>
             <Button testID="new-chat" size="sm" label="Tin mới" icon="plus" onPress={() => newChat.set(true)} />
           </View>
-          <Input testID="inbox-search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
+          <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
           <View class="flex-row flex-wrap gap-1.5">
             <Each of={TABS} key={(t) => t.id}>
               {(t) => <Chip testID={`inbox-tab-${t().id}`} label={t().label} selected={tab() === t().id} onPress={() => setTab(t().id)} />}
@@ -611,37 +841,56 @@ export function ConversationScreen() {
         <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channel(), search())}>
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
-        <List testID="inbox-list" each={inbox.items()} keyExtractor={(c) => c.key} estimatedItemSize={56}
+        <List testID="inbox-list" each={inbox.items()} keyExtractor={(c) => c.key} estimatedItemSize={68}
           onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
           {(c) => (
             <Base testID={`inbox-${c().key}`} selected={current()?.key === c().key} accessibilityLabel={c().title} onPress={() => choose(c())}
-              class={`gap-0.5 px-3 py-2 ${ROW}`}>
+              class={`gap-1 px-3 py-2 ${ROW}`}>
               <View class="flex-row items-center justify-between gap-2">
                 <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
                 <If when={c().unreadCount > 0}><Badge label={String(c().unreadCount)} tone="success" /></If>
               </View>
+              <ChannelBadgeRow
+                channels={c().channels}
+                replyTargets={c().replyTargets}
+                size="xs"
+                testIDPrefix={`inbox-channel-badge-${c().key}`}
+              />
               <Text class="truncate text-xs text-ink-secondary">{c().lastMessagePreview ?? ""}</Text>
             </Base>
           )}
         </List>
       </View>
 
+      {/* Right pane: Open conversation */}
       <View class="min-w-0 min-h-0 flex-1 bg-app">
         <If when={!current()}><EmptyState icon="message-circle" title="Chọn một hội thoại" hint="Tin nhắn hiện ở đây." /></If>
         <If when={current()}>
           {(c) => (
             <View class="min-h-0 flex-1">
-              {/* Header: title, caption, in-thread search toggle, UI-47 lead linking actions */}
+              {/* Header: title, ChannelBadgeRow, caption, Lucide IconButton toolbar */}
               <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
-                <View class="min-w-0 flex-1">
-                  <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
+                    <ChannelBadgeRow
+                      channels={c().channels}
+                      replyTargets={c().replyTargets}
+                      size="xs"
+                      testIDPrefix="header-channel-badge"
+                    />
+                  </View>
                   <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">{`${messages().length} tin đã tải`}</Text>
                 </View>
-                <View class="flex-row flex-wrap items-center justify-end gap-2">
-                  <Chip
+
+                <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-1">
+                  <IconButton
                     testID="conv-search-toggle"
-                    label="Tìm tin"
-                    selected={threadSearchOpen()}
+                    icon="search"
+                    label="Tìm tin trong hội thoại"
+                    tooltip="Tìm tin trong hội thoại"
+                    class={threadSearchOpen() ? "bg-ink/10" : ""}
+                    iconClass={threadSearchOpen() ? "tint-ink" : "tint-ink-secondary"}
                     onPress={() => {
                       const next = !threadSearchOpen();
                       threadSearchOpen.set(next);
@@ -655,10 +904,37 @@ export function ConversationScreen() {
                     item={c}
                     onChanged={(change) => { void handleLeadLinkChanged(change); }}
                   />
+                  <If when={isActiveGroup()}>
+                    <IconButton
+                      testID="conv-group-members-btn"
+                      icon="users"
+                      label="Thành viên nhóm"
+                      tooltip="Thành viên nhóm"
+                      onPress={() => groupMembersOpen.set(true)}
+                    />
+                  </If>
+                  <If when={isZaloGroup()}>
+                    <IconButton
+                      testID="conv-sync-group-btn"
+                      icon="refresh-cw"
+                      label="Đồng bộ lịch sử nhóm Zalo"
+                      tooltip="Đồng bộ lịch sử nhóm Zalo"
+                      disabled={syncingGroup()}
+                      onPress={() => { void syncZaloGroupHistory(); }}
+                    />
+                  </If>
+                  <IconButton
+                    testID="conv-delete-btn"
+                    icon="trash-2"
+                    label="Xoá hội thoại"
+                    tooltip="Xoá hội thoại"
+                    iconClass="tint-danger"
+                    onPress={() => deleteConvOpen.set(true)}
+                  />
                 </View>
               </View>
 
-              {/* UI-48: Pinned Message Banner */}
+              {/* Pinned Message Banner */}
               <PinnedMessageBanner
                 pins={pins}
                 activeIndex={activePinIndex}
@@ -667,7 +943,7 @@ export function ConversationScreen() {
                 onUnpin={(messageId) => { void unpinById(messageId); }}
               />
 
-              {/* UI-48: In-Thread Search Bar */}
+              {/* In-Thread Search Bar */}
               <InThreadSearchBar
                 open={threadSearchOpen}
                 query={threadSearchQuery}
@@ -694,24 +970,42 @@ export function ConversationScreen() {
               <If when={timelineReady() && messages().length === 0}>
                 <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
               </If>
-              {/* Mounted once the page is in, so "start at the end" sees the messages (an empty list has no end). */}
+
+              {/* Virtualized timeline list */}
               <If when={timelineReady() && messages().length > 0}>
-                <List testID="chat-list" each={messages()} keyExtractor={(m) => String(m.id)} estimatedItemSize={56}
+                <List testID="chat-list" each={messages()} keyExtractor={(m) => String(m.id)} estimatedItemSize={76}
                   initialScrollAtEnd onLoadMoreAtStart={() => { void older(); }} class="min-h-0 flex-1">
                   {(row) => (
-                    <Bubble
+                    <MessageBubble
                       row={row}
+                      fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
+                      isGroup={isActiveGroup}
                       isPinned={() => pinnedIdSet().has(row().id)}
                       isHighlighted={() =>
                         highlightedMessageId() === row().id || activeMatchId() === row().id
                       }
+                      resolvedMedia={resolvedMedia}
+                      mediaFailedIds={mediaFailedIds}
+                      ensureAttachmentMedia={ensureAttachmentMedia}
+                      onRetryAttachmentMedia={retryAttachmentMedia}
+                      onOpenGallery={openGallery}
+                      onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
+                      onSaveAttachment={(att) => { void saveAttachmentById(att.id); }}
+                      onReply={(m) => {
+                        replyingTo.set(m);
+                        emojiPickerOpen.set(false);
+                      }}
+                      onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
                       onTogglePin={(m) => { void togglePin(m); }}
+                      onForward={(m) => forwardTargetMsg.set(m)}
+                      onRecall={(m) => recallTargetMsg.set(m)}
+                      onCopy={(m) => { void copyMessage(m); }}
                     />
                   )}
                 </List>
               </If>
 
-              {/* UI-48: Facebook 24h Policy Banner */}
+              {/* Facebook 24h Policy Banner */}
               <Facebook24hPolicyBanner
                 visible={isFacebookThread}
                 lastInboundAt={facebookLastInbound}
@@ -723,25 +1017,18 @@ export function ConversationScreen() {
                 }}
               />
 
-              {/* UI-48: Staged Attachment Preview Queue & Path Staging Bar */}
-              <AttachmentPreviewQueue
-                items={attachments}
-                onRemove={(item) => { void removeAttachment(item); }}
-              />
-              <AttachmentStageBar
-                open={attachBarOpen}
-                staging={attachStaging}
-                pathText={attachPathInput}
-                error={attachError}
-                onPathText={(v) => attachPathInput.set(v)}
-                onStage={() => { void stageAttachments(); }}
-                onClose={() => {
-                  attachBarOpen.set(false);
-                  attachError.set(null);
-                }}
+              {/* Emoji & Zalo Sticker Popover */}
+              <EmojiStickerPopover
+                open={emojiPickerOpen}
+                conversationId={() => activeTarget()?.conversationId ?? null}
+                channel={() => activeTarget()?.channel ?? ""}
+                sending={sending}
+                onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
+                onSendSticker={(sticker) => { void sendSticker(sticker); }}
+                onClose={() => emojiPickerOpen.set(false)}
               />
 
-              {/* UI-48: Quick Reply Templates Picker */}
+              {/* Quick Reply Templates Picker */}
               <QuickTemplatesPicker
                 open={quickPickerOpen}
                 templates={quickTemplates}
@@ -762,54 +1049,96 @@ export function ConversationScreen() {
                 }}
               />
 
-              {/* Composer */}
-              <View class="flex-row items-center gap-1 px-4 pb-4 pt-2">
-                <IconButton
-                  testID="composer-attach-btn"
-                  label="Đính kèm tệp"
-                  icon="paperclip"
-                  onPress={() => {
-                    const next = !attachBarOpen();
-                    attachBarOpen.set(next);
-                    if (!next) attachError.set(null);
-                  }}
-                />
-                <IconButton
-                  testID="composer-templates-btn"
-                  label="Mẫu trả lời nhanh"
-                  icon="message-square"
-                  onPress={() => {
-                    const next = !quickPickerOpen();
-                    quickPickerSlashDriven.set(false);
-                    activeSlashToken.set(null);
-                    quickPickerQuery.set("");
-                    quickPickerOpen.set(next);
-                    if (next) void loadQuickTemplates();
-                  }}
-                />
-                <View class="min-w-0 flex-1">
-                  <Input
-                    testID="composer"
-                    value={draft()}
-                    placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
-                    onValue={handleDraftChange}
-                    onSubmit={() => { void send(); }}
-                    class={`h-9 rounded-(--radius-composer) border border-edge bg-composer px-4 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-focus ${FOCUS}`}
-                  />
-                </View>
-                <Button testID="send" label="Gửi" icon="send" variant="primary" disabled={sending()} onPress={() => { void send(); }} />
-              </View>
+              {/* OpenMausBot 22px Floating Composer */}
+              <ComposerBox
+                draft={draft}
+                sending={sending}
+                pickingFiles={pickingFiles}
+                replyingTo={replyingTo}
+                attachments={attachments}
+                replyTargets={() => c().replyTargets}
+                selectedTargetId={() => activeTarget()?.conversationId ?? null}
+                emojiOpen={emojiPickerOpen}
+                templatesOpen={quickPickerOpen}
+                onDraftChange={handleDraftChange}
+                onSend={() => { void send(); }}
+                onCancelReply={() => replyingTo.set(null)}
+                onPickAttachments={() => { void pickAttachments(); }}
+                onPasteImage={() => { void pasteClipboardImage(); }}
+                onRemoveAttachment={(item) => { void removeAttachment(item); }}
+                onToggleEmoji={() => {
+                  const next = !emojiPickerOpen();
+                  emojiPickerOpen.set(next);
+                  if (next) quickPickerOpen.set(false);
+                }}
+                onToggleTemplates={() => {
+                  const next = !quickPickerOpen();
+                  quickPickerSlashDriven.set(false);
+                  activeSlashToken.set(null);
+                  quickPickerQuery.set("");
+                  quickPickerOpen.set(next);
+                  if (next) {
+                    emojiPickerOpen.set(false);
+                    void loadQuickTemplates();
+                  }
+                }}
+                onSelectTarget={(convId) => {
+                  selectedTargetId.set(convId);
+                  fbSelectedTag.set(null);
+                }}
+              />
             </View>
           )}
         </If>
       </View>
 
+      {/* Modals */}
       <NewChatDialog open={newChat()} onClose={() => newChat.set(false)} onStarted={(id) => { void openStarted(id); }} />
       <QuickTemplateManagerModal
         open={quickManagerOpen}
         templates={quickTemplates}
         onClose={() => quickManagerOpen.set(false)}
         onChanged={loadQuickTemplates}
+      />
+      <ImageGalleryModal
+        open={galleryOpen}
+        images={galleryImages}
+        activeIndex={galleryIndex}
+        onChangeIndex={(idx) => galleryIndex.set(idx)}
+        onClose={() => galleryOpen.set(false)}
+        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId); }}
+        onOpenImageFile={(img) => { void openAttachmentFileById(img.attachmentId, img.localPath); }}
+      />
+      <ForwardConversationDialog
+        open={() => forwardTargetMsg() !== null}
+        message={forwardTargetMsg}
+        inboxItems={() => inbox.items()}
+        onClose={() => forwardTargetMsg.set(null)}
+        onForwarded={() => { void inbox.reload(); }}
+      />
+      <RecallMessageModal
+        open={() => recallTargetMsg() !== null}
+        message={recallTargetMsg}
+        onClose={() => recallTargetMsg.set(null)}
+        onRecalled={(updated) => {
+          messages.set(messages().map((m) => (m.id === updated.id ? { ...m, ...updated } : m)));
+        }}
+      />
+      <GroupMembersModal
+        open={groupMembersOpen}
+        conversationId={() => activeTarget()?.conversationId ?? current()?.conversationId ?? null}
+        groupTitle={() => current()?.title ?? ""}
+        onClose={() => groupMembersOpen.set(false)}
+        onImported={() => { void inbox.reload(); }}
+      />
+      <DeleteConversationModal
+        open={deleteConvOpen}
+        item={current}
+        onClose={() => deleteConvOpen.set(false)}
+        onDeleted={(deletedKey) => {
+          if (current()?.key === deletedKey) current.set(null);
+          void inbox.reload();
+        }}
       />
     </View>
   );

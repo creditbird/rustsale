@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions } from "rustsale/native";
-import { Badge, Button, FIELD, Input, Modal, ROW } from "../../ui";
+import { Badge, Button, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
 import {
   MAX_QUICK_TEMPLATES,
   rankQuickTemplates,
@@ -29,7 +29,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
     <If when={props.open()}>
       <View
         testID="quick-template-popover"
-        class="gap-2 border-t-[0.5px] border-edge bg-menu px-3 py-2"
+        class="mx-4 mb-1 gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg"
       >
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
@@ -41,11 +41,12 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
               label="Quản lý mẫu"
               onPress={props.onOpenManager}
             />
-            <Button
+            <IconButton
               testID="close-quick-templates-btn"
-              size="sm"
-              variant="ghost"
+              icon="x"
               label="Đóng"
+              tooltip="Đóng"
+              iconSize={14}
               onPress={props.onClose}
             />
           </View>
@@ -53,6 +54,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
 
         <Input
           testID="quick-tpl-picker-search"
+          variant="search"
           value={props.query()}
           onValue={props.onQuery}
           placeholder="Lọc theo phím tắt, tiêu đề, nội dung…"
@@ -293,6 +295,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
 
             <Input
               testID="qt-manager-search"
+              variant="search"
               value={search()}
               onValue={(v) => search.set(v)}
               placeholder="Tìm theo phím tắt, tiêu đề, nội dung…"
@@ -335,19 +338,22 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
                             disabled={busy()}
                             onPress={() => { void toggleActive(item()); }}
                           />
-                          <Button
+                          <IconButton
                             testID={`qt-edit-${item().id}`}
-                            size="sm"
-                            variant="ghost"
-                            label="Sửa"
+                            icon="pencil"
+                            label="Chỉnh sửa mẫu"
+                            tooltip="Chỉnh sửa mẫu"
+                            iconSize={14}
                             disabled={busy()}
                             onPress={() => openEdit(item())}
                           />
-                          <Button
+                          <IconButton
                             testID={`qt-delete-${item().id}`}
-                            size="sm"
-                            variant="ghost"
-                            label="Xoá"
+                            icon="trash-2"
+                            label="Xoá mẫu"
+                            tooltip="Xoá mẫu"
+                            iconSize={14}
+                            iconClass="tint-danger"
                             disabled={busy()}
                             onPress={() => {
                               deleting.set(item());
@@ -405,13 +411,11 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
 
             <View class="gap-1">
               <Text class="text-xs font-medium text-ink">Nội dung *</Text>
-              <Input
+              <Textarea
                 testID="qt-form-body"
                 value={bodyText()}
                 onValue={(v) => bodyText.set(v)}
                 placeholder="Nhập nội dung sẽ chèn khi chọn mẫu…"
-                multiline
-                class={`h-24 px-3 py-2 text-[13px] ${FIELD}`}
               />
             </View>
 

@@ -1,4 +1,9 @@
-import { bodyOf, type TimelineMessage } from "./format";
+import {
+  bodyOf,
+  isRecalledMessage,
+  type ConversationAttachment,
+  type TimelineMessage,
+} from "./format";
 
 export interface ChannelBadgeSummary {
   channel: string;
@@ -84,7 +89,340 @@ export interface ComposerAttachmentItem {
   mimeType: string;
   sizeBytes: number;
   status: "staging" | "ready" | "removing" | "error";
+  thumbnailDataUrl?: string | null;
   errorMessage?: string | null;
+}
+
+export interface AttachmentMediaPayload {
+  dataUrl: string;
+  localPath?: string | null;
+  mimeType: string;
+  fileName?: string | null;
+  sizeBytes?: number;
+}
+
+export interface GalleryImageItem {
+  key: string;
+  attachmentId: number | null;
+  messageId: number;
+  src: string;
+  localPath?: string | null;
+  remoteUrl?: string | null;
+  fileName?: string | null;
+  caption?: string | null;
+  timestamp?: string | null;
+}
+
+export interface ZaloStickerRef {
+  stickerId: number;
+  cateId: number;
+  stickerType: number;
+  url: string;
+}
+
+export interface GroupCategoryInfo {
+  id: number;
+  name: string;
+}
+
+export interface GroupMemberDetail {
+  identity_id: number | null;
+  external_id: string | null;
+  display_name: string;
+  avatar_url: string | null;
+  participant_role: string;
+  lead_id: number | null;
+  lead_name: string | null;
+  categories: GroupCategoryInfo[];
+}
+
+export interface BatchImportGroupMembersResult {
+  imported_count: number;
+  updated_count: number;
+  skipped_count: number;
+  assigned_category_ids: number[];
+}
+
+export interface GroupMemberScanResult {
+  members: GroupMemberDetail[];
+  discovered_count: number;
+  profile_hydrated_count: number;
+  membership_complete: boolean;
+  warning?: string | null;
+}
+
+export interface ForwardTargetOption {
+  conversationId: number;
+  title: string;
+  channel: string;
+  accountDisplayName?: string | null;
+  kind: string;
+}
+
+// ---- Channel helpers (RS #124) ----
+
+export type NormalizedChannel = "zalo" | "messenger" | "whatsapp" | "email" | "other";
+
+export function normalizeChannelKey(raw: string | null | undefined): NormalizedChannel {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (s === "zalo") return "zalo";
+  if (s === "messenger" || s === "facebook" || s === "fb") return "messenger";
+  if (s === "whatsapp" || s === "wa") return "whatsapp";
+  if (s === "email" || s === "mail") return "email";
+  return "other";
+}
+
+export function channelDisplayLabel(raw: string | null | undefined): string {
+  const k = normalizeChannelKey(raw);
+  if (k === "zalo") return "Zalo";
+  if (k === "messenger") return "Messenger";
+  if (k === "whatsapp") return "WhatsApp";
+  if (k === "email") return "Email";
+  return (raw ?? "Kênh").trim() || "Kênh";
+}
+
+/** Resolves unique channel keys for an inbox item (preferring `channels`, falling back to `replyTargets`). */
+export function resolveItemChannels(item: Pick<InboxItem, "channels" | "replyTargets">): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const b of item.channels ?? []) {
+    const key = normalizeChannelKey(b.channel);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(b.channel);
+    }
+  }
+  if (out.length === 0) {
+    for (const t of item.replyTargets ?? []) {
+      const key = normalizeChannelKey(t.channel);
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(t.channel);
+      }
+    }
+  }
+  return out;
+}
+
+export function isGroupConversation(item: InboxItem | null): boolean {
+  if (!item) return false;
+  if (item.kind === "group") return true;
+  return item.replyTargets.some((t) => t.conversationKind === "group");
+}
+
+// ---- Media & sticker helpers (RS #124) ----
+
+export function safeMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (trimmed === "") return null;
+  if (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("data:image/")
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+export function isImageAttachment(att: Pick<ConversationAttachment, "mediaType" | "mimeType">): boolean {
+  const mt = (att.mediaType ?? "").trim().toLowerCase();
+  const mime = (att.mimeType ?? "").trim().toLowerCase();
+  return mt === "image" || mt === "photo" || mime.startsWith("image/");
+}
+
+export function isStickerAttachment(att: Pick<ConversationAttachment, "mediaType">): boolean {
+  return (att.mediaType ?? "").trim().toLowerCase() === "sticker";
+}
+
+export function isStickerMessage(m: Pick<TimelineMessage, "contentType" | "attachments">): boolean {
+  if ((m.contentType ?? "").toLowerCase().includes("sticker")) return true;
+  return (m.attachments ?? []).some((a) => isStickerAttachment(a));
+}
+
+function pickUrlFromObj(obj: Record<string, unknown> | null | undefined): string | null {
+  if (!obj) return null;
+  for (const key of ["stickerUrl", "url", "href", "src", "thumbnailUrl", "thumb"]) {
+    const v = obj[key];
+    if (typeof v === "string") {
+      const safe = safeMediaUrl(v);
+      if (safe) return safe;
+    }
+  }
+  return null;
+}
+
+export function extractStickerInfo(m: TimelineMessage): { url: string | null; stickerId: number | null; attachmentId: number | null } {
+  const atts = m.attachments ?? [];
+  const stickerAtt = atts.find((a) => isStickerAttachment(a)) ?? atts[0] ?? null;
+  const url =
+    safeMediaUrl(stickerAtt?.remoteUrl) ??
+    safeMediaUrl(stickerAtt?.thumbnailUrl) ??
+    pickUrlFromObj(m.content);
+  const rawId =
+    m.content?.stickerId ??
+    m.content?.sticker_id ??
+    m.content?.id ??
+    null;
+  let stickerId: number | null = null;
+  if (typeof rawId === "number" && Number.isFinite(rawId) && rawId > 0) {
+    stickerId = Math.floor(rawId);
+  } else if (typeof rawId === "string" && /^\d+$/.test(rawId.trim())) {
+    stickerId = Number.parseInt(rawId.trim(), 10);
+  }
+  return { url, stickerId, attachmentId: stickerAtt?.id ?? null };
+}
+
+export function collectGalleryImages(
+  messages: TimelineMessage[],
+  resolvedMedia: Record<number, AttachmentMediaPayload>,
+): GalleryImageItem[] {
+  const items: GalleryImageItem[] = [];
+  for (const m of messages) {
+    if (isRecalledMessage(m) || isStickerMessage(m)) continue;
+    for (const att of m.attachments ?? []) {
+      if (!isImageAttachment(att)) continue;
+      const cached = resolvedMedia[att.id];
+      const src =
+        cached?.dataUrl ??
+        safeMediaUrl(att.thumbnailUrl) ??
+        safeMediaUrl(att.remoteUrl);
+      if (!src) continue;
+      items.push({
+        key: `${m.id}-${att.id}`,
+        attachmentId: att.id,
+        messageId: m.id,
+        src,
+        localPath: cached?.localPath ?? att.localPath ?? null,
+        remoteUrl: safeMediaUrl(att.remoteUrl),
+        fileName: cached?.fileName ?? att.fileName ?? `anh-${att.id}.jpg`,
+        caption: m.textContent?.trim() || null,
+        timestamp: m.occurredAt,
+      });
+    }
+  }
+  return items;
+}
+
+// ---- Reaction helpers (RS #124) ----
+
+export interface QuickReactionOption {
+  code: string;
+  emoji: string;
+  label: string;
+}
+
+export const QUICK_REACTIONS: QuickReactionOption[] = [
+  { code: "like", emoji: "👍", label: "Thích" },
+  { code: "heart", emoji: "❤️", label: "Yêu thích" },
+  { code: "haha", emoji: "😂", label: "Haha" },
+  { code: "wow", emoji: "😮", label: "Ngạc nhiên" },
+  { code: "cry", emoji: "😢", label: "Buồn" },
+  { code: "🙏", emoji: "🙏", label: "Cảm ơn" },
+];
+
+const REACTION_TO_EMOJI: Record<string, string> = {
+  like: "👍",
+  "👍": "👍",
+  "/-strong": "👍",
+  "/:strong": "👍",
+  heart: "❤️",
+  "❤️": "❤️",
+  "❤": "❤️",
+  "/-heart": "❤️",
+  haha: "😂",
+  "😂": "😂",
+  "😆": "😂",
+  ":>": "😂",
+  wow: "😮",
+  "😮": "😮",
+  ":o": "😮",
+  cry: "😢",
+  "😢": "😢",
+  "😭": "😢",
+  angry: "😡",
+  "😡": "😡",
+  "🙏": "🙏",
+};
+
+const REACTION_TO_CODE: Record<string, string> = {
+  like: "like",
+  "👍": "like",
+  "/-strong": "like",
+  heart: "heart",
+  "❤️": "heart",
+  "❤": "heart",
+  "/-heart": "heart",
+  haha: "haha",
+  "😂": "haha",
+  "😆": "haha",
+  wow: "wow",
+  "😮": "wow",
+  cry: "cry",
+  "😢": "cry",
+  "😭": "cry",
+  angry: "angry",
+  "😡": "angry",
+};
+
+export function normalizeReactionEmoji(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return REACTION_TO_EMOJI[key] ?? REACTION_TO_EMOJI[raw.trim()] ?? raw.trim();
+}
+
+export function reactionIconToCode(icon: string): string {
+  const trimmed = icon.trim();
+  return REACTION_TO_CODE[trimmed.toLowerCase()] ?? REACTION_TO_CODE[trimmed] ?? trimmed;
+}
+
+// ---- Forward & delete helpers (RS #124) ----
+
+export function filterForwardTargets(
+  inbox: InboxItem[],
+  sourceConversationId: number | null | undefined,
+  query: string,
+): ForwardTargetOption[] {
+  const q = query.trim().toLowerCase();
+  const seen = new Set<number>();
+  const out: ForwardTargetOption[] = [];
+  for (const item of inbox) {
+    for (const rt of item.replyTargets) {
+      if (sourceConversationId && rt.conversationId === sourceConversationId) continue;
+      if (seen.has(rt.conversationId)) continue;
+      if (q !== "") {
+        const hay = `${item.title} ${rt.channel} ${rt.accountDisplayName ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      seen.add(rt.conversationId);
+      out.push({
+        conversationId: rt.conversationId,
+        title: item.title,
+        channel: rt.channel,
+        accountDisplayName: rt.accountDisplayName,
+        kind: rt.conversationKind,
+      });
+    }
+  }
+  return out;
+}
+
+export function buildDeleteConversationRequest(item: InboxItem): {
+  conversationId: number | null;
+  identityId: number | null;
+  leadId: number | null;
+} {
+  if (typeof item.conversationId === "number" && item.conversationId > 0) {
+    return { conversationId: item.conversationId, identityId: null, leadId: null };
+  }
+  if (typeof item.identityId === "number" && item.identityId > 0) {
+    return { conversationId: null, identityId: item.identityId, leadId: null };
+  }
+  if (typeof item.leadId === "number" && item.leadId > 0) {
+    return { conversationId: null, identityId: null, leadId: item.leadId };
+  }
+  const fallbackConvId = item.replyTargets[0]?.conversationId ?? null;
+  return { conversationId: fallbackConvId, identityId: null, leadId: null };
 }
 
 // ---- Lead linking helpers (UI-47) ----
