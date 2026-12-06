@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { JSX } from "nsh";
+import { IconButton } from "./Button";
 
 export interface ModalProps {
   open: boolean;
@@ -32,7 +33,20 @@ export function Modal(props: ModalProps) {
       class={props.class ?? "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"}
     >
       <View class="min-h-0 flex-1 gap-4">
-        <Text class="text-[17px] font-semibold text-ink">{props.title}</Text>
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink">{props.title}</Text>
+          <If when={!props.preventClose}>
+            <View class="shrink-0">
+              <IconButton
+                testID={props.testID ? `${props.testID}-close` : undefined}
+                icon="x"
+                label="Đóng"
+                tooltip="Đóng"
+                onPress={() => props.onClose()}
+              />
+            </View>
+          </If>
+        </View>
         {props.children}
       </View>
     </Dialog>

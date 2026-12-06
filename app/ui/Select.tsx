@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Icon } from "./Icon";
-import { FIELD, FOCUS, POPUP, POPUP_ITEM } from "./recipes";
+import { FIELD, POPUP, POPUP_ITEM } from "./recipes";
 
 export interface SelectItem {
   value: string;
@@ -41,7 +41,7 @@ export function Select(props: SelectProps) {
       trigger={
         <View
           testID={props.testID ? `${props.testID}-trigger` : undefined}
-          class={`h-8 flex-row items-center justify-between gap-2 px-3 ${FIELD} ${FOCUS} disabled:opacity-40`}
+          class={`h-8 flex-row items-center justify-between gap-2 px-3 cursor-pointer disabled:cursor-default ${FIELD}`}
         >
           <Text class={`min-w-0 flex-1 truncate text-[13px] ${title() ? "text-ink" : "text-ink-tertiary"}`}>
             {title() ?? props.placeholder ?? ""}

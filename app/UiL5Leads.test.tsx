@@ -91,3 +91,19 @@ test("editing a lead deleted elsewhere refreshes the list", async () => {
   await app.waitFor("id:lead-detail", { state: "gone" });
   await app.waitFor(`id:lead-row-${id}`, { state: "gone" });
 });
+
+test("clicking the row pencil IconButton opens Leads directly in edit mode", async () => {
+  const stamp = Date.now();
+  const original = `Lead nhanh ${stamp}`;
+  await Host.start(dir);
+  const id = (await Leads.add({ name: original, value: 4500, status: "New" })) as number;
+  const app = await openLeads();
+  await app.type("id:lead-search", original);
+  await app.waitFor(`id:lead-edit-${id}`);
+  await app.press(`id:lead-edit-${id}`);
+  await app.waitFor("id:lead-edit-name");
+  await app.type("id:lead-edit-name", " trực tiếp");
+  await app.press("id:lead-edit-save");
+  await eventually(async () => ((await Leads.details(id)) as LeadRow).name === `${original} trực tiếp`);
+  await app.waitUntil(() => has(app, `${original} trực tiếp`));
+});

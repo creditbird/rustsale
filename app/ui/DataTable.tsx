@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { Icon } from "./Icon";
 import { FOCUS, ROW } from "./recipes";
 
 export interface Column<T> {
@@ -11,6 +12,8 @@ export interface Column<T> {
   /** Fixed width in px, instead of flex. */
   width?: number;
   align?: "left" | "right";
+  /** Allows clicking the header cell to sort by this column when `onSort` is provided. */
+  sortable?: boolean;
   /** Draws the cell; default is the string of `row[key]`. */
   cell?: (row: T) => JSX.Element | string;
 }
@@ -21,6 +24,9 @@ export interface DataTableProps<T> {
   rowKey: (row: T) => string | number;
   onRow?: (row: T) => void;
   selectedKey?: string | number | null;
+  sortKey?: string | null;
+  sortDesc?: boolean;
+  onSort?: (key: string) => void;
   testID?: string;
   rowTestID?: (row: T) => string;
 }
@@ -39,9 +45,26 @@ export function DataTable<T>(props: DataTableProps<T>) {
       <View class="flex-row items-center gap-3 border-b border-edge px-3 py-2">
         <Each of={props.columns} key={(c) => c.key}>
           {(c) => (
-            <View class={colClass(c())}>
-              <Text class={`truncate text-xs font-medium text-ink-secondary ${c().align === "right" ? "text-right" : ""}`}>{c().title}</Text>
-            </View>
+            <If
+              when={c().sortable && props.onSort !== undefined}
+              else={
+                <View class={colClass(c())}>
+                  <Text class={`truncate text-xs font-medium text-ink-secondary ${c().align === "right" ? "text-right" : ""}`}>{c().title}</Text>
+                </View>
+              }
+            >
+              <BaseButton
+                testID={props.testID ? `${props.testID}-sort-${c().key}` : undefined}
+                accessibilityLabel={`Sắp xếp theo ${c().title}`}
+                onPress={() => props.onSort?.(c().key)}
+                class={`${colClass(c())} flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
+              >
+                <Text class={`truncate text-xs font-medium text-ink-secondary ${c().align === "right" ? "text-right" : ""}`}>{c().title}</Text>
+                <If when={props.sortKey === c().key}>
+                  <Icon name={props.sortDesc ? "chevron-down" : "chevron-up"} size={12} />
+                </If>
+              </BaseButton>
+            </If>
           )}
         </Each>
       </View>
@@ -51,9 +74,10 @@ export function DataTable<T>(props: DataTableProps<T>) {
             <BaseButton
               testID={props.rowTestID?.(row())}
               selected={props.selectedKey != null && props.selectedKey === props.rowKey(row())}
+              disabled={props.onRow === undefined}
               accessibilityLabel={String(props.rowKey(row()))}
               onPress={() => props.onRow?.(row())}
-              class={`h-9 flex-row items-center gap-3 px-3 ${ROW} ${FOCUS}`}
+              class={`h-9 flex-row items-center gap-3 px-3 cursor-pointer disabled:cursor-default ${ROW} ${FOCUS}`}
             >
               <Each of={props.columns} key={(c) => c.key}>
                 {(c) => (

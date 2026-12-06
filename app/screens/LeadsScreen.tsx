@@ -1,7 +1,7 @@
-import { List, signal, Text, View } from "nsh";
+import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Deals, Leads, LeadsMore } from "rustsale/native";
-import { Badge, Button, Chip, EmptyState, ErrorState, Icon, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
 import { LeadDetail, STATUSES, money, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { LeadImportDialog } from "../components/LeadImportDialog";
 import { startCore, type Page } from "../stores/core";
@@ -78,6 +78,7 @@ export function LeadsScreen() {
   const categories = signal<{ id: number; name: string }[]>([]);
   const saving = signal(false);
   const editError = signal<string | null>(null);
+  const editTrigger = signal(0);
   const selected = signal<Lead | null>(null);
   const activities = signal<Activity[]>([]);
   const deals = signal<Deal[]>([]);
@@ -156,11 +157,23 @@ export function LeadsScreen() {
     reload();
   };
 
-  const open = async (lead: Lead) => {
-    selected.set(lead);
-    activities.set([]);
-    editError.set(null);
-    deals.set([]);
+  const closeDetail = () => {
+    batch(() => {
+      selected.set(null);
+      editTrigger.set(0);
+      editError.set(null);
+    });
+  };
+
+  const open = async (lead: Lead, opts?: { edit?: boolean }) => {
+    batch(() => {
+      selected.set(lead);
+      activities.set([]);
+      editError.set(null);
+      deals.set([]);
+      if (opts?.edit) editTrigger.set(editTrigger() + 1);
+      else editTrigger.set(0);
+    });
     try {
       const [fresh, acts, allDeals] = await Promise.all([
         Leads.details(lead.id),
@@ -173,7 +186,7 @@ export function LeadsScreen() {
         deals.set((allDeals as Deal[]).filter((deal) => deal.lead_id === lead.id));
       }
     } catch (e) {
-      report(e, { refresh: () => { selected.set(null); reload(); }, retry: () => { void open(lead); } });
+      report(e, { refresh: () => { closeDetail(); reload(); }, retry: () => { void open(lead, opts); } });
     }
   };
   const setStatus = async (lead: Lead, next: string) => {
@@ -183,7 +196,7 @@ export function LeadsScreen() {
       await open(lead);
       reload();
     } catch (e) {
-      report(e, { refresh: () => { selected.set(null); reload(); }, retry: () => { void setStatus(lead, next); } });
+      report(e, { refresh: () => { closeDetail(); reload(); }, retry: () => { void setStatus(lead, next); } });
     }
   };
   const saveLead = async (draft: LeadEditDraft): Promise<boolean> => {
@@ -214,7 +227,7 @@ export function LeadsScreen() {
       return true;
     } catch (e) {
       const f = report(e, {
-        refresh: () => { selected.set(null); reload(); },
+        refresh: () => { closeDetail(); reload(); },
         retry: () => { void saveLead(draft); },
       });
       if (f.action === "fix") editError.set(f.message);
@@ -266,9 +279,10 @@ export function LeadsScreen() {
         subtitle={list.ready() ? `${list.items().length} / ${list.total()} khách` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
         subtitleTestID="lead-caption"
         actions={
-          <View class="flex-row items-center gap-2">
-            <Button testID="lead-import-open" label="Nhập tệp" size="sm" variant="ghost" onPress={() => importOpen.set(true)} />
-            <Button testID="lead-export" label="Xuất CSV" size="sm" variant="ghost" onPress={() => { void exportCsv(); }} />
+          <View class="flex-row items-center gap-1.5">
+            <IconButton testID="lead-import-open" icon="upload" label="Nhập tệp" tooltip="Nhập tệp" onPress={() => importOpen.set(true)} />
+            <IconButton testID="lead-export" icon="download" label="Xuất CSV" tooltip="Xuất CSV" disabled={exporting()} onPress={() => { void exportCsv(); }} />
+            <IconButton testID="lead-refresh" icon="refresh-cw" label="Làm mới" tooltip="Làm mới" onPress={reload} />
             <Button testID="lead-add" label="Thêm khách" icon="plus" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
           </View>
         }
@@ -276,7 +290,7 @@ export function LeadsScreen() {
         <View class="min-h-0 flex-1 gap-3 px-6 pb-6">
           <View class="flex-row flex-wrap items-center gap-2">
             <View class="w-72">
-              <Input testID="lead-search" value={search()} placeholder="Tìm tên, công ty, SĐT…" onValue={onSearch} />
+              <Input testID="lead-search" variant="search" value={search()} placeholder="Tìm tên, công ty, SĐT…" onValue={onSearch} />
             </View>
             <Chip testID="status-all" label="Tất cả" selected={status() === ""}
               onPress={() => { status.set(""); reload(); }} />
@@ -338,6 +352,7 @@ export function LeadsScreen() {
                   </Base>
                 )}
               </Each>
+              <View class="w-8 shrink-0" />
             </View>
             <If when={!list.ready() && !failed()}><LoadingState rows={8} /></If>
             <If when={failed() && !list.ready()}>
@@ -349,16 +364,27 @@ export function LeadsScreen() {
             <List testID="lead-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40}
               onLoadMore={() => { void list.more(); }} class="min-h-0 flex-1">
               {(row) => (
-                <Base testID={`lead-row-${row().id}`} accessibilityLabel={row().name}
-                  selected={selected()?.id === row().id}
-                  onPress={() => { void open(row()); }}
-                  class={`h-10 flex-row items-center gap-3 border-b-[0.5px] border-edge px-3 ${ROW}`}>
-                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
-                  <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
-                  <View class={`min-w-0 ${STATUS_COL}`}><Badge label={row().status} tone={tone(row().status)} /></View>
-                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
-                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{money(row().value, row().currency)}</Text>
-                </Base>
+                <View class={`h-10 flex-row items-center gap-2 border-b-[0.5px] border-edge px-3 rounded-[6px] ${selected()?.id === row().id ? "bg-ink/8" : "hover:bg-ink/6"}`}>
+                  <Base testID={`lead-row-${row().id}`} accessibilityLabel={row().name}
+                    selected={selected()?.id === row().id}
+                    onPress={() => { void open(row()); }}
+                    class={`h-full min-w-0 flex-1 flex-row items-center gap-3 rounded-[6px] cursor-pointer disabled:cursor-default ${FOCUS}`}>
+                    <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink">{row().name}</Text>
+                    <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
+                    <View class={`min-w-0 ${STATUS_COL}`}><Badge label={row().status} tone={tone(row().status)} /></View>
+                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
+                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{money(row().value, row().currency)}</Text>
+                  </Base>
+                  <View class="w-8 shrink-0 items-center justify-center">
+                    <IconButton
+                      testID={`lead-edit-${row().id}`}
+                      icon="pencil"
+                      label="Chỉnh sửa"
+                      tooltip="Chỉnh sửa"
+                      onPress={() => { void open(row(), { edit: true }); }}
+                    />
+                  </View>
+                </View>
               )}
             </List>
           </View>
@@ -370,7 +396,8 @@ export function LeadsScreen() {
             lead={lead}
             activities={activities}
             deals={deals}
-            onClose={() => selected.set(null)}
+            editTrigger={() => editTrigger()}
+            onClose={closeDetail}
             onStatus={(next) => { void setStatus(lead(), next); }}
             onSave={saveLead}
             saving={() => saving()}
