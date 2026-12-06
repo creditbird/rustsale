@@ -409,7 +409,7 @@ export function CampaignCenterScreen() {
       subtitleTestID="cc-caption"
       actions={
         <View class="flex-row items-center gap-2">
-          <Button testID="cc-refresh" label="Làm mới" icon="refresh-cw" size="sm" variant="ghost" onPress={() => { void loadList(); }} />
+          <IconButton testID="cc-refresh" icon="refresh-cw" label="Làm mới" onPress={() => { void loadList(); }} />
           <Button testID="cc-new" label="Tạo kịch bản" icon="plus" variant="primary" size="sm" onPress={openBuilder} />
         </View>
       }
@@ -438,10 +438,10 @@ export function CampaignCenterScreen() {
                   <Button testID={`cc-toggle-${c().id}`} size="sm" disabled={busy() !== null}
                     label={c().status === "ACTIVE" ? "Dừng" : "Chạy"}
                     onPress={() => { void toggle(c()); }} />
-                  <Button testID={`cc-edit-${c().id}`} label="Sửa" size="sm" variant="ghost" onPress={() => openEditor(c())} />
+                  <IconButton testID={`cc-edit-${c().id}`} icon="pencil" label="Chỉnh sửa chiến dịch" onPress={() => openEditor(c())} />
                   <Button testID={`cc-enrol-${c().id}`} label="Ghi danh" size="sm" variant="ghost" onPress={() => { void openEnrol(c()); }} />
                   <Button testID={`cc-analytics-${c().id}`} label="Báo cáo" size="sm" variant="ghost" onPress={() => { void openAnalytics(c()); }} />
-                  <Button testID={`cc-delete-${c().id}`} label="Xoá" size="sm" variant="ghost" onPress={() => deleting.set(c())} />
+                  <IconButton testID={`cc-delete-${c().id}`} icon="trash-2" label="Xoá chiến dịch" onPress={() => deleting.set(c())} />
                 </View>
               </View>
             )}
@@ -481,7 +481,7 @@ export function CampaignCenterScreen() {
                           onPress={() => steps.set(moveStep(steps(), i(), -1))} />
                         <IconButton testID={`cc-step-down-${s().step_order}`} label="Chuyển bước xuống" icon="chevron-down" disabled={i() === steps().length - 1}
                           onPress={() => steps.set(moveStep(steps(), i(), 1))} />
-                        <Button testID={`cc-step-remove-${s().step_order}`} label="Xoá bước" size="sm" variant="ghost" onPress={() => removeStep(i())} />
+                        <IconButton testID={`cc-step-remove-${s().step_order}`} icon="trash-2" label="Xoá bước" onPress={() => removeStep(i())} />
                       </View>
                     </View>
                     <View class="flex-row flex-wrap gap-1">
@@ -506,6 +506,7 @@ export function CampaignCenterScreen() {
                       </Each>
                     </View>
                     <Input testID={`cc-step-${s().step_order}-content`} value={s().template_content} multiline
+                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                       placeholder="Nội dung tin nhắn" onValue={(v) => patchStep(i(), { template_content: v })} />
                     <View class="flex-row flex-wrap gap-1">
                       <Button testID={`cc-step-${s().step_order}-pick`} label="Chọn mẫu" size="sm" variant="secondary"
@@ -516,7 +517,8 @@ export function CampaignCenterScreen() {
                         <Text testID={`cc-step-${s().step_order}-tplmark`} class="self-center text-xs text-ink-secondary">Đang dùng mẫu</Text>
                       </If>
                     </View>
-                    <Input testID={`cc-step-${s().step_order}-ai`} value={s().ai_prompt_override ?? ""}
+                    <Input testID={`cc-step-${s().step_order}-ai`} multiline value={s().ai_prompt_override ?? ""}
+                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                       placeholder="Gợi ý cho AI (không bắt buộc)"
                       onValue={(v) => patchStep(i(), { ai_prompt_override: v.trim() === "" ? null : v })} />
                   </View>
@@ -566,7 +568,7 @@ export function CampaignCenterScreen() {
                   <Base testID={`cc-tpl-item-${t().id}`} selected={tplSelected() === t().id}
                     accessibilityLabel={t().name}
                     onPress={() => selectTpl(t())}
-                    class={`min-h-9 justify-center px-3 py-1.5 ${ROW} ${FOCUS}`}>
+                    class={`min-h-9 justify-center px-3 py-1.5 cursor-pointer disabled:cursor-default ${ROW} ${FOCUS}`}>
                     <Text class="truncate text-[13px] text-ink">
                       {`${t().name} · ${t().channel}${parseTags(t().tags_json).length > 0 ? ` · #${parseTags(t().tags_json).join(" #")}` : ""}`}
                     </Text>
@@ -580,7 +582,7 @@ export function CampaignCenterScreen() {
               <View class="gap-1 rounded-[8px] border border-edge p-3">
                 <View class="flex-row items-center justify-between">
                   <Text class="text-xs font-semibold text-ink">Xem trước</Text>
-                  <Button testID="cc-tpl-shuffle" label="Thử biến thể khác" size="sm" variant="ghost"
+                  <IconButton testID="cc-tpl-shuffle" icon="refresh-cw" label="Thử biến thể khác"
                     onPress={() => tplPreview.set(previewSpintax(t().content))} />
                 </View>
                 <If when={t().subject}>{(sub) => <Text class="text-xs text-ink-secondary">{`Tiêu đề: ${sub()}`}</Text>}</If>
@@ -630,7 +632,7 @@ export function CampaignCenterScreen() {
               <If when={tChannel() === "email"}>
                 <Input testID="cc-st-subject" value={tSubject()} placeholder="Tiêu đề email" onValue={(v) => tSubject.set(v)} />
               </If>
-              <Input testID="cc-st-content" value={tContent()} multiline placeholder="Nội dung" onValue={(v) => { tContent.set(v); tPreview.set(null); }} />
+              <Input testID="cc-st-content" value={tContent()} multiline placeholder="Nội dung" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => { tContent.set(v); tPreview.set(null); }} />
               <View class="flex-row flex-wrap gap-1">
                 <Each of={PLACEHOLDERS} key={(p) => p}>
                   {(p) => (
@@ -647,7 +649,7 @@ export function CampaignCenterScreen() {
                 <Text testID="cc-st-preview-text" class="rounded-[8px] border border-edge p-2 text-[13px] text-ink">{tPreview() ?? ""}</Text>
               </If>
               <Input testID="cc-st-media" value={tMedia()} placeholder="Đường dẫn ảnh/tệp (không bắt buộc)" onValue={(v) => tMedia.set(v)} />
-              <Input testID="cc-st-ai" value={tAi()} placeholder="Gợi ý cho AI (không bắt buộc)" onValue={(v) => tAi.set(v)} />
+              <Input testID="cc-st-ai" multiline value={tAi()} placeholder="Gợi ý cho AI (không bắt buộc)" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => tAi.set(v)} />
               <Input testID="cc-st-tags" value={tTags()} placeholder="Thẻ, cách nhau bằng dấu phẩy" onValue={(v) => tTags.set(v)} />
             </View>
           </Scroll>

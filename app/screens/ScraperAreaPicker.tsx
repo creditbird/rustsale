@@ -1,7 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMapsMore } from "rustsale/native";
-import { Button, EmptyState, Input, Modal, ROW, Tabs } from "../ui";
+import { Button, EmptyState, IconButton, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
 import type { PickedArea } from "../stores/scraperRuntime";
@@ -181,7 +181,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
             <View class="h-[300px]">
               <List testID="province-list" each={provinceNames()} keyExtractor={(n) => n} estimatedItemSize={40} class="flex-1">
                 {(n) => (
-                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class={`border-b-[0.5px] border-edge px-3 py-2.5 ${ROW}`}>
+                  <Base testID={`province-${slug(n())}`} accessibilityLabel={n()} onPress={() => pickProvince(n())} class={`border-b-[0.5px] border-edge px-3 py-2.5 cursor-pointer disabled:cursor-default ${ROW}`}>
                     <Text class="text-[13px] text-ink">{n()}</Text>
                   </Base>
                 )}
@@ -197,7 +197,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                 <Input testID="country-search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
                 <Each of={visibleCountries()} key={(c) => c.code}>
                   {(c) => (
-                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class={`border border-edge px-3 py-2 ${ROW}`}>
+                    <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class={`border border-edge px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
                       <Text class="text-[13px] text-ink">{`${c().name} (${c().code})`}</Text>
                     </Base>
                   )}
@@ -229,7 +229,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                       <Input testID="area-search" value={areaQuery()} onValue={(v) => { areaQuery.set(v); void readAreas(); }} placeholder="Tìm khu vực theo tên" />
                       <If when={trail().length > 0 && areaQuery().trim() === ""}>
                         <View class="flex-row items-center gap-2">
-                          <Button testID="area-up" size="sm" variant="ghost" label="← Lên" onPress={up} />
+                          <IconButton testID="area-up" icon="chevron-left" label="Lên cấp trên" onPress={up} />
                           <Text testID="area-trail" class="flex-1 truncate text-xs text-ink-secondary">{trail().map((t) => t.name).join(" › ")}</Text>
                         </View>
                       </If>
@@ -243,7 +243,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                                 <Text class="truncate text-xs text-ink-secondary">{a().canonical_path}</Text>
                               </View>
                               <If when={a().has_children}>
-                                <Button testID={`area-open-${a().geoname_id}`} size="sm" variant="ghost" label="Mở" onPress={() => open(a())} />
+                                <IconButton testID={`area-open-${a().geoname_id}`} icon="chevron-right" label="Mở khu vực con" onPress={() => open(a())} />
                               </If>
                               <If when={props.multi}>
                                 <Button testID={`area-pick-${a().geoname_id}`} size="sm" variant={isSelected(a()) ? "ghost" : "secondary"} label={isSelected(a()) ? "Bỏ chọn" : "Chọn"} onPress={() => toggleArea(a())} />

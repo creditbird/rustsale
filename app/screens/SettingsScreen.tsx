@@ -1,7 +1,7 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
 import { ConversationNetwork, Desktop, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
-import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
+import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
 import { facebookTokenFromInput } from "../stores/facebookToken";
@@ -545,7 +545,7 @@ function ZaloAccounts() {
           <Text class="text-xs text-ink-secondary">Đăng nhập một lần, RustSale giữ phiên và tự kết nối lại.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
+          <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
           <Button testID="settings-zalo-add" variant="primary" label="Thêm tài khoản Zalo"
             onPress={() => { void startLogin(); }} />
         </View>
@@ -576,7 +576,7 @@ function ZaloAccounts() {
                   disabled={reconnecting() !== null} onPress={() => { void reconnect(a()); }} />
                 <Button testID={`settings-zalo-verify-${a().accountKey}`} size="sm" label="Kiểm tra"
                   disabled={busy()} onPress={() => { void verify(a()); }} />
-                <Button testID={`settings-zalo-del-${a().accountKey}`} size="sm" variant="destructive" label="Xoá"
+                <IconButton testID={`settings-zalo-del-${a().accountKey}`} icon="trash-2" label="Xoá tài khoản Zalo"
                   onPress={() => removing.set(a())} />
               </View>
             </View>
@@ -739,7 +739,7 @@ function SmtpAccounts() {
           <Text class="text-xs text-ink-secondary">Mật khẩu đã lưu không hiện lại trên màn này.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
+          <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
           <Button testID="settings-smtp-add" variant="primary" label="Thêm tài khoản email"
             onPress={() => openForm()} />
         </View>
@@ -762,9 +762,9 @@ function SmtpAccounts() {
                 <Badge label={a().security} tone="neutral" />
               </View>
               <View class="flex-row justify-end gap-2">
-                <Button testID={`settings-smtp-edit-${a().id}`} size="sm" label="Sửa"
+                <IconButton testID={`settings-smtp-edit-${a().id}`} icon="pencil" label="Chỉnh sửa tài khoản email"
                   onPress={() => openForm(a())} />
-                <Button testID={`settings-smtp-del-${a().id}`} size="sm" variant="destructive" label="Xoá"
+                <IconButton testID={`settings-smtp-del-${a().id}`} icon="trash-2" label="Xoá tài khoản email"
                   onPress={() => removing.set(a())} />
               </View>
             </View>
@@ -978,7 +978,7 @@ function FacebookAccounts() {
           <Text class="text-xs text-ink-secondary">Kết nối bằng Page ID và access token; RustSale kiểm tra token với Meta.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
+          <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
           <Button testID="settings-fb-add" variant="primary" label="Thêm trang" onPress={openForm} />
         </View>
       </View>
@@ -1004,7 +1004,7 @@ function FacebookAccounts() {
                 <Text class="text-xs text-danger">{a().lastError ?? ""}</Text>
               </If>
               <View class="flex-row justify-end gap-2">
-                <Button testID={`settings-fb-del-${a().pageId}`} size="sm" variant="destructive" label="Xoá"
+                <IconButton testID={`settings-fb-del-${a().pageId}`} icon="trash-2" label="Xoá trang Facebook"
                   onPress={() => removing.set(a())} />
               </View>
             </View>
@@ -1188,7 +1188,7 @@ function WhatsAppAccounts() {
           <Text class="text-xs text-ink-secondary">Quét mã một lần để nhận và gửi tin qua WhatsApp.</Text>
         </View>
         <View class="flex-row gap-2">
-          <Button label="Làm mới" icon="refresh-cw" variant="ghost" onPress={() => { void load(); }} />
+          <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
           <Button testID="settings-wa-add" variant="primary" label="Thêm tài khoản WhatsApp"
             onPress={() => { void startLogin(); }} />
         </View>
@@ -1213,7 +1213,7 @@ function WhatsAppAccounts() {
                 <Badge label="Đã kết nối" tone="success" />
               </View>
               <View class="flex-row justify-end">
-                <Button testID={`settings-wa-del-${a().id}`} size="sm" variant="destructive" label="Ngắt kết nối"
+                <IconButton testID={`settings-wa-del-${a().id}`} icon="trash-2" label="Ngắt kết nối WhatsApp"
                   onPress={() => removing.set(a())} />
               </View>
             </View>

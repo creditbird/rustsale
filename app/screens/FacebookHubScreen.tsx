@@ -1,6 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Facebook } from "rustsale/native";
-import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FIELD, Input, Modal, Select, Skeleton, Tabs } from "../ui";
+import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Select, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, startCore } from "../stores/core";
 import { route } from "../stores/nav";
@@ -663,19 +663,17 @@ export function FacebookHubScreen() {
                     onValue={(value) => { if (value) selectPage(value); }}
                   />
                 </View>
-                <Button
+                <IconButton
                   testID="fb-refresh"
-                  size="sm"
                   icon="refresh-cw"
                   label={loadingAccounts() ? "Đang tải…" : "Làm mới"}
                   disabled={loadingAccounts()}
                   onPress={() => { void loadAccounts(); }}
                 />
-                <Button
+                <IconButton
                   testID="fb-open-settings"
-                  size="sm"
-                  variant="ghost"
-                  label="Cài đặt"
+                  icon="settings"
+                  label="Cài đặt Facebook"
                   onPress={() => route.set("settings")}
                 />
               </View>
@@ -726,7 +724,7 @@ export function FacebookHubScreen() {
                           value={postMessage()}
                           onValue={(v) => postMessage.set(v)}
                           placeholder="Bạn đang nghĩ gì? Nhập nội dung bài đăng tại đây…"
-                          class={`h-28 p-3 text-[13px] ${FIELD}`}
+                          class="min-h-[112px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                         />
                       </View>
 
@@ -766,11 +764,10 @@ export function FacebookHubScreen() {
                                     class="flex-row items-center justify-between gap-2 rounded-[8px] bg-inset px-3 py-1.5"
                                   >
                                     <Text class="flex-1 truncate text-xs text-ink">{path()}</Text>
-                                    <Button
+                                    <IconButton
                                       testID={`fb-media-remove-${idx()}`}
-                                      size="sm"
-                                      variant="ghost"
-                                      label="Xoá"
+                                      icon="trash-2"
+                                      label="Xoá tệp"
                                       onPress={() => removeMediaPath(idx())}
                                     />
                                   </View>
@@ -932,9 +929,9 @@ export function FacebookHubScreen() {
                           Theo dõi trạng thái đăng bài, đẩy đăng ngay hoặc huỷ bài đang chờ.
                         </Text>
                       </View>
-                      <Button
+                      <IconButton
                         testID="fb-posts-refresh"
-                        size="sm"
+                        icon="refresh-cw"
                         label={loadingPosts() ? "Đang tải…" : "Làm mới"}
                         disabled={loadingPosts()}
                         onPress={() => { void loadPageData(selectedPageId()); }}
@@ -994,11 +991,10 @@ export function FacebookHubScreen() {
                                     />
                                   </If>
                                   <If when={canCancelPost(p().status)}>
-                                    <Button
+                                    <IconButton
                                       testID={`fb-post-cancel-${p().id}`}
-                                      size="sm"
-                                      variant="destructive"
-                                      label="Huỷ"
+                                      icon="trash-2"
+                                      label="Huỷ bài viết"
                                       disabled={actingPostId() !== null}
                                       onPress={() => confirmingCancelPost.set(p())}
                                     />
@@ -1033,9 +1029,9 @@ export function FacebookHubScreen() {
                         </Text>
                       </View>
                       <View class="flex-row gap-2">
-                        <Button
+                        <IconButton
                           testID="fb-rules-refresh"
-                          size="sm"
+                          icon="refresh-cw"
                           label={loadingRules() ? "Đang tải…" : "Làm mới"}
                           disabled={loadingRules()}
                           onPress={() => { void loadPageData(selectedPageId()); }}
@@ -1100,17 +1096,16 @@ export function FacebookHubScreen() {
                                     disabled={togglingRuleId() !== null}
                                     onPress={() => { void toggleRule(r()); }}
                                   />
-                                  <Button
+                                  <IconButton
                                     testID={`fb-rule-edit-${r().id}`}
-                                    size="sm"
-                                    label="Sửa"
+                                    icon="pencil"
+                                    label="Chỉnh sửa quy tắc"
                                     onPress={() => openEditRule(r())}
                                   />
-                                  <Button
+                                  <IconButton
                                     testID={`fb-rule-delete-${r().id}`}
-                                    size="sm"
-                                    variant="destructive"
-                                    label="Xoá"
+                                    icon="trash-2"
+                                    label="Xoá quy tắc"
                                     disabled={deletingRuleId() !== null}
                                     onPress={() => confirmingDeleteRule.set(r())}
                                   />
@@ -1154,9 +1149,9 @@ export function FacebookHubScreen() {
                           Theo dõi các bình luận đã xử lý, trạng thái thích, trả lời công khai và nhắn tin riêng.
                         </Text>
                       </View>
-                      <Button
+                      <IconButton
                         testID="fb-logs-refresh"
-                        size="sm"
+                        icon="refresh-cw"
                         label={loadingLogs() ? "Đang tải…" : "Làm mới"}
                         disabled={loadingLogs()}
                         onPress={() => { void refreshLogs(); }}
@@ -1265,9 +1260,9 @@ export function FacebookHubScreen() {
                           Thông số token, phạm vi quyền (scopes) đã cấp và tải hàng đợi của Fanpage đang chọn.
                         </Text>
                       </View>
-                      <Button
+                      <IconButton
                         testID="fb-health-refresh"
-                        size="sm"
+                        icon="refresh-cw"
                         label={loadingHealth() ? "Đang tải…" : "Làm mới"}
                         disabled={loadingHealth()}
                         onPress={() => { void refreshHealth(); }}
@@ -1505,7 +1500,7 @@ export function FacebookHubScreen() {
                   value={rulePublicReply()}
                   onValue={(v) => rulePublicReply.set(v)}
                   placeholder="Chào {{name}}, cảm ơn bạn đã quan tâm!"
-                  class={`h-20 p-2.5 text-[13px] ${FIELD}`}
+                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                 />
               </View>
 
@@ -1519,7 +1514,7 @@ export function FacebookHubScreen() {
                   value={rulePrivateReply()}
                   onValue={(v) => rulePrivateReply.set(v)}
                   placeholder="Chào {{name}}, shop đã gửi thông tin chi tiết qua tin nhắn cho bạn ạ!"
-                  class={`h-20 p-2.5 text-[13px] ${FIELD}`}
+                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
                 />
               </View>
 
