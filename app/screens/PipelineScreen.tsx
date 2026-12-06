@@ -187,7 +187,7 @@ export function PipelineScreen() {
                             }}
                             class={`gap-1 p-3 ${CARD}`}
                           >
-                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class={`rounded-[6px] ${FOCUS}`}>
+                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class={`cursor-pointer disabled:cursor-default rounded-[6px] ${FOCUS}`}>
                               <Text class="truncate text-[13px] font-medium text-ink">{row().title}</Text>
                             </Base>
                             <Text class="truncate text-xs text-ink-secondary">

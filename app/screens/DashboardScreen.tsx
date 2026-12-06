@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Deals, LeadsMore, Settings } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Page as PageFrame, Skeleton } from "../ui";
+import { Badge, CARD, Chip, EmptyState, ErrorState, IconButton, Page as PageFrame, Skeleton } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { hhmm } from "../stores/format";
 import { startCore } from "../stores/core";
@@ -97,11 +97,10 @@ export function DashboardScreen() {
       subtitle={caption()}
       subtitleTestID="dash-caption"
       actions={
-        <Button
+        <IconButton
           testID="dash-refresh"
-          label={loading() ? "Đang tải…" : "Làm mới"}
           icon="refresh-cw"
-          size="sm"
+          label={loading() ? "Đang tải…" : "Làm mới"}
           disabled={loading()}
           onPress={() => { void load(); }}
         />

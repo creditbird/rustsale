@@ -1,6 +1,6 @@
 import { Scroll, Text, View, signal } from "nsh";
 import { Templates } from "rustsale/native";
-import { Badge, Button, CARD, Chip, EmptyState, ErrorState, Input, LoadingState, Modal, Page as PageFrame, Select } from "../ui";
+import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Select } from "../ui";
 import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
 
@@ -198,8 +198,8 @@ export function TemplatesScreen() {
                     <Text class="text-xs text-ink-tertiary">{folderLabel(t().folder_id)}</Text>
                   </View>
                   <Badge label={CHANNELS.find((c) => c.id === t().channel)?.label ?? t().channel} tone="neutral" />
-                  <Button size="sm" variant="ghost" label="Sửa" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
-                  <Button size="sm" variant="ghost" label="Xóa" testID={`tpl-del-${t().id}`} onPress={() => removing.set(t())} />
+                  <IconButton icon="pencil" label="Chỉnh sửa mẫu" testID={`tpl-edit-${t().id}`} onPress={() => openForm(t())} />
+                  <IconButton icon="trash-2" label="Xoá mẫu" testID={`tpl-del-${t().id}`} onPress={() => removing.set(t())} />
                 </View>
               )}
             </Each>
@@ -210,7 +210,7 @@ export function TemplatesScreen() {
       <Modal open={editing() !== null} title={editing() === "new" ? "Thêm mẫu" : "Sửa mẫu"} onClose={() => editing.set(null)}>
         <View class="gap-3">
           <Input testID="tpl-name" autoFocus value={name()} onValue={(v) => name.set(v)} placeholder="Tên mẫu" />
-          <Input testID="tpl-body" value={body()} onValue={(v) => body.set(v)} placeholder="Nội dung" onSubmit={() => { void submit(); }} />
+          <Input testID="tpl-body" multiline value={body()} onValue={(v) => body.set(v)} placeholder="Nội dung" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" />
           <View class="w-64">
             <Select testID="tpl-folder" label="Thư mục của mẫu"
               items={[{ value: "none", title: "— Không thư mục —" },
@@ -264,7 +264,7 @@ export function TemplatesScreen() {
                   {(f) => (
                     <View class="flex-row items-center gap-2 px-2 py-1">
                       <Text testID={`tpl-folder-row-${f().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink">{f().name}</Text>
-                      <Button testID={`tpl-folder-del-${f().id}`} label="Xoá" size="sm" variant="ghost"
+                      <IconButton testID={`tpl-folder-del-${f().id}`} icon="trash-2" label="Xoá thư mục"
                         onPress={() => { void removeFolder(f().id); }} />
                     </View>
                   )}

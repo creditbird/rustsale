@@ -1,7 +1,7 @@
 import { computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Categories, Leads } from "rustsale/native";
-import { Badge, Button, CARD, EmptyState, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
+import { Badge, Button, CARD, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, ROW } from "../ui";
 import { tone, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { notify, report } from "../stores/toast";
@@ -190,10 +190,10 @@ export function CategoriesScreen() {
               <View testID={`cat-row-${row().id}`} class="flex-row items-center gap-1">
                 <Base testID={`cat-open-${row().id}`} accessibilityLabel={row().name}
                   selected={selectedId() === row().id} onPress={() => select(row())}
-                  class={`h-9 min-w-0 flex-1 flex-row items-center px-3 ${ROW}`}>
+                  class={`h-9 min-w-0 flex-1 flex-row items-center px-3 cursor-pointer disabled:cursor-default ${ROW}`}>
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().name}</Text>
                 </Base>
-                <View class="shrink-0"><Button testID={`cat-del-${row().id}`} label="Xoá" size="sm" variant="ghost" onPress={() => removing.set(row())} /></View>
+                <View class="shrink-0"><IconButton testID={`cat-del-${row().id}`} icon="trash-2" label="Xoá danh mục" onPress={() => removing.set(row())} /></View>
               </View>
             )}
           </List>
@@ -228,7 +228,7 @@ export function CategoriesScreen() {
                       <View class="flex-row items-center gap-2">
                         <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{l().name}</Text>
                         <Text class="min-w-0 truncate text-[13px] text-ink-secondary">{l().company ?? ""}</Text>
-                        <Button testID={`cat-add-${l().id}`} label="Thêm" size="sm" onPress={() => { void addLead(l()); }} />
+                        <IconButton testID={`cat-add-${l().id}`} icon="plus" label="Thêm vào danh mục" onPress={() => { void addLead(l()); }} />
                       </View>
                     )}
                   </Each>
@@ -262,7 +262,7 @@ export function CategoriesScreen() {
                     <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().phone ?? "—"}</Text>
                     <View class="min-w-0 flex-1"><Badge label={row().status} tone={tone(row().status)} /></View>
                     <View class="w-16 items-end">
-                      <Button testID={`cat-remove-${row().id}`} label="Bỏ" size="sm" variant="ghost" onPress={() => { void removeLead(row()); }} />
+                      <IconButton testID={`cat-remove-${row().id}`} icon="x" label="Bỏ khỏi danh mục" onPress={() => { void removeLead(row()); }} />
                     </View>
                   </View>
                 )}
