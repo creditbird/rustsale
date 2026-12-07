@@ -284,11 +284,12 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   expect(app.shows("id:inbox-channel-badge-lead:77-whatsapp")).toBe(true);
 
   await app.press("id:inbox-lead:77");
-  await app.waitFor("id:header-channel-badge-zalo", { timeout: 8000 });
+  await app.waitFor("id:header-channel-filter-all", { timeout: 8000 });
 
-  // 2) ChannelBadge in header
-  expect(app.shows("id:header-channel-badge-zalo")).toBe(true);
-  expect(app.shows("id:header-channel-badge-whatsapp")).toBe(true);
+  // 2) Interactive ChannelViewFilter in multi-channel header
+  expect(app.shows("id:header-channel-filter-all")).toBe(true);
+  expect(app.shows("id:header-channel-filter-zalo")).toBe(true);
+  expect(app.shows("id:header-channel-filter-whatsapp")).toBe(true);
 
   // 3) ChannelBadge on bubbles + inline image / sticker / file
   await app.waitFor("id:msg-channel-badge-1001", { timeout: 8000 });

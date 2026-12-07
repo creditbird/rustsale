@@ -7,18 +7,28 @@ import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTa
 import { startCore, type Page } from "../stores/core";
 import { pager } from "../stores/paged";
 import {
+  canFilterConversationChannels,
   collectGalleryImages,
   evaluateFacebookWindow,
+  filterMessagesByChannels,
   findSlashToken,
   findThreadMatches,
+  formatChatCaption,
+  isAllChannelsActive,
+  isChannelEnabled,
   isGroupConversation,
   isImageAttachment,
   itemConversationIds,
   mergePinnedMessages,
   normalizeChannelKey,
+  reconcileActiveChannels,
   replaceSlashToken,
+  resolveChannelFilterOptions,
+  resolveComposerTargetForActiveChannels,
   resolveFacebookLastInboundAt,
+  resolveMessageChannel,
   stepMatchIndex,
+  toggleActiveChannel,
   validateFacebookOutbound,
   type AttachmentMediaPayload,
   type ComposerAttachmentItem,
@@ -41,7 +51,7 @@ import {
   QuickTemplateManagerModal,
   QuickTemplatesPicker,
 } from "../components/conversation/QuickTemplatesPanel";
-import { ChannelBadgeRow } from "../components/conversation/ChannelBadge";
+import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/ChannelBadge";
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
@@ -73,6 +83,8 @@ const SEND_SAYS = {
 export function ConversationScreen() {
   const current = signal<InboxItem | null>(null);
   const selectedTargetId = signal<number | null>(null);
+  const activeChannelsPerKey = new Map<string, string[]>();
+  const activeChannels = signal<string[]>([]);
   const messages = signal<Message[]>([]);
   const timelineReady = signal(false);
   const timelineFailed = signal(false);
@@ -133,14 +145,6 @@ export function ConversationScreen() {
   let attachmentSeq = 0;
   const inFlightMedia = new Set<number>();
 
-  const inbox = pager<InboxItem>(
-    async (cursor) => {
-      await startCore();
-      return (await Conversations.inboxPage(inboxQuery(tab(), channel(), search()), cursor, 50)) as Page<InboxItem>;
-    },
-    (e, retry) => { inboxFailed.set(true); report(e, { retry }); },
-  );
-
   const resolveActiveTarget = (c: InboxItem | null): InboxReplyTarget | null => {
     if (!c || c.replyTargets.length === 0) return null;
     const chosenId = selectedTargetId();
@@ -150,6 +154,86 @@ export function ConversationScreen() {
     }
     return c.replyTargets[0] ?? null;
   };
+
+  const syncComposerTarget = (c: InboxItem, enabledChannels: readonly string[]) => {
+    const prevTarget = resolveActiveTarget(c);
+    const nextTarget = resolveComposerTargetForActiveChannels(
+      c.replyTargets,
+      selectedTargetId(),
+      enabledChannels,
+    );
+    const nextId = nextTarget?.conversationId ?? null;
+    if (nextId !== selectedTargetId()) {
+      selectedTargetId.set(nextId);
+    }
+    if (
+      prevTarget &&
+      normalizeChannelKey(prevTarget.channel) === "messenger" &&
+      (!nextTarget || normalizeChannelKey(nextTarget.channel) !== "messenger")
+    ) {
+      fbSelectedTag.set(null);
+    }
+  };
+
+  const syncActiveChannelsForItem = (c: InboxItem): string[] => {
+    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
+    const next = reconcileActiveChannels(available, activeChannelsPerKey.get(c.key));
+    if (available.length > 0) {
+      activeChannelsPerKey.set(c.key, next);
+    } else {
+      activeChannelsPerKey.delete(c.key);
+    }
+    activeChannels.set(next);
+    return next;
+  };
+
+  const reconcileAfterInboxPage = (items: InboxItem[]) => {
+    for (const item of items) {
+      const stored = activeChannelsPerKey.get(item.key);
+      if (stored) {
+        const available = resolveChannelFilterOptions(item).map((o) => o.channel);
+        if (available.length === 0) {
+          activeChannelsPerKey.delete(item.key);
+        } else {
+          activeChannelsPerKey.set(item.key, reconcileActiveChannels(available, stored));
+        }
+      }
+    }
+    const cur = current();
+    if (!cur) return;
+    const updated = items.find((i) => i.key === cur.key);
+    if (!updated) return;
+    const prevAvail = resolveChannelFilterOptions(cur).map((o) => o.channel);
+    const nextAvail = resolveChannelFilterOptions(updated).map((o) => o.channel);
+    const wasAll = prevAvail.length > 0 && isAllChannelsActive(prevAvail, activeChannels());
+    const nextActive = wasAll
+      ? [...nextAvail]
+      : reconcileActiveChannels(nextAvail, activeChannelsPerKey.get(updated.key));
+    if (nextAvail.length > 0) activeChannelsPerKey.set(updated.key, nextActive);
+    else activeChannelsPerKey.delete(updated.key);
+    const metaChanged =
+      nextAvail.length !== prevAvail.length ||
+      nextAvail.some((ch, idx) => normalizeChannelKey(ch) !== normalizeChannelKey(prevAvail[idx])) ||
+      (updated.channels?.length ?? 0) !== (cur.channels?.length ?? 0) ||
+      (updated.channels ?? []).some((b, idx) => b.messageCount !== cur.channels?.[idx]?.messageCount);
+    if (metaChanged) {
+      current.set({ ...updated, unreadCount: cur.unreadCount === 0 ? 0 : updated.unreadCount });
+      activeChannels.set(nextActive);
+      syncComposerTarget(updated, nextActive);
+    }
+  };
+
+  const inbox = pager<InboxItem>(
+    async (cursor) => {
+      await startCore();
+      const page = (await Conversations.inboxPage(inboxQuery(tab(), channel(), search()), cursor, 50)) as Page<InboxItem>;
+      if (cursor === null && Array.isArray(page.items)) {
+        reconcileAfterInboxPage(page.items);
+      }
+      return page;
+    },
+    (e, retry) => { inboxFailed.set(true); report(e, { retry }); },
+  );
 
   const cursorOf = (page: TimelinePage) => page.nextCursor ?? page.nextBefore ?? null;
 
@@ -173,19 +257,36 @@ export function ConversationScreen() {
   const isActiveGroup = () => isGroupConversation(current());
   const isZaloGroup = () => isActiveGroup() && normalizeChannelKey(activeTarget()?.channel) === "zalo";
 
-  const fetchTimelinePage = async (c: InboxItem, cursor: unknown | null): Promise<TimelinePage> => {
+  const fetchTimelinePage = async (
+    c: InboxItem,
+    cursor: unknown | null,
+    channelsOverride?: readonly string[],
+  ): Promise<TimelinePage> => {
+    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
+    const effectiveActive = reconcileActiveChannels(available, channelsOverride ?? activeChannels());
+    let page: TimelinePage;
     if (c.kind === "customer" && typeof c.leadId === "number") {
-      const ch = c.channels && c.channels.length > 0
-        ? c.channels.map((b) => b.channel)
-        : ["zalo", "whatsapp", "messenger", "email"];
-      return (await ConversationActions.contactTimeline(c.leadId, ch, cursor, 50)) as TimelinePage;
+      const ch =
+        effectiveActive.length > 0
+          ? effectiveActive
+          : c.channels && c.channels.length > 0
+            ? c.channels.map((b) => b.channel)
+            : ["zalo", "whatsapp", "messenger", "email"];
+      page = (await ConversationActions.contactTimeline(c.leadId, ch, cursor, 50)) as TimelinePage;
+    } else if (c.kind === "unknown" && typeof c.identityId === "number") {
+      page = (await ConversationActions.identityTimeline(c.identityId, cursor, 50)) as TimelinePage;
+    } else {
+      const t = resolveActiveTarget(c);
+      if (!t) return { items: [], nextCursor: null };
+      page = (await Conversations.timeline(t.conversationId, cursor, 50)) as TimelinePage;
     }
-    if (c.kind === "unknown" && typeof c.identityId === "number") {
-      return (await ConversationActions.identityTimeline(c.identityId, cursor, 50)) as TimelinePage;
+    if (!isGroupConversation(c) && available.length >= 2 && !isAllChannelsActive(available, effectiveActive)) {
+      return {
+        ...page,
+        items: filterMessagesByChannels(page.items, c, effectiveActive),
+      };
     }
-    const t = resolveActiveTarget(c);
-    if (!t) return { items: [], nextCursor: null };
-    return (await Conversations.timeline(t.conversationId, cursor, 50)) as TimelinePage;
+    return page;
   };
 
   const loadPins = async (c: InboxItem) => {
@@ -237,9 +338,10 @@ export function ConversationScreen() {
     void Conversations.markRead(c.key).catch(() => { void inbox.reload(); });
   };
 
-  const loadTimeline = async (c: InboxItem) => {
+  const loadTimeline = async (c: InboxItem, channelsOverride?: readonly string[]) => {
     opened += 1;
     const mine = opened;
+    loadingOlder = false;
     timelineReady.set(false);
     timelineFailed.set(false);
     messages.set([]);
@@ -249,7 +351,7 @@ export function ConversationScreen() {
       return;
     }
     try {
-      const page = await fetchTimelinePage(c, null);
+      const page = await fetchTimelinePage(c, null, channelsOverride);
       if (mine !== opened) return;
       before = cursorOf(page);
       messages.set(mergeMessages([], page.items));
@@ -258,7 +360,7 @@ export function ConversationScreen() {
     } catch (e) {
       if (mine === opened) {
         timelineFailed.set(true);
-        report(e, { refresh: () => { current.set(null); void inbox.reload(); }, retry: () => { void loadTimeline(c); } });
+        report(e, { refresh: () => { current.set(null); void inbox.reload(); }, retry: () => { void loadTimeline(c, channelsOverride); } });
       }
     }
   };
@@ -287,12 +389,41 @@ export function ConversationScreen() {
     } catch (e) {
       if (mine === opened) report(e, { retry: () => { void older(); } });
     } finally {
-      loadingOlder = false;
+      if (mine === opened) loadingOlder = false;
     }
+  };
+
+  const applyChannelFilter = (c: InboxItem, next: string[]) => {
+    const prev = activeChannels();
+    const same =
+      prev.length === next.length &&
+      prev.every((ch, idx) => normalizeChannelKey(ch) === normalizeChannelKey(next[idx]));
+    if (same) return;
+    activeChannelsPerKey.set(c.key, next);
+    activeChannels.set(next);
+    syncComposerTarget(c, next);
+    void loadTimeline(c, next);
+  };
+
+  const toggleChannelView = (ch: string) => {
+    const c = current();
+    if (!c || !canFilterConversationChannels(c)) return;
+    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
+    const next = toggleActiveChannel(available, activeChannels(), ch);
+    applyChannelFilter(c, next);
+  };
+
+  const selectAllChannelViews = () => {
+    const c = current();
+    if (!c || !canFilterConversationChannels(c)) return;
+    const available = resolveChannelFilterOptions(c).map((o) => o.channel);
+    if (isAllChannelsActive(available, activeChannels())) return;
+    applyChannelFilter(c, available);
   };
 
   const choose = (c: InboxItem) => {
     const prevKey = current()?.key ?? null;
+    const nextChannels = syncActiveChannelsForItem(c);
     if (prevKey !== c.key) {
       dismiss();
       clearStagedAttachments();
@@ -304,10 +435,13 @@ export function ConversationScreen() {
       threadMatchIndex.set(0);
       highlightedMessageId.set(null);
       fbSelectedTag.set(null);
-      selectedTargetId.set(c.replyTargets[0]?.conversationId ?? null);
+      const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
+      selectedTargetId.set(initialTarget?.conversationId ?? null);
+    } else {
+      syncComposerTarget(c, nextChannels);
     }
     current.set(c);
-    void loadTimeline(c);
+    void loadTimeline(c, nextChannels);
     void loadPins(c);
   };
 
@@ -792,6 +926,12 @@ export function ConversationScreen() {
     if (!c || convId === null || !itemConversationIds(c).includes(convId)) return;
     const delta = (payload as { message?: Message } | null)?.message;
     if (name === "conversation-message-delta" && delta && typeof delta.id === "number") {
+      if (canFilterConversationChannels(c)) {
+        const deltaChannel = resolveMessageChannel(delta, c, convId);
+        if (deltaChannel !== null && !isChannelEnabled(deltaChannel, activeChannels())) {
+          return;
+        }
+      }
       messages.set(mergeMessages(messages(), [delta]));
     } else {
       void refreshTimeline(c);
@@ -868,19 +1008,37 @@ export function ConversationScreen() {
         <If when={current()}>
           {(c) => (
             <View class="min-h-0 flex-1">
-              {/* Header: title, ChannelBadgeRow, caption, Lucide IconButton toolbar */}
+              {/* Header: title, ChannelViewFilter (multi-channel) / ChannelBadgeRow (single/group), caption, Lucide IconButton toolbar */}
               <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
-                <View class="min-w-0 flex-1 gap-0.5">
+                <View class="min-w-0 flex-1 gap-1">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
-                    <ChannelBadgeRow
-                      channels={c().channels}
-                      replyTargets={c().replyTargets}
-                      size="xs"
-                      testIDPrefix="header-channel-badge"
-                    />
+                    <If when={!canFilterConversationChannels(c())}>
+                      <ChannelBadgeRow
+                        channels={c().channels}
+                        replyTargets={c().replyTargets}
+                        size="xs"
+                        testIDPrefix="header-channel-badge"
+                      />
+                    </If>
                   </View>
-                  <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">{`${messages().length} tin đã tải`}</Text>
+                  <If when={canFilterConversationChannels(c())}>
+                    <ChannelViewFilter
+                      options={() => resolveChannelFilterOptions(c())}
+                      activeChannels={activeChannels}
+                      onToggle={toggleChannelView}
+                      onSelectAll={selectAllChannelViews}
+                    />
+                  </If>
+                  <Text testID="chat-caption" class="truncate text-xs text-ink-secondary">
+                    {canFilterConversationChannels(c())
+                      ? formatChatCaption(
+                          messages().length,
+                          resolveChannelFilterOptions(c()).map((o) => o.channel),
+                          activeChannels(),
+                        )
+                      : `${messages().length} tin đã tải`}
+                  </Text>
                 </View>
 
                 <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-1">
@@ -1136,7 +1294,11 @@ export function ConversationScreen() {
         item={current}
         onClose={() => deleteConvOpen.set(false)}
         onDeleted={(deletedKey) => {
-          if (current()?.key === deletedKey) current.set(null);
+          activeChannelsPerKey.delete(deletedKey);
+          if (current()?.key === deletedKey) {
+            current.set(null);
+            activeChannels.set([]);
+          }
           void inbox.reload();
         }}
       />

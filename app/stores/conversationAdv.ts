@@ -210,6 +210,203 @@ export function isGroupConversation(item: InboxItem | null): boolean {
   return item.replyTargets.some((t) => t.conversationKind === "group");
 }
 
+// ---- Interactive channel view filter helpers (RS #129) ----
+
+export interface ChannelFilterOption {
+  channel: string;
+  normalized: NormalizedChannel;
+  label: string;
+  messageCount: number;
+  unreadCount: number;
+}
+
+/**
+ * Resolves unique channel options with message/unread counts for an inbox item.
+ * Prefers `channels` metadata and also appends any unseen channels present in `replyTargets`.
+ */
+export function resolveChannelFilterOptions(
+  item: Pick<InboxItem, "channels" | "replyTargets">,
+): ChannelFilterOption[] {
+  const byKey = new Map<NormalizedChannel, ChannelFilterOption>();
+  const order: NormalizedChannel[] = [];
+  for (const b of item.channels ?? []) {
+    const normalized = normalizeChannelKey(b.channel);
+    const existing = byKey.get(normalized);
+    if (existing) {
+      existing.messageCount += Math.max(0, b.messageCount ?? 0);
+      existing.unreadCount += Math.max(0, b.unreadCount ?? 0);
+    } else {
+      const opt: ChannelFilterOption = {
+        channel: b.channel,
+        normalized,
+        label: channelDisplayLabel(b.channel),
+        messageCount: Math.max(0, b.messageCount ?? 0),
+        unreadCount: Math.max(0, b.unreadCount ?? 0),
+      };
+      byKey.set(normalized, opt);
+      order.push(normalized);
+    }
+  }
+  for (const t of item.replyTargets ?? []) {
+    const normalized = normalizeChannelKey(t.channel);
+    if (!byKey.has(normalized)) {
+      byKey.set(normalized, {
+        channel: t.channel,
+        normalized,
+        label: channelDisplayLabel(t.channel),
+        messageCount: 0,
+        unreadCount: 0,
+      });
+      order.push(normalized);
+    }
+  }
+  return order.map((k) => byKey.get(k)!);
+}
+
+/** Multi-select channel filter applies to non-group conversations spanning at least 2 channels. */
+export function canFilterConversationChannels(item: InboxItem | null): boolean {
+  if (!item || isGroupConversation(item)) return false;
+  return resolveChannelFilterOptions(item).length >= 2;
+}
+
+export function isChannelEnabled(channel: string | null | undefined, active: readonly string[]): boolean {
+  if (!channel || active.length === 0) return true;
+  const target = normalizeChannelKey(channel);
+  return active.some((ch) => normalizeChannelKey(ch) === target);
+}
+
+export function isAllChannelsActive(available: readonly string[], active: readonly string[]): boolean {
+  if (available.length === 0) return true;
+  const activeSet = new Set(active.map((ch) => normalizeChannelKey(ch)));
+  return available.every((ch) => activeSet.has(normalizeChannelKey(ch)));
+}
+
+/**
+ * Reconciles persisted active channels against the conversation's currently available channels.
+ * Defaults to all available channels when unset or when none of the stored channels remain.
+ */
+export function reconcileActiveChannels(
+  available: readonly string[],
+  stored: readonly string[] | null | undefined,
+): string[] {
+  if (available.length === 0) return [];
+  if (!stored || stored.length === 0) return [...available];
+  const storedSet = new Set(stored.map((ch) => normalizeChannelKey(ch)));
+  const kept = available.filter((ch) => storedSet.has(normalizeChannelKey(ch)));
+  return kept.length > 0 ? kept : [...available];
+}
+
+/**
+ * Toggles a channel on/off while preserving `available` order and guarding against an empty selection
+ * (at least 1 channel always remains enabled).
+ */
+export function toggleActiveChannel(
+  available: readonly string[],
+  currentActive: readonly string[],
+  channelToToggle: string,
+): string[] {
+  const current = reconcileActiveChannels(available, currentActive);
+  if (available.length === 0) return [];
+  const targetKey = normalizeChannelKey(channelToToggle);
+  const activeKeys = new Set(current.map((ch) => normalizeChannelKey(ch)));
+  if (activeKeys.has(targetKey)) {
+    if (current.length <= 1) return current;
+    return current.filter((ch) => normalizeChannelKey(ch) !== targetKey);
+  }
+  return available.filter(
+    (ch) => activeKeys.has(normalizeChannelKey(ch)) || normalizeChannelKey(ch) === targetKey,
+  );
+}
+
+export function formatChatCaption(
+  loadedCount: number,
+  available: readonly string[],
+  active: readonly string[],
+): string {
+  const base = `${loadedCount} tin đã tải`;
+  if (available.length < 2) return base;
+  const reconciled = reconcileActiveChannels(available, active);
+  if (isAllChannelsActive(available, reconciled)) return base;
+  const labels = reconciled.map((ch) => channelDisplayLabel(ch));
+  return `${base} · Đang xem: ${labels.join(", ")}`;
+}
+
+export function resolveMessageChannel(
+  msg: Pick<TimelineMessage, "channel" | "conversationId">,
+  item: Pick<InboxItem, "channels" | "replyTargets"> | null,
+  fallbackConversationId?: number | null,
+): NormalizedChannel | null {
+  if (msg.channel && msg.channel.trim() !== "") {
+    return normalizeChannelKey(msg.channel);
+  }
+  const convId = typeof msg.conversationId === "number" ? msg.conversationId : (fallbackConversationId ?? null);
+  if (convId !== null && item) {
+    const target = item.replyTargets.find((t) => t.conversationId === convId);
+    if (target && target.channel.trim() !== "") {
+      return normalizeChannelKey(target.channel);
+    }
+  }
+  return null;
+}
+
+export function filterMessagesByChannels(
+  messages: readonly TimelineMessage[],
+  item: Pick<InboxItem, "channels" | "replyTargets">,
+  active: readonly string[],
+): TimelineMessage[] {
+  const available = resolveChannelFilterOptions(item).map((o) => o.channel);
+  if (available.length < 2 || isAllChannelsActive(available, active)) {
+    return [...messages];
+  }
+  return messages.filter((m) => {
+    const ch = resolveMessageChannel(m, item);
+    return ch === null || isChannelEnabled(ch, active);
+  });
+}
+
+/**
+ * Picks the composer outbound target aligned with currently enabled view channels.
+ * Keeps `selectedTargetId` when its channel is still enabled; otherwise falls back
+ * to the first replyTarget whose channel is active.
+ */
+export function resolveComposerTargetForActiveChannels(
+  replyTargets: readonly InboxReplyTarget[],
+  selectedTargetId: number | null,
+  active: readonly string[],
+): InboxReplyTarget | null {
+  if (replyTargets.length === 0) return null;
+  if (selectedTargetId !== null) {
+    const chosen = replyTargets.find((t) => t.conversationId === selectedTargetId);
+    if (chosen && (active.length === 0 || isChannelEnabled(chosen.channel, active))) {
+      return chosen;
+    }
+  }
+  if (active.length > 0) {
+    const firstEnabled = replyTargets.find((t) => isChannelEnabled(t.channel, active));
+    if (firstEnabled) return firstEnabled;
+  }
+  return replyTargets[0] ?? null;
+}
+
+export function channelFilterTooltip(
+  kind: "all" | "channel",
+  opts: { label?: string; active: boolean; isAllActive: boolean; isLastActive?: boolean },
+): string {
+  if (kind === "all") {
+    return opts.isAllActive
+      ? "Đang hiển thị tất cả kênh"
+      : "Hiển thị tin nhắn từ tất cả kênh";
+  }
+  const name = opts.label ?? "Kênh";
+  if (opts.active && opts.isLastActive) {
+    return `Đang chỉ xem ${name} (giữ tối thiểu 1 kênh)`;
+  }
+  if (opts.active) {
+    return `Đang hiển thị ${name} — bấm để ẩn kênh này`;
+  }
+  return `Đang ẩn ${name} — bấm để hiển thị thêm`;
+}
+
 // ---- Media & sticker helpers (RS #124) ----
 
 export function safeMediaUrl(url: string | null | undefined): string | null {
