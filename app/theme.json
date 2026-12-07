@@ -35,7 +35,10 @@
       "danger-ink": "#ffffff",
       "bubble-user": "#1c1c1c",
       "qr-plate": "#ffffff",
-      "bubble-user-ink": "#fcfcfc"
+      "bubble-user-ink": "#fcfcfc",
+      "messenger": "#6d28d9",
+      "messenger-text": "#6d28d9",
+      "messenger-ink": "#ffffff"
     },
     "dark": {
       "app": "#121212",
@@ -66,7 +69,10 @@
       "danger-ink": "#ffffff",
       "bubble-user": "#5a5a5a",
       "qr-plate": "#ffffff",
-      "bubble-user-ink": "#f5f5f5"
+      "bubble-user-ink": "#f5f5f5",
+      "messenger": "#7c3aed",
+      "messenger-text": "#c4b5fd",
+      "messenger-ink": "#ffffff"
     }
   }
 }
