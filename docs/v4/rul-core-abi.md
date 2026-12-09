@@ -116,6 +116,11 @@ RUSTSALE_RUL_CORE_LIB=$lib heavy-job … cargo test --manifest-path native/abi_b
 RUSTSALE_RUL_CORE_LIB=$lib RUSTSALE_DEMO=1 heavy-job … cargo test --manifest-path native/Cargo.toml
 ```
 
+`nsh test RulCore.test.tsx` drives the same library from TSX (`RulCore.load/ping/selfTest`). The first
+`nsh test` builds the headless runner (minutes on a loaded machine); later runs take seconds.
+`native/` keeps `#![forbid(unsafe_code)]`: the NSH `#[module]` macros compile under it, so no
+`deny`/`allow` fallback is needed.
+
 A missing library **fails** the tests; `RUSTSALE_SKIP_RUL_TESTS=1` skips the `abi_bridge` ones on
 purpose.
 
