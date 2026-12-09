@@ -52,6 +52,7 @@
    - Stdlib: `/home/arch/Project/rul/stdlib/{slab,json_tape,http_client,ws_frame,tls,sqlite,vec,string,hashmap,io}.rls`
    - Spec & ISA Card: `/home/arch/Project/rul/docs/rul_v1_1_v1_2_rfc.md`, `/home/arch/Project/rul/docs/rul_isa_card_v1.md`
    - Reference Desktop Host & `abi_bridge`: `/home/arch/Project/rul/examples/desktop_host/`
+5. **AI Rule plugins (#134):** `rul-core/src/ai_rules.rls` ports the v3 intent heuristics and reply policy gate to a hot-compiled `CAP_NONE` plugin (in-process assemble + verify + AOT, p50/p99 < 1 ms). ABI, record layout, trap table and parity scope: [`AI_RULE_PLUGINS.md`](AI_RULE_PLUGINS.md).
 
 ## 3. Phased Strangler-Fig Migration Plan
 

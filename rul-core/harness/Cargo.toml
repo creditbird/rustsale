@@ -1,0 +1,26 @@
+[package]
+name = "rustsale-rul-harness"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "RS-V4 #134: hot-compile, load and test CAP_NONE Rul AI rule plugins (rul-core/src/ai_rules.rls)"
+
+[dependencies]
+# Rul v1.2.0 GA toolchain as a library: in-process .rls assemble + verify + AOT to an ET_DYN image.
+rul = { git = "https://github.com/rul-lang/rul", tag = "v1.2.0" }
+libloading = "0.8"
+thiserror = "2"
+
+[dev-dependencies]
+# v3 reference implementation for parity tests (IntentClassifier + PolicyGate).
+rustsale-core = { path = "../../crates/rustsale-core" }
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

@@ -1,0 +1,103 @@
+# RS-V4 #134 test fixture: a deliberately faulty CAP_NONE AI rule plugin.
+# Every export trips one AOT trap (75 needs recursion, which CAP_NONE rejects at verify
+# time; see faulty_diverge_recursion.rls) so the harness can prove that a broken customer rule
+# returns `rul_abi_result_t.status` 70..76 to the host instead of crashing the process.
+cap NONE
+
+c_export 0 func=1 sym="rul_fault_contract70" params=f64 ret=f64
+c_export 1 func=2 sym="rul_fault_loop_bound70" params=i64 ret=i64
+c_export 2 func=3 sym="rul_fault_oob71" params=buf_ro(0),i64 ret=i64
+c_export 3 func=4 sym="rul_fault_div72" params=i64,i64 ret=i64
+c_export 4 func=5 sym="rul_fault_cast73" params=f64 ret=i64
+c_export 5 func=6 sym="rul_fault_grow74" params=buf_mut(1) ret=i64
+c_export 6 func=7 sym="rul_fault_indirect76" params=i64 ret=i64
+
+proof 1 rule=loop_bound target=0 lo=0 hi=16 witness=0
+proof 2 rule=region_decl target=0 lo=0 hi=4096 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=64 witness=i64:plain
+proof 4 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 5 rule=func_sig target=1 lo=1 hi=f64 witness=f64
+proof 6 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 7 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 8 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 9 rule=func_sig target=5 lo=1 hi=f64 witness=i64
+proof 10 rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof 11 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 12 rule=func_region_effect func=0 slot=none pre=owned post=owned
+proof 13 rule=func_region_effect func=1 slot=none pre=owned post=owned
+proof 14 rule=func_region_effect func=2 slot=none pre=owned post=owned
+proof 15 rule=func_region_effect func=3 slot=0 pre=leased post=leased
+proof 16 rule=func_region_effect func=4 slot=none pre=owned post=owned
+proof 17 rule=func_region_effect func=5 slot=none pre=owned post=owned
+proof 18 rule=func_region_effect func=6 slot=1 pre=owned post=owned
+proof 19 rule=func_region_effect func=7 slot=none pre=owned post=owned
+# call_table appends proof entry 20 automatically, so it must follow the numbered proofs.
+call_table 0 funcs=0
+
+# func 0: scoring rule reached through the indirect call table: x * 2
+node $f0 = Func i64x1 a=0 b=0
+node $f0_x = LocalGet i64x1 a=0 b=0
+node $f0_two = ConstI64 i64x1 const_i64=2
+node $f0_r = Mul i64x1 a=$f0_x b=$f0_two
+node $f0_end = End i64x1 a=$f0_r b=1
+
+# func 1: contract check on a score (NaN / Inf -> trap 70)
+node $f1 = Func f64x1 a=1 b=0
+node $f1_x = LocalGet f64x1 a=0 b=0
+node $f1_ok = AssertContract f64x1 a=$f1_x b=0
+node $f1_end = End f64x1 a=$f1_ok b=1
+
+# func 2: loop proven to run at most 16 times; asking for more -> trap 70
+node $f2 = Func i64x1 a=2 b=0
+node $f2_n = LocalGet i64x1 a=0 b=0
+node $f2_z = ConstI64 i64x1 const_i64=0
+node $f2_one = ConstI64 i64x1 const_i64=1
+node $f2_si = LocalSet i64x1 a=1 b=$f2_z
+node $f2_blk = Block i64x1 a=0 b=0
+node $f2_lp = Loop i64x1 proof=1 a=0 b=0
+node $f2_i = LocalGet i64x1 a=1 b=0
+node $f2_lt = CmpLt maskx1 a=$f2_i b=$f2_n
+node $f2_done = MaskNot maskx1 a=$f2_lt b=0
+node $f2_brk = BrIf i64x1 a=$f2_done b=1
+node $f2_ni = Add i64x1 a=$f2_i b=$f2_one
+node $f2_si2 = LocalSet i64x1 a=1 b=$f2_ni
+node $f2_cont = Br i64x1 a=0 b=0
+node $f2_el = End i64x1 a=0 b=0
+node $f2_eb = End i64x1 a=0 b=0
+node $f2_ret = LocalGet i64x1 a=1 b=0
+node $f2_end = End i64x1 a=$f2_ret b=1
+
+# func 3: reads text byte at a host-supplied index (OOB -> trap 71)
+node $f3 = Func i64x1 a=3 b=0
+node $f3_idx = LocalGet i64x1 a=0 b=0
+node $f3_b = RegionLoad u8x1 a=0 b=$f3_idx
+node $f3_v = Cast i64x1 a=$f3_b b=0
+node $f3_end = End i64x1 a=$f3_v b=1
+
+# func 4: score / weight (weight 0 -> trap 72)
+node $f4 = Func i64x1 a=4 b=0
+node $f4_a = LocalGet i64x1 a=0 b=0
+node $f4_b = LocalGet i64x1 a=1 b=0
+node $f4_q = Div i64x1 a=$f4_a b=$f4_b
+node $f4_end = End i64x1 a=$f4_q b=1
+
+# func 5: f64 score -> i64 (NaN / out of range -> trap 73)
+node $f5 = Func i64x1 a=5 b=0
+node $f5_x = LocalGet f64x1 a=0 b=0
+node $f5_i = Cast i64x1 a=$f5_x b=0
+node $f5_end = End i64x1 a=$f5_i b=1
+
+# func 6: tries to grow the caller-pinned output buffer -> trap 74
+node $f6 = Func i64x1 a=6 b=0
+node $f6_one = ConstI64 i64x1 const_i64=1
+node $f6_g = RegionGrow i64x1 a=1 b=$f6_one
+node $f6_end = End i64x1 a=$f6_g b=1
+
+# func 7: dispatches rule #idx through call table 0 (only idx 0 exists -> trap 76)
+node $f7 = Func i64x1 a=7 b=0
+node $f7_idx = LocalGet i64x1 a=0 b=0
+node $f7_arg = ConstI64 i64x1 const_i64=21
+node $f7_r = CallIndirect i64x1 table=0 idx=$f7_idx b=$f7_arg c=none
+node $f7_end = End i64x1 a=$f7_r b=1
+
+output $f7
