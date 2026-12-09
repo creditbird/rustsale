@@ -1,6 +1,6 @@
 import { signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Conversations, ConversationNetwork } from "rustsale/native";
+import { Conversations, ConversationNetwork } from "../stores/coreBridge";
 import { Button, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
 import { accountLabel, parseDirectChat, type DirectChatAccount } from "../stores/inboxFilter";
 import { notify, report } from "../stores/toast";

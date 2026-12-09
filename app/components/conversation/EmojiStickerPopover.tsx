@@ -1,6 +1,6 @@
 import { cleanup, effect, Image, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork } from "rustsale/native";
+import { ConversationNetwork } from "../../stores/coreBridge";
 import { Chip, FOCUS, IconButton, Input, PRESS } from "../../ui";
 import { normalizeChannelKey, safeMediaUrl, type ZaloStickerRef } from "../../stores/conversationAdv";
 

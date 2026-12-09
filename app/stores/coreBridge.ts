@@ -1,0 +1,28 @@
+/**
+ * RS-V4 (#135): the one place the UI reaches the core for Hội thoại (Conversation), Danh bạ (Contacts) and
+ * Rule AI (AI approval). Screens import these modules from here instead of `rustsale/native`; each command is
+ * answered by the legacy `rustsale-core` unless it is in `RUL_PARITY` and the Rul core is loaded (see `coreRoute.ts`).
+ * Method names, arguments and answers are exactly the legacy ones, so no screen changes behaviour.
+ */
+import {
+  Ai as NativeAi,
+  Categories as NativeCategories,
+  ConversationActions as NativeConversationActions,
+  ConversationNetwork as NativeConversationNetwork,
+  Conversations as NativeConversations,
+  Deals as NativeDeals,
+  Leads as NativeLeads,
+  LeadsMore as NativeLeadsMore,
+} from "rustsale/native";
+import { routed } from "./coreRoute";
+
+export const Conversations: typeof NativeConversations = routed("Conversations", () => NativeConversations);
+export const ConversationActions: typeof NativeConversationActions = routed("ConversationActions", () => NativeConversationActions);
+export const ConversationNetwork: typeof NativeConversationNetwork = routed("ConversationNetwork", () => NativeConversationNetwork);
+export const Leads: typeof NativeLeads = routed("Leads", () => NativeLeads);
+export const LeadsMore: typeof NativeLeadsMore = routed("LeadsMore", () => NativeLeadsMore);
+export const Deals: typeof NativeDeals = routed("Deals", () => NativeDeals);
+export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
+export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
+
+export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";

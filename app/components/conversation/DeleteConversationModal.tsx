@@ -1,5 +1,5 @@
 import { signal, Text, View } from "nsh";
-import { ConversationActions, ConversationNetwork } from "rustsale/native";
+import { ConversationActions, ConversationNetwork } from "../../stores/coreBridge";
 import { Button, Modal } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import { buildDeleteConversationRequest, type InboxItem } from "../../stores/conversationAdv";

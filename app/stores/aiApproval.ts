@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import { Ai, Leads } from "rustsale/native";
+import { Ai, Leads } from "./coreBridge";
 import { startCore } from "./core";
 import { report } from "./toast";
 
