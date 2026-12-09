@@ -12,12 +12,13 @@ use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Folder name of the v3 development data under the user's data dir.
-pub(crate) const DEV_DATA_FOLDER: &str = "com.rustsale.crm.v3-dev";
-/// Folder name of the live v2 app. v3 never opens it.
-const LIVE_DATA_FOLDER: &str = "com.rustsale.crm";
-/// Port of the v3 development local API (v2 uses 8787).
-pub(crate) const DEV_LOCAL_API_PORT: u16 = 8797;
+/// Folder name of the v4 data under the user's data dir. Isolated from every earlier version.
+pub(crate) const DEV_DATA_FOLDER: &str = "rustsale-v4";
+/// Folder names that start with this belong to earlier versions: the live v2 app
+/// (`com.rustsale.crm`), the running v3 (`com.rustsale.crm.v3-dev`) and any sibling. v4 never opens them.
+const LEGACY_DATA_PREFIX: &str = "com.rustsale.crm";
+/// Port of the v4 development local API (v2 uses 8787, v3-dev 8797).
+pub(crate) const DEV_LOCAL_API_PORT: u16 = 8807;
 /// The variable that would turn the Zalo webhook on.
 const WEBHOOK_ENV: &str = "RUSTSALE_ZALO_WEBHOOK_URL";
 
@@ -44,7 +45,7 @@ pub(crate) fn running() -> Result<Arc<Running>, CoreApiError> {
         .ok_or_else(CoreApiError::not_started)
 }
 
-/// The default data folder: the v3-dev one beside the live app's, never it.
+/// The default data folder: `rustsale-v4`, beside (never inside) the v2 and v3 folders.
 pub(crate) fn default_data_dir() -> Result<PathBuf, CoreApiError> {
     dirs_data_dir()
         .map(|base| base.join(DEV_DATA_FOLDER))
@@ -68,14 +69,15 @@ fn dirs_data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Refuses the live app's folder, whatever way the path is spelled.
+/// Refuses every earlier version's folder (`com.rustsale.crm*`: live v2, running v3-dev), whatever
+/// way the path is spelled: any path component that starts with the prefix, in any letter case.
 pub(crate) fn check_data_dir(dir: &Path) -> Result<(), CoreApiError> {
-    if dir
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name == LIVE_DATA_FOLDER))
-    {
+    if dir.components().any(|c| {
+        matches!(c, Component::Normal(name)
+            if name.to_string_lossy().to_lowercase().starts_with(LEGACY_DATA_PREFIX))
+    }) {
         return Err(CoreApiError::invalid(
-            "v3 must not use the live app's data folder (com.rustsale.crm)",
+            "v4 must not use the data folder of v2 or v3 (com.rustsale.crm*): use rustsale-v4",
         ));
     }
     if dir.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -560,8 +562,20 @@ mod tests {
     }
 
     #[test]
-    fn dev_folder_is_allowed() {
-        assert!(check_data_dir(Path::new("/home/u/.local/share/com.rustsale.crm.v3-dev")).is_ok());
+    fn the_v3_folders_are_refused_in_any_spelling() {
+        for path in [
+            "/home/u/.local/share/com.rustsale.crm.v3-dev",
+            "/home/u/.local/share/com.rustsale.crm.v3-dev/rustsale.db",
+            "/home/u/.local/share/Com.RustSale.CRM.v3-dev",
+            "/home/u/.local/share/com.rustsale.crm.v3",
+        ] {
+            assert!(check_data_dir(Path::new(path)).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_v4_folder_is_allowed() {
+        assert!(check_data_dir(Path::new("/home/u/.local/share/rustsale-v4")).is_ok());
         assert!(check_data_dir(Path::new("/tmp/rustsale-test")).is_ok());
     }
 
@@ -579,9 +593,9 @@ mod tests {
     }
 
     #[test]
-    fn default_dir_is_the_dev_one() {
+    fn default_dir_is_the_v4_one() {
         if let Ok(dir) = default_data_dir() {
-            assert!(dir.ends_with(DEV_DATA_FOLDER));
+            assert!(dir.ends_with("rustsale-v4"));
             assert!(check_data_dir(&dir).is_ok());
         }
     }

@@ -52,6 +52,7 @@
    - Stdlib: `/home/arch/Project/rul/stdlib/{slab,json_tape,http_client,ws_frame,tls,sqlite,vec,string,hashmap,io}.rls`
    - Spec & ISA Card: `/home/arch/Project/rul/docs/rul_v1_1_v1_2_rfc.md`, `/home/arch/Project/rul/docs/rul_isa_card_v1.md`
    - Reference Desktop Host & `abi_bridge`: `/home/arch/Project/rul/examples/desktop_host/`
+5. **ABI contract, bridge and build:** [`rul-core-abi.md`](rul-core-abi.md) (header `rul-core/abi/rustsale_core.h`, `native/abi_bridge`, `scripts/v4/build-rul-core.sh`).
 
 ## 3. Phased Strangler-Fig Migration Plan
 

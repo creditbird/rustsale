@@ -1,0 +1,20 @@
+# RustSale v4 test-only trap probe (issue #132). NOT shipped with the app.
+#
+# Needs `cap DIVERGE` (unbounded recursion), which the CAP_NONE core must never declare, so the
+# stack-overflow trap (75) lives in this separate library. It exists only so the smoke test can
+# prove that trap 75 returns a status instead of killing the host.
+cap DIVERGE
+
+c_export 0 func=0 sym="rustsale_probe_trap_stack" params=i64 ret=i64
+
+proof 1 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 2 rule=func_region_effect func=0 slot=none pre=owned post=owned
+
+# rustsale_probe_trap_stack(n) -> unbounded recursion; exceeds MAX_CALL_DEPTH, traps 75
+node $f0 = Func i64x1 a=0 b=0
+node $f0_n = LocalGet i64x1 a=0 b=0
+node $f0_one = ConstI64 i64x1 const_i64=1
+node $f0_n1 = Add i64x1 a=$f0_n b=$f0_one
+node $f0_c = Call i64x1 a=0 b=$f0_n1 c=none
+node $f0_e = End i64x1 a=$f0_c b=1
+output $f0
