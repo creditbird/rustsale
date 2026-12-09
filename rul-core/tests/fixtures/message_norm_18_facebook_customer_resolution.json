@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_18_facebook_customer_resolution",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::find_customer_participant",
+    "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::find_customer_from_messages"
+  ],
+  "description": "Skips page_id and blank participant IDs, and falls back to message recipients when participants array is missing.",
+  "input": {
+    "messagesFallback": [
+      {
+        "attachments": null,
+        "created_time": "2026-09-01T10:00:00+0000",
+        "from": {
+          "email": null,
+          "id": "page_vn_01",
+          "name": "Shop Ánh Dương"
+        },
+        "id": "m_fb_1",
+        "message": "Chào anh Nghĩa ạ",
+        "to": {
+          "data": [
+            {
+              "email": null,
+              "id": " psid_fallback_22 ",
+              "name": "Nguyễn Hữu Nghĩa"
+            }
+          ]
+        }
+      }
+    ],
+    "pageId": "page_vn_01",
+    "participantsPageOnly": [
+      {
+        "email": null,
+        "id": "page_vn_01",
+        "name": "Shop Ánh Dương"
+      }
+    ],
+    "participantsValid": [
+      {
+        "email": null,
+        "id": "page_vn_01",
+        "name": "Shop Ánh Dương"
+      },
+      {
+        "email": null,
+        "id": "   ",
+        "name": "Blank"
+      },
+      {
+        "email": null,
+        "id": "psid_789",
+        "name": "Đặng Thị Mai Phương"
+      }
+    ]
+  },
+  "expected": {
+    "foundEmptyMessages": null,
+    "foundFromMessages": [
+      "psid_fallback_22",
+      "Nguyễn Hữu Nghĩa"
+    ],
+    "foundFromParticipants": {
+      "email": null,
+      "id": "psid_789",
+      "name": "Đặng Thị Mai Phương"
+    },
+    "foundPageOnly": null
+  }
+}

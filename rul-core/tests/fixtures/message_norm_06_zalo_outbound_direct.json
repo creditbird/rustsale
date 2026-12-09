@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_06_zalo_outbound_direct",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Outbound Zalo direct message sets direction=outbound, status=sent, senderIsParticipant=false, and omits own account display name from peer identity.",
+  "input": {
+    "accountDisplayName": "Sale 01",
+    "content": "Dạ cảm ơn anh Đạt, em đã nhận thông tin ạ.",
+    "dName": "Sale 01",
+    "idTo": "zuid-khach-01",
+    "msgType": "webchat",
+    "providerAccountKey": "zalo-imei-01",
+    "selfUid": "self-uid-01",
+    "ts": "1788256860000",
+    "uidFrom": "0"
+  },
+  "expected": {
+    "accountDisplayName": "Sale 01",
+    "attachments": [],
+    "channel": "zalo",
+    "content": {
+      "text": "Dạ cảm ơn anh Đạt, em đã nhận thông tin ạ."
+    },
+    "contentType": "text",
+    "conversationKind": "direct",
+    "conversationTitle": null,
+    "direction": "outbound",
+    "externalThreadId": "zuid-khach-01",
+    "ingestedAtIsValidRfc3339": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": null,
+      "externalId": "zuid-khach-01",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-out-01",
+    "providerMessageId": "z-out-01",
+    "providerTimestamp": "2026-09-01T10:01:00.000Z",
+    "reply": null,
+    "senderIsParticipant": false,
+    "status": "sent",
+    "textContent": "Dạ cảm ơn anh Đạt, em đã nhận thông tin ạ."
+  }
+}

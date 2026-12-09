@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_11_whatsapp_inbound_direct_vietnamese",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+  ],
+  "description": "Inbound WhatsApp direct Vietnamese message converts +07:00 timestamp to UTC millis and extracts E.164 participant externalId.",
+  "input": {
+    "attachments": [],
+    "chat_jid": "84901234567@s.whatsapp.net",
+    "id": "wa-in-01",
+    "is_from_me": false,
+    "mentions": [],
+    "quote": null,
+    "raw_json": null,
+    "sender_jid": "84901234567:4@s.whatsapp.net",
+    "sender_name": "Võ Thị Kim Ngân",
+    "text": "Xin chào, bên mình có giao hàng tại Đà Nẵng không ạ?",
+    "timestamp": "2026-09-01T17:30:00+07:00"
+  },
+  "expected": {
+    "accountDisplayName": "WA Sales",
+    "attachments": [],
+    "channel": "whatsapp",
+    "content": {
+      "text": "Xin chào, bên mình có giao hàng tại Đà Nẵng không ạ?"
+    },
+    "contentType": "text",
+    "conversationKind": "direct",
+    "conversationTitle": "Võ Thị Kim Ngân",
+    "direction": "inbound",
+    "externalThreadId": "84901234567@s.whatsapp.net",
+    "ingestedAtIsValidRfc3339": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Võ Thị Kim Ngân",
+      "externalId": "84901234567",
+      "identityNamespace": "phone",
+      "leadId": null
+    },
+    "providerAccountKey": "wa-session-01",
+    "providerClientMessageId": null,
+    "providerMessageId": "wa-in-01",
+    "providerTimestamp": "2026-09-01T10:30:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": "Xin chào, bên mình có giao hàng tại Đà Nẵng không ạ?"
+  }
+}

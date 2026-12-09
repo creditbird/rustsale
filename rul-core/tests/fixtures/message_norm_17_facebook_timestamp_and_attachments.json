@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_17_facebook_timestamp_and_attachments",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::normalize_iso_timestamp",
+    "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::detect_attachment_type"
+  ],
+  "description": "Meta +0000 and RFC3339 timestamps normalize to UTC millis; attachment nodes map to image/video/audio/file.",
+  "input": {
+    "attachments": [
+      {
+        "file_url": null,
+        "id": "a1",
+        "image_data": {
+          "max_height": 600,
+          "max_width": 800,
+          "preview_url": null,
+          "url": "https://cdn.example.test/pic.jpg"
+        },
+        "mime_type": null,
+        "name": "pic.jpg",
+        "size": 1024,
+        "video_data": null
+      },
+      {
+        "file_url": null,
+        "id": "a2",
+        "image_data": null,
+        "mime_type": null,
+        "name": "clip.mp4",
+        "size": 4096,
+        "video_data": {
+          "length": 12.5,
+          "preview_url": null,
+          "url": "https://cdn.example.test/clip.mp4"
+        }
+      },
+      {
+        "file_url": "https://cdn.example.test/voice.mp3",
+        "id": "a3",
+        "image_data": null,
+        "mime_type": "audio/mpeg",
+        "name": "voice.mp3",
+        "size": 2048,
+        "video_data": null
+      },
+      {
+        "file_url": "https://cdn.example.test/bao-gia.pdf",
+        "id": "a4",
+        "image_data": null,
+        "mime_type": "application/pdf",
+        "name": "bao-gia.pdf",
+        "size": 8192,
+        "video_data": null
+      }
+    ],
+    "timestamps": [
+      "2026-08-24T02:00:00+0000",
+      "2026-09-01T17:30:00+07:00",
+      "2026-09-01T10:30:00Z"
+    ]
+  },
+  "expected": {
+    "attachments": [
+      {
+        "detectedType": "image",
+        "id": "a1",
+        "mimeType": null
+      },
+      {
+        "detectedType": "video",
+        "id": "a2",
+        "mimeType": null
+      },
+      {
+        "detectedType": "audio",
+        "id": "a3",
+        "mimeType": "audio/mpeg"
+      },
+      {
+        "detectedType": "file",
+        "id": "a4",
+        "mimeType": "application/pdf"
+      }
+    ],
+    "emptyTimestampFallsBackToValidUtc": true,
+    "timestamps": [
+      {
+        "input": "2026-08-24T02:00:00+0000",
+        "normalized": "2026-08-24T02:00:00.000Z"
+      },
+      {
+        "input": "2026-09-01T17:30:00+07:00",
+        "normalized": "2026-09-01T10:30:00.000Z"
+      },
+      {
+        "input": "2026-09-01T10:30:00Z",
+        "normalized": "2026-09-01T10:30:00.000Z"
+      }
+    ]
+  }
+}

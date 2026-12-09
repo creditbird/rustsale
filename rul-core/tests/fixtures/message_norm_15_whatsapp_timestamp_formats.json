@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_15_whatsapp_timestamp_formats",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_iso_timestamp"
+  ],
+  "description": "WhatsApp timestamp normalization for RFC3339 offsets, Unix seconds, Unix milliseconds, and invalid/empty fallback.",
+  "input": {
+    "deterministic": [
+      "2026-09-01T17:30:00+07:00",
+      "2026-09-01T10:30:00Z",
+      "1788257400",
+      "1788257400500"
+    ],
+    "fallbacks": [
+      null,
+      "",
+      "   ",
+      "not-a-date"
+    ]
+  },
+  "expected": {
+    "deterministic": [
+      {
+        "input": "2026-09-01T17:30:00+07:00",
+        "normalized": "2026-09-01T10:30:00.000Z"
+      },
+      {
+        "input": "2026-09-01T10:30:00Z",
+        "normalized": "2026-09-01T10:30:00.000Z"
+      },
+      {
+        "input": "1788257400",
+        "normalized": "2026-09-01T10:10:00.000Z"
+      },
+      {
+        "input": "1788257400500",
+        "normalized": "2026-09-01T10:10:00.500Z"
+      }
+    ],
+    "fallbacks": [
+      {
+        "fallsBackToValidUtcRfc3339": true,
+        "input": null
+      },
+      {
+        "fallsBackToValidUtcRfc3339": true,
+        "input": ""
+      },
+      {
+        "fallsBackToValidUtcRfc3339": true,
+        "input": "   "
+      },
+      {
+        "fallsBackToValidUtcRfc3339": true,
+        "input": "not-a-date"
+      }
+    ]
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_14_search_like_metacharacters_escaped",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::paging::like_pattern",
+    "rustsale_core::paging::leads::get_leads_page_internal"
+  ],
+  "description": "LIKE wildcards (%, _, \\) are escaped so searching '%' or '_' does not match every row.",
+  "input": {
+    "rawPatterns": [
+      "100%",
+      "vip_tier",
+      "a\\b",
+      "  ÁNH_DƯƠNG%  "
+    ],
+    "searchPercent": "%",
+    "searchUnderscore": "_"
+  },
+  "expected": {
+    "escapedPatterns": [
+      {
+        "escaped": "%100\\%%",
+        "raw": "100%"
+      },
+      {
+        "escaped": "%vip\\_tier%",
+        "raw": "vip_tier"
+      },
+      {
+        "escaped": "%a\\\\b%",
+        "raw": "a\\b"
+      },
+      {
+        "escaped": "%ánh\\_dương\\%%",
+        "raw": "  ÁNH_DƯƠNG%  "
+      }
+    ],
+    "searchPercent": {
+      "currencies": [],
+      "ids": [],
+      "names": [],
+      "nextCursor": null,
+      "total": 0,
+      "values": []
+    },
+    "searchUnderscore": {
+      "currencies": [],
+      "ids": [],
+      "names": [],
+      "nextCursor": null,
+      "total": 0,
+      "values": []
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_16_whatsapp_resolve_lead_by_phone",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::resolve_lead_by_phone"
+  ],
+  "description": "Resolves unique lead across phone formats, returns None when missing/invalid, and refuses to guess on duplicate phones (leads 3 & 4).",
+  "input": {
+    "queries": [
+      "0901234567",
+      "+84 901 234 567",
+      "0084901234567",
+      "84901234567@s.whatsapp.net",
+      "+14155552671",
+      "0988777666",
+      "+84 988 777 666",
+      "0999000111",
+      "",
+      "invalid-phone"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "query": "0901234567",
+        "resolvedLeadId": 1
+      },
+      {
+        "query": "+84 901 234 567",
+        "resolvedLeadId": 1
+      },
+      {
+        "query": "0084901234567",
+        "resolvedLeadId": 1
+      },
+      {
+        "query": "84901234567@s.whatsapp.net",
+        "resolvedLeadId": 1
+      },
+      {
+        "query": "+14155552671",
+        "resolvedLeadId": 2
+      },
+      {
+        "query": "0988777666",
+        "resolvedLeadId": null
+      },
+      {
+        "query": "+84 988 777 666",
+        "resolvedLeadId": null
+      },
+      {
+        "query": "0999000111",
+        "resolvedLeadId": null
+      },
+      {
+        "query": "",
+        "resolvedLeadId": null
+      },
+      {
+        "query": "invalid-phone",
+        "resolvedLeadId": null
+      }
+    ]
+  }
+}

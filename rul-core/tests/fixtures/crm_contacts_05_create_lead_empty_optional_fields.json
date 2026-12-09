@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_05_create_lead_empty_optional_fields",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::add_lead_with_currency_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Blank optional fields and empty currency string are accepted and default currency to 'VND'.",
+  "input": {
+    "about": null,
+    "address": null,
+    "company": "",
+    "currency": "",
+    "email": "",
+    "name": "",
+    "owner": "",
+    "phone": "",
+    "status": "new",
+    "value": 0.0
+  },
+  "expected": {
+    "createdId": 1,
+    "lead": {
+      "about": null,
+      "address": null,
+      "company": "",
+      "currency": "VND",
+      "email": "",
+      "hasZalo": null,
+      "id": 1,
+      "lastActivityIsValidRfc3339": true,
+      "name": "",
+      "owner": "",
+      "phone": "",
+      "status": "new",
+      "value": 0.0,
+      "zaloReached": 0,
+      "zaloUid": null
+    }
+  }
+}

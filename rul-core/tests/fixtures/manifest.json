@@ -1,0 +1,500 @@
+{
+  "schema_version": 1,
+  "source_crate": "crates/rustsale-core",
+  "total_fixtures": 58,
+  "suite_counts": {
+    "channel_filter": 20,
+    "crm_contacts": 18,
+    "message_normalization": 20
+  },
+  "fixtures": [
+    {
+      "id": "channel_filter_01_parse_valid_channels",
+      "suite": "channel_filter",
+      "file": "channel_filter_01_parse_valid_channels.json",
+      "target_functions": [
+        "rustsale_core::conversation::types::Channel::from_str",
+        "rustsale_core::conversation::types::Channel::as_str"
+      ]
+    },
+    {
+      "id": "channel_filter_02_parse_invalid_empty_and_whitespace",
+      "suite": "channel_filter",
+      "file": "channel_filter_02_parse_invalid_empty_and_whitespace.json",
+      "target_functions": [
+        "rustsale_core::conversation::types::Channel::from_str"
+      ]
+    },
+    {
+      "id": "channel_filter_03_parse_invalid_case_and_aliases",
+      "suite": "channel_filter",
+      "file": "channel_filter_03_parse_invalid_case_and_aliases.json",
+      "target_functions": [
+        "rustsale_core::conversation::types::Channel::from_str"
+      ]
+    },
+    {
+      "id": "channel_filter_04_timeline_all_four_channels",
+      "suite": "channel_filter",
+      "file": "channel_filter_04_timeline_all_four_channels.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_05_timeline_single_zalo",
+      "suite": "channel_filter",
+      "file": "channel_filter_05_timeline_single_zalo.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_06_timeline_single_whatsapp",
+      "suite": "channel_filter",
+      "file": "channel_filter_06_timeline_single_whatsapp.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_07_timeline_single_messenger",
+      "suite": "channel_filter",
+      "file": "channel_filter_07_timeline_single_messenger.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_08_timeline_single_email",
+      "suite": "channel_filter",
+      "file": "channel_filter_08_timeline_single_email.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_09_timeline_combo_zalo_whatsapp",
+      "suite": "channel_filter",
+      "file": "channel_filter_09_timeline_combo_zalo_whatsapp.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_10_timeline_combo_zalo_messenger",
+      "suite": "channel_filter",
+      "file": "channel_filter_10_timeline_combo_zalo_messenger.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_11_timeline_combo_zalo_email",
+      "suite": "channel_filter",
+      "file": "channel_filter_11_timeline_combo_zalo_email.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_12_timeline_combo_whatsapp_messenger",
+      "suite": "channel_filter",
+      "file": "channel_filter_12_timeline_combo_whatsapp_messenger.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_13_timeline_combo_whatsapp_email",
+      "suite": "channel_filter",
+      "file": "channel_filter_13_timeline_combo_whatsapp_email.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_14_timeline_combo_messenger_email",
+      "suite": "channel_filter",
+      "file": "channel_filter_14_timeline_combo_messenger_email.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_15_timeline_combo_three_channels",
+      "suite": "channel_filter",
+      "file": "channel_filter_15_timeline_combo_three_channels.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_16_timeline_empty_missing_and_duplicate",
+      "suite": "channel_filter",
+      "file": "channel_filter_16_timeline_empty_missing_and_duplicate.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_17_timeline_cursor_pagination",
+      "suite": "channel_filter",
+      "file": "channel_filter_17_timeline_cursor_pagination.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_18_inbox_all_and_single_channel",
+      "suite": "channel_filter",
+      "file": "channel_filter_18_inbox_all_and_single_channel.json",
+      "target_functions": [
+        "rustsale_core::paging::inbox::page_inbox"
+      ]
+    },
+    {
+      "id": "channel_filter_19_inbox_vietnamese_search_and_unread",
+      "suite": "channel_filter",
+      "file": "channel_filter_19_inbox_vietnamese_search_and_unread.json",
+      "target_functions": [
+        "rustsale_core::paging::inbox::page_inbox"
+      ]
+    },
+    {
+      "id": "channel_filter_20_inbox_empty_sorts_and_kind",
+      "suite": "channel_filter",
+      "file": "channel_filter_20_inbox_empty_sorts_and_kind.json",
+      "target_functions": [
+        "rustsale_core::paging::inbox::page_inbox"
+      ]
+    },
+    {
+      "id": "message_norm_01_phone_digits_vn_formats",
+      "suite": "message_normalization",
+      "file": "message_norm_01_phone_digits_vn_formats.json",
+      "target_functions": [
+        "rustsale_core::commands::normalize_phone_digits",
+        "rustsale_core::commands::is_vn_mobile"
+      ]
+    },
+    {
+      "id": "message_norm_02_phone_e164_vn_and_intl",
+      "suite": "message_normalization",
+      "file": "message_norm_02_phone_e164_vn_and_intl.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::phone::normalize_e164"
+      ]
+    },
+    {
+      "id": "message_norm_03_whatsapp_jid_and_lid_parsing",
+      "suite": "message_normalization",
+      "file": "message_norm_03_whatsapp_jid_and_lid_parsing.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::phone::is_direct_jid",
+        "rustsale_core::conversation::whatsapp::phone::is_group_jid",
+        "rustsale_core::conversation::whatsapp::phone::is_lid_jid",
+        "rustsale_core::conversation::whatsapp::phone::jid_to_phone",
+        "rustsale_core::conversation::whatsapp::phone::extract_lid_user",
+        "rustsale_core::conversation::whatsapp::phone::phone_to_direct_jid"
+      ]
+    },
+    {
+      "id": "message_norm_04_zalo_valid_lead_target",
+      "suite": "message_normalization",
+      "file": "message_norm_04_zalo_valid_lead_target.json",
+      "target_functions": [
+        "rustsale_core::commands::is_valid_zalo_lead_target"
+      ]
+    },
+    {
+      "id": "message_norm_05_zalo_inbound_direct_vietnamese",
+      "suite": "message_normalization",
+      "file": "message_norm_05_zalo_inbound_direct_vietnamese.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_06_zalo_outbound_direct",
+      "suite": "message_normalization",
+      "file": "message_norm_06_zalo_outbound_direct.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_07_zalo_rtf_formatted_text",
+      "suite": "message_normalization",
+      "file": "message_norm_07_zalo_rtf_formatted_text.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_08_zalo_photo_attachment",
+      "suite": "message_normalization",
+      "file": "message_norm_08_zalo_photo_attachment.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_09_zalo_group_message_with_mention",
+      "suite": "message_normalization",
+      "file": "message_norm_09_zalo_group_message_with_mention.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_10_zalo_unsupported_empty_content",
+      "suite": "message_normalization",
+      "file": "message_norm_10_zalo_unsupported_empty_content.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_11_whatsapp_inbound_direct_vietnamese",
+      "suite": "message_normalization",
+      "file": "message_norm_11_whatsapp_inbound_direct_vietnamese.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_12_whatsapp_outbound_image_attachment",
+      "suite": "message_normalization",
+      "file": "message_norm_12_whatsapp_outbound_image_attachment.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message",
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::detect_content_type"
+      ]
+    },
+    {
+      "id": "message_norm_13_whatsapp_group_audio_with_quote",
+      "suite": "message_normalization",
+      "file": "message_norm_13_whatsapp_group_audio_with_quote.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+      ]
+    },
+    {
+      "id": "message_norm_14_whatsapp_empty_and_document_fallback",
+      "suite": "message_normalization",
+      "file": "message_norm_14_whatsapp_empty_and_document_fallback.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message",
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::detect_content_type"
+      ]
+    },
+    {
+      "id": "message_norm_15_whatsapp_timestamp_formats",
+      "suite": "message_normalization",
+      "file": "message_norm_15_whatsapp_timestamp_formats.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_iso_timestamp"
+      ]
+    },
+    {
+      "id": "message_norm_16_whatsapp_resolve_lead_by_phone",
+      "suite": "message_normalization",
+      "file": "message_norm_16_whatsapp_resolve_lead_by_phone.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::resolve_lead_by_phone"
+      ]
+    },
+    {
+      "id": "message_norm_17_facebook_timestamp_and_attachments",
+      "suite": "message_normalization",
+      "file": "message_norm_17_facebook_timestamp_and_attachments.json",
+      "target_functions": [
+        "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::normalize_iso_timestamp",
+        "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::detect_attachment_type"
+      ]
+    },
+    {
+      "id": "message_norm_18_facebook_customer_resolution",
+      "suite": "message_normalization",
+      "file": "message_norm_18_facebook_customer_resolution.json",
+      "target_functions": [
+        "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::find_customer_participant",
+        "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::find_customer_from_messages"
+      ]
+    },
+    {
+      "id": "message_norm_19_facebook_ingest_batch_vietnamese",
+      "suite": "message_normalization",
+      "file": "message_norm_19_facebook_ingest_batch_vietnamese.json",
+      "target_functions": [
+        "rustsale_core::conversation::facebook::normalizer::FacebookMessengerNormalizer::ingest_conversations_batch"
+      ]
+    },
+    {
+      "id": "message_norm_20_shared_mime_and_reaction_normalization",
+      "suite": "message_normalization",
+      "file": "message_norm_20_shared_mime_and_reaction_normalization.json",
+      "target_functions": [
+        "rustsale_core::conversation::types::ConversationAttachment::resolve_mime_type",
+        "rustsale_core::conversation::types::normalize_reaction_emoji"
+      ]
+    },
+    {
+      "id": "crm_contacts_01_validate_currency",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_01_validate_currency.json",
+      "target_functions": [
+        "rustsale_core::commands::validate_currency"
+      ]
+    },
+    {
+      "id": "crm_contacts_02_list_empty_db",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_02_list_empty_db.json",
+      "target_functions": [
+        "rustsale_core::commands::get_leads_internal",
+        "rustsale_core::paging::leads::get_leads_page_internal",
+        "rustsale_core::paging::leads::get_lead_owners"
+      ]
+    },
+    {
+      "id": "crm_contacts_03_create_lead_vietnamese_vnd",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_03_create_lead_vietnamese_vnd.json",
+      "target_functions": [
+        "rustsale_core::commands::add_lead_with_currency_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_04_create_lead_usd_and_default_currency",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_04_create_lead_usd_and_default_currency.json",
+      "target_functions": [
+        "rustsale_core::commands::add_lead_with_currency_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_05_create_lead_empty_optional_fields",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_05_create_lead_empty_optional_fields.json",
+      "target_functions": [
+        "rustsale_core::commands::add_lead_with_currency_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_06_create_lead_invalid_currency_error",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_06_create_lead_invalid_currency_error.json",
+      "target_functions": [
+        "rustsale_core::commands::add_lead_with_currency_internal",
+        "rustsale_core::commands::get_leads_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_07_get_lead_details_not_found",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_07_get_lead_details_not_found.json",
+      "target_functions": [
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_08_update_lead_vietnamese_and_currency",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_08_update_lead_vietnamese_and_currency.json",
+      "target_functions": [
+        "rustsale_core::commands::update_lead_with_currency_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_09_update_lead_preserve_currency_on_none",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_09_update_lead_preserve_currency_on_none.json",
+      "target_functions": [
+        "rustsale_core::commands::update_lead_with_currency_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_10_update_lead_errors",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_10_update_lead_errors.json",
+      "target_functions": [
+        "rustsale_core::commands::update_lead_with_currency_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_11_update_lead_status",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_11_update_lead_status.json",
+      "target_functions": [
+        "rustsale_core::commands::update_lead_status_internal",
+        "rustsale_core::commands::get_lead_details_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_12_search_vietnamese_case_insensitive",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_12_search_vietnamese_case_insensitive.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal",
+        "rustsale_core::db::register_sql_functions"
+      ]
+    },
+    {
+      "id": "crm_contacts_13_search_phone_email_owner",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_13_search_phone_email_owner.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_14_search_like_metacharacters_escaped",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_14_search_like_metacharacters_escaped.json",
+      "target_functions": [
+        "rustsale_core::paging::like_pattern",
+        "rustsale_core::paging::leads::get_leads_page_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_15_search_empty_whitespace_and_no_match",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_15_search_empty_whitespace_and_no_match.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_16_filter_status_owner_and_value_vnd_usd",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_16_filter_status_owner_and_value_vnd_usd.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_17_filter_zalo_state_and_reached",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_17_filter_zalo_state_and_reached.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal"
+      ]
+    },
+    {
+      "id": "crm_contacts_18_sort_cursor_pagination_and_owners",
+      "suite": "crm_contacts",
+      "file": "crm_contacts_18_sort_cursor_pagination_and_owners.json",
+      "target_functions": [
+        "rustsale_core::paging::leads::get_leads_page_internal",
+        "rustsale_core::paging::leads::get_lead_owners"
+      ]
+    }
+  ]
+}

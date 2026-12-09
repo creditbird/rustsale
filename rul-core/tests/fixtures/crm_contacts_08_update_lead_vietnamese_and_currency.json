@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_08_update_lead_vietnamese_and_currency",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::update_lead_with_currency_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Updates all editable contact fields including Vietnamese Unicode text and changes currency from VND to USD.",
+  "input": {
+    "about": "Chuyển sang báo giá USD",
+    "address": "Quận 3, TP.HCM",
+    "company": "Tập đoàn Ánh Dương",
+    "currency": "USD",
+    "email": "vip.nhung@anhduong.vn",
+    "id": 1,
+    "name": "Nguyễn Thị Hồng Nhung (VIP)",
+    "owner": "Minh Trí",
+    "phone": "0901234567",
+    "status": "proposal",
+    "value": 1200.0
+  },
+  "expected": {
+    "lead": {
+      "about": "Chuyển sang báo giá USD",
+      "address": "Quận 3, TP.HCM",
+      "company": "Tập đoàn Ánh Dương",
+      "currency": "USD",
+      "email": "vip.nhung@anhduong.vn",
+      "hasZalo": 1,
+      "id": 1,
+      "lastActivity": "2026-09-01T08:00:00Z",
+      "lastActivityIsValidRfc3339": true,
+      "name": "Nguyễn Thị Hồng Nhung (VIP)",
+      "owner": "Minh Trí",
+      "phone": "0901234567",
+      "status": "proposal",
+      "value": 1200.0,
+      "zaloReached": 0,
+      "zaloUid": "zuid-nhung"
+    },
+    "ok": true
+  }
+}

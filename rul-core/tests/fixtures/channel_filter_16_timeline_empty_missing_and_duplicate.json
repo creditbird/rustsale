@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_16_timeline_empty_missing_and_duplicate",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "Empty channel slice returns empty page; missing lead returns empty; duplicate channel filters deduplicate cleanly.",
+  "input": {
+    "duplicateChannels": {
+      "channels": [
+        "zalo",
+        "zalo"
+      ],
+      "leadId": 101,
+      "limit": 50
+    },
+    "emptyChannels": {
+      "channels": [],
+      "leadId": 101,
+      "limit": 50
+    },
+    "missingLead": {
+      "channels": [
+        "zalo",
+        "whatsapp",
+        "messenger",
+        "email"
+      ],
+      "leadId": 99999,
+      "limit": 50
+    }
+  },
+  "expected": {
+    "duplicateChannels": {
+      "channelsPresent": [
+        "zalo",
+        "zalo"
+      ],
+      "count": 2,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "zalo",
+          "contentType": "text",
+          "conversationId": 301,
+          "direction": "inbound",
+          "id": 401,
+          "occurredAt": "2026-09-01T10:00:00.000Z",
+          "senderDisplayName": "Nguyễn Minh Quân",
+          "status": "received",
+          "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+        },
+        {
+          "attachments": [],
+          "channel": "zalo",
+          "contentType": "text",
+          "conversationId": 301,
+          "direction": "outbound",
+          "id": 405,
+          "occurredAt": "2026-09-01T14:00:00.000Z",
+          "senderDisplayName": null,
+          "status": "sent",
+          "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+        }
+      ],
+      "messageIds": [
+        401,
+        405
+      ],
+      "nextCursor": null,
+      "snapshotSequence": 0
+    },
+    "emptyChannels": {
+      "channelsPresent": [],
+      "count": 0,
+      "items": [],
+      "messageIds": [],
+      "nextCursor": null,
+      "snapshotSequence": 0
+    },
+    "missingLead": {
+      "channelsPresent": [],
+      "count": 0,
+      "items": [],
+      "messageIds": [],
+      "nextCursor": null,
+      "snapshotSequence": 0
+    }
+  }
+}
