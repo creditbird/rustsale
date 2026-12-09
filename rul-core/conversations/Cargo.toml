@@ -1,0 +1,25 @@
+[package]
+name = "rustsale-rul-conversations"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "RS-V4 #133: generator, linker and parity harness for the CAP_NONE conversations Rul module (rul-core/src/conversations.rls)"
+
+[dependencies]
+# Rul v1.2.0 GA toolchain as a library: assemble + link (with stdlib json_tape) + verify + AOT.
+rul = { git = "https://github.com/rul-lang/rul", tag = "v1.2.0" }
+libloading = "0.8"
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
