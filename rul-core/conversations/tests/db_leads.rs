@@ -1,0 +1,219 @@
+//! RS-V4 #133 A1: the `db` module (`cap FFI`) against a real SQLite file: open (WAL, schema,
+//! `search_key`), `leads.*`, and the Vietnamese lowercase against Rust `to_lowercase()`.
+
+use rustsale_rul_conversations::db;
+use rustsale_rul_conversations::plugin::{compile_db, Call, Image, Loaded};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn image() -> Res<&'static Image> {
+    static IMG: OnceLock<Result<Image, String>> = OnceLock::new();
+    IMG.get_or_init(|| {
+        db::module()
+            .map_err(|e| e.to_string())
+            .and_then(|m| m.render().map_err(|e| e.to_string()))
+            .and_then(|t| compile_db(&t).map_err(|e| e.to_string()))
+    })
+    .as_ref()
+    .map_err(|e| e.clone().into())
+}
+
+fn load() -> Res<Loaded> {
+    Ok(image()?.load(&std::env::temp_dir())?)
+}
+
+#[derive(Clone, Copy)]
+enum Sym {
+    Db,
+    Crm,
+}
+
+fn raw(lib: &Loaded, sym: Sym, req: &Value) -> Res<Call> {
+    let bytes = serde_json::to_vec(req)?;
+    let mut cap = 65_536;
+    loop {
+        let r = match sym {
+            Sym::Db => lib.db(&bytes, cap)?,
+            Sym::Crm => lib.crm(&bytes, cap)?,
+        };
+        match r {
+            Call::AppError(-102) if cap < 1_000_000 => cap = (cap * 4).min(1_000_000),
+            other => return Ok(other),
+        }
+    }
+}
+
+fn call(lib: &Loaded, sym: Sym, req: &Value) -> Res<Value> {
+    match raw(lib, sym, req)? {
+        Call::Ok(b) => Ok(serde_json::from_slice(&b)?),
+        other => Err(format!("{req}: {other:?}").into()),
+    }
+}
+
+struct Tmp(std::path::PathBuf);
+impl Tmp {
+    fn new(tag: &str) -> Self {
+        Self(std::env::temp_dir().join(format!("rsv4-db-{tag}-{}.db", std::process::id())))
+    }
+    fn path(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+}
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", self.0.display()));
+        }
+    }
+}
+
+fn open(lib: &Loaded, t: &Tmp) -> Res<i64> {
+    let r = call(lib, Sym::Db, &json!({"op":"db.open","path":t.path()}))?;
+    r.pointer("/ok/h")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("open: {r}").into())
+}
+
+fn lead(name: &str, company: &str, owner: &str, value: f64) -> Value {
+    json!({"op":"leads.create","name":name,"company":company,"status":"New","value":value,
+           "owner":owner,"email":"a@b.vn","phone":"0900000001"})
+}
+
+#[test]
+fn open_sets_wal_schema_and_search_key() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("open");
+    let h = open(&lib, &t)?;
+    let info = call(&lib, Sym::Db, &json!({"op":"db.info","h":h}))?;
+    eprintln!("db.info = {info}");
+    assert_eq!(info.pointer("/ok/journalMode"), Some(&json!("wal")));
+    assert_eq!(info.pointer("/ok/searchKey"), Some(&json!(1)));
+    assert_eq!(info.pointer("/ok/foreignKeys"), Some(&json!(1)));
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    // Re-open an existing file: no migration, still WAL.
+    let h2 = open(&lib, &t)?;
+    let info = call(&lib, Sym::Db, &json!({"op":"db.info","h":h2}))?;
+    assert_eq!(info.pointer("/ok/journalMode"), Some(&json!("wal")));
+    Ok(())
+}
+
+#[test]
+fn leads_create_get_update_status_owners() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("crud");
+    let h = open(&lib, &t)?;
+    let mut req = lead("Nguyễn Văn Á", "CÔNG TY Đại Phát", "  Trần Thị Bình ", 1500.5);
+    req["h"] = json!(h);
+    let r = call(&lib, Sym::Crm, &req)?;
+    let id = r.get("ok").and_then(Value::as_i64).ok_or("create id")?;
+    let got = call(&lib, Sym::Crm, &json!({"op":"leads.get","h":h,"id":id}))?;
+    eprintln!("get = {got}");
+    assert_eq!(got.pointer("/ok/name"), Some(&json!("Nguyễn Văn Á")));
+    assert_eq!(got.pointer("/ok/currency"), Some(&json!("VND")));
+    assert_eq!(got.pointer("/ok/value"), Some(&json!(1500.5)));
+    let upd = call(
+        &lib,
+        Sym::Crm,
+        &json!({"op":"leads.updateStatus","h":h,"id":id,"status":"Won"}),
+    )?;
+    assert_eq!(upd, json!({"ok": true}));
+    let miss = call(
+        &lib,
+        Sym::Crm,
+        &json!({"op":"leads.updateStatus","h":h,"id":9999,"status":"Won"}),
+    )?;
+    assert_eq!(miss, json!({"err": "lead 9999 not found"}));
+    let owners = call(&lib, Sym::Crm, &json!({"op":"leads.owners","h":h}))?;
+    assert_eq!(owners, json!({"ok": ["Trần Thị Bình"]}));
+    let all = call(&lib, Sym::Crm, &json!({"op":"leads.listAll","h":h}))?;
+    assert_eq!(all.pointer("/ok/0/status"), Some(&json!("Won")));
+    Ok(())
+}
+
+#[test]
+fn leads_page_search_sort_and_cursor() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("page");
+    let h = open(&lib, &t)?;
+    for (n, c, o, v) in [
+        ("Đặng Văn An", "Alpha", "Lan", 10.0),
+        ("Ân Nguyễn", "Beta", "Lan", 20.0),
+        ("Bình Trần", "Gamma", "Mai", 30.0),
+        ("Cường Lê", "Delta", "Mai", 40.0),
+        ("an 100%_x", "Eps", "Mai", 50.0),
+    ] {
+        let mut r = lead(n, c, o, v);
+        r["h"] = json!(h);
+        call(&lib, Sym::Crm, &r)?;
+    }
+    // Accent-sensitive lowercase search, case-insensitive.
+    let p = call(
+        &lib,
+        Sym::Crm,
+        &json!({"op":"leads.page","h":h,"query":{"search":"  ĐẶNG "},"limit":10}),
+    )?;
+    assert_eq!(p.pointer("/ok/total"), Some(&json!(1)), "{p}");
+    // LIKE metacharacters are literals.
+    let p = call(
+        &lib,
+        Sym::Crm,
+        &json!({"op":"leads.page","h":h,"query":{"search":"100%_"},"limit":10}),
+    )?;
+    assert_eq!(p.pointer("/ok/total"), Some(&json!(1)), "{p}");
+    // Paging by name: 2 + 2 + 1 with an opaque cursor.
+    let mut seen: Vec<String> = Vec::new();
+    let mut cursor = Value::Null;
+    for _ in 0..5 {
+        let mut q = json!({"op":"leads.page","h":h,"query":{"sort":"name"},"limit":2});
+        if !cursor.is_null() {
+            q["cursor"] = cursor.clone();
+        }
+        let p = call(&lib, Sym::Crm, &q)?;
+        for it in p
+            .pointer("/ok/items")
+            .and_then(Value::as_array)
+            .ok_or("items")?
+        {
+            seen.push(it.get("name").and_then(Value::as_str).ok_or("name")?.to_owned());
+        }
+        match p.pointer("/ok/nextCursor") {
+            Some(c) if !c.is_null() => cursor = c.clone(),
+            _ => break,
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    // A cursor of another sort is refused.
+    let mut q = json!({"op":"leads.page","h":h,"query":{"sort":"company"},"limit":2});
+    q["cursor"] = cursor;
+    let r = call(&lib, Sym::Crm, &q)?;
+    assert!(
+        r.get("err")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.starts_with("invalid cursor")),
+        "{r}"
+    );
+    Ok(())
+}
+
+/// `util.lower` equals `str::to_lowercase()` for every BMP scalar (single-character strings).
+#[test]
+fn lower_matches_rust_for_the_bmp() -> Res<()> {
+    let lib = load()?;
+    let mut bad: Vec<String> = Vec::new();
+    for cp in 0u32..=0xFFFF {
+        let Some(c) = char::from_u32(cp) else { continue };
+        if cp == 0 {
+            continue;
+        }
+        let s = c.to_string();
+        let r = call(&lib, Sym::Crm, &json!({"op":"util.lower","s":s}))?;
+        let want = s.to_lowercase();
+        if r.get("ok") != Some(&json!(want)) {
+            bad.push(format!("U+{cp:04X} want {want:?} got {r}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} mismatches, first: {:#?}", bad.len(), bad.iter().take(40).collect::<Vec<_>>());
+    Ok(())
+}

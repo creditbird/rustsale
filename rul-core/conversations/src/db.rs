@@ -1,158 +1,1816 @@
-//! RS-V4 #133 (part A): the `db` Rul module (`CAP_FFI`): SQLite through the C-ABI FFI.
+//! RS-V4 #133 (part A): the `db` Rul module (`cap FFI`): SQLite and the `leads.*` operations,
+//! written in Rul and calling `libsqlite3` through the Rul C-ABI FFI.
 //!
-//! Work in progress: this file currently holds the FFI feasibility smoke test.
+//! The module has two C exports (same `buf_ro(0),buf_mut(1)` shape as `conversations`):
+//!
+//! * [`SYM_DB`] — `db.open`, `db.close`, `db.info`;
+//! * [`SYM_CRM`] — `leads.validateCurrency`, `leads.create`, `leads.get`, `leads.update`,
+//!   `leads.updateStatus`, `leads.listAll`, `leads.page`, `leads.owners`, `util.lower`.
+//!
+//! Every request is a JSON object with `op` (and `h`, the opaque connection handle returned by
+//! `db.open`, for everything but `db.open` / `util.lower` / `leads.validateCurrency`).
+//! A domain result is `{"ok": ...}` and a domain error is `{"err": "<legacy message>"}`;
+//! a malformed request is the status code `-100` (see `rt`), a failure in the middle of a
+//! result set is `-105`.
+//!
+//! SQLite does the JSON shaping (`json_object`) so REAL values keep their exact text; Rul owns
+//! the control flow, the validation, the Vietnamese lowercase ([`ulow`](Db)) that fills the
+//! `*_key` columns at write time, and the cursor tag check. There is no SQL function
+//! registered on the connection (Rul modules cannot register callbacks), see
+//! `docs/v4/rul-core-db.md`.
 
-#[cfg(test)]
-#[allow(unsafe_code)]
-mod tests {
-    use crate::gen::{base, JOUT, ST};
-    use crate::ir::{Module, Ptr};
-    use crate::ops::{define_entry, define_io};
-    use crate::rt::{build, ojs, sb_close, sb_lit, sb_open, sget, soff, slen};
-    use rul::bytecode::{CAP_FFI, CAP_NONE};
+use crate::gen::{base, JOUT, ST};
+use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, V};
+use crate::ops::{define_entry, define_io};
+use crate::rt::{
+    arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open,
+    sb_s, sget, slen, soff, spack, Rt, ERR_INVALID_REQUEST, W_BUMP, W_ERR,
+};
 
-    type Res<T> = Result<T, Box<dyn std::error::Error>>;
+type R<T> = Result<T, IrError>;
 
-    fn smoke_module() -> Res<String> {
-        let mut m = Module::new();
-        m.cap("FFI");
-        m.reserve_proof_one();
-        let open = m.ffi("libsqlite3.so.0", "sqlite3_open_v2", "ptr_nul,ptr_mut,i64,ptr_ro");
-        let prep = m.ffi(
-            "libsqlite3.so.0",
-            "sqlite3_prepare_v2",
-            "i64,ptr_ro,i64,ptr_mut,ptr_ro",
-        );
-        let bind = m.ffi(
-            "libsqlite3.so.0",
-            "sqlite3_bind_text",
-            "i64,i64,ptr_ro,i64,i64",
-        );
-        let step = m.ffi("libsqlite3.so.0", "sqlite3_step", "i64");
-        let ctext = m.ffi("libsqlite3.so.0", "sqlite3_column_text", "i64,i64");
-        let cbytes = m.ffi("libsqlite3.so.0", "sqlite3_column_bytes", "i64,i64");
-        let memcpy = m.ffi("libc.so.6", "memcpy", "ptr_mut,i64,i64");
-        let j = base(&mut m);
-        let rt = build(&mut m, j)?;
-        let io = define_io(&mut m, &rt)?;
-        let op = m.declare("op_smoke", 0, "-> 0");
-        m.define(op, |f| {
-            let z = f.c(0);
-            let name = sget(f, &rt, z, "name")?;
-            // ":memory:\0"
-            let st = sb_open(f)?;
-            sb_lit(f, &rt, ":memory:")?;
-            let zero = f.c(0);
-            f.call(rt.sb_b, &[zero])?;
-            let path = sb_close(f, st);
-            let po = soff(f, path);
-            let pl = slen(f, path);
-            // open
-            f.lease(JOUT);
-            let p = f.ffi_buf(JOUT, Ptr::Nul, po, pl);
-            let one = f.c(1);
-            let w60 = f.c(60);
-            let out = f.ffi_buf(ST, Ptr::Mut, w60, one);
-            let flags = f.c(6);
-            let nul = f.ffi_null(JOUT, Ptr::Ro);
-            let _rc = f.ffi_call(open, &[p, out, flags, nul])?;
-            f.end_lease(JOUT);
-            let db = f.ld64k(ST, 60);
-            // prepare
-            let st2 = sb_open(f)?;
-            sb_lit(f, &rt, "SELECT 'H\u{e1} '||?1")?;
-            let sql = sb_close(f, st2);
-            let so = soff(f, sql);
-            let sl = slen(f, sql);
-            f.lease(JOUT);
-            let sp = f.ffi_buf(JOUT, Ptr::Ro, so, sl);
-            let w61 = f.c(61);
-            let o2 = f.ffi_buf(ST, Ptr::Mut, w61, one);
-            let n = f.ffi_null(JOUT, Ptr::Ro);
-            let _ = f.ffi_call(prep, &[db, sp, sl, o2, n])?;
-            f.end_lease(JOUT);
-            let stmt = f.ld64k(ST, 61);
-            // bind ?1 = name
-            let no = soff(f, name);
-            let nl = slen(f, name);
-            f.lease(JOUT);
-            let nb = f.ffi_buf(JOUT, Ptr::Ro, no, nl);
-            let idx = f.c(1);
-            let tr = f.c(-1);
-            let _ = f.ffi_call(bind, &[stmt, idx, nb, nl, tr])?;
-            f.end_lease(JOUT);
-            let _ = f.ffi_call(step, &[stmt])?;
-            let z0 = f.c(0);
-            let ptr = f.ffi_call(ctext, &[stmt, z0])?;
-            let len = f.ffi_call(cbytes, &[stmt, z0])?;
-            // copy into the bump area of JOUT
-            let st3 = sb_open(f)?;
-            let cur = f.ld64k(ST, crate::rt::W_BUMP);
-            let dst = f.ffi_buf(JOUT, Ptr::Mut, cur, len);
-            let _ = f.ffi_call(memcpy, &[dst, ptr, len])?;
-            let nb2 = f.add(cur, len);
-            f.st64k(ST, crate::rt::W_BUMP, nb2);
-            let s = sb_close(f, st3);
-            ojs(f, &rt, s)?;
+/// C symbol of the `db.*` entry point.
+pub const SYM_DB: &str = "rustsale_db_exec";
+/// C symbol of the `leads.*` / `util.*` entry point.
+pub const SYM_CRM: &str = "rustsale_crm_exec";
+/// Path of the generated module, relative to the repository root.
+pub const RLS_PATH: &str = "rul-core/src/db.rls";
+
+/// Sticky error: SQLite failed while a result set was already being written.
+pub const ERR_DB_MIDWAY: i64 = -105;
+
+/// SQLite library name (resolved by the dynamic loader).
+const LIBSQLITE: &str = "libsqlite3.so.0";
+const LIBC: &str = "libc.so.6";
+
+/// `ST` words used by this module (words 0..=5 belong to the runtime).
+const W_FFI_OUT: i64 = 40;
+const W_RC: i64 = 41;
+const W_K_NAME: i64 = 44;
+const W_K_COMPANY: i64 = 45;
+const W_K_STATUS: i64 = 46;
+const W_K_EMAIL: i64 = 47;
+const W_K_PHONE: i64 = 48;
+const W_K_OWNER: i64 = 49;
+const W_F_SEARCH: i64 = 50;
+const W_F_STATUS: i64 = 51;
+const W_F_CAT: i64 = 52;
+const W_F_OWNER: i64 = 53;
+const W_F_MIN: i64 = 54;
+const W_F_MAX: i64 = 55;
+const W_F_ZALO: i64 = 56;
+const W_F_REACHED: i64 = 57;
+const W_P_DESC: i64 = 58;
+const W_P_LIM: i64 = 59;
+const W_P_CURSOR: i64 = 60;
+const W_P_SORT: i64 = 61;
+const W_P_SQL: i64 = 62;
+const W_P_TAG: i64 = 63;
+
+const SQLITE_ROW: i64 = 100;
+const SQLITE_DONE: i64 = 101;
+/// `SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX`.
+const OPEN_RW: i64 = 0x2 | 0x4 | 0x8000;
+/// `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX`.
+const OPEN_RO: i64 = 0x1 | 0x8000;
+/// Largest page (legacy `MAX_PAGE_SIZE`).
+const MAX_PAGE: i64 = 200;
+/// Default page (legacy `DEFAULT_PAGE_SIZE`).
+const DEFAULT_PAGE: i64 = 50;
+
+/// The legacy schema (58 tables, 68 indexes, 4 triggers) as one script.
+fn fresh_script() -> String {
+    let ddl = include_str!("../../db/legacy_schema.sql");
+    let stmts: Vec<&str> = ddl
+        .split("\n-- @@\n")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut s = String::from("PRAGMA foreign_keys=OFF;BEGIN;\n");
+    s.push_str(&stmts.join(";\n"));
+    s.push_str(";\n");
+    s.push_str(SEEDS);
+    s.push_str("COMMIT;PRAGMA foreign_keys=ON;");
+    s
+}
+
+/// Rows `init_db` seeds into `app_metadata`.
+const SEEDS: &str = "INSERT INTO app_metadata (key, value) VALUES ('currency_semantics', 'MULTI_CURRENCY_v1') ON CONFLICT(key) DO UPDATE SET value = 'MULTI_CURRENCY_v1';\n\
+INSERT OR IGNORE INTO app_metadata (key, value) VALUES ('base_currency', 'VND');\n\
+INSERT OR IGNORE INTO app_metadata (key, value) VALUES ('usd_vnd_exchange_rate', '25400');\n";
+
+/// RS-V4 columns and the one index (only in the `rustsale-v4` database).
+const KEYS_SCRIPT: &str = "BEGIN;\n\
+ALTER TABLE leads ADD COLUMN name_key TEXT;\n\
+ALTER TABLE leads ADD COLUMN company_key TEXT;\n\
+ALTER TABLE leads ADD COLUMN status_key TEXT;\n\
+ALTER TABLE leads ADD COLUMN owner_key TEXT;\n\
+ALTER TABLE leads ADD COLUMN search_key TEXT;\n\
+CREATE INDEX IF NOT EXISTS idx_leads_name_key ON leads(name_key, id);\n\
+COMMIT;";
+
+const PRAGMAS: &str = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;";
+
+const SQL_HAS_LEADS: &str =
+    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='leads'";
+const SQL_HAS_KEYS: &str =
+    "SELECT count(*) FROM pragma_table_info('leads') WHERE name='search_key'";
+const SQL_BACKFILL_SEL: &str = "SELECT id, name, company, status, email, phone, owner FROM leads WHERE id > ?1 AND search_key IS NULL ORDER BY id LIMIT 1";
+const SQL_BACKFILL_UPD: &str = "UPDATE leads SET name_key = ?1, company_key = ?2, status_key = ?3, owner_key = ?4, search_key = ?5 WHERE id = ?6";
+
+const SQL_INFO: &str = "SELECT json_object(\
+'journalMode',(SELECT journal_mode FROM pragma_journal_mode),\
+'synchronous',(SELECT synchronous FROM pragma_synchronous),\
+'foreignKeys',(SELECT foreign_keys FROM pragma_foreign_keys),\
+'busyTimeout',(SELECT timeout FROM pragma_busy_timeout),\
+'tables',(SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'),\
+'indexes',(SELECT count(*) FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'),\
+'triggers',(SELECT count(*) FROM sqlite_master WHERE type='trigger'),\
+'searchKey',(SELECT count(*) FROM pragma_table_info('leads') WHERE name='search_key'),\
+'sqliteVersion',sqlite_version())";
+
+/// One lead as legacy snake_case JSON (`Lead` serde shape; `currency` defaults to `VND`).
+const LEAD_OBJ: &str = "json_object('id',l.id,'name',l.name,'company',l.company,'status',l.status,'value',l.value,'last_activity',l.last_activity,'owner',l.owner,'email',l.email,'phone',l.phone,'about',l.about,'address',l.address,'has_zalo',l.has_zalo,'zalo_reached',l.zalo_reached,'zalo_uid',l.zalo_uid,'zalo_status',l.zalo_status,'relationship_status',l.relationship_status,'last_lookup_attempt',l.last_lookup_attempt,'currency',COALESCE(l.currency,'VND'))";
+
+const SQL_CREATE: &str = "INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone, about, address, has_zalo, zalo_reached, currency, name_key, company_key, status_key, owner_key, search_key) VALUES (?1, ?2, ?3, CAST(?4 AS REAL), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, ?7, ?8, ?9, NULL, 0, ?10, ?11, ?12, ?13, ?14, ?15)";
+const SQL_UPDATE: &str = "UPDATE leads SET name = ?2, company = ?3, status = ?4, value = CAST(?5 AS REAL), owner = ?6, email = ?7, phone = ?8, about = ?9, address = ?10, currency = COALESCE(?11, currency, 'VND'), name_key = ?12, company_key = ?13, status_key = ?14, owner_key = ?15, search_key = ?16 WHERE id = ?1";
+const SQL_STATUS: &str = "UPDATE leads SET status = ?1, status_key = ?2 WHERE id = ?3";
+const SQL_OWNERS: &str = "SELECT trim(owner) FROM leads WHERE trim(COALESCE(owner, '')) <> '' GROUP BY trim(owner) ORDER BY trim(min(owner_key)), trim(owner)";
+
+fn sql_get() -> String {
+    format!("SELECT {LEAD_OBJ} FROM leads l WHERE l.id = ?1")
+}
+
+fn sql_list_all() -> String {
+    format!("SELECT {LEAD_OBJ} FROM leads l")
+}
+
+/// USD to VND rate the database holds (legacy `usd_vnd_rate`).
+const RATE: &str = "COALESCE((SELECT r FROM (SELECT CAST(value AS REAL) AS r FROM app_metadata WHERE key = 'usd_vnd_exchange_rate' AND trim(value) = value AND value NOT GLOB '*[^0-9.eE+-]*') WHERE r > 0.0 AND r < 1e308), 25400.0)";
+
+/// Leads filter, parameters `?1..?8` (see `Db::bind_filter`).
+fn filter_sql() -> String {
+    let like = r"'%' || replace(replace(replace(?1, '\', '\\'), '%', '\%'), '_', '\_') || '%'";
+    let vnd = format!(
+        "(CASE WHEN lower(COALESCE(l.currency, 'VND')) = 'usd' THEN COALESCE(l.value, 0.0) * {RATE} ELSE COALESCE(l.value, 0.0) END)"
+    );
+    format!(
+        "(?1 IS NULL OR l.search_key LIKE {like} ESCAPE '\\') \
+AND (?2 IS NULL OR l.status = ?2) \
+AND (?3 IS NULL OR EXISTS (SELECT 1 FROM lead_categories lc WHERE lc.lead_id = l.id AND lc.category_id = ?3)) \
+AND (?4 IS NULL OR trim(COALESCE(l.owner, '')) = ?4) \
+AND (?5 IS NULL OR {vnd} >= CAST(?5 AS REAL)) \
+AND (?6 IS NULL OR {vnd} <= CAST(?6 AS REAL)) \
+AND (?7 IS NULL OR (?7 = 'verified' AND l.has_zalo = 1) OR (?7 = 'noZalo' AND l.has_zalo = 0) OR (?7 = 'unchecked' AND l.has_zalo IS NULL)) \
+AND (?8 IS NULL OR (?8 = 1 AND l.zalo_reached = 1) OR (?8 = 0 AND COALESCE(l.zalo_reached, 0) = 0))"
+    )
+}
+
+fn sql_count() -> String {
+    format!("SELECT COUNT(*) FROM leads l WHERE {}", filter_sql())
+}
+
+/// Sort columns of the leads table: `(request name, key SQL, cursor key kind)`.
+const SORTS: [(&str, &str, &str); 7] = [
+    ("id", "l.id", "Int"),
+    ("name", "COALESCE(l.name_key, '')", "Text"),
+    ("company", "COALESCE(l.company_key, '')", "Text"),
+    ("status", "COALESCE(l.status_key, '')", "Text"),
+    ("value", "COALESCE(l.value, 0.0)", "Num"),
+    ("owner", "COALESCE(l.owner_key, '')", "Text"),
+    ("lastActivity", "COALESCE(l.last_activity, '')", "Text"),
+];
+
+fn page_tag(sort: &str, desc: bool) -> String {
+    format!("leads:{sort}:{}", if desc { "desc" } else { "asc" })
+}
+
+/// One page statement: column 0 the lead, column 1 the cursor that follows this row.
+fn sql_page(sort: &str, key_sql: &str, kind: &str, desc: bool) -> String {
+    let dir = if desc { "DESC" } else { "ASC" };
+    let cmp = if desc { "<" } else { ">" };
+    let tag = page_tag(sort, desc);
+    format!(
+        "SELECT {LEAD_OBJ}, json_object('tag','{tag}','key',json_object('{kind}',{key_sql}),'id',json_object('Int',l.id)) || '' \
+FROM leads l WHERE {f} AND (?9 IS NULL OR ({key_sql}, l.id) {cmp} (json_extract(?9,'$.key.{kind}'), json_extract(?9,'$.id.Int'))) \
+ORDER BY {key_sql} {dir}, l.id {dir} LIMIT ?10",
+        f = filter_sql()
+    )
+}
+
+const SQL_CURSOR_TAG: &str = "SELECT json_valid(?1), json_extract(?1,'$.tag')";
+
+/// `(lo, hi, delta, stride)` runs covering every BMP scalar `>= U+00C0` whose `to_lowercase()` is a
+/// single scalar different from itself. Derived from the toolchain's Unicode tables, so the Rul
+/// side equals Rust's `str::to_lowercase` by construction (U+0130 is special-cased in `ulow`).
+fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<i64, i64> = BTreeMap::new();
+    for cp in 0xC0u32..=0xFFFF {
+        let Some(c) = char::from_u32(cp) else { continue };
+        let mut it = c.to_lowercase();
+        let (Some(l), None) = (it.next(), it.next()) else { continue };
+        if l != c {
+            map.insert(i64::from(cp), i64::from(l as u32) - i64::from(cp));
+        }
+    }
+    let mut runs = Vec::new();
+    while let Some((&lo, &dl)) = map.iter().next() {
+        let extent = |stride: i64| {
+            let mut n = 1;
+            while map.get(&(lo + stride * n)) == Some(&dl) {
+                n += 1;
+            }
+            n
+        };
+        let (n1, n2) = (extent(1), extent(2));
+        let (stride, n) = if n2 > n1 { (2, n2) } else { (1, n1) };
+        let hi = lo + stride * (n - 1);
+        for k in 0..n {
+            map.remove(&(lo + stride * k));
+        }
+        runs.push((lo, hi, dl, stride));
+    }
+    runs
+}
+
+
+/// Function ids shared by the operations.
+#[derive(Debug, Clone, Copy)]
+struct Db {
+    rt: Rt,
+    // FFI.
+    f_open: Ffi,
+    f_close: Ffi,
+    f_exec: Ffi,
+    f_prep: Ffi,
+    f_fin: Ffi,
+    f_reset: Ffi,
+    f_step: Ffi,
+    f_btext: Ffi,
+    f_bint: Ffi,
+    f_bnull: Ffi,
+    f_ctext: Ffi,
+    f_cbytes: Ffi,
+    f_ctype: Ffi,
+    f_cint: Ffi,
+    f_errmsg: Ffi,
+    f_lastid: Ffi,
+    f_changes: Ffi,
+    f_busy: Ffi,
+    f_strlen: Ffi,
+    f_memcpy: Ffi,
+    // Functions.
+    lcp: Fid,
+    put_cp: Fid,
+    ulow: Fid,
+    copy_c: Fid,
+    d_open: Fid,
+    d_exec: Fid,
+    d_prep: Fid,
+    d_scalar: Fid,
+    b_text: Fid,
+    c_text: Fid,
+    d_err: Fid,
+    e_db: Fid,
+    vcur: Fid,
+    keys: Fid,
+    bind_filter: Fid,
+}
+
+/// Mask of `ST[W_ERR] != 0`; ends the operation when a request check failed.
+fn bail_on_err(f: &mut Fb<'_>) -> R<()> {
+    let e = f.ld64k(ST, W_ERR);
+    let bad = f.nek(e, 0);
+    f.ret_if(bad, 0)
+}
+
+/// Sticky `-100` (and a `0` result) when `m` does not hold.
+fn require(f: &mut Fb<'_>, rt: &Rt, ok: crate::ir::M) -> R<()> {
+    let bad = f.not(ok);
+    f.if_(bad, |f| {
+        let c = f.c(ERR_INVALID_REQUEST);
+        f.call(rt.err, &[c])?;
+        f.retk(0);
+        Ok(())
+    })
+}
+
+/// Required string member (sticky `-100` when it is not a JSON string).
+fn req_s(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let s = sget(f, rt, obj, name)?;
+    let bad = f.ltk(s, 0);
+    f.if_(bad, |f| {
+        let c = f.c(ERR_INVALID_REQUEST);
+        f.call(rt.err, &[c])?;
+        Ok(())
+    })?;
+    Ok(s)
+}
+
+/// Required integer member.
+fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let n = key(f, rt, obj, name)?;
+    let var = f.vark(0)?;
+    let present = f.gek(n, 0);
+    f.if_else(
+        present,
+        |f| {
+            let k = kind(f, rt, n)?;
+            let is_num = f.eqk(k, 4);
+            f.if_else(
+                is_num,
+                |f| {
+                    let v = f.call(rt.j.read_i64, &[n])?;
+                    f.set(var, v);
+                    Ok(())
+                },
+                |f| {
+                    let c = f.c(ERR_INVALID_REQUEST);
+                    f.call(rt.err, &[c])?;
+                    Ok(())
+                },
+            )
+        },
+        |f| {
+            let c = f.c(ERR_INVALID_REQUEST);
+            f.call(rt.err, &[c])?;
+            Ok(())
+        },
+    )?;
+    Ok(f.get(var))
+}
+
+/// Number text of a numeric member (`-1` unless the member is a JSON number).
+fn num_text(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let n = key(f, rt, obj, name)?;
+    let out = f.vark(-1)?;
+    let present = f.gek(n, 0);
+    f.if_(present, |f| {
+        let k = kind(f, rt, n)?;
+        let is_num = f.eqk(k, 4);
+        f.if_(is_num, |f| {
+            let s = f.call(rt.val_str, &[n])?;
+            f.set(out, s);
+            Ok(())
+        })
+    })?;
+    Ok(f.get(out))
+}
+
+/// Reads the connection handle `h` (sticky `-100` when it is absent).
+fn get_db(f: &mut Fb<'_>, rt: &Rt) -> R<V> {
+    let z = f.c(0);
+    let h = req_i(f, rt, z, "h")?;
+    bail_on_err(f)?;
+    let bad = f.lek(h, 0);
+    f.if_(bad, |f| {
+        let c = f.c(ERR_INVALID_REQUEST);
+        f.call(rt.err, &[c])?;
+        f.retk(0);
+        Ok(())
+    })?;
+    Ok(h)
+}
+
+/// A string built from a literal.
+fn sql_s(f: &mut Fb<'_>, rt: &Rt, sql: &str) -> R<V> {
+    let st = sb_open(f)?;
+    sb_lit(f, rt, sql)?;
+    Ok(sb_close(f, st))
+}
+
+fn sticky(f: &mut Fb<'_>, rt: &Rt, code: i64) -> R<()> {
+    let c = f.c(code);
+    f.call(rt.err, &[c])?;
+    Ok(())
+}
+
+impl Db {
+    fn ffi_decls(m: &mut Module, rt: Rt) -> Self {
+        let z = Fid(0);
+        Self {
+            rt,
+            f_open: m.ffi(LIBSQLITE, "sqlite3_open_v2", "ptr_nul,ptr_mut,i64,ptr_ro"),
+            f_close: m.ffi(LIBSQLITE, "sqlite3_close_v2", "i64"),
+            f_exec: m.ffi(LIBSQLITE, "sqlite3_exec", "i64,ptr_nul,i64,i64,i64"),
+            f_prep: m.ffi(
+                LIBSQLITE,
+                "sqlite3_prepare_v2",
+                "i64,ptr_ro,i64,ptr_mut,ptr_ro",
+            ),
+            f_fin: m.ffi(LIBSQLITE, "sqlite3_finalize", "i64"),
+            f_reset: m.ffi(LIBSQLITE, "sqlite3_reset", "i64"),
+            f_step: m.ffi(LIBSQLITE, "sqlite3_step", "i64"),
+            f_btext: m.ffi(
+                LIBSQLITE,
+                "sqlite3_bind_text",
+                "i64,i64,ptr_ro,i64,i64",
+            ),
+            f_bint: m.ffi(LIBSQLITE, "sqlite3_bind_int64", "i64,i64,i64"),
+            f_bnull: m.ffi(LIBSQLITE, "sqlite3_bind_null", "i64,i64"),
+            f_ctext: m.ffi(LIBSQLITE, "sqlite3_column_text", "i64,i64"),
+            f_cbytes: m.ffi(LIBSQLITE, "sqlite3_column_bytes", "i64,i64"),
+            f_ctype: m.ffi(LIBSQLITE, "sqlite3_column_type", "i64,i64"),
+            f_cint: m.ffi(LIBSQLITE, "sqlite3_column_int64", "i64,i64"),
+            f_errmsg: m.ffi(LIBSQLITE, "sqlite3_errmsg", "i64"),
+            f_lastid: m.ffi(LIBSQLITE, "sqlite3_last_insert_rowid", "i64"),
+            f_changes: m.ffi(LIBSQLITE, "sqlite3_changes", "i64"),
+            f_busy: m.ffi(LIBSQLITE, "sqlite3_busy_timeout", "i64,i64"),
+            f_strlen: m.ffi(LIBC, "strlen", "i64"),
+            f_memcpy: m.ffi(LIBC, "memcpy", "ptr_mut,i64,i64"),
+            lcp: z,
+            put_cp: z,
+            ulow: z,
+            copy_c: z,
+            d_open: z,
+            d_exec: z,
+            d_prep: z,
+            d_scalar: z,
+            b_text: z,
+            c_text: z,
+            d_err: z,
+            e_db: z,
+            vcur: z,
+            keys: z,
+            bind_filter: z,
+        }
+    }
+
+    fn declare(&mut self, m: &mut Module) {
+        self.lcp = m.declare("lcp", 1, "(cp) -> cp; Unicode simple lowercase (Latin, Greek, Cyrillic)");
+        self.put_cp = m.declare("put_cp", 1, "(cp) -> 0; appends the UTF-8 form of cp");
+        self.ulow = m.declare("ulow", 1, "(S) -> S | -1; str::to_lowercase");
+        self.copy_c = m.declare("copy_c", 2, "(ptr, len) -> S | -1; copies C bytes into json.out");
+        self.d_open = m.declare("d_open", 2, "(path S, flags) -> db; ST[W_RC] = rc");
+        self.d_exec = m.declare("d_exec", 2, "(db, sql S) -> rc");
+        self.d_prep = m.declare("d_prep", 2, "(db, sql S) -> stmt | 0");
+        self.d_scalar = m.declare("d_scalar", 2, "(db, sql S) -> first integer | -1");
+        self.b_text = m.declare("b_text", 3, "(stmt, idx, S) -> 0; binds text, NULL when S < 0");
+        self.c_text = m.declare("c_text", 2, "(stmt, col) -> S | -1 (NULL)");
+        self.d_err = m.declare("d_err", 1, "(db) -> S; sqlite3_errmsg");
+        self.e_db = m.declare("e_db", 1, "(db) -> 0; writes {\"err\":\"Database query error: ..\"}");
+        self.vcur = m.declare("vcur", 1, "(S | -1) -> S | -1; validate_currency (writes the error)");
+        self.keys = m.declare("keys", 2, "(stmt, base) -> 0; binds the 5 *_key values from ST");
+        self.bind_filter = m.declare("bind_filter", 1, "(stmt) -> 0; binds ?1..?8 of the leads filter");
+    }
+
+    /// Runs `body` with `JOUT` leased; the FFI call must be made inside.
+    fn leased<T>(
+        f: &mut Fb<'_>,
+        body: impl FnOnce(&mut Fb<'_>) -> R<T>,
+    ) -> R<T> {
+        f.lease(JOUT);
+        let r = body(f)?;
+        f.end_lease(JOUT);
+        Ok(r)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn define_lib(&self, m: &mut Module) -> R<()> {
+        let d = *self;
+        let rt = d.rt;
+
+        // ---- lowercase -----------------------------------------------------------------
+        m.define(d.lcp, |f| {
+            let cp = arg(f, 0);
+            // ASCII.
+            let up = f.in_range(cp, 0x41, 0x5a);
+            f.if_(up, |f| {
+                let r = f.addk(cp, 32);
+                f.ret(r);
+                Ok(())
+            })?;
+            let ascii = f.ltk(cp, 0xc0);
+            f.ret_v_if(ascii, cp)?;
+            // Every BMP scalar at or above U+00C0 whose lower-case form is one scalar, as runs
+            // generated from `char::to_lowercase` (see `lower_runs`).
+            for (lo, hi, dl, stride) in lower_runs() {
+                let in_r = f.in_range(cp, lo, hi);
+                let hit = if stride == 2 {
+                    let rel = f.addk(cp, -lo);
+                    let bit = f.andk(rel, 1);
+                    let even = f.eqk(bit, 0);
+                    f.mand(in_r, even)
+                } else {
+                    in_r
+                };
+                f.if_(hit, |f| {
+                    let r = f.addk(cp, dl);
+                    f.ret(r);
+                    Ok(())
+                })?;
+            }
+            Ok(cp)
+        })?;
+
+        m.define(d.put_cp, |f| {
+            let cp = arg(f, 0);
+            let one = f.ltk(cp, 0x80);
+            f.if_(one, |f| {
+                f.call(rt.sb_b, &[cp])?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let two = f.ltk(cp, 0x800);
+            f.if_(two, |f| {
+                let h = f.shrk(cp, 6);
+                let b0 = f.addk(h, 0xc0);
+                f.call(rt.sb_b, &[b0])?;
+                let l = f.andk(cp, 0x3f);
+                let b1 = f.addk(l, 0x80);
+                f.call(rt.sb_b, &[b1])?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let h = f.shrk(cp, 12);
+            let b0 = f.addk(h, 0xe0);
+            f.call(rt.sb_b, &[b0])?;
+            let m1 = f.shrk(cp, 6);
+            let m1 = f.andk(m1, 0x3f);
+            let b1 = f.addk(m1, 0x80);
+            f.call(rt.sb_b, &[b1])?;
+            let l = f.andk(cp, 0x3f);
+            let b2 = f.addk(l, 0x80);
+            f.call(rt.sb_b, &[b2])?;
             Ok(f.c(0))
         })?;
-        define_entry(&mut m, &rt, io, "db_smoke", "rustsale_db_smoke", "op", &[("smoke", op)])?;
-        Ok(m.render()?)
-    }
 
-    #[test]
-    fn ffi_smoke_links_and_runs() -> Res<()> {
-        let rls = smoke_module()?;
-        if let Ok(p) = std::env::var("DB_SMOKE_OUT") {
-            std::fs::write(p, &rls)?;
-        }
-        let json = rul::transpiler::assemble_rls(rul::mcp_catalog::STDLIB_JSON_TAPE_RLS)?;
-        let dbm = rul::transpiler::assemble_rls(&rls)?;
-        assert_eq!(dbm.capability_mask, CAP_FFI, "module cap");
-        let linked = rul::linker::link_shared_modules(&[json, dbm], Some(CAP_FFI))?;
-        let (elf, _) = rul::aot::compile_shared_lib_elf64_bytes(&linked.program)?;
-        let _ = CAP_NONE;
-        let path = std::env::temp_dir().join(format!("rul-db-smoke-{}.so", std::process::id()));
-        std::fs::write(&path, &elf)?;
-        #[repr(C)]
-        struct Sl {
-            ptr: *const std::ffi::c_void,
-            n: usize,
-        }
-        #[repr(C)]
-        struct SlM {
-            ptr: *mut std::ffi::c_void,
-            n: usize,
-        }
-        #[repr(C)]
-        struct Res {
-            status: i32,
-            reserved: u32,
-            bits: u64,
-        }
-        // SAFETY: test-only; the image was just produced by the Rul AOT backend.
-        let lib = unsafe { libloading::Library::new(&path) };
-        std::fs::remove_file(&path)?;
-        let lib = lib?;
-        type F = unsafe extern "C" fn(*const Sl, *mut SlM) -> Res;
-        // SAFETY: the export is declared `buf_ro(0),buf_mut(1) ret=i64`.
-        let f: libloading::Symbol<'_, F> = unsafe { lib.get(b"rustsale_db_smoke\0") }?;
-        let req = br#"{"op":"smoke","name":"World"}"#;
-        let mut out = vec![0u8; 4096];
-        let ro = Sl {
-            ptr: req.as_ptr().cast(),
-            n: req.len(),
-        };
-        let mut rw = SlM {
-            ptr: out.as_mut_ptr().cast(),
-            n: out.len(),
-        };
-        // SAFETY: `ro` / `rw` describe live buffers for the whole call.
-        let r = unsafe { f(&ro, &mut rw) };
-        let n = usize::try_from(r.bits.cast_signed()).unwrap_or(0);
-        let text = String::from_utf8_lossy(out.get(..n).unwrap_or_default()).into_owned();
-        assert_eq!(r.status, 0, "status; bits={}", r.bits.cast_signed());
-        assert_eq!(text, "\"H\u{e1} World\"", "output");
+        m.define(d.ulow, |f| {
+            let s = arg(f, 0);
+            let neg = f.ltk(s, 0);
+            f.ret_if(neg, -1)?;
+            let off = soff(f, s);
+            let len = slen(f, s);
+            let st = sb_open(f)?;
+            let i = f.vark(0)?;
+            f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+                let iv = f.get(i);
+                let done = f.ge(iv, len);
+                f.break_if(lp, done)?;
+                let p = f.add(off, iv);
+                let b0 = f.ld8(JOUT, p);
+                // Remaining bytes after this one.
+                let rest = f.sub(len, iv);
+                // One byte.
+                let one = f.ltk(b0, 0x80);
+                f.if_(one, |f| {
+                    let l = f.call(d.lcp, &[b0])?;
+                    f.call(rt.sb_b, &[l])?;
+                    f.inc(i, 1);
+                    f.continue_(lp)
+                })?;
+                // Two bytes.
+                let is2 = f.in_range(b0, 0xc2, 0xdf);
+                let have2 = f.gek(rest, 2);
+                let two = f.mand(is2, have2);
+                f.if_(two, |f| {
+                    let p1 = f.addk(p, 1);
+                    let b1 = f.ld8(JOUT, p1);
+                    let h = f.andk(b0, 0x1f);
+                    let h = f.shlk(h, 6);
+                    let l = f.andk(b1, 0x3f);
+                    let cp = f.or(h, l);
+                    // U+0130 lowercases to "i" + U+0307 (the only multi-scalar BMP case).
+                    let dot = f.eqk(cp, 0x130);
+                    f.if_else(
+                        dot,
+                        |f| {
+                            let c = f.c(i64::from(b'i'));
+                            f.call(rt.sb_b, &[c])?;
+                            let c = f.c(0x307);
+                            f.call(d.put_cp, &[c])?;
+                            Ok(())
+                        },
+                        |f| {
+                            let r = f.call(d.lcp, &[cp])?;
+                            f.call(d.put_cp, &[r])?;
+                            Ok(())
+                        },
+                    )?;
+                    f.inc(i, 2);
+                    f.continue_(lp)
+                })?;
+                // Three bytes.
+                let is3 = f.in_range(b0, 0xe0, 0xef);
+                let have3 = f.gek(rest, 3);
+                let three = f.mand(is3, have3);
+                f.if_(three, |f| {
+                    let p1 = f.addk(p, 1);
+                    let b1 = f.ld8(JOUT, p1);
+                    let p2 = f.addk(p, 2);
+                    let b2 = f.ld8(JOUT, p2);
+                    let h = f.andk(b0, 0x0f);
+                    let h = f.shlk(h, 12);
+                    let m1 = f.andk(b1, 0x3f);
+                    let m1 = f.shlk(m1, 6);
+                    let l = f.andk(b2, 0x3f);
+                    let hm = f.or(h, m1);
+                    let cp = f.or(hm, l);
+                    let r = f.call(d.lcp, &[cp])?;
+                    f.call(d.put_cp, &[r])?;
+                    f.inc(i, 3);
+                    f.continue_(lp)
+                })?;
+                // Anything else (or a truncated sequence): copy the byte.
+                f.call(rt.sb_b, &[b0])?;
+                f.inc(i, 1);
+                Ok(())
+            })?;
+            Ok(sb_close(f, st))
+        })?;
+
+        // ---- C <-> json.out copies ----------------------------------------------------
+        m.define(d.copy_c, |f| {
+            let ptr = arg(f, 0);
+            let len = arg(f, 1);
+            let null = f.eqk(ptr, 0);
+            f.ret_if(null, -1)?;
+            let off = f.call(rt.bump, &[len])?;
+            let empty = f.eqk(len, 0);
+            f.if_(empty, |f| {
+                let s = spack(f, off, len);
+                f.ret(s);
+                Ok(())
+            })?;
+            // A `Mut` window is the mutation itself: it must not sit inside a lease.
+            let dst = f.ffi_buf(JOUT, Ptr::Mut, off, len);
+            f.ffi_call(d.f_memcpy, &[dst, ptr, len])?;
+            Ok(spack(f, off, len))
+        })?;
+
+        m.define(d.d_err, |f| {
+            let db = arg(f, 0);
+            let p = f.ffi_call(d.f_errmsg, &[db])?;
+            let n = f.ffi_call(d.f_strlen, &[p])?;
+            f.call(d.copy_c, &[p, n])
+        })?;
+
+        m.define(d.e_db, |f| {
+            let db = arg(f, 0);
+            let msg = f.call(d.d_err, &[db])?;
+            let st = sb_open(f)?;
+            sb_lit(f, &rt, "Database query error: ")?;
+            let none = f.ltk(msg, 0);
+            f.if_(none, |f| {
+                sb_lit(f, &rt, "unknown error")?;
+                Ok(())
+            })?;
+            let has = f.gek(msg, 0);
+            f.if_(has, |f| {
+                sb_s(f, &rt, msg)?;
+                Ok(())
+            })?;
+            let s = sb_close(f, st);
+            lit(f, &rt, "{\"err\":")?;
+            ojs(f, &rt, s)?;
+            lit(f, &rt, "}")?;
+            Ok(f.c(0))
+        })?;
+
+        // ---- connection ------------------------------------------------------------------
+        m.define(d.d_open, |f| {
+            let path = arg(f, 0);
+            let flags = arg(f, 1);
+            let st = sb_open(f)?;
+            sb_s(f, &rt, path)?;
+            let z = f.c(0);
+            f.call(rt.sb_b, &[z])?;
+            let p = sb_close(f, st);
+            let po = soff(f, p);
+            let pl = slen(f, p);
+            f.st64k(ST, W_FFI_OUT, z);
+            let rc = Self::leased(f, |f| {
+                let pb = f.ffi_buf(JOUT, Ptr::Nul, po, pl);
+                let o = f.c(W_FFI_OUT);
+                let one = f.c(1);
+                let out = f.ffi_buf(ST, Ptr::Mut, o, one);
+                let vfs = f.ffi_null(JOUT, Ptr::Ro);
+                f.ffi_call(d.f_open, &[pb, out, flags, vfs])
+            })?;
+            f.st64k(ST, W_RC, rc);
+            Ok(f.ld64k(ST, W_FFI_OUT))
+        })?;
+
+        m.define(d.d_exec, |f| {
+            let db = arg(f, 0);
+            let sql = arg(f, 1);
+            let st = sb_open(f)?;
+            sb_s(f, &rt, sql)?;
+            let z = f.c(0);
+            f.call(rt.sb_b, &[z])?;
+            let p = sb_close(f, st);
+            let po = soff(f, p);
+            let pl = slen(f, p);
+            Self::leased(f, |f| {
+                let pb = f.ffi_buf(JOUT, Ptr::Nul, po, pl);
+                let z0 = f.c(0);
+                f.ffi_call(d.f_exec, &[db, pb, z0, z0, z0])
+            })
+        })?;
+
+        m.define(d.d_prep, |f| {
+            let db = arg(f, 0);
+            let sql = arg(f, 1);
+            let so = soff(f, sql);
+            let sl = slen(f, sql);
+            let z = f.c(0);
+            f.st64k(ST, W_FFI_OUT, z);
+            let rc = Self::leased(f, |f| {
+                let sp = f.ffi_buf(JOUT, Ptr::Ro, so, sl);
+                let o = f.c(W_FFI_OUT);
+                let one = f.c(1);
+                let out = f.ffi_buf(ST, Ptr::Mut, o, one);
+                let tail = f.ffi_null(JOUT, Ptr::Ro);
+                f.ffi_call(d.f_prep, &[db, sp, sl, out, tail])
+            })?;
+            f.st64k(ST, W_RC, rc);
+            Ok(f.ld64k(ST, W_FFI_OUT))
+        })?;
+
+        m.define(d.d_scalar, |f| {
+            let db = arg(f, 0);
+            let sql = arg(f, 1);
+            let stmt = f.call(d.d_prep, &[db, sql])?;
+            let z_ = f.eqk(stmt, 0);
+            f.ret_if(z_, -1)?;
+            let rc = f.ffi_call(d.f_step, &[stmt])?;
+            let v = f.vark(-1)?;
+            let row = f.eqk(rc, SQLITE_ROW);
+            f.if_(row, |f| {
+                let z = f.c(0);
+                let x = f.ffi_call(d.f_cint, &[stmt, z])?;
+                f.set(v, x);
+                Ok(())
+            })?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            Ok(f.get(v))
+        })?;
+
+        m.define(d.b_text, |f| {
+            let stmt = arg(f, 0);
+            let idx = arg(f, 1);
+            let s = arg(f, 2);
+            let none = f.ltk(s, 0);
+            f.if_else(
+                none,
+                |f| {
+                    f.ffi_call(d.f_bnull, &[stmt, idx])?;
+                    Ok(())
+                },
+                |f| {
+                    let so = soff(f, s);
+                    let sl = slen(f, s);
+                    Self::leased(f, |f| {
+                        let b = f.ffi_buf(JOUT, Ptr::Ro, so, sl);
+                        let t = f.c(-1);
+                        f.ffi_call(d.f_btext, &[stmt, idx, b, sl, t])?;
+                        Ok(())
+                    })
+                },
+            )?;
+            Ok(f.c(0))
+        })?;
+
+        m.define(d.c_text, |f| {
+            let stmt = arg(f, 0);
+            let col = arg(f, 1);
+            let t = f.ffi_call(d.f_ctype, &[stmt, col])?;
+            let z_ = f.eqk(t, 5);
+            f.ret_if(z_, -1)?;
+            let p = f.ffi_call(d.f_ctext, &[stmt, col])?;
+            let n = f.ffi_call(d.f_cbytes, &[stmt, col])?;
+            f.call(d.copy_c, &[p, n])
+        })?;
+
+        // ---- domain helpers ------------------------------------------------------------
+        m.define(d.vcur, |f| {
+            let s = arg(f, 0);
+            let none = f.ltk(s, 0);
+            f.if_(none, |f| {
+                let v = s_lit(f, &rt, "VND")?;
+                f.ret(v);
+                Ok(())
+            })?;
+            let t = f.call(rt.trim, &[s])?;
+            let n = slen(f, t);
+            let empty = f.eqk(n, 0);
+            let vnd = s_lit(f, &rt, "VND")?;
+            let is_vnd = f.call(rt.eq_ci, &[t, vnd])?;
+            let is_vnd = f.truthy(is_vnd);
+            let to_vnd = f.mor(empty, is_vnd);
+            f.if_(to_vnd, |f| {
+                f.ret(vnd);
+                Ok(())
+            })?;
+            let usd = s_lit(f, &rt, "USD")?;
+            let is_usd = f.call(rt.eq_ci, &[t, usd])?;
+            let is_usd = f.truthy(is_usd);
+            f.if_(is_usd, |f| {
+                f.ret(usd);
+                Ok(())
+            })?;
+            let st = sb_open(f)?;
+            sb_lit(f, &rt, "Invalid currency '")?;
+            sb_s(f, &rt, t)?;
+            sb_lit(f, &rt, "': RustSale CRM currently only supports 'VND' and 'USD'")?;
+            let msg = sb_close(f, st);
+            lit(f, &rt, "{\"err\":")?;
+            ojs(f, &rt, msg)?;
+            lit(f, &rt, "}")?;
+            Ok(f.c(-1))
+        })?;
+
+        m.define(d.keys, |f| {
+            let stmt = arg(f, 0);
+            let base_idx = arg(f, 1);
+            let name = f.ld64k(ST, W_K_NAME);
+            let company = f.ld64k(ST, W_K_COMPANY);
+            let status = f.ld64k(ST, W_K_STATUS);
+            let email = f.ld64k(ST, W_K_EMAIL);
+            let phone = f.ld64k(ST, W_K_PHONE);
+            let owner = f.ld64k(ST, W_K_OWNER);
+            let n = f.call(d.ulow, &[name])?;
+            let c = f.call(d.ulow, &[company])?;
+            let s = f.call(d.ulow, &[status])?;
+            let e = f.call(d.ulow, &[email])?;
+            let p = f.call(d.ulow, &[phone])?;
+            let o = f.call(d.ulow, &[owner])?;
+            f.call(d.b_text, &[stmt, base_idx, n])?;
+            let i1 = f.addk(base_idx, 1);
+            f.call(d.b_text, &[stmt, i1, c])?;
+            let i2 = f.addk(base_idx, 2);
+            f.call(d.b_text, &[stmt, i2, s])?;
+            let i3 = f.addk(base_idx, 3);
+            f.call(d.b_text, &[stmt, i3, o])?;
+            // search_key = name US company US email US phone US owner (US = 0x1f).
+            let st = sb_open(f)?;
+            for (k, part) in [n, c, e, p, o].into_iter().enumerate() {
+                if k > 0 {
+                    let us = f.c(0x1f);
+                    f.call(rt.sb_b, &[us])?;
+                }
+                let has = f.gek(part, 0);
+                f.if_(has, |f| {
+                    sb_s(f, &rt, part)?;
+                    Ok(())
+                })?;
+            }
+            let sk = sb_close(f, st);
+            let i4 = f.addk(base_idx, 4);
+            f.call(d.b_text, &[stmt, i4, sk])?;
+            Ok(f.c(0))
+        })?;
+
+        m.define(d.bind_filter, |f| {
+            let stmt = arg(f, 0);
+            for (i, w) in [
+                (1, W_F_SEARCH),
+                (2, W_F_STATUS),
+                (4, W_F_OWNER),
+                (5, W_F_MIN),
+                (6, W_F_MAX),
+                (7, W_F_ZALO),
+            ] {
+                let s = f.ld64k(ST, w);
+                let idx = f.c(i);
+                f.call(d.b_text, &[stmt, idx, s])?;
+            }
+            // ?3 category id and ?8 zalo_reached are integers (NULL when absent).
+            for (i, w, is_node) in [(3, W_F_CAT, true), (8, W_F_REACHED, false)] {
+                let v = f.ld64k(ST, w);
+                let idx = f.c(i);
+                let some = f.gek(v, 0);
+                f.if_else(
+                    some,
+                    |f| {
+                        let x = if is_node {
+                            f.call(rt.j.read_i64, &[v])?
+                        } else {
+                            v
+                        };
+                        f.ffi_call(d.f_bint, &[stmt, idx, x])?;
+                        Ok(())
+                    },
+                    |f| {
+                        f.ffi_call(d.f_bnull, &[stmt, idx])?;
+                        Ok(())
+                    },
+                )?;
+            }
+            Ok(f.c(0))
+        })?;
         Ok(())
     }
+}
+
+/// Stores the six text fields `keys` reads.
+fn put_key_inputs(f: &mut Fb<'_>, v: [V; 6]) {
+    for (w, x) in [
+        W_K_NAME,
+        W_K_COMPANY,
+        W_K_STATUS,
+        W_K_EMAIL,
+        W_K_PHONE,
+        W_K_OWNER,
+    ]
+    .into_iter()
+    .zip(v)
+    {
+        f.st64k(ST, w, x);
+    }
+}
+
+/// `{"ok":` + raw JSON text + `}`.
+fn ok_raw(f: &mut Fb<'_>, rt: &Rt, raw: V) -> R<()> {
+    lit(f, rt, "{\"ok\":")?;
+    f.call(rt.os, &[raw])?;
+    lit(f, rt, "}")
+}
+
+/// Step result is not `SQLITE_DONE`: writes the error (before finalize) and ends the operation.
+fn finish_write(f: &mut Fb<'_>, d: &Db, db: V, stmt: V, rc: V) -> R<()> {
+    let bad = f.nek(rc, SQLITE_DONE);
+    f.if_(bad, |f| {
+        f.call(d.e_db, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        f.retk(0);
+        Ok(())
+    })
+}
+
+/// Prepares `sql`; on failure writes the database error and ends the operation.
+fn prep_or_fail(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
+    let s = sql_s(f, &d.rt, sql)?;
+    let stmt = f.call(d.d_prep, &[db, s])?;
+    let bad = f.eqk(stmt, 0);
+    f.if_(bad, |f| {
+        f.call(d.e_db, &[db])?;
+        f.retk(0);
+        Ok(())
+    })?;
+    Ok(stmt)
+}
+
+fn lead_not_found(f: &mut Fb<'_>, rt: &Rt, id: V) -> R<()> {
+    lit(f, rt, "{\"err\":\"lead ")?;
+    oi64(f, rt, id)?;
+    lit(f, rt, " not found\"}")
+}
+
+#[allow(clippy::too_many_lines)]
+fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
+    let rt = d.rt;
+    let mut ops: Vec<(&'static str, Fid)> = Vec::new();
+    let mut op = |m: &mut Module, name: &'static str, doc: &str| -> Fid {
+        let fid = m.declare(&format!("op_{}", name.replace('.', "_")), 0, doc);
+        ops.push((name, fid));
+        fid
+    };
+
+    // ---- db.open ----------------------------------------------------------------------------
+    let o = op(m, "db.open", "{path, mode: rw|ro} -> {ok:{h}}");
+    m.define(o, |f| {
+        let z = f.c(0);
+        let path = req_s(f, &rt, z, "path")?;
+        let mode = sget(f, &rt, z, "mode")?;
+        bail_on_err(f)?;
+        let ro = eq_lit(f, &rt, mode, "ro")?;
+        let rw = eq_lit(f, &rt, mode, "rw")?;
+        let none = f.ltk(mode, 0);
+        let ok = f.mor(ro, rw);
+        let ok = f.mor(ok, none);
+        require(f, &rt, ok)?;
+        let flags = f.vark(OPEN_RW)?;
+        f.if_(ro, |f| {
+            f.setk(flags, OPEN_RO);
+            Ok(())
+        })?;
+        let fl = f.get(flags);
+        let db = f.call(d.d_open, &[path, fl])?;
+        let rc = f.ld64k(ST, W_RC);
+        let failed = f.nek(rc, 0);
+        f.if_(failed, |f| {
+            let nodb = f.eqk(db, 0);
+            f.if_else(
+                nodb,
+                |f| {
+                    lit(f, &rt, "{\"err\":\"Database query error: unable to open database file\"}")?;
+                    Ok(())
+                },
+                |f| {
+                    f.call(d.e_db, &[db])?;
+                    f.ffi_call(d.f_close, &[db])?;
+                    Ok(())
+                },
+            )?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let t = f.c(5000);
+        f.ffi_call(d.f_busy, &[db, t])?;
+        f.if_(ro, |f| {
+            // Read-only connection: nothing to create, migrate or back-fill.
+            lit(f, &rt, "{\"ok\":{\"h\":")?;
+            oi64(f, &rt, db)?;
+            lit(f, &rt, "}}")?;
+            f.retk(0);
+            Ok(())
+        })?;
+        // Failure helper: error text, rollback, close, end.
+        macro_rules! bail {
+            ($f:expr, $rb:expr) => {{
+                $f.call(d.e_db, &[db])?;
+                if $rb {
+                    let r = sql_s($f, &rt, "ROLLBACK;PRAGMA foreign_keys=ON;")?;
+                    $f.call(d.d_exec, &[db, r])?;
+                }
+                $f.ffi_call(d.f_close, &[db])?;
+                $f.retk(0);
+            }};
+        }
+        let pr = sql_s(f, &rt, PRAGMAS)?;
+        let rc = f.call(d.d_exec, &[db, pr])?;
+        let bad = f.nek(rc, 0);
+        f.if_(bad, |f| {
+            bail!(f, false);
+            Ok(())
+        })?;
+        let q = sql_s(f, &rt, SQL_HAS_LEADS)?;
+        let has = f.call(d.d_scalar, &[db, q])?;
+        let fresh = f.eqk(has, 0);
+        f.if_(fresh, |f| {
+            let s = sql_s(f, &rt, &fresh_script())?;
+            let rc = f.call(d.d_exec, &[db, s])?;
+            let bad = f.nek(rc, 0);
+            f.if_(bad, |f| {
+                bail!(f, true);
+                Ok(())
+            })
+        })?;
+        let q = sql_s(f, &rt, SQL_HAS_KEYS)?;
+        let hk = f.call(d.d_scalar, &[db, q])?;
+        let need = f.eqk(hk, 0);
+        f.if_(need, |f| {
+            let s = sql_s(f, &rt, KEYS_SCRIPT)?;
+            let rc = f.call(d.d_exec, &[db, s])?;
+            let bad = f.nek(rc, 0);
+            f.if_(bad, |f| {
+                bail!(f, true);
+                Ok(())
+            })
+        })?;
+        // Back-fill keys of rows written by something else (one row per round, by id).
+        let mark = f.ld64k(ST, W_BUMP);
+        let sel_s = sql_s(f, &rt, SQL_BACKFILL_SEL)?;
+        let sel = f.call(d.d_prep, &[db, sel_s])?;
+        let upd_s = sql_s(f, &rt, SQL_BACKFILL_UPD)?;
+        let upd = f.call(d.d_prep, &[db, upd_s])?;
+        let ready = f.nek(sel, 0);
+        let ready2 = f.nek(upd, 0);
+        let ready = f.mand(ready, ready2);
+        let nready = f.not(ready);
+        f.if_(nready, |f| {
+            bail!(f, false);
+            Ok(())
+        })?;
+        let last = f.vark(0)?;
+        f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+            let l = f.get(last);
+            let one = f.c(1);
+            f.ffi_call(d.f_bint, &[sel, one, l])?;
+            let rc = f.ffi_call(d.f_step, &[sel])?;
+            let end = f.nek(rc, SQLITE_ROW);
+            f.break_if(lp, end)?;
+            let col = |f: &mut Fb<'_>, i: i64| -> R<V> {
+                let c = f.c(i);
+                f.call(d.c_text, &[sel, c])
+            };
+            let z0 = f.c(0);
+            let id = f.ffi_call(d.f_cint, &[sel, z0])?;
+            let name = col(f, 1)?;
+            let company = col(f, 2)?;
+            let status = col(f, 3)?;
+            let email = col(f, 4)?;
+            let phone = col(f, 5)?;
+            let owner = col(f, 6)?;
+            f.ffi_call(d.f_reset, &[sel])?;
+            put_key_inputs(f, [name, company, status, email, phone, owner]);
+            let b1 = f.c(1);
+            f.call(d.keys, &[upd, b1])?;
+            let six = f.c(6);
+            f.ffi_call(d.f_bint, &[upd, six, id])?;
+            let rc = f.ffi_call(d.f_step, &[upd])?;
+            f.ffi_call(d.f_reset, &[upd])?;
+            let bad = f.nek(rc, SQLITE_DONE);
+            f.if_(bad, |f| {
+                f.call(d.e_db, &[db])?;
+                f.ffi_call(d.f_fin, &[sel])?;
+                f.ffi_call(d.f_fin, &[upd])?;
+                f.ffi_call(d.f_close, &[db])?;
+                f.retk(0);
+                Ok(())
+            })?;
+            f.set(last, id);
+            f.st64k(ST, W_BUMP, mark);
+            Ok(())
+        })?;
+        f.ffi_call(d.f_fin, &[sel])?;
+        f.ffi_call(d.f_fin, &[upd])?;
+        lit(f, &rt, "{\"ok\":{\"h\":")?;
+        oi64(f, &rt, db)?;
+        lit(f, &rt, "}}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- db.close ---------------------------------------------------------------------------
+    let o = op(m, "db.close", "{h} -> {ok:true}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        f.ffi_call(d.f_close, &[db])?;
+        lit(f, &rt, "{\"ok\":true}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- db.info ----------------------------------------------------------------------------
+    let o = op(m, "db.info", "{h} -> {ok:{journalMode,synchronous,foreignKeys,...}}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let stmt = prep_or_fail(f, d, db, SQL_INFO)?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        let bad = f.nek(rc, SQLITE_ROW);
+        f.if_(bad, |f| {
+            f.call(d.e_db, &[db])?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let z = f.c(0);
+        let s = f.call(d.c_text, &[stmt, z])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        ok_raw(f, &rt, s)?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.validateCurrency -------------------------------------------------------------
+    let o = op(m, "leads.validateCurrency", "{currency?} -> {ok:\"VND\"|\"USD\"} | {err}");
+    m.define(o, |f| {
+        let z = f.c(0);
+        let c = sget(f, &rt, z, "currency")?;
+        let v = f.call(d.vcur, &[c])?;
+        let bad = f.ltk(v, 0);
+        f.ret_if(bad, 0)?;
+        lit(f, &rt, "{\"ok\":")?;
+        ojs(f, &rt, v)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- util.lower -------------------------------------------------------------------------
+    let o = op(m, "util.lower", "{s} -> {ok: s.to_lowercase()}");
+    m.define(o, |f| {
+        let z = f.c(0);
+        let s = req_s(f, &rt, z, "s")?;
+        bail_on_err(f)?;
+        let l = f.call(d.ulow, &[s])?;
+        lit(f, &rt, "{\"ok\":")?;
+        ojs(f, &rt, l)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.create -----------------------------------------------------------------------
+    let o = op(m, "leads.create", "{h,name,company,status,value,owner,email,phone,about?,address?,currency?} -> {ok:id}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let z = f.c(0);
+        let name = req_s(f, &rt, z, "name")?;
+        let company = req_s(f, &rt, z, "company")?;
+        let status = req_s(f, &rt, z, "status")?;
+        let owner = req_s(f, &rt, z, "owner")?;
+        let email = req_s(f, &rt, z, "email")?;
+        let phone = req_s(f, &rt, z, "phone")?;
+        let val = num_text(f, &rt, z, "value")?;
+        let about = sget(f, &rt, z, "about")?;
+        let address = sget(f, &rt, z, "address")?;
+        let cur_in = sget(f, &rt, z, "currency")?;
+        let bad_val = f.ltk(val, 0);
+        f.if_(bad_val, |f| sticky(f, &rt, ERR_INVALID_REQUEST))?;
+        bail_on_err(f)?;
+        let cur = f.call(d.vcur, &[cur_in])?;
+        let bad = f.ltk(cur, 0);
+        f.ret_if(bad, 0)?;
+        put_key_inputs(f, [name, company, status, email, phone, owner]);
+        let stmt = prep_or_fail(f, d, db, SQL_CREATE)?;
+        for (i, s) in [
+            (1, name),
+            (2, company),
+            (3, status),
+            (4, val),
+            (5, owner),
+            (6, email),
+            (7, phone),
+            (8, about),
+            (9, address),
+            (10, cur),
+        ] {
+            let idx = f.c(i);
+            f.call(d.b_text, &[stmt, idx, s])?;
+        }
+        let b11 = f.c(11);
+        f.call(d.keys, &[stmt, b11])?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        finish_write(f, d, db, stmt, rc)?;
+        let id = f.ffi_call(d.f_lastid, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        lit(f, &rt, "{\"ok\":")?;
+        oi64(f, &rt, id)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.update -----------------------------------------------------------------------
+    let o = op(m, "leads.update", "{h,id,name,...,currency?} -> {ok:true} | {err}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let z = f.c(0);
+        let id = req_i(f, &rt, z, "id")?;
+        let name = req_s(f, &rt, z, "name")?;
+        let company = req_s(f, &rt, z, "company")?;
+        let status = req_s(f, &rt, z, "status")?;
+        let owner = req_s(f, &rt, z, "owner")?;
+        let email = req_s(f, &rt, z, "email")?;
+        let phone = req_s(f, &rt, z, "phone")?;
+        let val = num_text(f, &rt, z, "value")?;
+        let about = sget(f, &rt, z, "about")?;
+        let address = sget(f, &rt, z, "address")?;
+        let cur_in = sget(f, &rt, z, "currency")?;
+        let bad_val = f.ltk(val, 0);
+        f.if_(bad_val, |f| sticky(f, &rt, ERR_INVALID_REQUEST))?;
+        bail_on_err(f)?;
+        // A given currency is validated; an absent one keeps the stored currency (NULL bound).
+        let cur = f.vark(-1)?;
+        let given = f.gek(cur_in, 0);
+        f.if_(given, |f| {
+            let v = f.call(d.vcur, &[cur_in])?;
+            let bad = f.ltk(v, 0);
+            f.ret_if(bad, 0)?;
+            f.set(cur, v);
+            Ok(())
+        })?;
+        put_key_inputs(f, [name, company, status, email, phone, owner]);
+        let stmt = prep_or_fail(f, d, db, SQL_UPDATE)?;
+        let one = f.c(1);
+        f.ffi_call(d.f_bint, &[stmt, one, id])?;
+        let curv = f.get(cur);
+        for (i, s) in [
+            (2, name),
+            (3, company),
+            (4, status),
+            (5, val),
+            (6, owner),
+            (7, email),
+            (8, phone),
+            (9, about),
+            (10, address),
+            (11, curv),
+        ] {
+            let idx = f.c(i);
+            f.call(d.b_text, &[stmt, idx, s])?;
+        }
+        let b12 = f.c(12);
+        f.call(d.keys, &[stmt, b12])?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        finish_write(f, d, db, stmt, rc)?;
+        let n = f.ffi_call(d.f_changes, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        let none = f.eqk(n, 0);
+        f.if_(none, |f| {
+            lead_not_found(f, &rt, id)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        lit(f, &rt, "{\"ok\":true}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.updateStatus -----------------------------------------------------------------
+    let o = op(m, "leads.updateStatus", "{h,id,status} -> {ok:true} | {err}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let z = f.c(0);
+        let id = req_i(f, &rt, z, "id")?;
+        let status = req_s(f, &rt, z, "status")?;
+        bail_on_err(f)?;
+        let key = f.call(d.ulow, &[status])?;
+        let stmt = prep_or_fail(f, d, db, SQL_STATUS)?;
+        let (i1, i2, i3) = (f.c(1), f.c(2), f.c(3));
+        f.call(d.b_text, &[stmt, i1, status])?;
+        f.call(d.b_text, &[stmt, i2, key])?;
+        f.ffi_call(d.f_bint, &[stmt, i3, id])?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        finish_write(f, d, db, stmt, rc)?;
+        let n = f.ffi_call(d.f_changes, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        let none = f.eqk(n, 0);
+        f.if_(none, |f| {
+            lead_not_found(f, &rt, id)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        lit(f, &rt, "{\"ok\":true}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.get --------------------------------------------------------------------------
+    let o = op(m, "leads.get", "{h,id} -> {ok:Lead} | {err}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let z = f.c(0);
+        let id = req_i(f, &rt, z, "id")?;
+        bail_on_err(f)?;
+        let stmt = prep_or_fail(f, d, db, &sql_get())?;
+        let one = f.c(1);
+        f.ffi_call(d.f_bint, &[stmt, one, id])?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        let row = f.eqk(rc, SQLITE_ROW);
+        f.if_(row, |f| {
+            let z0 = f.c(0);
+            let s = f.call(d.c_text, &[stmt, z0])?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            ok_raw(f, &rt, s)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let empty = f.eqk(rc, SQLITE_DONE);
+        f.if_(empty, |f| {
+            f.ffi_call(d.f_fin, &[stmt])?;
+            lit(f, &rt, "{\"err\":\"Database query error: Query returned no rows\"}")?;
+            f.retk(0);
+            Ok(())
+        })?;
+        f.call(d.e_db, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.listAll ----------------------------------------------------------------------
+    let o = op(m, "leads.listAll", "{h} -> {ok:[Lead]}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let stmt = prep_or_fail(f, d, db, &sql_list_all())?;
+        let mark = f.ld64k(ST, W_BUMP);
+        lit(f, &rt, "{\"ok\":[")?;
+        let first = f.vark(1)?;
+        f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+            let rc = f.ffi_call(d.f_step, &[stmt])?;
+            let end = f.nek(rc, SQLITE_ROW);
+            f.if_(end, |f| {
+                let bad = f.nek(rc, SQLITE_DONE);
+                f.if_(bad, |f| sticky(f, &rt, ERR_DB_MIDWAY))?;
+                Ok(())
+            })?;
+            f.break_if(lp, end)?;
+            let fv = f.get(first);
+            let not_first = f.eqk(fv, 0);
+            f.if_(not_first, |f| {
+                let c = f.c(i64::from(b','));
+                f.call(rt.ob, &[c])?;
+                Ok(())
+            })?;
+            f.setk(first, 0);
+            let z0 = f.c(0);
+            let s = f.call(d.c_text, &[stmt, z0])?;
+            f.call(rt.os, &[s])?;
+            f.st64k(ST, W_BUMP, mark);
+            Ok(())
+        })?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        lit(f, &rt, "]}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.owners -----------------------------------------------------------------------
+    let o = op(m, "leads.owners", "{h} -> {ok:[owner]}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        let stmt = prep_or_fail(f, d, db, SQL_OWNERS)?;
+        let mark = f.ld64k(ST, W_BUMP);
+        lit(f, &rt, "{\"ok\":[")?;
+        let first = f.vark(1)?;
+        f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+            let rc = f.ffi_call(d.f_step, &[stmt])?;
+            let end = f.nek(rc, SQLITE_ROW);
+            f.if_(end, |f| {
+                let bad = f.nek(rc, SQLITE_DONE);
+                f.if_(bad, |f| sticky(f, &rt, ERR_DB_MIDWAY))?;
+                Ok(())
+            })?;
+            f.break_if(lp, end)?;
+            let fv = f.get(first);
+            let not_first = f.eqk(fv, 0);
+            f.if_(not_first, |f| {
+                let c = f.c(i64::from(b','));
+                f.call(rt.ob, &[c])?;
+                Ok(())
+            })?;
+            f.setk(first, 0);
+            let z0 = f.c(0);
+            let s = f.call(d.c_text, &[stmt, z0])?;
+            ojs(f, &rt, s)?;
+            f.st64k(ST, W_BUMP, mark);
+            Ok(())
+        })?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        lit(f, &rt, "]}")?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- leads.page helpers (split to stay under 64 locals per function) -------------------
+    let parse_page = m.declare("parse_page", 0, "() -> 0; reads query/cursor/limit into ST");
+    m.define(parse_page, |f| {
+        let z = f.c(0);
+        let q = key(f, &rt, z, "query")?;
+        // Search: trimmed, lowercased; empty means no filter.
+        let search = sget(f, &rt, q, "search")?;
+        let sv = f.vark(-1)?;
+        let has = f.gek(search, 0);
+        f.if_(has, |f| {
+            let t = f.call(rt.trim, &[search])?;
+            let n = slen(f, t);
+            let some = f.gtk(n, 0);
+            f.if_(some, |f| {
+                let l = f.call(d.ulow, &[t])?;
+                f.set(sv, l);
+                Ok(())
+            })
+        })?;
+        let svv = f.get(sv);
+        f.st64k(ST, W_F_SEARCH, svv);
+        // Status: exact, empty means no filter.
+        let status = sget(f, &rt, q, "status")?;
+        let stv = f.vark(-1)?;
+        let has = f.gek(status, 0);
+        f.if_(has, |f| {
+            let n = slen(f, status);
+            let some = f.gtk(n, 0);
+            f.if_(some, |f| {
+                f.set(stv, status);
+                Ok(())
+            })
+        })?;
+        let stvv = f.get(stv);
+        f.st64k(ST, W_F_STATUS, stvv);
+        // Category id (node, read when binding).
+        let cat = key(f, &rt, q, "categoryId")?;
+        let cv = f.vark(-1)?;
+        let has = f.gek(cat, 0);
+        f.if_(has, |f| {
+            let k = kind(f, &rt, cat)?;
+            let is_num = f.eqk(k, 4);
+            require(f, &rt, is_num)?;
+            f.set(cv, cat);
+            Ok(())
+        })?;
+        let cvv = f.get(cv);
+        f.st64k(ST, W_F_CAT, cvv);
+        // Owner: trimmed, empty means no filter.
+        let owner = sget(f, &rt, q, "owner")?;
+        let ov = f.vark(-1)?;
+        let has = f.gek(owner, 0);
+        f.if_(has, |f| {
+            let t = f.call(rt.trim, &[owner])?;
+            let n = slen(f, t);
+            let some = f.gtk(n, 0);
+            f.if_(some, |f| {
+                f.set(ov, t);
+                Ok(())
+            })
+        })?;
+        let ovv = f.get(ov);
+        f.st64k(ST, W_F_OWNER, ovv);
+        let mn = num_text(f, &rt, q, "minValue")?;
+        f.st64k(ST, W_F_MIN, mn);
+        let mx = num_text(f, &rt, q, "maxValue")?;
+        f.st64k(ST, W_F_MAX, mx);
+        // Zalo state.
+        let zalo = sget(f, &rt, q, "zalo")?;
+        let has = f.gek(zalo, 0);
+        f.if_(has, |f| {
+            let a = eq_lit(f, &rt, zalo, "verified")?;
+            let b = eq_lit(f, &rt, zalo, "noZalo")?;
+            let c = eq_lit(f, &rt, zalo, "unchecked")?;
+            let ab = f.mor(a, b);
+            let abc = f.mor(ab, c);
+            require(f, &rt, abc)
+        })?;
+        f.st64k(ST, W_F_ZALO, zalo);
+        // zaloReached: bool -> 0 / 1.
+        let zr = key(f, &rt, q, "zaloReached")?;
+        let zv = f.vark(-1)?;
+        let has = f.gek(zr, 0);
+        f.if_(has, |f| {
+            let k = kind(f, &rt, zr)?;
+            let t = f.eqk(k, 3);
+            let fl = f.eqk(k, 2);
+            let ok = f.mor(t, fl);
+            require(f, &rt, ok)?;
+            let b = f.eqk(k, 3);
+            let bv = crate::rt::mval(f, b)?;
+            f.set(zv, bv);
+            Ok(())
+        })?;
+        let zvv = f.get(zv);
+        f.st64k(ST, W_F_REACHED, zvv);
+        // Sort and direction.
+        let sort_in = sget(f, &rt, q, "sort")?;
+        let sort_s = f.vark(-1)?;
+        let defaulted = f.ltk(sort_in, 0);
+        f.if_else(
+            defaulted,
+            |f| {
+                let id_s = s_lit(f, &rt, "id")?;
+                f.set(sort_s, id_s);
+                Ok(())
+            },
+            |f| {
+                f.set(sort_s, sort_in);
+                Ok(())
+            },
+        )?;
+        let dk = key(f, &rt, q, "descending")?;
+        let desc = f.vark(0)?;
+        let has = f.gek(dk, 0);
+        f.if_(has, |f| {
+            let k = kind(f, &rt, dk)?;
+            let t = f.eqk(k, 3);
+            let fl = f.eqk(k, 2);
+            let ok = f.mor(t, fl);
+            require(f, &rt, ok)?;
+            let b = f.eqk(k, 3);
+            let bv = crate::rt::mval(f, b)?;
+            f.set(desc, bv);
+            Ok(())
+        })?;
+        // Cursor and limit.
+        let cursor = sget(f, &rt, z, "cursor")?;
+        let lim = f.vark(DEFAULT_PAGE)?;
+        let ln = key(f, &rt, z, "limit")?;
+        let has = f.gek(ln, 0);
+        f.if_(has, |f| {
+            let k = kind(f, &rt, ln)?;
+            let is_num = f.eqk(k, 4);
+            require(f, &rt, is_num)?;
+            let v = f.call(rt.j.read_i64, &[ln])?;
+            let neg = f.ltk(v, 0);
+            require_not(f, &rt, neg)?;
+            let zero = f.eqk(v, 0);
+            let big = f.gtk(v, MAX_PAGE);
+            let vv = f.var(v)?;
+            f.if_(zero, |f| {
+                f.setk(vv, DEFAULT_PAGE);
+                Ok(())
+            })?;
+            f.if_(big, |f| {
+                f.setk(vv, MAX_PAGE);
+                Ok(())
+            })?;
+            let r = f.get(vv);
+            f.set(lim, r);
+            Ok(())
+        })?;
+        bail_on_err(f)?;
+        let dv = f.get(desc);
+        f.st64k(ST, W_P_DESC, dv);
+        let lv = f.get(lim);
+        f.st64k(ST, W_P_LIM, lv);
+        f.st64k(ST, W_P_CURSOR, cursor);
+        let sv2 = f.get(sort_s);
+        f.st64k(ST, W_P_SORT, sv2);
+        Ok(f.c(0))
+    })?;
+    let mut picks: Vec<(&'static str, bool, Fid)> = Vec::new();
+    for (name, key_sql, kind_name) in SORTS {
+        for dsc in [false, true] {
+            let fid = m.declare(&format!("pick_{name}_{}", u8::from(dsc)), 0, "() -> 0; ST sql/tag of one sort");
+            m.define(fid, |f| {
+                let s = sql_s(f, &rt, &sql_page(name, key_sql, kind_name, dsc))?;
+                f.st64k(ST, W_P_SQL, s);
+                let t = sql_s(f, &rt, &page_tag(name, dsc))?;
+                f.st64k(ST, W_P_TAG, t);
+                Ok(f.c(0))
+            })?;
+            picks.push((name, dsc, fid));
+        }
+    }
+    // ---- leads.page -------------------------------------------------------------------------
+    let o = op(m, "leads.page", "{h,query?,cursor?,limit?} -> {ok:{items,total,nextCursor}} | {err}");
+    m.define(o, |f| {
+        let db = get_db(f, &rt)?;
+        f.call(parse_page, &[])?;
+        bail_on_err(f)?;
+        let cursor = f.ld64k(ST, W_P_CURSOR);
+        let limv = f.ld64k(ST, W_P_LIM);
+        let lim = f.var(limv)?;
+        let sorted = f.ld64k(ST, W_P_SORT);
+        let desc = f.ld64k(ST, W_P_DESC);
+        let neg1 = f.c(-1);
+        f.st64k(ST, W_P_SQL, neg1);
+        for (name, dsc, fid) in &picks {
+            let same = eq_lit(f, &rt, sorted, name)?;
+            let dir = f.eqk(desc, i64::from(*dsc));
+            let hit = f.mand(same, dir);
+            f.if_(hit, |f| {
+                f.call(*fid, &[])?;
+                Ok(())
+            })?;
+        }
+        let sqlv = f.ld64k(ST, W_P_SQL);
+        let unknown = f.ltk(sqlv, 0);
+        require_not(f, &rt, unknown)?;
+        let tagv = f.ld64k(ST, W_P_TAG);
+
+        // Cursor must belong to this query.
+        let has_cursor = f.gek(cursor, 0);
+        f.if_(has_cursor, |f| {
+            let stmt = prep_or_fail(f, d, db, SQL_CURSOR_TAG)?;
+            let one = f.c(1);
+            f.call(d.b_text, &[stmt, one, cursor])?;
+            let rc = f.ffi_call(d.f_step, &[stmt])?;
+            let row = f.eqk(rc, SQLITE_ROW);
+            let ctag = f.vark(-1)?;
+            let valid = f.vark(0)?;
+            f.if_(row, |f| {
+                let z0 = f.c(0);
+                let v = f.ffi_call(d.f_cint, &[stmt, z0])?;
+                f.set(valid, v);
+                let c1 = f.c(1);
+                let t = f.call(d.c_text, &[stmt, c1])?;
+                f.set(ctag, t);
+                Ok(())
+            })?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            let ct = f.get(ctag);
+            let vv = f.get(valid);
+            let bad_json = f.eqk(vv, 0);
+            let no_tag = f.ltk(ct, 0);
+            let malformed = f.mor(bad_json, no_tag);
+            f.if_(malformed, |f| {
+                lit(f, &rt, "{\"err\":\"invalid cursor: not a cursor of this core\"}")?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let same = f.call(rt.eq, &[ct, tagv])?;
+            let same = f.truthy(same);
+            let differs = f.not(same);
+            f.if_(differs, |f| {
+                let st = sb_open(f)?;
+                sb_lit(f, &rt, "invalid cursor: made for `")?;
+                sb_s(f, &rt, ct)?;
+                sb_lit(f, &rt, "`, used with `")?;
+                sb_s(f, &rt, tagv)?;
+                sb_lit(f, &rt, "`")?;
+                let msg = sb_close(f, st);
+                lit(f, &rt, "{\"err\":")?;
+                ojs(f, &rt, msg)?;
+                lit(f, &rt, "}")?;
+                f.retk(0);
+                Ok(())
+            })
+        })?;
+
+        // Total.
+        let cs = sql_s(f, &rt, &sql_count())?;
+        let cstmt = f.call(d.d_prep, &[db, cs])?;
+        let bad = f.eqk(cstmt, 0);
+        f.if_(bad, |f| {
+            f.call(d.e_db, &[db])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        f.call(d.bind_filter, &[cstmt])?;
+        let rc = f.ffi_call(d.f_step, &[cstmt])?;
+        let row = f.nek(rc, SQLITE_ROW);
+        f.if_(row, |f| {
+            f.call(d.e_db, &[db])?;
+            f.ffi_call(d.f_fin, &[cstmt])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let z0 = f.c(0);
+        let total = f.ffi_call(d.f_cint, &[cstmt, z0])?;
+        f.ffi_call(d.f_fin, &[cstmt])?;
+
+        // Rows.
+        let stmt = f.call(d.d_prep, &[db, sqlv])?;
+        let bad = f.eqk(stmt, 0);
+        f.if_(bad, |f| {
+            f.call(d.e_db, &[db])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        f.call(d.bind_filter, &[stmt])?;
+        let nine = f.c(9);
+        f.call(d.b_text, &[stmt, nine, cursor])?;
+        let ten = f.c(10);
+        let lv = f.get(lim);
+        let lim1 = f.addk(lv, 1);
+        f.ffi_call(d.f_bint, &[stmt, ten, lim1])?;
+        lit(f, &rt, "{\"ok\":{\"total\":")?;
+        oi64(f, &rt, total)?;
+        lit(f, &rt, ",\"items\":[")?;
+        let mark = f.ld64k(ST, W_BUMP);
+        let count = f.vark(0)?;
+        let more = f.vark(0)?;
+        let last_cursor = f.vark(-1)?;
+        let keep = f.ld64k(ST, W_BUMP);
+        let _ = keep;
+        f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+            let rc = f.ffi_call(d.f_step, &[stmt])?;
+            let end = f.nek(rc, SQLITE_ROW);
+            f.if_(end, |f| {
+                let bad = f.nek(rc, SQLITE_DONE);
+                f.if_(bad, |f| sticky(f, &rt, ERR_DB_MIDWAY))?;
+                Ok(())
+            })?;
+            f.break_if(lp, end)?;
+            let c = f.get(count);
+            let lv = f.get(lim);
+            let extra = f.ge(c, lv);
+            f.if_(extra, |f| {
+                f.setk(more, 1);
+                Ok(())
+            })?;
+            f.break_if(lp, extra)?;
+            let gt0 = f.gtk(c, 0);
+            f.if_(gt0, |f| {
+                let comma = f.c(i64::from(b','));
+                f.call(rt.ob, &[comma])?;
+                Ok(())
+            })?;
+            let z0 = f.c(0);
+            let s = f.call(d.c_text, &[stmt, z0])?;
+            f.call(rt.os, &[s])?;
+            // The cursor of the last row kept is the cursor of the next page; keep its text
+            // (everything allocated after `mark` of the previous row is dropped).
+            let c1 = f.c(1);
+            f.st64k(ST, W_BUMP, mark);
+            let cur = f.call(d.c_text, &[stmt, c1])?;
+            f.set(last_cursor, cur);
+            let next_mark = f.ld64k(ST, W_BUMP);
+            let _ = next_mark;
+            f.inc(count, 1);
+            Ok(())
+        })?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        lit(f, &rt, "],\"nextCursor\":")?;
+        let mv = f.get(more);
+        let has_more = f.truthy(mv);
+        f.if_else(
+            has_more,
+            |f| {
+                let lc = f.get(last_cursor);
+                ojs(f, &rt, lc)
+            },
+            |f| lit(f, &rt, "null"),
+        )?;
+        lit(f, &rt, "}}")?;
+        Ok(f.c(0))
+    })?;
+
+    drop(op);
+    Ok(ops)
+}
+
+/// Sticky `-100` (and a `0` result) when `m` holds.
+fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
+    f.if_(bad, |f| {
+        let c = f.c(ERR_INVALID_REQUEST);
+        f.call(rt.err, &[c])?;
+        f.retk(0);
+        Ok(())
+    })
+}
+
+/// Builds the whole `db` module.
+///
+/// # Errors
+/// Builder errors.
+pub fn module() -> R<Module> {
+    let mut m = Module::new();
+    m.cap("FFI");
+    m.reserve_proof_one();
+    m.header("RS-V4 #133 part A: SQLite + leads operations (cap FFI). Generated by gen-db; do not edit.");
+    // Declare the FFI table before any function (ids are positional).
+    let j = base(&mut m);
+    let rt = build(&mut m, j)?;
+    let mut d = Db::ffi_decls(&mut m, rt);
+    d.declare(&mut m);
+    let io = define_io(&mut m, &rt)?;
+    d.define_lib(&mut m)?;
+    let ops = define_ops(&mut m, &d)?;
+    let (db_ops, crm_ops): (Vec<_>, Vec<_>) = ops.into_iter().partition(|(n, _)| n.starts_with("db."));
+    define_entry(&mut m, &rt, io, "db_entry", SYM_DB, "op", &db_ops)?;
+    define_entry(&mut m, &rt, io, "crm_entry", SYM_CRM, "op", &crm_ops)?;
+    Ok(m)
 }
