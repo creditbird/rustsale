@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_21_timeline_same_occurred_at_tiebreak",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "Two cross-channel messages (id 411 Zalo, id 412 WhatsApp) sharing the exact same occurred_at tie-break deterministically by id, including cursor pagination between them.",
+  "input": {
+    "channels": [
+      "zalo",
+      "whatsapp"
+    ],
+    "leadId": 101,
+    "tiedMessageIds": [
+      411,
+      412
+    ],
+    "tiedOccurredAt": "2026-09-01T15:30:00.000Z"
+  },
+  "expected": {
+    "afterTieCursor": {
+      "channelsPresent": [
+        "whatsapp",
+        "zalo"
+      ],
+      "count": 2,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "whatsapp",
+          "contentType": "text",
+          "conversationId": 302,
+          "direction": "outbound",
+          "id": 406,
+          "occurredAt": "2026-09-01T15:00:00.000Z",
+          "senderDisplayName": null,
+          "status": "delivered",
+          "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+        },
+        {
+          "attachments": [],
+          "channel": "zalo",
+          "contentType": "text",
+          "conversationId": 301,
+          "direction": "inbound",
+          "id": 411,
+          "occurredAt": "2026-09-01T15:30:00.000Z",
+          "senderDisplayName": "Nguyễn Minh Quân",
+          "status": "received",
+          "textContent": "Tin Zalo lúc 15:30:00.000Z"
+        }
+      ],
+      "messageIds": [
+        406,
+        411
+      ],
+      "nextCursor": {
+        "messageId": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z"
+      },
+      "snapshotSequence": 0
+    },
+    "allMessageIds": [
+      401,
+      402,
+      405,
+      406,
+      411,
+      412
+    ],
+    "latestOne": {
+      "channelsPresent": [
+        "whatsapp"
+      ],
+      "count": 1,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "whatsapp",
+          "contentType": "text",
+          "conversationId": 302,
+          "direction": "inbound",
+          "id": 412,
+          "occurredAt": "2026-09-01T15:30:00.000Z",
+          "senderDisplayName": "Quân Nguyễn WA",
+          "status": "received",
+          "textContent": "Tin WhatsApp cùng mốc 15:30:00.000Z"
+        }
+      ],
+      "messageIds": [
+        412
+      ],
+      "nextCursor": {
+        "messageId": 412,
+        "occurredAt": "2026-09-01T15:30:00.000Z"
+      },
+      "snapshotSequence": 0
+    }
+  }
+}

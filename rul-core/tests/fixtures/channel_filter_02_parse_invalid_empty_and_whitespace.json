@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_02_parse_invalid_empty_and_whitespace",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::types::Channel::from_str"
+  ],
+  "description": "Empty strings and padded channel names are rejected strictly.",
+  "input": {
+    "channels": [
+      "",
+      "   ",
+      "\t\n",
+      " zalo",
+      "zalo ",
+      " whatsapp "
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "error": "unknown channel: ",
+        "input": "",
+        "ok": false
+      },
+      {
+        "error": "unknown channel:    ",
+        "input": "   ",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: \t\n",
+        "input": "\t\n",
+        "ok": false
+      },
+      {
+        "error": "unknown channel:  zalo",
+        "input": " zalo",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: zalo ",
+        "input": "zalo ",
+        "ok": false
+      },
+      {
+        "error": "unknown channel:  whatsapp ",
+        "input": " whatsapp ",
+        "ok": false
+      }
+    ]
+  }
+}

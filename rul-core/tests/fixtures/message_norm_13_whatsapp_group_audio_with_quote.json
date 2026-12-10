@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_13_whatsapp_group_audio_with_quote",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+  ],
+  "description": "WhatsApp group PTT audio normalizes to conversation_kind=group, content_type=audio, audio/ogg MIME, and structured reply quote.",
+  "input": {
+    "attachments": [
+      {
+        "direct_path": null,
+        "file_enc_sha256": null,
+        "file_name": "voice.ogg",
+        "file_sha256": null,
+        "height": null,
+        "media_key": null,
+        "media_type": "ptt",
+        "mime_type": null,
+        "size_bytes": 12345,
+        "thumbnail_url": null,
+        "url": "https://cdn.example.test/wa/voice.ogg",
+        "width": null
+      }
+    ],
+    "chat_jid": "120363042312345678@g.us",
+    "id": "wa-grp-03",
+    "is_from_me": false,
+    "mentions": [],
+    "quote": {
+      "media_type": null,
+      "participant_jid": "84901234567@s.whatsapp.net",
+      "stanza_id": "wa-prev-99",
+      "text": "Hẹn gặp lúc 14h chiều nay nhé",
+      "timestamp": "1788257000"
+    },
+    "raw_json": null,
+    "sender_jid": "84987654321@s.whatsapp.net",
+    "sender_name": "Hoàng Minh Đức",
+    "text": null,
+    "timestamp": "1788257500"
+  },
+  "expected": {
+    "accountDisplayName": "WA Sales",
+    "attachments": [
+      {
+        "fileName": "voice.ogg",
+        "mediaType": "ptt",
+        "mimeType": "audio/ogg",
+        "providerAttachmentId": null,
+        "remoteUrl": "https://cdn.example.test/wa/voice.ogg",
+        "sizeBytes": 12345,
+        "thumbnailUrl": null
+      }
+    ],
+    "channel": "whatsapp",
+    "content": {
+      "text": ""
+    },
+    "contentType": "audio",
+    "conversationKind": "group",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "120363042312345678@g.us",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Hoàng Minh Đức",
+      "externalId": "84987654321",
+      "identityNamespace": "phone",
+      "leadId": null
+    },
+    "providerAccountKey": "wa-session-01",
+    "providerClientMessageId": null,
+    "providerMessageId": "wa-grp-03",
+    "providerTimestamp": "2026-09-01T10:11:40.000Z",
+    "reply": {
+      "contentType": "text",
+      "occurredAt": "2026-09-01T10:03:20.000Z",
+      "providerClientMessageId": "",
+      "providerMessageId": "wa-prev-99",
+      "senderExternalId": "84901234567@s.whatsapp.net",
+      "textContent": "Hẹn gặp lúc 14h chiều nay nhé"
+    },
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": null
+  }
+}

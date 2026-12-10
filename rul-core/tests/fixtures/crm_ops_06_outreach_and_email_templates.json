@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_06_outreach_and_email_templates",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::db::create_outreach_template",
+    "rustsale_core::db::get_outreach_templates",
+    "rustsale_core::db::update_outreach_template",
+    "rustsale_core::db::delete_outreach_template",
+    "rustsale_core::db::create_email_template",
+    "rustsale_core::db::get_email_templates",
+    "rustsale_core::db::update_email_template",
+    "rustsale_core::db::delete_email_template",
+    "rustsale_core::commands::replace_email_template_variables"
+  ],
+  "description": "Outreach & email template CRUD and placeholder variable substitution with Vietnamese lead fields.",
+  "input": {
+    "lead": {
+      "company": "Công ty TNHH Ánh Dương",
+      "email": "nhung@anhduong.vn",
+      "name": "Nguyễn Thị Hồng Nhung",
+      "phone": "0901234567"
+    },
+    "templateText": "Kính gửi {{name}} tại {{company}} — SĐT {{phone}}, Email {{email}}."
+  },
+  "expected": {
+    "emailCountAfterDelete": 0,
+    "emailTemplates": [
+      {
+        "content": "Kính gửi {{name}} tại {{company}} — SĐT {{phone}}, Email {{email}}.",
+        "createdAtIsRfc3339Utc": true,
+        "id": 1,
+        "name": "Báo giá Email v2",
+        "subject": "Báo giá cập nhật cho {{company}}"
+      }
+    ],
+    "outreachCountAfterDelete": 0,
+    "outreachTemplates": [
+      {
+        "content": "Chào anh/chị, shop gửi ưu đãi mới nhất.",
+        "createdAtIsRfc3339Utc": true,
+        "id": 1,
+        "imageUrl": null,
+        "name": "Tin nhắn giới thiệu v2"
+      }
+    ],
+    "renderedEmailBody": "Kính gửi Nguyễn Thị Hồng Nhung tại Công ty TNHH Ánh Dương — SĐT 0901234567, Email nhung@anhduong.vn."
+  }
+}

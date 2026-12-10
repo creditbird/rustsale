@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_21_phone_variants_same_lead_and_group_jid",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::resolve_lead_by_phone",
+    "rustsale_core::conversation::whatsapp::phone::normalize_phone_digits",
+    "rustsale_core::conversation::whatsapp::phone::normalize_e164",
+    "rustsale_core::conversation::whatsapp::phone::is_group_jid"
+  ],
+  "description": "Same customer phone queried across +84/0xx/84xx/0084/JID formats resolves identically, while group JIDs (@g.us) and LIDs return None.",
+  "input": {
+    "queries": [
+      "0912345678",
+      "+84912345678",
+      "+84 912 345 678",
+      "84912345678",
+      "0084912345678",
+      "84912345678@s.whatsapp.net",
+      "0987654321",
+      "+84987654321",
+      "84987654321",
+      "0905111222",
+      "+84905111222",
+      "84905111222",
+      "120363042345678901@g.us",
+      "84912345678-1620000000@g.us",
+      "123456789012345@lid"
+    ],
+    "seededLeads": [
+      {
+        "id": 11,
+        "phone": "0912345678"
+      },
+      {
+        "id": 12,
+        "phone": "+84 987 654 321"
+      },
+      {
+        "id": 13,
+        "phone": "84905111222"
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "digits": "0912345678",
+        "e164": "84912345678",
+        "isGroupJid": false,
+        "query": "0912345678",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0912345678",
+        "e164": "84912345678",
+        "isGroupJid": false,
+        "query": "+84912345678",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0912345678",
+        "e164": "84912345678",
+        "isGroupJid": false,
+        "query": "+84 912 345 678",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0912345678",
+        "e164": "84912345678",
+        "isGroupJid": false,
+        "query": "84912345678",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0912345678",
+        "e164": "84912345678",
+        "isGroupJid": false,
+        "query": "0084912345678",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0912345678",
+        "e164": null,
+        "isGroupJid": false,
+        "query": "84912345678@s.whatsapp.net",
+        "resolvedLeadId": 11
+      },
+      {
+        "digits": "0987654321",
+        "e164": "84987654321",
+        "isGroupJid": false,
+        "query": "0987654321",
+        "resolvedLeadId": 12
+      },
+      {
+        "digits": "0987654321",
+        "e164": "84987654321",
+        "isGroupJid": false,
+        "query": "+84987654321",
+        "resolvedLeadId": 12
+      },
+      {
+        "digits": "0987654321",
+        "e164": "84987654321",
+        "isGroupJid": false,
+        "query": "84987654321",
+        "resolvedLeadId": 12
+      },
+      {
+        "digits": "0905111222",
+        "e164": "84905111222",
+        "isGroupJid": false,
+        "query": "0905111222",
+        "resolvedLeadId": 13
+      },
+      {
+        "digits": "0905111222",
+        "e164": "84905111222",
+        "isGroupJid": false,
+        "query": "+84905111222",
+        "resolvedLeadId": 13
+      },
+      {
+        "digits": "0905111222",
+        "e164": "84905111222",
+        "isGroupJid": false,
+        "query": "84905111222",
+        "resolvedLeadId": 13
+      },
+      {
+        "digits": "120363042345678901",
+        "e164": null,
+        "isGroupJid": true,
+        "query": "120363042345678901@g.us",
+        "resolvedLeadId": null
+      },
+      {
+        "digits": "09123456781620000000",
+        "e164": null,
+        "isGroupJid": true,
+        "query": "84912345678-1620000000@g.us",
+        "resolvedLeadId": null
+      },
+      {
+        "digits": "123456789012345",
+        "e164": null,
+        "isGroupJid": false,
+        "query": "123456789012345@lid",
+        "resolvedLeadId": null
+      }
+    ]
+  }
+}

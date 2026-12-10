@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_20_shared_mime_and_reaction_normalization",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::types::ConversationAttachment::resolve_mime_type",
+    "rustsale_core::conversation::types::normalize_reaction_emoji"
+  ],
+  "description": "Shared MIME fallback normalization and cross-channel reaction emoji canonicalization.",
+  "input": {
+    "mimeInputs": [
+      {
+        "mediaType": "image",
+        "rawMime": " image/webp "
+      },
+      {
+        "mediaType": "image",
+        "rawMime": ""
+      },
+      {
+        "mediaType": "image",
+        "rawMime": "   "
+      },
+      {
+        "mediaType": "image",
+        "rawMime": null
+      },
+      {
+        "mediaType": "VIDEO",
+        "rawMime": null
+      },
+      {
+        "mediaType": "audio",
+        "rawMime": ""
+      },
+      {
+        "mediaType": "file",
+        "rawMime": null
+      },
+      {
+        "mediaType": "unknown",
+        "rawMime": null
+      },
+      {
+        "mediaType": "",
+        "rawMime": null
+      }
+    ],
+    "reactionInputs": [
+      "heart",
+      "❤",
+      "❤️",
+      "like",
+      "👍",
+      "haha",
+      "😆",
+      "😂",
+      "wow",
+      "😮",
+      "cry",
+      "😭",
+      "😢",
+      "angry",
+      "😡",
+      " heart ",
+      "🔥",
+      ""
+    ]
+  },
+  "expected": {
+    "mimeResults": [
+      {
+        "mediaType": "image",
+        "rawMime": " image/webp ",
+        "resolvedMime": "image/webp"
+      },
+      {
+        "mediaType": "image",
+        "rawMime": "",
+        "resolvedMime": "image/jpeg"
+      },
+      {
+        "mediaType": "image",
+        "rawMime": "   ",
+        "resolvedMime": "image/jpeg"
+      },
+      {
+        "mediaType": "image",
+        "rawMime": null,
+        "resolvedMime": "image/jpeg"
+      },
+      {
+        "mediaType": "VIDEO",
+        "rawMime": null,
+        "resolvedMime": "video/mp4"
+      },
+      {
+        "mediaType": "audio",
+        "rawMime": "",
+        "resolvedMime": "audio/mpeg"
+      },
+      {
+        "mediaType": "file",
+        "rawMime": null,
+        "resolvedMime": "application/octet-stream"
+      },
+      {
+        "mediaType": "unknown",
+        "rawMime": null,
+        "resolvedMime": "application/octet-stream"
+      },
+      {
+        "mediaType": "",
+        "rawMime": null,
+        "resolvedMime": "application/octet-stream"
+      }
+    ],
+    "reactionResults": [
+      {
+        "canonicalEmoji": "❤️",
+        "raw": "heart"
+      },
+      {
+        "canonicalEmoji": "❤️",
+        "raw": "❤"
+      },
+      {
+        "canonicalEmoji": "❤️",
+        "raw": "❤️"
+      },
+      {
+        "canonicalEmoji": "👍",
+        "raw": "like"
+      },
+      {
+        "canonicalEmoji": "👍",
+        "raw": "👍"
+      },
+      {
+        "canonicalEmoji": "😂",
+        "raw": "haha"
+      },
+      {
+        "canonicalEmoji": "😂",
+        "raw": "😆"
+      },
+      {
+        "canonicalEmoji": "😂",
+        "raw": "😂"
+      },
+      {
+        "canonicalEmoji": "😮",
+        "raw": "wow"
+      },
+      {
+        "canonicalEmoji": "😮",
+        "raw": "😮"
+      },
+      {
+        "canonicalEmoji": "😢",
+        "raw": "cry"
+      },
+      {
+        "canonicalEmoji": "😢",
+        "raw": "😭"
+      },
+      {
+        "canonicalEmoji": "😢",
+        "raw": "😢"
+      },
+      {
+        "canonicalEmoji": "😡",
+        "raw": "angry"
+      },
+      {
+        "canonicalEmoji": "😡",
+        "raw": "😡"
+      },
+      {
+        "canonicalEmoji": "❤️",
+        "raw": " heart "
+      },
+      {
+        "canonicalEmoji": "🔥",
+        "raw": "🔥"
+      },
+      {
+        "canonicalEmoji": "",
+        "raw": ""
+      }
+    ]
+  }
+}

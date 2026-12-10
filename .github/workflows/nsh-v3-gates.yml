@@ -61,6 +61,13 @@ jobs:
         run: cargo clippy -p rustsale-core --all-targets -- -D warnings
       - name: cargo test (lib)
         run: cargo test -p rustsale-core --lib
+      # RS-V4 #133 part B: CAP_NONE conversations module (rul-core/src/conversations.rls) —
+      # golden fixture parity (23/23), behaviour, committed .rls in sync with the generator.
+      - name: rul-core conversations (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-rul-conversations --check
+          cargo clippy -p rustsale-rul-conversations --all-targets -- -D warnings
+          cargo test -p rustsale-rul-conversations -- --nocapture
 
   # ---- native: the NSH native module (own workspace under native/) ----
   native:

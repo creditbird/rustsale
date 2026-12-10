@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_07_zalo_rtf_formatted_text",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Zalo webchat RTF object normalizes to content_type=text extracting title when description is blank.",
+  "input": {
+    "content": {
+      "action": "rtf",
+      "description": "",
+      "title": "Báo giá đặc biệt tháng 9 — Giảm 10% đơn hàng đầu tiên"
+    },
+    "msgType": "webchat",
+    "providerAccountKey": "zalo-imei-01",
+    "ts": "1788256920000"
+  },
+  "expected": {
+    "accountDisplayName": "Sale 01",
+    "attachments": [],
+    "channel": "zalo",
+    "content": {
+      "action": "rtf",
+      "description": "",
+      "title": "Báo giá đặc biệt tháng 9 — Giảm 10% đơn hàng đầu tiên"
+    },
+    "contentType": "text",
+    "conversationKind": "direct",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "zuid-khach-02",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Lê Thu Thảo",
+      "externalId": "zuid-khach-02",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-rtf-01",
+    "providerMessageId": "z-rtf-01",
+    "providerTimestamp": "2026-09-01T10:02:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": "Báo giá đặc biệt tháng 9 — Giảm 10% đơn hàng đầu tiên"
+  }
+}

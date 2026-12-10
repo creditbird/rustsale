@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_11_timeline_combo_zalo_email",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [zalo, email].",
+  "input": {
+    "before": null,
+    "channels": [
+      "zalo",
+      "email"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "zalo",
+      "email",
+      "zalo",
+      "email"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "inbound",
+        "id": 401,
+        "occurredAt": "2026-09-01T10:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "bao-gia-q3.pdf",
+            "id": 502,
+            "mediaType": "file",
+            "mimeType": "application/octet-stream"
+          }
+        ],
+        "channel": "email",
+        "contentType": "file",
+        "conversationId": 304,
+        "direction": "inbound",
+        "id": 404,
+        "occurredAt": "2026-09-01T13:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Đính kèm bảng báo giá PDF qua Email"
+      },
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "outbound",
+        "id": 405,
+        "occurredAt": "2026-09-01T14:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+      },
+      {
+        "attachments": [],
+        "channel": "email",
+        "contentType": "text",
+        "conversationId": 304,
+        "direction": "outbound",
+        "id": 408,
+        "occurredAt": "2026-09-01T17:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+      }
+    ],
+    "messageIds": [
+      401,
+      404,
+      405,
+      408
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

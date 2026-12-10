@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "id": "db_schema_05_mark_read_and_unread_counts",
+  "suite": "db_schema",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+    "rustsale_core::conversation::repository::ConversationRepository::list_inbox",
+    "rustsale_core::conversation::repository::ConversationRepository::mark_conversation_read_with_ids",
+    "rustsale_core::paging::inbox::page_inbox"
+  ],
+  "description": "Real unread Zalo/WhatsApp messages, Zalo+unread inbox filter, partial mark_read by conversation key, mark_read by lead key, and idempotent repeat.",
+  "input": {
+    "leads": [
+      201,
+      202
+    ],
+    "markReadSequence": [
+      "conversation:1",
+      "lead:201",
+      "lead:201"
+    ]
+  },
+  "expected": {
+    "afterLead201MarkRead": {
+      "allKeys": [
+        "lead:202",
+        "lead:201"
+      ],
+      "allUnreadPerKey": [
+        {
+          "channels": [
+            {
+              "channel": "zalo",
+              "messageCount": 1,
+              "unreadCount": 1
+            }
+          ],
+          "key": "lead:202",
+          "unreadCount": 1
+        },
+        {
+          "channels": [
+            {
+              "channel": "whatsapp",
+              "messageCount": 1,
+              "unreadCount": 0
+            },
+            {
+              "channel": "zalo",
+              "messageCount": 2,
+              "unreadCount": 0
+            }
+          ],
+          "key": "lead:201",
+          "unreadCount": 0
+        }
+      ],
+      "unreadCounts": {
+        "all": 1,
+        "byChannel": {
+          "whatsapp": 0,
+          "zalo": 1
+        }
+      },
+      "zaloUnreadKeys": [
+        "lead:202"
+      ],
+      "zaloUnreadTotal": 1
+    },
+    "afterZaloConvMarkRead": {
+      "allKeys": [
+        "lead:202",
+        "lead:201"
+      ],
+      "allUnreadPerKey": [
+        {
+          "channels": [
+            {
+              "channel": "zalo",
+              "messageCount": 1,
+              "unreadCount": 1
+            }
+          ],
+          "key": "lead:202",
+          "unreadCount": 1
+        },
+        {
+          "channels": [
+            {
+              "channel": "whatsapp",
+              "messageCount": 1,
+              "unreadCount": 1
+            },
+            {
+              "channel": "zalo",
+              "messageCount": 2,
+              "unreadCount": 0
+            }
+          ],
+          "key": "lead:201",
+          "unreadCount": 1
+        }
+      ],
+      "unreadCounts": {
+        "all": 2,
+        "byChannel": {
+          "whatsapp": 1,
+          "zalo": 1
+        }
+      },
+      "zaloUnreadKeys": [
+        "lead:202",
+        "lead:201"
+      ],
+      "zaloUnreadTotal": 2
+    },
+    "beforeMarkRead": {
+      "allKeys": [
+        "lead:202",
+        "lead:201"
+      ],
+      "allUnreadPerKey": [
+        {
+          "channels": [
+            {
+              "channel": "zalo",
+              "messageCount": 1,
+              "unreadCount": 1
+            }
+          ],
+          "key": "lead:202",
+          "unreadCount": 1
+        },
+        {
+          "channels": [
+            {
+              "channel": "whatsapp",
+              "messageCount": 1,
+              "unreadCount": 1
+            },
+            {
+              "channel": "zalo",
+              "messageCount": 2,
+              "unreadCount": 2
+            }
+          ],
+          "key": "lead:201",
+          "unreadCount": 3
+        }
+      ],
+      "unreadCounts": {
+        "all": 4,
+        "byChannel": {
+          "whatsapp": 1,
+          "zalo": 3
+        }
+      },
+      "zaloUnreadKeys": [
+        "lead:202",
+        "lead:201"
+      ],
+      "zaloUnreadTotal": 2
+    },
+    "markLead201Result": {
+      "rowsAffected": 1,
+      "unreadConversationIds": [
+        3
+      ]
+    },
+    "markZaloConvResult": {
+      "rowsAffected": 2,
+      "unreadConversationIds": [
+        1
+      ]
+    },
+    "repeatLead201Result": {
+      "rowsAffected": 0,
+      "unreadConversationIds": []
+    }
+  }
+}

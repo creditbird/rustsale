@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_01_parse_valid_channels",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::types::Channel::from_str",
+    "rustsale_core::conversation::types::Channel::as_str"
+  ],
+  "description": "Valid canonical channel identifiers parse and round-trip via as_str.",
+  "input": {
+    "channels": [
+      "zalo",
+      "whatsapp",
+      "messenger",
+      "email"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "canonical": "zalo",
+        "input": "zalo",
+        "ok": true
+      },
+      {
+        "canonical": "whatsapp",
+        "input": "whatsapp",
+        "ok": true
+      },
+      {
+        "canonical": "messenger",
+        "input": "messenger",
+        "ok": true
+      },
+      {
+        "canonical": "email",
+        "input": "email",
+        "ok": true
+      }
+    ]
+  }
+}

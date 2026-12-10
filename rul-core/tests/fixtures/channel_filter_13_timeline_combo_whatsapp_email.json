@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_13_timeline_combo_whatsapp_email",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [whatsapp, email].",
+  "input": {
+    "before": null,
+    "channels": [
+      "whatsapp",
+      "email"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "whatsapp",
+      "email",
+      "whatsapp",
+      "email"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [
+          {
+            "fileName": "san-pham.jpg",
+            "id": 501,
+            "mediaType": "image",
+            "mimeType": "image/jpeg"
+          }
+        ],
+        "channel": "whatsapp",
+        "contentType": "image",
+        "conversationId": 302,
+        "direction": "inbound",
+        "id": 402,
+        "occurredAt": "2026-09-01T11:00:00.000Z",
+        "senderDisplayName": "Quân Nguyễn WA",
+        "status": "received",
+        "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "bao-gia-q3.pdf",
+            "id": 502,
+            "mediaType": "file",
+            "mimeType": "application/octet-stream"
+          }
+        ],
+        "channel": "email",
+        "contentType": "file",
+        "conversationId": 304,
+        "direction": "inbound",
+        "id": 404,
+        "occurredAt": "2026-09-01T13:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Đính kèm bảng báo giá PDF qua Email"
+      },
+      {
+        "attachments": [],
+        "channel": "whatsapp",
+        "contentType": "text",
+        "conversationId": 302,
+        "direction": "outbound",
+        "id": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "delivered",
+        "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+      },
+      {
+        "attachments": [],
+        "channel": "email",
+        "contentType": "text",
+        "conversationId": 304,
+        "direction": "outbound",
+        "id": 408,
+        "occurredAt": "2026-09-01T17:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+      }
+    ],
+    "messageIds": [
+      402,
+      404,
+      406,
+      408
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}
