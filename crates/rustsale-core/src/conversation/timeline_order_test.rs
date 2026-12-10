@@ -187,7 +187,7 @@ fn timeline_and_inbox_flag_lone_surrogate_message_without_failing_thread() {
     assert_eq!(identity_page.items.len(), 4);
 
     // 3) Inbox preview succeeds even though the newest message has invalid UTF-8 TEXT.
-    let inbox = harness.repository.get_conversation_inbox().unwrap();
+    let inbox = harness.repository.list_inbox().unwrap();
     let item = inbox
         .iter()
         .find(|i| i.lead_id == Some(77))
