@@ -63,7 +63,9 @@ pub struct DbLib {
 
 impl fmt::Debug for DbLib {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DbLib").field("path", &self.lib.path).finish()
+        f.debug_struct("DbLib")
+            .field("path", &self.lib.path)
+            .finish()
     }
 }
 
@@ -362,7 +364,9 @@ impl Drop for DbPool {
     fn drop(&mut self) {
         for slot in std::iter::once(&self.writer).chain(self.readers.iter()) {
             // Close even a poisoned member: the connection is C-side state.
-            let m = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let m = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (self.close)(&m.lib, m.h);
         }
     }

@@ -76,3 +76,25 @@ Deviations (all documented here, none hidden in a fixture):
 7. `rul_test_differential` forbids `CAP_FFI`, so Tier 0 vs AOT could not be run on this module. The
    lowercase is checked against Rust `to_lowercase` on the AOT image instead; `rul check`,
    `rul link --shared` and `rul build --shared` pass (see the PR).
+
+## 5. Known limitation: multi-thread scaling (gate "16 threads not serialised" is NOT met)
+
+Pool members share no lock, no sqlite connection and no library image, yet throughput **falls**
+as threads are added. Cause (found with `objdump -d librustsale_db.so`): the Rul landing pad of
+every exported call issues raw syscalls `mmap` (≈ 8 MiB, `MAP_PRIVATE|MAP_ANON`), `mprotect`
+(guard page) and `munmap`; they take the process-wide `mmap_lock`, so concurrent calls contend even
+for pure-compute ops. There is no `rul build` flag to change it (`--shared`, `--header`, `-o`,
+`--target` only).
+
+Measured on 8 cores (`scaling_report` in `native/abi_bridge/tests/db_pool.rs`, calls/s):
+
+| op | 1 thread | 16 threads |
+|---|---|---|
+| `util.lower` (no FFI) | 29,139 | 13,798 |
+| `leads.get` | 14,817 | 10,150 |
+| `leads.page` (50 rows) | 1,099 | 518 |
+
+What still holds (asserted in `sixteen_threads_keep_p99_and_reads_survive_a_writer`): results are
+correct under 16 threads, `leads.page` P99 is 20–33 ms (< 80 ms gate), and readers keep working
+while the writer commits (WAL, no `BUSY`). Upstream issue previewed to the tech lead (not
+submitted); the host cannot fix it. A2's inbox P99 gate must be re-measured with this in mind.

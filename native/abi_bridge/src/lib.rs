@@ -379,7 +379,10 @@ macro_rules! export {
 }
 
 mod db;
-pub use db::{CloseFn, DB_BUF_MAX, DbLib, DbPool, DbReply, DbRoute, InitFn, PoolError, PoolRole, default_db_lib_name};
+pub use db::{
+    CloseFn, DB_BUF_MAX, DbLib, DbPool, DbReply, DbRoute, InitFn, PoolError, PoolRole,
+    default_db_lib_name,
+};
 
 type FnVoid = extern "C" fn() -> AbiResult;
 type FnI64 = extern "C" fn(i64) -> AbiResult;
