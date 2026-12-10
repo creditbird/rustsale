@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Builds the RustSale v4 Rul core: librustsale_core.{so,dylib,dll} (+ the test-only probe library).
+#
+#   rul link --shared  <stdlib modules> rul-core/src/rustsale_core.rls -o <out>/rustsale_core.rl
+#   rul build --shared <out>/rustsale_core.rl --header <out>/rustsale_core.generated.h -o <out>/librustsale_core.so
+#
+# Output goes OUTSIDE the repo (default: ${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4/rul-core, override
+# with RUSTSALE_V4_OUT or the first argument). Nothing is written under the source tree.
+#
+# Env: RUL_BIN (default `rul`), RUL_STDLIB_DIR (default /home/arch/Project/rul/stdlib),
+#      RUL_TARGET (x86_64|aarch64|aarch64-macos|x86_64-windows; default = this host).
+# Prints the absolute path of the core library as its last line (consumed by `cargo test` via
+# RUSTSALE_RUL_CORE_LIB).
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+src="$root/rul-core/src"
+out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4/rul-core}}"
+rul_bin="${RUL_BIN:-rul}"
+stdlib="${RUL_STDLIB_DIR:-/home/arch/Project/rul/stdlib}"
+target="${RUL_TARGET:-}"
+
+case "$out" in
+  "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
+esac
+command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
+
+# Library file extension for the target.
+case "${target:-host}" in
+  aarch64-macos) ext=dylib ;;
+  x86_64-windows) ext=dll ;;
+  host) case "$(uname -s)" in Darwin) ext=dylib ;; MINGW*|MSYS*|CYGWIN*) ext=dll ;; *) ext=so ;; esac ;;
+  *) ext=so ;;
+esac
+prefix=lib
+[ "$ext" = dll ] && prefix=
+target_args=()
+[ -n "$target" ] && target_args=(--target "$target")
+
+# stdlib modules the core links (grows with #133/#134: sqlite, json_tape, slab, ...).
+stdlib_modules=()
+stdlib_files=()
+for m in "${stdlib_modules[@]+"${stdlib_modules[@]}"}"; do
+  stdlib_files+=("$stdlib/$m.rls")
+done
+
+mkdir -p "$out"
+core_rl="$out/rustsale_core.rl"
+core_lib="$out/${prefix}rustsale_core.$ext"
+probe_lib="$out/${prefix}rustsale_probe.$ext"
+
+"$rul_bin" check --shared "$src/rustsale_core.rls" >&2
+"$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src/rustsale_core.rls" -o "$core_rl" >&2
+"$rul_bin" build --shared "$core_rl" "${target_args[@]+"${target_args[@]}"}" \
+  --header "$out/rustsale_core.generated.h" -o "$core_lib" >&2
+"$rul_bin" build --shared "$src/rustsale_probe.rls" "${target_args[@]+"${target_args[@]}"}" \
+  --header "$out/rustsale_probe.generated.h" -o "$probe_lib" >&2
+
+# The committed header must agree with what the compiler generated for the same library.
+python3 -I "$root/scripts/v4/check-abi-header.py" \
+  "$root/rul-core/abi/rustsale_core.h" "$out/rustsale_core.generated.h" "$out/rustsale_probe.generated.h" >&2
+
+echo "$core_lib"

@@ -3,6 +3,8 @@
 - `abi/`: Canonical C-ABI header (`rustsale_core.h`) & Section 5d `RLFX` export contract.
 - `src/`: Rul `.rls` domain modules linked with `/home/arch/Project/rul/stdlib/*.rls`.
 - Build target: `librustsale_core.{so,dylib,dll}` compiled via `rul link --shared` + `rul build --shared`.
+- `scripts/v4/build-rul-core.sh` builds the library outside the repo; contract, bridge and tests: [`docs/v4/rul-core-abi.md`](../docs/v4/rul-core-abi.md).
+- `src/rustsale_core.rls` (CAP_NONE core, #132 smoke surface) and `src/rustsale_probe.rls` (test-only, `cap DIVERGE`, never shipped).
 - `src/ai_rules.rls`: hot-compiled `CAP_NONE` AI Rule & Lead-Triage plugin (v3 intent heuristics + reply policy gate), see `docs/v4/AI_RULE_PLUGINS.md`.
 - `harness/`: Rust host harness (`rustsale-rul-harness`): in-process compile + load, v3 parity, trap isolation and AOT timing tests for the plugin.
 
