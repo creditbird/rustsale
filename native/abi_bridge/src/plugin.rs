@@ -1198,7 +1198,9 @@ mod tests {
         assert!(refused(&other).contains("machine"));
         let mut unterminated = good.clone();
         let len = unterminated.len();
-        unterminated[len - 16..len - 8].copy_from_slice(&4_i64.to_le_bytes());
+        // DT_STRTAB in place of DT_NULL: allowed and not a duplicate, so only
+        // the missing terminator can refuse it.
+        unterminated[len - 16..len - 8].copy_from_slice(&5_i64.to_le_bytes());
         assert!(refused(&unterminated).contains("not terminated"));
         let mut huge = good;
         huge[56..58].copy_from_slice(&u16::MAX.to_le_bytes());
