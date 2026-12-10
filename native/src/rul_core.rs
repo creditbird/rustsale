@@ -1,26 +1,36 @@
 //! `RulCore`: the NSH module over the Verified Rul core (`librustsale_core`).
 //!
 //! The C contract is `rul-core/abi/rustsale_core.h`; the dynamic loading and every `unsafe` block
-//! live in the `abi_bridge` crate. This file is the one place that pairs a symbol name with its C
-//! signature, turns the three failure classes (trap, ABI error, bridge error) into `CoreApiError`s
+//! live in the `abi_bridge` crate, whose `CoreLib` exposes one typed method per export (symbol names
+//! and C signatures are pinned there, so nothing here can call a symbol with the wrong shape). This
+//! file turns the three failure classes (trap, ABI error, bridge error) into `CoreApiError`s
 //! with stable codes, and keeps the loaded library behind a `Mutex` because the contract allows one
 //! caller at a time per handle.
 
 use crate::error::CoreApiError;
-use abi_bridge::{AbiResult, BridgeError, Outcome, RulLib};
+use abi_bridge::{AbiResult, BridgeError, CoreLib, Outcome, SUPPORTED_ABI_VERSION};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 /// `RUSTSALE_CORE_ABI_VERSION` in `rustsale_core.h`. A library with another version is refused.
-pub(crate) const ABI_VERSION: i64 = 1;
-/// The variable that names the library when `RulCore.load` gets no path.
+pub(crate) const ABI_VERSION: i64 = SUPPORTED_ABI_VERSION;
+/// The variable that names the library when `RulCore.load` gets no path. Honoured only in debug
+/// builds and under `RUSTSALE_DEMO=1` (see [`library_path`]).
 const LIB_ENV: &str = "RUSTSALE_RUL_CORE_LIB";
+/// File name of the library packaged beside the executable.
+const PACKAGED_LIB: &str = if cfg!(windows) {
+    "rustsale_core.dll"
+} else if cfg!(target_os = "macos") {
+    "librustsale_core.dylib"
+} else {
+    "librustsale_core.so"
+};
 /// Largest integer a JS number holds exactly (2^53 - 1).
 const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
 
-static CORE: Mutex<Option<RulLib>> = Mutex::new(None);
+static CORE: Mutex<Option<CoreLib>> = Mutex::new(None);
 
 /// Why a call into the Rul core did not produce a value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,48 +82,47 @@ fn value(result: AbiResult) -> Result<i64, RulError> {
 }
 
 /// Typed view of an open library: one method per export of `rustsale_core.h`.
-pub(crate) struct Api<'a>(pub(crate) &'a RulLib);
+pub(crate) struct Api<'a>(pub(crate) &'a CoreLib);
 
 impl Api<'_> {
     pub(crate) fn abi_version(&self) -> Result<i64, RulError> {
-        value(self.0.call0("rustsale_core_abi_version")?)
+        value(self.0.abi_version())
     }
 
     pub(crate) fn ping(&self, token: i64) -> Result<i64, RulError> {
-        value(self.0.call_i64("rustsale_core_ping", token)?)
+        value(self.0.ping(token))
     }
 
     /// Copies `min(input, out)` bytes into `out` and returns the count.
     pub(crate) fn buf_echo(&self, input: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
-        value(self.0.call_buf_buf("rustsale_core_buf_echo", input, out)?)
+        value(self.0.buf_echo(input, out)?)
     }
 
     pub(crate) fn probe_div(&self, a: i64, b: i64) -> Result<i64, RulError> {
-        value(self.0.call_i64_i64("rustsale_probe_trap_div", a, b)?)
+        value(self.0.probe_trap_div(a, b))
     }
 
     pub(crate) fn probe_oob(&self, input: &[u8], idx: i64) -> Result<i64, RulError> {
-        value(self.0.call_buf_i64("rustsale_probe_trap_oob", input, idx)?)
+        value(self.0.probe_trap_oob(input, idx)?)
     }
 
     pub(crate) fn probe_cast(&self, x: f64) -> Result<i64, RulError> {
-        value(self.0.call_f64("rustsale_probe_trap_cast", x)?)
+        value(self.0.probe_trap_cast(x))
     }
 
     pub(crate) fn probe_assert(&self, x: f64) -> Result<i64, RulError> {
         // `ret=f64`: the status is what matters; the value is read through `outcome` only on success.
-        value(self.0.call_f64("rustsale_probe_trap_assert", x)?)
+        value(self.0.probe_trap_assert(x))
     }
 }
 
-/// Opens `path` and refuses a library with another ABI version.
-pub(crate) fn open_checked(path: &std::path::Path) -> Result<RulLib, RulError> {
-    let lib = RulLib::open(path)?;
-    let found = Api(&lib).abi_version()?;
-    if found != ABI_VERSION {
-        return Err(RulError::Version { found });
+/// Opens `path`: resolves every export and refuses a library with another ABI version.
+pub(crate) fn open_checked(path: &std::path::Path) -> Result<CoreLib, RulError> {
+    match CoreLib::open(path) {
+        Ok(lib) => Ok(lib),
+        Err(BridgeError::AbiVersion { found }) => Err(RulError::Version { found }),
+        Err(other) => Err(RulError::Bridge(other)),
     }
-    Ok(lib)
 }
 
 /// Runs `f` on the loaded library, or fails with `unavailable` when `RulCore.load` was not called.
@@ -138,14 +147,33 @@ fn whole_number(x: f64) -> Result<i64, CoreApiError> {
     }
 }
 
+/// Whether a caller may choose the library: debug builds (dev, `nsh test`) and `RUSTSALE_DEMO=1`.
+/// A release build loads only the library packaged beside the executable, because opening a
+/// library runs its load-time code.
+fn caller_may_choose_library() -> bool {
+    cfg!(debug_assertions) || std::env::var_os("RUSTSALE_DEMO").is_some_and(|v| v == "1")
+}
+
+fn packaged_library() -> Result<PathBuf, CoreApiError> {
+    let exe = std::env::current_exe().map_err(|e| {
+        CoreApiError::new("unavailable", format!("cannot locate the executable: {e}"))
+    })?;
+    let dir = exe.parent().ok_or_else(|| {
+        CoreApiError::new("unavailable", "the executable has no parent directory")
+    })?;
+    Ok(dir.join(PACKAGED_LIB))
+}
+
 fn library_path(path: Option<String>) -> Result<PathBuf, CoreApiError> {
-    let explicit = path.filter(|p| !p.trim().is_empty());
-    let chosen = explicit.or_else(|| std::env::var(LIB_ENV).ok().filter(|p| !p.trim().is_empty()));
-    chosen.map(PathBuf::from).ok_or_else(|| {
-        CoreApiError::invalid(format!(
-            "no library path: pass one to RulCore.load or set {LIB_ENV} (build it with scripts/v4/build-rul-core.sh)"
-        ))
-    })
+    if caller_may_choose_library() {
+        let explicit = path.filter(|p| !p.trim().is_empty());
+        let chosen =
+            explicit.or_else(|| std::env::var(LIB_ENV).ok().filter(|p| !p.trim().is_empty()));
+        if let Some(chosen) = chosen {
+            return Ok(PathBuf::from(chosen));
+        }
+    }
+    packaged_library()
 }
 
 /// Loads the library and checks its ABI version; the answer is `{ path, abiVersion }`.
@@ -195,9 +223,10 @@ pub struct RulCore;
 
 #[module]
 impl RulCore {
-    /// Loads `librustsale_core` from `path` (default: the `RUSTSALE_RUL_CORE_LIB` variable), checks
-    /// its ABI version and resolves `{ path, abiVersion }`. Rejects with `invalid_request` when no
-    /// path is known and with `unavailable` when the library cannot be opened or has another version.
+    /// Loads `librustsale_core`, checks its ABI version and resolves `{ path, abiVersion }`. Debug
+    /// builds and `RUSTSALE_DEMO=1` honour `path` or the `RUSTSALE_RUL_CORE_LIB` variable; a release
+    /// build ignores both and loads the library packaged beside the executable. Rejects with
+    /// `unavailable` when the library cannot be opened or has another version.
     pub fn load(path: Option<String>) -> Result<JsonValue, JsError> {
         Ok(load(path)?)
     }
@@ -260,6 +289,7 @@ mod tests {
         };
         let lib = open_checked(std::path::Path::new(&path))?;
         let api = Api(&lib);
+        assert_eq!(api.abi_version()?, ABI_VERSION);
         assert_eq!(api.ping(20)?, 41);
         assert_eq!(api.probe_div(7, 0), Err(RulError::Trap(72)));
         assert_eq!(api.probe_oob(b"abc", 99), Err(RulError::Trap(71)));

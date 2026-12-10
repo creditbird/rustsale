@@ -53,8 +53,12 @@ build):
 | `rustsale_probe_trap_cast` | `(f64)` | NaN / `1e300` → trap 73 |
 | `rustsale_probe_trap_assert` | `(f64)` | NaN / Inf → trap 70 |
 | `rustsale_probe_trap_stack` | `(i64)` | trap 75; lives in `librustsale_probe` (needs `cap DIVERGE`, test-only, never shipped) |
+| `rustsale_probe_trap_indirect` | `(i64)` | trap 76 (`CallIndirect` index outside the 1-entry call table); `librustsale_probe` |
+| `rustsale_probe_trap_region` | `(i64)` | trap 74 (region slot request larger than the 16-byte region); `librustsale_probe` |
 
-Traps 74 and 76 are not forced by a RustSale probe (they are covered by Rul's own conformance suite).
+All seven traps 70..76 are forced from real exports (`rul-core/src/rustsale_probe.rls`, built by
+`scripts/v4/build-rul-core.sh`, never shipped). `all_seven_trap_statuses_are_forced_from_real_exports` asserts the
+statuses are exactly `[70..=76]`.
 
 Reserved Phase 1 contract (declared in the header under `RUSTSALE_ABI_PHASE1_RESERVED`; **#133 and
 #134 implement them** and move each declaration into the implemented block in their own PR):
@@ -77,10 +81,24 @@ State note for #133: the landing pad frees per-call scratch regions, so durable 
 native/                       NSH module crate  #![forbid(unsafe_code)]
   src/rul_core.rs             RulCore module + typed Api (one method per export), error mapping
   abi_bridge/                 the ONLY crate with `unsafe`: dlopen / LoadLibraryW RAII loader
-    src/lib.rs                RulLib (Drop closes once), call0/call_i64/call_i64_i64/call_f64/
-                              call_buf_i64/call_buf_buf, AbiResult::outcome() -> Value | Trap | AbiError
+    src/lib.rs                CoreLib / ProbeLib: typed handles, one method per export, symbol name and
+                              signature pinned inside the crate. The generic symbol caller is private,
+                              so no safe code can call an arbitrary pointer or symbol.
+                              AbiResult::outcome() -> Value | Trap | AbiError
     tests/rul_core.rs         end-to-end against the real .so
 ```
+
+**Closed typed surface (B1).** Outside `abi_bridge` the only way to reach the library is a typed method
+(`CoreLib::ping`, `CoreLib::buf_echo`, `ProbeLib::trap_region`, …). Function-pointer types and symbol
+names are resolved once at `open` and cannot be chosen by the caller, so a safe call can no longer cause
+UB or SIGSEGV from a `forbid(unsafe)` crate. `compile_fail` doctests pin the boundary (private caller,
+no raw `Library`, no arbitrary symbol). An export missing at load time is `BridgeError`, not UB;
+a library reporting another ABI version is `BridgeError::AbiVersion`.
+
+**Load policy (M1).** Release builds load only `librustsale_core` packaged beside the executable; the
+path argument / `RUSTSALE_RUL_CORE_LIB` override works only in debug builds or with `RUSTSALE_DEMO=1`.
+On Unix a library file that is group- or world-writable is refused before `dlopen` (constructors run
+at load).
 
 Every `unsafe` block has a `// SAFETY:` comment (clippy `undocumented_unsafe_blocks = deny`),
 `unwrap`/`expect`/`panic`/indexing are denied. `abi_bridge` has no dependencies.
@@ -110,7 +128,7 @@ added to `stdlib_modules=()` in the script.
 
 ```bash
 lib=$(scripts/v4/build-rul-core.sh)
-# abi_bridge: loads the real library, calls Rul, forces traps 70/71/72/73/75
+# abi_bridge: loads the real library, calls Rul, forces traps 70..76 (probe library included)
 RUSTSALE_RUL_CORE_LIB=$lib heavy-job … cargo test --manifest-path native/abi_bridge/Cargo.toml -- --nocapture
 # native module + NSH
 RUSTSALE_RUL_CORE_LIB=$lib RUSTSALE_DEMO=1 heavy-job … cargo test --manifest-path native/Cargo.toml
@@ -122,7 +140,13 @@ RUSTSALE_RUL_CORE_LIB=$lib RUSTSALE_DEMO=1 heavy-job … cargo test --manifest-p
 `deny`/`allow` fallback is needed.
 
 A missing library **fails** the tests; `RUSTSALE_SKIP_RUL_TESTS=1` skips the `abi_bridge` ones on
-purpose.
+purpose. No test is `#[ignore]`d.
+
+**CI (`.github/workflows/nsh-v3-gates.yml`).** The composite action `.github/actions/rul-core` installs
+Rul `1.2.0` (release tarball, sha256-pinned) and runs `scripts/v4/build-rul-core.sh`, exporting
+`RUSTSALE_RUL_CORE_LIB`. The `native` and `native-tests` jobs use it, so the Rul-dependent tests run in
+CI. `abi_bridge` is a path dependency and not a workspace member, so CI runs `cargo fmt/clippy/test -p
+abi_bridge` explicitly. The workflow also runs on PRs into `v4/main`.
 
 ## 6. Data isolation
 
@@ -130,3 +154,11 @@ v4 uses the data folder **`rustsale-v4`** (`~/.local/share/rustsale-v4` on Linux
 **8807**. `Host.start` and `check_data_dir` refuse any path component starting with
 `com.rustsale.crm` (live v2 `com.rustsale.crm`, running v3 `com.rustsale.crm.v3-dev`), in any letter
 case, and refuse `..`. `Demo` never seeds `rustsale-v4`. v3's database is never opened.
+
+The NSH app itself is isolated too (B3): `nsh.json` has id `com.rustsale.crm.v4` (not the v3 id) and
+`"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`. NSH 0.8.1 keeps `Storage` and the webview
+profile in `support_dir()/<id>` unless `dataDir` is set, so without it v4 would share the license
+session with the v3 prod app. The test `nsh_storage_never_shares_the_v3_app_folder` asserts both
+`nsh.json` files declare a v4 id, a `dataDir` under `rustsale-v4`, and differ from every v3 id/folder.
+The `com.rustsale.crm` prefix refusal above applies to the *core* DB directory only; the NSH `dataDir`
+sits under `rustsale-v4/`, so there is no conflict.

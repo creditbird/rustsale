@@ -6,9 +6,54 @@
 //! lives in `rul-core/abi/rustsale_core.h`.
 //!
 //! What it guarantees: a Rul trap (`status` 70..=76) or an ABI argument error (`status < 0`) comes
-//! back as data in [`AbiResult`]; it never unwinds or terminates the host process. What it does not
-//! check: that `sym` really has the C signature of the `call_*` method used. The typed wrapper in
-//! `native/src/rul_core.rs` is the single place that pairs symbol names with signatures.
+//! back as data in [`AbiResult`]; it never unwinds or terminates the host process.
+//!
+//! # The public surface is closed
+//! Outside this crate there is no way to call a symbol by name or with a signature of the caller's
+//! choosing: [`CoreLib`] and [`ProbeLib`] resolve a fixed list of exports at load time, each paired
+//! with its C signature in this file, and expose one typed method per export. The generic loader is
+//! private. These doctests pin the boundary; each must fail to compile, from a crate that forbids
+//! `unsafe` itself.
+//!
+//! Arbitrary symbol, arbitrary pointer-sized argument (the shape of the QA reproduction that
+//! segfaulted the previous API: `lib.call_i64("rustsale_core_buf_echo", 0x10)`):
+//!
+//! ```compile_fail
+//! #![forbid(unsafe_code)]
+//! fn go(lib: &abi_bridge::CoreLib) {
+//!     let _ = lib.call_i64("rustsale_core_buf_echo", 0x10);
+//! }
+//! ```
+//!
+//! The raw loader type is not nameable:
+//!
+//! ```compile_fail
+//! #![forbid(unsafe_code)]
+//! fn go(path: &std::path::Path) {
+//!     let _ = abi_bridge::RulLib::open(path);
+//! }
+//! ```
+//!
+//! A typed method cannot be given a raw pointer in place of a slice:
+//!
+//! ```compile_fail
+//! #![forbid(unsafe_code)]
+//! fn go(lib: &abi_bridge::CoreLib) {
+//!     let _ = lib.buf_echo(0x10 as *const u8, &mut [0_u8; 4]);
+//! }
+//! ```
+//!
+//! Positive control: the typed API compiles from a `forbid(unsafe_code)` crate.
+//!
+//! ```
+//! #![forbid(unsafe_code)]
+//! fn go(lib: &abi_bridge::CoreLib) -> Result<(), abi_bridge::BridgeError> {
+//!     let mut out = [0_u8; 4];
+//!     let _ = lib.buf_echo(b"abc", &mut out)?;
+//!     let _ = lib.ping(1);
+//!     Ok(())
+//! }
+//! ```
 
 use std::ffi::{CString, c_void};
 use std::fmt;
@@ -100,6 +145,11 @@ pub enum BridgeError {
     InvalidName(String),
     /// A buffer is longer than the ABI accepts (`isize::MAX` bytes).
     BufferTooLarge,
+    /// The library reports an ABI version this host does not speak.
+    AbiVersion {
+        /// What `rustsale_core_abi_version` returned (or the trap status if it trapped).
+        found: i64,
+    },
 }
 
 impl fmt::Display for BridgeError {
@@ -109,6 +159,10 @@ impl fmt::Display for BridgeError {
             Self::Symbol { name, reason } => write!(f, "cannot resolve `{name}`: {reason}"),
             Self::InvalidName(name) => write!(f, "name contains an interior NUL: {name:?}"),
             Self::BufferTooLarge => f.write_str("buffer is too large for the C ABI"),
+            Self::AbiVersion { found } => write!(
+                f,
+                "rustsale_core ABI version {found} is not supported (host speaks {SUPPORTED_ABI_VERSION})"
+            ),
         }
     }
 }
@@ -230,37 +284,26 @@ mod os {
     }
 }
 
-/// A loaded Rul shared library. Closing happens on drop, exactly once.
-///
-/// `Send` but not `Sync`: callers serialize calls (the C contract forbids concurrent calls on one
-/// handle), typically with a `Mutex`.
-pub struct RulLib {
-    handle: *mut c_void,
-    path: PathBuf,
-}
-
-// SAFETY: the handle is an opaque loader token with no thread affinity; `dlclose`/`FreeLibrary`
-// may run on any thread. The type is deliberately not `Sync`.
-unsafe impl Send for RulLib {}
-
-impl fmt::Debug for RulLib {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RulLib").field("path", &self.path).finish()
-    }
-}
-
 /// Descriptor for a caller buffer longer than `isize::MAX` cannot exist in Rust, but the check
 /// keeps the conversion total instead of assuming it.
 const fn fits_abi(len: usize) -> bool {
     len <= isize::MAX.unsigned_abs()
 }
 
-impl RulLib {
-    /// Opens a compiled `.so` / `.dylib` / `.dll`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Open`] when the loader refuses the file.
-    pub fn open(path: &Path) -> Result<Self, BridgeError> {
+/// A dynamically loaded library. Private: the public handles ([`CoreLib`], [`ProbeLib`]) pin the
+/// symbol names and C signatures, so no safe caller can pair a symbol with a wrong signature.
+struct Library {
+    handle: *mut c_void,
+    path: PathBuf,
+}
+
+// SAFETY: the handle is an opaque loader token with no thread affinity; `dlclose`/`FreeLibrary`
+// may run on any thread. The type is deliberately not `Sync` (one caller at a time per handle).
+unsafe impl Send for Library {}
+
+impl Library {
+    fn open(path: &Path) -> Result<Self, BridgeError> {
+        refuse_writable_by_others(path)?;
         let handle = os::open(path).map_err(|reason| BridgeError::Open {
             path: path.to_path_buf(),
             reason,
@@ -271,121 +314,257 @@ impl RulLib {
         })
     }
 
+    /// Resolves `name` as a function pointer of type `F`.
+    ///
+    /// # Safety
+    /// `F` must be an `extern "C"` function-pointer type whose signature is the one the C header
+    /// (`rustsale_core.h`) declares for the export `name`.
+    unsafe fn function<F: Copy>(&self, name: &'static str) -> Result<F, BridgeError> {
+        if size_of::<F>() != size_of::<*mut c_void>() {
+            return Err(BridgeError::Symbol {
+                name: name.to_owned(),
+                reason: "not a function pointer type".to_owned(),
+            });
+        }
+        let c_name = CString::new(name).map_err(|_| BridgeError::InvalidName(name.to_owned()))?;
+        let raw = os::symbol(self.handle, &c_name).map_err(|reason| BridgeError::Symbol {
+            name: name.to_owned(),
+            reason,
+        })?;
+        // SAFETY: `F` is pointer-sized (checked above) and, by this function's contract, is the
+        // `extern "C"` signature of the export; `raw` is a non-null code address inside a library
+        // that `self` keeps open for as long as the returned pointer is used by `CoreLib`/`ProbeLib`.
+        Ok(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&raw) })
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        os::close(self.handle);
+        self.handle = std::ptr::null_mut();
+    }
+}
+
+/// Refuses a library file that another user could have replaced: on Unix a regular file that is
+/// group- or world-writable is rejected before `dlopen` runs its constructors. No-op elsewhere.
+#[cfg(unix)]
+fn refuse_writable_by_others(path: &Path) -> Result<(), BridgeError> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path).map_err(|e| BridgeError::Open {
+        path: path.to_path_buf(),
+        reason: e.to_string(),
+    })?;
+    if !meta.is_file() || meta.permissions().mode() & 0o022 != 0 {
+        return Err(BridgeError::Open {
+            path: path.to_path_buf(),
+            reason: "not a regular file, or writable by group/others".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn refuse_writable_by_others(_path: &Path) -> Result<(), BridgeError> {
+    Ok(())
+}
+
+/// Resolves one export of `$lib` as a pointer of type `$ty`. The type alias and the symbol constant
+/// are declared together below, which is the single place a name is paired with a C signature.
+macro_rules! export {
+    ($lib:expr, $ty:ty, $name:expr) => {
+        // SAFETY: `$ty` is the `extern "C"` signature that `rustsale_core.h` declares for `$name`;
+        // the pairing exists only in the constants and aliases of this module.
+        unsafe { $lib.function::<$ty>($name)? }
+    };
+}
+
+type FnVoid = extern "C" fn() -> AbiResult;
+type FnI64 = extern "C" fn(i64) -> AbiResult;
+type FnI64I64 = extern "C" fn(i64, i64) -> AbiResult;
+type FnF64 = extern "C" fn(f64) -> AbiResult;
+type FnBufI64 = extern "C" fn(*const RulSlice, i64) -> AbiResult;
+type FnBufBuf = extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult;
+
+/// Exports of `librustsale_core` this crate calls: names are pinned here, next to their signatures.
+const SYM_ABI_VERSION: &str = "rustsale_core_abi_version";
+const SYM_PING: &str = "rustsale_core_ping";
+const SYM_BUF_ECHO: &str = "rustsale_core_buf_echo";
+const SYM_TRAP_DIV: &str = "rustsale_probe_trap_div";
+const SYM_TRAP_OOB: &str = "rustsale_probe_trap_oob";
+const SYM_TRAP_CAST: &str = "rustsale_probe_trap_cast";
+const SYM_TRAP_ASSERT: &str = "rustsale_probe_trap_assert";
+/// Exports of the test-only `librustsale_probe`.
+const SYM_TRAP_STACK: &str = "rustsale_probe_trap_stack";
+const SYM_TRAP_INDIRECT: &str = "rustsale_probe_trap_indirect";
+const SYM_TRAP_REGION: &str = "rustsale_probe_trap_region";
+
+/// The version `rustsale_core_abi_version` must report (`RUSTSALE_CORE_ABI_VERSION` in the header).
+pub const SUPPORTED_ABI_VERSION: i64 = 1;
+
+/// A loaded `librustsale_core`. Every export has its own typed method; the library is closed on
+/// drop, exactly once.
+///
+/// `Send` but not `Sync`: the C contract forbids concurrent calls on one handle, so callers
+/// serialize them (typically with a `Mutex`).
+pub struct CoreLib {
+    abi_version: FnVoid,
+    ping: FnI64,
+    buf_echo: FnBufBuf,
+    trap_div: FnI64I64,
+    trap_oob: FnBufI64,
+    trap_cast: FnF64,
+    trap_assert: FnF64,
+    // Declared last: dropped last, so the code the pointers above refer to outlives them.
+    lib: Library,
+}
+
+impl fmt::Debug for CoreLib {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CoreLib")
+            .field("path", &self.lib.path)
+            .finish()
+    }
+}
+
+impl CoreLib {
+    /// Opens `librustsale_core`, resolves every export with its pinned signature and refuses a
+    /// library that reports another ABI version.
+    ///
+    /// Opening runs the library's load-time code, so `path` must come from the host's own
+    /// configuration (a packaged location), never from request data. Unix: the file must be
+    /// a regular file that group/others cannot write.
+    ///
+    /// # Errors
+    /// [`BridgeError::Open`] when the loader refuses the file, [`BridgeError::Symbol`] when an
+    /// export is missing, [`BridgeError::AbiVersion`] for a library of another ABI version.
+    pub fn open(path: &Path) -> Result<Self, BridgeError> {
+        let lib = Library::open(path)?;
+        let this = Self {
+            abi_version: export!(lib, FnVoid, SYM_ABI_VERSION),
+            ping: export!(lib, FnI64, SYM_PING),
+            buf_echo: export!(lib, FnBufBuf, SYM_BUF_ECHO),
+            trap_div: export!(lib, FnI64I64, SYM_TRAP_DIV),
+            trap_oob: export!(lib, FnBufI64, SYM_TRAP_OOB),
+            trap_cast: export!(lib, FnF64, SYM_TRAP_CAST),
+            trap_assert: export!(lib, FnF64, SYM_TRAP_ASSERT),
+            lib,
+        };
+        match this.abi_version().outcome() {
+            Outcome::Value(SUPPORTED_ABI_VERSION) => Ok(this),
+            Outcome::Value(found) => Err(BridgeError::AbiVersion { found }),
+            Outcome::Trap(status) | Outcome::AbiError(status) => Err(BridgeError::AbiVersion {
+                found: i64::from(status),
+            }),
+        }
+    }
+
     /// The path this library was opened from.
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.lib.path
     }
 
-    /// Whether `sym` is exported (no call is made).
+    /// `rustsale_core_abi_version()`.
     #[must_use]
-    pub fn has_symbol(&self, sym: &str) -> bool {
-        self.resolve(sym).is_ok()
+    pub fn abi_version(&self) -> AbiResult {
+        (self.abi_version)()
     }
 
-    fn resolve(&self, sym: &str) -> Result<*mut c_void, BridgeError> {
-        let name = CString::new(sym).map_err(|_| BridgeError::InvalidName(sym.to_owned()))?;
-        os::symbol(self.handle, &name).map_err(|reason| BridgeError::Symbol {
-            name: sym.to_owned(),
-            reason,
+    /// `rustsale_core_ping(token)`: returns `token * 2 + 1`.
+    #[must_use]
+    pub fn ping(&self, token: i64) -> AbiResult {
+        (self.ping)(token)
+    }
+
+    /// `rustsale_core_buf_echo(in, out)`: copies `min(in, out)` bytes and returns the count.
+    ///
+    /// # Errors
+    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
+    pub fn buf_echo(&self, input: &[u8], output: &mut [u8]) -> Result<AbiResult, BridgeError> {
+        let s_in = ro_slice(input)?;
+        let mut s_out = mut_slice(output)?;
+        // No unsafe here: `s_in`/`s_out` describe two Rust slices (`&[u8]`, `&mut [u8]`) borrowed for
+        // the whole call, so the descriptors are valid and the writes stay inside `output`.
+        Ok((self.buf_echo)(&raw const s_in, &raw mut s_out))
+    }
+
+    /// `rustsale_probe_trap_div(a, b)`: `b == 0` traps with 72.
+    #[must_use]
+    pub fn probe_trap_div(&self, a: i64, b: i64) -> AbiResult {
+        (self.trap_div)(a, b)
+    }
+
+    /// `rustsale_probe_trap_oob(in, idx)`: `idx >= len` traps with 71.
+    ///
+    /// # Errors
+    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
+    pub fn probe_trap_oob(&self, input: &[u8], idx: i64) -> Result<AbiResult, BridgeError> {
+        let s_in = ro_slice(input)?;
+        Ok((self.trap_oob)(&raw const s_in, idx))
+    }
+
+    /// `rustsale_probe_trap_cast(x)`: NaN or out-of-range traps with 73.
+    #[must_use]
+    pub fn probe_trap_cast(&self, x: f64) -> AbiResult {
+        (self.trap_cast)(x)
+    }
+
+    /// `rustsale_probe_trap_assert(x)`: NaN or infinity traps with 70.
+    #[must_use]
+    pub fn probe_trap_assert(&self, x: f64) -> AbiResult {
+        (self.trap_assert)(x)
+    }
+}
+
+/// A loaded test-only `librustsale_probe` (never shipped): the traps that need `cap DIVERGE`
+/// (stack overflow, 75) or internal tables (region grow, 74; indirect call, 76).
+pub struct ProbeLib {
+    trap_stack: FnI64,
+    trap_indirect: FnI64,
+    trap_region: FnI64,
+    lib: Library,
+}
+
+impl fmt::Debug for ProbeLib {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProbeLib")
+            .field("path", &self.lib.path)
+            .finish()
+    }
+}
+
+impl ProbeLib {
+    /// Opens `librustsale_probe` and resolves its exports.
+    ///
+    /// # Errors
+    /// [`BridgeError::Open`] / [`BridgeError::Symbol`], as for [`CoreLib::open`].
+    pub fn open(path: &Path) -> Result<Self, BridgeError> {
+        let lib = Library::open(path)?;
+        Ok(Self {
+            trap_stack: export!(lib, FnI64, SYM_TRAP_STACK),
+            trap_indirect: export!(lib, FnI64, SYM_TRAP_INDIRECT),
+            trap_region: export!(lib, FnI64, SYM_TRAP_REGION),
+            lib,
         })
     }
 
-    /// `rul_abi_result_t sym(void)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported.
-    pub fn call0(&self, sym: &str) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        // SAFETY: the caller names an export declared `rul_abi_result_t sym(void)` in
-        // rustsale_core.h; the pointer is a code address in a library kept open by `&self`.
-        let func: extern "C" fn() -> AbiResult =
-            unsafe { std::mem::transmute::<*mut c_void, extern "C" fn() -> AbiResult>(raw) };
-        Ok(func())
+    /// `rustsale_probe_trap_stack(n)`: unbounded recursion, traps with 75.
+    #[must_use]
+    pub fn trap_stack(&self, n: i64) -> AbiResult {
+        (self.trap_stack)(n)
     }
 
-    /// `rul_abi_result_t sym(int64_t)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported.
-    pub fn call_i64(&self, sym: &str, a: i64) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        // SAFETY: the export is declared `rul_abi_result_t sym(int64_t)`; library kept open by `&self`.
-        let func: extern "C" fn(i64) -> AbiResult =
-            unsafe { std::mem::transmute::<*mut c_void, extern "C" fn(i64) -> AbiResult>(raw) };
-        Ok(func(a))
+    /// `rustsale_probe_trap_indirect(idx)`: `idx` outside the one-entry call table traps with 76.
+    #[must_use]
+    pub fn trap_indirect(&self, idx: i64) -> AbiResult {
+        (self.trap_indirect)(idx)
     }
 
-    /// `rul_abi_result_t sym(int64_t, int64_t)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported.
-    pub fn call_i64_i64(&self, sym: &str, a: i64, b: i64) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        // SAFETY: the export is declared `rul_abi_result_t sym(int64_t, int64_t)`.
-        let func: extern "C" fn(i64, i64) -> AbiResult = unsafe {
-            std::mem::transmute::<*mut c_void, extern "C" fn(i64, i64) -> AbiResult>(raw)
-        };
-        Ok(func(a, b))
-    }
-
-    /// `rul_abi_result_t sym(double)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported.
-    pub fn call_f64(&self, sym: &str, x: f64) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        // SAFETY: the export is declared `rul_abi_result_t sym(double)`.
-        let func: extern "C" fn(f64) -> AbiResult =
-            unsafe { std::mem::transmute::<*mut c_void, extern "C" fn(f64) -> AbiResult>(raw) };
-        Ok(func(x))
-    }
-
-    /// `rul_abi_result_t sym(const rul_slice_t *in, int64_t)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported; [`BridgeError::BufferTooLarge`].
-    pub fn call_buf_i64(
-        &self,
-        sym: &str,
-        input: &[u8],
-        arg: i64,
-    ) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        let s_in = ro_slice(input)?;
-        // SAFETY: the export is declared `rul_abi_result_t sym(const rul_slice_t *, int64_t)`;
-        // `s_in` points at `input`, which is borrowed for the whole call; Rul keeps no pointer.
-        let func: extern "C" fn(*const RulSlice, i64) -> AbiResult = unsafe {
-            std::mem::transmute::<*mut c_void, extern "C" fn(*const RulSlice, i64) -> AbiResult>(
-                raw,
-            )
-        };
-        Ok(func(&raw const s_in, arg))
-    }
-
-    /// `rul_abi_result_t sym(const rul_slice_t *in, rul_slice_mut_t *out)`.
-    ///
-    /// # Errors
-    /// [`BridgeError::Symbol`] when `sym` is not exported; [`BridgeError::BufferTooLarge`].
-    pub fn call_buf_buf(
-        &self,
-        sym: &str,
-        input: &[u8],
-        output: &mut [u8],
-    ) -> Result<AbiResult, BridgeError> {
-        let raw = self.resolve(sym)?;
-        let s_in = ro_slice(input)?;
-        let mut s_out = mut_slice(output)?;
-        // SAFETY: the export is declared `rul_abi_result_t sym(const rul_slice_t *, rul_slice_mut_t *)`;
-        // `s_in`/`s_out` describe two disjoint Rust slices (`&[u8]`, `&mut [u8]`) borrowed for the
-        // whole call, so the descriptors stay valid and the writes stay inside `output`.
-        let func: extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult = unsafe {
-            std::mem::transmute::<
-                *mut c_void,
-                extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult,
-            >(raw)
-        };
-        Ok(func(&raw const s_in, &raw mut s_out))
+    /// `rustsale_probe_trap_region(n)`: growing a 16-byte region slot by `n` (`n > 16` or `n < 0`)
+    /// traps with 74.
+    #[must_use]
+    pub fn trap_region(&self, n: i64) -> AbiResult {
+        (self.trap_region)(n)
     }
 }
 
@@ -409,16 +588,9 @@ fn mut_slice(bytes: &mut [u8]) -> Result<RulSliceMut, BridgeError> {
     })
 }
 
-impl Drop for RulLib {
-    fn drop(&mut self) {
-        os::close(self.handle);
-        self.handle = std::ptr::null_mut();
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{AbiResult, BridgeError, Outcome, RulLib, RulSlice, RulSliceMut};
+    use super::{AbiResult, BridgeError, CoreLib, Outcome, ProbeLib, RulSlice, RulSliceMut};
     use std::path::Path;
 
     #[test]
@@ -454,7 +626,14 @@ mod tests {
 
     #[test]
     fn opening_a_missing_library_fails_closed() {
-        let err = RulLib::open(Path::new("/nonexistent/rustsale_v4_missing.so"));
-        assert!(matches!(err, Err(BridgeError::Open { .. })));
+        let missing = Path::new("/nonexistent/rustsale_v4_missing.so");
+        assert!(matches!(
+            CoreLib::open(missing),
+            Err(BridgeError::Open { .. })
+        ));
+        assert!(matches!(
+            ProbeLib::open(missing),
+            Err(BridgeError::Open { .. })
+        ));
     }
 }

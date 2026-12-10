@@ -585,6 +585,49 @@ mod tests {
         assert!(check_data_dir(Path::new("/tmp/x/../y")).is_err());
     }
 
+    /// NSH keeps `Storage` (license session, locale, currency) and the webview data per app id, so a
+    /// v4 build sharing the v3 id would read and overwrite the running v3's session. The id and the
+    /// explicit `dataDir` must put v4 somewhere v3 never writes.
+    #[test]
+    fn nsh_storage_never_shares_the_v3_app_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let v3_ids = [
+            "com.rustsale.crm",
+            "com.rustsale.crm.v3",
+            "com.rustsale.crm.v3-dev",
+        ];
+        let mut seen = Vec::new();
+        for (file, text) in [
+            ("native/nsh.json", include_str!("../nsh.json")),
+            ("app/nsh.json", include_str!("../../app/nsh.json")),
+        ] {
+            let manifest: serde_json::Value = serde_json::from_str(text)?;
+            let id = manifest["id"].as_str().ok_or("id is missing")?;
+            let data_dir = manifest["dataDir"]
+                .as_str()
+                .ok_or("dataDir is missing: NSH would fall back to a folder named after the id")?;
+            assert_eq!(id, "com.rustsale.crm.v4", "{file}");
+            assert!(
+                !v3_ids.iter().any(|v3| v3.eq_ignore_ascii_case(id)),
+                "{file}: id {id} is a v2/v3 app id"
+            );
+            assert!(data_dir.contains("rustsale-v4"), "{file}: {data_dir}");
+            assert!(
+                !data_dir.to_ascii_lowercase().contains("com.rustsale.crm"),
+                "{file}: dataDir points into a v2/v3 folder: {data_dir}"
+            );
+            // The default folder (used if `dataDir` were dropped) must not be a v3 one either.
+            assert!(
+                !v3_ids
+                    .iter()
+                    .any(|v3| id.starts_with(v3) && id.len() == v3.len()),
+                "{file}"
+            );
+            seen.push((id.to_owned(), data_dir.to_owned()));
+        }
+        assert_eq!(seen.first(), seen.last(), "app and native must agree");
+        Ok(())
+    }
+
     #[test]
     fn webhook_url_blocks_the_start() {
         assert!(check_webhook_off(None).is_ok());

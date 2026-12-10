@@ -130,10 +130,12 @@ rul_abi_result_t rustsale_probe_trap_assert(double x);                         /
 
 /*
  * Exported by librustsale_probe.so only (test-only, never shipped: it needs `cap DIVERGE` for
- * unbounded recursion, which the CAP_NONE core must not declare). Traps 74 and 76 are covered by
- * Rul's own conformance suite; no RustSale probe forces them.
+ * unbounded recursion, which the CAP_NONE core must not declare). Together with the four probes
+ * above they force every trap 70..76 from a real Rul export.
  */
 rul_abi_result_t rustsale_probe_trap_stack(int64_t n);                         /* any n -> 75 */
+rul_abi_result_t rustsale_probe_trap_indirect(int64_t idx);                    /* idx != 0 -> 76 (table 0 has one entry) */
+rul_abi_result_t rustsale_probe_trap_region(int64_t n);                        /* n > 16 or n < 0 -> 74; 0..=16 returns */
 
 #ifdef RUSTSALE_ABI_PHASE1_RESERVED
 /* ================== RESERVED: Phase 1 contract for #133 (CRM + conversations) ================= */
