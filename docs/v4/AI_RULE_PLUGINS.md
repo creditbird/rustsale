@@ -145,10 +145,26 @@ pin this down in both crates (`rules.raw()` in the harness, `AiRulePlugin::call_
 path:
 
 0. **ELF check, before anything is staged** (`abi_bridge::plugin::check_image`): ELF64
-   little-endian, `ET_DYN`, the host machine; no `PT_INTERP`; no `DT_NEEDED`, `DT_INIT`,
-   `DT_FINI`, `DT_INIT_ARRAY`, `DT_FINI_ARRAY`, `DT_PREINIT_ARRAY`; the dynamic table must lie
-   inside the image and end in `DT_NULL`. So no code of the image runs at `dlopen`, and it pulls
-   in no other library. A refused image returns `BridgeError::Image` and creates no memfd or file.
+   little-endian, `ET_DYN`, the host machine; no `PT_INTERP`; the dynamic table must lie inside
+   the image and end in `DT_NULL`. Since #149 the rest is **allow-lists**, not a deny-list:
+   * dynamic tags: only what the Rul v1.2.0 AOT backend writes for an `ET_DYN` image (x86_64 and
+     aarch64): `DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`, `DT_STRSZ`, `DT_SYMENT`, `DT_RELA`,
+     `DT_RELASZ`, `DT_RELAENT`, each at most once. Everything else is refused, named where known
+     (`DT_NEEDED`, `DT_INIT*`, `DT_FINI*`, `DT_PREINIT_ARRAY`, `DT_FILTER`, `DT_AUXILIARY`,
+     `DT_RPATH`/`DT_RUNPATH`, `DT_JMPREL`, `DT_REL`, `DT_RELR`, `DT_TEXTREL`, `DT_GNU_HASH`, ...)
+     and by number otherwise;
+   * relocations: if there is a `DT_RELA` table it needs `DT_RELASZ` (a multiple of 24) and
+     `DT_RELAENT = 24`, must lie in the file-backed part of a `PT_LOAD`, and every entry must be
+     `R_X86_64_NONE` / `R_X86_64_RELATIVE` (aarch64: `R_AARCH64_NONE` / `R_AARCH64_RELATIVE`).
+     `IRELATIVE` (runs an ifunc resolver inside `dlopen`) and every symbol binding (`GLOB_DAT`,
+     `JUMP_SLOT`, `64`/`ABS64`, `COPY`, TLS) are refused. `cap NONE` images have no relocations
+     today; Rul emits `GLOB_DAT` only for `CAP_FFI` imports, which the harness already refuses.
+
+   So no code of the image runs at `dlopen`, it pulls in no other library and binds no host
+   symbol. A refused image returns `BridgeError::Image` and creates no memfd or file. A new Rul
+   release that emits another tag or relocation type fails
+   `plugin_tests.rs::rul_aot_images_pass_the_bridge_image_check` and needs the allow-list (and
+   this section) reviewed, not silently widened.
 
 1. **Default — sealed memfd.** `memfd_create("rul-plugin", MFD_CLOEXEC | MFD_ALLOW_SEALING |
    MFD_EXEC)` (retried without `MFD_EXEC` on kernels that predate it), write the image, seal it
@@ -161,13 +177,16 @@ path:
 2. **Fallback — private directory** (only if memfd fails, e.g. `vm.memfd_noexec = 2`): a fresh
    directory from `mkdtemp(<tmp>/rul-plugin-XXXXXX)` (mode `0700`), the image created inside it
    under a 96-bit random name with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode `0600`,
-   then `dlopen`, unlink, `rmdir`. A pre-planted symlink or file is never followed or
+   then `dlopen`, unlink, `rmdir`. The name comes only from `getrandom`; if it fails the load
+   fails (#149: no weaker fallback name). A pre-planted symlink or file is never followed or
    truncated. `CompiledPlugin::load_from_private_dir(base)` forces this path. If both paths
    fail the error names both causes (`BridgeError::Image("memfd: …; private dir fallback: …")`);
    a non-Linux host gets `PluginError::UnsupportedHost`.
 
 `LoadedPlugin::backing()` / `AiRulesPlugin::backing()` report which path was used
-(`abi_bridge::ImageBacking`). Tests:
+(`abi_bridge::ImageBacking`); `LoadedPlugin::memfd_seals()` / `AiRulePlugin::memfd_seals()` read
+the seals of a memfd-backed image now (`F_GET_SEALS`, always `stage::IMAGE_SEALS` = `0xf`; `None`
+for the fallback). Tests:
 
 * `rul-core/harness/tests/image_staging.rs` (Alice's repro: 2 000 planted symlinks under the old
   predictable names plus a dangling one — victim unchanged, nothing left behind, no fd leak over
@@ -175,11 +194,17 @@ path:
   word list).
 * `rul-core/harness/src/plugin_tests.rs`: traps 70..76 through `FaultyPlugin`, 5 000 repeated
   traps, `cap` refusal, the export-metadata check on both load paths, every AOT image passes
-  `check_image`, default load is memfd-backed.
-* `native/abi_bridge/src/plugin.rs` unit tests: `check_image` accepts a plain shared object and
-  refuses each forbidden tag, `PT_INTERP` and malformed / truncated bytes without panicking; a
-  refused image is never staged; `O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing
-  file; `0700` directory removed on drop; random names.
+  `check_image`, default load is memfd-backed, `memfd_loaded_images_stay_sealed` (#149:
+  `F_GET_SEALS` on a loaded plugin before and after a call is all four seals; none for the
+  fallback).
+* `native/abi_bridge/src/plugin.rs` unit tests: `check_image` accepts a plain shared object (with
+  and without a `NONE`/`RELATIVE` table) and refuses each load-time tag, every tag off the
+  allow-list (`DT_AUXILIARY`, `DT_FILTER`, unknown numbers, duplicates), `IRELATIVE` / `GLOB_DAT`
+  / `JUMP_SLOT` / `64` anywhere in the table, malformed relocation tables, `PT_INTERP` and
+  malformed / truncated bytes without panicking; a refused image is never staged;
+  `O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing file; `0700` directory removed on
+  drop; random names, and an error (never a weaker name) when `getrandom` fails; the staged memfd
+  reports all four seals through `F_GET_SEALS` and refuses write / grow / shrink.
 * `native/abi_bridge/tests/rul_core.rs::ai_rule_loader_stages_real_rul_images_and_refuses_missing_exports`:
   the real core image through both paths 50 times each, refused at symbol resolution, no
   plugin descriptor, file or `/memfd:rul-plugin` mapping left.

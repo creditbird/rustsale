@@ -475,6 +475,14 @@ impl LoadedPlugin {
         self.plugin.backing()
     }
 
+    /// The seals on the memfd holding the image (`F_GET_SEALS`, read now); `None` for the
+    /// private-directory fallback. A memfd image always carries
+    /// `abi_bridge::plugin::stage::IMAGE_SEALS`.
+    #[must_use]
+    pub fn memfd_seals(&self) -> Option<std::io::Result<i32>> {
+        self.plugin.memfd_seals()
+    }
+
     /// Calls `rul_ai_classify_intent(buf_ro text) -> i64`.
     ///
     /// # Errors
