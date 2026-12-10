@@ -415,6 +415,8 @@ const DT_NULL: i64 = 0;
 const DT_RELA: i64 = 7;
 const DT_RELASZ: i64 = 8;
 const DT_RELAENT: i64 = 9;
+/// Size of one `Elf64_Phdr`.
+const PHDR_SIZE: usize = 56;
 /// Size of one `Elf64_Rela` entry.
 const RELA_ENTRY: usize = 24;
 
@@ -527,17 +529,81 @@ fn offset_add(a: usize, b: usize) -> Result<usize, BridgeError> {
         .ok_or_else(|| image_err("ELF offset overflow"))
 }
 
-/// A `PT_LOAD` segment's file-backed part: `p_vaddr .. p_vaddr + p_filesz` is `p_offset ..`.
+/// Largest page the loader may map with: 4 KiB on x86_64, up to 64 KiB on aarch64 kernels. Two
+/// `PT_LOAD`s whose spans, rounded out to this size, touch may share a page in memory.
+#[cfg(target_arch = "x86_64")]
+const MAX_PAGE: u64 = 0x1000;
+#[cfg(not(target_arch = "x86_64"))]
+const MAX_PAGE: u64 = 0x1_0000;
+
+/// One `PT_LOAD`: `p_vaddr .. p_vaddr + p_filesz` is file bytes `p_offset ..`, the rest up to
+/// `p_memsz` is zero-filled.
 #[derive(Clone, Copy)]
 struct LoadSegment {
     offset: u64,
     vaddr: u64,
     filesz: u64,
+    memsz: u64,
+}
+
+impl LoadSegment {
+    /// End of the segment in memory (`p_vaddr + p_memsz`).
+    fn mem_end(self) -> Result<u64, BridgeError> {
+        self.vaddr
+            .checked_add(self.memsz)
+            .ok_or_else(|| image_err("PT_LOAD segment wraps the address space"))
+    }
+
+    /// Which file bytes the segment maps at a given address: `vaddr - delta`.
+    fn delta(self) -> u64 {
+        self.vaddr.wrapping_sub(self.offset)
+    }
+}
+
+/// The loader maps `PT_LOAD`s one after another with `MAP_FIXED`, so where two cover the same
+/// address, the later one wins, while [`file_offset`] takes the first. Refuse every layout where
+/// that could differ: segments must be in ascending `p_vaddr` order, must not overlap in memory,
+/// and two that may share a page must map the same file bytes there (same `p_vaddr - p_offset`).
+///
+/// Neighbours suffice for the page rule: with ordered, disjoint segments, any pair sharing a page
+/// has every segment between them in that page too, and equal deltas chain.
+fn check_loads(loads: &[LoadSegment]) -> Result<(), BridgeError> {
+    if loads.is_empty() {
+        return Err(image_err("no loadable segment (PT_LOAD)"));
+    }
+    for seg in loads {
+        if seg.filesz > seg.memsz {
+            return Err(image_err("PT_LOAD p_filesz exceeds p_memsz"));
+        }
+        seg.mem_end()?;
+    }
+    for pair in loads.windows(2) {
+        let [a, b] = pair else { continue };
+        let a_end = a.mem_end()?;
+        if b.vaddr <= a.vaddr || b.vaddr < a_end {
+            return Err(image_err(
+                "PT_LOAD segments overlap or are not in ascending p_vaddr order (the loader maps \
+                 them in order, the later one wins)",
+            ));
+        }
+        let a_last_page = a_end.saturating_add(MAX_PAGE - 1) & !(MAX_PAGE - 1);
+        if b.vaddr & !(MAX_PAGE - 1) < a_last_page && a.delta() != b.delta() {
+            return Err(image_err(
+                "PT_LOAD segments share a page but map different file bytes into it",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// File offset of `len` bytes at virtual address `vaddr`, which must lie inside one segment's
-/// file-backed range.
-fn file_offset(loads: &[LoadSegment], vaddr: u64, len: u64) -> Result<usize, BridgeError> {
+/// file-backed range. `what` names the table for the error. Unique once [`check_loads`] passed.
+fn file_offset(
+    loads: &[LoadSegment],
+    vaddr: u64,
+    len: u64,
+    what: &str,
+) -> Result<usize, BridgeError> {
     for seg in loads {
         let Some(delta) = vaddr.checked_sub(seg.vaddr) else {
             continue;
@@ -550,9 +616,18 @@ fn file_offset(loads: &[LoadSegment], vaddr: u64, len: u64) -> Result<usize, Bri
             return usize_of(off);
         }
     }
-    Err(image_err(
-        "relocation table lies outside the loaded segments",
-    ))
+    Err(image_err(format!(
+        "{what} lies outside the file-backed part of the loaded segments"
+    )))
+}
+
+/// `PT_DYNAMIC`'s fields that matter: the loader reads the table at `p_vaddr` and ignores
+/// `p_offset`.
+#[derive(Clone, Copy)]
+struct DynamicHeader {
+    offset: u64,
+    vaddr: u64,
+    filesz: u64,
 }
 
 fn dt_name(tag: i64) -> String {
@@ -579,6 +654,11 @@ fn reloc_name(kind: u32) -> String {
 /// `DT_SYMTAB`, `DT_STRSZ`, `DT_SYMENT`, `DT_RELA`, `DT_RELASZ` and `DT_RELAENT` (each at most
 /// once) before `DT_NULL`, and the `DT_RELA` table only `R_*_NONE` / `R_*_RELATIVE` entries.
 ///
+/// Both tables are read where the loader reads them: at their virtual address, through the
+/// `PT_LOAD` that maps it. `PT_DYNAMIC`'s `p_offset` must agree with its `p_vaddr`, and the
+/// `PT_LOAD`s must be ordered and disjoint with no page shared between different file bytes, so
+/// there is one answer to "which bytes does the loader see here" (#150 QA).
+///
 /// # Errors
 /// [`BridgeError::Image`] naming the first reason.
 pub fn check_image(elf: &[u8]) -> Result<(), BridgeError> {
@@ -600,7 +680,8 @@ pub fn check_image(elf: &[u8]) -> Result<(), BridgeError> {
     let phoff = usize_of(u64_at(elf, 32)?)?;
     let phentsize = usize::from(u16_at(elf, 54)?);
     let phnum = usize::from(u16_at(elf, 56)?);
-    if phentsize < 56 {
+    // glibc refuses any other entry size, so a different stride here could only disagree with it.
+    if phentsize != PHDR_SIZE {
         return bad("bad program header size");
     }
     let mut dynamic = None;
@@ -613,22 +694,38 @@ pub fn check_image(elf: &[u8]) -> Result<(), BridgeError> {
         match u32_at(elf, ph)? {
             PT_INTERP => return bad("has an interpreter (PT_INTERP)"),
             PT_DYNAMIC => {
-                dynamic = Some((
-                    usize_of(u64_at(elf, offset_add(ph, 8)?)?)?,
-                    usize_of(u64_at(elf, offset_add(ph, 32)?)?)?,
-                ));
+                if dynamic.is_some() {
+                    return bad("more than one PT_DYNAMIC");
+                }
+                dynamic = Some(DynamicHeader {
+                    offset: u64_at(elf, offset_add(ph, 8)?)?,
+                    vaddr: u64_at(elf, offset_add(ph, 16)?)?,
+                    filesz: u64_at(elf, offset_add(ph, 32)?)?,
+                });
             }
             PT_LOAD => loads.push(LoadSegment {
                 offset: u64_at(elf, offset_add(ph, 8)?)?,
                 vaddr: u64_at(elf, offset_add(ph, 16)?)?,
                 filesz: u64_at(elf, offset_add(ph, 32)?)?,
+                memsz: u64_at(elf, offset_add(ph, 40)?)?,
             }),
             _ => {}
         }
     }
-    let Some((off, size)) = dynamic else {
+    let Some(dynamic) = dynamic else {
         return bad("no dynamic section");
     };
+    check_loads(&loads)?;
+    // The loader finds the table at p_vaddr (glibc `l_ld`), so read it there: through the PT_LOAD
+    // that maps p_vaddr, exactly like the DT_RELA table. A p_offset pointing anywhere else would
+    // let this check read one table while the loader acts on another.
+    let off = file_offset(&loads, dynamic.vaddr, dynamic.filesz, "dynamic section")?;
+    if u64::try_from(off).ok() != Some(dynamic.offset) {
+        return bad(
+            "PT_DYNAMIC p_offset does not match its p_vaddr (the loader reads the table at p_vaddr)",
+        );
+    }
+    let size = usize_of(dynamic.filesz)?;
     let end = offset_add(off, size)?;
     if elf.get(off..end).is_none() {
         return bad("dynamic section lies outside the image");
@@ -701,7 +798,7 @@ fn check_relocations(
     if size % RELA_ENTRY != 0 {
         return Err(image_err("DT_RELASZ is not a multiple of DT_RELAENT"));
     }
-    let start = file_offset(loads, rela, relasz)?;
+    let start = file_offset(loads, rela, relasz, "relocation table")?;
     if elf.get(start..offset_add(start, size)?).is_none() {
         return Err(image_err("relocation table lies outside the image"));
     }
@@ -974,8 +1071,9 @@ mod tests {
         make_private_dir(&std::env::temp_dir()).unwrap()
     }
 
-    /// A minimal ELF64 LE `ET_DYN` image for this host: program headers `PT_DYNAMIC`, one
-    /// `PT_LOAD` mapping the whole file at vaddr 0, and `extra_phdr_type` if given; then a
+    /// A minimal ELF64 LE `ET_DYN` image for this host: program headers `PT_DYNAMIC` (index 0),
+    /// one `PT_LOAD` mapping the whole file at vaddr 0 (index 1), and `extra_phdr_type` if given
+    /// (index 2); then a
     /// `DT_RELA` table with one entry per `r_info`, then the dynamic table (`entries`, `DT_NULL`).
     /// `rela_off(..)` gives the table's offset for building `DT_RELA` values.
     fn elf_image(entries: &[(i64, u64)], relocs: &[u64], extra_phdr_type: Option<u32>) -> Vec<u8> {
@@ -1001,8 +1099,10 @@ mod tests {
         e[56..58].copy_from_slice(&phnum.to_le_bytes());
         let ph = phoff;
         e[ph..ph + 4].copy_from_slice(&2_u32.to_le_bytes()); // PT_DYNAMIC
-        e[ph + 8..ph + 16].copy_from_slice(&(dyn_off as u64).to_le_bytes());
+        e[ph + 8..ph + 16].copy_from_slice(&(dyn_off as u64).to_le_bytes()); // p_offset
+        e[ph + 16..ph + 24].copy_from_slice(&(dyn_off as u64).to_le_bytes()); // p_vaddr
         e[ph + 32..ph + 40].copy_from_slice(&(dyn_size as u64).to_le_bytes());
+        e[ph + 40..ph + 48].copy_from_slice(&(dyn_size as u64).to_le_bytes());
         let ph = phoff + 56;
         let len = e.len() as u64;
         e[ph..ph + 4].copy_from_slice(&1_u32.to_le_bytes()); // PT_LOAD, offset 0, vaddr 0
@@ -1202,9 +1302,124 @@ mod tests {
         // the missing terminator can refuse it.
         unterminated[len - 16..len - 8].copy_from_slice(&5_i64.to_le_bytes());
         assert!(refused(&unterminated).contains("not terminated"));
+        let mut wide = good.clone();
+        wide[54..56].copy_from_slice(&64_u16.to_le_bytes()); // e_phentsize glibc would refuse
+        assert!(refused(&wide).contains("program header size"));
         let mut huge = good;
         huge[56..58].copy_from_slice(&u16::MAX.to_le_bytes());
         let _ = refused(&huge);
+    }
+
+    /// Program header field offsets inside an `Elf64_Phdr`.
+    const P_OFFSET: usize = 8;
+    const P_VADDR: usize = 16;
+    const P_FILESZ: usize = 32;
+    const P_MEMSZ: usize = 40;
+
+    /// Writes field `field` of program header `index` (as laid out by [`elf_image`]).
+    fn set_phdr(e: &mut [u8], index: usize, field: usize, value: u64) {
+        let at = 64 + 56 * index + field;
+        e[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// Appends `entries` + `DT_NULL` at the end of the file; returns (offset, size).
+    fn append_dynamic(e: &mut Vec<u8>, entries: &[(i64, u64)]) -> (u64, u64) {
+        let off = e.len() as u64;
+        for (tag, val) in entries.iter().chain(&[(0, 0)]) {
+            e.extend_from_slice(&tag.to_le_bytes());
+            e.extend_from_slice(&val.to_le_bytes());
+        }
+        (off, e.len() as u64 - off)
+    }
+
+    /// QA #150 PoC: the loader reads the dynamic table at `PT_DYNAMIC.p_vaddr`. An image whose
+    /// real table (here `DT_NEEDED` + `DT_INIT`) sits at `p_vaddr` while `p_offset` / `p_filesz`
+    /// point at a clean allow-listed table appended at the end of the file (outside every
+    /// `PT_LOAD`) passed the old check, and `dlopen` then ran the image's constructor. The
+    /// real-`.so` version of this runs end to end in `tests/image_check_loader.rs`.
+    #[test]
+    fn image_check_reads_the_dynamic_table_at_p_vaddr() {
+        // Same size as the clean table below, so only the p_offset / p_vaddr split differs.
+        let real = elf_with_dynamic(&[4, 5, 6, 1, 12], None);
+        assert!(refused(&real).contains("DT_NEEDED"));
+        let clean = [(4, 0), (5, 0), (6, 0), (10, 0), (11, 24)];
+
+        // The PoC: p_offset / p_filesz to the appended clean table, p_vaddr left on the real one.
+        let mut poc = real.clone();
+        let (fake_off, fake_size) = append_dynamic(&mut poc, &clean);
+        set_phdr(&mut poc, 0, P_OFFSET, fake_off);
+        set_phdr(&mut poc, 0, P_FILESZ, fake_size);
+        let why = refused(&poc);
+        assert!(why.contains("p_offset") && why.contains("p_vaddr"), "{why}");
+
+        // Same with the clean table inside the PT_LOAD: still two tables, still refused.
+        let mut inside = poc.clone();
+        let len = inside.len() as u64;
+        set_phdr(&mut inside, 1, P_FILESZ, len);
+        set_phdr(&mut inside, 1, P_MEMSZ, len);
+        let why = refused(&inside);
+        assert!(why.contains("p_offset"), "{why}");
+
+        // Both fields on the appended table: the loader could not map it, so refused too.
+        let mut outside = poc;
+        set_phdr(&mut outside, 0, P_VADDR, fake_off);
+        let why = refused(&outside);
+        assert!(why.contains("dynamic section lies outside"), "{why}");
+
+        // p_vaddr inside the clean, in-segment table and p_offset agreeing with it: accepted,
+        // because that is the table the loader reads.
+        let mut moved = inside;
+        set_phdr(&mut moved, 0, P_VADDR, fake_off);
+        check_image(&moved).unwrap();
+
+        // One PT_DYNAMIC only (glibc would take the last).
+        let two = elf_with_dynamic(&[4], Some(2));
+        assert!(refused(&two).contains("more than one PT_DYNAMIC"));
+    }
+
+    /// QA #150 (secondary): `file_offset` takes the first `PT_LOAD` covering an address while
+    /// the loader's later `MAP_FIXED` mapping wins. Overlapping, unordered or page-sharing
+    /// segments with different file bytes are refused; separate pages are fine.
+    #[test]
+    fn image_check_refuses_ambiguous_load_segments() {
+        let base = elf_with_dynamic(&[4, 5], Some(1)); // second PT_LOAD at index 2
+        let len = base.len() as u64;
+        let second = |vaddr: u64, offset: u64, filesz: u64, memsz: u64| {
+            let mut e = base.clone();
+            set_phdr(&mut e, 2, P_OFFSET, offset);
+            set_phdr(&mut e, 2, P_VADDR, vaddr);
+            set_phdr(&mut e, 2, P_FILESZ, filesz);
+            set_phdr(&mut e, 2, P_MEMSZ, memsz);
+            e
+        };
+        // Second segment remaps vaddr 0.. from another offset: the dynamic table the loader sees
+        // would come from it, not from the first.
+        let why = refused(&second(0, 0x40, len - 0x40, len - 0x40));
+        assert!(why.contains("overlap"), "{why}");
+        let why = refused(&second(len / 2, 0, 16, 16));
+        assert!(why.contains("overlap"), "{why}");
+        // A segment ordered before the first one.
+        let mut unordered = second(0x2_0000, 0, 16, 16);
+        set_phdr(&mut unordered, 1, P_VADDR, 0x3_0000);
+        set_phdr(&mut unordered, 0, P_VADDR, 0x3_0000 + 64 + 56 * 3);
+        assert!(refused(&unordered).contains("ascending"));
+        // Disjoint but in the same page (len + 0x100 < 4 KiB), with different file bytes.
+        let why = refused(&second(len + 0x100, 0, 16, 16));
+        assert!(why.contains("share a page"), "{why}");
+        // Same page, same file bytes (Rul x86_64 layout, vaddr == offset): fine.
+        check_image(&second(len, len, 0, 16)).unwrap();
+        // Next 64 KiB page, any file bytes (Rul aarch64 layout): fine.
+        check_image(&second(0x1_0000, 0, 16, 16)).unwrap();
+        // p_filesz > p_memsz, or a segment wrapping the address space.
+        assert!(refused(&second(0x1_0000, 0, 32, 16)).contains("p_memsz"));
+        assert!(refused(&second(u64::MAX - 8, 0, 16, 16)).contains("wraps"));
+        // No PT_LOAD at all (both turned into PT_GNU_STACK).
+        let mut none = base.clone();
+        for index in [1, 2] {
+            let at = 64 + 56 * index;
+            none[at..at + 4].copy_from_slice(&0x6474_e551_u32.to_le_bytes());
+        }
+        assert!(refused(&none).contains("PT_LOAD"));
     }
 
     #[test]

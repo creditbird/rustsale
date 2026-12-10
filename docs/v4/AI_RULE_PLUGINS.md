@@ -145,8 +145,24 @@ pin this down in both crates (`rules.raw()` in the harness, `AiRulePlugin::call_
 path:
 
 0. **ELF check, before anything is staged** (`abi_bridge::plugin::check_image`): ELF64
-   little-endian, `ET_DYN`, the host machine; no `PT_INTERP`; the dynamic table must lie inside
-   the image and end in `DT_NULL`. Since #149 the rest is **allow-lists**, not a deny-list:
+   little-endian, `ET_DYN`, the host machine, `e_phentsize = 56`; no `PT_INTERP`; exactly one
+   `PT_DYNAMIC`, and its table must end in `DT_NULL`.
+   * **Read where the loader reads** (#150 QA): glibc finds the dynamic table at
+     `PT_DYNAMIC.p_vaddr` and ignores `p_offset`, so `check_image` resolves `p_vaddr` through the
+     `PT_LOAD` that maps it (the same path as the `DT_RELA` table) and refuses the image when that
+     table lies outside the file-backed part of every `PT_LOAD` or when `p_offset` points anywhere
+     else. Before #150 the check read the table at `p_offset`: an image with its real table
+     (`DT_NEEDED`, `DT_INIT_ARRAY`, ...) at `p_vaddr` and a clean allow-listed copy appended at the
+     end of the file under `p_offset` passed, and `dlopen` ran its constructor.
+   * **One meaning per address**: `PT_LOAD`s must be in ascending `p_vaddr` order, must not overlap
+     in memory (`p_vaddr .. p_vaddr + p_memsz`), must have `p_filesz <= p_memsz`, and two that may
+     share a page (4 KiB on x86_64, 64 KiB assumed on aarch64) must map the same file bytes there
+     (equal `p_vaddr - p_offset`). The loader maps segments in order with `MAP_FIXED`, so on
+     overlap the later one wins; without this rule the check could read an address through one
+     segment while the loader shows another. Rul output already satisfies it (x86_64: `p_vaddr =
+     p_offset`; aarch64: each segment starts in a fresh 64 KiB page).
+
+   Since #149 the rest is **allow-lists**, not a deny-list:
    * dynamic tags: only what the Rul v1.2.0 AOT backend writes for an `ET_DYN` image (x86_64 and
      aarch64): `DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`, `DT_STRSZ`, `DT_SYMENT`, `DT_RELA`,
      `DT_RELASZ`, `DT_RELAENT`, each at most once. Everything else is refused, named where known
@@ -201,10 +217,18 @@ for the fallback). Tests:
   and without a `NONE`/`RELATIVE` table) and refuses each load-time tag, every tag off the
   allow-list (`DT_AUXILIARY`, `DT_FILTER`, unknown numbers, duplicates), `IRELATIVE` / `GLOB_DAT`
   / `JUMP_SLOT` / `64` anywhere in the table, malformed relocation tables, `PT_INTERP` and
-  malformed / truncated bytes without panicking; a refused image is never staged;
+  malformed / truncated bytes without panicking; `image_check_reads_the_dynamic_table_at_p_vaddr`
+  (#150 PoC: `p_offset` on a clean appended table, `p_vaddr` on the real one; also inside the
+  `PT_LOAD`, both fields outside it, two `PT_DYNAMIC`s) and
+  `image_check_refuses_ambiguous_load_segments` (overlap, wrong order, page shared with other file
+  bytes, `p_filesz > p_memsz`, wrap-around, no `PT_LOAD`); a refused image is never staged;
   `O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing file; `0700` directory removed on
   drop; random names, and an error (never a weaker name) when `getrandom` fails; the staged memfd
   reports all four seals through `F_GET_SEALS` and refuses write / grow / shrink.
+* `native/abi_bridge/tests/image_check_loader.rs` (#150, end to end): a real `cc`-built shared
+  object whose constructor writes a marker, patched as in the QA PoC, is refused by
+  `check_image`, `load_image` and `load_image_from_private_dir` with no marker written; a control
+  `dlopen` of the same bytes without the gate writes the marker, so the fixture is live.
 * `native/abi_bridge/tests/rul_core.rs::ai_rule_loader_stages_real_rul_images_and_refuses_missing_exports`:
   the real core image through both paths 50 times each, refused at symbol resolution, no
   plugin descriptor, file or `/memfd:rul-plugin` mapping left.
