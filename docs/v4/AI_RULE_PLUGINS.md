@@ -1,6 +1,6 @@
 # AI Rule & Lead-Triage plugins (`CAP_NONE`, hot-compiled) — RS-V4 #134
 
-Epic #131 · Issue #134 · depends on #132 (C-ABI contract, PR #137, not merged when this was written)
+Epic #131 · Issue #134 · built on #132 (C-ABI contract, PR #137, in `v4/main`) · loader on `native/abi_bridge` since the #134 follow-up
 
 The v3 heuristic AI rules (`crates/rustsale-core/src/ai`) are ported to a Rul v1.2 plugin,
 `rul-core/src/ai_rules.rls`. The host compiles it **in-process** from `.rls` text (assemble →
@@ -44,12 +44,17 @@ LLM fallback in `IntentClassifier::classify` (below 0.80 confidence), the reason
 | 76 | indirect call index outside the table | yes | `rul_fault_indirect76` |
 | < 0 | ABI argument error (null / bounds / overlap) | — | wrong ctx record length → -3 |
 
-Fixtures: `rul-core/harness/fixtures/`.
+Fixtures: `rul-core/harness/fixtures/`. They are called through `abi_bridge::plugin::fault_fixtures`
+(`FaultyPlugin::contract70`, `oob71`, `div72`, …, `DivergePlugin::recurse75`), which exists only with
+the `fault-fixtures` feature; the harness enables it as a dev-dependency, so no shipped build has a
+fixture caller.
 
 ## ABI
 
 Types are byte-identical to Section 5d (`rul_slice_t`, `rul_slice_mut_t`, `rul_abi_result_t`)
-and to `rul-core/abi/rustsale_core.h` in PR #137.
+and to `rul-core/abi/rustsale_core.h`, where the two exports are declared under
+`#ifdef RUSTSALE_ABI_AI_RULE_PLUGIN` and checked against the compiled `ai_rules.rls` image by
+`scripts/v4/check-abi-header.py` in both directions.
 
 ```c
 /* text_unaccented = remove_vietnamese_accents(message.trim().to_lowercase()) */
@@ -127,18 +132,29 @@ The only public calls into a loaded image are `LoadedPlugin::classify_intent(&[u
 on top). Their symbol names and C signatures are fixed by the crate and only work on an image
 produced by `compile_ai_rule_plugin`, which checked the export metadata; anything else returns
 `PluginError::ExportSignature`. There is no public "call symbol X with signature Y" API, no
-public `raw()` handle and no public compile path that skips the capability check — the
-generic callers exist only under `#[cfg(test)]` for the trap fixtures. `compile_fail`
-doctests in `src/lib.rs` pin this down (including `call_i64(SYM_CLASSIFY, 0x1000)`).
+public `raw()` handle and no public compile path that skips the capability check. The harness
+has no generic caller at all: `LoadedPlugin` wraps `abi_bridge::AiRulePlugin`, whose two
+function pointers are resolved at load and whose methods take slices. `compile_fail` doctests
+pin this down in both crates (`rules.raw()` in the harness, `AiRulePlugin::call_i64` in
+`abi_bridge`).
 
 ### Loading the image
 
-`CompiledPlugin::load` never writes the image to a shared path:
+`CompiledPlugin::load` checks the export metadata, then hands the bytes to
+`abi_bridge::AiRulePlugin::load_image`, which does the rest. It never writes the image to a shared
+path:
+
+0. **ELF check, before anything is staged** (`abi_bridge::plugin::check_image`): ELF64
+   little-endian, `ET_DYN`, the host machine; no `PT_INTERP`; no `DT_NEEDED`, `DT_INIT`,
+   `DT_FINI`, `DT_INIT_ARRAY`, `DT_FINI_ARRAY`, `DT_PREINIT_ARRAY`; the dynamic table must lie
+   inside the image and end in `DT_NULL`. So no code of the image runs at `dlopen`, and it pulls
+   in no other library. A refused image returns `BridgeError::Image` and creates no memfd or file.
 
 1. **Default — sealed memfd.** `memfd_create("rul-plugin", MFD_CLOEXEC | MFD_ALLOW_SEALING |
    MFD_EXEC)` (retried without `MFD_EXEC` on kernels that predate it), write the image, seal it
    (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`), `dlopen("/proc/self/fd/N")`.
-   The fd stays open until the `LoadedPlugin` is dropped (after `dlclose`): glibc matches
+   The fd stays open in the `AiRulePlugin` until it is dropped; field order runs `dlclose`
+   first, then closes the fd. This matters because glibc matches
    loaded objects by path, so a reused fd number would make the next `dlopen` return the
    previous tenant's image. One fd per loaded plugin. Nothing exists on any filesystem; the
    mapping shows as `/memfd:rul-plugin`.
@@ -146,17 +162,32 @@ doctests in `src/lib.rs` pin this down (including `call_i64(SYM_CLASSIFY, 0x1000
    directory from `mkdtemp(<tmp>/rul-plugin-XXXXXX)` (mode `0700`), the image created inside it
    under a 96-bit random name with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode `0600`,
    then `dlopen`, unlink, `rmdir`. A pre-planted symlink or file is never followed or
-   truncated. `CompiledPlugin::load_from_private_dir(base)` forces this path.
+   truncated. `CompiledPlugin::load_from_private_dir(base)` forces this path. If both paths
+   fail the error names both causes (`BridgeError::Image("memfd: …; private dir fallback: …")`);
+   a non-Linux host gets `PluginError::UnsupportedHost`.
 
-`LoadedPlugin::backing()` / `AiRulesPlugin::backing()` report which path was used. Tests:
-`tests/image_staging.rs` (Alice's repro: 2 000 planted symlinks under the old predictable names
-plus a dangling one — victim unchanged, nothing left behind, no fd leak over 200 reloads;
-40 interleaved tenant / default images alive at once each answer with their own word list) and
-`src/plugin_tests.rs` (`O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing file;
-`0700` directory removed on drop; random names).
+`LoadedPlugin::backing()` / `AiRulesPlugin::backing()` report which path was used
+(`abi_bridge::ImageBacking`). Tests:
 
-`unsafe` is confined to `src/plugin.rs` (crate lint `unsafe_code = "deny"`, `#[allow]` only
-there); there is no `unwrap`/`expect`/`panic`/indexing in library code (clippy deny).
+* `rul-core/harness/tests/image_staging.rs` (Alice's repro: 2 000 planted symlinks under the old
+  predictable names plus a dangling one — victim unchanged, nothing left behind, no fd leak over
+  200 reloads; 40 interleaved tenant / default images alive at once each answer with their own
+  word list).
+* `rul-core/harness/src/plugin_tests.rs`: traps 70..76 through `FaultyPlugin`, 5 000 repeated
+  traps, `cap` refusal, the export-metadata check on both load paths, every AOT image passes
+  `check_image`, default load is memfd-backed.
+* `native/abi_bridge/src/plugin.rs` unit tests: `check_image` accepts a plain shared object and
+  refuses each forbidden tag, `PT_INTERP` and malformed / truncated bytes without panicking; a
+  refused image is never staged; `O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing
+  file; `0700` directory removed on drop; random names.
+* `native/abi_bridge/tests/rul_core.rs::ai_rule_loader_stages_real_rul_images_and_refuses_missing_exports`:
+  the real core image through both paths 50 times each, refused at symbol resolution, no
+  plugin descriptor, file or `/memfd:rul-plugin` mapping left.
+
+The harness has **no** `unsafe` (`unsafe_code = "deny"`, no `#[allow]`): every `unsafe` block of
+the plugin path lives in `native/abi_bridge/src/plugin.rs`, each with a `// SAFETY:` comment. There
+is no `unwrap`/`expect`/`panic`/indexing in library code of either crate (clippy deny). The harness
+no longer depends on `libloading` or `libc`.
 
 ### Limits and v3 fallback
 
@@ -175,11 +206,11 @@ the tenant recompile) returns the error above, and `PluginError::exceeded_limit(
 `tests/trap_isolation.rs::v4_limits_report_a_fallback_code_and_v3_still_answers` covers all
 three codes and checks v3 still answers the oversized message.
 
-Until #132 (PR #137) merges, the harness loads plugins with `libloading` directly. After it
-merges this PR is rebased and: the loader moves onto `native/abi_bridge`; the RESERVED #134
-block of `rustsale_core.h` is replaced by the two exports above (the placeholder
-`rul_ai_eval_rule(int64_t amount_cents, int64_t priority)` does not match the v3 rules); the
-JSON dispatcher `rustsale_ai_rule_eval` in `librustsale_core` stays a follow-up.
+The #134 follow-up moved the loader onto `native/abi_bridge` and replaced the RESERVED #134 block
+of `rustsale_core.h` with the two exports above (the old placeholder
+`rul_ai_eval_rule(int64_t amount_cents, int64_t priority)` did not match the v3 rules). A JSON
+dispatcher `rustsale_ai_rule_eval` inside `librustsale_core` is not planned in this contract; if
+the app needs one it gets its own issue and header entry.
 
 ## Verification
 

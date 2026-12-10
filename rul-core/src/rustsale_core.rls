@@ -1,8 +1,12 @@
 # RustSale v4 Rul core: Phase-1 ABI smoke surface (issue #132, epic #131).
 #
 # CAP_NONE (0x0), Section 5d RLFX v1 C-ABI exports. Contract: ../abi/rustsale_core.h.
-# Everything here is real, linkable Rul; the CRM DB / conversation / AI-rule exports that #133 and
-# #134 add are declared (RESERVED) in the header and land in their own .rls modules.
+# Everything here is real, linkable Rul. The CRM DB / conversation exports that #133 adds are
+# declared (RESERVED) in the header and land in their own .rls modules; the #134 AI rules are
+# separate plugin images (ai_rules.rls), never exports of this library.
+#
+# Shipped library: it exports no trap probes (Alice M3, PR #137). The 70..76 probes live only in the
+# test-only rustsale_probe.rls.
 #
 # Region slots: 0 = caller input (buf_ro), 1 = caller output (buf_mut). Both are caller-owned and
 # bounded to BUF_MAX bytes (1,000,000 bytes, the Rul loop_bound ceiling); Rul never grows, frees or unmaps them.
@@ -13,10 +17,6 @@ const BUF_MAX = 1000000
 c_export 0 func=0 sym="rustsale_core_abi_version" params=none ret=i64
 c_export 1 func=1 sym="rustsale_core_ping" params=i64 ret=i64
 c_export 2 func=2 sym="rustsale_core_buf_echo" params=buf_ro(0),buf_mut(1) ret=i64
-c_export 3 func=3 sym="rustsale_probe_trap_div" params=i64,i64 ret=i64
-c_export 4 func=4 sym="rustsale_probe_trap_oob" params=buf_ro(0),i64 ret=i64
-c_export 5 func=5 sym="rustsale_probe_trap_cast" params=f64 ret=i64
-c_export 6 func=6 sym="rustsale_probe_trap_assert" params=f64 ret=f64
 
 proof 1 rule=loop_bound target=0 lo=0 hi=1000000 witness=0
 proof 2 rule=region_decl target=0 lo=0 hi=BUF_MAX witness=u8:plain
@@ -24,18 +24,10 @@ proof 3 rule=region_decl target=1 lo=0 hi=BUF_MAX witness=u8:plain
 proof 4 rule=func_sig target=0 lo=0 hi=0 witness=i64
 proof 5 rule=func_sig target=1 lo=1 hi=i64 witness=i64
 proof 6 rule=func_sig target=2 lo=0 hi=0 witness=i64
-proof 7 rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
-proof 8 rule=func_sig target=4 lo=1 hi=i64 witness=i64
-proof 9 rule=func_sig target=5 lo=1 hi=f64 witness=i64
-proof 10 rule=func_sig target=6 lo=1 hi=f64 witness=f64
 proof 12 rule=func_region_effect func=0 slot=none pre=owned post=owned
 proof 13 rule=func_region_effect func=1 slot=none pre=owned post=owned
 proof 14 rule=func_region_effect func=2 slot=0 pre=leased post=leased
 proof 15 rule=func_region_effect func=2 slot=1 pre=owned post=owned
-proof 16 rule=func_region_effect func=3 slot=none pre=owned post=owned
-proof 17 rule=func_region_effect func=4 slot=0 pre=leased post=leased
-proof 18 rule=func_region_effect func=5 slot=none pre=owned post=owned
-proof 19 rule=func_region_effect func=6 slot=none pre=owned post=owned
 
 # func 0: rustsale_core_abi_version() -> 1
 node $f0 = Func i64x1 a=0 b=0
@@ -79,31 +71,5 @@ node $f2_le = End i64x1 a=0 b=0
 node $f2_be = End i64x1 a=0 b=0
 node $f2_res = LocalGet i64x1 a=1 b=0
 node $f2_e = End i64x1 a=$f2_res b=1
-
-# func 3: rustsale_probe_trap_div(a, b) -> a / b ; b == 0 traps 72 (RUL_TRAP_INT_DIV_ERR)
-node $f3 = Func i64x1 a=3 b=0
-node $f3_a = LocalGet i64x1 a=0 b=0
-node $f3_b = LocalGet i64x1 a=1 b=0
-node $f3_q = Div i64x1 a=$f3_a b=$f3_b
-node $f3_e = End i64x1 a=$f3_q b=1
-
-# func 4: rustsale_probe_trap_oob(in, idx) -> in[idx] ; idx >= len traps 71 (RUL_TRAP_BOUNDS_OOB)
-node $f4 = Func i64x1 a=4 b=0
-node $f4_i = LocalGet i64x1 a=0 b=0
-node $f4_b = RegionLoad u8x1 a=0 b=$f4_i
-node $f4_w = Cast i64x1 a=$f4_b b=0
-node $f4_e = End i64x1 a=$f4_w b=1
-
-# func 5: rustsale_probe_trap_cast(x: f64) -> (i64) x ; NaN/out of range traps 73 (RUL_TRAP_CAST_ERR)
-node $f5 = Func i64x1 a=5 b=0
-node $f5_x = LocalGet f64x1 a=0 b=0
-node $f5_c = Cast i64x1 a=$f5_x b=0
-node $f5_e = End i64x1 a=$f5_c b=1
-
-# func 6: rustsale_probe_trap_assert(x: f64) -> x ; NaN/Inf traps 70 (RUL_TRAP_CONTRACT_FAILED)
-node $f6 = Func f64x1 a=6 b=0
-node $f6_x = LocalGet f64x1 a=0 b=0
-node $f6_a = AssertContract f64x1 a=$f6_x b=0
-node $f6_e = End f64x1 a=$f6_a b=1
 
 output $f0

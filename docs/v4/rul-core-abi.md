@@ -40,35 +40,57 @@ UTF-8 JSON. In and out buffers must not overlap.
 
 ## 2. Exports
 
-Implemented by #133 A1 (`librustsale_db`, a separate `cap FFI` library, see [`rul-core-db.md`](rul-core-db.md)):
+Each declaration in `rustsale_core.h` belongs to exactly one library (header sections in brackets):
+
+**`librustsale_db`** (#133 A1, `[DB LIBRARY]`, declared only under `RUSTSALE_ABI_DB_LIB`). A separate
+`cap FFI` library that owns SQLite, see [`rul-core-db.md`](rul-core-db.md):
 
 | Export | Signature | Purpose |
 |---|---|---|
 | `rustsale_db_exec` | `(req, out)` | `db.open`, `db.close`, `db.info` |
 | `rustsale_crm_exec` | `(req, out)` | `leads.*`, `util.lower`, `util.likePattern` |
 
-Implemented by #132 (built into `librustsale_core`, verified against the compiled library on every
-build):
+Each declaration in `rustsale_core.h` belongs to exactly one library (header sections in brackets):
+
+**`librustsale_core`** (#132, `[IMPLEMENTED]`, always declared). The shipped core exports these three
+and nothing else; `nm -D` on a fresh build lists exactly them.
 
 | Export | Signature | Purpose |
 |---|---|---|
 | `rustsale_core_abi_version` | `()` | `1` |
 | `rustsale_core_ping` | `(i64)` | `token*2+1` — liveness |
 | `rustsale_core_buf_echo` | `(in, out)` | copies `min(in,out)` bytes, returns the count |
-| `rustsale_probe_trap_div` | `(i64,i64)` | `b==0` → trap 72 |
-| `rustsale_probe_trap_oob` | `(in,i64)` | `idx>=len` → trap 71 |
-| `rustsale_probe_trap_cast` | `(f64)` | NaN / `1e300` → trap 73 |
-| `rustsale_probe_trap_assert` | `(f64)` | NaN / Inf → trap 70 |
-| `rustsale_probe_trap_stack` | `(i64)` | trap 75; lives in `librustsale_probe` (needs `cap DIVERGE`, test-only, never shipped) |
-| `rustsale_probe_trap_indirect` | `(i64)` | trap 76 (`CallIndirect` index outside the 1-entry call table); `librustsale_probe` |
-| `rustsale_probe_trap_region` | `(i64)` | trap 74 (region slot request larger than the 16-byte region); `librustsale_probe` |
 
-All seven traps 70..76 are forced from real exports (`rul-core/src/rustsale_probe.rls`, built by
-`scripts/v4/build-rul-core.sh`, never shipped). `all_seven_trap_statuses_are_forced_from_real_exports` asserts the
+**`librustsale_probe`** (test-only, never shipped, `#ifdef RUSTSALE_ABI_TEST_PROBES`). Source
+`rul-core/src/rustsale_probe.rls`; it declares `cap DIVERGE`, which the `CAP_NONE` core must not.
+
+| Export | Signature | Trap |
+|---|---|---|
+| `rustsale_probe_trap_assert` | `(f64)` | NaN / Inf → 70 |
+| `rustsale_probe_trap_oob` | `(in,i64)` | `idx>=len` → 71 |
+| `rustsale_probe_trap_div` | `(i64,i64)` | `b==0` → 72 |
+| `rustsale_probe_trap_cast` | `(f64)` | NaN / `1e300` → 73 |
+| `rustsale_probe_trap_region` | `(i64)` | region slot larger than the 16-byte region → 74 |
+| `rustsale_probe_trap_stack` | `(i64)` | unbounded recursion → 75 |
+| `rustsale_probe_trap_indirect` | `(i64)` | `CallIndirect` index outside the 1-entry table → 76 |
+
+Until #134-follow-up the four `CONTRACT/BOUNDS/DIV/CAST` probes were built into the core (Alice M3 on
+PR #137). They now live only in the probe library; `the_shipped_core_has_no_probe_exports` asserts that
+`ProbeLib::open(core)` fails on the first probe symbol and that the core image contains no
+`rustsale_probe_` string. `all_seven_trap_statuses_are_forced_from_real_exports` asserts the probe
 statuses are exactly `[70..=76]`.
 
-Reserved Phase 1 contract (declared in the header under `RUSTSALE_ABI_PHASE1_RESERVED`; **#133 and
-#134 implement them** and move each declaration into the implemented block in their own PR):
+**AI rule plugin images** (#134, `#ifdef RUSTSALE_ABI_AI_RULE_PLUGIN`). Exported by each hot-compiled
+`rul-core/src/ai_rules.rls` image, not by the core. Loaded by `abi_bridge::AiRulePlugin` (§3); details
+in [AI_RULE_PLUGINS.md](AI_RULE_PLUGINS.md).
+
+| Export | Signature | Result |
+|---|---|---|
+| `rul_ai_classify_intent` | `(const rul_slice_t *text)` | intent code (`i64`) |
+| `rul_ai_policy_decide` | `(lower, unaccented, ctx, f64 confidence, f64 min_confidence)` | policy decision (`i64`) |
+
+Reserved Phase 1 contract (declared under `RUSTSALE_ABI_PHASE1_RESERVED`; no library may export one;
+**#133 implements them** and moves each declaration into `[IMPLEMENTED]` in its own PR):
 
 | Owner | Export | Role |
 |---|---|---|
@@ -76,8 +98,9 @@ Reserved Phase 1 contract (declared in the header under `RUSTSALE_ABI_PHASE1_RES
 | #133 A2 | deals, categories, templates, campaigns, settings on `rustsale_crm_exec` | same dispatcher |
 | #133 | `rustsale_conv_normalize(raw, out)` | one raw channel event → unified message |
 | #133 | `rustsale_conv_filter(req, out)` | multi-channel filter → timeline page |
-| #134 | `rustsale_ai_rule_eval(req, out)` | evaluates the rule set for one lead |
-| #134 | `rul_ai_eval_rule(i64,i64)` | entry point of every hot-compiled `CAP_NONE` customer rule plugin library |
+
+The two former `#134` reservations (`rustsale_ai_rule_eval`, `rul_ai_eval_rule`) were replaced by the
+real plugin signatures above.
 
 State note for #133: the landing pad frees per-call scratch regions, so durable state lives in SQLite
 (WAL), not in Rul regions between calls.
@@ -92,7 +115,12 @@ native/                       NSH module crate  #![forbid(unsafe_code)]
                               signature pinned inside the crate. The generic symbol caller is private,
                               so no safe code can call an arbitrary pointer or symbol.
                               AbiResult::outcome() -> Value | Trap | AbiError
+    src/plugin.rs             AiRulePlugin: AI rule plugin image loader (ELF check, sealed memfd,
+                              private-dir fallback), typed classify_intent / policy_decide.
+                              `fault-fixtures` feature: FaultyPlugin / DivergePlugin (tests only)
     tests/rul_core.rs         end-to-end against the real .so
+rul-core/harness/             rustsale-rul-harness, `unsafe_code = "deny"`, no unsafe: compiles
+                              ai_rules.rls and loads the image through abi_bridge::AiRulePlugin
 ```
 
 **Closed typed surface (B1).** Outside `abi_bridge` the only way to reach the library is a typed method
@@ -101,6 +129,19 @@ names are resolved once at `open` and cannot be chosen by the caller, so a safe 
 UB or SIGSEGV from a `forbid(unsafe)` crate. `compile_fail` doctests pin the boundary (private caller,
 no raw `Library`, no arbitrary symbol). An export missing at load time is `BridgeError`, not UB;
 a library reporting another ABI version is `BridgeError::AbiVersion`.
+
+**AI rule plugin loader (#134 follow-up).** All `unsafe` of the plugin path lives in
+`abi_bridge/src/plugin.rs`; the harness only hands over the compiled bytes. `AiRulePlugin::load_image`
+first runs `check_image` (ELF64 little-endian, `ET_DYN`, host machine; no `PT_INTERP`, no `DT_NEEDED`,
+`DT_INIT`/`DT_FINI`/`*_ARRAY`/`DT_PREINIT_ARRAY`; the dynamic table must lie inside the image and end in
+`DT_NULL`), so no code runs at `dlopen`. The bytes then go into a `memfd` named `rul-plugin`, sealed
+`WRITE|GROW|SHRINK|SEAL`, and are opened through `/proc/self/fd/N`. The memfd stays open in the plugin
+value until it drops; field order closes the library (`dlclose`) before the descriptor. If `memfd`
+fails the loader falls back to a fresh `mkdtemp` directory (`0700`), a random 24-hex file name created
+`O_EXCL|O_NOFOLLOW` with mode `0600`, and removes the file right after `dlopen`. Both failures together
+are `BridgeError::Image`; non-Linux hosts get `BridgeError::UnsupportedHost`. The two symbols are
+resolved at load (`BridgeError::Symbol` if one is missing); there is no generic caller, and a
+`compile_fail` doctest pins that.
 
 **Load policy (M1).** Release builds load only `librustsale_core` packaged beside the executable; the
 path argument / `RUSTSALE_RUL_CORE_LIB` override works only in debug builds or with `RUSTSALE_DEMO=1`.
@@ -111,7 +152,10 @@ Every `unsafe` block has a `// SAFETY:` comment (clippy `undocumented_unsafe_blo
 `unwrap`/`expect`/`panic`/indexing are denied. `abi_bridge` has no dependencies.
 
 NSH exports (TSX, `rustsale/native`): `RulCore.load(path?)`, `RulCore.ping(token)`,
-`RulCore.selfTest()`. `RulCore.load` falls back to `RUSTSALE_RUL_CORE_LIB`.
+`RulCore.selfTest()`. `RulCore.load` falls back to `RUSTSALE_RUL_CORE_LIB`. `selfTest` forces all seven
+traps 70..76 and therefore needs the probe library: `RUSTSALE_RUL_PROBE_LIB`, or
+`librustsale_probe.<ext>` beside the loaded core. Like the path override it works only in debug builds
+or with `RUSTSALE_DEMO=1`; a release build answers `unavailable`.
 Error codes: `rul_trap` (a trap, isolated), `invalid_request` (ABI argument error, bad number),
 `unavailable` (not loaded, cannot open, wrong version).
 
@@ -124,8 +168,16 @@ scripts/v4/build-rul-core.sh /some/dir  # explicit output dir
 
 It runs `rul check --shared`, `rul link --shared <stdlib modules> rul-core/src/rustsale_core.rls`,
 `rul build --shared … --header …`, builds the test-only probe and `librustsale_db` (`rul link --shared json_tape.rls db.rls`), then runs
-`scripts/v4/check-abi-header.py`, which **fails the build** when a compiled export is missing from
-`rustsale_core.h` or has another signature. Output goes outside the repo
+`scripts/v4/check-abi-header.py core=… probe=… ai-plugin=… db=…` (it also builds `ai_rules.rls` for this
+check). The check runs **in both directions** (Alice M2) and fails the build when:
+
+- a compiled export is missing from `rustsale_core.h`, has another signature, or sits in another
+  library's section;
+- a declaration in a library's section is not exported by that library;
+- any library exports a `RESERVED` declaration;
+- a generated header for one of the sections was not given.
+
+`check-abi-header.py --self-test` runs thirteen negative and positive cases of the checker itself. Output goes outside the repo
 (`${XDG_CACHE_HOME:-~/.cache}/rustsale-v4/rul-core`); the script refuses a path inside the repo.
 Env: `RUL_BIN`, `RUL_STDLIB_DIR` (default `/home/arch/Project/rul/stdlib`), `RUL_TARGET`
 (`x86_64|aarch64|aarch64-macos|x86_64-windows`; sets `.so`/`.dylib`/`.dll`). New stdlib modules are
@@ -135,8 +187,11 @@ added to `stdlib_modules=()` in the script.
 
 ```bash
 lib=$(scripts/v4/build-rul-core.sh)
-# abi_bridge: loads the real library, calls Rul, forces traps 70..76 (probe library included)
-RUSTSALE_RUL_CORE_LIB=$lib heavy-job … cargo test --manifest-path native/abi_bridge/Cargo.toml -- --nocapture
+# abi_bridge: loads the real library, calls Rul, forces traps 70..76 from the probe library beside it,
+# stages AI rule plugin images. `fault-fixtures` adds the trap fixtures the harness tests use.
+RUSTSALE_RUL_CORE_LIB=$lib heavy-job … cargo test --manifest-path native/abi_bridge/Cargo.toml --features fault-fixtures -- --nocapture
+# AI rule harness: parity with v3, trap isolation through AiRulePlugin
+heavy-job … cargo test --manifest-path rul-core/harness/Cargo.toml
 # native module + NSH
 RUSTSALE_RUL_CORE_LIB=$lib RUSTSALE_DEMO=1 heavy-job … cargo test --manifest-path native/Cargo.toml
 ```
@@ -153,7 +208,7 @@ purpose. No test is `#[ignore]`d.
 Rul `1.2.0` (release tarball, sha256-pinned) and runs `scripts/v4/build-rul-core.sh`, exporting
 `RUSTSALE_RUL_CORE_LIB`. The `native` and `native-tests` jobs use it, so the Rul-dependent tests run in
 CI. `abi_bridge` is a path dependency and not a workspace member, so CI runs `cargo fmt/clippy/test -p
-abi_bridge` explicitly. The workflow also runs on PRs into `v4/main`.
+abi_bridge` explicitly, with and without `--features fault-fixtures`. The workflow also runs on PRs into `v4/main`.
 
 ## 6. Data isolation
 

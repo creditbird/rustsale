@@ -112,10 +112,12 @@ jobs:
         run: cargo fmt -p abi_bridge --check
       - name: cargo clippy (native + abi_bridge)
         working-directory: native
-        run: cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
-      - name: "cargo test (abi_bridge - real Rul calls, traps 70..76, compile_fail doctests)"
+        run: |
+          cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
+          cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
+      - name: "cargo test (abi_bridge - real Rul calls, traps 70..76 from the probe lib, AI rule plugin loader, compile_fail doctests)"
         working-directory: native
-        run: cargo test -p abi_bridge -- --nocapture
+        run: cargo test -p abi_bridge --features fault-fixtures -- --nocapture
       - name: cargo test (native)
         working-directory: native
         run: cargo test

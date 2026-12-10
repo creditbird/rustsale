@@ -15,7 +15,8 @@ test("deliberate Rul traps return 70..76 and the host keeps running", async () =
     traps: { probe: string; status: number }[];
     aliveAfterTraps: boolean;
   };
-  expect(report.traps.length).toBe(4);
+  expect(report.traps.length).toBe(7);
+  expect(report.traps.map((t) => t.status).sort((a, b) => a - b)).toEqual([70, 71, 72, 73, 74, 75, 76]);
   for (const trap of report.traps) {
     expect(trap.status).toBeGreaterThanOrEqual(70);
     expect(trap.status).toBeLessThanOrEqual(76);

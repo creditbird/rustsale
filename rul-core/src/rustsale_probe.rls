@@ -1,7 +1,12 @@
 # RustSale v4 test-only trap probe (issues #132, #137). NOT shipped with the app.
 #
-# Needs `cap DIVERGE` (unbounded recursion), which the CAP_NONE core must never declare, so the
-# traps the core cannot raise on purpose live in this separate library:
+# Every 70..76 trap probe lives here, never in the shipped core (Alice M3, PR #137):
+#   rustsale_probe_trap_assert(x)    -> 70 (AssertContract on NaN/Inf)
+#   rustsale_probe_trap_oob(in, i)   -> 71 (RegionLoad past the caller's buffer)
+#   rustsale_probe_trap_div(a, b)    -> 72 (integer division by zero)
+#   rustsale_probe_trap_cast(x)      -> 73 (f64 -> i64 cast of NaN / out of range)
+# The next three also need `cap DIVERGE` (unbounded recursion), which the CAP_NONE core must
+# never declare:
 #   rustsale_probe_trap_stack(n)     -> 75 (unbounded recursion exceeds MAX_CALL_DEPTH)
 #   rustsale_probe_trap_indirect(i)  -> 76 (CallIndirect index outside the one-entry table 0)
 #   rustsale_probe_trap_region(n)    -> 74 (RegionGrow beyond the 16-byte slot, or by a negative n)
@@ -12,6 +17,10 @@ cap DIVERGE
 c_export 0 func=0 sym="rustsale_probe_trap_stack" params=i64 ret=i64
 c_export 1 func=2 sym="rustsale_probe_trap_indirect" params=i64 ret=i64
 c_export 2 func=3 sym="rustsale_probe_trap_region" params=i64 ret=i64
+c_export 3 func=4 sym="rustsale_probe_trap_div" params=i64,i64 ret=i64
+c_export 4 func=5 sym="rustsale_probe_trap_oob" params=buf_ro(1),i64 ret=i64
+c_export 5 func=6 sym="rustsale_probe_trap_cast" params=f64 ret=i64
+c_export 6 func=7 sym="rustsale_probe_trap_assert" params=f64 ret=f64
 
 proof 1 rule=func_sig target=0 lo=1 hi=i64 witness=i64
 proof 2 rule=func_region_effect func=0 slot=none pre=owned post=owned
@@ -22,6 +31,15 @@ proof 6 rule=func_sig target=3 lo=1 hi=i64 witness=i64
 proof 7 rule=func_region_effect func=1 slot=none pre=owned post=owned
 proof 8 rule=func_region_effect func=2 slot=none pre=owned post=owned
 proof 9 rule=func_region_effect func=3 slot=0 pre=owned post=owned
+proof 10 rule=region_decl target=1 lo=0 hi=1000000 witness=u8:plain
+proof 11 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 12 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=6 lo=1 hi=f64 witness=i64
+proof 14 rule=func_sig target=7 lo=1 hi=f64 witness=f64
+proof 15 rule=func_region_effect func=4 slot=none pre=owned post=owned
+proof 16 rule=func_region_effect func=5 slot=1 pre=leased post=leased
+proof 17 rule=func_region_effect func=6 slot=none pre=owned post=owned
+proof 18 rule=func_region_effect func=7 slot=none pre=owned post=owned
 
 call_table 0 funcs=1
 
@@ -50,4 +68,31 @@ node $f3 = Func i64x1 a=3 b=0
 node $f3_n = LocalGet i64x1 a=0 b=0
 node $f3_g = RegionGrow i64x1 a=0 b=$f3_n
 node $f3_e = End i64x1 a=$f3_g b=1
+
+# f4: rustsale_probe_trap_div(a, b) -> a / b ; b == 0 traps 72 (RUL_TRAP_INT_DIV_ERR)
+node $f4 = Func i64x1 a=4 b=0
+node $f4_a = LocalGet i64x1 a=0 b=0
+node $f4_b = LocalGet i64x1 a=1 b=0
+node $f4_q = Div i64x1 a=$f4_a b=$f4_b
+node $f4_e = End i64x1 a=$f4_q b=1
+
+# f5: rustsale_probe_trap_oob(in, idx) -> in[idx] ; idx >= len traps 71 (RUL_TRAP_BOUNDS_OOB)
+node $f5 = Func i64x1 a=5 b=0
+node $f5_i = LocalGet i64x1 a=0 b=0
+node $f5_b = RegionLoad u8x1 a=1 b=$f5_i
+node $f5_w = Cast i64x1 a=$f5_b b=0
+node $f5_e = End i64x1 a=$f5_w b=1
+
+# f6: rustsale_probe_trap_cast(x: f64) -> (i64) x ; NaN/out of range traps 73 (RUL_TRAP_CAST_ERR)
+node $f6 = Func i64x1 a=6 b=0
+node $f6_x = LocalGet f64x1 a=0 b=0
+node $f6_c = Cast i64x1 a=$f6_x b=0
+node $f6_e = End i64x1 a=$f6_c b=1
+
+# f7: rustsale_probe_trap_assert(x: f64) -> x ; NaN/Inf traps 70 (RUL_TRAP_CONTRACT_FAILED)
+node $f7 = Func f64x1 a=7 b=0
+node $f7_x = LocalGet f64x1 a=0 b=0
+node $f7_a = AssertContract f64x1 a=$f7_x b=0
+node $f7_e = End f64x1 a=$f7_a b=1
+
 output $f0
