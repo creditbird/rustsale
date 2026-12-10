@@ -662,11 +662,12 @@ test("RS-V4 #151: a flagged invalid_utf8 message does not block opening the thre
   await app.waitFor("id:msg-bubble-9512", { timeout: 6000 });
   await app.waitFor("id:msg-bubble-9513", { timeout: 6000 });
 
-  expect(hasText(app, "Tin hợp lệ trước")).toBe(true);
-  expect(hasText(app, "Tin hợp lệ sau")).toBe(true);
-  expect(hasText(app, "Tin nhắn có ký tự lỗi mã hóa")).toBe(true);
+  const has = (needle: string) => app.texts().some((t) => t.includes(needle));
+  expect(has("Tin hợp lệ trước")).toBe(true);
+  expect(has("Tin hợp lệ sau")).toBe(true);
+  expect(has("Tin nhắn có ký tự lỗi mã hóa")).toBe(true);
   expect(app.shows("id:msg-invalid-utf8-9512")).toBe(true);
   expect(app.shows("id:msg-invalid-utf8-9511")).toBe(false);
   expect(app.shows("id:msg-invalid-utf8-9513")).toBe(false);
-  expect(hasText(app, "Chưa tải được tin nhắn")).toBe(false);
+  expect(has("Chưa tải được tin nhắn")).toBe(false);
 });
