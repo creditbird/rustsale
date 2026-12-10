@@ -1,0 +1,53 @@
+# RustSale v4 test-only trap probe (issues #132, #137). NOT shipped with the app.
+#
+# Needs `cap DIVERGE` (unbounded recursion), which the CAP_NONE core must never declare, so the
+# traps the core cannot raise on purpose live in this separate library:
+#   rustsale_probe_trap_stack(n)     -> 75 (unbounded recursion exceeds MAX_CALL_DEPTH)
+#   rustsale_probe_trap_indirect(i)  -> 76 (CallIndirect index outside the one-entry table 0)
+#   rustsale_probe_trap_region(n)    -> 74 (RegionGrow beyond the 16-byte slot, or by a negative n)
+# They exist so the smoke tests can prove that each of these traps returns a status instead of
+# killing the host. (The 74/76 shape follows the QA probe from the review of PR #137.)
+cap DIVERGE
+
+c_export 0 func=0 sym="rustsale_probe_trap_stack" params=i64 ret=i64
+c_export 1 func=2 sym="rustsale_probe_trap_indirect" params=i64 ret=i64
+c_export 2 func=3 sym="rustsale_probe_trap_region" params=i64 ret=i64
+
+proof 1 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 2 rule=func_region_effect func=0 slot=none pre=owned post=owned
+proof 3 rule=region_decl target=0 lo=0 hi=16 witness=i64:plain
+proof 4 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 5 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 6 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 7 rule=func_region_effect func=1 slot=none pre=owned post=owned
+proof 8 rule=func_region_effect func=2 slot=none pre=owned post=owned
+proof 9 rule=func_region_effect func=3 slot=0 pre=owned post=owned
+
+call_table 0 funcs=1
+
+# f0: rustsale_probe_trap_stack(n) -> unbounded recursion; exceeds MAX_CALL_DEPTH, traps 75
+node $f0 = Func i64x1 a=0 b=0
+node $f0_n = LocalGet i64x1 a=0 b=0
+node $f0_one = ConstI64 i64x1 const_i64=1
+node $f0_n1 = Add i64x1 a=$f0_n b=$f0_one
+node $f0_c = Call i64x1 a=0 b=$f0_n1 c=none
+node $f0_e = End i64x1 a=$f0_c b=1
+
+# f1: identity, the only entry of call table 0
+node $f1 = Func i64x1 a=1 b=0
+node $f1_x = LocalGet i64x1 a=0 b=0
+node $f1_e = End i64x1 a=$f1_x b=1
+
+# f2: rustsale_probe_trap_indirect(i) -> CallIndirect through table 0; i != 0 traps 76
+node $f2 = Func i64x1 a=2 b=0
+node $f2_i = LocalGet i64x1 a=0 b=0
+node $f2_c7 = ConstI64 i64x1 const_i64=7
+node $f2_ans = CallIndirect i64x1 table=0 idx=$f2_i b=$f2_c7 c=none
+node $f2_e = End i64x1 a=$f2_ans b=1
+
+# f3: rustsale_probe_trap_region(n) -> RegionGrow slot 0 (hi=16) by n; n > 16 or n < 0 traps 74
+node $f3 = Func i64x1 a=3 b=0
+node $f3_n = LocalGet i64x1 a=0 b=0
+node $f3_g = RegionGrow i64x1 a=0 b=$f3_n
+node $f3_e = End i64x1 a=$f3_g b=1
+output $f0

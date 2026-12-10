@@ -42,7 +42,7 @@
 
 ## 2. State & Isolation Rules
 
-1. **Isolated Local Data Path:** During development and QA, `RustSale_v4` MUST use an isolated local app data directory (`rustsale-v4`) so it never mutates or locks the live `RustSale_v3` SQLite database.
+1. **Isolated Local Data Path:** During development and QA, `RustSale_v4` MUST use an isolated local app data directory (`rustsale-v4`) so it never mutates or locks the live `RustSale_v3` SQLite database. The NSH app id is `com.rustsale.crm.v4` and `nsh.json` sets `"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`, so NSH `Storage`, the webview profile and the license/keyring session are separate from the v3 prod app (`com.rustsale.crm.v3`). A test pins this.
 2. **Boundary State Model (`Section 5d RLFX`):**
    - Synchronous commands (CRUD, search, multi-channel filter, `CAP_NONE` AI rule execution) execute via direct C-ABI calls with durable state in SQLite WAL or caller-owned `CallerBufMut` buffers.
    - Long-lived connections (Zalo WebSocket, CDP Scraper, Facebook/Campaign schedulers) run inside a dedicated Rul background worker engine (`TaskSpawn` + `epoll`/`kqueue`/`WSAPoll`) communicating with the NSH host via ring buffer / local IPC.
@@ -52,6 +52,7 @@
    - Stdlib: `/home/arch/Project/rul/stdlib/{slab,json_tape,http_client,ws_frame,tls,sqlite,vec,string,hashmap,io}.rls`
    - Spec & ISA Card: `/home/arch/Project/rul/docs/rul_v1_1_v1_2_rfc.md`, `/home/arch/Project/rul/docs/rul_isa_card_v1.md`
    - Reference Desktop Host & `abi_bridge`: `/home/arch/Project/rul/examples/desktop_host/`
+5. **ABI contract, bridge and build:** [`rul-core-abi.md`](rul-core-abi.md) (header `rul-core/abi/rustsale_core.h`, `native/abi_bridge`, `scripts/v4/build-rul-core.sh`).
 
 ## 3. Phased Strangler-Fig Migration Plan
 

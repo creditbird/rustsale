@@ -9,13 +9,14 @@ type Row = Record<string, any>;
 const page = (value: unknown) => value as Page;
 const row = (value: unknown) => value as Row;
 
-const dir = `/tmp/rustsale-v3-nsh-test-${Date.now()}`;
+const dir = `/tmp/rustsale-v4-nsh-test-${Date.now()}`;
 
-test("the core starts on a v3 folder and refuses the live one", async () => {
+test("the core starts on a v4 folder and refuses the v2 and v3 ones", async () => {
   await expect(Host.start("/home/x/.local/share/com.rustsale.crm")).rejects.toThrow();
+  await expect(Host.start("/home/x/.local/share/com.rustsale.crm.v3-dev")).rejects.toThrow();
   const info = await Host.start(dir);
   expect(info.dataDir).toBe(dir);
-  expect(info.localApiPort).toBe(8797);
+  expect(info.localApiPort).toBe(8807);
   const again = await Host.start(dir);
   expect(again.dataDir).toBe(dir);
 });
