@@ -694,3 +694,26 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
 
     Ok(cases)
 }
+
+/// Writes the schema `init_db` leaves behind: every `sqlite_master` statement in creation order,
+/// each one followed by a `-- @@` separator line (`rul-core/conversations` embeds it as `db.rls`).
+/// Returns the number of statements written.
+pub fn dump_ddl(path: &std::path::Path) -> Result<usize, FixtureError> {
+    let (_temp_db, conn) = TempCoreDb::new()?;
+    let mut stmt = conn.prepare(
+        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut out = String::new();
+    let mut count = 0usize;
+    for row in rows {
+        out.push_str(&row?);
+        out.push_str("\n-- @@\n");
+        count += 1;
+    }
+    std::fs::write(path, out).map_err(|source| FixtureError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(count)
+}

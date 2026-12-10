@@ -129,6 +129,42 @@ pub struct Module {
     data: Vec<u8>,
     strings: HashMap<Vec<u8>, Cd>,
     loop_bounds: Vec<i64>,
+    cap: String,
+    ffis: Vec<FfiDecl>,
+    proof_base: usize,
+}
+
+/// One `ffi N lib= sym= params= ret=` declaration (RLFF import of a C function).
+#[derive(Debug, Clone)]
+struct FfiDecl {
+    lib: &'static str,
+    sym: &'static str,
+    params: &'static str,
+}
+
+/// Index of a declared FFI function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ffi(pub u32);
+
+/// How an `FfiBuf` window is passed to C.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ptr {
+    /// `const void*`, needs a lease on a `u8` slot.
+    Ro,
+    /// NUL-terminated string, needs a lease and a trailing 0 byte inside the window.
+    Nul,
+    /// Writable pointer, the slot must be owned and not leased.
+    Mut,
+}
+
+impl Ptr {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ro => "ptr_ro",
+            Self::Nul => "ptr_nul",
+            Self::Mut => "ptr_mut",
+        }
+    }
 }
 
 /// Errors from building or rendering a module.
@@ -161,6 +197,23 @@ impl Module {
         Self::default()
     }
 
+    /// Sets the module capability ceiling (`cap <text>`, default `NONE`).
+    pub fn cap(&mut self, cap: &str) {
+        self.cap = cap.to_string();
+    }
+
+    /// Reserves `proof 1` (the literal index every `CallArg` carries) so loop bounds start at 2.
+    pub fn reserve_proof_one(&mut self) {
+        self.proof_base = 1;
+    }
+
+    /// Declares a C function (`ffi N lib=\"..\" sym=\"..\" params=.. ret=i64`).
+    pub fn ffi(&mut self, lib: &'static str, sym: &'static str, params: &'static str) -> Ffi {
+        let id = Ffi(u32::try_from(self.ffis.len()).unwrap_or(u32::MAX));
+        self.ffis.push(FfiDecl { lib, sym, params });
+        id
+    }
+
     /// Adds a `#` comment line to the file header.
     pub fn header(&mut self, line: &str) {
         self.header.push(line.to_string());
@@ -187,10 +240,10 @@ impl Module {
 
     fn loop_proof(&mut self, bound: i64) -> usize {
         if let Some(i) = self.loop_bounds.iter().position(|b| *b == bound) {
-            return i + 1;
+            return i + 1 + self.proof_base;
         }
         self.loop_bounds.push(bound);
-        self.loop_bounds.len()
+        self.loop_bounds.len() + self.proof_base
     }
 
     /// Declares a function imported from a library module.
@@ -343,7 +396,8 @@ impl Module {
                 let _ = writeln!(out, "# {h}");
             }
         }
-        out.push_str("cap NONE\n\n");
+        let cap = if self.cap.is_empty() { "NONE" } else { &self.cap };
+        let _ = write!(out, "cap {cap}\n\n");
         for r in &self.regions {
             if let Some(sym) = r.import {
                 let _ = writeln!(out, "import region {sym} {}", r.slot);
@@ -360,6 +414,13 @@ impl Module {
             }
         }
         out.push('\n');
+        for (i, d) in self.ffis.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "ffi {i} lib=\"{}\" sym=\"{}\" params={} ret=i64",
+                d.lib, d.sym, d.params
+            );
+        }
         for (k, e) in self.c_exports.iter().enumerate() {
             let _ = writeln!(
                 out,
@@ -370,7 +431,23 @@ impl Module {
         out.push('\n');
         // Node-referenced proofs first (loop bounds), so `proof=<k>` indices stay small and
         // stable; then declarations, which are referenced by target, not by index.
-        let mut k = 0usize;
+        let mut k = self.proof_base;
+        // `CallArg proof=1` (FfiCall args 4..6) refers to the first `proof` line by position, so
+        // with `proof_base == 1` the first region declaration goes first (declarations are matched
+        // by target, not position; a repeated declaration is rejected by the verifier).
+        let skip_regions = usize::from(self.proof_base == 1 && !self.regions.is_empty());
+        if skip_regions == 1 {
+            if let Some(r) = self.regions.first() {
+                let _ = writeln!(
+                    out,
+                    "proof 1 rule=region_decl target={} lo={} hi={} witness={}:plain",
+                    r.slot,
+                    r.lo,
+                    r.hi,
+                    r.elem.name()
+                );
+            }
+        }
         for b in &self.loop_bounds {
             k += 1;
             let _ = writeln!(
@@ -378,7 +455,7 @@ impl Module {
                 "proof {k} rule=loop_bound target=0 lo=0 hi={b} witness=0"
             );
         }
-        for r in &self.regions {
+        for r in self.regions.iter().skip(skip_regions) {
             k += 1;
             let kind = "plain";
             let _ = writeln!(
@@ -812,6 +889,64 @@ impl Fb<'_> {
         Ok(V(
             self.node(&format!("Call i64x1 a={} b={a0} c={a1}", fid.0))
         ))
+    }
+
+    /// `RegionLease` on a `u8` slot (before `FfiBuf` `ptr_ro` / `ptr_nul`).
+    pub fn lease(&mut self, slot: u8) {
+        self.slots.insert(slot);
+        self.node(&format!("RegionLease u8x1 a={slot} b=0"));
+    }
+    /// `RegionEndLease` (after the `FfiCall`).
+    pub fn end_lease(&mut self, slot: u8) {
+        self.slots.insert(slot);
+        self.node(&format!("RegionEndLease u8x1 a={slot} b=0"));
+    }
+    /// `FfiBuf`: a `[off, off+len)` window of `slot` passed to C as a pointer.
+    pub fn ffi_buf(&mut self, slot: u8, kind: Ptr, off: V, len: V) -> V {
+        self.slots.insert(slot);
+        let s = format!(
+            "FfiBuf i64x1 a={slot} b={} c={} d={}",
+            kind.name(),
+            self.r(off),
+            self.r(len)
+        );
+        V(self.node(&s))
+    }
+    /// A C `NULL` pointer argument (`off=-1 len=0` over `slot`).
+    pub fn ffi_null(&mut self, slot: u8, kind: Ptr) -> V {
+        let off = self.c(-1);
+        let len = self.c(0);
+        self.ffi_buf(slot, kind, off, len)
+    }
+    /// `FfiCall` with 0..=6 arguments (arguments 4..6 go through a leading `CallArg proof=1`).
+    ///
+    /// # Errors
+    /// [`IrError::Arity`] for more than 6 arguments.
+    pub fn ffi_call(&mut self, id: Ffi, args: &[V]) -> Result<V, IrError> {
+        if args.len() > 6 {
+            return Err(IrError::Arity(self.name.clone(), args.len()));
+        }
+        let a = |f: &Self, i: usize| {
+            args.get(i)
+                .map_or_else(|| "none".to_string(), |v| f.r(*v))
+        };
+        if args.len() > 3 {
+            let line = format!(
+                "CallArg i64x1 proof=1 a={} b={} c={}",
+                a(self, 3),
+                a(self, 4),
+                a(self, 5)
+            );
+            self.node(&line);
+        }
+        let line = format!(
+            "FfiCall i64x1 a={} b={} c={} d={}",
+            id.0,
+            a(self, 0),
+            a(self, 1),
+            a(self, 2)
+        );
+        Ok(V(self.node(&line)))
     }
 
     /// Returns from the function.

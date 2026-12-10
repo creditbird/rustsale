@@ -8,6 +8,7 @@
 //! * [`plugin`] — links the module with the Rul stdlib `json_tape`, AOT-compiles it to an
 //!   `ET_DYN` image and calls its C-ABI exports (used by the parity tests).
 
+pub mod db;
 pub mod gen;
 pub mod ir;
 pub mod ops;
