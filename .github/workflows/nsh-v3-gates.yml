@@ -68,6 +68,15 @@ jobs:
           cargo fmt -p rustsale-rul-conversations --check
           cargo clippy -p rustsale-rul-conversations --all-targets -- -D warnings
           cargo test -p rustsale-rul-conversations -- --nocapture
+      # RS-V4 #134: CAP_NONE AI rule plugin (rul-core/src/ai_rules.rls) — v3 parity, trap
+      # isolation 70..76, generated tables in sync, AOT p50/p99 < 1 ms.
+      - name: rul-core harness (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-rul-harness --check
+          cargo clippy -p rustsale-rul-harness --all-targets -- -D warnings
+          cargo test -p rustsale-rul-harness -- --nocapture
+      - name: rul-core AI rule AOT benchmark (release)
+        run: cargo run --release -p rustsale-rul-harness --bin aot_bench 1000 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---- native: the NSH native module (own workspace under native/) ----
   native:

@@ -1,0 +1,19 @@
+# RS-V4 #134 test fixture: a CAP_NONE rule with a `Loop` but no `loop_bound` proof.
+# The Rul verifier must reject it before any code is generated (guaranteed termination).
+cap NONE
+
+c_export 0 func=0 sym="rul_rule_spin" params=i64 ret=i64
+
+proof 1 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 2 rule=func_region_effect func=0 slot=none pre=owned post=owned
+
+node $f0 = Func i64x1 a=0 b=0
+node $f0_x = LocalGet i64x1 a=0 b=0
+node $f0_blk = Block i64x1 a=0 b=0
+node $f0_lp = Loop i64x1 a=0 b=0
+node $f0_cont = Br i64x1 a=0 b=0
+node $f0_el = End i64x1 a=0 b=0
+node $f0_eb = End i64x1 a=0 b=0
+node $f0_end = End i64x1 a=$f0_x b=1
+
+output $f0

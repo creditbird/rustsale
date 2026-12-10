@@ -3637,6 +3637,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustsale-rul-harness"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libloading",
+ "rul",
+ "rustsale-core",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
