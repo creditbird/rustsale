@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_05_settings_currency_and_language",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::commands::get_currency_settings_internal",
+    "rustsale_core::commands::update_currency_settings_internal",
+    "rustsale_core::commands::get_language_setting_internal",
+    "rustsale_core::commands::update_language_setting_internal"
+  ],
+  "description": "Currency settings (defaults VND/25400, USD update, invalid currency/rate errors) and UI language settings (default vi, en/VI/empty normalization, invalid language error).",
+  "input": {
+    "currencyUpdate": {
+      "baseCurrency": "usd",
+      "exchangeRate": 25500.5
+    },
+    "invalidCurrencyUpdates": [
+      {
+        "baseCurrency": "JPY",
+        "exchangeRate": 25400.0
+      },
+      {
+        "baseCurrency": "VND",
+        "exchangeRate": 0.0
+      },
+      {
+        "baseCurrency": "VND",
+        "exchangeRate": -100.0
+      }
+    ],
+    "languageUpdates": [
+      "en",
+      "  VI  ",
+      "",
+      "fr"
+    ]
+  },
+  "expected": {
+    "defaultCurrency": {
+      "base_currency": "VND",
+      "exchange_rate": 25400.0
+    },
+    "defaultLanguage": "vi",
+    "invalidCurrencyError": "Invalid currency 'JPY': RustSale CRM currently only supports 'VND' and 'USD'",
+    "invalidLanguageError": "Invalid language 'fr': RustSale CRM supports 'vi' and 'en'",
+    "negativeRateError": "Exchange rate must be a positive number",
+    "readbackCurrency": {
+      "base_currency": "USD",
+      "exchange_rate": 25500.5
+    },
+    "readbackEn": "en",
+    "updatedCurrency": {
+      "base_currency": "USD",
+      "exchange_rate": 25500.5
+    },
+    "updatedEmptyDefault": "vi",
+    "updatedEn": "en",
+    "updatedViUpper": "vi",
+    "zeroRateError": "Exchange rate must be a positive number"
+  }
+}

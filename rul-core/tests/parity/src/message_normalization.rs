@@ -1,7 +1,7 @@
 //! Suite 2: Multi-channel message, phone, JID, attachment, reaction, and
 //! timestamp normalization against `crates/rustsale-core`.
 
-use crate::{is_valid_rfc3339, FixtureCase, FixtureError, TempCoreDb, FIXTURE_SCHEMA_VERSION};
+use crate::{is_rfc3339_utc_z, FixtureCase, FixtureError, TempCoreDb, FIXTURE_SCHEMA_VERSION};
 use rustsale_core::commands::{is_valid_zalo_lead_target, is_vn_mobile, normalize_phone_digits};
 use rustsale_core::conversation::facebook::client::{
     FacebookAttachmentNode, FacebookAttachmentsContainer, FacebookConversationThread,
@@ -127,7 +127,7 @@ fn normalized_message_snapshot(msg: &NormalizedMessage) -> Value {
         "reply": reply,
         "mentions": mentions,
         "providerTimestamp": msg.provider_timestamp,
-        "ingestedAtIsValidRfc3339": is_valid_rfc3339(&msg.ingested_at),
+        "ingestedAtIsRfc3339Utc": is_rfc3339_utc_z(&msg.ingested_at),
         "status": msg.status.as_str(),
     })
 }
@@ -752,7 +752,7 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
                 let ts = WhatsAppNormalizer::normalize_iso_timestamp(*raw);
                 json!({
                     "input": raw,
-                    "fallsBackToValidUtcRfc3339": is_valid_rfc3339(&ts) && ts.ends_with('Z'),
+                    "normalizedIsRfc3339Utc": is_rfc3339_utc_z(&ts),
                 })
             })
             .collect();
@@ -914,7 +914,7 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
             }),
             expected: json!({
                 "timestamps": ts_results,
-                "emptyTimestampFallsBackToValidUtc": is_valid_rfc3339(&empty_ts) && empty_ts.ends_with('Z'),
+                "emptyTimestampIsRfc3339Utc": is_rfc3339_utc_z(&empty_ts),
                 "attachments": att_results,
             }),
         });
@@ -1182,6 +1182,181 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
             expected: json!({
                 "mimeResults": mime_results,
                 "reactionResults": reaction_results,
+            }),
+        });
+    }
+
+    // 21: VN phone variants (+84 / 0xx / 84xx) resolving to the same customer + group JID lookup
+    {
+        let (_temp_db, conn) = TempCoreDb::new()?;
+        conn.execute_batch(
+            "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency) VALUES
+                (11, 'Nguyễn Văn Hùng', 'Công ty Hùng Thịnh', 'new', 0.0, '2026-09-01T00:00:00Z', 'Sales', '', '0912345678', 'VND'),
+                (12, 'Trần Thị Mỹ Duyên', 'Mỹ Phẩm Duyên', 'new', 0.0, '2026-09-01T00:00:00Z', 'Sales', '', '+84 987 654 321', 'VND'),
+                (13, 'Lê Minh Khôi', 'Khôi Nguyên Tech', 'new', 0.0, '2026-09-01T00:00:00Z', 'Sales', '', '84905111222', 'VND');",
+        )?;
+        let phone_queries = [
+            "0912345678",
+            "+84912345678",
+            "+84 912 345 678",
+            "84912345678",
+            "0084912345678",
+            "84912345678@s.whatsapp.net",
+            "0987654321",
+            "+84987654321",
+            "84987654321",
+            "0905111222",
+            "+84905111222",
+            "84905111222",
+            "120363042345678901@g.us",
+            "84912345678-1620000000@g.us",
+            "123456789012345@lid",
+        ];
+        let mut results = Vec::new();
+        for q in phone_queries {
+            let resolved = WhatsAppNormalizer::resolve_lead_by_phone(&conn, q)
+                .map_err(|e| FixtureError::Core(e.to_string()))?;
+            results.push(json!({
+                "query": q,
+                "isGroupJid": is_group_jid(q),
+                "digits": normalize_phone_digits(q),
+                "e164": normalize_e164(q, Some("84")),
+                "resolvedLeadId": resolved,
+            }));
+        }
+        cases.push(FixtureCase {
+            schema_version: FIXTURE_SCHEMA_VERSION,
+            id: "message_norm_21_phone_variants_same_lead_and_group_jid".to_string(),
+            suite: SUITE.to_string(),
+            target_functions: vec![
+                "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::resolve_lead_by_phone"
+                    .to_string(),
+                "rustsale_core::conversation::whatsapp::phone::normalize_phone_digits".to_string(),
+                "rustsale_core::conversation::whatsapp::phone::normalize_e164".to_string(),
+                "rustsale_core::conversation::whatsapp::phone::is_group_jid".to_string(),
+            ],
+            description:
+                "Same customer phone queried across +84/0xx/84xx/0084/JID formats resolves identically, while group JIDs (@g.us) and LIDs return None."
+                    .to_string(),
+            input: json!({
+                "seededLeads": [
+                    { "id": 11, "phone": "0912345678" },
+                    { "id": 12, "phone": "+84 987 654 321" },
+                    { "id": 13, "phone": "84905111222" },
+                ],
+                "queries": phone_queries,
+            }),
+            expected: json!({
+                "results": results,
+            }),
+        });
+    }
+
+    // 22: Attachment-only messages (empty text body) for Zalo and WhatsApp
+    {
+        let zalo_photo_content = json!({
+            "title": "",
+            "description": "",
+            "href": "https://cdn.example.test/zalo-photo-only.jpg",
+            "thumbUrl": "https://cdn.example.test/zalo-photo-only-thumb.jpg"
+        });
+        let zalo_raw = build_zalo_tmessage(
+            "chat.photo",
+            "zuid-khach-att",
+            "0",
+            "Nguyễn Minh Anh",
+            "z-att-only-01",
+            "1788260400000",
+            zalo_photo_content.clone(),
+        )?;
+        let zalo_msg = Message::User(UserMessage::new("self-uid-01", zalo_raw));
+        let zalo_norm = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), zalo_msg)
+            .map_err(|e| FixtureError::Core(e.to_string()))?;
+
+        let wa_img_only = RawWhatsAppMessage {
+            id: "wa-att-only-img".to_string(),
+            chat_jid: "84901234567@s.whatsapp.net".to_string(),
+            sender_jid: Some("84901234567@s.whatsapp.net".to_string()),
+            sender_name: Some("Nguyễn Minh Anh WA".to_string()),
+            text: None,
+            timestamp: Some("2026-09-01T11:00:00Z".to_string()),
+            is_from_me: false,
+            attachments: vec![RawWhatsAppAttachment {
+                media_type: "image".to_string(),
+                mime_type: Some("image/png".to_string()),
+                file_name: Some("bien-lai.png".to_string()),
+                size_bytes: Some(51_200),
+                url: Some("https://cdn.example.test/bien-lai.png".to_string()),
+                thumbnail_url: None,
+                direct_path: None,
+                media_key: None,
+                file_sha256: None,
+                file_enc_sha256: None,
+                width: Some(640),
+                height: Some(480),
+            }],
+            quote: None,
+            raw_json: None,
+            mentions: Vec::new(),
+        };
+        let wa_img_norm =
+            WhatsAppNormalizer::normalize_message("wa-acc-01", Some("WA Business"), &wa_img_only)
+                .map_err(|e| FixtureError::Core(e.to_string()))?;
+
+        let wa_doc_empty_str = RawWhatsAppMessage {
+            id: "wa-att-only-doc".to_string(),
+            chat_jid: "84901234567@s.whatsapp.net".to_string(),
+            sender_jid: Some("84901234567@s.whatsapp.net".to_string()),
+            sender_name: Some("Nguyễn Minh Anh WA".to_string()),
+            text: Some(String::new()),
+            timestamp: Some("2026-09-01T11:01:00Z".to_string()),
+            is_from_me: false,
+            attachments: vec![RawWhatsAppAttachment {
+                media_type: "document".to_string(),
+                mime_type: Some("application/pdf".to_string()),
+                file_name: Some("bao-gia.pdf".to_string()),
+                size_bytes: Some(128_000),
+                url: Some("https://cdn.example.test/bao-gia.pdf".to_string()),
+                thumbnail_url: None,
+                direct_path: None,
+                media_key: None,
+                file_sha256: None,
+                file_enc_sha256: None,
+                width: None,
+                height: None,
+            }],
+            quote: None,
+            raw_json: None,
+            mentions: Vec::new(),
+        };
+        let wa_doc_norm = WhatsAppNormalizer::normalize_message(
+            "wa-acc-01",
+            Some("WA Business"),
+            &wa_doc_empty_str,
+        )
+        .map_err(|e| FixtureError::Core(e.to_string()))?;
+
+        cases.push(FixtureCase {
+            schema_version: FIXTURE_SCHEMA_VERSION,
+            id: "message_norm_22_attachment_only_zalo_and_whatsapp".to_string(),
+            suite: SUITE.to_string(),
+            target_functions: vec![
+                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
+                "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+                    .to_string(),
+            ],
+            description:
+                "Attachment-only messages with empty/null body across Zalo photo and WhatsApp image/document payloads."
+                    .to_string(),
+            input: json!({
+                "zaloPhotoNoCaption": { "msgId": "z-att-only-01", "msgType": "chat.photo", "content": zalo_photo_content },
+                "whatsappImageNoneText": serde_json::to_value(&wa_img_only)?,
+                "whatsappDocumentEmptyText": serde_json::to_value(&wa_doc_empty_str)?,
+            }),
+            expected: json!({
+                "zaloPhotoNoCaption": normalized_message_snapshot(&zalo_norm),
+                "whatsappImageNoneText": normalized_message_snapshot(&wa_img_norm),
+                "whatsappDocumentEmptyText": normalized_message_snapshot(&wa_doc_norm),
             }),
         });
     }

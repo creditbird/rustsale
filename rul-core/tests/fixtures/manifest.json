@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
   "source_crate": "crates/rustsale-core",
-  "total_fixtures": 58,
+  "total_fixtures": 74,
   "suite_counts": {
-    "channel_filter": 20,
+    "channel_filter": 22,
     "crm_contacts": 18,
-    "message_normalization": 20
+    "crm_ops": 6,
+    "db_schema": 6,
+    "message_normalization": 22
   },
   "fixtures": [
     {
@@ -165,6 +167,22 @@
       "id": "channel_filter_20_inbox_empty_sorts_and_kind",
       "suite": "channel_filter",
       "file": "channel_filter_20_inbox_empty_sorts_and_kind.json",
+      "target_functions": [
+        "rustsale_core::paging::inbox::page_inbox"
+      ]
+    },
+    {
+      "id": "channel_filter_21_timeline_same_occurred_at_tiebreak",
+      "suite": "channel_filter",
+      "file": "channel_filter_21_timeline_same_occurred_at_tiebreak.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "channel_filter_22_inbox_zalo_unread_only",
+      "suite": "channel_filter",
+      "file": "channel_filter_22_inbox_zalo_unread_only.json",
       "target_functions": [
         "rustsale_core::paging::inbox::page_inbox"
       ]
@@ -341,6 +359,26 @@
       ]
     },
     {
+      "id": "message_norm_21_phone_variants_same_lead_and_group_jid",
+      "suite": "message_normalization",
+      "file": "message_norm_21_phone_variants_same_lead_and_group_jid.json",
+      "target_functions": [
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::resolve_lead_by_phone",
+        "rustsale_core::conversation::whatsapp::phone::normalize_phone_digits",
+        "rustsale_core::conversation::whatsapp::phone::normalize_e164",
+        "rustsale_core::conversation::whatsapp::phone::is_group_jid"
+      ]
+    },
+    {
+      "id": "message_norm_22_attachment_only_zalo_and_whatsapp",
+      "suite": "message_normalization",
+      "file": "message_norm_22_attachment_only_zalo_and_whatsapp.json",
+      "target_functions": [
+        "rustsale_core::conversation::zalo::normalizer::normalize_message",
+        "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+      ]
+    },
+    {
       "id": "crm_contacts_01_validate_currency",
       "suite": "crm_contacts",
       "file": "crm_contacts_01_validate_currency.json",
@@ -494,6 +532,146 @@
       "target_functions": [
         "rustsale_core::paging::leads::get_leads_page_internal",
         "rustsale_core::paging::leads::get_lead_owners"
+      ]
+    },
+    {
+      "id": "db_schema_01_init_db_pragmas_and_tables",
+      "suite": "db_schema",
+      "file": "db_schema_01_init_db_pragmas_and_tables.json",
+      "target_functions": [
+        "rustsale_core::db::init_db",
+        "rustsale_core::db::open_db_connection",
+        "rustsale_core::db::register_sql_functions",
+        "rustsale_core::conversation::migration::migrate"
+      ]
+    },
+    {
+      "id": "db_schema_02_init_db_migration_idempotent",
+      "suite": "db_schema",
+      "file": "db_schema_02_init_db_migration_idempotent.json",
+      "target_functions": [
+        "rustsale_core::db::init_db",
+        "rustsale_core::conversation::migration::migrate"
+      ]
+    },
+    {
+      "id": "db_schema_03_apply_message_insert_and_dedupe",
+      "suite": "db_schema",
+      "file": "db_schema_03_apply_message_insert_and_dedupe.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+        "rustsale_core::conversation::repository::ConversationRepository::message_count"
+      ]
+    },
+    {
+      "id": "db_schema_04_apply_message_attachment_only",
+      "suite": "db_schema",
+      "file": "db_schema_04_apply_message_attachment_only.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+        "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+      ]
+    },
+    {
+      "id": "db_schema_05_mark_read_and_unread_counts",
+      "suite": "db_schema",
+      "file": "db_schema_05_mark_read_and_unread_counts.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+        "rustsale_core::conversation::repository::ConversationRepository::list_inbox",
+        "rustsale_core::conversation::repository::ConversationRepository::mark_conversation_read_with_ids",
+        "rustsale_core::paging::inbox::page_inbox"
+      ]
+    },
+    {
+      "id": "db_schema_06_timeline_tiebreak_same_occurred_at",
+      "suite": "db_schema",
+      "file": "db_schema_06_timeline_tiebreak_same_occurred_at.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+        "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+      ]
+    },
+    {
+      "id": "crm_ops_01_deals_crud_and_errors",
+      "suite": "crm_ops",
+      "file": "crm_ops_01_deals_crud_and_errors.json",
+      "target_functions": [
+        "rustsale_core::commands::create_deal_internal",
+        "rustsale_core::commands::get_deals_internal",
+        "rustsale_core::commands::update_deal_stage_internal",
+        "rustsale_core::commands::delete_deal_internal"
+      ]
+    },
+    {
+      "id": "crm_ops_02_categories_and_lead_assignment",
+      "suite": "crm_ops",
+      "file": "crm_ops_02_categories_and_lead_assignment.json",
+      "target_functions": [
+        "rustsale_core::db::create_category",
+        "rustsale_core::db::get_categories",
+        "rustsale_core::db::add_lead_to_category",
+        "rustsale_core::db::get_categories_for_lead",
+        "rustsale_core::db::get_leads_by_category",
+        "rustsale_core::db::remove_lead_from_category",
+        "rustsale_core::db::delete_category"
+      ]
+    },
+    {
+      "id": "crm_ops_03_templates_folders_crud_and_filter",
+      "suite": "crm_ops",
+      "file": "crm_ops_03_templates_folders_crud_and_filter.json",
+      "target_functions": [
+        "rustsale_core::db::create_template_folder",
+        "rustsale_core::db::get_template_folders",
+        "rustsale_core::db::delete_template_folder",
+        "rustsale_core::db::create_template",
+        "rustsale_core::db::get_templates",
+        "rustsale_core::db::get_template_by_id",
+        "rustsale_core::db::update_template",
+        "rustsale_core::db::increment_template_usage",
+        "rustsale_core::db::delete_template"
+      ]
+    },
+    {
+      "id": "crm_ops_04_campaigns_and_steps_crud",
+      "suite": "crm_ops",
+      "file": "crm_ops_04_campaigns_and_steps_crud.json",
+      "target_functions": [
+        "rustsale_core::db::create_campaign",
+        "rustsale_core::db::get_campaign",
+        "rustsale_core::db::get_all_campaigns",
+        "rustsale_core::db::update_campaign",
+        "rustsale_core::db::delete_campaign",
+        "rustsale_core::db::create_campaign_step",
+        "rustsale_core::db::get_campaign_steps"
+      ]
+    },
+    {
+      "id": "crm_ops_05_settings_currency_and_language",
+      "suite": "crm_ops",
+      "file": "crm_ops_05_settings_currency_and_language.json",
+      "target_functions": [
+        "rustsale_core::commands::get_currency_settings_internal",
+        "rustsale_core::commands::update_currency_settings_internal",
+        "rustsale_core::commands::get_language_setting_internal",
+        "rustsale_core::commands::update_language_setting_internal"
+      ]
+    },
+    {
+      "id": "crm_ops_06_outreach_and_email_templates",
+      "suite": "crm_ops",
+      "file": "crm_ops_06_outreach_and_email_templates.json",
+      "target_functions": [
+        "rustsale_core::db::create_outreach_template",
+        "rustsale_core::db::get_outreach_templates",
+        "rustsale_core::db::update_outreach_template",
+        "rustsale_core::db::delete_outreach_template",
+        "rustsale_core::db::create_email_template",
+        "rustsale_core::db::get_email_templates",
+        "rustsale_core::db::update_email_template",
+        "rustsale_core::db::delete_email_template",
+        "rustsale_core::commands::replace_email_template_variables"
       ]
     }
   ]

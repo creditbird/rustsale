@@ -57,7 +57,7 @@
     "conversationTitle": "+84912345678",
     "direction": "outbound",
     "externalThreadId": "84912345678@s.whatsapp.net",
-    "ingestedAtIsValidRfc3339": true,
+    "ingestedAtIsRfc3339Utc": true,
     "mentions": [],
     "participant": null,
     "providerAccountKey": "wa-session-01",

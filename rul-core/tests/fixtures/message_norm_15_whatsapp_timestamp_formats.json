@@ -41,20 +41,20 @@
     ],
     "fallbacks": [
       {
-        "fallsBackToValidUtcRfc3339": true,
-        "input": null
+        "input": null,
+        "normalizedIsRfc3339Utc": true
       },
       {
-        "fallsBackToValidUtcRfc3339": true,
-        "input": ""
+        "input": "",
+        "normalizedIsRfc3339Utc": true
       },
       {
-        "fallsBackToValidUtcRfc3339": true,
-        "input": "   "
+        "input": "   ",
+        "normalizedIsRfc3339Utc": true
       },
       {
-        "fallsBackToValidUtcRfc3339": true,
-        "input": "not-a-date"
+        "input": "not-a-date",
+        "normalizedIsRfc3339Utc": true
       }
     ]
   }

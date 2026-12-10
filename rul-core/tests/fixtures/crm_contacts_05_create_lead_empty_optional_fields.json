@@ -29,7 +29,7 @@
       "email": "",
       "hasZalo": null,
       "id": 1,
-      "lastActivityIsValidRfc3339": true,
+      "lastActivityIsRfc3339Utc": true,
       "name": "",
       "owner": "",
       "phone": "",

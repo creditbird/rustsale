@@ -24,7 +24,7 @@
       "hasZalo": 1,
       "id": 2,
       "lastActivity": "2026-09-02T09:30:00Z",
-      "lastActivityIsValidRfc3339": true,
+      "lastActivityIsRfc3339Utc": true,
       "name": "Trần Quốc Bảo (Đã cập nhật)",
       "owner": "Minh Trí",
       "phone": "0912-345-678",

@@ -31,7 +31,7 @@
     "conversationTitle": "Võ Thị Kim Ngân",
     "direction": "inbound",
     "externalThreadId": "84901234567@s.whatsapp.net",
-    "ingestedAtIsValidRfc3339": true,
+    "ingestedAtIsRfc3339Utc": true,
     "mentions": [],
     "participant": {
       "avatarUrl": null,

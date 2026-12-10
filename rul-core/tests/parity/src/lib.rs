@@ -7,6 +7,8 @@
 
 pub mod channel_filter;
 pub mod crm_contacts;
+pub mod crm_ops;
+pub mod db_schema;
 pub mod message_normalization;
 
 use chrono::DateTime;
@@ -105,18 +107,27 @@ impl TempCoreDb {
     }
 }
 
-/// Helper to check whether a string is a valid RFC 3339 UTC timestamp.
-pub(crate) fn is_valid_rfc3339(raw: &str) -> bool {
-    DateTime::parse_from_rfc3339(raw).is_ok()
+/// Returns `true` when `raw` is a valid RFC 3339 timestamp with UTC offset (`Z` or `+00:00`).
+pub(crate) fn is_rfc3339_utc(raw: &str) -> bool {
+    DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.offset().local_minus_utc() == 0)
+        .unwrap_or(false)
 }
 
-/// Generates all golden parity fixtures across the three suites by invoking
+/// Returns `true` when `raw` is a valid RFC 3339 timestamp ending with `'Z'`.
+pub(crate) fn is_rfc3339_utc_z(raw: &str) -> bool {
+    raw.ends_with('Z') && is_rfc3339_utc(raw)
+}
+
+/// Generates all golden parity fixtures across all five suites by invoking
 /// `crates/rustsale-core` directly.
 pub fn generate_all_fixtures() -> Result<Vec<FixtureCase>, FixtureError> {
     let mut fixtures = Vec::new();
     fixtures.extend(channel_filter::generate()?);
     fixtures.extend(message_normalization::generate()?);
     fixtures.extend(crm_contacts::generate()?);
+    fixtures.extend(db_schema::generate()?);
+    fixtures.extend(crm_ops::generate()?);
 
     let mut seen = BTreeSet::new();
     for case in &fixtures {

@@ -727,5 +727,124 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
         });
     }
 
+    // 21: Timeline tie-break when two messages share the exact same occurred_at across channels
+    {
+        let (temp_db, conn) = TempCoreDb::new()?;
+        seed_multichannel_contact_db(&conn)?;
+        // Add two messages at the exact same occurred_at (2026-09-01T15:30:00.000Z) on Zalo & WhatsApp
+        conn.execute_batch(
+            r#"INSERT INTO messages (
+                id, conversation_id, sender_identity_id, direction,
+                provider_message_id, content_type, text_content, content_json,
+                provider_timestamp, ingested_at, status
+             ) VALUES
+                (411, 301, 201, 'inbound', 'z-tie-411', 'text', 'Tin Zalo lúc 15:30:00.000Z', '{"text":"Tin Zalo lúc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:01.000Z', 'received'),
+                (412, 302, 202, 'inbound', 'wa-tie-412', 'text', 'Tin WhatsApp cùng mốc 15:30:00.000Z', '{"text":"Tin WhatsApp cùng mốc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:02.000Z', 'received');"#,
+        )?;
+        let repo = ConversationRepository::new(temp_db.path().to_string());
+        let channels = [Channel::Zalo, Channel::WhatsApp];
+
+        let all_page = repo.get_contact_timeline(101, &channels, None, 20)?;
+        let latest_one = repo.get_contact_timeline(101, &channels, None, 1)?;
+        let cursor_between_tie = latest_one.next_cursor.as_ref().map(|c| TimelineCursor {
+            occurred_at: c.occurred_at.clone(),
+            message_id: c.message_id,
+        });
+        let after_tie_cursor =
+            repo.get_contact_timeline(101, &channels, cursor_between_tie.as_ref(), 2)?;
+
+        cases.push(FixtureCase {
+            schema_version: FIXTURE_SCHEMA_VERSION,
+            id: "channel_filter_21_timeline_same_occurred_at_tiebreak".to_string(),
+            suite: SUITE.to_string(),
+            target_functions: vec![
+                "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+                    .to_string(),
+            ],
+            description:
+                "Two cross-channel messages (id 411 Zalo, id 412 WhatsApp) sharing the exact same occurred_at tie-break deterministically by id, including cursor pagination between them."
+                    .to_string(),
+            input: json!({
+                "leadId": 101,
+                "channels": ["zalo", "whatsapp"],
+                "tiedOccurredAt": "2026-09-01T15:30:00.000Z",
+                "tiedMessageIds": [411, 412],
+            }),
+            expected: json!({
+                "allMessageIds": all_page.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+                "latestOne": timeline_summary(&latest_one),
+                "afterTieCursor": timeline_summary(&after_tie_cursor),
+            }),
+        });
+    }
+
+    // 22: Inbox Zalo + unread_only scenario with mixed unread/read Zalo & WhatsApp threads
+    {
+        let base = sample_inbox_items();
+        let zalo_all = inbox_page_summary(
+            base.clone(),
+            &InboxQuery {
+                channel: Some(Channel::Zalo),
+                unread_only: false,
+                ..InboxQuery::default()
+            },
+            None,
+            50,
+        )?;
+        let zalo_unread = inbox_page_summary(
+            base.clone(),
+            &InboxQuery {
+                channel: Some(Channel::Zalo),
+                unread_only: true,
+                ..InboxQuery::default()
+            },
+            None,
+            50,
+        )?;
+        let whatsapp_unread = inbox_page_summary(
+            base.clone(),
+            &InboxQuery {
+                channel: Some(Channel::WhatsApp),
+                unread_only: true,
+                ..InboxQuery::default()
+            },
+            None,
+            50,
+        )?;
+        let all_unread = inbox_page_summary(
+            base,
+            &InboxQuery {
+                channel: None,
+                unread_only: true,
+                ..InboxQuery::default()
+            },
+            None,
+            50,
+        )?;
+        cases.push(FixtureCase {
+            schema_version: FIXTURE_SCHEMA_VERSION,
+            id: "channel_filter_22_inbox_zalo_unread_only".to_string(),
+            suite: SUITE.to_string(),
+            target_functions: vec!["rustsale_core::paging::inbox::page_inbox".to_string()],
+            description:
+                "Focused Zalo + unread_only filter parity versus Zalo-all, WhatsApp-unread, and All-unread inbox views."
+                    .to_string(),
+            input: json!({
+                "queries": [
+                    { "channel": "zalo", "unreadOnly": false },
+                    { "channel": "zalo", "unreadOnly": true },
+                    { "channel": "whatsapp", "unreadOnly": true },
+                    { "channel": null, "unreadOnly": true },
+                ],
+            }),
+            expected: json!({
+                "zaloAll": zalo_all,
+                "zaloUnread": zalo_unread,
+                "whatsappUnread": whatsapp_unread,
+                "allUnread": all_unread,
+            }),
+        });
+    }
+
     Ok(cases)
 }

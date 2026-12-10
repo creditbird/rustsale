@@ -29,7 +29,7 @@
       "email": "nhung@anhduong.vn",
       "hasZalo": null,
       "id": 1,
-      "lastActivityIsValidRfc3339": true,
+      "lastActivityIsRfc3339Utc": true,
       "name": "Nguyễn Thị Hồng Nhung",
       "owner": "Lan Anh",
       "phone": "+84 901 234 567",

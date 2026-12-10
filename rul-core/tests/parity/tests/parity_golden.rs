@@ -22,7 +22,7 @@ fn fixture_count_meets_minimum_and_covers_all_suites() {
             .get("channel_filter")
             .copied()
             .unwrap_or(0)
-            >= 15,
+            >= 20,
         "expected rich channel_filter coverage"
     );
     assert!(
@@ -31,7 +31,7 @@ fn fixture_count_meets_minimum_and_covers_all_suites() {
             .get("message_normalization")
             .copied()
             .unwrap_or(0)
-            >= 15,
+            >= 20,
         "expected rich message_normalization coverage"
     );
     assert!(
@@ -43,12 +43,40 @@ fn fixture_count_meets_minimum_and_covers_all_suites() {
             >= 15,
         "expected rich crm_contacts coverage"
     );
+    assert!(
+        manifest.suite_counts.get("db_schema").copied().unwrap_or(0) >= 6,
+        "expected db_schema hotspot coverage (>= 6 cases)"
+    );
+    assert!(
+        manifest.suite_counts.get("crm_ops").copied().unwrap_or(0) >= 6,
+        "expected crm_ops domain coverage (>= 6 cases)"
+    );
 
     let unique_ids: BTreeSet<&str> = fixtures.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(
         unique_ids.len(),
         fixtures.len(),
         "fixture IDs must be unique"
+    );
+}
+
+#[test]
+fn wall_clock_flags_use_unified_rfc3339_utc_convention() {
+    let fixtures = generate_all_fixtures().expect("generate_all_fixtures should succeed");
+    let serialized = serde_json::to_string(&fixtures).expect("fixtures must serialize");
+    for legacy_suffix in [
+        "IsValidRfc3339",
+        "FallsBackToValidUtc",
+        "fallsBackToValidUtc",
+    ] {
+        assert!(
+            !serialized.contains(legacy_suffix),
+            "found legacy wall-clock flag name containing '{legacy_suffix}'; use `<field>IsRfc3339Utc`"
+        );
+    }
+    assert!(
+        serialized.contains("IsRfc3339Utc"),
+        "expected `<field>IsRfc3339Utc` wall-clock invariant flags to be present"
     );
 }
 

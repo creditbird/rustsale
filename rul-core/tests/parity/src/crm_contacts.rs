@@ -1,7 +1,7 @@
 //! Suite 3: Basic CRM contact (lead) queries — list, search, create, update,
 //! filter, sort, and cursor pagination against `crates/rustsale-core`.
 
-use crate::{is_valid_rfc3339, FixtureCase, FixtureError, TempCoreDb, FIXTURE_SCHEMA_VERSION};
+use crate::{is_rfc3339_utc_z, FixtureCase, FixtureError, TempCoreDb, FIXTURE_SCHEMA_VERSION};
 use rusqlite::Connection;
 use rustsale_core::commands::{
     add_lead_with_currency_internal, get_lead_details_internal, get_leads_internal,
@@ -32,7 +32,7 @@ fn lead_snapshot(lead: &Lead, include_exact_last_activity: bool) -> Value {
         "zaloReached": lead.zalo_reached,
         "zaloUid": lead.zalo_uid,
         "currency": lead.currency,
-        "lastActivityIsValidRfc3339": is_valid_rfc3339(&lead.last_activity),
+        "lastActivityIsRfc3339Utc": is_rfc3339_utc_z(&lead.last_activity),
     });
     if include_exact_last_activity {
         if let Some(map) = obj.as_object_mut() {

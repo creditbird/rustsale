@@ -5,10 +5,32 @@ This directory contains the golden reference fixtures generated directly from `c
 ## Layout
 
 - `parity/` — Rust generator & verifier crate (`rsv4-parity-fixtures`) that calls `crates/rustsale-core` functions over isolated temporary SQLite WAL databases (`tempfile::TempDir`, never touching any live v3/v4 database).
-- `fixtures/` — Deterministic JSON fixtures (58 individual case files + `manifest.json`) grouped across three suites:
-  - `channel_filter_*` (20 cases): `Channel::from_str`/`as_str` (valid & invalid channels), `ConversationRepository::get_contact_timeline` (All 4 channels, single channels, all 2-channel pairs, 3-channel combo, empty/missing/duplicate filters, cursor pagination), and `paging::inbox::page_inbox` (channel filter, Vietnamese Unicode search, unread filter, sorting, empty inbox).
-  - `message_norm_*` (20 cases): VN & E.164 phone normalization (`normalize_phone_digits`, `is_vn_mobile`, `normalize_e164`), WhatsApp JID/LID helpers, Zalo lead target validation, Zalo/WhatsApp/Facebook Messenger message & timestamp normalizers, phone-to-lead resolution (unique & ambiguous duplicates), attachment MIME fallback, and reaction emoji canonicalization.
-  - `crm_contacts_*` (18 cases): Currency validation, CRM contact create/read/update/status update (`add_lead_with_currency_internal`, `get_leads_internal`, `get_lead_details_internal`, `update_lead_with_currency_internal`, `update_lead_status_internal`), Vietnamese Unicode case-insensitive search (`unicode_lower`), `LIKE` metacharacter escaping, multi-currency VND/USD value filtering, Zalo state filters, keyset cursor pagination, and distinct owners.
+- `fixtures/` — Deterministic JSON fixtures (74 individual case files + `manifest.json`) grouped across five suites:
+  - `channel_filter_*` (22 cases): `Channel::from_str`/`as_str` (valid & invalid channels), `ConversationRepository::get_contact_timeline` (All 4 channels, single channels, all 6 two-channel pairs, 3-channel combo, empty/missing/duplicate filters, cursor pagination, same-`occurredAt` tie-breaking across channels), and `paging::inbox::page_inbox` (channel filter, Vietnamese Unicode search, Zalo + `unread_only` filter, sorting, empty inbox).
+  - `message_norm_*` (22 cases): VN & E.164 phone normalization (`normalize_phone_digits`, `is_vn_mobile`, `normalize_e164`), WhatsApp JID/LID helpers, Zalo lead target validation, Zalo/WhatsApp/Facebook Messenger message & timestamp normalizers, phone-to-lead resolution across `+84`/`0xx`/`84xx`/JID variants and group JID (`@g.us`) exclusion, attachment-only messages (empty/null text body), attachment MIME fallback, and reaction emoji canonicalization.
+  - `crm_contacts_*` (18 cases): Currency validation, CRM lead create/read/update/status update (`add_lead_with_currency_internal`, `get_leads_internal`, `get_lead_details_internal`, `update_lead_with_currency_internal`, `update_lead_status_internal`), Vietnamese Unicode case-insensitive search (`unicode_lower`), `LIKE` metacharacter escaping, multi-currency VND/USD value filtering, Zalo state filters, keyset cursor pagination, and distinct owners.
+  - `db_schema_*` (6 cases): `init_db` PRAGMAs (`journal_mode=wal`, `foreign_keys=1`, `synchronous`, `unicode_lower` UDF) + tables/columns/indexes/triggers, migration idempotency across repeated `init_db` runs with row preservation, `apply_normalized_message` insert + `provider_message_id` deduplication, attachment-only persistence, `mark_conversation_read_with_ids` + live `unreadCounts` & "Zalo + chưa đọc" inbox impact, and same-`occurredAt` tie-breaking by `id` with cursor pagination.
+  - `crm_ops_*` (6 cases): CRM domain operations assigned to `rustsale_crm_exec` — deals CRUD & errors, categories & many-to-many lead assignment, templates & folders CRUD/filtering/usage increment, campaigns & ordered campaign steps, currency & language settings, and outreach/email templates with placeholder substitution.
+
+## Wall-Clock Boolean Invariants (`<field>IsRfc3339Utc`)
+
+Wall-clock fields generated internally by `crates/rustsale-core` (via SQLite `strftime(..., 'now')` or `chrono::Utc::now()`) cannot be compared by literal string equality across runs. Every such field is checked for RFC 3339 UTC validity and serialized under the unified boolean naming convention `<field>IsRfc3339Utc`:
+
+| Legacy Field | Fixture Flag Name | Legacy Format | Fixtures |
+| --- | --- | --- | --- |
+| `Lead.last_activity` | `lastActivityIsRfc3339Utc` | RFC 3339 ending in `Z` | `crm_contacts_03..11` |
+| `NormalizedMessage.ingested_at` | `ingestedAtIsRfc3339Utc` | RFC 3339 millis ending in `Z` | `message_norm_05..14`, `message_norm_22` |
+| `WhatsAppNormalizer::normalize_iso_timestamp` fallback | `normalizedIsRfc3339Utc` | RFC 3339 millis ending in `Z` | `message_norm_15` |
+| `FacebookMessengerNormalizer::normalize_iso_timestamp("")` fallback | `emptyTimestampIsRfc3339Utc` | RFC 3339 millis ending in `Z` | `message_norm_17` |
+| `Deal.created_at` | `createdAtIsRfc3339Utc` | RFC 3339 UTC (`+00:00` via `Utc::now().to_rfc3339()`) | `crm_ops_01` |
+| `TemplateFolderRecord.created_at` / `updated_at` | `createdAtIsRfc3339Utc`, `updatedAtIsRfc3339Utc` | RFC 3339 ending in `Z` | `crm_ops_03` |
+| `TemplateRecord.created_at` / `updated_at` / `last_used_at` | `createdAtIsRfc3339Utc`, `updatedAtIsRfc3339Utc`, `lastUsedAtIsRfc3339Utc` | RFC 3339 ending in `Z` (`null` when unused) | `crm_ops_03` |
+| `Campaign.created_at` / `updated_at`, `CampaignStep.created_at` | `createdAtIsRfc3339Utc`, `updatedAtIsRfc3339Utc` | RFC 3339 ending in `Z` | `crm_ops_04` |
+| `OutreachTemplate.created_at`, `EmailTemplate.created_at` | `createdAtIsRfc3339Utc` | RFC 3339 ending in `Z` | `crm_ops_06` |
+
+## Money / Currency Parity Note
+
+In legacy `crates/rustsale-core` (`leads.value`, `deals.value`), monetary amounts are stored as SQLite `REAL` (`f64`, e.g. `15000000.0`). These golden fixtures intentionally preserve `f64` values so legacy-parity checks against `crates/rustsale-core` remain 1:1. **New RustSale v4 schemas and financial logic MUST store money as integer minor units (`BIGINT` / `i64`), not floating-point numbers** — do not copy `f64` into new v4 storage tables.
 
 ## Regenerating Fixtures
 
@@ -38,7 +60,15 @@ Or run the full parity test suite:
 cargo test -p rsv4-parity-fixtures
 ```
 
+### Handling Intentional `crates/rustsale-core` Changes
+
+`committed_fixtures_match_live_rustsale_core` is expected to fail whenever `crates/rustsale-core` changes observable behavior. When an intentional core change occurs:
+
+1. Regenerate fixtures: `cargo run -p rsv4-parity-fixtures`
+2. Inspect `git diff rul-core/tests/fixtures/` carefully to confirm every changed field is intentional and notify Rul parity consumers (`rul-core/conversations`, `rul-core/src/db.rls`).
+3. Re-run `cargo run -p rsv4-parity-fixtures -- --check` and `cargo test -p rsv4-parity-fixtures` before committing.
+
 ## Isolation & Determinism Notes
 
 - Every SQLite-backed fixture opens a fresh temporary file inside `tempfile::TempDir` initialized with `rustsale_core::db::init_db`; no real application data directory is read or modified.
-- Wall-clock fields generated internally by `rustsale-core` (such as `NormalizedMessage.ingested_at` or fallback `Utc::now()` timestamps on empty inputs) are asserted for valid RFC 3339 UTC format and serialized as boolean invariants so repeated runs produce byte-for-byte identical JSON.
+- `serde_json::Value` uses `BTreeMap` for object keys and `manifest.json` iterates fixtures in fixed deterministic order, guaranteeing byte-for-byte identical output across repeated runs.

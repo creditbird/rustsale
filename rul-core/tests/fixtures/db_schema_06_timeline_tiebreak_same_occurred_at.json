@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "db_schema_06_timeline_tiebreak_same_occurred_at",
+  "suite": "db_schema",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+    "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+  ],
+  "description": "Deterministic tie-breaking by message id when two persisted messages have the exact same occurred_at timestamp, including cursor pagination across the tie.",
+  "input": {
+    "insertedMessageIds": [
+      1,
+      2,
+      3
+    ],
+    "leadId": 301,
+    "pageLimit": 2,
+    "tiedTimestamp": "2026-09-01T12:00:00.000Z"
+  },
+  "expected": {
+    "fullOrderIds": [
+      1,
+      2,
+      3
+    ],
+    "fullOrderTimestamps": [
+      "2026-09-01T12:00:00.000Z",
+      "2026-09-01T12:00:00.000Z",
+      "2026-09-01T12:01:00.000Z"
+    ],
+    "page1Ids": [
+      2,
+      3
+    ],
+    "page1NextCursor": {
+      "messageId": 2,
+      "occurredAt": "2026-09-01T12:00:00.000Z"
+    },
+    "page2Ids": [
+      1
+    ],
+    "page2NextCursor": null
+  }
+}

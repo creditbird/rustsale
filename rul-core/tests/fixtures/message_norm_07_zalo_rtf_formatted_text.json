@@ -30,7 +30,7 @@
     "conversationTitle": null,
     "direction": "inbound",
     "externalThreadId": "zuid-khach-02",
-    "ingestedAtIsValidRfc3339": true,
+    "ingestedAtIsRfc3339Utc": true,
     "mentions": [],
     "participant": {
       "avatarUrl": null,

@@ -30,7 +30,7 @@
       "hasZalo": 1,
       "id": 1,
       "lastActivity": "2026-09-01T08:00:00Z",
-      "lastActivityIsValidRfc3339": true,
+      "lastActivityIsRfc3339Utc": true,
       "name": "Nguyễn Thị Hồng Nhung (VIP)",
       "owner": "Minh Trí",
       "phone": "0901234567",

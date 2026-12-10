@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_03_templates_folders_crud_and_filter",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::db::create_template_folder",
+    "rustsale_core::db::get_template_folders",
+    "rustsale_core::db::delete_template_folder",
+    "rustsale_core::db::create_template",
+    "rustsale_core::db::get_templates",
+    "rustsale_core::db::get_template_by_id",
+    "rustsale_core::db::update_template",
+    "rustsale_core::db::increment_template_usage",
+    "rustsale_core::db::delete_template"
+  ],
+  "description": "Template folder & template CRUD, channel/unfiled/search/tag filtering, usage increment, and folder deletion unfiling behavior.",
+  "input": {
+    "createdTemplateIds": [
+      1,
+      2,
+      3
+    ],
+    "filters": {
+      "channel": "ZALO",
+      "searchQuery": "báo giá",
+      "tag": "vip",
+      "unfiled": true
+    },
+    "folders": [
+      "Chăm sóc Zalo",
+      "Báo giá Email"
+    ]
+  },
+  "expected": {
+    "filterSearchIds": [
+      2
+    ],
+    "filterTagIds": [
+      1
+    ],
+    "filterUnfiledIds": [
+      3
+    ],
+    "filterZaloIds": [
+      3,
+      1
+    ],
+    "folders": [
+      {
+        "color": "#10B981",
+        "createdAtIsRfc3339Utc": true,
+        "id": 2,
+        "name": "Báo giá Email",
+        "updatedAtIsRfc3339Utc": true
+      },
+      {
+        "color": "#0068FF",
+        "createdAtIsRfc3339Utc": true,
+        "id": 1,
+        "name": "Chăm sóc Zalo",
+        "updatedAtIsRfc3339Utc": true
+      }
+    ],
+    "template1FolderAfterFolderDelete": null,
+    "template3Deleted": true,
+    "updatedTemplate1": {
+      "aiPrompt": null,
+      "channel": "zalo",
+      "content": "Xin chào {{name}}, em gửi bảng giá mới nhất ạ.",
+      "createdAtIsRfc3339Utc": true,
+      "folderId": 1,
+      "id": 1,
+      "lastUsedAtIsRfc3339Utc": true,
+      "mediaUrl": null,
+      "name": "Chào hỏi lần đầu (v2)",
+      "stage": "contacted",
+      "subject": null,
+      "tagsJson": "[\"intro\",\"vip\"]",
+      "updatedAtIsRfc3339Utc": true,
+      "usageCount": 1
+    }
+  }
+}

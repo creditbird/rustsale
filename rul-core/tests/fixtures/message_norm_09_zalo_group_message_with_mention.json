@@ -33,7 +33,7 @@
     "conversationTitle": null,
     "direction": "inbound",
     "externalThreadId": "group-khach-vip",
-    "ingestedAtIsValidRfc3339": true,
+    "ingestedAtIsRfc3339Utc": true,
     "mentions": [
       {
         "displayText": "@Lan Anh",
