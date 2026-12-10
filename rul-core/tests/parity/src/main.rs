@@ -32,7 +32,7 @@ fn run() -> Result<(), FixtureError> {
                      Generates (or verifies with --check) golden parity JSON fixtures from\n\
                      crates/rustsale-core into rul-core/tests/fixtures/.\n\
                      \n\
-                     --check-rul        replays the crm_contacts scenarios on the Rul db module and\n\
+                     --check-rul        replays crm_contacts + db_schema_01/02 on the Rul db module and\n\
                      compares each answer with the committed fixture (prints passed/total)\n\
                      --dump-ddl <file>  runs the legacy init_db on a temp database and writes its\n\
                      schema (statements separated by `-- @@` lines) for the Rul db module."
@@ -55,7 +55,7 @@ fn run() -> Result<(), FixtureError> {
 
     let target_dir = out_dir.unwrap_or_else(default_fixtures_dir);
     if check_rul {
-        let results = rsv4_parity_fixtures::verify_crm_on_rul(&target_dir)?;
+        let results = rsv4_parity_fixtures::verify_on_rul(&target_dir)?;
         let passed = results.iter().filter(|r| r.failure.is_none()).count();
         for r in &results {
             match &r.failure {
@@ -63,7 +63,7 @@ fn run() -> Result<(), FixtureError> {
                 Some(why) => println!("FAIL {}: {why}", r.id),
             }
         }
-        println!("crm_contacts on Rul: {passed}/{} passed", results.len());
+        println!("parity on Rul (crm_contacts 18 + db_schema 01/02): {passed}/{} passed", results.len());
         if passed != results.len() {
             return Err(FixtureError::Core("Rul parity failed".to_string()));
         }

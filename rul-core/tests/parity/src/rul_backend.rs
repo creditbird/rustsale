@@ -87,6 +87,32 @@ impl RulDb {
     }
 }
 
+impl RulDb {
+    /// The database file (for read-only schema inspection by a second connection).
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// `db.info`: journal mode, synchronous, foreign keys and the `search_key` flag.
+    pub fn info(&self) -> Result<Value, String> {
+        self.call(json!({"op":"db.info"}))
+    }
+
+    /// `util.lower` (the Rul replacement of the registered `unicode_lower` SQL function).
+    pub fn lower(&self, s: &str) -> Result<String, String> {
+        let v = self.call(json!({"op":"util.lower","s":s}))?;
+        v.as_str().map(str::to_string).ok_or_else(|| format!("lower: {v}"))
+    }
+
+    /// Closes and opens the file again (a second `init_db` of the legacy core).
+    pub fn reopen(&mut self) -> Result<(), String> {
+        self.call(json!({"op":"db.close"}))?;
+        let path = self.path.to_str().ok_or("non-UTF-8 path")?.to_string();
+        self.h = open(&self.lib, &path)?;
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 struct PageJson {
     items: Vec<Lead>,

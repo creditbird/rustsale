@@ -12,6 +12,7 @@ pub mod crm_ops;
 pub mod db_schema;
 pub mod message_normalization;
 pub mod rul_backend;
+pub mod rul_schema;
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -306,37 +307,41 @@ pub struct ParityResult {
     pub failure: Option<String>,
 }
 
-/// Replays the `crm_contacts` scenarios on the Rul `db` module and compares each result with the
-/// committed golden fixture (`id`, `input` and `expected` must all be equal).
-pub fn verify_crm_on_rul(fixtures_dir: &Path) -> Result<Vec<ParityResult>, FixtureError> {
+/// Compares one Rul-produced case with its committed golden fixture (`id`, `input`, `expected`).
+fn compare_with_golden(
+    dir: &Path,
+    id_prefix: &str,
+    result: Result<FixtureCase, FixtureError>,
+) -> Result<ParityResult, FixtureError> {
+    let golden = golden_with_prefix(dir, id_prefix)?;
+    let failure = match result {
+        Err(e) => Some(format!("Rul run failed: {e}")),
+        Ok(got) if got.id != golden.id => Some(format!("id {} != {}", got.id, golden.id)),
+        Ok(got) if got.input != golden.input => Some(format!(
+            "input differs:\n got {}\nwant {}",
+            serde_json::to_string_pretty(&got.input)?,
+            serde_json::to_string_pretty(&golden.input)?
+        )),
+        Ok(got) if got.expected != golden.expected => Some(format!(
+            "expected differs:\n got {}\nwant {}",
+            serde_json::to_string_pretty(&got.expected)?,
+            serde_json::to_string_pretty(&golden.expected)?
+        )),
+        Ok(_) => None,
+    };
+    Ok(ParityResult { id: golden.id, failure })
+}
+
+/// Replays the `crm_contacts` scenarios and `db_schema_01/02` on the Rul `db` module and compares
+/// each result with the committed golden fixture (see `rul_schema` for the schema normalisation).
+pub fn verify_on_rul(fixtures_dir: &Path) -> Result<Vec<ParityResult>, FixtureError> {
     let rul = rul_backend::Rul::new()?;
     let mut out = Vec::new();
     for (num, result) in crm_contacts::run_with(&rul) {
-        let id_prefix = format!("crm_contacts_{num}_");
-        let golden = golden_with_prefix(fixtures_dir, &id_prefix)?;
-        let failure = match (result, golden) {
-            (Err(e), _) => Some(format!("Rul run failed: {e}")),
-            (Ok(got), g) => {
-                if got.id != g.id {
-                    Some(format!("id {} != {}", got.id, g.id))
-                } else if got.input != g.input {
-                    Some(format!(
-                        "input differs:\n got {}\nwant {}",
-                        serde_json::to_string_pretty(&got.input)?,
-                        serde_json::to_string_pretty(&g.input)?
-                    ))
-                } else if got.expected != g.expected {
-                    Some(format!(
-                        "expected differs:\n got {}\nwant {}",
-                        serde_json::to_string_pretty(&got.expected)?,
-                        serde_json::to_string_pretty(&g.expected)?
-                    ))
-                } else {
-                    None
-                }
-            }
-        };
-        out.push(ParityResult { id: g_id(&id_prefix, fixtures_dir)?, failure });
+        out.push(compare_with_golden(fixtures_dir, &format!("crm_contacts_{num}_"), result)?);
+    }
+    for (num, result) in rul_schema::run_with(&rul) {
+        out.push(compare_with_golden(fixtures_dir, &format!("db_schema_{num}_"), result)?);
     }
     Ok(out)
 }
@@ -345,10 +350,6 @@ fn golden_with_prefix(dir: &Path, prefix: &str) -> Result<FixtureCase, FixtureEr
     let file = golden_path(dir, prefix)?;
     let text = fs::read_to_string(&file).map_err(|source| FixtureError::Io { path: file, source })?;
     Ok(serde_json::from_str(&text)?)
-}
-
-fn g_id(prefix: &str, dir: &Path) -> Result<String, FixtureError> {
-    Ok(golden_with_prefix(dir, prefix)?.id)
 }
 
 fn golden_path(dir: &Path, prefix: &str) -> Result<PathBuf, FixtureError> {
