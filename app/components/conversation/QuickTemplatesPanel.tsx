@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions } from "rustsale/native";
+import { ConversationActions } from "../../stores/coreBridge";
 import { Badge, Button, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
 import {
   MAX_QUICK_TEMPLATES,

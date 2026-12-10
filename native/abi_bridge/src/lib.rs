@@ -431,6 +431,8 @@ type FnBufBuf = extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult;
 const SYM_ABI_VERSION: &str = "rustsale_core_abi_version";
 const SYM_PING: &str = "rustsale_core_ping";
 const SYM_BUF_ECHO: &str = "rustsale_core_buf_echo";
+const SYM_CONV_UTIL: &str = "rustsale_conv_util";
+const SYM_CONV_NORMALIZE: &str = "rustsale_conv_normalize";
 /// Exports of the test-only `librustsale_probe` (never in the shipped core, Alice M3 on #137).
 const SYM_TRAP_DIV: &str = "rustsale_probe_trap_div";
 const SYM_TRAP_OOB: &str = "rustsale_probe_trap_oob";
@@ -452,6 +454,8 @@ pub struct CoreLib {
     abi_version: FnVoid,
     ping: FnI64,
     buf_echo: FnBufBuf,
+    conv_util: FnBufBuf,
+    conv_normalize: FnBufBuf,
     // Declared last: dropped last, so the code the pointers above refer to outlives them.
     lib: Library,
 }
@@ -481,6 +485,8 @@ impl CoreLib {
             abi_version: export!(lib, FnVoid, SYM_ABI_VERSION),
             ping: export!(lib, FnI64, SYM_PING),
             buf_echo: export!(lib, FnBufBuf, SYM_BUF_ECHO),
+            conv_util: export!(lib, FnBufBuf, SYM_CONV_UTIL),
+            conv_normalize: export!(lib, FnBufBuf, SYM_CONV_NORMALIZE),
             lib,
         };
         match this.abi_version().outcome() {
@@ -520,6 +526,33 @@ impl CoreLib {
         // No unsafe here: `s_in`/`s_out` describe two Rust slices (`&[u8]`, `&mut [u8]`) borrowed for
         // the whole call, so the descriptors are valid and the writes stay inside `output`.
         Ok((self.buf_echo)(&raw const s_in, &raw mut s_out))
+    }
+
+    /// `rustsale_conv_util(req, out)`: conversation helpers (`docs/v4/CONVERSATIONS.md`). Returns the
+    /// bytes written, or a negative `RUSTSALE_E_*` code with status 0 (`-102` = `out` too small).
+    ///
+    /// # Errors
+    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
+    pub fn conv_util(&self, request: &[u8], output: &mut [u8]) -> Result<AbiResult, BridgeError> {
+        let s_in = ro_slice(request)?;
+        let mut s_out = mut_slice(output)?;
+        // Same shape as `buf_echo`: two borrowed Rust slices, valid for the whole call.
+        Ok((self.conv_util)(&raw const s_in, &raw mut s_out))
+    }
+
+    /// `rustsale_conv_normalize(raw, out)`: one raw channel event or one Messenger batch to unified
+    /// messages. Same return convention as [`CoreLib::conv_util`].
+    ///
+    /// # Errors
+    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
+    pub fn conv_normalize(
+        &self,
+        request: &[u8],
+        output: &mut [u8],
+    ) -> Result<AbiResult, BridgeError> {
+        let s_in = ro_slice(request)?;
+        let mut s_out = mut_slice(output)?;
+        Ok((self.conv_normalize)(&raw const s_in, &raw mut s_out))
     }
 }
 

@@ -1,6 +1,6 @@
 import { effect, Image, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork } from "rustsale/native";
+import { ConversationNetwork } from "../../stores/coreBridge";
 import { FOCUS, Icon, IconButton, PRESS } from "../../ui";
 import {
   bodyOf,

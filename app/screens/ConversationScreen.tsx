@@ -1,6 +1,7 @@
 import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions, ConversationNetwork, Conversations, Host } from "rustsale/native";
+import { Host } from "rustsale/native";
+import { ConversationActions, ConversationNetwork, Conversations } from "../stores/coreBridge";
 import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
