@@ -1520,7 +1520,8 @@ mod tests {
             "deliveredUids": [3378879609226363403_u64],
             "mSTs": 1788085038787_u64
         });
-        let del: TDeliveredMessage = serde_json::from_value(json_del).expect("must parse minimal delivered");
+        let del: TDeliveredMessage =
+            serde_json::from_value(json_del).expect("must parse minimal delivered");
         assert_eq!(del.msg_id, "8209689228975");
         assert_eq!(del.seen, 0);
         assert_eq!(del.delivered_uids, vec!["3378879609226363403"]);
@@ -1536,7 +1537,8 @@ mod tests {
             "idTo": 3378879609226363403_u64,
             "msgId": 8209687565523_u64
         });
-        let seen: TUserSeenMessage = serde_json::from_value(json_seen).expect("must parse minimal seen");
+        let seen: TUserSeenMessage =
+            serde_json::from_value(json_seen).expect("must parse minimal seen");
         assert_eq!(seen.id_to, "3378879609226363403");
         assert_eq!(seen.msg_id, "8209687565523");
         assert_eq!(seen.real_msg_id, "");
@@ -1552,7 +1554,8 @@ mod tests {
         let zero_del: TDeliveredMessage = serde_json::from_value(serde_json::json!({
             "msgId": "0",
             "deliveredUids": ["user_123"]
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!zero_del.is_valid());
 
         // Zero msgId with non-zero realMsgId and recipient is valid
@@ -1560,14 +1563,16 @@ mod tests {
             "msgId": "0",
             "realMsgId": "real_999",
             "deliveredUids": ["user_123"]
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(real_del.is_valid());
 
         // Valid msgId but no deliveredUids or seenUids is invalid
         let no_uids_del: TDeliveredMessage = serde_json::from_value(serde_json::json!({
             "msgId": "12345",
             "deliveredUids": []
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!no_uids_del.is_valid());
 
         // User seen with empty idTo or empty msgId is invalid
@@ -1577,26 +1582,30 @@ mod tests {
         let no_id_seen: TUserSeenMessage = serde_json::from_value(serde_json::json!({
             "idTo": "user_123",
             "msgId": "0"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!no_id_seen.is_valid());
 
         let valid_seen: TUserSeenMessage = serde_json::from_value(serde_json::json!({
             "idTo": "user_123",
             "msgId": "12345"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(valid_seen.is_valid());
 
         // Group seen with empty groupId is invalid
         let empty_group_seen: TGroupSeenMessage = serde_json::from_value(serde_json::json!({
             "msgId": "12345",
             "groupId": ""
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(!empty_group_seen.is_valid());
 
         let valid_group_seen: TGroupSeenMessage = serde_json::from_value(serde_json::json!({
             "msgId": "12345",
             "groupId": "group_123"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(valid_group_seen.is_valid());
     }
 

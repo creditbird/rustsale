@@ -334,10 +334,7 @@ pub fn decode_event_data(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ZaloError::PayloadFormat("Missing data field".to_string()))?;
 
-    let encrypt_type = parsed
-        .get("encrypt")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
+    let encrypt_type = parsed.get("encrypt").and_then(|v| v.as_i64()).unwrap_or(0);
 
     if encrypt_type == 0 {
         let parsed_inner: serde_json::Value = serde_json::from_str(raw_data)?;
