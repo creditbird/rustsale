@@ -1179,6 +1179,47 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         Ok(f.c(0))
     })?;
 
+    // ---- util.likePattern -------------------------------------------------------------------
+    let o = op(m, "util.likePattern", "{s} -> {ok: '%' + escape(lower(trim(s))) + '%'} (paging::like_pattern)");
+    m.define(o, |f| {
+        let z = f.c(0);
+        let s = req_s(f, &rt, z, "s")?;
+        bail_on_err(f)?;
+        let t = f.call(rt.trim, &[s])?;
+        let l = f.call(d.ulow, &[t])?;
+        let off = soff(f, l);
+        let len = slen(f, l);
+        let st = sb_open(f)?;
+        sb_lit(f, &rt, "%")?;
+        let i = f.vark(0)?;
+        f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+            let iv = f.get(i);
+            let done = f.ge(iv, len);
+            f.break_if(lp, done)?;
+            let p = f.add(off, iv);
+            let b = f.ld8(JOUT, p);
+            let pct = f.eqk(b, i64::from(b'%'));
+            let und = f.eqk(b, i64::from(b'_'));
+            let bsl = f.eqk(b, i64::from(b'\\'));
+            let a = f.mor(pct, und);
+            let meta = f.mor(a, bsl);
+            f.if_(meta, |f| {
+                let c = f.c(i64::from(b'\\'));
+                f.call(rt.sb_b, &[c])?;
+                Ok(())
+            })?;
+            f.call(rt.sb_b, &[b])?;
+            f.inc(i, 1);
+            Ok(())
+        })?;
+        sb_lit(f, &rt, "%")?;
+        let out = sb_close(f, st);
+        lit(f, &rt, "{\"ok\":")?;
+        ojs(f, &rt, out)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })?;
+
     // ---- leads.create -----------------------------------------------------------------------
     let o = op(m, "leads.create", "{h,name,company,status,value,owner,email,phone,about?,address?,currency?} -> {ok:id}");
     m.define(o, |f| {

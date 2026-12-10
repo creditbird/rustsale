@@ -7,10 +7,12 @@ fn run() -> Result<(), FixtureError> {
     let mut check_only = false;
     let mut out_dir: Option<PathBuf> = None;
     let mut dump_ddl: Option<PathBuf> = None;
+    let mut check_rul = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--check" => check_only = true,
+            "--check-rul" => check_rul = true,
             "--out" => {
                 let value = args.next().ok_or_else(|| {
                     FixtureError::Core("missing path argument after --out".to_string())
@@ -30,6 +32,8 @@ fn run() -> Result<(), FixtureError> {
                      Generates (or verifies with --check) golden parity JSON fixtures from\n\
                      crates/rustsale-core into rul-core/tests/fixtures/.\n\
                      \n\
+                     --check-rul        replays the crm_contacts scenarios on the Rul db module and\n\
+                     compares each answer with the committed fixture (prints passed/total)\n\
                      --dump-ddl <file>  runs the legacy init_db on a temp database and writes its\n\
                      schema (statements separated by `-- @@` lines) for the Rul db module."
                 );
@@ -50,6 +54,21 @@ fn run() -> Result<(), FixtureError> {
     }
 
     let target_dir = out_dir.unwrap_or_else(default_fixtures_dir);
+    if check_rul {
+        let results = rsv4_parity_fixtures::verify_crm_on_rul(&target_dir)?;
+        let passed = results.iter().filter(|r| r.failure.is_none()).count();
+        for r in &results {
+            match &r.failure {
+                None => println!("PASS {}", r.id),
+                Some(why) => println!("FAIL {}: {why}", r.id),
+            }
+        }
+        println!("crm_contacts on Rul: {passed}/{} passed", results.len());
+        if passed != results.len() {
+            return Err(FixtureError::Core("Rul parity failed".to_string()));
+        }
+        return Ok(());
+    }
     if check_only {
         let count = verify_fixtures(&target_dir)?;
         println!(

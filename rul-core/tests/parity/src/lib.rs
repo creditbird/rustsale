@@ -6,10 +6,12 @@
 //! `conversations.rls`) can be verified 1:1 against `crates/rustsale-core`.
 
 pub mod channel_filter;
+pub mod crm_backend;
 pub mod crm_contacts;
 pub mod crm_ops;
 pub mod db_schema;
 pub mod message_normalization;
+pub mod rul_backend;
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -294,4 +296,72 @@ pub fn verify_fixtures(fixtures_dir: &Path) -> Result<usize, FixtureError> {
     }
 
     Ok(fixtures.len())
+}
+
+/// Outcome of replaying one fixture on the Rul backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParityResult {
+    pub id: String,
+    /// `None` when the Rul answer equals the golden fixture; otherwise what differs.
+    pub failure: Option<String>,
+}
+
+/// Replays the `crm_contacts` scenarios on the Rul `db` module and compares each result with the
+/// committed golden fixture (`id`, `input` and `expected` must all be equal).
+pub fn verify_crm_on_rul(fixtures_dir: &Path) -> Result<Vec<ParityResult>, FixtureError> {
+    let rul = rul_backend::Rul::new()?;
+    let mut out = Vec::new();
+    for (num, result) in crm_contacts::run_with(&rul) {
+        let id_prefix = format!("crm_contacts_{num}_");
+        let golden = golden_with_prefix(fixtures_dir, &id_prefix)?;
+        let failure = match (result, golden) {
+            (Err(e), _) => Some(format!("Rul run failed: {e}")),
+            (Ok(got), g) => {
+                if got.id != g.id {
+                    Some(format!("id {} != {}", got.id, g.id))
+                } else if got.input != g.input {
+                    Some(format!(
+                        "input differs:\n got {}\nwant {}",
+                        serde_json::to_string_pretty(&got.input)?,
+                        serde_json::to_string_pretty(&g.input)?
+                    ))
+                } else if got.expected != g.expected {
+                    Some(format!(
+                        "expected differs:\n got {}\nwant {}",
+                        serde_json::to_string_pretty(&got.expected)?,
+                        serde_json::to_string_pretty(&g.expected)?
+                    ))
+                } else {
+                    None
+                }
+            }
+        };
+        out.push(ParityResult { id: g_id(&id_prefix, fixtures_dir)?, failure });
+    }
+    Ok(out)
+}
+
+fn golden_with_prefix(dir: &Path, prefix: &str) -> Result<FixtureCase, FixtureError> {
+    let file = golden_path(dir, prefix)?;
+    let text = fs::read_to_string(&file).map_err(|source| FixtureError::Io { path: file, source })?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn g_id(prefix: &str, dir: &Path) -> Result<String, FixtureError> {
+    Ok(golden_with_prefix(dir, prefix)?.id)
+}
+
+fn golden_path(dir: &Path, prefix: &str) -> Result<PathBuf, FixtureError> {
+    let read = fs::read_dir(dir).map_err(|source| FixtureError::Io { path: dir.to_path_buf(), source })?;
+    for entry in read {
+        let path = entry.map_err(|source| FixtureError::Io { path: dir.to_path_buf(), source })?.path();
+        let hit = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".json"));
+        if hit {
+            return Ok(path);
+        }
+    }
+    Err(FixtureError::Core(format!("no golden fixture with prefix {prefix}")))
 }
