@@ -578,3 +578,95 @@ test("RS #124: reply, reaction, copy, forward, recall, clipboard paste, emoji/st
   await app.waitUntil(() => deletedReqs.length === 1, { timeout: 4000 });
   expect(deletedReqs[0]).toEqual({ conversationId: 801, identityId: null, leadId: null });
 });
+
+test("RS-V4 #151: a flagged invalid_utf8 message does not block opening the thread", async () => {
+  const inboxItems = [
+    {
+      key: "conversation:951",
+      kind: "group",
+      leadId: null,
+      conversationId: 951,
+      identityId: null,
+      title: "Hội thoại có tin lỗi mã hóa",
+      avatarUrl: null,
+      lastMessagePreview: "Tin hợp lệ sau",
+      lastMessageAt: "2026-12-06T10:02:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 3, unreadCount: 0 }],
+      replyTargets: [
+        {
+          conversationId: 951,
+          channelAccountId: 10,
+          channel: "zalo",
+          accountDisplayName: "Zalo Sale",
+          conversationKind: "group",
+          lastInboundAt: "2026-12-06T10:02:00Z",
+          lastMessageAt: "2026-12-06T10:02:00Z",
+        },
+      ],
+      participantCount: 2,
+      participants: [],
+    },
+  ];
+
+  const messages: TimelineMessage[] = [
+    {
+      id: 9511,
+      conversationId: 951,
+      channel: "zalo",
+      direction: "inbound",
+      contentType: "text",
+      textContent: "Tin hợp lệ trước",
+      occurredAt: "2026-12-06T10:00:00Z",
+      status: "received",
+      errorMessage: null,
+      reactions: [],
+    },
+    {
+      id: 9512,
+      conversationId: 951,
+      channel: "zalo",
+      direction: "inbound",
+      contentType: "text",
+      textContent: "hi ��� bad",
+      occurredAt: "2026-12-06T10:01:00Z",
+      status: "received",
+      errorMessage: "invalid_utf8",
+      reactions: [],
+    },
+    {
+      id: 9513,
+      conversationId: 951,
+      channel: "zalo",
+      direction: "outbound",
+      contentType: "text",
+      textContent: "Tin hợp lệ sau",
+      occurredAt: "2026-12-06T10:02:00Z",
+      status: "sent",
+      errorMessage: null,
+      reactions: [],
+    },
+  ];
+
+  const app = await openStubbedConversation({
+    "rustsale/native": {
+      "Conversations.inboxPage": () => ({ items: inboxItems, total: 1, nextCursor: null }),
+      "Conversations.timeline": () => ({ items: messages, nextCursor: null }),
+      "ConversationActions.pinnedMessages": () => [],
+      "ConversationActions.quickTemplates": () => [],
+    },
+  });
+
+  await app.press("id:inbox-conversation:951");
+  await app.waitFor("id:msg-bubble-9511", { timeout: 6000 });
+  await app.waitFor("id:msg-bubble-9512", { timeout: 6000 });
+  await app.waitFor("id:msg-bubble-9513", { timeout: 6000 });
+
+  expect(hasText(app, "Tin hợp lệ trước")).toBe(true);
+  expect(hasText(app, "Tin hợp lệ sau")).toBe(true);
+  expect(hasText(app, "Tin nhắn có ký tự lỗi mã hóa")).toBe(true);
+  expect(app.shows("id:msg-invalid-utf8-9512")).toBe(true);
+  expect(app.shows("id:msg-invalid-utf8-9511")).toBe(false);
+  expect(app.shows("id:msg-invalid-utf8-9513")).toBe(false);
+  expect(hasText(app, "Chưa tải được tin nhắn")).toBe(false);
+});
