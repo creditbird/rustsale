@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the RustSale v4 Rul core: librustsale_core.{so,dylib,dll} (+ the test-only probe library).
+# Builds the RustSale v4 Rul core: librustsale_core.{so,dylib,dll} (+ the test-only probe library,
+# and the bundled AI rule plugin once, only to check its exports against the committed header).
 #
 #   rul link --shared  <stdlib modules> rul-core/src/rustsale_core.rls -o <out>/rustsale_core.rl
 #   rul build --shared <out>/rustsale_core.rl --header <out>/rustsale_core.generated.h -o <out>/librustsale_core.so
@@ -48,6 +49,7 @@ mkdir -p "$out"
 core_rl="$out/rustsale_core.rl"
 core_lib="$out/${prefix}rustsale_core.$ext"
 probe_lib="$out/${prefix}rustsale_probe.$ext"
+ai_plugin_lib="$out/${prefix}rustsale_ai_rules_check.$ext"
 
 "$rul_bin" check --shared "$src/rustsale_core.rls" >&2
 "$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src/rustsale_core.rls" -o "$core_rl" >&2
@@ -56,8 +58,17 @@ probe_lib="$out/${prefix}rustsale_probe.$ext"
 "$rul_bin" build --shared "$src/rustsale_probe.rls" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_probe.generated.h" -o "$probe_lib" >&2
 
-# The committed header must agree with what the compiler generated for the same library.
-python3 -I "$root/scripts/v4/check-abi-header.py" \
-  "$root/rul-core/abi/rustsale_core.h" "$out/rustsale_core.generated.h" "$out/rustsale_probe.generated.h" >&2
+# AI rule plugin (#134): the host hot-compiles it at runtime (abi_bridge::AiRulePlugin); it is built
+# here only so its exports can be checked against the AI RULE PLUGIN section of the header.
+"$rul_bin" build --shared "$src/ai_rules.rls" "${target_args[@]+"${target_args[@]}"}" \
+  --header "$out/ai_rules.generated.h" -o "$ai_plugin_lib" >&2
+rm -f "$ai_plugin_lib"
+
+# The committed header must agree with what the compiler generated, in both directions, and the
+# shipped core must not export a trap probe (Alice M2/M3, PR #137).
+python3 -I "$root/scripts/v4/check-abi-header.py" --self-test >/dev/null
+python3 -I "$root/scripts/v4/check-abi-header.py" "$root/rul-core/abi/rustsale_core.h" \
+  core="$out/rustsale_core.generated.h" probe="$out/rustsale_probe.generated.h" \
+  ai-plugin="$out/ai_rules.generated.h" >&2
 
 echo "$core_lib"

@@ -5,7 +5,8 @@
 //! test-only probe, default: `librustsale_probe.<ext>` beside the core). A missing library FAILS
 //! the test; set `RUSTSALE_SKIP_RUL_TESTS=1` to skip knowingly.
 
-use abi_bridge::{BridgeError, CoreLib, Outcome, ProbeLib};
+use abi_bridge::plugin::stage;
+use abi_bridge::{AiRulePlugin, BridgeError, CoreLib, Outcome, ProbeLib};
 use std::path::PathBuf;
 
 fn skip() -> bool {
@@ -77,37 +78,61 @@ fn calls_real_rul_functions() -> Result<(), String> {
 }
 
 #[test]
-fn every_core_trap_returns_a_status_and_the_host_keeps_running() -> Result<(), String> {
+fn probe_traps_70_to_73_return_a_status_and_the_host_keeps_running() -> Result<(), String> {
     if skip() {
         return Ok(());
     }
-    let lib = open_core()?;
+    let probe = open_probe()?;
+    let core = open_core()?;
     let e = |e: BridgeError| e.to_string();
 
-    let div = lib.probe_trap_div(7, 0);
+    let div = probe.trap_div(7, 0);
     println!("trap div/0        -> status {}", div.status);
     assert_eq!(div.outcome(), Outcome::Trap(72));
 
-    let oob = lib.probe_trap_oob(b"abc", 99).map_err(e)?;
+    let oob = probe.trap_oob(b"abc", 99).map_err(e)?;
     println!("trap oob idx=99   -> status {}", oob.status);
     assert_eq!(oob.outcome(), Outcome::Trap(71));
 
-    let cast = lib.probe_trap_cast(f64::NAN);
+    let cast = probe.trap_cast(f64::NAN);
     println!("trap cast NaN     -> status {}", cast.status);
     assert_eq!(cast.outcome(), Outcome::Trap(73));
-    assert_eq!(lib.probe_trap_cast(1e300).outcome(), Outcome::Trap(73));
+    assert_eq!(probe.trap_cast(1e300).outcome(), Outcome::Trap(73));
 
-    let assert_c = lib.probe_trap_assert(f64::NAN);
+    let assert_c = probe.trap_assert(f64::NAN);
     println!("trap assert NaN   -> status {}", assert_c.status);
     assert_eq!(assert_c.outcome(), Outcome::Trap(70));
 
     // A trap does not poison the library: the same exports still work afterwards.
-    assert_eq!(lib.probe_trap_div(84, 2).outcome(), Outcome::Value(42));
+    assert_eq!(probe.trap_div(84, 2).outcome(), Outcome::Value(42));
     assert_eq!(
-        lib.probe_trap_oob(b"abc", 1).map_err(e)?.outcome(),
+        probe.trap_oob(b"abc", 1).map_err(e)?.outcome(),
         Outcome::Value(i64::from(b'b'))
     );
-    assert_eq!(lib.ping(1).outcome(), Outcome::Value(3));
+    assert_eq!(probe.trap_assert(1.5).as_f64().to_bits(), 1.5_f64.to_bits());
+    assert_eq!(core.ping(1).outcome(), Outcome::Value(3));
+    Ok(())
+}
+
+/// M3 (Alice, PR #137): the shipped core exports no trap probe, so `ProbeLib` cannot open it.
+#[test]
+fn the_shipped_core_has_no_probe_exports() -> Result<(), String> {
+    if skip() {
+        return Ok(());
+    }
+    let core = core_path().ok_or("RUSTSALE_RUL_CORE_LIB is not set")?;
+    match ProbeLib::open(&core) {
+        Err(BridgeError::Symbol { name, .. }) => {
+            assert!(name.starts_with("rustsale_probe_trap_"), "{name}");
+        }
+        other => return Err(format!("core lib must not open as a probe lib: {other:?}")),
+    }
+    let bytes = std::fs::read(&core).map_err(|e| e.to_string())?;
+    let needle = b"rustsale_probe_";
+    assert!(
+        !bytes.windows(needle.len()).any(|w| w == needle),
+        "a probe symbol name is still in the shipped core image"
+    );
     Ok(())
 }
 
@@ -154,18 +179,20 @@ fn all_seven_trap_statuses_are_forced_from_real_exports() -> Result<(), String> 
     let core = open_core()?;
     let probe = open_probe()?;
     let mut seen = [
-        core.probe_trap_assert(f64::NAN).status,
-        core.probe_trap_oob(b"abc", 99)
+        probe.trap_assert(f64::NAN).status,
+        probe
+            .trap_oob(b"abc", 99)
             .map_err(|e| e.to_string())?
             .status,
-        core.probe_trap_div(1, 0).status,
-        core.probe_trap_cast(f64::NAN).status,
+        probe.trap_div(1, 0).status,
+        probe.trap_cast(f64::NAN).status,
         probe.trap_region(17).status,
         probe.trap_stack(0).status,
         probe.trap_indirect(5).status,
     ];
     seen.sort_unstable();
     assert_eq!(seen, [70, 71, 72, 73, 74, 75, 76]);
+    assert_eq!(core.ping(1).outcome(), Outcome::Value(3));
     Ok(())
 }
 
@@ -212,5 +239,66 @@ fn a_library_writable_by_others_is_refused_before_dlopen() -> Result<(), String>
     let refused = CoreLib::open(&copy);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(matches!(refused, Err(BridgeError::Open { .. })));
+    Ok(())
+}
+
+/// Descriptors that point at a staged plugin image: the sealed memfd or a file under `base`.
+/// Counting only these keeps the leak check exact while other tests in this binary open
+/// libraries on parallel threads.
+fn plugin_fds(base: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .filter(|target| {
+            target.to_string_lossy().starts_with("/memfd:rul-plugin") || target.starts_with(base)
+        })
+        .count()
+}
+
+/// The AI rule plugin loader stages real Rul AOT bytes (the core image, which lacks the AI rule
+/// exports) through both paths and refuses them at symbol resolution, leaking no descriptor,
+/// mapping or file. The full classify/policy round trip runs in `rul-core/harness`.
+#[cfg(target_os = "linux")]
+#[test]
+fn ai_rule_loader_stages_real_rul_images_and_refuses_missing_exports() -> Result<(), String> {
+    if skip() {
+        return Ok(());
+    }
+    let core = core_path().ok_or("RUSTSALE_RUL_CORE_LIB is not set")?;
+    let bytes = std::fs::read(&core).map_err(|e| e.to_string())?;
+    abi_bridge::plugin::check_image(&bytes).map_err(|e| e.to_string())?;
+    let base = stage::make_private_dir(&std::env::temp_dir()).map_err(|e| e.to_string())?;
+    let before = plugin_fds(base.path());
+    for _ in 0..50 {
+        match AiRulePlugin::load_image(&bytes, base.path()) {
+            Err(BridgeError::Symbol { name, .. }) => assert_eq!(name, "rul_ai_classify_intent"),
+            other => return Err(format!("memfd load must fail on the symbol: {other:?}")),
+        }
+        match AiRulePlugin::load_image_from_private_dir(&bytes, base.path()) {
+            Err(BridgeError::Symbol { .. }) => {}
+            other => {
+                return Err(format!(
+                    "private-dir load must fail on the symbol: {other:?}"
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        plugin_fds(base.path()),
+        before,
+        "a failed load leaked a descriptor"
+    );
+    let left = std::fs::read_dir(base.path())
+        .map_err(|e| e.to_string())?
+        .count();
+    assert_eq!(left, 0, "the private-dir fallback left files behind");
+    let maps = std::fs::read_to_string("/proc/self/maps").map_err(|e| e.to_string())?;
+    assert!(
+        !maps.lines().any(stage::is_memfd_mapping),
+        "a failed load left an image mapped"
+    );
     Ok(())
 }

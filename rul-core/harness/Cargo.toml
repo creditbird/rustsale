@@ -8,12 +8,13 @@ description = "RS-V4 #134: hot-compile, load and test CAP_NONE Rul AI rule plugi
 [dependencies]
 # Rul v1.2.0 GA toolchain as a library: in-process .rls assemble + verify + AOT to an ET_DYN image.
 rul = { git = "https://github.com/rul-lang/rul", tag = "v1.2.0" }
-libloading = "0.8"
 thiserror = "2"
-# memfd_create / fcntl seals / mkdtemp / getrandom for image staging (B2, PR #140).
-libc = "0.2"
+# The only crate allowed `unsafe`: sealed-memfd staging, dlopen and the typed AI rule calls (#134).
+abi_bridge = { path = "../../native/abi_bridge" }
 
 [dev-dependencies]
+# Typed loaders for the trap fixtures (faulty_ai_rule.rls, faulty_diverge_recursion.rls); tests only.
+abi_bridge = { path = "../../native/abi_bridge", features = ["fault-fixtures"] }
 # v3 reference implementation for parity tests (IntentClassifier + PolicyGate).
 rustsale-core = { path = "../../crates/rustsale-core" }
 

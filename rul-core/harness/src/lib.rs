@@ -7,15 +7,13 @@
 //! * compiles `.rls` text in-process (assemble + verify + AOT, no `rul` CLI, no temp `.rl`),
 //!   refusing any plugin that is not `cap NONE` or does not export exactly the AI rule ABI
 //!   ([`plugin::compile_ai_rule_plugin`]),
-//! * loads the resulting shared object from a sealed memfd (fallback: a fresh `0700` private
-//!   directory) and calls only the two known exports with their fixed signatures
+//! * loads the resulting shared object through `native/abi_bridge` (`AiRulePlugin`: sealed memfd
+//!   kept open until drop, fallback a fresh `0700` private directory) and calls only the two
+//!   known exports with the C signatures declared in `rul-core/abi/rustsale_core.h`
 //!   ([`plugin::LoadedPlugin::classify_intent`], [`plugin::LoadedPlugin::policy_decide`]),
 //! * exposes a typed API with v3-compatible normalisation ([`ai_rules::AiRulesPlugin`]).
 //!
-//! Until the canonical `rustsale_core.h` / `native/abi_bridge` from #132 lands, the loader here
-//! follows the Rul Section 5d (RLFX v1) calling convention directly: every export returns
-//! `rul_abi_result_t { int32 status; uint32 reserved; uint64 bits }` and takes buffers as
-//! pointers to `{ ptr, byte_len }` slices.
+//! This crate contains no `unsafe`; `abi_bridge` is the only crate of RustSale v4 that does.
 //!
 //! # Safe API boundary
 //!
