@@ -97,4 +97,5 @@ Measured on 8 cores (`scaling_report` in `native/abi_bridge/tests/db_pool.rs`, c
 What still holds (asserted in `sixteen_threads_keep_p99_and_reads_survive_a_writer`): results are
 correct under 16 threads, `leads.page` P99 is 20–33 ms (< 80 ms gate), and readers keep working
 while the writer commits (WAL, no `BUSY`). Upstream issue previewed to the tech lead (not
-submitted); the host cannot fix it. A2's inbox P99 gate must be re-measured with this in mind.
+submitted); the host cannot fix it. Accepted as a Phase 1 waiver by the tech lead (P99 and correctness hold);
+tracked in [#153](https://github.com/creditbird/rustsale/issues/153). A2's inbox P99 gate must be re-measured with this in mind.

@@ -1,6 +1,6 @@
 import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Deals, Leads, LeadsMore } from "rustsale/native";
+import { Deals, Leads, LeadsMore } from "../stores/coreBridge";
 import { EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Page as PageFrame, ROW } from "../ui";
 import { LeadDetail, money, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";

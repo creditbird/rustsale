@@ -80,7 +80,9 @@ Relation to the Phase 1 reserved contract of #137 (`docs/v4/rul-core-abi.md`, `r
 `rustsale_conv_normalize` is implemented here (one raw channel event, or one Messenger batch, to
 unified messages). `rustsale_conv_util` is new: the pure helpers above plus the in-memory
 channel-set filter. `rustsale_conv_filter` (filter → timeline page) reads the database and stays
-reserved for part A. When #137 lands, the declarations move into the implemented block.
+reserved for part A. #135 links this module into `librustsale_core` (`scripts/v4/build-rul-core.sh`), so both exports
+are in the implemented block of `rustsale_core.h` and reachable from TSX as `RulCore.convUtil` / `RulCore.convNormalize`
+(`native/RulConv.test.tsx`). Host rule for the output buffer: see `rul-core-abi.md` ("Out buffers and `OUT_TOO_SMALL`").
 
 Every request is a JSON object. `nowMs` (optional, Unix milliseconds) is the host clock used by
 every "fall back to now" rule, so the module needs no clock capability. Without it "now" is

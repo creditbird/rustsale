@@ -183,6 +183,17 @@ rul_abi_result_t rul_ai_policy_decide(const rul_slice_t *lower, const rul_slice_
                                       double min_confidence);
 #endif /* RUSTSALE_ABI_AI_RULE_PLUGIN */
 
+/* =============================== IMPLEMENTED (issue #133 part B, linked by #135) ================ */
+
+/*
+ * Conversation helpers (rul-core/src/conversations.rls, cap NONE, docs/v4/CONVERSATIONS.md).
+ * `req` is JSON `{"op":..,"nowMs"?,"input":{..}}` (util) or `{"channel":..,..}` (normalize); `out` receives
+ * UTF-8 JSON. Returns the bytes written, or a negative RUSTSALE_E_* code (status stays 0). A result larger
+ * than `out` returns RUSTSALE_E_OUT_TOO_SMALL and writes nothing: the host retries once with a larger buffer.
+ */
+rul_abi_result_t rustsale_conv_util(const rul_slice_t *req, rul_slice_mut_t *out);
+rul_abi_result_t rustsale_conv_normalize(const rul_slice_t *raw, rul_slice_mut_t *out);
+
 #ifdef RUSTSALE_ABI_DB_LIB
 /* ======================= IMPLEMENTED (issue #133 A1): librustsale_db ========================== */
 
@@ -210,11 +221,9 @@ rul_abi_result_t rustsale_crm_exec(const rul_slice_t *req, rul_slice_mut_t *out)
 /* (db lifecycle and rustsale_crm_exec are implemented above: see librustsale_db.) */
 
 /*
- * Multi-channel conversation pipeline.
- *   normalize: one raw channel event (`{"channel":"zalo","raw":{...}}`) -> unified message JSON.
+ * Conversation timeline page (database read). `rustsale_conv_normalize` is implemented above.
  *   filter:    `{"channels":["zalo","messenger"],"cursor":...,"limit":50}` -> timeline page JSON.
  */
-rul_abi_result_t rustsale_conv_normalize(const rul_slice_t *raw, rul_slice_mut_t *out);
 rul_abi_result_t rustsale_conv_filter(const rul_slice_t *req, rul_slice_mut_t *out);
 
 #endif /* RUSTSALE_ABI_PHASE1_RESERVED */

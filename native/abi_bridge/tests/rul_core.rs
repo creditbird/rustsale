@@ -302,3 +302,42 @@ fn ai_rule_loader_stages_real_rul_images_and_refuses_missing_exports() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn conversation_exports_answer_and_report_application_errors() -> Result<(), String> {
+    if skip() {
+        return Ok(());
+    }
+    let lib = open_core()?;
+    let request = br#"{"op":"channel_parse","input":{"channels":["zalo","ZALO"]}}"#;
+    let mut out = vec![0_u8; 4096];
+    let result = lib
+        .conv_util(request, &mut out)
+        .map_err(|e| e.to_string())?;
+    let Outcome::Value(written) = result.outcome() else {
+        return Err(format!("conv_util did not run: {result:?}"));
+    };
+    let written = usize::try_from(written).map_err(|_| format!("negative answer {written}"))?;
+    let text = std::str::from_utf8(out.get(..written).ok_or("answer exceeds the buffer")?)
+        .map_err(|e| e.to_string())?;
+    assert!(text.contains("\"ok\":true"), "unexpected answer: {text}");
+
+    // A buffer that is too small is an application error (-102) with status 0, never a trap.
+    let mut tiny = [0_u8; 8];
+    let small = lib
+        .conv_util(request, &mut tiny)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(small.outcome(), Outcome::Value(-102));
+
+    // Not JSON -> -100; unknown channel -> -104. The host stays alive.
+    let bad = lib
+        .conv_normalize(b"not json", &mut out)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(bad.outcome(), Outcome::Value(-100));
+    let unknown = lib
+        .conv_normalize(br#"{"channel":"fax"}"#, &mut out)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(unknown.outcome(), Outcome::Value(-104));
+    assert_eq!(lib.ping(1).outcome(), Outcome::Value(3));
+    Ok(())
+}
