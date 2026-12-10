@@ -469,19 +469,33 @@ pub fn candidate_matches_requested_area(
     requested_location: Option<&str>,
 ) -> bool {
     match (candidate.latitude, candidate.longitude) {
-        (Some(latitude), Some(longitude)) => {
-            latitude.is_finite()
-                && longitude.is_finite()
-                && latitude >= bbox.lat_min
-                && latitude <= bbox.lat_max
-                && longitude >= bbox.lng_min
-                && longitude <= bbox.lng_max
-        }
+        (Some(latitude), Some(longitude)) => bbox.contains(latitude, longitude),
         _ => candidate
             .address
             .as_deref()
             .zip(requested_location)
             .is_some_and(|(address, location)| deterministic_location_match(address, location)),
+    }
+}
+
+/// Extracts a place's authoritative coordinates from its `!3d`/`!4d` URL
+/// markers without falling back to the `@lat,lng` map viewport centre.
+pub fn authoritative_coordinates_from_url(url: &str) -> Option<(f64, f64)> {
+    let latitude = marker_number(url, "!3d")?;
+    let longitude = marker_number(url, "!4d")?;
+    (latitude.is_finite() && longitude.is_finite()).then_some((latitude, longitude))
+}
+
+/// Whether a place URL from a search listing belongs to `bbox`.
+///
+/// Places carrying authoritative `!3d`/`!4d` coordinates outside `bbox` are
+/// excluded before opening their detail page. Coordinates on the inclusive
+/// boundary are kept, and URLs without authoritative coordinates are kept so
+/// detail extraction can still qualify them by coordinates or address.
+pub fn place_url_matches_bbox(url: &str, bbox: BoundingBox) -> bool {
+    match authoritative_coordinates_from_url(url) {
+        Some((latitude, longitude)) => bbox.contains(latitude, longitude),
+        None => true,
     }
 }
 
@@ -687,11 +701,11 @@ fn canonicalize_place_url(url: &str) -> Option<String> {
 /// only the map viewport centre, which depends on the grid cell the place was
 /// reached from, so using it first misqualified places near a bbox edge.
 fn coordinates_from_url(url: &str) -> (Option<f64>, Option<f64>) {
+    if let Some((latitude, longitude)) = authoritative_coordinates_from_url(url) {
+        return (Some(latitude), Some(longitude));
+    }
     let latitude = marker_number(url, "!3d");
     let longitude = marker_number(url, "!4d");
-    if latitude.is_some() && longitude.is_some() {
-        return (latitude, longitude);
-    }
 
     if let Some(position) = url.find('@') {
         let coordinates = &url[position + 1..];
@@ -766,9 +780,7 @@ pub fn place_identity_aliases(url: &str) -> Vec<String> {
     if let Some(place_id) = place_id_from_url(url) {
         aliases.push(format!("place:{place_id}"));
     }
-    if let (Some(latitude), Some(longitude)) =
-        (marker_number(url, "!3d"), marker_number(url, "!4d"))
-    {
+    if let Some((latitude, longitude)) = authoritative_coordinates_from_url(url) {
         aliases.push(format!(
             "geo:{}:{latitude:.7}:{longitude:.7}",
             place_url_slug(url)
@@ -1938,6 +1950,48 @@ mod typed_tests {
 
         assert_eq!(latitude, Some(10.7654321));
         assert_eq!(longitude, Some(106.7654321));
+    }
+
+    #[test]
+    fn place_url_matches_bbox_handles_inside_outside_boundary_and_missing_coords() {
+        let cell_bbox = BoundingBox {
+            lat_min: 15.375,
+            lat_max: 15.395,
+            lng_min: 109.10,
+            lng_max: 109.12,
+        };
+
+        // Inside cell
+        let inside = "https://www.google.com/maps/place/Tap+Hoa+Ly+Son/data=!4m7!3m6!1s0x1!8m2!3d15.385!4d109.11";
+        assert!(place_url_matches_bbox(inside, cell_bbox));
+
+        // Outside cell even when viewport `@lat,lng` is centered on the cell
+        let outside_with_cell_viewport = "https://www.google.com/maps/place/Tap+Hoa+HCM/@15.385,109.11,14z/data=!4m7!3m6!1s0x2!8m2!3d10.7769!4d106.7009";
+        assert!(!place_url_matches_bbox(
+            outside_with_cell_viewport,
+            cell_bbox
+        ));
+
+        // On cell boundaries (min/max lat and lng, inclusive)
+        let on_min_corner =
+            "https://www.google.com/maps/place/Corner+SW/data=!8m2!3d15.375!4d109.10";
+        let on_max_corner =
+            "https://www.google.com/maps/place/Corner+NE/data=!8m2!3d15.395!4d109.12";
+        let on_lat_edge = "https://www.google.com/maps/place/Edge+N/data=!8m2!3d15.395!4d109.11";
+        let on_lng_edge = "https://www.google.com/maps/place/Edge+W/data=!8m2!3d15.385!4d109.10";
+        assert!(place_url_matches_bbox(on_min_corner, cell_bbox));
+        assert!(place_url_matches_bbox(on_max_corner, cell_bbox));
+        assert!(place_url_matches_bbox(on_lat_edge, cell_bbox));
+        assert!(place_url_matches_bbox(on_lng_edge, cell_bbox));
+
+        // Missing authoritative coordinates -> kept conservatively for detail extraction
+        let no_coords = "https://www.google.com/maps/place/Unknown+Place";
+        let partial_coords = "https://www.google.com/maps/place/Lat+Only/data=!8m2!3d10.7769";
+        let viewport_only_outside =
+            "https://www.google.com/maps/place/Viewport+Only/@10.7769,106.7009,17z";
+        assert!(place_url_matches_bbox(no_coords, cell_bbox));
+        assert!(place_url_matches_bbox(partial_coords, cell_bbox));
+        assert!(place_url_matches_bbox(viewport_only_outside, cell_bbox));
     }
 
     /// The same place reached from two grid cells yields two different viewport
