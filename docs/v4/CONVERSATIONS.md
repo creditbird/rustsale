@@ -31,10 +31,12 @@ rul-core/conversations/             crate rustsale-rul-conversations
   src/gen.rs                        regions + imported json_tape functions
   src/rt.rs                         runtime: output writer, strings, Unicode trim, numbers, RFC 3339, phones
   src/ops.rs                        the two exports and every operation
-  src/plugin.rs                     link (json_tape + module) + AOT + dlopen, used by the tests
+  src/plugin.rs                     link (json_tape + module) + export signature check + AOT + dlopen;
+                                    typed `util` / `normalize` calls (used by the tests)
   src/bin/gen-conversations.rs      writes rul-core/src/conversations.rls
-  tests/parity_fixtures.rs          golden fixtures of #139 (23/23)
+  tests/parity_fixtures.rs          golden fixtures of #139 (25/25)
   tests/behaviour.rs                channel filter, error codes, Zalo / Messenger edge cases
+  tests/wrong_types.rs              wrong-typed / null / missing members -> -100, per channel
   tests/rls_sync.rs                 committed .rls == generator output; module is cap NONE and links
 ```
 
@@ -42,7 +44,7 @@ Regenerate after changing the generator: `cargo run -p rustsale-rul-conversation
 CLI build (same result as the tests):
 
 ```
-rul link --shared <stdlib>/json_tape.rls rul-core/src/conversations.rls -o conv.rl   # Cap=0x0, 117 funcs
+rul link --shared <stdlib>/json_tape.rls rul-core/src/conversations.rls -o conv.rl   # Cap=0x0, 123 funcs
 rul build --shared conv.rl -o libconv.so --header conv.h                              # 2 exports
 ```
 
@@ -126,17 +128,17 @@ original). Items without a known `channel` are dropped; kept items are copied by
 
 ## Bounded execution
 
-All 63 loops carry a `proof=` bound (`LOOP_MAX` = 1,000,000 or a constant); there is no
+All 73 loops carry a `proof=` bound (`LOOP_MAX` = 1,000,000 or a constant); there is no
 recursion. Inputs are capped before any loop runs: request ≤ 512 KiB (`json::parse` limit),
 output ≤ 1,000,000 bytes, `json.out` scratch ≤ 4 MiB, Messenger ≤ 1,000 messages per batch (all threads)
-and ≤ 1,000 `knownMessages` pairs (the de-duplication is quadratic; the worst case at the limit takes
-about 0.4 s). `rul check --module` reports `Cost=unbounded(CAP_DIVERGE)` for any module with
+and ≤ 1,000 `knownMessages` pairs (the de-duplication is quadratic; QA measured the worst case at
+the limit at about 80 ms). `rul check --module` reports `Cost=unbounded(CAP_DIVERGE)` for any module with
 loops in that mode, the same as `ai_rules.rls` (#134); the linked shared library is `Cap=0x0`.
 
 ## Parity
 
-`tests/parity_fixtures.rs` runs the golden fixtures of #139: `message_norm_01..20` and
-`channel_filter_01..03` — **23/23 pass**. `channel_filter_04..20` exercise the database queries
+`tests/parity_fixtures.rs` runs the golden fixtures of #139: `message_norm_01..22` and
+`channel_filter_01..03` — **25/25 pass**. `channel_filter_04..22` exercise the database queries
 (part A).
 
 Values a `cap NONE` module cannot produce are passed in or projected, the same way the fixture
@@ -149,6 +151,9 @@ generator projected the original:
 * Fixture 16 passes the leads the generator inserted; fixture 19 passes `knownMessages: []` (fresh
   database) and projects the batch into the delta events the original wrote.
 * The Zalo fixtures carry a reduced input; the harness rebuilds the generator's full `TMessage`.
+* Fixture 21 is one query list run through four util ops (`phone_digits`, `e164` with default
+  country 84, `jid`, `resolve_lead` with the seeded leads) and assembled per query; fixture 22 is
+  three attachment-only messages, each normalized on its own.
 
 ## Differences from the original
 
@@ -158,9 +163,24 @@ generator projected the original:
 | Clock | `Utc::now()` | `nowMs` from the host |
 | RFC 3339 parsing | chrono | years 0000–9999, no leap second, strict `%z` layouts |
 | Integers | `u64` | values that fit `i64` |
-| `TMessage` / `TQuote` | strict serde | lenient: missing members read as `""` / 0 |
+| `TMessage` / `TQuote` | strict serde | the members the module reads are checked (see below); `mentions`, `propertyExt` and `quote` members are read leniently (missing → `""` / 0) |
 | Zalo `rawPayload` | serialized `TMessage` | not emitted (the caller keeps the raw event) |
 | Messenger `rawPayload` | re-serialized struct | the original JSON node, passed through |
 | Messenger `skippedThreads` | list | count |
 | Messenger batch | unlimited | ≤ 1,000 messages per batch, ≤ 1,000 known pairs (-100 above) |
 | Lead lookup, known messages | SQL | supplied by the caller |
+
+## Type checks (-100)
+
+Each normalizer checks the request against the reference serde types before producing output and
+fails the whole request with -100 (like `serde_json::from_value` failing) when a member is present
+with the wrong JSON type, is `null` where the reference type is not an `Option`, or a required
+member is missing. `Option` members accept absent and `null`.
+
+| Request | Required | Optional (type checked when present) |
+|---|---|---|
+| all `normalize` | `providerAccountKey` str (Zalo, WhatsApp) | `accountDisplayName` str |
+| Zalo | `data.msgId, cliMsgId, msgType, uidFrom, idTo, dName, ts` str | `selfUid` str, `threadType` num, `data.quote` object |
+| WhatsApp | `message.id, chat_jid` str, `is_from_me` bool; attachment `media_type`; quote `stanza_id, participant_jid` | `sender_jid, sender_name, text, timestamp` str, `attachments` array of objects, `mentions` array of str, attachment strings / `size_bytes, width, height` num, quote `text, media_type, timestamp` |
+| Messenger | thread `id, updated_time`; message `id, created_time`; participant `id` (all str) | `participants, messages, to, attachments` containers (object, `data` array), `from` object, `message, name, email` str, attachment `id, mime_type, name, file_url` str, `size` num, `image_data` / `video_data` members, `knownMessages` array |
+| util `phone_digits` / `jid` / `resolve_lead` | each list element str | `phoneToDirectJidInput` str |

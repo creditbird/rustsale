@@ -1,7 +1,7 @@
 //! Parity with the golden fixtures of PR #139 (`rul-core/tests/fixtures`):
-//! `message_norm_01..20` and `channel_filter_01..03` (Channel parse).
+//! `message_norm_01..22` and `channel_filter_01..03` (Channel parse).
 //!
-//! `channel_filter_04..20` exercise the database timeline / inbox queries and belong to the DB
+//! `channel_filter_04..22` exercise the database timeline / inbox queries and belong to the DB
 //! layer (RS-V4 #133 part A); they are not run here.
 //!
 //! The fixtures were generated from `crates/rustsale-core`. Where the original output depends
@@ -10,8 +10,7 @@
 //! output is projected the same way the generator projected the original (see `project_*`).
 
 use rustsale_rul_conversations::ops;
-use rustsale_rul_conversations::ops::{SYM_NORMALIZE, SYM_UTIL};
-use rustsale_rul_conversations::plugin::{compile_linked, Call, Loaded};
+use rustsale_rul_conversations::plugin::{compile_linked, Call, Loaded, SYM_NORMALIZE, SYM_UTIL};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -231,7 +230,7 @@ fn project_message(mut out: Value) -> Res<Value> {
     let o = obj_mut(&mut out)?;
     let ingested = o.remove("ingestedAt");
     o.insert(
-        "ingestedAtIsValidRfc3339".into(),
+        "ingestedAtIsRfc3339Utc".into(),
         Value::Bool(valid_utc(ingested.as_ref())),
     );
     o.remove("rawPayload");
@@ -294,7 +293,7 @@ fn project_util(n: &str, mut out: Value) -> Res<Value> {
             .map(|r| {
                 Ok(json!({
                     "input": get(r, "input")?,
-                    "fallsBackToValidUtcRfc3339": valid_utc(r.get("normalized"))
+                    "normalizedIsRfc3339Utc": valid_utc(r.get("normalized"))
                 }))
             })
             .collect();
@@ -304,7 +303,7 @@ fn project_util(n: &str, mut out: Value) -> Res<Value> {
         let o = obj_mut(&mut out)?;
         let e = o.remove("emptyTimestamp");
         o.insert(
-            "emptyTimestampFallsBackToValidUtc".into(),
+            "emptyTimestampIsRfc3339Utc".into(),
             Value::Bool(valid_utc(e.as_ref())),
         );
     }
@@ -380,24 +379,149 @@ fn selected_fixtures(dir: &Path) -> Res<Vec<PathBuf>> {
     Ok(v)
 }
 
+/// One call through the typed exports; `Err(text)` when the module refused or wrote non-JSON.
+fn call(lib: &Loaded, sym: &str, req: &Value) -> Res<Result<Value, String>> {
+    let bytes = serde_json::to_vec(req)?;
+    let r = match sym {
+        SYM_UTIL => lib.util(&bytes, OUT_CAP)?,
+        SYM_NORMALIZE => lib.normalize(&bytes, OUT_CAP)?,
+        other => return Err(format!("not a conversations export: {other}").into()),
+    };
+    let bytes = match r {
+        Call::Ok(b) => b,
+        other => return Ok(Err(format!("call failed: {other:?}"))),
+    };
+    Ok(serde_json::from_slice(&bytes).map_err(|e| format!("output is not JSON: {e}")))
+}
+
+/// `results[i].<field>` of a util call, one per query.
+fn column(out: &Value, field: &str) -> Res<Vec<Value>> {
+    get(out, "results")?
+        .as_array()
+        .ok_or("results")?
+        .iter()
+        .map(|r| Ok(get(r, field)?.clone()))
+        .collect()
+}
+
+/// Fixture 21: one query list through `phone_digits`, `e164` (default country 84), `jid` and
+/// `resolve_lead` (with the leads the generator seeded), assembled per query.
+fn fixture_21(lib: &Loaded, input: &Value) -> Res<Result<Value, String>> {
+    let queries = get(input, "queries")?.as_array().ok_or("queries")?;
+    let util =
+        |op: &str, inp: Value, extra: Option<(&str, &Value)>| -> Res<Result<Value, String>> {
+            let mut req = json!({"op": op, "nowMs": NOW_MS, "input": inp});
+            if let Some((k, v)) = extra {
+                obj_mut(&mut req)?.insert(k.into(), v.clone());
+            }
+            call(lib, SYM_UTIL, &req)
+        };
+    let cases: Vec<Value> = queries
+        .iter()
+        .map(|q| json!({"raw": q, "defaultCountry": "84"}))
+        .collect();
+    let digits = match util("phone_digits", json!({ "phones": queries }), None)? {
+        Ok(v) => column(&v, "normalizedDigits")?,
+        Err(e) => return Ok(Err(format!("phone_digits: {e}"))),
+    };
+    let e164 = match util("e164", json!({ "cases": cases }), None)? {
+        Ok(v) => column(&v, "e164")?,
+        Err(e) => return Ok(Err(format!("e164: {e}"))),
+    };
+    let jid_in = json!({"jids": queries, "phoneToDirectJidInput": ""});
+    let group = match util("jid", jid_in, None)? {
+        Ok(v) => column(&v, "isGroup")?,
+        Err(e) => return Ok(Err(format!("jid: {e}"))),
+    };
+    let leads = get(input, "seededLeads")?;
+    let lead_in = json!({ "queries": queries });
+    let lead = match util("resolve_lead", lead_in, Some(("leads", leads)))? {
+        Ok(v) => column(&v, "resolvedLeadId")?,
+        Err(e) => return Ok(Err(format!("resolve_lead: {e}"))),
+    };
+    let n = queries.len();
+    if [digits.len(), e164.len(), group.len(), lead.len()] != [n; 4] {
+        return Ok(Err("result count differs from the query count".into()));
+    }
+    let results: Vec<Value> = (0..n)
+        .filter_map(|i| {
+            Some(json!({
+                "query": queries.get(i)?, "digits": digits.get(i)?, "e164": e164.get(i)?,
+                "isGroupJid": group.get(i)?, "resolvedLeadId": lead.get(i)?
+            }))
+        })
+        .collect();
+    Ok(Ok(json!({ "results": results })))
+}
+
+/// Fixture 22: three attachment-only messages, each normalized and projected on its own.
+fn fixture_22(lib: &Loaded, input: &Value) -> Res<Result<Value, String>> {
+    let zalo_in = get(input, "zaloPhotoNoCaption")?;
+    let zalo_req = zalo_request(
+        "22",
+        (
+            "chat.photo",
+            "zuid-khach-att",
+            "0",
+            "Nguyễn Minh Anh",
+            "z-att-only-01",
+            "1788260400000",
+            Some("Sale 01"),
+            0,
+        ),
+        &json!({"providerAccountKey": "zalo-imei-01", "content": get(zalo_in, "content")?}),
+    )?;
+    let mut out = Map::new();
+    let mut reqs = vec![("zaloPhotoNoCaption", zalo_req)];
+    for name in ["whatsappImageNoneText", "whatsappDocumentEmptyText"] {
+        reqs.push((
+            name,
+            json!({
+                "channel": "whatsapp", "nowMs": NOW_MS, "providerAccountKey": "wa-acc-01",
+                "accountDisplayName": "WA Business", "message": get(input, name)?
+            }),
+        ));
+    }
+    for (name, req) in reqs {
+        match call(lib, SYM_NORMALIZE, &req)? {
+            Ok(v) => {
+                out.insert(name.into(), project_message(v)?);
+            }
+            Err(e) => return Ok(Err(format!("{name}: {e}"))),
+        }
+    }
+    Ok(Ok(Value::Object(out)))
+}
+
 fn run_one(lib: &Loaded, path: &Path) -> Res<Result<(), String>> {
     let fx: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let id = get(&fx, "id")?.as_str().ok_or("id")?.to_owned();
-    let Some((sym, req, proj)) = request_for(&id, get(&fx, "input")?)? else {
-        return Ok(Err(format!("{id}: no request mapping")));
+    let input = get(&fx, "input")?;
+    let multi = if id.starts_with("message_norm_21_") {
+        Some(fixture_21(lib, input)?)
+    } else if id.starts_with("message_norm_22_") {
+        Some(fixture_22(lib, input)?)
+    } else {
+        None
     };
-    let bytes = match lib.call_ro_mut(sym, &serde_json::to_vec(&req)?, OUT_CAP)? {
-        Call::Ok(b) => b,
-        other => return Ok(Err(format!("{id}: call failed: {other:?}"))),
-    };
-    let out: Value = match serde_json::from_slice(&bytes) {
-        Ok(v) => v,
-        Err(e) => return Ok(Err(format!("{id}: output is not JSON: {e}"))),
-    };
-    let got = match proj {
-        Proj::Util(n) => project_util(&n, out)?,
-        Proj::Message => project_message(out)?,
-        Proj::Messenger => project_messenger(&out)?,
+    let got = if let Some(r) = multi {
+        match r {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(format!("{id}: {e}"))),
+        }
+    } else {
+        let Some((sym, req, proj)) = request_for(&id, input)? else {
+            return Ok(Err(format!("{id}: no request mapping")));
+        };
+        let out = match call(lib, sym, &req)? {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(format!("{id}: {e}"))),
+        };
+        match proj {
+            Proj::Util(n) => project_util(&n, out)?,
+            Proj::Message => project_message(out)?,
+            Proj::Messenger => project_messenger(&out)?,
+        }
     };
     let expected = get(&fx, "expected")?;
     if &got == expected {
@@ -433,8 +557,8 @@ fn message_normalization_and_channel_parse_fixtures() -> Res<()> {
     }
     assert_eq!(
         files.len(),
-        23,
-        "expected message_norm_01..20 + channel_filter_01..03"
+        25,
+        "expected message_norm_01..22 + channel_filter_01..03"
     );
     assert!(failures.is_empty(), "{} fixture(s) failed", failures.len());
     Ok(())

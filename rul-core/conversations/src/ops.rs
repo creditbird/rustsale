@@ -134,6 +134,55 @@ pub struct Hx {
     pub fb_from_messages: Fid,
     /// `(attachment) -> S`: `FacebookMessengerNormalizer::detect_attachment_type`.
     pub fb_detect: Fid,
+    /// `(node | -1, mask) -> 0`: sticky `-100` unless the node's shape is in `mask` ([`ty`]).
+    pub chk: Fid,
+}
+
+/// Allowed JSON shapes of a request member, as a bit mask over `json_tape` node kinds
+/// (bit 0: absent). serde reads a `String` as [`ty::STR`], an `Option<String>` as
+/// `ty::STR | ty::OPT`, a `#[serde(default)] Vec<_>` as `ty::ARR | ty::ABSENT`.
+pub mod ty {
+    /// Member absent (or its parent is not an object).
+    pub const ABSENT: i64 = 1 << 0;
+    /// JSON `null`.
+    pub const NULL: i64 = 1 << 1;
+    /// `true` / `false`.
+    pub const BOOL: i64 = (1 << 2) | (1 << 3);
+    /// Any JSON number.
+    pub const NUM: i64 = 1 << 4;
+    /// JSON string.
+    pub const STR: i64 = 1 << 5;
+    /// JSON array.
+    pub const ARR: i64 = 1 << 6;
+    /// JSON object.
+    pub const OBJ: i64 = 1 << 7;
+    /// serde `Option<_>`: absent or `null` is accepted.
+    pub const OPT: i64 = ABSENT | NULL;
+}
+
+/// Sticky `-100` unless `obj[name]` has one of the shapes in `mask` (see [`ty`]).
+fn need(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, obj: V, name: &str, mask: i64) -> R<()> {
+    let n = keyp(f, rt, obj, name)?;
+    let mk = f.c(mask);
+    f.call(hx.chk, &[n, mk])?;
+    Ok(())
+}
+
+/// [`need`] for every `(name, mask)` pair.
+fn need_all(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, obj: V, fields: &[(&str, i64)]) -> R<()> {
+    for (name, mask) in fields {
+        need(f, rt, hx, obj, name, *mask)?;
+    }
+    Ok(())
+}
+
+/// Sticky `-100` unless every element of array node `arr` has a shape in `mask`.
+fn need_each(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, arr: V, mask: i64) -> R<()> {
+    for_each(f, rt, arr, |f, _, e| {
+        let mk = f.c(mask);
+        f.call(hx.chk, &[e, mk])?;
+        Ok(())
+    })
 }
 
 /// Channel names in `Channel` order.
@@ -146,7 +195,36 @@ fn define_helpers(m: &mut Module, rt: &Rt) -> R<Hx> {
         fb_participant: m.declare("fb_participant", 2, "(arr, page S) -> node | -1"),
         fb_from_messages: m.declare("fb_from_messages", 2, "(arr, page S) -> S | -1"),
         fb_detect: m.declare("fb_detect", 1, "(attachment) -> S; detect_attachment_type"),
+        chk: m.declare(
+            "chk",
+            2,
+            "(node|-1, mask) -> 0; -100 unless the shape is in mask",
+        ),
     };
+    m.define(hx.chk, |f| {
+        let n = crate::rt::arg(f, 0);
+        let mask = crate::rt::arg(f, 1);
+        let k = f.vark(0)?;
+        let some = f.gek(n, 0);
+        f.if_(some, |f| {
+            let kn = kind(f, rt, n)?;
+            f.set(k, kn);
+            Ok(())
+        })?;
+        let kv = f.get(k);
+        for bit in 0..=7i64 {
+            let hit = f.eqk(kv, bit);
+            let allowed = f.andk(mask, 1 << bit);
+            let refused = f.eqk(allowed, 0);
+            let bad = f.mand(hit, refused);
+            f.if_(bad, |f| {
+                let c = f.c(ERR_INVALID_REQUEST);
+                f.call(rt.err, &[c])?;
+                Ok(())
+            })?;
+        }
+        Ok(f.c(0))
+    })?;
     m.define(hx.chan, |f| {
         let s = crate::rt::arg(f, 0);
         for (i, name) in CHANNELS.iter().enumerate() {
@@ -259,6 +337,7 @@ fn define_util_ops(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Vec<(&'static str, Fid
     m.define(phone_digits, |f| {
         let inp = input(f, rt)?;
         let arr = key(f, rt, inp, "phones")?;
+        need_each(f, rt, hx, arr, ty::STR)?;
         lit(f, rt, "{\"results\":[")?;
         for_each(f, rt, arr, |f, i, e| {
             comma(f, rt, i)?;
@@ -309,6 +388,8 @@ fn define_util_ops(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Vec<(&'static str, Fid
         lit(f, rt, "{\"phoneToDirectJid\":")?;
         ostr(f, rt, j)?;
         let arr = key(f, rt, inp, "jids")?;
+        need_each(f, rt, hx, arr, ty::STR)?;
+        need(f, rt, hx, inp, "phoneToDirectJidInput", ty::STR | ty::OPT)?;
         lit(f, rt, ",\"results\":[")?;
         for_each(f, rt, arr, |f, i, e| {
             comma(f, rt, i)?;
@@ -612,6 +693,7 @@ fn define_util_ops(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Vec<(&'static str, Fid
         let z = f.c(0);
         let leads = key(f, rt, z, "leads")?;
         let arr = key(f, rt, inp, "queries")?;
+        need_each(f, rt, hx, arr, ty::STR)?;
         lit(f, rt, "{\"results\":[")?;
         for_each(f, rt, arr, |f, i, e| {
             comma(f, rt, i)?;
@@ -1025,7 +1107,98 @@ fn non_empty(f: &mut Fb<'_>, s: V) -> R<V> {
     Ok(f.get(r))
 }
 
-fn define_whatsapp(m: &mut Module, rt: &Rt, vx: &Vx) -> R<Fid> {
+/// Root members shared by the Zalo and WhatsApp requests.
+fn need_account(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, root: V) -> R<()> {
+    need_all(
+        f,
+        rt,
+        hx,
+        root,
+        &[
+            ("providerAccountKey", ty::STR),
+            ("accountDisplayName", ty::STR | ty::OPT),
+        ],
+    )
+}
+
+fn define_whatsapp(m: &mut Module, rt: &Rt, hx: &Hx, vx: &Vx) -> R<Fid> {
+    use ty::{ABSENT, ARR, BOOL, NUM, OBJ, OPT, STR};
+    let wa_chk = m.declare(
+        "wa_check",
+        1,
+        "(message) -> 0; -100 on a wrong-typed RawWhatsAppMessage member",
+    );
+    m.define(wa_chk, |f| {
+        let msg = crate::rt::arg(f, 0);
+        need_all(
+            f,
+            rt,
+            hx,
+            msg,
+            &[
+                ("id", STR),
+                ("chat_jid", STR),
+                ("is_from_me", BOOL),
+                ("sender_jid", STR | OPT),
+                ("sender_name", STR | OPT),
+                ("text", STR | OPT),
+                ("timestamp", STR | OPT),
+                ("attachments", ARR | ABSENT),
+                ("quote", OBJ | OPT),
+                ("mentions", ARR | ABSENT),
+            ],
+        )?;
+        let atts = key(f, rt, msg, "attachments")?;
+        for_each(f, rt, atts, |f, _, a| {
+            let mk = f.c(OBJ);
+            f.call(hx.chk, &[a, mk])?;
+            let ak = kind(f, rt, a)?;
+            let is_obj = f.eqk(ak, 7);
+            f.if_(is_obj, |f| {
+                need_all(
+                    f,
+                    rt,
+                    hx,
+                    a,
+                    &[
+                        ("media_type", STR),
+                        ("mime_type", STR | OPT),
+                        ("file_name", STR | OPT),
+                        ("size_bytes", NUM | OPT),
+                        ("url", STR | OPT),
+                        ("thumbnail_url", STR | OPT),
+                        ("direct_path", STR | OPT),
+                        ("media_key", STR | OPT),
+                        ("file_sha256", STR | OPT),
+                        ("file_enc_sha256", STR | OPT),
+                        ("width", NUM | OPT),
+                        ("height", NUM | OPT),
+                    ],
+                )
+            })
+        })?;
+        let men = key(f, rt, msg, "mentions")?;
+        need_each(f, rt, hx, men, STR)?;
+        let q = key(f, rt, msg, "quote")?;
+        let has_q = f.gek(q, 0);
+        f.if_(has_q, |f| {
+            need_all(
+                f,
+                rt,
+                hx,
+                q,
+                &[
+                    ("stanza_id", STR),
+                    ("participant_jid", STR),
+                    ("text", STR | OPT),
+                    ("media_type", STR | OPT),
+                    ("timestamp", STR | OPT),
+                ],
+            )
+        })?;
+        Ok(f.c(0))
+    })?;
+
     let wa_att = m.declare(
         "wa_attachments",
         1,
@@ -1158,6 +1331,11 @@ fn define_whatsapp(m: &mut Module, rt: &Rt, vx: &Vx) -> R<Fid> {
             f.retk(0);
             Ok(())
         })?;
+        need_account(f, rt, hx, z)?;
+        f.call(wa_chk, &[msg])?;
+        let e = f.ld64k(ST, W_ERR);
+        let failed = f.nek(e, 0);
+        f.ret_if(failed, 0)?;
         let ts = sget(f, rt, msg, "timestamp")?;
         let occurred = f.call(rt.wa_ts, &[ts])?;
         let chat = sget(f, rt, msg, "chat_jid")?;
@@ -1573,7 +1751,7 @@ fn define_zalo_parts(m: &mut Module, rt: &Rt, vx: &Vx) -> R<Fid> {
     Ok(parts)
 }
 
-fn define_zalo(m: &mut Module, rt: &Rt, vx: &Vx) -> R<Fid> {
+fn define_zalo(m: &mut Module, rt: &Rt, hx: &Hx, vx: &Vx) -> R<Fid> {
     let parts = define_zalo_parts(m, rt, vx)?;
 
     let items = m.declare(
@@ -1759,6 +1937,36 @@ fn define_zalo(m: &mut Module, rt: &Rt, vx: &Vx) -> R<Fid> {
             f.retk(0);
             Ok(())
         })?;
+        {
+            use ty::{NUM, OBJ, OPT, STR};
+            need_account(f, rt, hx, z)?;
+            need_all(
+                f,
+                rt,
+                hx,
+                z,
+                &[("selfUid", STR | OPT), ("threadType", NUM | OPT)],
+            )?;
+            need_all(
+                f,
+                rt,
+                hx,
+                data,
+                &[
+                    ("msgId", STR),
+                    ("cliMsgId", STR),
+                    ("msgType", STR),
+                    ("uidFrom", STR),
+                    ("idTo", STR),
+                    ("dName", STR),
+                    ("ts", STR),
+                    ("quote", OBJ | OPT),
+                ],
+            )?;
+            let e = f.ld64k(ST, W_ERR);
+            let failed = f.nek(e, 0);
+            f.ret_if(failed, 0)?;
+        }
         let tt = key(f, rt, z, "threadType")?;
         let one = f.c(1);
         let ttv = f.call(rt.val_u64, &[tt, one])?;
@@ -1996,6 +2204,132 @@ pub const FB_MAX_MESSAGES: i64 = 1_000;
 /// Most `knownMessages` pairs one Messenger plan accepts.
 pub const FB_MAX_KNOWN: i64 = 1_000;
 
+/// Messenger member checks (serde of the Graph structs in `facebook::client`); returns the
+/// `(thread) -> 0` checker.
+fn define_messenger_checks(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Fid> {
+    use ty::{ABSENT, ARR, NUM, OBJ, OPT, STR};
+    let part = m.declare(
+        "fb_check_participant",
+        1,
+        "(node) -> 0; FacebookParticipantNode",
+    );
+    let att = m.declare(
+        "fb_check_attachment",
+        1,
+        "(node) -> 0; FacebookAttachmentNode",
+    );
+    let msg = m.declare("fb_check_message", 1, "(node) -> 0; FacebookMessageNode");
+    let thread = m.declare(
+        "fb_check_thread",
+        1,
+        "(node) -> 0; FacebookConversationThread",
+    );
+    // Checks `node` is an object, then its members (skipped when it is not an object).
+    let object = |f: &mut Fb<'_>, node: V, fields: &[(&str, i64)]| -> R<()> {
+        let mk = f.c(OBJ);
+        f.call(hx.chk, &[node, mk])?;
+        let k = kind(f, rt, node)?;
+        let is_obj = f.eqk(k, 7);
+        f.if_(is_obj, |f| need_all(f, rt, hx, node, fields))
+    };
+    // `Option<Container>` member `name` whose `data` is a `#[serde(default)] Vec`; `each` is
+    // called for every element.
+    let container = |f: &mut Fb<'_>, node: V, name: &str, each: Fid| -> R<()> {
+        need(f, rt, hx, node, name, OBJ | OPT)?;
+        let c = key(f, rt, node, name)?;
+        let has = f.gek(c, 0);
+        f.if_(has, |f| {
+            need(f, rt, hx, c, "data", ARR | ABSENT)?;
+            let d = key(f, rt, c, "data")?;
+            for_each(f, rt, d, |f, _, e| {
+                f.call(each, &[e])?;
+                Ok(())
+            })
+        })
+    };
+    m.define(part, |f| {
+        let n = crate::rt::arg(f, 0);
+        object(
+            f,
+            n,
+            &[("id", STR), ("name", STR | OPT), ("email", STR | OPT)],
+        )?;
+        Ok(f.c(0))
+    })?;
+    m.define(att, |f| {
+        let n = crate::rt::arg(f, 0);
+        object(
+            f,
+            n,
+            &[
+                ("id", STR | OPT),
+                ("mime_type", STR | OPT),
+                ("name", STR | OPT),
+                ("size", NUM | OPT),
+                ("file_url", STR | OPT),
+                ("image_data", OBJ | OPT),
+                ("video_data", OBJ | OPT),
+            ],
+        )?;
+        for (name, extra) in [
+            ("image_data", ["max_width", "max_height"]),
+            ("video_data", ["length", "length"]),
+        ] {
+            let d = key(f, rt, n, name)?;
+            let has = f.gek(d, 0);
+            f.if_(has, |f| {
+                need_all(
+                    f,
+                    rt,
+                    hx,
+                    d,
+                    &[
+                        ("url", STR | OPT),
+                        ("preview_url", STR | OPT),
+                        (extra[0], NUM | OPT),
+                        (extra[1], NUM | OPT),
+                    ],
+                )
+            })?;
+        }
+        Ok(f.c(0))
+    })?;
+    m.define(msg, |f| {
+        let n = crate::rt::arg(f, 0);
+        object(
+            f,
+            n,
+            &[
+                ("id", STR),
+                ("created_time", STR),
+                ("from", OBJ | OPT),
+                ("message", STR | OPT),
+            ],
+        )?;
+        let from = key(f, rt, n, "from")?;
+        let has = f.gek(from, 0);
+        f.if_(has, |f| {
+            f.call(part, &[from])?;
+            Ok(())
+        })?;
+        container(f, n, "to", part)?;
+        container(f, n, "attachments", att)?;
+        Ok(f.c(0))
+    })?;
+    m.define(thread, |f| {
+        let n = crate::rt::arg(f, 0);
+        object(f, n, &[("id", STR), ("updated_time", STR)])?;
+        let k = kind(f, rt, n)?;
+        let is_obj = f.eqk(k, 7);
+        f.if_(is_obj, |f| {
+            container(f, n, "participants", part)?;
+            container(f, n, "messages", msg)
+        })?;
+        Ok(f.c(0))
+    })?;
+    Ok(thread)
+}
+
 /// Facebook Messenger: the pure half of `ingest_conversations_batch`. The caller runs the
 /// database upserts; this plans them (customer, conversation, messages, attachments, counters).
 fn define_messenger(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Fid> {
@@ -2034,6 +2368,8 @@ fn define_messenger(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Fid> {
         })?;
         Ok(f.c(0))
     })?;
+
+    let checks = define_messenger_checks(m, rt, hx)?;
 
     let plan = op(
         m,
@@ -2090,6 +2426,14 @@ fn define_messenger(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Fid> {
             f.retk(0);
             Ok(())
         })?;
+        need(f, rt, hx, z, "knownMessages", ty::ARR | ty::ABSENT)?;
+        for_each(f, rt, threads, |f, _, th| {
+            f.call(checks, &[th])?;
+            Ok(())
+        })?;
+        let e = f.ld64k(ST, W_ERR);
+        let failed = f.nek(e, 0);
+        f.ret_if(failed, 0)?;
         let synced = f.vark(0)?;
         let inserted = f.vark(0)?;
         let fresh = f.vark(0)?;
@@ -2446,8 +2790,8 @@ pub fn module() -> R<Module> {
     let util = define_util_ops(&mut m, &rt, &hx)?;
     define_entry(&mut m, &rt, io, "conv_util", SYM_UTIL, "op", &util)?;
     let vx = define_values(&mut m, &rt)?;
-    let wa = define_whatsapp(&mut m, &rt, &vx)?;
-    let zalo = define_zalo(&mut m, &rt, &vx)?;
+    let wa = define_whatsapp(&mut m, &rt, &hx, &vx)?;
+    let zalo = define_zalo(&mut m, &rt, &hx, &vx)?;
     let messenger = define_messenger(&mut m, &rt, &hx)?;
     define_entry(
         &mut m,

@@ -16,7 +16,11 @@ fn load() -> Res<Loaded> {
 }
 
 fn call_raw(lib: &Loaded, sym: &str, input: &[u8], cap: usize) -> Res<Call> {
-    Ok(lib.call_ro_mut(sym, input, cap)?)
+    match sym {
+        SYM_UTIL => Ok(lib.util(input, cap)?),
+        SYM_NORMALIZE => Ok(lib.normalize(input, cap)?),
+        other => Err(format!("not a conversations export: {other}").into()),
+    }
 }
 
 fn call_json(lib: &Loaded, sym: &str, req: &Value) -> Res<Value> {
@@ -139,13 +143,13 @@ fn zalo_sticker_quote_and_ext_mentions() -> Res<()> {
 fn messenger_skips_threads_and_deduplicates() -> Res<()> {
     let lib = load()?;
     let threads = json!([
-        {"id": "t1", "participants": {"data": [{"id": "p"}]},
+        {"id": "t1", "updated_time": "x", "participants": {"data": [{"id": "p"}]},
          "messages": {"data": [{"id": "a", "from": {"id": "p"}, "created_time": "bad"}]}},
         {"id": "t2", "participants": {"data": [{"id": "p"}, {"id": " c1 "}]}, "updated_time": "",
          "messages": {"data": [
-            {"id": "a", "from": {"id": "c1"}},
-            {"id": "a"},
-            {"id": "b", "attachments": {"data": [{"video_data": {"url": "v", "preview_url": "pv"}}, {"name": "x"}]}}
+            {"id": "a", "created_time": "", "from": {"id": "c1"}},
+            {"id": "a", "created_time": ""},
+            {"id": "b", "created_time": "", "attachments": {"data": [{"video_data": {"url": "v", "preview_url": "pv"}}, {"name": "x"}]}}
          ]}}
     ]);
     let req = json!({"channel": "messenger", "nowMs": NOW_MS, "pageId": "p", "threads": threads,
@@ -178,10 +182,10 @@ fn messenger_skips_threads_and_deduplicates() -> Res<()> {
 
     // Batch limits are enforced, not silently truncated.
     let many: Vec<Value> = (0..1001)
-        .map(|i| json!({"id": format!("m{i}"), "from": {"id": "c"}}))
+        .map(|i| json!({"id": format!("m{i}"), "created_time": "", "from": {"id": "c"}}))
         .collect();
     let big = json!({"channel": "messenger", "nowMs": NOW_MS, "pageId": "p", "knownMessages": [],
-        "threads": [{"id": "t", "participants": {"data": [{"id": "c"}]}, "messages": {"data": many}}]});
+        "threads": [{"id": "t", "updated_time": "", "participants": {"data": [{"id": "c"}]}, "messages": {"data": many}}]});
     let r = call_raw(&lib, SYM_NORMALIZE, &serde_json::to_vec(&big)?, 900_000)?;
     assert_eq!(r, Call::AppError(ERR_INVALID_REQUEST));
     Ok(())
