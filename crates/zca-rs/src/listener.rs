@@ -963,9 +963,12 @@ async fn handle_incoming_packet(
         let mut delivered_events = Vec::new();
         if let Some(delivereds) = decoded.get("delivereds").and_then(|v| v.as_array()) {
             for del_val in delivereds {
-                match serde_json::from_value::<crate::models::event::TDeliveredMessage>(del_val.clone()) {
+                match serde_json::from_value::<crate::models::event::TDeliveredMessage>(
+                    del_val.clone(),
+                ) {
                     Ok(del_data) if del_data.is_valid() => {
-                        delivered_events.push(DeliveredMessage::User(UserDeliveredMessage::new(del_data)));
+                        delivered_events
+                            .push(DeliveredMessage::User(UserDeliveredMessage::new(del_data)));
                     }
                     Ok(_) => {
                         log::warn!("Ignored semantically invalid TDeliveredMessage in cmd 502");
@@ -983,7 +986,9 @@ async fn handle_incoming_packet(
         let mut seen_events = Vec::new();
         if let Some(seens) = decoded.get("seens").and_then(|v| v.as_array()) {
             for seen_val in seens {
-                match serde_json::from_value::<crate::models::event::TUserSeenMessage>(seen_val.clone()) {
+                match serde_json::from_value::<crate::models::event::TUserSeenMessage>(
+                    seen_val.clone(),
+                ) {
                     Ok(seen_data) if seen_data.is_valid() => {
                         seen_events.push(SeenMessage::User(UserSeenMessage::new(seen_data)));
                     }
@@ -1004,7 +1009,9 @@ async fn handle_incoming_packet(
         let mut delivered_events = Vec::new();
         if let Some(delivereds) = decoded.get("delivereds").and_then(|v| v.as_array()) {
             for del_val in delivereds {
-                match serde_json::from_value::<crate::models::event::TGroupDeliveredMessage>(del_val.clone()) {
+                match serde_json::from_value::<crate::models::event::TGroupDeliveredMessage>(
+                    del_val.clone(),
+                ) {
                     Ok(del_data) if del_data.is_valid() => {
                         let event = GroupDeliveredMessage::new(&uid, del_data);
                         if event.is_self && !self_listen {
@@ -1013,7 +1020,9 @@ async fn handle_incoming_packet(
                         delivered_events.push(DeliveredMessage::Group(event));
                     }
                     Ok(_) => {
-                        log::warn!("Ignored semantically invalid TGroupDeliveredMessage in cmd 522");
+                        log::warn!(
+                            "Ignored semantically invalid TGroupDeliveredMessage in cmd 522"
+                        );
                     }
                     Err(e) => {
                         log::warn!("Failed to parse TGroupDeliveredMessage in cmd 522: {}", e);
@@ -1028,7 +1037,9 @@ async fn handle_incoming_packet(
         let mut seen_events = Vec::new();
         if let Some(seens) = decoded.get("groupSeens").and_then(|v| v.as_array()) {
             for seen_val in seens {
-                match serde_json::from_value::<crate::models::event::TGroupSeenMessage>(seen_val.clone()) {
+                match serde_json::from_value::<crate::models::event::TGroupSeenMessage>(
+                    seen_val.clone(),
+                ) {
                     Ok(seen_data) if seen_data.is_valid() => {
                         let event = GroupSeenMessage::new(&uid, seen_data);
                         if event.is_self && !self_listen {
