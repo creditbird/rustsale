@@ -136,6 +136,9 @@ pub struct Hx {
     pub fb_detect: Fid,
     /// `(node | -1, mask) -> 0`: sticky `-100` unless the node's shape is in `mask` ([`ty`]).
     pub chk: Fid,
+    /// `(node | -1) -> 0`: sticky `-100` when a string node does not unescape to UTF-8 (a lone
+    /// `\uD800..\uDFFF` surrogate), like serde_json reading it into a `String`.
+    pub utf8: Fid,
 }
 
 /// Allowed JSON shapes of a request member, as a bit mask over `json_tape` node kinds
@@ -185,6 +188,15 @@ fn need_each(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, arr: V, mask: i64) -> R<()> {
     })
 }
 
+/// Sticky `-100` when a string member `obj[name]` has a lone surrogate (see [`Hx::utf8`]).
+fn need_utf8(f: &mut Fb<'_>, rt: &Rt, hx: &Hx, obj: V, names: &[&str]) -> R<()> {
+    for name in names {
+        let n = keyp(f, rt, obj, name)?;
+        f.call(hx.utf8, &[n])?;
+    }
+    Ok(())
+}
+
 /// Channel names in `Channel` order.
 pub const CHANNELS: [&str; 4] = ["zalo", "whatsapp", "messenger", "email"];
 
@@ -200,7 +212,26 @@ fn define_helpers(m: &mut Module, rt: &Rt) -> R<Hx> {
             2,
             "(node|-1, mask) -> 0; -100 unless the shape is in mask",
         ),
+        utf8: m.declare(
+            "utf8_chk",
+            1,
+            "(node|-1) -> 0; -100 if a string node has a lone surrogate escape",
+        ),
     };
+    m.define(hx.utf8, |f| {
+        let n = crate::rt::arg(f, 0);
+        let neg = f.ltk(n, 0);
+        f.ret_if(neg, 0)?;
+        let k = kind(f, rt, n)?;
+        let not_s = f.nek(k, 5);
+        f.ret_if(not_s, 0)?;
+        // `str_of` sets the sticky -100 when `json::unescape_str` refuses the escapes; the
+        // decoded bytes are not needed, so the scratch arena is given back.
+        let mark = f.ld64k(ST, W_BUMP);
+        str_of(f, rt, n)?;
+        f.st64k(ST, W_BUMP, mark);
+        Ok(f.c(0))
+    })?;
     m.define(hx.chk, |f| {
         let n = crate::rt::arg(f, 0);
         let mask = crate::rt::arg(f, 1);
@@ -934,6 +965,15 @@ fn define_values(m: &mut Module, rt: &Rt) -> R<Vx> {
         let is_s = f.eqk(k, 5);
         f.if_(is_s, |f| {
             let s = str_of(f, rt, idx)?;
+            // A string that does not unescape (lone surrogate): serde refuses the whole
+            // `TQuote`, so the request fails with -100 (already set by `str_of`).
+            let bad = f.ltk(s, 0);
+            f.if_(bad, |f| {
+                let c = f.c(ERR_INVALID_REQUEST);
+                f.call(rt.err, &[c])?;
+                f.retk(0);
+                Ok(())
+            })?;
             let l = slen(f, s);
             let empty = f.eqk(l, 0);
             f.ret_if(empty, 0)?;
@@ -1148,6 +1188,23 @@ fn define_whatsapp(m: &mut Module, rt: &Rt, hx: &Hx, vx: &Vx) -> R<Fid> {
                 ("mentions", ARR | ABSENT),
             ],
         )?;
+        // serde_json refuses a lone surrogate escape in any of these `String`s (the whole
+        // message fails to deserialize); several are copied to the output verbatim, so check
+        // them up front instead of emitting JSON a Rust reader would reject.
+        need_utf8(
+            f,
+            rt,
+            hx,
+            msg,
+            &[
+                "id",
+                "chat_jid",
+                "sender_jid",
+                "sender_name",
+                "text",
+                "timestamp",
+            ],
+        )?;
         let atts = key(f, rt, msg, "attachments")?;
         for_each(f, rt, atts, |f, _, a| {
             let mk = f.c(OBJ);
@@ -1174,11 +1231,32 @@ fn define_whatsapp(m: &mut Module, rt: &Rt, hx: &Hx, vx: &Vx) -> R<Fid> {
                         ("width", NUM | OPT),
                         ("height", NUM | OPT),
                     ],
+                )?;
+                need_utf8(
+                    f,
+                    rt,
+                    hx,
+                    a,
+                    &[
+                        "media_type",
+                        "mime_type",
+                        "file_name",
+                        "url",
+                        "thumbnail_url",
+                        "direct_path",
+                        "media_key",
+                        "file_sha256",
+                        "file_enc_sha256",
+                    ],
                 )
             })
         })?;
         let men = key(f, rt, msg, "mentions")?;
         need_each(f, rt, hx, men, STR)?;
+        for_each(f, rt, men, |f, _, e| {
+            f.call(hx.utf8, &[e])?;
+            Ok(())
+        })?;
         let q = key(f, rt, msg, "quote")?;
         let has_q = f.gek(q, 0);
         f.if_(has_q, |f| {
@@ -1193,6 +1271,19 @@ fn define_whatsapp(m: &mut Module, rt: &Rt, hx: &Hx, vx: &Vx) -> R<Fid> {
                     ("text", STR | OPT),
                     ("media_type", STR | OPT),
                     ("timestamp", STR | OPT),
+                ],
+            )?;
+            need_utf8(
+                f,
+                rt,
+                hx,
+                q,
+                &[
+                    "stanza_id",
+                    "participant_jid",
+                    "text",
+                    "media_type",
+                    "timestamp",
                 ],
             )
         })?;
