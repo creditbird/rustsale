@@ -9,6 +9,30 @@ pub struct BoundingBox {
     pub lng_max: f64,
 }
 
+impl BoundingBox {
+    /// Returns `true` when `(latitude, longitude)` is finite and lies inside
+    /// or on the inclusive boundary of this bounding box.
+    pub fn contains(&self, latitude: f64, longitude: f64) -> bool {
+        latitude.is_finite()
+            && longitude.is_finite()
+            && latitude >= self.lat_min
+            && latitude <= self.lat_max
+            && longitude >= self.lng_min
+            && longitude <= self.lng_max
+    }
+}
+
+impl From<[f64; 4]> for BoundingBox {
+    fn from([lat_min, lat_max, lng_min, lng_max]: [f64; 4]) -> Self {
+        Self {
+            lat_min,
+            lat_max,
+            lng_min,
+            lng_max,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GridCell {
     pub bbox: BoundingBox,
@@ -573,5 +597,33 @@ mod tests {
                 max_total_cells: 1_000,
             },
         ));
+    }
+
+    #[test]
+    fn bounding_box_contains_checks_interior_boundary_outside_and_non_finite() {
+        let bbox = BoundingBox::from([15.375, 15.395, 109.10, 109.12]);
+
+        // Inside
+        assert!(bbox.contains(15.385, 109.11));
+
+        // On all four edges and corners (inclusive)
+        assert!(bbox.contains(15.375, 109.11));
+        assert!(bbox.contains(15.395, 109.11));
+        assert!(bbox.contains(15.385, 109.10));
+        assert!(bbox.contains(15.385, 109.12));
+        assert!(bbox.contains(15.375, 109.10));
+        assert!(bbox.contains(15.395, 109.12));
+
+        // Outside
+        assert!(!bbox.contains(15.3749, 109.11));
+        assert!(!bbox.contains(15.3951, 109.11));
+        assert!(!bbox.contains(15.385, 109.0999));
+        assert!(!bbox.contains(15.385, 109.1201));
+        assert!(!bbox.contains(10.7769, 106.7009));
+
+        // Non-finite coordinates are never inside
+        assert!(!bbox.contains(f64::NAN, 109.11));
+        assert!(!bbox.contains(15.385, f64::INFINITY));
+        assert!(!bbox.contains(f64::NEG_INFINITY, 109.11));
     }
 }

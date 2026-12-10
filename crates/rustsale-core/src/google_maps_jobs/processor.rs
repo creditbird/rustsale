@@ -9,8 +9,8 @@ use crate::google_maps_jobs::types::{
 };
 use crate::scrapers::browser::{BrowserManager, BrowserSession, GoogleMapsPageHealth};
 use crate::scrapers::google_maps::{
-    candidate_matches_requested_area, place_identity, place_identity_aliases, GoogleMapsScraper,
-    PlaceCandidate, SearchListing,
+    candidate_matches_requested_area, place_identity, place_identity_aliases,
+    place_url_matches_bbox, GoogleMapsScraper, PlaceCandidate, SearchListing,
 };
 use crate::scrapers::grid::{
     grid_budget_exhausted, radius_to_zoom, should_subdivide, subdivide_cell, BoundingBox, GridCell,
@@ -26,8 +26,9 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-/// Raw listings on one Google Maps search page above which the page is assumed
-/// to be truncated by ranking rather than by the absence of further results.
+/// In-cell listings on one Google Maps search page above which the page is
+/// assumed to be truncated by ranking rather than by the absence of further
+/// results.
 const GRID_SATURATION_THRESHOLD: usize = 55;
 
 /// Websites enriched at the same time. Each one is capped at 30 s, so a batch
@@ -217,6 +218,35 @@ impl GoogleMapsUnitProcessor {
         unit: &ScrapeUnit,
         listing: SearchListing,
     ) -> Result<UnitExecution, ScrapeJobError> {
+        let grid_cell = if unit.unit_type == "grid" {
+            Some(
+                serde_json::from_value::<GridCell>(unit.payload.clone())
+                    .map_err(|error| invalid_response(format!("invalid grid payload: {error}")))?,
+            )
+        } else {
+            None
+        };
+        let filter_bbox = grid_cell
+            .as_ref()
+            .map(|cell| cell.bbox)
+            .or_else(|| job.bbox.map(BoundingBox::from));
+        let filtered_place_urls = filter_place_urls_for_bbox(&listing.place_urls, filter_bbox);
+        let skipped_outside_area = listing
+            .place_urls
+            .len()
+            .saturating_sub(filtered_place_urls.len());
+        if skipped_outside_area > 0 {
+            tracing::debug!(
+                target: "google_maps_scraper",
+                job_id = %job.id,
+                unit_id = %unit.id,
+                total_listings = listing.place_urls.len(),
+                kept_listings = filtered_place_urls.len(),
+                skipped_outside_area,
+                "filtered out-of-area search listings before detail fetch"
+            );
+        }
+
         // Novelty is measured against work already *planned*, not only work
         // already finished. A grid child can be claimed before its place
         // siblings run, so counting a scheduled-but-unscraped place as new would
@@ -236,13 +266,11 @@ impl GoogleMapsUnitProcessor {
         );
         // The search unit completes before any detail is fetched, so a place URL
         // has to carry the same identity the extracted candidate will.
-        let page_keys = listing
-            .place_urls
+        let page_keys = filtered_place_urls
             .iter()
             .map(|url| place_identity(url))
             .collect::<HashSet<_>>();
-        let new_unique = listing
-            .place_urls
+        let new_unique = filtered_place_urls
             .iter()
             .filter(|url| {
                 !place_identity_aliases(url)
@@ -258,11 +286,13 @@ impl GoogleMapsUnitProcessor {
             new_unique as f64 / page_keys.len() as f64
         };
 
-        let mut child_units = plan_place_children(job, unit, &listing.place_urls, &existing)?;
+        let mut child_units = plan_place_children(job, unit, &filtered_place_urls, &existing)?;
         let mut budget_exhausted = false;
-        if unit.unit_type == "grid" {
-            let cell: GridCell = serde_json::from_value(unit.payload.clone())
-                .map_err(|error| invalid_response(format!("invalid grid payload: {error}")))?;
+        if let Some(cell) = grid_cell.as_ref() {
+            // Only listings belonging to this cell count toward saturation;
+            // sparse areas otherwise receive country-wide fallback listings from
+            // Maps and subdivide needlessly.
+            let in_cell_listing_count = page_keys.len();
             let grid_cells = self
                 .repository
                 .count_units_by_type(&job.id, "grid")
@@ -271,15 +301,15 @@ impl GoogleMapsUnitProcessor {
             child_units.extend(plan_grid_children(
                 job,
                 unit,
-                &cell,
-                listing.raw_listing_count,
+                cell,
+                in_cell_listing_count,
                 listing.reached_end,
                 new_unique_ratio,
                 grid_cells,
             )?);
             budget_exhausted = grid_budget_exhausted(
-                &cell,
-                listing.raw_listing_count,
+                cell,
+                in_cell_listing_count,
                 GRID_SATURATION_THRESHOLD,
                 listing.reached_end,
                 new_unique_ratio,
@@ -559,12 +589,7 @@ fn candidate_to_result(
     let inside_requested_area = Some(job.bbox.is_none_or(|bbox| {
         candidate_matches_requested_area(
             &candidate,
-            BoundingBox {
-                lat_min: bbox[0],
-                lat_max: bbox[1],
-                lng_min: bbox[2],
-                lng_max: bbox[3],
-            },
+            BoundingBox::from(bbox),
             job.location.as_deref(),
         )
     }));
@@ -635,6 +660,19 @@ fn candidate_dedup_key(candidate: &PlaceCandidate) -> String {
             .trim()
             .to_lowercase()
     )
+}
+
+/// Filters search-listing place URLs against `bbox` before scheduling detail
+/// fetches or measuring grid saturation.
+fn filter_place_urls_for_bbox(place_urls: &[String], bbox: Option<BoundingBox>) -> Vec<String> {
+    match bbox {
+        Some(bbox) => place_urls
+            .iter()
+            .filter(|url| place_url_matches_bbox(url, bbox))
+            .cloned()
+            .collect(),
+        None => place_urls.to_vec(),
+    }
 }
 
 /// Turns the place URLs of one search page into individually checkpointed
@@ -1245,6 +1283,274 @@ mod tests {
             .unwrap();
         assert!(leftovers.is_empty(), "every site was enriched exactly once");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn grid_listing_skips_out_of_cell_details_and_does_not_subdivide_sparse_cell(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!(
+            "rustsale-processor-sparse-grid-{}.db",
+            rand::random::<u64>()
+        ));
+        let repository = Arc::new(ScrapeJobRepository::new(
+            path.to_string_lossy().to_string(),
+        )?);
+        let bbox = [15.375, 15.395, 109.10, 109.12];
+        let job = repository.create_job(test_job(Some(bbox))).await?;
+        let cell = GridCell {
+            bbox: BoundingBox::from(bbox),
+            center_lat: 15.385,
+            center_lng: 109.11,
+            step_lat_deg: 0.02,
+            step_lng_deg: 0.02,
+            radius_m: 1_550.0,
+            depth: 0,
+            parent_unit_id: None,
+            consecutive_low_yield_levels: 0,
+        };
+        let unit = test_unit("grid", serde_json::to_value(&cell)?);
+        repository.insert_units(&job.id, vec![unit.clone()]).await?;
+
+        let mut place_urls = vec![
+            "https://www.google.com/maps/place/Tap+Hoa+1/data=!4m7!3m6!1s0xin1!8m2!3d15.380!4d109.105"
+                .to_string(),
+            "https://www.google.com/maps/place/Tap+Hoa+2/data=!4m7!3m6!1s0xin2!8m2!3d15.395!4d109.120"
+                .to_string(),
+        ];
+        for idx in 0..169 {
+            place_urls.push(format!(
+                "https://www.google.com/maps/place/Outside+{idx}/@15.385,109.11,14z/data=!4m7!3m6!1s0xout{idx}!8m2!3d10.7769!4d106.{:04}",
+                6000 + idx
+            ));
+        }
+        let listing = SearchListing {
+            raw_listing_count: place_urls.len(),
+            reached_end: true,
+            blocked_reason: None,
+            place_urls,
+        };
+
+        let processor =
+            GoogleMapsUnitProcessor::new(repository, Arc::new(ScrapeEventPublisher::new(8)));
+        let execution = processor.listing_to_execution(&job, &unit, listing).await?;
+
+        let place_children: Vec<&ScrapeUnit> = execution
+            .child_units
+            .iter()
+            .filter(|child| child.unit_type == "place")
+            .collect();
+        let grid_children: Vec<&ScrapeUnit> = execution
+            .child_units
+            .iter()
+            .filter(|child| child.unit_type == "grid")
+            .collect();
+
+        assert_eq!(place_children.len(), 2);
+        assert!(grid_children.is_empty());
+        assert!(!execution.budget_exhausted);
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grid_listing_subdivides_only_when_in_cell_count_reaches_saturation(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!(
+            "rustsale-processor-dense-grid-{}.db",
+            rand::random::<u64>()
+        ));
+        let repository = Arc::new(ScrapeJobRepository::new(
+            path.to_string_lossy().to_string(),
+        )?);
+        let bbox = [10.0, 10.1, 106.0, 106.1];
+        let job = repository.create_job(test_job(Some(bbox))).await?;
+        let cell = GridCell {
+            bbox: BoundingBox::from(bbox),
+            center_lat: 10.05,
+            center_lng: 106.05,
+            step_lat_deg: 0.1,
+            step_lng_deg: 0.1,
+            radius_m: 7_800.0,
+            depth: 0,
+            parent_unit_id: None,
+            consecutive_low_yield_levels: 0,
+        };
+        let unit = test_unit("grid", serde_json::to_value(&cell)?);
+        repository.insert_units(&job.id, vec![unit.clone()]).await?;
+
+        let mut place_urls = Vec::new();
+        for idx in 0..60 {
+            let lat = 10.01 + (idx as f64) * 0.001;
+            let lng = 106.01 + (idx as f64) * 0.001;
+            place_urls.push(format!(
+                "https://www.google.com/maps/place/Inside+{idx}/data=!4m7!3m6!1s0xin{idx}!8m2!3d{lat:.6}!4d{lng:.6}"
+            ));
+        }
+        for idx in 0..40 {
+            place_urls.push(format!(
+                "https://www.google.com/maps/place/Outside+{idx}/data=!4m7!3m6!1s0xout{idx}!8m2!3d21.0285!4d105.{:04}",
+                8000 + idx
+            ));
+        }
+        let listing = SearchListing {
+            raw_listing_count: place_urls.len(),
+            reached_end: true,
+            blocked_reason: None,
+            place_urls,
+        };
+
+        let processor =
+            GoogleMapsUnitProcessor::new(repository, Arc::new(ScrapeEventPublisher::new(8)));
+        let execution = processor.listing_to_execution(&job, &unit, listing).await?;
+
+        let place_children: Vec<&ScrapeUnit> = execution
+            .child_units
+            .iter()
+            .filter(|child| child.unit_type == "place")
+            .collect();
+        let grid_children: Vec<&ScrapeUnit> = execution
+            .child_units
+            .iter()
+            .filter(|child| child.unit_type == "grid")
+            .collect();
+
+        assert_eq!(place_children.len(), 60);
+        assert_eq!(grid_children.len(), 4);
+        assert!(!execution.budget_exhausted);
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grid_listing_keeps_boundary_and_missing_coord_places_and_drops_outside(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!(
+            "rustsale-processor-boundary-grid-{}.db",
+            rand::random::<u64>()
+        ));
+        let repository = Arc::new(ScrapeJobRepository::new(
+            path.to_string_lossy().to_string(),
+        )?);
+        let bbox = [15.375, 15.395, 109.10, 109.12];
+        let job = repository.create_job(test_job(Some(bbox))).await?;
+        let cell = GridCell {
+            bbox: BoundingBox::from(bbox),
+            center_lat: 15.385,
+            center_lng: 109.11,
+            step_lat_deg: 0.02,
+            step_lng_deg: 0.02,
+            radius_m: 1_550.0,
+            depth: 0,
+            parent_unit_id: None,
+            consecutive_low_yield_levels: 0,
+        };
+        let unit = test_unit("grid", serde_json::to_value(&cell)?);
+        repository.insert_units(&job.id, vec![unit.clone()]).await?;
+
+        let inside = "https://www.google.com/maps/place/Inside/data=!1s0xin!8m2!3d15.385!4d109.11";
+        let on_edge =
+            "https://www.google.com/maps/place/OnEdge/data=!1s0xedge!8m2!3d15.375!4d109.10";
+        let missing_coords = "https://www.google.com/maps/place/MissingCoords/data=!1s0xmiss";
+        let outside =
+            "https://www.google.com/maps/place/Outside/data=!1s0xout!8m2!3d10.7769!4d106.7009";
+        let listing = SearchListing {
+            raw_listing_count: 4,
+            reached_end: true,
+            blocked_reason: None,
+            place_urls: vec![
+                inside.to_string(),
+                on_edge.to_string(),
+                missing_coords.to_string(),
+                outside.to_string(),
+            ],
+        };
+
+        let processor =
+            GoogleMapsUnitProcessor::new(repository, Arc::new(ScrapeEventPublisher::new(8)));
+        let execution = processor.listing_to_execution(&job, &unit, listing).await?;
+
+        let scheduled_urls: Vec<&str> = execution
+            .child_units
+            .iter()
+            .filter(|child| child.unit_type == "place")
+            .filter_map(|child| child.payload["place_url"].as_str())
+            .collect();
+
+        assert_eq!(scheduled_urls, vec![inside, on_edge, missing_coords]);
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn out_of_cell_listings_do_not_inflate_subdivision_novelty_ratio(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!(
+            "rustsale-processor-novelty-grid-{}.db",
+            rand::random::<u64>()
+        ));
+        let repository = Arc::new(ScrapeJobRepository::new(
+            path.to_string_lossy().to_string(),
+        )?);
+        let bbox = [10.0, 10.1, 106.0, 106.1];
+        let job = repository.create_job(test_job(Some(bbox))).await?;
+        let cell = GridCell {
+            bbox: BoundingBox::from(bbox),
+            center_lat: 10.05,
+            center_lng: 106.05,
+            step_lat_deg: 0.1,
+            step_lng_deg: 0.1,
+            radius_m: 7_800.0,
+            depth: 1,
+            parent_unit_id: Some("parent".to_string()),
+            consecutive_low_yield_levels: 1,
+        };
+        let unit = test_unit("grid", serde_json::to_value(&cell)?);
+        let known_in_cell =
+            "https://www.google.com/maps/place/AlreadyKnown/data=!1s0xknown!8m2!3d10.05!4d106.05";
+        let known_place_unit = ScrapeUnit {
+            id: "existing-place".to_string(),
+            job_id: job.id.clone(),
+            unit_key: place_identity(known_in_cell),
+            unit_type: "place".to_string(),
+            payload: serde_json::json!({"place_url": known_in_cell}),
+            status: ScrapeUnitStatus::Pending,
+            depth: 0,
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error_kind: None,
+            last_error_message: None,
+            created_at: unit.created_at.clone(),
+            updated_at: unit.updated_at.clone(),
+            completed_at: None,
+        };
+        repository
+            .insert_units(&job.id, vec![unit.clone(), known_place_unit])
+            .await?;
+
+        let mut place_urls = vec![known_in_cell.to_string()];
+        for idx in 0..80 {
+            place_urls.push(format!(
+                "https://www.google.com/maps/place/FarAway+{idx}/data=!1s0xfar{idx}!8m2!3d21.0285!4d105.{:04}",
+                8000 + idx
+            ));
+        }
+        // Even with reached_end=false, zero new in-cell places pushes
+        // consecutive_low_yield_levels from 1 to 2 and stops subdivision.
+        let listing = SearchListing {
+            raw_listing_count: place_urls.len(),
+            reached_end: false,
+            blocked_reason: None,
+            place_urls,
+        };
+
+        let processor =
+            GoogleMapsUnitProcessor::new(repository, Arc::new(ScrapeEventPublisher::new(8)));
+        let execution = processor.listing_to_execution(&job, &unit, listing).await?;
+
+        assert!(execution.child_units.is_empty());
+        assert!(!execution.budget_exhausted);
+        let _ = std::fs::remove_file(path);
+        Ok(())
     }
 
     fn pending_result(job_id: &str, index: usize) -> ScrapeResult {
