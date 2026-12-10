@@ -21,13 +21,17 @@ LLM fallback in `IntentClassifier::classify` (below 0.80 confidence), the reason
 ## Why it is safe to hot-load customer rules
 
 * `cap NONE`: no syscalls, FFI, threads, heap growth, `DIVERGE` (recursion / unbounded loops).
-  `plugin::compile_ai_rule_plugin` rejects any other capability mask **before** verification.
+  `plugin::compile_ai_rule_plugin` rejects any other capability mask **before** verification
+  (`cap CLOCK`, `NET`, `FS_*`, `FFI`, `STDIO`, `TASK`, `DIVERGE`, `NET_RING` are each tested).
+* The plugin must export exactly the AI rule ABI: `rul_ai_classify_intent` (`buf_ro` → `i64`)
+  and `rul_ai_policy_decide` (`buf_ro, buf_ro, buf_ro, f64, f64` → `i64`), checked against the
+  program's export metadata before codegen. Anything else is `PluginError::ExportSignature`.
 * Every `Loop` carries a `loop_bound` proof (a loop without one needs `cap DIVERGE` and fails verification with `MissingCapability`),
   so every call terminates; exceeding the bound at run time traps 70.
 * Buffers are caller-owned and read-only (`buf_ro`, `region_decl` max 262 144 bytes); the
   export prologue validates lengths and returns a negative status instead of reading.
 * Any runtime fault returns `rul_abi_result_t.status` 70..76 through the landing pad; the host
-  process and the loaded image stay usable (`tests/trap_isolation.rs`, 5 000 consecutive traps).
+  process and the loaded image stay usable (`src/plugin_tests.rs`, 5 000 consecutive traps).
 
 | status | meaning | reachable under `cap NONE` | test |
 |---|---|---|---|
@@ -36,7 +40,7 @@ LLM fallback in `IntentClassifier::classify` (below 0.80 confidence), the reason
 | 72 | integer division by zero, `i64::MIN / -1` | yes | `rul_fault_div72` |
 | 73 | f64 → i64 cast NaN / out of range | yes | `rul_fault_cast73` |
 | 74 | region grow on a caller-pinned buffer | yes | `rul_fault_grow74` |
-| 75 | stack depth | **no** — recursion needs `cap DIVERGE`, refused by the loader | `faulty_diverge_recursion.rls` via the tooling path |
+| 75 | stack depth | **no** — recursion needs `cap DIVERGE`, refused by both compile paths | `faulty_diverge_recursion.rls`, crate-internal test-only path |
 | 76 | indirect call index outside the table | yes | `rul_fault_indirect76` |
 | < 0 | ABI argument error (null / bounds / overlap) | — | wrong ctx record length → -3 |
 
@@ -110,16 +114,66 @@ seg 0 `[len][confidence %][intent][bytes]`, seg 1 `[len][group][index][bytes]` w
 ## Host API (`rul-core/harness`, crate `rustsale-rul-harness`)
 
 ```rust
-let rules = AiRulesPlugin::bundled(&image_dir)?;                  // v3 default words
-let tenant = AiRulesPlugin::with_forbidden_words(&words, &dir)?;  // hot recompile
-let intent = rules.classify("Shop ơi giá bao nhiêu?")?;            // IntentVerdict
+let rules = AiRulesPlugin::bundled()?;                       // v3 default words
+let tenant = AiRulesPlugin::with_forbidden_words(&words)?;   // hot recompile
+let intent = rules.classify("Shop ơi giá bao nhiêu?")?;       // IntentVerdict
 let verdict = rules.decide(reply, &PolicyContext::v3_default(intent.intent, 0.95))?;
 ```
 
-`CompiledPlugin::load` writes the image under a unique name, `dlopen`s it and unlinks it
-immediately; nothing is left on disk. `unsafe` is confined to `src/plugin.rs` (crate lint
-`unsafe_code = "deny"`, `#[allow]` only there); there is no `unwrap`/`expect`/`panic`/indexing
-in library code (clippy deny).
+### Safe API boundary
+
+The only public calls into a loaded image are `LoadedPlugin::classify_intent(&[u8])` and
+`LoadedPlugin::policy_decide(&[u8], &[u8], &[i64], f64, f64)` (and the typed `AiRulesPlugin`
+on top). Their symbol names and C signatures are fixed by the crate and only work on an image
+produced by `compile_ai_rule_plugin`, which checked the export metadata; anything else returns
+`PluginError::ExportSignature`. There is no public "call symbol X with signature Y" API, no
+public `raw()` handle and no public compile path that skips the capability check — the
+generic callers exist only under `#[cfg(test)]` for the trap fixtures. `compile_fail`
+doctests in `src/lib.rs` pin this down (including `call_i64(SYM_CLASSIFY, 0x1000)`).
+
+### Loading the image
+
+`CompiledPlugin::load` never writes the image to a shared path:
+
+1. **Default — sealed memfd.** `memfd_create("rul-plugin", MFD_CLOEXEC | MFD_ALLOW_SEALING |
+   MFD_EXEC)` (retried without `MFD_EXEC` on kernels that predate it), write the image, seal it
+   (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`), `dlopen("/proc/self/fd/N")`.
+   The fd stays open until the `LoadedPlugin` is dropped (after `dlclose`): glibc matches
+   loaded objects by path, so a reused fd number would make the next `dlopen` return the
+   previous tenant's image. One fd per loaded plugin. Nothing exists on any filesystem; the
+   mapping shows as `/memfd:rul-plugin`.
+2. **Fallback — private directory** (only if memfd fails, e.g. `vm.memfd_noexec = 2`): a fresh
+   directory from `mkdtemp(<tmp>/rul-plugin-XXXXXX)` (mode `0700`), the image created inside it
+   under a 96-bit random name with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode `0600`,
+   then `dlopen`, unlink, `rmdir`. A pre-planted symlink or file is never followed or
+   truncated. `CompiledPlugin::load_from_private_dir(base)` forces this path.
+
+`LoadedPlugin::backing()` / `AiRulesPlugin::backing()` report which path was used. Tests:
+`tests/image_staging.rs` (Alice's repro: 2 000 planted symlinks under the old predictable names
+plus a dangling one — victim unchanged, nothing left behind, no fd leak over 200 reloads;
+40 interleaved tenant / default images alive at once each answer with their own word list) and
+`src/plugin_tests.rs` (`O_EXCL`/`O_NOFOLLOW` on symlink, dangling symlink and existing file;
+`0700` directory removed on drop; random names).
+
+`unsafe` is confined to `src/plugin.rs` (crate lint `unsafe_code = "deny"`, `#[allow]` only
+there); there is no `unwrap`/`expect`/`panic`/indexing in library code (clippy deny).
+
+### Limits and v3 fallback
+
+v4 has fixed limits that v3 does not:
+
+| limit | v4 | v3 | error | `AiRuleLimit::code()` |
+|---|---|---|---|---|
+| message / reply bytes (after normalisation) | 262 144 (`region_decl`) | unlimited | `PluginError::InputTooLarge` | `AI_RULE_LIMIT_INPUT_BYTES` |
+| tenant forbidden words | 31 (hit mask bits 32..62) | unlimited | `TableError::TooManyForbiddenWords` | `AI_RULE_LIMIT_FORBIDDEN_WORD_COUNT` |
+| bytes per forbidden word | 1..=255 | any | `TableError::KeywordLength` | `AI_RULE_LIMIT_FORBIDDEN_WORD_LENGTH` |
+
+Over a limit the plugin is **not** silently skipped or answered with a default: the call (or
+the tenant recompile) returns the error above, and `PluginError::exceeded_limit()` returns
+`Some(AiRuleLimit)`. The host must then run the v3 Rust path (`IntentClassifier` /
+`PolicyGate`) for that message or tenant and log the code. Any other error is a real failure.
+`tests/trap_isolation.rs::v4_limits_report_a_fallback_code_and_v3_still_answers` covers all
+three codes and checks v3 still answers the oversized message.
 
 Until #132 (PR #137) merges, the harness loads plugins with `libloading` directly. After it
 merges this PR is rebased and: the loader moves onto `native/abi_bridge`; the RESERVED #134
@@ -142,14 +196,14 @@ cargo run --release -p rustsale-rul-harness --bin aot_bench 1000
 
 | step | p50 | p99 | max |
 |---|---|---|---|
-| assemble (`.rls` → `RulProgram`) | 170.1 µs | 195.7 µs | 306.8 µs |
-| verify | 23.5 µs | 33.5 µs | 57.1 µs |
-| codegen | 33.9 µs | 47.8 µs | 108.9 µs |
-| **AOT = verify + codegen** | **57.6 µs** | **79.8 µs** | 150.1 µs |
-| end-to-end (`.rls` text → ELF bytes) | 228.9 µs | 272.3 µs | 402.3 µs |
-| load (write + `dlopen` + unlink) | 37.7 µs | 57.8 µs | 94.3 µs |
-| `classify` call (host normalisation + ABI) | 78.3 µs | 96.8 µs | 177.5 µs |
-| `decide` call (host normalisation + ABI) | 76.1 µs | 93.4 µs | 199.6 µs |
+| assemble (`.rls` → `RulProgram`) | 169.8 µs | 192.7 µs | 237.9 µs |
+| verify | 22.0 µs | 29.7 µs | 41.0 µs |
+| codegen | 29.9 µs | 38.0 µs | 95.4 µs |
+| **AOT = verify + codegen** | **51.9 µs** | **65.1 µs** | 136.4 µs |
+| end-to-end (`.rls` text → ELF bytes) | 222.8 µs | 249.8 µs | 376.5 µs |
+| load (sealed memfd + `dlopen`) | 17.4 µs | 28.0 µs | 43.0 µs |
+| `classify` call (host normalisation + ABI) | 83.7 µs | 115.9 µs | 651.5 µs |
+| `decide` call (host normalisation + ABI) | 81.7 µs | 110.4 µs | 446.9 µs |
 
   Image size 12 880 bytes. `tests/aot_timing.rs` asserts AOT p50/p99 < 1 ms on every CI run
   (300 compiles, debug test profile with `rul` at opt-level 3: p50 108.7 µs, p99 205.0 µs).

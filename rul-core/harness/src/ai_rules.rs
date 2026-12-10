@@ -4,17 +4,14 @@
 //! ([`AiRulesPlugin::with_forbidden_words`]) re-renders the data segments and hot-compiles a new
 //! image (well under 1 ms AOT); the old image keeps serving until the caller swaps the value.
 
-use std::path::Path;
-
 use crate::normalize::{intent_input, policy_input};
-use crate::plugin::{compile_ai_rule_plugin, CompileTiming, LoadedPlugin, PluginError};
+use crate::plugin::{
+    compile_ai_rule_plugin, CompileTiming, ImageBacking, LoadedPlugin, PluginError,
+};
+pub use crate::plugin::{SYM_CLASSIFY, SYM_POLICY};
 use crate::tables::{render_ai_rules, DEFAULT_FORBIDDEN_WORDS, INTENT_KEYWORDS};
 use crate::AI_RULES_RLS;
 
-/// Export symbol of the intent classifier.
-pub const SYM_CLASSIFY: &str = "rul_ai_classify_intent";
-/// Export symbol of the reply policy gate.
-pub const SYM_POLICY: &str = "rul_ai_policy_decide";
 /// Maximum bytes per text buffer (`region_decl` hi of slots 0..2).
 pub const MAX_TEXT_BYTES: usize = 262_144;
 /// Number of `i64` fields in the policy context record (slot 3).
@@ -302,17 +299,17 @@ pub struct AiRulesPlugin {
 }
 
 impl AiRulesPlugin {
-    /// Compiles and loads arbitrary AI rule `.rls` source (must be `cap NONE`).
+    /// Compiles and loads AI rule `.rls` source. It must be `cap NONE` and declare the two AI
+    /// rule exports with their exact C signatures ([`compile_ai_rule_plugin`]).
     ///
     /// # Errors
     /// Any [`PluginError`] from compilation or loading.
     pub fn compile_and_load(
         source: &str,
         forbidden_words: Vec<String>,
-        image_dir: &Path,
     ) -> Result<Self, PluginError> {
         let compiled = compile_ai_rule_plugin(source)?;
-        let plugin = compiled.load(image_dir)?;
+        let plugin = compiled.load()?;
         Ok(Self {
             plugin,
             forbidden_words,
@@ -324,30 +321,28 @@ impl AiRulesPlugin {
     ///
     /// # Errors
     /// Any [`PluginError`] from compilation or loading.
-    pub fn bundled(image_dir: &Path) -> Result<Self, PluginError> {
+    pub fn bundled() -> Result<Self, PluginError> {
         Self::compile_and_load(
             AI_RULES_RLS,
             DEFAULT_FORBIDDEN_WORDS
                 .iter()
                 .map(|w| (*w).to_owned())
                 .collect(),
-            image_dir,
         )
     }
 
-    /// Hot-compiles the bundled rules with a tenant-specific forbidden-word list (≤ 31).
+    /// Hot-compiles the bundled rules with a tenant-specific forbidden-word list (≤ 31 words,
+    /// each 1..=255 bytes).
     ///
     /// # Errors
-    /// [`PluginError::Table`] for an invalid list, or compile / load errors.
-    pub fn with_forbidden_words<S: AsRef<str>>(
-        words: &[S],
-        image_dir: &Path,
-    ) -> Result<Self, PluginError> {
+    /// [`PluginError::Table`] for an invalid list (a list that is valid in v3 but over a v4
+    /// limit reports [`PluginError::exceeded_limit`]: answer with the v3 core), or compile /
+    /// load errors.
+    pub fn with_forbidden_words<S: AsRef<str>>(words: &[S]) -> Result<Self, PluginError> {
         let source = render_ai_rules(AI_RULES_RLS, words)?;
         Self::compile_and_load(
             &source,
             words.iter().map(|w| w.as_ref().to_owned()).collect(),
-            image_dir,
         )
     }
 
@@ -355,6 +350,12 @@ impl AiRulesPlugin {
     #[must_use]
     pub fn timing(&self) -> CompileTiming {
         self.timing
+    }
+
+    /// How the active image is staged (memfd, or the private-directory fallback).
+    #[must_use]
+    pub fn backing(&self) -> ImageBacking {
+        self.plugin.backing()
     }
 
     /// Active forbidden-word list (indices match [`PolicyVerdict::forbidden_hits`]).
@@ -366,21 +367,20 @@ impl AiRulesPlugin {
     /// v3 `IntentClassifier::classify_heuristics` (intent, confidence, matched keyword).
     ///
     /// # Errors
-    /// [`PluginError::InputTooLarge`], a trap / ABI error, or an undecodable result.
+    /// [`PluginError::InputTooLarge`] (a v4 limit, see [`PluginError::exceeded_limit`]), a
+    /// trap / ABI error, or an undecodable result.
     pub fn classify(&self, message: &str) -> Result<IntentVerdict, PluginError> {
         let text = intent_input(message);
         check_len(text.len())?;
-        let bits = self
-            .plugin
-            .call_buf_ro(SYM_CLASSIFY, text.as_bytes())?
-            .ok_bits()?;
+        let bits = self.plugin.classify_intent(text.as_bytes())?.ok_bits()?;
         IntentVerdict::decode(bits)
     }
 
     /// v3 `PolicyGate::evaluate_proposed_reply` decision and reasons.
     ///
     /// # Errors
-    /// [`PluginError::InputTooLarge`], a trap / ABI error, or an undecodable result.
+    /// [`PluginError::InputTooLarge`] (a v4 limit, see [`PluginError::exceeded_limit`]), a
+    /// trap / ABI error, or an undecodable result.
     pub fn decide(&self, reply: &str, ctx: &PolicyContext) -> Result<PolicyVerdict, PluginError> {
         let text = policy_input(reply);
         check_len(text.lower.len())?;
@@ -388,8 +388,7 @@ impl AiRulesPlugin {
         let record = ctx.record(text.trimmed_len);
         let bits = self
             .plugin
-            .call_ro_ro_i64s_f64_f64(
-                SYM_POLICY,
+            .policy_decide(
                 text.lower.as_bytes(),
                 text.unaccented.as_bytes(),
                 &record,
@@ -400,9 +399,10 @@ impl AiRulesPlugin {
         PolicyVerdict::decode(bits)
     }
 
-    /// Raw access for tests / tooling (e.g. ABI argument validation).
+    /// Raw access for crate-internal tests (ABI argument validation).
+    #[cfg(test)]
     #[must_use]
-    pub fn raw(&self) -> &LoadedPlugin {
+    pub(crate) fn raw(&self) -> &LoadedPlugin {
         &self.plugin
     }
 }

@@ -1,6 +1,9 @@
-//! A faulty AI rule plugin must return `rul_abi_result_t.status` 70..76 to the host and leave
-//! the host (and the plugin) usable afterwards. Plugins that could run unbounded or need more
-//! than `cap NONE` are refused before any code is generated.
+//! Public-API safety of AI rule plugins: anything that could run unbounded, needs more than
+//! `cap NONE`, or declares a different C signature than the host calls is refused before any
+//! code is generated; ABI argument errors and v4 limits come back as errors, never crashes.
+//!
+//! Trap 70..76 isolation runs crate-internally (`src/plugin_tests.rs`) because the faulty
+//! fixture's exports are deliberately not reachable through the public API (B1).
 
 #![allow(
     clippy::unwrap_used,
@@ -9,180 +12,80 @@
     clippy::indexing_slicing
 )]
 
-use rustsale_rul_harness::ai_rules::{AiRulesPlugin, IntentCode, PolicyContext, SYM_POLICY};
+use rustsale_core::ai::IntentClassifier;
+use rustsale_rul_harness::ai_rules::{AiRulesPlugin, IntentCode, PolicyContext, MAX_TEXT_BYTES};
 use rustsale_rul_harness::plugin::{
-    compile_ai_rule_plugin, compile_rls, LoadedPlugin, PluginError, Trap,
+    compile_ai_rule_plugin, AiRuleLimit, PluginError, SYM_CLASSIFY, SYM_POLICY,
 };
+use rustsale_rul_harness::tables::MAX_FORBIDDEN_WORDS;
+use rustsale_rul_harness::AI_RULES_RLS;
 
 const FAULTY: &str = include_str!("../fixtures/faulty_ai_rule.rls");
 const DIVERGE: &str = include_str!("../fixtures/faulty_diverge_recursion.rls");
 const UNBOUNDED: &str = include_str!("../fixtures/unbounded_loop.rls");
 
-fn faulty() -> LoadedPlugin {
-    let compiled = compile_ai_rule_plugin(FAULTY).expect("faulty fixture is valid CAP_NONE");
-    assert_eq!(compiled.capability_mask(), 0);
-    compiled
-        .load(&std::env::temp_dir())
-        .expect("load faulty plugin")
-}
-
-fn trap_of(r: rustsale_rul_harness::plugin::RulAbiResult) -> Trap {
-    match r.ok_bits() {
-        Err(PluginError::Trapped(t)) => t,
-        other => panic!("expected a trap, got {other:?} ({r:?})"),
-    }
-}
-
-/// Every trap reachable under CAP_NONE, each followed by a valid call on the same image.
 #[test]
-fn each_trap_is_reported_and_host_keeps_running() {
-    let p = faulty();
-    let text = b"gia bao nhieu";
-    let mut pinned = [0_i64; 4];
-
-    // 70: contract (NaN score)
-    let r = p.call_f64("rul_fault_contract70", f64::NAN).unwrap();
-    assert_eq!((r.status, trap_of(r)), (70, Trap::ContractFailed));
-    let ok = p.call_f64("rul_fault_contract70", 1.5).unwrap();
-    assert_eq!((ok.status, f64::from_bits(ok.ok_bits().unwrap())), (0, 1.5));
-
-    // 70: loop_bound exceeded at runtime
-    let r = p.call_i64("rul_fault_loop_bound70", 100).unwrap();
-    assert_eq!((r.status, trap_of(r)), (70, Trap::ContractFailed));
-    assert_eq!(
-        p.call_i64("rul_fault_loop_bound70", 5)
-            .unwrap()
-            .ok_bits()
-            .unwrap(),
-        5
-    );
-
-    // 71: region index out of bounds
-    let r = p.call_buf_ro_i64("rul_fault_oob71", text, 10_000).unwrap();
-    assert_eq!((r.status, trap_of(r)), (71, Trap::OutOfBounds));
-    let r = p.call_buf_ro_i64("rul_fault_oob71", text, -1).unwrap();
-    assert_eq!(trap_of(r), Trap::OutOfBounds);
-    let ok = p.call_buf_ro_i64("rul_fault_oob71", text, 0).unwrap();
-    assert_eq!(ok.ok_bits().unwrap(), u64::from(b'g'));
-
-    // 72: division by zero and i64::MIN / -1
-    let r = p.call_i64_i64("rul_fault_div72", 10, 0).unwrap();
-    assert_eq!((r.status, trap_of(r)), (72, Trap::IntDivision));
-    let r = p.call_i64_i64("rul_fault_div72", i64::MIN, -1).unwrap();
-    assert_eq!(trap_of(r), Trap::IntDivision);
-    assert_eq!(
-        p.call_i64_i64("rul_fault_div72", 10, 2)
-            .unwrap()
-            .ok_bits()
-            .unwrap(),
-        5
-    );
-
-    // 73: float -> int out of range / NaN
-    let r = p.call_f64("rul_fault_cast73", 1e300).unwrap();
-    assert_eq!((r.status, trap_of(r)), (73, Trap::CastOutOfRange));
-    assert_eq!(
-        trap_of(p.call_f64("rul_fault_cast73", f64::NAN).unwrap()),
-        Trap::CastOutOfRange
-    );
-    assert_eq!(
-        p.call_f64("rul_fault_cast73", 42.0)
-            .unwrap()
-            .ok_bits()
-            .unwrap(),
-        42
-    );
-
-    // 74: plugin tries to grow a caller-pinned buffer
-    let r = p.call_buf_mut_i64("rul_fault_grow74", &mut pinned).unwrap();
-    assert_eq!((r.status, trap_of(r)), (74, Trap::RegionOom));
-    assert_eq!(
-        pinned, [0; 4],
-        "trapped call must not have written the host buffer"
-    );
-
-    // 76: indirect call index outside the call table
-    let r = p.call_i64("rul_fault_indirect76", 3).unwrap();
-    assert_eq!((r.status, trap_of(r)), (76, Trap::IndirectCallOob));
-    assert_eq!(
-        trap_of(p.call_i64("rul_fault_indirect76", -1).unwrap()),
-        Trap::IndirectCallOob
-    );
-    assert_eq!(
-        p.call_i64("rul_fault_indirect76", 0)
-            .unwrap()
-            .ok_bits()
-            .unwrap(),
-        42
-    );
-}
-
-/// Thousands of traps in a row: no leaked state, no crash, valid calls still correct.
-#[test]
-fn repeated_traps_do_not_degrade_the_host() {
-    let p = faulty();
-    for i in 0..5_000_i64 {
-        assert_eq!(p.call_i64_i64("rul_fault_div72", i, 0).unwrap().status, 72);
-        assert_eq!(
-            p.call_i64("rul_fault_indirect76", 1 + i).unwrap().status,
-            76
-        );
-        assert_eq!(
-            p.call_f64("rul_fault_contract70", f64::INFINITY)
-                .unwrap()
-                .status,
-            70
-        );
-        assert_eq!(
-            p.call_i64_i64("rul_fault_div72", i, 1)
-                .unwrap()
-                .ok_bits()
-                .unwrap(),
-            i as u64
-        );
-    }
-    // The real AI rule plugin keeps working in the same process.
-    let rules = AiRulesPlugin::bundled(&std::env::temp_dir()).unwrap();
-    assert_eq!(
-        rules.classify("giá bao nhiêu").unwrap().intent,
-        IntentCode::AskingPrice
-    );
-}
-
-/// 75 (stack depth) needs recursion, which needs `cap DIVERGE`: the AI rule loader refuses it,
-/// the generic tooling path can still prove the trap is reported.
-#[test]
-fn diverge_plugins_are_refused_and_stack_overflow_traps_75() {
+fn non_cap_none_plugins_are_refused() {
     match compile_ai_rule_plugin(DIVERGE) {
         Err(PluginError::CapabilityNotAllowed(mask)) => assert_ne!(mask, 0),
         other => panic!("DIVERGE plugin must be refused, got {other:?}"),
     }
-    let p = compile_rls(DIVERGE)
-        .unwrap()
-        .load(&std::env::temp_dir())
-        .unwrap();
-    let r = p.call_i64("rul_fault_recurse75", 100_000).unwrap();
-    assert_eq!((r.status, trap_of(r)), (75, Trap::StackOverflow));
-    assert_eq!(
-        p.call_i64("rul_fault_recurse75", 10)
-            .unwrap()
-            .ok_bits()
-            .unwrap(),
-        10
-    );
+    // The real rules asking for the clock (or the network) are refused too.
+    for cap in ["CLOCK", "NET", "FS_READ"] {
+        // Replace the declaration line itself (the header comment also mentions `cap NONE`).
+        let source = AI_RULES_RLS.replacen("\ncap NONE\n", &format!("\ncap {cap}\n"), 1);
+        assert_ne!(source, AI_RULES_RLS);
+        assert!(
+            matches!(
+                compile_ai_rule_plugin(&source),
+                Err(PluginError::CapabilityNotAllowed(m)) if m != 0
+            ),
+            "cap {cap}"
+        );
+    }
 }
 
-/// A loop without a `loop_bound` proof never reaches codegen.
+/// B1: a `cap NONE` plugin whose exports are missing or declare another C signature than the
+/// host's fixed callers is refused, so `classify_intent` / `policy_decide` can never call an
+/// export through the wrong function type.
 #[test]
-fn unbounded_loop_is_rejected_at_verify_time() {
-    match compile_ai_rule_plugin(UNBOUNDED) {
-        // A `Loop` without a `loop_bound` proof is only legal with `cap DIVERGE` (required
-        // mask 0x08), so the verifier refuses it in a `cap NONE` plugin.
-        Err(PluginError::Compile(msg)) => {
-            assert!(msg.contains("MissingCapability { required: 8"), "{msg}");
+fn plugins_without_the_ai_rule_abi_are_refused() {
+    match compile_ai_rule_plugin(FAULTY) {
+        Err(PluginError::ExportSignature { sym, reason }) => {
+            assert_eq!(sym, SYM_CLASSIFY);
+            assert!(reason.contains("not exported"), "{reason}");
         }
-        other => panic!("unbounded loop must be rejected, got {other:?}"),
+        other => panic!("plugin without AI rule exports must be refused, got {other:?}"),
     }
+    // Same-named exports with other signatures (f64 -> f64, i64,i64 -> i64): Alice's case of
+    // calling `rul_ai_classify_intent` with a scalar where the host passes a slice pointer.
+    let renamed = FAULTY
+        .replacen("\"rul_fault_contract70\"", "\"rul_ai_classify_intent\"", 1)
+        .replacen("\"rul_fault_div72\"", "\"rul_ai_policy_decide\"", 1);
+    match compile_ai_rule_plugin(&renamed) {
+        Err(PluginError::ExportSignature { sym, reason }) => {
+            assert_eq!(sym, SYM_CLASSIFY);
+            assert!(reason.contains("expected params=[CallerBufRo]"), "{reason}");
+        }
+        other => panic!("mismatched signature must be refused, got {other:?}"),
+    }
+    let only_policy_wrong = AI_RULES_RLS.replacen(
+        "params=buf_ro(1),buf_ro(2),buf_ro(3),f64,f64",
+        "params=buf_ro(1),buf_ro(2),buf_ro(3),f64,i64",
+        1,
+    );
+    assert_ne!(only_policy_wrong, AI_RULES_RLS);
+    match compile_ai_rule_plugin(&only_policy_wrong) {
+        Err(PluginError::ExportSignature { sym, .. }) => assert_eq!(sym, SYM_POLICY),
+        other => panic!("mismatched policy signature must be refused, got {other:?}"),
+    }
+}
+
+/// A loop without a `loop_bound` proof never reaches codegen (the verifier verdict itself is
+/// asserted crate-internally in `plugin_tests.rs`, since this fixture has no AI rule exports).
+#[test]
+fn unbounded_loop_is_refused() {
+    assert!(compile_ai_rule_plugin(UNBOUNDED).is_err());
 }
 
 #[test]
@@ -194,50 +97,87 @@ fn malformed_source_is_an_error_not_a_crash() {
     assert!(compile_ai_rule_plugin("").is_err());
 }
 
-/// ABI argument validation: wrong record size and oversized text are refused by the export
-/// prologue (negative status) or by the host before the call.
+/// ABI argument validation through the public typed callers: wrong record size and oversized
+/// text are refused by the export prologue (negative status) or by the host before the call.
 #[test]
 fn abi_argument_errors_are_reported() {
-    let rules = AiRulesPlugin::bundled(&std::env::temp_dir()).unwrap();
-    let short_ctx = [0_i64; 7];
-    let r = rules
-        .raw()
-        .call_ro_ro_i64s_f64_f64(SYM_POLICY, b"ok", b"ok", &short_ctx, 0.9, 0.75)
+    let image = compile_ai_rule_plugin(AI_RULES_RLS)
+        .unwrap()
+        .load()
+        .unwrap();
+    let r = image
+        .policy_decide(b"ok", b"ok", &[0_i64; 7], 0.9, 0.75)
         .unwrap();
     assert!(r.status < 0, "status {}", r.status);
     assert!(matches!(r.ok_bits(), Err(PluginError::AbiStatus(s)) if s < 0));
-
-    let huge = "a".repeat(262_145);
-    let oversized = rules
-        .raw()
-        .call_buf_ro("rul_ai_classify_intent", huge.as_bytes())
+    let r = image
+        .policy_decide(b"ok", b"ok", &[0_i64; 9], 0.9, 0.75)
         .unwrap();
+    assert!(r.status < 0, "status {}", r.status);
+
+    let huge = "a".repeat(MAX_TEXT_BYTES + 1);
+    let oversized = image.classify_intent(huge.as_bytes()).unwrap();
     assert!(oversized.status < 0, "status {}", oversized.status);
-    assert!(matches!(
-        rules.classify(&huge),
-        Err(PluginError::InputTooLarge { .. })
-    ));
-    let ctx = PolicyContext::v3_default(IntentCode::GeneralInquiry, 0.9);
-    assert!(matches!(
-        rules.decide(&huge, &ctx),
-        Err(PluginError::InputTooLarge { .. })
-    ));
 
     // Exactly at the limit is accepted.
-    let max = "a".repeat(262_144);
+    let rules = AiRulesPlugin::bundled().unwrap();
+    let max = "a".repeat(MAX_TEXT_BYTES);
     assert_eq!(
         rules.classify(&max).unwrap().intent,
         IntentCode::GeneralInquiry
     );
-
-    // Missing symbol is a load error, not a crash.
-    assert!(matches!(
-        rules.raw().call_i64("rul_no_such_export", 1),
-        Err(PluginError::Load(_))
-    ));
-    // Still healthy.
     assert_eq!(
         rules.classify("hủy nhận tin").unwrap().intent,
         IntentCode::Unsubscribe
     );
+}
+
+/// Alice N2: limits that v3 does not have return a clear, stable code (never a silent
+/// refusal) so the host answers with the v3 core instead.
+#[test]
+fn v4_limits_report_a_fallback_code_and_v3_still_answers() {
+    let rules = AiRulesPlugin::bundled().unwrap();
+
+    // Input bytes: v3 classifies any length.
+    let long = format!("{} giá bao nhiêu", "a".repeat(MAX_TEXT_BYTES));
+    let err = rules.classify(&long).unwrap_err();
+    assert_eq!(err.exceeded_limit(), Some(AiRuleLimit::InputBytes));
+    assert!(
+        err.to_string().starts_with("AI_RULE_LIMIT_INPUT_BYTES"),
+        "{err}"
+    );
+    assert_eq!(
+        IntentClassifier::classify_heuristics(&long).intent.as_str(),
+        "asking_price",
+        "v3 fallback answers the same request"
+    );
+    let ctx = PolicyContext::v3_default(IntentCode::GeneralInquiry, 0.9);
+    assert_eq!(
+        rules.decide(&long, &ctx).unwrap_err().exceeded_limit(),
+        Some(AiRuleLimit::InputBytes)
+    );
+
+    // Forbidden word count: v3 accepts any number of words.
+    let words: Vec<String> = (0..=MAX_FORBIDDEN_WORDS).map(|i| format!("w{i}")).collect();
+    let err = AiRulesPlugin::with_forbidden_words(&words).unwrap_err();
+    assert_eq!(err.exceeded_limit(), Some(AiRuleLimit::ForbiddenWordCount));
+    assert!(AiRulesPlugin::with_forbidden_words(&words[..MAX_FORBIDDEN_WORDS]).is_ok());
+
+    // Forbidden word length: empty or longer than 255 bytes.
+    for bad in [String::new(), "x".repeat(256)] {
+        let err = AiRulesPlugin::with_forbidden_words(&[bad]).unwrap_err();
+        assert_eq!(err.exceeded_limit(), Some(AiRuleLimit::ForbiddenWordLength));
+    }
+
+    assert_eq!(AiRuleLimit::InputBytes.code(), "AI_RULE_LIMIT_INPUT_BYTES");
+    assert_eq!(
+        AiRuleLimit::ForbiddenWordCount.code(),
+        "AI_RULE_LIMIT_FORBIDDEN_WORD_COUNT"
+    );
+    assert_eq!(
+        AiRuleLimit::ForbiddenWordLength.code(),
+        "AI_RULE_LIMIT_FORBIDDEN_WORD_LENGTH"
+    );
+    // Traps and ABI errors are not limits.
+    assert_eq!(PluginError::AbiStatus(-3).exceeded_limit(), None);
 }

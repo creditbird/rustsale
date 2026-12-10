@@ -10,6 +10,8 @@ description = "RS-V4 #134: hot-compile, load and test CAP_NONE Rul AI rule plugi
 rul = { git = "https://github.com/rul-lang/rul", tag = "v1.2.0" }
 libloading = "0.8"
 thiserror = "2"
+# memfd_create / fcntl seals / mkdtemp / getrandom for image staging (B2, PR #140).
+libc = "0.2"
 
 [dev-dependencies]
 # v3 reference implementation for parity tests (IntentClassifier + PolicyGate).

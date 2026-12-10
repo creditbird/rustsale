@@ -1,5 +1,5 @@
 //! Release-mode benchmark for RS-V4 #134: hot compile (assemble / verify / codegen), load
-//! (write + dlopen + unlink) and per-call latency of the AI rule plugin.
+//! (sealed memfd + dlopen) and per-call latency of the AI rule plugin.
 //!
 //! `cargo run --release -p rustsale-rul-harness --bin aot_bench [runs]`
 
@@ -23,7 +23,6 @@ fn line(label: &str, samples: &[u64]) {
 }
 
 fn run(runs: usize) -> Result<bool, PluginError> {
-    let dir = std::env::temp_dir();
     let (mut asm, mut ver, mut cg, mut aot, mut e2e, mut load) = (
         Vec::new(),
         Vec::new(),
@@ -43,11 +42,11 @@ fn run(runs: usize) -> Result<bool, PluginError> {
         aot.push(t.aot_ns);
         e2e.push(t.end_to_end_ns);
         let start = Instant::now();
-        let loaded = compiled.load(&dir)?;
+        let loaded = compiled.load()?;
         load.push(ns(start));
         drop(loaded);
     }
-    let rules = AiRulesPlugin::bundled(&dir)?;
+    let rules = AiRulesPlugin::bundled()?;
     let messages = [
         "Shop ơi giá bao nhiêu vậy?",
         "ok cảm ơn shop nhiều nhé",
@@ -74,7 +73,7 @@ fn run(runs: usize) -> Result<bool, PluginError> {
     line("codegen", &cg);
     line("AOT = verify + codegen", &aot);
     line("end-to-end (.rls -> ELF)", &e2e);
-    line("load (write + dlopen + unlink)", &load);
+    line("load (sealed memfd + dlopen)", &load);
     line("classify call (host norm + ABI)", &classify);
     line("decide call (host norm + ABI)", &decide);
     let within = Percentiles::of(&aot).is_some_and(|p| p.p50 < 1_000_000 && p.p99 < 1_000_000);

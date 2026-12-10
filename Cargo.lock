@@ -3640,6 +3640,7 @@ dependencies = [
 name = "rustsale-rul-harness"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libloading",
  "rul",
  "rustsale-core",

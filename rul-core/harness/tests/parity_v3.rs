@@ -19,7 +19,7 @@ use rustsale_rul_harness::ai_rules::{
 use rustsale_rul_harness::tables::{DEFAULT_FORBIDDEN_WORDS, INTENT_KEYWORDS};
 
 fn bundled() -> AiRulesPlugin {
-    AiRulesPlugin::bundled(&std::env::temp_dir()).expect("compile + load bundled ai_rules.rls")
+    AiRulesPlugin::bundled().expect("compile + load bundled ai_rules.rls")
 }
 
 // ---------------------------------------------------------------------------------------
@@ -551,8 +551,7 @@ fn policy_pseudo_random_matches_v3() {
 #[test]
 fn hot_recompiled_forbidden_words_match_v3() {
     let words = ["Hàng nhái", "fake", "ĐỐI THỦ", "giá sốc"];
-    let plugin =
-        AiRulesPlugin::with_forbidden_words(&words, &std::env::temp_dir()).expect("hot compile");
+    let plugin = AiRulesPlugin::with_forbidden_words(&words).expect("hot compile");
     assert!(
         plugin.timing().aot_ns < 1_000_000,
         "AOT {} ns",
@@ -573,7 +572,6 @@ fn hot_recompiled_forbidden_words_match_v3() {
     }
     // Swapping back to the defaults is another hot compile.
     let defaults =
-        AiRulesPlugin::with_forbidden_words(DEFAULT_FORBIDDEN_WORDS, &std::env::temp_dir())
-            .expect("hot compile defaults");
+        AiRulesPlugin::with_forbidden_words(DEFAULT_FORBIDDEN_WORDS).expect("hot compile defaults");
     assert_policy_parity(&defaults, "đm hàng tốt", &c);
 }
