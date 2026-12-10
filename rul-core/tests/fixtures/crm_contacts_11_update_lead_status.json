@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_11_update_lead_status",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::update_lead_status_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Updates pipeline status for an existing lead and rejects unknown lead IDs.",
+  "input": {
+    "missing": {
+      "id": 99999,
+      "status": "won"
+    },
+    "valid": {
+      "id": 1,
+      "status": "qualified"
+    }
+  },
+  "expected": {
+    "missingError": "lead 99999 not found",
+    "updatedStatus": "qualified"
+  }
+}

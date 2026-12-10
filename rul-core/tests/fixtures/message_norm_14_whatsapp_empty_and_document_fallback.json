@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_14_whatsapp_empty_and_document_fallback",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message",
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::detect_content_type"
+  ],
+  "description": "Empty message ID, legacy @c.us JID, missing text, and document attachment fall back to content_type=file and application/octet-stream.",
+  "input": {
+    "attachments": [
+      {
+        "direct_path": null,
+        "file_enc_sha256": null,
+        "file_name": "hop-dong.docx",
+        "file_sha256": null,
+        "height": null,
+        "media_key": null,
+        "media_type": "document",
+        "mime_type": null,
+        "size_bytes": 9000,
+        "thumbnail_url": null,
+        "url": null,
+        "width": null
+      }
+    ],
+    "chat_jid": "84901234567@c.us",
+    "id": "",
+    "is_from_me": false,
+    "mentions": [],
+    "quote": null,
+    "raw_json": null,
+    "sender_jid": null,
+    "sender_name": null,
+    "text": null,
+    "timestamp": "2026-09-01T12:00:00Z"
+  },
+  "expected": {
+    "accountDisplayName": null,
+    "attachments": [
+      {
+        "fileName": "hop-dong.docx",
+        "mediaType": "document",
+        "mimeType": "application/octet-stream",
+        "providerAttachmentId": null,
+        "remoteUrl": null,
+        "sizeBytes": 9000,
+        "thumbnailUrl": null
+      }
+    ],
+    "channel": "whatsapp",
+    "content": {
+      "text": ""
+    },
+    "contentType": "file",
+    "conversationKind": "direct",
+    "conversationTitle": "+84901234567",
+    "direction": "inbound",
+    "externalThreadId": "84901234567@s.whatsapp.net",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": null,
+      "externalId": "84901234567",
+      "identityNamespace": "phone",
+      "leadId": null
+    },
+    "providerAccountKey": "wa-session-01",
+    "providerClientMessageId": null,
+    "providerMessageId": null,
+    "providerTimestamp": "2026-09-01T12:00:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": null
+  }
+}

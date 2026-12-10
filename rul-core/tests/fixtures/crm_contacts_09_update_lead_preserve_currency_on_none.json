@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_09_update_lead_preserve_currency_on_none",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::update_lead_with_currency_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Passing currency=None during update preserves the lead's existing 'USD' currency.",
+  "input": {
+    "currency": null,
+    "id": 2,
+    "name": "Trần Quốc Bảo (Đã cập nhật)",
+    "status": "won",
+    "value": 3000.0
+  },
+  "expected": {
+    "lead": {
+      "about": "Giữ nguyên tiền tệ USD khi currency=None",
+      "address": "Quận Hải Châu, Đà Nẵng",
+      "company": "Đông Nam Logistics",
+      "currency": "USD",
+      "email": "bao.tran@dongnam.vn",
+      "hasZalo": 1,
+      "id": 2,
+      "lastActivity": "2026-09-02T09:30:00Z",
+      "lastActivityIsRfc3339Utc": true,
+      "name": "Trần Quốc Bảo (Đã cập nhật)",
+      "owner": "Minh Trí",
+      "phone": "0912-345-678",
+      "status": "won",
+      "value": 3000.0,
+      "zaloReached": 1,
+      "zaloUid": "zuid-bao"
+    },
+    "ok": true
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_03_whatsapp_jid_and_lid_parsing",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::phone::is_direct_jid",
+    "rustsale_core::conversation::whatsapp::phone::is_group_jid",
+    "rustsale_core::conversation::whatsapp::phone::is_lid_jid",
+    "rustsale_core::conversation::whatsapp::phone::jid_to_phone",
+    "rustsale_core::conversation::whatsapp::phone::extract_lid_user",
+    "rustsale_core::conversation::whatsapp::phone::phone_to_direct_jid"
+  ],
+  "description": "Direct, multi-device, legacy @c.us, group @g.us, LID @lid, and empty JID classification and phone extraction.",
+  "input": {
+    "jids": [
+      "",
+      "84901234567@s.whatsapp.net",
+      "84901234567:12@s.whatsapp.net",
+      "84901234567@c.us",
+      "120363042312345678@g.us",
+      "120363042312345678@lid",
+      "98765432101234:5@lid",
+      "120363042312345678",
+      "invalid-jid"
+    ],
+    "phoneToDirectJidInput": "+84 901-234-567"
+  },
+  "expected": {
+    "phoneToDirectJid": "84901234567@s.whatsapp.net",
+    "results": [
+      {
+        "isDirect": false,
+        "isGroup": false,
+        "isLid": false,
+        "jid": "",
+        "jidToPhone": null,
+        "lidUser": null
+      },
+      {
+        "isDirect": true,
+        "isGroup": false,
+        "isLid": false,
+        "jid": "84901234567@s.whatsapp.net",
+        "jidToPhone": "84901234567",
+        "lidUser": null
+      },
+      {
+        "isDirect": true,
+        "isGroup": false,
+        "isLid": false,
+        "jid": "84901234567:12@s.whatsapp.net",
+        "jidToPhone": "84901234567",
+        "lidUser": null
+      },
+      {
+        "isDirect": true,
+        "isGroup": false,
+        "isLid": false,
+        "jid": "84901234567@c.us",
+        "jidToPhone": "84901234567",
+        "lidUser": null
+      },
+      {
+        "isDirect": false,
+        "isGroup": true,
+        "isLid": true,
+        "jid": "120363042312345678@g.us",
+        "jidToPhone": null,
+        "lidUser": "120363042312345678"
+      },
+      {
+        "isDirect": false,
+        "isGroup": false,
+        "isLid": true,
+        "jid": "120363042312345678@lid",
+        "jidToPhone": null,
+        "lidUser": "120363042312345678"
+      },
+      {
+        "isDirect": false,
+        "isGroup": false,
+        "isLid": true,
+        "jid": "98765432101234:5@lid",
+        "jidToPhone": null,
+        "lidUser": "98765432101234"
+      },
+      {
+        "isDirect": false,
+        "isGroup": false,
+        "isLid": true,
+        "jid": "120363042312345678",
+        "jidToPhone": null,
+        "lidUser": "120363042312345678"
+      },
+      {
+        "isDirect": false,
+        "isGroup": false,
+        "isLid": false,
+        "jid": "invalid-jid",
+        "jidToPhone": null,
+        "lidUser": null
+      }
+    ]
+  }
+}

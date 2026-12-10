@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_12_whatsapp_outbound_image_attachment",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message",
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::detect_content_type"
+  ],
+  "description": "Outbound WhatsApp photo normalizes domestic VN phone into direct JID, maps media_type=photo to content_type=image and MIME image/jpeg.",
+  "input": {
+    "attachments": [
+      {
+        "direct_path": "/v/t62.7118-24/bang-mau",
+        "file_enc_sha256": null,
+        "file_name": "bang-mau.jpg",
+        "file_sha256": null,
+        "height": 720,
+        "media_key": null,
+        "media_type": "photo",
+        "mime_type": null,
+        "size_bytes": 48120,
+        "thumbnail_url": null,
+        "url": "https://cdn.example.test/wa/bang-mau.jpg",
+        "width": 1280
+      }
+    ],
+    "chat_jid": "0912345678",
+    "id": "wa-out-02",
+    "is_from_me": true,
+    "mentions": [],
+    "quote": null,
+    "raw_json": null,
+    "sender_jid": null,
+    "sender_name": null,
+    "text": "Gửi chị bảng màu mới nhất ạ",
+    "timestamp": "1788257400000"
+  },
+  "expected": {
+    "accountDisplayName": "WA Sales",
+    "attachments": [
+      {
+        "fileName": "bang-mau.jpg",
+        "mediaType": "photo",
+        "mimeType": "image/jpeg",
+        "providerAttachmentId": null,
+        "remoteUrl": "https://cdn.example.test/wa/bang-mau.jpg",
+        "sizeBytes": 48120,
+        "thumbnailUrl": null
+      }
+    ],
+    "channel": "whatsapp",
+    "content": {
+      "text": "Gửi chị bảng màu mới nhất ạ"
+    },
+    "contentType": "image",
+    "conversationKind": "direct",
+    "conversationTitle": "+84912345678",
+    "direction": "outbound",
+    "externalThreadId": "84912345678@s.whatsapp.net",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": null,
+    "providerAccountKey": "wa-session-01",
+    "providerClientMessageId": null,
+    "providerMessageId": "wa-out-02",
+    "providerTimestamp": "2026-09-01T10:10:00.000Z",
+    "reply": null,
+    "senderIsParticipant": false,
+    "status": "sent",
+    "textContent": "Gửi chị bảng màu mới nhất ạ"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_19_inbox_vietnamese_search_and_unread",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::paging::inbox::page_inbox"
+  ],
+  "description": "Vietnamese Unicode case-insensitive search in title and preview, blank search, no-match, and unread+channel combo.",
+  "input": {
+    "searchNoMatch": "không tồn tại 999",
+    "searchPreview": "ĐƠN HÀNG",
+    "searchTitle": "NGUYỄN",
+    "searchWhitespace": "   ",
+    "unreadZalo": {
+      "channel": "zalo",
+      "unreadOnly": true
+    }
+  },
+  "expected": {
+    "searchNoMatch": {
+      "keys": [],
+      "nextCursor": null,
+      "titles": [],
+      "total": 0,
+      "unreadCounts": []
+    },
+    "searchPreview": {
+      "keys": [
+        "lead:102"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Trần Thị Bích Ngọc"
+      ],
+      "total": 1,
+      "unreadCounts": [
+        0
+      ]
+    },
+    "searchTitle": {
+      "keys": [
+        "lead:101"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân"
+      ],
+      "total": 1,
+      "unreadCounts": [
+        5
+      ]
+    },
+    "searchWhitespace": {
+      "keys": [
+        "identity:211",
+        "lead:101",
+        "lead:102",
+        "conversation:312",
+        "lead:103"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Nguyễn Minh Quân",
+        "Trần Thị Bích Ngọc",
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Ánh Tuyết Logistics"
+      ],
+      "total": 5,
+      "unreadCounts": [
+        2,
+        5,
+        0,
+        9,
+        1
+      ]
+    },
+    "unreadZalo": {
+      "keys": [
+        "lead:101",
+        "conversation:312"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Nhóm Chăm Sóc Khách Hàng VIP"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        5,
+        9
+      ]
+    }
+  }
+}

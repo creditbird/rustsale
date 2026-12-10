@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_09_timeline_combo_zalo_whatsapp",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [zalo, whatsapp].",
+  "input": {
+    "before": null,
+    "channels": [
+      "zalo",
+      "whatsapp"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "zalo",
+      "whatsapp",
+      "zalo",
+      "whatsapp"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "inbound",
+        "id": 401,
+        "occurredAt": "2026-09-01T10:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "san-pham.jpg",
+            "id": 501,
+            "mediaType": "image",
+            "mimeType": "image/jpeg"
+          }
+        ],
+        "channel": "whatsapp",
+        "contentType": "image",
+        "conversationId": 302,
+        "direction": "inbound",
+        "id": 402,
+        "occurredAt": "2026-09-01T11:00:00.000Z",
+        "senderDisplayName": "Quân Nguyễn WA",
+        "status": "received",
+        "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+      },
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "outbound",
+        "id": 405,
+        "occurredAt": "2026-09-01T14:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+      },
+      {
+        "attachments": [],
+        "channel": "whatsapp",
+        "contentType": "text",
+        "conversationId": 302,
+        "direction": "outbound",
+        "id": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "delivered",
+        "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+      }
+    ],
+    "messageIds": [
+      401,
+      402,
+      405,
+      406
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

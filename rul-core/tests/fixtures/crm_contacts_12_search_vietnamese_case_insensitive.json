@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_12_search_vietnamese_case_insensitive",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::paging::leads::get_leads_page_internal",
+    "rustsale_core::db::register_sql_functions"
+  ],
+  "description": "Unicode case-insensitive search across Vietnamese diacritics (Đ/đ, Ễ/ễ, Á/á) using SQL unicode_lower().",
+  "input": {
+    "queries": [
+      "NGUYỄN",
+      "ánh dương",
+      "ĐÔNG NAM",
+      "đặng thùy"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "page": {
+          "currencies": [
+            "VND"
+          ],
+          "ids": [
+            1
+          ],
+          "names": [
+            "Nguyễn Thị Hồng Nhung"
+          ],
+          "nextCursor": null,
+          "total": 1,
+          "values": [
+            15000000.0
+          ]
+        },
+        "search": "NGUYỄN"
+      },
+      {
+        "page": {
+          "currencies": [
+            "VND"
+          ],
+          "ids": [
+            1
+          ],
+          "names": [
+            "Nguyễn Thị Hồng Nhung"
+          ],
+          "nextCursor": null,
+          "total": 1,
+          "values": [
+            15000000.0
+          ]
+        },
+        "search": "ánh dương"
+      },
+      {
+        "page": {
+          "currencies": [
+            "USD"
+          ],
+          "ids": [
+            2
+          ],
+          "names": [
+            "Trần Quốc Bảo"
+          ],
+          "nextCursor": null,
+          "total": 1,
+          "values": [
+            2500.0
+          ]
+        },
+        "search": "ĐÔNG NAM"
+      },
+      {
+        "page": {
+          "currencies": [
+            "VND"
+          ],
+          "ids": [
+            5
+          ],
+          "names": [
+            "Đặng Thùy Trang"
+          ],
+          "nextCursor": null,
+          "total": 1,
+          "values": [
+            8500000.0
+          ]
+        },
+        "search": "đặng thùy"
+      }
+    ]
+  }
+}

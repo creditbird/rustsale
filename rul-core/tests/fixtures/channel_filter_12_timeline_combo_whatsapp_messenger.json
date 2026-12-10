@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_12_timeline_combo_whatsapp_messenger",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [whatsapp, messenger].",
+  "input": {
+    "before": null,
+    "channels": [
+      "whatsapp",
+      "messenger"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "whatsapp",
+      "messenger",
+      "whatsapp",
+      "messenger"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [
+          {
+            "fileName": "san-pham.jpg",
+            "id": 501,
+            "mediaType": "image",
+            "mimeType": "image/jpeg"
+          }
+        ],
+        "channel": "whatsapp",
+        "contentType": "image",
+        "conversationId": 302,
+        "direction": "inbound",
+        "id": 402,
+        "occurredAt": "2026-09-01T11:00:00.000Z",
+        "senderDisplayName": "Quân Nguyễn WA",
+        "status": "received",
+        "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+      },
+      {
+        "attachments": [],
+        "channel": "messenger",
+        "contentType": "text",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 403,
+        "occurredAt": "2026-09-01T12:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+      },
+      {
+        "attachments": [],
+        "channel": "whatsapp",
+        "contentType": "text",
+        "conversationId": 302,
+        "direction": "outbound",
+        "id": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "delivered",
+        "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "voice-note.mp3",
+            "id": 503,
+            "mediaType": "audio",
+            "mimeType": "audio/mpeg"
+          }
+        ],
+        "channel": "messenger",
+        "contentType": "audio",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 407,
+        "occurredAt": "2026-09-01T16:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Ghi âm phản hồi Messenger"
+      }
+    ],
+    "messageIds": [
+      402,
+      403,
+      406,
+      407
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_10_update_lead_errors",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::update_lead_with_currency_internal"
+  ],
+  "description": "Updating a missing lead ID returns 'lead 99999 not found'; invalid currency 'BTC' is rejected.",
+  "input": {
+    "invalidCurrency": "BTC",
+    "missingId": 99999
+  },
+  "expected": {
+    "invalidCurrencyError": "Invalid currency 'BTC': RustSale CRM currently only supports 'VND' and 'USD'",
+    "missingLeadError": "lead 99999 not found"
+  }
+}

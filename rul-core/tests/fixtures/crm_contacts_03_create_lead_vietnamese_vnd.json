@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_03_create_lead_vietnamese_vnd",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::add_lead_with_currency_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Creates a Vietnamese Unicode contact in VND and reads back all persisted fields.",
+  "input": {
+    "about": "Khách hỏi gói quản lý bán hàng đa kênh",
+    "address": "Số 12 Nguyễn Huệ, Quận 1, TP.HCM",
+    "company": "Công ty TNHH Ánh Dương",
+    "currency": "VND",
+    "email": "nhung@anhduong.vn",
+    "name": "Nguyễn Thị Hồng Nhung",
+    "owner": "Lan Anh",
+    "phone": "+84 901 234 567",
+    "status": "new",
+    "value": 15000000.0
+  },
+  "expected": {
+    "createdId": 1,
+    "lead": {
+      "about": "Khách hỏi gói quản lý bán hàng đa kênh",
+      "address": "Số 12 Nguyễn Huệ, Quận 1, TP.HCM",
+      "company": "Công ty TNHH Ánh Dương",
+      "currency": "VND",
+      "email": "nhung@anhduong.vn",
+      "hasZalo": null,
+      "id": 1,
+      "lastActivityIsRfc3339Utc": true,
+      "name": "Nguyễn Thị Hồng Nhung",
+      "owner": "Lan Anh",
+      "phone": "+84 901 234 567",
+      "status": "new",
+      "value": 15000000.0,
+      "zaloReached": 0,
+      "zaloUid": null
+    }
+  }
+}

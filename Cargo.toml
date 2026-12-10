@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustsale-core"]
+members = ["crates/rustsale-core", "rul-core/tests/parity"]
 # zca-rs is vendored code kept byte-for-byte; it denies clippy lints its own source does not
 # satisfy (unwrap/indexing), so it is not linted as a workspace member. Test it with
 # `cargo test --manifest-path crates/zca-rs/Cargo.toml` (same target dir).

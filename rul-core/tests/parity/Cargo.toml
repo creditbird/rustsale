@@ -1,0 +1,16 @@
+[package]
+name = "rsv4-parity-fixtures"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Golden parity fixture generator and verifier against crates/rustsale-core for RustSale v4 (issue #133)"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.42.0", features = ["bundled", "functions"] }
+rustsale-core = { path = "../../../crates/rustsale-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+zca-rs = { path = "../../../crates/zca-rs" }

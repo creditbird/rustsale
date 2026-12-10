@@ -3379,6 +3379,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsv4-parity-fixtures"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "rustsale-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "zca-rs",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

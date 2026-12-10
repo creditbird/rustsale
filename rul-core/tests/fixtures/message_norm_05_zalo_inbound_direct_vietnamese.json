@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_05_zalo_inbound_direct_vietnamese",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Inbound Zalo direct message with Vietnamese diacritics and millisecond provider timestamp.",
+  "input": {
+    "accountDisplayName": "Sale 01",
+    "content": "Chào anh, em gửi báo giá 15.000.000đ cho gói doanh nghiệp nhé!",
+    "dName": "Nguyễn Văn Đạt",
+    "idTo": "0",
+    "msgType": "webchat",
+    "providerAccountKey": "zalo-imei-01",
+    "selfUid": "self-uid-01",
+    "ts": "1788256800000",
+    "uidFrom": "zuid-khach-01"
+  },
+  "expected": {
+    "accountDisplayName": "Sale 01",
+    "attachments": [],
+    "channel": "zalo",
+    "content": {
+      "text": "Chào anh, em gửi báo giá 15.000.000đ cho gói doanh nghiệp nhé!"
+    },
+    "contentType": "text",
+    "conversationKind": "direct",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "zuid-khach-01",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Nguyễn Văn Đạt",
+      "externalId": "zuid-khach-01",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-in-01",
+    "providerMessageId": "z-in-01",
+    "providerTimestamp": "2026-09-01T10:00:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": "Chào anh, em gửi báo giá 15.000.000đ cho gói doanh nghiệp nhé!"
+  }
+}

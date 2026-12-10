@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "db_schema_04_apply_message_attachment_only",
+  "suite": "db_schema",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+    "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+  ],
+  "description": "Persists an attachment-only inbound message (null text_content) and verifies attachment metadata is returned in the timeline.",
+  "input": {
+    "attachmentFileName": "hop-dong-trang-1.jpg",
+    "channel": "whatsapp",
+    "leadId": 102,
+    "providerMessageId": "wa-att-only-01",
+    "textContent": null
+  },
+  "expected": {
+    "appliedMessageId": 1,
+    "conversationId": 1,
+    "duplicate": false,
+    "items": [
+      {
+        "attachments": [
+          {
+            "fileName": "hop-dong-trang-1.jpg",
+            "mediaType": "image",
+            "mimeType": "image/jpeg",
+            "sizeBytes": 245760
+          }
+        ],
+        "channel": "whatsapp",
+        "contentType": "image",
+        "id": 1,
+        "occurredAt": "2026-09-01T11:00:00.000Z",
+        "status": "received",
+        "textContent": null
+      }
+    ],
+    "timelineItemCount": 1
+  }
+}
