@@ -23,8 +23,8 @@ use crate::gen::{base, JOUT, ST};
 use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, V};
 use crate::ops::{define_entry, define_io};
 use crate::rt::{
-    arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open,
-    sb_s, sget, slen, soff, spack, Rt, ERR_INVALID_REQUEST, W_BUMP, W_ERR,
+    arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open, sb_s, sget,
+    slen, soff, spack, Rt, ERR_INVALID_REQUEST, W_BUMP, W_ERR,
 };
 
 type R<T> = Result<T, IrError>;
@@ -207,9 +207,13 @@ fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
     use std::collections::BTreeMap;
     let mut map: BTreeMap<i64, i64> = BTreeMap::new();
     for cp in 0xC0u32..=0xFFFF {
-        let Some(c) = char::from_u32(cp) else { continue };
+        let Some(c) = char::from_u32(cp) else {
+            continue;
+        };
         let mut it = c.to_lowercase();
-        let (Some(l), None) = (it.next(), it.next()) else { continue };
+        let (Some(l), None) = (it.next(), it.next()) else {
+            continue;
+        };
         if l != c {
             map.insert(i64::from(cp), i64::from(l as u32) - i64::from(cp));
         }
@@ -233,7 +237,6 @@ fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
     }
     runs
 }
-
 
 /// Function ids shared by the operations.
 #[derive(Debug, Clone, Copy)]
@@ -402,11 +405,7 @@ impl Db {
             f_fin: m.ffi(LIBSQLITE, "sqlite3_finalize", "i64"),
             f_reset: m.ffi(LIBSQLITE, "sqlite3_reset", "i64"),
             f_step: m.ffi(LIBSQLITE, "sqlite3_step", "i64"),
-            f_btext: m.ffi(
-                LIBSQLITE,
-                "sqlite3_bind_text",
-                "i64,i64,ptr_ro,i64,i64",
-            ),
+            f_btext: m.ffi(LIBSQLITE, "sqlite3_bind_text", "i64,i64,ptr_ro,i64,i64"),
             f_bint: m.ffi(LIBSQLITE, "sqlite3_bind_int64", "i64,i64,i64"),
             f_bnull: m.ffi(LIBSQLITE, "sqlite3_bind_null", "i64,i64"),
             f_ctext: m.ffi(LIBSQLITE, "sqlite3_column_text", "i64,i64"),
@@ -438,28 +437,53 @@ impl Db {
     }
 
     fn declare(&mut self, m: &mut Module) {
-        self.lcp = m.declare("lcp", 1, "(cp) -> cp; Unicode simple lowercase (Latin, Greek, Cyrillic)");
+        self.lcp = m.declare(
+            "lcp",
+            1,
+            "(cp) -> cp; Unicode simple lowercase (Latin, Greek, Cyrillic)",
+        );
         self.put_cp = m.declare("put_cp", 1, "(cp) -> 0; appends the UTF-8 form of cp");
         self.ulow = m.declare("ulow", 1, "(S) -> S | -1; str::to_lowercase");
-        self.copy_c = m.declare("copy_c", 2, "(ptr, len) -> S | -1; copies C bytes into json.out");
+        self.copy_c = m.declare(
+            "copy_c",
+            2,
+            "(ptr, len) -> S | -1; copies C bytes into json.out",
+        );
         self.d_open = m.declare("d_open", 2, "(path S, flags) -> db; ST[W_RC] = rc");
         self.d_exec = m.declare("d_exec", 2, "(db, sql S) -> rc");
         self.d_prep = m.declare("d_prep", 2, "(db, sql S) -> stmt | 0");
         self.d_scalar = m.declare("d_scalar", 2, "(db, sql S) -> first integer | -1");
-        self.b_text = m.declare("b_text", 3, "(stmt, idx, S) -> 0; binds text, NULL when S < 0");
+        self.b_text = m.declare(
+            "b_text",
+            3,
+            "(stmt, idx, S) -> 0; binds text, NULL when S < 0",
+        );
         self.c_text = m.declare("c_text", 2, "(stmt, col) -> S | -1 (NULL)");
         self.d_err = m.declare("d_err", 1, "(db) -> S; sqlite3_errmsg");
-        self.e_db = m.declare("e_db", 1, "(db) -> 0; writes {\"err\":\"Database query error: ..\"}");
-        self.vcur = m.declare("vcur", 1, "(S | -1) -> S | -1; validate_currency (writes the error)");
-        self.keys = m.declare("keys", 2, "(stmt, base) -> 0; binds the 5 *_key values from ST");
-        self.bind_filter = m.declare("bind_filter", 1, "(stmt) -> 0; binds ?1..?8 of the leads filter");
+        self.e_db = m.declare(
+            "e_db",
+            1,
+            "(db) -> 0; writes {\"err\":\"Database query error: ..\"}",
+        );
+        self.vcur = m.declare(
+            "vcur",
+            1,
+            "(S | -1) -> S | -1; validate_currency (writes the error)",
+        );
+        self.keys = m.declare(
+            "keys",
+            2,
+            "(stmt, base) -> 0; binds the 5 *_key values from ST",
+        );
+        self.bind_filter = m.declare(
+            "bind_filter",
+            1,
+            "(stmt) -> 0; binds ?1..?8 of the leads filter",
+        );
     }
 
     /// Runs `body` with `JOUT` leased; the FFI call must be made inside.
-    fn leased<T>(
-        f: &mut Fb<'_>,
-        body: impl FnOnce(&mut Fb<'_>) -> R<T>,
-    ) -> R<T> {
+    fn leased<T>(f: &mut Fb<'_>, body: impl FnOnce(&mut Fb<'_>) -> R<T>) -> R<T> {
         f.lease(JOUT);
         let r = body(f)?;
         f.end_lease(JOUT);
@@ -813,7 +837,11 @@ impl Db {
             let st = sb_open(f)?;
             sb_lit(f, &rt, "Invalid currency '")?;
             sb_s(f, &rt, t)?;
-            sb_lit(f, &rt, "': RustSale CRM currently only supports 'VND' and 'USD'")?;
+            sb_lit(
+                f,
+                &rt,
+                "': RustSale CRM currently only supports 'VND' and 'USD'",
+            )?;
             let msg = sb_close(f, st);
             lit(f, &rt, "{\"err\":")?;
             ojs(f, &rt, msg)?;
@@ -995,7 +1023,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.if_else(
                 nodb,
                 |f| {
-                    lit(f, &rt, "{\"err\":\"Database query error: unable to open database file\"}")?;
+                    lit(
+                        f,
+                        &rt,
+                        "{\"err\":\"Database query error: unable to open database file\"}",
+                    )?;
                     Ok(())
                 },
                 |f| {
@@ -1133,7 +1165,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- db.info ----------------------------------------------------------------------------
-    let o = op(m, "db.info", "{h} -> {ok:{journalMode,synchronous,foreignKeys,...}}");
+    let o = op(
+        m,
+        "db.info",
+        "{h} -> {ok:{journalMode,synchronous,foreignKeys,...}}",
+    );
     m.define(o, |f| {
         let db = get_db(f, &rt)?;
         let stmt = prep_or_fail(f, d, db, SQL_INFO)?;
@@ -1153,7 +1189,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- leads.validateCurrency -------------------------------------------------------------
-    let o = op(m, "leads.validateCurrency", "{currency?} -> {ok:\"VND\"|\"USD\"} | {err}");
+    let o = op(
+        m,
+        "leads.validateCurrency",
+        "{currency?} -> {ok:\"VND\"|\"USD\"} | {err}",
+    );
     m.define(o, |f| {
         let z = f.c(0);
         let c = sget(f, &rt, z, "currency")?;
@@ -1180,7 +1220,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- util.likePattern -------------------------------------------------------------------
-    let o = op(m, "util.likePattern", "{s} -> {ok: '%' + escape(lower(trim(s))) + '%'} (paging::like_pattern)");
+    let o = op(
+        m,
+        "util.likePattern",
+        "{s} -> {ok: '%' + escape(lower(trim(s))) + '%'} (paging::like_pattern)",
+    );
     m.define(o, |f| {
         let z = f.c(0);
         let s = req_s(f, &rt, z, "s")?;
@@ -1221,7 +1265,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- leads.create -----------------------------------------------------------------------
-    let o = op(m, "leads.create", "{h,name,company,status,value,owner,email,phone,about?,address?,currency?} -> {ok:id}");
+    let o = op(
+        m,
+        "leads.create",
+        "{h,name,company,status,value,owner,email,phone,about?,address?,currency?} -> {ok:id}",
+    );
     m.define(o, |f| {
         let db = get_db(f, &rt)?;
         let z = f.c(0);
@@ -1271,7 +1319,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- leads.update -----------------------------------------------------------------------
-    let o = op(m, "leads.update", "{h,id,name,...,currency?} -> {ok:true} | {err}");
+    let o = op(
+        m,
+        "leads.update",
+        "{h,id,name,...,currency?} -> {ok:true} | {err}",
+    );
     m.define(o, |f| {
         let db = get_db(f, &rt)?;
         let z = f.c(0);
@@ -1336,7 +1388,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     })?;
 
     // ---- leads.updateStatus -----------------------------------------------------------------
-    let o = op(m, "leads.updateStatus", "{h,id,status} -> {ok:true} | {err}");
+    let o = op(
+        m,
+        "leads.updateStatus",
+        "{h,id,status} -> {ok:true} | {err}",
+    );
     m.define(o, |f| {
         let db = get_db(f, &rt)?;
         let z = f.c(0);
@@ -1386,7 +1442,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let empty = f.eqk(rc, SQLITE_DONE);
         f.if_(empty, |f| {
             f.ffi_call(d.f_fin, &[stmt])?;
-            lit(f, &rt, "{\"err\":\"Database query error: Query returned no rows\"}")?;
+            lit(
+                f,
+                &rt,
+                "{\"err\":\"Database query error: Query returned no rows\"}",
+            )?;
             f.retk(0);
             Ok(())
         })?;
@@ -1633,7 +1693,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let mut picks: Vec<(&'static str, bool, Fid)> = Vec::new();
     for (name, key_sql, kind_name) in SORTS {
         for dsc in [false, true] {
-            let fid = m.declare(&format!("pick_{name}_{}", u8::from(dsc)), 0, "() -> 0; ST sql/tag of one sort");
+            let fid = m.declare(
+                &format!("pick_{name}_{}", u8::from(dsc)),
+                0,
+                "() -> 0; ST sql/tag of one sort",
+            );
             m.define(fid, |f| {
                 let s = sql_s(f, &rt, &sql_page(name, key_sql, kind_name, dsc))?;
                 f.st64k(ST, W_P_SQL, s);
@@ -1645,7 +1709,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         }
     }
     // ---- leads.page -------------------------------------------------------------------------
-    let o = op(m, "leads.page", "{h,query?,cursor?,limit?} -> {ok:{items,total,nextCursor}} | {err}");
+    let o = op(
+        m,
+        "leads.page",
+        "{h,query?,cursor?,limit?} -> {ok:{items,total,nextCursor}} | {err}",
+    );
     m.define(o, |f| {
         let db = get_db(f, &rt)?;
         f.call(parse_page, &[])?;
@@ -1697,7 +1765,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             let no_tag = f.ltk(ct, 0);
             let malformed = f.mor(bad_json, no_tag);
             f.if_(malformed, |f| {
-                lit(f, &rt, "{\"err\":\"invalid cursor: not a cursor of this core\"}")?;
+                lit(
+                    f,
+                    &rt,
+                    "{\"err\":\"invalid cursor: not a cursor of this core\"}",
+                )?;
                 f.retk(0);
                 Ok(())
             })?;
@@ -1819,7 +1891,6 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         Ok(f.c(0))
     })?;
 
-    drop(op);
     Ok(ops)
 }
 
@@ -1841,7 +1912,9 @@ pub fn module() -> R<Module> {
     let mut m = Module::new();
     m.cap("FFI");
     m.reserve_proof_one();
-    m.header("RS-V4 #133 part A: SQLite + leads operations (cap FFI). Generated by gen-db; do not edit.");
+    m.header(
+        "RS-V4 #133 part A: SQLite + leads operations (cap FFI). Generated by gen-db; do not edit.",
+    );
     // Declare the FFI table before any function (ids are positional).
     let j = base(&mut m);
     let rt = build(&mut m, j)?;
@@ -1850,7 +1923,8 @@ pub fn module() -> R<Module> {
     let io = define_io(&mut m, &rt)?;
     d.define_lib(&mut m)?;
     let ops = define_ops(&mut m, &d)?;
-    let (db_ops, crm_ops): (Vec<_>, Vec<_>) = ops.into_iter().partition(|(n, _)| n.starts_with("db."));
+    let (db_ops, crm_ops): (Vec<_>, Vec<_>) =
+        ops.into_iter().partition(|(n, _)| n.starts_with("db."));
     define_entry(&mut m, &rt, io, "db_entry", SYM_DB, "op", &db_ops)?;
     define_entry(&mut m, &rt, io, "crm_entry", SYM_CRM, "op", &crm_ops)?;
     Ok(m)

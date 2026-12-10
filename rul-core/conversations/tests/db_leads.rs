@@ -8,6 +8,13 @@ use std::sync::OnceLock;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// `v[key] = val` without indexing (the crate denies `clippy::indexing_slicing`).
+fn set(v: &mut Value, key: &str, val: Value) {
+    if let Some(o) = v.as_object_mut() {
+        o.insert(key.to_string(), val);
+    }
+}
+
 fn image() -> Res<&'static Image> {
     static IMG: OnceLock<Result<Image, String>> = OnceLock::new();
     IMG.get_or_init(|| {
@@ -104,8 +111,13 @@ fn leads_create_get_update_status_owners() -> Res<()> {
     let lib = load()?;
     let t = Tmp::new("crud");
     let h = open(&lib, &t)?;
-    let mut req = lead("Nguyễn Văn Á", "CÔNG TY Đại Phát", "  Trần Thị Bình ", 1500.5);
-    req["h"] = json!(h);
+    let mut req = lead(
+        "Nguyễn Văn Á",
+        "CÔNG TY Đại Phát",
+        "  Trần Thị Bình ",
+        1500.5,
+    );
+    set(&mut req, "h", json!(h));
     let r = call(&lib, Sym::Crm, &req)?;
     let id = r.get("ok").and_then(Value::as_i64).ok_or("create id")?;
     let got = call(&lib, Sym::Crm, &json!({"op":"leads.get","h":h,"id":id}))?;
@@ -145,7 +157,7 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
         ("an 100%_x", "Eps", "Mai", 50.0),
     ] {
         let mut r = lead(n, c, o, v);
-        r["h"] = json!(h);
+        set(&mut r, "h", json!(h));
         call(&lib, Sym::Crm, &r)?;
     }
     // Accent-sensitive lowercase search, case-insensitive.
@@ -168,7 +180,7 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
     for _ in 0..5 {
         let mut q = json!({"op":"leads.page","h":h,"query":{"sort":"name"},"limit":2});
         if !cursor.is_null() {
-            q["cursor"] = cursor.clone();
+            set(&mut q, "cursor", cursor.clone());
         }
         let p = call(&lib, Sym::Crm, &q)?;
         for it in p
@@ -176,7 +188,12 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
             .and_then(Value::as_array)
             .ok_or("items")?
         {
-            seen.push(it.get("name").and_then(Value::as_str).ok_or("name")?.to_owned());
+            seen.push(
+                it.get("name")
+                    .and_then(Value::as_str)
+                    .ok_or("name")?
+                    .to_owned(),
+            );
         }
         match p.pointer("/ok/nextCursor") {
             Some(c) if !c.is_null() => cursor = c.clone(),
@@ -186,7 +203,7 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
     assert_eq!(seen.len(), 5, "{seen:?}");
     // A cursor of another sort is refused.
     let mut q = json!({"op":"leads.page","h":h,"query":{"sort":"company"},"limit":2});
-    q["cursor"] = cursor;
+    set(&mut q, "cursor", cursor);
     let r = call(&lib, Sym::Crm, &q)?;
     assert!(
         r.get("err")
@@ -203,7 +220,9 @@ fn lower_matches_rust_for_the_bmp() -> Res<()> {
     let lib = load()?;
     let mut bad: Vec<String> = Vec::new();
     for cp in 0u32..=0xFFFF {
-        let Some(c) = char::from_u32(cp) else { continue };
+        let Some(c) = char::from_u32(cp) else {
+            continue;
+        };
         if cp == 0 {
             continue;
         }
@@ -214,6 +233,11 @@ fn lower_matches_rust_for_the_bmp() -> Res<()> {
             bad.push(format!("U+{cp:04X} want {want:?} got {r}"));
         }
     }
-    assert!(bad.is_empty(), "{} mismatches, first: {:#?}", bad.len(), bad.iter().take(40).collect::<Vec<_>>());
+    assert!(
+        bad.is_empty(),
+        "{} mismatches, first: {:#?}",
+        bad.len(),
+        bad.iter().take(40).collect::<Vec<_>>()
+    );
     Ok(())
 }

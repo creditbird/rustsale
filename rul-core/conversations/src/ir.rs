@@ -396,7 +396,11 @@ impl Module {
                 let _ = writeln!(out, "# {h}");
             }
         }
-        let cap = if self.cap.is_empty() { "NONE" } else { &self.cap };
+        let cap = if self.cap.is_empty() {
+            "NONE"
+        } else {
+            &self.cap
+        };
         let _ = write!(out, "cap {cap}\n\n");
         for r in &self.regions {
             if let Some(sym) = r.import {
@@ -926,10 +930,7 @@ impl Fb<'_> {
         if args.len() > 6 {
             return Err(IrError::Arity(self.name.clone(), args.len()));
         }
-        let a = |f: &Self, i: usize| {
-            args.get(i)
-                .map_or_else(|| "none".to_string(), |v| f.r(*v))
-        };
+        let a = |f: &Self, i: usize| args.get(i).map_or_else(|| "none".to_string(), |v| f.r(*v));
         if args.len() > 3 {
             let line = format!(
                 "CallArg i64x1 proof=1 a={} b={} c={}",

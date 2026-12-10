@@ -6,16 +6,22 @@
 //! before it is compared; `indexCount` is reduced by that one index. Pragmas come from `db.info`
 //! and `unicode_lower` is replaced by `util.lower` (same sample, same expected value).
 
+use crate::crm_backend::CrmBackend;
 use crate::db_schema::{list_schema_objects, list_table_columns, CORE_TABLES};
 use crate::rul_backend::{Rul, RulDb};
 use crate::{FixtureCase, FixtureError, FIXTURE_SCHEMA_VERSION};
-use crate::crm_backend::CrmBackend;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const SUITE: &str = "db_schema";
-const KEY_COLUMNS: [&str; 5] = ["name_key", "company_key", "status_key", "owner_key", "search_key"];
+const KEY_COLUMNS: [&str; 5] = [
+    "name_key",
+    "company_key",
+    "status_key",
+    "owner_key",
+    "search_key",
+];
 const KEY_INDEX: &str = "idx_leads_name_key";
 
 fn core(msg: impl std::fmt::Display) -> FixtureError {

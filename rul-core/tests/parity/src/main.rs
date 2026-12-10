@@ -63,7 +63,10 @@ fn run() -> Result<(), FixtureError> {
                 Some(why) => println!("FAIL {}: {why}", r.id),
             }
         }
-        println!("parity on Rul (crm_contacts 18 + db_schema 01/02): {passed}/{} passed", results.len());
+        println!(
+            "parity on Rul (crm_contacts 18 + db_schema 01/02): {passed}/{} passed",
+            results.len()
+        );
         if passed != results.len() {
             return Err(FixtureError::Core("Rul parity failed".to_string()));
         }

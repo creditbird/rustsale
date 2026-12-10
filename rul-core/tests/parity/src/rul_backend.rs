@@ -101,7 +101,9 @@ impl RulDb {
     /// `util.lower` (the Rul replacement of the registered `unicode_lower` SQL function).
     pub fn lower(&self, s: &str) -> Result<String, String> {
         let v = self.call(json!({"op":"util.lower","s":s}))?;
-        v.as_str().map(str::to_string).ok_or_else(|| format!("lower: {v}"))
+        v.as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("lower: {v}"))
     }
 
     /// Closes and opens the file again (a second `init_db` of the legacy core).
@@ -145,14 +147,20 @@ impl CrmBackend for Rul {
             rustsale_core::db::register_sql_functions(&conn)?;
             conn.execute_batch(sql)?;
         }
-        let path = db.path.to_str().ok_or_else(|| core("non-UTF-8 path"))?.to_string();
+        let path = db
+            .path
+            .to_str()
+            .ok_or_else(|| core("non-UTF-8 path"))?
+            .to_string();
         db.h = open(&db.lib, &path).map_err(core)?;
         Ok(())
     }
 
     fn validate_currency(&self, db: &mut RulDb, raw: Option<&str>) -> Result<String, String> {
         let v = db.call(json!({"op":"leads.validateCurrency","currency":raw}))?;
-        v.as_str().map(str::to_string).ok_or_else(|| format!("currency: {v}"))
+        v.as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("currency: {v}"))
     }
 
     fn like_pattern(&self, db: &mut RulDb, raw: &str) -> String {
@@ -177,10 +185,14 @@ impl CrmBackend for Rul {
         address: Option<String>,
         currency: Option<String>,
     ) -> Result<i32, String> {
-        let v = db.call(json!({"op":"leads.create","name":name,"company":company,"status":status,
+        let v = db.call(
+            json!({"op":"leads.create","name":name,"company":company,"status":status,
             "value":value,"owner":owner,"email":email,"phone":phone,"about":about,
-            "address":address,"currency":currency}))?;
-        v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(|| format!("create id: {v}"))
+            "address":address,"currency":currency}),
+        )?;
+        v.as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| format!("create id: {v}"))
     }
 
     fn get_lead(&self, db: &mut RulDb, id: i32) -> Result<Lead, String> {
@@ -208,14 +220,17 @@ impl CrmBackend for Rul {
         address: Option<String>,
         currency: Option<String>,
     ) -> Result<(), String> {
-        db.call(json!({"op":"leads.update","id":id,"name":name,"company":company,"status":status,
+        db.call(
+            json!({"op":"leads.update","id":id,"name":name,"company":company,"status":status,
             "value":value,"owner":owner,"email":email,"phone":phone,"about":about,
-            "address":address,"currency":currency}))
-            .map(|_| ())
+            "address":address,"currency":currency}),
+        )
+        .map(|_| ())
     }
 
     fn update_status(&self, db: &mut RulDb, id: i32, status: String) -> Result<(), String> {
-        db.call(json!({"op":"leads.updateStatus","id":id,"status":status})).map(|_| ())
+        db.call(json!({"op":"leads.updateStatus","id":id,"status":status}))
+            .map(|_| ())
     }
 
     fn page(

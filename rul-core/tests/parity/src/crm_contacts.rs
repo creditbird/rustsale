@@ -111,7 +111,9 @@ fn case_02<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
     let all_leads = b.list_leads(&mut conn).map_err(FixtureError::Core)?;
     let paged = leads_page_summary(b, &mut conn, &LeadQuery::default(), None, 50)?;
-    let owners = b.owners(&mut conn).map_err(|e| FixtureError::Core(e.to_string()))?;
+    let owners = b
+        .owners(&mut conn)
+        .map_err(|e| FixtureError::Core(e.to_string()))?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_02_list_empty_db".to_string(),
@@ -121,8 +123,9 @@ fn case_02<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
             "rustsale_core::paging::leads::get_leads_page_internal".to_string(),
             "rustsale_core::paging::leads::get_lead_owners".to_string(),
         ],
-        description: "Listing leads, paging, and owners on a fresh empty database return empty collections."
-            .to_string(),
+        description:
+            "Listing leads, paging, and owners on a fresh empty database return empty collections."
+                .to_string(),
         input: json!({ "seededLeads": 0, "limit": 50 }),
         expected: json!({
             "getLeadsCount": all_leads.len(),
@@ -135,20 +138,21 @@ fn case_02<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 /// Case 03: Create lead with Vietnamese Unicode diacritics & VND
 fn case_03<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
-    let id = b.add_lead(
-        &mut conn,
-        "Nguyễn Thị Hồng Nhung".to_string(),
-        "Công ty TNHH Ánh Dương".to_string(),
-        "new".to_string(),
-        15_000_000.0,
-        "Lan Anh".to_string(),
-        "nhung@anhduong.vn".to_string(),
-        "+84 901 234 567".to_string(),
-        Some("Khách hỏi gói quản lý bán hàng đa kênh".to_string()),
-        Some("Số 12 Nguyễn Huệ, Quận 1, TP.HCM".to_string()),
-        Some("VND".to_string()),
-    )
-    .map_err(FixtureError::Core)?;
+    let id = b
+        .add_lead(
+            &mut conn,
+            "Nguyễn Thị Hồng Nhung".to_string(),
+            "Công ty TNHH Ánh Dương".to_string(),
+            "new".to_string(),
+            15_000_000.0,
+            "Lan Anh".to_string(),
+            "nhung@anhduong.vn".to_string(),
+            "+84 901 234 567".to_string(),
+            Some("Khách hỏi gói quản lý bán hàng đa kênh".to_string()),
+            Some("Số 12 Nguyễn Huệ, Quận 1, TP.HCM".to_string()),
+            Some("VND".to_string()),
+        )
+        .map_err(FixtureError::Core)?;
     let created = b.get_lead(&mut conn, id).map_err(FixtureError::Core)?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
@@ -183,37 +187,40 @@ fn case_03<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 /// Case 04: Create leads with lowercase "usd" (normalized to "USD") and None (defaults to "VND")
 fn case_04<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
-    let usd_id = b.add_lead(
-        &mut conn,
-        "Trần Quốc Bảo".to_string(),
-        "Đông Nam Logistics".to_string(),
-        "qualified".to_string(),
-        2500.0,
-        "Minh Trí".to_string(),
-        "bao@dongnam.vn".to_string(),
-        "0912-345-678".to_string(),
-        None,
-        None,
-        Some("usd".to_string()),
-    )
-    .map_err(FixtureError::Core)?;
-    let default_id = b.add_lead(
-        &mut conn,
-        "Phạm Thu Trang".to_string(),
-        "Cửa Hàng Hoa Tươi".to_string(),
-        "new".to_string(),
-        5_000_000.0,
-        "Lan Anh".to_string(),
-        "trang@hoatuoi.vn".to_string(),
-        "0909 111 222".to_string(),
-        None,
-        None,
-        None,
-    )
-    .map_err(FixtureError::Core)?;
+    let usd_id = b
+        .add_lead(
+            &mut conn,
+            "Trần Quốc Bảo".to_string(),
+            "Đông Nam Logistics".to_string(),
+            "qualified".to_string(),
+            2500.0,
+            "Minh Trí".to_string(),
+            "bao@dongnam.vn".to_string(),
+            "0912-345-678".to_string(),
+            None,
+            None,
+            Some("usd".to_string()),
+        )
+        .map_err(FixtureError::Core)?;
+    let default_id = b
+        .add_lead(
+            &mut conn,
+            "Phạm Thu Trang".to_string(),
+            "Cửa Hàng Hoa Tươi".to_string(),
+            "new".to_string(),
+            5_000_000.0,
+            "Lan Anh".to_string(),
+            "trang@hoatuoi.vn".to_string(),
+            "0909 111 222".to_string(),
+            None,
+            None,
+            None,
+        )
+        .map_err(FixtureError::Core)?;
     let usd_lead = b.get_lead(&mut conn, usd_id).map_err(FixtureError::Core)?;
-    let default_lead =
-        b.get_lead(&mut conn, default_id).map_err(FixtureError::Core)?;
+    let default_lead = b
+        .get_lead(&mut conn, default_id)
+        .map_err(FixtureError::Core)?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_04_create_lead_usd_and_default_currency".to_string(),
@@ -238,20 +245,21 @@ fn case_04<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 /// Case 05: Create lead with empty strings and None optional fields
 fn case_05<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
-    let id = b.add_lead(
-        &mut conn,
-        String::new(),
-        String::new(),
-        "new".to_string(),
-        0.0,
-        String::new(),
-        String::new(),
-        String::new(),
-        None,
-        None,
-        Some(String::new()),
-    )
-    .map_err(FixtureError::Core)?;
+    let id = b
+        .add_lead(
+            &mut conn,
+            String::new(),
+            String::new(),
+            "new".to_string(),
+            0.0,
+            String::new(),
+            String::new(),
+            String::new(),
+            None,
+            None,
+            Some(String::new()),
+        )
+        .map_err(FixtureError::Core)?;
     let created = b.get_lead(&mut conn, id).map_err(FixtureError::Core)?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
@@ -285,21 +293,22 @@ fn case_05<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 /// Case 06: Create lead with invalid currency fails and leaves DB untouched
 fn case_06<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
-    let err = b.add_lead(
-        &mut conn,
-        "Khách Lỗi Tiền Tệ".to_string(),
-        "Công ty X".to_string(),
-        "new".to_string(),
-        100.0,
-        "Lan Anh".to_string(),
-        "x@example.test".to_string(),
-        "0901234567".to_string(),
-        None,
-        None,
-        Some("EUR".to_string()),
-    )
-    .err()
-    .ok_or_else(|| FixtureError::Core("expected invalid currency error".to_string()))?;
+    let err = b
+        .add_lead(
+            &mut conn,
+            "Khách Lỗi Tiền Tệ".to_string(),
+            "Công ty X".to_string(),
+            "new".to_string(),
+            100.0,
+            "Lan Anh".to_string(),
+            "x@example.test".to_string(),
+            "0901234567".to_string(),
+            None,
+            None,
+            Some("EUR".to_string()),
+        )
+        .err()
+        .ok_or_else(|| FixtureError::Core("expected invalid currency error".to_string()))?;
     let count_after = b.list_leads(&mut conn).map_err(FixtureError::Core)?.len();
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
@@ -324,16 +333,15 @@ fn case_06<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 /// Case 07: Get lead details on missing ID returns error
 fn case_07<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
-    let err = b.get_lead(&mut conn, 99999)
+    let err = b
+        .get_lead(&mut conn, 99999)
         .err()
         .ok_or_else(|| FixtureError::Core("expected missing lead error".to_string()))?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_07_get_lead_details_not_found".to_string(),
         suite: SUITE.to_string(),
-        target_functions: vec![
-            "rustsale_core::commands::get_lead_details_internal".to_string(),
-        ],
+        target_functions: vec!["rustsale_core::commands::get_lead_details_internal".to_string()],
         description: "Fetching details for a non-existent lead ID returns a database query error."
             .to_string(),
         input: json!({ "leadId": 99999 }),
@@ -440,40 +448,42 @@ fn case_09<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
 fn case_10<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     let (_temp_db, mut conn) = b.new_db()?;
     seed_crm_directory(b, &mut conn)?;
-    let err_missing = b.update_lead(
-        &mut conn,
-        99999,
-        "Ghost".to_string(),
-        "None".to_string(),
-        "new".to_string(),
-        0.0,
-        "Owner".to_string(),
-        "".to_string(),
-        "".to_string(),
-        None,
-        None,
-        Some("VND".to_string()),
-    )
-    .err()
-    .ok_or_else(|| FixtureError::Core("expected not-found error on update".to_string()))?;
-    let err_currency = b.update_lead(
-        &mut conn,
-        1,
-        "Nguyễn Thị Hồng Nhung".to_string(),
-        "Công ty TNHH Ánh Dương".to_string(),
-        "new".to_string(),
-        100.0,
-        "Lan Anh".to_string(),
-        "nhung@anhduong.vn".to_string(),
-        "+84 901 234 567".to_string(),
-        None,
-        None,
-        Some("BTC".to_string()),
-    )
-    .err()
-    .ok_or_else(|| {
-        FixtureError::Core("expected invalid currency error on update".to_string())
-    })?;
+    let err_missing = b
+        .update_lead(
+            &mut conn,
+            99999,
+            "Ghost".to_string(),
+            "None".to_string(),
+            "new".to_string(),
+            0.0,
+            "Owner".to_string(),
+            "".to_string(),
+            "".to_string(),
+            None,
+            None,
+            Some("VND".to_string()),
+        )
+        .err()
+        .ok_or_else(|| FixtureError::Core("expected not-found error on update".to_string()))?;
+    let err_currency = b
+        .update_lead(
+            &mut conn,
+            1,
+            "Nguyễn Thị Hồng Nhung".to_string(),
+            "Công ty TNHH Ánh Dương".to_string(),
+            "new".to_string(),
+            100.0,
+            "Lan Anh".to_string(),
+            "nhung@anhduong.vn".to_string(),
+            "+84 901 234 567".to_string(),
+            None,
+            None,
+            Some("BTC".to_string()),
+        )
+        .err()
+        .ok_or_else(|| {
+            FixtureError::Core("expected invalid currency error on update".to_string())
+        })?;
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_10_update_lead_errors".to_string(),
@@ -501,7 +511,8 @@ fn case_11<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
     b.update_status(&mut conn, 1, "qualified".to_string())
         .map_err(FixtureError::Core)?;
     let updated = b.get_lead(&mut conn, 1).map_err(FixtureError::Core)?;
-    let missing_err = b.update_status(&mut conn, 99999, "won".to_string())
+    let missing_err = b
+        .update_status(&mut conn, 99999, "won".to_string())
         .err()
         .ok_or_else(|| {
             FixtureError::Core("expected not-found error on status update".to_string())
@@ -514,9 +525,8 @@ fn case_11<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
             "rustsale_core::commands::update_lead_status_internal".to_string(),
             "rustsale_core::commands::get_lead_details_internal".to_string(),
         ],
-        description:
-            "Updates pipeline status for an existing lead and rejects unknown lead IDs."
-                .to_string(),
+        description: "Updates pipeline status for an existing lead and rejects unknown lead IDs."
+            .to_string(),
         input: json!({
             "valid": { "id": 1, "status": "qualified" },
             "missing": { "id": 99999, "status": "won" },
@@ -600,9 +610,7 @@ fn case_13<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_13_search_phone_email_owner".to_string(),
         suite: SUITE.to_string(),
-        target_functions: vec![
-            "rustsale_core::paging::leads::get_leads_page_internal".to_string()
-        ],
+        target_functions: vec!["rustsale_core::paging::leads::get_leads_page_internal".to_string()],
         description: "Search matches substrings across phone, email, and owner columns."
             .to_string(),
         input: json!({
@@ -846,11 +854,10 @@ fn case_17<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
         schema_version: FIXTURE_SCHEMA_VERSION,
         id: "crm_contacts_17_filter_zalo_state_and_reached".to_string(),
         suite: SUITE.to_string(),
-        target_functions: vec![
-            "rustsale_core::paging::leads::get_leads_page_internal".to_string(),
-        ],
-        description: "Filters contacts by ZaloFilter (Verified, NoZalo, Unchecked) and zalo_reached boolean."
-            .to_string(),
+        target_functions: vec!["rustsale_core::paging::leads::get_leads_page_internal".to_string()],
+        description:
+            "Filters contacts by ZaloFilter (Verified, NoZalo, Unchecked) and zalo_reached boolean."
+                .to_string(),
         input: json!({
             "zaloFilters": ["verified", "noZalo", "unchecked"],
             "zaloReached": [true, false],
@@ -874,11 +881,14 @@ fn case_18<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
         descending: false,
         ..LeadQuery::default()
     };
-    let p1 = b.page(&mut conn, &sort_name_asc, None, 2)
+    let p1 = b
+        .page(&mut conn, &sort_name_asc, None, 2)
         .map_err(|e| FixtureError::Core(e.to_string()))?;
-    let p2 = b.page(&mut conn, &sort_name_asc, p1.next_cursor.as_deref(), 2)
+    let p2 = b
+        .page(&mut conn, &sort_name_asc, p1.next_cursor.as_deref(), 2)
         .map_err(|e| FixtureError::Core(e.to_string()))?;
-    let p3 = b.page(&mut conn, &sort_name_asc, p2.next_cursor.as_deref(), 2)
+    let p3 = b
+        .page(&mut conn, &sort_name_asc, p2.next_cursor.as_deref(), 2)
         .map_err(|e| FixtureError::Core(e.to_string()))?;
 
     // Cursor created for Name:asc must be rejected when passed to Value:desc
@@ -888,14 +898,16 @@ fn case_18<B: CrmBackend>(b: &B) -> Result<FixtureCase, FixtureError> {
         ..LeadQuery::default()
     };
     let value_desc_page = leads_page_summary(b, &mut conn, &sort_value_desc, None, 50)?;
-    let mismatched_cursor_err =
-        b.page(&mut conn, &sort_value_desc, p1.next_cursor.as_deref(), 2)
-            .err()
-            .map(|e| e.to_string())
-            .ok_or_else(|| {
-                FixtureError::Core("expected InvalidCursor for mismatched sort tag".to_string())
-            })?;
-    let owners = b.owners(&mut conn).map_err(|e| FixtureError::Core(e.to_string()))?;
+    let mismatched_cursor_err = b
+        .page(&mut conn, &sort_value_desc, p1.next_cursor.as_deref(), 2)
+        .err()
+        .map(|e| e.to_string())
+        .ok_or_else(|| {
+            FixtureError::Core("expected InvalidCursor for mismatched sort tag".to_string())
+        })?;
+    let owners = b
+        .owners(&mut conn)
+        .map_err(|e| FixtureError::Core(e.to_string()))?;
 
     Ok(FixtureCase {
         schema_version: FIXTURE_SCHEMA_VERSION,

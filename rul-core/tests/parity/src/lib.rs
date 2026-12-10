@@ -329,7 +329,10 @@ fn compare_with_golden(
         )),
         Ok(_) => None,
     };
-    Ok(ParityResult { id: golden.id, failure })
+    Ok(ParityResult {
+        id: golden.id,
+        failure,
+    })
 }
 
 /// Replays the `crm_contacts` scenarios and `db_schema_01/02` on the Rul `db` module and compares
@@ -338,24 +341,41 @@ pub fn verify_on_rul(fixtures_dir: &Path) -> Result<Vec<ParityResult>, FixtureEr
     let rul = rul_backend::Rul::new()?;
     let mut out = Vec::new();
     for (num, result) in crm_contacts::run_with(&rul) {
-        out.push(compare_with_golden(fixtures_dir, &format!("crm_contacts_{num}_"), result)?);
+        out.push(compare_with_golden(
+            fixtures_dir,
+            &format!("crm_contacts_{num}_"),
+            result,
+        )?);
     }
     for (num, result) in rul_schema::run_with(&rul) {
-        out.push(compare_with_golden(fixtures_dir, &format!("db_schema_{num}_"), result)?);
+        out.push(compare_with_golden(
+            fixtures_dir,
+            &format!("db_schema_{num}_"),
+            result,
+        )?);
     }
     Ok(out)
 }
 
 fn golden_with_prefix(dir: &Path, prefix: &str) -> Result<FixtureCase, FixtureError> {
     let file = golden_path(dir, prefix)?;
-    let text = fs::read_to_string(&file).map_err(|source| FixtureError::Io { path: file, source })?;
+    let text =
+        fs::read_to_string(&file).map_err(|source| FixtureError::Io { path: file, source })?;
     Ok(serde_json::from_str(&text)?)
 }
 
 fn golden_path(dir: &Path, prefix: &str) -> Result<PathBuf, FixtureError> {
-    let read = fs::read_dir(dir).map_err(|source| FixtureError::Io { path: dir.to_path_buf(), source })?;
+    let read = fs::read_dir(dir).map_err(|source| FixtureError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
     for entry in read {
-        let path = entry.map_err(|source| FixtureError::Io { path: dir.to_path_buf(), source })?.path();
+        let path = entry
+            .map_err(|source| FixtureError::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?
+            .path();
         let hit = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -364,5 +384,7 @@ fn golden_path(dir: &Path, prefix: &str) -> Result<PathBuf, FixtureError> {
             return Ok(path);
         }
     }
-    Err(FixtureError::Core(format!("no golden fixture with prefix {prefix}")))
+    Err(FixtureError::Core(format!(
+        "no golden fixture with prefix {prefix}"
+    )))
 }

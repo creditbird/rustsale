@@ -16,7 +16,10 @@ use std::collections::BTreeMap;
 
 const SUITE: &str = "db_schema";
 
-pub(crate) fn list_schema_objects(conn: &Connection, object_type: &str) -> Result<Vec<String>, FixtureError> {
+pub(crate) fn list_schema_objects(
+    conn: &Connection,
+    object_type: &str,
+) -> Result<Vec<String>, FixtureError> {
     let mut stmt = conn.prepare(
         "SELECT name FROM sqlite_master
          WHERE type = ?1 AND name NOT LIKE 'sqlite_%'
@@ -30,7 +33,10 @@ pub(crate) fn list_schema_objects(conn: &Connection, object_type: &str) -> Resul
     Ok(names)
 }
 
-pub(crate) fn list_table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, FixtureError> {
+pub(crate) fn list_table_columns(
+    conn: &Connection,
+    table: &str,
+) -> Result<Vec<String>, FixtureError> {
     let sql = format!("PRAGMA table_info({table})");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
@@ -43,21 +49,21 @@ pub(crate) fn list_table_columns(conn: &Connection, table: &str) -> Result<Vec<S
 
 /// Tables whose columns the `db_schema_01` fixture lists.
 pub(crate) const CORE_TABLES: [&str; 15] = [
-        "leads",
-        "deals",
-        "categories",
-        "lead_categories",
-        "templates",
-        "template_folders",
-        "campaigns",
-        "campaign_steps",
-        "app_metadata",
-        "channel_accounts",
-        "channel_identities",
-        "channel_conversations",
-        "conversation_participants",
-        "messages",
-        "message_attachments",
+    "leads",
+    "deals",
+    "categories",
+    "lead_categories",
+    "templates",
+    "template_folders",
+    "campaigns",
+    "campaign_steps",
+    "app_metadata",
+    "channel_accounts",
+    "channel_identities",
+    "channel_conversations",
+    "conversation_participants",
+    "messages",
+    "message_attachments",
 ];
 
 fn read_pragmas(conn: &Connection) -> Result<Value, FixtureError> {
