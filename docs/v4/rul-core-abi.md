@@ -40,6 +40,13 @@ UTF-8 JSON. In and out buffers must not overlap.
 
 ## 2. Exports
 
+Implemented by #133 A1 (`librustsale_db`, a separate `cap FFI` library, see [`rul-core-db.md`](rul-core-db.md)):
+
+| Export | Signature | Purpose |
+|---|---|---|
+| `rustsale_db_exec` | `(req, out)` | `db.open`, `db.close`, `db.info` |
+| `rustsale_crm_exec` | `(req, out)` | `leads.*`, `util.lower`, `util.likePattern` |
+
 Implemented by #132 (built into `librustsale_core`, verified against the compiled library on every
 build):
 
@@ -65,8 +72,8 @@ Reserved Phase 1 contract (declared in the header under `RUSTSALE_ABI_PHASE1_RES
 
 | Owner | Export | Role |
 |---|---|---|
-| #133 | `rustsale_db_open(path)` / `rustsale_db_close()` / `rustsale_db_schema_version()` | SQLite WAL open + migrations; the core re-checks the `rustsale-v4` data-dir rule |
-| #133 | `rustsale_crm_exec(req, out)` | JSON op dispatcher for leads, deals, categories, templates, campaigns, settings |
+| #133 A1 (done) | `rustsale_db_exec(req, out)` / `rustsale_crm_exec(req, out)` | in `librustsale_db` (`cap FFI`), replacing the draft `rustsale_db_open/close/schema_version`: `db.open/close/info` and `leads.*`, see [`rul-core-db.md`](rul-core-db.md) |
+| #133 A2 | deals, categories, templates, campaigns, settings on `rustsale_crm_exec` | same dispatcher |
 | #133 | `rustsale_conv_normalize(raw, out)` | one raw channel event → unified message |
 | #133 | `rustsale_conv_filter(req, out)` | multi-channel filter → timeline page |
 | #134 | `rustsale_ai_rule_eval(req, out)` | evaluates the rule set for one lead |
@@ -116,7 +123,7 @@ scripts/v4/build-rul-core.sh /some/dir  # explicit output dir
 ```
 
 It runs `rul check --shared`, `rul link --shared <stdlib modules> rul-core/src/rustsale_core.rls`,
-`rul build --shared … --header …`, builds the test-only probe, then runs
+`rul build --shared … --header …`, builds the test-only probe and `librustsale_db` (`rul link --shared json_tape.rls db.rls`), then runs
 `scripts/v4/check-abi-header.py`, which **fails the build** when a compiled export is missing from
 `rustsale_core.h` or has another signature. Output goes outside the repo
 (`${XDG_CACHE_HOME:-~/.cache}/rustsale-v4/rul-core`); the script refuses a path inside the repo.
