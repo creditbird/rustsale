@@ -15,3 +15,8 @@ panic = "deny"
 indexing_slicing = "deny"
 undocumented_unsafe_blocks = "deny"
 missing_transmute_annotations = "deny"
+
+[features]
+# Typed loaders for the harness trap fixtures (faulty_ai_rule.rls, faulty_diverge_recursion.rls).
+# Enabled only by rul-core/harness dev-dependencies; the shipped app never turns it on.
+fault-fixtures = []

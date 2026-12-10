@@ -10,9 +10,9 @@
 //!
 //! # The public surface is closed
 //! Outside this crate there is no way to call a symbol by name or with a signature of the caller's
-//! choosing: [`CoreLib`] and [`ProbeLib`] resolve a fixed list of exports at load time, each paired
-//! with its C signature in this file, and expose one typed method per export. The generic loader is
-//! private. These doctests pin the boundary; each must fail to compile, from a crate that forbids
+//! choosing: [`CoreLib`], [`ProbeLib`] and [`AiRulePlugin`] resolve a fixed list of exports at load
+//! time, each paired with its C signature in this crate, and expose one typed method per export.
+//! The generic loader is private. These doctests pin the boundary; each must fail to compile, from a crate that forbids
 //! `unsafe` itself.
 //!
 //! Arbitrary symbol, arbitrary pointer-sized argument (the shape of the QA reproduction that
@@ -43,6 +43,24 @@
 //! }
 //! ```
 //!
+//! The shipped core handle has no trap probes (they live only in the test-only [`ProbeLib`]):
+//!
+//! ```compile_fail
+//! #![forbid(unsafe_code)]
+//! fn go(lib: &abi_bridge::CoreLib) {
+//!     let _ = lib.probe_trap_div(1, 0);
+//! }
+//! ```
+//!
+//! An AI rule plugin has only its two typed calls:
+//!
+//! ```compile_fail
+//! #![forbid(unsafe_code)]
+//! fn go(p: &abi_bridge::AiRulePlugin) {
+//!     let _ = p.call_i64("rul_ai_classify_intent", 0x10);
+//! }
+//! ```
+//!
 //! Positive control: the typed API compiles from a `forbid(unsafe_code)` crate.
 //!
 //! ```
@@ -51,6 +69,11 @@
 //!     let mut out = [0_u8; 4];
 //!     let _ = lib.buf_echo(b"abc", &mut out)?;
 //!     let _ = lib.ping(1);
+//!     Ok(())
+//! }
+//! fn ai(p: &abi_bridge::AiRulePlugin) -> Result<(), abi_bridge::BridgeError> {
+//!     let _ = p.classify_intent(b"xin chao")?;
+//!     let _ = p.policy_decide(b"a", b"a", &[0_i64; 8], 0.9, 0.75)?;
 //!     Ok(())
 //! }
 //! ```
@@ -150,6 +173,10 @@ pub enum BridgeError {
         /// What `rustsale_core_abi_version` returned (or the trap status if it trapped).
         found: i64,
     },
+    /// An AI rule plugin image was refused before loading, or could not be staged.
+    Image(String),
+    /// Hot-loading plugin images is not implemented on this OS (Linux only).
+    UnsupportedHost,
 }
 
 impl fmt::Display for BridgeError {
@@ -163,6 +190,10 @@ impl fmt::Display for BridgeError {
                 f,
                 "rustsale_core ABI version {found} is not supported (host speaks {SUPPORTED_ABI_VERSION})"
             ),
+            Self::Image(reason) => write!(f, "plugin image refused: {reason}"),
+            Self::UnsupportedHost => {
+                f.write_str("plugin images can only be hot-loaded on Linux in this build")
+            }
         }
     }
 }
@@ -304,6 +335,12 @@ unsafe impl Send for Library {}
 impl Library {
     fn open(path: &Path) -> Result<Self, BridgeError> {
         refuse_writable_by_others(path)?;
+        Self::open_staged(path)
+    }
+
+    /// Opens an image this crate staged itself (a sealed memfd under `/proc/self/fd/N`, whose mode
+    /// bits say nothing about who can change it), skipping the file-permission check.
+    fn open_staged(path: &Path) -> Result<Self, BridgeError> {
         let handle = os::open(path).map_err(|reason| BridgeError::Open {
             path: path.to_path_buf(),
             reason,
@@ -369,14 +406,19 @@ fn refuse_writable_by_others(_path: &Path) -> Result<(), BridgeError> {
 }
 
 /// Resolves one export of `$lib` as a pointer of type `$ty`. The type alias and the symbol constant
-/// are declared together below, which is the single place a name is paired with a C signature.
+/// are declared together (here and in `plugin.rs`), the only places a name is paired with a C
+/// signature.
 macro_rules! export {
     ($lib:expr, $ty:ty, $name:expr) => {
         // SAFETY: `$ty` is the `extern "C"` signature that `rustsale_core.h` declares for `$name`;
-        // the pairing exists only in the constants and aliases of this module.
+        // the pairing exists only in the constants and aliases of this crate.
         unsafe { $lib.function::<$ty>($name)? }
     };
 }
+pub(crate) use export;
+
+pub mod plugin;
+pub use plugin::{AiRulePlugin, ImageBacking};
 
 type FnVoid = extern "C" fn() -> AbiResult;
 type FnI64 = extern "C" fn(i64) -> AbiResult;
@@ -389,11 +431,11 @@ type FnBufBuf = extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult;
 const SYM_ABI_VERSION: &str = "rustsale_core_abi_version";
 const SYM_PING: &str = "rustsale_core_ping";
 const SYM_BUF_ECHO: &str = "rustsale_core_buf_echo";
+/// Exports of the test-only `librustsale_probe` (never in the shipped core, Alice M3 on #137).
 const SYM_TRAP_DIV: &str = "rustsale_probe_trap_div";
 const SYM_TRAP_OOB: &str = "rustsale_probe_trap_oob";
 const SYM_TRAP_CAST: &str = "rustsale_probe_trap_cast";
 const SYM_TRAP_ASSERT: &str = "rustsale_probe_trap_assert";
-/// Exports of the test-only `librustsale_probe`.
 const SYM_TRAP_STACK: &str = "rustsale_probe_trap_stack";
 const SYM_TRAP_INDIRECT: &str = "rustsale_probe_trap_indirect";
 const SYM_TRAP_REGION: &str = "rustsale_probe_trap_region";
@@ -410,10 +452,6 @@ pub struct CoreLib {
     abi_version: FnVoid,
     ping: FnI64,
     buf_echo: FnBufBuf,
-    trap_div: FnI64I64,
-    trap_oob: FnBufI64,
-    trap_cast: FnF64,
-    trap_assert: FnF64,
     // Declared last: dropped last, so the code the pointers above refer to outlives them.
     lib: Library,
 }
@@ -443,10 +481,6 @@ impl CoreLib {
             abi_version: export!(lib, FnVoid, SYM_ABI_VERSION),
             ping: export!(lib, FnI64, SYM_PING),
             buf_echo: export!(lib, FnBufBuf, SYM_BUF_ECHO),
-            trap_div: export!(lib, FnI64I64, SYM_TRAP_DIV),
-            trap_oob: export!(lib, FnBufI64, SYM_TRAP_OOB),
-            trap_cast: export!(lib, FnF64, SYM_TRAP_CAST),
-            trap_assert: export!(lib, FnF64, SYM_TRAP_ASSERT),
             lib,
         };
         match this.abi_version().outcome() {
@@ -487,38 +521,16 @@ impl CoreLib {
         // the whole call, so the descriptors are valid and the writes stay inside `output`.
         Ok((self.buf_echo)(&raw const s_in, &raw mut s_out))
     }
-
-    /// `rustsale_probe_trap_div(a, b)`: `b == 0` traps with 72.
-    #[must_use]
-    pub fn probe_trap_div(&self, a: i64, b: i64) -> AbiResult {
-        (self.trap_div)(a, b)
-    }
-
-    /// `rustsale_probe_trap_oob(in, idx)`: `idx >= len` traps with 71.
-    ///
-    /// # Errors
-    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
-    pub fn probe_trap_oob(&self, input: &[u8], idx: i64) -> Result<AbiResult, BridgeError> {
-        let s_in = ro_slice(input)?;
-        Ok((self.trap_oob)(&raw const s_in, idx))
-    }
-
-    /// `rustsale_probe_trap_cast(x)`: NaN or out-of-range traps with 73.
-    #[must_use]
-    pub fn probe_trap_cast(&self, x: f64) -> AbiResult {
-        (self.trap_cast)(x)
-    }
-
-    /// `rustsale_probe_trap_assert(x)`: NaN or infinity traps with 70.
-    #[must_use]
-    pub fn probe_trap_assert(&self, x: f64) -> AbiResult {
-        (self.trap_assert)(x)
-    }
 }
 
-/// A loaded test-only `librustsale_probe` (never shipped): the traps that need `cap DIVERGE`
-/// (stack overflow, 75) or internal tables (region grow, 74; indirect call, 76).
+/// A loaded test-only `librustsale_probe` (never shipped): one probe per Rul trap 70..=76. The
+/// shipped `librustsale_core` exports none of them (Alice M3 on #137), so release builds cannot
+/// reach a probe at all.
 pub struct ProbeLib {
+    trap_assert: FnF64,
+    trap_oob: FnBufI64,
+    trap_div: FnI64I64,
+    trap_cast: FnF64,
     trap_stack: FnI64,
     trap_indirect: FnI64,
     trap_region: FnI64,
@@ -534,18 +546,49 @@ impl fmt::Debug for ProbeLib {
 }
 
 impl ProbeLib {
-    /// Opens `librustsale_probe` and resolves its exports.
+    /// Opens `librustsale_probe` and resolves its seven exports.
     ///
     /// # Errors
     /// [`BridgeError::Open`] / [`BridgeError::Symbol`], as for [`CoreLib::open`].
     pub fn open(path: &Path) -> Result<Self, BridgeError> {
         let lib = Library::open(path)?;
         Ok(Self {
+            trap_assert: export!(lib, FnF64, SYM_TRAP_ASSERT),
+            trap_oob: export!(lib, FnBufI64, SYM_TRAP_OOB),
+            trap_div: export!(lib, FnI64I64, SYM_TRAP_DIV),
+            trap_cast: export!(lib, FnF64, SYM_TRAP_CAST),
             trap_stack: export!(lib, FnI64, SYM_TRAP_STACK),
             trap_indirect: export!(lib, FnI64, SYM_TRAP_INDIRECT),
             trap_region: export!(lib, FnI64, SYM_TRAP_REGION),
             lib,
         })
+    }
+
+    /// `rustsale_probe_trap_assert(x)`: NaN or infinity traps with 70.
+    #[must_use]
+    pub fn trap_assert(&self, x: f64) -> AbiResult {
+        (self.trap_assert)(x)
+    }
+
+    /// `rustsale_probe_trap_oob(in, idx)`: `idx >= len` traps with 71.
+    ///
+    /// # Errors
+    /// [`BridgeError::BufferTooLarge`] for a buffer the ABI cannot describe.
+    pub fn trap_oob(&self, input: &[u8], idx: i64) -> Result<AbiResult, BridgeError> {
+        let s_in = ro_slice(input)?;
+        Ok((self.trap_oob)(&raw const s_in, idx))
+    }
+
+    /// `rustsale_probe_trap_div(a, b)`: `b == 0` traps with 72.
+    #[must_use]
+    pub fn trap_div(&self, a: i64, b: i64) -> AbiResult {
+        (self.trap_div)(a, b)
+    }
+
+    /// `rustsale_probe_trap_cast(x)`: NaN or out-of-range traps with 73.
+    #[must_use]
+    pub fn trap_cast(&self, x: f64) -> AbiResult {
+        (self.trap_cast)(x)
     }
 
     /// `rustsale_probe_trap_stack(n)`: unbounded recursion, traps with 75.

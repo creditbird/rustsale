@@ -398,13 +398,6 @@ impl AiRulesPlugin {
             .ok_bits()?;
         PolicyVerdict::decode(bits)
     }
-
-    /// Raw access for crate-internal tests (ABI argument validation).
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn raw(&self) -> &LoadedPlugin {
-        &self.plugin
-    }
 }
 
 fn check_len(len: usize) -> Result<(), PluginError> {

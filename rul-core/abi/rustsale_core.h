@@ -37,12 +37,21 @@
  *    version; changing or removing one bumps it. The host refuses a library with another version.
  *
  * ===== Export status ==============================================================================
- *  IMPLEMENTED   built into librustsale_core.so by #132. scripts/v4/check-abi-header.py fails the
- *                build if the compiled library's generated header disagrees with this file.
- *  RESERVED      Phase 1 contract owned by #133 (CRM DB, conversations) and #134 (AI rules).
- *                Declared only when RUSTSALE_ABI_PHASE1_RESERVED is defined, so a host cannot link
- *                against an export that the library does not have yet. #133/#134 move each one
- *                from the RESERVED block to the IMPLEMENTED block in the PR that builds it.
+ *  Each declaration belongs to exactly one library. scripts/v4/check-abi-header.py compares this
+ *  file with the headers `rul build --header` generates, in BOTH directions: a library export that
+ *  is missing here fails the build, and so does a declaration here that its library does not
+ *  export (or that another library exports instead).
+ *
+ *  IMPLEMENTED       librustsale_core (#132). Always declared. The shipped core exports nothing
+ *                    else, and never a trap probe.
+ *  TEST PROBES       librustsale_probe only (test-only, never shipped). Declared only when
+ *                    RUSTSALE_ABI_TEST_PROBES is defined.
+ *  AI RULE PLUGIN    exported by each hot-compiled AI rule plugin image (#134, ai_rules.rls), NOT by
+ *                    librustsale_core. Declared only when RUSTSALE_ABI_AI_RULE_PLUGIN is defined.
+ *  RESERVED          Phase 1 contract owned by #133 (CRM DB, conversations). Declared only when
+ *                    RUSTSALE_ABI_PHASE1_RESERVED is defined, so a host cannot link against an
+ *                    export that the library does not have yet; no library may export one. #133
+ *                    moves each one to IMPLEMENTED in the PR that builds it.
  */
 #ifndef RUSTSALE_CORE_H
 #define RUSTSALE_CORE_H
@@ -119,23 +128,58 @@ rul_abi_result_t rustsale_core_ping(int64_t token);
 /* Buffer round trip: copies min(in, out) bytes from `in` to `out` and returns the count. */
 rul_abi_result_t rustsale_core_buf_echo(const rul_slice_t *in, rul_slice_mut_t *out);
 
-/*
- * Trap probes. They exist so the host test suite can prove that a trapping Rul function comes back
- * as a status and not as a dead process. They are harmless and always exported.
- */
-rul_abi_result_t rustsale_probe_trap_div(int64_t a, int64_t b);                /* b == 0 -> 72 */
-rul_abi_result_t rustsale_probe_trap_oob(const rul_slice_t *in, int64_t idx);  /* idx >= len -> 71 */
-rul_abi_result_t rustsale_probe_trap_cast(double x);                           /* NaN / 1e300 -> 73 */
-rul_abi_result_t rustsale_probe_trap_assert(double x);                         /* NaN / Inf -> 70 */
+#ifdef RUSTSALE_ABI_TEST_PROBES
+/* ============== TEST PROBES: librustsale_probe only (test-only, never shipped) ================ */
 
 /*
- * Exported by librustsale_probe.so only (test-only, never shipped: it needs `cap DIVERGE` for
- * unbounded recursion, which the CAP_NONE core must not declare). Together with the four probes
- * above they force every trap 70..76 from a real Rul export.
+ * They exist so the host test suite can prove that every trap 70..76 raised by a real Rul export
+ * comes back as a status and not as a dead process. The library needs `cap DIVERGE` (unbounded
+ * recursion), which the CAP_NONE core must not declare, and it is never packaged with the app:
+ * the shipped core exports no probe (Alice M3, PR #137).
  */
+rul_abi_result_t rustsale_probe_trap_assert(double x);                         /* NaN / Inf -> 70 */
+rul_abi_result_t rustsale_probe_trap_oob(const rul_slice_t *in, int64_t idx);  /* idx >= len -> 71 */
+rul_abi_result_t rustsale_probe_trap_div(int64_t a, int64_t b);                /* b == 0 -> 72 */
+rul_abi_result_t rustsale_probe_trap_cast(double x);                           /* NaN / 1e300 -> 73 */
+rul_abi_result_t rustsale_probe_trap_region(int64_t n);                        /* n > 16 or n < 0 -> 74; 0..=16 returns */
 rul_abi_result_t rustsale_probe_trap_stack(int64_t n);                         /* any n -> 75 */
 rul_abi_result_t rustsale_probe_trap_indirect(int64_t idx);                    /* idx != 0 -> 76 (table 0 has one entry) */
-rul_abi_result_t rustsale_probe_trap_region(int64_t n);                        /* n > 16 or n < 0 -> 74; 0..=16 returns */
+#endif /* RUSTSALE_ABI_TEST_PROBES */
+
+#ifdef RUSTSALE_ABI_AI_RULE_PLUGIN
+/* ============ AI RULE PLUGIN (#134): exported by each AI rule image, not by the core ============ */
+
+/*
+ * An AI rule plugin is rul-core/src/ai_rules.rls rendered with one tenant's tables and
+ * hot-compiled (`cap NONE`; the compiler refuses any other capability and any other signature for
+ * these two symbols). The host never dlopens a plugin by path: abi_bridge::AiRulePlugin stages the
+ * image in a sealed memfd (F_SEAL_WRITE|GROW|SHRINK|SEAL) and keeps that descriptor open until the
+ * plugin is dropped, then calls these exports through its typed methods. A trap (70..76) fails
+ * closed: the host answers with the v3 core and keeps running.
+ *
+ * Text buffers are UTF-8, at most 262,144 bytes each (status -3 above that).
+ */
+
+/*
+ * v3 IntentClassifier::classify_heuristics over `text` (the message trimmed, lowercased and
+ * without Vietnamese diacritics).
+ * bits: intent code (0..5, v3 CustomerIntent order) | confidence percent (0..100) << 8 |
+ * matched keyword entry << 16 (1-based, 0 = none); bits >> 32 is always 0.
+ */
+rul_abi_result_t rul_ai_classify_intent(const rul_slice_t *text);
+
+/*
+ * v3 PolicyGate::evaluate_proposed_reply. `lower`: the reply lowercased; `unaccented`: the same
+ * text without Vietnamese diacritics. `ctx`: exactly 8 int64 (64 bytes; any other length is status -3):
+ *   [0] intent code  [1] flags (1 review complaints, 2 review price quotes, 4 deal threshold set,
+ *   8 deal value set)  [2] deal threshold VND  [3] deal value VND  [4] lead value VND
+ *   [5] known products  [6] trimmed reply length  [7] reserved, 0.
+ * bits: decision (0 approve, 1 review, 2 reject) | reason bits << 8 | forbidden-word mask << 32.
+ */
+rul_abi_result_t rul_ai_policy_decide(const rul_slice_t *lower, const rul_slice_t *unaccented,
+                                      const rul_slice_t *ctx, double confidence,
+                                      double min_confidence);
+#endif /* RUSTSALE_ABI_AI_RULE_PLUGIN */
 
 #ifdef RUSTSALE_ABI_PHASE1_RESERVED
 /* ================== RESERVED: Phase 1 contract for #133 (CRM + conversations) ================= */
@@ -169,18 +213,6 @@ rul_abi_result_t rustsale_crm_exec(const rul_slice_t *req, rul_slice_mut_t *out)
 rul_abi_result_t rustsale_conv_normalize(const rul_slice_t *raw, rul_slice_mut_t *out);
 rul_abi_result_t rustsale_conv_filter(const rul_slice_t *req, rul_slice_mut_t *out);
 
-/* ================== RESERVED: Phase 1 contract for #134 (customer AI rules) ================= */
-
-/*
- * Evaluates the tenant's AI rule set for one lead: `req` = {"leadId":..,"rules":[..]} -> scores JSON.
- * Individual rules are hot-compiled CAP_NONE plugin libraries the host loads with abi_bridge; each
- * exports the fixed plugin entry point below. A plugin trap (70..76) fails closed: the rule scores
- * as "no match" and the core keeps running.
- */
-rul_abi_result_t rustsale_ai_rule_eval(const rul_slice_t *req, rul_slice_mut_t *out);
-
-/* Plugin entry point, exported by every customer rule library (not by librustsale_core). */
-rul_abi_result_t rul_ai_eval_rule(int64_t amount_cents, int64_t priority);
 #endif /* RUSTSALE_ABI_PHASE1_RESERVED */
 
 #ifdef __cplusplus
