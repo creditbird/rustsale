@@ -11,17 +11,17 @@ use std::sync::PoisonError;
 
 /// The file `Demo.prepare` writes into a data folder it made for a test; `Demo.seed` seeds nothing without it.
 const MARKER: &str = ".rustsale-demo-sandbox";
-/// A name starting with this is the real app's data folder (production or v3-dev): never seeded.
+/// A name starting with this is an earlier version's data folder (production v2 or v3-dev): never seeded.
 const REAL_DATA: &str = "com.rustsale.crm";
+/// The v4 data folder's exact name: never seeded (`rustsale-v4-test-*` under temp is a throwaway).
+const REAL_V4_DATA: &str = "rustsale-v4";
 
 /// Whether `dir` (already resolved) may hold demo data: under the resolved system temp folder, with no
 /// path component that names the real app's data folder, however the temp folder was reached.
 fn names_real_data(dir: &Path) -> bool {
     dir.components().any(|c| {
-        c.as_os_str()
-            .to_string_lossy()
-            .to_lowercase()
-            .starts_with(REAL_DATA)
+        let name = c.as_os_str().to_string_lossy().to_lowercase();
+        name.starts_with(REAL_DATA) || name == REAL_V4_DATA
     })
 }
 
@@ -229,6 +229,7 @@ mod tests {
             "com.rustsale.crm",
             "com.rustsale.crm.v3-dev",
             "Com.RustSale.CRM.v3-dev",
+            "rustsale-v4",
         ] {
             let dir = base.join(name);
             assert!(prepare_dir(&dir, &base).is_err(), "{name} must be refused");

@@ -12,12 +12,13 @@ use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Folder name of the v3 development data under the user's data dir.
-pub(crate) const DEV_DATA_FOLDER: &str = "com.rustsale.crm.v3-dev";
-/// Folder name of the live v2 app. v3 never opens it.
-const LIVE_DATA_FOLDER: &str = "com.rustsale.crm";
-/// Port of the v3 development local API (v2 uses 8787).
-pub(crate) const DEV_LOCAL_API_PORT: u16 = 8797;
+/// Folder name of the v4 data under the user's data dir. Isolated from every earlier version.
+pub(crate) const DEV_DATA_FOLDER: &str = "rustsale-v4";
+/// Folder names that start with this belong to earlier versions: the live v2 app
+/// (`com.rustsale.crm`), the running v3 (`com.rustsale.crm.v3-dev`) and any sibling. v4 never opens them.
+const LEGACY_DATA_PREFIX: &str = "com.rustsale.crm";
+/// Port of the v4 development local API (v2 uses 8787, v3-dev 8797).
+pub(crate) const DEV_LOCAL_API_PORT: u16 = 8807;
 /// The variable that would turn the Zalo webhook on.
 const WEBHOOK_ENV: &str = "RUSTSALE_ZALO_WEBHOOK_URL";
 
@@ -44,7 +45,7 @@ pub(crate) fn running() -> Result<Arc<Running>, CoreApiError> {
         .ok_or_else(CoreApiError::not_started)
 }
 
-/// The default data folder: the v3-dev one beside the live app's, never it.
+/// The default data folder: `rustsale-v4`, beside (never inside) the v2 and v3 folders.
 pub(crate) fn default_data_dir() -> Result<PathBuf, CoreApiError> {
     dirs_data_dir()
         .map(|base| base.join(DEV_DATA_FOLDER))
@@ -68,14 +69,15 @@ fn dirs_data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Refuses the live app's folder, whatever way the path is spelled.
+/// Refuses every earlier version's folder (`com.rustsale.crm*`: live v2, running v3-dev), whatever
+/// way the path is spelled: any path component that starts with the prefix, in any letter case.
 pub(crate) fn check_data_dir(dir: &Path) -> Result<(), CoreApiError> {
-    if dir
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name == LIVE_DATA_FOLDER))
-    {
+    if dir.components().any(|c| {
+        matches!(c, Component::Normal(name)
+            if name.to_string_lossy().to_lowercase().starts_with(LEGACY_DATA_PREFIX))
+    }) {
         return Err(CoreApiError::invalid(
-            "v3 must not use the live app's data folder (com.rustsale.crm)",
+            "v4 must not use the data folder of v2 or v3 (com.rustsale.crm*): use rustsale-v4",
         ));
     }
     if dir.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -560,8 +562,20 @@ mod tests {
     }
 
     #[test]
-    fn dev_folder_is_allowed() {
-        assert!(check_data_dir(Path::new("/home/u/.local/share/com.rustsale.crm.v3-dev")).is_ok());
+    fn the_v3_folders_are_refused_in_any_spelling() {
+        for path in [
+            "/home/u/.local/share/com.rustsale.crm.v3-dev",
+            "/home/u/.local/share/com.rustsale.crm.v3-dev/rustsale.db",
+            "/home/u/.local/share/Com.RustSale.CRM.v3-dev",
+            "/home/u/.local/share/com.rustsale.crm.v3",
+        ] {
+            assert!(check_data_dir(Path::new(path)).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_v4_folder_is_allowed() {
+        assert!(check_data_dir(Path::new("/home/u/.local/share/rustsale-v4")).is_ok());
         assert!(check_data_dir(Path::new("/tmp/rustsale-test")).is_ok());
     }
 
@@ -569,6 +583,49 @@ mod tests {
     fn parent_dir_components_are_refused() {
         assert!(check_data_dir(Path::new("/tmp/x/../com.rustsale.crm")).is_err());
         assert!(check_data_dir(Path::new("/tmp/x/../y")).is_err());
+    }
+
+    /// NSH keeps `Storage` (license session, locale, currency) and the webview data per app id, so a
+    /// v4 build sharing the v3 id would read and overwrite the running v3's session. The id and the
+    /// explicit `dataDir` must put v4 somewhere v3 never writes.
+    #[test]
+    fn nsh_storage_never_shares_the_v3_app_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let v3_ids = [
+            "com.rustsale.crm",
+            "com.rustsale.crm.v3",
+            "com.rustsale.crm.v3-dev",
+        ];
+        let mut seen = Vec::new();
+        for (file, text) in [
+            ("native/nsh.json", include_str!("../nsh.json")),
+            ("app/nsh.json", include_str!("../../app/nsh.json")),
+        ] {
+            let manifest: serde_json::Value = serde_json::from_str(text)?;
+            let id = manifest["id"].as_str().ok_or("id is missing")?;
+            let data_dir = manifest["dataDir"]
+                .as_str()
+                .ok_or("dataDir is missing: NSH would fall back to a folder named after the id")?;
+            assert_eq!(id, "com.rustsale.crm.v4", "{file}");
+            assert!(
+                !v3_ids.iter().any(|v3| v3.eq_ignore_ascii_case(id)),
+                "{file}: id {id} is a v2/v3 app id"
+            );
+            assert!(data_dir.contains("rustsale-v4"), "{file}: {data_dir}");
+            assert!(
+                !data_dir.to_ascii_lowercase().contains("com.rustsale.crm"),
+                "{file}: dataDir points into a v2/v3 folder: {data_dir}"
+            );
+            // The default folder (used if `dataDir` were dropped) must not be a v3 one either.
+            assert!(
+                !v3_ids
+                    .iter()
+                    .any(|v3| id.starts_with(v3) && id.len() == v3.len()),
+                "{file}"
+            );
+            seen.push((id.to_owned(), data_dir.to_owned()));
+        }
+        assert_eq!(seen.first(), seen.last(), "app and native must agree");
+        Ok(())
     }
 
     #[test]
@@ -579,9 +636,9 @@ mod tests {
     }
 
     #[test]
-    fn default_dir_is_the_dev_one() {
+    fn default_dir_is_the_v4_one() {
         if let Ok(dir) = default_data_dir() {
-            assert!(dir.ends_with(DEV_DATA_FOLDER));
+            assert!(dir.ends_with("rustsale-v4"));
             assert!(check_data_dir(&dir).is_ok());
         }
     }

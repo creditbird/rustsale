@@ -1,0 +1,17 @@
+[package]
+name = "abi_bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The only crate in RustSale v4 allowed to use `unsafe`: dlopen/LoadLibraryW RAII loader for Rul Section 5d (RLFX v1) libraries"
+
+# Zero dependencies on purpose: this crate is the unsafe surface and must stay auditable.
+[dependencies]
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_transmute_annotations = "deny"

@@ -205,9 +205,9 @@ fn noop_ports() -> Vec<String> {
 
 #[module]
 impl Host {
-    /// Starts the core on `dataDir` (default: the v3-dev folder beside the live app's, which is never
-    /// used) and resolves once it runs. Calling it again resolves with the same answer. Rejects
-    /// with `invalid_request` for the live app's folder or when the Zalo webhook is switched on.
+    /// Starts the core on `dataDir` (default: the isolated `rustsale-v4` folder) and resolves once it
+    /// runs. Calling it again resolves with the same answer. Rejects with `invalid_request` for the
+    /// data folder of v2 or v3 (`com.rustsale.crm*`) or when the Zalo webhook is switched on.
     pub async fn start(data_dir: Option<String>) -> Result<StartInfo, JsError> {
         let dir = match data_dir.filter(|d| !d.trim().is_empty()) {
             Some(dir) => PathBuf::from(dir),

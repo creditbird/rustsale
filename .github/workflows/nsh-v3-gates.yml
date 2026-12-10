@@ -1,7 +1,7 @@
 name: NSH v3 gates
 
 # Gate v3 on GitHub runners, so developers do not queue `heavy-job` on the shared dev machine (issue: RS CI gates).
-# Runs on push / PR into master and feat/nsh-v3* (and on the CI branch itself). No secrets, no network side effects:
+# Runs on push / PR into master, v4/main and feat/nsh-v3* (and on the CI branch itself). No secrets, no network side effects:
 # RUSTSALE_DEMO=1 is set only for the `app` job (synthetic data for screen tests); never for a release build.
 # How to read the result: docs/v3/ci-gates.md
 on:
@@ -12,9 +12,9 @@ on:
         required: false
         default: ''
   push:
-    branches: ['master', 'feat/nsh-v3*', 'chore/nsh-v3-ci-gates']
+    branches: ['master', 'v4/main', 'feat/nsh-v3*', 'chore/nsh-v3-ci-gates']
   pull_request:
-    branches: ['master', 'feat/nsh-v3*']
+    branches: ['master', 'v4/main', 'feat/nsh-v3*']
 
 permissions:
   contents: read
@@ -83,7 +83,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain passed via input)
         with:
           toolchain: ${{ env.RUST_VERSION }}
-          components: clippy
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: nsh-v3-native
@@ -94,9 +94,19 @@ jobs:
         run: |
           grep -q 'nsh-core = "=0.8.1"' native/Cargo.toml
           grep -q 'nsh-base = "=0.8.1"' native/Cargo.toml
-      - name: cargo clippy (native)
+      # v4 (#132): the tests that call the real Rul core (and force traps 70..76) need librustsale_core.so;
+      # the step builds it with the pinned rul release and exports RUSTSALE_RUL_CORE_LIB. No test is #[ignore]d.
+      - name: Rul core (install rul, build librustsale_core.so)
+        uses: ./.github/actions/rul-core
+      - name: cargo fmt (abi_bridge)
         working-directory: native
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo fmt -p abi_bridge --check
+      - name: cargo clippy (native + abi_bridge)
+        working-directory: native
+        run: cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
+      - name: "cargo test (abi_bridge - real Rul calls, traps 70..76, compile_fail doctests)"
+        working-directory: native
+        run: cargo test -p abi_bridge -- --nocapture
       - name: cargo test (native)
         working-directory: native
         run: cargo test
@@ -209,6 +219,8 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
+      - name: Rul core (install rul, build librustsale_core.so)
+        uses: ./.github/actions/rul-core
       - name: nsh test (native)
         working-directory: native
         run: |

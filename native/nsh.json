@@ -1,6 +1,7 @@
 {
   "name": "rustsale",
-  "id": "com.rustsale.crm.v3",
+  "id": "com.rustsale.crm.v4",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4/nsh",
   "version": "0.1.0",
   "build": 1,
   "rust": "."

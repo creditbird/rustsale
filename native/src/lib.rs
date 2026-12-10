@@ -1,5 +1,9 @@
 //! RustSale v3 native module: what `App.tsx` imports from `rustsale/native`.
 //! The only place TSX reaches `rustsale-core`.
+//!
+//! `unsafe` is forbidden here: the one crate that may use it is `abi_bridge` (v4 C-ABI loader).
+
+#![forbid(unsafe_code)]
 
 mod ai;
 mod autostart;
@@ -27,6 +31,7 @@ mod maps_more;
 mod media;
 mod ports;
 mod qr;
+mod rul_core;
 mod runtime;
 mod settings;
 mod templates;
@@ -56,6 +61,7 @@ fn native(registry: &mut Registry) {
         .module::<maps_more::GoogleMapsMore>()
         .module::<templates::Templates>()
         .module::<settings::Settings>()
+        .module::<rul_core::RulCore>()
         .module::<util::Util>()
         .module::<zalo::Zalo>();
     // Synthetic data for tests: not exported by a release or `nsh package` build.
