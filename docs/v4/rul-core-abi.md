@@ -36,20 +36,30 @@ UTF-8 JSON. In and out buffers must not overlap.
 
 **Threading.** One call at a time per loaded library; the host serializes with a `Mutex`.
 
-**Version.** `rustsale_core_abi_version()` returns `1`. The host refuses any other value.
+**Version.** `rustsale_core_abi_version()` returns `1`. The host refuses any other value. Adding the two `rustsale_conv_*`
+exports (#135) keeps version `1` (additive, see the header).
+
+**Out buffers and `OUT_TOO_SMALL` (host rule, #135).** The host calls every buffer-out export with a 64 KiB output
+buffer. On `RUSTSALE_E_OUT_TOO_SMALL` (`-102`, nothing written) it retries **once** with `RUSTSALE_BUF_MAX`
+(1,000,000 bytes); a second `-102` is the error `out_too_small` (the caller must ask for a smaller page).
+Page-shaped commands therefore bound their page size so an answer fits 1,000,000 bytes. Requests above 512 KiB are
+refused by the host (`invalid_request`) before the call. The call runs on a blocking thread, never on the UI thread.
 
 ## 2. Exports
 
 Each declaration in `rustsale_core.h` belongs to exactly one library (header sections in brackets):
 
-**`librustsale_core`** (#132, `[IMPLEMENTED]`, always declared). The shipped core exports these three
-and nothing else; `nm -D` on a fresh build lists exactly them.
+**`librustsale_core`** (#132, `[IMPLEMENTED]`, always declared). The shipped core exports these five
+(the three core exports plus the two conversation exports linked by #135) and nothing else; `nm -D` on a fresh
+build lists exactly them. It exports no `rustsale_probe_*` and no `rul_ai_*` symbol.
 
 | Export | Signature | Purpose |
 |---|---|---|
 | `rustsale_core_abi_version` | `()` | `1` |
 | `rustsale_core_ping` | `(i64)` | `token*2+1` — liveness |
 | `rustsale_core_buf_echo` | `(in, out)` | copies `min(in,out)` bytes, returns the count |
+| `rustsale_conv_util` | `(req, out)` | #133 B (#141), linked into the core by #135: phone / E.164 / JID helpers, MIME + reaction, channel parse, channel-set filter. See [CONVERSATIONS.md](CONVERSATIONS.md) |
+| `rustsale_conv_normalize` | `(raw, out)` | #133 B (#141), linked by #135: one raw Zalo / WhatsApp event or one Messenger batch → unified message(s) |
 
 **`librustsale_probe`** (test-only, never shipped, `#ifdef RUSTSALE_ABI_TEST_PROBES`). Source
 `rul-core/src/rustsale_probe.rls`; it declares `cap DIVERGE`, which the `CAP_NONE` core must not.
@@ -86,7 +96,6 @@ Reserved Phase 1 contract (declared under `RUSTSALE_ABI_PHASE1_RESERVED`; no lib
 |---|---|---|
 | #133 | `rustsale_db_open(path)` / `rustsale_db_close()` / `rustsale_db_schema_version()` | SQLite WAL open + migrations; the core re-checks the `rustsale-v4` data-dir rule |
 | #133 | `rustsale_crm_exec(req, out)` | JSON op dispatcher for leads, deals, categories, templates, campaigns, settings |
-| #133 | `rustsale_conv_normalize(raw, out)` | one raw channel event → unified message |
 | #133 | `rustsale_conv_filter(req, out)` | multi-channel filter → timeline page |
 
 The two former `#134` reservations (`rustsale_ai_rule_eval`, `rul_ai_eval_rule`) were replaced by the
@@ -142,12 +151,13 @@ Every `unsafe` block has a `// SAFETY:` comment (clippy `undocumented_unsafe_blo
 `unwrap`/`expect`/`panic`/indexing are denied. `abi_bridge` has no dependencies.
 
 NSH exports (TSX, `rustsale/native`): `RulCore.load(path?)`, `RulCore.ping(token)`,
-`RulCore.selfTest()`. `RulCore.load` falls back to `RUSTSALE_RUL_CORE_LIB`. `selfTest` forces all seven
+`RulCore.selfTest()`, `RulCore.convUtil(request)`, `RulCore.convNormalize(request)` (the last two are async,
+off the UI thread, with the retry rule above). `RulCore.load` falls back to `RUSTSALE_RUL_CORE_LIB`. `selfTest` forces all seven
 traps 70..76 and therefore needs the probe library: `RUSTSALE_RUL_PROBE_LIB`, or
 `librustsale_probe.<ext>` beside the loaded core. Like the path override it works only in debug builds
 or with `RUSTSALE_DEMO=1`; a release build answers `unavailable`.
 Error codes: `rul_trap` (a trap, isolated), `invalid_request` (ABI argument error, bad number),
-`unavailable` (not loaded, cannot open, wrong version).
+`unavailable` (not loaded, cannot open, wrong version), `unsupported` (Rul `-104`), `out_too_small` (second `-102`).
 
 ## 4. Build
 
@@ -156,7 +166,8 @@ scripts/v4/build-rul-core.sh            # prints the absolute path of librustsal
 scripts/v4/build-rul-core.sh /some/dir  # explicit output dir
 ```
 
-It runs `rul check --shared`, `rul link --shared <stdlib modules> rul-core/src/rustsale_core.rls`,
+It runs `rul check --shared`, `rul link --shared <stdlib modules> rul-core/src/rustsale_core.rls rul-core/src/conversations.rls`
+(stdlib module linked today: `json_tape`),
 `rul build --shared … --header …`, builds the test-only probe, then runs
 `scripts/v4/check-abi-header.py core=… probe=… ai-plugin=…` (it also builds `ai_rules.rls` for this
 check). The check runs **in both directions** (Alice M2) and fails the build when:
@@ -214,3 +225,17 @@ session with the v3 prod app. The test `nsh_storage_never_shares_the_v3_app_fold
 `nsh.json` files declare a v4 id, a `dataDir` under `rustsale-v4`, and differ from every v3 id/folder.
 The `com.rustsale.crm` prefix refusal above applies to the *core* DB directory only; the NSH `dataDir`
 sits under `rustsale-v4/`, so there is no conflict.
+
+## 7. UI routing to the core (issue #135)
+
+`app/stores/coreBridge.ts` is the one import point of the Conversation, Contacts and Rule AI screens for the native
+modules. `app/stores/coreRoute.ts` picks, per command (`Module.command`), the legacy `rustsale-core` (default) or the
+Rul core; `app/stores/rulPort.ts` is the Rul side (`RUL_HANDLERS`, `connectRulCore`). A command enters `RUL_PARITY`
+only when a Rul handler returns the legacy JSON shape **and** a test shows the same answer as the legacy core.
+
+State at #135: `RUL_PARITY` is **empty**. `rustsale_conv_util` / `rustsale_conv_normalize` are reachable from TSX
+(`RulCore.convUtil/convNormalize`, tested against the real library in `native/RulConv.test.tsx`) but no legacy
+`Conversations.*` / `ConversationActions.*` command is their equivalent: those read the database (timeline, inbox,
+CRM = #133 part A). `ConversationNetwork.*` stays on the legacy core. While parity is empty the library is not loaded
+by the app (`connectRulCore` returns false before `RulCore.load`), so release behaviour is unchanged. Kill switch:
+`setMode("legacy")`.

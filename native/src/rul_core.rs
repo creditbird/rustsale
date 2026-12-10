@@ -31,6 +31,16 @@ const PACKAGED_LIB: &str = if cfg!(windows) {
 } else {
     "librustsale_core.so"
 };
+/// Largest request the conversation exports take (`json_tape` parse limit, `docs/v4/CONVERSATIONS.md`).
+const CONV_REQUEST_MAX: usize = 512 * 1024;
+/// First output buffer of a conversation call: most answers fit, so one page rarely allocates more.
+const CONV_OUT_FIRST: usize = 64 * 1024;
+/// `RUSTSALE_BUF_MAX`: the largest buffer the ABI accepts, used for the single retry.
+const CONV_OUT_MAX: usize = 1_000_000;
+/// `RUSTSALE_E_INVALID_REQUEST`, `RUSTSALE_E_OUT_TOO_SMALL`, `RUSTSALE_E_UNSUPPORTED` (`rustsale_core.h`).
+const E_INVALID_REQUEST: i64 = -100;
+const E_OUT_TOO_SMALL: i64 = -102;
+const E_UNSUPPORTED: i64 = -104;
 /// Largest integer a JS number holds exactly (2^53 - 1).
 const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
 
@@ -100,6 +110,16 @@ impl Api<'_> {
     /// Copies `min(input, out)` bytes into `out` and returns the count.
     pub(crate) fn buf_echo(&self, input: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
         value(self.0.buf_echo(input, out)?)
+    }
+
+    /// `rustsale_conv_util`: bytes written, or a negative `RUSTSALE_E_*` code.
+    pub(crate) fn conv_util(&self, request: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
+        value(self.0.conv_util(request, out)?)
+    }
+
+    /// `rustsale_conv_normalize`: bytes written, or a negative `RUSTSALE_E_*` code.
+    pub(crate) fn conv_normalize(&self, request: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
+        value(self.0.conv_normalize(request, out)?)
     }
 }
 
@@ -176,7 +196,9 @@ pub(crate) fn open_checked(path: &std::path::Path) -> Result<CoreLib, RulError> 
 }
 
 /// Runs `f` on the loaded library, or fails with `unavailable` when `RulCore.load` was not called.
-fn with_lib<T>(f: impl FnOnce(&Api<'_>) -> Result<T, RulError>) -> Result<T, CoreApiError> {
+fn with_lib<T, E: Into<CoreApiError>>(
+    f: impl FnOnce(&Api<'_>) -> Result<T, E>,
+) -> Result<T, CoreApiError> {
     let guard = CORE.lock().unwrap_or_else(PoisonError::into_inner);
     let lib = guard.as_ref().ok_or_else(|| {
         CoreApiError::new(
@@ -184,7 +206,79 @@ fn with_lib<T>(f: impl FnOnce(&Api<'_>) -> Result<T, RulError>) -> Result<T, Cor
             "the Rul core is not loaded: call RulCore.load() first",
         )
     })?;
-    Ok(f(&Api(lib))?)
+    f(&Api(lib)).map_err(Into::into)
+}
+
+/// Which conversation export a call goes to.
+#[derive(Clone, Copy)]
+enum ConvExport {
+    Util,
+    Normalize,
+}
+
+/// Runs `call` with a 64 KiB output buffer; on `RUSTSALE_E_OUT_TOO_SMALL` runs it once more with the
+/// largest buffer the ABI allows. Returns the bytes the export wrote. Page-shaped commands bound the
+/// page size so the answer fits the larger buffer; if it still does not, the error is `out_too_small`.
+fn call_with_one_retry(
+    mut call: impl FnMut(&mut [u8]) -> Result<i64, RulError>,
+) -> Result<Vec<u8>, CoreApiError> {
+    for capacity in [CONV_OUT_FIRST, CONV_OUT_MAX] {
+        let mut out = vec![0_u8; capacity];
+        let bits = call(&mut out)?;
+        if bits == E_OUT_TOO_SMALL {
+            continue;
+        }
+        return match usize::try_from(bits) {
+            Ok(written) => {
+                out.truncate(written);
+                Ok(out)
+            }
+            Err(_) => Err(app_error(bits)),
+        };
+    }
+    Err(CoreApiError::new(
+        "out_too_small",
+        format!("the Rul answer is larger than {CONV_OUT_MAX} bytes: ask for a smaller page"),
+    ))
+}
+
+/// A negative `RUSTSALE_E_*` code as the error TSX sees.
+fn app_error(code: i64) -> CoreApiError {
+    match code {
+        E_INVALID_REQUEST => CoreApiError::invalid("the Rul core refused the request (-100)"),
+        E_UNSUPPORTED => CoreApiError::new(
+            "unsupported",
+            "the Rul core does not support this op (-104)",
+        ),
+        other => CoreApiError::internal(format!("the Rul core returned error code {other}")),
+    }
+}
+
+/// Encodes `request`, calls the export and decodes the JSON answer.
+fn conv(export: ConvExport, request: &JsonValue) -> Result<JsonValue, CoreApiError> {
+    let bytes = serde_json::to_vec(request)
+        .map_err(|e| CoreApiError::invalid(format!("cannot encode the request: {e}")))?;
+    if bytes.len() > CONV_REQUEST_MAX {
+        return Err(CoreApiError::invalid(format!(
+            "the request is larger than {CONV_REQUEST_MAX} bytes"
+        )));
+    }
+    let answer = with_lib(|api| {
+        call_with_one_retry(|out| match export {
+            ConvExport::Util => api.conv_util(&bytes, out),
+            ConvExport::Normalize => api.conv_normalize(&bytes, out),
+        })
+    })?;
+    serde_json::from_slice(&answer)
+        .map_err(|e| CoreApiError::internal(format!("the Rul answer is not JSON: {e}")))
+}
+
+/// Runs a conversation export on a blocking thread, off the engine (UI) thread.
+async fn conv_off_ui(export: ConvExport, request: JsonValue) -> Result<JsonValue, JsError> {
+    let joined = blocking(move || conv(export, &request)).await;
+    joined
+        .map_err(|e| CoreApiError::internal(format!("background task failed: {e}")))?
+        .map_err(JsError::from)
 }
 
 /// A JS number that is a whole number a Rul `i64` argument can carry.
@@ -303,6 +397,22 @@ impl RulCore {
         Ok(answer as f64)
     }
 
+    /// Calls the Rul export `rustsale_conv_util` (phone / E.164 / JID helpers, MIME and reaction,
+    /// channel parse, channel-set filter; see `docs/v4/CONVERSATIONS.md`) with `request`
+    /// `{ op, nowMs?, input }` and resolves the JSON answer. Runs off the UI thread. Rejects with
+    /// `invalid_request` (bad request, above 512 KiB), `unsupported` (unknown op), `out_too_small`
+    /// (answer above 1,000,000 bytes) and `unavailable` before `RulCore.load`.
+    pub async fn conv_util(request: JsonValue) -> Result<JsonValue, JsError> {
+        conv_off_ui(ConvExport::Util, request).await
+    }
+
+    /// Calls the Rul export `rustsale_conv_normalize` with `request` `{ channel, ... }` (Zalo,
+    /// WhatsApp or one Messenger batch) and resolves the unified message(s). Same errors and
+    /// threading as `RulCore.convUtil`.
+    pub async fn conv_normalize(request: JsonValue) -> Result<JsonValue, JsError> {
+        conv_off_ui(ConvExport::Normalize, request).await
+    }
+
     /// Runs the host-survives-a-trap check: calls the seven deliberately trapping exports of the
     /// test-only probe library (one per trap 70..=76) and resolves
     /// `{ abiVersion, ping, echoedBytes, traps: [{ probe, status }], aliveAfterTraps }`.
@@ -369,6 +479,44 @@ mod tests {
     }
 
     #[test]
+    fn a_small_buffer_is_retried_once_with_the_largest() {
+        let mut sizes = Vec::new();
+        let answer = call_with_one_retry(|out| {
+            sizes.push(out.len());
+            if out.len() < CONV_OUT_MAX {
+                return Ok(E_OUT_TOO_SMALL);
+            }
+            if let Some(head) = out.get_mut(..2) {
+                head.copy_from_slice(b"{}");
+            }
+            Ok(2)
+        });
+        assert_eq!(answer.ok(), Some(b"{}".to_vec()));
+        assert_eq!(sizes, [CONV_OUT_FIRST, CONV_OUT_MAX]);
+    }
+
+    #[test]
+    fn a_second_out_too_small_is_an_error_not_a_loop() {
+        let mut calls = 0;
+        let answer = call_with_one_retry(|_| {
+            calls += 1;
+            Ok(E_OUT_TOO_SMALL)
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(
+            answer.err().map(|e| e.code),
+            Some("out_too_small".to_owned())
+        );
+    }
+
+    #[test]
+    fn application_codes_map_to_stable_error_codes() {
+        assert_eq!(app_error(E_INVALID_REQUEST).code, "invalid_request");
+        assert_eq!(app_error(E_UNSUPPORTED).code, "unsupported");
+        assert_eq!(app_error(-105).code, "internal");
+    }
+
+    #[test]
     fn a_missing_library_is_unavailable_not_a_crash() {
         let error = open_checked(std::path::Path::new("/nonexistent/librustsale_core.so"));
         assert!(matches!(error, Err(RulError::Bridge(_))));
@@ -394,6 +542,31 @@ mod tests {
         assert_eq!(probes.stack(0), Err(RulError::Trap(75)));
         assert_eq!(probes.indirect(1), Err(RulError::Trap(76)));
         assert_eq!(api.ping(1)?, 3);
+        Ok(())
+    }
+
+    /// The channel filter of #141 through the host path, with the same answer the golden fixtures pin.
+    #[test]
+    fn the_real_core_answers_conversation_requests() -> Result<(), Box<dyn std::error::Error>> {
+        let Some(path) = std::env::var_os(LIB_ENV) else {
+            return Err(format!("{LIB_ENV} is not set; run scripts/v4/build-rul-core.sh").into());
+        };
+        let lib = open_checked(std::path::Path::new(&path))?;
+        let api = Api(&lib);
+        let request = serde_json::json!({
+            "op": "channel_filter",
+            "input": { "channels": ["zalo"], "items": [
+                { "channel": "zalo", "id": 1 }, { "channel": "email", "id": 2 } ] }
+        });
+        let bytes = serde_json::to_vec(&request)?;
+        let answer = call_with_one_retry(|out| api.conv_util(&bytes, out))?;
+        let json: JsonValue = serde_json::from_slice(&answer)?;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["count"], 1);
+        // An unknown op is -104, never a trap.
+        let bad = serde_json::to_vec(&serde_json::json!({ "op": "nope", "input": {} }))?;
+        let error = call_with_one_retry(|out| api.conv_util(&bad, out)).err();
+        assert_eq!(error.map(|e| e.code), Some("unsupported".to_owned()));
         Ok(())
     }
 }

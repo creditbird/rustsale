@@ -38,8 +38,8 @@ prefix=lib
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
-# stdlib modules the core links (grows with #133/#134: sqlite, json_tape, slab, ...).
-stdlib_modules=()
+# stdlib modules the core links (grows with #133/#134: sqlite, slab, ...). json_tape: conversations.rls (#133 B).
+stdlib_modules=(json_tape)
 stdlib_files=()
 for m in "${stdlib_modules[@]+"${stdlib_modules[@]}"}"; do
   stdlib_files+=("$stdlib/$m.rls")
@@ -52,7 +52,7 @@ probe_lib="$out/${prefix}rustsale_probe.$ext"
 ai_plugin_lib="$out/${prefix}rustsale_ai_rules_check.$ext"
 
 "$rul_bin" check --shared "$src/rustsale_core.rls" >&2
-"$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src/rustsale_core.rls" -o "$core_rl" >&2
+"$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src/rustsale_core.rls" "$src/conversations.rls" -o "$core_rl" >&2
 "$rul_bin" build --shared "$core_rl" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_core.generated.h" -o "$core_lib" >&2
 "$rul_bin" build --shared "$src/rustsale_probe.rls" "${target_args[@]+"${target_args[@]}"}" \

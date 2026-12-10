@@ -1,4 +1,5 @@
 import { Host } from "rustsale/native";
+import { connectRulCore } from "./rulPort";
 
 /** A cursor page as the native module returns it. */
 export interface Page<T, C = string> {
@@ -27,7 +28,10 @@ let started: Promise<void> | null = null;
 export function startCore(): Promise<void> {
   if (started === null) {
     started = Host.start()
-      .then(() => undefined)
+      .then(() => {
+        // RS-V4 #135: a no-op while RUL_PARITY is empty; never blocks or fails the start.
+        void connectRulCore();
+      })
       .catch((e: unknown) => {
         started = null;
         throw e;

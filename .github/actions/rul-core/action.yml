@@ -30,6 +30,16 @@ runs:
         rm -rf "$tmp"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$HOME/.local/bin/rul" --version
+    - name: Fetch the Rul stdlib ${{ inputs.rul-version }} (json_tape is linked into the core)
+      shell: bash
+      env:
+        RUL_VERSION: ${{ inputs.rul-version }}
+      run: |
+        set -euo pipefail
+        src="$RUNNER_TEMP/rul-src"
+        git clone --quiet --depth 1 --branch "$RUL_VERSION" https://github.com/rul-lang/rul "$src"
+        test -f "$src/stdlib/json_tape.rls"
+        echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"
     - name: Build librustsale_core.so and librustsale_probe.so
       shell: bash
       run: |
