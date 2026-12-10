@@ -2277,6 +2277,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
 
 [[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
+
+[[package]]
 name = "libredox"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3393,6 +3403,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rul"
+version = "1.2.0"
+source = "git+https://github.com/rul-lang/rul?tag=v1.2.0#ca578a4deca5d844305157a21fc932b7d67da54b"
+
+[[package]]
 name = "rusqlite"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3609,6 +3624,16 @@ dependencies = [
  "whatsapp-rust",
  "zca-rs",
  "zip",
+]
+
+[[package]]
+name = "rustsale-rul-conversations"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "rul",
+ "serde_json",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

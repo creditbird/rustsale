@@ -57,6 +57,7 @@
 
 - **Phase 1 (Core Bridge + CRM SQLite + Multi-Channel Normalizer + `CAP_NONE` AI Rules):**
   - Keep the full NSH app runnable from Day 1; verify 1:1 parity against `rustsale-core` before unplugging each migrated command.
+  - Multi-channel normalizer (#133 part B, implemented): `rul-core/src/conversations.rls` (`cap NONE`, stdlib `json_tape`) exports `rustsale_conv_normalize` (Zalo / WhatsApp / Messenger → unified messages) and `rustsale_conv_util` (phone / E.164 / JID helpers, MIME + reaction, Channel parse, channel-set filter); 23/23 golden fixtures. See [`CONVERSATIONS.md`](CONVERSATIONS.md).
 - **Phase 2 (Network & Automation Engine on Rul `TaskSpawn` + `tls.rls` + `ws_frame.rls`):**
   - Migrate Zalo (`zca`), Google Maps CDP Scraper, Campaign & Facebook Scheduler into the Rul background engine.
 - **Phase 3 (Closed-Protocol FFI Driver + Remove `crates/rustsale-core` + Cross-OS Packaging):**

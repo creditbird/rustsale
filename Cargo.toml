@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustsale-core", "rul-core/tests/parity"]
+members = ["crates/rustsale-core", "rul-core/tests/parity", "rul-core/conversations"]
 # zca-rs is vendored code kept byte-for-byte; it denies clippy lints its own source does not
 # satisfy (unwrap/indexing), so it is not linted as a workspace member. Test it with
 # `cargo test --manifest-path crates/zca-rs/Cargo.toml` (same target dir).
@@ -21,3 +21,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The Rul toolchain (assemble + link + verify + AOT) runs inside the conversations parity tests;
+# optimise it even in dev builds so the test suite stays fast.
+[profile.dev.package.rul]
+opt-level = 3
