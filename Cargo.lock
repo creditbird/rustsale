@@ -3631,9 +3631,23 @@ dependencies = [
 name = "rustsale-rul-conversations"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libloading",
  "rul",
+ "rustsale-core",
  "serde_json",
+ "thiserror 2.0.20",
+ "zca-rs",
+]
+
+[[package]]
+name = "rustsale-rul-harness"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libloading",
+ "rul",
+ "rustsale-core",
  "thiserror 2.0.20",
 ]
 

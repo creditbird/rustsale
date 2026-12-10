@@ -9,10 +9,15 @@ description = "RS-V4 #133: generator, linker and parity harness for the CAP_NONE
 # Rul v1.2.0 GA toolchain as a library: assemble + link (with stdlib json_tape) + verify + AOT.
 rul = { git = "https://github.com/rul-lang/rul", tag = "v1.2.0" }
 libloading = "0.8"
+# memfd_create / fcntl seals / mkdtemp / getrandom for image staging (same as #134 harness).
+libc = "0.2"
 thiserror = "2"
 
 [dev-dependencies]
 serde_json = "1"
+# Reference deserializers for the lone-surrogate parity tests (tests/surrogates.rs).
+rustsale-core = { path = "../../crates/rustsale-core" }
+zca-rs = { path = "../../crates/zca-rs" }
 
 [lints.rust]
 unsafe_code = "deny"

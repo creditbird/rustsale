@@ -17,12 +17,16 @@
 //!     let _ = lib.call_ro_mut("other_export", b"{}", 64);
 //! }
 //! ```
+//!
+//! Images are staged like the AI rule plugin harness (#134): an anonymous, sealed `memfd`
+//! (no file on any filesystem, no name to guess, immutable before `dlopen`); only if the kernel
+//! cannot give an executable memfd, a fresh `mkdtemp` directory (0700) with a random file
+//! created `O_CREAT|O_EXCL|O_NOFOLLOW`, removed right after `dlopen`.
 
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use rul::bytecode::{ExportParamKind, ExportRetKind, RulProgram};
 
@@ -183,8 +187,6 @@ fn aot(linked: &rul::linker::LinkReport) -> Result<Image, PluginError> {
     })
 }
 
-static NEXT_IMAGE: AtomicU64 = AtomicU64::new(0);
-
 impl Image {
     /// Size of the shared object in bytes.
     #[must_use]
@@ -198,24 +200,202 @@ impl Image {
         self.elf.is_empty()
     }
 
-    /// Writes the image into `dir` under a unique name, `dlopen`s it and deletes the file.
+    /// Loads the image from a sealed `memfd`. If the kernel cannot provide an executable
+    /// memfd, falls back to a private `mkdtemp` directory created under `fallback_base`.
+    /// Nothing is left on disk either way.
     ///
     /// # Errors
     /// [`PluginError::Io`], [`PluginError::Load`] or [`PluginError::UnsupportedHost`].
-    pub fn load(&self, dir: &Path) -> Result<Loaded, PluginError> {
-        if !cfg!(target_os = "linux") {
-            return Err(PluginError::UnsupportedHost);
+    pub fn load(&self, fallback_base: &Path) -> Result<Loaded, PluginError> {
+        #[cfg(target_os = "linux")]
+        {
+            match stage::load_memfd(&self.elf) {
+                Ok((lib, fd)) => Ok(Loaded {
+                    lib,
+                    _image_fd: Some(fd),
+                    backing: ImageBacking::Memfd,
+                }),
+                Err(memfd_err) => match stage::load_private_dir(&self.elf, fallback_base) {
+                    Ok(lib) => Ok(Loaded {
+                        lib,
+                        _image_fd: None,
+                        backing: ImageBacking::PrivateDir,
+                    }),
+                    Err(dir_err) => Err(PluginError::Load(format!(
+                        "memfd: {memfd_err}; private dir fallback: {dir_err}"
+                    ))),
+                },
+            }
         }
-        let seq = NEXT_IMAGE.fetch_add(1, Ordering::Relaxed);
-        let path: PathBuf = dir.join(format!("rul-conv-{}-{seq}.so", std::process::id()));
-        std::fs::write(&path, &self.elf)?;
-        // SAFETY: the image was produced by the Rul AOT backend from a verified program; its
-        // ELF has no initialisers / constructors, so loading runs no module code.
-        let lib = unsafe { libloading::Library::new(&path) };
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = fallback_base;
+            Err(PluginError::UnsupportedHost)
+        }
+    }
+
+    /// Loads through the private-directory fallback only (hosts without `memfd_create`, tests).
+    ///
+    /// # Errors
+    /// See [`Image::load`].
+    pub fn load_from_private_dir(&self, base: &Path) -> Result<Loaded, PluginError> {
+        #[cfg(target_os = "linux")]
+        {
+            let lib = stage::load_private_dir(&self.elf, base)?;
+            Ok(Loaded {
+                lib,
+                _image_fd: None,
+                backing: ImageBacking::PrivateDir,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = base;
+            Err(PluginError::UnsupportedHost)
+        }
+    }
+}
+
+/// Where a loaded image lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageBacking {
+    /// Anonymous sealed `memfd` (`/memfd:rul-conv`), never on a filesystem.
+    Memfd,
+    /// Fallback: random file in a fresh 0700 `mkdtemp` directory, removed after `dlopen`.
+    PrivateDir,
+}
+
+/// Image staging: sealed memfd, or a private `mkdtemp` directory (same scheme as the #134
+/// AI rule harness, `rul-core/harness/src/plugin.rs`).
+#[cfg(target_os = "linux")]
+mod stage {
+    use std::ffi::{CStr, OsString};
+    use std::fs::{File, OpenOptions};
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+
+    use super::PluginError;
+
+    pub(super) const MEMFD_NAME: &CStr = c"rul-conv";
+
+    fn dlopen(path: &Path) -> Result<libloading::Library, PluginError> {
+        // SAFETY: the image was produced by the Rul AOT backend from a verified `cap NONE`
+        // program; its ELF has no DT_NEEDED and no initialisers / constructors, so loading runs
+        // no module code and pulls in no other library.
+        unsafe { libloading::Library::new(path) }.map_err(|e| PluginError::Load(e.to_string()))
+    }
+
+    fn memfd() -> std::io::Result<OwnedFd> {
+        let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
+        // SAFETY: `MEMFD_NAME` is NUL-terminated and static; the call takes no other pointers
+        // and returns a new descriptor or -1.
+        let mut fd = unsafe { libc::memfd_create(MEMFD_NAME.as_ptr(), flags | libc::MFD_EXEC) };
+        if fd < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL) {
+            // Kernels before 6.3 do not know MFD_EXEC; their memfds are executable anyway.
+            // SAFETY: as above.
+            fd = unsafe { libc::memfd_create(MEMFD_NAME.as_ptr(), flags) };
+        }
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` is a fresh descriptor that nothing else owns.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// Writes the image into a memfd, seals it (no write / grow / shrink / further seals) and
+    /// `dlopen`s it through `/proc/self/fd/N`.
+    ///
+    /// Returns the descriptor too: it must stay open while the library is loaded. glibc
+    /// identifies loaded objects by path, so if the fd were closed, the next memfd would reuse
+    /// the number and `dlopen("/proc/self/fd/N")` would hand back the previous image.
+    pub(super) fn load_memfd(elf: &[u8]) -> Result<(libloading::Library, OwnedFd), PluginError> {
+        let mut file = File::from(memfd()?);
+        file.write_all(elf)?;
+        let seals =
+            libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+        // SAFETY: plain fcntl on a descriptor we own; no pointers involved.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let lib = dlopen(Path::new(&format!("/proc/self/fd/{}", file.as_raw_fd())))?;
+        Ok((lib, OwnedFd::from(file)))
+    }
+
+    /// A `mkdtemp` directory (mode 0700, unpredictable name), removed on drop when empty.
+    struct PrivateDir(PathBuf);
+
+    impl Drop for PrivateDir {
+        fn drop(&mut self) {
+            // Best effort: the directory only ever holds the image, which is removed first.
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+
+    fn make_private_dir(base: &Path) -> std::io::Result<PrivateDir> {
+        let mut template = base.join("rul-conv-XXXXXX").into_os_string().into_vec();
+        template.push(0);
+        // SAFETY: `template` is a writable, NUL-terminated buffer ending in "XXXXXX" that
+        // outlives the call; mkdtemp only rewrites those six bytes in place.
+        let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
+        if made.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        template.pop();
+        Ok(PrivateDir(PathBuf::from(OsString::from_vec(template))))
+    }
+
+    /// 24 hex chars from the kernel CSPRNG (falls back to the std per-process random hasher
+    /// keys; the directory name is already unpredictable and private).
+    fn random_name() -> String {
+        let mut bytes = [0_u8; 12];
+        // SAFETY: `bytes` is a valid writable buffer of `bytes.len()` bytes.
+        let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
+        if usize::try_from(n).ok() != Some(bytes.len()) {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_usize(bytes.as_ptr() as usize);
+            let a = h.finish().to_le_bytes();
+            for (dst, src) in bytes.iter_mut().zip(a) {
+                *dst = src;
+            }
+        }
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// `dir/name` with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode 0600: fails instead of
+    /// following or truncating anything already there, symlinks included.
+    fn create_image_file(dir: &Path, name: &str) -> std::io::Result<(PathBuf, File)> {
+        let path = dir.join(name);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&path)?;
+        Ok((path, file))
+    }
+
+    pub(super) fn load_private_dir(
+        elf: &[u8],
+        base: &Path,
+    ) -> Result<libloading::Library, PluginError> {
+        let dir = make_private_dir(base)?;
+        let name = format!("{}.so", random_name());
+        let (path, mut file) = create_image_file(&dir.0, &name)?;
+        let written = file.write_all(elf);
+        drop(file);
+        let lib = match written {
+            Ok(()) => dlopen(&path),
+            Err(e) => Err(e.into()),
+        };
         let removed = std::fs::remove_file(&path);
-        let lib = lib.map_err(|e| PluginError::Load(e.to_string()))?;
+        drop(dir);
+        let lib = lib?;
         removed?;
-        Ok(Loaded { lib })
+        Ok(lib)
     }
 }
 
@@ -236,7 +416,12 @@ type FnRoMut = unsafe extern "C" fn(*const RulSlice, *mut RulSliceMut) -> RulAbi
 /// A loaded image. Its only calls are the two conversations exports.
 #[derive(Debug)]
 pub struct Loaded {
+    // Field order is drop order: `dlclose` first, then the memfd is closed, so its fd number
+    // cannot be reused while glibc still knows the image as `/proc/self/fd/N`.
     lib: libloading::Library,
+    #[cfg(target_os = "linux")]
+    _image_fd: Option<std::os::fd::OwnedFd>,
+    backing: ImageBacking,
 }
 
 /// Result of a `buf_ro(0), buf_mut(1)` export call.
@@ -251,6 +436,12 @@ pub enum Call {
 }
 
 impl Loaded {
+    /// How the image was staged for `dlopen`.
+    #[must_use]
+    pub fn backing(&self) -> ImageBacking {
+        self.backing
+    }
+
     /// `rustsale_conv_util(input, out[out_cap])`.
     ///
     /// # Errors

@@ -1,0 +1,481 @@
+# RustSale v4 — AI Rule & Lead-Triage plugin (RS-V4 #134)
+#
+# Port of the v3 heuristic AI rules in `crates/rustsale-core/src/ai`:
+#   * `IntentClassifier::classify_heuristics`  -> export `rul_ai_classify_intent`
+#   * `PolicyGate::evaluate_proposed_reply`    -> export `rul_ai_policy_decide`
+#
+# Hot-loaded plugin model: `cap NONE` (no syscalls, no FFI, no heap growth), every `Loop`
+# carries a `loop_bound` proof, so every call terminates. Any fault inside the plugin
+# (contract, OOB, div/0, cast, region OOM, stack, indirect call) is returned to the host as
+# `rul_abi_result_t.status` 70..76 instead of crashing the host process.
+#
+# Host contract (see docs/v4/AI_RULE_PLUGINS.md):
+#   * Text buffers are UTF-8 bytes, already `to_lowercase()`d by the host (the classify
+#     text is also `trim()`med first, exactly like v3; the policy reply is not).
+#     `*_unaccented` buffers are additionally passed through v3 `remove_vietnamese_accents`.
+#     Max 262144 bytes per buffer (larger -> ABI status < 0, host falls back to v3 path).
+#   * Keyword tables live in the read-only data segments below. They are GENERATED from
+#     `rul-core/harness/src/tables.rs`; do not hand-edit the generated block.
+#
+# Export 0: rul_ai_classify_intent(text_unaccented: buf_ro) -> i64
+#   bits  0..7  intent code (0 asking_price, 1 product_inquiry, 2 schedule_meeting,
+#                            3 complaint, 4 unsubscribe, 5 general_inquiry)
+#   bits  8..15 confidence in percent (v3 f64 confidence * 100)
+#   bits 16..31 1-based index of the matched keyword table entry (0 = no keyword)
+#
+# Export 1: rul_ai_policy_decide(reply_lower: buf_ro, reply_unaccented: buf_ro,
+#                                ctx: buf_ro i64[8], confidence: f64, min_confidence: f64) -> i64
+#   ctx[0] intent code          ctx[1] flags (1 review complaints, 2 review price quotes,
+#   ctx[2] deal threshold VND            4 has deal threshold, 8 has deal value)
+#   ctx[3] deal value VND       ctx[4] lead value VND   ctx[5] known product count
+#   ctx[6] trimmed byte length of the original reply   ctx[7] reserved (0)
+#   result bits 0..7   decision (0 approve_auto, 1 require_review, 2 reject)
+#   result bits 8..31  reason bits (v3 push order):
+#     1 forbidden word | 2 unsubscribe + sales push | 4 unsubscribe not confirmed |
+#     8 low confidence | 16 complaint | 32 high-value deal | 64 price w/o catalog |
+#     128 price commitment | 256 reply too short
+#   result bits 32..62 forbidden-word hit mask (bit i = policy table forbidden index i)
+cap NONE
+
+c_export 0 func=3 sym="rul_ai_classify_intent" params=buf_ro(0) ret=i64
+c_export 1 func=4 sym="rul_ai_policy_decide" params=buf_ro(1),buf_ro(2),buf_ro(3),f64,f64 ret=i64
+
+proof 1 rule=loop_bound target=0 lo=0 hi=262160 witness=0
+proof 2 rule=loop_bound target=0 lo=0 hi=256 witness=0
+proof 3 rule=loop_bound target=0 lo=0 hi=1024 witness=0
+
+proof 4 rule=region_decl target=0 lo=0 hi=262144 witness=u8:plain
+proof 5 rule=region_decl target=1 lo=0 hi=262144 witness=u8:plain
+proof 6 rule=region_decl target=2 lo=0 hi=262144 witness=u8:plain
+proof 7 rule=region_decl target=3 lo=8 hi=8 witness=i64:plain
+
+proof 8 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 9 rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof 10 rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
+proof 11 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 12 rule=func_sig target=4 lo=2 hi=f64,f64 witness=i64
+
+proof 13 rule=func_region_effect func=0 slot=0 pre=leased post=leased
+proof 14 rule=func_region_effect func=1 slot=2 pre=leased post=leased
+proof 15 rule=func_region_effect func=2 slot=1 pre=leased post=leased
+proof 16 rule=func_region_effect func=3 slot=0 pre=leased post=leased
+proof 17 rule=func_region_effect func=4 slot=1 pre=leased post=leased
+proof 18 rule=func_region_effect func=4 slot=2 pre=leased post=leased
+proof 19 rule=func_region_effect func=4 slot=3 pre=leased post=leased
+
+# ---------------------------------------------------------------------------------------
+# func 0: intent keyword search in classify text (slot 0, seg 0)
+#   contains(off, len): 1 if seg 0 bytes [off, off+len) occur in region slot 0, else 0
+#   locals: 0 off, 1 len, 3 i, 4 j
+node $h0 = Func i64x1 a=0 b=0
+node $h0_off = LocalGet i64x1 a=0 b=0
+node $h0_len = LocalGet i64x1 a=1 b=0
+node $h0_z = ConstI64 i64x1 const_i64=0
+node $h0_one = ConstI64 i64x1 const_i64=1
+node $h0_n = RegionLen i64x1 a=0 b=0
+node $h0_toolong = CmpGt maskx1 a=$h0_len b=$h0_n
+node $h0_if_tl = If i64x1 a=$h0_toolong b=0
+node $h0_ret_tl = Return i64x1 a=$h0_z b=0
+node $h0_end_tl = End i64x1 a=0 b=0
+node $h0_span = Sub i64x1 a=$h0_n b=$h0_len
+node $h0_lim = Add i64x1 a=$h0_span b=$h0_one
+node $h0_s_i0 = LocalSet i64x1 a=3 b=$h0_z
+node $h0_blk_o = Block i64x1 a=0 b=0
+node $h0_lp_o = Loop i64x1 proof=1 a=0 b=0
+node $h0_i = LocalGet i64x1 a=3 b=0
+node $h0_lt_o = CmpLt maskx1 a=$h0_i b=$h0_lim
+node $h0_done_o = MaskNot maskx1 a=$h0_lt_o b=0
+node $h0_brk_o = BrIf i64x1 a=$h0_done_o b=1
+node $h0_s_j0 = LocalSet i64x1 a=4 b=$h0_z
+node $h0_blk_i = Block i64x1 a=0 b=0
+node $h0_lp_i = Loop i64x1 proof=2 a=0 b=0
+node $h0_j = LocalGet i64x1 a=4 b=0
+node $h0_lt_i = CmpLt maskx1 a=$h0_j b=$h0_len
+node $h0_done_i = MaskNot maskx1 a=$h0_lt_i b=0
+node $h0_brk_i = BrIf i64x1 a=$h0_done_i b=1
+node $h0_ij = Add i64x1 a=$h0_i b=$h0_j
+node $h0_tb = RegionLoad u8x1 a=0 b=$h0_ij
+node $h0_t = Cast i64x1 a=$h0_tb b=0
+node $h0_oj = Add i64x1 a=$h0_off b=$h0_j
+node $h0_kb = ConstDataLoad u8x1 a=0 b=$h0_oj
+node $h0_k = Cast i64x1 a=$h0_kb b=0
+node $h0_eq = CmpEq maskx1 a=$h0_t b=$h0_k
+node $h0_ne = MaskNot maskx1 a=$h0_eq b=0
+node $h0_brk_ne = BrIf i64x1 a=$h0_ne b=1
+node $h0_nj = Add i64x1 a=$h0_j b=$h0_one
+node $h0_s_j = LocalSet i64x1 a=4 b=$h0_nj
+node $h0_cont_i = Br i64x1 a=0 b=0
+node $h0_end_lp_i = End i64x1 a=0 b=0
+node $h0_end_blk_i = End i64x1 a=0 b=0
+node $h0_jf = LocalGet i64x1 a=4 b=0
+node $h0_full = CmpEq maskx1 a=$h0_jf b=$h0_len
+node $h0_if_hit = If i64x1 a=$h0_full b=0
+node $h0_ret_hit = Return i64x1 a=$h0_one b=0
+node $h0_end_hit = End i64x1 a=0 b=0
+node $h0_ni = Add i64x1 a=$h0_i b=$h0_one
+node $h0_s_i = LocalSet i64x1 a=3 b=$h0_ni
+node $h0_cont_o = Br i64x1 a=0 b=0
+node $h0_end_lp_o = End i64x1 a=0 b=0
+node $h0_end_blk_o = End i64x1 a=0 b=0
+node $h0_end = End i64x1 a=$h0_z b=1
+
+# func 1: forbidden word search in reply_unaccented (slot 2, seg 1)
+#   contains(off, len): 1 if seg 1 bytes [off, off+len) occur in region slot 2, else 0
+#   locals: 0 off, 1 len, 3 i, 4 j
+node $h1 = Func i64x1 a=1 b=0
+node $h1_off = LocalGet i64x1 a=0 b=0
+node $h1_len = LocalGet i64x1 a=1 b=0
+node $h1_z = ConstI64 i64x1 const_i64=0
+node $h1_one = ConstI64 i64x1 const_i64=1
+node $h1_n = RegionLen i64x1 a=2 b=0
+node $h1_toolong = CmpGt maskx1 a=$h1_len b=$h1_n
+node $h1_if_tl = If i64x1 a=$h1_toolong b=0
+node $h1_ret_tl = Return i64x1 a=$h1_z b=0
+node $h1_end_tl = End i64x1 a=0 b=0
+node $h1_span = Sub i64x1 a=$h1_n b=$h1_len
+node $h1_lim = Add i64x1 a=$h1_span b=$h1_one
+node $h1_s_i0 = LocalSet i64x1 a=3 b=$h1_z
+node $h1_blk_o = Block i64x1 a=0 b=0
+node $h1_lp_o = Loop i64x1 proof=1 a=0 b=0
+node $h1_i = LocalGet i64x1 a=3 b=0
+node $h1_lt_o = CmpLt maskx1 a=$h1_i b=$h1_lim
+node $h1_done_o = MaskNot maskx1 a=$h1_lt_o b=0
+node $h1_brk_o = BrIf i64x1 a=$h1_done_o b=1
+node $h1_s_j0 = LocalSet i64x1 a=4 b=$h1_z
+node $h1_blk_i = Block i64x1 a=0 b=0
+node $h1_lp_i = Loop i64x1 proof=2 a=0 b=0
+node $h1_j = LocalGet i64x1 a=4 b=0
+node $h1_lt_i = CmpLt maskx1 a=$h1_j b=$h1_len
+node $h1_done_i = MaskNot maskx1 a=$h1_lt_i b=0
+node $h1_brk_i = BrIf i64x1 a=$h1_done_i b=1
+node $h1_ij = Add i64x1 a=$h1_i b=$h1_j
+node $h1_tb = RegionLoad u8x1 a=2 b=$h1_ij
+node $h1_t = Cast i64x1 a=$h1_tb b=0
+node $h1_oj = Add i64x1 a=$h1_off b=$h1_j
+node $h1_kb = ConstDataLoad u8x1 a=1 b=$h1_oj
+node $h1_k = Cast i64x1 a=$h1_kb b=0
+node $h1_eq = CmpEq maskx1 a=$h1_t b=$h1_k
+node $h1_ne = MaskNot maskx1 a=$h1_eq b=0
+node $h1_brk_ne = BrIf i64x1 a=$h1_ne b=1
+node $h1_nj = Add i64x1 a=$h1_j b=$h1_one
+node $h1_s_j = LocalSet i64x1 a=4 b=$h1_nj
+node $h1_cont_i = Br i64x1 a=0 b=0
+node $h1_end_lp_i = End i64x1 a=0 b=0
+node $h1_end_blk_i = End i64x1 a=0 b=0
+node $h1_jf = LocalGet i64x1 a=4 b=0
+node $h1_full = CmpEq maskx1 a=$h1_jf b=$h1_len
+node $h1_if_hit = If i64x1 a=$h1_full b=0
+node $h1_ret_hit = Return i64x1 a=$h1_one b=0
+node $h1_end_hit = End i64x1 a=0 b=0
+node $h1_ni = Add i64x1 a=$h1_i b=$h1_one
+node $h1_s_i = LocalSet i64x1 a=3 b=$h1_ni
+node $h1_cont_o = Br i64x1 a=0 b=0
+node $h1_end_lp_o = End i64x1 a=0 b=0
+node $h1_end_blk_o = End i64x1 a=0 b=0
+node $h1_end = End i64x1 a=$h1_z b=1
+
+# func 2: policy word search in reply_lower (slot 1, seg 1)
+#   contains(off, len): 1 if seg 1 bytes [off, off+len) occur in region slot 1, else 0
+#   locals: 0 off, 1 len, 3 i, 4 j
+node $h2 = Func i64x1 a=2 b=0
+node $h2_off = LocalGet i64x1 a=0 b=0
+node $h2_len = LocalGet i64x1 a=1 b=0
+node $h2_z = ConstI64 i64x1 const_i64=0
+node $h2_one = ConstI64 i64x1 const_i64=1
+node $h2_n = RegionLen i64x1 a=1 b=0
+node $h2_toolong = CmpGt maskx1 a=$h2_len b=$h2_n
+node $h2_if_tl = If i64x1 a=$h2_toolong b=0
+node $h2_ret_tl = Return i64x1 a=$h2_z b=0
+node $h2_end_tl = End i64x1 a=0 b=0
+node $h2_span = Sub i64x1 a=$h2_n b=$h2_len
+node $h2_lim = Add i64x1 a=$h2_span b=$h2_one
+node $h2_s_i0 = LocalSet i64x1 a=3 b=$h2_z
+node $h2_blk_o = Block i64x1 a=0 b=0
+node $h2_lp_o = Loop i64x1 proof=1 a=0 b=0
+node $h2_i = LocalGet i64x1 a=3 b=0
+node $h2_lt_o = CmpLt maskx1 a=$h2_i b=$h2_lim
+node $h2_done_o = MaskNot maskx1 a=$h2_lt_o b=0
+node $h2_brk_o = BrIf i64x1 a=$h2_done_o b=1
+node $h2_s_j0 = LocalSet i64x1 a=4 b=$h2_z
+node $h2_blk_i = Block i64x1 a=0 b=0
+node $h2_lp_i = Loop i64x1 proof=2 a=0 b=0
+node $h2_j = LocalGet i64x1 a=4 b=0
+node $h2_lt_i = CmpLt maskx1 a=$h2_j b=$h2_len
+node $h2_done_i = MaskNot maskx1 a=$h2_lt_i b=0
+node $h2_brk_i = BrIf i64x1 a=$h2_done_i b=1
+node $h2_ij = Add i64x1 a=$h2_i b=$h2_j
+node $h2_tb = RegionLoad u8x1 a=1 b=$h2_ij
+node $h2_t = Cast i64x1 a=$h2_tb b=0
+node $h2_oj = Add i64x1 a=$h2_off b=$h2_j
+node $h2_kb = ConstDataLoad u8x1 a=1 b=$h2_oj
+node $h2_k = Cast i64x1 a=$h2_kb b=0
+node $h2_eq = CmpEq maskx1 a=$h2_t b=$h2_k
+node $h2_ne = MaskNot maskx1 a=$h2_eq b=0
+node $h2_brk_ne = BrIf i64x1 a=$h2_ne b=1
+node $h2_nj = Add i64x1 a=$h2_j b=$h2_one
+node $h2_s_j = LocalSet i64x1 a=4 b=$h2_nj
+node $h2_cont_i = Br i64x1 a=0 b=0
+node $h2_end_lp_i = End i64x1 a=0 b=0
+node $h2_end_blk_i = End i64x1 a=0 b=0
+node $h2_jf = LocalGet i64x1 a=4 b=0
+node $h2_full = CmpEq maskx1 a=$h2_jf b=$h2_len
+node $h2_if_hit = If i64x1 a=$h2_full b=0
+node $h2_ret_hit = Return i64x1 a=$h2_one b=0
+node $h2_end_hit = End i64x1 a=0 b=0
+node $h2_ni = Add i64x1 a=$h2_i b=$h2_one
+node $h2_s_i = LocalSet i64x1 a=3 b=$h2_ni
+node $h2_cont_o = Br i64x1 a=0 b=0
+node $h2_end_lp_o = End i64x1 a=0 b=0
+node $h2_end_blk_o = End i64x1 a=0 b=0
+node $h2_end = End i64x1 a=$h2_z b=1
+# ---------------------------------------------------------------------------------------
+# func 3: rul_ai_classify_intent(buf_ro(0) text_unaccented) -> intent | conf << 8 | entry << 16
+# Seg 0 entries: [len u8][confidence % u8][intent u8][len bytes], in v3 priority order.
+# locals: 0 off, 1 entry_no
+node $c = Func i64x1 a=3 b=0
+node $c_z = ConstI64 i64x1 const_i64=0
+node $c_one = ConstI64 i64x1 const_i64=1
+node $c_two = ConstI64 i64x1 const_i64=2
+node $c_three = ConstI64 i64x1 const_i64=3
+node $c_k256 = ConstI64 i64x1 const_i64=256
+node $c_k65536 = ConstI64 i64x1 const_i64=65536
+node $c_empty_res = ConstI64 i64x1 const_i64=12805
+node $c_default_res = ConstI64 i64x1 const_i64=15365
+node $c_n = RegionLen i64x1 a=0 b=0
+node $c_isempty = CmpEq maskx1 a=$c_n b=$c_z
+node $c_if_empty = If i64x1 a=$c_isempty b=0
+node $c_ret_empty = Return i64x1 a=$c_empty_res b=0
+node $c_end_empty = End i64x1 a=0 b=0
+node $c_segend = ConstDataLen i64x1 a=0 b=0
+node $c_s_off0 = LocalSet i64x1 a=0 b=$c_z
+node $c_s_no0 = LocalSet i64x1 a=1 b=$c_z
+node $c_blk = Block i64x1 a=0 b=0
+node $c_lp = Loop i64x1 proof=3 a=0 b=0
+node $c_off = LocalGet i64x1 a=0 b=0
+node $c_lt = CmpLt maskx1 a=$c_off b=$c_segend
+node $c_done = MaskNot maskx1 a=$c_lt b=0
+node $c_brk = BrIf i64x1 a=$c_done b=1
+node $c_no_prev = LocalGet i64x1 a=1 b=0
+node $c_no = Add i64x1 a=$c_no_prev b=$c_one
+node $c_s_no = LocalSet i64x1 a=1 b=$c_no
+node $c_len8 = ConstDataLoad u8x1 a=0 b=$c_off
+node $c_len = Cast i64x1 a=$c_len8 b=0
+node $c_off1 = Add i64x1 a=$c_off b=$c_one
+node $c_conf8 = ConstDataLoad u8x1 a=0 b=$c_off1
+node $c_conf = Cast i64x1 a=$c_conf8 b=0
+node $c_off2 = Add i64x1 a=$c_off b=$c_two
+node $c_cat8 = ConstDataLoad u8x1 a=0 b=$c_off2
+node $c_cat = Cast i64x1 a=$c_cat8 b=0
+node $c_kstart = Add i64x1 a=$c_off b=$c_three
+node $c_hit = Call i64x1 a=0 b=$c_kstart c=$c_len
+node $c_hitm = CmpEq maskx1 a=$c_hit b=$c_one
+node $c_if_hit = If i64x1 a=$c_hitm b=0
+node $c_confsh = Mul i64x1 a=$c_conf b=$c_k256
+node $c_nosh = Mul i64x1 a=$c_no b=$c_k65536
+node $c_r0 = Add i64x1 a=$c_cat b=$c_confsh
+node $c_r1 = Add i64x1 a=$c_r0 b=$c_nosh
+node $c_ret_hit = Return i64x1 a=$c_r1 b=0
+node $c_end_hit = End i64x1 a=0 b=0
+node $c_next = Add i64x1 a=$c_kstart b=$c_len
+node $c_s_off = LocalSet i64x1 a=0 b=$c_next
+node $c_cont = Br i64x1 a=0 b=0
+node $c_end_lp = End i64x1 a=0 b=0
+node $c_end_blk = End i64x1 a=0 b=0
+node $c_end = End i64x1 a=$c_default_res b=1
+
+# ---------------------------------------------------------------------------------------
+# func 4: rul_ai_policy_decide(buf_ro(1) lower, buf_ro(2) unaccented, buf_ro(3) ctx,
+#                             f64 confidence, f64 min_confidence) -> decision | reasons << 8 | fmask << 32
+# Seg 1 entries: [len u8][group u8][index u8][len bytes]
+#   group 0 forbidden word (unaccented form, searched in buf 2; index = forbidden bit)
+#   group 1 apologetic, 2 sales push, 3 price mention (searched in buf 1, lower text)
+# locals: 0 confidence, 1 min_confidence, 2 off, 3 fmask, 4 gmask, 5 hit, 6 reasons
+node $p = Func i64x1 a=4 b=0
+node $p_conf = LocalGet f64x1 a=0 b=0
+node $p_min = LocalGet f64x1 a=1 b=0
+node $p_z = ConstI64 i64x1 const_i64=0
+node $p_one = ConstI64 i64x1 const_i64=1
+node $p_two = ConstI64 i64x1 const_i64=2
+node $p_three = ConstI64 i64x1 const_i64=3
+node $p_four = ConstI64 i64x1 const_i64=4
+node $p_five = ConstI64 i64x1 const_i64=5
+node $p_six = ConstI64 i64x1 const_i64=6
+node $p_eight = ConstI64 i64x1 const_i64=8
+node $p_k16 = ConstI64 i64x1 const_i64=16
+node $p_k32 = ConstI64 i64x1 const_i64=32
+node $p_k64 = ConstI64 i64x1 const_i64=64
+node $p_k128 = ConstI64 i64x1 const_i64=128
+node $p_k256 = ConstI64 i64x1 const_i64=256
+node $p_k4g = ConstI64 i64x1 const_i64=4294967296
+node $p_segend = ConstDataLen i64x1 a=1 b=0
+node $p_s_off0 = LocalSet i64x1 a=2 b=$p_z
+node $p_s_fm0 = LocalSet i64x1 a=3 b=$p_z
+node $p_s_gm0 = LocalSet i64x1 a=4 b=$p_z
+node $p_s_rs0 = LocalSet i64x1 a=6 b=$p_z
+# -- scan policy word table --
+node $p_blk = Block i64x1 a=0 b=0
+node $p_lp = Loop i64x1 proof=3 a=0 b=0
+node $p_off = LocalGet i64x1 a=2 b=0
+node $p_lt = CmpLt maskx1 a=$p_off b=$p_segend
+node $p_done = MaskNot maskx1 a=$p_lt b=0
+node $p_brk = BrIf i64x1 a=$p_done b=1
+node $p_len8 = ConstDataLoad u8x1 a=1 b=$p_off
+node $p_len = Cast i64x1 a=$p_len8 b=0
+node $p_off1 = Add i64x1 a=$p_off b=$p_one
+node $p_grp8 = ConstDataLoad u8x1 a=1 b=$p_off1
+node $p_grp = Cast i64x1 a=$p_grp8 b=0
+node $p_off2 = Add i64x1 a=$p_off b=$p_two
+node $p_idx8 = ConstDataLoad u8x1 a=1 b=$p_off2
+node $p_idx = Cast i64x1 a=$p_idx8 b=0
+node $p_kstart = Add i64x1 a=$p_off b=$p_three
+node $p_isforb = CmpEq maskx1 a=$p_grp b=$p_z
+node $p_if_forb = If i64x1 a=$p_isforb b=0
+node $p_hit_u = Call i64x1 a=1 b=$p_kstart c=$p_len
+node $p_s_hit_u = LocalSet i64x1 a=5 b=$p_hit_u
+node $p_else_forb = Else i64x1 a=0 b=0
+node $p_hit_l = Call i64x1 a=2 b=$p_kstart c=$p_len
+node $p_s_hit_l = LocalSet i64x1 a=5 b=$p_hit_l
+node $p_end_forb = End i64x1 a=0 b=0
+node $p_hit = LocalGet i64x1 a=5 b=0
+node $p_hitm = CmpEq maskx1 a=$p_hit b=$p_one
+node $p_if_hit = If i64x1 a=$p_hitm b=0
+node $p_if_hf = If i64x1 a=$p_isforb b=0
+node $p_fbit = Shl i64x1 a=$p_one b=$p_idx
+node $p_fm = LocalGet i64x1 a=3 b=0
+node $p_fm2 = BitOr i64x1 a=$p_fm b=$p_fbit
+node $p_s_fm = LocalSet i64x1 a=3 b=$p_fm2
+node $p_else_hf = Else i64x1 a=0 b=0
+node $p_gbit = Shl i64x1 a=$p_one b=$p_grp
+node $p_gm = LocalGet i64x1 a=4 b=0
+node $p_gm2 = BitOr i64x1 a=$p_gm b=$p_gbit
+node $p_s_gm = LocalSet i64x1 a=4 b=$p_gm2
+node $p_end_hf = End i64x1 a=0 b=0
+node $p_end_hit = End i64x1 a=0 b=0
+node $p_next = Add i64x1 a=$p_kstart b=$p_len
+node $p_s_off = LocalSet i64x1 a=2 b=$p_next
+node $p_cont = Br i64x1 a=0 b=0
+node $p_end_lp = End i64x1 a=0 b=0
+node $p_end_blk = End i64x1 a=0 b=0
+# -- context record --
+node $p_intent = RegionLoad i64x1 a=3 b=$p_z
+node $p_flags = RegionLoad i64x1 a=3 b=$p_one
+node $p_thr = RegionLoad i64x1 a=3 b=$p_two
+node $p_dealv = RegionLoad i64x1 a=3 b=$p_three
+node $p_leadv = RegionLoad i64x1 a=3 b=$p_four
+node $p_nprod = RegionLoad i64x1 a=3 b=$p_five
+node $p_tlen = RegionLoad i64x1 a=3 b=$p_six
+node $p_fmask = LocalGet i64x1 a=3 b=0
+node $p_gmask = LocalGet i64x1 a=4 b=0
+node $p_g_apo = BitAnd i64x1 a=$p_gmask b=$p_two
+node $p_apo = CmpGt maskx1 a=$p_g_apo b=$p_z
+node $p_g_push = BitAnd i64x1 a=$p_gmask b=$p_four
+node $p_push = CmpGt maskx1 a=$p_g_push b=$p_z
+node $p_g_pm = BitAnd i64x1 a=$p_gmask b=$p_eight
+node $p_pricem = CmpGt maskx1 a=$p_g_pm b=$p_z
+node $p_unsub = CmpEq maskx1 a=$p_intent b=$p_four
+# -- reject gate: forbidden words, unsubscribe + sales push --
+node $p_hasforb = CmpGt maskx1 a=$p_fmask b=$p_z
+node $p_if_r1 = If i64x1 a=$p_hasforb b=0
+node $p_s_r1 = LocalSet i64x1 a=6 b=$p_one
+node $p_end_r1 = End i64x1 a=0 b=0
+node $p_unsub_push = MaskAnd maskx1 a=$p_unsub b=$p_push
+node $p_if_r2 = If i64x1 a=$p_unsub_push b=0
+node $p_rs_r2 = LocalGet i64x1 a=6 b=0
+node $p_rs_r2b = BitOr i64x1 a=$p_rs_r2 b=$p_two
+node $p_s_r2 = LocalSet i64x1 a=6 b=$p_rs_r2b
+node $p_end_r2 = End i64x1 a=0 b=0
+node $p_rej = LocalGet i64x1 a=6 b=0
+node $p_isrej = CmpGt maskx1 a=$p_rej b=$p_z
+node $p_if_rej = If i64x1 a=$p_isrej b=0
+node $p_rej_sh = Mul i64x1 a=$p_rej b=$p_k256
+node $p_fm_sh = Mul i64x1 a=$p_fmask b=$p_k4g
+node $p_rej_a = Add i64x1 a=$p_two b=$p_rej_sh
+node $p_rej_b = Add i64x1 a=$p_rej_a b=$p_fm_sh
+node $p_ret_rej = Return i64x1 a=$p_rej_b b=0
+node $p_end_rej = End i64x1 a=0 b=0
+# -- review gate (v3 push order) --
+node $p_nopush = MaskNot maskx1 a=$p_push b=0
+node $p_noapo = MaskNot maskx1 a=$p_apo b=0
+node $p_un_np = MaskAnd maskx1 a=$p_unsub b=$p_nopush
+node $p_un_conf = MaskAnd maskx1 a=$p_un_np b=$p_noapo
+node $p_if_v1 = If i64x1 a=$p_un_conf b=0
+node $p_rs_v1 = LocalGet i64x1 a=6 b=0
+node $p_rs_v1b = BitOr i64x1 a=$p_rs_v1 b=$p_four
+node $p_s_v1 = LocalSet i64x1 a=6 b=$p_rs_v1b
+node $p_end_v1 = End i64x1 a=0 b=0
+node $p_lowc = CmpLt maskx1 a=$p_conf b=$p_min
+node $p_if_v2 = If i64x1 a=$p_lowc b=0
+node $p_rs_v2 = LocalGet i64x1 a=6 b=0
+node $p_rs_v2b = BitOr i64x1 a=$p_rs_v2 b=$p_eight
+node $p_s_v2 = LocalSet i64x1 a=6 b=$p_rs_v2b
+node $p_end_v2 = End i64x1 a=0 b=0
+node $p_iscompl = CmpEq maskx1 a=$p_intent b=$p_three
+node $p_f_compl = BitAnd i64x1 a=$p_flags b=$p_one
+node $p_rv_compl = CmpGt maskx1 a=$p_f_compl b=$p_z
+node $p_compl = MaskAnd maskx1 a=$p_iscompl b=$p_rv_compl
+node $p_if_v3 = If i64x1 a=$p_compl b=0
+node $p_rs_v3 = LocalGet i64x1 a=6 b=0
+node $p_rs_v3b = BitOr i64x1 a=$p_rs_v3 b=$p_k16
+node $p_s_v3 = LocalSet i64x1 a=6 b=$p_rs_v3b
+node $p_end_v3 = End i64x1 a=0 b=0
+node $p_f_thr = BitAnd i64x1 a=$p_flags b=$p_four
+node $p_hasthr = CmpGt maskx1 a=$p_f_thr b=$p_z
+node $p_if_v4 = If i64x1 a=$p_hasthr b=0
+node $p_s_val0 = LocalSet i64x1 a=5 b=$p_leadv
+node $p_f_deal = BitAnd i64x1 a=$p_flags b=$p_eight
+node $p_hasdeal = CmpGt maskx1 a=$p_f_deal b=$p_z
+node $p_if_deal = If i64x1 a=$p_hasdeal b=0
+node $p_s_val1 = LocalSet i64x1 a=5 b=$p_dealv
+node $p_end_deal = End i64x1 a=0 b=0
+node $p_val = LocalGet i64x1 a=5 b=0
+node $p_below = CmpLt maskx1 a=$p_val b=$p_thr
+node $p_atleast = MaskNot maskx1 a=$p_below b=0
+node $p_if_hv = If i64x1 a=$p_atleast b=0
+node $p_rs_v4 = LocalGet i64x1 a=6 b=0
+node $p_rs_v4b = BitOr i64x1 a=$p_rs_v4 b=$p_k32
+node $p_s_v4 = LocalSet i64x1 a=6 b=$p_rs_v4b
+node $p_end_hv = End i64x1 a=0 b=0
+node $p_end_v4 = End i64x1 a=0 b=0
+node $p_isprice = CmpEq maskx1 a=$p_intent b=$p_z
+node $p_if_v5 = If i64x1 a=$p_isprice b=0
+node $p_noprod = CmpEq maskx1 a=$p_nprod b=$p_z
+node $p_nolead = CmpEq maskx1 a=$p_leadv b=$p_z
+node $p_nc0 = MaskAnd maskx1 a=$p_pricem b=$p_noprod
+node $p_nocat = MaskAnd maskx1 a=$p_nc0 b=$p_nolead
+node $p_if_nc = If i64x1 a=$p_nocat b=0
+node $p_rs_v5 = LocalGet i64x1 a=6 b=0
+node $p_rs_v5b = BitOr i64x1 a=$p_rs_v5 b=$p_k64
+node $p_s_v5 = LocalSet i64x1 a=6 b=$p_rs_v5b
+node $p_else_nc = Else i64x1 a=0 b=0
+node $p_f_pq = BitAnd i64x1 a=$p_flags b=$p_two
+node $p_rv_pq = CmpGt maskx1 a=$p_f_pq b=$p_z
+node $p_if_pq = If i64x1 a=$p_rv_pq b=0
+node $p_rs_v6 = LocalGet i64x1 a=6 b=0
+node $p_rs_v6b = BitOr i64x1 a=$p_rs_v6 b=$p_k128
+node $p_s_v6 = LocalSet i64x1 a=6 b=$p_rs_v6b
+node $p_end_pq = End i64x1 a=0 b=0
+node $p_end_nc = End i64x1 a=0 b=0
+node $p_end_v5 = End i64x1 a=0 b=0
+node $p_short = CmpLt maskx1 a=$p_tlen b=$p_five
+node $p_if_v7 = If i64x1 a=$p_short b=0
+node $p_rs_v7 = LocalGet i64x1 a=6 b=0
+node $p_rs_v7b = BitOr i64x1 a=$p_rs_v7 b=$p_k256
+node $p_s_v7 = LocalSet i64x1 a=6 b=$p_rs_v7b
+node $p_end_v7 = End i64x1 a=0 b=0
+node $p_rs = LocalGet i64x1 a=6 b=0
+node $p_isrev = CmpGt maskx1 a=$p_rs b=$p_z
+node $p_s_dec0 = LocalSet i64x1 a=5 b=$p_z
+node $p_if_rev = If i64x1 a=$p_isrev b=0
+node $p_s_dec1 = LocalSet i64x1 a=5 b=$p_one
+node $p_end_rev = End i64x1 a=0 b=0
+node $p_dec = LocalGet i64x1 a=5 b=0
+node $p_rs_sh = Mul i64x1 a=$p_rs b=$p_k256
+node $p_res = Add i64x1 a=$p_dec b=$p_rs_sh
+node $p_end = End i64x1 a=$p_res b=1
+
+# BEGIN GENERATED DATA SEGMENTS (rul-core/harness/src/tables.rs) — do not edit by hand
+data seg 0 hex "08620464756e67206775690962046e67756e672067756909620464756e67206e68616e0e630464756e67206c616d20706869656e0f5f046b686f6e67206d756f6e206e68616e0c6304687579206e68616e2074696e065f04786f6120736f075f046368616e20736f0b5f04626f207468656f20646f69095a04706869656e20717561045f0473746f700b6304756e737562736372696265095f0472656d6f7665206d650d5f04646f6e2774206d6573736167650455047370616d0962036b68696575206e616908620368616e67206c6f690762036c6f6920726f69065f036269206c6f69086203686f6e6720726f69075f03626920686f6e67095f037468617420766f6e67065f037175612074650e5f0363686174206c756f6e67206b656d096203686f616e207469656e085f037472612068616e67075a03646f69207472610763036c75612064616f085a03627563206d696e68085f036769616f20736169135c0363687561206e68616e2064756f632068616e67095f03636f6d706c61696e74065f0362726f6b656e095f03646566656374697665065f03726566756e64045f037363616d075f026d6169207175610d5f026368696575206e6179207175610c5f0273616e67206d6169207175610c62027175612078656d2068616e670c620264656e2078656d2068616e67075f02746f692078656d07620268656e20676170085f02646174206c696368085f026c656e206c6963680e5a026d61792067696f206d6f206375610d550264696120636869206f20646175085a027175612073686f70085c0278656d2064656d6f135802676f692074752076616e2063686f206d696e680b5f026170706f696e746d656e74085f027363686564756c650b5f0276697369742073746f726504550264656d6f0d63006769612062616f206e6869657507620062616f20676961075f0078696e20676961065f00626e68696575075f00626e207469656e085f0062616f207469656e096200696e626f78206769610662006962206769610f5f006368692070686920746865206e616f085f0062616e67206769610d5f0062616f206e68696575206d6f74075f006769612073616f0b5f0067696120746865206e616f115a00636f206769616d20676961206b686f6e670a5a006368696574206b6861750c5a00636f20666978206b686f6e67065f0067696120626e0855007068692073686970086200686f77206d756368055a007072696365045a00636f7374055a0071756f74650f5f0174752076616e2073616e207068616d0b5a0174752076616e20676975700f5a0174752076616e2063686f206d696e68125f0174686f6e672074696e2073616e207068616d095a0174696e68206e616e670a580162656e2062616e20636f0b580173686f7020636f2062616e0e5c01636f6e2068616e67206b686f6e670b5a0168616e6720636f2073616e0658016d6175206d6109580163686174206c6965750a58016b696368207468756f630758016d617520736163115a01636f206e68756e67206c6f6169206e616f075a0178656d206d61750c5a0170726f6475637420696e666f0e5a0173706563696669636174696f6e73095501617661696c61626c650955056368616f2073686f70035005616c6f05500568656c6c6f07500568692073686f7008550578696e206368616f0b5005636f206169206b686f6e6703550067696106500174752076616e"
+data seg 1 hex "020000646d020001646d030002646d6d03000376636c020004766c020005646908000663686f20636865740800076b686f6e206e616e0a0008646f206c75612064616f0400096675636b05000a626974636804000b7363616d0b000c6269742e6c792f7363616d26000d63687579656e207469656e206e6761792076616f20746169206b686f616e206361206e68616e0701006e67e1bbab6e6705010068e1bba77909010078696e206ce1bb97691301006b68c3b46e67206cc3a06d20706869e1bb816e0c01007468c3b46e672063e1baa36d090100c491c3a32078c3b3610d02006b687579e1babf6e206dc3a3690802006d7561206e6761790b02006769e1baa36d206769c3a10c0200c491e1bab7742068c3a06e670403006769c3a1020300c4910103006b030300766e64070300747269e1bb8775"
+# END GENERATED DATA SEGMENTS
+
+output $p

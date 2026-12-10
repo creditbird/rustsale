@@ -1,0 +1,25 @@
+# RS-V4 #134 test fixture: recursion needs `cap DIVERGE`, which the AI rule plugin loader
+# refuses (only `cap NONE` plugins are hot-loaded). The harness loads it through a
+# test-only path to prove that a stack-depth fault (trap 75) is still contained.
+cap DIVERGE
+
+c_export 0 func=0 sym="rul_fault_recurse75" params=i64 ret=i64
+
+proof 1 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 2 rule=func_region_effect func=0 slot=none pre=owned post=owned
+
+# func 0: recursive countdown; depth beyond the AOT call-depth limit -> trap 75
+node $f0 = Func i64x1 a=0 b=0
+node $f0_n = LocalGet i64x1 a=0 b=0
+node $f0_z = ConstI64 i64x1 const_i64=0
+node $f0_one = ConstI64 i64x1 const_i64=1
+node $f0_pos = CmpGt maskx1 a=$f0_n b=$f0_z
+node $f0_if = If i64x1 a=$f0_pos b=0
+node $f0_nm1 = Sub i64x1 a=$f0_n b=$f0_one
+node $f0_rec = Call i64x1 a=0 b=$f0_nm1 c=none
+node $f0_inc = Add i64x1 a=$f0_rec b=$f0_one
+node $f0_r1 = Return i64x1 a=$f0_inc b=0
+node $f0_ei = End i64x1 a=0 b=0
+node $f0_end = End i64x1 a=$f0_z b=1
+
+output $f0
