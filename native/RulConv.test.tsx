@@ -49,3 +49,88 @@ test("bad requests come back as codes, and the core still answers afterwards", a
   };
   expect(alive.results.map((r) => r.ok)).toEqual([true]);
 });
+
+test("RS-V4 #151: convNormalize rejects lone surrogates with invalid_request and stays alive", async () => {
+  await RulCore.load();
+  const cases: { label: string; call: () => Promise<unknown> }[] = [
+    {
+      label: "zalo lone high surrogate",
+      call: () =>
+        convNormalize({
+          channel: "zalo",
+          nowMs: 1_789_000_000_123,
+          providerAccountKey: "z1",
+          selfUid: "s",
+          threadType: 0,
+          data: {
+            msgId: "m1",
+            cliMsgId: "c1",
+            msgType: "webchat",
+            uidFrom: "u1",
+            idTo: "g1",
+            dName: "K",
+            ts: "1788260400000",
+            content: "hi \uD83D bad",
+          },
+        }),
+    },
+    {
+      label: "whatsapp lone low surrogate",
+      call: () =>
+        convNormalize({
+          channel: "whatsapp",
+          nowMs: 1_789_000_000_123,
+          providerAccountKey: "wa1",
+          accountDisplayName: "WA",
+          message: {
+            id: "w1",
+            chat_jid: "84912345678@s.whatsapp.net",
+            is_from_me: false,
+            sender_jid: "84912345678@s.whatsapp.net",
+            text: "hi \uDC00",
+            timestamp: "2026-09-01T11:00:00Z",
+          },
+        }),
+    },
+    {
+      label: "convUtil lone surrogate",
+      call: () => convUtil({ op: "channel_parse", input: { channels: ["\uD83D"] } }),
+    },
+  ];
+
+  for (const c of cases) {
+    let caught: { code?: string; message?: string } | null = null;
+    try {
+      await c.call();
+    } catch (e) {
+      caught = e as { code?: string; message?: string };
+    }
+    expect(caught?.code).toBe("invalid_request");
+    expect(typeof caught?.message === "string" && caught.message.length > 0).toBe(true);
+    expect(String(caught)).not.toBe("[uninitialized]");
+  }
+
+  // Core stays alive and accepts valid surrogate pairs (U+1F600) right after the rejections.
+  const alive = (await convUtil({ op: "channel_parse", input: { channels: ["zalo"] } })) as {
+    results: { ok: boolean }[];
+  };
+  expect(alive.results.map((r) => r.ok)).toEqual([true]);
+  const ok = (await convNormalize({
+    channel: "zalo",
+    nowMs: 1_789_000_000_123,
+    providerAccountKey: "z1",
+    selfUid: "s",
+    threadType: 0,
+    data: {
+      msgId: "m2",
+      cliMsgId: "c2",
+      msgType: "webchat",
+      uidFrom: "u1",
+      idTo: "g1",
+      dName: "K",
+      ts: "1788260400000",
+      content: "hi \uD83D\uDE00",
+    },
+  })) as { textContent?: string };
+  expect(ok.textContent).toBe("hi 😀");
+});

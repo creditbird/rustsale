@@ -368,6 +368,16 @@ export function MessageBubble(props: MessageBubbleProps) {
           </Text>
         </If>
 
+        {/* Flag only messages whose stored text had invalid UTF-8 bytes */}
+        <If when={!recalled() && r().errorMessage === "invalid_utf8"}>
+          <Text
+            testID={`msg-invalid-utf8-${r().id}`}
+            class={`mt-1 text-[11px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
+          >
+            Tin nhắn có ký tự lỗi mã hóa
+          </Text>
+        </If>
+
         {/* Footer: channel badge, pinned indicator, time */}
         <View class="mt-1 flex-row items-center justify-end gap-1.5">
           <If when={channel() !== ""}>

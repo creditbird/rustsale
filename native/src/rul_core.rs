@@ -11,6 +11,7 @@
 use crate::error::CoreApiError;
 use abi_bridge::{AbiResult, BridgeError, CoreLib, Outcome, SUPPORTED_ABI_VERSION};
 use nsh_core::JsonValue;
+use nsh_core::element::{JsHost, JsIn, JsKind, JsOwned, JsValue, PropError, TsTypes};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -192,8 +193,42 @@ fn conv(export: ConvExport, request: &JsonValue) -> Result<JsonValue, CoreApiErr
         .map_err(|e| CoreApiError::internal(format!("the Rul answer is not JSON: {e}")))
 }
 
+/// A JS request value converted to JSON without letting QuickJS surface an uninitialized
+/// exception on invalid UTF-16 (such as a lone surrogate `"\uD83D"`).
+///
+/// `nsh-js`'s `to_json` maps `rquickjs::Error::Utf8` to `PropError` with `pending = true` even
+/// though no JS exception is pending, which rejects with `[uninitialized]` and no `code`.
+/// Capturing the conversion failure here lets `nsh-js` clear the pending flag and lets
+/// `conv_off_ui` reject with a typed `CoreApiError::invalid` (`invalid_request`).
+pub struct ConvRequest(Result<JsonValue, String>);
+
+impl JsValue for ConvRequest {
+    fn ts_type(_types: &mut TsTypes) -> String {
+        "unknown".into()
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        match value.kind() {
+            JsKind::Undefined => Ok(Self(Ok(JsonValue::Null))),
+            _ => Ok(Self(value.to_json().map_err(|e| e.0))),
+        }
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        match &self.0 {
+            Ok(json) => json.to_js(host),
+            Err(message) => Err(PropError(message.clone())),
+        }
+    }
+}
+
 /// Runs a conversation export on a blocking thread, off the engine (UI) thread.
-async fn conv_off_ui(export: ConvExport, request: JsonValue) -> Result<JsonValue, JsError> {
+async fn conv_off_ui(export: ConvExport, request: ConvRequest) -> Result<JsonValue, JsError> {
+    let request = request.0.map_err(|detail| {
+        CoreApiError::invalid(format!(
+            "cannot decode request as UTF-8 JSON (lone UTF-16 surrogate or unreadable value): {detail}"
+        ))
+    })?;
     let joined = blocking(move || conv(export, &request)).await;
     joined
         .map_err(|e| CoreApiError::internal(format!("background task failed: {e}")))?
@@ -257,14 +292,14 @@ impl RulCore {
     /// `{ op, nowMs?, input }` and resolves the JSON answer. Runs off the UI thread. Rejects with
     /// `invalid_request` (bad request, above 512 KiB), `unsupported` (unknown op), `out_too_small`
     /// (answer above 1,000,000 bytes) and `unavailable` before `RulCore.load`.
-    pub async fn conv_util(request: JsonValue) -> Result<JsonValue, JsError> {
+    pub async fn conv_util(request: ConvRequest) -> Result<JsonValue, JsError> {
         conv_off_ui(ConvExport::Util, request).await
     }
 
     /// Calls the Rul export `rustsale_conv_normalize` with `request` `{ channel, ... }` (Zalo,
     /// WhatsApp or one Messenger batch) and resolves the unified message(s). Same errors and
     /// threading as `RulCore.convUtil`.
-    pub async fn conv_normalize(request: JsonValue) -> Result<JsonValue, JsError> {
+    pub async fn conv_normalize(request: ConvRequest) -> Result<JsonValue, JsError> {
         conv_off_ui(ConvExport::Normalize, request).await
     }
 }

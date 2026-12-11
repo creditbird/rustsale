@@ -1481,8 +1481,8 @@ impl ConversationRepository {
                 let rows = stmt.query_map([], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        read_opt_text_lossy(row, 1)?.0,
+                        read_opt_text_lossy(row, 2)?.0,
                     ))
                 })?;
                 for r in rows {
@@ -1707,8 +1707,8 @@ impl ConversationRepository {
                 let rows = stmt.query_map([], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        read_opt_text_lossy(row, 1)?.0,
+                        read_opt_text_lossy(row, 2)?.0,
                     ))
                 })?;
                 for r in rows {
@@ -1962,7 +1962,7 @@ impl ConversationRepository {
                 let avatar_url: Option<String> = row.get(6)?;
                 let last_msg_at: Option<String> = row.get(7)?;
                 let last_inbound_at: Option<String> = row.get(8)?;
-                let lm_text: Option<String> = row.get(9)?;
+                let lm_text: Option<String> = read_opt_text_lossy(row, 9)?.0;
                 let lm_occurred_at: Option<String> = row.get(10)?;
                 let msg_count: i64 = row.get(11)?;
                 let unread_cnt: i64 = row.get(12)?;
@@ -2384,13 +2384,8 @@ impl ConversationRepository {
         let clamped_limit = limit.clamp(1, 100);
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
         crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
         Ok(page)
     }
@@ -2445,13 +2440,8 @@ impl ConversationRepository {
         values.push(before_id.map_or(rusqlite::types::Value::Null, Into::into));
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
         crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
         Ok(page)
     }
@@ -2501,13 +2491,8 @@ impl ConversationRepository {
         values.push(before_id.map_or(rusqlite::types::Value::Null, Into::into));
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
         crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
         Ok(page)
     }
@@ -5897,8 +5882,8 @@ impl ConversationRepository {
                 rusqlite::params![message_id],
                 |row| {
                     Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
+                        read_opt_text_lossy(row, 0)?.0,
+                        read_opt_text_lossy(row, 1)?.0,
                     ))
                 },
             )
@@ -5946,8 +5931,8 @@ impl ConversationRepository {
                 message_id: row.get(2)?,
                 pinned_by: row.get(3)?,
                 pinned_at: row.get(4)?,
-                message_text: row.get(5)?,
-                sender_name: row.get(6)?,
+                message_text: read_opt_text_lossy(row, 5)?.0,
+                sender_name: read_opt_text_lossy(row, 6)?.0,
             })
         })?;
 
@@ -7063,7 +7048,46 @@ fn apply_implicit_conversation_read_tx(
     Ok(())
 }
 
+/// Reads a text column that may contain invalid UTF-8 bytes (such as CESU-8 lone surrogates
+/// `ED A0 BD`) or a raw SQLite `BLOB` (`X'...'`).
+///
+/// Valid UTF-8 text is returned unchanged with `corrupted = false`. Invalid UTF-8 bytes or BLOB
+/// values are decoded lossily with U+FFFD replacement characters and `corrupted = true`, so one
+/// malformed message never prevents loading the inbox or opening the thread.
+pub(crate) fn read_opt_text_lossy(
+    row: &rusqlite::Row<'_>,
+    idx: usize,
+) -> Result<(Option<String>, bool)> {
+    match row.get_ref(idx)? {
+        rusqlite::types::ValueRef::Null => Ok((None, false)),
+        rusqlite::types::ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => Ok((Some(text.to_owned()), false)),
+            Err(_) => Ok((Some(String::from_utf8_lossy(bytes).into_owned()), true)),
+        },
+        rusqlite::types::ValueRef::Blob(bytes) => {
+            Ok((Some(String::from_utf8_lossy(bytes).into_owned()), true))
+        }
+        rusqlite::types::ValueRef::Integer(n) => Ok((Some(n.to_string()), false)),
+        rusqlite::types::ValueRef::Real(f) => Ok((Some(f.to_string()), false)),
+    }
+}
+
+/// Returns true when a rusqlite error comes from malformed row data rather than a database engine
+/// failure (lock, busy, I/O, missing table).
+fn is_row_data_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..)
+    )
+}
+
 fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> {
+    let id: i64 = row.get(0)?;
+    let conversation_id: i64 = row.get(1)?;
+    let channel_account_id: i64 = row.get(2)?;
+
     let raw_channel: String = row.get(3)?;
     let channel = Channel::from_str(&raw_channel).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -7082,7 +7106,16 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         )
     })?;
 
-    let raw_content_json: String = row.get(11)?;
+    let mut had_invalid_utf8 = false;
+    let mut take_opt_text = |idx: usize| -> Result<Option<String>> {
+        let (value, corrupted) = read_opt_text_lossy(row, idx)?;
+        if corrupted {
+            had_invalid_utf8 = true;
+        }
+        Ok(value)
+    };
+
+    let raw_content_json = take_opt_text(11)?.unwrap_or_else(|| "{}".to_string());
     let content: serde_json::Value =
         serde_json::from_str(&raw_content_json).unwrap_or_else(|_| serde_json::json!({}));
 
@@ -7096,8 +7129,8 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
     })?;
 
     let reply_to_message_id: Option<i64> = row.get(16)?;
-    let reply_target = reply_to_message_id.map(|id| ConversationReplyTarget {
-        message_id: Some(id),
+    let reply_target = reply_to_message_id.map(|reply_id| ConversationReplyTarget {
+        message_id: Some(reply_id),
         sender_display_name: None,
         content_type: "text".into(),
         text_content: None,
@@ -7105,8 +7138,8 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         occurred_at: None,
     });
 
-    let account_display_name: Option<String> = row.get(4)?;
-    let sender_display_name_raw: Option<String> = row.get(6)?;
+    let account_display_name = take_opt_text(4)?;
+    let sender_display_name_raw = take_opt_text(6)?;
     let sender_display_name = match (
         &direction,
         sender_display_name_raw.as_deref(),
@@ -7120,13 +7153,47 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         (_, s, _) => s.map(str::to_string),
     };
 
-    let sender_external_id: Option<String> = row.get(19).ok();
-    let sender_avatar_url: Option<String> = row.get(20).ok();
+    let provider_message_id = take_opt_text(8)?;
+    let content_type = take_opt_text(9)?.unwrap_or_else(|| "text".to_string());
+    let text_content = take_opt_text(10)?;
+    let removed_at = take_opt_text(14)?;
+    let mut error_message = take_opt_text(15)?;
+    let provider_client_message_id = take_opt_text(17)?;
+
+    let sender_external_id = match read_opt_text_lossy(row, 19) {
+        Ok((value, corrupted)) => {
+            if corrupted {
+                had_invalid_utf8 = true;
+            }
+            value
+        }
+        Err(_) => None,
+    };
+    let sender_avatar_url = match read_opt_text_lossy(row, 20) {
+        Ok((value, corrupted)) => {
+            if corrupted {
+                had_invalid_utf8 = true;
+            }
+            value
+        }
+        Err(_) => None,
+    };
+
+    if had_invalid_utf8 {
+        tracing::warn!(
+            message_id = id,
+            conversation_id,
+            "Stored conversation message contains invalid UTF-8 bytes; decoded lossily"
+        );
+        if error_message.is_none() {
+            error_message = Some("invalid_utf8".to_string());
+        }
+    }
 
     Ok(ConversationMessage {
-        id: row.get(0)?,
-        conversation_id: row.get(1)?,
-        channel_account_id: row.get(2)?,
+        id,
+        conversation_id,
+        channel_account_id,
         channel,
         account_display_name,
         sender_identity_id: row.get(5)?,
@@ -7134,15 +7201,15 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         sender_display_name,
         sender_avatar_url,
         direction,
-        provider_message_id: row.get(8)?,
-        provider_client_message_id: row.get(17)?,
-        content_type: row.get(9)?,
-        text_content: row.get(10)?,
+        provider_message_id,
+        provider_client_message_id,
+        content_type,
+        text_content,
         content,
         occurred_at: row.get(12)?,
         status,
-        removed_at: row.get(14)?,
-        error_message: row.get(15)?,
+        removed_at,
+        error_message,
         reply_to_message_id,
         attachments: Vec::new(),
         reply_target,
@@ -7154,26 +7221,58 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
     })
 }
 
-fn page_from_descending_rows(
-    mut rows: Vec<ConversationMessage>,
+fn collect_timeline_page(
+    statement: &mut rusqlite::Statement<'_>,
+    values: &[rusqlite::types::Value],
     limit: u32,
     snapshot_sequence: u64,
-) -> TimelinePage {
+) -> Result<TimelinePage> {
     let limit_usize = limit.clamp(1, 100) as usize;
-    let next_cursor = if rows.len() == limit_usize {
-        rows.last().map(|msg| TimelineCursor {
-            occurred_at: msg.occurred_at.clone(),
-            message_id: msg.id,
-        })
+    let mut rows = statement.query(rusqlite::params_from_iter(values.iter()))?;
+    let mut items = Vec::new();
+    let mut raw_count: usize = 0;
+    let mut last_cursor: Option<TimelineCursor> = None;
+
+    while let Some(row) = rows.next()? {
+        raw_count += 1;
+        match map_conversation_message(row) {
+            Ok(message) => {
+                last_cursor = Some(TimelineCursor {
+                    occurred_at: message.occurred_at.clone(),
+                    message_id: message.id,
+                });
+                items.push(message);
+            }
+            Err(err) if is_row_data_error(&err) => {
+                let row_id = row.get::<_, i64>(0).ok();
+                let occurred_at = read_opt_text_lossy(row, 12).ok().and_then(|(v, _)| v);
+                if let (Some(message_id), Some(occurred_at)) = (row_id, occurred_at) {
+                    last_cursor = Some(TimelineCursor {
+                        occurred_at,
+                        message_id,
+                    });
+                }
+                tracing::warn!(
+                    message_id = ?row_id,
+                    error = %err,
+                    "Skipping unreadable conversation message row"
+                );
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    let next_cursor = if raw_count == limit_usize {
+        last_cursor
     } else {
         None
     };
 
-    rows.reverse();
+    items.reverse();
 
-    TimelinePage {
-        items: rows,
+    Ok(TimelinePage {
+        items,
         next_cursor,
         snapshot_sequence,
-    }
+    })
 }

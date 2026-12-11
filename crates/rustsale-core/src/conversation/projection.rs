@@ -108,10 +108,12 @@ pub fn hydrate_messages(conn: &Connection, messages: &mut [ConversationMessage])
         let mut r_rows = r_stmt.query(r_params.as_slice())?;
         while let Some(row) = r_rows.next()? {
             let id: i64 = row.get(0)?;
-            let sender_name: Option<String> = row.get(1)?;
-            let text: Option<String> = row.get(2)?;
-            let c_type: String = row.get(3)?;
-            let occurred_at: Option<String> = row.get(4)?;
+            let (sender_name, _) = crate::conversation::repository::read_opt_text_lossy(row, 1)?;
+            let (text, _) = crate::conversation::repository::read_opt_text_lossy(row, 2)?;
+            let c_type = crate::conversation::repository::read_opt_text_lossy(row, 3)?
+                .0
+                .unwrap_or_else(|| "text".to_string());
+            let (occurred_at, _) = crate::conversation::repository::read_opt_text_lossy(row, 4)?;
 
             reply_targets_map.insert(
                 id,
