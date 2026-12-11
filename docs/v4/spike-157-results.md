@@ -92,6 +92,37 @@ This is the main cost of the stdio design. It is acceptable for CRM screens (one
 ≈ 5 ms), but Phase 2 should check it with the NSH team or `--fps` traces before streaming hot
 paths (chat updates) through the worker. See issue P2-7.
 
+### 2.2a Cause of the 5 ms: NSH reads child stdout with a 5 ms sleep (P2-7, measured 11/12/2026)
+
+Minimal repro: [`p2-7-repro/`](../../spikes/rsv4-157/p2-7-repro/) (pure TSX, `cat` as the child, NSH 0.8.1 98b97b1,
+`nsh test --target tui`). `cat` answers in microseconds, so all of the time is NSH's.
+
+| Scenario | p50 ms | p99 ms |
+|---|---|---|
+| 1 request in flight, sent right after the previous reply (n=300) | 5.07 | 5.24 |
+| 1 write of 1 line, wait for 1 reply | 5.08 | 5.33 |
+| 1 write of 16 lines, wait for 16 replies | 5.08 | 5.35 |
+| 1 write of 64 lines, wait for 64 replies | 5.09 | 5.41 |
+| 16 separate writes, wait for 16 replies | 5.08 | 5.27 |
+| wait 0 / 1 / 2 / 3 / 4 ms after the previous reply, then 1 request | 5.07 / 3.99 / 2.99 / 1.98 / 0.99 | max 5.22 |
+| wait 6 ms | 4.04 | 4.22 |
+
+Latency is `5 - wait` (a sawtooth with a 5 ms period): the reply waits for the next tick of a 5 ms timer, not for
+the child. In `longbridge/nsh` `crates/nsh-core/src/runtime/process.rs`, `prepare_pipe` sets the child's pipes
+`O_NONBLOCK`, and `read_pipe` answers `ErrorKind::WouldBlock` with `thread::sleep(Duration::from_millis(5))`. A
+request sent right after the previous reply always finds the reader asleep. (The writer side uses
+`recv_timeout(5 ms)`, which returns as soon as a message arrives, so it adds nothing.)
+
+What it means for the app:
+
+- The cost is per **wait for a reply**, not per request: 16 requests in flight (one write or 16) cost the same
+  ~5 ms as one. So independent calls go out together (`Promise.all`) and a screen should have at most one or two
+  **dependent** round trips (3 awaits in a row = ~15 ms; the 50 ms p99 gate allows about 8, none to spare for work).
+- Batched ops (ARCHITECTURE.md §3a rule 3) are still right: they cut worker work and reply count, and one batch is
+  one wait. A batch op does not need a faster channel; a loop of awaited calls does.
+- Upstream fix (NSH): block in `read` (the reader already has its own thread) or `poll`/`epoll` with a timeout so
+  `stop` is still checked; do not sleep on `WouldBlock`. Reported on #191 (P2-7).
+
 ### 2.3 Memory (RSS from `/proc`)
 
 | Process | RSS | Peak (`VmHWM`) |
