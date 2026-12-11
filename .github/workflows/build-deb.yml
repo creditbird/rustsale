@@ -147,17 +147,24 @@ jobs:
           docker run --rm -v "$deb":/tmp/rustsale.deb:ro "$BASE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y /tmp/rustsale.deb binutils
+            apt-get install -y /tmp/rustsale.deb binutils file
             echo "Depends: $(dpkg-query -W -f="\${Depends}" rustsale)"
-            echo "worker NEEDED:"; objdump -p /opt/rustsale/rustsale-rul-worker | grep NEEDED
-            # every shared lib the worker needs must be covered by the package Depends (no stray manual install)
-            if ldd /opt/rustsale/rustsale-rul-worker | grep "not found"; then echo "worker has missing libs"; exit 1; fi
-            for so in $(objdump -p /opt/rustsale/rustsale-rul-worker | awk "/NEEDED/{print \$2}" | grep -v -E "^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux)"); do
-              path="$(ldconfig -p | awk -v s="$so" "\$1==s{print \$NF; exit}")"; pkg="$(dpkg -S "$path" "$(readlink -f "$path")" 2>/dev/null | head -n1 | cut -d: -f1)"
-              echo "$so -> $pkg"
-              [ -n "$pkg" ] || { echo "no owning package for $so"; exit 1; }
-              dpkg-query -W -f="\${Depends}" rustsale | grep -q "$pkg" || { echo "Depends lacks $pkg for $so"; exit 1; }
-            done
+            echo "worker file: $(file -L /opt/rustsale/rustsale-rul-worker)"
+            needed="$(objdump -p /opt/rustsale/rustsale-rul-worker | awk "/NEEDED/{print \$2}" || true)"
+            echo "worker NEEDED: ${needed:-<none>}"
+            if [ -z "$needed" ]; then
+              echo "worker is static (no NEEDED)"
+            else
+              # every shared lib the worker needs must belong to a package named in Depends (exact name match)
+              if ldd /opt/rustsale/rustsale-rul-worker | grep "not found"; then echo "worker has missing libs"; exit 1; fi
+              deps="$(dpkg-query -W -f="\${Depends}" rustsale | tr "," "\n" | tr "|" "\n" | sed "s/([^)]*)//g" | tr -d " ")"
+              for so in $(echo "$needed" | grep -v -E "^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux)"); do
+                path="$(ldconfig -p | awk -v s="$so" "\$1==s{print \$NF; exit}")"; pkg="$(dpkg -S "$path" "$(readlink -f "$path")" 2>/dev/null | head -n1 | cut -d: -f1)"
+                echo "$so -> $pkg"
+                [ -n "$pkg" ] || { echo "no owning package for $so"; exit 1; }
+                echo "$deps" | grep -qx -- "$pkg" || { echo "Depends lacks $pkg for $so"; exit 1; }
+              done
+            fi
             for f in $(dpkg -L rustsale | grep -E "/bin/[^/]+$"); do
               if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
             done
