@@ -58,6 +58,8 @@ anvien-launcher/logs/
 /app/shots/out
 /app/shots/_run.test.tsx
 /native/target/
+/native/.nsh/
+/.nsh-target/
 /bench/.nsh/
 
 # Linux packages built by packaging/linux/build.sh
