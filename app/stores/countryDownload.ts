@@ -13,7 +13,7 @@
  * Pure module (no "rustsale/native").
  */
 
-import { type FetchFn, NetError, guardedFetch } from "./netGuard";
+import { type FetchFn, type ResponseLike, NetError, guardedRequest } from "./netGuard";
 
 export const GEONAMES_HOST = "download.geonames.org";
 const DUMP_BASE = `https://${GEONAMES_HOST}/export/dump`;
@@ -50,23 +50,62 @@ function tooLarge(limit: number): NetError {
   return new NetError("invalid_request", `GeoNames archive exceeds the ${limit} byte limit`, "Tệp dữ liệu quá lớn nên không tải về.");
 }
 
-/** One archive, checked: HTTP 2xx, within `limit` (by header when sent, and by bytes), and a zip. */
-export async function downloadArchive(fetchFn: FetchFn, url: string, limit: number = MAX_ARCHIVE_BYTES): Promise<Uint8Array> {
-  const res = await guardedFetch(fetchFn, url, {
-    hosts: [GEONAMES_HOST],
-    headers: { Accept: "application/zip" },
-    timeoutMs: DOWNLOAD_TIMEOUT_MS,
-  });
-  if (!res.ok) {
-    const code = res.status === 404 ? "invalid_request" : "unavailable";
-    throw new NetError(code, `GeoNames download returned HTTP ${res.status}`, res.status === 404 ? "GeoNames không có dữ liệu cho quốc gia này." : "GeoNames tạm thời chưa phản hồi. Thử lại sau.");
+/**
+ * The body, at most `limit` bytes. With a stream (NSH's `fetch` gives one) the bytes are counted as
+ * they arrive and the read is cancelled the moment the count passes `limit`, so a reply with no
+ * `content-length` never fills memory (N2 of #224). A host with no stream falls back to
+ * `arrayBuffer()`, which reads everything first and is checked after.
+ */
+export async function readBodyBounded(res: ResponseLike, limit: number): Promise<Uint8Array> {
+  if (!res.body) {
+    const whole = new Uint8Array(await res.arrayBuffer());
+    if (whole.byteLength > limit) throw tooLarge(limit);
+    return whole;
   }
-  const declared = Number(res.headers?.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > limit) throw tooLarge(limit);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined);
+        throw tooLarge(limit);
+      }
+      chunks.push(value);
+    }
+  } catch (e) {
+    if (!(e instanceof NetError)) await reader.cancel().catch(() => undefined);
+    throw e;
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
+}
 
-  // A fetch reply is read whole before this length check; the header check above is what stops a huge body early.
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.byteLength > limit) throw tooLarge(limit);
+/** One archive, checked: HTTP 2xx, within `limit` (by header when sent, and by bytes as they arrive), and a zip. The timeout covers the body. */
+export async function downloadArchive(fetchFn: FetchFn, url: string, limit: number = MAX_ARCHIVE_BYTES, timeoutMs: number = DOWNLOAD_TIMEOUT_MS): Promise<Uint8Array> {
+  const bytes = await guardedRequest(
+    fetchFn,
+    url,
+    { hosts: [GEONAMES_HOST], headers: { Accept: "application/zip" }, timeoutMs },
+    async (res) => {
+      if (!res.ok) {
+        const code = res.status === 404 ? "invalid_request" : "unavailable";
+        throw new NetError(code, `GeoNames download returned HTTP ${res.status}`, res.status === 404 ? "GeoNames không có dữ liệu cho quốc gia này." : "GeoNames tạm thời chưa phản hồi. Thử lại sau.");
+      }
+      const declared = Number(res.headers?.get("content-length") ?? "");
+      if (Number.isFinite(declared) && declared > limit) throw tooLarge(limit);
+      return readBodyBounded(res, limit);
+    },
+  );
   // Zip local-file header "PK\x03\x04", or the empty-archive marker "PK\x05\x06": anything else is an error page.
   const zip = bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6));
   if (!zip) throw new NetError("unavailable", "GeoNames reply is not a zip archive", "GeoNames trả về dữ liệu không đúng định dạng. Thử lại sau.");

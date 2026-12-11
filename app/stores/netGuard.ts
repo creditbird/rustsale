@@ -16,6 +16,18 @@ export interface ResponseLike {
   text(): Promise<string>;
   arrayBuffer(): Promise<ArrayBuffer>;
   headers?: { get(name: string): string | null };
+  /** The body as it arrives (a standard `ReadableStream`), when the host gives one. */
+  body?: BodyStream | null;
+}
+
+/** The part of `ReadableStream<Uint8Array>` the app reads. */
+export interface BodyStream {
+  getReader(): BodyReader;
+}
+
+export interface BodyReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(reason?: unknown): Promise<void>;
 }
 
 export interface RequestInitLike {
@@ -99,28 +111,57 @@ export interface GuardOptions {
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
- * `fetch` through the allowlist: https only, listed host only, `redirect: "error"` (a redirect is
- * a failure, never a second request), timed out, and a thrown error carries no secret.
+ * `fetch` through the allowlist, with the reply read inside the same time limit (N3 of #224):
+ * https only, listed host only, `redirect: "error"` (a redirect is a failure, never a second
+ * request), and one timer that covers the request and `read(res)`, so a server that stalls in the
+ * middle of the body ends the call as well. The timer aborts the request and also rejects the call
+ * itself, so it holds even when a host ignores the abort signal. A thrown error carries no secret.
  */
-export async function guardedFetch(fetchFn: FetchFn, url: string, options: GuardOptions): Promise<ResponseLike> {
+export async function guardedRequest<T>(
+  fetchFn: FetchFn,
+  url: string,
+  options: GuardOptions,
+  read: (res: ResponseLike) => Promise<T>,
+): Promise<T> {
   assertAllowedUrl(url, options.hosts);
   const secrets = options.secrets ?? [];
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const init: RequestInitLike = { method: options.method ?? "GET", headers: options.headers, redirect: "error" };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const g = globalThis as { AbortController?: new () => { signal: unknown; abort(): void } };
-  if (typeof g.AbortController === "function" && typeof setTimeout === "function") {
-    const controller = new g.AbortController();
-    init.signal = controller.signal;
-    timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const controller = typeof g.AbortController === "function" ? new g.AbortController() : null;
+  if (controller) init.signal = controller.signal;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const work = (async () => read(await fetchFn(url, init)))();
+  const racers: Promise<T>[] = [work];
+  if (typeof setTimeout === "function") {
+    racers.push(
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller?.abort();
+          reject(new NetError("unavailable", `request timed out after ${timeoutMs} ms`, "Máy chủ phản hồi quá chậm. Thử lại sau."));
+        }, timeoutMs);
+      }),
+    );
   }
   try {
-    return await fetchFn(url, init);
+    return await Promise.race(racers);
   } catch (e) {
     if (e instanceof NetError) throw e;
+    if (timedOut) throw new NetError("unavailable", `request timed out after ${timeoutMs} ms`, "Máy chủ phản hồi quá chậm. Thử lại sau.");
     const detail = redact(e instanceof Error ? e.message : String(e), secrets);
     throw new NetError("unavailable", `request failed: ${detail}`, "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.");
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    // The loser may still reject later (an aborted read): that must not surface as an unhandled rejection.
+    work.catch(() => undefined);
   }
+}
+
+/** `guardedRequest` for a caller that only needs the reply head: the timer ends when headers arrive. */
+export function guardedFetch(fetchFn: FetchFn, url: string, options: GuardOptions): Promise<ResponseLike> {
+  return guardedRequest(fetchFn, url, options, async (res) => res);
 }
