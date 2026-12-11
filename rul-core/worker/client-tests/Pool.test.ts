@@ -206,6 +206,26 @@ describe("errors", () => {
     await p.close();
   });
 
+  test("a reply with neither ok nor err is BAD_REPLY", async () => {
+    const { p } = pool({ respond: (req) => (req.op === "odd" ? {} : { ok: null }) }, { readers: 0 });
+    expect(await rejection(p.call("odd"))).toMatchObject({ code: "BAD_REPLY", maybeRan: true });
+    expect(await p.call("fine")).toBe(null); // {"ok":null} is a real result
+    await p.close();
+  });
+
+  test("args JSON cannot encode and a bad timeoutMs are INVALID_CALL, nothing sent", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    await p.ready();
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(await rejection(p.call("leads.create", { n: 1n }))).toMatchObject({ code: "INVALID_CALL", maybeRan: false });
+    expect(await rejection(p.call("leads.create", cyclic))).toMatchObject({ code: "INVALID_CALL", maybeRan: false });
+    expect(await rejection(p.call("ping", {}, { timeoutMs: -1 }))).toMatchObject({ code: "INVALID_CALL" });
+    expect(await rejection(p.call("ping", {}, { timeoutMs: Number.NaN }))).toMatchObject({ code: "INVALID_CALL" });
+    expect(spawner.children[0].got.map((g) => g.op)).toEqual(["ping"]);
+    await p.close();
+  });
+
   test("replies matching no call are reported as stray, not delivered", async () => {
     const { p, spawner, events } = pool({}, { readers: 0 });
     await p.ready();
@@ -213,6 +233,40 @@ describe("errors", () => {
     spawner.children[0].emit("not json");
     expect(events.filter((e) => e.type === "stray").length).toBe(2);
     expect(await p.call("ping")).toBe("pong");
+    await p.close();
+  });
+});
+
+describe("read retries", () => {
+  test("reads in flight on a reader that crashes are retried on another worker", async () => {
+    const { p, spawner } = pool({ delayMs: 30 });
+    await p.ready();
+    const reads = Array.from({ length: 4 }, (_, i) => p.call<Echo>("leads.page", { i }));
+    await sleep(5);
+    p._kill("reader1");
+    const got = await Promise.all(reads);
+    expect(got.length).toBe(4);
+    expect(got.some((r) => r.worker === spawner.children[1].name)).toBe(false);
+    await p.close();
+  });
+
+  test("a caller-forced read of an unknown op is not retried after a crash", async () => {
+    const { p } = pool({ delayMs: 30 }, { readers: 1 });
+    await p.ready();
+    const c = rejection(p.call("custom.thing", {}, { lane: "read" }));
+    await sleep(5);
+    p._kill("reader1");
+    expect(await c).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    await p.close();
+  });
+
+  test("a shared lazy db.open keeps going for a caller with a longer deadline", async () => {
+    const { p } = pool({ delayMs: 40 }, { readers: 1 });
+    const db = await p.openDb("app.db");
+    const short = rejection(p.call("leads.page", { h: db.h }, { timeoutMs: 15 }));
+    const long = p.call<Echo>("leads.page", { h: db.h });
+    expect(await short).toMatchObject({ code: "TIMEOUT", maybeRan: false });
+    expect((await long).op).toBe("leads.page");
     await p.close();
   });
 });
@@ -257,6 +311,17 @@ describe("limits", () => {
     await Promise.all(calls);
     const sent = spawner.children[0].got.filter((g) => g.op === "leads.create").map((g) => g.args?.i);
     expect(sent).toEqual([0, 1, 2, 3]);
+    await p.close();
+  });
+
+  test("past maxQueuedBytes waiting for stdin is STDIN_FULL", async () => {
+    const { p } = pool({ quotaFails: 3 }, { readers: 0, maxQueued: 100, maxQueuedBytes: 2500 });
+    await p.ready();
+    const s = "a".repeat(1000); // ~1050-byte lines
+    const calls = [p.call("leads.create", { s }), p.call("leads.create", { s })];
+    expect(await rejection(p.call("leads.create", { s }))).toMatchObject({ code: "STDIN_FULL", maybeRan: false });
+    await Promise.all(calls);
+    expect(await p.call("leads.create", { s })).toBeTruthy(); // the bytes were released as lines went out
     await p.close();
   });
 });

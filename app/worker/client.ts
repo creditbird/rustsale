@@ -55,6 +55,8 @@ export interface WorkerProcessOptions {
   timeoutMs: number;
   maxRestarts: number;
   maxQueued: number;
+  /** UTF-8 bytes of the lines waiting for stdin, across calls. */
+  maxQueuedBytes: number;
   spawn: SpawnFn;
   onEvent?: (e: WorkerEvent) => void;
 }
@@ -69,6 +71,7 @@ export interface SendOptions {
 interface Entry {
   id: number;
   line: string;
+  bytes: number;
   generation: number | undefined;
   /** 0 = no timeout. */
   timeoutMs: number;
@@ -98,6 +101,7 @@ export class WorkerProcess {
   private readonly inflight = new Map<number, Entry>();
   /** Calls not written yet, in order. */
   private readonly queue: Entry[] = [];
+  private queueBytes = 0;
   /** Ids given up on (timeout, cancel) whose late reply is dropped quietly. Cleared per process. */
   private readonly abandoned = new Set<number>();
   /** Restarts in a row without a good reply. */
@@ -111,6 +115,7 @@ export class WorkerProcess {
   private deadReason: string | null = null;
   private deadCode: "WORKER_DEAD" | "SPAWN_FAILED" = "WORKER_DEAD";
   private closeWaiters: (() => void)[] = [];
+  private closeKillTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(name: string, opts: WorkerProcessOptions) {
     this.name = name;
@@ -146,8 +151,17 @@ export class WorkerProcess {
     return new Promise<T>((resolve, reject) => {
       if (this.closed) return reject(new WorkerError("WORKER_CLOSED", "worker client closed", false));
       if (this.deadReason !== null) return reject(new WorkerError(this.deadCode, this.deadReason, false));
+      const timeoutMs = opts.timeoutMs ?? this.o.timeoutMs;
+      if (!(timeoutMs >= 0)) {
+        return reject(new WorkerError("INVALID_CALL", `timeoutMs must be >= 0, got ${String(timeoutMs)}`, false));
+      }
       const id = this.nextId++;
-      const line = JSON.stringify(args === undefined ? { id, op } : { id, op, args }) + "\n";
+      let line: string;
+      try {
+        line = JSON.stringify(args === undefined ? { id, op } : { id, op, args }) + "\n";
+      } catch (err) {
+        return reject(new WorkerError("INVALID_CALL", `args cannot be sent as JSON: ${String(err)}`, false));
+      }
       const bytes = utf8Length(line);
       if (bytes > MAX_REQUEST_BYTES) {
         return reject(
@@ -157,10 +171,14 @@ export class WorkerProcess {
       if (this.queue.length >= this.o.maxQueued) {
         return reject(new WorkerError("STDIN_FULL", `${this.queue.length} calls already wait for stdin`, false));
       }
+      if (this.queue.length > 0 && this.queueBytes + bytes > this.o.maxQueuedBytes) {
+        return reject(new WorkerError("STDIN_FULL", `${this.queueBytes} bytes already wait for stdin`, false));
+      }
       if (opts.signal?.aborted) return reject(new WorkerError("CANCELLED", "call cancelled", false));
       const e: Entry = {
         id,
         line,
+        bytes,
         generation: opts.generation,
         timeoutMs: 0,
         sent: false,
@@ -170,7 +188,6 @@ export class WorkerProcess {
         timer: null,
         unlisten: null,
       };
-      const timeoutMs = opts.timeoutMs ?? this.o.timeoutMs;
       if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
         e.timeoutMs = timeoutMs;
         e.timer = setTimeout(() => this.onTimeout(e, timeoutMs), timeoutMs);
@@ -182,6 +199,7 @@ export class WorkerProcess {
         e.unlisten = () => signal.removeEventListener?.("abort", onAbort);
       }
       this.queue.push(e);
+      this.queueBytes += bytes;
       this.flush();
     });
   }
@@ -195,7 +213,7 @@ export class WorkerProcess {
   close(): Promise<void> {
     this.closed = true;
     this.clearTimers();
-    for (const e of this.queue.splice(0)) this.finish(e, new WorkerError("WORKER_CLOSED", "worker client closed", false));
+    for (const e of this.dequeueAll()) this.finish(e, new WorkerError("WORKER_CLOSED", "worker client closed", false));
     const child = this.child;
     if (child === null) return Promise.resolve();
     return new Promise<void>((resolve) => {
@@ -205,7 +223,8 @@ export class WorkerProcess {
       } catch {
         child.kill();
       }
-      setTimeout(() => {
+      this.closeKillTimer = setTimeout(() => {
+        this.closeKillTimer = null;
         if (this.child === child) child.kill();
       }, CLOSE_GRACE_MS);
     });
@@ -238,7 +257,7 @@ export class WorkerProcess {
     while (this.queue.length > 0) {
       const e = this.queue[0];
       if (e.generation !== undefined && e.generation !== this.gen) {
-        this.queue.shift();
+        this.dequeue(0);
         this.finish(e, new WorkerError("WORKER_EXITED", "worker restarted before the call was sent", false));
         continue;
       }
@@ -265,7 +284,7 @@ export class WorkerProcess {
         return;
       }
       this.retryDelay = RETRY_MIN_MS;
-      this.queue.shift();
+      this.dequeue(0);
       if (this.inflight.size === 0) this.progressAt = now();
       e.sent = true;
       this.inflight.set(e.id, e);
@@ -274,6 +293,21 @@ export class WorkerProcess {
 
   private onLine(child: ChildLike, line: string): void {
     if (child !== this.child) return;
+    if (overBytes(line, MAX_REPLY_BYTES)) {
+      // Do not parse it: only its id is needed, and the worker writes the id first.
+      const m = /^\{"id":(\d{1,15})[,}]/.exec(line.slice(0, 32));
+      const big = m === null ? undefined : this.inflight.get(Number(m[1]));
+      if (big === undefined) {
+        if (m !== null && this.abandoned.delete(Number(m[1]))) this.progressAt = now();
+        else this.stray(line);
+        return;
+      }
+      this.inflight.delete(big.id);
+      this.failures = 0;
+      this.progressAt = now();
+      this.finish(big, new WorkerError("REPLY_TOO_LARGE", `reply is over ${MAX_REPLY_BYTES} bytes`, true));
+      return;
+    }
     let msg: { id?: unknown; ok?: unknown; err?: unknown };
     try {
       msg = JSON.parse(line) as typeof msg;
@@ -284,15 +318,18 @@ export class WorkerProcess {
     const id = typeof msg?.id === "number" ? msg.id : null;
     const e = id === null ? undefined : this.inflight.get(id);
     if (e === undefined) {
-      if (id !== null && this.abandoned.delete(id)) return;
+      if (id !== null && this.abandoned.delete(id)) {
+        this.progressAt = now(); // a late reply still shows the worker is moving
+        return;
+      }
       this.stray(line);
       return;
     }
     this.inflight.delete(e.id);
     this.failures = 0;
     this.progressAt = now();
-    if (overBytes(line, MAX_REPLY_BYTES)) {
-      this.finish(e, new WorkerError("REPLY_TOO_LARGE", `reply is over ${MAX_REPLY_BYTES} bytes`, true));
+    if (msg.err === undefined && !("ok" in msg)) {
+      this.finish(e, new WorkerError("BAD_REPLY", "reply has neither ok nor err", true));
     } else if (msg.err === undefined) {
       this.finish(e, null, msg.ok);
     } else if (typeof msg.err === "string") {
@@ -320,6 +357,8 @@ export class WorkerProcess {
     }
     this.o.onEvent?.({ type: "exit", worker: this.name, code: info.code, signal: info.signal, rejected: sent.length });
     if (this.closed) {
+      if (this.closeKillTimer !== null) clearTimeout(this.closeKillTimer);
+      this.closeKillTimer = null;
       for (const w of this.closeWaiters.splice(0)) w();
       return;
     }
@@ -331,7 +370,7 @@ export class WorkerProcess {
     if (this.failures >= this.o.maxRestarts) {
       this.deadReason = `${this.name}: ${reason}; gave up after ${this.failures} restarts`;
       this.deadCode = spawnFailed ? "SPAWN_FAILED" : "WORKER_DEAD";
-      for (const e of this.queue.splice(0)) this.finish(e, new WorkerError(this.deadCode, this.deadReason, false));
+      for (const e of this.dequeueAll()) this.finish(e, new WorkerError(this.deadCode, this.deadReason, false));
       this.o.onEvent?.({ type: "dead", worker: this.name, reason: this.deadReason });
       return;
     }
@@ -376,7 +415,7 @@ export class WorkerProcess {
       this.abandoned.add(e.id);
     } else {
       const i = this.queue.indexOf(e);
-      if (i >= 0) this.queue.splice(i, 1);
+      if (i >= 0) this.dequeue(i);
     }
     this.finish(e, err);
   }
@@ -390,6 +429,16 @@ export class WorkerProcess {
     e.unlisten = null;
     if (err === null) e.resolve(value);
     else e.reject(err);
+  }
+
+  private dequeue(i: number): void {
+    const [e] = this.queue.splice(i, 1);
+    if (e !== undefined) this.queueBytes -= e.bytes;
+  }
+
+  private dequeueAll(): Entry[] {
+    this.queueBytes = 0;
+    return this.queue.splice(0);
   }
 
   private stray(line: string): void {

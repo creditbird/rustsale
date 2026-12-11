@@ -6,6 +6,10 @@
  * Database handles are per process, so callers get a logical handle (`DbRef.h`) that the pool maps to each
  * worker's own handle, reopening it lazily after a restart.
  *
+ * A worker that uses up `maxRestarts` is dead for the pool's lifetime (a `dead` event). Reads then go to the
+ * remaining workers; a dead writer is not revived, so writes fail with WORKER_DEAD / SPAWN_FAILED until the app
+ * closes the pool and starts a new one (`stopWorkerCore()` then `startWorkerCore()`).
+ *
  * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
  */
 import {
@@ -61,6 +65,8 @@ export interface PoolOptions {
   maxRestarts?: number;
   /** Calls per worker that may wait while its stdin is full. Default 1024. */
   maxQueued?: number;
+  /** Bytes of request lines per worker that may wait while its stdin is full. Default 16 MiB. */
+  maxQueuedBytes?: number;
   /** Tests only: a fake child process. */
   spawn?: SpawnFn;
   onEvent?: (e: PoolEvent) => void;
@@ -100,6 +106,24 @@ function now(): number {
   return Date.now();
 }
 
+/** `p`, or TIMEOUT (maybeRan false: the caller's own op was not sent yet) after `ms`. 0 = no limit. */
+function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  if (!(ms > 0) || !Number.isFinite(ms)) return p;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new WorkerError("TIMEOUT", `no reply in ${ms} ms`, false)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class WorkerPool {
   private readonly writer: WorkerProcess;
   private readonly readerList: WorkerProcess[];
@@ -117,6 +141,7 @@ export class WorkerPool {
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxRestarts: opts.maxRestarts ?? 3,
       maxQueued: opts.maxQueued ?? 1024,
+      maxQueuedBytes: opts.maxQueuedBytes ?? 16 * 1024 * 1024,
       spawn: opts.spawn ?? defaultSpawn,
       onEvent: opts.onEvent,
     };
@@ -146,7 +171,13 @@ export class WorkerPool {
       logical = args.h;
     }
     const lane = opts.lane ?? laneOf(op);
+    // A listed read can run twice safely, so it is retried even after it reached a worker that then crashed.
+    // Not when the caller forces lane "read" on an op the pool does not know.
+    const idempotent = opts.lane === undefined && lane === "read";
     const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
+    if (!(timeoutMs >= 0)) {
+      throw new WorkerError("INVALID_CALL", `timeoutMs must be >= 0, got ${String(timeoutMs)}`, false);
+    }
     const deadline = timeoutMs > 0 ? now() + timeoutMs : Infinity;
     let last: WorkerError | null = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -157,7 +188,7 @@ export class WorkerPool {
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
-        const h = await this.handleOn(w, logical, generation, left).catch((err: unknown) => {
+        const h = await withDeadline(this.handleOn(w, logical, generation), left).catch((err: unknown) => {
           // The caller's op was never sent, whatever happened to the db.open in front of it.
           throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
         });
@@ -166,7 +197,8 @@ export class WorkerPool {
         const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
         return await w.call<T>(op, { ...args, h }, { timeoutMs: rest, signal: opts.signal, generation });
       } catch (err) {
-        if (!(err instanceof WorkerError) || err.maybeRan || !this.retryable(err, lane)) throw err;
+        if (!(err instanceof WorkerError) || !this.retryable(err, lane)) throw err;
+        if (err.maybeRan && !(idempotent && err.code === "WORKER_EXITED")) throw err;
         last = err;
       }
     }
@@ -182,7 +214,7 @@ export class WorkerPool {
       let last: unknown = null;
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         try {
-          await this.handleOn(this.writer, h, this.writer.generation, this.timeoutMs);
+          await withDeadline(this.handleOn(this.writer, h, this.writer.generation), this.timeoutMs);
           return { h, path };
         } catch (err) {
           last = err;
@@ -280,9 +312,10 @@ export class WorkerPool {
 
   /**
    * This worker's handle for logical `h`, opening it on this process generation if needed. The open is shared by
-   * every caller on that generation, so it takes no caller's signal.
+   * every caller on that generation, so it takes no caller's signal or deadline: it runs under the pool's default
+   * timeout, and each caller waits for it only up to its own deadline (`withDeadline`).
    */
-  private handleOn(w: WorkerProcess, logical: number, generation: number, timeoutMs: number): Promise<number> {
+  private handleOn(w: WorkerProcess, logical: number, generation: number): Promise<number> {
     const m = this.handles.get(w);
     const path = this.dbs.get(logical);
     if (m === undefined || path === undefined) {
@@ -292,7 +325,7 @@ export class WorkerPool {
     if (have !== undefined && have.generation === generation) return have.h;
     const mode = w === this.writer ? "rw" : "ro";
     const h = w
-      .call<{ h: number }>("db.open", { path, mode }, { timeoutMs, generation })
+      .call<{ h: number }>("db.open", { path, mode }, { timeoutMs: this.timeoutMs, generation })
       .then((r) => {
         if (typeof r?.h !== "number") throw new WorkerError("APP_ERROR", "db.open returned no handle", true);
         return r.h;

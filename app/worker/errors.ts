@@ -24,11 +24,16 @@ export type WorkerFailure =
   | "REQUEST_TOO_LARGE"
   /** A reply line was over `MAX_REPLY_BYTES` (protocol violation; the worker should send -102). */
   | "REPLY_TOO_LARGE"
-  /** The backpressure queue of the worker is full (`maxQueued`); retry later. */
+  /** A reply line with the call's id but neither `ok` nor `err` (protocol violation). */
+  | "BAD_REPLY"
+  /** The backpressure queue of the worker is full (`maxQueued` calls or `maxQueuedBytes`); retry later. */
   | "STDIN_FULL"
   | "TIMEOUT"
   | "CANCELLED"
-  /** Client misuse: an unknown db handle, or `db.open` / `db.close` sent through `call()`. */
+  /**
+   * Client misuse: an unknown db handle, `db.open` / `db.close` sent through `call()`, args JSON cannot encode
+   * (BigInt, a cycle), or a negative / NaN `timeoutMs`.
+   */
   | "INVALID_CALL";
 
 export class WorkerError extends Error {
