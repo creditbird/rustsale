@@ -54,6 +54,7 @@
    - Reference Desktop Host & `abi_bridge`: `/home/arch/Project/rul/examples/desktop_host/`
 5. **ABI contract, bridge and build:** [`rul-core-abi.md`](rul-core-abi.md) (header `rul-core/abi/rustsale_core.h`, `native/abi_bridge`, `scripts/v4/build-rul-core.sh`).
 6. **AI Rule plugins (#134):** `rul-core/src/ai_rules.rls` ports the v3 intent heuristics and reply policy gate to a hot-compiled `CAP_NONE` plugin (in-process assemble + verify + AOT, p50/p99 < 1 ms). ABI, record layout, trap table and parity scope: [`AI_RULE_PLUGINS.md`](AI_RULE_PLUGINS.md).
+7. **CI gates & shared local build cache (#156):** [`ci-gates.md`](ci-gates.md) (`.github/workflows/nsh-v3-gates.yml`, `scripts/v4/ci-rust-mtimes.py`, `scripts/v4/cargo-env.sh`).
 
 ## 3. Phased Strangler-Fig Migration Plan
 
