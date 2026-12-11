@@ -50,6 +50,22 @@ The app talks to every backend part through a child process and newline-delimite
 2. **Process boundary.** Synchronous commands (CRUD, search, filter, `CAP_NONE` AI rules) are worker requests. Long-lived connections (Zalo WebSocket, WhatsApp, scraper jobs, campaign senders) live in the engine sidecar and report through `{"event": …}` lines.
 3. **Crash isolation.** A worker or sidecar that exits or traps returns `WORKER_EXITED` to pending calls; the client restarts it. A write rejected with `WORKER_EXITED` may have committed, which is why writes need idempotency keys (P2-6).
 
+## 3a. Performance rules for the worker boundary (mandatory)
+
+Every call to the worker or a sidecar is a process round trip (~5 ms from TSX in spike #157), so these rules hold for every PR:
+
+1. **Large data goes by file path, never inline.** Images, attachments, CSV/xlsx export and import, media previews and any payload that can grow past a few KiB are written to a file in the app data/spool directory, and the NDJSON message carries only the path. No base64 of binary data in NDJSON requests or replies. (Hard limits: request ≤ 512 KiB, reply ≤ 1,000,000 B.)
+2. **No N calls per render.** A screen or component must not call the worker once per row, item or field while rendering. Fetch what the screen needs with one call (or a fixed small number of calls) per render or user action.
+3. **Use batched ops.** When the UI needs data for many ids (labels, counts, avatars, last message of each conversation), add or use a batched op that takes the list of ids and returns all results in one reply, with a cursor if the result can be large.
+4. **Lists use cursors.** Every list op is paged; the client never asks for "all rows".
+
+Performance gate (Alice QA, Toro supports, same dataset of ~10k conversations, v3 in-process vs v4 worker):
+
+| Measure | Pass when |
+| --- | --- |
+| p50 / p99 of: conversation list, open one conversation, search, save a lead | p99 < 50 ms for each op |
+| Cold start: app launch until the conversation list is visible | not more than 300 ms slower than v3 |
+
 ## 4. Migration path
 
 | Step | What | Issues |
