@@ -12,7 +12,7 @@ import {
 } from "./stores/licenseFormat";
 
 const dir = `/tmp/rustsale-v3-ui-license-${Date.now()}`;
-const BASE_URL = "https://license.example.test";
+const BASE_URL = "https://license-test.supabase.co";
 const TEST_STORAGE: Record<string, string> = {
   rustsale_supabase_url: BASE_URL,
   rustsale_supabase_anon_key: "test-anon-key",
