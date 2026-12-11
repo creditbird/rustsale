@@ -1109,6 +1109,59 @@ impl Fb<'_> {
         })
     }
 
+    /// An unbounded loop (`Loop proof=0`); the module needs `cap DIVERGE`. Leave it with
+    /// [`Fb::break_if`] / [`Fb::break_`].
+    ///
+    /// # Errors
+    /// Propagates errors from the body.
+    pub fn forever(
+        &mut self,
+        body: impl FnOnce(&mut Self, Lp) -> Result<(), IrError>,
+    ) -> Result<(), IrError> {
+        self.node("Block i64x1 a=0 b=0");
+        self.scopes.push(Scope::Block);
+        let lp = Lp(self.scopes.len() - 1);
+        self.node("Loop i64x1 proof=0 a=0 b=0");
+        self.scopes.push(Scope::Loop);
+        body(self, lp)?;
+        self.node("Br i64x1 a=0 b=0");
+        self.scopes.pop();
+        self.node("End i64x1 a=0 b=0");
+        self.scopes.pop();
+        self.node("End i64x1 a=0 b=0");
+        Ok(())
+    }
+
+    /// `SysRead(fd, slot[off..off+len))` -> bytes read, 0 at EOF, < 0 on error (`cap STDIO`).
+    pub fn sys_read(&mut self, fd: V, slot: u8, off: V, len: V) -> V {
+        self.slots.insert(slot);
+        let s = format!(
+            "SysRead i64x1 a={} b={slot} c={} d={}",
+            self.r(fd),
+            self.r(off),
+            self.r(len)
+        );
+        V(self.node(&s))
+    }
+
+    /// `SysWrite(fd, slot[off..off+len))` -> bytes written, < 0 on error (`cap STDIO`).
+    pub fn sys_write(&mut self, fd: V, slot: u8, off: V, len: V) -> V {
+        self.slots.insert(slot);
+        let s = format!(
+            "SysWrite i64x1 a={} b={slot} c={} d={}",
+            self.r(fd),
+            self.r(off),
+            self.r(len)
+        );
+        V(self.node(&s))
+    }
+
+    /// `SysExit(code)`: ends the process (`cap STDIO`).
+    pub fn sys_exit(&mut self, code: V) {
+        let s = format!("SysExit i64x1 a={} b=0", self.r(code));
+        self.node(&s);
+    }
+
     /// Emits a raw comment line into the body.
     pub fn note(&mut self, text: &str) {
         self.lines.push(format!("# {text}"));

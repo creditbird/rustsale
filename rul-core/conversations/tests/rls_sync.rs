@@ -47,3 +47,20 @@ fn committed_db_rls_matches_generator() -> Result<(), Box<dyn std::error::Error>
     );
     Ok(())
 }
+
+#[test]
+fn committed_worker_rls_matches_generator() -> Result<(), Box<dyn std::error::Error>> {
+    use rustsale_rul_conversations::worker;
+    let rendered = worker::module()?.render()?;
+    let committed = std::fs::read_to_string(repo_root().join(worker::RLS_PATH))?;
+    assert!(
+        committed == rendered,
+        "{} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-worker`",
+        worker::RLS_PATH
+    );
+    assert!(
+        rendered.contains("cap STDIO|DIVERGE|FFI"),
+        "worker module must declare `cap STDIO|DIVERGE|FFI`"
+    );
+    Ok(())
+}
