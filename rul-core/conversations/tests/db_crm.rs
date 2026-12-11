@@ -422,7 +422,8 @@ fn activities_add_list_recent_and_delete_lead() -> Res<()> {
         e.call(json!({"op":"leads.get","id":a}))?
             .get("err")
             .and_then(Value::as_str),
-        Some(format!("lead {a} not found").as_str())
+        Some("Database query error: Query returned no rows"),
+        "leads.get keeps the v3 message for a missing lead"
     );
     Ok(())
 }
@@ -519,13 +520,6 @@ fn outreach_channels_and_filters() -> Res<()> {
     assert_eq!(ids_of(json!({"excludedLeadIds":[l3]}))?, vec![l1]);
     assert_eq!(ids_of(json!({"beforeId":l3}))?, vec![l1]);
     assert_eq!(ids_of(json!({"limit":1}))?, vec![l3]);
-    // Verified zalo needs has_zalo = 1; unreached excludes zalo_reached = 1.
-    assert!(ids_of(json!({"filterVerifiedZalo":true}))?.is_empty());
-    e.sql(&format!(
-        "UPDATE leads SET has_zalo = 1, zalo_reached = 1 WHERE id = {l1};"
-    ))?;
-    assert_eq!(ids_of(json!({"filterVerifiedZalo":true}))?, vec![l1]);
-    assert_eq!(ids_of(json!({"filterUnreached":true}))?, vec![l3]);
     // Category.
     let c = e.call(json!({"op":"categories.create","name":"VIP"}))?;
     let c = c.get("ok").and_then(Value::as_i64).ok_or("cat")?;
@@ -564,6 +558,42 @@ fn outreach_channels_and_filters() -> Res<()> {
 }
 
 #[test]
+fn outreach_verified_and_unreached_filters() -> Res<()> {
+    let (e, [l1, _l2, l3, _l4]) = outreach_env("outreach-verified")?;
+    // Seeded before the first outreach read: no stale snapshot can be involved.
+    e.sql(&format!(
+        "UPDATE leads SET has_zalo = 1, zalo_reached = 1 WHERE id = {l1};"
+    ))?;
+    let ids_of = |req: Value| -> Res<Vec<i64>> {
+        ids(
+            &e.call(merge(json!({"op":"leadsMore.outreachIds"}), &req))?,
+            "/ok",
+        )
+    };
+    assert_eq!(ids_of(json!({"filterVerifiedZalo":true}))?, vec![l1]);
+    assert_eq!(ids_of(json!({"filterUnreached":true}))?, vec![l3]);
+    assert_eq!(ids_of(json!({"filterVerifiedZalo":false}))?, vec![l3, l1]);
+    Ok(())
+}
+
+#[test]
+fn reads_see_writes_of_other_connections() -> Res<()> {
+    let (e, [l1, _l2, l3, _l4]) = outreach_env("outreach-fresh")?;
+    let ids_of = |req: Value| -> Res<Vec<i64>> {
+        ids(
+            &e.call(merge(json!({"op":"leadsMore.outreachIds"}), &req))?,
+            "/ok",
+        )
+    };
+    assert_eq!(ids_of(json!({}))?, vec![l3, l1]);
+    assert!(ids_of(json!({"filterVerifiedZalo":true}))?.is_empty());
+    e.sql(&format!("UPDATE leads SET has_zalo = 1 WHERE id = {l1};"))?;
+    // A finished read must not pin a WAL snapshot of the connection.
+    assert_eq!(ids_of(json!({"filterVerifiedZalo":true}))?, vec![l1]);
+    Ok(())
+}
+
+#[test]
 fn outreach_segmentation_uses_the_history_tables() -> Res<()> {
     let (e, [l1, l2, l3, _l4]) = outreach_env("outreach-seg")?;
     let ids_of = |req: Value| -> Res<Vec<i64>> {
@@ -574,7 +604,13 @@ fn outreach_segmentation_uses_the_history_tables() -> Res<()> {
     };
     // Zalo history: l1 delivered (template 7), l3 failed last.
     e.sql(&format!(
-        "INSERT INTO outreach_history (lead_id, template_id, status, sent_at, session_imei) VALUES \
+        "INSERT INTO outreach_templates (id, name, content, created_at) VALUES \
+         (7, 't', 'c', '2026-01-01T00:00:00Z'); \
+         INSERT INTO email_templates (id, name, subject, content, created_at) VALUES \
+         (9, 't', 's', 'c', '2026-01-01T00:00:00Z'); \
+         INSERT INTO smtp_servers (id, name, host, port, username, password, from_email, from_name, security, created_at) VALUES \
+         (1, 's', 'h', 25, 'u', 'p', 'f@x.vn', 'f', 'none', '2026-01-01T00:00:00Z'); \
+         INSERT INTO outreach_history (lead_id, template_id, status, sent_at, session_imei) VALUES \
          ({l1}, 7, 'SUCCESS', '2026-01-01T00:00:00Z', 'i'), \
          ({l3}, 7, 'SUCCESS', '2026-01-01T00:00:00Z', 'i'), \
          ({l3}, 7, 'FAILED', '2026-01-02T00:00:00Z', 'i'); \
