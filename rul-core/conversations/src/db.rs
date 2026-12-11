@@ -2296,6 +2296,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
     let mut more = crm::define(m, d)?;
     ops.append(&mut more);
+    // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
+    let mut conv_ops = conv::define(m, d)?;
+    ops.append(&mut conv_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2311,6 +2314,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     Ok(ops)
 }
 
+mod conv;
 mod crm;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
