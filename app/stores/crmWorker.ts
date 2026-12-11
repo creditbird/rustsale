@@ -2,7 +2,7 @@
  * RS-V4 P2 W1-tsx (#171): the TSX side of the CRM core (leads, activities, deals, categories) on worker ops.
  *
  * Screens call `Leads.*`, `LeadsMore.*`, `Deals.*` and `Categories.*` through `coreBridge.ts`. This file answers the
- * W1 commands by calling the worker ops of #170 (`docs/v4/rul-core-db.md` §6, `docs/v4/WORKER_PROTOCOL.md` §3).
+ * W1 commands by calling the worker ops of #170 (`docs/v4/rul-core-db.md` §7, `docs/v4/WORKER_PROTOCOL.md` §3).
  * Writes and single reads keep the legacy positional arguments and answers. Lists do not: they are cursor pages
  * (`*Page`, one call per page, never "all rows"), as the worker-boundary rules of ARCHITECTURE.md §3a require.
  *
