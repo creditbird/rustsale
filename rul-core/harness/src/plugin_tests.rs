@@ -226,3 +226,26 @@ fn default_load_is_memfd_backed() {
         .unwrap();
     assert_eq!(rules.backing(), ImageBacking::Memfd);
 }
+
+/// #149: `F_GET_SEALS` regression for the memfd load path. Every image loaded the default way
+/// sits in a memfd that still carries all four seals while it is loaded and called; the
+/// private-directory fallback has no memfd.
+#[test]
+fn memfd_loaded_images_stay_sealed() {
+    use abi_bridge::plugin::stage::IMAGE_SEALS;
+    let compiled = compile_ai_rule_plugin(crate::AI_RULES_RLS).unwrap();
+    let rules = compiled.load().unwrap();
+    assert_eq!(rules.backing(), ImageBacking::Memfd);
+    assert_eq!(rules.memfd_seals().unwrap().unwrap(), IMAGE_SEALS);
+    assert!(rules
+        .classify_intent(b"gia bao nhieu")
+        .unwrap()
+        .ok_bits()
+        .is_ok());
+    assert_eq!(rules.memfd_seals().unwrap().unwrap(), IMAGE_SEALS);
+    let fallback = compiled
+        .load_from_private_dir(&std::env::temp_dir())
+        .unwrap();
+    assert_eq!(fallback.backing(), ImageBacking::PrivateDir);
+    assert!(fallback.memfd_seals().is_none());
+}
