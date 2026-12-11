@@ -2,8 +2,9 @@
 //!
 //! Normalisation (the only deviations from the legacy schema, all from the #133 `search_key`
 //! ruling): the five key columns appended to `leads` (`name_key`, `company_key`, `status_key`,
-//! `owner_key`, `search_key`) and the index `idx_leads_name_key` are removed from the Rul answer
-//! before it is compared; `indexCount` is reduced by that one index. Pragmas come from `db.info`
+//! `owner_key`, `search_key`) and the Rul-only indexes (`idx_leads_name_key`, and the F1 sort indexes
+//! `idx_leads_sort_*`) are removed from the Rul answer before it is compared; `indexCount` is reduced
+//! by those indexes. Pragmas come from `db.info`
 //! and `unicode_lower` is replaced by `util.lower` (same sample, same expected value).
 
 use crate::crm_backend::CrmBackend;
@@ -23,6 +24,8 @@ const KEY_COLUMNS: [&str; 5] = [
     "search_key",
 ];
 const KEY_INDEX: &str = "idx_leads_name_key";
+/// Prefix of the RS-V4 F1 sort indexes on `leads` (`db::SORT_INDEXES`).
+const SORT_INDEX_PREFIX: &str = "idx_leads_sort_";
 
 fn core(msg: impl std::fmt::Display) -> FixtureError {
     FixtureError::Core(msg.to_string())
@@ -44,7 +47,7 @@ fn pragmas(db: &RulDb) -> Result<Value, FixtureError> {
 fn objects(conn: &Connection, kind: &str) -> Result<Vec<String>, FixtureError> {
     let mut names = list_schema_objects(conn, kind)?;
     if kind == "index" {
-        names.retain(|n| n != KEY_INDEX);
+        names.retain(|n| n != KEY_INDEX && !n.starts_with(SORT_INDEX_PREFIX));
     }
     Ok(names)
 }
