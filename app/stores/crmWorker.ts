@@ -1,10 +1,10 @@
 /**
  * RS-V4 P2 W1-tsx (#171): the TSX side of the CRM core (leads, activities, deals, categories) on worker ops.
  *
- * Screens keep calling `Leads.*`, `LeadsMore.*`, `Deals.*` and `Categories.*` through `coreBridge.ts`. This file
- * answers those 25 active commands of wave W1 by calling the worker ops of #170 (`docs/v4/rul-core-db.md` §1,
- * `docs/v4/WORKER_PROTOCOL.md` §3). Each handler takes the legacy positional arguments and returns the legacy answer,
- * so no screen changes behaviour.
+ * Screens call `Leads.*`, `LeadsMore.*`, `Deals.*` and `Categories.*` through `coreBridge.ts`. This file answers the
+ * W1 commands by calling the worker ops of #170 (`docs/v4/rul-core-db.md` §6, `docs/v4/WORKER_PROTOCOL.md` §3).
+ * Writes and single reads keep the legacy positional arguments and answers. Lists do not: they are cursor pages
+ * (`*Page`, one call per page, never "all rows"), as the worker-boundary rules of ARCHITECTURE.md §3a require.
  *
  * Pure TSX: the worker is an injected `CrmWorker` (the pool client of #166 satisfies it, a fake in tests), so this
  * file imports nothing native and tests without a core.
@@ -21,11 +21,18 @@ export interface CrmWorker {
 /** One handler: the legacy positional arguments in, the legacy answer out (same type as `RulHandler`). */
 export type CrmHandler = (args: unknown[]) => Promise<unknown>;
 
-/** Rows per worker call when a legacy command returned everything. A reply is capped at 1 MB (protocol §1). */
-export const PAGE = 200;
+/** Rows per page when the screen does not say. */
+export const DEFAULT_PAGE = 50;
+/** Most rows one page may ask for. A reply is capped at 1 MB (protocol §1); 200 lead rows stay far below it. */
+export const MAX_PAGE = 200;
+/** Lead ids are plain numbers, so a page of them is small (1,000 ids is about 8 KB). */
+export const MAX_ID_PAGE = 1000;
 
-/** A page loop that never ends would hang a screen; 5,000 pages of 200 is 1,000,000 rows. */
-const MAX_PAGES = 5000;
+/** One page of a list: the rows and the cursor of the next page, or `null` when there is no more. */
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: number | null;
+}
 
 type Row = { id?: unknown };
 
@@ -45,88 +52,88 @@ function idOf(row: unknown): number | null {
   return typeof id === "number" && Number.isFinite(id) ? id : null;
 }
 
+/** A page size the worker accepts: a whole number from 1 to `max`, `DEFAULT_PAGE` when the caller passed none. */
+export function pageSize(limit: unknown, max: number = MAX_PAGE): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return Math.min(DEFAULT_PAGE, max);
+  return Math.min(Math.max(Math.trunc(limit), 1), max);
+}
+
+/** A cursor the caller passed back: a number, or nothing for the first page. */
+function cursorOf(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
 /**
- * Reads every row of a paged op, as the legacy command returned them: follows `afterId` (or `beforeId` for ops that
- * page from the newest) until a page is shorter than `PAGE`. Fails if a page does not move the cursor.
+ * Asks the worker for ONE page of a list op and returns it with the next cursor. The cursor is the last row's id
+ * when the page is full (`afterId` ops page upward by id, `beforeId` ops page down from the newest); a short page is
+ * the last one. Never loops: the screen asks for the next page when the user scrolls or presses "more".
  */
-export async function drain(
+export async function fetchPage(
   worker: CrmWorker,
   op: string,
   args: Record<string, unknown>,
-  cursor: "afterId" | "beforeId" = "afterId",
-): Promise<unknown[]> {
-  const all: unknown[] = [];
-  let next: number | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const reply = await worker.call(op, compact({ ...args, limit: PAGE, [cursor]: next }));
-    if (!Array.isArray(reply)) throw new Error(`${op} answered ${typeof reply}, expected a list`);
-    all.push(...reply);
-    if (reply.length < PAGE) return all;
-    const last = idOf(reply[reply.length - 1]);
-    if (last === null || last === next) throw new Error(`${op} page ${page} did not move ${cursor}`);
-    next = last;
-  }
-  throw new Error(`${op} did not end after ${MAX_PAGES} pages`);
-}
-
-/** Lead ids come back as plain numbers (`outreachIds`), so its cursor is the id itself. */
-async function drainIds(worker: CrmWorker, op: string, args: Record<string, unknown>): Promise<unknown[]> {
-  const all: unknown[] = [];
-  let next: number | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const reply = await worker.call(op, compact({ ...args, limit: PAGE, beforeId: next }));
-    if (!Array.isArray(reply)) throw new Error(`${op} answered ${typeof reply}, expected a list`);
-    all.push(...reply);
-    if (reply.length < PAGE) return all;
-    const last = reply[reply.length - 1];
-    if (typeof last !== "number" || last === next) throw new Error(`${op} page ${page} did not move beforeId`);
-    next = last;
-  }
-  throw new Error(`${op} did not end after ${MAX_PAGES} pages`);
+  opts: { cursorKey: "afterId" | "beforeId"; cursor?: unknown; limit?: unknown; max?: number; ids?: boolean },
+): Promise<CursorPage<unknown>> {
+  const limit = pageSize(opts.limit, opts.max ?? MAX_PAGE);
+  const from = cursorOf(opts.cursor);
+  const reply = await worker.call(op, compact({ ...args, limit, [opts.cursorKey]: from }));
+  if (!Array.isArray(reply)) throw new Error(`${op} answered ${typeof reply}, expected a list`);
+  if (reply.length < limit) return { items: reply, nextCursor: null };
+  const last = opts.ids === true ? reply[reply.length - 1] : idOf(reply[reply.length - 1]);
+  if (typeof last !== "number" || last === from) throw new Error(`${op} did not move ${opts.cursorKey}`);
+  return { items: reply, nextCursor: last };
 }
 
 /**
  * The W1 handlers keyed `Module.command`, as `coreRoute.ts` and `rulPort.ts` name commands.
- * `Leads.byCategoryPage` and `Leads.activitiesPage` have no caller and are removed by PR-A, so they are not here.
+ *
+ * Performance rules (`docs/v4/ARCHITECTURE.md` §3a): no command answers "all rows". Each list is one cursor page per
+ * call (`*Page`, answer `{ items, nextCursor }`); a screen fetches the first page and asks for the next one on scroll
+ * or "more". The v3 commands that returned everything (`LeadsMore.list`, `LeadsMore.activities`, `Deals.list`,
+ * `Categories.list`, `Categories.leads`, `Leads.categories`, `LeadsMore.outreachIds`) are NOT answered here.
+ * `Leads.byCategoryPage` and `Leads.activitiesPage` have no caller and are removed by PR-A.
  */
 export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
+  const page = (op: string, args: Record<string, unknown>, cursor: unknown, limit: unknown) =>
+    fetchPage(worker, op, args, { cursorKey: "afterId", cursor, limit });
   return {
-    // Leads (6 active)
+    // Leads
     "Leads.page": ([query, cursor, limit]) => call("leads.page", { query: asObject(query), cursor, limit }),
     "Leads.details": ([id]) => call("leads.details", { id }),
     "Leads.add": ([lead]) => call("leads.add", asObject(lead)),
     "Leads.updateStatus": ([id, status]) => call("leads.updateStatus", { id, status }),
-    "Leads.categories": () => drain(worker, "categories.list", {}),
     "Leads.owners": () => call("leads.owners"),
 
-    // LeadsMore (8)
+    // LeadsMore
     "LeadsMore.outreachPage": ([filters, cursor, limit]) => call("leadsMore.outreachPage", { ...asObject(filters), cursor, limit }),
-    "LeadsMore.outreachIds": ([filters, excluded]) =>
-      drainIds(worker, "leadsMore.outreachIds", compact({ ...asObject(filters), excludedLeadIds: excluded })),
-    "LeadsMore.list": () => drain(worker, "leadsMore.list", {}),
-    "LeadsMore.activities": ([leadId]) => drain(worker, "leadsMore.activities", { leadId }),
+    "LeadsMore.listPage": ([afterId, limit]) => page("leadsMore.list", {}, afterId, limit),
+    "LeadsMore.activitiesPage": ([leadId, afterId, limit]) => page("leadsMore.activities", { leadId }, afterId, limit),
+    "LeadsMore.outreachIdsPage": ([filters, excluded, beforeId, limit]) =>
+      fetchPage(worker, "leadsMore.outreachIds", compact({ ...asObject(filters), excludedLeadIds: excluded }), {
+        cursorKey: "beforeId", cursor: beforeId, limit, max: MAX_ID_PAGE, ids: true,
+      }),
     "LeadsMore.recentActivities": ([limit]) => call("leadsMore.recentActivities", { limit }),
     "LeadsMore.addActivity": ([activity]) => call("leadsMore.addActivity", asObject(activity)),
     "LeadsMore.update": ([lead]) => call("leadsMore.update", asObject(lead)),
     "LeadsMore.delete": ([id]) => call("leadsMore.delete", { id }),
 
-    // Deals (4)
-    "Deals.list": () => drain(worker, "deals.list", {}),
+    // Deals
+    "Deals.listPage": ([afterId, limit]) => page("deals.list", {}, afterId, limit),
     "Deals.updateStage": ([id, stage]) => call("deals.updateStage", { id, stage }),
     "Deals.create": ([deal]) => call("deals.create", asObject(deal)),
     "Deals.delete": ([id]) => call("deals.delete", { id }),
 
-    // Categories (7)
-    "Categories.list": () => drain(worker, "categories.list", {}),
+    // Categories
+    "Categories.listPage": ([afterId, limit]) => page("categories.list", {}, afterId, limit),
     "Categories.forLead": ([leadId]) => call("categories.forLead", { leadId }),
     "Categories.create": ([name]) => call("categories.create", { name }),
     "Categories.delete": ([id]) => call("categories.delete", { id }),
     "Categories.addLeads": ([leadIds, categoryId]) => call("categories.addLeads", { leadIds, categoryId }),
     "Categories.removeLeads": ([leadIds, categoryId]) => call("categories.removeLeads", { leadIds, categoryId }),
-    "Categories.leads": ([categoryId]) => drain(worker, "categories.leads", { categoryId }),
+    "Categories.leadsPage": ([categoryId, afterId, limit]) => page("categories.leads", { categoryId }, afterId, limit),
   };
 }
 
-/** The 25 keys of wave W1 that `RUL_PARITY` may list once fixtures and the parity run are clean. */
+/** The keys this file answers; `RUL_PARITY` may list them once fixtures and the parity run are clean. */
 export const W1_KEYS: readonly string[] = Object.keys(crmHandlers({ call: () => Promise.resolve(null) })).sort();

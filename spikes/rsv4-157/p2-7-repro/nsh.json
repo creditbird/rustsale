@@ -1,0 +1,8 @@
+{
+  "name": "P2-7 spawn latency repro",
+  "id": "com.rustsale.repro.p27",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4/repro-p27",
+  "version": "0.0.1",
+  "build": 1,
+  "capabilities": { "process": { "execute": ["cat"] } }
+}
