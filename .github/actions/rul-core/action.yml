@@ -12,6 +12,10 @@ inputs:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
     default: 'be4e97a52fcd3d593f4278dff936ae8a2e420f1c6e9b101a9f635091eb44465e'
 
+  rul-commit:
+    description: Full commit sha that rul-version must point to (a tag can be moved; the stdlib is linked into the core)
+    default: 'ca578a4deca5d844305157a21fc932b7d67da54b'
+
 runs:
   using: composite
   steps:
@@ -34,10 +38,16 @@ runs:
       shell: bash
       env:
         RUL_VERSION: ${{ inputs.rul-version }}
+        RUL_COMMIT: ${{ inputs.rul-commit }}
       run: |
         set -euo pipefail
         src="$RUNNER_TEMP/rul-src"
         git clone --quiet --depth 1 --branch "$RUL_VERSION" https://github.com/rul-lang/rul "$src"
+        got="$(git -C "$src" rev-parse HEAD)"
+        if [ "$got" != "$RUL_COMMIT" ]; then
+          echo "::error::rul $RUL_VERSION resolves to $got, expected $RUL_COMMIT (tag moved?)"
+          exit 1
+        fi
         test -f "$src/stdlib/json_tape.rls"
         echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"
     - name: Build librustsale_core.so and librustsale_probe.so
