@@ -144,6 +144,45 @@ ALTER TABLE leads ADD COLUMN search_key TEXT;\n\
 CREATE INDEX IF NOT EXISTS idx_leads_name_key ON leads(name_key, id);\n\
 COMMIT;";
 
+/// RS-V4 F1 (PERF-1): one expression index per `leads.page` sort key (`SORTS`), each ending in `id`
+/// like the `ORDER BY key, l.id` of [`sql_page`]. Without them SQLite scans `leads` and sorts it in a
+/// TEMP B-TREE for every page (50 ms p99 at 10k leads ordered by `lastActivity`). `id` needs none (rowid).
+/// The expressions equal the `SORTS` key SQL, which is what lets the planner use them; the
+/// `leads_page_sorts_use_an_index` test pins that with `EXPLAIN QUERY PLAN`. Idempotent (runs on every
+/// read-write open, so a database that only has the five key columns gets them too); not applied to
+/// the legacy schema, so v3 files are untouched until the Rul worker opens them.
+pub const SORT_INDEXES: [(&str, &str); 6] = [
+    ("idx_leads_sort_name", "COALESCE(name_key, '')"),
+    ("idx_leads_sort_company", "COALESCE(company_key, '')"),
+    ("idx_leads_sort_status", "COALESCE(status_key, '')"),
+    ("idx_leads_sort_value", "COALESCE(value, 0.0)"),
+    ("idx_leads_sort_owner", "COALESCE(owner_key, '')"),
+    (
+        "idx_leads_sort_last_activity",
+        "COALESCE(last_activity, '')",
+    ),
+];
+
+fn sort_indexes_script() -> String {
+    let mut s = String::from("BEGIN;\n");
+    for (name, expr) in SORT_INDEXES {
+        s.push_str(&format!(
+            "CREATE INDEX IF NOT EXISTS {name} ON leads({expr}, id);\n"
+        ));
+    }
+    s.push_str("COMMIT;");
+    s
+}
+
+/// The statement behind `leads.page` for a sort name and direction (`None` for an unknown sort).
+/// Parameters `?1..?8` filter, `?9` cursor, `?10` limit. Exposed so a test can ask SQLite for its plan.
+pub fn leads_page_sql(sort: &str, desc: bool) -> Option<String> {
+    SORTS
+        .iter()
+        .find(|(n, _, _)| *n == sort)
+        .map(|(n, key, kind)| sql_page(n, key, kind, desc))
+}
+
 const PRAGMAS: &str = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;";
 
 const SQL_HAS_LEADS: &str =
@@ -1437,6 +1476,14 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 bail!(f, true);
                 Ok(())
             })
+        })?;
+        // Sort indexes (F1): `IF NOT EXISTS`, so also for databases opened by an earlier build.
+        let s = sql_s(f, &rt, &sort_indexes_script())?;
+        let rc = f.call(d.d_exec, &[db, s])?;
+        let bad = f.nek(rc, 0);
+        f.if_(bad, |f| {
+            bail!(f, true);
+            Ok(())
         })?;
         // Back-fill keys of rows written by something else (one row per round, by id).
         let mark = f.ld64k(ST, W_BUMP);

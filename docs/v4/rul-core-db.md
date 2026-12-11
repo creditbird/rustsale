@@ -36,6 +36,16 @@ page is the legacy camelCase `Page` with the opaque cursor tag `leads:<sort>:<as
   (`util.likePattern` escapes `% _ \`); name sort is `name_key, id`. Rul modules cannot register a
   SQLite callback, so the legacy `unicode_lower()` SQL function does not exist here; the key columns
   replace it.
+* **Sort indexes (RS-V4 F1, PERF-1)**: `leads.page` orders by an expression (`COALESCE(name_key,'')`,
+  `COALESCE(last_activity,'')`, `COALESCE(value,0.0)`, ...) then `id`. Without an index SQLite scans
+  `leads` and sorts it in a TEMP B-TREE for every page (p99 50.0 ms at 10k leads by `lastActivity`,
+  20-25 ms by `value`/`status`). One expression index per sort key, `idx_leads_sort_{name,company,
+  status,value,owner,last_activity}(<same expression>, id)`, created `IF NOT EXISTS` on every
+  read-write `db.open` (so a database opened by an earlier build gets them). The expression must
+  equal the `ORDER BY` text of `sql_page`; `tests/db_leads.rs::leads_page_sorts_use_an_index` pins it
+  with `EXPLAIN QUERY PLAN` (no `TEMP B-TREE`, `USING INDEX idx_leads_sort_*`, both directions).
+  Rul-only like the key columns: the parity schema cases drop `idx_leads_sort_*` from the Rul answer;
+  the v3 schema is unchanged. Cost: 6 small indexes, built once on the first open of an existing file.
 * **Lowercase** (`util.lower`): the run tables are generated from Rust's Unicode tables at
   generation time, so it equals `str::to_lowercase` per scalar for the BMP; `U+0130` is special-cased.
   Verified in `tests/db_leads.rs` over the whole BMP, and against the legacy goldens.

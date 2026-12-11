@@ -1,0 +1,42 @@
+# TEMPORARY (RS-V4 F1): regenerate the committed db.rls + rustsale_worker.rls and run the F1 tests.
+# Push-triggered on this branch only; deleted before the PR is ready.
+name: regen-f1
+on:
+  push:
+    branches: [fix/rsv4-f1-leads-sort-index]
+permissions:
+  contents: read
+jobs:
+  regen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: '1.98.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: nsh-v4-worker
+          workspaces: '. -> target'
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: Generate db.rls and rustsale_worker.rls
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gen"
+          cargo run -q -p rustsale-rul-conversations --bin gen-db -- "$RUNNER_TEMP/gen/db.rls"
+          cargo run -q -p rustsale-rul-conversations --bin gen-worker -- "$RUNNER_TEMP/gen/rustsale_worker.rls"
+          ls -la "$RUNNER_TEMP/gen"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: regen-rls
+          path: ${{ runner.temp }}/gen/*.rls
+          retention-days: 7
+      - name: F1 test against the generated modules (db_leads)
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/gen/db.rls" rul-core/src/db.rls
+          cp "$RUNNER_TEMP/gen/rustsale_worker.rls" rul-core/src/rustsale_worker.rls
+          cargo test -p rustsale-rul-conversations --test db_leads --test rls_sync -- --nocapture
