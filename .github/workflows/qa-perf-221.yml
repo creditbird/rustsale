@@ -1,0 +1,47 @@
+name: QA perf 221 (temporary, QA branch only)
+# RS-V4 #221 PERF-1 first round. Lives only on qa/rsv4-221-perf*; never merged.
+on:
+  push:
+    branches: ['qa/rsv4-221-perf*']
+permissions:
+  contents: read
+jobs:
+  perf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      RUSTFLAGS: '-C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: '1.98.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: qa-perf-221
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - uses: ./.github/actions/rul-core
+        with:
+          build-core: 'false'
+      - name: Build rustsale-rul-worker (rul only)
+        run: |
+          set -euo pipefail
+          exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker" | tail -n 1)"
+          echo "RS_WORKER=$exe" >> "$GITHUB_ENV"
+      - name: Build bench (release, rustsale-core v3 in process)
+        run: cargo build --release -p rsv4-parity-fixtures --example perf221
+      - name: Run perf221 (10k leads, 1000 iters) x3
+        run: |
+          set -euo pipefail
+          nproc; lscpu | grep -E 'Model name|^CPU\(s\)' || true
+          for r in 1 2 3; do
+            echo "### round $r" | tee -a "$GITHUB_STEP_SUMMARY"
+            target/release/examples/perf221 10000 1000 | tee "$RUNNER_TEMP/r$r.txt"
+            cat "$RUNNER_TEMP/r$r.txt" >> "$GITHUB_STEP_SUMMARY"
+          done
