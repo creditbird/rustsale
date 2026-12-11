@@ -99,3 +99,31 @@ correct under 16 threads, `leads.page` P99 is 20–33 ms (< 80 ms gate), and rea
 while the writer commits (WAL, no `BUSY`). Upstream issue previewed to the tech lead (not
 submitted); the host cannot fix it. Accepted as a Phase 1 waiver by the tech lead (P99 and correctness hold);
 tracked in [#153](https://github.com/creditbird/rustsale/issues/153). A2's inbox P99 gate must be re-measured with this in mind.
+
+## 6. A2 plan (#133 part B, stacked on #152): milestones
+
+Status: **M1a** (`conv.apply` + `conv.count`, fixture `db_schema_03`; replies, mentions, tombstones, Zalo merge/re-key, send-batch duplicates, attachment merge on a duplicate and the inbound read sweep fail closed with `unsupported ... (RS-V4 #133 M1b)` and roll back). Scope comes from the A2 brief; each milestone must land with real parity output, `fmt`/`clippy -D warnings`/`test`/`nsh test` and `check-abi-header` (both directions) before the next one starts.
+
+| Milestone | Content | Fixtures that must pass on Rul |
+|---|---|---|
+| M1 | `db_schema_03..06`: conversation schema (`conversations`, `messages`, `identities`, `channel_accounts`), `apply_normalized_message` (+ dedupe, `message_count`), `mark_read`, timeline with `(occurred_at, id)` cursor | `db_schema_03`, `04`, `05`, `06` |
+| M2 | `list_inbox` + `page_inbox` and the three timelines with exact v3 channel/tenant filtering | `channel_filter_01..22` (22 fixtures exist; the brief said 20) |
+| M3 | Ops for deals, categories, templates/folders, campaigns/steps, settings, outreach/email templates | `crm_ops_01..06` |
+| M4 | Host: CORE mutex (#151 item 3) next to `DbPool` + inbox bench at 1/4/8/16 readers vs v3 (readers <= cores, waiver #153) | bench table below |
+
+### Constraints found while scoping (design decisions needed in M1)
+
+* All 64 `ST` words are used by A1 (`rul-core/conversations/src/db.rs`, `W_K_*`, `W_F_*`, `W_P_*`). Message/inbox ops need a second state region or a split into more modules. A new export means `rustsale_core.h`, `check-abi-header` and `build-rul-core.sh` must be updated together.
+* Generator limits: <= 64 locals per function, <= 4 call args, <= 6 `ffi_call` args. `apply_normalized_message` (v3 `repository.rs:849`, ~500 lines) has to be split into helper functions.
+* The inbox rows are aggregated from several queries and paged in Rust in v3 (`paging/inbox.rs`). The Rul side must keep the same total order (sort key, then unique row key).
+
+### Bench (M4, not measured yet)
+
+| Readers | v3 P99 | v4 P99 | Note |
+|---|---|---|---|
+| 1 / 4 / 8 / 16 | v3 16 threads: 1.68 s, 24 cmd/s (reference from Nakroth) | _not measured_ | after M2 |
+
+### Transaction and handle rules for `conv.*` (QA of PR #155)
+
+* `conv.apply` runs in one `BEGIN IMMEDIATE`. Every step that can fail (account, identity, conversation, participant link, message, attachments, `COMMIT`) returns `0` to the op body, which issues `ROLLBACK` before it returns the error. Never `retk(0)` from the op body between `BEGIN` and `COMMIT`: it would leave the transaction open on the single writer connection and every later write would fail until restart. `tests/db_conv.rs` forces a failure on the participant and attachment inserts and checks that nothing is left behind and that the next `conv.apply` succeeds.
+* `conv.apply` and `conv.count` read the raw `h` pointer through `get_db` like the A1 ops, so a forged `h` is not rejected yet. They belong to the scope of #215 (opaque/validated handles); fix them together with #215 before TSX or the worker can send `conv.*`. Today only `DbPool` builds these requests.

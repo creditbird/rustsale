@@ -3638,6 +3638,7 @@ dependencies = [
  "libc",
  "libloading",
  "rul",
+ "rusqlite",
  "rustsale-core",
  "serde_json",
  "thiserror 2.0.20",

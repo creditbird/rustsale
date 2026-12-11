@@ -106,6 +106,21 @@ impl RulDb {
             .ok_or_else(|| format!("lower: {v}"))
     }
 
+    /// `conv.apply`: one normalized message (see `db_conv` for the request shape).
+    pub fn conv_apply(&self, msg: Value) -> Result<Value, String> {
+        let mut req = msg;
+        if let Some(obj) = req.as_object_mut() {
+            obj.insert("op".to_string(), json!("conv.apply"));
+        }
+        self.call(req)
+    }
+
+    /// `conv.count`: `SELECT COUNT(*) FROM messages`.
+    pub fn conv_count(&self) -> Result<i64, String> {
+        let v = self.call(json!({"op":"conv.count"}))?;
+        v.as_i64().ok_or_else(|| format!("conv.count: {v}"))
+    }
+
     /// Closes and opens the file again (a second `init_db` of the legacy core).
     pub fn reopen(&mut self) -> Result<(), String> {
         self.call(json!({"op":"db.close"}))?;
