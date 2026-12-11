@@ -76,8 +76,18 @@ jobs:
           IN_TASK: ${{ inputs.task }}
         run: |
           set -euo pipefail
-          if [ -n "$IN_REF" ] && ! printf '%s' "$IN_REF" | grep -Eq '^[A-Za-z0-9._/-]{1,200}$'; then
-            echo "::error::ref has characters outside [A-Za-z0-9._/-]"; exit 1
+          if [ -n "$IN_REF" ]; then
+            if ! printf '%s' "$IN_REF" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' \
+               || printf '%s' "$IN_REF" | grep -Fq '..'; then
+              echo "::error::invalid ref"; exit 1
+            fi
+            # N1: only commits that are on a branch/tag of THIS repo (never refs/pull/* or a fork's sha), so fork code
+            # cannot run inside the cache scope of master/v4/main.
+            heads="$(git ls-remote --heads --tags "https://github.com/${GITHUB_REPOSITORY}.git")"
+            if ! printf '%s\n' "$heads" | awk '{print $2}' | grep -Fxq -e "refs/heads/$IN_REF" -e "refs/tags/$IN_REF" \
+               && ! printf '%s\n' "$heads" | awk '{print $1}' | grep -Fxq -- "$IN_REF"; then
+              echo "::error::ref must be an existing branch, tag, or the tip sha of a branch of this repo"; exit 1
+            fi
           fi
           if [ -n "$IN_FILTER" ] && ! printf '%s' "$IN_FILTER" | grep -Eq '^[A-Za-z0-9_:]{1,120}$'; then
             echo "::error::test_filter has characters outside [A-Za-z0-9_:]"; exit 1
