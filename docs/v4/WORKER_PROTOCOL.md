@@ -86,6 +86,19 @@ closed, or issued before a restart gets an app error and the worker stays up; cl
 the same error, not a crash. Handles are lost when the worker restarts, so a client must reopen
 after a restart (§5).
 
+**Handle table (RS #215).** `h = salt << 20 | generation << 4 | slot` (slot 0-15, generation bumps on every open of the slot, salt is random per process). What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
+
+| `h` sent | Reply |
+|---|---|
+| `0`, negative, float, string, `null`, boolean, array, object, or missing | `-100 invalid request` |
+| never issued (`1`, `4096`, `12345`, `2^20`, `2^41+7`, `2^53-1`, `2^62`) | app error "Database handle is not open …" |
+| closed (any op, `db.close` again, thrice) | same app error; the slot is not freed twice |
+| slot reused after a close | the old `h` stays dead (new generation); the new `h` and the neighbours work |
+| `h` of another worker process (either direction, also `db.close`) | same app error; nothing is closed or read |
+| 17th `db.open` with 16 open | app error "Too many open databases …"; a close frees one; 40 open/close cycles leak nothing |
+
+In every row the worker keeps its pid and answers the next line. The C-ABI library (`db.rls` as `librustsale_core.so`, used by `DbPool` in `native/`) still hands out the raw `sqlite3*`: its caller is trusted Rust code and goes away with `native/` in #190, so no handle table is added there.
+
 | App error (`err` string) | When |
 |---|---|
 | `Database handle is not open in this worker (closed, from another worker, or from before a restart)` | Unknown, closed or foreign `h` on any `db.*` / crm op. |
