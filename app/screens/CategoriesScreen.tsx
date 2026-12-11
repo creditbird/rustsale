@@ -1,12 +1,16 @@
 import { computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Categories, Leads } from "rustsale/native";
+import { Categories, Leads } from "../stores/coreBridge";
 import { Badge, Button, CARD, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, ROW } from "../ui";
 import { tone, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
+import { PAGE, categoriesPage, categoryLeadsPage, readPages } from "../stores/crmPages";
 import { notify, report } from "../stores/toast";
 
 interface Category { id: number; name: string }
+
+/** The category list reads at most this many pages of 200 (1,000 categories); a person never makes that many. */
+const CATEGORY_PAGES = 5;
 
 const LEAD_COLUMNS: { label: string; w: string }[] = [
   { label: "Tên", w: "flex-[2]" },
@@ -24,6 +28,9 @@ export function CategoriesScreen() {
   const leads = signal<Lead[]>([]);
   const leadsReady = signal(false);
   const leadsFailed = signal(false);
+  /** The cursor of the next page of the open category's leads, or null when every lead is loaded. */
+  const leadsNext = signal<number | null>(null);
+  const leadsMoreBusy = signal(false);
   const creating = signal(false);
   const newName = signal("");
   const formError = signal<string | null>(null);
@@ -39,7 +46,7 @@ export function CategoriesScreen() {
   const loadCategories = async () => {
     try {
       await startCore();
-      categories.set((await Categories.list()) as Category[]);
+      categories.set((await readPages((after) => categoriesPage(after), CATEGORY_PAGES)).items);
       failed.set(false);
     } catch (e) {
       failed.set(true);
@@ -53,9 +60,10 @@ export function CategoriesScreen() {
     leadsReady.set(false);
     leadsFailed.set(false);
     try {
-      const rows = (await Categories.leads(id)) as Lead[];
+      const page = await categoryLeadsPage<Lead>(id, null, PAGE);
       if (selectedId() !== id) return;
-      leads.set(rows);
+      leads.set(page.items);
+      leadsNext.set(page.nextCursor);
       leadsFailed.set(false);
     } catch (e) {
       if (selectedId() !== id) return;
@@ -69,9 +77,28 @@ export function CategoriesScreen() {
     }
   };
 
+  /** Appends the next page of the open category's leads (the "Tải thêm" button). */
+  const loadMoreLeads = async () => {
+    const id = selectedId();
+    const after = leadsNext();
+    if (id === null || after === null || leadsMoreBusy()) return;
+    leadsMoreBusy.set(true);
+    try {
+      const page = await categoryLeadsPage<Lead>(id, after, PAGE);
+      if (selectedId() !== id) return;
+      leads.set(leads().concat(page.items));
+      leadsNext.set(page.nextCursor);
+    } catch (e) {
+      if (selectedId() === id) report(e, { retry: () => { void loadMoreLeads(); } });
+    } finally {
+      leadsMoreBusy.set(false);
+    }
+  };
+
   const select = (category: Category) => {
     selectedId.set(category.id);
     leads.set([]);
+    leadsNext.set(null);
     addSearch.set("");
     addRows.set([]);
     void loadLeads(category.id);
@@ -211,7 +238,7 @@ export function CategoriesScreen() {
                 {categories().find((c) => c.id === selectedId())?.name ?? ""}
               </Text>
               <Text testID="cat-caption" class="text-xs text-ink-secondary tabular-nums">
-                {leadsReady() ? (leadsFailed() ? "Chưa tải được" : `${leads().length} lead`) : "Đang mở…"}
+                {leadsReady() ? (leadsFailed() ? "Chưa tải được" : `${leads().length}${leadsNext() !== null ? "+" : ""} lead`) : "Đang mở…"}
               </Text>
             </View>
 
@@ -267,6 +294,11 @@ export function CategoriesScreen() {
                   </View>
                 )}
               </List>
+              <If when={leadsNext() !== null}>
+                <View class="items-center pt-2">
+                  <Button testID="cat-leads-more" label="Tải thêm" variant="secondary" size="sm" disabled={leadsMoreBusy()} onPress={() => { void loadMoreLeads(); }} />
+                </View>
+              </If>
             </View>
           </View>
         </If>
