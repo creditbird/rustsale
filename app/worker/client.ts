@@ -46,7 +46,8 @@ export type WorkerEvent =
   | { type: "exit"; worker: string; code: number | null; signal: string | null; rejected: number }
   | { type: "dead"; worker: string; reason: string }
   | { type: "stray"; worker: string; line: string }
-  | { type: "stall"; worker: string; pid: number };
+  | { type: "stall"; worker: string; pid: number }
+  | { type: "writeError"; worker: string; pid: number; error: string };
 
 export interface WorkerProcessOptions {
   command: string;
@@ -252,7 +253,15 @@ export class WorkerProcess {
           this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
           return;
         }
-        // The child is going away; its exit event restarts it and the queue is written then.
+        // Any other write error (EPIPE, EIO, …): this child cannot take input. Kill it so the exit handler
+        // restarts it; the line was not written, so it stays queued for the new process (or fails unsent with
+        // WORKER_EXITED when bound to this generation).
+        this.o.onEvent?.({ type: "writeError", worker: this.name, pid: child.pid, error: String(err) });
+        try {
+          child.kill();
+        } catch {
+          // already gone: its exit event is on the way
+        }
         return;
       }
       this.retryDelay = RETRY_MIN_MS;

@@ -157,7 +157,10 @@ export class WorkerPool {
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
-        const h = await this.handleOn(w, logical, generation, left);
+        const h = await this.handleOn(w, logical, generation, left).catch((err: unknown) => {
+          // The caller's op was never sent, whatever happened to the db.open in front of it.
+          throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
+        });
         if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
         if (!this.dbs.has(logical)) throw new WorkerError("INVALID_CALL", `db handle ${logical} was closed`, false);
         const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
@@ -183,7 +186,8 @@ export class WorkerPool {
           return { h, path };
         } catch (err) {
           last = err;
-          if (!(err instanceof WorkerError) || err.maybeRan || err.code !== "WORKER_EXITED") throw err;
+          // A worker that exited took any handle it opened with it, so a db.open is safe to send again.
+          if (!(err instanceof WorkerError) || err.code !== "WORKER_EXITED") throw err;
         }
       }
       throw last;
@@ -243,15 +247,24 @@ export class WorkerPool {
     return [this.writer, ...this.readerList];
   }
 
-  /** Writes → writer. Reads → the live reader with the fewest calls in flight, else the writer. */
+  /**
+   * Writes → writer. Reads → the running reader with the fewest calls in flight; while no reader is running, one
+   * that is restarting (its calls wait for the new process); else the writer.
+   */
   private pick(lane: Lane): WorkerProcess {
     if (lane === "read") {
-      let best: WorkerProcess | null = null;
+      let running: WorkerProcess | null = null;
+      let restarting: WorkerProcess | null = null;
       for (const r of this.readerList) {
         if (r.dead) continue;
-        if (best === null || r.inFlight < best.inFlight) best = r;
+        if (r.pid === null) {
+          if (restarting === null || r.inFlight < restarting.inFlight) restarting = r;
+        } else if (running === null || r.inFlight < running.inFlight) {
+          running = r;
+        }
       }
-      if (best !== null) return best;
+      if (running !== null) return running;
+      if (restarting !== null) return restarting;
     }
     return this.writer; // a dead writer rejects with WORKER_DEAD / SPAWN_FAILED itself
   }

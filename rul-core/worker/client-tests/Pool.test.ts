@@ -57,6 +57,28 @@ describe("routing", () => {
     await p.close();
   });
 
+  test("reads skip a restarting reader while another reader is running", async () => {
+    const { p, spawner } = pool({ delayMs: 5 });
+    await p.ready();
+    const [, , r2] = spawner.children;
+    p._kill("reader1");
+    await sleep(1); // exit seen, restart still waiting for its backoff
+    expect(p.stats().workers[1].pid).toBe(null);
+    const reads = await Promise.all(Array.from({ length: 4 }, () => p.call<Echo>("util.lower", { s: "A" })));
+    expect(reads.every((r) => r.worker === r2.name)).toBe(true);
+    await p.close();
+  });
+
+  test("with every reader restarting, reads wait for one rather than going to the writer", async () => {
+    const { p, spawner } = pool({}, { readers: 1 });
+    await p.ready();
+    p._kill("reader1");
+    await sleep(1);
+    const r = await p.call<Echo>("util.lower", { s: "A" });
+    expect(r.worker).toBe(spawner.children[2].name); // the new reader1 process
+    await p.close();
+  });
+
   test("readers: 0 sends reads to the writer", async () => {
     const { p, spawner } = pool({}, { readers: 0 });
     expect(spawner.children.length).toBe(1);
@@ -68,13 +90,13 @@ describe("routing", () => {
 describe("db handles", () => {
   test("openDb opens rw on the writer now and ro on a reader at its first read", async () => {
     const { p, spawner } = pool();
-    const db = await p.openDb("/data/app.db");
+    const db = await p.openDb("app.db");
     const [writer, r1, r2] = spawner.children;
-    expect([...writer.dbs.values()]).toEqual([{ path: "/data/app.db", mode: "rw" }]);
+    expect([...writer.dbs.values()]).toEqual([{ path: "app.db", mode: "rw" }]);
     expect(r1.dbs.size + r2.dbs.size).toBe(0);
     const r = await p.call<Echo>("leads.page", { h: db.h });
     const reader = spawner.children.find((c) => c.name === r.worker)!;
-    expect([...reader.dbs.values()]).toEqual([{ path: "/data/app.db", mode: "ro" }]);
+    expect([...reader.dbs.values()]).toEqual([{ path: "app.db", mode: "ro" }]);
     expect(r.h).toBe([...reader.dbs.keys()][0]);
     await p.call("leads.create", { h: db.h });
     expect(writer.dbs.size).toBe(1);
@@ -101,6 +123,37 @@ describe("db handles", () => {
     expect(r.pid).toBe(fresh.pid);
     expect(fresh.got.map((g) => g.op)).toEqual(["db.open", "leads.create"]);
     expect(p.stats().workers[0]).toMatchObject({ generation: 2, restarts: 1, dead: false });
+    await p.close();
+  });
+
+  test("a failed lazy db.open on a reader fails the call unsent (maybeRan false), code and message kept", async () => {
+    const onOpen = (req: { args?: Record<string, unknown> }) =>
+      req.args?.mode === "ro" ? { err: "Database error: unable to open database file" } : undefined;
+    const { p, spawner } = pool({ onOpen }, { readers: 1 });
+    const db = await p.openDb("app.db");
+    expect(await rejection(p.call("leads.page", { h: db.h }))).toMatchObject({
+      code: "APP_ERROR",
+      maybeRan: false,
+      message: "Database error: unable to open database file",
+    });
+    // the read op itself never reached the reader
+    expect(spawner.children[1].got.some((r) => r.op === "leads.page")).toBe(false);
+    await p.close();
+  });
+
+  test("a reader that dies during its lazy db.open is retried, and the call goes through", async () => {
+    let crashed = false;
+    const onOpen = (req: { args?: Record<string, unknown> }, child: { kill(): void }) => {
+      if (req.args?.mode !== "ro" || crashed) return undefined;
+      crashed = true;
+      child.kill();
+      return null;
+    };
+    const { p } = pool({ onOpen }, { readers: 1 });
+    const db = await p.openDb("app.db");
+    const r = await p.call<Echo>("leads.page", { h: db.h });
+    expect(r.op).toBe("leads.page");
+    expect(crashed).toBe(true);
     await p.close();
   });
 
@@ -337,10 +390,51 @@ describe("restarts", () => {
     await p.close();
   });
 
-  test("a worker that cannot start is SPAWN_FAILED; a reader that cannot start falls back to the writer", async () => {
+  test("a worker that cannot start is SPAWN_FAILED", async () => {
     const { p } = pool({ spawnFailures: 100 }, { readers: 0, maxRestarts: 1 });
     await sleep(80);
     expect(await rejection(p.call("ping"))).toMatchObject({ code: "SPAWN_FAILED", maybeRan: false });
+    await p.close();
+  });
+
+  test("a reader that cannot start falls back to the writer", async () => {
+    const spawner = new FakeSpawner();
+    let spawns = 0;
+    // the writer is spawned first and starts; every reader spawn fails
+    const spawn = (command: string, args: string[]) => {
+      if (spawns++ > 0) throw new Error("ENOENT: rustsale-rul-worker not found");
+      return spawner.spawn(command, args);
+    };
+    const events: PoolEvent[] = [];
+    const p = new WorkerPool({ readers: 1, maxRestarts: 1, spawn, onEvent: (e) => events.push(e) });
+    const db = await p.openDb("app.db");
+    // asked while the reader is still between failed starts: it waits there, then moves to the writer
+    const r = await p.call<Echo>("leads.page", { h: db.h });
+    expect(r.worker).toBe(spawner.children[0].name);
+    expect(p.stats().workers[1].dead).toBe(true);
+    expect(events.some((e) => e.type === "dead" && e.worker === "reader1")).toBe(true);
+    expect(await p.call("ping")).toBe("pong");
+    await p.close();
+  });
+
+  test("a non-quota write error kills the child; the unsent call goes to the new process", async () => {
+    const { p, spawner, events } = pool({}, { readers: 0 });
+    await p.ready();
+    spawner.children[0].failWrites = 1;
+    const r = await p.call<Echo>("leads.create");
+    expect(r.pid).toBe(spawner.children[1].pid);
+    expect(spawner.children[0].got.some((q) => q.op === "leads.create")).toBe(false);
+    expect(events.some((e) => e.type === "writeError" && e.worker === "writer")).toBe(true);
+    await p.close();
+  });
+
+  test("a write error on a call bound to the old process fails it unsent, and the pool retries it", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    const db = await p.openDb("app.db");
+    spawner.children[0].failWrites = 1;
+    const r = await p.call<Echo>("leads.create", { h: db.h });
+    expect(r.pid).toBe(spawner.children[1].pid);
+    expect([...spawner.children[1].dbs.values()]).toEqual([{ path: "app.db", mode: "rw" }]);
     await p.close();
   });
 });

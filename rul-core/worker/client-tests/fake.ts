@@ -19,6 +19,8 @@ export interface FakeOptions {
   quotaFails?: number;
   /** Throw from spawn this many times (counted per FakeSpawner). */
   spawnFailures?: number;
+  /** Answers db.open instead of the built-in handle table when it returns a reply (or null to hang); undefined = default. */
+  onOpen?: (req: Req, child: FakeChild) => ReturnType<Respond> | undefined;
 }
 
 let pids = 1000;
@@ -29,6 +31,8 @@ export class FakeChild implements ChildLike {
   readonly got: Req[] = [];
   alive = true;
   ended = false;
+  /** The next this-many writes throw a non-quota error (EPIPE-like) without writing. */
+  failWrites = 0;
   /** Handles this process opened: its handle → {path, mode}. */
   readonly dbs = new Map<number, { path: string; mode: string }>();
   private nextH = 1;
@@ -45,6 +49,12 @@ export class FakeChild implements ChildLike {
 
   write(data: string): void {
     if (!this.alive) throw new Error("EPIPE");
+    if (this.failWrites > 0) {
+      this.failWrites--;
+      const e = new Error("write EIO") as Error & { code: string };
+      e.code = "EIO";
+      throw e;
+    }
     if (this.quotaLeft > 0) {
       this.quotaLeft--;
       const e = new Error("pending stdin over 1 MiB") as Error & { code: string };
@@ -102,6 +112,8 @@ export class FakeChild implements ChildLike {
 
   private reply(req: Req): Record<string, unknown> | string | null {
     if (req.op === "db.open") {
+      const custom = this.o.onOpen?.(req, this);
+      if (custom !== undefined) return custom;
       const h = this.nextH++;
       this.dbs.set(h, { path: String(req.args?.path), mode: String(req.args?.mode ?? "rw") });
       return { ok: { h } };

@@ -12,7 +12,10 @@ export interface WorkerCore {
 }
 
 export interface WorkerCoreOptions {
-  /** Absolute path of the app database (under `process.dataDir`). */
+  /**
+   * The app database, relative to `process.dataDir`: the worker runs there and its `db.open` refuses absolute
+   * paths and `..` (docs/v4/WORKER_PROTOCOL.md §1). Example: `"rustsale.db"`.
+   */
   dbPath: string;
   pool?: PoolOptions;
 }
