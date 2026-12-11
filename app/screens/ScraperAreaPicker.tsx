@@ -1,6 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMapsMore } from "rustsale/native";
+import { loadCountryStatus } from "../stores/netDefaults";
 import { Button, EmptyState, IconButton, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
@@ -120,7 +121,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
     if (!c || loading()) return;
     loading.set(true);
     try {
-      const s = (await GoogleMapsMore.loadCountry(c.code, false)) as CountryStatus;
+      const s = (await loadCountryStatus(c.code, false)) as CountryStatus;
       if (country()?.code !== c.code) return;
       status.set(s);
       if (s.state === "ready") await readAreas();

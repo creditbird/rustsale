@@ -5,6 +5,8 @@ import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
 import { facebookTokenFromInput } from "../stores/facebookToken";
+import { discoverPagesChecked, saveAccountChecked } from "../stores/netDefaults";
+import { sayFor } from "../stores/netGuard";
 import { notify, report } from "../stores/toast";
 
 interface NotificationSettings {
@@ -883,7 +885,7 @@ function FacebookAccounts() {
     formError.set(null);
     saving.set(true);
     try {
-      await Facebook.saveAccount({
+      await saveAccountChecked({
         pageId: pageId().trim(),
         pageName: pageName().trim() || pageId().trim(),
         accessToken: token().trim(),
@@ -892,7 +894,7 @@ function FacebookAccounts() {
       notify("Đã lưu trang Facebook", "success");
       await load();
     } catch (e) {
-      const f = report(e, { retry: () => { void submit(); } });
+      const f = report(e, { retry: () => { void submit(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       saving.set(false);
@@ -909,13 +911,14 @@ function FacebookAccounts() {
     formError.set(null);
     discovering.set(true);
     try {
-      const pages = (await Facebook.discoverPages(userToken, null)) as DiscoveredFacebookPage[];
+      const { pages, notice } = await discoverPagesChecked(userToken);
       discovered.set(pages);
       selectedPages.set(new Set(pages.map((p) => p.id)));
       if (pages.length === 0) formError.set("Token không trả về trang nào.");
+      else if (notice) notify(notice, "warning");
     } catch (e) {
       discovered.set([]);
-      const f = report(e, { retry: () => { void discover(); } });
+      const f = report(e, { retry: () => { void discover(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       discovering.set(false);
@@ -936,7 +939,7 @@ function FacebookAccounts() {
     savingPages.set(true);
     try {
       for (const page of chosen) {
-        await Facebook.saveAccount({
+        await saveAccountChecked({
           pageId: page.id,
           pageName: page.name,
           avatarUrl: page.avatarUrl,
@@ -948,7 +951,7 @@ function FacebookAccounts() {
       notify("Đã lưu trang Facebook", "success");
       await load();
     } catch (e) {
-      const f = report(e, { retry: () => { void saveDiscovered(); } });
+      const f = report(e, { retry: () => { void saveDiscovered(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       savingPages.set(false);
