@@ -35,6 +35,51 @@ describe("routing", () => {
     expect(laneOf("no.such.op")).toBe("write");
   });
 
+  test("laneOf: the CRM ops of #170 follow their WORKER_PROTOCOL group (reads on the readers, effects on the writer)", () => {
+    const reads = [
+      "leads.details",
+      "leads.categories",
+      "leadsMore.list",
+      "leadsMore.activities",
+      "leadsMore.recentActivities",
+      "leadsMore.outreachPage",
+      "leadsMore.outreachIds",
+      "deals.list",
+      "categories.list",
+      "categories.leads",
+      "categories.forLead",
+    ];
+    const effects = [
+      "leads.create",
+      "leads.update",
+      "leads.updateStatus",
+      "leads.add",
+      "leadsMore.update",
+      "leadsMore.delete",
+      "leadsMore.addActivity",
+      "deals.create",
+      "deals.updateStage",
+      "deals.delete",
+      "categories.create",
+      "categories.delete",
+      "categories.addLeads",
+      "categories.removeLeads",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
+  test("a CRM read goes to a reader, a CRM write to the writer", async () => {
+    const { p, spawner } = pool();
+    await p.ready();
+    const writer = spawner.children[0];
+    const r = await p.call<Echo>("deals.list", { limit: 5 });
+    expect(r.worker).not.toBe(writer.name);
+    const w = await p.call<Echo>("deals.create", { title: "x" });
+    expect(w.worker).toBe(writer.name);
+    await p.close();
+  });
+
   test("writes go to the writer only, reads spread over the readers", async () => {
     const { p, spawner } = pool({ delayMs: 5 });
     await p.ready();

@@ -5,7 +5,8 @@
 //!
 //! * [`SYM_DB`] — `db.open`, `db.close`, `db.info`;
 //! * [`SYM_CRM`] — `leads.validateCurrency`, `leads.create`, `leads.get`, `leads.update`,
-//!   `leads.updateStatus`, `leads.listAll`, `leads.page`, `leads.owners`, `util.lower`.
+//!   `leads.updateStatus`, `leads.listAll`, `leads.page`, `leads.owners`, `util.lower`, and (#170,
+//!   `db/crm.rs`) `leads.add`, `leadsMore.*`, `deals.*`, `categories.*` (see `docs/v4/rul-core-db.md` §6).
 //!
 //! Every request is a JSON object with `op` (and `h`, the opaque connection handle returned by
 //! `db.open`, for everything but `db.open` / `util.lower` / `leads.validateCurrency`).
@@ -2292,8 +2293,25 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         Ok(f.c(0))
     })?;
 
+    // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
+    let mut more = crm::define(m, d)?;
+    ops.append(&mut more);
+    // Plan names that are the same operation as an existing one.
+    for (alias, target) in [
+        ("leads.details", "leads.get"),
+        ("leads.categories", "categories.list"),
+    ] {
+        let fid = ops
+            .iter()
+            .find(|(n, _)| *n == target)
+            .map(|(_, fid)| *fid)
+            .ok_or(IrError::UnknownFid(0))?;
+        ops.push((alias, fid));
+    }
     Ok(ops)
 }
+
+mod crm;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {

@@ -67,12 +67,44 @@ concurrently, run a **pool** of workers (§6).
 
 ## 3. Ops (spike set)
 
-| `op` | Routed to | `args` | `ok` |
-|---|---|---|---|
-| `ping` | answered by the read loop | — | `"pong"` |
-| `conv.normalize` | `rustsale_conv_normalize` body (dispatches on `args.channel`) | normalizer request (`CONVERSATIONS.md`) | normalized object |
-| `db.open` / `db.close` / `db.info` | `db` entry (`rustsale_db_exec` body) | `{path, mode?: "rw"\|"ro"}` / `{h}` / `{h}` | `{"h": N}` / … |
-| any other op | `crm` entry (`rustsale_crm_exec` body): `leads.page`, `leads.get`, `leads.create`, `leads.update`, `leads.updateStatus`, `leads.listAll`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern` | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
+Every op has a **`group`** (ARCHITECTURE §3b rule 5), so a transport or an agent can be granted read
+access without effect access:
+
+- **`read`**: no effect on stored data or the outside world. Safe to retry, safe on a read-only
+  worker, and the only group a read-only grant may call.
+- **`effect`**: anything that changes stored data (insert, update, delete, a schema change) or acts
+  on the outside world (send a message, post, delete on a channel, start a campaign, pay). An op
+  whose group is not listed here is `effect`, never `read` (deny by default).
+
+`group` is part of the op's definition, not a per-call field: the client does not send it and the worker
+does not accept it from a request. A new op must add its row here with a group in the same PR; review
+rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
+must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), and `Pool.test.ts` pins both lists
+(reads on a reader, effects on the writer).
+
+| `op` | `group` | Routed to | `args` | `ok` |
+|---|---|---|---|---|
+| `ping` | `read` | answered by the read loop | — | `"pong"` |
+| `conv.normalize` | `read` | `rustsale_conv_normalize` body (dispatches on `args.channel`) | normalizer request (`CONVERSATIONS.md`) | normalized object |
+| `db.info` | `read` | `db` entry (`rustsale_db_exec` body) | `{h}` | as in `rul-core-db.md` |
+| `db.open` | `read` when `mode:"ro"`, `effect` otherwise | `db` entry (`rustsale_db_exec` body) | `{path, mode?: "rw"\|"ro"}` | `{"h": N}` |
+| `db.close` | `read` | `db` entry (`rustsale_db_exec` body) | `{h}` | … |
+| crm reads: `leads.page`, `leads.get`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern`, `leadsMore.list`, `leadsMore.activities`, `leadsMore.recentActivities`, `leadsMore.outreachPage`, `leadsMore.outreachIds`, `deals.list`, `categories.list`, `categories.leads`, `categories.forLead`, aliases `leads.details`, `leads.categories` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
+| crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
+| `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
+
+Notes on the table:
+
+- `db.open` in the default `rw` mode creates the database file and the legacy schema when the file has none
+  (`rul-core-db.md`), so it is `effect`; with `mode:"ro"` it changes nothing stored and is `read`. `db.close` only
+  drops a handle this worker process holds, so it is `read`. The pool opens `rw` on the writer and `ro` on the
+  readers itself, so these two ops are not in its `READ_OPS` lane list.
+- **`leads.listAll` is a legacy v3 parity op and goes against ARCHITECTURE §3a rule 4** (lists use cursors, the
+  client never asks for "all rows"). It stays only so the v3 parity fixtures keep passing. Do not call it from new
+  TSX: use `leads.page` or `leadsMore.list`. It is removed when the v3 parity fixtures are retired.
+- Message sending, posting, campaigns, payments and channel-side deletes are not in this table yet. Each is an `effect`
+  op by definition and is added with its row here before its code lands (#170 adds none).
 
 For `db.*` and crm ops the worker builds `{"op":"<op>", …args members}` and hands it to the same
 generated entry code as the C-ABI export, so results are byte-identical to the RLFX path. The C
