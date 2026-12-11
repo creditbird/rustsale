@@ -7,7 +7,6 @@ import {
   type AppUpdate,
   type UpdateProgress,
 } from "nsh/updater";
-import { Host } from "rustsale/native";
 import { notify } from "./toast";
 import {
   computeUpdateProgress,
@@ -62,7 +61,7 @@ function errorText(err: unknown, fallback: string): string {
 
 const ZERO_PROGRESS: UpdateProgressState = { received: 0, total: 0, percentage: 0 };
 
-/** Shared updater state used by Sidebar badge, UpdateModal, SettingsScreen and the core updater bridge. */
+/** Shared updater state used by Sidebar badge, UpdateModal and SettingsScreen. */
 export const updaterState = signal<UpdaterState>({
   status: "idle",
   currentVersion: resolveCurrentVersion(),
@@ -223,72 +222,5 @@ export async function relaunchToInstallUpdate(): Promise<void> {
       errorMessage: message,
     }));
     notify("Không thể khởi động lại để cài đặt.", "danger");
-  }
-}
-
-/** Answers a core updater step (`Host.onUpdaterRequest`) with `nsh/updater` and syncs UI state. */
-export async function answerCoreUpdaterRequest(id: number, op: string): Promise<void> {
-  try {
-    if (op === "check") {
-      const found = (await checkForUpdate()) as AppUpdate | null;
-      if (found?.version) {
-        updaterState.update((s) => ({
-          ...s,
-          status: "available",
-          availableVersion: found.version,
-          releaseNotes: found.notes ?? "",
-          releaseUrl: found.url ?? null,
-          canInstall: found.canInstall ?? true,
-          errorMessage: null,
-        }));
-      } else {
-        updaterState.update((s) => ({
-          ...s,
-          status: "up-to-date",
-          availableVersion: null,
-          releaseNotes: null,
-          releaseUrl: null,
-          errorMessage: null,
-        }));
-      }
-      Host.answerUpdater(
-        id,
-        found?.version ? { version: found.version, notes: found.notes ?? "" } : null,
-        null,
-      );
-    } else if (op === "download") {
-      updaterState.update((s) => ({
-        ...s,
-        status: "downloading",
-        errorMessage: null,
-        progress: { ...ZERO_PROGRESS },
-      }));
-      await downloadUpdate((p) => {
-        applyProgress(p);
-      });
-      updaterState.update((s) => {
-        const doneBytes = s.progress.total > 0 ? s.progress.total : s.progress.received;
-        return {
-          ...s,
-          status: "downloaded",
-          progress: { received: doneBytes, total: doneBytes, percentage: 100 },
-          errorMessage: null,
-        };
-      });
-      Host.answerUpdater(id, null, null);
-    } else if (op === "restart") {
-      await installAndRestart();
-      Host.answerUpdater(id, null, null);
-    } else {
-      Host.answerUpdater(id, null, `unknown updater step ${op}`);
-    }
-  } catch (err) {
-    const message = errorText(err, "updater step failed");
-    // A failed core-driven download must not leave the UI stuck in "downloading"
-    // (it disables Settings buttons and blocks closing the modal).
-    updaterState.update((s) =>
-      s.status === "downloading" ? { ...s, status: "error", errorMessage: message } : s,
-    );
-    Host.answerUpdater(id, null, message);
   }
 }

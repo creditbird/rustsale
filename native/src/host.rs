@@ -4,7 +4,7 @@
 //! [`crate::ports`] post [`Request`]s here and the pump carries them out.
 
 use crate::error::CoreApiError;
-use crate::ports::{Bridge, Request, UpdaterAnswers};
+use crate::ports::{Bridge, Request};
 use crate::runtime;
 use nsh_core::JsonValue;
 use nsh_core::desktop::LaunchAtLoginError;
@@ -19,7 +19,6 @@ use rustsale_core::host::ports::FileFilter;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::mpsc;
 
@@ -39,20 +38,13 @@ pub struct StartInfo {
 pub struct Host;
 
 type EventListeners = Rc<RefCell<Vec<(u64, Callback<(String, JsonValue)>)>>>;
-type UpdaterListeners = Rc<RefCell<Vec<(u64, Callback<(f64, String)>)>>>;
 
 thread_local! {
     static EVENTS: EventListeners = Rc::new(RefCell::new(Vec::new()));
-    static UPDATER: UpdaterListeners = Rc::new(RefCell::new(Vec::new()));
     static PUMPED: Cell<bool> = const { Cell::new(false) };
 }
 
 static NEXT_LISTENER: AtomicU64 = AtomicU64::new(1);
-
-fn updater_answers() -> &'static Arc<UpdaterAnswers> {
-    static ANSWERS: std::sync::OnceLock<Arc<UpdaterAnswers>> = std::sync::OnceLock::new();
-    ANSWERS.get_or_init(|| Arc::new(UpdaterAnswers::default()))
-}
 
 fn port_err(error: String) -> PortError {
     PortError::Failed(error)
@@ -166,15 +158,6 @@ fn serve(request: Request) {
                 });
             }));
         }
-        Request::Updater { id, op } => UPDATER.with(|listeners| {
-            let listeners = listeners.borrow();
-            if listeners.is_empty() {
-                updater_answers().answer(id, Err("no nsh/updater bridge is listening".into()));
-            }
-            for (_, listener) in listeners.iter() {
-                listener.post((id as f64, op.to_owned()));
-            }
-        }),
     }
 }
 
@@ -197,10 +180,9 @@ async fn pump(mut requests: mpsc::UnboundedReceiver<Request>) {
 
 /// Ports with no NSH 0.8.1 service behind them, by name.
 fn noop_ports() -> Vec<String> {
-    // Every port has a real NSH service or a TSX bridge; the updater serves
-    // only while a TSX listener (`onUpdaterRequest`) is registered, and the
-    // tray, notifications and launch at login need a desktop app.
-    vec![]
+    // Every port but the updater has a real NSH service; the tray, notifications and launch at
+    // login need a desktop app. The updater runs in TSX (`nsh/updater`), so the core's port is a no-op.
+    vec!["updater".to_owned()]
 }
 
 #[module]
@@ -216,7 +198,7 @@ impl Host {
         runtime::check_data_dir(&dir)?;
         if !PUMPED.with(Cell::get) {
             let (tx, rx) = mpsc::unbounded_channel();
-            BRIDGE.with(|b| *b.borrow_mut() = Some(Bridge::new(tx, updater_answers().clone())));
+            BRIDGE.with(|b| *b.borrow_mut() = Some(Bridge::new(tx)));
             drop(spawn(pump(rx)));
             PUMPED.with(|p| p.set(true));
         }
@@ -240,32 +222,6 @@ impl Host {
         let id = NEXT_LISTENER.fetch_add(1, Ordering::Relaxed);
         EVENTS.with(|l| l.borrow_mut().push((id, listener)));
         Stop::new(move || EVENTS.with(|l| l.borrow_mut().retain(|(i, _)| *i != id)))
-    }
-
-    /// Calls `listener` with `(id, op)` when the core wants an update step done through
-    /// `nsh/updater`: `op` is `"check"` (answer with the update or `null`), `"download"`
-    /// (`downloadUpdate`) or `"restart"` (`installAndRestart`). Answer each with `answerUpdater`.
-    pub fn on_updater_request(#[args(id, op)] listener: Callback<(f64, String)>) -> Stop {
-        let id = NEXT_LISTENER.fetch_add(1, Ordering::Relaxed);
-        UPDATER.with(|l| l.borrow_mut().push((id, listener)));
-        updater_answers().set_listening(true);
-        Stop::new(move || {
-            UPDATER.with(|l| {
-                let mut listeners = l.borrow_mut();
-                listeners.retain(|(i, _)| *i != id);
-                updater_answers().set_listening(!listeners.is_empty());
-            })
-        })
-    }
-
-    /// Answers updater request `id`: `error` set rejects it, else `update` is what
-    /// `checkForUpdate` found (`{ version, notes }`) or `null`. Resolves with whether the core still waited.
-    pub fn answer_updater(id: f64, update: Option<JsonValue>, error: Option<String>) -> bool {
-        let result = match error {
-            Some(message) => Err(message),
-            None => Ok(update.unwrap_or(JsonValue::Null)),
-        };
-        updater_answers().answer(id as u64, result)
     }
 }
 

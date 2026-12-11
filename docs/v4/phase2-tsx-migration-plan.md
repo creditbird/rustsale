@@ -230,7 +230,7 @@ Tests to change: `UiL5bCsv.test.tsx`
 ### 3.1 Replacement notes
 
 - `Host.start`, `Host.onEvent` → worker client start (P2-1) using NSH `process.spawn` of `rustsale-rul-worker`; events arrive as unsolicited `{"event": …}` lines (P2-8).
-- `Host.onUpdaterRequest`, `Host.answerUpdater` → `nsh/updater` in TSX.
+- `Host.onUpdaterRequest`, `Host.answerUpdater` → `nsh/updater` in TSX. **Done in #184 (PR draft):** the core never called its updater port, so the bridge was removed and the core gets the no-op port; the UI already drove `nsh/updater` directly.
 - `RulCore.load` → removed; the worker replaces the `dlopen` path in `app/stores/rulPort.ts`.
 - `ImportLeads.pickFile`, `ConversationNetwork.pickAndStageAttachments`, `stageClipboardImageFromSystem`, `discardStagedAttachment`, `attachmentMediaDataUrl`, `readStagedImageDataUrl`, `downloadAttachment` → `Picker.pickFiles` (open only), `Clipboard`, `fs/promises`, `fetch`.
 - GAP (D2): no documented save dialog, desktop notification, autostart or hardware id in the NSH 0.8.0 docs read for this plan. Six functions use a temporary TSX shim; `Util.hardwareId` does not (see below). The shims are fragile and are only a stopgap until NSH ships the APIs. **Safety rules for the shims (N1):**

@@ -296,8 +296,8 @@ Status legend against current `rul-core/` (`v4/main` @ `94e75d8`):
 | ---: | --- | --- | --- | --- |
 | 1 | `Host.start` | Host / Core / Util | keep native (host boot / NSH port pump) | Phase 2 replaces with NSH `process.spawn` of `rustsale-rul-worker` + reserved `rustsale_db_open`. |
 | 2 | `Host.onEvent` | Host / Core / Util | keep native (host event bus) | Phase 2 replaces with NDJSON notification stream over `rustsale-rul-worker` stdout. |
-| 3 | `Host.onUpdaterRequest` | Host / Core / Util | keep native (NSH updater host bridge) | Handled directly in TSX via `nsh/updater` once legacy Rust core is removed. |
-| 4 | `Host.answerUpdater` | Host / Core / Util | keep native (NSH updater host bridge) | Handled directly in TSX via `nsh/updater` once legacy Rust core is removed. |
+| 3 | `Host.onUpdaterRequest` | Host / Core / Util | keep native (NSH updater host bridge) | Removed in #184: the core never calls its updater port; TSX already uses `nsh/updater` directly. |
+| 4 | `Host.answerUpdater` | Host / Core / Util | keep native (NSH updater host bridge) | Removed in #184: the core never calls its updater port; TSX already uses `nsh/updater` directly. |
 | 5 | `Ai.proposals` | AI | missing | SQLite AI proposal / CRM evidence query; move to `rustsale-rul-worker` (`ai.*` ops). |
 | 6 | `Ai.editProposal` | AI | missing | SQLite AI proposal / CRM evidence query; move to `rustsale-rul-worker` (`ai.*` ops). |
 | 7 | `Ai.reviewProposal` | AI | missing | SQLite AI proposal / CRM evidence query; move to `rustsale-rul-worker` (`ai.*` ops). |
