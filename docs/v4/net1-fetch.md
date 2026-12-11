@@ -49,3 +49,21 @@ They cover redaction in an error URL and in a Meta error body, host/redirect blo
 personal-profile rejection, scope intersection, paging (cap, stripped secrets, foreign host), the
 direct-Page-token fallback, the exchanger, and the download limits. `nsh test` needs the Rust crate
 (`"rust": "../native"`), so it runs on GitHub Actions, not here.
+
+## Follow-up #224 (QA of #213, N2–N4)
+
+- **N2, body bound.** `countryDownload.readBodyBounded` reads `res.body` (NSH's `fetch` gives a standard
+  `ReadableStream`) chunk by chunk, counts bytes and cancels the reader as soon as the count passes
+  128 MiB, so a reply with no `content-length` never fills memory. A host with no `body` falls back to
+  `arrayBuffer()` and checks afterwards (the old behaviour).
+- **N3, timeout covers the body.** `netGuard.guardedRequest(fetch, url, options, read)` keeps the timer
+  until `read(res)` finishes. On expiry it aborts the request and also rejects the call itself, so it
+  holds when a host ignores the abort signal. `guardedFetch` stays for callers that only want the head.
+  `facebookNet.graphJson` (15 s) and `downloadArchive` (180 s) both read inside it.
+- **N4, throttling is not a bad token.** A 400/401/403 whose Meta error has `is_transient: true` or code
+  1, 2, 4, 17, 32 or 613 is `unavailable` (retry), not `invalid_request`.
+- **N5, not done.** Whether a token is already long-lived cannot be told from `/me` or `/me/accounts`;
+  `/debug_token` needs an app access token (the App Secret, which must not ship in the bundle). It stays
+  with the W6 token exchanger: once the sidecar exchanges, `notice` is already `null`.
+- **Not verified here:** a real stalled or chunked reply over the network (`nsh test` is headless and has
+  no network; run `nsh run` against a slow server). The unit tests use fake `fetch`/streams.

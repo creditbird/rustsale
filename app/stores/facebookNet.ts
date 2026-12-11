@@ -15,7 +15,7 @@
  * there is no worker op for it yet (W6), so the app's default store calls the native command.
  */
 
-import { type FetchFn, type ResponseLike, NetError, guardedFetch, parseHttpsUrl, redact } from "./netGuard";
+import { type FetchFn, type ResponseLike, NetError, guardedRequest, parseHttpsUrl, redact } from "./netGuard";
 
 export const GRAPH_HOST = "graph.facebook.com";
 export const GRAPH_BASE = `https://${GRAPH_HOST}/v26.0`;
@@ -168,18 +168,43 @@ export function metaErrorMessage(text: string, secrets: readonly string[]): stri
   return null;
 }
 
-/** HTTP failure of a Graph call: 400/401/403 mean the token is wrong (theirs to fix), the rest is retried. */
+/** Meta error codes for throttling and transient faults (rate limit 4/17/32/613, unknown/service 1/2): the token is fine, retry. */
+const META_RETRY_CODES: ReadonlySet<number> = new Set([1, 2, 4, 17, 32, 613]);
+
+/** True when Meta's error body says "try again" (`is_transient`, or one of `META_RETRY_CODES`), not "the token is wrong". */
+export function metaErrorIsRetryable(text: string): boolean {
+  try {
+    const body: unknown = JSON.parse(text);
+    if (isObject(body) && isObject(body.error)) {
+      if (body.error.is_transient === true) return true;
+      const code = body.error.code;
+      return typeof code === "number" && META_RETRY_CODES.has(code);
+    }
+  } catch {
+    // not JSON: no information
+  }
+  return false;
+}
+
+/**
+ * HTTP failure of a Graph call: 400/401/403 mean the token is wrong (theirs to fix) unless Meta
+ * marks the error as throttling or transient (N4 of #224); the rest is retried.
+ */
 function graphFailure(res: ResponseLike, text: string, secrets: readonly string[], what: string): NetError {
   const detail = metaErrorMessage(text, secrets) ?? `HTTP ${res.status}`;
-  if (res.status === 400 || res.status === 401 || res.status === 403) {
+  const tokenProblem = res.status === 400 || res.status === 401 || res.status === 403;
+  if (tokenProblem && !metaErrorIsRetryable(text)) {
     return new NetError("invalid_request", `${what}: ${detail}`, `Meta từ chối token: ${detail}`);
   }
   return new NetError("unavailable", `${what}: ${detail}`, "Meta tạm thời chưa phản hồi. Thử lại sau ít giây.");
 }
 
 async function graphJson(fetchFn: FetchFn, url: string, token: string, secrets: readonly string[], what: string): Promise<unknown> {
-  const res = await guardedFetch(fetchFn, url, { hosts: HOSTS, secrets, headers: authHeaders(token), timeoutMs: 15_000 });
-  const text = await res.text();
+  // The 15 s limit covers the body too: a Graph reply that stalls halfway ends the call.
+  const { res, text } = await guardedRequest(fetchFn, url, { hosts: HOSTS, secrets, headers: authHeaders(token), timeoutMs: 15_000 }, async (r) => ({
+    res: r,
+    text: await r.text(),
+  }));
   if (!res.ok) throw graphFailure(res, text, secrets, what);
   try {
     return JSON.parse(text) as unknown;

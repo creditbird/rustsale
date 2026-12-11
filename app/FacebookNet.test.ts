@@ -8,6 +8,7 @@ import {
   intersectScopes,
   mapLegacyPermsToScopes,
   mapTasksToScopes,
+  metaErrorIsRetryable,
   metaErrorMessage,
   parseAppPermissions,
   safeNextUrl,
@@ -246,4 +247,23 @@ test("discover errors carry no token: a Meta error body and an empty input", asy
     expect(err.userMessage).not.toContain("EAAuser1");
   }
   await expect(discoverPages({ fetch: g.fetch }, "   ")).rejects.toMatchObject({ code: "invalid_request" });
+});
+
+test("N4: Meta's throttling and transient 400s are retried, a bad token is still the person's", async () => {
+  for (const error of [
+    { message: "Application request limit reached", code: 4 },
+    { message: "User request limit reached", code: 17 },
+    { message: "Calls to this api have exceeded the rate limit", code: 613 },
+    { message: "An unknown error occurred", code: 1 },
+    { message: "Service temporarily unavailable", code: 2 },
+    { message: "Something odd", code: 999, is_transient: true },
+  ]) {
+    const g = graph({ [ME]: { status: 400, body: { error } } });
+    await expect(verifyPageToken(g.fetch, { pageId: "123", accessToken: "EAAtoken1" })).rejects.toMatchObject({ code: "unavailable" });
+  }
+  const bad = graph({ [ME]: { status: 400, body: { error: { message: "Error validating access token", code: 190 } } } });
+  await expect(verifyPageToken(bad.fetch, { pageId: "123", accessToken: "EAAtoken1" })).rejects.toMatchObject({ code: "invalid_request" });
+  expect(metaErrorIsRetryable("not json")).toBe(false);
+  expect(metaErrorIsRetryable(JSON.stringify({ error: { code: 190 } }))).toBe(false);
+  expect(metaErrorIsRetryable(JSON.stringify({ error: { code: 17 } }))).toBe(true);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { type FetchFn, NetError, assertAllowedUrl, guardedFetch, parseHttpsUrl, redact, sayFor } from "./stores/netGuard";
+import { type FetchFn, NetError, assertAllowedUrl, guardedFetch, guardedRequest, parseHttpsUrl, redact, sayFor } from "./stores/netGuard";
 
 const ok: FetchFn = async () => ({ ok: true, status: 200, text: async () => "{}", arrayBuffer: async () => new ArrayBuffer(0) });
 
@@ -73,4 +73,35 @@ test("sayFor gives the person's sentence for a NetError and nothing for other er
   const e = new NetError("invalid_request", "log text", "Câu cho người dùng");
   expect(sayFor(e)).toEqual({ invalid_request: "Câu cho người dùng" });
   expect(sayFor(new Error("x"))).toEqual({});
+});
+
+test("guardedRequest: the timer covers the read, and the abort signal is fired", async () => {
+  let signal: { aborted?: boolean } | undefined;
+  const f: FetchFn = async (_url, init) => {
+    signal = init?.signal as { aborted?: boolean };
+    return ok(_url, init);
+  };
+  const started = Date.now();
+  const never = guardedRequest(f, "https://graph.facebook.com/x", { hosts: ["graph.facebook.com"], timeoutMs: 30 }, () => new Promise<string>(() => undefined));
+  await expect(never).rejects.toMatchObject({ code: "unavailable", name: "NetError" });
+  expect(Date.now() - started).toBeLessThan(2000);
+  if (signal) expect(signal.aborted).toBe(true);
+});
+
+test("guardedRequest: a read that finishes in time returns its value and a later timer does nothing", async () => {
+  const value = await guardedRequest(ok, "https://graph.facebook.com/x", { hosts: ["graph.facebook.com"], timeoutMs: 30 }, async (res) => res.text());
+  expect(value).toBe("{}");
+});
+
+test("guardedRequest: an error thrown by the read keeps the redaction", async () => {
+  const f: FetchFn = async (url, init) => ok(url, init);
+  try {
+    await guardedRequest(f, "https://graph.facebook.com/x", { hosts: ["graph.facebook.com"], secrets: ["EAAsecret7"] }, async () => {
+      throw new Error("read failed EAAsecret7");
+    });
+    throw new Error("should have thrown");
+  } catch (e) {
+    expect(e instanceof NetError).toBe(true);
+    expect((e as NetError).message).not.toContain("EAAsecret7");
+  }
 });
