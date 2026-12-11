@@ -314,8 +314,10 @@ pub(crate) struct Db {
     vcur: Fid,
     keys: Fid,
     bind_filter: Fid,
-    // Stdio worker only (see `with_handle_table`); unused (`Fid(0)` / `Ffi(0)`) in the library.
+    // Stdio worker only (see `with_handle_table` / `with_path_confinement`); unused
+    // (`Fid(0)` / `Ffi(0)`) when off.
     handles: bool,
+    confine: bool,
     f_rand: Ffi,
     h_get: Fid,
     h_slot: Fid,
@@ -493,6 +495,7 @@ impl Db {
             keys: z,
             bind_filter: z,
             handles: false,
+            confine: false,
             f_rand: Ffi(0),
             h_get: z,
             h_slot: z,
@@ -501,10 +504,10 @@ impl Db {
         }
     }
 
-    /// Switches `db.*` to the worker handle table: `h` becomes an opaque, per-process token
-    /// (salt + generation + slot) instead of the raw `sqlite3*`, at most [`MAX_HANDLES`] are
-    /// open at once, and `db.open` only accepts paths confined to the data dir (relative, no
-    /// `..`, no NUL) opened with `SQLITE_OPEN_NOFOLLOW`. The C-ABI library keeps raw handles.
+    /// Switches `db.*` to the handle table: `h` becomes an opaque, per-process token
+    /// (salt + generation + slot) instead of the raw `sqlite3*`, and at most [`MAX_HANDLES`]
+    /// are open at once. A bogus, closed or reused `h` gets `MSG_BAD_HANDLE` instead of a
+    /// dereference. Says nothing about paths: see [`Db::with_path_confinement`].
     pub(crate) fn with_handle_table(mut self, m: &mut Module) -> Self {
         self.handles = true;
         self.f_rand = m.ffi(LIBSQLITE, "sqlite3_randomness", "i64,ptr_mut");
@@ -515,6 +518,15 @@ impl Db {
         );
         self.h_slot = m.declare("h_slot", 0, "() -> free slot | -1");
         self.h_put = m.declare("h_put", 2, "(slot, sqlite3*) -> h");
+        self
+    }
+
+    /// Makes `db.open` accept only paths confined to the data dir (relative, no `..`, no
+    /// leading separator or drive letter, no `file:`, no NUL; NUL -> -100, otherwise
+    /// `MSG_BAD_PATH`) and open them with `SQLITE_OPEN_NOFOLLOW`. For the stdio worker, whose
+    /// requests are untrusted; a trusted host (the C-ABI library) passes absolute paths.
+    pub(crate) fn with_path_confinement(mut self, m: &mut Module) -> Self {
+        self.confine = true;
         self.p_check = m.declare(
             "p_check",
             1,
@@ -1017,15 +1029,18 @@ impl Db {
             }
             Ok(f.c(0))
         })?;
+        if d.confine {
+            d.define_path_check(m)?;
+        }
         if d.handles {
             d.define_handles(m)?;
         }
         Ok(())
     }
 
-    /// Worker handle table (`HT`) and path confinement; see [`Db::with_handle_table`].
+    /// `p_check`; see [`Db::with_path_confinement`].
     #[allow(clippy::too_many_lines)]
-    fn define_handles(&self, m: &mut Module) -> R<()> {
+    fn define_path_check(&self, m: &mut Module) -> R<()> {
         let d = *self;
         let is_sep = |f: &mut Fb<'_>, b: V| -> M {
             let a = f.eqk(b, i64::from(b'/'));
@@ -1122,6 +1137,12 @@ impl Db {
             })?;
             Ok(f.c(0))
         })?;
+        Ok(())
+    }
+
+    /// Handle table (`HT`); see [`Db::with_handle_table`].
+    fn define_handles(&self, m: &mut Module) -> R<()> {
+        let d = *self;
 
         // h_slot(): first free slot, or -1.
         m.define(d.h_slot, |f| {
@@ -1304,7 +1325,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             Ok(())
         })?;
         // Worker only: confine the path, find a free handle slot, refuse symlinks.
-        let slot = if d.handles {
+        if d.confine {
             let pc = f.call(d.p_check, &[path])?;
             let nul = f.eqk(pc, 1);
             f.if_(nul, |f| {
@@ -1319,6 +1340,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 f.retk(0);
                 Ok(())
             })?;
+        }
+        let slot = if d.handles {
             let slot = f.call(d.h_slot, &[])?;
             let full = f.ltk(slot, 0);
             f.if_(full, |f| {
@@ -1326,14 +1349,16 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 f.retk(0);
                 Ok(())
             })?;
-            let fl = f.get(flags);
-            let nofollow = f.c(OPEN_NOFOLLOW);
-            let nf = f.or(fl, nofollow);
-            f.set(flags, nf);
             Some(slot)
         } else {
             None
         };
+        if d.confine {
+            let fl = f.get(flags);
+            let nofollow = f.c(OPEN_NOFOLLOW);
+            let nf = f.or(fl, nofollow);
+            f.set(flags, nf);
+        }
         let fl = f.get(flags);
         let db = f.call(d.d_open, &[path, fl])?;
         let rc = f.ld64k(ST, W_RC);

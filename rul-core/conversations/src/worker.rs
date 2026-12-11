@@ -166,7 +166,9 @@ pub fn module() -> R<Module> {
         });
     }
     let rt = build(&mut m, j)?;
-    let d = declare_db(&mut m, rt).with_handle_table(&mut m);
+    let d = declare_db(&mut m, rt)
+        .with_handle_table(&mut m)
+        .with_path_confinement(&mut m);
     let io = define_io(&mut m, &rt)?;
     let hx = helpers(&mut m, &rt)?;
     let conv = define_normalize(&mut m, &rt, io, &hx, None)?;
