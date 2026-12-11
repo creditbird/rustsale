@@ -22,6 +22,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+/// Failure watchdog for events the tests wait on. Every wait below returns the
+/// moment its event fires, so this value only bounds a run that is already
+/// broken. It is deliberately far above the worst start latency measured when
+/// the whole `rustsale-core` suite runs in parallel: each repository call opens
+/// its own SQLite connection on the blocking pool, and one second was not
+/// enough there (CI run 48476473866).
+const EVENT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
 struct FakeProcessor {
     started: Notify,
     gate: Option<Arc<Notify>>,
@@ -34,7 +42,9 @@ impl ScrapeUnitProcessor for FakeProcessor {
         _job: &ScrapeJob,
         _unit: &ScrapeUnit,
     ) -> Result<UnitExecution, ScrapeJobError> {
-        self.started.notify_waiters();
+        // `notify_one` stores a permit. `notify_waiters` does not, so a waiter that
+        // registered a moment later than this call would sleep until the timeout.
+        self.started.notify_one();
         if let Some(gate) = &self.gate {
             gate.notified().await;
         }
@@ -273,15 +283,17 @@ async fn legacy_google_maps_start_delegates_to_durable_create_and_resume() {
     let job = legacy_start_google_maps_scrape(harness.service.as_ref(), legacy_request())
         .await
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(1), started)
+    tokio::time::timeout(EVENT_DEADLINE, started)
         .await
-        .unwrap();
+        .expect("the fake processor never started the unit");
 
     assert_eq!(job.mode, ScrapeMode::Keyword);
     assert_eq!(job.keyword, "coffee");
     assert_eq!(job.status, ScrapeJobStatus::Running);
     assert!(harness.repository.get_job(&job.id).await.unwrap().is_some());
-    harness.gate.as_ref().unwrap().notify_waiters();
+    // Stored permit: releases the processor even if it has not reached
+    // `gate.notified()` yet (it runs on another worker thread).
+    harness.gate.as_ref().unwrap().notify_one();
 }
 
 #[tokio::test]
@@ -291,9 +303,9 @@ async fn legacy_google_maps_stop_cancels_the_active_durable_job() {
     let running = legacy_start_google_maps_scrape(harness.service.as_ref(), legacy_request())
         .await
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(1), started)
+    tokio::time::timeout(EVENT_DEADLINE, started)
         .await
-        .unwrap();
+        .expect("the fake processor never started the unit");
 
     let cancelled = legacy_stop_google_maps_scrape(harness.service.as_ref())
         .await
@@ -302,7 +314,9 @@ async fn legacy_google_maps_stop_cancels_the_active_durable_job() {
 
     assert_eq!(cancelled.id, running.id);
     assert_eq!(cancelled.status, ScrapeJobStatus::Cancelled);
-    harness.gate.as_ref().unwrap().notify_waiters();
+    // Stored permit: releases the processor even if it has not reached
+    // `gate.notified()` yet (it runs on another worker thread).
+    harness.gate.as_ref().unwrap().notify_one();
 }
 
 #[tokio::test]
@@ -312,11 +326,7 @@ async fn legacy_google_maps_wrapper_never_emits_duplicate_terminal_event() {
     let job = legacy_start_google_maps_scrape(harness.service.as_ref(), legacy_request())
         .await
         .unwrap();
-    harness
-        .runner
-        .wait_for_idle(std::time::Duration::from_secs(2))
-        .await
-        .unwrap();
+    harness.runner.wait_for_idle(EVENT_DEADLINE).await.unwrap();
 
     let mut terminal_count = 0;
     while let Ok(event) = receiver.try_recv() {

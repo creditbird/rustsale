@@ -930,7 +930,20 @@ mod tests {
         let unit_id = harness.repository.list_units(&job.id).await.unwrap()[0]
             .id
             .clone();
-        let running = harness.service.resume_job(&job.id).await.unwrap();
+        // Put the job in `interrupted` without starting the runner. Starting it
+        // here let the background task finish the unit and bump the job version
+        // between `resume_job` and this transition, which made the test fail
+        // with "stale job version" on a loaded machine.
+        let running = harness
+            .repository
+            .transition_job(
+                &job.id,
+                job.version,
+                ScrapeJobStatus::Running,
+                crate::google_maps_jobs::types::TransitionCause::System,
+            )
+            .await
+            .unwrap();
         harness
             .repository
             .transition_job(
@@ -939,11 +952,6 @@ mod tests {
                 ScrapeJobStatus::Interrupted,
                 crate::google_maps_jobs::types::TransitionCause::System,
             )
-            .await
-            .unwrap();
-        harness
-            .runner
-            .wait_for_idle(std::time::Duration::from_secs(1))
             .await
             .unwrap();
 
