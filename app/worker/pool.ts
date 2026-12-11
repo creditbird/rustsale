@@ -118,6 +118,11 @@ const MAX_ATTEMPTS = 3;
  * outlive the first reader, a second reader and the writer, plus one spare for a worker that just restarted.
  */
 const MAX_READ_ATTEMPTS = 4;
+/**
+ * Workers one read may crash before it is given up. A read that takes down two workers is almost certainly the
+ * cause (a bad row, a Rul bug), not a victim, so it is an error for the caller, not a request to try again.
+ */
+const MAX_READ_CRASHES = 2;
 
 function now(): number {
   return Date.now();
@@ -197,14 +202,18 @@ export class WorkerPool {
     }
     const deadline = timeoutMs > 0 ? now() + timeoutMs : Infinity;
     let last: WorkerError | null = null;
-    // Workers a read already crashed or died on: a retry prefers another one, and the writer when it is idle.
+    // Workers a read already failed on: a retry prefers another one. `crashes` counts the ones that died with the
+    // read in flight; a read that crashed any worker never goes to the writer (RS-V4 #237 B1), so one bad row
+    // cannot take the write path down with it.
     const tried = new Set<WorkerProcess>();
+    let crashes = 0;
     const attempts = idempotent ? MAX_READ_ATTEMPTS : MAX_ATTEMPTS;
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
       const left = deadline === Infinity ? 0 : deadline - now();
       if (deadline !== Infinity && left <= 0) throw new WorkerError("TIMEOUT", `no reply in ${timeoutMs} ms`, false);
-      const w = this.pick(lane, tried);
+      const w = this.pick(lane, tried, crashes > 0);
+      if (w === null) throw last ?? new WorkerError("WORKER_DEAD", "no reader could take the call", false);
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
@@ -222,6 +231,7 @@ export class WorkerPool {
         if (err.maybeRan && !(idempotent && err.code === "WORKER_EXITED")) throw err;
         tried.add(w);
         last = err;
+        if (err.maybeRan && ++crashes >= MAX_READ_CRASHES) throw err;
       }
     }
     throw last ?? new WorkerError("WORKER_DEAD", "no worker could take the call", false);
@@ -305,21 +315,16 @@ export class WorkerPool {
    * Writes → writer. Reads → the running reader with the fewest calls in flight; while no reader is running, one
    * that is restarting (its calls wait for the new process); else the writer.
    *
-   * A retry (`tried` not empty) skips the workers the read already failed on. If no other reader is running, it
-   * goes to the writer when that is idle, rather than waiting for readers that just crashed (RS-V4 #237 N1).
+   * A retry (`tried` not empty) skips the workers the read already failed on, and goes round again when every
+   * reader was tried. With `noWriter` (the read already crashed a worker) it never picks the writer: null means
+   * no reader is left, and the caller gives up with the error it has.
    */
-  private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set()): WorkerProcess {
+  private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set(), noWriter = false): WorkerProcess | null {
     if (lane === "read") {
       const readers = tried.size === 0 ? this.readerList : this.readerList.filter((r) => !tried.has(r));
-      const found = this.pickReader(readers);
-      if (found !== null && (found.pid !== null || tried.size === 0)) return found;
-      if (tried.size > 0 && !tried.has(this.writer) && !this.writer.dead && this.writer.inFlight === 0) {
-        return this.writer;
-      }
+      const found = this.pickReader(readers) ?? (tried.size === 0 ? null : this.pickReader(this.readerList));
       if (found !== null) return found;
-      // Every reader was tried: go round again rather than fail while one may be back.
-      const again = tried.size === 0 ? null : this.pickReader(this.readerList);
-      if (again !== null) return again;
+      if (noWriter) return null;
     }
     return this.writer; // a dead writer rejects with WORKER_DEAD / SPAWN_FAILED itself
   }

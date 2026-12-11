@@ -634,7 +634,7 @@ describe("resilience (#237)", () => {
     await p.close();
   });
 
-  test("N1: when the only reader crashes with a read in flight, the idle writer serves it", async () => {
+  test("N1: when the only reader crashes with a read in flight, the read is served by the restarted reader", async () => {
     const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
     const db = await p.openDb("app.db");
     await p.call("leads.page", { h: db.h }); // reader1 has opened the db
@@ -642,52 +642,68 @@ describe("resilience (#237)", () => {
     await sleep(5);
     p._kill("reader1");
     const r = await read;
-    expect(r.worker).toBe(spawner.children[0].name); // the writer, not the restarting reader
+    expect(r.worker).toBe(spawner.children[2].name); // the new reader1 process, not the writer
+    expect(spawner.children[0].got.some((q) => q.op === "leads.page")).toBe(false);
     await p.close();
   });
 
-  test("N1: with the writer busy, the retry waits for the restarting reader instead of queueing behind the writer", async () => {
-    const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
+  test("N1: when every reader crashes together, the reads in flight still succeed and the writer is not used", async () => {
+    const { p, spawner } = pool({ delayMs: 30 }, { readers: 2 });
     await p.ready();
-    const write = p.call("leads.create");
-    const read = p.call<Echo>("leads.page");
+    const reads = Array.from({ length: 6 }, (_, i) => p.call<Echo>("leads.page", { i }));
     await sleep(5);
     p._kill("reader1");
-    const r = await read;
-    expect(r.worker).toBe(spawner.children[2].name); // the new reader1 process
-    await write;
+    p._kill("reader2");
+    const got = await Promise.all(reads);
+    expect(got.length).toBe(6);
+    expect(got.some((r) => r.worker === spawner.children[0].name)).toBe(false);
+    expect(p.stats().workers.some((w) => w.dead)).toBe(false);
     await p.close();
   });
 
-  test("N2: a read that crashes every reader it reaches is retried on the writer and succeeds", async () => {
-    const respond = (req: { op: string }, child: { name: string; kill(): void }) => {
-      if (req.op === "leads.page" && (child.name === "child2" || child.name === "child3")) {
-        child.kill();
-        return null;
-      }
-      return { ok: { worker: child.name, op: req.op } };
-    };
-    const { p, spawner } = pool({ respond }, { readers: 2 });
-    const db = await p.openDb("app.db");
-    const r = await p.call<{ worker: string }>("leads.page", { h: db.h });
-    expect(r.worker).toBe(spawner.children[0].name);
-    expect([...spawner.children[0].dbs.values()]).toEqual([{ path: "app.db", mode: "rw" }]);
-    await p.close();
-  });
+  // B1 (Alice, #242): a read that crashes workers must never reach the writer, or one bad row ends the write path.
+  const poison = (req: { op: string }, child: { kill(): void }) => {
+    if (req.op === "leads.page") {
+      child.kill();
+      return null;
+    }
+    return { ok: req.op };
+  };
 
-  test("N2: a read that crashes every worker, writer included, ends after a bounded number of tries", async () => {
-    const respond = (req: { op: string }, child: { kill(): void }) => {
-      if (req.op === "leads.page") {
-        child.kill();
-        return null;
-      }
-      return { ok: req.op };
-    };
-    const { p, spawner } = pool({ respond }, { readers: 2 });
+  test("B1: a read that crashes two readers is an error for the caller and never reaches the writer", async () => {
+    const { p, spawner } = pool({ respond: poison }, { readers: 3 });
     await p.ready();
     expect(await rejection(p.call("leads.page"))).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
     const sent = spawner.children.flatMap((c) => c.got).filter((q) => q.op === "leads.page").length;
-    expect(sent <= 4 && sent > 1).toBe(true);
+    expect(sent).toBe(2);
+    expect(spawner.children[0].got.some((q) => q.op === "leads.page")).toBe(false);
+    expect(p.stats().workers[0]).toMatchObject({ dead: false, restarts: 0 });
+    await p.close();
+  });
+
+  test("B1: 6 bad reads mixed with writes: the writer stays alive and every write goes through", async () => {
+    const { p, spawner, events } = pool({ respond: poison }, { readers: 3, maxRestarts: 8 });
+    await p.ready();
+    for (let i = 0; i < 6; i++) {
+      expect((await rejection(p.call("leads.page", { i }))).code).toBe("WORKER_EXITED");
+      expect(await p.call("leads.create", { i })).toBe("leads.create");
+      await sleep(5);
+    }
+    expect(spawner.children[0].got.some((q) => q.op === "leads.page")).toBe(false);
+    expect(p.stats().workers[0]).toMatchObject({ dead: false, restarts: 0 });
+    expect(events.some((e) => e.type === "dead" && e.worker === "writer")).toBe(false);
+    expect(await p.call("leads.create")).toBe("leads.create");
+    await p.close();
+  });
+
+  test("B1: with the only reader dead for good, a read that crashed nothing yet may still use the writer", async () => {
+    const { p, spawner } = pool({}, { readers: 1, maxRestarts: 0 });
+    await p.ready();
+    p._kill("reader1"); // maxRestarts 0: it is dead as soon as it exits
+    await sleep(20);
+    expect(p.stats().workers[1].dead).toBe(true);
+    const r = await p.call<Echo>("leads.page");
+    expect(r.worker).toBe(spawner.children[0].name);
     await p.close();
   });
 
