@@ -1,12 +1,10 @@
 import { Scroll, cleanup, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Host } from "rustsale/native";
 import { Icon, ROW, Toast, Tooltip, type IconName } from "./ui";
 import { UpdateModal } from "./components/UpdateModal";
 import { LicenseModal } from "./components/LicenseModal";
 import { NAV, route, type RouteId } from "./stores/nav";
 import {
-  answerCoreUpdaterRequest,
   checkForAppUpdate,
   openUpdateModal,
   updaterState,
@@ -102,18 +100,12 @@ function licenseStatusSubtitle(): string {
 
 /** The app frame: sidebar on the left, the routed screen on the right. */
 export function Shell() {
-  // Global updater bridge so core requests work regardless of which tab is mounted.
-  const stopUpdater = Host.onUpdaterRequest((id, op) => {
-    void answerCoreUpdaterRequest(id, op);
-  });
-
   // Non-blocking background update check after 30 seconds (matches v2 +layout.svelte).
   const updateTimer = setTimeout(() => {
     void checkForAppUpdate({ silent: true, openOnAvailable: false });
   }, 30_000);
 
   cleanup(() => {
-    stopUpdater();
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
   });
