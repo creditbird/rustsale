@@ -191,9 +191,19 @@ jobs:
       - name: Loop
         run: |
           set -uo pipefail
-          pass=0; fail=0
+          pass=0; fail=0; zero=0; matched=0
           for i in $(seq 1 "$LOOP_COUNT"); do
             if cargo test -p "$LOOP_PACKAGE" "$LOOP_FILTER" -- --nocapture > "$RUNNER_TEMP/round.log" 2>&1; then
+              # Tests that really ran this round: sum of every "running N test(s)" line (one per test binary + doc-tests).
+              n="$(grep -E '^running [0-9]+ tests?$' "$RUNNER_TEMP/round.log" | awk '{s+=$2} END{print s+0}')"
+              echo "round $i: $n test(s) matched filter '$LOOP_FILTER' in $LOOP_PACKAGE"
+              if [ "$n" -eq 0 ]; then
+                # #209: a mistyped filter runs 0 tests and cargo still exits 0, so this must be an error.
+                zero=1
+                echo "::error::round $i: filter '$LOOP_FILTER' matched 0 tests in $LOOP_PACKAGE (typo?). Nothing was tested."
+                break
+              fi
+              matched="$n"
               pass=$((pass+1))
             else
               fail=$((fail+1))
@@ -203,8 +213,8 @@ jobs:
               break
             fi
           done
-          printf '### flaky-loop\n`%s` filter `%s`: %s/%s rounds passed, %s failed\n' "$LOOP_PACKAGE" "$LOOP_FILTER" "$pass" "$LOOP_COUNT" "$fail" >> "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ] && [ "$pass" -eq "$LOOP_COUNT" ]
+          printf '### flaky-loop\n`%s` filter `%s`: %s/%s rounds passed, %s failed, %s test(s) matched per round, zero-match: %s\n' "$LOOP_PACKAGE" "$LOOP_FILTER" "$pass" "$LOOP_COUNT" "$fail" "$matched" "$zero" >> "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ] && [ "$zero" -eq 0 ] && [ "$pass" -eq "$LOOP_COUNT" ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
