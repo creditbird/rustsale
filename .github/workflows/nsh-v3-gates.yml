@@ -59,6 +59,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         run: |
@@ -136,15 +137,24 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && printf '%s\n' "$BASE_REF" | grep -qE '^(v4/main|(spike|feat|fix)/rsv4-.+)$'; then
             rust=false
             rust_paths=""
+            # app/ is Rust-free only when the PR head's app/nsh.json has no "rust" key (while it has one, `nsh test` of app/
+            # builds native/, so TSX tests only run in the `nsh` job and an app-only PR must not skip it). Any read/parse
+            # failure counts as "has rust" (fail-safe).
+            app_rust_free=false
+            if [ -n "${HEAD_SHA:-}" ] && nsh_json="$(gh api "repos/$GH_REPO/contents/app/nsh.json?ref=$HEAD_SHA" -H 'Accept: application/vnd.github.raw+json' 2>/dev/null)" \
+              && printf '%s' "$nsh_json" | jq -e 'type == "object" and (has("rust") | not)' >/dev/null 2>&1; then
+              app_rust_free=true
+            fi
+            printf 'app/nsh.json at head has no "rust" key: %s\n' "$app_rust_free" | tee -a "$GITHUB_STEP_SUMMARY"
             while IFS= read -r f; do
               [ -z "$f" ] && continue
-              # Rust-free: docs (not docs/superpowers/), Reports, root *.md, app/ sources (not nsh.json, *.rs, Cargo.*, .nsh/rust),
+              # Rust-free: docs (not docs/superpowers/), Reports, root *.md, app/ sources only if head app/nsh.json has no "rust" key (and not nsh.json, *.rs, Cargo.*, .nsh/rust),
               # the pure-TSX Rul worker app, the bun build-config scripts, the Rust-free CI workflow.
               if printf '%s\n' "$f" | grep -qE '^docs/superpowers/'; then
                 rust=true; rust_paths="$rust_paths $f"
               elif printf '%s\n' "$f" | grep -qE '^(docs/|Reports/|README\.md$|AGENTS\.md$|CLAUDE\.md$|\.github/.*\.md$|rul-core/worker/|scripts/v4/build-config/|\.github/workflows/nsh-v4-app-no-rust\.yml$)'; then
                 :
-              elif printf '%s\n' "$f" | grep -qE '^app/' && ! printf '%s\n' "$f" | grep -qE '^app/(nsh\.json$|\.nsh/|.*\.rs$|(.*/)?Cargo\.(toml|lock)$|(.*/)?build\.rs$)'; then
+              elif [ "$app_rust_free" = "true" ] && printf '%s\n' "$f" | grep -qE '^app/' && ! printf '%s\n' "$f" | grep -qE '^app/(nsh\.json$|\.nsh/|.*\.rs$|(.*/)?Cargo\.(toml|lock)$|(.*/)?build\.rs$)'; then
                 :
               else
                 rust=true; rust_paths="$rust_paths $f"
