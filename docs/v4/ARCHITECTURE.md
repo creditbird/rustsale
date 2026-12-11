@@ -1,67 +1,76 @@
-# RustSale v4 Architecture — NSH TSX + Verified Rul v1.2 GA Core
+# RustSale v4 Architecture — pure NSH TSX app + Rul worker process + sidecars
 
-**Workspace:** `/home/arch/Project/test/RustSale_v4`  
-**Repository:** `creditbird/rustsale` — base branch **`v4/main`**  
-**Strict Isolation Rule:** NEVER edit `/home/arch/Project/test/RustSale_v3` or merge v4 work into `master` until final QA parity cutover is approved.
+**Repository:** `creditbird/rustsale` — base branch **`v4/main`**
+**Decision:** owner, 11/12/2026, "Phương án 1". This replaces the earlier in-process model (TSX → Rust adapter `native/` → Rul `.so` loaded through RLFX); see §5 for what changed.
+**Strict isolation rule:** never edit the v3 checkout or merge v4 work into `master` until the final QA parity cutover is approved.
 
-## 1. 3-Layer Target Topology
+## 1. Target topology
 
 ```text
 +-----------------------------------------------------------------------------+
-| 1. UI Layer: NSH TSX (app/, ~20.6k LOC kept & refined from v3)              |
-|    - OpenMausBot-aligned native GTK4/GPUI/macOS/Windows desktop UI          |
-+--------------------------------------+--------------------------------------+
-                                       | #[native_module("rustsale/native")]
-                                       v
-+-----------------------------------------------------------------------------+
-| 2. Thin Native Rust Adapter (native/, ~1-2k LOC, #![forbid(unsafe_code)])   |
-|    - NSH module glue + abi_bridge (dlopen/LoadLibraryW RAII wrapper)        |
-|    - Zero business logic; passes bounded buffers (rul_slice_t/mut_t)        |
-+--------------------------------------+--------------------------------------+
-                                       | Direct in-process C-ABI (< 15 ns)
-                                       | Section 5d RLFX (.so / .dylib / .dll)
-                                       v
-+-----------------------------------------------------------------------------+
-| 3. Verified Rul v1.2 GA Core (rul-core/, ~85% of backend)                   |
-|    - SQLite WAL CRM Repository + Migrations (stdlib/sqlite.rls, RLFF v2)    |
-|    - Multi-channel Conversation Filter & Normalizer (stdlib/slab, json_tape)|
-|    - Hot-compiled CAP_NONE Customer AI Rule Plugins (< 1 ms AOT, guaranteed |
-|      termination, fail-closed trap isolation status 70..76)                 |
-|    - Background Network Engine (TaskSpawn + epoll/kqueue/WSAPoll +          |
-|      stdlib/tls.rls + http_client.rls + ws_frame.rls): Zalo, CDP Scraper,   |
-|      Campaign & Facebook Scheduler                                          |
-+--------------------------------------+--------------------------------------+
-                                       | Section 5c RLFF v2 (worker_safe=true)
-                                       v
-+-----------------------------------------------------------------------------+
-| 4. Thin Closed-Protocol & Media FFI Driver (~10% outer shell)               |
-|    - whatsapp-rust (Signal Double Ratchet / Noise E2EE)                     |
-|    - calamine (.xlsx), image (JPEG/PNG/WebP), keyring (OS Keychain)         |
-+-----------------------------------------------------------------------------+
+| 1. App: NSH TSX only (app/) — 0 lines of Rust                               |
+|    app/nsh.json has NO "rust" key; nsh check / nsh test need no cargo       |
+|    UI, routing (app/stores/coreRoute.ts), worker pool client (P2-1),        |
+|    NSH APIs (Picker, Clipboard, fs/promises, fetch, nsh/updater),           |
+|    build-time config from app/scripts/build-config (W0-cfg)                 |
++------------------+--------------------------------------+-------------------+
+                   | process.spawn, stdio NDJSON          | process.spawn, stdio NDJSON
+                   | (WORKER_PROTOCOL.md)                 | + unsolicited {"event": …} lines
+                   v                                      v
++-----------------------------------+   +-------------------------------------+
+| 2. Rul core: rustsale-rul-worker  |   | 3. Sidecars (separate binaries,     |
+|    (separate binary, child proc)  |   |    built and cached in their own CI |
+|  - SQLite WAL CRM (1 writer +     |   |    job, never in the app job)       |
+|    N readers), migrations         |   |  - engine sidecar (P2-8): Zalo 11,  |
+|  - conversation normalizer,       |   |    WhatsApp 5 (whatsapp-rust),      |
+|    channel filter, CAP_NONE AI    |   |    SMTP 2, scraper 8, xlsx import,  |
+|    rule plugins                   |   |    Util.hardwareId (byte-identical) |
+|  - ops from waves W1–W7           |   |  - cloak-runtime (scraper browser)  |
+|  built with `rul` only            |   |  - closed parts: xlsx, image,       |
++-----------------------------------+   |    keyring stay here               |
+                                        +-------------------------------------+
+
+Reference only (deleted when parity is reached, not at the end of Phase 3):
+  crates/rustsale-core  (178 .rs files, v3 core)   native/  (37 .rs files, NSH adapter)
 ```
 
-## 2. State & Isolation Rules
+The app talks to every backend part through a child process and newline-delimited JSON on stdio. Nothing is loaded into the NSH process with `dlopen`, so a crash or trap in the core cannot take the desktop app down; the client restarts the worker and reopens its handles (P2-1).
 
-1. **Isolated Local Data Path:** During development and QA, `RustSale_v4` MUST use an isolated local app data directory (`rustsale-v4`) so it never mutates or locks the live `RustSale_v3` SQLite database. The NSH app id is `com.rustsale.crm.v4` and `nsh.json` sets `"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`, so NSH `Storage`, the webview profile and the license/keyring session are separate from the v3 prod app (`com.rustsale.crm.v3`). A test pins this.
-2. **Boundary State Model (`Section 5d RLFX`):**
-   - Synchronous commands (CRUD, search, multi-channel filter, `CAP_NONE` AI rule execution) execute via direct C-ABI calls with durable state in SQLite WAL or caller-owned `CallerBufMut` buffers.
-   - Long-lived connections (Zalo WebSocket, CDP Scraper, Facebook/Campaign schedulers) run inside a dedicated Rul background worker engine (`TaskSpawn` + `epoll`/`kqueue`/`WSAPoll`) communicating with the NSH host via ring buffer / local IPC.
-3. **Zero Host Crash Guarantee:** Every `RLFX` export returns `rul_abi_result_t { status, reserved, bits }`. Runtime traps (`70..76`) MUST return via the landing pad without terminating the NSH desktop process.
-4. **Rul v1.2 Toolchain References:**
-   - Binary: `rul` (`v1.2.0`) & `rul-mcp` in `~/.cargo/bin`
-   - Stdlib: `/home/arch/Project/rul/stdlib/{slab,json_tape,http_client,ws_frame,tls,sqlite,vec,string,hashmap,io}.rls`
-   - Spec & ISA Card: `/home/arch/Project/rul/docs/rul_v1_1_v1_2_rfc.md`, `/home/arch/Project/rul/docs/rul_isa_card_v1.md`
-   - Reference Desktop Host & `abi_bridge`: `/home/arch/Project/rul/examples/desktop_host/`
-5. **ABI contract, bridge and build:** [`rul-core-abi.md`](rul-core-abi.md) (header `rul-core/abi/rustsale_core.h`, `native/abi_bridge`, `scripts/v4/build-rul-core.sh`).
-6. **AI Rule plugins (#134):** `rul-core/src/ai_rules.rls` ports the v3 intent heuristics and reply policy gate to a hot-compiled `CAP_NONE` plugin (in-process assemble + verify + AOT, p50/p99 < 1 ms). ABI, record layout, trap table and parity scope: [`AI_RULE_PLUGINS.md`](AI_RULE_PLUGINS.md).
-7. **CI gates & shared local build cache (#156):** [`ci-gates.md`](ci-gates.md) (`.github/workflows/nsh-v3-gates.yml`, `scripts/v4/ci-rust-mtimes.py`, `scripts/v4/cargo-env.sh`).
+## 2. Parts and rules
 
-## 3. Phased Strangler-Fig Migration Plan
+1. **App (`app/`).** TSX only. Every call to a backend op goes through `routed()` in `app/stores/coreRoute.ts`: `RUL_PARITY` (shadow compare against v3) first, then `RUL_HANDLERS` (cut over). A file drops its `"rustsale/native"` import only when every function it uses has moved. Tests run with `nsh test --target tui` because headless `nsh test` has no `process` (P2-10).
+2. **Rul core (`rustsale-rul-worker`).** One binary built from `rul-core/` with the `rul` toolchain only (no cargo). Protocol, limits and error codes: `docs/v4/WORKER_PROTOCOL.md` (lands with #161, not on `v4/main` yet). Limits: request ≤ 512 KiB, reply ≤ 1,000,000 B; list ops use cursors and large data goes by file path (P2-3); writes carry idempotency keys (P2-6). Spike numbers (#157): 0 mmap per call, 1.7–3k rps with 16 concurrent requests, ~5 ms per call from TSX.
+3. **Sidecars.** Parts that are closed protocols or large native libraries stay in Rust, but as separate binaries with the same NDJSON protocol (decision D1 of the Phase 2 plan): the engine sidecar (#182, TSX side #183) and `sidecars/cloak-runtime`. Packaging per platform is #188. They are built in their own CI job and only when their own files change, so they never put Rust back into the app job. Porting an engine to Rul later is Phase 3, function by function.
+4. **Build-time config (W0-cfg, done in #193).** The Supabase anon/publishable key guard that used to live in `native/build.rs` now lives in `scripts/v4/build-config` and runs before `nsh build` / `nsh package` ([`build-config.md`](build-config.md)).
+5. **Reference code.** `crates/rustsale-core` and `native/` are kept only as the parity oracle (v3 behaviour) while the waves move. Each wave deletes its native functions and their tests in its cut-over PR (plan §1.1 step 4). Both trees are removed as soon as parity is reached; this does not wait for Phase 3.
 
-- **Phase 1 (Core Bridge + CRM SQLite + Multi-Channel Normalizer + `CAP_NONE` AI Rules):**
-  - Keep the full NSH app runnable from Day 1; verify 1:1 parity against `rustsale-core` before unplugging each migrated command.
-  - Multi-channel normalizer (#133 part B, implemented): `rul-core/src/conversations.rls` (`cap NONE`, stdlib `json_tape`) exports `rustsale_conv_normalize` (Zalo / WhatsApp / Messenger → unified messages) and `rustsale_conv_util` (phone / E.164 / JID helpers, MIME + reaction, Channel parse, channel-set filter); 23/23 golden fixtures. #135 links both into `librustsale_core` and exposes them to TSX (`RulCore.convUtil/convNormalize`); the UI route table `RUL_PARITY` stays empty until DB-backed commands (#133 part A) exist, so the Conversation/Contacts screens still run on the legacy core (see `rul-core-abi.md` §7). See [`CONVERSATIONS.md`](CONVERSATIONS.md).
-- **Phase 2 (Network & Automation Engine on Rul `TaskSpawn` + `tls.rls` + `ws_frame.rls`):**
-  - Migrate Zalo (`zca`), Google Maps CDP Scraper, Campaign & Facebook Scheduler into the Rul background engine.
-- **Phase 3 (Closed-Protocol FFI Driver + Remove `crates/rustsale-core` + Cross-OS Packaging):**
-  - Wrap `whatsapp-rust`, `calamine`, `image`, `keyring` behind a thin C-ABI driver; remove legacy `crates/rustsale-core` (`138.7k` LOC); bundle OpenSSL 3 DLLs/dylibs for Windows & macOS releases.
+## 3. State and isolation
+
+1. **Isolated local data path.** The NSH app id is `com.rustsale.crm.v4` and `nsh.json` sets `"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`, so storage, webview profile and license/keyring session never touch the v3 app (`com.rustsale.crm.v3`). A test pins this.
+2. **Process boundary.** Synchronous commands (CRUD, search, filter, `CAP_NONE` AI rules) are worker requests. Long-lived connections (Zalo WebSocket, WhatsApp, scraper jobs, campaign senders) live in the engine sidecar and report through `{"event": …}` lines.
+3. **Crash isolation.** A worker or sidecar that exits or traps returns `WORKER_EXITED` to pending calls; the client restarts it. A write rejected with `WORKER_EXITED` may have committed, which is why writes need idempotency keys (P2-6).
+
+## 4. Migration path
+
+| Step | What | Issues |
+| --- | --- | --- |
+| Phase 1 (done or closing) | Rul db (SQLite WAL), conversation normalizer, AI rules, parity harness | #133, #135, #136, #152 |
+| Phase 2 | Worker (#157/#161), pool client, waves W1–W7, NSH-class and GAP functions, engine sidecar, packaging, CI without Rust in the app job | tracking #192 (#165–#191) |
+| **FINAL of Phase 2** | Remove `"rust": "../native"` from `app/nsh.json` and delete `native/` | **#190** |
+| Parity reached | Delete `crates/rustsale-core` and the v3-only CI gates from `v4/main` | follow-up of #190 |
+| Phase 3 | Port the engines from the sidecar to Rul where the Rul generator allows it | later |
+
+The exact conditions for #190 are §3.2 of [`phase2-tsx-migration-plan.md`](phase2-tsx-migration-plan.md). CI changes along this path: [`ci-gates.md`](ci-gates.md) §6.
+
+## 5. What changed from the earlier model
+
+- **Removed:** the in-process Rust adapter (`native/`, `#[native_module("rustsale/native")]`), `abi_bridge` `dlopen` of `librustsale_core.so`, and the RLFX direct C-ABI call path from TSX. `RulCore.load` goes away with them.
+- **Removed:** "remove `crates/rustsale-core` in Phase 3". It is now removed when parity is reached.
+- **Kept:** the Rul core itself (same `.rls` sources, same fixtures), the v3 parity oracle, the isolated data dir, and the closed-protocol parts in Rust (now in sidecars instead of an FFI driver inside the app).
+- Older docs that still describe the in-process path — [`rul-core-abi.md`](rul-core-abi.md), the RLFX parts of [`AI_RULE_PLUGINS.md`](AI_RULE_PLUGINS.md) — describe Phase 1 code that stays only until #190.
+
+## 6. Toolchain references
+
+- `rul` (`v1.2.x`) and `rul-mcp`; stdlib modules used: `sqlite`, `slab`, `json_tape`, `vec`, `string`, `hashmap`, `io`.
+- Rul toolchain bugs found here are reported to `rul-lang/rul` and linked from the matching RS issue.
+- Heavy builds and tests for this repo run on GitHub Actions (`heavy-check.yml`), not on the shared dev machine.
