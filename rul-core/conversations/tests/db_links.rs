@@ -269,7 +269,7 @@ fn pins_pin_list_unpin() -> Res<()> {
     let l = e.call(json!({"op":"conversationActions.pinnedMessages","conversationId":11}))?;
     let arr = l.pointer("/ok").and_then(Value::as_array).ok_or("list")?;
     assert_eq!(arr.len(), 1, "{l}");
-    assert_eq!(arr[0].pointer("/pinnedBy"), Some(&json!("Mai")));
+    assert_eq!(l.pointer("/ok/0/pinnedBy"), Some(&json!("Mai")));
     // Another conversation is not mixed in.
     let l10 = e.call(json!({"op":"conversationActions.pinnedMessages","conversationId":10}))?;
     assert_eq!(l10.pointer("/ok/0/messageId"), Some(&json!(2)), "{l10}");
