@@ -111,7 +111,10 @@ test("RS-V4 #151: convNormalize rejects lone surrogates with invalid_request and
   }
 
   // Core stays alive and accepts valid surrogate pairs (U+1F600) right after the rejections.
-  expect(await RulCore.ping(1)).toBe(3);
+  const alive = (await convUtil({ op: "channel_parse", input: { channels: ["zalo"] } })) as {
+    results: { ok: boolean }[];
+  };
+  expect(alive.results.map((r) => r.ok)).toEqual([true]);
   const ok = (await convNormalize({
     channel: "zalo",
     nowMs: 1_789_000_000_123,
