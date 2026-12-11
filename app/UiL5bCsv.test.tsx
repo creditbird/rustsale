@@ -1,9 +1,10 @@
-// Headless: the leads screen's CSV import and export. The OS file dialogs cannot open in a test, so
-// the native dialog calls are stubbed; the CSV itself, the mapping and the core query are real.
+// Headless: the leads screen's CSV import and export. The OS file dialog cannot open in a test, so the import
+// pick is stubbed and the export writes through fake system calls; the CSV, the mapping and the core query are real.
 import { expect, open, test } from "nsh/test";
 import { Host, Leads } from "rustsale/native";
 import { importSay } from "./components/LeadImportDialog";
-import { failure, MESSAGE_FOR_CODE } from "./stores/core";
+import { coreDataDir, failure, MESSAGE_FOR_CODE } from "./stores/core";
+import { fakeSystem, gapModules, textOf, type FakeSystem } from "./gapFakes";
 
 const dir = `/tmp/rustsale-v3-ui-l5b-csv-${Date.now()}`;
 
@@ -28,20 +29,18 @@ const inspection = {
 async function openLeads(
   state: { executed: Options[]; exported: { filename: string; content: string } | null },
   stubs: Record<string, (...args: unknown[]) => unknown> = {},
+  sys?: FakeSystem,
 ) {
   await Host.start(dir);
   const app = await open("./App.tsx", {
     modules: {
+      ...(sys ? gapModules(sys) : {}),
       "rustsale/native": {
         "ImportLeads.pickFile": () => "/tmp/rustsale-ui-l5b-import.csv",
         "ImportLeads.inspectFile": () => inspection,
         "ImportLeads.execute": (options: unknown) => {
           state.executed.push(options as Options);
           return { total_rows: 2, inserted: 2, updated: 0, skipped_duplicates: 0, failed: 0, error_rows: [] };
-        },
-        "ImportLeads.exportCsv": (filename: string, content: string) => {
-          state.exported = { filename, content };
-          return "/tmp/rustsale-ui-l5b-export.csv";
         },
         ...stubs,
       },
@@ -154,19 +153,27 @@ test("a failed import clears its progress", async () => {
 
 test("export writes every matching lead as CSV with the lead's own fields", async () => {
   const state = { executed: [] as Options[], exported: null as { filename: string; content: string } | null };
+  const sys = fakeSystem();
   await Host.start(dir);
   const name = `Csv ${Date.now()}`;
   await Leads.add({ name, company: "Acme", phone: "0901234567", owner: "An", value: 15_000_000, status: "New" });
 
-  const app = await openLeads(state);
+  const app = await openLeads(state, {}, sys);
   await app.waitFor("id:lead-list");
   await app.press("id:lead-export");
-  await app.waitUntil(() => state.exported !== null, { timeout: 8000 });
+  await app.waitUntil(() => sys.writes.length > 0, { timeout: 8000 });
 
-  const saved = state.exported!;
+  const written = sys.writes[0];
+  expect(written.path.startsWith(`${await coreDataDir()}/exports/`)).toBe(true);
+  state.exported = { filename: written.path.split("/").pop() ?? "", content: textOf(written.data) };
+  const saved = state.exported;
   expect(saved.filename.startsWith("RustSale_Leads_")).toBe(true);
   expect(saved.filename.endsWith(".csv")).toBe(true);
-  const lines = saved.content.split("\r\n");
+  assertLeadRow(saved.content, name);
+});
+
+function assertLeadRow(content: string, name: string) {
+  const lines = content.split("\r\n");
   expect(lines[0]).toContain('"Name"');
   expect(lines[0]).toContain('"Zalo_Status"');
   const row = lines.find((line) => line.includes(name));
@@ -175,4 +182,4 @@ test("export writes every matching lead as CSV with the lead's own fields", asyn
   expect(row).toContain("'0901234567");
   expect(row).toContain('"15000000"');
   expect(row).toContain('"UNTESTED"');
-});
+}

@@ -260,7 +260,7 @@ export function LeadsScreen() {
         return;
       }
       const saved = await saveLeadsCsv(rows);
-      if (saved !== null) notify(`Đã lưu ${rows.length} khách`, "success");
+      if (saved !== null) notify(`Đã lưu ${rows.length} khách tại ${saved}`, "success");
     } catch (e) {
       report(e, { retry: () => { void exportCsv(); } });
     } finally {

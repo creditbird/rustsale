@@ -1,7 +1,7 @@
 {
   "name": "RustSale",
   "id": "com.rustsale.crm.v4",
-  "dataDir": "${homeDir}/.local/share/rustsale-v4/nsh",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4",
   "version": "0.1.0",
   "build": 1,
   "rust": "../native",
@@ -15,6 +15,107 @@
     "minSize": {
       "width": 960,
       "height": 600
+    }
+  },
+  "capabilities": {
+    "network": {
+      "http": [
+        {
+          "host": "*.supabase.co",
+          "schemes": [
+            "https"
+          ]
+        },
+        {
+          "host": "graph.facebook.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "download.geonames.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "img.vietqr.io",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zdn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zadn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbcdn.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbsbx.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        }
+      ]
+    },
+    "clipboard": true,
+    "notifications": true,
+    "application": true,
+    "fs": {
+      "read": [
+        "${homeDir}/.local/share/rustsale-v4/attachments-spool",
+        "${homeDir}/.local/share/rustsale-v4/exports",
+        "${homeDir}/Library/Application Support/rustsale-v4/attachments-spool",
+        "${homeDir}/Library/Application Support/rustsale-v4/exports",
+        "${homeDir}/AppData/Roaming/rustsale-v4/attachments-spool",
+        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+      ],
+      "write": [
+        "${homeDir}/.local/share/rustsale-v4/exports",
+        "${homeDir}/Library/Application Support/rustsale-v4/exports",
+        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+      ]
+    },
+    "process": {
+      "execute": [
+        "xdg-open",
+        "open",
+        "explorer.exe",
+        "rustsale-rul-worker"
+      ]
     }
   }
 }

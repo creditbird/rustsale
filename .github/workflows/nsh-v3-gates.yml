@@ -439,6 +439,10 @@ jobs:
           bun-version: 1.3.11
       - name: bun test (validator, generator, env-read guard; fixtures only, no value is printed)
         run: bun test scripts/v4/build-config
+      - name: app/nsh.json grants cover every API the app uses (and nothing wider)
+        run: |
+          bun test scripts/v4/nsh-capabilities
+          bun scripts/v4/nsh-capabilities/check-capabilities.ts
       - name: TSX never reads VITE_SUPABASE_* from the environment (Alice R2)
         run: bun scripts/v4/build-config/check-env-reads.ts
       - name: Build fails on a secret key (real packaging entry, sb_secret_ and service_role fixtures)

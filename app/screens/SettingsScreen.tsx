@@ -1,6 +1,6 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Desktop, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
@@ -8,6 +8,7 @@ import { facebookTokenFromInput } from "../stores/facebookToken";
 import { discoverPagesChecked, saveAccountChecked } from "../stores/netDefaults";
 import { sayFor } from "../stores/netGuard";
 import { notify, report } from "../stores/toast";
+import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -188,7 +189,7 @@ function GeneralSettings() {
 
   const loadAutostart = async () => {
     try {
-      const state = (await Settings.autostart()) as { enabled: boolean; supported: boolean };
+      const state = await autostartState();
       autostart.set(state.enabled);
       autostartSupported.set(state.supported);
     } catch (e) {
@@ -250,7 +251,7 @@ function GeneralSettings() {
     if (testing()) return;
     testing.set(true);
     try {
-      await Desktop.testNotification();
+      await showTestNotification(notifications());
       notify("Đã gửi thông báo thử", "success");
     } catch (e) {
       report(e, { retry: () => { void testNotification(); } });
@@ -302,7 +303,7 @@ function GeneralSettings() {
     autostart.set(next);
     autostartBusy.set(true);
     try {
-      const saved = (await Settings.setAutostart(next)) as { enabled: boolean };
+      const saved = await setAutostart(next);
       autostart.set(saved.enabled);
       notify(saved.enabled ? "Sẽ mở RustSale khi đăng nhập máy" : "Đã tắt mở RustSale khi đăng nhập máy", "success");
     } catch (e) {

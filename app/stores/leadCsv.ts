@@ -1,5 +1,6 @@
-import { ImportLeads, Leads } from "rustsale/native";
-import { startCore, type Page } from "./core";
+import { Leads } from "rustsale/native";
+import { coreDataDir, startCore, type Page } from "./core";
+import { exportCsv } from "./gapShims";
 import type { Lead } from "../components/LeadDetail";
 
 /** The column order of an exported file; the same names the import maps back. */
@@ -81,9 +82,9 @@ export async function fetchAllLeads(query: Record<string, unknown>): Promise<Lea
   return all;
 }
 
-/** Writes `leads` as CSV through the native save dialog; resolves the saved path or `null`. */
+/** Writes `leads` as CSV into the exports folder of the data folder (NSH has no save dialog); resolves the path. */
 export async function saveLeadsCsv(leads: readonly Lead[]): Promise<string | null> {
-  return (await ImportLeads.exportCsv(exportFilename(), buildLeadsCsv(leads))) as string | null;
+  return exportCsv(exportFilename(), buildLeadsCsv(leads), await coreDataDir());
 }
 
 export interface ColumnMapping {

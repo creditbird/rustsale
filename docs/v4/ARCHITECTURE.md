@@ -46,7 +46,7 @@ The app talks to every backend part through a child process and newline-delimite
 
 ## 3. State and isolation
 
-1. **Isolated local data path.** The NSH app id is `com.rustsale.crm.v4` and `nsh.json` sets `"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`, so storage, webview profile and license/keyring session never touch the v3 app (`com.rustsale.crm.v3`). A test pins this.
+1. **Isolated local data path.** The NSH app id is `com.rustsale.crm.v4` and `nsh.json` sets `"dataDir": "${homeDir}/.local/share/rustsale-v4"`, so storage, webview profile and license/keyring session never touch the v3 app (`com.rustsale.crm.v3`). A test pins this.
 2. **Process boundary.** Synchronous commands (CRUD, search, filter, `CAP_NONE` AI rules) are worker requests. Long-lived connections (Zalo WebSocket, WhatsApp, scraper jobs, campaign senders) live in the engine sidecar and report through `{"event": …}` lines.
 3. **Crash isolation.** A worker or sidecar that exits or traps returns `WORKER_EXITED` to pending calls; the client restarts it. A write rejected with `WORKER_EXITED` may have committed, which is why writes need idempotency keys (P2-6).
 

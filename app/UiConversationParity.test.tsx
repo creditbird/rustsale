@@ -5,6 +5,8 @@
 // 4. Full v2 message & thread interactions (reply, react, copy, forward, recall, group members, Zalo sync, delete)
 import { expect, open, test } from "nsh/test";
 import { Demo, Host } from "rustsale/native";
+import { fakeSystem, gapModules, putFile, textOf, type GapModules } from "./gapFakes";
+import { spoolDir } from "./stores/gapShims";
 import { bodyOf, isRecalledMessage, type TimelineMessage } from "./stores/format";
 import {
   buildDeleteConversationRequest,
@@ -30,14 +32,21 @@ const TINY_PNG =
 const dir = `/tmp/rustsale-v3-ui-conv-parity-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
 
-async function openStubbedConversation(
-  modules: Record<string, Record<string, (...args: unknown[]) => unknown>>,
-) {
+/**
+ * The data folder the core really runs on. One `nsh test` process serves several test files on one core, and a second
+ * `Host.start(dir)` answers with the folder of the first, so the spool of the app is not always under this file's `dir`.
+ */
+async function runningDataDir(): Promise<string> {
   prepared ??= (async () => {
     await Demo.prepare(dir);
     await Host.start(dir);
   })();
   await prepared;
+  return ((await Host.start(dir)) as { dataDir: string }).dataDir;
+}
+
+async function openStubbedConversation(modules: GapModules) {
+  await runningDataDir();
   const app = await open("./App.tsx", { modules });
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
@@ -158,8 +167,12 @@ test("RS #124: ComposerBox follows OpenMausBot 22px shell recipe with no blue fo
 // ---- 2. ChannelBadge (3 places), multi-channel send target, inline media & Lightbox ----
 
 test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open Lightbox, stickers & files work", async () => {
-  const savedIds: number[] = [];
-  const openedPaths: string[] = [];
+  const sys = fakeSystem("linux");
+  const spool = spoolDir(await runningDataDir());
+  const pdfPath = `${spool}/hop-dong-2026.pdf`;
+  putFile(sys, pdfPath, "PDF");
+  putFile(sys, `${spool}/img-501.png`, "PNG");
+  putFile(sys, `${spool}/img-502.png`, "PNG");
   const sentMessages: Record<string, unknown>[] = [];
 
   const inboxItems: InboxItem[] = [
@@ -236,13 +249,14 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
           mimeType: "application/pdf",
           fileName: "hop-dong-2026.pdf",
           sizeBytes: 102400,
-          localPath: "/var/tmp/spool/hop-dong-2026.pdf",
+          localPath: pdfPath,
         },
       ],
     },
   ];
 
   const app = await openStubbedConversation({
+    ...gapModules(sys),
     "rustsale/native": {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: inboxItems.length, nextCursor: null }),
       "ConversationActions.contactTimeline": () => ({ items: timelineMessages, nextCursor: null }),
@@ -252,7 +266,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
       "Categories.forLead": () => [],
       "ConversationNetwork.attachmentMediaDataUrl": (attId: unknown) => ({
         dataUrl: TINY_PNG,
-        localPath: `/var/tmp/spool/img-${attId}.png`,
+        localPath: `${spool}/img-${attId}.png`,
         mimeType: "image/png",
         fileName: `san-pham-${attId}.png`,
         sizeBytes: 1024,
@@ -263,14 +277,11 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
         stickerType: 1,
         url: TINY_PNG,
       }),
-      "ConversationNetwork.openAttachmentFile": (path: unknown) => {
-        openedPaths.push(String(path));
-        return { opened: true, localPath: String(path) };
-      },
-      "ConversationNetwork.saveAttachmentAs": (attId: unknown) => {
-        savedIds.push(Number(attId));
-        return { savedPath: `/tmp/saved-${attId}` };
-      },
+      "ConversationNetwork.downloadAttachment": (attId: unknown) => ({
+        id: Number(attId),
+        mimeType: Number(attId) === 504 ? "application/pdf" : "image/png",
+        fileName: Number(attId) === 504 ? "hop-dong-2026.pdf" : `san-pham-${attId}.png`,
+      }),
       "ConversationActions.sendMessage": (req: unknown) => {
         sentMessages.push(req as Record<string, unknown>);
         return { id: 9999 };
@@ -302,9 +313,12 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
 
   // File card open & save buttons
   await app.press("id:msg-file-open-504");
-  await app.waitUntil(() => openedPaths.includes("/var/tmp/spool/hop-dong-2026.pdf"), { timeout: 4000 });
+  await app.waitUntil(() => sys.runs.some((r) => r.args.includes(pdfPath)), { timeout: 4000 });
+  expect(sys.runs[0].program).toBe("xdg-open");
+  expect(sys.runs[0].args).toEqual([pdfPath]);
   await app.press("id:msg-file-save-504");
-  await app.waitUntil(() => savedIds.includes(504), { timeout: 4000 });
+  await app.waitUntil(() => sys.writes.some((w) => w.path.endsWith("/exports/hop-dong-2026.pdf")), { timeout: 4000 });
+  expect(textOf(sys.writes[0].data)).toBe("PDF");
 
   // Click inline image -> opens ImageGalleryModal lightbox
   await app.press("id:msg-img-501");
@@ -318,7 +332,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   await app.waitUntil(() => has(app, "1 / 2"), { timeout: 4000 });
 
   await app.press("id:gallery-save-btn");
-  await app.waitUntil(() => savedIds.includes(501), { timeout: 4000 });
+  await app.waitUntil(() => sys.writes.some((w) => w.path.endsWith("/exports/san-pham-501.png")), { timeout: 4000 });
 
   await app.press("id:image-gallery-modal-close");
   await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
