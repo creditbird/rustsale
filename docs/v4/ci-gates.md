@@ -13,14 +13,17 @@ The workflow runs on:
 
 The lightweight `changes` job classifies changed files via the GitHub API:
 - **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding `docs/superpowers/` which contains plan files read at runtime by `core` tests, executable scripts such as `docs/v4/ui-baseline/capture.sh`, and workflow YAML; renamed files are checked on both `filename` and `previous_filename`; pushes whose compare API response reaches the 300-file cap also fall back to running all gates): skip `core`, `native`, `nsh`, `buildcfg`, and `sidecar`. `gate summary` records the skipped state and passes.
-- **TSX-only PRs**: run all gates, with `nsh` reusing the warm Rust build cache (target: `<= 12 min` for combined `app` + `native` NSH checks/tests).
+- **No Rust input changed** (RS-V4 CI cut): a PR into `v4/main` or into a stacked `spike|feat|fix/rsv4-*` branch whose files are all Rust-free (`app/` sources except `app/nsh.json`, `*.rs`, `Cargo.*` and `.nsh/`; `rul-core/worker/`; `scripts/v4/build-config/`; docs except `docs/superpowers/`; root markdown; `nsh-v4-app-no-rust.yml`) skips `core`, `native` and `nsh`. No cargo and no rustc run. What still runs: `buildcfg` and `sidecar` here (both bun only) and the parallel workflow [`nsh-v4-app-no-rust.yml`](../../.github/workflows/nsh-v4-app-no-rust.yml). A path that is not on the Rust-free list counts as Rust (fail-safe), so a change to `native/`, `crates/`, `rul-core/src/`, `Cargo.*`, `vendor/`, `sidecars/`, `packaging/`, `scripts/` (other than build-config) or this workflow runs everything.
+- **Always everything**: `push` (including every merge into `v4/main`, the safety net for the skipped TSX tests), PRs into `master` or `feat/nsh-v3*`, and `workflow_dispatch`. Do not dispatch this workflow for v4 branches; heavy checks go through [`heavy-check.yml`](../../.github/workflows/heavy-check.yml).
+- **Known gap until #190 lands**: `app/nsh.json` still has `"rust": "../native"`, so `nsh test` of `app/` always compiles Rust. An app-only PR therefore has no TSX test run before merge; `nsh-v4-app-no-rust.yml` becomes the real app gate (`nsh check` + `nsh test --target tui` in `app/`) as soon as `"rust"` leaves `app/nsh.json`, and the full `nsh` job still tests the merge commit on `v4/main`.
+- **Concurrency**: one run per branch (`github.head_ref`); manual dispatches are grouped apart so they never cancel a PR check.
 - **Rust / workflow / script PRs**: run all gates, restoring the closest prior `.nsh-target` cache so only modified crates recompile.
 
 ## 2. Jobs
 
 | Job | What it runs |
 |---|---|
-| `changes` | Detects `docs_only` and `run_nsh` |
+| `changes` | Detects `docs_only`, `run_nsh` and `rust` (does the diff touch Rust inputs) |
 | `core` | `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `rustsale-core`, `rustsale-rul-conversations`, `rustsale-rul-harness`, plus release AOT benchmark (`aot_bench 1000`) |
 | `native` | Verifies `nsh-core`/`nsh-base` pin (`=0.8.1`), builds `librustsale_core.so` via `.github/actions/rul-core`, runs `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `abi_bridge` (including `fault-fixtures`) and `nsh-app-rustsale` |
 | `nsh` | Unified NSH gate: builds `librustsale_core.so` once, shares one `CARGO_TARGET_DIR` (`.nsh-target`) and one `.nsh/rust/Cargo.lock`, and runs `native` `nsh test -j 1` (no `RUSTSALE_DEMO`), `app` `nsh test -j 1` (`RUSTSALE_DEMO=1`), and `app` `nsh check` (`RUSTSALE_DEMO=1`) |
