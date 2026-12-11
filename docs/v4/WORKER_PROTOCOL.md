@@ -156,5 +156,7 @@ One worker serialises its requests, so concurrent callers queue behind each othe
 scales by running **N worker processes** (a pool of separate processes, each with its own SQLite
 connection; WAL allows concurrent readers and one writer). The spike measured roughly a 3×
 throughput gain at 4–16 in flight with a pool, against a single worker
-([results](spike-157-results.md)). Writes should go to one designated worker, or be retried on
-`SQLITE_BUSY`; this is open for Phase 2.
+([results](spike-157-results.md)). The app's pool (`app/worker/`, #166) runs one writer that
+opens the database `rw` and takes every write, plus N readers that open it `ro` and take reads
+(least busy first). Database handles are per process, so the pool maps a logical handle to each
+worker's own and reopens it after a restart. Tests: `rul-core/worker/client-tests/`.

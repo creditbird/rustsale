@@ -1,0 +1,35 @@
+// RS-V4 #166: the pool against the real `rustsale-rul-worker`. Needs a host with `process`:
+//   PATH="<dir of rustsale-rul-worker>:$PATH" nsh test --target tui Real.test.ts   (or ./test.sh)
+// Headless runs cannot spawn; there the test logs SKIP and passes.
+import { expect, open, test } from "nsh/test";
+
+test("pool: writer + 2 ro readers on the real worker", async () => {
+  const app = await open("./App.tsx", { width: 1600, height: 1200 });
+  await app.press("role:button[Pool]");
+  await app.waitUntil(
+    () => app.shows("text:done Pool") || app.shows("text:failed Pool") || app.shows("text:no process"),
+    { timeout: 30000 },
+  );
+  if (app.shows("text:no process")) {
+    console.log("SKIP: no process on this host; run with --target tui");
+    return;
+  }
+  const texts = app.texts();
+  const raw = texts[texts.length - 1];
+  console.log(`Pool: ${raw.length > 800 ? raw.slice(0, 800) + "…" : raw}`);
+  expect(app.shows("text:done Pool")).toBe(true);
+  const r = JSON.parse(raw) as Record<string, unknown>;
+  expect(r).toMatchObject({
+    created: 20,
+    totals: [20],
+    totalsAfterRestart: [20],
+    oneRead: 20,
+    pids: 3,
+    reader1Generation: 2,
+    dead: 0,
+    tooLarge: "REQUEST_TOO_LARGE",
+    lower: "xin chào",
+    missing: "APP_ERROR",
+  });
+  expect(r.events).toEqual(["exit", "start"]);
+}, 60000);
