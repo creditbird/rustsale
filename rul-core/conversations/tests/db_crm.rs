@@ -1121,14 +1121,15 @@ fn dashboard_summary_currencies_since_and_open_top() -> Res<()> {
          UPDATE leads SET status = 'Hot', last_activity = '2026-11-01 00:00:00' WHERE id = 3; \
          UPDATE leads SET status = 'Hot', last_activity = '2026-12-01T05:00:00+07:00' WHERE id = 4;",
     )?;
-    // Deals (ids 1..): an empty currency counts as VND; deal 11 has an empty stage (still open).
+    // Deals (ids 1..): the schema triggers only allow VND/USD, so every deal has a currency;
+    // deal 11 has an empty stage (still open).
     // Open VND deals: 7 of them with values 70,60,50,50,40,30,20 -> top 5 = ids by value desc, tie by id.
     let mut sql = String::from(
         "INSERT INTO deals (id, lead_id, title, value, stage, created_at, currency) VALUES ",
     );
     let rows = [
         (1, 70.0, "New", "2026-12-10T08:00:00.000+00:00", "'VND'"),
-        (2, 50.0, "New", "2026-12-10T08:00:00Z", "''"),
+        (2, 50.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
         (3, 60.0, "Qualified", "2026-12-10 08:00:00", "'VND'"),
         (4, 50.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
         (5, 40.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
