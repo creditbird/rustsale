@@ -68,7 +68,6 @@
 //! fn go(lib: &abi_bridge::CoreLib) -> Result<(), abi_bridge::BridgeError> {
 //!     let mut out = [0_u8; 4];
 //!     let _ = lib.buf_echo(b"abc", &mut out)?;
-//!     let _ = lib.ping(1);
 //!     Ok(())
 //! }
 //! fn ai(p: &abi_bridge::AiRulePlugin) -> Result<(), abi_bridge::BridgeError> {
@@ -435,7 +434,6 @@ type FnBufBuf = extern "C" fn(*const RulSlice, *mut RulSliceMut) -> AbiResult;
 
 /// Exports of `librustsale_core` this crate calls: names are pinned here, next to their signatures.
 const SYM_ABI_VERSION: &str = "rustsale_core_abi_version";
-const SYM_PING: &str = "rustsale_core_ping";
 const SYM_BUF_ECHO: &str = "rustsale_core_buf_echo";
 const SYM_CONV_UTIL: &str = "rustsale_conv_util";
 const SYM_CONV_NORMALIZE: &str = "rustsale_conv_normalize";
@@ -458,7 +456,6 @@ pub const SUPPORTED_ABI_VERSION: i64 = 1;
 /// serialize them (typically with a `Mutex`).
 pub struct CoreLib {
     abi_version: FnVoid,
-    ping: FnI64,
     buf_echo: FnBufBuf,
     conv_util: FnBufBuf,
     conv_normalize: FnBufBuf,
@@ -489,7 +486,6 @@ impl CoreLib {
         let lib = Library::open(path)?;
         let this = Self {
             abi_version: export!(lib, FnVoid, SYM_ABI_VERSION),
-            ping: export!(lib, FnI64, SYM_PING),
             buf_echo: export!(lib, FnBufBuf, SYM_BUF_ECHO),
             conv_util: export!(lib, FnBufBuf, SYM_CONV_UTIL),
             conv_normalize: export!(lib, FnBufBuf, SYM_CONV_NORMALIZE),
@@ -514,12 +510,6 @@ impl CoreLib {
     #[must_use]
     pub fn abi_version(&self) -> AbiResult {
         (self.abi_version)()
-    }
-
-    /// `rustsale_core_ping(token)`: returns `token * 2 + 1`.
-    #[must_use]
-    pub fn ping(&self, token: i64) -> AbiResult {
-        (self.ping)(token)
     }
 
     /// `rustsale_core_buf_echo(in, out)`: copies `min(in, out)` bytes and returns the count.

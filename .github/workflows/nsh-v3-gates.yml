@@ -1,9 +1,9 @@
 name: NSH v3 gates
 
-# Gate v3 on GitHub runners, so developers do not queue `heavy-job` on the shared dev machine (issue: RS CI gates).
+# Gate v3/v4 on GitHub runners, so developers do not queue `heavy-job` on the shared dev machine.
 # Runs on push / PR into master, v4/main and feat/nsh-v3* (and on the CI branch itself). No secrets, no network side effects:
-# RUSTSALE_DEMO=1 is set only for the `app` job (synthetic data for screen tests); never for a release build.
-# How to read the result: docs/v3/ci-gates.md
+# RUSTSALE_DEMO=1 is set only for the `app` steps inside `nsh` (synthetic data for screen tests); never for a release build.
+# How to read the result & caching design: docs/v4/ci-gates.md (v3 notes: docs/v3/ci-gates.md)
 on:
   workflow_dispatch:
     inputs:
@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: nsh-v3-gates-${{ inputs.ref || github.ref }}
@@ -34,27 +35,118 @@ env:
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
+  # ---- changes: skip heavy build/test jobs on docs-only PRs/pushes (issue #156) ----
+  changes:
+    name: detect changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+      run_nsh: ${{ steps.filter.outputs.run_nsh }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "workflow_dispatch: running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          files=""
+          push_truncated=false
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
+            # Include previous_filename so renames out of code paths (e.g. crates/x.rs -> docs/x.md)
+            # are not misclassified as docs-only.
+            files="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[] | .filename, (.previous_filename // empty | select(length > 0))')"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            # GitHub compare API caps .files at 300 entries (even with pagination).
+            # Emit (.files | length) first so renames emitting previous_filename do not
+            # inflate the entry count, then fall back to all gates if count >= 300.
+            compare_out="$(gh api "repos/$GH_REPO/compare/${PUSH_BEFORE}...${PUSH_AFTER}" --jq '((.files // []) | length | tostring), ((.files // [])[] | .filename, (.previous_filename // empty | select(length > 0)))' 2>/dev/null || true)"
+            if [ -n "$compare_out" ]; then
+              file_count="${compare_out%%$'\n'*}"
+              if ! [[ "$file_count" =~ ^[0-9]+$ ]]; then
+                files=""
+              elif [ "$file_count" -ge 300 ]; then
+                push_truncated=true
+              elif [[ "$compare_out" == *$'\n'* ]]; then
+                files="${compare_out#*$'\n'}"
+              fi
+            fi
+          fi
+
+          if [ "$push_truncated" = "true" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "Push compare returned >=300 files (API cap): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ -z "$files" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "Changed file list unavailable (or initial branch push): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          docs_only=true
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            # docs/superpowers/ contains plan files read at runtime by core tests
+            # (e.g. crates/rustsale-core/src/conversation/repository_test.rs reads
+            # docs/superpowers/plans/2026-08-21-facebook-integration-phase-2.md).
+            if printf '%s\n' "$f" | grep -qE '^docs/superpowers/'; then
+              docs_only=false
+            elif ! printf '%s\n' "$f" | grep -qE '^(docs/.*\.(md|txt|png|jpg|jpeg|svg|gif|webp|pdf|dbml|sql|csv|json)|Reports/.*|README\.md|AGENTS\.md|CLAUDE\.md|\.github/.*\.md)$'; then
+              docs_only=false
+            fi
+          done <<< "$files"
+
+          if [ "$docs_only" = "true" ]; then
+            run_nsh=false
+          else
+            run_nsh=true
+          fi
+
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "run_nsh=$run_nsh" >> "$GITHUB_OUTPUT"
+          printf 'Path filter: `docs_only=%s` `run_nsh=%s`\n' "$docs_only" "$run_nsh" | tee -a "$GITHUB_STEP_SUMMARY"
+
   # ---- core: fmt + clippy + lib tests of crates/rustsale-core (no GTK needed) ----
   core:
     name: core (fmt, clippy, test)
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain passed via input)
+      - uses: ./.github/actions/rust-pinned
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: nsh-v3-core
+          prefix-key: nsh-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
@@ -81,24 +173,28 @@ jobs:
   # ---- native: the NSH native module (own workspace under native/) ----
   native:
     name: native (clippy, test)
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain passed via input)
+      - uses: ./.github/actions/rust-pinned
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: nsh-v3-native
+          prefix-key: nsh-v4-native-lld
           workspaces: 'native -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: nsh-core / nsh-base are pinned to the NSH version of this workflow
         run: |
           grep -q 'nsh-core = "=0.8.1"' native/Cargo.toml
@@ -122,85 +218,37 @@ jobs:
         working-directory: native
         run: cargo test
 
-  # ---- app: `nsh check` + `nsh test` of the TSX app (with the native crate and demo data) ----
-  app:
-    name: app (nsh check, nsh test)
+  # ---- nsh: unified NSH check + app & native headless tests (issue #156) ----
+  # Shares ONE CARGO_TARGET_DIR (.nsh-target), ONE resolved .nsh/rust/Cargo.lock, and ONE
+  # stripped/lld Rust build cache across native (no RUSTSALE_DEMO) and app (RUSTSALE_DEMO=1).
+  # On a TSX-only change with a warm cache, Rust deps stay 100% fresh via SHA-256-verified mtime
+  # restoration and only nsh-app-rustsale + runner links run (~3-5 min total vs ~43 min before).
+  nsh:
+    name: nsh (check, app & native tests)
+    needs: [changes]
+    if: needs.changes.outputs.run_nsh == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     env:
-      RUSTSALE_DEMO: '1'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain passed via input)
+      - uses: ./.github/actions/rust-pinned
         with:
           toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: nsh-v3-app
-          workspaces: |
-            native -> target
-            app/.nsh
-      - name: nsh cache (binary, TypeScript 7, components, fonts)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.nsh
-            ~/.local/bin/nsh
-            ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
-      - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
-      - name: Install nsh
+      - name: Compute Rust input hash
+        id: rust-hash
         run: |
-          if [ ! -x "$HOME/.local/bin/nsh" ]; then
-            # Same layout as nsh.dev/install.sh (~/.nsh + ~/.local/bin/nsh link), but the
-            # tarball is checked against a sha256 pinned in this file instead of one
-            # fetched from the same release.
-            tmp="$(mktemp -d)"
-            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
-            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
-            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-            test -x "$tmp/nsh/bin/nsh"
-            rm -rf "$HOME/.nsh"
-            mkdir -p "$HOME/.local/bin"
-            mv "$tmp/nsh" "$HOME/.nsh"
-            ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
-            rm -rf "$tmp"
-          fi
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/nsh" --version
-      - name: nsh check
-        working-directory: app
-        run: nsh check
-      - name: nsh test
-        working-directory: app
-        # -j 1: NSH 0.8 runs the test files in parallel (-j <cores>) inside one process, but the screens' tests share
-        # one Host.start(dir) / Demo.prepare(dir) singleton and one demo database. One file at a time keeps them apart.
-        run: nsh test -j 1
-
-  # ---- native-tests: `nsh test` of native/*.test.tsx against the real native module (no demo data) ----
-  # Separate from `app` (no RUSTSALE_DEMO) so a failure here names the native tests, and so it runs in parallel.
-  native-tests:
-    name: native (nsh test)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Tested commit
-        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain passed via input)
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: nsh-v3-native-tests
-          workspaces: 'native -> target'
+          set -euo pipefail
+          python3 -I scripts/v4/ci-rust-mtimes.py self-test
+          h="$(python3 -I scripts/v4/ci-rust-mtimes.py hash)"
+          echo "hash=$h" >> "$GITHUB_OUTPUT"
+          echo "Rust input hash: $h"
       - name: nsh cache (binary, TypeScript 7, components, fonts)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -209,8 +257,31 @@ jobs:
             ~/.local/bin/nsh
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: Cargo registry cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: |
+            nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-
+      - name: NSH Rust build cache (.nsh-target + .nsh/rust workspaces)
+        id: nsh-build-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .nsh-target
+            app/.nsh/rust
+            native/.nsh/rust
+          key: nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-${{ steps.rust-hash.outputs.hash }}
+          restore-keys: |
+            nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-
+      - name: Restore mtimes for unchanged Rust inputs
+        run: python3 -I scripts/v4/ci-rust-mtimes.py restore .nsh-target/.ci-rust-mtimes.json
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -232,12 +303,52 @@ jobs:
           "$HOME/.local/bin/nsh" --version
       - name: Rul core (install rul, build librustsale_core.so)
         uses: ./.github/actions/rul-core
-      - name: nsh test (native)
-        working-directory: native
+      - name: nsh test (native, real module without RUSTSALE_DEMO)
         run: |
-          set -o pipefail
-          nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/native-nsh-test.log"
-      - name: nsh test (native) result lines
+          set -euo pipefail
+          if [ ! -f native/.nsh/rust/Cargo.lock ] && [ -f app/.nsh/rust/Cargo.lock ]; then
+            mkdir -p native/.nsh/rust
+            cp -p app/.nsh/rust/Cargo.lock native/.nsh/rust/Cargo.lock
+          fi
+          cd native
+          env -u RUSTSALE_DEMO nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/native-nsh-test.log"
+      - name: nsh test (app, RUSTSALE_DEMO=1)
+        # -j 1: NSH 0.8 runs the test files in parallel (-j <cores>) inside one process, but the screens' tests share
+        # one Host.start(dir) / Demo.prepare(dir) singleton and one demo database. One file at a time keeps them apart.
+        run: |
+          set -euo pipefail
+          if [ -f native/.nsh/rust/Cargo.lock ]; then
+            mkdir -p app/.nsh/rust
+            if [ ! -f app/.nsh/rust/Cargo.lock ] || ! cmp -s native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock; then
+              cp -p native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock
+            fi
+          fi
+          cd app
+          RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/app-nsh-test.log"
+      - name: nsh check (app, RUSTSALE_DEMO=1)
+        run: |
+          set -euo pipefail
+          # nsh check resets app/.nsh/rust/hack/Cargo.toml to an empty key, which would force
+          # nsh test to re-unify and relink on the next cached run. Preserve and restore it.
+          hack_backup=""
+          if [ -f app/.nsh/rust/hack/Cargo.toml ]; then
+            hack_backup="$RUNNER_TEMP/app-hack-Cargo.toml"
+            cp -p app/.nsh/rust/hack/Cargo.toml "$hack_backup"
+          fi
+          (
+            cd app
+            RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh check 2>&1 | tee "$RUNNER_TEMP/app-nsh-check.log"
+          )
+          if [ -n "$hack_backup" ] && [ -f "$hack_backup" ]; then
+            cp -p "$hack_backup" app/.nsh/rust/hack/Cargo.toml
+          fi
+      - name: Save Rust mtimes and report cache footprint
+        run: |
+          set -euo pipefail
+          rm -rf .nsh-target/debug/incremental
+          python3 -I scripts/v4/ci-rust-mtimes.py save .nsh-target/.ci-rust-mtimes.json
+          du -sh .nsh-target app/.nsh/rust native/.nsh/rust ~/.nsh ~/.cache/nsh 2>/dev/null || true
+      - name: nsh result lines
         if: always()
         run: |
           {
@@ -245,11 +356,21 @@ jobs:
             echo '```'
             tail -n 15 "$RUNNER_TEMP/native-nsh-test.log" 2>/dev/null || echo "no log (the step did not run)"
             echo '```'
+            echo "### app nsh test"
+            echo '```'
+            tail -n 15 "$RUNNER_TEMP/app-nsh-test.log" 2>/dev/null || echo "no log (the step did not run)"
+            echo '```'
+            echo "### app nsh check"
+            echo '```'
+            tail -n 10 "$RUNNER_TEMP/app-nsh-check.log" 2>/dev/null || echo "no log (the step did not run)"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---- sidecar: the compiled cloak-runtime that the Linux packages ship next to the runner (issue #111) ----
   sidecar:
     name: sidecar (build, portable gate, package gate)
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -266,11 +387,11 @@ jobs:
       - name: Package gate (stage_tree refuses a missing, stub or leaking sidecar; the staged one answers)
         run: packaging/linux/test-sidecar-gate.sh "$RUNNER_TEMP/app/cloak-runtime"
 
-  # ---- summary: one place to read the four results and their durations ----
+  # ---- summary: one place to read the results and their durations ----
   summary:
     name: gate summary
     runs-on: ubuntu-24.04
-    needs: [core, native, native-tests, app, sidecar]
+    needs: [changes, core, native, nsh, sidecar]
     if: always()
     steps:
       - name: Result table
@@ -279,10 +400,11 @@ jobs:
           TESTED_REF: ${{ inputs.ref || github.ref_name }}
           GH_REPO: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
           {
-            echo "### NSH v3 gates"
-            printf 'Tested ref: `%s`\n' "$TESTED_REF"
+            echo "### NSH v3/v4 gates"
+            printf 'Tested ref: `%s` (docs_only=%s)\n' "$TESTED_REF" "${DOCS_ONLY:-false}"
             echo "| Job | Result | Duration |"
             echo "|---|---|---|"
             gh api "repos/$GH_REPO/actions/runs/$GH_RUN_ID/jobs" --paginate \
@@ -290,10 +412,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Fail if a gate failed
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           CORE_RESULT: ${{ needs.core.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
-          NATIVE_TESTS_RESULT: ${{ needs.native-tests.result }}
-          APP_RESULT: ${{ needs.app.result }}
+          NSH_RESULT: ${{ needs.nsh.result }}
           SIDECAR_RESULT: ${{ needs.sidecar.result }}
         run: |
-          [ "$CORE_RESULT" = success ] && [ "$NATIVE_RESULT" = success ] && [ "$NATIVE_TESTS_RESULT" = success ] && [ "$APP_RESULT" = success ] && [ "$SIDECAR_RESULT" = success ]
+          set -euo pipefail
+          [ "$CHANGES_RESULT" = success ]
+          for res in "$CORE_RESULT" "$NATIVE_RESULT" "$NSH_RESULT" "$SIDECAR_RESULT"; do
+            case "$res" in
+              success|skipped) ;;
+              *) exit 1 ;;
+            esac
+          done

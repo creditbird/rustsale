@@ -1,0 +1,69 @@
+# RustSale v4 CI Gates & Shared Local Build Cache
+
+Workflow: [`.github/workflows/nsh-v3-gates.yml`](../../.github/workflows/nsh-v3-gates.yml) (shared across `v4/main`, `master`, and `feat/nsh-v3*`).
+Related v3 background: [`docs/v3/ci-gates.md`](../v3/ci-gates.md).
+
+## 1. Triggers & Path Filters
+
+The workflow runs on:
+- `pull_request` / `push` to `v4/main`, `master`, `feat/nsh-v3*`
+- `workflow_dispatch` (always runs all gates, ignoring path filters)
+
+The lightweight `changes` job classifies changed files via the GitHub API:
+- **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding `docs/superpowers/` which contains plan files read at runtime by `core` tests, executable scripts such as `docs/v4/ui-baseline/capture.sh`, and workflow YAML; renamed files are checked on both `filename` and `previous_filename`; pushes whose compare API response reaches the 300-file cap also fall back to running all gates): skip `core`, `native`, `nsh`, and `sidecar`. `gate summary` records the skipped state and passes.
+- **TSX-only PRs**: run all gates, with `nsh` reusing the warm Rust build cache (target: `<= 12 min` for combined `app` + `native` NSH checks/tests).
+- **Rust / workflow / script PRs**: run all gates, restoring the closest prior `.nsh-target` cache so only modified crates recompile.
+
+## 2. Jobs
+
+| Job | What it runs |
+|---|---|
+| `changes` | Detects `docs_only` and `run_nsh` |
+| `core` | `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `rustsale-core`, `rustsale-rul-conversations`, `rustsale-rul-harness`, plus release AOT benchmark (`aot_bench 1000`) |
+| `native` | Verifies `nsh-core`/`nsh-base` pin (`=0.8.1`), builds `librustsale_core.so` via `.github/actions/rul-core`, runs `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `abi_bridge` (including `fault-fixtures`) and `nsh-app-rustsale` |
+| `nsh` | Unified NSH gate: builds `librustsale_core.so` once, shares one `CARGO_TARGET_DIR` (`.nsh-target`) and one `.nsh/rust/Cargo.lock`, and runs `native` `nsh test -j 1` (no `RUSTSALE_DEMO`), `app` `nsh test -j 1` (`RUSTSALE_DEMO=1`), and `app` `nsh check` (`RUSTSALE_DEMO=1`) |
+| `sidecar` | Builds portable `cloak-runtime` and runs the Linux package sidecar gate |
+| `gate summary` | Prints the duration table and fails if any non-skipped gate failed |
+
+## 3. Caching & Toolchain Architecture (Issue #156)
+
+Previously, `app` (~43 min) and `native-tests` (~39 min) rebuilt `nsh-app-rustsale` and its headless runner 3x per job across 2 separate jobs, while 2.6 GB unstripped `native/target` caches evicted `nsh-Linux-v0.8.1` and Rust caches under GitHub's 10 GB repo limit.
+
+How v4 keeps CI fast and cache-stable:
+
+1. **Single pinned Rust toolchain (`.github/actions/rust-pinned`):** Installs `RUST_VERSION` (`1.98.1`), uninstalls any other preinstalled runner toolchains (such as `1.100.1` on `ubuntu-24.04`), and exports `RUSTUP_TOOLCHAIN=1.98.1`. Both `nsh` and `Swatinem/rust-cache` see one deterministic `rustc`.
+2. **Unified `nsh` job & shared `CARGO_TARGET_DIR`:** `nsh` honours `CARGO_TARGET_DIR` (defaulting to `<app-dir>/target`, NOT `.nsh/target`). Setting `CARGO_TARGET_DIR=$GITHUB_WORKSPACE/.nsh-target` and syncing `native/.nsh/rust/Cargo.lock` -> `app/.nsh/rust/Cargo.lock` lets `native` and `app` share 100% of the ~400 compiled dependency crates; only the thin `nsh-app-rustsale` crate toggles `cfg(rustsale_demo)` between the two steps.
+3. **Preserved `hack/Cargo.toml` across `nsh test` -> `nsh check`:** `nsh check` resets `app/.nsh/rust/hack/Cargo.toml` to an empty key, which otherwise triggers feature re-unification on `nsh test`. Running `nsh test` before `nsh check` and restoring `hack/Cargo.toml` after `nsh check` eliminates the duplicate rebuild.
+4. **Compact, fast-linking builds (`lld` + stripped debuginfo + dev `-O0` for local core):**
+   - CI sets `RUSTFLAGS="-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld"` across `core`, `native`, and `nsh`, shrinking caches by ~4x–6x so all branches stay well within GitHub's 10 GB cache limit (no more `nsh-Linux-v0.8.1` eviction).
+   - `.cargo/config.toml` sets `[profile.dev.package.rustsale-core] opt-level = 0` and `[profile.dev.package.abi_bridge] opt-level = 0` so `nsh`'s generated `[profile.dev.package."*"] opt-level = 3` optimizes runtime crates (`quickjs-jit-sys`, `taffy`, `nsh-core`, `nsh-testing`) without spending ~10 min optimizing our own 178-file `rustsale-core` in dev/test builds. Release/`nsh package` builds use `[profile.release]`/`[profile.runner]` and are unaffected.
+5. **SHA-256-verified mtime restoration (`scripts/v4/ci-rust-mtimes.py`):** The `nsh-build-v1-*` cache key hashes all Rust inputs (`crates/rustsale-core`, `crates/zca-rs`, `native/src`, `native/abi_bridge`, `native/Cargo.{toml,lock}`, `native/build*.rs`, `{native,app}/nsh.json`, `vendor/`, `.cargo/config.toml`). On restore, `ci-rust-mtimes.py restore` restores saved mtimes **only** for files whose SHA-256 matches byte-for-byte, keeping unchanged Rust crates 100% fresh after `actions/checkout` while guaranteeing any 1-byte Rust edit recompiles. On TSX-only PRs the primary key hits exactly, so no duplicate cache entry is uploaded.
+
+## 4. Measured CI Durations
+
+*(Updated from PR #156 verification runs on `v4/main`.)*
+
+| Scenario | Run ID | `nsh` (`app` + `native`) | App / Native tests |
+|---|---|---|---|
+| Baseline before #156 (`v4/main`, separate jobs) | `48657017566` / `48677720219` | `43m` (`app`) + `39m` (`native-tests`) | 207–214 / 140–147 |
+| Cold cache after #156 | *(pending measurement)* | *(pending)* | *(pending)* |
+| Warm cache, TSX-only run #1 | *(pending measurement)* | *(pending)* | *(pending)* |
+| Warm cache, TSX-only run #2 | *(pending measurement)* | *(pending)* | *(pending)* |
+
+## 5. Local Dev Box: Shared `CARGO_TARGET_DIR` & `sccache` Across `wt-rsv4-*` Worktrees
+
+On the shared dev machine, worktrees live under `/home/arch/Project/test/wt-rsv4-*` alongside `/home/arch/Project/test/RustSale_v4`.
+To avoid recompiling the same crates across worktrees while queuing on `heavy-job`:
+
+- **Automatic via `heavy-job`:** `/home/arch/.local/bin/heavy-job` detects any checkout whose `git-common-dir` is `/home/arch/Project/test/RustSale_v4/.git` (or `wt-rsv4-*`) and automatically exports:
+  - `CARGO_TARGET_DIR=/home/arch/Project/test/.target-rustsale-v4` (if unset)
+  - `RUSTC_WRAPPER=/home/arch/.local/bin/sccache` (when `sccache` is installed and `RUSTC_WRAPPER` is unset)
+  - `SCCACHE_DIR=/home/arch/Project/test/.sccache-rustsale-v4` (`SCCACHE_CACHE_SIZE=20G`)
+  - `CARGO_INCREMENTAL=0` (required for `sccache` cache hits)
+- **Manual / portable helper (`scripts/v4/cargo-env.sh`):**
+  ```bash
+  source scripts/v4/cargo-env.sh            # export shared target dir + sccache into current shell
+  scripts/v4/cargo-env.sh nsh test -j 1     # or run a single command with the shared env
+  scripts/v4/cargo-env.sh --print           # inspect resolved variables
+  ```
+- Inspect cache stats anytime with `SCCACHE_DIR=/home/arch/Project/test/.sccache-rustsale-v4 sccache --show-stats`.

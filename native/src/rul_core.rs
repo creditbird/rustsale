@@ -3,14 +3,13 @@
 //! The C contract is `rul-core/abi/rustsale_core.h`; the dynamic loading and every `unsafe` block
 //! live in the `abi_bridge` crate, whose `CoreLib` exposes one typed method per export (symbol names
 //! and C signatures are pinned there, so nothing here can call a symbol with the wrong shape).
-//! The shipped core has no trap probes: `RulCore.selfTest` opens the test-only `librustsale_probe`
-//! beside it, and only where a caller may choose libraries (debug builds, `RUSTSALE_DEMO=1`). This
-//! file turns the three failure classes (trap, ABI error, bridge error) into `CoreApiError`s
-//! with stable codes, and keeps the loaded library behind a `Mutex` because the contract allows one
-//! caller at a time per handle.
+//! The shipped core has no trap probes; trap isolation against the test-only `librustsale_probe` is
+//! verified in unit tests and `abi_bridge` integration tests. This file turns the three failure
+//! classes (trap, ABI error, bridge error) into `CoreApiError`s with stable codes, and keeps the
+//! loaded library behind a `Mutex` because the contract allows one caller at a time per handle.
 
 use crate::error::CoreApiError;
-use abi_bridge::{AbiResult, BridgeError, CoreLib, Outcome, ProbeLib, SUPPORTED_ABI_VERSION};
+use abi_bridge::{AbiResult, BridgeError, CoreLib, Outcome, SUPPORTED_ABI_VERSION};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -21,8 +20,6 @@ pub(crate) const ABI_VERSION: i64 = SUPPORTED_ABI_VERSION;
 /// The variable that names the library when `RulCore.load` gets no path. Honoured only in debug
 /// builds and under `RUSTSALE_DEMO=1` (see [`library_path`]).
 const LIB_ENV: &str = "RUSTSALE_RUL_CORE_LIB";
-/// The variable that names the test-only probe library (default: beside the core).
-const PROBE_ENV: &str = "RUSTSALE_RUL_PROBE_LIB";
 /// File name of the library packaged beside the executable.
 const PACKAGED_LIB: &str = if cfg!(windows) {
     "rustsale_core.dll"
@@ -41,8 +38,6 @@ const CONV_OUT_MAX: usize = 1_000_000;
 const E_INVALID_REQUEST: i64 = -100;
 const E_OUT_TOO_SMALL: i64 = -102;
 const E_UNSUPPORTED: i64 = -104;
-/// Largest integer a JS number holds exactly (2^53 - 1).
-const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
 
 static CORE: Mutex<Option<CoreLib>> = Mutex::new(None);
 
@@ -99,19 +94,6 @@ fn value(result: AbiResult) -> Result<i64, RulError> {
 pub(crate) struct Api<'a>(pub(crate) &'a CoreLib);
 
 impl Api<'_> {
-    pub(crate) fn abi_version(&self) -> Result<i64, RulError> {
-        value(self.0.abi_version())
-    }
-
-    pub(crate) fn ping(&self, token: i64) -> Result<i64, RulError> {
-        value(self.0.ping(token))
-    }
-
-    /// Copies `min(input, out)` bytes into `out` and returns the count.
-    pub(crate) fn buf_echo(&self, input: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
-        value(self.0.buf_echo(input, out)?)
-    }
-
     /// `rustsale_conv_util`: bytes written, or a negative `RUSTSALE_E_*` code.
     pub(crate) fn conv_util(&self, request: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
         value(self.0.conv_util(request, out)?)
@@ -121,69 +103,6 @@ impl Api<'_> {
     pub(crate) fn conv_normalize(&self, request: &[u8], out: &mut [u8]) -> Result<i64, RulError> {
         value(self.0.conv_normalize(request, out)?)
     }
-}
-
-/// Typed view of the test-only probe library: one probe per trap 70..=76.
-pub(crate) struct Probes<'a>(pub(crate) &'a ProbeLib);
-
-impl Probes<'_> {
-    pub(crate) fn assert_nan(&self) -> Result<i64, RulError> {
-        // `ret=f64`: the status is what matters; the value is read through `outcome` only on success.
-        value(self.0.trap_assert(f64::NAN))
-    }
-
-    pub(crate) fn oob(&self, input: &[u8], idx: i64) -> Result<i64, RulError> {
-        value(self.0.trap_oob(input, idx)?)
-    }
-
-    pub(crate) fn div(&self, a: i64, b: i64) -> Result<i64, RulError> {
-        value(self.0.trap_div(a, b))
-    }
-
-    pub(crate) fn cast(&self, x: f64) -> Result<i64, RulError> {
-        value(self.0.trap_cast(x))
-    }
-
-    pub(crate) fn region(&self, n: i64) -> Result<i64, RulError> {
-        value(self.0.trap_region(n))
-    }
-
-    pub(crate) fn stack(&self, n: i64) -> Result<i64, RulError> {
-        value(self.0.trap_stack(n))
-    }
-
-    pub(crate) fn indirect(&self, idx: i64) -> Result<i64, RulError> {
-        value(self.0.trap_indirect(idx))
-    }
-}
-
-/// Where the probe library is: `RUSTSALE_RUL_PROBE_LIB`, else beside the core with `rustsale_core`
-/// replaced by `rustsale_probe` in the file name.
-fn probe_library_path(core: &std::path::Path) -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os(PROBE_ENV).filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(explicit));
-    }
-    let name = core.file_name()?.to_str()?;
-    name.contains("rustsale_core")
-        .then(|| core.with_file_name(name.replace("rustsale_core", "rustsale_probe")))
-}
-
-/// Opens the test-only probe library beside `core`. Refused in a release build without
-/// `RUSTSALE_DEMO=1`: the probes are not shipped and opening a library runs its load-time code.
-pub(crate) fn open_probes(core: &std::path::Path) -> Result<ProbeLib, CoreApiError> {
-    if !caller_may_choose_library() {
-        return Err(CoreApiError::new(
-            "unavailable",
-            "trap probes are test-only and not shipped in release builds",
-        ));
-    }
-    let path = probe_library_path(core).ok_or_else(|| {
-        CoreApiError::new(
-            "unavailable",
-            format!("set {PROBE_ENV}: no probe library name can be derived from the core path"),
-        )
-    })?;
-    ProbeLib::open(&path).map_err(|e| CoreApiError::new("unavailable", e.to_string()))
 }
 
 /// Opens `path`: resolves every export and refuses a library with another ABI version.
@@ -281,16 +200,6 @@ async fn conv_off_ui(export: ConvExport, request: JsonValue) -> Result<JsonValue
         .map_err(JsError::from)
 }
 
-/// A JS number that is a whole number a Rul `i64` argument can carry.
-fn whole_number(x: f64) -> Result<i64, CoreApiError> {
-    if x.is_finite() && x.fract() == 0.0 && x.abs() <= MAX_SAFE_INT {
-        // Checked above: finite, whole and below 2^53, so the cast is exact.
-        Ok(x as i64)
-    } else {
-        Err(CoreApiError::invalid("expected a whole number below 2^53"))
-    }
-}
-
 /// Whether a caller may choose the library: debug builds (dev, `nsh test`) and `RUSTSALE_DEMO=1`.
 /// A release build loads only the library packaged beside the executable, because opening a
 /// library runs its load-time code.
@@ -329,51 +238,6 @@ fn load(path: Option<String>) -> Result<JsonValue, CoreApiError> {
     Ok(serde_json::json!({ "path": shown, "abiVersion": ABI_VERSION }))
 }
 
-/// The host-survives-a-trap proof: every probe (70..=76, from the test-only probe library) must
-/// come back as a trap status, and the core must still answer afterwards.
-fn self_test() -> Result<JsonValue, CoreApiError> {
-    let guard = CORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let lib = guard.as_ref().ok_or_else(|| {
-        CoreApiError::new(
-            "unavailable",
-            "the Rul core is not loaded: call RulCore.load() first",
-        )
-    })?;
-    let probe_lib = open_probes(lib.path())?;
-    let (api, probes) = (Api(lib), Probes(&probe_lib));
-    let report = (|| {
-        let ping = api.ping(20)?;
-        let mut out = [0_u8; 16];
-        let echoed = api.buf_echo(b"rustsale-v4", &mut out)?;
-        let mut traps = Vec::new();
-        let mut record = |probe: &str, result: Result<i64, RulError>| {
-            let status = match result {
-                Err(RulError::Trap(status)) => status,
-                Ok(_) => 0,
-                Err(RulError::Abi(status)) => status,
-                Err(_) => -1000,
-            };
-            traps.push(serde_json::json!({ "probe": probe, "status": status }));
-        };
-        record("assert_nan", probes.assert_nan());
-        record("oob", probes.oob(b"abc", 99));
-        record("div0", probes.div(7, 0));
-        record("cast_nan", probes.cast(f64::NAN));
-        record("region_grow", probes.region(17));
-        record("stack", probes.stack(0));
-        record("indirect", probes.indirect(1));
-        let alive = api.ping(1)?;
-        Ok::<_, RulError>(serde_json::json!({
-            "abiVersion": api.abi_version()?,
-            "ping": ping,
-            "echoedBytes": echoed,
-            "traps": traps,
-            "aliveAfterTraps": alive == 3,
-        }))
-    })();
-    Ok(report?)
-}
-
 /// The Verified Rul v1.2 core (`librustsale_core`), reached through the C-ABI bridge.
 #[module]
 pub struct RulCore;
@@ -386,15 +250,6 @@ impl RulCore {
     /// `unavailable` when the library cannot be opened or has another version.
     pub fn load(path: Option<String>) -> Result<JsonValue, JsError> {
         Ok(load(path)?)
-    }
-
-    /// Calls the Rul export `rustsale_core_ping` (token * 2 + 1) and resolves the result. Rejects with
-    /// `unavailable` before `RulCore.load` and with `invalid_request` for a non-integer token.
-    pub fn ping(token: f64) -> Result<f64, JsError> {
-        let token = whole_number(token)?;
-        let answer = with_lib(|api| api.ping(token))?;
-        // Answers for safe-integer tokens stay far below 2^53, so the cast is exact.
-        Ok(answer as f64)
     }
 
     /// Calls the Rul export `rustsale_conv_util` (phone / E.164 / JID helpers, MIME and reaction,
@@ -412,30 +267,72 @@ impl RulCore {
     pub async fn conv_normalize(request: JsonValue) -> Result<JsonValue, JsError> {
         conv_off_ui(ConvExport::Normalize, request).await
     }
-
-    /// Runs the host-survives-a-trap check: calls the seven deliberately trapping exports of the
-    /// test-only probe library (one per trap 70..=76) and resolves
-    /// `{ abiVersion, ping, echoedBytes, traps: [{ probe, status }], aliveAfterTraps }`.
-    /// `aliveAfterTraps` is true when the core still answers afterwards. Rejects with `unavailable`
-    /// in a release build without `RUSTSALE_DEMO=1` (the probes are not shipped) or when the probe
-    /// library is missing.
-    pub fn self_test() -> Result<JsonValue, JsError> {
-        Ok(self_test()?)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abi_bridge::ProbeLib;
 
-    #[test]
-    fn whole_numbers_only() {
-        assert_eq!(whole_number(41.0).ok(), Some(41));
-        assert_eq!(whole_number(-7.0).ok(), Some(-7));
-        assert!(whole_number(1.5).is_err());
-        assert!(whole_number(f64::NAN).is_err());
-        assert!(whole_number(f64::INFINITY).is_err());
-        assert!(whole_number(9_007_199_254_740_993.0).is_err());
+    /// The variable that names the test-only probe library (default: beside the core).
+    const PROBE_ENV: &str = "RUSTSALE_RUL_PROBE_LIB";
+
+    /// Typed view of the test-only probe library: one probe per trap 70..=76.
+    struct Probes<'a>(&'a ProbeLib);
+
+    impl Probes<'_> {
+        fn assert_nan(&self) -> Result<i64, RulError> {
+            value(self.0.trap_assert(f64::NAN))
+        }
+
+        fn oob(&self, input: &[u8], idx: i64) -> Result<i64, RulError> {
+            value(self.0.trap_oob(input, idx)?)
+        }
+
+        fn div(&self, a: i64, b: i64) -> Result<i64, RulError> {
+            value(self.0.trap_div(a, b))
+        }
+
+        fn cast(&self, x: f64) -> Result<i64, RulError> {
+            value(self.0.trap_cast(x))
+        }
+
+        fn region(&self, n: i64) -> Result<i64, RulError> {
+            value(self.0.trap_region(n))
+        }
+
+        fn stack(&self, n: i64) -> Result<i64, RulError> {
+            value(self.0.trap_stack(n))
+        }
+
+        fn indirect(&self, idx: i64) -> Result<i64, RulError> {
+            value(self.0.trap_indirect(idx))
+        }
+    }
+
+    fn probe_library_path(core: &std::path::Path) -> Option<PathBuf> {
+        if let Some(explicit) = std::env::var_os(PROBE_ENV).filter(|p| !p.is_empty()) {
+            return Some(PathBuf::from(explicit));
+        }
+        let name = core.file_name()?.to_str()?;
+        name.contains("rustsale_core")
+            .then(|| core.with_file_name(name.replace("rustsale_core", "rustsale_probe")))
+    }
+
+    fn open_probes(core: &std::path::Path) -> Result<ProbeLib, CoreApiError> {
+        if !caller_may_choose_library() {
+            return Err(CoreApiError::new(
+                "unavailable",
+                "trap probes are test-only and not shipped in release builds",
+            ));
+        }
+        let path = probe_library_path(core).ok_or_else(|| {
+            CoreApiError::new(
+                "unavailable",
+                format!("set {PROBE_ENV}: no probe library name can be derived from the core path"),
+            )
+        })?;
+        ProbeLib::open(&path).map_err(|e| CoreApiError::new("unavailable", e.to_string()))
     }
 
     #[test]
@@ -529,9 +426,7 @@ mod tests {
             return Err(format!("{LIB_ENV} is not set; run scripts/v4/build-rul-core.sh").into());
         };
         let lib = open_checked(std::path::Path::new(&path))?;
-        let api = Api(&lib);
-        assert_eq!(api.abi_version()?, ABI_VERSION);
-        assert_eq!(api.ping(20)?, 41);
+        assert_eq!(value(lib.abi_version())?, ABI_VERSION);
         let probe_lib = open_probes(lib.path()).map_err(|e| e.message)?;
         let probes = Probes(&probe_lib);
         assert_eq!(probes.assert_nan(), Err(RulError::Trap(70)));
@@ -541,7 +436,7 @@ mod tests {
         assert_eq!(probes.region(17), Err(RulError::Trap(74)));
         assert_eq!(probes.stack(0), Err(RulError::Trap(75)));
         assert_eq!(probes.indirect(1), Err(RulError::Trap(76)));
-        assert_eq!(api.ping(1)?, 3);
+        assert_eq!(value(lib.abi_version())?, ABI_VERSION);
         Ok(())
     }
 

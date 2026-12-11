@@ -347,22 +347,31 @@ mod stage {
         Ok(PrivateDir(PathBuf::from(OsString::from_vec(template))))
     }
 
-    /// 24 hex chars from the kernel CSPRNG (falls back to the std per-process random hasher
-    /// keys; the directory name is already unpredictable and private).
-    fn random_name() -> String {
+    /// 24 hex chars (96 bits) from the kernel CSPRNG. Fails instead of falling back to a weaker
+    /// name (#149): without `getrandom` the image is not staged. `EINTR` and short reads retry.
+    fn random_name() -> std::io::Result<String> {
         let mut bytes = [0_u8; 12];
-        // SAFETY: `bytes` is a valid writable buffer of `bytes.len()` bytes.
-        let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
-        if usize::try_from(n).ok() != Some(bytes.len()) {
-            use std::hash::{BuildHasher, Hasher};
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_usize(bytes.as_ptr() as usize);
-            let a = h.finish().to_le_bytes();
-            for (dst, src) in bytes.iter_mut().zip(a) {
-                *dst = src;
+        let mut filled = 0;
+        while let Some(rest) = bytes.get_mut(filled..).filter(|r| !r.is_empty()) {
+            // SAFETY: `rest` is a valid writable buffer of `rest.len()` bytes for the whole call.
+            let n = unsafe { libc::getrandom(rest.as_mut_ptr().cast(), rest.len(), 0) };
+            match usize::try_from(n) {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "getrandom returned no bytes",
+                    ));
+                }
+                Ok(k) => filled = filled.saturating_add(k.min(rest.len())),
+                Err(_) => {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                }
             }
         }
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// `dir/name` with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode 0600: fails instead of
@@ -383,7 +392,7 @@ mod stage {
         base: &Path,
     ) -> Result<libloading::Library, PluginError> {
         let dir = make_private_dir(base)?;
-        let name = format!("{}.so", random_name());
+        let name = format!("{}.so", random_name()?);
         let (path, mut file) = create_image_file(&dir.0, &name)?;
         let written = file.write_all(elf);
         drop(file);

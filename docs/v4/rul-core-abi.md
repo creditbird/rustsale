@@ -139,12 +139,14 @@ a library reporting another ABI version is `BridgeError::AbiVersion`.
 
 **AI rule plugin loader (#134 follow-up).** All `unsafe` of the plugin path lives in
 `abi_bridge/src/plugin.rs`; the harness only hands over the compiled bytes. `AiRulePlugin::load_image`
-first runs `check_image` (ELF64 little-endian, `ET_DYN`, host machine; no `PT_INTERP`, no `DT_NEEDED`,
-`DT_INIT`/`DT_FINI`/`*_ARRAY`/`DT_PREINIT_ARRAY`; the dynamic table must lie inside the image and end in
-`DT_NULL`), so no code runs at `dlopen`. The bytes then go into a `memfd` named `rul-plugin`, sealed
+first runs `check_image` (ELF64 little-endian, `ET_DYN`, host machine; no `PT_INTERP`; since #149
+allow-lists: only the dynamic tags Rul AOT emits — `DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`, `DT_STRSZ`,
+`DT_SYMENT`, `DT_RELA`/`DT_RELASZ`/`DT_RELAENT` — and only `R_*_NONE`/`R_*_RELATIVE` relocations, so
+`DT_NEEDED`, `DT_INIT*`, `DT_FILTER`, `DT_AUXILIARY`, `IRELATIVE` and symbol bindings are all refused;
+the dynamic table must lie inside the image and end in `DT_NULL`), so no code runs at `dlopen`. The bytes then go into a `memfd` named `rul-plugin`, sealed
 `WRITE|GROW|SHRINK|SEAL`, and are opened through `/proc/self/fd/N`. The memfd stays open in the plugin
 value until it drops; field order closes the library (`dlclose`) before the descriptor. If `memfd`
-fails the loader falls back to a fresh `mkdtemp` directory (`0700`), a random 24-hex file name created
+fails the loader falls back to a fresh `mkdtemp` directory (`0700`), a random 24-hex file name from `getrandom` (no fallback: an error fails the load) created
 `O_EXCL|O_NOFOLLOW` with mode `0600`, and removes the file right after `dlopen`. Both failures together
 are `BridgeError::Image`; non-Linux hosts get `BridgeError::UnsupportedHost`. The two symbols are
 resolved at load (`BridgeError::Symbol` if one is missing); there is no generic caller, and a

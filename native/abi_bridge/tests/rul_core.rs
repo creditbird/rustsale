@@ -46,7 +46,6 @@ fn calls_real_rul_functions() -> Result<(), String> {
     }
     let lib = open_core()?;
     assert_eq!(lib.abi_version().outcome(), Outcome::Value(1));
-    assert_eq!(lib.ping(20).outcome(), Outcome::Value(41));
 
     let input = b"rustsale v4: xin chao";
     let mut out = [0_u8; 64];
@@ -110,7 +109,7 @@ fn probe_traps_70_to_73_return_a_status_and_the_host_keeps_running() -> Result<(
         Outcome::Value(i64::from(b'b'))
     );
     assert_eq!(probe.trap_assert(1.5).as_f64().to_bits(), 1.5_f64.to_bits());
-    assert_eq!(core.ping(1).outcome(), Outcome::Value(3));
+    assert_eq!(core.abi_version().outcome(), Outcome::Value(1));
     Ok(())
 }
 
@@ -166,7 +165,7 @@ fn probe_traps_74_75_76_are_isolated() -> Result<(), String> {
     assert_eq!(probe.trap_region(-1).outcome(), Outcome::Trap(74));
 
     // Every trap was isolated: both libraries still answer.
-    assert_eq!(core.ping(1).outcome(), Outcome::Value(3));
+    assert_eq!(core.abi_version().outcome(), Outcome::Value(1));
     assert!(matches!(probe.trap_region(0).outcome(), Outcome::Value(_)));
     Ok(())
 }
@@ -192,7 +191,7 @@ fn all_seven_trap_statuses_are_forced_from_real_exports() -> Result<(), String> 
     ];
     seen.sort_unstable();
     assert_eq!(seen, [70, 71, 72, 73, 74, 75, 76]);
-    assert_eq!(core.ping(1).outcome(), Outcome::Value(3));
+    assert_eq!(core.abi_version().outcome(), Outcome::Value(1));
     Ok(())
 }
 
@@ -338,6 +337,6 @@ fn conversation_exports_answer_and_report_application_errors() -> Result<(), Str
         .conv_normalize(br#"{"channel":"fax"}"#, &mut out)
         .map_err(|e| e.to_string())?;
     assert_eq!(unknown.outcome(), Outcome::Value(-104));
-    assert_eq!(lib.ping(1).outcome(), Outcome::Value(3));
+    assert_eq!(lib.abi_version().outcome(), Outcome::Value(1));
     Ok(())
 }

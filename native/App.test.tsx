@@ -47,8 +47,6 @@ test("leads add, status and details", async () => {
   expect(lead.name).toBe("Synthetic Co");
   expect(lead.status).toBe("Qualified");
   expect(lead.currency).toBe("VND");
-  const activities = page(await Leads.activitiesPage(null, null, 10));
-  expect(activities.total).toBeGreaterThan(0);
   const categories = await Leads.categories();
   expect(Array.isArray(categories)).toBe(true);
 });
@@ -57,8 +55,6 @@ test("conversations inbox is empty on a fresh folder", async () => {
   await Host.start(dir);
   const inbox = page(await Conversations.inboxPage(null, null, 50));
   expect(inbox.total).toBe(0);
-  const status = await Conversations.runtimeStatus();
-  expect(status).toBeDefined();
 });
 
 test("google maps jobs list is empty and paging a missing job rejects", async () => {

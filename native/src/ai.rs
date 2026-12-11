@@ -1,7 +1,7 @@
-//! The AI copilot: intent, reply suggestions, proposals and the lead evidence context.
+//! The AI copilot: proposals and the lead evidence context.
 
 use crate::error::CoreApiError;
-use crate::runtime::{id32, id64, on_blocking, on_core, optional_id64, state_of};
+use crate::runtime::{id32, id64, on_blocking, state_of};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use rustsale_core::ai::commands as ai;
@@ -12,52 +12,12 @@ fn lead_id(value: JsonValue) -> Result<i32, CoreApiError> {
     id32(value)
 }
 
-/// The local AI copilot. The two generation calls use the provider the core was configured with
-/// (`OPENAI_API_KEY`, Gemini, Claude, Ollama or the heuristic mock); the rest read the CRM ledger.
+/// The local AI copilot: reads and updates AI action proposals and lead evidence in the CRM ledger.
 #[module]
 pub struct Ai;
 
 #[module]
 impl Ai {
-    /// Classifies the intent of `text` and resolves `{ intent, confidence, detected_language,
-    /// matched_keywords, reasoning, is_heuristic_match }`. Falls back to the heuristic classifier
-    /// when no provider is configured.
-    pub async fn classify_intent(text: String) -> Result<JsonValue, JsError> {
-        on_core(move |_h| async move {
-            Ok::<_, CoreApiError>(ai::classify_customer_intent(text).await?)
-        })
-        .await
-    }
-
-    /// Generates reply suggestions for lead `leadId` from the CRM evidence and the policy gate.
-    /// `conversationId` and `customPrompt` may be absent; the answer is `{ conversation_id,
-    /// variants, ... }` as the core returns it.
-    pub async fn smart_reply_suggestions(
-        lead_id_: JsonValue,
-        conversation_id: Option<JsonValue>,
-        custom_prompt: Option<String>,
-    ) -> Result<JsonValue, JsError> {
-        let lead = lead_id(lead_id_)?;
-        let conversation = optional_id64(conversation_id)?;
-        on_core(move |h| async move {
-            let state = state_of::<DbState>(&h)?;
-            Ok::<_, CoreApiError>(
-                ai::generate_smart_reply_suggestions(lead, conversation, custom_prompt, state)
-                    .await?,
-            )
-        })
-        .await
-    }
-
-    /// AI action proposals waiting for review.
-    pub async fn pending_proposals() -> Result<JsonValue, JsError> {
-        on_blocking(move |h| {
-            let state = state_of::<DbState>(&h)?;
-            Ok::<_, CoreApiError>(ai::get_pending_ai_proposals(state)?)
-        })
-        .await
-    }
-
     /// AI action proposals of one status (`PENDING`, `APPROVED`, `REJECTED`, `APPLIED`), or of
     /// every status when `status` is empty or `ALL`; newest first.
     pub async fn proposals(status: Option<String>) -> Result<JsonValue, JsError> {

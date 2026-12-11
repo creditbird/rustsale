@@ -1,4 +1,4 @@
-//! Lead import and export: file dialog, inspection, execution and templates.
+//! Lead import and export: file dialog, inspection, execution and CSV export.
 
 use crate::error::CoreApiError;
 use crate::runtime::{body, checked_optional_id32, on_core, state_of};
@@ -50,15 +50,6 @@ impl ImportLeads {
             Ok::<_, CoreApiError>(
                 commands::execute_lead_import(app, options, progress, state).await?,
             )
-        })
-        .await
-    }
-
-    /// Saves the lead import template for `format` (`xlsx`/`excel` or `csv`) through the save
-    /// dialog and resolves the chosen path, or `null` when cancelled.
-    pub async fn download_template(format: String) -> Result<JsonValue, JsError> {
-        on_core(move |h| async move {
-            Ok::<_, CoreApiError>(commands::download_lead_import_template(h, format).await?)
         })
         .await
     }
