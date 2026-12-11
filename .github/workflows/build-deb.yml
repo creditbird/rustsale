@@ -7,11 +7,6 @@ name: Build .deb (manual)
 # is the one a local build would produce. RUSTSALE_DEMO is never set: a release has no Demo.seed.
 # Secrets used (already in the repo): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (the script refuses to package without them).
 on:
-  # TEMPORARY (remove before merge): a workflow_dispatch file must be on the default branch to be dispatchable, so this
-  # PR branch triggers itself once to prove the build (ubuntu:24.04 only).
-  push:
-    branches: ['ci/rs108-deb-actions']
-    paths: ['.github/workflows/build-deb.yml']
   workflow_dispatch:
     inputs:
       distro:
