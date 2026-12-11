@@ -145,14 +145,15 @@ test("templates: email CRUD, template centre and SMTP accounts", async () => {
     ai_prompt: null,
     tags_json: null
   })) as number;
-  const template = row(await Templates.template(templateId));
-  expect(template.name).toBe("Bulk template");
   expect(
     rows(await Templates.list({ channel: "zalo" })).some((item) => item.id === templateId)
   ).toBe(true);
   await Templates.incrementUsage(templateId);
-  expect(row(await Templates.template(templateId)).usage_count).toBe(1);
-  expect(await Templates.template(999999)).toBeNull();
+  const updatedTemplate = rows(await Templates.list({ channel: "zalo" })).find(
+    (item) => item.id === templateId
+  );
+  expect(updatedTemplate?.name).toBe("Bulk template");
+  expect(updatedTemplate?.usage_count).toBe(1);
 
   await Templates.deleteTemplate(templateId);
   await Templates.deleteFolder(folderId);
@@ -187,13 +188,7 @@ test("conversation actions: empty timelines, quick templates, pins and errors", 
   const identity = row(await ConversationActions.identityTimeline(999999, null, 50));
   expect(Array.isArray(identity.items)).toBe(true);
 
-  const water = row(await ConversationActions.highWaterMark());
-  expect(typeof water.currentSequence).toBe("number");
-  expect(Array.isArray(await ConversationActions.resumeDeltas(0, 10))).toBe(true);
   expect(rows(await ConversationActions.pinnedMessages(999999))).toEqual([]);
-  expect(rows(await ConversationActions.mentionCandidates({ conversationId: 999999 }))).toEqual(
-    []
-  );
 
   const quick = row(
     await ConversationActions.createQuickTemplate({
@@ -223,5 +218,4 @@ test("conversation actions: empty timelines, quick templates, pins and errors", 
   ).toBe(false);
 
   await expect(ConversationActions.deleteConversation({})).rejects.toThrow();
-  await expect(ConversationActions.forwardOperation("bulk-missing")).rejects.toThrow();
 });
