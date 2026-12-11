@@ -362,6 +362,23 @@ fn define_conversation(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
     })
 }
 
+/// Links the sender identity to the conversation (idempotent). Returns `1`, or `0` when the
+/// failure is already written: the caller must roll the transaction back (never `retk(0)` from
+/// the op body itself, that would leave `BEGIN IMMEDIATE` open on the writer connection).
+fn define_participant(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let d = *d;
+    m.define(fid, move |f| {
+        let db = arg(f, 0);
+        let conv = arg(f, 1);
+        let ident = arg(f, 2);
+        let s = prep_or_fail(f, &d, db, PARTICIPANT_SQL)?;
+        bind_id(f, &d, s, 1, conv)?;
+        bind_id(f, &d, s, 2, ident)?;
+        done(f, &d, db, s)?;
+        Ok(f.c(1))
+    })
+}
+
 /// Attachment rows of a NEW message.
 fn define_attachments(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
     let d = *d;
@@ -473,8 +490,13 @@ fn define_message(m: &mut Module, d: &Db, fid: Fid, attachments: Fid) -> R<()> {
                 done(f, &d, db, ins)?;
                 let id = f.ffi_call(d.f_lastid, &[db])?;
                 f.set(msg, id);
-                f.call(attachments, &[db, id])?;
-                Ok(())
+                // 0 = the helper wrote the error: fail the message so the op rolls back.
+                let ok = f.call(attachments, &[db, id])?;
+                let bad = f.eqk(ok, 0);
+                f.if_(bad, |f| {
+                    f.retk(0);
+                    Ok(())
+                })
             },
         )?;
         let mid = f.get(msg);
@@ -525,7 +547,8 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
     let account = m.declare("c_account", 1, "(db) -> channel account id | 0");
     let identity = m.declare("c_identity", 1, "(db) -> identity id | -1 none | 0");
     let conversation = m.declare("c_conv", 2, "(db, account) -> conversation id | 0");
-    let attachments = m.declare("c_atts", 2, "(db, message) -> 1");
+    let attachments = m.declare("c_atts", 2, "(db, message) -> 1 | 0");
+    let participant = m.declare("c_part", 3, "(db, conv, identity) -> 1 | 0");
     let message = m.declare(
         "c_msg",
         4,
@@ -535,6 +558,7 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
     define_identity(m, d, identity)?;
     define_conversation(m, d, conversation)?;
     define_attachments(m, d, attachments)?;
+    define_participant(m, d, participant)?;
     define_message(m, d, message, attachments)?;
 
     let mut ops: Vec<(&'static str, Fid)> = Vec::new();
@@ -600,10 +624,9 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
         let have_ident = f.gek(ident, 1);
         let link = f.mand(has_p, have_ident);
         f.if_(link, |f| {
-            let s = prep_or_fail(f, &d, db, PARTICIPANT_SQL)?;
-            bind_id(f, &d, s, 1, conv)?;
-            bind_id(f, &d, s, 2, ident)?;
-            done(f, &d, db, s)
+            let ok = f.call(participant, &[db, conv, ident])?;
+            let bad = f.eqk(ok, 0);
+            f.if_(bad, |f| rb(f))
         })?;
         let mi = f.call(message, &[db, acc, conv, ident])?;
         let bad = f.eqk(mi, 0);

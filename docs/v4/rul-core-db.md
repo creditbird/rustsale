@@ -102,7 +102,7 @@ tracked in [#153](https://github.com/creditbird/rustsale/issues/153). A2's inbox
 
 ## 6. A2 plan (#133 part B, stacked on #152): milestones
 
-Status: **M0 only** (this PR is a draft; no A2 code yet). Scope comes from the A2 brief; each milestone must land with real parity output, `fmt`/`clippy -D warnings`/`test`/`nsh test` and `check-abi-header` (both directions) before the next one starts.
+Status: **M1a** (`conv.apply` + `conv.count`, fixture `db_schema_03`; replies, mentions, tombstones, Zalo merge/re-key, send-batch duplicates, attachment merge on a duplicate and the inbound read sweep fail closed with `unsupported ... (RS-V4 #133 M1b)` and roll back). Scope comes from the A2 brief; each milestone must land with real parity output, `fmt`/`clippy -D warnings`/`test`/`nsh test` and `check-abi-header` (both directions) before the next one starts.
 
 | Milestone | Content | Fixtures that must pass on Rul |
 |---|---|---|
@@ -122,3 +122,8 @@ Status: **M0 only** (this PR is a draft; no A2 code yet). Scope comes from the A
 | Readers | v3 P99 | v4 P99 | Note |
 |---|---|---|---|
 | 1 / 4 / 8 / 16 | v3 16 threads: 1.68 s, 24 cmd/s (reference from Nakroth) | _not measured_ | after M2 |
+
+### Transaction and handle rules for `conv.*` (QA of PR #155)
+
+* `conv.apply` runs in one `BEGIN IMMEDIATE`. Every step that can fail (account, identity, conversation, participant link, message, attachments, `COMMIT`) returns `0` to the op body, which issues `ROLLBACK` before it returns the error. Never `retk(0)` from the op body between `BEGIN` and `COMMIT`: it would leave the transaction open on the single writer connection and every later write would fail until restart. `tests/db_conv.rs` forces a failure on the participant and attachment inserts and checks that nothing is left behind and that the next `conv.apply` succeeds.
+* `conv.apply` and `conv.count` read the raw `h` pointer through `get_db` like the A1 ops, so a forged `h` is not rejected yet. They belong to the scope of #215 (opaque/validated handles); fix them together with #215 before TSX or the worker can send `conv.*`. Today only `DbPool` builds these requests.

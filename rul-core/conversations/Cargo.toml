@@ -15,6 +15,8 @@ thiserror = "2"
 
 [dev-dependencies]
 serde_json = "1"
+# A second connection to the same file: break/restore a table under the Rul writer (tests/db_conv.rs).
+rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Reference deserializers for the lone-surrogate parity tests (tests/surrogates.rs).
 rustsale-core = { path = "../../crates/rustsale-core" }
 zca-rs = { path = "../../crates/zca-rs" }
