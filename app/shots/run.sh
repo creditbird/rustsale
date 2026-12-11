@@ -26,6 +26,8 @@ schemes="${SCHEMES:-light dark}"
 : "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
 : "${TMPDIR:=/tmp}"
 export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+# license.ts imports the generated build config statically (W0-cfg #169); a dev-profile run writes a null config without Supabase settings.
+bun "$(dirname "$self")/../../scripts/v4/build-config/build-config.ts" || exit 1
 ln -sfn "$out" shots/out # the test file writes to shots/out
 run_test="shots/_run.test.tsx"
 trap 'rm -f shots/out "$run_test"' EXIT

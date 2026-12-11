@@ -1,5 +1,6 @@
 import { Clipboard, Storage, signal } from "nsh";
 import { Util } from "rustsale/native";
+import { buildConfig } from "./buildConfig.generated";
 import { startCore } from "./core";
 import { notify } from "./toast";
 import {
@@ -170,7 +171,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-/** Resolves Supabase URL + anon key from Storage override or build-time `Util.supabaseConfig()`. */
+/** Resolves Supabase URL + anon key from Storage override or the generated build-time config (`buildConfig`). */
 export async function getLicenseConfig(): Promise<SupabaseEndpointConfig | null> {
   try {
     const [storedUrl, storedKey] = await Promise.all([
@@ -192,22 +193,18 @@ export async function getLicenseConfig(): Promise<SupabaseEndpointConfig | null>
     // Fall through to build-time config.
   }
 
-  try {
-    const built = (await Util.supabaseConfig()) as { url?: string; anon_key?: string } | null;
-    if (
-      built &&
-      typeof built.url === "string" &&
-      built.url.startsWith("https://") &&
-      typeof built.anon_key === "string" &&
-      built.anon_key !== ""
-    ) {
-      return {
-        url: built.url.replace(/\/+$/, ""),
-        anonKey: built.anon_key,
-      };
-    }
-  } catch {
-    // Dev builds without build-time Supabase config return null.
+  // Build-time settings come from the generated module (scripts/v4/build-config, W0-cfg #169): a static import, so a
+  // build that skipped the key guard has no module and fails to compile instead of shipping without the check.
+  // `null` is a dev build without Supabase settings.
+  if (
+    buildConfig &&
+    buildConfig.url.startsWith("https://") &&
+    buildConfig.anonKey !== ""
+  ) {
+    return {
+      url: buildConfig.url.replace(/\/+$/, ""),
+      anonKey: buildConfig.anonKey,
+    };
   }
 
   return null;
@@ -551,7 +548,7 @@ export async function refreshLicenseVerification(): Promise<DeviceVerificationRe
 
 /**
  * Startup license gate (UI-46 / BG-14):
- * Runs automatically when a license server is configured (release build `Util.supabaseConfig()` or
+ * Runs automatically when a license server is configured (release build `buildConfig` or
  * Storage override). Unconfigured dev/test builds leave the gate off and make zero network calls.
  */
 export async function runStartupLicenseGate(): Promise<void> {
