@@ -1,0 +1,188 @@
+/**
+ * RS-V4 P2 W1-wire (#171): connects the worker pool (#166) to the app, so the W1 commands of the CRM screens
+ * (Leads, LeadsMore, Deals, Categories) are answered by `rustsale-rul-worker` instead of the native core.
+ *
+ * `startCore()` calls `connectWorker()` once, after `Host.start()`. It starts the pool, opens the app database,
+ * checks which op groups the worker binary has, registers a `RulPort` over `crmHandlers` and tells `coreRoute.ts`
+ * which commands the port answers. Every other command, and every command whose worker op is missing, stays on the
+ * native core. A failed start leaves the app exactly as it was (never throws).
+ *
+ * Only commands whose worker answer has the legacy shape are wired. The all-rows v3 lists have no worker op by
+ * design (ARCHITECTURE.md §3a) and stay native until their screens read `*Page` (see the PR description).
+ */
+import type { RulPort } from "./coreRoute";
+import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
+import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
+import { WorkerError } from "../worker/errors";
+import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
+
+/**
+ * The app database, relative to the worker's data dir. The legacy core keeps `rustsale.db` in the folder of
+ * `Host.start()` (`native/src/runtime.rs`), so `nsh.json` `dataDir` is that same folder and both read one file.
+ */
+export const WORKER_DB_PATH = "rustsale.db";
+
+/** Answered by ops that already exist in v4/main (`leads.*`, #133 A1). */
+export const LEADS_KEYS: readonly string[] = [
+  "Leads.page",
+  "Leads.details",
+  "Leads.add",
+  "Leads.updateStatus",
+  "Leads.owners",
+];
+
+/** Answered by the CRM ops of #207 (`leadsMore.*`, `deals.*`, `categories.*`); wired only when the binary has them. */
+export const CRM_KEYS: readonly string[] = [
+  "LeadsMore.update",
+  "LeadsMore.delete",
+  "LeadsMore.addActivity",
+  "LeadsMore.recentActivities",
+  "Deals.updateStage",
+  "Deals.create",
+  "Deals.delete",
+  "Categories.forLead",
+  "Categories.create",
+  "Categories.delete",
+  "Categories.addLeads",
+  "Categories.removeLeads",
+];
+
+/** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
+const UNSUPPORTED_OP = -104;
+
+/** An error as the screens read it: `code` is one of the native codes (`failure()` in `core.ts`). */
+export class CoreError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "CoreError";
+    this.code = code;
+  }
+}
+
+/**
+ * The native code for a worker failure, so `failure()` shows the same sentence as before: a missing row is
+ * `not_found`, a refused request is `invalid_request`, a worker that is gone, busy or too slow is `unavailable`.
+ */
+export function asCoreError(e: unknown): unknown {
+  if (!(e instanceof WorkerError)) return e;
+  if (e.code === "APP_ERROR") {
+    return new CoreError(/\bnot found\b/iu.test(e.message) ? "not_found" : "invalid_request", e.message);
+  }
+  if (e.code === -100 || e.code === "INVALID_CALL" || e.code === "REQUEST_TOO_LARGE") {
+    return new CoreError("invalid_request", e.message);
+  }
+  if (typeof e.code === "string" || e.code === -102 || e.code === -103) return new CoreError("unavailable", e.message);
+  return new CoreError("internal", e.message);
+}
+
+/** The `CrmWorker` of `crmHandlers`, on one open database: it adds the logical handle `h` to every call. */
+export function dbWorker(pool: { call(op: string, args?: Record<string, unknown>): Promise<unknown> }, h: number): CrmWorker {
+  return { call: (op, args) => pool.call(op, { ...args, h }) };
+}
+
+/** Handlers whose failures are thrown as `CoreError`, which the screens already know how to show. */
+export function guarded(handlers: Readonly<Record<string, RulHandler>>, keys: readonly string[]): Record<string, RulHandler> {
+  const out: Record<string, RulHandler> = {};
+  for (const key of keys) {
+    const handler = handlers[key];
+    if (handler === undefined) throw new Error(`${key} has no CRM handler`);
+    out[key] = async (args) => {
+      try {
+        return await handler(args);
+      } catch (e) {
+        throw asCoreError(e);
+      }
+    };
+  }
+  return out;
+}
+
+/** A port over `handlers`; a key without a handler throws (same rule as `portFor` in `rulPort.ts`, which imports native). */
+export function portOver(handlers: Readonly<Record<string, RulHandler>>): RulPort {
+  return {
+    async call(module, command, args) {
+      const handler = handlers[`${module}.${command}`];
+      if (handler === undefined) throw new Error(`${module}.${command} has no worker handler`);
+      return handler(args);
+    },
+  };
+}
+
+export interface WireDeps {
+  start?: () => Promise<WorkerCore>;
+  stop?: () => Promise<void>;
+}
+
+export interface Wired {
+  /** The commands now answered by the worker. Empty when the worker did not start. */
+  keys: string[];
+  /** Why a group was left on the native core (for the log, never shown to the person). */
+  notes: string[];
+}
+
+let wired: Promise<Wired> | null = null;
+let enabled = false;
+
+/**
+ * Turns the worker on for this process. Only the real entry (`App.tsx`) calls it, so tests and the screenshot rig
+ * (which mount screens themselves) never spawn a worker.
+ */
+export function enableWorker(on: boolean = true): void {
+  enabled = on;
+}
+
+async function supports(core: WorkerCore, op: string, args: Record<string, unknown>): Promise<string | null> {
+  try {
+    await core.pool.call(op, { ...args, h: core.db.h });
+    return null;
+  } catch (e) {
+    if (e instanceof WorkerError) return e.code === UNSUPPORTED_OP ? `${op}: unsupported op` : `${op}: ${String(e.code)} ${e.message}`;
+    return `${op}: ${String(e)}`;
+  }
+}
+
+async function connect(deps: WireDeps): Promise<Wired> {
+  const start = deps.start ?? (() => startWorkerCore({ dbPath: WORKER_DB_PATH }));
+  const stop = deps.stop ?? stopWorkerCore;
+  let core: WorkerCore;
+  try {
+    core = await start();
+  } catch (e) {
+    return { keys: [], notes: [`worker did not start: ${e instanceof Error ? e.message : String(e)}`] };
+  }
+  const notes: string[] = [];
+  // A read of the leads table proves the binary, the database path and the schema agree before anything is routed.
+  const leadsNote = await supports(core, "leads.owners", {});
+  if (leadsNote !== null) {
+    await stop().catch(() => undefined);
+    return { keys: [], notes: [`leads left on the native core: ${leadsNote}`] };
+  }
+  const crmNote = await supports(core, "categories.list", { limit: 1 });
+  const keys = crmNote === null ? [...LEADS_KEYS, ...CRM_KEYS] : [...LEADS_KEYS];
+  if (crmNote !== null) notes.push(`LeadsMore, Deals and Categories left on the native core: ${crmNote}`);
+  const handlers = guarded(crmHandlers(dbWorker(core.pool, core.db.h)), keys);
+  registerRulPort(portOver(handlers));
+  routeToPort(keys);
+  return { keys, notes };
+}
+
+/**
+ * Starts the worker and wires the W1 commands, once. Never throws; the answer says what the worker took over.
+ * Answers an empty `Wired` (and starts nothing) until `enableWorker()` was called.
+ */
+export function connectWorker(deps: WireDeps = {}): Promise<Wired> {
+  if (!enabled) return Promise.resolve({ keys: [], notes: ["worker not enabled"] });
+  if (wired === null) wired = connect(deps);
+  return wired;
+}
+
+/** Stops the worker and sends every command back to the native core (a new `connectWorker` starts again). */
+export async function disconnectWorker(deps: WireDeps = {}): Promise<void> {
+  const was = wired;
+  wired = null;
+  clearWired();
+  registerRulPort(null);
+  if (was !== null) await was.catch(() => undefined);
+  await (deps.stop ?? stopWorkerCore)().catch(() => undefined);
+}

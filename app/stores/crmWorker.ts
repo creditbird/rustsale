@@ -9,8 +9,9 @@
  * Pure TSX: the worker is an injected `CrmWorker` (the pool client of #166 satisfies it, a fake in tests), so this
  * file imports nothing native and tests without a core.
  *
- * Nothing here is routed yet. `RUL_HANDLERS` gets these entries and `RUL_PARITY` gets their keys only after the
- * wave's fixtures and `RUL_PARITY` run are clean (plan §2 W1, "Done when" b).
+ * `workerWire.ts` routes the commands with a legacy-shaped answer (`LEADS_KEYS`, `CRM_KEYS`) to these handlers at
+ * app start. The `*Page` lists and `outreachPage` are not routed until their screens read pages. `RUL_PARITY` stays
+ * the parity-run set of plan §2 W1 "Done when" (b).
  */
 
 /** The worker side as this file needs it: `WorkerPool.call` of #166 has this shape. */

@@ -26,6 +26,8 @@ let port: RulPort | null = null;
 let mode: Mode = "auto";
 const forced = new Map<string, Backend>();
 let parity: ReadonlySet<string> = RUL_PARITY;
+/** Commands the worker wiring (`workerWire.ts`) sends to the port. Kept apart from `RUL_PARITY`, which stays the parity-run set. */
+const wired = new Set<string>();
 
 /** Registers the Rul side (the native glue of #132 does this once it can load `librustsale_core`). */
 export function registerRulPort(next: RulPort | null): void {
@@ -47,11 +49,22 @@ export function setParityForTests(next: ReadonlySet<string>): void {
   parity = next;
 }
 
+/** Sends these commands to the registered port (the worker). `setMode("legacy")` still sends them back. */
+export function routeToPort(keys: Iterable<string>): void {
+  for (const key of keys) wired.add(key);
+}
+
+/** Stops sending the wired commands to the port (the worker went away). */
+export function clearWired(): void {
+  wired.clear();
+}
+
 /** Puts every switch back to its default: legacy answers everything. */
 export function resetRoute(): void {
   port = null;
   mode = "auto";
   forced.clear();
+  wired.clear();
   parity = RUL_PARITY;
 }
 
@@ -66,7 +79,7 @@ export function backendFor(key: string): Backend {
   if (port === null) return "legacy";
   const f = forced.get(key);
   if (f !== undefined) return f;
-  return parity.has(key) ? "rul" : "legacy";
+  return parity.has(key) || wired.has(key) ? "rul" : "legacy";
 }
 
 /**

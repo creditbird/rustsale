@@ -1,5 +1,6 @@
 import { Host } from "rustsale/native";
 import { connectRulCore } from "./rulPort";
+import { connectWorker } from "./workerWire";
 
 /** A cursor page as the native module returns it. */
 export interface Page<T, C = string> {
@@ -32,6 +33,9 @@ export function startCore(): Promise<void> {
         // RS-V4 #135: a no-op while RUL_PARITY is empty; never blocks or fails the start.
         void connectRulCore();
       })
+      // RS-V4 W1-wire: the worker takes over the W1 commands it can answer; a failed start changes nothing.
+      .then(() => connectWorker())
+      .then(() => undefined)
       .catch((e: unknown) => {
         started = null;
         throw e;
