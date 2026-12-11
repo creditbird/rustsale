@@ -11,6 +11,7 @@ export type WorkerFailure =
   | "WORKER_CLOSED" // the client was closed
   | "REQUEST_TOO_LARGE" // over MAX_REQUEST_BYTES, never sent
   | "STDIN_FULL" // NSH's 1 MiB pending-stdin quota is used up
+  | "TIMEOUT" // no reply within callTimeoutMs; the worker is restarted (replies are in order)
   | "SPAWN_FAILED";
 
 export class WorkerError extends Error {
@@ -28,6 +29,12 @@ export interface WorkerOptions {
   args?: string[];
   /** Restarts allowed in a row without a successful reply in between. */
   maxRestarts?: number;
+  /**
+   * Per-call deadline in ms (0 = none). The worker answers strictly in order, so a call that
+   * never returns blocks every later one: on timeout the call rejects with `TIMEOUT` and the
+   * child is killed, which rejects the rest with `WORKER_EXITED` and restarts it.
+   */
+  callTimeoutMs?: number;
   /** Called for replies that match no pending call (e.g. `"id":null`). */
   onStray?: (line: string) => void;
   /** Called after each (re)start with the new pid. */
@@ -46,6 +53,7 @@ export interface ExitInfo {
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: WorkerError) => void;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 interface Child {
@@ -84,7 +92,13 @@ export class RulWorker {
     WorkerOptions;
 
   constructor(opts: WorkerOptions = {}) {
-    this.opts = { command: "rustsale-rul-worker", args: [], maxRestarts: 3, ...opts };
+    this.opts = {
+      command: "rustsale-rul-worker",
+      args: [],
+      maxRestarts: 3,
+      callTimeoutMs: 30_000,
+      ...opts,
+    };
     this.start();
   }
 
@@ -114,10 +128,20 @@ export class RulWorker {
       }
       const child = this.child ?? this.start();
       if (!child) return reject(new WorkerError("SPAWN_FAILED", "worker is not running"));
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      const p: Pending = { resolve: resolve as (v: unknown) => void, reject };
+      if (this.opts.callTimeoutMs > 0) {
+        p.timer = setTimeout(() => {
+          if (this.pending.get(id) !== p) return;
+          this.pending.delete(id);
+          reject(new WorkerError("TIMEOUT", `${op}: no reply after ${this.opts.callTimeoutMs} ms`));
+          if (this.child === child) child.kill();
+        }, this.opts.callTimeoutMs);
+      }
+      this.pending.set(id, p);
       try {
         child.write(line);
       } catch (e) {
+        if (p.timer !== undefined) clearTimeout(p.timer);
         this.pending.delete(id);
         const code = (e as { code?: string }).code;
         reject(
@@ -212,6 +236,7 @@ export class RulWorker {
     }
     const p = this.pending.get(id) as Pending;
     this.pending.delete(id);
+    if (p.timer !== undefined) clearTimeout(p.timer);
     this.failures = 0;
     if (msg.err === undefined) p.resolve(msg.ok);
     else if (typeof msg.err === "string") p.reject(new WorkerError("APP_ERROR", msg.err));
@@ -243,7 +268,10 @@ export class RulWorker {
     const n = this.pending.size;
     const all = [...this.pending.values()];
     this.pending.clear();
-    for (const p of all) p.reject(err);
+    for (const p of all) {
+      if (p.timer !== undefined) clearTimeout(p.timer);
+      p.reject(err);
+    }
     return n;
   }
 }

@@ -236,3 +236,25 @@ async function writeRetry(w: RulWorker, text: string): Promise<void> {
     }
   }
 }
+
+/**
+ * Per-call deadline: a second client with `callTimeoutMs: 1` sends a ~500 KiB call, which cannot
+ * come back within 1 ms. The call rejects with `TIMEOUT` and the client kills and restarts its
+ * worker (replies are strictly in order, so a late reply must not reach a later call).
+ */
+export async function timeout(): Promise<Report> {
+  const starts: number[] = [];
+  const t = new RulWorker({ callTimeoutMs: 1, onStart: (pid) => starts.push(pid) });
+  const pidBefore = t.pid;
+  const code = await t
+    .call("util.lower", { s: "a".repeat(500 * 1024) })
+    .then(() => "ok", errCode);
+  for (let i = 0; starts.length < 2 && i < 500; i++) await new Promise((res) => setTimeout(res, 10));
+  const out: Report = {
+    code,
+    restarted: starts.length === 2 && starts[1] !== pidBefore,
+    inFlight: t.inFlight,
+  };
+  t.close();
+  return out;
+}

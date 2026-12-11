@@ -104,3 +104,8 @@ test("bad handles, paths, NUL bytes and long lines get errors, the worker stays 
     '{"id":null,"err":{"code":-106,"message":"request line of 1048576 bytes or more"}}', // 1,048,576 B
   ]);
 });
+
+test("a call past callTimeoutMs rejects with TIMEOUT and the worker is restarted", async () => {
+  const { r } = await runScenario("Timeout");
+  expect(r).toMatchObject({ code: "TIMEOUT", restarted: true, inFlight: 0 });
+});
