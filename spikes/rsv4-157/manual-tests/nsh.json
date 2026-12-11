@@ -1,0 +1,20 @@
+{
+  "name": "RS v4 worker spike",
+  "id": "com.rustsale.spike.v4worker",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4/spike-157",
+  "version": "0.0.1",
+  "build": 1,
+  "capabilities": {
+    "process": {
+      "execute": [
+        "rustsale-rul-worker"
+      ]
+    },
+    "fs": {
+      "write": [
+        "${dataDir}",
+        "work"
+      ]
+    }
+  }
+}

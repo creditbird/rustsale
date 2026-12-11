@@ -50,6 +50,12 @@ pub struct Json {
 
 /// Declares the caller buffers, the imported `json_tape` regions and functions.
 pub fn base(m: &mut Module) -> Json {
+    base_with(m, true)
+}
+
+/// [`base`] with a choice for [`IN`]: `leased_in = false` makes it a module-owned buffer (the
+/// stdio worker fills it itself instead of receiving a caller `buf_ro`).
+pub fn base_with(m: &mut Module, leased_in: bool) -> Json {
     const BUF_MAX: i64 = 1_000_000;
     const J_MAX: i64 = 4_194_304;
     m.region(Region {
@@ -58,7 +64,7 @@ pub fn base(m: &mut Module) -> Json {
         hi: BUF_MAX,
         elem: Elem::U8,
         import: None,
-        leased: true,
+        leased: leased_in,
     });
     m.region(Region {
         slot: OUT,

@@ -21,7 +21,7 @@
 
 use crate::gen::{base, JOUT, ST};
 use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, V};
-use crate::ops::{define_entry, define_io};
+use crate::ops::{define_entry, define_io, Io};
 use crate::rt::{
     arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open, sb_s, sget,
     slen, soff, spack, Rt, ERR_INVALID_REQUEST, W_BUMP, W_ERR,
@@ -240,7 +240,7 @@ fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
 
 /// Function ids shared by the operations.
 #[derive(Debug, Clone, Copy)]
-struct Db {
+pub(crate) struct Db {
     rt: Rt,
     // FFI.
     f_open: Ffi,
@@ -1918,14 +1918,47 @@ pub fn module() -> R<Module> {
     // Declare the FFI table before any function (ids are positional).
     let j = base(&mut m);
     let rt = build(&mut m, j)?;
-    let mut d = Db::ffi_decls(&mut m, rt);
-    d.declare(&mut m);
+    let d = declare_db(&mut m, rt);
     let io = define_io(&mut m, &rt)?;
-    d.define_lib(&mut m)?;
-    let ops = define_ops(&mut m, &d)?;
+    define_db(&mut m, &d, io, true)?;
+    Ok(m)
+}
+
+/// Declares the SQLite FFI table and the library functions (step 1 of 2).
+pub(crate) fn declare_db(m: &mut Module, rt: Rt) -> Db {
+    let mut d = Db::ffi_decls(m, rt);
+    d.declare(m);
+    d
+}
+
+/// Defines the library, every operation and the two entries (step 2 of 2). Returns the
+/// `(db_entry, crm_entry)` ids; `export = false` keeps them internal (stdio worker).
+///
+/// # Errors
+/// Builder errors.
+pub(crate) fn define_db(m: &mut Module, d: &Db, io: Io, export: bool) -> R<(Fid, Fid)> {
+    let rt = d.rt;
+    d.define_lib(m)?;
+    let ops = define_ops(m, d)?;
     let (db_ops, crm_ops): (Vec<_>, Vec<_>) =
         ops.into_iter().partition(|(n, _)| n.starts_with("db."));
-    define_entry(&mut m, &rt, io, "db_entry", SYM_DB, "op", &db_ops)?;
-    define_entry(&mut m, &rt, io, "crm_entry", SYM_CRM, "op", &crm_ops)?;
-    Ok(m)
+    let db = define_entry(
+        m,
+        &rt,
+        io,
+        "db_entry",
+        export.then_some(SYM_DB),
+        "op",
+        &db_ops,
+    )?;
+    let crm = define_entry(
+        m,
+        &rt,
+        io,
+        "crm_entry",
+        export.then_some(SYM_CRM),
+        "op",
+        &crm_ops,
+    )?;
+    Ok((db, crm))
 }
