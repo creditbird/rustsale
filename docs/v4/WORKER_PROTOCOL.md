@@ -177,7 +177,7 @@ Size limits (the smallest one wins):
 **Client guard:** the reference client refuses requests whose encoded line is over
 `MAX_REQUEST_BYTES = 512 KiB` (`REQUEST_TOO_LARGE`, nothing is sent), and maps the NSH quota error
 to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed by file path** or
-**paged** (cursor ops such as `leads.page`). It must not be inlined.
+**paged** (cursor ops such as `leads.page`). It must not be inlined (§7).
 
 ## 5. Lifecycle
 
@@ -255,3 +255,37 @@ to be revised first, and the app's own `rusqlite` connections would have to move
 runs the module with its connection open, then after each write a separate process reads the
 rows and takes `BEGIN IMMEDIATE` with a zero busy timeout (this fails if a transaction is
 still open). After the handle closes, a fresh connection is checked again.
+
+## 7. Large payloads: cursors and file paths (#167, P2-3)
+
+A request line is at most 512 KiB and a reply at most 1,000,000 bytes (§4). Phase 2 ops follow
+three rules so no call depends on its data being small:
+
+1. **Every list op is paged.** It takes `limit` and an optional `cursor`, and answers
+   `{items, total?, nextCursor}` with `nextCursor: null` on the last page (`leads.page` is the
+   model). An op that returns a whole table in one reply, such as `leads.listAll`, fails with
+   `-102` once the table passes 1 MB: measured with 30 leads of ~60 KB. It stays in the worker
+   only for parity with v3; app code that needs every row uses `collectAll()` over the paged op.
+2. **The client shrinks pages that do not fit.** `pages()` / `collectAll()` in
+   `app/worker/large.ts` start at `limit` 200 (max 1,000). When a page fails with `-102`,
+   `-103` or `REPLY_TOO_LARGE`, they ask the **same** cursor again with half the limit and keep
+   the smaller limit for the rest of the walk (real worker: 50 → 25 → 12 for ~60 KB rows). One
+   item over 1 MB cannot be paged: that fails with `REPLY_TOO_LARGE`, and such data must go by
+   file path. A cursor that does not move is `BAD_REPLY`; a walk over `maxPages` (10,000) or
+   `maxItems` (100,000) is `PAGE_LIMIT`. Reads may be retried by the pool, so a page op must not
+   have side effects.
+3. **Big inputs go by file path.** The client writes the payload with `writeSpool()` (or
+   `withSpool()`, which deletes the file when the call settles) to `spool/<prefix>-<unique>`
+   inside the data dir, which is the worker's working directory, and passes that **relative**
+   path as an op argument (for example `{"path": "spool/import-…"}` for the CSV import of D4).
+   Paths follow the `db.open` rules of §1; `checkDataPath()` applies them in the client, so a
+   bad path never reaches the worker. A spool file is at most 8 MiB (the NSH `writeFile`
+   limit); larger inputs are split by the caller. The app needs
+   `capabilities.fs.write: ["${dataDir}"]` (and `read` to read results back).
+
+Ops that read or write a file must apply the §1 path checks in the worker too, open the file
+without following symlinks, and stream it instead of loading it whole into one buffer. No worker
+op reads a spool file yet; the first is the CSV import (D4, `ENG-IMPORT`).
+
+Tests: `rul-core/worker/client-tests/Large.test.ts` (fake worker, headless) and the `Large`
+scenario of `Real.test.ts` (real worker, `--target tui`).

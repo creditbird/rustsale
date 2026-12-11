@@ -26,3 +26,24 @@ export {
 } from "./pool";
 export { type WorkerCore, type WorkerCoreOptions, startWorkerCore, stopWorkerCore, workerCore } from "./core";
 export { WORKER_FILE, WORKER_PROGRAM, isAbsolutePath, resolveWorkerCommand, spawnFailureMessage } from "./locate";
+export {
+  type Caller,
+  type CollectOptions,
+  DEFAULT_MAX_ITEMS,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_LIMIT,
+  MAX_PAGE_LIMIT,
+  MAX_SPOOL_BYTES,
+  type Page,
+  type PageOptions,
+  SPOOL_DIR,
+  type SpoolFile,
+  type SpoolFs,
+  type SpoolOptions,
+  checkDataPath,
+  collectAll,
+  isTooLarge,
+  pages,
+  withSpool,
+  writeSpool,
+} from "./large";
