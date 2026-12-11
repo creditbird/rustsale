@@ -113,6 +113,11 @@ interface Mapped {
 
 /** Attempts per call when a worker restarts between choosing it and sending (the call never ran). */
 const MAX_ATTEMPTS = 3;
+/**
+ * Attempts for a read in `READ_OPS`: it may be sent again even after it reached a worker that crashed, so it can
+ * outlive the first reader, a second reader and the writer, plus one spare for a worker that just restarted.
+ */
+const MAX_READ_ATTEMPTS = 4;
 
 function now(): number {
   return Date.now();
@@ -192,11 +197,14 @@ export class WorkerPool {
     }
     const deadline = timeoutMs > 0 ? now() + timeoutMs : Infinity;
     let last: WorkerError | null = null;
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    // Workers a read already crashed or died on: a retry prefers another one, and the writer when it is idle.
+    const tried = new Set<WorkerProcess>();
+    const attempts = idempotent ? MAX_READ_ATTEMPTS : MAX_ATTEMPTS;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
       const left = deadline === Infinity ? 0 : deadline - now();
       if (deadline !== Infinity && left <= 0) throw new WorkerError("TIMEOUT", `no reply in ${timeoutMs} ms`, false);
-      const w = this.pick(lane);
+      const w = this.pick(lane, tried);
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
@@ -210,7 +218,9 @@ export class WorkerPool {
         return await w.call<T>(op, { ...args, h }, { timeoutMs: rest, signal: opts.signal, generation });
       } catch (err) {
         if (!(err instanceof WorkerError) || !this.retryable(err, lane)) throw err;
+        // A write that reached a worker is never sent again: it may have been applied.
         if (err.maybeRan && !(idempotent && err.code === "WORKER_EXITED")) throw err;
+        tried.add(w);
         last = err;
       }
     }
@@ -294,23 +304,39 @@ export class WorkerPool {
   /**
    * Writes → writer. Reads → the running reader with the fewest calls in flight; while no reader is running, one
    * that is restarting (its calls wait for the new process); else the writer.
+   *
+   * A retry (`tried` not empty) skips the workers the read already failed on. If no other reader is running, it
+   * goes to the writer when that is idle, rather than waiting for readers that just crashed (RS-V4 #237 N1).
    */
-  private pick(lane: Lane): WorkerProcess {
+  private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set()): WorkerProcess {
     if (lane === "read") {
-      let running: WorkerProcess | null = null;
-      let restarting: WorkerProcess | null = null;
-      for (const r of this.readerList) {
-        if (r.dead) continue;
-        if (r.pid === null) {
-          if (restarting === null || r.inFlight < restarting.inFlight) restarting = r;
-        } else if (running === null || r.inFlight < running.inFlight) {
-          running = r;
-        }
+      const readers = tried.size === 0 ? this.readerList : this.readerList.filter((r) => !tried.has(r));
+      const found = this.pickReader(readers);
+      if (found !== null && (found.pid !== null || tried.size === 0)) return found;
+      if (tried.size > 0 && !tried.has(this.writer) && !this.writer.dead && this.writer.inFlight === 0) {
+        return this.writer;
       }
-      if (running !== null) return running;
-      if (restarting !== null) return restarting;
+      if (found !== null) return found;
+      // Every reader was tried: go round again rather than fail while one may be back.
+      const again = tried.size === 0 ? null : this.pickReader(this.readerList);
+      if (again !== null) return again;
     }
     return this.writer; // a dead writer rejects with WORKER_DEAD / SPAWN_FAILED itself
+  }
+
+  /** The running reader with the fewest calls in flight, else a restarting one, else null. Dead ones never. */
+  private pickReader(readers: readonly WorkerProcess[]): WorkerProcess | null {
+    let running: WorkerProcess | null = null;
+    let restarting: WorkerProcess | null = null;
+    for (const r of readers) {
+      if (r.dead) continue;
+      if (r.pid === null) {
+        if (restarting === null || r.inFlight < restarting.inFlight) restarting = r;
+      } else if (running === null || r.inFlight < running.inFlight) {
+        running = r;
+      }
+    }
+    return running ?? restarting;
   }
 
   /** Retry unsent calls: a restart raced the send, or (reads) the chosen reader just died. */

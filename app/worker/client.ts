@@ -70,6 +70,7 @@ export interface SendOptions {
 
 interface Entry {
   id: number;
+  op: string;
   line: string;
   bytes: number;
   generation: number | undefined;
@@ -86,6 +87,10 @@ interface Entry {
 const RETRY_MIN_MS = 2;
 const RETRY_MAX_MS = 50;
 const CLOSE_GRACE_MS = 2000;
+/** Good replies (not ping) one process must give before its restart count is forgiven. */
+const GOOD_REPLIES_TO_RESET = 5;
+/** Or: a process that stayed up this long and gave one good reply is healthy. */
+const HEALTHY_MS = 30_000;
 
 function now(): number {
   return Date.now();
@@ -106,6 +111,9 @@ export class WorkerProcess {
   private readonly abandoned = new Set<number>();
   /** Restarts in a row without a good reply. */
   private failures = 0;
+  /** Good (non-ping) replies from the current process, and when it started. Both restart with each process. */
+  private goodReplies = 0;
+  private startedAt = 0;
   private restarts = 0;
   private progressAt = 0;
   private retryDelay = RETRY_MIN_MS;
@@ -177,6 +185,7 @@ export class WorkerProcess {
       if (opts.signal?.aborted) return reject(new WorkerError("CANCELLED", "call cancelled", false));
       const e: Entry = {
         id,
+        op,
         line,
         bytes,
         generation: opts.generation,
@@ -244,6 +253,8 @@ export class WorkerProcess {
     this.child = child;
     this.abandoned.clear();
     this.retryDelay = RETRY_MIN_MS;
+    this.goodReplies = 0;
+    this.startedAt = now();
     child.on("stdout", ((line: string) => this.onLine(child, line)) as (p: never) => void);
     child.on("exit", ((info: ChildExit) => this.onExit(child, info)) as (p: never) => void);
     this.o.onEvent?.({ type: "start", worker: this.name, pid: child.pid, generation });
@@ -303,8 +314,7 @@ export class WorkerProcess {
         return;
       }
       this.inflight.delete(big.id);
-      this.failures = 0;
-      this.progressAt = now();
+      this.goodReply(big);
       this.finish(big, new WorkerError("REPLY_TOO_LARGE", `reply is over ${MAX_REPLY_BYTES} bytes`, true));
       return;
     }
@@ -326,8 +336,7 @@ export class WorkerProcess {
       return;
     }
     this.inflight.delete(e.id);
-    this.failures = 0;
-    this.progressAt = now();
+    this.goodReply(e);
     if (msg.err === undefined && !("ok" in msg)) {
       this.finish(e, new WorkerError("BAD_REPLY", "reply has neither ok nor err", true));
     } else if (msg.err === undefined) {
@@ -339,6 +348,18 @@ export class WorkerProcess {
       const code = typeof err.code === "number" ? err.code : -100;
       this.finish(e, new WorkerError(code, typeof err.message === "string" ? err.message : "worker error", true));
     }
+  }
+
+  /**
+   * A reply came back for `e`: the worker is moving, and (unless it was a ping, which proves only that the process
+   * started) it counts toward forgiving earlier restarts. A worker that answers once and then crashes, over and
+   * over, never earns that, so it ends up dead instead of restarting forever.
+   */
+  private goodReply(e: Entry): void {
+    this.progressAt = now();
+    if (e.op === "ping") return;
+    this.goodReplies++;
+    if (this.goodReplies >= GOOD_REPLIES_TO_RESET || now() - this.startedAt >= HEALTHY_MS) this.failures = 0;
   }
 
   private onExit(child: ChildLike, info: ChildExit): void {

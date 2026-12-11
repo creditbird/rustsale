@@ -549,6 +549,162 @@ describe("restarts", () => {
   });
 });
 
+describe("resilience (#237)", () => {
+  // #6: a worker that answers once and then crashes must not restart for ever.
+  const crashAfterReply = (req: { op: string }, child: { kill(): void }) => {
+    if (req.op === "boom") {
+      child.kill();
+      return null;
+    }
+    return { ok: req.op };
+  };
+
+  test("#6: a worker that replies once and then exits, 5 times in a row, becomes dead", async () => {
+    const { p, events } = pool({ respond: crashAfterReply }, { readers: 0 });
+    await p.ready();
+    let served = 0;
+    for (let i = 0; i < 5; i++) {
+      const hello = await p.call("leads.create").then(
+        () => true,
+        () => false,
+      );
+      if (!hello) break;
+      served++;
+      expect((await rejection(p.call("boom"))).code).toBe("WORKER_EXITED");
+    }
+    // maxRestarts is 3: the 4th crash in a row finds the budget used up
+    expect(served).toBe(4);
+    expect(events.some((e) => e.type === "dead" && e.worker === "writer")).toBe(true);
+    expect(p.stats().workers[0].dead).toBe(true);
+    expect(await rejection(p.call("leads.create"))).toMatchObject({ code: "WORKER_DEAD", maybeRan: false });
+    await p.close();
+  });
+
+  test("#6: a ping is not a good reply: ping then exit, repeatedly, still ends dead", async () => {
+    const { p, events } = pool(
+      {
+        respond: (req, child) => {
+          if (req.op === "ping") setTimeout(() => child.kill(), 0); // answers, then dies
+          return { ok: req.op };
+        },
+      },
+      { readers: 0, maxRestarts: 2 },
+    );
+    // every process answers its first ping and dies right after
+    for (let i = 0; i < 6 && !events.some((e) => e.type === "dead"); i++) {
+      await p.call("ping").catch(() => undefined);
+      await sleep(150);
+    }
+    expect(events.some((e) => e.type === "dead" && e.worker === "writer")).toBe(true);
+    await p.close();
+  });
+
+  test("#6: five good replies forgive earlier restarts, so a worker that really works is never dead", async () => {
+    const { p, events } = pool({ respond: crashAfterReply }, { readers: 0 });
+    await p.ready();
+    for (let cycle = 0; cycle < 6; cycle++) {
+      for (let i = 0; i < 5; i++) expect(await p.call("leads.create")).toBe("leads.create");
+      expect((await rejection(p.call("boom"))).code).toBe("WORKER_EXITED");
+    }
+    expect(await p.call("leads.create")).toBe("leads.create");
+    expect(events.some((e) => e.type === "dead")).toBe(false);
+    expect(p.stats().workers[0].restarts).toBe(6);
+    await p.close();
+  });
+
+  test("respawn: a worker that dies while idle after startup comes back by itself, below the dead threshold", async () => {
+    const { p, spawner, events } = pool({}, { readers: 1 });
+    const db = await p.openDb("app.db");
+    await p.call("leads.page", { h: db.h });
+    // lose the writer and the reader while nothing is running, three times; each time five good replies follow
+    for (let round = 0; round < 3; round++) {
+      p._kill("writer");
+      p._kill("reader1");
+      await sleep(80);
+      const workers = p.stats().workers;
+      expect(workers.every((w) => w.pid !== null && !w.dead)).toBe(true);
+      for (let i = 0; i < 5; i++) {
+        expect((await p.call<Echo>("leads.create", { h: db.h })).h).not.toBe(null);
+        await p.call("leads.page", { h: db.h });
+      }
+    }
+    expect(events.some((e) => e.type === "dead")).toBe(false);
+    expect(events.filter((e) => e.type === "start").length).toBe(2 + 6);
+    expect(spawner.alive().length).toBe(2);
+    await p.close();
+  });
+
+  test("N1: when the only reader crashes with a read in flight, the idle writer serves it", async () => {
+    const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
+    const db = await p.openDb("app.db");
+    await p.call("leads.page", { h: db.h }); // reader1 has opened the db
+    const read = p.call<Echo>("leads.page", { h: db.h });
+    await sleep(5);
+    p._kill("reader1");
+    const r = await read;
+    expect(r.worker).toBe(spawner.children[0].name); // the writer, not the restarting reader
+    await p.close();
+  });
+
+  test("N1: with the writer busy, the retry waits for the restarting reader instead of queueing behind the writer", async () => {
+    const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
+    await p.ready();
+    const write = p.call("leads.create");
+    const read = p.call<Echo>("leads.page");
+    await sleep(5);
+    p._kill("reader1");
+    const r = await read;
+    expect(r.worker).toBe(spawner.children[2].name); // the new reader1 process
+    await write;
+    await p.close();
+  });
+
+  test("N2: a read that crashes every reader it reaches is retried on the writer and succeeds", async () => {
+    const respond = (req: { op: string }, child: { name: string; kill(): void }) => {
+      if (req.op === "leads.page" && (child.name === "child2" || child.name === "child3")) {
+        child.kill();
+        return null;
+      }
+      return { ok: { worker: child.name, op: req.op } };
+    };
+    const { p, spawner } = pool({ respond }, { readers: 2 });
+    const db = await p.openDb("app.db");
+    const r = await p.call<{ worker: string }>("leads.page", { h: db.h });
+    expect(r.worker).toBe(spawner.children[0].name);
+    expect([...spawner.children[0].dbs.values()]).toEqual([{ path: "app.db", mode: "rw" }]);
+    await p.close();
+  });
+
+  test("N2: a read that crashes every worker, writer included, ends after a bounded number of tries", async () => {
+    const respond = (req: { op: string }, child: { kill(): void }) => {
+      if (req.op === "leads.page") {
+        child.kill();
+        return null;
+      }
+      return { ok: req.op };
+    };
+    const { p, spawner } = pool({ respond }, { readers: 2 });
+    await p.ready();
+    expect(await rejection(p.call("leads.page"))).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    const sent = spawner.children.flatMap((c) => c.got).filter((q) => q.op === "leads.page").length;
+    expect(sent <= 4 && sent > 1).toBe(true);
+    await p.close();
+  });
+
+  test("N2: a write that reached the writer is never sent again", async () => {
+    const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
+    await p.ready();
+    const write = rejection(p.call("leads.create"));
+    await sleep(5);
+    p._kill("writer");
+    expect(await write).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    await sleep(80);
+    const sent = spawner.children.flatMap((c) => c.got).filter((q) => q.op === "leads.create").length;
+    expect(sent).toBe(1);
+    await p.close();
+  });
+});
+
 describe("pool lifetime", () => {
   test("close() rejects queued calls with WORKER_CLOSED and later calls too", async () => {
     const { p, spawner } = pool({ delayMs: 50 }, { readers: 0 });

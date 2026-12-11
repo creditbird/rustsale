@@ -182,7 +182,12 @@ to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed b
   worker. It allows at most `maxRestarts` (default 3) consecutive restarts without a successful
   reply in between. After that it stops restarting on exit, and the next `call()` starts a new
   worker lazily (one try per call). State held by the worker (db handles) is gone, so the
-  app reopens the database.
+  app reopens the database. The app's pool client (#166, #237) does not count a `ping` as that
+  successful reply, and forgives earlier restarts only after 5 other replies from one process (or
+  one reply from a process that has been up for 30 s), so a worker that answers once and crashes,
+  again and again, ends up `dead`. A read listed in `READ_OPS` that a crashing worker took is sent
+  again, up to 4 tries in all, to another reader, then to the writer if it is idle; a write is
+  never sent again.
 - **Per-call deadline:** the reference client rejects a call with no reply after `callTimeoutMs`
   (default 30,000 ms, `0` = off) with `TIMEOUT`. Because replies are strictly in order, a stuck
   call blocks every later one and a late reply must not be matched to a later call, so the client
