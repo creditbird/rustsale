@@ -39,6 +39,18 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "leads.validateCurrency",
   "util.lower",
   "util.likePattern",
+  // CRM reads of #170 (WORKER_PROTOCOL.md §3, group `read`). Keep this list equal to the `read` rows of that table.
+  "leads.details",
+  "leads.categories",
+  "leadsMore.list",
+  "leadsMore.activities",
+  "leadsMore.recentActivities",
+  "leadsMore.outreachPage",
+  "leadsMore.outreachIds",
+  "deals.list",
+  "categories.list",
+  "categories.leads",
+  "categories.forLead",
 ]);
 
 export function laneOf(op: string): Lane {

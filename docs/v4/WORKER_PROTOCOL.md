@@ -80,8 +80,8 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-Today `READ_OPS` lists only the spike ops, so the `read` crm ops added by #170 (`leadsMore.list` and the rest) fall to
-the writer lane until `READ_OPS` is updated in #170 or follows it.
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), and `Pool.test.ts` pins both lists
+(reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
 |---|---|---|---|---|
