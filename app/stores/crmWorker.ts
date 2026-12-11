@@ -64,6 +64,30 @@ function cursorOf(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
+/** A lead or deal id the caller passed, or nothing. */
+function idArg(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
+}
+
+/** Most ids one `leads.byIds` call takes (the worker rejects more). */
+export const MAX_BYIDS = 200;
+
+/** The distinct, valid ids of a list, in order; more than `MAX_BYIDS` is a caller bug and fails here, not in the worker. */
+function idList(v: unknown): number[] {
+  const out: number[] = [];
+  if (Array.isArray(v)) for (const x of v) { const id = idArg(x); if (id !== undefined && !out.includes(id)) out.push(id); }
+  if (out.length > MAX_BYIDS) throw new Error(`leads.byIds: at most ${MAX_BYIDS} ids`);
+  return out;
+}
+
+/** A page answer with the cursor under the one name the screens read: `next_cursor` becomes `nextCursor`. */
+export function withNextCursor(reply: unknown): unknown {
+  if (reply === null || typeof reply !== "object" || Array.isArray(reply)) return reply;
+  const { next_cursor: snake, ...rest } = reply as Record<string, unknown>;
+  if (snake === undefined) return reply;
+  return { ...rest, nextCursor: snake };
+}
+
 /**
  * Asks the worker for ONE page of a list op and returns it with the next cursor. The cursor is the last row's id
  * when the page is full (`afterId` ops page upward by id, `beforeId` ops page down from the newest); a short page is
@@ -105,9 +129,13 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     "Leads.add": ([lead]) => call("leads.add", asObject(lead)),
     "Leads.updateStatus": ([id, status]) => call("leads.updateStatus", { id, status }),
     "Leads.owners": () => call("leads.owners"),
+    // One batch read for a screen (#216): `{ items, missing }`; at most MAX_BYIDS ids per call, the caller splits.
+    "Leads.byIds": ([ids]) => call("leads.byIds", { ids: idList(ids) }),
 
     // LeadsMore
-    "LeadsMore.outreachPage": ([filters, cursor, limit]) => call("leadsMore.outreachPage", { ...asObject(filters), cursor, limit }),
+    // The worker answers `next_cursor`; the screens read the camelCase `nextCursor` of every other page, so it is renamed here.
+    "LeadsMore.outreachPage": async ([filters, cursor, limit]) =>
+      withNextCursor(await call("leadsMore.outreachPage", { ...asObject(filters), cursor, limit })),
     "LeadsMore.listPage": ([afterId, limit]) => page("leadsMore.list", {}, afterId, limit),
     "LeadsMore.activitiesPage": ([leadId, afterId, limit]) => page("leadsMore.activities", { leadId }, afterId, limit),
     "LeadsMore.outreachIdsPage": ([filters, excluded, beforeId, limit]) =>
@@ -121,6 +149,8 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     "LeadsMore.delete": ([id]) => call("leadsMore.delete", { id }),
 
     // Deals
+    "Deals.page": async ([leadId, cursor, limit]) =>
+      withNextCursor(await call("deals.page", { leadId: idArg(leadId), cursor: cursorOf(cursor), limit: pageSize(limit) })),
     "Deals.listPage": ([afterId, limit]) => page("deals.list", {}, afterId, limit),
     "Deals.updateStage": ([id, stage]) => call("deals.updateStage", { id, stage }),
     "Deals.create": ([deal]) => call("deals.create", asObject(deal)),

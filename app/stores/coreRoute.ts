@@ -83,6 +83,18 @@ export function backendFor(key: string): Backend {
 }
 
 /**
+ * Calls a command that only the worker has (a cursor page, a batch read), or returns `null` when the worker does
+ * not answer it right now (not started, unsupported op, `setMode("legacy")`). The caller then reads the legacy
+ * all-rows command and pages the answer itself (`crmPages.ts`). The key is `Module.command`.
+ */
+export function viaPort(key: string, args: unknown[]): Promise<unknown> | null {
+  const p = port;
+  if (p === null || backendFor(key) !== "rul") return null;
+  const dot = key.indexOf(".");
+  return p.call(key.slice(0, dot), key.slice(dot + 1), args);
+}
+
+/**
  * Wraps one legacy native module so each command picks its core at call time.
  * The legacy method is looked up on every call (never cached), so a test stub that replaces it still wins.
  */

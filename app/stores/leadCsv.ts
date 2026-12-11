@@ -1,4 +1,4 @@
-import { Leads } from "rustsale/native";
+import { Leads } from "./coreBridge";
 import { coreDataDir, startCore, type Page } from "./core";
 import { exportCsv } from "./gapShims";
 import type { Lead } from "../components/LeadDetail";

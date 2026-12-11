@@ -1,13 +1,19 @@
 import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Deals, Leads, LeadsMore } from "rustsale/native";
+import { Leads, LeadsMore } from "../stores/coreBridge";
 import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
 import { LeadDetail, STATUSES, money, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { LeadImportDialog } from "../components/LeadImportDialog";
 import { startCore, type Page } from "../stores/core";
+import { PAGE, categoriesPage, dealsPage, leadActivities, readPages } from "../stores/crmPages";
 import { fetchAllLeads, saveLeadsCsv } from "../stores/leadCsv";
 import { pager } from "../stores/paged";
 import { notify, report } from "../stores/toast";
+
+/** The lead panel lists this many activities (`LeadDetail` shows the first six). */
+const ACTIVITIES_SHOWN = 6;
+/** The category filter reads at most this many pages of 200 (1,000 categories); a person never makes that many. */
+const CATEGORY_PAGES = 5;
 
 /** The status column keeps room for the longest status pill ("Đang chăm sóc") so it never wraps, even at the 960 px minimum window. */
 const STATUS_COL = "w-32 shrink-0";
@@ -147,7 +153,7 @@ export function LeadsScreen() {
   const loadCategories = async () => {
     try {
       await startCore();
-      categories.set((await Leads.categories()) as { id: number; name: string }[]);
+      categories.set((await readPages((after) => categoriesPage(after), CATEGORY_PAGES)).items);
     } catch (e) {
       report(e, { retry: () => { void loadCategories(); } });
     }
@@ -175,15 +181,16 @@ export function LeadsScreen() {
       else editTrigger.set(0);
     });
     try {
-      const [fresh, acts, allDeals] = await Promise.all([
+      // One call per panel part, each one page: the lead, its first activities, and its own deals (never every deal).
+      const [fresh, acts, leadDeals] = await Promise.all([
         Leads.details(lead.id),
-        LeadsMore.activities(lead.id),
-        Deals.list(),
+        leadActivities<Activity>(lead.id, ACTIVITIES_SHOWN),
+        dealsPage<Deal>(lead.id, null, PAGE),
       ]);
       if (selected()?.id === lead.id) {
         selected.set(fresh as Lead);
-        activities.set(acts as Activity[]);
-        deals.set((allDeals as Deal[]).filter((deal) => deal.lead_id === lead.id));
+        activities.set(acts);
+        deals.set(leadDeals.items);
       }
     } catch (e) {
       report(e, { refresh: () => { closeDetail(); reload(); }, retry: () => { void open(lead, opts); } });

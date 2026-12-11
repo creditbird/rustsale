@@ -7,8 +7,9 @@
  * which commands the port answers. Every other command, and every command whose worker op is missing, stays on the
  * native core. A failed start leaves the app exactly as it was (never throws).
  *
- * Only commands whose worker answer has the legacy shape are wired. The all-rows v3 lists have no worker op by
- * design (ARCHITECTURE.md §3a) and stay native until their screens read `*Page` (see the PR description).
+ * Two kinds of command are wired: those whose worker answer has the legacy shape (writes, single reads), and the
+ * cursor pages and batch reads the Khách hàng, Giao dịch and Danh mục screens call through `crmPages.ts`. The all-rows
+ * v3 lists have no worker op by design (ARCHITECTURE.md §3a); those three screens no longer call them.
  */
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
@@ -45,7 +46,16 @@ export const CRM_KEYS: readonly string[] = [
   "Categories.delete",
   "Categories.addLeads",
   "Categories.removeLeads",
+  // The cursor pages the three screens read (`crmPages.ts`); the all-rows commands have no worker op by design.
+  "LeadsMore.listPage",
+  "LeadsMore.activitiesPage",
+  "Deals.listPage",
+  "Categories.listPage",
+  "Categories.leadsPage",
 ];
+
+/** Answered by the batch ops of #216 (`leads.byIds`, `deals.page`); wired only when the binary has them. */
+export const BATCH_KEYS: readonly string[] = ["Leads.byIds", "Deals.page"];
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -161,6 +171,12 @@ async function connect(deps: WireDeps): Promise<Wired> {
   const crmNote = await supports(core, "categories.list", { limit: 1 });
   const keys = crmNote === null ? [...LEADS_KEYS, ...CRM_KEYS] : [...LEADS_KEYS];
   if (crmNote !== null) notes.push(`LeadsMore, Deals and Categories left on the native core: ${crmNote}`);
+  if (crmNote === null) {
+    // Two probes, one per op: both must answer, or the screens page from the legacy list instead (`crmPages.ts`).
+    const batchNote = (await supports(core, "deals.page", { limit: 1 })) ?? (await supports(core, "leads.byIds", { ids: [] }));
+    if (batchNote === null) keys.push(...BATCH_KEYS);
+    else notes.push(`Leads.byIds and Deals.page left on the native core: ${batchNote}`);
+  }
   const handlers = guarded(crmHandlers(dbWorker(core.pool, core.db.h)), keys);
   registerRulPort(portOver(handlers));
   routeToPort(keys);

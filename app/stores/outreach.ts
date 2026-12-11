@@ -1,6 +1,7 @@
 import { computed, signal } from "nsh";
-import { Leads, LeadsMore } from "rustsale/native";
+import { LeadsMore } from "rustsale/native";
 import { startCore, type Page } from "./core";
+import { categoriesPage, readPages } from "./crmPages";
 import { pager } from "./paged";
 import { report } from "./toast";
 
@@ -64,9 +65,11 @@ export function useOutreachLeads(channel: "zalo" | "email" | "whatsapp") {
       const page = (await LeadsMore.outreachPage(filters(), cursor, PAGE_SIZE)) as {
         items: OutreachLead[];
         total: number;
-        next_cursor: number | null;
+        next_cursor?: number | null;
+        nextCursor?: number | null;
       };
-      return { items: page.items, total: page.total, nextCursor: page.next_cursor };
+      // The native core answers `next_cursor`; the worker adapter (`crmWorker.ts`) answers `nextCursor`.
+      return { items: page.items, total: page.total, nextCursor: page.nextCursor ?? page.next_cursor ?? null };
     },
     (e, retry) => { failed.set(true); report(e, { retry }); },
   );
@@ -119,7 +122,7 @@ export function useOutreachLeads(channel: "zalo" | "email" | "whatsapp") {
   const loadCategories = async () => {
     try {
       await startCore();
-      categories.set((await Leads.categories()) as { id: number; name: string }[]);
+      categories.set((await readPages((after) => categoriesPage(after), 5)).items);
     } catch (e) {
       report(e, { retry: () => { void loadCategories(); } });
     }

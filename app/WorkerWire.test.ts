@@ -1,7 +1,8 @@
 import { expect, test } from "nsh/test";
-import { backendFor, resetRoute, routed } from "./stores/coreRoute";
+import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import {
+  BATCH_KEYS,
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
@@ -56,7 +57,7 @@ test("a worker that has every op takes the leads and CRM commands, with the open
   await fresh();
   const { core, calls } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS]);
   for (const key of wired.keys) expect(backendFor(key)).toBe("rul");
   const log: string[] = [];
   const Leads = routed("Leads", () => legacy(log) as never) as unknown as { page(q: unknown, c: unknown, l: unknown): Promise<unknown> };
@@ -65,6 +66,31 @@ test("a worker that has every op takes the leads and CRM commands, with the open
   expect(page?.op).toBe("leads.page");
   expect(page?.args).toEqual({ h: 7, query: { search: "an" }, limit: 25 });
   expect(log).toEqual([]);
+});
+
+test("a worker without the #216 batch ops keeps Leads.byIds and Deals.page on the legacy path", async () => {
+  await fresh();
+  const { core } = fakeCore((op) => {
+    if (op === "deals.page") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS]);
+  expect(wired.notes.join(" ")).toContain("Deals.page");
+  expect(viaPort("Deals.page", [null, null, 50])).toBeNull();
+  expect(viaPort("Categories.listPage", [undefined, 50])).not.toBeNull();
+});
+
+test("viaPort answers a page from the worker, and says null when no worker is wired", async () => {
+  await fresh();
+  expect(viaPort("Categories.listPage", [undefined, 50])).toBeNull();
+  const { core, calls } = fakeCore((op) => (op === "categories.list" ? [{ id: 1, name: "a" }] : true));
+  await connectWorker({ start: async () => core });
+  const page = await viaPort("Categories.listPage", [undefined, 50]);
+  expect(page).toEqual({ items: [{ id: 1, name: "a" }], nextCursor: null });
+  expect(calls[calls.length - 1]).toEqual({ op: "categories.list", args: { limit: 50, h: 7 } });
+  await disconnectWorker({ stop: async () => undefined });
+  expect(viaPort("Categories.listPage", [undefined, 50])).toBeNull();
 });
 
 test("a worker without the #207 ops takes only the leads commands; the CRM commands stay native", async () => {
@@ -146,13 +172,17 @@ test("a wired command that fails throws a CoreError with a native code the scree
   expect((thrown as CoreError).code).toBe("unavailable");
 });
 
-test("every wired key has a CRM handler, none is an all-rows list, and none answers a different shape", () => {
+test("every wired key has a CRM handler and none is an all-rows list", () => {
+  const all = [...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS];
   const handlers = crmHandlers(dbWorker({ call: async () => true }, 1));
-  for (const key of [...LEADS_KEYS, ...CRM_KEYS]) expect(handlers[key]).toBeDefined();
-  for (const key of [...LEADS_KEYS, ...CRM_KEYS]) expect(key.endsWith("Page")).toBe(false);
-  // outreachPage answers `next_cursor`, not the legacy `nextCursor`, so it is not wired yet.
-  expect([...LEADS_KEYS, ...CRM_KEYS]).not.toContain("LeadsMore.outreachPage");
-  expect(new Set([...LEADS_KEYS, ...CRM_KEYS]).size).toBe(LEADS_KEYS.length + CRM_KEYS.length);
+  for (const key of all) expect(handlers[key]).toBeDefined();
+  for (const gone of ["LeadsMore.list", "LeadsMore.activities", "Deals.list", "Categories.list", "Categories.leads", "Leads.categories"]) {
+    expect(all).not.toContain(gone);
+  }
+  // outreachPage (and outreachIds) belong to the Outreach screens, outside W1: they stay on the native core.
+  expect(all).not.toContain("LeadsMore.outreachPage");
+  expect(all).not.toContain("LeadsMore.outreachIdsPage");
+  expect(new Set(all).size).toBe(all.length);
 });
 
 test("dbWorker adds the handle without changing the other arguments", async () => {

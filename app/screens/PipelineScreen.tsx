@@ -1,9 +1,10 @@
 import { computed, List, Scroll, signal, Text, View } from "nsh";
-import { Deals, Leads, LeadsMore } from "rustsale/native";
+import { Deals, Leads } from "../stores/coreBridge";
 import { Button as Base } from "nsh/base";
 import { Button, CARD, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame } from "../ui";
 import { money, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
+import { PAGE, dealsPage, leadsByIds } from "../stores/crmPages";
 import { notify, report } from "../stores/toast";
 import { DEFAULT_DEAL_VALUE, group, neighbour, OTHER, parseAmount, valueAfterCurrencyChange, STAGES, totalOf, type Deal } from "../stores/pipeline";
 
@@ -19,6 +20,9 @@ export function PipelineScreen() {
   const leads = signal<Map<number, Lead>>(new Map());
   const ready = signal(false);
   const failed = signal(false);
+  /** The cursor of the next page of deals, or null when every deal is loaded. */
+  const next = signal<number | null>(null);
+  const moreBusy = signal(false);
   const search = signal("");
   const busy = signal(false);
   const removing = signal<Deal | null>(null);
@@ -36,17 +40,45 @@ export function PipelineScreen() {
 
   const columns = computed(() => group(deals(), search(), leads()));
 
+  /** The leads of these deals that the board does not know yet: one batch call per page, not one per card. */
+  const knownLeads = async (rows: Deal[], have: Map<number, Lead> = leads()): Promise<Map<number, Lead>> => {
+    const missing = rows.map((d) => d.lead_id).filter((id) => !have.has(id));
+    if (missing.length === 0) return have;
+    const found = await leadsByIds<Lead>(missing);
+    return new Map([...have, ...found.map((x): [number, Lead] => [x.id, x])]);
+  };
+
+  /** Reads the first page of deals (and their leads); the next pages come from "Tải thêm". */
   const load = async () => {
     try {
       await startCore();
-      const [d, l] = await Promise.all([Deals.list(), LeadsMore.list()]);
-      deals.set(d as Deal[]);
-      leads.set(new Map((l as Lead[]).map((x) => [x.id, x])));
+      const page = await dealsPage<Deal>(null, null, PAGE);
+      const known = await knownLeads(page.items, new Map());
+      deals.set(page.items);
+      leads.set(known);
+      next.set(page.nextCursor);
       failed.set(false);
       ready.set(true);
     } catch (e) {
       failed.set(true);
       report(e, { retry: () => { void load(); } });
+    }
+  };
+
+  const loadMore = async () => {
+    const after = next();
+    if (after === null || moreBusy()) return;
+    moreBusy.set(true);
+    try {
+      const page = await dealsPage<Deal>(null, after, PAGE);
+      const known = await knownLeads(page.items);
+      deals.set(deals().concat(page.items));
+      leads.set(known);
+      next.set(page.nextCursor);
+    } catch (e) {
+      report(e, { retry: () => { void loadMore(); } });
+    } finally {
+      moreBusy.set(false);
     }
   };
 
@@ -136,7 +168,7 @@ export function PipelineScreen() {
   return (
     <PageFrame
       title="Pipeline"
-      subtitle={ready() ? `${deals().length} deal` : (failed() ? "Chưa tải được" : "Đang mở…")}
+      subtitle={ready() ? `${deals().length}${next() !== null ? "+" : ""} deal` : (failed() ? "Chưa tải được" : "Đang mở…")}
       subtitleTestID="pipe-caption"
       actions={
         <View class="flex-row items-center gap-2">
@@ -213,6 +245,11 @@ export function PipelineScreen() {
             </Each>
           </View>
         </Scroll>
+        <If when={next() !== null}>
+          <View class="items-center pb-4">
+            <Button testID="pipe-more" label="Tải thêm deal" variant="secondary" size="sm" disabled={moreBusy()} onPress={() => { void loadMore(); }} />
+          </View>
+        </If>
       </If>
 
       <Modal open={creating()} title="Tạo deal" onClose={() => creating.set(false)}>

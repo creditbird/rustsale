@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { type CrmWorker, DEFAULT_PAGE, MAX_ID_PAGE, MAX_PAGE, W1_KEYS, crmHandlers, fetchPage, pageSize } from "./stores/crmWorker";
+import { type CrmWorker, DEFAULT_PAGE, MAX_BYIDS, MAX_ID_PAGE, MAX_PAGE, W1_KEYS, crmHandlers, fetchPage, pageSize, withNextCursor } from "./stores/crmWorker";
 
 type Call = { op: string; args: Record<string, unknown> | undefined };
 
@@ -26,7 +26,34 @@ test("no W1 command answers every row: lists are *Page commands, the all-rows on
   }
   expect(W1_KEYS).not.toContain("Leads.byCategoryPage");
   expect(W1_KEYS).not.toContain("Leads.activitiesPage");
-  expect(W1_KEYS).toHaveLength(24);
+  for (const key of ["Leads.byIds", "Deals.page"]) expect(W1_KEYS).toContain(key);
+  expect(W1_KEYS).toHaveLength(26);
+});
+
+test("the batch reads send named arguments, clamp the page and refuse too many ids", async () => {
+  const { worker, calls } = fake();
+  const h = crmHandlers(worker);
+  await h["Leads.byIds"]?.([[3, 3, 5, -1, "x"]]);
+  await h["Deals.page"]?.([9, null, 5000]);
+  await h["Deals.page"]?.([null, 40, undefined]);
+  expect(calls).toEqual([
+    { op: "leads.byIds", args: { ids: [3, 5] } },
+    { op: "deals.page", args: { leadId: 9, limit: MAX_PAGE } },
+    { op: "deals.page", args: { cursor: 40, limit: DEFAULT_PAGE } },
+  ]);
+  let thrown = "";
+  try { await h["Leads.byIds"]?.([Array.from({ length: MAX_BYIDS + 1 }, (_, i) => i)]); } catch (e) { thrown = String(e); }
+  expect(thrown).toContain("at most 200 ids");
+});
+
+test("outreachPage answers nextCursor, whatever name the worker used; other answers pass through", async () => {
+  expect(withNextCursor({ total: 3, items: [1], next_cursor: 9 })).toEqual({ total: 3, items: [1], nextCursor: 9 });
+  expect(withNextCursor({ items: [], next_cursor: null })).toEqual({ items: [], nextCursor: null });
+  expect(withNextCursor({ items: [], nextCursor: 4 })).toEqual({ items: [], nextCursor: 4 });
+  expect(withNextCursor(true)).toBe(true);
+  const { worker } = fake(() => ({ total: 1, items: [{ id: 2 }], next_cursor: 2 }));
+  const page = await crmHandlers(worker)["LeadsMore.outreachPage"]?.([{}, null, 1]);
+  expect(page).toEqual({ total: 1, items: [{ id: 2 }], nextCursor: 2 });
 });
 
 test("positional legacy arguments become the named worker arguments", async () => {
