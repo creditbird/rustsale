@@ -199,10 +199,16 @@ export async function hardening(w: RulWorker, strays: string[]): Promise<Report>
   // B2 / N2: raw lines.
   const before = strays.length;
   w.writeRaw('{"id":"n2","op":"ping","args":null}\n');
+  // Boundaries around the 1,000,000 B input region and the 1,048,576 B line buffer. Every line
+  // over 524,288 B is refused (-100) before it is copied; a full buffer is -106 and resyncs.
+  await writeRetry(w, "d".repeat(500_000));
+  await writeRetry(w, "d".repeat(500_000) + "\n"); // 1,000,000 bytes
   await writeRetry(w, "e".repeat(500_000));
   await writeRetry(w, "e".repeat(500_001) + "\n"); // 1,000,001 bytes
   for (let i = 0; i < 3; i++) await writeRetry(w, "f".repeat(349_525)); // 1,048,575 bytes
   await writeRetry(w, "\n");
+  for (let i = 0; i < 3; i++) await writeRetry(w, "g".repeat(349_525));
+  await writeRetry(w, "g\n"); // 1,048,576 bytes
   out.pongAfterLines = await w.call("ping");
   out.lineStrays = strays.slice(before);
   out.samePid = w.pid === pidBefore;

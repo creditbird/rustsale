@@ -11,6 +11,10 @@ name: NSH v4 app gates (no Rust)
 #            `app/nsh.json` has no "rust" field (the cutover of docs/v4/phase2-tsx-migration-plan.md §3.2).
 #            Until then it runs the pure-TSX spike app (rul-core/worker/conformance) as a proof of shape,
 #            so the job is exercised on every run but gates nothing.
+#   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
+#            runs rul-core/worker/conformance/test.sh --lifecycle (protocol, limits, the #161 B1-B4
+#            hardening cases, child lifecycle). Generator drift is checked by `core` (rls_sync) and
+#            `worker` in nsh-v3-gates.yml, which need cargo; this job never does.
 #   The engine sidecar (D1) stays in its own cached job (see `sidecar` in nsh-v3-gates.yml; P2-8 extends it).
 on:
   workflow_dispatch:
@@ -145,3 +149,52 @@ jobs:
             echo "### app nsh test --target tui"; echo '```'
             tail -n 15 "$RUNNER_TEMP/nsh-test.log" 2>/dev/null || echo "no log"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  conformance:
+    name: worker conformance (rul + nsh only, lifecycle)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: nsh cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: System deps (nsh TUI host only; no compiler toolchain)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Install nsh
+        run: |
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"; mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"; ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - name: Rul (install pinned release, fetch stdlib)
+        uses: ./.github/actions/rul-core
+        with:
+          build-core: 'false'
+      - name: Conformance (build worker, nsh check, nsh test --target tui, lifecycle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rul-core/worker/conformance/test.sh --lifecycle 2>&1 | tee "$RUNNER_TEMP/worker-conformance.log"
+      - name: Conformance log to summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/worker-conformance.log" ] || exit 0
+          { echo "### worker conformance (no Rust)"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

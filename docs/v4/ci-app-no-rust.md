@@ -57,6 +57,7 @@ the old `core`, `native`, `nsh`, `sidecar`, `summary` gates stay. It is not in t
 |---|---|---|
 | `worker` | rul only | Build 4 platforms, `verify-rul-worker.sh`, upload artifact `rustsale-rul-worker` |
 | `app` | rul + nsh only (no cargo, no `native/`, no `rustsale-core`) | `nsh check` + `nsh test --target tui` |
+| `conformance` | rul + nsh only | Worker from the committed `rustsale_worker.rls`, `rul-core/worker/conformance/test.sh --lifecycle`: protocol, limits, #161 B1–B4 hardening (bad/closed/foreign handles, path confinement, NUL, line boundaries 1,000,000 / 1,000,001 / 1,048,575 / 1,048,576 B), child lifecycle. A real gate for the worker from #161 on. |
 | sidecar | unchanged `sidecar` job | stays separate and cached (D1) |
 
 ### When does `app` become a real gate?

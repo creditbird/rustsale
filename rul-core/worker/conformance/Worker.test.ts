@@ -98,7 +98,9 @@ test("bad handles, paths, NUL bytes and long lines get errors, the worker stays 
   });
   expect(r.lineStrays).toEqual([
     '{"id":"n2","err":{"code":-100,"message":"invalid request"}}',
-    '{"id":null,"err":{"code":-100,"message":"invalid request"}}',
-    '{"id":null,"err":{"code":-100,"message":"invalid request"}}',
+    '{"id":null,"err":{"code":-100,"message":"invalid request"}}', // 1,000,000 B
+    '{"id":null,"err":{"code":-100,"message":"invalid request"}}', // 1,000,001 B
+    '{"id":null,"err":{"code":-100,"message":"invalid request"}}', // 1,048,575 B
+    '{"id":null,"err":{"code":-106,"message":"request line of 1048576 bytes or more"}}', // 1,048,576 B
   ]);
 });
