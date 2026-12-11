@@ -15,13 +15,11 @@ thiserror = "2"
 
 [dev-dependencies]
 serde_json = "1"
-# A second connection to the same file: break/restore a table under the Rul writer (tests/db_conv.rs) and `EXPLAIN QUERY PLAN` of the `leads.page` statements (RS-V4 F1, tests/db_leads.rs).
+# A second connection to the same file: break/restore a table under the Rul writer (tests/db_conv.rs) and `EXPLAIN QUERY PLAN` of the `leads.page` statements (RS-V4 F1, tests/db_leads.rs); #170 also seeds history rows that no operation writes yet (tests/db_crm.rs).
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Reference deserializers for the lone-surrogate parity tests (tests/surrogates.rs).
 rustsale-core = { path = "../../crates/rustsale-core" }
 zca-rs = { path = "../../crates/zca-rs" }
-# RS-V4 #170: seeds history rows that no operation writes yet (tests/db_crm.rs).
-rusqlite = { version = "0.42.0", features = ["bundled"] }
 
 [lints.rust]
 unsafe_code = "deny"
