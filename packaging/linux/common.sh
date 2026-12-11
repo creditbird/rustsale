@@ -89,10 +89,13 @@ warn_needed() {
 # The Depends line dpkg-shlibdeps works out for the runner, from the shlibs data of the distro it is built on.
 # Fails when it finds nothing: an empty Depends would let apt install a package that cannot start.
 shlibs_depends() {
-  local runner="$1" work="$2" out
+  local runner="$1" work="$2" out extra=() f
+  shift 2
+  # Further executables shipped in the package (the Rul worker links libsqlite3 dynamically); their libs join Depends.
+  for f in "$@"; do [[ -x "$f" ]] && extra+=("-e$f"); done
   mkdir -p "$work/shlibdeps/debian"
   printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$PKG_NAME" "$PKG_NAME" > "$work/shlibdeps/debian/control"
-  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" "${extra[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
   [[ -n "$out" ]] || { echo "dpkg-shlibdeps found no dependencies for $runner" >&2; return 1; }
   printf '%s\n' "$out"
 }
