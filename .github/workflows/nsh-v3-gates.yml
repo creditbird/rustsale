@@ -43,7 +43,6 @@ jobs:
     outputs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
       run_nsh: ${{ steps.filter.outputs.run_nsh }}
-      rust_changed: ${{ steps.filter.outputs.rust_changed }}
     steps:
       - name: Classify changed files
         id: filter
@@ -59,35 +58,50 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
-            echo "rust_changed=true" >> "$GITHUB_OUTPUT"
             echo "workflow_dispatch: running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           files=""
+          push_truncated=false
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
             files="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')"
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            # GitHub compare API caps .files at 300 entries (even with pagination).
+            # If the list reaches 300 files, fall back to running all gates.
             files="$(gh api "repos/$GH_REPO/compare/${PUSH_BEFORE}...${PUSH_AFTER}" --jq '.files[].filename' 2>/dev/null || true)"
+            if [ -n "$files" ]; then
+              file_count="$(printf '%s\n' "$files" | grep -c . || true)"
+              if [ "$file_count" -ge 300 ]; then
+                push_truncated=true
+              fi
+            fi
           fi
 
           if [ -z "$files" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
-            echo "rust_changed=true" >> "$GITHUB_OUTPUT"
             echo "Changed file list unavailable (or initial branch push): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
+          if [ "$push_truncated" = "true" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "Push compare returned >=300 files (API cap): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           docs_only=true
-          rust_changed=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if ! echo "$f" | grep -qE '^(docs/.*\.(md|txt|png|jpg|jpeg|svg|gif|webp|pdf|dbml|sql|csv|json)|Reports/.*|README\.md|AGENTS\.md|CLAUDE\.md|\.github/.*\.md)$'; then
+            # docs/superpowers/ contains plan files read at runtime by core tests
+            # (e.g. crates/rustsale-core/src/conversation/repository_test.rs reads
+            # docs/superpowers/plans/2026-08-21-facebook-integration-phase-2.md).
+            if printf '%s\n' "$f" | grep -qE '^docs/superpowers/'; then
               docs_only=false
-            fi
-            if echo "$f" | grep -qE '^(crates/|native/src/|native/abi_bridge/|native/Cargo\.(toml|lock)|native/build(_env)?\.rs|native/nsh\.json|app/nsh\.json|vendor/|\.cargo/config\.toml|Cargo\.(toml|lock)|rul-core/)'; then
-              rust_changed=true
+            elif ! printf '%s\n' "$f" | grep -qE '^(docs/.*\.(md|txt|png|jpg|jpeg|svg|gif|webp|pdf|dbml|sql|csv|json)|Reports/.*|README\.md|AGENTS\.md|CLAUDE\.md|\.github/.*\.md)$'; then
+              docs_only=false
             fi
           done <<< "$files"
 
@@ -99,8 +113,7 @@ jobs:
 
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "run_nsh=$run_nsh" >> "$GITHUB_OUTPUT"
-          echo "rust_changed=$rust_changed" >> "$GITHUB_OUTPUT"
-          printf 'Path filter: `docs_only=%s` `run_nsh=%s` `rust_changed=%s`\n' "$docs_only" "$run_nsh" "$rust_changed" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Path filter: `docs_only=%s` `run_nsh=%s`\n' "$docs_only" "$run_nsh" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---- core: fmt + clippy + lib tests of crates/rustsale-core (no GTK needed) ----
   core:

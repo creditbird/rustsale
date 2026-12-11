@@ -10,7 +10,7 @@ The workflow runs on:
 - `workflow_dispatch` (always runs all gates, ignoring path filters)
 
 The lightweight `changes` job classifies changed files via the GitHub API:
-- **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding executable scripts such as `docs/v4/ui-baseline/capture.sh` and workflow YAML): skip `core`, `native`, `nsh`, and `sidecar`. `gate summary` records the skipped state and passes.
+- **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding `docs/superpowers/` which contains plan files read at runtime by `core` tests, executable scripts such as `docs/v4/ui-baseline/capture.sh`, and workflow YAML; pushes whose compare API response reaches the 300-file cap also fall back to running all gates): skip `core`, `native`, `nsh`, and `sidecar`. `gate summary` records the skipped state and passes.
 - **TSX-only PRs**: run all gates, with `nsh` reusing the warm Rust build cache (target: `<= 12 min` for combined `app` + `native` NSH checks/tests).
 - **Rust / workflow / script PRs**: run all gates, restoring the closest prior `.nsh-target` cache so only modified crates recompile.
 
@@ -18,7 +18,7 @@ The lightweight `changes` job classifies changed files via the GitHub API:
 
 | Job | What it runs |
 |---|---|
-| `changes` | Detects `docs_only`, `run_nsh`, and `rust_changed` |
+| `changes` | Detects `docs_only` and `run_nsh` |
 | `core` | `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `rustsale-core`, `rustsale-rul-conversations`, `rustsale-rul-harness`, plus release AOT benchmark (`aot_bench 1000`) |
 | `native` | Verifies `nsh-core`/`nsh-base` pin (`=0.8.1`), builds `librustsale_core.so` via `.github/actions/rul-core`, runs `cargo fmt`, `cargo clippy -D warnings`, `cargo test` for `abi_bridge` (including `fault-fixtures`) and `nsh-app-rustsale` |
 | `nsh` | Unified NSH gate: builds `librustsale_core.so` once, shares one `CARGO_TARGET_DIR` (`.nsh-target`) and one `.nsh/rust/Cargo.lock`, and runs `native` `nsh test -j 1` (no `RUSTSALE_DEMO`), `app` `nsh test -j 1` (`RUSTSALE_DEMO=1`), and `app` `nsh check` (`RUSTSALE_DEMO=1`) |
