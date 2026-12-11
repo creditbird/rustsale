@@ -128,6 +128,7 @@ jobs:
           echo "$(dirname "$exe")" >> "$GITHUB_PATH"
       - name: nsh check
         working-directory: ${{ steps.mode.outputs.dir }}
+        shell: bash   # explicit: runs `bash --noprofile --norc -eo pipefail {0}`, so a failing `nsh check` fails the step through `| tee`
         run: nsh check 2>&1 | tee "$RUNNER_TEMP/nsh-check.log"
       - name: nsh test --target tui   # headless nsh has no `process`, worker-backed tests need the TUI target
         working-directory: ${{ steps.mode.outputs.dir }}
