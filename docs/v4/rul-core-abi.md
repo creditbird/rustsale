@@ -229,7 +229,7 @@ v4 uses the data folder **`rustsale-v4`** (`~/.local/share/rustsale-v4` on Linux
 case, and refuse `..`. `Demo` never seeds `rustsale-v4`. v3's database is never opened.
 
 The NSH app itself is isolated too (B3): `nsh.json` has id `com.rustsale.crm.v4` (not the v3 id) and
-`"dataDir": "${homeDir}/.local/share/rustsale-v4/nsh"`. NSH 0.8.1 keeps `Storage` and the webview
+`"dataDir": "${homeDir}/.local/share/rustsale-v4"`. NSH 0.8.1 keeps `Storage` and the webview
 profile in `support_dir()/<id>` unless `dataDir` is set, so without it v4 would share the license
 session with the v3 prod app. The test `nsh_storage_never_shares_the_v3_app_folder` asserts both
 `nsh.json` files declare a v4 id, a `dataDir` under `rustsale-v4`, and differ from every v3 id/folder.
