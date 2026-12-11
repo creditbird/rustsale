@@ -912,6 +912,313 @@ fn ids_of_leads(e: &Env, category: i64) -> Res<Vec<i64>> {
     )
 }
 
+// ---- batch reads for the screens (#216) ---------------------------------------------------------
+
+#[test]
+fn leads_by_ids_order_missing_and_limits() -> Res<()> {
+    let e = env("byids")?;
+    // Empty DB: every id is missing.
+    let r = e.call(json!({"op":"leads.byIds","ids":[3,1]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[3,1]}}), "{r}");
+    let r = e.call(json!({"op":"leads.byIds","ids":[]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[]}}), "{r}");
+    // Ids start at 1: id 0 is a well-formed id that never matches, so it is `missing`.
+    let r = e.call(json!({"op":"leads.byIds","ids":[0]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[0]}}), "{r}");
+    let a = e.lead("An", "0911111111", "an@x.vn")?;
+    let b = e.lead("Bình", "0922222222", "")?;
+    let c = e.lead("Chi", "", "")?;
+    // Request order kept, a repeated id appears once, unknown ids listed in request order.
+    let r = e.call(json!({"op":"leads.byIds","ids":[c, 999, a, c, 998, b]}))?;
+    assert_eq!(ids(&r, "/ok/items")?, vec![c, a, b], "{r}");
+    assert_eq!(r.pointer("/ok/missing"), Some(&json!([999, 998])), "{r}");
+    // Items carry the same fields as leadsMore.list.
+    assert_eq!(r.pointer("/ok/items/1/name"), Some(&json!("An")), "{r}");
+    assert_eq!(
+        r.pointer("/ok/items/1/email"),
+        Some(&json!("an@x.vn")),
+        "{r}"
+    );
+    assert_eq!(
+        r.pointer("/ok/items/0/currency"),
+        Some(&json!("VND")),
+        "{r}"
+    );
+    let listed = e.call(json!({"op":"leadsMore.list"}))?;
+    let full = listed
+        .pointer("/ok")
+        .and_then(Value::as_array)
+        .and_then(|v| v.iter().find(|x| x.get("id") == Some(&json!(a))))
+        .cloned()
+        .ok_or("lead a in leadsMore.list")?;
+    assert_eq!(r.pointer("/ok/items/1"), Some(&full), "{r}");
+    // 200 ids are fine, 201 are a domain error.
+    let two_hundred: Vec<i64> = (1..=200).collect();
+    let r = e.call(json!({"op":"leads.byIds","ids":two_hundred}))?;
+    assert_eq!(ids(&r, "/ok/items")?, vec![a, b, c], "{r}");
+    assert_eq!(
+        r.pointer("/ok/missing")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(197)
+    );
+    let too_many: Vec<i64> = (1..=201).collect();
+    let r = e.call(json!({"op":"leads.byIds","ids":too_many}))?;
+    assert_eq!(r, json!({"err":"leads.byIds: at most 200 ids"}), "{r}");
+    // Type errors are protocol errors.
+    assert_eq!(e.raw(json!({"op":"leads.byIds"}))?, Call::AppError(-100));
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":[1,"2"]}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":[-1]}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":5}))?,
+        Call::AppError(-100)
+    );
+    Ok(())
+}
+
+#[test]
+fn deals_page_cursor_filter_and_clamp() -> Res<()> {
+    let e = env("dealspage")?;
+    // Empty DB.
+    let r = e.call(json!({"op":"deals.page"}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"nextCursor":null}}), "{r}");
+    let a = e.lead("An", "", "")?;
+    let b = e.lead("Bình", "", "")?;
+    let mut of_a = Vec::new();
+    for i in 0..5 {
+        let d =
+            e.call(json!({"op":"deals.create","leadId":a,"title":format!("A{i}"),"stage":"New"}))?;
+        of_a.push(d.pointer("/ok/id").and_then(Value::as_i64).ok_or("id")?);
+        e.call(json!({"op":"deals.create","leadId":b,"title":format!("B{i}"),"stage":"New"}))?;
+    }
+    // Walk lead a two at a time until nextCursor is null.
+    let mut seen = Vec::new();
+    let mut cursor = Value::Null;
+    let mut pages = 0;
+    loop {
+        let r = e.call(json!({"op":"deals.page","leadId":a,"cursor":cursor,"limit":2}))?;
+        let got = ids(&r, "/ok/items")?;
+        assert!(got.len() <= 2, "{r}");
+        seen.extend(got.iter().copied());
+        pages += 1;
+        let next = r.pointer("/ok/nextCursor").cloned().ok_or("nextCursor")?;
+        if next.is_null() {
+            break;
+        }
+        assert_eq!(next, json!(got.last().copied()), "{r}");
+        cursor = next;
+        assert!(pages < 10, "cursor never ends");
+    }
+    assert_eq!(seen, of_a);
+    assert_eq!(pages, 3);
+    // An exactly full last page answers nextCursor null (no empty extra page).
+    let r = e.call(json!({"op":"deals.page","leadId":a,"limit":5}))?;
+    assert_eq!(ids(&r, "/ok/items")?, of_a, "{r}");
+    assert_eq!(r.pointer("/ok/nextCursor"), Some(&Value::Null), "{r}");
+    // Past the last id: empty page.
+    let last = of_a.last().copied().ok_or("last")?;
+    let r = e.call(json!({"op":"deals.page","leadId":a,"cursor":last}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"nextCursor":null}}), "{r}");
+    // No filter: every deal, default page size 50.
+    let r = e.call(json!({"op":"deals.page"}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 10, "{r}");
+    assert_eq!(r.pointer("/ok/items/0/title"), Some(&json!("A0")), "{r}");
+    // limit 0 is clamped to 1, a huge limit to 200.
+    let r = e.call(json!({"op":"deals.page","limit":0}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 1, "{r}");
+    assert!(
+        r.pointer("/ok/nextCursor").is_some_and(Value::is_i64),
+        "{r}"
+    );
+    e.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250) \
+         INSERT INTO deals (lead_id, title, value, stage, created_at) \
+         SELECT {b}, 'bulk', 1, 'New', '2026-12-11T00:00:00+00:00' FROM n;"
+    ))?;
+    let r = e.call(json!({"op":"deals.page","limit":100000}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 200, "{r}");
+    assert!(
+        r.pointer("/ok/nextCursor").is_some_and(Value::is_i64),
+        "{r}"
+    );
+    // Type errors are protocol errors.
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","cursor":"x"}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","limit":-1}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","leadId":"1"}))?,
+        Call::AppError(-100)
+    );
+    // deals.list keeps its bare-array shape.
+    let l = e.call(json!({"op":"deals.list","limit":1}))?;
+    assert!(l.pointer("/ok").is_some_and(Value::is_array), "{l}");
+    Ok(())
+}
+
+fn summary(e: &Env, since: Value) -> Res<Value> {
+    let r = e.call(json!({"op":"dashboard.summary","since":since}))?;
+    r.get("ok")
+        .cloned()
+        .ok_or_else(|| format!("dashboard.summary: {r}").into())
+}
+
+fn deal_ids(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.get("id").and_then(Value::as_i64))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn dashboard_summary_empty_db_and_bad_since() -> Res<()> {
+    let e = env("dash-empty")?;
+    let empty = json!({"leads":{"byStatus":[],"total":0},
+                       "deals":{"byStage":[],"total":0,"byCurrency":[]},
+                       "openTop":[]});
+    // `since` absent, null and set all answer the empty shape.
+    let r = e.call(json!({"op":"dashboard.summary"}))?;
+    assert_eq!(r, json!({ "ok": empty.clone() }), "{r}");
+    assert_eq!(summary(&e, Value::Null)?, empty);
+    assert_eq!(summary(&e, json!("2026-12-01T00:00:00Z"))?, empty);
+    // A `since` of the wrong type, or text SQLite cannot read as a time, is -100.
+    for bad in [json!(5), json!(true), json!([]), json!("hôm qua")] {
+        assert_eq!(
+            e.raw(json!({"op":"dashboard.summary","since":bad}))?,
+            Call::AppError(-100),
+            "{bad}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dashboard_summary_currencies_since_and_open_top() -> Res<()> {
+    let e = env("dash")?;
+    for n in ["An", "Bình", "Chi", "Dũng"] {
+        e.lead(n, "", "")?;
+    }
+    // Leads: 1 Won active in Dec (ISO Z); 2 with status "" and last_activity "" (the schema is
+    // NOT NULL, so "" stands for "no time": dropped once `since` is set); 3 Hot active in
+    // Nov (space format), 4 Hot active in Dec (+07:00 offset; 2026-12-01 05:00 local is
+    // 2026-11-30 22:00 UTC).
+    e.sql(
+        "UPDATE leads SET status = 'Won', last_activity = '2026-12-10T08:00:00Z' WHERE id = 1; \
+         UPDATE leads SET status = '', last_activity = '' WHERE id = 2; \
+         UPDATE leads SET status = 'Hot', last_activity = '2026-11-01 00:00:00' WHERE id = 3; \
+         UPDATE leads SET status = 'Hot', last_activity = '2026-12-01T05:00:00+07:00' WHERE id = 4;",
+    )?;
+    // Deals (ids 1..): the schema triggers only allow VND/USD, so every deal has a currency;
+    // deal 11 has an empty stage (still open).
+    // Open VND deals: 7 of them with values 70,60,50,50,40,30,20 -> top 5 = ids by value desc, tie by id.
+    let mut sql = String::from(
+        "INSERT INTO deals (id, lead_id, title, value, stage, created_at, currency) VALUES ",
+    );
+    let rows = [
+        (1, 70.0, "New", "2026-12-10T08:00:00.000+00:00", "'VND'"),
+        (2, 50.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (3, 60.0, "Qualified", "2026-12-10 08:00:00", "'VND'"),
+        (4, 50.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (5, 40.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (6, 30.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (7, 20.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (8, 999.0, "Won", "2026-12-10T08:00:00Z", "'VND'"),
+        (9, 888.0, "Lost", "2026-12-10T08:00:00Z", "'VND'"),
+        (10, 7.5, "Won", "2026-12-10T08:00:00Z", "'USD'"),
+        (11, 9.0, "", "2026-11-01T00:00:00Z", "'USD'"),
+        (12, 3.0, "New", "2026-12-02T00:00:00Z", "'USD'"),
+    ];
+    let vals: Vec<String> = rows
+        .iter()
+        .map(|(id, v, st, at, cur)| format!("({id}, 1, 'T{id}', {v}, '{st}', '{at}', {cur})"))
+        .collect();
+    sql.push_str(&vals.join(", "));
+    e.sql(&sql)?;
+
+    // ---- all rows (since null) ----
+    let all = summary(&e, Value::Null)?;
+    assert_eq!(
+        all.pointer("/leads"),
+        Some(
+            &json!({"byStatus":[{"status":"","count":1},{"status":"Hot","count":2},{"status":"Won","count":1}],"total":4})
+        ),
+        "{all}"
+    );
+    assert_eq!(
+        all.pointer("/deals"),
+        Some(&json!({
+            "byStage":[
+                {"stage":"","currency":"USD","count":1,"amountSum":9.0},
+                {"stage":"Lost","currency":"VND","count":1,"amountSum":888.0},
+                {"stage":"New","currency":"USD","count":1,"amountSum":3.0},
+                {"stage":"New","currency":"VND","count":6,"amountSum":260.0},
+                {"stage":"Qualified","currency":"VND","count":1,"amountSum":60.0},
+                {"stage":"Won","currency":"USD","count":1,"amountSum":7.5},
+                {"stage":"Won","currency":"VND","count":1,"amountSum":999.0}],
+            "total":12,
+            "byCurrency":[
+                {"currency":"USD","count":3,"amountSum":19.5},
+                {"currency":"VND","count":9,"amountSum":2207.0}]})),
+        "{all}"
+    );
+    // No mixed-currency total any more.
+    assert!(all.pointer("/deals/amountSum").is_none(), "{all}");
+    // openTop: USD open = 11 (9.0, empty stage), 12 (3.0); VND open capped at 5, 50.0 tie -> id 2 before 4.
+    let top = all.get("openTop").cloned().unwrap_or(Value::Null);
+    assert_eq!(deal_ids(&top), vec![11, 12, 1, 3, 2, 4, 5], "{top}");
+    // Same Deal shape as deals.page.
+    let page = e.call(json!({"op":"deals.page","limit":200}))?;
+    let from_page = page
+        .pointer("/ok/items")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|d| d.get("id") == Some(&json!(1))))
+        .cloned()
+        .ok_or("deal 1 in deals.page")?;
+    assert_eq!(top.get(2), Some(&from_page), "{top}");
+
+    // ---- since 2026-12-01 00:00 Vietnam time (= 2026-11-30 17:00 UTC) ----
+    let s = summary(&e, json!("2026-12-01T00:00:00+07:00"))?;
+    // Lead 2 (empty last_activity) and lead 3 (Nov) drop out; lead 4 (+07:00) stays.
+    assert_eq!(
+        s.pointer("/leads"),
+        Some(
+            &json!({"byStatus":[{"status":"Hot","count":1},{"status":"Won","count":1}],"total":2})
+        ),
+        "{s}"
+    );
+    // Deal 11 (Nov) drops out.
+    assert_eq!(s.pointer("/deals/total"), Some(&json!(11)), "{s}");
+    assert_eq!(
+        s.pointer("/deals/byCurrency"),
+        Some(&json!([{"currency":"USD","count":2,"amountSum":10.5},
+                     {"currency":"VND","count":9,"amountSum":2207.0}])),
+        "{s}"
+    );
+    assert_eq!(
+        deal_ids(s.get("openTop").unwrap_or(&Value::Null)),
+        vec![12, 1, 3, 2, 4, 5],
+        "{s}"
+    );
+    // A date-only since is read as midnight UTC.
+    let d = summary(&e, json!("2026-12-11"))?;
+    assert_eq!(d.pointer("/deals/total"), Some(&json!(0)), "{d}");
+    assert_eq!(d.pointer("/leads/total"), Some(&json!(0)), "{d}");
+    Ok(())
+}
+
 /// Every new CRM op is reachable from the worker: the committed worker image carries its function.
 #[test]
 fn worker_image_contains_every_crm_op() -> Res<()> {
@@ -931,6 +1238,9 @@ fn worker_image_contains_every_crm_op() -> Res<()> {
         "deals.create",
         "deals.updateStage",
         "deals.delete",
+        "deals.page",
+        "leads.byIds",
+        "dashboard.summary",
         "categories.list",
         "categories.leads",
         "categories.forLead",

@@ -83,6 +83,66 @@ fn sql_cat_leads() -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Batch reads for the screens (#216, ARCHITECTURE.md §3a): one call per screen or page instead of
+// one call per row. Each statement answers a single row holding the whole `ok` JSON.
+// ---------------------------------------------------------------------------------------------
+
+/// Largest `ids` array of `leads.byIds`.
+const MAX_BY_IDS: i64 = 200;
+
+/// `leads.byIds`: ?1 = `[id,..]` text. Items follow the request order (first occurrence; a
+/// repeated id appears once); `missing` lists the ids with no lead, in request order.
+fn sql_leads_by_ids() -> String {
+    format!(
+        "WITH req AS (SELECT MIN(j.key) AS pos, CAST(j.value AS INTEGER) AS id FROM json_each(?1) j GROUP BY CAST(j.value AS INTEGER)), \
+         hit AS (SELECT req.pos AS pos, {LEAD_OBJ} AS o FROM req JOIN leads l ON l.id = req.id), \
+         miss AS (SELECT req.pos AS pos, req.id AS id FROM req WHERE NOT EXISTS (SELECT 1 FROM leads l2 WHERE l2.id = req.id)) \
+         SELECT json_object('items', json((SELECT json_group_array(json(o)) FROM (SELECT o FROM hit ORDER BY pos))), \
+         'missing', json((SELECT json_group_array(id) FROM (SELECT id FROM miss ORDER BY pos))))"
+    )
+}
+
+/// `deals.page`: ?1 leadId | NULL, ?2 cursor (last id seen) | NULL, ?3 page size (1..=200).
+/// `nextCursor` is the last item id when more rows follow, else `null`.
+fn sql_deals_page() -> String {
+    format!(
+        "WITH p AS (SELECT d.id AS id, {DEAL_OBJ} AS o FROM deals d WHERE (?1 IS NULL OR d.lead_id = ?1) AND (?2 IS NULL OR d.id > ?2) ORDER BY d.id LIMIT ?3 + 1), \
+         k AS (SELECT id, o FROM p ORDER BY id LIMIT ?3) \
+         SELECT json_object('items', json((SELECT json_group_array(json(o)) FROM (SELECT o FROM k ORDER BY id))), \
+         'nextCursor', CASE WHEN (SELECT COUNT(*) FROM p) > ?3 THEN (SELECT MAX(id) FROM k) END)"
+    )
+}
+
+/// Most open deals per currency in `dashboard.summary.openTop`.
+const OPEN_TOP_PER_CURRENCY: i64 = 5;
+
+/// `dashboard.summary`: ?1 `since` text | NULL. Column 0 is the whole `ok` JSON, column 1 is `1`
+/// when `since` is given but SQLite cannot read it as a time (the op answers `-100`).
+///
+/// Timestamps are compared after `datetime()` (UTC `YYYY-MM-DD HH:MM:SS`), so `T`/space, `Z`,
+/// offsets and fractions all compare alike. Leads count when `last_activity >= since` (NULL
+/// excluded), deals when `created_at >= since`; NULL `since` counts every row. A NULL or empty
+/// currency is `VND`, a NULL status or stage is `""`. No sum ever mixes two currencies.
+/// `openTop`: deals whose stage is neither `Won` nor `Lost`, at most 5 per currency, highest value
+/// first, ties by lower id, in the `deals.page` shape, ordered by currency then rank.
+fn sql_dashboard() -> String {
+    format!(
+        "WITH p AS (SELECT datetime(?1) AS t), \
+         l AS (SELECT COALESCE(x.status, '') AS s FROM leads x, p WHERE p.t IS NULL OR datetime(x.last_activity) >= p.t), \
+         f AS (SELECT x.id AS id, COALESCE(NULLIF(x.currency, ''), 'VND') AS cur, COALESCE(x.stage, '') AS st, x.value AS v FROM deals x, p WHERE p.t IS NULL OR datetime(x.created_at) >= p.t), \
+         r AS (SELECT id, cur, ROW_NUMBER() OVER (PARTITION BY cur ORDER BY v DESC, id ASC) AS rn FROM f WHERE st NOT IN ('Won', 'Lost')) \
+         SELECT json_object(\
+         'leads', json_object('byStatus', json((SELECT json_group_array(json_object('status', s, 'count', n)) FROM (SELECT s, COUNT(*) AS n FROM l GROUP BY s ORDER BY s))), \
+         'total', (SELECT COUNT(*) FROM l)), \
+         'deals', json_object('byStage', json((SELECT json_group_array(json_object('stage', st, 'currency', cur, 'count', n, 'amountSum', a)) FROM (SELECT st, cur, COUNT(*) AS n, total(v) AS a FROM f GROUP BY st, cur ORDER BY st, cur))), \
+         'total', (SELECT COUNT(*) FROM f), \
+         'byCurrency', json((SELECT json_group_array(json_object('currency', cur, 'count', n, 'amountSum', a)) FROM (SELECT cur, COUNT(*) AS n, total(v) AS a FROM f GROUP BY cur ORDER BY cur)))), \
+         'openTop', json((SELECT json_group_array(json(o)) FROM (SELECT {DEAL_OBJ} AS o FROM r JOIN deals d ON d.id = r.id WHERE r.rn <= {OPEN_TOP_PER_CURRENCY} ORDER BY r.cur, r.rn)))), \
+         (?1 IS NOT NULL AND (SELECT t FROM p) IS NULL)"
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
 // Outreach audience SQL (v3 `build_outreach_lead_filter`), one statement per channel and kind.
 // Parameters: ?1 category | NULL, ?2 search pattern | NULL, ?3 template | NULL, ?4 segmentation,
 // ?5 verified-zalo 0/1, ?6 unreached 0/1, ?7 mobile-only 0/1.
@@ -353,6 +413,20 @@ fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
     )
 }
 
+/// Binds the string `s` as text, or NULL when `s < 0` (absent, see `opt_str`).
+fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
+    let some = f.gek(s, 0);
+    f.if_else(
+        some,
+        |f| bt(f, d, stmt, idx, s),
+        |f| {
+            let i = f.c(idx);
+            f.ffi_call(d.f_bnull, &[stmt, i])?;
+            Ok(())
+        },
+    )
+}
+
 /// Prepares `sql`; on failure writes the error with `e` and ends the operation.
 fn prep_with(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, sql: &str) -> R<V> {
     let s = sql_s(f, &d.rt, sql)?;
@@ -464,6 +538,46 @@ fn define_paged(
         stream_rows(f, &d, stmt)?;
         Ok(f.c(0))
     })
+}
+
+/// Steps a prepared, bound statement that answers one row with the whole result as JSON text in
+/// column 0; writes `{"ok":<text>}` and finalizes. No row or a step error writes the db error.
+fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
+    let rc = f.ffi_call(d.f_step, &[stmt])?;
+    let bad = f.nek(rc, SQLITE_ROW);
+    f.if_(bad, |f| {
+        f.call(d.e_db, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        f.retk(0);
+        Ok(())
+    })?;
+    let z0 = f.c(0);
+    let s = f.call(d.c_text, &[stmt, z0])?;
+    f.ffi_call(d.f_fin, &[stmt])?;
+    ok_raw(f, &d.rt, s)
+}
+
+/// Page size: absent is the default (50), otherwise clamped to `1..=200` (legacy paging).
+fn page_size(f: &mut Fb<'_>, limit: V) -> R<V> {
+    let lim = f.var(limit)?;
+    let absent = f.ltk(limit, 0);
+    f.if_(absent, |f| {
+        f.setk(lim, DEFAULT_PAGE);
+        Ok(())
+    })?;
+    let lv = f.get(lim);
+    let low = f.ltk(lv, 1);
+    f.if_(low, |f| {
+        f.setk(lim, 1);
+        Ok(())
+    })?;
+    let lv = f.get(lim);
+    let high = f.gtk(lv, MAX_PAGE);
+    f.if_(high, |f| {
+        f.setk(lim, MAX_PAGE);
+        Ok(())
+    })?;
+    Ok(f.get(lim))
 }
 
 /// Lead fields of the lenient writers (`leads.add`, `leadsMore.update`).
@@ -1425,6 +1539,94 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let l = max0(f, limit)?;
         bi(f, &d, stmt, 10, l)?;
         stream_rows(f, &d, stmt)?;
+        Ok(f.c(0))
+    })?;
+
+    // ---- batch reads for the screens (#216) -------------------------------------------------
+    let o = op(
+        m,
+        "leads.byIds",
+        "{h,ids:[id] (<=200)} -> {ok:{items:[Lead] in request order,missing:[id]}} | {err}",
+    );
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let arr = req_arr(f, &rt, z, "ids")?;
+        bail_on_err(f)?;
+        let n = f.call(rt.j.size, &[arr])?;
+        let big = f.gtk(n, MAX_BY_IDS);
+        f.if_(big, |f| {
+            lit(
+                f,
+                &rt,
+                &format!("{{\"err\":\"leads.byIds: at most {MAX_BY_IDS} ids\"}}"),
+            )?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let txt = id_array(f, &rt, arr)?;
+        bail_on_err(f)?;
+        let stmt = prep_or_fail(f, &d, db, &sql_leads_by_ids())?;
+        bt(f, &d, stmt, 1, txt)?;
+        one_json_row(f, &d, db, stmt)?;
+        Ok(f.c(0))
+    })?;
+
+    let o = op(
+        m,
+        "deals.page",
+        "{h,leadId?,cursor?,limit?(50, 1..=200)} -> {ok:{items:[Deal] by id,nextCursor:id|null}}",
+    );
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let lead = opt_nat(f, &rt, z, "leadId")?;
+        let cursor = opt_nat(f, &rt, z, "cursor")?;
+        let limit = opt_nat(f, &rt, z, "limit")?;
+        bail_on_err(f)?;
+        let l = page_size(f, limit)?;
+        let stmt = prep_or_fail(f, &d, db, &sql_deals_page())?;
+        bopt(f, &d, stmt, 1, lead)?;
+        bopt(f, &d, stmt, 2, cursor)?;
+        bi(f, &d, stmt, 3, l)?;
+        one_json_row(f, &d, db, stmt)?;
+        Ok(f.c(0))
+    })?;
+
+    let o = op(
+        m,
+        "dashboard.summary",
+        "{h,since?:ISO|null} -> {ok:{leads:{byStatus:[{status,count}],total},deals:{byStage:[{stage,currency,count,amountSum}],total,byCurrency:[{currency,count,amountSum}]},openTop:[Deal]}}",
+    );
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let since = opt_str(f, &rt, z, "since")?;
+        bail_on_err(f)?;
+        let sql = sql_dashboard();
+        let stmt = prep_or_fail(f, &d, db, &sql)?;
+        bt_opt(f, &d, stmt, 1, since)?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        let no_row = f.nek(rc, SQLITE_ROW);
+        f.if_(no_row, |f| {
+            f.call(d.e_db, &[db])?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let c1 = f.c(1);
+        let bad = f.ffi_call(d.f_cint, &[stmt, c1])?;
+        let bad_since = f.nek(bad, 0);
+        f.if_(bad_since, |f| {
+            f.ffi_call(d.f_fin, &[stmt])?;
+            sticky(f, &rt, ERR_INVALID_REQUEST)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let z0 = f.c(0);
+        let s = f.call(d.c_text, &[stmt, z0])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        ok_raw(f, &rt, s)?;
         Ok(f.c(0))
     })?;
 

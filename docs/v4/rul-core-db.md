@@ -158,6 +158,9 @@ or `{"err":"<v3 message>"}`; wrong types are `-100`.
 | `leadsMore.outreachPage` | `channel?` (zalo\|email\|whatsapp), `segmentation?`, `categoryId?`, `filterTemplateId?`, `search?`, `filterVerifiedZalo?`, `filterUnreached?`, `filterMobileOnly?`, `cursor?`, `limit?` | `{total, items:[Lead], next_cursor}` |
 | `leadsMore.outreachIds` | the same filters, `excludedLeadIds?`, `beforeId?`, `limit?` | `[id]` newest first |
 | `deals.list` / `deals.create` / `deals.updateStage` / `deals.delete` | `afterId?,limit?` / `leadId,title,value?,stage,currency?` / `id,stage` / `id` | `[Deal]` / `Deal` / `true` / `true` (a missing deal is not an error) |
+| `leads.byIds` (#216) | `ids[]` (≤200 non-negative ints) | `{items:[Lead], missing:[id]}`; items and missing follow request order, a repeated id appears once; id `0` is a valid id that never matches, so it goes to `missing` (ids start at 1); a negative or non-number id is `-100`; >200 ids: `leads.byIds: at most 200 ids` |
+| `deals.page` (#216) | `leadId?`, `cursor?` (last id seen), `limit?` (50, clamped 1..=200) | `{items:[Deal] by id, nextCursor:id\|null}`; `null` means the last page |
+| `dashboard.summary` (#216) | `since?` (ISO time \| `null`; absent or `null` = all rows) | `{leads:{byStatus:[{status,count}],total}, deals:{byStage:[{stage,currency,count,amountSum}],total,byCurrency:[{currency,count,amountSum}]}, openTop:[Deal]}`; see note 8 |
 | `categories.list` / `categories.create` / `categories.delete` | `afterId?,limit?` / `name` / `id` | `[{id,name}]` / id / `true` |
 | `categories.forLead` / `categories.leads` | `leadId` / `categoryId,afterId?,limit?` | `[{id,name}]` by `lower(name)` / `[Lead]` |
 | `categories.addLeads` / `categories.removeLeads` | `leadIds[]`, `categoryId` | `true` (idempotent, one statement) |
@@ -178,3 +181,21 @@ Assumptions and deviations (flagged in the PR):
 7. History-based segmentations (`never_sent`, `last_failed`, `template_success`) read `outreach_history`
    (zalo) and `email_outreach_history` (email); WhatsApp accepts only `all`.
 
+8. Batch reads for the screens (#216, ARCHITECTURE.md §3a: one call per screen or page, never one per
+   row). `deals.page` is a new op so `deals.list` keeps its bare-array reply (used by `crmWorker.ts`
+   and golden `crm_ops_01`). Each of the three answers from one SQL statement that builds the whole
+   reply. `dashboard.summary` (contract: Tech Lead decisions on PR #227, 11/12/2026):
+   - **No sum mixes currencies.** `byStage` is split by `(stage, currency)` and `byCurrency` gives
+     per-currency `count`/`amountSum` (sorted by currency); the old top-level `deals.amountSum` is
+     gone. A `NULL` or empty currency counts as `VND`, a `NULL` status or stage as `""` (the schema
+     is `NOT NULL`, so these are defensive). The UI shows money only from `byCurrency` or from
+     `byStage` per currency, converted on the TSX side.
+   - **`since`.** Both sides go through SQLite `datetime()` (UTC), so `T`/space, `Z`, `+07:00`
+     offsets and fractions compare alike; a date alone is midnight UTC. Leads count when
+     `last_activity >= since` (a value `datetime()` cannot read, such as `""`, is excluded), deals
+     when `created_at >= since`. A `since` that is not a string or `null`, or text SQLite cannot
+     read as a time, is `-100`.
+   - **`openTop`.** Deals whose stage is neither `Won` nor `Lost`, at most 5 per currency, highest
+     `value` first, ties by lower id, in the `deals.page` shape, ordered by currency then rank. The
+     TSX side converts and picks the overall top 5.
+   - Empty DB: every array is `[]`, every total `0`.
