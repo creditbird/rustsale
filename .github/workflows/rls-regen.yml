@@ -1,0 +1,91 @@
+name: Regenerate .rls (manual)
+
+# Regenerates the committed generated Rul modules (rul-core/src/{conversations,db,rustsale_worker}.rls) on a branch,
+# commits them if they differ and pushes the branch, then starts the gates by hand (a push made with GITHUB_TOKEN
+# does not trigger workflows). Use it after a rebase conflict in those files: rebase, take either side of the .rls,
+# push, then
+#   gh workflow run rls-regen.yml --ref v4/main -f branch=<branch>
+# SECURITY: the repo is public. `branch` is validated against a strict pattern and only reaches steps through env vars.
+# v4/main, master and main are refused. contents: write is granted to the regen job only.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to regenerate the .rls files on (never v4/main or master)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rls-regen-${{ inputs.branch }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: '1.98.1'   # same toolchain as nsh-v3-gates.yml
+
+jobs:
+  regen:
+    name: regenerate and push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    env:
+      BRANCH: ${{ inputs.branch }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate the branch name
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in
+            v4/main|master|main|refs/*|HEAD) echo "::error::refusing to touch protected branch '$BRANCH'"; exit 1 ;;
+          esac
+          if ! printf '%s' "$BRANCH" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$'; then
+            echo "::error::invalid branch name"; exit 1
+          fi
+          case "$BRANCH" in *..*|*//*|*.lock) echo "::error::invalid branch name"; exit 1 ;; esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+      - name: Tested commit
+        run: git log -1 --format='regenerating on %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: nsh-v4-worker
+          workspaces: '. -> target'
+      - name: Run the generators (the ones tests/rls_sync.rs checks)
+        run: |
+          set -euo pipefail
+          for g in gen-conversations gen-db gen-worker; do
+            cargo run -q -p rustsale-rul-conversations --bin "$g"
+          done
+          for f in conversations db rustsale_worker; do test -s "rul-core/src/$f.rls"; done
+      - name: Commit and push if changed
+        id: push
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "The committed .rls files already match the generators." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls
+          git commit -m "chore(rul): regenerate .rls from the generators (rls-regen workflow)"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "Pushed $(git rev-parse --short HEAD) to $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Start the gates on the branch (a GITHUB_TOKEN push does not trigger them)
+        run: |
+          set -euo pipefail
+          # Even when nothing changed, a re-run is useful: the previous gate run may have failed on a stale .rls.
+          gh workflow run nsh-v3-gates.yml --ref "$BRANCH"
+          gh workflow run nsh-v4-app-no-rust.yml --ref "$BRANCH" || echo "nsh-v4-app-no-rust.yml cannot be dispatched on this ref, skipped"
+          echo "Gates started on $BRANCH: gh run list --branch $BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"

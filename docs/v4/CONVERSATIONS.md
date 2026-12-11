@@ -41,6 +41,8 @@ rul-core/conversations/             crate rustsale-rul-conversations
 ```
 
 Regenerate after changing the generator: `cargo run -p rustsale-rul-conversations --bin gen-conversations`.
+
+Merge conflict in a generated `.rls` (`conversations.rls`, `db.rls`, `rustsale_worker.rls`)? Rebase, take either side of the `.rls`, push, then `gh workflow run rls-regen.yml --ref v4/main -f branch=<branch>`: it runs the three generators, commits the result to the branch and starts the gates by hand (see `.github/workflows/rls-regen.yml`; it refuses `v4/main` and `master`).
 CLI build (same result as the tests):
 
 ```
