@@ -72,7 +72,7 @@ concurrently, run a **pool** of workers (§6).
 | `ping` | answered by the read loop | — | `"pong"` |
 | `conv.normalize` | `rustsale_conv_normalize` body (dispatches on `args.channel`) | normalizer request (`CONVERSATIONS.md`) | normalized object |
 | `db.open` / `db.close` / `db.info` | `db` entry (`rustsale_db_exec` body) | `{path, mode?: "rw"\|"ro"}` / `{h}` / `{h}` | `{"h": N}` / … |
-| any other op | `crm` entry (`rustsale_crm_exec` body): `leads.page`, `leads.get`, `leads.create`, `leads.update`, `leads.updateStatus`, `leads.listAll`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern` | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
+| any other op | `crm` entry (`rustsale_crm_exec` body): `leads.page`, `leads.get`, `leads.create`, `leads.update`, `leads.updateStatus`, `leads.listAll`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern`, and from #170 `leads.add`, `leadsMore.*` (`update`, `list`, `delete`, `activities`, `recentActivities`, `addActivity`, `outreachPage`, `outreachIds`), `deals.*` (`list`, `create`, `updateStage`, `delete`), `categories.*` (`list`, `leads`, `forLead`, `create`, `delete`, `addLeads`, `removeLeads`), aliases `leads.details`, `leads.categories` | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 
 For `db.*` and crm ops the worker builds `{"op":"<op>", …args members}` and hands it to the same
 generated entry code as the C-ABI export, so results are byte-identical to the RLFX path. The C

@@ -5,7 +5,8 @@
 //!
 //! * [`SYM_DB`] — `db.open`, `db.close`, `db.info`;
 //! * [`SYM_CRM`] — `leads.validateCurrency`, `leads.create`, `leads.get`, `leads.update`,
-//!   `leads.updateStatus`, `leads.listAll`, `leads.page`, `leads.owners`, `util.lower`.
+//!   `leads.updateStatus`, `leads.listAll`, `leads.page`, `leads.owners`, `util.lower`, and (#170,
+//!   `db/crm.rs`) `leads.add`, `leadsMore.*`, `deals.*`, `categories.*` (see `docs/v4/rul-core-db.md` §6).
 //!
 //! Every request is a JSON object with `op` (and `h`, the opaque connection handle returned by
 //! `db.open`, for everything but `db.open` / `util.lower` / `leads.validateCurrency`).

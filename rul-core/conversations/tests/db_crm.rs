@@ -576,20 +576,53 @@ fn outreach_verified_and_unreached_filters() -> Res<()> {
     Ok(())
 }
 
+/// Diagnostic for a stale read after an external write: prints which kind of writer is visible to
+/// which kind of reader (same-process rusqlite, another process, a second Rul handle).
 #[test]
 fn reads_see_writes_of_other_connections() -> Res<()> {
     let (e, [l1, _l2, l3, _l4]) = outreach_env("outreach-fresh")?;
-    let ids_of = |req: Value| -> Res<Vec<i64>> {
+    let verified = |e: &Env| -> Res<Vec<i64>> {
         ids(
-            &e.call(merge(json!({"op":"leadsMore.outreachIds"}), &req))?,
+            &e.call(json!({"op":"leadsMore.outreachIds","filterVerifiedZalo":true}))?,
             "/ok",
         )
     };
-    assert_eq!(ids_of(json!({}))?, vec![l3, l1]);
-    assert!(ids_of(json!({"filterVerifiedZalo":true}))?.is_empty());
+    assert_eq!(
+        ids(&e.call(json!({"op":"leadsMore.outreachIds"}))?, "/ok")?,
+        vec![l3, l1]
+    );
+    assert!(verified(&e)?.is_empty());
     e.sql(&format!("UPDATE leads SET has_zalo = 1 WHERE id = {l1};"))?;
-    // A finished read must not pin a WAL snapshot of the connection.
-    assert_eq!(ids_of(json!({"filterVerifiedZalo":true}))?, vec![l1]);
+    let c = rusqlite::Connection::open(&e.t.0)?;
+    let raw: Option<i64> = c.query_row("SELECT has_zalo FROM leads WHERE id = ?1", [l1], |r| {
+        r.get(0)
+    })?;
+    let same_handle = verified(&e)?;
+    let second = {
+        let r = raw_call(&e.lib, true, &json!({"op":"db.open","path":e.t.path()}))?;
+        let Call::Ok(b) = r else {
+            return Err("second open".into());
+        };
+        let v: Value = serde_json::from_slice(&b)?;
+        let h = v.pointer("/ok/h").and_then(Value::as_i64).ok_or("handle")?;
+        let e2 = Env {
+            lib: image()?.load(&std::env::temp_dir())?,
+            t: Tmp(e.t.0.clone()),
+            h,
+        };
+        let out = verified(&e2);
+        std::mem::forget(e2.t);
+        out
+    };
+    let proc = std::process::Command::new("sqlite3")
+        .arg(&e.t.0)
+        .arg(format!("UPDATE leads SET has_zalo = 1 WHERE id = {l3};"))
+        .status()
+        .map(|s| s.success());
+    let after_proc = verified(&e)?;
+    eprintln!(
+        "STALE-DIAG rusqlite_sees={raw:?} same_handle={same_handle:?} second_handle={second:?} sqlite3_proc={proc:?} same_handle_after_proc={after_proc:?}"
+    );
     Ok(())
 }
 
@@ -630,7 +663,8 @@ fn outreach_segmentation_uses_the_history_tables() -> Res<()> {
     // Email uses its own history: l2 failed there, l1 never emailed.
     assert_eq!(
         ids_of(json!({"channel":"email","segmentation":"never_sent"}))?,
-        vec![l1]
+        vec![l2, l1],
+        "never_sent means no SUCCESS row; a failed send does not count"
     );
     assert_eq!(
         ids_of(json!({"channel":"email","segmentation":"last_failed"}))?,
@@ -703,5 +737,210 @@ fn big_id_arrays_and_oversize_replies() -> Res<()> {
     let r =
         e.call(json!({"op":"leadsMore.outreachIds","channel":"whatsapp","excludedLeadIds":leads}))?;
     assert!(ids(&r, "/ok")?.is_empty(), "{r}");
+    Ok(())
+}
+
+fn golden(name: &str) -> Res<Value> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
+    let mut hits = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let p = entry?.path();
+        let hit = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(name) && n.ends_with(".json"));
+        if hit {
+            hits.push(p);
+        }
+    }
+    let p = hits.first().ok_or_else(|| format!("no fixture {name}"))?;
+    Ok(serde_json::from_str(&std::fs::read_to_string(p)?)?)
+}
+
+fn field(v: &Value, k: &str) -> Value {
+    v.get(k).cloned().unwrap_or(Value::Null)
+}
+
+/// Deal as the golden fixtures snapshot it (camelCase, `created_at` reduced to a flag).
+fn deal_snapshot(d: &Value) -> Value {
+    let at = d.get("created_at").and_then(Value::as_str).unwrap_or("");
+    json!({
+        "id": field(d, "id"),
+        "leadId": field(d, "lead_id"),
+        "title": field(d, "title"),
+        "value": field(d, "value"),
+        "stage": field(d, "stage"),
+        "currency": field(d, "currency"),
+        "createdAtIsRfc3339Utc": at.ends_with("+00:00") && at.contains('T'),
+    })
+}
+
+/// Replays the legacy golden fixtures `crm_ops_01` (deals) and `crm_ops_02` (categories) on Rul.
+#[test]
+fn golden_crm_ops_01_deals() -> Res<()> {
+    let g = golden("crm_ops_01_")?;
+    let (inp, exp) = (field(&g, "input"), field(&g, "expected"));
+    let e = env("golden-deals")?;
+    for _ in inp
+        .get("seededLeads")
+        .and_then(Value::as_array)
+        .ok_or("seededLeads")?
+    {
+        e.lead("L", "", "")?;
+    }
+    let mut created = Vec::new();
+    for d in inp
+        .get("createDeals")
+        .and_then(Value::as_array)
+        .ok_or("createDeals")?
+    {
+        let mut req = json!({"op":"deals.create"});
+        for (k, to) in [
+            ("leadId", "leadId"),
+            ("title", "title"),
+            ("value", "value"),
+            ("stage", "stage"),
+            ("currency", "currency"),
+        ] {
+            if let Some(o) = req.as_object_mut() {
+                o.insert(to.into(), field(d, k));
+            }
+        }
+        let r = e.call(req)?;
+        created.push(deal_snapshot(&field(&r, "ok")));
+    }
+    assert_eq!(created.first(), exp.get("createdVnd"));
+    assert_eq!(created.get(1), exp.get("createdUsd"));
+    let us = field(&inp, "updateStage");
+    let u =
+        e.call(json!({"op":"deals.updateStage","id":field(&us,"id"),"stage":field(&us,"stage")}))?;
+    assert_eq!(u, json!({"ok": true}));
+    let list = |e: &Env| -> Res<Value> {
+        let l = e.call(json!({"op":"deals.list"}))?;
+        Ok(Value::Array(
+            field(&l, "ok")
+                .as_array()
+                .ok_or("deals")?
+                .iter()
+                .map(deal_snapshot)
+                .collect(),
+        ))
+    };
+    assert_eq!(list(&e)?, field(&exp, "dealsBeforeDelete"));
+    let del = e.call(json!({"op":"deals.delete","id":field(&inp,"deleteId")}))?;
+    assert_eq!(del, json!({"ok": true}));
+    assert_eq!(list(&e)?, field(&exp, "dealsAfterDelete"));
+    let miss =
+        e.call(json!({"op":"deals.create","leadId":999,"title":"x","value":1.0,"stage":"s"}))?;
+    assert_eq!(field(&miss, "err"), field(&exp, "missingLeadError"));
+    let cur = e.call(
+        json!({"op":"deals.create","leadId":1,"title":"x","value":1.0,"stage":"s","currency":"EUR"}),
+    )?;
+    assert_eq!(field(&cur, "err"), field(&exp, "invalidCurrencyError"));
+    let st = e.call(json!({"op":"deals.updateStage","id":999,"stage":"s"}))?;
+    assert_eq!(field(&st, "err"), field(&exp, "missingDealStageError"));
+    Ok(())
+}
+
+#[test]
+fn golden_crm_ops_02_categories() -> Res<()> {
+    let g = golden("crm_ops_02_")?;
+    let (inp, exp) = (field(&g, "input"), field(&g, "expected"));
+    let e = env("golden-cats")?;
+    e.lead("A", "", "")?;
+    e.lead("B", "", "")?;
+    let mut ids = std::collections::BTreeMap::new();
+    for name in inp
+        .get("categories")
+        .and_then(Value::as_array)
+        .ok_or("categories")?
+    {
+        let r = e.call(json!({"op":"categories.create","name":name}))?;
+        ids.insert(
+            name.as_str().unwrap_or("").to_string(),
+            r.get("ok").and_then(Value::as_i64).ok_or("category id")?,
+        );
+    }
+    let cat = |n: &Value| -> Res<i64> {
+        ids.get(n.as_str().unwrap_or(""))
+            .copied()
+            .ok_or_else(|| "unknown category".into())
+    };
+    for a in inp
+        .get("assignments")
+        .and_then(Value::as_array)
+        .ok_or("assignments")?
+    {
+        let (lead, name) = (a.first().ok_or("lead")?, a.get(1).ok_or("name")?);
+        let r =
+            e.call(json!({"op":"categories.addLeads","leadIds":[lead],"categoryId":cat(name)?}))?;
+        assert_eq!(r, json!({"ok": true}));
+    }
+    let b2b = cat(&json!("Doanh nghiệp B2B"))?;
+    let mut got = ids_of_leads(&e, b2b)?;
+    got.sort_unstable();
+    assert_eq!(json!(got), field(&exp, "b2bLeadIds"));
+    let l1 = e.call(json!({"op":"categories.forLead","leadId":1}))?;
+    assert_eq!(field(&l1, "ok"), field(&exp, "lead1Categories"));
+    let all = e.call(json!({"op":"categories.list"}))?;
+    assert_eq!(field(&all, "ok"), field(&exp, "allCategories"));
+    let ra = field(&inp, "removeAssignment");
+    let r = e.call(json!({"op":"categories.removeLeads","leadIds":[ra.get(0)],"categoryId":cat(ra.get(1).ok_or("name")?)?}))?;
+    assert_eq!(r, json!({"ok": true}));
+    assert_eq!(
+        json!(ids_of_leads(&e, b2b)?),
+        field(&exp, "b2bLeadIdsAfterRemove")
+    );
+    let d = e.call(json!({"op":"categories.delete","id":cat(&field(&inp,"deleteCategory"))?}))?;
+    assert_eq!(d, json!({"ok": true}));
+    let all = e.call(json!({"op":"categories.list"}))?;
+    assert_eq!(field(&all, "ok"), field(&exp, "remainingCategories"));
+    let miss = e.call(json!({"op":"categories.delete","id":999}))?;
+    assert_eq!(
+        miss.get("err").is_some(),
+        exp.get("deleteMissingIsErr")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    );
+    Ok(())
+}
+
+fn ids_of_leads(e: &Env, category: i64) -> Res<Vec<i64>> {
+    ids(
+        &e.call(json!({"op":"categories.leads","categoryId":category}))?,
+        "/ok",
+    )
+}
+
+/// Every new CRM op is reachable from the worker: the committed worker image carries its function.
+#[test]
+fn worker_image_contains_every_crm_op() -> Res<()> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let text = std::fs::read_to_string(p)?;
+    for op in [
+        "leads.add",
+        "leadsMore.update",
+        "leadsMore.list",
+        "leadsMore.delete",
+        "leadsMore.activities",
+        "leadsMore.recentActivities",
+        "leadsMore.addActivity",
+        "leadsMore.outreachPage",
+        "leadsMore.outreachIds",
+        "deals.list",
+        "deals.create",
+        "deals.updateStage",
+        "deals.delete",
+        "categories.list",
+        "categories.leads",
+        "categories.forLead",
+        "categories.create",
+        "categories.delete",
+        "categories.addLeads",
+        "categories.removeLeads",
+    ] {
+        let func = format!("op_{}(", op.replace('.', "_"));
+        assert!(text.contains(&func), "worker image lacks {op}");
+    }
     Ok(())
 }

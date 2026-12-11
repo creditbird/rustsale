@@ -137,3 +137,44 @@ Status: **M1a** (`conv.apply` + `conv.count`, fixture `db_schema_03`; replies, m
 
 * `conv.apply` runs in one `BEGIN IMMEDIATE`. Every step that can fail (account, identity, conversation, participant link, message, attachments, `COMMIT`) returns `0` to the op body, which issues `ROLLBACK` before it returns the error. Never `retk(0)` from the op body between `BEGIN` and `COMMIT`: it would leave the transaction open on the single writer connection and every later write would fail until restart. `tests/db_conv.rs` forces a failure on the participant and attachment inserts and checks that nothing is left behind and that the next `conv.apply` succeeds.
 * `conv.apply` and `conv.count` read the raw `h` pointer through `get_db` like the A1 ops, so a forged `h` is not rejected yet. They belong to the scope of #215 (opaque/validated handles); fix them together with #215 before TSX or the worker can send `conv.*`. Today only `DbPool` builds these requests.
+
+## 7. CRM core ops: leads (more), deals, categories, outreach audience (issue #170, W1-rul)
+
+Source: `rul-core/conversations/src/db/crm.rs`; tests: `rul-core/conversations/tests/db_crm.rs`
+(every op and wrong-type requests, against a real SQLite file). All ops are `rustsale_crm_exec` ops, so the
+worker (`WORKER_PROTOCOL.md` §3) exposes them as commands with no extra wiring. Replies are `{"ok":…}`
+or `{"err":"<v3 message>"}`; wrong types are `-100`.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `leads.add` (alias of v3 `add_lead`, lenient) | `name`, `company?`, `status?` (New), `value?`, `owner?`, `email?`, `phone?`, `about?`, `address?`, `currency?` | id |
+| `leads.details` (alias) / `leads.categories` (alias) | as `leads.get` / `categories.list` | as the target |
+| `leadsMore.update` (lenient) | `id`, same fields as `leads.add` | `true` |
+| `leadsMore.list` | `afterId?`, `limit?` | `[Lead]` in id order |
+| `leadsMore.delete` | `id` | `true`; activities, deals and the lead go in one transaction; missing: `lead N not found` |
+| `leadsMore.activities` | `leadId`, `afterId?`, `limit?` | `[Activity]` |
+| `leadsMore.recentActivities` | `limit?` (10), `beforeId?` | `[Activity]` newest first |
+| `leadsMore.addActivity` | `leadId`, `activityType`, `content`, `performedBy?` | `true`; inserts and moves `leads.last_activity` in one transaction |
+| `leadsMore.outreachPage` | `channel?` (zalo\|email\|whatsapp), `segmentation?`, `categoryId?`, `filterTemplateId?`, `search?`, `filterVerifiedZalo?`, `filterUnreached?`, `filterMobileOnly?`, `cursor?`, `limit?` | `{total, items:[Lead], next_cursor}` |
+| `leadsMore.outreachIds` | the same filters, `excludedLeadIds?`, `beforeId?`, `limit?` | `[id]` newest first |
+| `deals.list` / `deals.create` / `deals.updateStage` / `deals.delete` | `afterId?,limit?` / `leadId,title,value?,stage,currency?` / `id,stage` / `id` | `[Deal]` / `Deal` / `true` / `true` (a missing deal is not an error) |
+| `categories.list` / `categories.create` / `categories.delete` | `afterId?,limit?` / `name` / `id` | `[{id,name}]` / id / `true` |
+| `categories.forLead` / `categories.leads` | `leadId` / `categoryId,afterId?,limit?` | `[{id,name}]` by `lower(name)` / `[Lead]` |
+| `categories.addLeads` / `categories.removeLeads` | `leadIds[]`, `categoryId` | `true` (idempotent, one statement) |
+
+Parity: golden fixtures `crm_ops_01` (deals) and `crm_ops_02` (categories) are replayed op by op in
+`golden_crm_ops_01_deals` / `golden_crm_ops_02_categories` and match the legacy answers.
+
+Assumptions and deviations (flagged in the PR):
+
+1. **M3 is not merged.** Only the deals and categories ops that W1 needs are here; templates,
+   campaigns, settings and outreach templates stay with W4/W5.
+2. Plan P2-3 (a cursor on every list): the list ops take `afterId?`/`limit?` (id order; `limit` 0 or absent
+   is unbounded). The v3 commands had no paging, so an old caller that sends neither keeps its result.
+3. `categories.leads` is ordered by lead id (v3 had no `ORDER BY`).
+4. `leadsMore.outreachPage` defaults to 50 and clamps to 1..=200; `next_cursor` is the last item id or `null`.
+5. `deals.created_at` is millisecond precision with the `+00:00` suffix (v3 prints nanoseconds); the golden fixtures only check the format.
+6. `leads.get` on a missing id keeps its v3 message `Database query error: Query returned no rows`.
+7. History-based segmentations (`never_sent`, `last_failed`, `template_success`) read `outreach_history`
+   (zalo) and `email_outreach_history` (email); WhatsApp accepts only `all`.
+
