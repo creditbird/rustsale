@@ -3,6 +3,8 @@
 Workflow: [`.github/workflows/nsh-v3-gates.yml`](../../.github/workflows/nsh-v3-gates.yml) (shared across `v4/main`, `master`, and `feat/nsh-v3*`).
 Related v3 background: [`docs/v3/ci-gates.md`](../v3/ci-gates.md).
 
+> **Why v4 still compiles Rust today, and when it stops:** see §6. Short version: the `core`, `native` and `nsh` jobs compile Rust only because `app/nsh.json` still has `"rust": "../native"` and `crates/rustsale-core` is still the parity oracle. After #190 they run only on `master` / v3 branches.
+
 ## 1. Triggers & Path Filters
 
 The workflow runs on:
@@ -68,3 +70,26 @@ To avoid recompiling the same crates across worktrees while queuing on `heavy-jo
   scripts/v4/cargo-env.sh --print           # inspect resolved variables
   ```
 - Inspect cache stats anytime with `SCCACHE_DIR=/home/arch/Project/test/.sccache-rustsale-v4 sccache --show-stats`.
+
+## 6. Removing Rust from the v4 CI (roadmap)
+
+Target architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md) (pure TSX app, Rul worker process, sidecars). The v4 app itself has no Rust. The jobs that compile Rust on `v4/main` today exist for two reasons only:
+
+1. `app/nsh.json` still has `"rust": "../native"`, so any `nsh check` / `nsh test` of `app/` builds `native/` (37 `.rs` files) and, through it, `crates/rustsale-core` (178 `.rs` files, the v3 core). This was 43 min of the `app` job in run 48657017566; the Rul part took a few minutes.
+2. `crates/rustsale-core` is the parity oracle for the waves (`RUL_PARITY`), so its own tests (`core`) still guard it while it is in use.
+
+Neither is a v4 runtime dependency. The plan is:
+
+| Stage | Trigger | `v4/main` (PRs and pushes) | `master` / `feat/nsh-v3*` |
+| --- | --- | --- | --- |
+| Now | — | `core`, `native`, `nsh` (Rust) on every push; PRs that touch no Rust input skip them (#219) | unchanged, full gates |
+| After #190 merges | `"rust"` gone from `app/nsh.json`, `native/` deleted | `rul-core` verify + worker build (`rul` only), app TSX gate in [`nsh-v4-app-no-rust.yml`](../../.github/workflows/nsh-v4-app-no-rust.yml) from #219 (`nsh check` + `nsh test --target tui`, no cargo), `buildcfg`; `sidecar` only when `sidecars/` or `packaging/` change. The `native` and `nsh` (Rust) jobs are removed from the v4 trigger. | unchanged, full gates |
+| Parity reached | `crates/rustsale-core` deleted from `v4/main` | `core` job removed from the v4 trigger; no cargo/rustc on `v4/main` outside the sidecar job | unchanged, full gates |
+
+Rules that hold at every stage:
+
+- The v3 gates (`nsh-v3-gates.yml` with `core`, `native`, `nsh`) keep running on `master` and `feat/nsh-v3*`; v3 is the shipping product until cutover.
+- A sidecar is built in its own job and cached on its own key; it never moves back into the app job (plan decision D1).
+- Heavy checks on demand go through `heavy-check.yml`, not by dispatching `nsh-v3-gates.yml` on a v4 branch.
+
+Blockers of #190 are listed on the issue itself; the conditions are §3.2 of [`phase2-tsx-migration-plan.md`](phase2-tsx-migration-plan.md).
