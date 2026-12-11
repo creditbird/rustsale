@@ -16,8 +16,8 @@ rg -n 'rustsale/native' app/ | wc -l   # 90 matching lines
 | Metric | Exact Count | Notes |
 | --- | ---: | --- |
 | Files matching `rg -l 'rustsale/native' app/` | **68** | **66** files with `import { ... } from "rustsale/native"` + **2** comment-only files (`app/shots/run.sh:10`, `app/shots/shotsRunner.ts:2`) |
-| Lines matching `rg -n 'rustsale/native' app/` | **90** | 66 import lines + 22 test mock block headers (across 15 test files) + 2 comment lines |
-| Direct importing files breakdown | **28 runtime / 38 test** | Runtime: `app/Shell.tsx`, `app/screens/*` (12), `app/components/*` (2), `app/stores/*` (8), `app/harness/*` (2), `app/shots/ShotsApp.tsx` (1) |
+| Lines matching `rg -n 'rustsale/native' app/` | **90** | 66 import lines + 21 test mock block headers (across 15 test files) + 3 comment lines |
+| Direct importing files breakdown | **28 runtime / 38 test** | Runtime: `app/Shell.tsx`, `app/screens/*` (13), `app/components/*` (2), `app/stores/*` (9), `app/harness/*` (2), `app/shots/ShotsApp.tsx` (1) |
 | Additional UI/store files using `app/stores/coreBridge.ts` | **12** | Indirectly invoke 8 wrapped native modules (`Ai`, `Categories`, `ConversationActions`, `ConversationNetwork`, `Conversations`, `Deals`, `Leads`, `LeadsMore`) |
 | Unique modules imported from `"rustsale/native"` | **21** | All 21 modules registered in `native/src/lib.rs` (including test-only `Demo`). *Note:* 19 appear in single-line imports; `Ai` and `ConversationActions` appear only in multi-line imports (`app/stores/coreBridge.ts`, `app/UiConversationAdv.test.tsx`). |
 | Exported native functions (`native/src/*.rs`) | **210** | **184** referenced in `app/` (direct, via `coreBridge.ts`, or in test mocks) + **26** exported with 0 `app/` references |
@@ -53,6 +53,7 @@ Every module exported by `native/src/lib.rs` is imported in `app/`. The table be
 **Comment-only mentions (2 files, no import — included in `rg -l` count of 68):**
 - `app/shots/run.sh:10` — documents why the file intentionally avoids importing `rustsale/native`.
 - `app/shots/shotsRunner.ts:2` — documents why the file intentionally avoids importing `rustsale/native`.
+- (A third comment line, `app/stores/coreBridge.ts:3`, sits in a file that also has a real import, so it is counted in the 66 importing files, not here.)
 
 ## 2. Table 1 — Native Functions Inventory
 
@@ -249,7 +250,7 @@ Call-site tags: unmarked = direct call from `import { ... } from "rustsale/nativ
 
 ### Table 1B — Exported in `native/src/*.rs` with 0 References in `app/` (26 functions)
 
-These functions are registered in `native/src/lib.rs` (and covered by `native/*.test.tsx`) but have no call sites or mock overrides anywhere in `app/`. They are candidates to drop rather than port unless a Phase 2 worker or external test harness requires them.
+These functions are registered in `native/src/lib.rs` but have no call sites or mock overrides anywhere in `app/`. 21 of the 26 are exercised by `native/*.test.tsx`; the other 5 (`Ai.classifyIntent`, `Ai.smartReplySuggestions`, `ImportLeads.downloadTemplate`, `ConversationActions.deleteConversations`, `Util.saveImage`) have no test in `native/` either. They are candidates to drop rather than port unless a Phase 2 worker or external test harness requires them.
 
 | # | Native Function (`Module.method` / Rust `fn`) | Source (`file:line`) | Signature (`params -> return`) | Functional Group |
 | ---: | --- | --- | --- | --- |
