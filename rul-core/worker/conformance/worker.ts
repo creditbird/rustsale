@@ -77,6 +77,9 @@ export class RulWorker {
   private failures = 0;
   private closed = false;
   private gen = 0;
+  /** Raw request lines (writeRaw) whose reply has not arrived yet, and whether one is open. */
+  private rawLines = 0;
+  private rawOpen = false;
   private readonly opts: Required<Omit<WorkerOptions, "onStray" | "onStart" | "onExit">> &
     WorkerOptions;
 
@@ -131,6 +134,13 @@ export class RulWorker {
     const child = this.child ?? this.start();
     if (!child) throw new WorkerError("SPAWN_FAILED", "worker is not running");
     child.write(text);
+    // The worker answers every non-empty line once, in order: remember how many are raw.
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) {
+        if (this.rawOpen) this.rawLines++;
+        this.rawOpen = false;
+      } else this.rawOpen = true;
+    }
   }
 
   /** Simulates a crash: kills the child; the client restarts it. */
@@ -182,12 +192,26 @@ export class RulWorker {
       this.opts.onStray?.(line);
       return;
     }
-    const p = typeof msg.id === "number" ? this.pending.get(msg.id) : undefined;
-    if (!p) {
-      this.opts.onStray?.(line);
-      return;
+    let id = typeof msg.id === "number" ? msg.id : undefined;
+    if (id === undefined || !this.pending.has(id)) {
+      if (this.rawLines > 0) {
+        // The reply to a raw line (tests).
+        this.rawLines--;
+        this.opts.onStray?.(line);
+        return;
+      }
+      // `"id":null`: the worker rejected a line before reading its id. Replies come strictly in
+      // request order, so it belongs to the oldest pending call; rejecting that call keeps it
+      // from waiting forever.
+      const oldest = msg.id === null ? this.pending.keys().next() : undefined;
+      if (!oldest || oldest.done) {
+        this.opts.onStray?.(line);
+        return;
+      }
+      id = oldest.value;
     }
-    this.pending.delete(msg.id as number);
+    const p = this.pending.get(id) as Pending;
+    this.pending.delete(id);
     this.failures = 0;
     if (msg.err === undefined) p.resolve(msg.ok);
     else if (typeof msg.err === "string") p.reject(new WorkerError("APP_ERROR", msg.err));
@@ -200,6 +224,8 @@ export class RulWorker {
     info: { code: number | null; signal: string | null; error?: string },
   ): void {
     if (this.child === child) this.child = null;
+    this.rawLines = 0;
+    this.rawOpen = false;
     const rejected = this.rejectAll(
       new WorkerError(
         this.closed ? "WORKER_CLOSED" : "WORKER_EXITED",

@@ -57,6 +57,48 @@ test("payloads near the limits", async () => {
   expect(r.pongAfter).toBe("pong");
   expect(r.strays).toEqual([
     '{"id":null,"err":{"code":-100,"message":"invalid request"}}',
-    '{"id":null,"err":{"code":-106,"message":"request line longer than 1048576 bytes"}}',
+    '{"id":null,"err":{"code":-106,"message":"request line of 1048576 bytes or more"}}',
+  ]);
+});
+
+const BAD_HANDLE =
+  "APP_ERROR: Database handle is not open in this worker (closed, from another worker, or from before a restart)";
+const BAD_PATH =
+  "APP_ERROR: Database path must be relative to the data dir: no '..' segment, no leading slash or drive letter, no 'file:' prefix";
+
+test("bad handles, paths, NUL bytes and long lines get errors, the worker stays up", async () => {
+  const { r } = await runScenario("Hardening", 60000);
+  expect(r).toMatchObject({
+    hBelow2e42: true,
+    validPage: "ok",
+    bogus: BAD_HANDLE,
+    bogusBig: BAD_HANDLE,
+    otherGen: BAD_HANDLE,
+    otherSlot: BAD_HANDLE,
+    afterClose: BAD_HANDLE,
+    closeTwice: BAD_HANDLE,
+    reopenNewH: true,
+    seventeenth: "APP_ERROR: Too many open databases in this worker (max 16): close one first",
+    afterFree: "ok",
+    nulPath: "-100: invalid request",
+    dotdot: BAD_PATH,
+    dotdotInner: BAD_PATH,
+    dotdotBackslash: BAD_PATH,
+    absolute: BAD_PATH,
+    backslashRoot: BAD_PATH,
+    drive: BAD_PATH,
+    fileUri: BAD_PATH,
+    empty: BAD_PATH,
+    dotsInName: "ok",
+    pongAfterLines: "pong",
+    samePid: true,
+    restarted: true,
+    pongAfterCrash: "pong",
+    preRestart: BAD_HANDLE,
+  });
+  expect(r.lineStrays).toEqual([
+    '{"id":"n2","err":{"code":-100,"message":"invalid request"}}',
+    '{"id":null,"err":{"code":-100,"message":"invalid request"}}',
+    '{"id":null,"err":{"code":-100,"message":"invalid request"}}',
   ]);
 });
