@@ -20,6 +20,8 @@ rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Reference deserializers for the lone-surrogate parity tests (tests/surrogates.rs).
 rustsale-core = { path = "../../crates/rustsale-core" }
 zca-rs = { path = "../../crates/zca-rs" }
+# RS-V4 #170: seeds history rows that no operation writes yet (tests/db_crm.rs).
+rusqlite = { version = "0.42.0", features = ["bundled"] }
 
 [lints.rust]
 unsafe_code = "deny"
