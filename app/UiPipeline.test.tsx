@@ -15,6 +15,17 @@ async function openPipeline(clock = false) {
   return app;
 }
 const has = (app: Awaited<ReturnType<typeof openPipeline>>, s: string) => app.texts().some((t) => t.includes(s));
+/** The board caption: "200+ deal" while pages are missing, "1500 deal" once every deal is loaded. */
+const caption = (app: Awaited<ReturnType<typeof openPipeline>>) => app.texts().find((t) => /^\d+\+? deal$/.test(t)) ?? "";
+/** The Pipeline loads 200 deals at a time: presses "Tải thêm deal" until it is gone, so every deal is on the board. */
+async function loadAllDeals(app: Awaited<ReturnType<typeof openPipeline>>): Promise<void> {
+  for (let guard = 0; guard < 100 && has(app, "Tải thêm deal"); guard++) {
+    const before = caption(app);
+    await app.press("id:pipe-more");
+    await app.waitUntil(() => caption(app) !== before || !has(app, "Tải thêm deal"));
+  }
+  if (has(app, "Tải thêm deal")) throw new Error(`the board still offers "Tải thêm deal" (${caption(app)})`);
+}
 const dealById = async (id: number) => ((await Deals.list()) as DealRow[]).find((d) => d.id === id);
 async function newDeal(title: string, stage = "Prospecting"): Promise<number> {
   const leadId = (await Leads.add({ name: `Khách ${title}`, company: "Công ty thử", status: "New" })) as number;
@@ -87,6 +98,10 @@ test("a long column scrolls: cost per scroll step", async () => {
   for (let i = 0; i < N; i++) await Deals.create({ leadId, title: `Cuộn ${i}`, value: 1_000_000 + i, stage: "Negotiation" });
   const app = await openPipeline(true);
   await app.waitFor("id:pipe-list-Negotiation");
+  // The first page holds 200 deals (about 190 in this column), so load the rest before measuring: the cost is that of
+  // a column of N cards, as before the pages existed. Fewer deals or fewer steps would measure a different thing.
+  await loadAllDeals(app);
+  await app.waitUntil(() => has(app, `Đàm phán · ${N}`));
   const times: number[] = [];
   for (let i = 0; i < 150; i++) {
     const t = performance.now();

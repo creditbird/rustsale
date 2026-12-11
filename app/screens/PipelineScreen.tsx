@@ -5,8 +5,9 @@ import { Button, CARD, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, L
 import { money, type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { PAGE, dealsPage, leadsByIds } from "../stores/crmPages";
+import { dealBoardTotals } from "../stores/boardTotals";
 import { notify, report } from "../stores/toast";
-import { DEFAULT_DEAL_VALUE, group, neighbour, OTHER, parseAmount, valueAfterCurrencyChange, STAGES, totalOf, type Deal } from "../stores/pipeline";
+import { DEFAULT_DEAL_VALUE, group, neighbour, OTHER, parseAmount, valueAfterCurrencyChange, STAGES, columnHeader, showsWholeBoard, type BoardTotals, type Deal } from "../stores/pipeline";
 
 const COLUMNS = [...STAGES.map((s) => ({ key: s.key, label: s.label, hint: s.prob })), { key: OTHER, label: "Khác", hint: "" }];
 
@@ -23,6 +24,8 @@ export function PipelineScreen() {
   /** The cursor of the next page of deals, or null when every deal is loaded. */
   const next = signal<number | null>(null);
   const moreBusy = signal(false);
+  /** The counts and sums of every deal (`dashboard.summary`), or null when the worker does not give them. */
+  const board = signal<BoardTotals | null>(null);
   const search = signal("");
   const busy = signal(false);
   const removing = signal<Deal | null>(null);
@@ -40,6 +43,11 @@ export function PipelineScreen() {
 
   const columns = computed(() => group(deals(), search(), leads()));
 
+  const wholeBoard = () => showsWholeBoard(next() !== null, board(), search());
+  const header = (key: string) => columnHeader(key, columns()[key] ?? [], board(), wholeBoard());
+  const countOf = (key: string): number => header(key).count;
+  const totalText = (key: string): string => header(key).total;
+
   /** The leads of these deals that the board does not know yet: one batch call per page, not one per card. */
   const knownLeads = async (rows: Deal[], have: Map<number, Lead> = leads()): Promise<Map<number, Lead>> => {
     const missing = rows.map((d) => d.lead_id).filter((id) => !have.has(id));
@@ -52,9 +60,10 @@ export function PipelineScreen() {
   const load = async () => {
     try {
       await startCore();
-      const page = await dealsPage<Deal>(null, null, PAGE);
+      const [page, totals] = await Promise.all([dealsPage<Deal>(null, null, PAGE), dealBoardTotals()]);
       const known = await knownLeads(page.items, new Map());
       deals.set(page.items);
+      board.set(totals);
       leads.set(known);
       next.set(page.nextCursor);
       failed.set(false);
@@ -168,7 +177,7 @@ export function PipelineScreen() {
   return (
     <PageFrame
       title="Pipeline"
-      subtitle={ready() ? `${deals().length}${next() !== null ? "+" : ""} deal` : (failed() ? "Chưa tải được" : "Đang mở…")}
+      subtitle={ready() ? (wholeBoard() ? `${board()?.total ?? deals().length} deal` : `${deals().length}${next() !== null ? "+" : ""} deal`) : (failed() ? "Chưa tải được" : "Đang mở…")}
       subtitleTestID="pipe-caption"
       actions={
         <View class="flex-row items-center gap-2">
@@ -189,22 +198,27 @@ export function PipelineScreen() {
           <View class="min-h-0 flex-1 flex-row gap-4 px-6 pb-6">
             <Each of={COLUMNS} key={(c) => c.key}>
               {(col) => (
-                <If when={col().key !== OTHER || (columns()[OTHER] ?? []).length > 0}>
+                <If when={col().key !== OTHER || countOf(OTHER) > 0}>
                   <View testID={`pipe-col-${col().key}`} class="min-h-0 w-64 shrink-0">
                     <View class="gap-0.5 px-1 pb-2">
                       <View class="flex-row items-center justify-between">
-                        <Text class="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{`${col().label} · ${(columns()[col().key] ?? []).length}`}</Text>
+                        <Text class="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{`${col().label} · ${countOf(col().key)}`}</Text>
                         <If when={col().key !== OTHER}>
                           <IconButton testID={`pipe-add-${col().key}`} label={`Thêm deal vào ${col().label}`} icon="plus" onPress={() => openCreate(col().key)} />
                         </If>
                       </View>
                       <Text testID={`pipe-total-${col().key}`} class="truncate text-xs text-ink-secondary">
-                        {`${totalOf(columns()[col().key] ?? [])}${col().hint ? ` · xác suất ${col().hint}` : ""}`}
+                        {`${totalText(col().key)}${col().hint ? ` · xác suất ${col().hint}` : ""}`}
                       </Text>
                     </View>
-                    <If when={(columns()[col().key] ?? []).length === 0}>
+                    <If when={countOf(col().key) === 0}>
                       <View class="items-center rounded-[12px] border border-dashed border-hairline p-4">
                         <Text class="text-xs text-ink-secondary">Chưa có deal</Text>
+                      </View>
+                    </If>
+                    <If when={countOf(col().key) > 0 && (columns()[col().key] ?? []).length === 0}>
+                      <View class="items-center rounded-[12px] border border-dashed border-hairline p-4">
+                        <Text class="text-xs text-ink-secondary">Bấm “Tải thêm deal” để xem các deal ở cột này</Text>
                       </View>
                     </If>
                     <List testID={`pipe-list-${col().key}`} each={columns()[col().key] ?? []} keyExtractor={(d) => String(d.id)} estimatedItemSize={112} class="min-h-0 flex-1">

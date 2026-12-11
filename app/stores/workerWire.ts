@@ -57,6 +57,9 @@ export const CRM_KEYS: readonly string[] = [
 /** Answered by the batch ops of #216 (`leads.byIds`, `deals.page`); wired only when the binary has them. */
 export const BATCH_KEYS: readonly string[] = ["Leads.byIds", "Deals.page"];
 
+/** Answered by `dashboard.summary` of #227; its own group, so a binary without it still serves the pages. */
+export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
+
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
 
@@ -176,6 +179,11 @@ async function connect(deps: WireDeps): Promise<Wired> {
     const batchNote = (await supports(core, "deals.page", { limit: 1 })) ?? (await supports(core, "leads.byIds", { ids: [] }));
     if (batchNote === null) keys.push(...BATCH_KEYS);
     else notes.push(`Leads.byIds and Deals.page left on the native core: ${batchNote}`);
+  }
+  if (crmNote === null) {
+    const summaryNote = await supports(core, "dashboard.summary", {});
+    if (summaryNote === null) keys.push(...SUMMARY_KEYS);
+    else notes.push(`Dashboard.summary left on the native core: ${summaryNote}`);
   }
   const handlers = guarded(crmHandlers(dbWorker(core.pool, core.db.h)), keys);
   registerRulPort(portOver(handlers));

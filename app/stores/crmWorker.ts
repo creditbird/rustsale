@@ -156,6 +156,9 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     "Deals.create": ([deal]) => call("deals.create", asObject(deal)),
     "Deals.delete": ([id]) => call("deals.delete", { id }),
 
+    // The board's totals (#227): counts and sums over every row, so a screen that loads pages still shows true numbers.
+    "Dashboard.summary": ([since]) => call("dashboard.summary", { since: typeof since === "string" ? since : undefined }),
+
     // Categories
     "Categories.listPage": ([afterId, limit]) => page("categories.list", {}, afterId, limit),
     "Categories.forLead": ([leadId]) => call("categories.forLead", { leadId }),

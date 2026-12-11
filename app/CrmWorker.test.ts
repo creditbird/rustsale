@@ -26,8 +26,8 @@ test("no W1 command answers every row: lists are *Page commands, the all-rows on
   }
   expect(W1_KEYS).not.toContain("Leads.byCategoryPage");
   expect(W1_KEYS).not.toContain("Leads.activitiesPage");
-  for (const key of ["Leads.byIds", "Deals.page"]) expect(W1_KEYS).toContain(key);
-  expect(W1_KEYS).toHaveLength(26);
+  for (const key of ["Leads.byIds", "Deals.page", "Dashboard.summary"]) expect(W1_KEYS).toContain(key);
+  expect(W1_KEYS).toHaveLength(27);
 });
 
 test("the batch reads send named arguments, clamp the page and refuse too many ids", async () => {

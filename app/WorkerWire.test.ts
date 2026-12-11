@@ -6,6 +6,7 @@ import {
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
+  SUMMARY_KEYS,
   asCoreError,
   connectWorker,
   dbWorker,
@@ -57,7 +58,7 @@ test("a worker that has every op takes the leads and CRM commands, with the open
   await fresh();
   const { core, calls } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS]);
   for (const key of wired.keys) expect(backendFor(key)).toBe("rul");
   const log: string[] = [];
   const Leads = routed("Leads", () => legacy(log) as never) as unknown as { page(q: unknown, c: unknown, l: unknown): Promise<unknown> };
@@ -75,10 +76,23 @@ test("a worker without the #216 batch ops keeps Leads.byIds and Deals.page on th
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...SUMMARY_KEYS]);
   expect(wired.notes.join(" ")).toContain("Deals.page");
   expect(viaPort("Deals.page", [null, null, 50])).toBeNull();
   expect(viaPort("Categories.listPage", [undefined, 50])).not.toBeNull();
+});
+
+test("a worker without dashboard.summary keeps only that command on the legacy path (the pages stay on the worker)", async () => {
+  await fresh();
+  const { core } = fakeCore((op) => {
+    if (op === "dashboard.summary") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS]);
+  expect(wired.notes.join(" ")).toContain("Dashboard.summary");
+  expect(viaPort("Dashboard.summary", [])).toBeNull();
+  expect(viaPort("Deals.page", [null, null, 50])).not.toBeNull();
 });
 
 test("viaPort answers a page from the worker, and says null when no worker is wired", async () => {
@@ -173,7 +187,7 @@ test("a wired command that fails throws a CoreError with a native code the scree
 });
 
 test("every wired key has a CRM handler and none is an all-rows list", () => {
-  const all = [...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS];
+  const all = [...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS];
   const handlers = crmHandlers(dbWorker({ call: async () => true }, 1));
   for (const key of all) expect(handlers[key]).toBeDefined();
   for (const gone of ["LeadsMore.list", "LeadsMore.activities", "Deals.list", "Categories.list", "Categories.leads", "Leads.categories"]) {
