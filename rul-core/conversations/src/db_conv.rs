@@ -389,7 +389,7 @@ fn define_attachments(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
         let z = f.c(0);
         let arr = key(f, &rt, z, "attachments")?;
         let ing = sget(f, &rt, z, "ingestedAt")?;
-        crate::rt::for_each(f, &rt, arr, |f, el, _| {
+        crate::rt::for_each(f, &rt, arr, |f, _, el| {
             let stmt = prep_or_fail(f, &d, db, INSERT_ATT_SQL)?;
             bind_id(f, &d, stmt, 1, msg)?;
             bind_str(f, &d, stmt, 2, el, "providerAttachmentId")?;
