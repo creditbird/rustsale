@@ -214,6 +214,79 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
     Ok(())
 }
 
+/// RS-V4 F1 (PERF-1): every `leads.page` sort, both directions, is served by an index in order:
+/// no `USE TEMP B-TREE FOR ORDER BY` (it sorted all of `leads` per page: p99 50 ms at 10k leads).
+#[test]
+fn leads_page_sorts_use_an_index() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("sortidx");
+    let h = open(&lib, &t)?;
+    // Enough rows for the planner to care; the plan itself does not depend on them.
+    for i in 0..200 {
+        let mut r = lead(&format!("Lead {i}"), "Co", "Lan", f64::from(i));
+        set(&mut r, "h", json!(h));
+        call(&lib, Sym::Crm, &r)?;
+    }
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    // Re-open: the indexes are created by `IF NOT EXISTS` on every read-write open.
+    let h = open(&lib, &t)?;
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+
+    let conn = rusqlite::Connection::open(&t.0)?;
+    let have: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_leads_sort_%' ORDER BY name")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut want: Vec<String> = db::SORT_INDEXES
+        .iter()
+        .map(|(n, _)| (*n).to_string())
+        .collect();
+    want.sort();
+    assert_eq!(have, want);
+
+    for sort in [
+        "id",
+        "name",
+        "company",
+        "status",
+        "value",
+        "owner",
+        "lastActivity",
+    ] {
+        for desc in [false, true] {
+            let sql = db::leads_page_sql(sort, desc).ok_or("unknown sort")?;
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            // ?1..?9 NULL (no filter, first page), ?10 the page size.
+            let params: Vec<rusqlite::types::Value> = (0..10)
+                .map(|i| {
+                    if i == 9 {
+                        rusqlite::types::Value::Integer(50)
+                    } else {
+                        rusqlite::types::Value::Null
+                    }
+                })
+                .collect();
+            let plan: Vec<String> = stmt
+                .query_map(rusqlite::params_from_iter(params), |r| {
+                    r.get::<_, String>(3)
+                })?
+                .collect::<Result<_, _>>()?;
+            assert!(
+                !plan.iter().any(|d| d.contains("TEMP B-TREE")),
+                "{sort} desc={desc}: {plan:?}"
+            );
+            if sort != "id" {
+                assert!(
+                    plan.iter()
+                        .any(|d| d.contains("USING INDEX idx_leads_sort_")),
+                    "{sort} desc={desc}: {plan:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `util.lower` equals `str::to_lowercase()` for every BMP scalar (single-character strings).
 #[test]
 fn lower_matches_rust_for_the_bmp() -> Res<()> {
