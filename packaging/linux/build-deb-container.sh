@@ -27,6 +27,8 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/src" "$OUT"
 git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 [[ -f "$REPO/.env" ]] && cp "$REPO/.env" "$WORK/src/.env"
+# The generated config module is git-ignored, so `git archive` does not carry it: make it on the host (the guard runs here) and drop it into the copy.
+generate_build_config --out "$WORK/src/app/stores/buildConfig.generated.ts"
 cp -a "$NSH_HOME" "$WORK/nsh"
 # The compiled sidecar (bun --compile, no distro libraries linked beyond glibc) is built once on the host and copied next to
 # the runner inside the container: default_sidecar_path() looks for <runner dir>/cloak-runtime (issue #111).
