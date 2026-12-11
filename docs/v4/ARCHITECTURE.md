@@ -12,7 +12,7 @@
 |    app/nsh.json has NO "rust" key; nsh check / nsh test need no cargo       |
 |    UI, routing (app/stores/coreRoute.ts), worker pool client (P2-1),        |
 |    NSH APIs (Picker, Clipboard, fs/promises, fetch, nsh/updater),           |
-|    build-time config from app/scripts/build-config (W0-cfg)                 |
+|    build-time config from scripts/v4/build-config (W0-cfg)                  |
 +------------------+--------------------------------------+-------------------+
                    | process.spawn, stdio NDJSON          | process.spawn, stdio NDJSON
                    | (WORKER_PROTOCOL.md)                 | + unsolicited {"event": …} lines

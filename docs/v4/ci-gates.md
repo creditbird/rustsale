@@ -83,7 +83,7 @@ Neither is a v4 runtime dependency. The plan is:
 | Stage | Trigger | `v4/main` (PRs and pushes) | `master` / `feat/nsh-v3*` |
 | --- | --- | --- | --- |
 | Now | — | `core`, `native`, `nsh` (Rust) on every push; PRs that touch no Rust input skip them (#219) | unchanged, full gates |
-| After #190 merges | `"rust"` gone from `app/nsh.json`, `native/` deleted | `rul-core` verify + worker build (`rul` only), app TSX gate (`nsh check` + `nsh test --target tui`, no cargo), `buildcfg`; `sidecar` only when `sidecars/` or `packaging/` change. The `native` and `nsh` (Rust) jobs are removed from the v4 trigger. | unchanged, full gates |
+| After #190 merges | `"rust"` gone from `app/nsh.json`, `native/` deleted | `rul-core` verify + worker build (`rul` only), app TSX gate in [`nsh-v4-app-no-rust.yml`](../../.github/workflows/nsh-v4-app-no-rust.yml) from #219 (`nsh check` + `nsh test --target tui`, no cargo), `buildcfg`; `sidecar` only when `sidecars/` or `packaging/` change. The `native` and `nsh` (Rust) jobs are removed from the v4 trigger. | unchanged, full gates |
 | Parity reached | `crates/rustsale-core` deleted from `v4/main` | `core` job removed from the v4 trigger; no cargo/rustc on `v4/main` outside the sidecar job | unchanged, full gates |
 
 Rules that hold at every stage:
