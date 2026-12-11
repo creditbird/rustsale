@@ -12,6 +12,10 @@ inputs:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
     default: 'be4e97a52fcd3d593f4278dff936ae8a2e420f1c6e9b101a9f635091eb44465e'
 
+  build-core:
+    description: "'false' installs rul and the stdlib only (worker/app jobs that do not need librustsale_core.so)"
+    default: 'true'
+
 runs:
   using: composite
   steps:
@@ -41,6 +45,7 @@ runs:
         test -f "$src/stdlib/json_tape.rls"
         echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"
     - name: Build librustsale_core.so and librustsale_probe.so
+      if: inputs.build-core != 'false'
       shell: bash
       run: |
         set -euo pipefail
