@@ -913,6 +913,205 @@ fn ids_of_leads(e: &Env, category: i64) -> Res<Vec<i64>> {
 }
 
 /// Every new CRM op is reachable from the worker: the committed worker image carries its function.
+// ---- batch reads for the screens (#216) ---------------------------------------------------------
+
+#[test]
+fn leads_by_ids_order_missing_and_limits() -> Res<()> {
+    let e = env("byids")?;
+    // Empty DB: every id is missing.
+    let r = e.call(json!({"op":"leads.byIds","ids":[3,1]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[3,1]}}), "{r}");
+    let r = e.call(json!({"op":"leads.byIds","ids":[]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[]}}), "{r}");
+    let a = e.lead("An", "0911111111", "an@x.vn")?;
+    let b = e.lead("Bình", "0922222222", "")?;
+    let c = e.lead("Chi", "", "")?;
+    // Request order kept, a repeated id appears once, unknown ids listed in request order.
+    let r = e.call(json!({"op":"leads.byIds","ids":[c, 999, a, c, 998, b]}))?;
+    assert_eq!(ids(&r, "/ok/items")?, vec![c, a, b], "{r}");
+    assert_eq!(r.pointer("/ok/missing"), Some(&json!([999, 998])), "{r}");
+    // Items carry the same fields as leadsMore.list.
+    assert_eq!(r.pointer("/ok/items/1/name"), Some(&json!("An")), "{r}");
+    assert_eq!(
+        r.pointer("/ok/items/1/email"),
+        Some(&json!("an@x.vn")),
+        "{r}"
+    );
+    assert_eq!(
+        r.pointer("/ok/items/0/currency"),
+        Some(&json!("VND")),
+        "{r}"
+    );
+    let listed = e.call(json!({"op":"leadsMore.list"}))?;
+    let full = listed
+        .pointer("/ok")
+        .and_then(Value::as_array)
+        .and_then(|v| v.iter().find(|x| x.get("id") == Some(&json!(a))))
+        .cloned()
+        .ok_or("lead a in leadsMore.list")?;
+    assert_eq!(r.pointer("/ok/items/1"), Some(&full), "{r}");
+    // 200 ids are fine, 201 are a domain error.
+    let two_hundred: Vec<i64> = (1..=200).collect();
+    let r = e.call(json!({"op":"leads.byIds","ids":two_hundred}))?;
+    assert_eq!(ids(&r, "/ok/items")?, vec![a, b, c], "{r}");
+    assert_eq!(
+        r.pointer("/ok/missing")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(197)
+    );
+    let too_many: Vec<i64> = (1..=201).collect();
+    let r = e.call(json!({"op":"leads.byIds","ids":too_many}))?;
+    assert_eq!(r, json!({"err":"leads.byIds: at most 200 ids"}), "{r}");
+    // Type errors are protocol errors.
+    assert_eq!(e.raw(json!({"op":"leads.byIds"}))?, Call::AppError(-100));
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":[1,"2"]}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":[-1]}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"leads.byIds","ids":5}))?,
+        Call::AppError(-100)
+    );
+    Ok(())
+}
+
+#[test]
+fn deals_page_cursor_filter_and_clamp() -> Res<()> {
+    let e = env("dealspage")?;
+    // Empty DB.
+    let r = e.call(json!({"op":"deals.page"}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"nextCursor":null}}), "{r}");
+    let a = e.lead("An", "", "")?;
+    let b = e.lead("Bình", "", "")?;
+    let mut of_a = Vec::new();
+    for i in 0..5 {
+        let d =
+            e.call(json!({"op":"deals.create","leadId":a,"title":format!("A{i}"),"stage":"New"}))?;
+        of_a.push(d.pointer("/ok/id").and_then(Value::as_i64).ok_or("id")?);
+        e.call(json!({"op":"deals.create","leadId":b,"title":format!("B{i}"),"stage":"New"}))?;
+    }
+    // Walk lead a two at a time until nextCursor is null.
+    let mut seen = Vec::new();
+    let mut cursor = Value::Null;
+    let mut pages = 0;
+    loop {
+        let r = e.call(json!({"op":"deals.page","leadId":a,"cursor":cursor,"limit":2}))?;
+        let got = ids(&r, "/ok/items")?;
+        assert!(got.len() <= 2, "{r}");
+        seen.extend(got.iter().copied());
+        pages += 1;
+        let next = r.pointer("/ok/nextCursor").cloned().ok_or("nextCursor")?;
+        if next.is_null() {
+            break;
+        }
+        assert_eq!(next, json!(got.last().copied()), "{r}");
+        cursor = next;
+        assert!(pages < 10, "cursor never ends");
+    }
+    assert_eq!(seen, of_a);
+    assert_eq!(pages, 3);
+    // An exactly full last page answers nextCursor null (no empty extra page).
+    let r = e.call(json!({"op":"deals.page","leadId":a,"limit":5}))?;
+    assert_eq!(ids(&r, "/ok/items")?, of_a, "{r}");
+    assert_eq!(r.pointer("/ok/nextCursor"), Some(&Value::Null), "{r}");
+    // Past the last id: empty page.
+    let last = of_a.last().copied().ok_or("last")?;
+    let r = e.call(json!({"op":"deals.page","leadId":a,"cursor":last}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"nextCursor":null}}), "{r}");
+    // No filter: every deal, default page size 50.
+    let r = e.call(json!({"op":"deals.page"}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 10, "{r}");
+    assert_eq!(r.pointer("/ok/items/0/title"), Some(&json!("A0")), "{r}");
+    // limit 0 is clamped to 1, a huge limit to 200.
+    let r = e.call(json!({"op":"deals.page","limit":0}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 1, "{r}");
+    assert!(
+        r.pointer("/ok/nextCursor").is_some_and(Value::is_i64),
+        "{r}"
+    );
+    e.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250) \
+         INSERT INTO deals (lead_id, title, value, stage, created_at) \
+         SELECT {b}, 'bulk', 1, 'New', '2026-12-11T00:00:00+00:00' FROM n;"
+    ))?;
+    let r = e.call(json!({"op":"deals.page","limit":100000}))?;
+    assert_eq!(ids(&r, "/ok/items")?.len(), 200, "{r}");
+    assert!(
+        r.pointer("/ok/nextCursor").is_some_and(Value::is_i64),
+        "{r}"
+    );
+    // Type errors are protocol errors.
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","cursor":"x"}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","limit":-1}))?,
+        Call::AppError(-100)
+    );
+    assert_eq!(
+        e.raw(json!({"op":"deals.page","leadId":"1"}))?,
+        Call::AppError(-100)
+    );
+    // deals.list keeps its bare-array shape.
+    let l = e.call(json!({"op":"deals.list","limit":1}))?;
+    assert!(l.pointer("/ok").is_some_and(Value::is_array), "{l}");
+    Ok(())
+}
+
+#[test]
+fn dashboard_summary_counts_and_sums() -> Res<()> {
+    let e = env("dashboard")?;
+    // Empty DB.
+    let r = e.call(json!({"op":"dashboard.summary"}))?;
+    assert_eq!(
+        r,
+        json!({"ok":{"leads":{"byStatus":[],"total":0},
+                     "deals":{"byStage":[],"total":0,"amountSum":0.0}}}),
+        "{r}"
+    );
+    let a = e.lead("An", "", "")?;
+    let b = e.lead("Bình", "", "")?;
+    e.lead("Chi", "", "")?;
+    e.sql(&format!(
+        "UPDATE leads SET status = 'Won' WHERE id = {a}; UPDATE leads SET status = 'Lost' WHERE id = {b};"
+    ))?;
+    for (lead, stage, value) in [(a, "New", 100.0), (a, "Won", 250.5), (b, "New", 50.0)] {
+        e.call(json!({"op":"deals.create","leadId":lead,"title":"T","stage":stage,"value":value}))?;
+    }
+    let r = e.call(json!({"op":"dashboard.summary"}))?;
+    let other = e
+        .call(json!({"op":"leadsMore.list"}))?
+        .pointer("/ok")
+        .and_then(Value::as_array)
+        .and_then(|v| v.iter().find(|x| x.get("name") == Some(&json!("Chi"))))
+        .and_then(|x| x.get("status").and_then(Value::as_str).map(str::to_owned))
+        .ok_or("default status")?;
+    let mut by_status = vec![("Lost".to_owned(), 1), ("Won".to_owned(), 1), (other, 1)];
+    by_status.sort();
+    let want: Vec<Value> = by_status
+        .iter()
+        .map(|(s, n)| json!({"status": s, "count": n}))
+        .collect();
+    assert_eq!(r.pointer("/ok/leads/byStatus"), Some(&json!(want)), "{r}");
+    assert_eq!(r.pointer("/ok/leads/total"), Some(&json!(3)), "{r}");
+    assert_eq!(
+        r.pointer("/ok/deals"),
+        Some(
+            &json!({"byStage":[{"stage":"New","count":2,"amountSum":150.0},
+                                {"stage":"Won","count":1,"amountSum":250.5}],
+                     "total":3,"amountSum":400.5})
+        ),
+        "{r}"
+    );
+    Ok(())
+}
+
 #[test]
 fn worker_image_contains_every_crm_op() -> Res<()> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
@@ -931,6 +1130,9 @@ fn worker_image_contains_every_crm_op() -> Res<()> {
         "deals.create",
         "deals.updateStage",
         "deals.delete",
+        "deals.page",
+        "leads.byIds",
+        "dashboard.summary",
         "categories.list",
         "categories.leads",
         "categories.forLead",

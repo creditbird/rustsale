@@ -158,6 +158,9 @@ or `{"err":"<v3 message>"}`; wrong types are `-100`.
 | `leadsMore.outreachPage` | `channel?` (zalo\|email\|whatsapp), `segmentation?`, `categoryId?`, `filterTemplateId?`, `search?`, `filterVerifiedZalo?`, `filterUnreached?`, `filterMobileOnly?`, `cursor?`, `limit?` | `{total, items:[Lead], next_cursor}` |
 | `leadsMore.outreachIds` | the same filters, `excludedLeadIds?`, `beforeId?`, `limit?` | `[id]` newest first |
 | `deals.list` / `deals.create` / `deals.updateStage` / `deals.delete` | `afterId?,limit?` / `leadId,title,value?,stage,currency?` / `id,stage` / `id` | `[Deal]` / `Deal` / `true` / `true` (a missing deal is not an error) |
+| `leads.byIds` (#216) | `ids[]` (≤200 non-negative ints) | `{items:[Lead], missing:[id]}`; items and missing follow request order, a repeated id appears once; >200 ids: `leads.byIds: at most 200 ids` |
+| `deals.page` (#216) | `leadId?`, `cursor?` (last id seen), `limit?` (50, clamped 1..=200) | `{items:[Deal] by id, nextCursor:id\|null}`; `null` means the last page |
+| `dashboard.summary` (#216) | none | `{leads:{byStatus:[{status,count}],total}, deals:{byStage:[{stage,count,amountSum}],total,amountSum}}`; sorted by name; `amountSum` adds `value` across all currencies |
 | `categories.list` / `categories.create` / `categories.delete` | `afterId?,limit?` / `name` / `id` | `[{id,name}]` / id / `true` |
 | `categories.forLead` / `categories.leads` | `leadId` / `categoryId,afterId?,limit?` | `[{id,name}]` by `lower(name)` / `[Lead]` |
 | `categories.addLeads` / `categories.removeLeads` | `leadIds[]`, `categoryId` | `true` (idempotent, one statement) |
@@ -178,3 +181,7 @@ Assumptions and deviations (flagged in the PR):
 7. History-based segmentations (`never_sent`, `last_failed`, `template_success`) read `outreach_history`
    (zalo) and `email_outreach_history` (email); WhatsApp accepts only `all`.
 
+8. Batch reads for the screens (#216, ARCHITECTURE.md §3a: one call per screen or page, never one per
+   row). `deals.page` is a new op so `deals.list` keeps its bare-array reply (used by `crmWorker.ts`
+   and golden `crm_ops_01`). Each of the three answers from one SQL statement that builds the whole
+   reply; `dashboard.summary` does not split `amountSum` by currency.
