@@ -23,7 +23,8 @@ IMG="rustsale-deb-build:$TAG"
 
 # A clean copy of the committed files (HEAD; the container writes native/.nsh and target/ into it), a copy of nsh's home,
 # and a cache volume for cargo's registry and the build output (one per distro, never shared between distros).
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
+trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
 git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 [[ -f "$REPO/.env" ]] && cp "$REPO/.env" "$WORK/src/.env"
