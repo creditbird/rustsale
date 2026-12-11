@@ -5,7 +5,8 @@ import { ConversationActions, ConversationNetwork, Conversations } from "../stor
 import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
-import { startCore, type Page } from "../stores/core";
+import { coreDataDir, startCore, type Page } from "../stores/core";
+import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import { pager } from "../stores/paged";
 import {
   canFilterConversationChannels,
@@ -522,22 +523,24 @@ export function ConversationScreen() {
       return;
     }
     try {
-      await ConversationNetwork.openAttachmentFile(localPath);
+      await openAttachmentFile(localPath, await coreDataDir());
     } catch (e) {
       report(e);
     }
   };
 
-  const saveAttachmentById = async (attachmentId: number | null) => {
+  const saveAttachmentById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
     if (!attachmentId || attachmentId <= 0) {
       notify("Tệp này chưa có mã đính kèm để lưu về máy.", "warning");
       return;
     }
     try {
-      const res = (await ConversationNetwork.saveAttachmentAs(attachmentId)) as { savedPath?: string | null } | null;
-      if (res?.savedPath) {
-        notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
-      }
+      const downloaded = (await ConversationNetwork.downloadAttachment(attachmentId)) as DownloadedAttachment | null;
+      // `downloadAttachment` không trả `localPath` (native giấu đi); lấy từ tệp đang hiển thị hoặc ảnh đã resolve.
+      const knownPath = knownLocalPath ?? resolvedMedia()[attachmentId]?.localPath ?? null;
+      const source: DownloadedAttachment = { ...(downloaded ?? {}), localPath: downloaded?.localPath ?? knownPath ?? undefined };
+      const res = await saveAttachmentAs(attachmentId, source, await coreDataDir());
+      notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
     } catch (e) {
       const f = report(e, {
         say: { not_found: "Tệp này chưa có bản cục bộ để lưu về máy (chỉ có đường dẫn từ xa)." },
@@ -1149,7 +1152,7 @@ export function ConversationScreen() {
                       onRetryAttachmentMedia={retryAttachmentMedia}
                       onOpenGallery={openGallery}
                       onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
-                      onSaveAttachment={(att) => { void saveAttachmentById(att.id); }}
+                      onSaveAttachment={(att) => { void saveAttachmentById(att.id, att.localPath); }}
                       onReply={(m) => {
                         replyingTo.set(m);
                         emojiPickerOpen.set(false);
@@ -1265,7 +1268,7 @@ export function ConversationScreen() {
         activeIndex={galleryIndex}
         onChangeIndex={(idx) => galleryIndex.set(idx)}
         onClose={() => galleryOpen.set(false)}
-        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId); }}
+        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
         onOpenImageFile={(img) => { void openAttachmentFileById(img.attachmentId, img.localPath); }}
       />
       <ForwardConversationDialog
