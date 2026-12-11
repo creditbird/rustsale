@@ -7,6 +7,7 @@ import {
   exportCsv,
   exportsDir,
   GapError,
+  isRunnableName,
   openAttachmentFile,
   openCommand,
   resolveContainedFile,
@@ -48,6 +49,30 @@ test("a spool file with spaces and quotes is opened as one argv entry", async ()
   expect(sys.runs[0].program).toBe("xdg-open");
   expect(sys.runs[0].args).toEqual([path]);
   expect(sys.runs[0].timeoutMs).toBe(15000);
+});
+
+test("a spool file with a runnable extension is never handed to the system, on any platform", async () => {
+  for (const platform of ["windows", "macos", "linux"]) {
+    for (const name of ["setup.exe", "a.LNK", "x.bat", "y.cmd", "z.js", "t.sh", "m.command", "r.ps1", "evil.exe. ", "evil.exe..."]) {
+      const sys = fakeSystem(platform);
+      const path = `${SPOOL}/${name}`;
+      putFile(sys, path);
+      expect(await codeOfFailure(openAttachmentFile(path, DATA, sys.deps))).toBe("invalid_request");
+      expect(sys.runs.length).toBe(0);
+    }
+  }
+});
+
+test("the names the core really writes (stage-<hex>.dat) and ordinary documents still open", async () => {
+  expect(isRunnableName(`${SPOOL}/stage-00ff00ff00ff00ff00ff00ff00ff00ff.dat`)).toBe(false);
+  for (const name of ["bao gia.pdf", "anh.png", "ghi chu.txt", "exe", ".exe-notes", "archive.zip"]) {
+    expect(isRunnableName(`${SPOOL}/${name}`)).toBe(false);
+  }
+  const sys = fakeSystem("windows");
+  const path = `${SPOOL}/stage-00ff00ff00ff00ff00ff00ff00ff00ff.dat`;
+  putFile(sys, path);
+  expect((await openAttachmentFile(path, DATA, sys.deps)).opened).toBe(true);
+  expect(sys.runs[0].program).toBe("explorer.exe");
 });
 
 test("a path with .. is rejected and nothing is run", async () => {

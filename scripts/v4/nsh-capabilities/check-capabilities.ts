@@ -1,0 +1,238 @@
+#!/usr/bin/env bun
+// RS-V4 #185 (Ishar B1): `app/nsh.json` has a `capabilities` block, so NSH denies everything it does not list.
+// `nsh test` opens the app with stubbed modules and never meets that check, so this guard reads the manifest and
+// the app's source and fails when:
+//   - the code uses an API (Clipboard, Notifications, Application, fetch, fs/promises, process, ...) with no grant;
+//   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
+//     without `schemes: ["https"]`), or names a host nothing in the app uses;
+//   - a grant is not used by any code (a narrow grant is the point of the block).
+// It prints file:line and the rule, never the matching text.
+//
+// Usage: bun scripts/v4/nsh-capabilities/check-capabilities.ts [<app dir>]
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+
+export interface Problem {
+  /** Where the use is, or `nsh.json` for a grant problem. */
+  where: string;
+  rule: string;
+}
+
+export interface Usage {
+  /** The capability key it needs (`clipboard`, `network`, `fs`, ...). */
+  need: string;
+  file: string;
+  line: number;
+  /** Only for `network`: the host a literal names. */
+  host?: string;
+  /** Only for `process`: the program a literal runs. */
+  program?: string;
+}
+
+/** Remote images the core hands to `<Image>` (thumbnail, remote url, Zalo sticker): no literal names them in code. */
+export const REMOTE_IMAGE_HOSTS: readonly string[] = ["*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"];
+
+/** The host of the license client comes from the build-time config (`https://<ref>.supabase.co`), not from a literal. */
+export const BUILD_CONFIG_HOST = "*.supabase.co";
+
+const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
+const SOURCE = /\.(ts|tsx)$/u;
+/** Tests, the generated module, and the test helpers that stand in for the runtime. */
+const EXEMPT = /(\.test\.(ts|tsx)|\.generated\.ts|(^|\/)(testing|gapFakes)\.ts)$/u;
+const PLACEHOLDER_HOSTS = new Set(["example.com", "www.example.com", "localhost"]);
+
+/** Block comments keep their line count; line comments are cut (not the `//` of a URL). */
+function stripComments(text: string): string[] {
+  const noBlocks = text.replace(/\/\*[\s\S]*?\*\//gu, (m) => m.replace(/[^\n]/gu, ""));
+  return noBlocks.split("\n").map((l) => l.replace(/(^|[^:"'`])\/\/.*$/u, "$1"));
+}
+
+function* walk(dir: string, rel = ""): Generator<string> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = rel === "" ? entry.name : `${rel}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) yield* walk(join(dir, entry.name), path);
+    } else if (SOURCE.test(entry.name) && !EXEMPT.test(path)) {
+      yield path;
+    }
+  }
+}
+
+interface Rule {
+  need: string;
+  re: RegExp;
+}
+
+/** One line of code that needs one capability. `fs` and `process` are found by their import, the rest by the call. */
+const RULES: Rule[] = [
+  { need: "clipboard", re: /\bClipboard\s*\./u },
+  { need: "notifications", re: /\bNotifications\s*\./u },
+  { need: "application", re: /\b(Application|Tray|GlobalShortcut)\s*\.|\bMenu\s*\.\s*setApplicationMenu\b/u },
+  { need: "windows", re: /\bWindow\s*\.\s*open\b|<Window\b/u },
+  { need: "openUrl", re: /\bopenUrl\s*\(/u },
+  { need: "picker", re: /\b(Picker|Photos)\s*\./u },
+  { need: "share", re: /\bShare\s*\./u },
+  { need: "speech", re: /\bSpeech\s*\./u },
+  { need: "audio", re: /\bAudioPlayer\b|\bSound\s*\./u },
+  { need: "host", re: /(^|[^.\w])host\s*\.\s*(call|post|on|available)\s*\(/u },
+  { need: "network", re: /(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b|\bnet\s*\.\s*connect\b/u },
+  { need: "fs", re: /from\s+["'](node:)?fs(\/promises)?["']/u },
+  { need: "process", re: /from\s+["'](node:)?process["']/u },
+];
+
+const HOST_LITERAL = /https?:\/\/([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})/gu;
+const HOST_CONSTANT = /_HOST\s*=\s*"([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"/gu;
+const PROGRAM_LITERAL = /\bprogram:\s*"([^"]+)"/gu;
+
+/** Everything in the app's non-test code that needs a capability. */
+export function usages(appDir: string): Usage[] {
+  const found: Usage[] = [];
+  for (const file of walk(appDir)) {
+    const lines = stripComments(readFileSync(join(appDir, file), "utf8"));
+    lines.forEach((text, i) => {
+      const line = i + 1;
+      for (const { need, re } of RULES) if (re.test(text)) found.push({ need, file, line });
+      for (const m of text.matchAll(HOST_LITERAL)) {
+        const host = (m[1] ?? "").toLowerCase();
+        if (!PLACEHOLDER_HOSTS.has(host)) found.push({ need: "network", file, line, host });
+      }
+      for (const m of text.matchAll(HOST_CONSTANT)) found.push({ need: "network", file, line, host: (m[1] ?? "").toLowerCase() });
+      for (const m of text.matchAll(PROGRAM_LITERAL)) found.push({ need: "process", file, line, program: m[1] });
+      if (/\.\/buildConfig\.generated/u.test(text)) found.push({ need: "network", file, line, host: BUILD_CONFIG_HOST });
+    });
+  }
+  return found;
+}
+
+interface Manifest {
+  capabilities?: Record<string, unknown>;
+}
+
+interface HttpRule {
+  host?: unknown;
+  methods?: unknown;
+  schemes?: unknown;
+}
+
+/** Whether a grant pattern (`*`, `*.x.y`, exact) covers `host` (a pattern in `host` is covered by the same pattern). */
+export function covers(pattern: string, host: string): boolean {
+  const p = pattern.toLowerCase();
+  const h = host.toLowerCase();
+  if (p === "*") return true;
+  if (p.startsWith("*.")) return h === p || h.endsWith(p.slice(1));
+  return p === h;
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** Compares the manifest with what the code uses. An empty list means the grants are enough, and no wider than the code. */
+export function check(manifest: Manifest, used: Usage[], remoteImageHosts: readonly string[] = REMOTE_IMAGE_HOSTS): Problem[] {
+  const problems: Problem[] = [];
+  const caps = manifest.capabilities;
+  if (caps === undefined || caps === null || typeof caps !== "object") {
+    // Without the block NSH allows everything; the guard is for the block the PR added.
+    return [{ where: "nsh.json", rule: "has no `capabilities` block (the guard checks the grants of the block)" }];
+  }
+  const at = (u: Usage) => `${u.file}:${u.line}`;
+  const has = (key: string) => caps[key] !== undefined && caps[key] !== false && caps[key] !== null;
+
+  // 1. Every use is granted.
+  const missing = new Set<string>();
+  for (const u of used) {
+    if (u.need === "network") continue; // hosts are checked below, one by one
+    if (u.need === "process" && u.program !== undefined) continue; // programs are checked below
+    if (!has(u.need)) {
+      const key = `${u.need}|${u.file}`;
+      if (!missing.has(key)) {
+        missing.add(key);
+        problems.push({ where: at(u), rule: `uses an API that needs \`capabilities.${u.need}\`, which nsh.json does not grant` });
+      }
+    }
+  }
+
+  // 2. Network: only https hosts, listed one by one, each used.
+  const network = (caps.network ?? {}) as { hosts?: unknown; http?: unknown; sockets?: unknown };
+  const rules = (Array.isArray(network.http) ? network.http : []) as HttpRule[];
+  const patterns: string[] = [];
+  if (strings(network.hosts).length > 0) {
+    problems.push({ where: "nsh.json", rule: "`network.hosts` allows any scheme and method; list hosts in `network.http` with `schemes: [\"https\"]`" });
+  }
+  if (strings(network.sockets).length > 0) {
+    problems.push({ where: "nsh.json", rule: "`network.sockets` grants raw TCP; the app uses none" });
+  }
+  for (const r of rules) {
+    const host = typeof r.host === "string" ? r.host : "";
+    if (host === "" || host === "*") {
+      problems.push({ where: "nsh.json", rule: "a `network.http` rule has no host or the host `*`" });
+      continue;
+    }
+    patterns.push(host);
+    const schemes = strings(r.schemes);
+    if (schemes.length !== 1 || schemes[0] !== "https") {
+      problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`schemes: ["https"]\`` });
+    }
+  }
+  const hostUses = used.filter((u) => u.need === "network" && u.host !== undefined);
+  const needsNetwork = used.some((u) => u.need === "network");
+  if (needsNetwork && patterns.length === 0) {
+    problems.push({ where: "nsh.json", rule: "the app uses the network but `network.http` lists no host" });
+  }
+  for (const u of hostUses) {
+    if (!patterns.some((p) => covers(p, u.host as string))) {
+      problems.push({ where: at(u), rule: `reaches host ${u.host}, which \`network.http\` does not grant` });
+    }
+  }
+  const reached = [...hostUses.map((u) => u.host as string), ...remoteImageHosts];
+  for (const p of patterns) {
+    if (!reached.some((h) => covers(p, h))) {
+      problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${p}, which no code reaches (grants must stay narrow)` });
+    }
+  }
+  for (const h of needsNetwork ? remoteImageHosts : []) {
+    if (!patterns.some((p) => covers(p, h))) {
+      problems.push({ where: "nsh.json", rule: `remote image host ${h} is not in \`network.http\`` });
+    }
+  }
+  if (!needsNetwork && has("network")) problems.push({ where: "nsh.json", rule: "grants `network` but no code uses it" });
+
+  // 3. Process: every program the code runs is granted, and every grant is run.
+  const proc = (caps.process ?? {}) as { execute?: unknown; env?: unknown; exit?: unknown };
+  const execute = strings(proc.execute);
+  const programs = used.filter((u) => u.need === "process" && u.program !== undefined);
+  for (const u of programs) {
+    if (!execute.includes(u.program as string)) {
+      problems.push({ where: at(u), rule: `runs ${u.program}, which \`process.execute\` does not list` });
+    }
+  }
+  for (const e of execute) {
+    if (!programs.some((u) => u.program === e)) {
+      problems.push({ where: "nsh.json", rule: `\`process.execute\` lists ${e}, which no code runs` });
+    }
+  }
+  if (strings(proc.env).length > 0 || proc.exit === true) {
+    problems.push({ where: "nsh.json", rule: "`process.env` / `process.exit` are granted; the app needs neither" });
+  }
+
+  // 4. Every boolean or object grant is used by something (fs is checked by its import; windows etc. by their call).
+  for (const key of Object.keys(caps)) {
+    if (!has(key)) continue;
+    if (!used.some((u) => u.need === key)) {
+      problems.push({ where: "nsh.json", rule: `grants \`${key}\`, which no code uses` });
+    }
+  }
+  return problems;
+}
+
+if (import.meta.main) {
+  const appDir = resolve(process.argv[2] ?? join(import.meta.dir, "..", "..", "..", "app"));
+  const manifest = JSON.parse(readFileSync(join(appDir, "nsh.json"), "utf8")) as Manifest;
+  const problems = check(manifest, usages(appDir));
+  if (problems.length === 0) {
+    console.log(`ok: app/nsh.json grants match the APIs the app uses (${relative(process.cwd(), appDir) || "."})`);
+  } else {
+    for (const p of problems) console.error(`${p.where}: ${p.rule}`);
+    process.exit(1);
+  }
+}

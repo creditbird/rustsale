@@ -18,6 +18,82 @@
     }
   },
   "capabilities": {
+    "network": {
+      "http": [
+        {
+          "host": "*.supabase.co",
+          "schemes": [
+            "https"
+          ]
+        },
+        {
+          "host": "graph.facebook.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "download.geonames.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "img.vietqr.io",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zdn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zadn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbcdn.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbsbx.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        }
+      ]
+    },
+    "clipboard": true,
+    "notifications": true,
+    "application": true,
     "fs": {
       "read": [
         "${homeDir}/.local/share/rustsale-v4/attachments-spool",

@@ -36,11 +36,16 @@ error before it is logged or shown (N2).
 ## Capability finding (important)
 
 NSH capability grants are **all-or-nothing**: once `nsh.json` has a `capabilities` block, the app may
-do only what the block lists. Adding a network grant for `graph.facebook.com` would therefore deny
-file access, clipboard, process, `openUrl` and every other host the app uses today (the license
-client already calls `fetch`). So `app/nsh.json` is unchanged and the allowlist is in `netGuard.ts`.
-Whether per-host grants can be added piecemeal is **not verified**; if NSH offers it, move the
-allowlist into `nsh.json` and keep `netGuard` as the second layer.
+do only what the block lists. `app/nsh.json` has one since #185 (file, process, clipboard, notification,
+autostart), so **every API the app calls needs its grant there**, including the hosts `fetch` and
+`<Image>` reach (`network.http`, https only, one rule per host). `netGuard.ts` stays as the second layer:
+the grant says which hosts the app may reach at all, the guard says which host each call may reach.
+`nsh test` opens the app with stubbed modules and never meets the grant check, so
+`scripts/v4/nsh-capabilities/check-capabilities.ts` (bun test, CI job `buildcfg`) reads the manifest
+and the app's source and fails on a use without a grant, a grant nothing uses, or a wider network
+grant than needed. `nsh/updater` needs no grant (the docs say its source is fixed in `nsh.json`).
+The license client's host is the build-time Supabase URL, so the grant is `*.supabase.co`; a custom
+domain for Supabase needs its own rule.
 
 ## Tests
 

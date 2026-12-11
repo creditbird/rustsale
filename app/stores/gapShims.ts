@@ -198,6 +198,22 @@ export function openCommand(platform: string, path: string): { program: string; 
   return { program: "xdg-open", args: [path] };
 }
 
+/**
+ * Extensions the system runs, or lets a script engine run, when it "opens" the file. The core names every spool file
+ * `stage-<hex>.dat`, so none is expected; this is the second line if a name with the sender's extension ever lands there.
+ */
+const RUNNABLE_EXTENSIONS = new Set([
+  "exe", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "lnk", "url", "ps1", "psm1", "vbs", "vbe", "js", "jse",
+  "wsf", "wsh", "hta", "jar", "cpl", "reg", "sh", "command", "app", "scpt", "desktop", "appimage",
+]);
+
+/** Whether the file name ends in a runnable extension (trailing dots and spaces are ignored: Windows drops them). */
+export function isRunnableName(path: string): boolean {
+  const base = (path.split(/[/\\]/).pop() ?? "").replace(/[. ]+$/u, "").toLowerCase();
+  const dot = base.lastIndexOf(".");
+  return dot >= 0 && RUNNABLE_EXTENSIONS.has(base.slice(dot + 1));
+}
+
 /** Opens a spool file in the system's viewer; resolves `{ opened, localPath }` like the native function did. */
 export async function openAttachmentFile(
   localPath: string,
@@ -205,6 +221,9 @@ export async function openAttachmentFile(
   deps: GapDeps = realDeps(),
 ): Promise<{ opened: true; localPath: string }> {
   const canonical = await resolveContainedFile(localPath, spoolDir(dataDir), deps.fs);
+  if (isRunnableName(canonical)) {
+    throw new GapError("invalid_request", "this kind of file is not opened from the attachment spool");
+  }
   const { program, args } = openCommand(deps.platform, canonical);
   try {
     const result = await deps.run(program, args, { timeoutMs: 15_000 });
