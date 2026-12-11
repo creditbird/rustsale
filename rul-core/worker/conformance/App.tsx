@@ -1,7 +1,7 @@
-// RS v4 #157 spike: a pure-TSX app (no "rust" in nsh.json) that drives `rustsale-rul-worker`
+// RS-V4 #157: worker conformance app, a pure-TSX app (no "rust" in nsh.json) that drives `rustsale-rul-worker`
 // over NDJSON stdio. Each button runs one scenario and shows its JSON report.
 import { mount, signal, Text, View } from "nsh";
-import { bench, concurrent, crash, limits, malformed, smoke } from "./scenarios";
+import { concurrent, crash, limits, malformed, smoke } from "./scenarios";
 import { RulWorker } from "./worker";
 
 function App() {
@@ -30,7 +30,6 @@ function App() {
     ["Malformed", () => malformed(w, strays)],
     ["Crash", () => crash(w)],
     ["Limits", () => limits(w, strays)],
-    ["Bench", () => bench(w)],
   ];
 
   return (

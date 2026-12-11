@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# RS v4 #157: build the Rul worker (no cargo) and run the pure-TSX spike app's `nsh check` and
+# RS-V4 #157: build the Rul worker (no cargo) and run the worker conformance app's `nsh check` and
 # `nsh test` on the TUI development host (headless NSH has no `process`), timing each step.
 #   ./test.sh            -> build + check + test (the default tests: Worker, Lifecycle)
 #   ./test.sh --lifecycle -> also run lifecycle.sh (normal exit + SIGKILL of the app)
-# Manual extras (not in the default run): ../manual-tests (Bench.test.ts, Hold.test.ts).
+# ../hold (Hold.test.ts) is used only by lifecycle.sh and is not in the default run.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../../.." && pwd)

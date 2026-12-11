@@ -1,4 +1,4 @@
-// Used only by ../lifecycle.sh (crash case): opens the spike app, prints the worker pid
+// Used only by ../conformance/lifecycle.sh (crash case): opens the conformance app, prints the worker pid
 // and keeps the app open until the script SIGKILLs the app's process.
 import { expect, open, test } from "nsh/test";
 

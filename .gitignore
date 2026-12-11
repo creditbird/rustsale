@@ -64,7 +64,7 @@ anvien-launcher/logs/
 /native/.nsh/
 /.nsh-target/
 /bench/.nsh/
-/spikes/*/*/.nsh/
+/rul-core/worker/*/.nsh/
 
 # Linux packages built by packaging/linux/build.sh
 /dist/

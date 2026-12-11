@@ -1,11 +1,6 @@
-// Scenarios the spike app runs against the real worker. Each returns a JSON-able report;
+// Scenarios the conformance app runs against the real worker. Each returns a JSON-able report;
 // the tests press the matching button and assert on it.
 import { MAX_REQUEST_BYTES, RulWorker, WorkerError } from "./worker";
-
-const now: () => number =
-  typeof performance !== "undefined" && typeof performance.now === "function"
-    ? () => performance.now()
-    : () => Date.now();
 
 type Report = Record<string, unknown>;
 
@@ -14,7 +9,7 @@ function errCode(e: unknown): unknown {
 }
 
 async function openDb(w: RulWorker): Promise<number> {
-  const r = await w.call<{ h: number }>("db.open", { path: "spike.db", mode: "rw" });
+  const r = await w.call<{ h: number }>("db.open", { path: "conformance.db", mode: "rw" });
   return r.h;
 }
 
@@ -154,41 +149,4 @@ async function writeRetry(w: RulWorker, text: string): Promise<void> {
       await new Promise((res) => setTimeout(res, 5));
     }
   }
-}
-
-function pct(sorted: number[], p: number): number {
-  const i = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
-  return Math.round(sorted[Math.max(0, i)] * 1000) / 1000;
-}
-
-/** leads.page latency at N requests in flight (one worker; the worker runs them in order). */
-export async function bench(w: RulWorker, samples = 400): Promise<Report> {
-  const h = await openDb(w);
-  await seed(w, h, 400);
-  for (let i = 0; i < 50; i++) await w.call("leads.page", { h, ...PAGE });
-  const rows: Report[] = [];
-  for (const conc of [1, 4, 8, 16]) {
-    const lat: number[] = [];
-    let issued = 0;
-    const t0 = now();
-    const lane = async () => {
-      while (issued < samples) {
-        issued++;
-        const s = now();
-        await w.call("leads.page", { h, ...PAGE });
-        lat.push(now() - s);
-      }
-    };
-    await Promise.all(Array.from({ length: conc }, lane));
-    const wall = now() - t0;
-    lat.sort((a, b) => a - b);
-    rows.push({
-      conc,
-      n: lat.length,
-      p50: pct(lat, 50),
-      p99: pct(lat, 99),
-      rps: Math.round((lat.length / wall) * 1000),
-    });
-  }
-  return { clock: typeof performance !== "undefined" ? "performance.now" : "Date.now", rows };
 }

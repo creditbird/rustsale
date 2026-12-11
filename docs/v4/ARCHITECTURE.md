@@ -67,10 +67,11 @@
 - **Phase 3 (Closed-Protocol FFI Driver + Remove `crates/rustsale-core` + Cross-OS Packaging):**
   - Wrap `whatsapp-rust`, `calamine`, `image`, `keyring` behind a thin C-ABI driver; remove legacy `crates/rustsale-core` (`138.7k` LOC); bundle OpenSSL 3 DLLs/dylibs for Windows & macOS releases.
 
-## 4. Phase 2 boundary: pure-TSX app + Rul stdio worker (DRAFT, spike #157)
+## 4. Phase 2 boundary: pure-TSX app + Rul stdio worker (spike #157)
 
-Status: proposal backed by spike #157 ([results](spike-157-results.md)). It is not merged
-into Phase 1.
+Status: decided for Phase 2 (plan: [phase2-tsx-migration-plan.md](phase2-tsx-migration-plan.md)), backed by
+spike #157 ([results](spike-157-results.md)). The worker and its protocol land with PR #161; the app's
+pooled client is P2-1 (#166).
 
 ```text
 +------------------------------------------------------------------+
