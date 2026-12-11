@@ -72,8 +72,11 @@ functions. Then, in one PR: (1) add `app (rul + nsh only)` to the branch protect
 `nsh test` step from `nsh-v3-gates.yml` and keep `core` only while `rustsale-core` has users, (3) drop `nsh` from `summary.needs`.
 This PR does none of that.
 
-### Not verified here
+### Verified on CI (run 48713543000, ubuntu-24.04)
 
-Whether `nsh test --target tui` runs on a GitHub runner without a display. The spike ran it on a dev host. If it needs
-`xvfb-run`, add it to the `nsh test` step; the first CI run of this PR answers it. The job's `libgtk-4-dev` etc. are kept from the
-v3 job because the TUI host links them; remove the ones the run shows unnecessary.
+- `worker` job 10 s: 4 platforms built, `SHA256SUMS` OK, manifest OK, ping smoke OK. The linux-x86_64 sha256 (334735ae…7004) equals the local build, so the build is reproducible.
+- `app` job 54 s total (about 5 s for `nsh check` + `nsh test --target tui`: 6 passed, 0 failed). No `xvfb` was needed. No cargo, no `native/`.
+
+### Not verified
+
+The Rust-free job on the real `app/` (it still has `"rust"`; the job ran the spike app). `libgtk-4-dev` etc. may be removable from the `app` job; try after the cutover.
