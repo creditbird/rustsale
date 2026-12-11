@@ -67,3 +67,5 @@ To avoid recompiling the same crates across worktrees while queuing on `heavy-jo
   scripts/v4/cargo-env.sh --print           # inspect resolved variables
   ```
 - Inspect cache stats anytime with `SCCACHE_DIR=/home/arch/Project/test/.sccache-rustsale-v4 sccache --show-stats`.
+
+<!-- path-filter verification PR (#156) -->
