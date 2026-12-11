@@ -152,6 +152,11 @@ export function sanitizeFileName(fileName: string | null | undefined, attachment
   return cleaned;
 }
 
+/** nsh's typings give `path.relative` the type `unknown` (a native value without a signature), so it is checked before it is called. */
+function isRelativeFn(value: unknown): value is (from: string, to: string) => string {
+  return typeof value === "function";
+}
+
 /**
  * Checks that `candidate` is a regular file strictly inside `root` and returns it. Rejects an empty path, a NUL, a
  * relative path, a `..` segment, a path outside `root`, a symlink anywhere between `root` and the file, a directory.
@@ -168,6 +173,7 @@ export async function resolveContainedFile(candidate: string, root: string, fs: 
   }
   const target = normalize(candidate);
   const base = normalize(root);
+  if (!isRelativeFn(relative)) throw new GapError("unavailable", "the runtime has no path.relative");
   const rel = relative(base, target);
   // `path` has no `sep` export in nsh 0.8.x (it is `undefined`), so both separators are named here.
   if (rel === "" || rel === ".." || /^\.\.[/\\]/.test(rel) || isAbsolute(rel)) {

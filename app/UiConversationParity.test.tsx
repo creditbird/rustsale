@@ -5,7 +5,7 @@
 // 4. Full v2 message & thread interactions (reply, react, copy, forward, recall, group members, Zalo sync, delete)
 import { expect, open, test } from "nsh/test";
 import { Demo, Host } from "rustsale/native";
-import { fakeSystem, gapModules, putFile, textOf } from "./gapFakes";
+import { fakeSystem, gapModules, putFile, textOf, type GapModules } from "./gapFakes";
 import { spoolDir } from "./stores/gapShims";
 import { bodyOf, isRecalledMessage, type TimelineMessage } from "./stores/format";
 import {
@@ -45,9 +45,7 @@ async function runningDataDir(): Promise<string> {
   return ((await Host.start(dir)) as { dataDir: string }).dataDir;
 }
 
-async function openStubbedConversation(
-  modules: Record<string, Record<string, unknown>>,
-) {
+async function openStubbedConversation(modules: GapModules) {
   await runningDataDir();
   const app = await open("./App.tsx", { modules });
   await app.setViewport(1280, 800);

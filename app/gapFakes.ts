@@ -4,7 +4,11 @@
  * which puts the same fake system in the place of the runtime modules the bundled app imports (a store's own state
  * is not shared between the test file and the app, so a setter cannot be used for this).
  */
+import type { OpenOptions } from "nsh/test";
 import type { GapDeps, GapFs, RunResult } from "./stores/gapShims";
+
+/** The `modules` option of `open`, as nsh types it (a stand-in is a function, a value or `null`). */
+export type GapModules = NonNullable<OpenOptions["modules"]>;
 
 /** One byte per character: enough for the ASCII test data. */
 export function bytesOf(text: string): Uint8Array {
@@ -126,7 +130,7 @@ function bytesFromJson(data: unknown): string | Uint8Array {
  * The `modules` option of `open` that makes the app's `fs/promises`, `process`, `Notifications` and `Application`
  * calls land on `sys`. Stand-ins answer JSON: a stat is plain booleans, a file is an array of bytes.
  */
-export function gapModules(sys: FakeSystem): Record<string, Record<string, unknown>> {
+export function gapModules(sys: FakeSystem): GapModules {
   return {
     "fs/promises": {
       "default.lstat": async (path: string) => {
