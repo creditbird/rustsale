@@ -14,6 +14,7 @@ pub mod ir;
 pub mod ops;
 pub mod plugin;
 pub mod rt;
+pub mod worker;
 
 /// Path of the generated module, relative to the repository root.
 pub const RLS_PATH: &str = "rul-core/src/conversations.rls";

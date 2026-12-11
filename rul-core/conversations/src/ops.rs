@@ -2824,10 +2824,10 @@ pub(crate) fn define_entry(
     rt: &Rt,
     io: Io,
     name: &str,
-    sym: &'static str,
+    sym: Option<&'static str>,
     field: &'static str,
     table: &[(&'static str, Fid)],
-) -> R<()> {
+) -> R<Fid> {
     let fid = m.declare(
         name,
         0,
@@ -2860,12 +2860,15 @@ pub(crate) fn define_entry(
         })?;
         f.call(io.finish, &[])
     })?;
-    m.c_export(CExport {
-        fid,
-        sym,
-        params: "buf_ro(0),buf_mut(1)",
-    });
-    Ok(())
+    // `None`: an internal entry (the stdio worker calls it; no C symbol).
+    if let Some(sym) = sym {
+        m.c_export(CExport {
+            fid,
+            sym,
+            params: "buf_ro(0),buf_mut(1)",
+        });
+    }
+    Ok(fid)
 }
 
 /// Builds the whole conversations module.
@@ -2879,19 +2882,42 @@ pub fn module() -> R<Module> {
     let io = define_io(&mut m, &rt)?;
     let hx = define_helpers(&mut m, &rt)?;
     let util = define_util_ops(&mut m, &rt, &hx)?;
-    define_entry(&mut m, &rt, io, "conv_util", SYM_UTIL, "op", &util)?;
-    let vx = define_values(&mut m, &rt)?;
-    let wa = define_whatsapp(&mut m, &rt, &hx, &vx)?;
-    let zalo = define_zalo(&mut m, &rt, &hx, &vx)?;
-    let messenger = define_messenger(&mut m, &rt, &hx)?;
+    define_entry(&mut m, &rt, io, "conv_util", Some(SYM_UTIL), "op", &util)?;
+    define_normalize(&mut m, &rt, io, &hx, Some(SYM_NORMALIZE))?;
+    Ok(m)
+}
+
+/// Shared helpers (`Hx`) for [`define_normalize`].
+///
+/// # Errors
+/// Builder errors.
+pub(crate) fn helpers(m: &mut Module, rt: &Rt) -> R<Hx> {
+    define_helpers(m, rt)
+}
+
+/// The three channel normalizers and their `conv_normalize` entry (dispatch on `channel`).
+/// `sym = None` keeps the entry internal (stdio worker).
+///
+/// # Errors
+/// Builder errors.
+pub(crate) fn define_normalize(
+    m: &mut Module,
+    rt: &Rt,
+    io: Io,
+    hx: &Hx,
+    sym: Option<&'static str>,
+) -> R<Fid> {
+    let vx = define_values(m, rt)?;
+    let wa = define_whatsapp(m, rt, hx, &vx)?;
+    let zalo = define_zalo(m, rt, hx, &vx)?;
+    let messenger = define_messenger(m, rt, hx)?;
     define_entry(
-        &mut m,
-        &rt,
+        m,
+        rt,
         io,
         "conv_normalize",
-        SYM_NORMALIZE,
+        sym,
         "channel",
         &[("whatsapp", wa), ("zalo", zalo), ("messenger", messenger)],
-    )?;
-    Ok(m)
+    )
 }
