@@ -1,9 +1,7 @@
-//! Small utilities: the kept greeting command, the license hardware id, build-time Supabase config
-//! and image saving.
+//! Small utilities: the license hardware id and build-time Supabase config.
 
 use crate::config::SupabaseConfig;
 use crate::error::CoreApiError;
-use crate::runtime::on_core;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use rustsale_core::commands;
@@ -24,11 +22,6 @@ pub struct Util;
 
 #[module]
 impl Util {
-    /// The v2 sample command: resolves `Hello, {name}! You've been greeted from Rust!`.
-    pub async fn greet(name: String) -> Result<JsonValue, JsError> {
-        Ok(JsonValue::String(rustsale_core::greet(&name)))
-    }
-
     /// The license hardware id: `{ hardware_id, hostname, os_info }`, hashed from the OS, arch,
     /// hostname and user.
     pub async fn hardware_id() -> Result<JsonValue, JsError> {
@@ -40,21 +33,6 @@ impl Util {
     /// no real `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (dev builds).
     pub fn supabase_config() -> Result<JsonValue, JsError> {
         Ok(supabase_config_value(crate::config::supabase()))
-    }
-
-    /// Saves an image from `url` or `base64Data` through the save dialog using `defaultFilename`
-    /// and resolves the chosen path, or `null` when cancelled. Give exactly one source.
-    pub async fn save_image(
-        default_filename: Option<String>,
-        url: Option<String>,
-        base64_data: Option<String>,
-    ) -> Result<JsonValue, JsError> {
-        on_core(move |h| async move {
-            Ok::<_, CoreApiError>(
-                commands::save_image_file(h, default_filename, url, base64_data).await?,
-            )
-        })
-        .await
     }
 }
 

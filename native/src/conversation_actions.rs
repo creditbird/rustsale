@@ -1,6 +1,6 @@
 //! Conversation actions that need no channel account: timelines, identity links, deletes, quick
-//! templates, forwarding status, mentions, pins and delta replay. Sending is wrapped but never run
-//! by the tests; channel-bound commands stay with the conversation runtime.
+//! templates and pins. Sending is wrapped but never run by the tests; channel-bound commands stay
+//! with the conversation runtime.
 
 use crate::error::CoreApiError;
 use crate::runtime::{
@@ -12,28 +12,11 @@ use rustsale_core::conversation::commands::{self, ConversationState};
 use rustsale_core::conversation::types::{
     Channel, ConversationSendPartContent, CreateConversationQuickTemplateRequest,
     DeleteConversationQuickTemplateRequest, DeleteConversationRequest, LinkIdentityRequest,
-    ListConversationMentionCandidatesRequest, ListConversationQuickTemplatesRequest,
-    MarkConversationQuickTemplateUsedRequest, PinMessageRequest, RelinkLeadRequest,
-    SendConversationBatchRequest, SendConversationMessageRequest, TimelineCursor,
-    UnlinkIdentityRequest, UnlinkLeadRequest, UnpinMessageRequest,
-    UpdateConversationQuickTemplateRequest,
+    ListConversationQuickTemplatesRequest, MarkConversationQuickTemplateUsedRequest,
+    PinMessageRequest, RelinkLeadRequest, SendConversationBatchRequest,
+    SendConversationMessageRequest, TimelineCursor, UnlinkIdentityRequest, UnlinkLeadRequest,
+    UnpinMessageRequest, UpdateConversationQuickTemplateRequest,
 };
-
-/// A JS number as a delta sequence; negative and non-finite values start at 0.
-fn sequence(value: f64) -> u64 {
-    if value.is_finite() && value > 0.0 {
-        value as u64
-    } else {
-        0
-    }
-}
-
-/// A JS number as a row count, absent when it is not a positive number.
-fn count(value: Option<f64>) -> Option<usize> {
-    value
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .map(|n| n.min(f64::from(u32::MAX)) as usize)
-}
 
 /// An optional timeline cursor: absent or `null` is the first page.
 fn cursor(before: Option<JsonValue>) -> Result<Option<TimelineCursor>, CoreApiError> {
@@ -204,19 +187,6 @@ impl ConversationActions {
         .await
     }
 
-    /// Deletes every conversation in `requests`, each shaped as `deleteConversation` takes it.
-    pub async fn delete_conversations(requests: JsonValue) -> Result<JsonValue, JsError> {
-        let mut requests: Vec<DeleteConversationRequest> = body(requests)?;
-        for request in &mut requests {
-            check_delete(request)?;
-        }
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::delete_conversations_batch(state, requests)?)
-        })
-        .await
-    }
-
     /// The quick reply templates matching `request` (`{ category?, searchQuery?, includeInactive? }`).
     pub async fn quick_templates(request: Option<JsonValue>) -> Result<JsonValue, JsError> {
         let request = match request {
@@ -286,32 +256,6 @@ impl ConversationActions {
         .await
     }
 
-    /// The state of forward operation `clientOperationId`; a missing one rejects.
-    pub async fn forward_operation(client_operation_id: String) -> Result<JsonValue, JsError> {
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::get_conversation_forward_operation(
-                state,
-                client_operation_id,
-            )?)
-        })
-        .await
-    }
-
-    /// The members `request` (`{ conversationId, sourceMessageId?, query?, limit? }`) can mention.
-    pub async fn mention_candidates(request: JsonValue) -> Result<JsonValue, JsError> {
-        let mut request: ListConversationMentionCandidatesRequest = body(request)?;
-        request.conversation_id = checked_id64(request.conversation_id)?;
-        request.source_message_id = checked_optional_id64(request.source_message_id)?;
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::list_conversation_mention_candidates(
-                state, request,
-            )?)
-        })
-        .await
-    }
-
     /// Pins message `request` (`{ conversationId, messageId, pinnedBy? }`).
     pub async fn pin_message(request: JsonValue) -> Result<JsonValue, JsError> {
         let mut request: PinMessageRequest = body(request)?;
@@ -345,33 +289,6 @@ impl ConversationActions {
                 state,
                 conversation,
             )?)
-        })
-        .await
-    }
-
-    /// The message deltas after `afterSequence`, oldest first; `limit` absent means 200, the most 500.
-    pub async fn resume_deltas(
-        after_sequence: f64,
-        limit_: Option<f64>,
-    ) -> Result<JsonValue, JsError> {
-        let after_sequence = sequence(after_sequence);
-        let limit = count(limit_);
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::resume_conversation_deltas(
-                state,
-                after_sequence,
-                limit,
-            )?)
-        })
-        .await
-    }
-
-    /// The highest and lowest sequence of the conversation delta log.
-    pub async fn high_water_mark() -> Result<JsonValue, JsError> {
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::get_conversation_high_water_mark(state)?)
         })
         .await
     }

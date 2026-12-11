@@ -1,14 +1,14 @@
-//! The conversation inbox, timelines and channel runtime.
+//! The conversation inbox and timelines.
 
 use crate::error::CoreApiError;
-use crate::runtime::{args, body, checked_id64, id64, limit, on_blocking, on_core, state_of};
+use crate::runtime::{args, body, checked_id64, id64, limit, on_blocking, state_of};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use rustsale_core::conversation::commands::{self, ConversationState};
 use rustsale_core::conversation::types::TimelineCursor;
 use rustsale_core::paging::inbox::{InboxQuery, list_conversation_inbox_page};
 
-/// Conversations of the four channels: inbox, timelines and channel runtime.
+/// Conversations of the four channels: inbox and timelines.
 #[module]
 pub struct Conversations;
 
@@ -81,15 +81,6 @@ impl Conversations {
                 before,
                 limit,
             )?)
-        })
-        .await
-    }
-
-    /// Whether each channel account is connected: Zalo, Facebook and WhatsApp.
-    pub async fn runtime_status() -> Result<JsonValue, JsError> {
-        on_core(|h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(commands::get_conversation_runtime_status(state).await?)
         })
         .await
     }

@@ -250,6 +250,8 @@ Call-site tags: unmarked = direct call from `import { ... } from "rustsale/nativ
 
 ### Table 1B — Exported in `native/src/*.rs` with 0 References in `app/` (26 functions)
 
+> **Status (RS-V4 #165, PR-A):** All 26 functions listed in Table 1B (and Table 2B below) have been removed from `native/src/*.rs`, `native/abi_bridge`, and the corresponding `native/` tests. Counts in the tables remain at the `94e75d8` baseline for historical traceability.
+
 These functions are registered in `native/src/lib.rs` but have no call sites or mock overrides anywhere in `app/`. 21 of the 26 are exercised by `native/*.test.tsx`; the other 5 (`Ai.classifyIntent`, `Ai.smartReplySuggestions`, `ImportLeads.downloadTemplate`, `ConversationActions.deleteConversations`, `Util.saveImage`) have no test in `native/` either. They are candidates to drop rather than port unless a Phase 2 worker or external test harness requires them.
 
 | # | Native Function (`Module.method` / Rust `fn`) | Source (`file:line`) | Signature (`params -> return`) | Functional Group |
@@ -478,6 +480,8 @@ Status legend against current `rul-core/` (`v4/main` @ `94e75d8`):
 | 184 | `Demo.seedZaloAccount` | Demo / Test | keep native (test/demo-only harness) | Compiled only under `#[cfg(any(feature = "demo", rustsale_demo))]` (`demo` feature or `RUSTSALE_DEMO=1` via `native/build.rs`, off by default); Phase 2 tests seed SQLite directly via `rustsale-rul-worker` test mode. |
 
 ### Table 2B — Exported-but-Unused `native/` Functions (26 functions)
+
+> **Status (RS-V4 #165, PR-A):** All 26 functions below have been removed from `native/`.
 
 | # | Native Function | Functional Group | Rul Core Status | Phase 2/3 Target & Notes |
 | ---: | --- | --- | --- | --- |

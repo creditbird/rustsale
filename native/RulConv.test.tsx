@@ -44,5 +44,8 @@ test("bad requests come back as codes, and the core still answers afterwards", a
   let notObject = "";
   try { await convUtil("text"); } catch (e) { notObject = (e as { code?: string }).code ?? ""; }
   expect(notObject).toBe("invalid_request");
-  expect(await RulCore.ping(1)).toBe(3);
+  const alive = (await convUtil({ op: "channel_parse", input: { channels: ["zalo"] } })) as {
+    results: { ok: boolean }[];
+  };
+  expect(alive.results.map((r) => r.ok)).toEqual([true]);
 });

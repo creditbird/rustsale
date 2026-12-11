@@ -5,7 +5,6 @@ import {
   Ai,
   Campaigns,
   ConversationNetwork,
-  Desktop,
   Facebook,
   GoogleMapsMore,
   Host,
@@ -302,8 +301,6 @@ test("facebook: empty lists, rejected tokens and missing page errors", async () 
   ).rejects.toThrow();
   await expect(Facebook.discoverPages("   ", null)).rejects.toThrow();
   await expect(Facebook.pageHealth("missing-page")).rejects.toThrow();
-  await expect(Facebook.syncConversations("missing-page")).rejects.toThrow();
-  expect(await Facebook.ingestWebhookEvents("missing-page", [])).toBe(0);
   await expect(
     Facebook.schedulePost({
       draft_group_id: null,
@@ -320,7 +317,6 @@ test("facebook: empty lists, rejected tokens and missing page errors", async () 
 
 test("ai: proposals start empty and invalid reviews or a missing lead reject", async () => {
   await Host.start(dir);
-  expect(await Ai.pendingProposals()).toEqual([]);
   await expect(Ai.reviewProposal(1, "MAYBE", "qa")).rejects.toThrow();
   await expect(Ai.leadEvidenceContext(999_999)).rejects.toThrow();
 });
@@ -364,21 +360,10 @@ test("import: inspect a CSV and import its rows as leads", async () => {
   expect(rows(await LeadsMore.list()).some((item) => item.name === "Bulk Imported")).toBe(true);
 });
 
-test("util: greeting and hardware id", async () => {
-  expect(await Util.greet("Bulk")).toBe("Hello, Bulk! You've been greeted from Rust!");
+test("util: hardware id", async () => {
   const hardware = row(await Util.hardwareId());
   expect(hardware.hardware_id.length).toBeGreaterThan(10);
   expect(typeof hardware.hostname).toBe("string");
-});
-
-test("desktop: focus sequence accepts newer updates and rejects older ones", async () => {
-  await Host.start(dir);
-  const first = row(await Desktop.setActiveConversationFocus(7, true, 10));
-  expect(first.accepted).toBe(true);
-  expect(first.backend_seq).toBe(10);
-  const stale = row(await Desktop.setActiveConversationFocus(8, true, 9));
-  expect(stale.accepted).toBe(false);
-  expect(stale.backend_seq).toBe(10);
 });
 
 test("google maps more: grid plan, provinces, catalog and missing jobs", async () => {
@@ -419,7 +404,6 @@ test("conversation network: empty channel state and validation errors", async ()
   expect(await ConversationNetwork.whatsappAccounts()).toEqual([]);
   expect(await ConversationNetwork.groupMembers(999_999)).toEqual([]);
   expect(await ConversationNetwork.cancelWhatsappQr("missing-attempt")).toBeNull();
-  expect(typeof (await ConversationNetwork.syncWhatsappConversations())).toBe("number");
 
   await expect(
     ConversationNetwork.startDirect({
@@ -454,12 +438,6 @@ test("conversation network: empty channel state and validation errors", async ()
     })
   ).rejects.toThrow();
   await expect(
-    ConversationNetwork.retryForwardTarget({
-      clientOperationId: "bulk-forward",
-      targetConversationId: 1
-    })
-  ).rejects.toThrow();
-  await expect(
     ConversationNetwork.deepScanGroupMembers(999_999)
   ).rejects.toThrow();
   await expect(
@@ -470,15 +448,6 @@ test("conversation network: empty channel state and validation errors", async ()
   ).rejects.toThrow();
   expect(await ConversationNetwork.disconnectWhatsappAccount(999_999)).toBeNull();
   expect(await ConversationNetwork.discardStagedAttachment("missing-stage")).toBeNull();
-  await expect(ConversationNetwork.restartAccount("missing-account")).rejects.toThrow();
-  await expect(
-    ConversationNetwork.stageClipboardImage({
-      conversationId: 999_999,
-      fileName: "bulk.png",
-      mimeType: "image/png",
-      base64Data: "not base64"
-    })
-  ).rejects.toThrow();
   await expect(
     ConversationNetwork.importGroupMembers({
       conversation_id: 999_999,
@@ -489,16 +458,10 @@ test("conversation network: empty channel state and validation errors", async ()
       skip_existing: false
     })
   ).rejects.toThrow();
-
-  const staged = rows(await ConversationNetwork.stageAttachmentPaths(999_999, []));
-  expect(staged.length).toBe(0);
 });
 
 test("conversation network: native file picker, media data URLs, and attachment open/save guards", async () => {
   await Host.start(dir);
-
-  // Headless nsh test has no desktop file dialog service: fails cleanly without hanging.
-  await expect(ConversationNetwork.pickAttachmentPaths()).rejects.toThrow();
 
   // Invalid IDs fail fast before touching dialogs or clipboard.
   await expect(ConversationNetwork.pickAndStageAttachments(1.5)).rejects.toThrow();

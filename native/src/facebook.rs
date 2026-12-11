@@ -1,12 +1,10 @@
-//! Facebook Pages: accounts, scheduled posts, comment automations, page health and Messenger sync.
+//! Facebook Pages: accounts, scheduled posts, comment automations and page health.
 
 use crate::error::CoreApiError;
 use crate::runtime::{body, checked_id64, id64, on_blocking, on_core, state_of};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use rustsale_core::commands::{self, DbState};
-use rustsale_core::conversation::commands as conversation;
-use rustsale_core::conversation::commands::ConversationState;
 use rustsale_core::facebook::commands as fb;
 use rustsale_core::facebook::commands::{
     CreateCommentAutomationRequest, CreateFacebookPostRequest, UpdateCommentAutomationRequest,
@@ -19,9 +17,8 @@ fn count(value: Option<f64>) -> Option<i64> {
         .map(|n| n as i64)
 }
 
-/// Facebook Pages and Messenger: connected accounts, post scheduling, comment automations,
-/// token health and the Graph sync. Graph calls answer with `unavailable` when Meta cannot be
-/// reached; nothing is retried here.
+/// Facebook Pages: connected accounts, post scheduling, comment automations and token health.
+/// Graph calls answer with `unavailable` when Meta cannot be reached; nothing is retried here.
 #[module]
 pub struct Facebook;
 
@@ -173,32 +170,6 @@ impl Facebook {
         on_blocking(move |h| {
             let state = state_of::<DbState>(&h)?;
             Ok::<_, CoreApiError>(fb::get_facebook_page_health(state, page_id)?)
-        })
-        .await
-    }
-
-    /// Pulls Messenger conversations from the Graph API for `pageId`, or every Page when absent;
-    /// resolves how many conversations were touched.
-    pub async fn sync_conversations(page_id: Option<String>) -> Result<JsonValue, JsError> {
-        on_core(move |h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(conversation::sync_facebook_conversations(state, page_id).await?)
-        })
-        .await
-    }
-
-    /// Ingests Messenger webhook `events` for `pageId` into SQLite; events for a Page that is not
-    /// connected are ignored and resolve 0.
-    pub async fn ingest_webhook_events(
-        page_id: String,
-        events: JsonValue,
-    ) -> Result<JsonValue, JsError> {
-        let events: Vec<JsonValue> = body(events)?;
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(conversation::ingest_facebook_webhook_events(
-                state, page_id, events,
-            )?)
         })
         .await
     }

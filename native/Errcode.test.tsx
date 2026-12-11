@@ -9,7 +9,6 @@ import {
   ConversationNetwork,
   Conversations,
   Deals,
-  Desktop,
   Facebook,
   GoogleMapsMore,
   Host,
@@ -43,7 +42,6 @@ test("native errors reach TSX with a code and a clean message", async () => {
   await expectError(Templates.deleteSmtpServer(4_294_967_297), "invalid_request");
   await expectError(Templates.deleteEmailTemplate(4_294_967_297), "invalid_request");
   await expectError(Campaigns.whatsappCampaign(4_294_967_297), "not_found");
-  await expectError(Facebook.syncConversations("qa-errcode-missing-page"), "not_found");
   await expectError(
     ConversationNetwork.startDirect({
       channelAccountId: 424242,
@@ -92,7 +90,6 @@ test("native ids must be whole and non-negative before any row is touched", asyn
   );
   await expectError(ConversationActions.pinnedMessages(Number.NaN), "invalid_request");
   await expectError(Conversations.timeline(1.5, null, 0), "invalid_request");
-  await expectError(Desktop.setActiveConversationFocus(1.5, true, 0), "invalid_request");
 });
 
 test("raw id parameters reject fractions and keep the row", async () => {
@@ -103,15 +100,12 @@ test("raw id parameters reject fractions and keep the row", async () => {
     await expectError(Leads.details(bad), "invalid_request");
   }
   await expectError(Leads.updateStatus(4.5, "Lost"), "invalid_request");
-  await expectError(Leads.byCategoryPage(1.5, null, null, 10), "invalid_request");
-  await expectError(Leads.activitiesPage(1.5, null, 10), "invalid_request");
   await expectError(LeadsMore.delete(4.5), "invalid_request");
   await expectError(LeadsMore.outreachPage({ channel: "email" }, 1.5, 10), "invalid_request");
   await expectError(LeadsMore.outreachIds({ channel: "email" }, [1.5]), "invalid_request");
   await expectError(Categories.delete(1.5), "invalid_request");
   await expectError(Deals.delete(1.5), "invalid_request");
   await expectError(Templates.updateEmailTemplate(4.5, "QA", "s", "c"), "invalid_request");
-  await expectError(Templates.template(1.5), "invalid_request");
   await expectError(Templates.deleteTemplate(-1), "invalid_request");
   await expectError(Templates.deleteFolder(4.5), "invalid_request");
   await expectError(Templates.incrementUsage(4.5), "invalid_request");

@@ -1,14 +1,11 @@
-//! Leads, categories and the lead activity log.
+//! Leads and categories.
 
 use crate::error::CoreApiError;
-use crate::runtime::{
-    args, body, checked_optional_id32, id32, limit, on_blocking, optional_id32, state_of,
-};
+use crate::runtime::{args, body, checked_optional_id32, id32, limit, on_blocking, state_of};
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use rustsale_core::commands::{self, DbState};
-use rustsale_core::paging::activities::get_activities_page;
-use rustsale_core::paging::leads::{LeadQuery, get_leads_by_category_page, get_leads_page};
+use rustsale_core::paging::leads::{LeadQuery, get_leads_page};
 use serde::Deserialize;
 
 /// The fields of a new lead (`Leads.add`).
@@ -37,8 +34,8 @@ fn new_status() -> String {
     "New".to_owned()
 }
 
-/// Leads, their categories and activity log. Lists are cursor-paged: pass the `nextCursor` of the
-/// last page back as `cursor`; `limit` 0 or absent means 50, the most is 200.
+/// Leads and their categories. Lists are cursor-paged: pass the `nextCursor` of the last page back
+/// as `cursor`; `limit` 0 or absent means 50, the most is 200.
 #[module]
 pub struct Leads;
 
@@ -60,26 +57,6 @@ impl Leads {
         on_blocking(move |h| {
             let state = state_of::<DbState>(&h)?;
             Ok::<_, CoreApiError>(get_leads_page(state, query, cursor, limit)?)
-        })
-        .await
-    }
-
-    /// Like `page`, for the leads of category `categoryId`.
-    pub async fn by_category_page(
-        category_id: JsonValue,
-        query: Option<JsonValue>,
-        cursor: Option<String>,
-        limit_: Option<f64>,
-    ) -> Result<JsonValue, JsError> {
-        let mut query: LeadQuery = args(query)?;
-        query.category_id = checked_optional_id32(query.category_id)?;
-        let limit = limit(limit_);
-        let category = id32(category_id)?;
-        on_blocking(move |h| {
-            let state = state_of::<DbState>(&h)?;
-            Ok::<_, CoreApiError>(get_leads_by_category_page(
-                state, category, query, cursor, limit,
-            )?)
         })
         .await
     }
@@ -123,22 +100,6 @@ impl Leads {
         on_blocking(move |h| {
             let state = state_of::<DbState>(&h)?;
             Ok::<_, CoreApiError>(commands::update_lead_status(id, status, state)?)
-        })
-        .await
-    }
-
-    /// One page of the activity log, newest first: of lead `leadId`, or of all leads when absent.
-    /// Resolves `{ items, total, nextCursor }`.
-    pub async fn activities_page(
-        lead_id: Option<JsonValue>,
-        cursor: Option<String>,
-        limit_: Option<f64>,
-    ) -> Result<JsonValue, JsError> {
-        let limit = limit(limit_);
-        let lead = optional_id32(lead_id)?;
-        on_blocking(move |h| {
-            let state = state_of::<DbState>(&h)?;
-            Ok::<_, CoreApiError>(get_activities_page(state, lead, cursor, limit)?)
         })
         .await
     }
