@@ -30,3 +30,20 @@ fn module_is_cap_none_and_links() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!img.is_empty());
     Ok(())
 }
+
+#[test]
+fn committed_db_rls_matches_generator() -> Result<(), Box<dyn std::error::Error>> {
+    use rustsale_rul_conversations::db;
+    let rendered = db::module()?.render()?;
+    let committed = std::fs::read_to_string(repo_root().join(db::RLS_PATH))?;
+    assert!(
+        committed == rendered,
+        "{} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-db`",
+        db::RLS_PATH
+    );
+    assert!(
+        rendered.contains("cap FFI"),
+        "db module must declare `cap FFI`"
+    );
+    Ok(())
+}

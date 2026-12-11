@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the RustSale v4 Rul core: librustsale_core.{so,dylib,dll} (+ the test-only probe library,
-# and the bundled AI rule plugin once, only to check its exports against the committed header).
+# Builds the RustSale v4 Rul core: librustsale_core.{so,dylib,dll}, the `cap FFI` SQLite library
+# librustsale_db.{so,dylib,dll} (#133 A1, links stdlib json_tape), the test-only probe library, and
+# the bundled AI rule plugin once, only to check its exports against the committed header.
 #
 #   rul link --shared  <stdlib modules> rul-core/src/rustsale_core.rls -o <out>/rustsale_core.rl
 #   rul build --shared <out>/rustsale_core.rl --header <out>/rustsale_core.generated.h -o <out>/librustsale_core.so
@@ -49,6 +50,8 @@ mkdir -p "$out"
 core_rl="$out/rustsale_core.rl"
 core_lib="$out/${prefix}rustsale_core.$ext"
 probe_lib="$out/${prefix}rustsale_probe.$ext"
+db_rl="$out/rustsale_db.rl"
+db_lib="$out/${prefix}rustsale_db.$ext"
 ai_plugin_lib="$out/${prefix}rustsale_ai_rules_check.$ext"
 
 "$rul_bin" check --shared "$src/rustsale_core.rls" >&2
@@ -57,6 +60,13 @@ ai_plugin_lib="$out/${prefix}rustsale_ai_rules_check.$ext"
   --header "$out/rustsale_core.generated.h" -o "$core_lib" >&2
 "$rul_bin" build --shared "$src/rustsale_probe.rls" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_probe.generated.h" -o "$probe_lib" >&2
+
+# #133 A1: SQLite-owning library (`cap FFI`, libsqlite3 through the Rul FFI). Its own image, so the
+# host can load one private copy per connection (see abi_bridge `DbPool`).
+"$rul_bin" check --module "$stdlib/json_tape.rls" >&2
+"$rul_bin" link --shared "$stdlib/json_tape.rls" "$src/db.rls" -o "$db_rl" >&2
+"$rul_bin" build --shared "$db_rl" "${target_args[@]+"${target_args[@]}"}" \
+  --header "$out/rustsale_db.generated.h" -o "$db_lib" >&2
 
 # AI rule plugin (#134): the host hot-compiles it at runtime (abi_bridge::AiRulePlugin); it is built
 # here only so its exports can be checked against the AI RULE PLUGIN section of the header.
@@ -69,6 +79,6 @@ rm -f "$ai_plugin_lib"
 python3 -I "$root/scripts/v4/check-abi-header.py" --self-test >/dev/null
 python3 -I "$root/scripts/v4/check-abi-header.py" "$root/rul-core/abi/rustsale_core.h" \
   core="$out/rustsale_core.generated.h" probe="$out/rustsale_probe.generated.h" \
-  ai-plugin="$out/ai_rules.generated.h" >&2
+  ai-plugin="$out/ai_rules.generated.h" db="$out/rustsale_db.generated.h" >&2
 
 echo "$core_lib"

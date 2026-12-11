@@ -12,9 +12,10 @@ Sections of the committed header (a declaration outside every known guard belong
   core       always declared                         <- librustsale_core
   probe      #ifdef RUSTSALE_ABI_TEST_PROBES        <- librustsale_probe (test-only)
   ai-plugin  #ifdef RUSTSALE_ABI_AI_RULE_PLUGIN     <- an ai_rules.rls plugin image
+  db         #ifdef RUSTSALE_ABI_DB_LIB             <- librustsale_db (#133 A1, `cap FFI`, SQLite)
   reserved   #ifdef RUSTSALE_ABI_PHASE1_RESERVED    <- nobody (yet)
 
-usage: check-abi-header.py <rustsale_core.h> core=<generated.h> probe=<generated.h> ai-plugin=<generated.h>
+usage: check-abi-header.py <rustsale_core.h> core=<generated.h> probe=<generated.h> ai-plugin=<generated.h> db=<generated.h>
        check-abi-header.py --self-test
 """
 import os
@@ -26,9 +27,10 @@ DECL = re.compile(r"rul_abi_result_t\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*;")
 SECTION_GUARDS = {
     "RUSTSALE_ABI_TEST_PROBES": "probe",
     "RUSTSALE_ABI_AI_RULE_PLUGIN": "ai-plugin",
+    "RUSTSALE_ABI_DB_LIB": "db",
     "RUSTSALE_ABI_PHASE1_RESERVED": "reserved",
 }
-LIB_SECTIONS = ("core", "probe", "ai-plugin")
+LIB_SECTIONS = ("core", "probe", "ai-plugin", "db")
 # Guards that never hold declarations of their own (include guard, C++ wrapper, shared types).
 NEUTRAL_GUARDS = re.compile(r"^(__cplusplus|RUL_ABI_TYPES_DEFINED|RUSTSALE_CORE_H|RUL_EXPORTS_\w+_H)$")
 PROBE_PREFIX = "rustsale_probe_"
@@ -185,8 +187,11 @@ rul_abi_result_t rustsale_probe_trap_div(int64_t a, int64_t b);
 #ifdef RUSTSALE_ABI_AI_RULE_PLUGIN
 rul_abi_result_t rul_ai_classify_intent(const rul_slice_t *text);
 #endif
+#ifdef RUSTSALE_ABI_DB_LIB
+rul_abi_result_t rustsale_db_exec(const rul_slice_t *req, rul_slice_mut_t *out);
+#endif
 #ifdef RUSTSALE_ABI_PHASE1_RESERVED
-rul_abi_result_t rustsale_db_close(void);
+rul_abi_result_t rustsale_conv_filter(const rul_slice_t *req, rul_slice_mut_t *out);
 #endif
 #ifdef __cplusplus
 }
@@ -207,6 +212,8 @@ def self_test() -> int:
         good_core = "rul_abi_result_t rustsale_core_ping(int64_t arg0);\n"
         good_probe = "rul_abi_result_t rustsale_probe_trap_div(int64_t arg0, int64_t arg1);\n"
         good_ai = "rul_abi_result_t rul_ai_classify_intent(const rul_slice_t *arg0 /* r0 */);\n"
+        good_db = ("rul_abi_result_t rustsale_db_exec(const rul_slice_t *arg0 /* r0 */, "
+                   "rul_slice_mut_t *arg1 /* r1 */);\n")
         cases = [
             # name, core_extra, core.h, probe.h, ai.h, expected substring (None = passes)
             ("agree", "", good_core, good_probe, good_ai, None),
@@ -224,12 +231,21 @@ def self_test() -> int:
              "`rustsale_probe_trap_div` is declared in the `probe` section"),
             ("plugin export not in plugin section", "", good_core, good_probe,
              good_ai + "rul_abi_result_t rul_ai_other(int64_t arg0);\n", "`rul_ai_other` is exported by ai-plugin"),
-            ("reserved export shipped", "", good_core + "rul_abi_result_t rustsale_db_close(void);\n",
+            ("reserved export shipped", "", good_core + "rul_abi_result_t rustsale_conv_filter(void);\n",
              good_probe, good_ai, "declares it in the `reserved` section"),
+            ("db export not in db section", "", good_core, good_probe,
+             good_ai, "`rustsale_db_other` is exported by db", good_db + "rul_abi_result_t rustsale_db_other(void);\n"),
+            ("db lib lost an export", "", good_core, good_probe, good_ai,
+             "`rustsale_db_exec` is declared in the `db` section", ""),
+            ("db export leaked into core", "", good_core + good_db, good_probe, good_ai,
+             "`rustsale_db_exec` is exported by core"),
         ]
-        for name, extra, core, probe, ai, expect in cases:
+        for case in cases:
+            name, extra, core, probe, ai, expect = case[:6]
+            db = case[6] if len(case) > 6 else good_db
             header = write("h.h", _HEADER % {"core_extra": extra})
-            libs = {"core": write("c.h", core), "probe": write("p.h", probe), "ai-plugin": write("a.h", ai)}
+            libs = {"core": write("c.h", core), "probe": write("p.h", probe), "ai-plugin": write("a.h", ai),
+                    "db": write("d.h", db)}
             problems = check(header, libs)
             passed = (not problems) if expect is None else any(expect in p for p in problems)
             print(f"self-test {'ok  ' if passed else 'FAIL'} {name}: {problems or 'no problems'}")

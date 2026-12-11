@@ -30,6 +30,7 @@ use std::path::Path;
 
 use rul::bytecode::{ExportParamKind, ExportRetKind, RulProgram};
 
+pub use crate::db::{SYM_CRM, SYM_DB};
 pub use crate::ops::{SYM_NORMALIZE, SYM_UTIL};
 
 /// Parameters both conversations exports must declare (`buf_ro(0),buf_mut(1)`).
@@ -101,10 +102,14 @@ pub struct Image {
 /// Checks that `program` declares [`SYM_UTIL`] and [`SYM_NORMALIZE`] with the signature
 /// [`Loaded::util`] / [`Loaded::normalize`] call them through.
 fn require_conv_exports(program: &RulProgram) -> Result<(), PluginError> {
+    require_exports(program, &[SYM_UTIL, SYM_NORMALIZE])
+}
+
+fn require_exports(program: &RulProgram, syms: &[&'static str]) -> Result<(), PluginError> {
     let meta = program
         .decode_export_meta()
         .map_err(|e| PluginError::Compile(e.to_string()))?;
-    for sym in [SYM_UTIL, SYM_NORMALIZE] {
+    for &sym in syms {
         let bad = |reason: String| PluginError::ExportSignature { sym, reason };
         let got = meta
             .exports
@@ -131,6 +136,25 @@ fn require_conv_exports(program: &RulProgram) -> Result<(), PluginError> {
 pub fn compile_linked(source: &str) -> Result<Image, PluginError> {
     let linked = link(source)?;
     require_conv_exports(&linked.program)?;
+    aot(&linked)
+}
+
+/// Like [`compile_linked`] for the `db` module (`cap FFI`): the module must declare exactly the
+/// FFI capability ([`rul::bytecode::CAP_FFI`]) and both [`SYM_DB`] and [`SYM_CRM`].
+///
+/// # Errors
+/// [`PluginError`] for assemble / capability / link / export-signature / compile failures.
+pub fn compile_db(source: &str) -> Result<Image, PluginError> {
+    let json = rul::transpiler::assemble_rls(rul::mcp_catalog::STDLIB_JSON_TAPE_RLS)
+        .map_err(|e| PluginError::Assemble("json_tape", e.to_string()))?;
+    let db = rul::transpiler::assemble_rls(source)
+        .map_err(|e| PluginError::Assemble("db", e.to_string()))?;
+    if db.capability_mask != rul::bytecode::CAP_FFI {
+        return Err(PluginError::CapabilityNotAllowed(db.capability_mask));
+    }
+    let linked = rul::linker::link_shared_modules(&[json, db], Some(rul::bytecode::CAP_FFI))
+        .map_err(|e| PluginError::Link(e.to_string()))?;
+    require_exports(&linked.program, &[SYM_DB, SYM_CRM])?;
     aot(&linked)
 }
 
@@ -443,6 +467,24 @@ impl Loaded {
     pub fn normalize(&self, input: &[u8], out_cap: usize) -> Result<Call, PluginError> {
         // SAFETY: `compile_linked` checked `SYM_NORMALIZE` is `buf_ro(0),buf_mut(1) ret=i64`.
         unsafe { self.call_ro_mut(SYM_NORMALIZE, input, out_cap) }
+    }
+
+    /// `rustsale_db_exec(input, out[out_cap])` (`db.open` / `db.close` / `db.info`).
+    ///
+    /// # Errors
+    /// [`PluginError::Load`] if the symbol is missing, [`PluginError::InputTooLarge`].
+    pub fn db(&self, input: &[u8], out_cap: usize) -> Result<Call, PluginError> {
+        // SAFETY: `compile_db` checked `SYM_DB` is `buf_ro(0),buf_mut(1) ret=i64`.
+        unsafe { self.call_ro_mut(SYM_DB, input, out_cap) }
+    }
+
+    /// `rustsale_crm_exec(input, out[out_cap])` (`leads.*`, `util.lower`).
+    ///
+    /// # Errors
+    /// [`PluginError::Load`] if the symbol is missing, [`PluginError::InputTooLarge`].
+    pub fn crm(&self, input: &[u8], out_cap: usize) -> Result<Call, PluginError> {
+        // SAFETY: `compile_db` checked `SYM_CRM` is `buf_ro(0),buf_mut(1) ret=i64`.
+        unsafe { self.call_ro_mut(SYM_CRM, input, out_cap) }
     }
 
     /// Calls `sym` with `input` and an output buffer of `out_cap` bytes.

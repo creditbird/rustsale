@@ -48,6 +48,8 @@
  *                    RUSTSALE_ABI_TEST_PROBES is defined.
  *  AI RULE PLUGIN    exported by each hot-compiled AI rule plugin image (#134, ai_rules.rls), NOT by
  *                    librustsale_core. Declared only when RUSTSALE_ABI_AI_RULE_PLUGIN is defined.
+ *  DB LIBRARY        librustsale_db (#133 A1, a separate `cap FFI` library that owns SQLite), NOT
+ *                    librustsale_core. Declared only when RUSTSALE_ABI_DB_LIB is defined.
  *  RESERVED          Phase 1 contract owned by #133 (CRM DB, conversations). Declared only when
  *                    RUSTSALE_ABI_PHASE1_RESERVED is defined, so a host cannot link against an
  *                    export that the library does not have yet; no library may export one. #133
@@ -112,7 +114,7 @@ typedef struct rul_abi_result_t {
 #define RUSTSALE_E_INVALID_REQUEST  (-100)  /* malformed JSON, unknown op, bad field */
 #define RUSTSALE_E_NOT_FOUND        (-101)  /* row / conversation / rule does not exist */
 #define RUSTSALE_E_OUT_TOO_SMALL    (-102)  /* result larger than out->byte_len; nothing written */
-#define RUSTSALE_E_NOT_INITIALIZED  (-103)  /* rustsale_db_open() was not called */
+#define RUSTSALE_E_NOT_INITIALIZED  (-103)  /* db.open was not called / unknown handle */
 #define RUSTSALE_E_UNSUPPORTED      (-104)  /* op not available in this build */
 #define RUSTSALE_E_DB               (-105)  /* SQLite failure (busy, corrupt, constraint) */
 #define RUSTSALE_E_REFUSED          (-106)  /* data dir refused (live app / v3 folder) */
@@ -192,29 +194,31 @@ rul_abi_result_t rul_ai_policy_decide(const rul_slice_t *lower, const rul_slice_
 rul_abi_result_t rustsale_conv_util(const rul_slice_t *req, rul_slice_mut_t *out);
 rul_abi_result_t rustsale_conv_normalize(const rul_slice_t *raw, rul_slice_mut_t *out);
 
+#ifdef RUSTSALE_ABI_DB_LIB
+/* ======================= IMPLEMENTED (issue #133 A1): librustsale_db ========================== */
+
+/*
+ * `librustsale_db.{so,dylib,dll}` is a separate `cap FFI` library (linked with stdlib json_tape):
+ * it owns the SQLite connection through libsqlite3. Both exports take a JSON request and write the
+ * JSON reply into `out`; the return value is the number of bytes written, or a negative
+ * RUSTSALE_E_* code (nothing written). Ops are named `<module lowerCamel>.<command>`; the full list
+ * is in docs/v4/rul-core-db.md.
+ *
+ * `rustsale_db_exec`:  db.open {path} -> {"ok":{"h":N}}   db.close {h}   db.info {h}
+ * `rustsale_crm_exec`: leads.create/update/updateStatus/get/listAll/owners/page,
+ *                      leads.validateCurrency, util.lower, util.likePattern
+ * Every request after db.open carries `"h"`. One handle belongs to one loaded copy of the library
+ * (the host keeps one private copy per pool member) and one call at a time.
+ * Replaces the reserved rustsale_db_open / _close / _schema_version of the #132 draft.
+ */
+rul_abi_result_t rustsale_db_exec(const rul_slice_t *req, rul_slice_mut_t *out);
+rul_abi_result_t rustsale_crm_exec(const rul_slice_t *req, rul_slice_mut_t *out);
+#endif /* RUSTSALE_ABI_DB_LIB */
+
 #ifdef RUSTSALE_ABI_PHASE1_RESERVED
 /* ================== RESERVED: Phase 1 contract for #133 (CRM + conversations) ================= */
 
-/*
- * Lifecycle. `path` is the data dir (UTF-8, no NUL). It MUST end in the `rustsale-v4` folder; the
- * core returns RUSTSALE_E_REFUSED for `com.rustsale.crm` (live v2) and `com.rustsale.crm.v3-dev`
- * (v3), the same refusal the host enforces first. Opens SQLite in WAL mode and runs migrations.
- * Returns the schema version (>= 1).
- */
-rul_abi_result_t rustsale_db_open(const rul_slice_t *path);
-/* Checkpoints the WAL and closes the database. Idempotent. Returns 0. */
-rul_abi_result_t rustsale_db_close(void);
-/* Current schema version, or RUSTSALE_E_NOT_INITIALIZED. */
-rul_abi_result_t rustsale_db_schema_version(void);
-
-/*
- * CRM command dispatcher (leads, deals, categories, templates, campaigns, settings). `req` is
- *   {"op":"leads.list","args":{...}}  ->  `out` receives {"ok":true,"data":...}
- * or {"ok":false,"error":{"code":"not_found","message":"..."}}. The same v3 error codes the NSH
- * module throws (invalid_request, not_found, unavailable, internal). Returns bytes written.
- * Every statement carries its own bound parameters; there is no SQL text in `req`.
- */
-rul_abi_result_t rustsale_crm_exec(const rul_slice_t *req, rul_slice_mut_t *out);
+/* (db lifecycle and rustsale_crm_exec are implemented above: see librustsale_db.) */
 
 /*
  * Conversation timeline page (database read). `rustsale_conv_normalize` is implemented above.

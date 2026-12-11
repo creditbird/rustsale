@@ -3399,6 +3399,7 @@ dependencies = [
  "chrono",
  "rusqlite",
  "rustsale-core",
+ "rustsale-rul-conversations",
  "serde",
  "serde_json",
  "tempfile",

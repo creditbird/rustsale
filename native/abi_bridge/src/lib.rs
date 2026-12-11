@@ -419,6 +419,12 @@ pub(crate) use export;
 pub mod plugin;
 pub use plugin::{AiRulePlugin, ImageBacking};
 
+mod db;
+pub use db::{
+    CloseFn, DB_BUF_MAX, DbLib, DbPool, DbReply, DbRoute, InitFn, PoolError, PoolRole,
+    default_db_lib_name,
+};
+
 type FnVoid = extern "C" fn() -> AbiResult;
 type FnI64 = extern "C" fn(i64) -> AbiResult;
 type FnI64I64 = extern "C" fn(i64, i64) -> AbiResult;

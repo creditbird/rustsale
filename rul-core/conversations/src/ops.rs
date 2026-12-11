@@ -31,12 +31,12 @@ fn ostr(f: &mut Fb<'_>, rt: &Rt, s: V) -> R<()> {
 
 /// Ids of the shared request plumbing.
 #[derive(Debug, Clone, Copy)]
-struct Io {
-    begin: Fid,
-    finish: Fid,
+pub(crate) struct Io {
+    pub(crate) begin: Fid,
+    pub(crate) finish: Fid,
 }
 
-fn define_io(m: &mut Module, rt: &Rt) -> R<Io> {
+pub(crate) fn define_io(m: &mut Module, rt: &Rt) -> R<Io> {
     let io = Io {
         begin: m.declare("begin", 0, "() -> 1/0; resets state and parses the request"),
         finish: m.declare("finish", 0, "() -> output length or the first error code"),
@@ -2819,7 +2819,7 @@ fn define_messenger(m: &mut Module, rt: &Rt, hx: &Hx) -> R<Fid> {
 }
 
 /// Declares an exported entry point that dispatches on the root string member `field`.
-fn define_entry(
+pub(crate) fn define_entry(
     m: &mut Module,
     rt: &Rt,
     io: Io,

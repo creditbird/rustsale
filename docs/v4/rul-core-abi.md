@@ -49,6 +49,14 @@ refused by the host (`invalid_request`) before the call. The call runs on a bloc
 
 Each declaration in `rustsale_core.h` belongs to exactly one library (header sections in brackets):
 
+**`librustsale_db`** (#133 A1, `[DB LIBRARY]`, declared only under `RUSTSALE_ABI_DB_LIB`). A separate
+`cap FFI` library that owns SQLite, see [`rul-core-db.md`](rul-core-db.md):
+
+| Export | Signature | Purpose |
+|---|---|---|
+| `rustsale_db_exec` | `(req, out)` | `db.open`, `db.close`, `db.info` |
+| `rustsale_crm_exec` | `(req, out)` | `leads.*`, `util.lower`, `util.likePattern` |
+
 **`librustsale_core`** (#132, `[IMPLEMENTED]`, always declared). The shipped core exports these five
 (the three core exports plus the two conversation exports linked by #135) and nothing else; `nm -D` on a fresh
 build lists exactly them. It exports no `rustsale_probe_*` and no `rul_ai_*` symbol.
@@ -94,8 +102,8 @@ Reserved Phase 1 contract (declared under `RUSTSALE_ABI_PHASE1_RESERVED`; no lib
 
 | Owner | Export | Role |
 |---|---|---|
-| #133 | `rustsale_db_open(path)` / `rustsale_db_close()` / `rustsale_db_schema_version()` | SQLite WAL open + migrations; the core re-checks the `rustsale-v4` data-dir rule |
-| #133 | `rustsale_crm_exec(req, out)` | JSON op dispatcher for leads, deals, categories, templates, campaigns, settings |
+| #133 A1 (done) | `rustsale_db_exec(req, out)` / `rustsale_crm_exec(req, out)` | in `librustsale_db` (`cap FFI`), replacing the draft `rustsale_db_open/close/schema_version`: `db.open/close/info` and `leads.*`, see [`rul-core-db.md`](rul-core-db.md) |
+| #133 A2 | deals, categories, templates, campaigns, settings on `rustsale_crm_exec` | same dispatcher |
 | #133 | `rustsale_conv_filter(req, out)` | multi-channel filter → timeline page |
 
 The two former `#134` reservations (`rustsale_ai_rule_eval`, `rul_ai_eval_rule`) were replaced by the
@@ -170,8 +178,8 @@ scripts/v4/build-rul-core.sh /some/dir  # explicit output dir
 
 It runs `rul check --shared`, `rul link --shared <stdlib modules> rul-core/src/rustsale_core.rls rul-core/src/conversations.rls`
 (stdlib module linked today: `json_tape`),
-`rul build --shared … --header …`, builds the test-only probe, then runs
-`scripts/v4/check-abi-header.py core=… probe=… ai-plugin=…` (it also builds `ai_rules.rls` for this
+`rul build --shared … --header …`, builds the test-only probe and `librustsale_db` (`rul link --shared json_tape.rls db.rls`), then runs
+`scripts/v4/check-abi-header.py core=… probe=… ai-plugin=… db=…` (it also builds `ai_rules.rls` for this
 check). The check runs **in both directions** (Alice M2) and fails the build when:
 
 - a compiled export is missing from `rustsale_core.h`, has another signature, or sits in another
@@ -180,7 +188,7 @@ check). The check runs **in both directions** (Alice M2) and fails the build whe
 - any library exports a `RESERVED` declaration;
 - a generated header for one of the sections was not given.
 
-`check-abi-header.py --self-test` runs ten negative and positive cases of the checker itself. Output goes outside the repo
+`check-abi-header.py --self-test` runs thirteen negative and positive cases of the checker itself. Output goes outside the repo
 (`${XDG_CACHE_HOME:-~/.cache}/rustsale-v4/rul-core`); the script refuses a path inside the repo.
 Env: `RUL_BIN`, `RUL_STDLIB_DIR` (default `/home/arch/Project/rul/stdlib`), `RUL_TARGET`
 (`x86_64|aarch64|aarch64-macos|x86_64-windows`; sets `.so`/`.dylib`/`.dll`). New stdlib modules are
