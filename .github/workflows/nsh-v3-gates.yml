@@ -495,6 +495,13 @@ jobs:
         run: |
           set -euo pipefail
           rul-core/worker/conformance/test.sh --lifecycle 2>&1 | tee "$RUNNER_TEMP/worker-conformance.log"
+      # RS-V4 #166 (#198 review): the pool client. Unit tests on a fake child (no Rul needed), then
+      # Real.test.ts against the worker built from the same module as the conformance run above.
+      - name: Pool client (nsh check, unit tests, real worker)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rul-core/worker/client-tests/test.sh 2>&1 | tee "$RUNNER_TEMP/worker-pool.log"
       - name: Committed rustsale_worker.rls in sync with the generator
         run: |
           if [ "${STALE:-0}" = 1 ]; then
@@ -506,6 +513,8 @@ jobs:
         run: |
           [ -f "$RUNNER_TEMP/worker-conformance.log" ] || exit 0
           { echo "### worker conformance"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ -f "$RUNNER_TEMP/worker-pool.log" ] || exit 0
+          { echo "### pool client"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-pool.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # ---- summary: one place to read the results and their durations ----
   summary:
