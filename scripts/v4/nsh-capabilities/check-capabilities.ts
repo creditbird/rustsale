@@ -82,7 +82,16 @@ const RULES: Rule[] = [
 
 const HOST_LITERAL = /https?:\/\/([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})/gu;
 const HOST_CONSTANT = /_HOST\s*=\s*"([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"/gu;
-const PROGRAM_LITERAL = /\bprogram:\s*"([^"]+)"/gu;
+/**
+ * A program the code runs by name: `program: "xdg-open"` (the open-file shim), `process.spawn("x", ...)` or
+ * `process.run("x", ...)` with a literal, and the default of a `command` option (`opts.command ?? "x"`, how the
+ * worker pool in `app/worker/` names `rustsale-rul-worker`).
+ */
+const PROGRAM_LITERALS: RegExp[] = [
+  /\bprogram:\s*"([^"]+)"/gu,
+  /\bprocess\s*\.\s*(?:spawn|run)\s*\(\s*"([^"]+)"/gu,
+  /\bcommand\b[^\n"]*(?:\?\?|\|\|)\s*"([^"]+)"/gu,
+];
 
 /** Everything in the app's non-test code that needs a capability. */
 export function usages(appDir: string): Usage[] {
@@ -97,7 +106,9 @@ export function usages(appDir: string): Usage[] {
         if (!PLACEHOLDER_HOSTS.has(host)) found.push({ need: "network", file, line, host });
       }
       for (const m of text.matchAll(HOST_CONSTANT)) found.push({ need: "network", file, line, host: (m[1] ?? "").toLowerCase() });
-      for (const m of text.matchAll(PROGRAM_LITERAL)) found.push({ need: "process", file, line, program: m[1] });
+      for (const re of PROGRAM_LITERALS) {
+        for (const m of text.matchAll(re)) found.push({ need: "process", file, line, program: m[1] });
+      }
       if (/\.\/buildConfig\.generated/u.test(text)) found.push({ need: "network", file, line, host: BUILD_CONFIG_HOST });
     });
   }

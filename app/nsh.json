@@ -113,7 +113,8 @@
       "execute": [
         "xdg-open",
         "open",
-        "explorer.exe"
+        "explorer.exe",
+        "rustsale-rul-worker"
       ]
     }
   }

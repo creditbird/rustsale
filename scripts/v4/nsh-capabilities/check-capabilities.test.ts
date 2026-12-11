@@ -35,6 +35,19 @@ describe("app/nsh.json grants (Ishar B1)", () => {
     noOpen.capabilities.process.execute = noOpen.capabilities.process.execute.filter((e: string) => e !== "explorer.exe");
     expect(check(noOpen, used).some((p) => p.rule.includes("explorer.exe"))).toBe(true);
   });
+
+  test("the worker the app spawns is found in app/worker and must be in process.execute", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    const worker = used.filter((x) => x.need === "process" && x.program === "rustsale-rul-worker");
+    expect(worker.length).toBeGreaterThan(0);
+    expect(worker.every((x) => x.file.startsWith("worker/"))).toBe(true);
+    expect(manifest.capabilities.process.execute).toContain("rustsale-rul-worker");
+    const noWorker = structuredClone(manifest);
+    noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "rustsale-rul-worker");
+    const problems = check(noWorker, used);
+    expect(problems.some((p) => p.rule.includes("rustsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
+  });
 });
 
 describe("check()", () => {
@@ -73,6 +86,16 @@ describe("check()", () => {
     // a remote image host that the manifest forgot
     expect(check({ capabilities: { network: net([https("a.example.org")]) } }, used, ["*.cdn.example.org"]).map((x) => x.rule)).toEqual([
       "remote image host *.cdn.example.org is not in `network.http`",
+    ]);
+  });
+
+  test("a worker spawned through a command default is a program like any other", () => {
+    const used = [u("process", { file: "worker/pool.ts", line: 139, program: "rustsale-rul-worker" })];
+    const caps = (execute: string[]) => ({ process: { execute } });
+    expect(check({ capabilities: caps([]) }, used).map((x) => x.where)).toEqual(["worker/pool.ts:139"]);
+    expect(check({ capabilities: caps(["rustsale-rul-worker"]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["rustsale-rul-worker", "other"]) }, used).map((x) => x.rule)).toEqual([
+      "`process.execute` lists other, which no code runs",
     ]);
   });
 
@@ -115,6 +138,13 @@ describe("usages()", () => {
       'const p = { program: "xdg-open" };',
       'const placeholder = "https://example.com/san-pham";',
     ].join("\n"));
+    put("stores/w.ts", [
+      'import process from "process";',
+      'const a = process.spawn("tool-a", [], { lines: true });',
+      'const b = await process.run("tool-b", ["x"]);',
+      'const c = { command: opts.command ?? "tool-c" };',
+      '// process.spawn("tool-in-comment") is not a use',
+    ].join("\n"));
     put("stores/a.test.ts", 'await Notifications.show({}); fetch("https://tests.example.net/");');
     put("shots/s.ts", "Application.quit();");
     const found = usages(app).map((x) => `${x.need}:${x.file}:${x.line}:${x.host ?? x.program ?? ""}`);
@@ -124,6 +154,10 @@ describe("usages()", () => {
         "network:stores/a.ts:4:",
         "network:stores/a.ts:4:api.example.org",
         "process:stores/a.ts:5:xdg-open",
+        "process:stores/w.ts:1:",
+        "process:stores/w.ts:2:tool-a",
+        "process:stores/w.ts:3:tool-b",
+        "process:stores/w.ts:4:tool-c",
       ].sort(),
     );
   });
