@@ -4,7 +4,9 @@
 // the app's source and fails when:
 //   - the code uses an API (Clipboard, Notifications, Application, fetch, fs/promises, process, ...) with no grant;
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
-//     without `schemes: ["https"]`), or names a host nothing in the app uses;
+//     without `schemes: ["https"]`, a wildcard that is not one of the known CDN / build-config patterns, a rule
+//     without `methods: ["GET"]` for any host but the build-config one), or names a host nothing in the app uses;
+//   - an `fs` grant names a folder outside the fixed list (read: spool and exports; write: exports only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
 //
@@ -34,6 +36,19 @@ export const REMOTE_IMAGE_HOSTS: readonly string[] = ["*.zdn.vn", "*.zadn.vn", "
 
 /** The host of the license client comes from the build-time config (`https://<ref>.supabase.co`), not from a literal. */
 export const BUILD_CONFIG_HOST = "*.supabase.co";
+
+/**
+ * The only folders `capabilities.fs` may name, on Linux, macOS and Windows. The app reads the attachment spool and the
+ * exports folder, and writes only exports. A grant of `${homeDir}`, of the v4 data folder itself (the database lives
+ * there) or a write into the spool is a widening, whatever else the code does.
+ */
+const DATA_ROOTS = [
+  "${homeDir}/.local/share/rustsale-v4",
+  "${homeDir}/Library/Application Support/rustsale-v4",
+  "${homeDir}/AppData/Roaming/rustsale-v4",
+] as const;
+export const ALLOWED_FS_WRITE: readonly string[] = DATA_ROOTS.map((root) => `${root}/exports`);
+export const ALLOWED_FS_READ: readonly string[] = [...DATA_ROOTS.map((root) => `${root}/attachments-spool`), ...ALLOWED_FS_WRITE];
 
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
@@ -139,7 +154,12 @@ function strings(value: unknown): string[] {
 }
 
 /** Compares the manifest with what the code uses. An empty list means the grants are enough, and no wider than the code. */
-export function check(manifest: Manifest, used: Usage[], remoteImageHosts: readonly string[] = REMOTE_IMAGE_HOSTS): Problem[] {
+export function check(
+  manifest: Manifest,
+  used: Usage[],
+  remoteImageHosts: readonly string[] = REMOTE_IMAGE_HOSTS,
+  allowedFs: { read: readonly string[]; write: readonly string[] } = { read: ALLOWED_FS_READ, write: ALLOWED_FS_WRITE },
+): Problem[] {
   const problems: Problem[] = [];
   const caps = manifest.capabilities;
   if (caps === undefined || caps === null || typeof caps !== "object") {
@@ -167,6 +187,7 @@ export function check(manifest: Manifest, used: Usage[], remoteImageHosts: reado
   const network = (caps.network ?? {}) as { hosts?: unknown; http?: unknown; sockets?: unknown };
   const rules = (Array.isArray(network.http) ? network.http : []) as HttpRule[];
   const patterns: string[] = [];
+  const wildcards = [...remoteImageHosts, BUILD_CONFIG_HOST].map((h) => h.toLowerCase());
   if (strings(network.hosts).length > 0) {
     problems.push({ where: "nsh.json", rule: "`network.hosts` allows any scheme and method; list hosts in `network.http` with `schemes: [\"https\"]`" });
   }
@@ -183,6 +204,20 @@ export function check(manifest: Manifest, used: Usage[], remoteImageHosts: reado
     const schemes = strings(r.schemes);
     if (schemes.length !== 1 || schemes[0] !== "https") {
       problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`schemes: ["https"]\`` });
+    }
+    // A wildcard is only for the hosts whose name the code cannot spell out: a literal host must be written whole.
+    if (host.includes("*") && !wildcards.includes(host.toLowerCase())) {
+      problems.push({
+        where: "nsh.json",
+        rule: `\`network.http\` rule ${host} is a wildcard wider than the hosts the app reaches (allowed wildcards: ${wildcards.join(", ")})`,
+      });
+    }
+    // Every host but the license server is read-only: a rule without `methods: ["GET"]` allows POST, PUT and DELETE.
+    if (host.toLowerCase() !== BUILD_CONFIG_HOST) {
+      const methods = strings(r.methods);
+      if (methods.length !== 1 || methods[0] !== "GET") {
+        problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`methods: ["GET"]\` (only ${BUILD_CONFIG_HOST} needs more)` });
+      }
     }
   }
   const hostUses = used.filter((u) => u.need === "network" && u.host !== undefined);
@@ -224,6 +259,33 @@ export function check(manifest: Manifest, used: Usage[], remoteImageHosts: reado
   }
   if (strings(proc.env).length > 0 || proc.exit === true) {
     problems.push({ where: "nsh.json", rule: "`process.env` / `process.exit` are granted; the app needs neither" });
+  }
+
+  // 3b. Files: only the folders of `allowedFs`, nothing broader and nothing writable that is only read.
+  if (has("fs")) {
+    const fsCaps = caps.fs;
+    if (typeof fsCaps !== "object" || Array.isArray(fsCaps)) {
+      problems.push({ where: "nsh.json", rule: "`fs` must list folders under `read` and `write`, not grant the whole file system" });
+    } else {
+      const fsGrant = fsCaps as Record<string, unknown>;
+      for (const key of Object.keys(fsGrant)) {
+        if (key !== "read" && key !== "write") {
+          problems.push({ where: "nsh.json", rule: `\`fs.${key}\` is not a grant the app needs (only \`read\` and \`write\` with fixed folders)` });
+        }
+      }
+      for (const mode of ["read", "write"] as const) {
+        const granted = fsGrant[mode];
+        if (granted !== undefined && !Array.isArray(granted)) {
+          problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` must be a list of folders` });
+          continue;
+        }
+        for (const folder of strings(granted)) {
+          if (!allowedFs[mode].includes(folder)) {
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under the rustsale-v4 data folder${mode === "write" ? ", exports only for writing" : ""})` });
+          }
+        }
+      }
+    }
   }
 
   // 4. Every boolean or object grant is used by something (fs is checked by its import; windows etc. by their call).
