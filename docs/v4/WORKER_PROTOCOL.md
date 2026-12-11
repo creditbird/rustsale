@@ -142,7 +142,8 @@ to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed b
   (default 30,000 ms, `0` = off) with `TIMEOUT`. Because replies are strictly in order, a stuck
   call blocks every later one and a late reply must not be matched to a later call, so the client
   then kills the worker: the other pending calls get `WORKER_EXITED` and it restarts (same
-  `maxRestarts` rule). The app's pool client (#166) applies the same rule per worker.
+  `maxRestarts` rule). The app's pool client (#166) instead abandons the call, drops its late
+  reply by `id`, and restarts the worker only when nothing comes back for `timeoutMs` (stall).
 - **Temporary files:** SQLite puts its temp files (large sorts, `VACUUM`) in its default temp
   directory (`SQLITE_TMPDIR`, then `TMPDIR`, then `/var/tmp`, `/usr/tmp`, `/tmp`), not in the data
   dir. Set `TMPDIR` in the worker's environment to keep them inside the data dir.
