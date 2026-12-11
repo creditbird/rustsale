@@ -113,13 +113,34 @@ fn sql_deals_page() -> String {
     )
 }
 
-/// `dashboard.summary`: lead counts by status and deal counts/sums by stage (sorted by name; a
-/// NULL status or stage counts as `""`). `amountSum` is `total(value)`, all currencies together.
-const SQL_DASHBOARD: &str = "SELECT json_object(\
- 'leads', json_object('byStatus', json((SELECT json_group_array(json_object('status', s, 'count', n)) FROM (SELECT COALESCE(status, '') AS s, COUNT(*) AS n FROM leads GROUP BY COALESCE(status, '') ORDER BY s))), \
- 'total', (SELECT COUNT(*) FROM leads)), \
- 'deals', json_object('byStage', json((SELECT json_group_array(json_object('stage', s, 'count', n, 'amountSum', a)) FROM (SELECT COALESCE(stage, '') AS s, COUNT(*) AS n, total(value) AS a FROM deals GROUP BY COALESCE(stage, '') ORDER BY s))), \
- 'total', (SELECT COUNT(*) FROM deals), 'amountSum', (SELECT total(value) FROM deals)))";
+/// Most open deals per currency in `dashboard.summary.openTop`.
+const OPEN_TOP_PER_CURRENCY: i64 = 5;
+
+/// `dashboard.summary`: ?1 `since` text | NULL. Column 0 is the whole `ok` JSON, column 1 is `1`
+/// when `since` is given but SQLite cannot read it as a time (the op answers `-100`).
+///
+/// Timestamps are compared after `datetime()` (UTC `YYYY-MM-DD HH:MM:SS`), so `T`/space, `Z`,
+/// offsets and fractions all compare alike. Leads count when `last_activity >= since` (NULL
+/// excluded), deals when `created_at >= since`; NULL `since` counts every row. A NULL or empty
+/// currency is `VND`, a NULL status or stage is `""`. No sum ever mixes two currencies.
+/// `openTop`: deals whose stage is neither `Won` nor `Lost`, at most 5 per currency, highest value
+/// first, ties by lower id, in the `deals.page` shape, ordered by currency then rank.
+fn sql_dashboard() -> String {
+    format!(
+        "WITH p AS (SELECT datetime(?1) AS t), \
+         l AS (SELECT COALESCE(x.status, '') AS s FROM leads x, p WHERE p.t IS NULL OR datetime(x.last_activity) >= p.t), \
+         f AS (SELECT x.id AS id, COALESCE(NULLIF(x.currency, ''), 'VND') AS cur, COALESCE(x.stage, '') AS st, x.value AS v FROM deals x, p WHERE p.t IS NULL OR datetime(x.created_at) >= p.t), \
+         r AS (SELECT id, cur, ROW_NUMBER() OVER (PARTITION BY cur ORDER BY v DESC, id ASC) AS rn FROM f WHERE st NOT IN ('Won', 'Lost')) \
+         SELECT json_object(\
+         'leads', json_object('byStatus', json((SELECT json_group_array(json_object('status', s, 'count', n)) FROM (SELECT s, COUNT(*) AS n FROM l GROUP BY s ORDER BY s))), \
+         'total', (SELECT COUNT(*) FROM l)), \
+         'deals', json_object('byStage', json((SELECT json_group_array(json_object('stage', st, 'currency', cur, 'count', n, 'amountSum', a)) FROM (SELECT st, cur, COUNT(*) AS n, total(v) AS a FROM f GROUP BY st, cur ORDER BY st, cur))), \
+         'total', (SELECT COUNT(*) FROM f), \
+         'byCurrency', json((SELECT json_group_array(json_object('currency', cur, 'count', n, 'amountSum', a)) FROM (SELECT cur, COUNT(*) AS n, total(v) AS a FROM f GROUP BY cur ORDER BY cur)))), \
+         'openTop', json((SELECT json_group_array(json(o)) FROM (SELECT {DEAL_OBJ} AS o FROM r JOIN deals d ON d.id = r.id WHERE r.rn <= {OPEN_TOP_PER_CURRENCY} ORDER BY r.cur, r.rn)))), \
+         (?1 IS NOT NULL AND (SELECT t FROM p) IS NULL)"
+    )
+}
 
 // ---------------------------------------------------------------------------------------------
 // Outreach audience SQL (v3 `build_outreach_lead_filter`), one statement per channel and kind.
@@ -386,6 +407,20 @@ fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
             Ok(())
         },
         |f| {
+            f.ffi_call(d.f_bnull, &[stmt, i])?;
+            Ok(())
+        },
+    )
+}
+
+/// Binds the string `s` as text, or NULL when `s < 0` (absent, see `opt_str`).
+fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
+    let some = f.gek(s, 0);
+    f.if_else(
+        some,
+        |f| bt(f, d, stmt, idx, s),
+        |f| {
+            let i = f.c(idx);
             f.ffi_call(d.f_bnull, &[stmt, i])?;
             Ok(())
         },
@@ -1561,13 +1596,37 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let o = op(
         m,
         "dashboard.summary",
-        "{h} -> {ok:{leads:{byStatus:[{status,count}],total},deals:{byStage:[{stage,count,amountSum}],total,amountSum}}}",
+        "{h,since?:ISO|null} -> {ok:{leads:{byStatus:[{status,count}],total},deals:{byStage:[{stage,currency,count,amountSum}],total,byCurrency:[{currency,count,amountSum}]},openTop:[Deal]}}",
     );
     m.define(o, |f| {
         let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let since = opt_str(f, &rt, z, "since")?;
         bail_on_err(f)?;
-        let stmt = prep_or_fail(f, &d, db, SQL_DASHBOARD)?;
-        one_json_row(f, &d, db, stmt)?;
+        let sql = sql_dashboard();
+        let stmt = prep_or_fail(f, &d, db, &sql)?;
+        bt_opt(f, &d, stmt, 1, since)?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        let no_row = f.nek(rc, SQLITE_ROW);
+        f.if_(no_row, |f| {
+            f.call(d.e_db, &[db])?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let c1 = f.c(1);
+        let bad = f.ffi_call(d.f_cint, &[stmt, c1])?;
+        let bad_since = f.nek(bad, 0);
+        f.if_(bad_since, |f| {
+            f.ffi_call(d.f_fin, &[stmt])?;
+            sticky(f, &rt, ERR_INVALID_REQUEST)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let z0 = f.c(0);
+        let s = f.call(d.c_text, &[stmt, z0])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
+        ok_raw(f, &rt, s)?;
         Ok(f.c(0))
     })?;
 

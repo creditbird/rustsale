@@ -912,7 +912,6 @@ fn ids_of_leads(e: &Env, category: i64) -> Res<Vec<i64>> {
     )
 }
 
-/// Every new CRM op is reachable from the worker: the committed worker image carries its function.
 // ---- batch reads for the screens (#216) ---------------------------------------------------------
 
 #[test]
@@ -923,6 +922,9 @@ fn leads_by_ids_order_missing_and_limits() -> Res<()> {
     assert_eq!(r, json!({"ok":{"items":[],"missing":[3,1]}}), "{r}");
     let r = e.call(json!({"op":"leads.byIds","ids":[]}))?;
     assert_eq!(r, json!({"ok":{"items":[],"missing":[]}}), "{r}");
+    // Ids start at 1: id 0 is a well-formed id that never matches, so it is `missing`.
+    let r = e.call(json!({"op":"leads.byIds","ids":[0]}))?;
+    assert_eq!(r, json!({"ok":{"items":[],"missing":[0]}}), "{r}");
     let a = e.lead("An", "0911111111", "an@x.vn")?;
     let b = e.lead("Bình", "0922222222", "")?;
     let c = e.lead("Chi", "", "")?;
@@ -1064,54 +1066,159 @@ fn deals_page_cursor_filter_and_clamp() -> Res<()> {
     Ok(())
 }
 
+fn summary(e: &Env, since: Value) -> Res<Value> {
+    let r = e.call(json!({"op":"dashboard.summary","since":since}))?;
+    r.get("ok")
+        .cloned()
+        .ok_or_else(|| format!("dashboard.summary: {r}").into())
+}
+
+fn deal_ids(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.get("id").and_then(Value::as_i64))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
-fn dashboard_summary_counts_and_sums() -> Res<()> {
-    let e = env("dashboard")?;
-    // Empty DB.
+fn dashboard_summary_empty_db_and_bad_since() -> Res<()> {
+    let e = env("dash-empty")?;
+    let empty = json!({"leads":{"byStatus":[],"total":0},
+                       "deals":{"byStage":[],"total":0,"byCurrency":[]},
+                       "openTop":[]});
+    // `since` absent, null and set all answer the empty shape.
     let r = e.call(json!({"op":"dashboard.summary"}))?;
-    assert_eq!(
-        r,
-        json!({"ok":{"leads":{"byStatus":[],"total":0},
-                     "deals":{"byStage":[],"total":0,"amountSum":0.0}}}),
-        "{r}"
-    );
-    let a = e.lead("An", "", "")?;
-    let b = e.lead("Bình", "", "")?;
-    e.lead("Chi", "", "")?;
-    e.sql(&format!(
-        "UPDATE leads SET status = 'Won' WHERE id = {a}; UPDATE leads SET status = 'Lost' WHERE id = {b};"
-    ))?;
-    for (lead, stage, value) in [(a, "New", 100.0), (a, "Won", 250.5), (b, "New", 50.0)] {
-        e.call(json!({"op":"deals.create","leadId":lead,"title":"T","stage":stage,"value":value}))?;
+    assert_eq!(r, json!({ "ok": empty.clone() }), "{r}");
+    assert_eq!(summary(&e, Value::Null)?, empty);
+    assert_eq!(summary(&e, json!("2026-12-01T00:00:00Z"))?, empty);
+    // A `since` of the wrong type, or text SQLite cannot read as a time, is -100.
+    for bad in [json!(5), json!(true), json!([]), json!("hôm qua")] {
+        assert_eq!(
+            e.raw(json!({"op":"dashboard.summary","since":bad}))?,
+            Call::AppError(-100),
+            "{bad}"
+        );
     }
-    let r = e.call(json!({"op":"dashboard.summary"}))?;
-    let other = e
-        .call(json!({"op":"leadsMore.list"}))?
-        .pointer("/ok")
-        .and_then(Value::as_array)
-        .and_then(|v| v.iter().find(|x| x.get("name") == Some(&json!("Chi"))))
-        .and_then(|x| x.get("status").and_then(Value::as_str).map(str::to_owned))
-        .ok_or("default status")?;
-    let mut by_status = vec![("Lost".to_owned(), 1), ("Won".to_owned(), 1), (other, 1)];
-    by_status.sort();
-    let want: Vec<Value> = by_status
-        .iter()
-        .map(|(s, n)| json!({"status": s, "count": n}))
-        .collect();
-    assert_eq!(r.pointer("/ok/leads/byStatus"), Some(&json!(want)), "{r}");
-    assert_eq!(r.pointer("/ok/leads/total"), Some(&json!(3)), "{r}");
-    assert_eq!(
-        r.pointer("/ok/deals"),
-        Some(
-            &json!({"byStage":[{"stage":"New","count":2,"amountSum":150.0},
-                                {"stage":"Won","count":1,"amountSum":250.5}],
-                     "total":3,"amountSum":400.5})
-        ),
-        "{r}"
-    );
     Ok(())
 }
 
+#[test]
+fn dashboard_summary_currencies_since_and_open_top() -> Res<()> {
+    let e = env("dash")?;
+    for n in ["An", "Bình", "Chi", "Dũng"] {
+        e.lead(n, "", "")?;
+    }
+    // Leads: 1 Won active in Dec (ISO Z); 2 with status "" and last_activity "" (the schema is
+    // NOT NULL, so "" stands for "no time": dropped once `since` is set); 3 Hot active in
+    // Nov (space format), 4 Hot active in Dec (+07:00 offset; 2026-12-01 05:00 local is
+    // 2026-11-30 22:00 UTC).
+    e.sql(
+        "UPDATE leads SET status = 'Won', last_activity = '2026-12-10T08:00:00Z' WHERE id = 1; \
+         UPDATE leads SET status = '', last_activity = '' WHERE id = 2; \
+         UPDATE leads SET status = 'Hot', last_activity = '2026-11-01 00:00:00' WHERE id = 3; \
+         UPDATE leads SET status = 'Hot', last_activity = '2026-12-01T05:00:00+07:00' WHERE id = 4;",
+    )?;
+    // Deals (ids 1..): an empty currency counts as VND; deal 11 has an empty stage (still open).
+    // Open VND deals: 7 of them with values 70,60,50,50,40,30,20 -> top 5 = ids by value desc, tie by id.
+    let mut sql = String::from(
+        "INSERT INTO deals (id, lead_id, title, value, stage, created_at, currency) VALUES ",
+    );
+    let rows = [
+        (1, 70.0, "New", "2026-12-10T08:00:00.000+00:00", "'VND'"),
+        (2, 50.0, "New", "2026-12-10T08:00:00Z", "''"),
+        (3, 60.0, "Qualified", "2026-12-10 08:00:00", "'VND'"),
+        (4, 50.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (5, 40.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (6, 30.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (7, 20.0, "New", "2026-12-10T08:00:00Z", "'VND'"),
+        (8, 999.0, "Won", "2026-12-10T08:00:00Z", "'VND'"),
+        (9, 888.0, "Lost", "2026-12-10T08:00:00Z", "'VND'"),
+        (10, 7.5, "Won", "2026-12-10T08:00:00Z", "'USD'"),
+        (11, 9.0, "", "2026-11-01T00:00:00Z", "'USD'"),
+        (12, 3.0, "New", "2026-12-02T00:00:00Z", "'USD'"),
+    ];
+    let vals: Vec<String> = rows
+        .iter()
+        .map(|(id, v, st, at, cur)| format!("({id}, 1, 'T{id}', {v}, '{st}', '{at}', {cur})"))
+        .collect();
+    sql.push_str(&vals.join(", "));
+    e.sql(&sql)?;
+
+    // ---- all rows (since null) ----
+    let all = summary(&e, Value::Null)?;
+    assert_eq!(
+        all.pointer("/leads"),
+        Some(
+            &json!({"byStatus":[{"status":"","count":1},{"status":"Hot","count":2},{"status":"Won","count":1}],"total":4})
+        ),
+        "{all}"
+    );
+    assert_eq!(
+        all.pointer("/deals"),
+        Some(&json!({
+            "byStage":[
+                {"stage":"","currency":"USD","count":1,"amountSum":9.0},
+                {"stage":"Lost","currency":"VND","count":1,"amountSum":888.0},
+                {"stage":"New","currency":"USD","count":1,"amountSum":3.0},
+                {"stage":"New","currency":"VND","count":6,"amountSum":260.0},
+                {"stage":"Qualified","currency":"VND","count":1,"amountSum":60.0},
+                {"stage":"Won","currency":"USD","count":1,"amountSum":7.5},
+                {"stage":"Won","currency":"VND","count":1,"amountSum":999.0}],
+            "total":12,
+            "byCurrency":[
+                {"currency":"USD","count":3,"amountSum":19.5},
+                {"currency":"VND","count":9,"amountSum":2207.0}]})),
+        "{all}"
+    );
+    // No mixed-currency total any more.
+    assert!(all.pointer("/deals/amountSum").is_none(), "{all}");
+    // openTop: USD open = 11 (9.0, empty stage), 12 (3.0); VND open capped at 5, 50.0 tie -> id 2 before 4.
+    let top = all.get("openTop").cloned().unwrap_or(Value::Null);
+    assert_eq!(deal_ids(&top), vec![11, 12, 1, 3, 2, 4, 5], "{top}");
+    // Same Deal shape as deals.page.
+    let page = e.call(json!({"op":"deals.page","limit":200}))?;
+    let from_page = page
+        .pointer("/ok/items")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|d| d.get("id") == Some(&json!(1))))
+        .cloned()
+        .ok_or("deal 1 in deals.page")?;
+    assert_eq!(top.get(2), Some(&from_page), "{top}");
+
+    // ---- since 2026-12-01 00:00 Vietnam time (= 2026-11-30 17:00 UTC) ----
+    let s = summary(&e, json!("2026-12-01T00:00:00+07:00"))?;
+    // Lead 2 (empty last_activity) and lead 3 (Nov) drop out; lead 4 (+07:00) stays.
+    assert_eq!(
+        s.pointer("/leads"),
+        Some(
+            &json!({"byStatus":[{"status":"Hot","count":1},{"status":"Won","count":1}],"total":2})
+        ),
+        "{s}"
+    );
+    // Deal 11 (Nov) drops out.
+    assert_eq!(s.pointer("/deals/total"), Some(&json!(11)), "{s}");
+    assert_eq!(
+        s.pointer("/deals/byCurrency"),
+        Some(&json!([{"currency":"USD","count":2,"amountSum":10.5},
+                     {"currency":"VND","count":9,"amountSum":2207.0}])),
+        "{s}"
+    );
+    assert_eq!(
+        deal_ids(s.get("openTop").unwrap_or(&Value::Null)),
+        vec![12, 1, 3, 2, 4, 5],
+        "{s}"
+    );
+    // A date-only since is read as midnight UTC.
+    let d = summary(&e, json!("2026-12-11"))?;
+    assert_eq!(d.pointer("/deals/total"), Some(&json!(0)), "{d}");
+    assert_eq!(d.pointer("/leads/total"), Some(&json!(0)), "{d}");
+    Ok(())
+}
+
+/// Every new CRM op is reachable from the worker: the committed worker image carries its function.
 #[test]
 fn worker_image_contains_every_crm_op() -> Res<()> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
