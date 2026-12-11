@@ -11,7 +11,7 @@
 | 1. App: NSH TSX only (app/) — 0 lines of Rust                               |
 |    app/nsh.json has NO "rust" key; nsh check / nsh test need no cargo       |
 |    UI, routing (app/stores/coreRoute.ts), worker pool client (P2-1),        |
-|    NSH APIs (Picker, Clipboard, fs/promises, fetch, nsh/updater),           |
+|    NSH APIs (Picker, Clipboard, fs/promises, nsh/updater); UI only (§3b)    |
 |    build-time config from scripts/v4/build-config (W0-cfg)                  |
 +------------------+--------------------------------------+-------------------+
                    | process.spawn, stdio NDJSON          | process.spawn, stdio NDJSON
@@ -73,7 +73,7 @@ Long-term goal (owner, 11/12): RustSale runs headless in a container on a server
 1. **All business logic and all background work live in the Rul worker or a sidecar, never in TSX.** This covers keeping Zalo/Facebook/WhatsApp connections alive, receiving messages, scheduled posts, campaigns, scraping, license checks and payment polling. TSX only renders and sends commands. With the UI closed, the worker and sidecars can still do all of that work. UI-only timers (debounce, toasts, a clock label) are fine.
 2. **The NDJSON command set does not depend on the transport.** The same command runs over stdio (desktop), HTTP/WebSocket (web/server) or MCP (agent); only the transport changes. In TSX, every call to the core goes through one client module (today `routed()` in `app/stores/coreRoute.ts`, see §2 item 1); once Phase 2 ends, no screen or store talks to a worker, a sidecar or `"rustsale/native"` directly. The command set is versioned, has a schema, and each command works without a UI.
 3. **No GUI/OS dependency in the core.** Secrets and channel sessions go through one `SecretStore` interface: OS keyring on desktop, environment variables or a file in a mounted volume on a server (#229). Data paths (SQLite, media, spool, logs) are set by a parameter or environment variable (`RUSTSALE_DATA_DIR`), never derived from a desktop-only location.
-4. **Channel login by QR returns the QR as data.** The login command or its event returns the QR content (string, or an image file path per §3a rule 1), not only a picture drawn by the UI, so a person can scan it remotely.
+4. **Channel login by QR returns the QR as data.** The login command or its event returns the raw QR content string, not only a picture drawn by the UI, so a person can scan it remotely; any client (desktop, web, agent) renders the image itself. No base64 image goes over the boundary (§3a rule 1).
 5. **Side-effect commands are a separate group from read-only commands.** Commands that act on the outside world (send a message, post, delete, start a campaign, pay) are tagged as a separate group from read-only ones in the protocol schema, so an agent can later be granted read access without send access.
 
 ### Later rollout (not now)
@@ -89,11 +89,11 @@ Long-term goal (owner, 11/12): RustSale runs headless in a container on a server
 | Rule | Where | Tracked in |
 | --- | --- | --- |
 | 1 | `app/stores/license.ts`: Supabase auth, payment order and payment polling (`setInterval`) run in TSX | #230 |
-| 1 | NET-1 plans Facebook account/pages and the country loader via TSX `fetch` (`facebookNet.ts`, `facebookToken.ts`, `netDefaults.ts`, `countryDownload.ts`) | #186 (scope moves to worker/sidecar) |
+| 1 | NET-1 (#186, merged via #213) ships Facebook account/pages checks and the country loader via TSX `fetch` (`facebookNet.ts`, `netDefaults.ts`, `countryDownload.ts`, through `netGuard.ts`) | #232 |
 | 1 | Background services (Zalo/WhatsApp listeners, schedulers, local API) start inside the app process via `Host.start` → `rustsale-core` | #182, #183 (engine sidecar) |
-| 2 | 25 TSX files outside tests still import `"rustsale/native"` | #190 grep guard, waves W1–W7 |
+| 2 | 25 non-test `.ts`/`.tsx` files under `app/` (16 of them `.tsx`) still import `"rustsale/native"` | #190 grep guard, waves W1–W7 |
 | 3 | Facebook token vault (`crates/rustsale-core/src/facebook/vault.rs`) keeps its master key only in the OS keyring; license session sits in TSX `Storage` | #229, #230 |
-| 4 | Partly met: Zalo QR arrives as `zalo-qr-code` event content and the WhatsApp QR is drawn by `Qr` from content; both must become worker/sidecar events on the NDJSON protocol | #182 |
+| 4 | Partly met: Zalo QR arrives in the `zalo-qr-code` event and the WhatsApp QR is a PNG data URL from native `ConversationNetwork.whatsappQrImage` (`native/src/qr.rs`); both are base64 images, against §3a rule 1. Both must become worker/sidecar events carrying the raw QR string | #182, #183 |
 | 5 | Not yet in the protocol schema | `docs/v4/WORKER_PROTOCOL.md` (lands with #161) |
 
 ## 4. Migration path
