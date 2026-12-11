@@ -238,5 +238,9 @@ fn case_03(rul: &Rul) -> Result<FixtureCase, FixtureError> {
 
 /// The cases ported so far, one result each.
 pub fn run_with(rul: &Rul) -> Vec<(&'static str, Result<FixtureCase, FixtureError>)> {
-    vec![("01", case_01(rul)), ("02", case_02(rul)), ("03", case_03(rul))]
+    vec![
+        ("01", case_01(rul)),
+        ("02", case_02(rul)),
+        ("03", case_03(rul)),
+    ]
 }

@@ -494,7 +494,11 @@ fn define_message(m: &mut Module, d: &Db, fid: Fid, attachments: Fid) -> R<()> {
                 let n = one_int(f, &d, db, s, 0)?;
                 let some = f.gek(n, 1);
                 f.if_(some, |f| {
-                    unsupported(f, &rt, "read sweep of earlier outbound messages / pending reactions")?;
+                    unsupported(
+                        f,
+                        &rt,
+                        "read sweep of earlier outbound messages / pending reactions",
+                    )?;
                     Ok(())
                 })
             })
@@ -522,7 +526,11 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
     let identity = m.declare("c_identity", 1, "(db) -> identity id | -1 none | 0");
     let conversation = m.declare("c_conv", 2, "(db, account) -> conversation id | 0");
     let attachments = m.declare("c_atts", 2, "(db, message) -> 1");
-    let message = m.declare("c_msg", 4, "(db, account, conv, identity) -> message id | 0");
+    let message = m.declare(
+        "c_msg",
+        4,
+        "(db, account, conv, identity) -> message id | 0",
+    );
     define_account(m, d, account)?;
     define_identity(m, d, identity)?;
     define_conversation(m, d, conversation)?;
@@ -531,14 +539,24 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
 
     let mut ops: Vec<(&'static str, Fid)> = Vec::new();
 
-    let o = m.declare("op_conv_apply", 0, "{h,...normalised message} -> {ok:{...}} | {err}");
+    let o = m.declare(
+        "op_conv_apply",
+        0,
+        "{h,...normalised message} -> {ok:{...}} | {err}",
+    );
     ops.push(("conv.apply", o));
     let dd = *d;
     m.define(o, move |f| {
         let d = dd;
         let db = get_db(f, &d)?;
         let z = f.c(0);
-        for name in ["channel", "providerAccountKey", "externalThreadId", "kind", "direction"] {
+        for name in [
+            "channel",
+            "providerAccountKey",
+            "externalThreadId",
+            "kind",
+            "direction",
+        ] {
             req_s(f, &rt, z, name)?;
         }
         for name in ["contentType", "contentJson", "ingestedAt", "status"] {
