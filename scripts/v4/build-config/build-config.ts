@@ -163,3 +163,4 @@ function main(argv: string[]): number {
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));
+// qa probe #219 (alice): non-docs Rust-free path, do not merge

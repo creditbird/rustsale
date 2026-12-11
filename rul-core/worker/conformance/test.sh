@@ -21,3 +21,4 @@ nsh test --target tui
 t3=$(now)
 echo "build worker $(ms "$t0" "$t1") ms, nsh check $(ms "$t1" "$t2") ms, nsh test $(ms "$t2" "$t3") ms, check+test $(ms "$t1" "$t3") ms"
 if [ "${1:-}" = "--lifecycle" ]; then ./lifecycle.sh; fi
+# qa probe #219 (alice), do not merge
