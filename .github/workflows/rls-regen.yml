@@ -8,8 +8,6 @@ name: Regenerate .rls (manual)
 # SECURITY: the repo is public. `branch` is validated against a strict pattern and only reaches steps through env vars.
 # v4/main, master and main are refused. contents: write is granted to the regen job only.
 on:
-  push:
-    branches: ['ci/rsv4-rls-regen']
   workflow_dispatch:
     inputs:
       branch:
