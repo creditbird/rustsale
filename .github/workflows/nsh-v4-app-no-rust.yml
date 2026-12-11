@@ -1,0 +1,145 @@
+name: NSH v4 app gates (no Rust)
+
+# RS-V4 #189 (P2-5), prepared ahead of the cutover. Docs: docs/v4/ci-app-no-rust.md
+# This workflow runs IN PARALLEL with nsh-v3-gates.yml and does NOT replace any of its gates
+# (core, native, nsh, sidecar, summary stay as they are). Nothing here is a required check yet.
+#
+# Jobs:
+#   worker   Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
+#            (#188), verifies SHA256SUMS + manifest + a ping smoke, uploads the package.
+#   app      Needs only rul + nsh (no cargo, no native/, no rustsale-core). Real gate only when
+#            `app/nsh.json` has no "rust" field (the cutover of docs/v4/phase2-tsx-migration-plan.md §3.2).
+#            Until then it runs the pure-TSX spike app (spikes/rsv4-157/worker-app) as a proof of shape,
+#            so the job is exercised on every run but gates nothing.
+#   The engine sidecar (D1) stays in its own cached job (see `sidecar` in nsh-v3-gates.yml; P2-8 extends it).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or sha to test'
+        required: false
+        default: ''
+  push:
+    branches: ['feat/rsv4-188*']
+  pull_request:
+    branches: ['v4/main', 'spike/rsv4-157-rul-worker']
+    paths:
+      - '.github/workflows/nsh-v4-app-no-rust.yml'
+      - '.github/actions/rul-core/**'
+      - 'scripts/v4/*rul-worker*.sh'
+      - 'rul-core/src/rustsale_worker.rls'
+      - 'docs/v4/WORKER_PROTOCOL.md'
+      - 'app/**'
+      - 'spikes/rsv4-157/worker-app/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsh-v4-app-no-rust-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: 'v0.8.1'
+  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; same value as nsh-v3-gates.yml, update both together
+  NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
+
+jobs:
+  worker:
+    name: worker (build 4 platforms, verify)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Rul (install pinned release, fetch stdlib)
+        uses: ./.github/actions/rul-core
+        with:
+          build-core: 'false'
+      - name: Build and package the worker (linux x86_64/aarch64, macOS aarch64, Windows x86_64)
+        run: |
+          set -euo pipefail
+          dir="$(scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
+          grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustsale-rul-worker
+          path: ${{ env.WORKER_PKG }}
+          if-no-files-found: error
+          retention-days: 14
+
+  app:
+    name: app (rul + nsh only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Is the app Rust-free?
+        id: mode
+        run: |
+          set -euo pipefail
+          if python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)'; then
+            echo "dir=app" >> "$GITHUB_OUTPUT"
+            echo "gate=true" >> "$GITHUB_OUTPUT"
+            echo 'app/nsh.json has no "rust": real gate (nsh check + nsh test --target tui in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "dir=spikes/rsv4-157/worker-app" >> "$GITHUB_OUTPUT"
+            echo "gate=false" >> "$GITHUB_OUTPUT"
+            echo 'app/nsh.json still has "rust": proof of shape on the pure-TSX spike app; nsh-v3-gates `nsh` remains the gate' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: nsh cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: System deps (nsh TUI host only; no compiler toolchain)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Install nsh
+        run: |
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"; mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"; ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - name: Rul (install pinned release, fetch stdlib)
+        uses: ./.github/actions/rul-core
+        with:
+          build-core: 'false'
+      - name: Build the worker for this host and put it on PATH
+        run: |
+          set -euo pipefail
+          exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker-host" | tail -n 1)"
+          echo "$(dirname "$exe")" >> "$GITHUB_PATH"
+      - name: nsh check
+        working-directory: ${{ steps.mode.outputs.dir }}
+        run: nsh check 2>&1 | tee "$RUNNER_TEMP/nsh-check.log"
+      - name: nsh test --target tui   # headless nsh has no `process`, worker-backed tests need the TUI target
+        working-directory: ${{ steps.mode.outputs.dir }}
+        run: |
+          set -euo pipefail
+          # needs a display for the TUI host; xvfb is not required for the pure-TSX tests of the spike app
+          nsh test --target tui 2>&1 | tee "$RUNNER_TEMP/nsh-test.log"
+      - name: Result lines
+        if: always()
+        run: |
+          {
+            echo "### app nsh check (gate=${{ steps.mode.outputs.gate }})"; echo '```'
+            tail -n 10 "$RUNNER_TEMP/nsh-check.log" 2>/dev/null || echo "no log"; echo '```'
+            echo "### app nsh test --target tui"; echo '```'
+            tail -n 15 "$RUNNER_TEMP/nsh-test.log" 2>/dev/null || echo "no log"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
