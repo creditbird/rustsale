@@ -40,6 +40,12 @@ export function startCore(): Promise<void> {
   return started;
 }
 
+/** The data folder the core runs on (`Host.start` answers the same for every call after the first). */
+export async function coreDataDir(): Promise<string> {
+  await startCore();
+  return ((await Host.start()) as { dataDir: string }).dataDir;
+}
+
 /** The code of anything thrown: `e.code` for native errors, `internal` for the rest. */
 export function codeOf(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
