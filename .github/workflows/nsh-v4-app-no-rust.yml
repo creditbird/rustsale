@@ -1,8 +1,11 @@
 name: NSH v4 app gates (no Rust)
 
-# RS-V4 #189 (P2-5), prepared ahead of the cutover. Docs: docs/v4/ci-app-no-rust.md
-# This workflow runs IN PARALLEL with nsh-v3-gates.yml and does NOT replace any of its gates
-# (core, native, nsh, sidecar, summary stay as they are). Nothing here is a required check yet.
+# RS-V4 #189 (P2-5) + RS-V4 CI cut. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
+# Default gate of PRs into v4/main (and the stacked spike|feat|fix/rsv4-* branches) that never compiles Rust:
+# no cargo, no rustc, no native/, no rustsale-core. The Rust gates (core, native, nsh) of nsh-v3-gates.yml only
+# run when a PR touches Rust inputs (see its `changes` job, output `rust`).
+# Works on v4/main both before and after the Rul worker (#157/#161) lands: steps that need
+# scripts/v4/*rul-worker*.sh or rul-core/worker/ are skipped while those files do not exist.
 #
 # Jobs:
 #   worker   Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
@@ -13,8 +16,8 @@ name: NSH v4 app gates (no Rust)
 #            so the job is exercised on every run but gates nothing.
 #   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
 #            runs rul-core/worker/conformance/test.sh --lifecycle (protocol, limits, the #161 B1-B4
-#            hardening cases, child lifecycle). Generator drift is checked by `core` (rls_sync) and
-#            `worker` in nsh-v3-gates.yml, which need cargo; this job never does.
+#            hardening cases, child lifecycle). Generator drift is checked by `worker` in nsh-v3-gates.yml
+#            (needs cargo, so it only runs when Rust inputs change); this job never uses cargo.
 #   The engine sidecar (D1) stays in its own cached job (see `sidecar` in nsh-v3-gates.yml; P2-8 extends it).
 on:
   workflow_dispatch:
@@ -26,22 +29,21 @@ on:
   push:
     branches: ['feat/rsv4-188*']
   pull_request:
-    branches: ['v4/main', 'spike/rsv4-157-rul-worker']
+    branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
       - '.github/workflows/nsh-v4-app-no-rust.yml'
       - '.github/actions/rul-core/**'
-      - 'scripts/v4/*rul-worker*.sh'
-      - 'rul-core/src/rustsale_worker.rls'
+      - 'scripts/v4/**'
+      - 'rul-core/src/**'
       - 'rul-core/worker/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
-      - 'rul-core/worker/conformance/**'
 
 permissions:
   contents: read
 
 concurrency:
-  group: nsh-v4-app-no-rust-${{ inputs.ref || github.ref }}
+  group: nsh-v4-app-no-rust-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ inputs.ref || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -58,11 +60,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
+      - name: Is the worker in this tree?
+        id: has
+        run: |
+          if [ -f scripts/v4/package-rul-worker.sh ] && [ -f scripts/v4/verify-rul-worker.sh ]; then
+            echo "worker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "worker=false" >> "$GITHUB_OUTPUT"
+            echo 'no scripts/v4/package-rul-worker.sh in this tree (Rul worker #157/#161 not merged yet): worker job has nothing to do' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Rul (install pinned release, fetch stdlib)
+        if: steps.has.outputs.worker == 'true'
         uses: ./.github/actions/rul-core
         with:
           build-core: 'false'
       - name: Build and package the worker (linux x86_64/aarch64, macOS aarch64, Windows x86_64)
+        if: steps.has.outputs.worker == 'true'
         run: |
           set -euo pipefail
           dir="$(scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
@@ -70,6 +83,7 @@ jobs:
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.has.outputs.worker == 'true'
         with:
           name: rustsale-rul-worker
           path: ${{ env.WORKER_PKG }}
@@ -91,13 +105,20 @@ jobs:
           if python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)'; then
             echo "dir=app" >> "$GITHUB_OUTPUT"
             echo "gate=true" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
             echo 'app/nsh.json has no "rust": real gate (nsh check + nsh test --target tui in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
-          else
+          elif [ -d rul-core/worker/conformance ]; then
             echo "dir=rul-core/worker/conformance" >> "$GITHUB_OUTPUT"
             echo "gate=false" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
             echo 'app/nsh.json still has "rust": proof of shape on the pure-TSX spike app; nsh-v3-gates `nsh` remains the gate' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "gate=false" >> "$GITHUB_OUTPUT"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo 'app/nsh.json still has "rust" and there is no pure-TSX app in this tree: nothing to run here without cargo. The TSX tests of app/ run in nsh-v3-gates `nsh` when a PR touches Rust inputs and on every push to v4/main; they become a Rust-free gate of this workflow when "rust" leaves app/nsh.json (#190)' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       - name: nsh cache
+        if: steps.mode.outputs.run == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -106,8 +127,10 @@ jobs:
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
       - name: System deps (nsh TUI host only; no compiler toolchain)
+        if: steps.mode.outputs.run == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
+        if: steps.mode.outputs.run == 'true'
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
             tmp="$(mktemp -d)"
@@ -122,26 +145,37 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
       - name: Rul (install pinned release, fetch stdlib)
+        if: steps.mode.outputs.run == 'true'
         uses: ./.github/actions/rul-core
         with:
           build-core: 'false'
       - name: Build the worker for this host and put it on PATH
+        if: steps.mode.outputs.run == 'true'
         run: |
           set -euo pipefail
           exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker-host" | tail -n 1)"
           echo "$(dirname "$exe")" >> "$GITHUB_PATH"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.mode.outputs.gate == 'true'
+        with:
+          bun-version: 1.3.11
+      - name: Generate the build-time config (dev profile; license.ts imports it statically)
+        if: steps.mode.outputs.gate == 'true'
+        run: bun scripts/v4/build-config/build-config.ts
       - name: nsh check
+        if: steps.mode.outputs.run == 'true'
         working-directory: ${{ steps.mode.outputs.dir }}
         shell: bash   # explicit: runs `bash --noprofile --norc -eo pipefail {0}`, so a failing `nsh check` fails the step through `| tee`
         run: nsh check 2>&1 | tee "$RUNNER_TEMP/nsh-check.log"
       - name: nsh test --target tui   # headless nsh has no `process`, worker-backed tests need the TUI target
+        if: steps.mode.outputs.run == 'true'
         working-directory: ${{ steps.mode.outputs.dir }}
         run: |
           set -euo pipefail
           # needs a display for the TUI host; xvfb is not required for the pure-TSX tests of the spike app
           nsh test --target tui 2>&1 | tee "$RUNNER_TEMP/nsh-test.log"
       - name: Result lines
-        if: always()
+        if: always() && steps.mode.outputs.run == 'true'
         run: |
           {
             echo "### app nsh check (gate=${{ steps.mode.outputs.gate }})"; echo '```'

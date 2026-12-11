@@ -4,6 +4,11 @@ name: NSH v3 gates
 # Runs on push / PR into master, v4/main, feat/nsh-v3* and stacked v4 branches (spike|feat|fix/rsv4-*) (and on the CI branch itself). No secrets, no network side effects:
 # RUSTSALE_DEMO=1 is set only for the `app` steps inside `nsh` (synthetic data for screen tests); never for a release build.
 # How to read the result & caching design: docs/v4/ci-gates.md (v3 notes: docs/v3/ci-gates.md)
+# RS-V4 CI cut: on PRs into v4/main and the stacked spike|feat|fix/rsv4-* branches the Rust jobs
+# (core, native, nsh) only run when the diff touches Rust inputs (output `rust` of `changes`; unknown paths count as Rust).
+# A PR that only changes app/ TSX, Rul worker app, docs or build-config scripts compiles no Rust: its gate is
+# nsh-v4-app-no-rust.yml plus `buildcfg` and `sidecar` here (no cargo). Pushes, master and feat/nsh-v3* PRs, and
+# workflow_dispatch keep running everything. Do not dispatch this workflow for v4 branches; use heavy-check.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +26,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: nsh-v3-gates-${{ inputs.ref || github.ref }}
+  # one run per branch: a newer PR run replaces the older one; manual dispatches are grouped apart so they never cancel a PR check
+  group: nsh-v3-gates-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ inputs.ref || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -43,6 +49,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
       run_nsh: ${{ steps.filter.outputs.run_nsh }}
+      rust: ${{ steps.filter.outputs.rust }}
     steps:
       - name: Classify changed files
         id: filter
@@ -51,6 +58,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         run: |
@@ -58,6 +67,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "workflow_dispatch: running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -88,6 +98,7 @@ jobs:
           if [ "$push_truncated" = "true" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "Push compare returned >=300 files (API cap): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -95,6 +106,7 @@ jobs:
           if [ -z "$files" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "Changed file list unavailable (or initial branch push): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -118,15 +130,53 @@ jobs:
             run_nsh=true
           fi
 
+          # RS-V4 CI cut: does the diff touch anything the Rust gates (core, native, nsh) compile or test?
+          # Only PRs into v4/main or a stacked spike|feat|fix/rsv4-* branch may skip them. Everything else (pushes, master,
+          # feat/nsh-v3*) always runs them. Fail-safe: a path that is not listed as Rust-free counts as Rust.
+          rust=true
+          if [ "$EVENT_NAME" = "pull_request" ] && printf '%s\n' "$BASE_REF" | grep -qE '^(v4/main|(spike|feat|fix)/rsv4-.+)$'; then
+            rust=false
+            rust_paths=""
+            # app/ is Rust-free only when the PR head's app/nsh.json has no "rust" key (while it has one, `nsh test` of app/
+            # builds native/, so TSX tests only run in the `nsh` job and an app-only PR must not skip it). Any read/parse
+            # failure counts as "has rust" (fail-safe).
+            app_rust_free=false
+            if [ -n "${HEAD_SHA:-}" ] && nsh_json="$(gh api "repos/$GH_REPO/contents/app/nsh.json?ref=$HEAD_SHA" -H 'Accept: application/vnd.github.raw+json' 2>/dev/null)" \
+              && printf '%s' "$nsh_json" | jq -e 'type == "object" and (has("rust") | not)' >/dev/null 2>&1; then
+              app_rust_free=true
+            fi
+            printf 'app/nsh.json at head has no "rust" key: %s\n' "$app_rust_free" | tee -a "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              # Rust-free: docs (not docs/superpowers/), Reports, root *.md, app/ sources only if head app/nsh.json has no "rust" key (and not nsh.json, *.rs, Cargo.*, .nsh/rust),
+              # the pure-TSX Rul worker app, the bun build-config scripts, the Rust-free CI workflow.
+              if printf '%s\n' "$f" | grep -qE '^docs/superpowers/'; then
+                rust=true; rust_paths="$rust_paths $f"
+              elif printf '%s\n' "$f" | grep -qE '^(docs/|Reports/|README\.md$|AGENTS\.md$|CLAUDE\.md$|\.github/.*\.md$|rul-core/worker/|scripts/v4/build-config/|\.github/workflows/nsh-v4-app-no-rust\.yml$)'; then
+                :
+              elif [ "$app_rust_free" = "true" ] && printf '%s\n' "$f" | grep -qE '^app/' && ! printf '%s\n' "$f" | grep -qE '^app/(nsh\.json$|\.nsh/|.*\.rs$|(.*/)?Cargo\.(toml|lock)$|(.*/)?build\.rs$)'; then
+                :
+              else
+                rust=true; rust_paths="$rust_paths $f"
+              fi
+            done <<< "$files"
+            if [ "$rust" = "true" ]; then
+              printf 'Rust inputs touched (first 10):%s\n' "$(printf '%s\n' $rust_paths | head -n 10 | sed 's/^/ /' | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo 'No Rust input changed: core, native and nsh are skipped (no cargo in this run)' | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "run_nsh=$run_nsh" >> "$GITHUB_OUTPUT"
-          printf 'Path filter: `docs_only=%s` `run_nsh=%s`\n' "$docs_only" "$run_nsh" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          printf 'Path filter: `docs_only=%s` `run_nsh=%s` `rust=%s`\n' "$docs_only" "$run_nsh" "$rust" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---- core: fmt + clippy + lib tests of crates/rustsale-core (no GTK needed) ----
   core:
     name: core (fmt, clippy, test)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -174,7 +224,7 @@ jobs:
   native:
     name: native (clippy, test)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -226,7 +276,7 @@ jobs:
   nsh:
     name: nsh (check, app & native tests)
     needs: [changes]
-    if: needs.changes.outputs.run_nsh == 'true'
+    if: needs.changes.outputs.run_nsh == 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -423,7 +473,7 @@ jobs:
   worker:
     name: worker conformance
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -521,10 +571,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RUST: ${{ needs.changes.outputs.rust }}
         run: |
           {
             echo "### NSH v3/v4 gates"
-            printf 'Tested ref: `%s` (docs_only=%s)\n' "$TESTED_REF" "${DOCS_ONLY:-false}"
+            printf 'Tested ref: `%s` (docs_only=%s, rust=%s)\n' "$TESTED_REF" "${DOCS_ONLY:-false}" "${RUST:-true}"
             echo "| Job | Result | Duration |"
             echo "|---|---|---|"
             gh api "repos/$GH_REPO/actions/runs/$GH_RUN_ID/jobs" --paginate \
