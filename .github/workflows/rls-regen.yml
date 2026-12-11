@@ -34,7 +34,6 @@ jobs:
       actions: write
     env:
       BRANCH: ${{ inputs.branch }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Validate the branch name
         run: |
@@ -46,10 +45,17 @@ jobs:
             echo "::error::invalid branch name"; exit 1
           fi
           case "$BRANCH" in *..*|*//*|*.lock) echo "::error::invalid branch name"; exit 1 ;; esac
+          # a commit id (7-40 hex) is not a branch: it could name a commit that only exists in a fork
+          if printf '%s' "$BRANCH" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then
+            echo "::error::refusing a hex string: pass a branch name, not a commit id"; exit 1
+          fi
+      - name: The branch must exist in this repository
+        run: git ls-remote --exit-code --heads "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.branch }}
+          ref: refs/heads/${{ inputs.branch }}
           fetch-depth: 0
+          persist-credentials: false   # the branch's build.rs/cargo run must not see a write token
       - name: Tested commit
         run: git log -1 --format='regenerating on %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/rust-pinned
@@ -63,11 +69,13 @@ jobs:
         run: |
           set -euo pipefail
           for g in gen-conversations gen-db gen-worker; do
-            cargo run -q -p rustsale-rul-conversations --bin "$g"
+            cargo run --locked -q -p rustsale-rul-conversations --bin "$g"
           done
           for f in conversations db rustsale_worker; do test -s "rul-core/src/$f.rls"; done
       - name: Commit and push if changed
         id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls; then
@@ -79,10 +87,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls
           git commit -m "chore(rul): regenerate .rls from the generators (rls-regen workflow)"
-          git push origin "HEAD:refs/heads/$BRANCH"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "Pushed $(git rev-parse --short HEAD) to $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Start the gates on the branch (a GITHUB_TOKEN push does not trigger them)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Even when nothing changed, a re-run is useful: the previous gate run may have failed on a stale .rls.
