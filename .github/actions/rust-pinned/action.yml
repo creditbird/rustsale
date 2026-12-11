@@ -1,0 +1,40 @@
+name: Install pinned Rust toolchain only
+description: >
+  Installs the pinned Rust toolchain via dtolnay/rust-toolchain, removes any other
+  preinstalled rustup toolchains from the runner image (so nsh and Swatinem/rust-cache
+  always see a single pinned rustc), and exports RUSTUP_TOOLCHAIN.
+
+inputs:
+  toolchain:
+    description: Exact Rust toolchain version (e.g. 1.98.1)
+    required: true
+  components:
+    description: Optional comma-separated rustup components (e.g. rustfmt, clippy)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+    - name: Keep only the pinned rustup toolchain
+      shell: bash
+      env:
+        PINNED: ${{ inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        for tc in $(rustup toolchain list | awk '{print $1}'); do
+          case "$tc" in
+            "${PINNED}"*) ;;
+            *)
+              echo "Removing non-pinned preinstalled toolchain: $tc"
+              rustup toolchain uninstall "$tc"
+              ;;
+          esac
+        done
+        echo "RUSTUP_TOOLCHAIN=${PINNED}" >> "$GITHUB_ENV"
+        rustup toolchain list
+        rustc --version --verbose
