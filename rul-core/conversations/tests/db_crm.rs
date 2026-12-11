@@ -871,7 +871,7 @@ fn golden_crm_ops_02_categories() -> Res<()> {
         .and_then(Value::as_array)
         .ok_or("assignments")?
     {
-        let (lead, name) = (a.first().ok_or("lead")?, a.get(1).ok_or("name")?);
+        let (lead, name) = (a.get(0).ok_or("lead")?, a.get(1).ok_or("name")?);
         let r =
             e.call(json!({"op":"categories.addLeads","leadIds":[lead],"categoryId":cat(name)?}))?;
         assert_eq!(r, json!({"ok": true}));
