@@ -445,7 +445,7 @@ fn define_paged(
     let rt = d.rt;
     let nargs = i64::try_from(int_args.len()).unwrap_or(0);
     m.define(fid, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let mut ids = Vec::new();
         for n in int_args {
@@ -594,7 +594,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,name,company?,status?,value?,owner?,email?,phone?,about?,address?,currency?} -> {ok:id}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let li = lead_in(f, &rt, "New")?;
         let cur = f.call(d.vcur, &[li.cur_in])?;
         let bad = f.ltk(cur, 0);
@@ -636,7 +636,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id,name,company?,status?,value?,owner?,email?,phone?,about?,address?,currency?} -> {ok:true} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         let li = lead_in(f, &rt, "")?;
@@ -696,7 +696,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,leadId,title,value?,stage,currency?} -> {ok:Deal} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let lead = req_i(f, &rt, z, "leadId")?;
         let title = req_s(f, &rt, z, "title")?;
@@ -747,7 +747,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id,stage} -> {ok:true} | {err:\"deal N not found\"}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         let stage = req_s(f, &rt, z, "stage")?;
@@ -775,7 +775,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id} -> {ok:true} (a missing deal is not an error)",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
@@ -809,7 +809,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,leadId} -> {ok:[{id,name}]} ordered by lower(name)",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "leadId")?;
         bail_on_err(f)?;
@@ -821,7 +821,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 
     let o = op(m, "categories.create", "{h,name} -> {ok:id} | {err}");
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let name = req_s(f, &rt, z, "name")?;
         bail_on_err(f)?;
@@ -851,7 +851,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id} -> {ok:true} | {err:\"category N not found\"}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
@@ -885,7 +885,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     ] {
         let o = op(m, name, doc);
         m.define(o, |f| {
-            let db = get_db(f, &rt)?;
+            let db = get_db(f, &d)?;
             let z = f.c(0);
             let cat = req_i(f, &rt, z, "categoryId")?;
             let arr = req_arr(f, &rt, z, "leadIds")?;
@@ -931,7 +931,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,limit?(10),beforeId?} -> {ok:[Activity]} newest first",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let limit = opt_nat(f, &rt, z, "limit")?;
         let before = opt_nat(f, &rt, z, "beforeId")?;
@@ -956,7 +956,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,leadId,activityType,content,performedBy?} -> {ok:true} | {err}; one transaction",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let lead = req_i(f, &rt, z, "leadId")?;
         let kind_s = req_s(f, &rt, z, "activityType")?;
@@ -1040,7 +1040,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id} -> {ok:true} | {err:\"lead N not found\"}; activities, deals, lead in one transaction",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
@@ -1271,7 +1271,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,channel?,segmentation?,categoryId?,filterTemplateId?,search?,filterVerifiedZalo?,filterUnreached?,filterMobileOnly?,cursor?,limit?} -> {ok:{total,items:[Lead],next_cursor}} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let chan = f.call(o_chan, &[])?;
         bail_on_err(f)?;
         let neg = f.ltk(chan, 0);
@@ -1388,7 +1388,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,<filter>,excludedLeadIds?,beforeId?,limit?} -> {ok:[id]} newest first",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, &d)?;
         let chan = f.call(o_chan, &[])?;
         bail_on_err(f)?;
         let neg = f.ltk(chan, 0);
