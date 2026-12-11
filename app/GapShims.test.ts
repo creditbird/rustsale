@@ -143,6 +143,53 @@ test("sanitizeFileName falls back to attachment-<id>.<ext> when nothing is left"
   expect(sanitizeFileName("   ", 7, "video/mp4")).toBe("attachment-7.mp4");
 });
 
+test("sanitizeFileName prefixes a Windows device name, with or without an extension, in any case (#238 N2)", () => {
+  const names = ["CON", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9", "COM¹", "LPT²"];
+  for (const name of names) {
+    expect(sanitizeFileName(name, 5, "")).toBe(`_${name}`);
+    expect(sanitizeFileName(`${name}.txt`, 5, "")).toBe(`_${name}.txt`);
+  }
+  expect(sanitizeFileName("con.txt", 5, "")).toBe("_con.txt");
+  expect(sanitizeFileName("Nul.tar.gz", 5, "")).toBe("_Nul.tar.gz");
+  expect(sanitizeFileName("lpt3.pdf", 5, "")).toBe("_lpt3.pdf");
+});
+
+test("sanitizeFileName still catches a device name hidden behind a trailing dot or space (#238 N2)", () => {
+  expect(sanitizeFileName("con.", 5, "")).toBe("_con");
+  expect(sanitizeFileName("NUL ", 5, "")).toBe("_NUL");
+  expect(sanitizeFileName("aux. .", 5, "")).toBe("_aux");
+});
+
+test("sanitizeFileName leaves names that only look like a device name alone (#238 N2)", () => {
+  expect(sanitizeFileName("console.txt", 5, "")).toBe("console.txt");
+  expect(sanitizeFileName("communication.pdf", 5, "")).toBe("communication.pdf");
+  expect(sanitizeFileName("COM0.txt", 5, "")).toBe("COM0.txt");
+  expect(sanitizeFileName("COM10.txt", 5, "")).toBe("COM10.txt");
+  expect(sanitizeFileName("lpt.txt", 5, "")).toBe("lpt.txt");
+  expect(sanitizeFileName("a.con", 5, "")).toBe("a.con");
+});
+
+test("sanitizeFileName replaces a colon and the other characters Windows refuses (#238 N2)", () => {
+  expect(sanitizeFileName("x:y.csv", 5, "")).toBe("x_y.csv");
+  expect(sanitizeFileName('a<b>c"d|e?f*g.txt', 5, "")).toBe("a_b_c_d_e_f_g.txt");
+  expect(sanitizeFileName("report.pdf:Zone.Identifier", 5, "")).toBe("report.pdf_Zone.Identifier");
+});
+
+test("sanitizeFileName drops the right-to-left override and the other bidi controls (#238 N2)", () => {
+  // U+202E would make "invoice‮gnp.exe" display as "invoiceexe.png".
+  expect(sanitizeFileName("invoice‮gnp.exe", 5, "")).toBe("invoicegnp.exe");
+  expect(sanitizeFileName("‮gnp.exe", 5, "")).toBe("gnp.exe");
+  expect(sanitizeFileName("a‪b‫c‬d‭e.txt", 5, "")).toBe("abcde.txt");
+  expect(sanitizeFileName("a⁦b⁧c⁨d⁩e.txt", 5, "")).toBe("abcde.txt");
+  expect(sanitizeFileName("‮", 7, "image/png")).toBe("attachment-7.png");
+});
+
+test("sanitizeFileName strips trailing dots and spaces, which Windows silently removes (#238 N2)", () => {
+  expect(sanitizeFileName("report.pdf.", 5, "")).toBe("report.pdf");
+  expect(sanitizeFileName("report.pdf. . ", 5, "")).toBe("report.pdf");
+  expect(sanitizeFileName(". . .", 7, "image/png")).toBe("attachment-7.png");
+});
+
 // ---- save attachment ----
 
 test("save copies a spool file into exports under the sender's sanitised name", async () => {
@@ -159,6 +206,15 @@ test("save copies a spool file into exports under the sender's sanitised name", 
   expect(sys.writes[0].path).toBe(`${exportsDir(DATA)}/hop dong.pdf`);
   expect(textOf(sys.writes[0].data)).toBe("PDFDATA");
   expect(sys.files.has(exportsDir(DATA))).toBe(true);
+});
+
+test("save of a device name or an RTL-override name lands under a safe name (#238 N2)", async () => {
+  const sys = fakeSystem();
+  putFile(sys, `${SPOOL}/a.bin`, "1");
+  const at = (fileName: string) => ({ localPath: `${SPOOL}/a.bin`, fileName, mimeType: "" });
+  expect((await saveAttachmentAs(1, at("NUL.txt"), DATA, sys.deps)).savedPath).toBe(`${exportsDir(DATA)}/_NUL.txt`);
+  expect((await saveAttachmentAs(2, at("a\u202Egnp.exe"), DATA, sys.deps)).savedPath).toBe(`${exportsDir(DATA)}/agnp.exe`);
+  expect((await saveAttachmentAs(3, at("x:y.pdf"), DATA, sys.deps)).savedPath).toBe(`${exportsDir(DATA)}/x_y.pdf`);
 });
 
 test("save never overwrites: a second file with the same name gets (2), then (3)", async () => {
@@ -207,6 +263,13 @@ test("export sanitises the name, forces .csv and does not overwrite", async () =
   expect(b).toBe(`${exportsDir(DATA)}/job (2).csv`);
   const c = await exportCsv("", "z", DATA, sys.deps);
   expect(c).toBe(`${exportsDir(DATA)}/attachment-0.csv`);
+});
+
+test("export of a device name or a name with a colon lands under a safe name (#238 N2)", async () => {
+  const sys = fakeSystem();
+  expect(await exportCsv("CON", "x", DATA, sys.deps)).toBe(`${exportsDir(DATA)}/_CON.csv`);
+  expect(await exportCsv("q3:report", "x", DATA, sys.deps)).toBe(`${exportsDir(DATA)}/q3_report.csv`);
+  expect(await exportCsv("sales\u202Egnp", "x", DATA, sys.deps)).toBe(`${exportsDir(DATA)}/salesgnp.csv`);
 });
 
 test("export refuses a CSV over 8 MiB", async () => {

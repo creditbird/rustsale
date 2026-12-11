@@ -132,9 +132,21 @@ function extensionForMime(mime: string): string {
   }
 }
 
+/** Names Windows reserves for devices, with or without an extension (`CON.txt` is CON); `¹²³` count as digits there. */
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])$/iu;
+/** Characters Windows refuses in a name (`:` also opens an NTFS alternate data stream). */
+const WINDOWS_ILLEGAL_CHARS = /[<>:"|?*]/gu;
+
+/** Bidirectional overrides and isolates: U+202A to U+202E and U+2066 to U+2069 (U+202E makes `gnp.exe` look like `exe.png`). */
+function isBidiControl(code: number): boolean {
+  return (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+}
+
 /**
- * One safe base name from a name a remote sender chose: the last path segment, no control characters, no leading
- * dots; `attachment-<id>.<ext>` when nothing is left. Same rules as `sanitize_suggested_filename` in `media.rs`.
+ * One safe base name from a name a remote sender chose: the last path segment, no control or bidirectional
+ * characters, no leading dots; `attachment-<id>.<ext>` when nothing is left. Same rules as `sanitize_suggested_filename`
+ * in `media.rs`, plus what Windows needs: `<>:"|?*` become `_`, trailing dots and spaces go, and a device name
+ * (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with any extension) gets a `_` in front.
  */
 export function sanitizeFileName(fileName: string | null | undefined, attachmentId: number, mime: string): string {
   const fallback = `attachment-${attachmentId}.${extensionForMime(mime)}`;
@@ -144,12 +156,17 @@ export function sanitizeFileName(fileName: string | null | undefined, attachment
   const noControl = Array.from(last)
     .filter((ch) => {
       const code = ch.codePointAt(0) ?? 0;
-      return code > 0x1f && (code < 0x7f || code > 0x9f);
+      return code > 0x1f && (code < 0x7f || code > 0x9f) && !isBidiControl(code);
     })
     .join("");
-  const cleaned = noControl.trim().replace(/^\.+/, "");
-  if (cleaned === "" || cleaned === "." || cleaned === "..") return fallback;
-  return cleaned;
+  const cleaned = noControl
+    .replace(WINDOWS_ILLEGAL_CHARS, "_")
+    .trim()
+    .replace(/^\.+/u, "")
+    .replace(/[. ]+$/u, "");
+  if (cleaned === "") return fallback;
+  const stem = cleaned.split(".")[0] ?? "";
+  return WINDOWS_DEVICE_NAME.test(stem.trim()) ? `_${cleaned}` : cleaned;
 }
 
 /** nsh's typings give `path.relative` the type `unknown` (a native value without a signature), so it is checked before it is called. */

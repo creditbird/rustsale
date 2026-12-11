@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, covers, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, BUILD_CONFIG_HOST, check, covers, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -47,6 +47,98 @@ describe("app/nsh.json grants (Ishar B1)", () => {
     noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "rustsale-rul-worker");
     const problems = check(noWorker, used);
     expect(problems.some((p) => p.rule.includes("rustsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
+  });
+});
+
+/**
+ * #238 (Alice N1): six ways a later edit could widen a grant while every other check still passes. Each case starts
+ * from the real manifest (green: no problem), makes one edit (red: the problem it must name), and the real app's
+ * uses stay the same, so only the new rule can catch it.
+ */
+describe("a widened grant is refused (#238 N1)", () => {
+  const real = () => JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+  const used = usages(REAL_APP);
+  const problemsOf = (manifest: unknown) => check(manifest as Parameters<typeof check>[0], used).map((p) => `${p.where}: ${p.rule}`);
+  type Rule = { host: string; schemes?: string[]; methods?: string[] };
+  const http = (m: ReturnType<typeof real>): Rule[] => m.capabilities.network.http;
+  const ruleOf = (m: ReturnType<typeof real>, host: string): Rule => {
+    const found = http(m).find((r) => r.host === host);
+    if (found === undefined) throw new Error(`no rule for ${host}`);
+    return found;
+  };
+
+  test("the unchanged manifest is green, so each red below comes from its own edit", () => {
+    expect(problemsOf(real())).toEqual([]);
+    expect(ALLOWED_FS_READ.length).toBe(6);
+    expect(ALLOWED_FS_WRITE.length).toBe(3);
+  });
+
+  test("(a1) graph.facebook.com widened to *.facebook.com", () => {
+    const m = real();
+    ruleOf(m, "graph.facebook.com").host = "*.facebook.com";
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("*.facebook.com") && x.includes("wildcard wider"))).toBe(true);
+  });
+
+  test("(a2) *.supabase.co widened to *.co", () => {
+    const m = real();
+    ruleOf(m, BUILD_CONFIG_HOST).host = "*.co";
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("*.co") && x.includes("wildcard wider"))).toBe(true);
+  });
+
+  test("(a3) a literal host is still green, and so is each known wildcard", () => {
+    const m = real();
+    const hosts = http(m).map((r) => r.host);
+    expect(hosts).toContain("graph.facebook.com");
+    for (const wildcard of [BUILD_CONFIG_HOST, "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(wildcard);
+    expect(problemsOf(m)).toEqual([]);
+  });
+
+  test("(b1) graph.facebook.com without its GET-only limit", () => {
+    const m = real();
+    delete ruleOf(m, "graph.facebook.com").methods;
+    expect(problemsOf(m).some((x) => x.includes("graph.facebook.com") && x.includes('methods: ["GET"]'))).toBe(true);
+  });
+
+  test("(b2) a method list that adds POST is refused too, while the license host may have any method", () => {
+    const m = real();
+    ruleOf(m, "img.vietqr.io").methods = ["GET", "POST"];
+    expect(problemsOf(m).some((x) => x.includes("img.vietqr.io") && x.includes('methods: ["GET"]'))).toBe(true);
+    const license = real();
+    expect(ruleOf(license, BUILD_CONFIG_HOST).methods).toBeUndefined();
+    expect(problemsOf(license)).toEqual([]);
+  });
+
+  test("(c1) fs.write widened to the home directory", () => {
+    const m = real();
+    m.capabilities.fs.write = ["${homeDir}"];
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${homeDir}") && x.includes("outside the folders"))).toBe(true);
+  });
+
+  test("(c2) fs.read gains the home directory", () => {
+    const m = real();
+    m.capabilities.fs.read.push("${homeDir}");
+    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}"))).toBe(true);
+  });
+
+  test("(c3) fs.write gains the attachment spool, which the app only reads", () => {
+    const m = real();
+    m.capabilities.fs.write.push(ALLOWED_FS_READ[0]);
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants") && x.includes("attachments-spool"))).toBe(true);
+  });
+
+  test("the whole data folder (it holds the database) and a bare `fs: true` are refused as well", () => {
+    const dataFolder = real();
+    dataFolder.capabilities.fs.read.push("${homeDir}/.local/share/rustsale-v4");
+    expect(problemsOf(dataFolder).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rustsale-v4,"))).toBe(true);
+    const everything = real();
+    everything.capabilities.fs = true;
+    expect(problemsOf(everything).some((x) => x.includes("not grant the whole file system"))).toBe(true);
+    const extra = real();
+    extra.capabilities.fs.delete = ["${homeDir}"];
+    expect(problemsOf(extra).some((x) => x.includes("`fs.delete`"))).toBe(true);
   });
 });
 
@@ -102,9 +194,10 @@ describe("check()", () => {
   test("a program the code runs must be listed in process.execute, and each entry must be run", () => {
     const used = [u("process"), u("fs"), u("process", { program: "xdg-open" })];
     const caps = (execute: string[]) => ({ fs: { read: ["/x"] }, process: { execute } });
-    expect(check({ capabilities: caps(["xdg-open"]) }, used)).toEqual([]);
-    expect(check({ capabilities: caps([]) }, used).some((x) => x.rule.includes("xdg-open"))).toBe(true);
-    expect(check({ capabilities: caps(["xdg-open", "open"]) }, used).some((x) => x.rule.includes("lists open"))).toBe(true);
+    const fsOk = { read: ["/x"], write: [] };
+    expect(check({ capabilities: caps(["xdg-open"]) }, used, [], fsOk)).toEqual([]);
+    expect(check({ capabilities: caps([]) }, used, [], fsOk).some((x) => x.rule.includes("xdg-open"))).toBe(true);
+    expect(check({ capabilities: caps(["xdg-open", "open"]) }, used, [], fsOk).some((x) => x.rule.includes("lists open"))).toBe(true);
   });
 
   test("a manifest without `capabilities` is reported (NSH would allow everything)", () => {
