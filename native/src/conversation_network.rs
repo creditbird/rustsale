@@ -16,9 +16,8 @@ use nsh_core::prelude::*;
 use rustsale_core::commands::{self, BatchImportGroupMembersRequest, DbState};
 use rustsale_core::conversation::commands::{self as conversation, ConversationState};
 use rustsale_core::conversation::types::{
-    ForwardConversationMessageRequest, RecallMessageRequest, RetryConversationForwardTargetRequest,
-    SetConversationReactionRequest, StageConversationClipboardImageRequest,
-    StartDirectConversationRequest,
+    ForwardConversationMessageRequest, RecallMessageRequest, SetConversationReactionRequest,
+    StageConversationClipboardImageRequest, StartDirectConversationRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -92,17 +91,6 @@ pub struct ConversationNetwork;
 
 #[module]
 impl ConversationNetwork {
-    /// Restarts the Zalo listener of account `providerAccountKey`.
-    pub async fn restart_account(provider_account_key: String) -> Result<JsonValue, JsError> {
-        on_core(move |h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(
-                conversation::restart_conversation_account(state, provider_account_key).await?,
-            )
-        })
-        .await
-    }
-
     /// Opens a direct conversation from `request` (`{ channelAccountId, phoneOrExternalId,
     /// displayName?, initialMessage }`) and resolves its first message.
     pub async fn start_direct(request: JsonValue) -> Result<JsonValue, JsError> {
@@ -111,37 +99,6 @@ impl ConversationNetwork {
         on_blocking(move |h| {
             let state = state_of::<ConversationState>(&h)?;
             Ok::<_, CoreApiError>(conversation::start_direct_conversation(state, request)?)
-        })
-        .await
-    }
-
-    /// Copies the files at `paths` into the staging area of conversation `conversationId` and
-    /// resolves their metadata.
-    pub async fn stage_attachment_paths(
-        conversation_id: JsonValue,
-        paths: Vec<String>,
-    ) -> Result<JsonValue, JsError> {
-        let conversation = id64(conversation_id)?;
-        on_core(move |h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(
-                conversation::stage_conversation_attachment_paths(state, conversation, paths)
-                    .await?,
-            )
-        })
-        .await
-    }
-
-    /// Stages a clipboard image from `request` (`{ conversationId, fileName, mimeType,
-    /// base64Data }`) and resolves its metadata.
-    pub async fn stage_clipboard_image(request: JsonValue) -> Result<JsonValue, JsError> {
-        let mut request: StageConversationClipboardImageRequest = body(request)?;
-        request.conversation_id = checked_id64(request.conversation_id)?;
-        on_core(move |h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(
-                conversation::stage_conversation_clipboard_image(state, request).await?,
-            )
         })
         .await
     }
@@ -231,20 +188,6 @@ impl ConversationNetwork {
         .await
     }
 
-    /// Retries one failed target of a forward from `request` (`{ clientOperationId,
-    /// targetConversationId }`) and resolves that target's result.
-    pub async fn retry_forward_target(request: JsonValue) -> Result<JsonValue, JsError> {
-        let mut request: RetryConversationForwardTargetRequest = body(request)?;
-        request.target_conversation_id = checked_id64(request.target_conversation_id)?;
-        on_blocking(move |h| {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(conversation::retry_conversation_forward_target(
-                state, request,
-            )?)
-        })
-        .await
-    }
-
     /// The members of group conversation `conversationId` with their lead and categories. The
     /// name keeps the v2 `unrestricted` meaning: the group may have more than the page shows.
     pub async fn group_members(conversation_id: JsonValue) -> Result<JsonValue, JsError> {
@@ -300,15 +243,6 @@ impl ConversationNetwork {
             Ok::<_, CoreApiError>(
                 conversation::sync_zalo_group_chat_history(state, conversation).await?,
             )
-        })
-        .await
-    }
-
-    /// Syncs WhatsApp conversations from every connected account; resolves how many were touched.
-    pub async fn sync_whatsapp_conversations() -> Result<JsonValue, JsError> {
-        on_core(move |h| async move {
-            let state = state_of::<ConversationState>(&h)?;
-            Ok::<_, CoreApiError>(conversation::sync_whatsapp_conversations(state).await?)
         })
         .await
     }
@@ -369,14 +303,6 @@ impl ConversationNetwork {
             Ok::<_, CoreApiError>(conversation::disconnect_whatsapp_account(state, account).await?)
         })
         .await
-    }
-
-    /// Opens the OS native multi-file chooser dialog asynchronously without blocking the UI
-    /// thread and resolves an array of selected absolute file paths (`[]` if cancelled).
-    pub async fn pick_attachment_paths() -> Result<JsonValue, JsError> {
-        let paths = pick_attachment_paths_native().await?;
-        serde_json::to_value(paths)
-            .map_err(|e| JsError::from(CoreApiError::internal(format!("cannot encode paths: {e}"))))
     }
 
     /// Opens the OS native multi-file chooser dialog and stages the selected files into

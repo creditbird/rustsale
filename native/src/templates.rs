@@ -138,16 +138,6 @@ impl Templates {
         .await
     }
 
-    /// Template `id`, or `null` when there is none.
-    pub async fn template(id: JsonValue) -> Result<JsonValue, JsError> {
-        let id = id64(id)?;
-        on_blocking(move |h| {
-            let state = state_of::<DbState>(&h)?;
-            Ok::<_, CoreApiError>(commands::get_template_by_id(id, state)?)
-        })
-        .await
-    }
-
     /// Creates a multi-channel template from `{ folder_id?, name, channel, stage?, subject?,
     /// content, media_url?, ai_prompt?, tags_json? }` and resolves its id.
     pub async fn create_template(input: JsonValue) -> Result<JsonValue, JsError> {
