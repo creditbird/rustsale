@@ -248,14 +248,14 @@ fn main() {
 
     // ---------------- v3 in process ----------------
     let t = Instant::now();
-    let conn: Connection = rustsale_core::db::init_db(v3_path.to_str().unwrap()).unwrap();
+    let mut conn: Connection = rustsale_core::db::init_db(v3_path.to_str().unwrap()).unwrap();
     let v3_init_ms = ms(t.elapsed());
     let t = Instant::now();
     conn.execute_batch("BEGIN").unwrap();
     for r in &rows {
         let r = r.clone();
         add_lead_with_currency_internal(
-            &conn, r.name, r.company, r.status, r.value, r.owner, r.email, r.phone, r.about,
+            &mut conn, r.name, r.company, r.status, r.value, r.owner, r.email, r.phone, r.about,
             r.address, r.currency,
         )
         .unwrap();
@@ -337,7 +337,7 @@ fn main() {
         let r = rows[i % n].clone();
         let t = Instant::now();
         add_lead_with_currency_internal(
-            &conn, r.name, r.company, r.status, r.value, r.owner, r.email, r.phone, r.about,
+            &mut conn, r.name, r.company, r.status, r.value, r.owner, r.email, r.phone, r.about,
             r.address, r.currency,
         )
         .unwrap();
