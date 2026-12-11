@@ -1,5 +1,5 @@
 // Prints the worker's pid for lifecycle.sh, which checks from outside that the child is gone once
-// the app ends (normal exit); the crash case is ../lifecycle-hold/Hold.test.ts.
+// the app ends (normal exit); the crash case is ../hold/Hold.test.ts.
 import { expect, open, test } from "nsh/test";
 
 async function workerPid(): Promise<void> {

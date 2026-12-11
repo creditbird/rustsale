@@ -1,9 +1,10 @@
-# RustSale v4 — `rustsale-rul-worker` stdio protocol (draft, spike #157)
+# RustSale v4 — `rustsale-rul-worker` stdio protocol (v1, #157)
 
-Status: **draft** from the #157 spike, the proposed Phase 2 boundary between the pure-TSX NSH app and the
+Status: **v1** from the #157 spike (PR #161), the Phase 2 boundary between the pure-TSX NSH app and the
 Rul core. Generator: [`rul-core/conversations/src/worker.rs`](../../rul-core/conversations/src/worker.rs) →
 `rul-core/src/rustsale_worker.rls` → `scripts/v4/build-rul-worker.sh`. Reference client:
-[`spikes/rsv4-157/worker-app/worker.ts`](../../spikes/rsv4-157/worker-app/worker.ts). Measurements:
+[`rul-core/worker/conformance/worker.ts`](../../rul-core/worker/conformance/worker.ts) (conformance tests in the same
+folder; the app's pooled client is P2-1, #166). Measurements:
 [`spike-157-results.md`](spike-157-results.md).
 
 ## 1. Process and transport
@@ -110,7 +111,7 @@ to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed b
 - **App exit or crash:** NSH kills the child's process group on teardown. If the app dies
   without teardown (SIGKILL), the worker's stdin reaches EOF and it exits at once. If a write
   fails because the reader is gone, it exits with code `3`. Both cases were verified
-  (`worker-app/lifecycle.sh`).
+  (`rul-core/worker/conformance/lifecycle.sh`).
 - **Worker crash:** every pending call is rejected (`WORKER_EXITED`) and the client respawns the
   worker. It allows at most `maxRestarts` (default 3) consecutive restarts without a successful
   reply in between, then gives up. State held by the worker (db handles) is gone, so the

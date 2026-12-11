@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RS v4 #157: the worker child must not outlive the app.
 #  1. normal end: `nsh test Lifecycle.test.ts` finishes -> the worker pid is gone;
-#  2. crash: the app (nsh test and its dev host) is SIGKILLed while the worker runs (../manual-tests/
+#  2. crash: the app (nsh test and its dev host) is SIGKILLed while the worker runs (../hold/
 #     Hold.test.ts keeps the app open) -> the worker sees EOF on stdin and exits.
 # Needs rustsale-rul-worker on PATH (see test.sh).
 set -euo pipefail
@@ -14,7 +14,7 @@ pid=$(sed -n 's/.*WORKER_PID \([0-9]*\).*/\1/p' "$log" | head -1)
 [ -n "$pid" ] || { cat "$log"; exit 1; }
 gone "$pid" && echo "normal exit: worker $pid gone" || { echo "FAIL: worker $pid still running"; exit 1; }
 
-(cd ../manual-tests && exec nsh test Hold.test.ts --target tui) >"$log" 2>&1 &
+(cd ../hold && exec nsh test Hold.test.ts --target tui) >"$log" 2>&1 &
 app=$!
 for _ in $(seq 100); do grep -q WORKER_PID "$log" && break; sleep 0.1; done
 pid=$(sed -n 's/.*WORKER_PID \([0-9]*\).*/\1/p' "$log" | head -1)

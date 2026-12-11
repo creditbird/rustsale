@@ -1,7 +1,12 @@
 # RS v4 spike #157 — Rul worker over stdio: results
 
 Issue: #157 (Epic #131) · Protocol: [`WORKER_PROTOCOL.md`](WORKER_PROTOCOL.md) · Code:
-`rul-core/conversations/src/worker.rs`, `spikes/rsv4-157/` · Date: 2026-12-11.
+`rul-core/conversations/src/worker.rs`, `rul-core/worker/` · Date: 2026-12-11.
+
+> **Note (PR #161 cleanup):** the measurement scripts (`bench/`, `Bench.test.ts`) are not on `v4/main`.
+> They stay on the branch [`archive/rsv4-157-spike`](https://github.com/creditbird/rustsale/tree/archive/rsv4-157-spike/spikes/rsv4-157)
+> (commit `668767b`). The spike app moved to `rul-core/worker/conformance/` (worker conformance tests);
+> paths below that start with `spikes/rsv4-157/` refer to that archive branch.
 
 **Verdict: go.** A pure-TSX NSH app (no `"rust"` in `nsh.json`) drives a Rul AOT worker over
 NDJSON stdio correctly, and the measurements below support it:
@@ -21,14 +26,15 @@ The cost is ≈ 3–5 ms of NSH/QuickJS overhead per call on the TSX side (§2.2
 | Worker generator | `rul-core/conversations/src/worker.rs`, `bin/gen-worker.rs` | One module, `cap STDIO\|DIVERGE\|FFI`. It reuses the `conversations` normalizers and the `db`/`crm` entries (C exports off), adds a read loop, line splitting, id echo and op routing. `db.rls` and `conversations.rls` output is unchanged. |
 | Generated module | `rul-core/src/rustsale_worker.rls` (1.1 MB, committed like `db.rls`) | `tests/rls_sync.rs::committed_worker_rls_matches_generator` pins it. |
 | Build | `scripts/v4/build-rul-worker.sh [OUT_DIR]` | `rul link json_tape.rls rustsale_worker.rls` + `rul build` → `rustsale-rul-worker`, a 217,424 B ELF64 x86_64 file. 0.06–0.13 s. Output stays outside the repo. `RUL_TARGET` builds other targets (`.exe` on Windows). |
-| Spike app | `spikes/rsv4-157/worker-app/` | Pure TSX: `worker.ts` (client), `scenarios.ts`, `App.tsx`, `Worker.test.ts`, `Lifecycle.test.ts`, `lifecycle.sh`, `test.sh`. |
-| Manual tests | `spikes/rsv4-157/manual-tests/` | `Bench.test.ts` (TSX end-to-end latency) and `Hold.test.ts` (used by `lifecycle.sh`). These are kept out of the default `nsh test`. |
-| Benchmarks | `spikes/rsv4-157/bench/` | `run.sh`, `worker_bench.py` (pipe/pool), `rlfx_bench.c` (16 dlopen lanes, pthreads), `syscount.py` (ptrace syscall counter), `syscalls_per_call.py`. |
+| Conformance app | `rul-core/worker/conformance/` (spike: `spikes/rsv4-157/worker-app/`) | Pure TSX: `worker.ts` (client), `scenarios.ts`, `App.tsx`, `Worker.test.ts`, `Lifecycle.test.ts`, `lifecycle.sh`, `test.sh`. |
+| Manual tests | `rul-core/worker/hold/` (spike: `spikes/rsv4-157/manual-tests/`) | `Hold.test.ts` (used by `lifecycle.sh`), kept out of the default `nsh test`. `Bench.test.ts` (TSX end-to-end latency) is on the archive branch only. |
+| Benchmarks | `spikes/rsv4-157/bench/` (archive branch only) | `run.sh`, `worker_bench.py` (pipe/pool), `rlfx_bench.c` (16 dlopen lanes, pthreads), `syscount.py` (ptrace syscall counter), `syscalls_per_call.py`. |
 
 Reproduce (needs `rul` 1.2.0 and `nsh` 0.8.1):
 
 ```sh
-spikes/rsv4-157/worker-app/test.sh --lifecycle   # build + nsh check + nsh test + lifecycle
+rul-core/worker/conformance/test.sh --lifecycle  # build + nsh check + nsh test + lifecycle
+# on the archive branch only:
 spikes/rsv4-157/bench/run.sh 3 2000              # worker vs RLFX latency, RSS, syscalls
 (cd spikes/rsv4-157/manual-tests && PATH=~/.cache/rustsale-v4/worker:$PATH nsh test Bench.test.ts --target tui)
 ```
@@ -120,7 +126,7 @@ confirms that the per-call mmap cost lives in the RLFX landing pad, not in the R
 
 ### 2.5 Test and build time (gate: `nsh check` + `nsh test` < 60 s)
 
-`worker-app/test.sh` (fresh `.nsh/`):
+`conformance/test.sh` (fresh `.nsh/`):
 
 | Step | Time |
 |---|---|
