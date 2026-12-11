@@ -44,10 +44,21 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - id: m
+        env:
+          DISTRO: ${{ inputs.distro || 'ubuntu:24.04' }}
+          REF: ${{ inputs.ref }}
         run: |
-          case "${{ inputs.distro || 'ubuntu:24.04' }}" in
+          # ref: plain branch/tag/sha only. No leading '-', no '..', no refs/pull/* (a fork's code must never run here).
+          if [ -n "$REF" ]; then
+            if ! printf '%s' "$REF" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$' \
+               || printf '%s' "$REF" | grep -Fq '..' \
+               || printf '%s' "$REF" | grep -Eq '^refs/pull/'; then
+              echo "invalid ref" >&2; exit 1
+            fi
+          fi
+          case "$DISTRO" in
             both) echo 'matrix=["ubuntu:24.04","debian:13"]' >> "$GITHUB_OUTPUT" ;;
-            ubuntu:24.04|debian:13) echo 'matrix=["${{ inputs.distro || 'ubuntu:24.04' }}"]' >> "$GITHUB_OUTPUT" ;;
+            ubuntu:24.04|debian:13) printf 'matrix=["%s"]\n' "$DISTRO" >> "$GITHUB_OUTPUT" ;;
             *) echo "unknown distro" >&2; exit 1 ;;
           esac
 
@@ -64,14 +75,24 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-      - name: Built commit
-        run: git log -1 --format='building %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Built commit must be on a branch of this repo
+        run: |
+          # B3/N1: a commit that only exists in a fork's PR must not run with this repo's cache or release secrets.
+          # (git branch -r lists origin/* only; refs/pull/* are not branches.)
+          if [ -z "$(git branch -r --contains HEAD)" ] && ! git tag --contains HEAD | grep -q .; then
+            echo "HEAD is not on any branch or tag of this repo; refusing" >&2; exit 1
+          fi
+          git log -1 --format='building %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
       - name: Tag
         id: tag
-        run: echo "tag=$(printf '%s' '${{ matrix.base }}' | tr ':/' '--')" >> "$GITHUB_OUTPUT"
+        env:
+          BASE: ${{ matrix.base }}
+        run: echo "tag=$(printf '%s' "$BASE" | tr ':/' '--')" >> "$GITHUB_OUTPUT"
       - name: Restore cargo/target cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -81,10 +102,12 @@ jobs:
             deb-cache-${{ steps.tag.outputs.tag }}-
       - name: Cache volume for the build container
         # build-deb-container.sh mounts the docker volume rustsale-deb-cache-<tag>; bind it to the cached directory.
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          mkdir -p ~/deb-cache/${{ steps.tag.outputs.tag }}
+          mkdir -p "$HOME/deb-cache/$TAG"
           docker volume create --driver local --opt type=none --opt o=bind \
-            --opt device="$HOME/deb-cache/${{ steps.tag.outputs.tag }}" "rustsale-deb-cache-${{ steps.tag.outputs.tag }}"
+            --opt device="$HOME/deb-cache/$TAG" "rustsale-deb-cache-$TAG"
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -102,17 +125,20 @@ jobs:
           CONTAINER_CLI: docker
           NSH_HOME: ${{ github.workspace }}/../.nsh-home
           CARGO_BUILD_JOBS: '4'
+          BASE: ${{ matrix.base }}
         run: |
           cp -a "$HOME/.nsh" "$NSH_HOME"
-          packaging/linux/build-deb-container.sh '${{ matrix.base }}' "$RUNNER_TEMP/out"
+          packaging/linux/build-deb-container.sh "$BASE" "$RUNNER_TEMP/out"
       - name: Hand the cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
       - name: Verify (install, ldd, xvfb start, purge) in a clean ${{ matrix.base }}
+        env:
+          BASE: ${{ matrix.base }}
         run: |
           deb="$(ls "$RUNNER_TEMP"/out/*.deb | head -n1)"
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run --rm -v "$deb":/tmp/rustsale.deb:ro '${{ matrix.base }}' bash -euxc '
+          docker run --rm -v "$deb":/tmp/rustsale.deb:ro "$BASE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y /tmp/rustsale.deb
