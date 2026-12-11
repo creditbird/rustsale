@@ -32,14 +32,23 @@ const TINY_PNG =
 const dir = `/tmp/rustsale-v3-ui-conv-parity-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
 
-async function openStubbedConversation(
-  modules: Record<string, Record<string, unknown>>,
-) {
+/**
+ * The data folder the core really runs on. One `nsh test` process serves several test files on one core, and a second
+ * `Host.start(dir)` answers with the folder of the first, so the spool of the app is not always under this file's `dir`.
+ */
+async function runningDataDir(): Promise<string> {
   prepared ??= (async () => {
     await Demo.prepare(dir);
     await Host.start(dir);
   })();
   await prepared;
+  return ((await Host.start(dir)) as { dataDir: string }).dataDir;
+}
+
+async function openStubbedConversation(
+  modules: Record<string, Record<string, unknown>>,
+) {
+  await runningDataDir();
   const app = await open("./App.tsx", { modules });
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
@@ -161,7 +170,7 @@ test("RS #124: ComposerBox follows OpenMausBot 22px shell recipe with no blue fo
 
 test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open Lightbox, stickers & files work", async () => {
   const sys = fakeSystem("linux");
-  const spool = spoolDir(dir);
+  const spool = spoolDir(await runningDataDir());
   const pdfPath = `${spool}/hop-dong-2026.pdf`;
   putFile(sys, pdfPath, "PDF");
   putFile(sys, `${spool}/img-501.png`, "PNG");
