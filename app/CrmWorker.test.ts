@@ -50,11 +50,9 @@ test("an argument the screen did not pass is not sent", async () => {
   const { worker, calls } = fake();
   const h = crmHandlers(worker);
   await h["Leads.page"]?.([undefined]);
-  await h["LeadsMore.recentActivities"]?.([]);
   await h["Leads.owners"]?.([]);
   expect(calls).toEqual([
     { op: "leads.page", args: { query: {} } },
-    { op: "leadsMore.recentActivities", args: {} },
     { op: "leads.owners", args: undefined },
   ]);
 });
@@ -135,4 +133,64 @@ test("outreachIdsPage sends the filters and exclusions and pages from the newest
   expect(page.nextCursor).toBe(997);
   await crmHandlers(worker)["LeadsMore.outreachIdsPage"]?.([{ channel: "zalo", categoryId: 2 }, [11, 12], page.nextCursor, 4]);
   expect(calls[1]?.args).toEqual({ channel: "zalo", categoryId: 2, excludedLeadIds: [11, 12], limit: 4, beforeId: 997 });
+});
+
+test("recentActivities always carries a clamped limit: 50 when absent, 1..200 otherwise", async () => {
+  const { worker, calls } = fake(() => []);
+  const h = crmHandlers(worker);
+  await h["LeadsMore.recentActivities"]?.([]);
+  await h["LeadsMore.recentActivities"]?.([20]);
+  await h["LeadsMore.recentActivities"]?.([100000]);
+  await h["LeadsMore.recentActivities"]?.([0]);
+  await h["LeadsMore.recentActivities"]?.(["many"]);
+  expect(calls.map((c) => c.args)).toEqual([{ limit: 50 }, { limit: 20 }, { limit: 200 }, { limit: 1 }, { limit: 50 }]);
+});
+
+test("an error from the worker reaches the caller as it is, for reads, pages and writes", async () => {
+  const boom = { code: -101, message: "no such lead", maybeRan: true };
+  const { worker, calls } = fake(() => {
+    throw boom;
+  });
+  const h = crmHandlers(worker);
+  for (const [key, args] of [
+    ["Leads.details", [7]],
+    ["Deals.listPage", [undefined, 10]],
+    ["Leads.updateStatus", [7, "Won"]],
+  ] as const) {
+    let caught: unknown = null;
+    try {
+      await h[key]?.([...args]);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBe(boom);
+  }
+  expect(calls.length).toBe(3);
+});
+
+test("a write that timed out is not retried by the handler: one call, the TIMEOUT goes up", async () => {
+  const timeout = { code: "TIMEOUT", message: "no reply in 30000 ms", maybeRan: true };
+  const { worker, calls } = fake(() => {
+    throw timeout;
+  });
+  const h = crmHandlers(worker);
+  const writes: [string, unknown[]][] = [
+    ["Leads.add", [{ name: "An" }]],
+    ["Leads.updateStatus", [7, "Won"]],
+    ["LeadsMore.addActivity", [{ leadId: 7, kind: "note" }]],
+    ["Deals.create", [{ leadId: 7 }]],
+    ["Categories.addLeads", [[1, 2], 5]],
+  ];
+  for (const [key, args] of writes) {
+    let caught: unknown = null;
+    try {
+      await h[key]?.(args);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBe(timeout);
+  }
+  // exactly one worker call per write: nothing in the handler sends it twice
+  expect(calls.length).toBe(writes.length);
+  expect(calls.map((c) => c.op)).toEqual(["leads.add", "leads.updateStatus", "leadsMore.addActivity", "deals.create", "categories.addLeads"]);
 });

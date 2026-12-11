@@ -113,7 +113,8 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
       fetchPage(worker, "leadsMore.outreachIds", compact({ ...asObject(filters), excludedLeadIds: excluded }), {
         cursorKey: "beforeId", cursor: beforeId, limit, max: MAX_ID_PAGE, ids: true,
       }),
-    "LeadsMore.recentActivities": ([limit]) => call("leadsMore.recentActivities", { limit }),
+    // One page too: the worker has no cap of its own for this op, so the 1..200 clamp (50 when absent) lives here.
+    "LeadsMore.recentActivities": ([limit]) => call("leadsMore.recentActivities", { limit: pageSize(limit) }),
     "LeadsMore.addActivity": ([activity]) => call("leadsMore.addActivity", asObject(activity)),
     "LeadsMore.update": ([lead]) => call("leadsMore.update", asObject(lead)),
     "LeadsMore.delete": ([id]) => call("leadsMore.delete", { id }),
