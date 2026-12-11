@@ -143,6 +143,7 @@ Suggested order: W0 → W1 and W2 in parallel → W3, W4, W5 in parallel → W6 
 ### W6 — Facebook hub (data side) (13 functions)
 
 - **Depends on:** W5 (settings/tokens), new Facebook tables.
+- **NET-1 (#186) leaves one op for this wave:** `facebook.saveAccount` (write a Page account whose token the TSX `fetch` already verified, with the verified scopes). Until it exists, `app/stores/netDefaults.ts` saves through the native `Facebook.saveAccount`, which verifies the token a second time. The op also takes over the long-lived token exchange (`TokenExchanger` in `app/stores/facebookNet.ts`), because that needs the App Secret and the secret must not ship in the TSX bundle. Details: `docs/v4/net1-fetch.md`.
 - **Done when (all four, checkable):** (a) every active op of the wave (12 ops) has fixtures against the v3 oracle and they are green; (b) `RUL_PARITY` is clean on the tests listed below, and only then the wave's `RUL_HANDLERS` entries are added; (c) the wave's native exports are deleted, and `rg -n -w '<Module>\.<method>' app native` returns 0 matches for every W6 row of Appendix A; (d) the listed `app/` tests are green with `nsh test --target tui`.
 - **TSX files affected (runtime):** `screens/FacebookHubScreen.tsx`, `screens/SettingsScreen.tsx`.
 - **Existing tests to change (`app/`):** `UiFacebookHub.test.tsx`.
@@ -153,6 +154,7 @@ Suggested order: W0 → W1 and W2 in parallel → W3, W4, W5 in parallel → W6 
 ### W7 — Scraper (jobs, results, area catalog) (12 functions)
 
 - **Depends on:** P2-3 (area catalog is large), **P2-8** (the scraper engine sidecar), new scraper tables.
+- **NET-1 (#186) leaves one op for the country loader (P2-3):** a `catalog.replaceCountry` op that takes the two GeoNames archives by file path (not inline: the limit is 512 KiB per request) and resolves the country status. `app/stores/countryDownload.ts` already downloads and checks both archives; until the op exists the picker calls the native `GoogleMapsMore.loadCountry`.
 - **Done when (all four, checkable):** (a) every active op of the wave (12 ops) has fixtures against the v3 oracle and they are green; (b) `RUL_PARITY` is clean on the tests listed below, and only then the wave's `RUL_HANDLERS` entries are added; (c) the wave's native exports are deleted, and `rg -n -w '<Module>\.<method>' app native` returns 0 matches for every W7 row of Appendix A; (d) the listed `app/` tests are green with `nsh test --target tui`.
 - **TSX files affected (runtime):** `screens/ScraperAreaPicker.tsx`, `screens/ScraperScreen.tsx`.
 - **Existing tests to change (`app/`):** `Scraper.test.tsx`, `ScraperGaps.test.tsx`, `ScraperL5.test.tsx`, `ScraperL5c.test.tsx`.
