@@ -9,6 +9,8 @@ name: Heavy check (manual)
 # are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
 # inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
 on:
+  push:
+    branches: ['ci/rs-heavy-check-proof']
   workflow_dispatch:
     inputs:
       task:
@@ -70,9 +72,9 @@ jobs:
     steps:
       - id: v
         env:
-          IN_REF: ${{ inputs.ref }}
-          IN_FILTER: ${{ inputs.test_filter }}
-          IN_LOOPS: ${{ inputs.loops }}
+          IN_REF: ${{ inputs.ref || 'feat/rsv4-133b-inbox' }}
+          IN_FILTER: ${{ inputs.test_filter || 'parity' }}
+          IN_LOOPS: ${{ inputs.loops || '3' }}
           IN_TASK: ${{ inputs.task }}
         run: |
           set -euo pipefail
@@ -99,7 +101,7 @@ jobs:
   parity-check-rul:
     name: parity-check-rul
     needs: [plan]
-    if: inputs.task == 'parity-check-rul'
+    if: ${{ true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -145,12 +147,12 @@ jobs:
   flaky-loop:
     name: flaky-loop
     needs: [plan]
-    if: inputs.task == 'flaky-loop'
+    if: ${{ true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
-      LOOP_PACKAGE: ${{ inputs.package }}
+      LOOP_PACKAGE: ${{ inputs.package || 'rustsale-rul-conversations' }}
       LOOP_FILTER: ${{ needs.plan.outputs.filter }}
       LOOP_COUNT: ${{ needs.plan.outputs.loops }}
     steps:
