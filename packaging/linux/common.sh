@@ -53,6 +53,11 @@ stage_tree() {
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
   find "$root/opt/rustsale" -maxdepth 1 -name '*.desktop' -delete
   ln -s "/opt/rustsale/$(basename "$runner")" "$root/usr/bin/rustsale"
+  # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
+  if [[ -f "$src/rustsale-rul-worker" ]]; then
+    chmod 0755 "$root/opt/rustsale/rustsale-rul-worker"
+    ln -s /opt/rustsale/rustsale-rul-worker "$root/usr/bin/rustsale-rul-worker"
+  fi
   install -m 0644 "$HERE/rustsale.desktop" "$root/usr/share/applications/com.rustsale.crm.v3.desktop"
   install -m 0644 "$HERE/rustsale.png" "$root/usr/share/icons/hicolor/512x512/apps/rustsale.png"
   chmod -R u+rwX,go+rX,go-w "$root"

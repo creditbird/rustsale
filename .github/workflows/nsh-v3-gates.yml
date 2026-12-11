@@ -278,7 +278,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.run_nsh == 'true' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
       RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
