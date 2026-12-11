@@ -1,0 +1,27 @@
+/**
+ * RS-V4 #166 (P2-1): TSX client for the `rustsale-rul-worker` pool. Import from here only.
+ * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
+ */
+export {
+  MAX_REPLY_BYTES,
+  MAX_REQUEST_BYTES,
+  WorkerError,
+  type WorkerFailure,
+  overBytes,
+  utf8Length,
+} from "./errors";
+export { type ChildExit, type ChildLike, type SpawnFn, type WorkerEvent, defaultSpawn } from "./client";
+export {
+  type AbortLike,
+  type CallOptions,
+  type DbRef,
+  type Lane,
+  type PoolEvent,
+  type PoolOptions,
+  type PoolStats,
+  READ_OPS,
+  type WorkerStats,
+  WorkerPool,
+  laneOf,
+} from "./pool";
+export { type WorkerCore, type WorkerCoreOptions, startWorkerCore, stopWorkerCore, workerCore } from "./core";

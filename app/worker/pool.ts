@@ -1,0 +1,294 @@
+/**
+ * RS-V4 #166 (P2-1): a pool of `rustsale-rul-worker` processes with read/write routing.
+ *
+ * One writer process takes every write (SQLite allows one writer; WAL lets readers run beside it).
+ * `readers` read-only processes take reads, least-busy first; the writer takes reads when no reader is alive.
+ * Database handles are per process, so callers get a logical handle (`DbRef.h`) that the pool maps to each
+ * worker's own handle, reopening it lazily after a restart.
+ *
+ * API contract: issue #166 (pinned comment). Protocol: docs/v4/WORKER_PROTOCOL.md.
+ */
+import {
+  type AbortLike,
+  type ChildLike,
+  type SpawnFn,
+  type WorkerEvent,
+  WorkerProcess,
+  defaultSpawn,
+} from "./client";
+import { WorkerError } from "./errors";
+
+export type { AbortLike, ChildLike, SpawnFn };
+export type PoolEvent = WorkerEvent;
+
+export type Lane = "read" | "write";
+
+/** Ops with no side effects. Anything not listed (including unknown ops) is a write. */
+export const READ_OPS: ReadonlySet<string> = new Set([
+  "ping",
+  "conv.normalize",
+  "db.info",
+  "leads.page",
+  "leads.get",
+  "leads.listAll",
+  "leads.owners",
+  "leads.validateCurrency",
+  "util.lower",
+  "util.likePattern",
+]);
+
+export function laneOf(op: string): Lane {
+  return READ_OPS.has(op) || op.startsWith("util.") ? "read" : "write";
+}
+
+export interface CallOptions {
+  /** Overrides `laneOf(op)`. */
+  lane?: Lane;
+  /** Overrides the pool default. 0 = no timeout. Covers a db reopen before the call too. */
+  timeoutMs?: number;
+  signal?: AbortLike;
+}
+
+export interface PoolOptions {
+  /** Default "rustsale-rul-worker" (the app needs `capabilities.process.execute` for it). */
+  command?: string;
+  args?: string[];
+  /** Read-only workers next to the single writer. Default 3 (4 processes). */
+  readers?: number;
+  /** Default per-call timeout. Default 30 000 ms. */
+  timeoutMs?: number;
+  /** Restarts in a row per worker without a good reply before it is marked dead. Default 3. */
+  maxRestarts?: number;
+  /** Calls per worker that may wait while its stdin is full. Default 1024. */
+  maxQueued?: number;
+  /** Tests only: a fake child process. */
+  spawn?: SpawnFn;
+  onEvent?: (e: PoolEvent) => void;
+}
+
+/** A logical database handle; pass `h` in `args.h` as with the raw protocol. */
+export interface DbRef {
+  readonly h: number;
+  readonly path: string;
+}
+
+export interface WorkerStats {
+  name: string;
+  lane: Lane;
+  pid: number | null;
+  generation: number;
+  inFlight: number;
+  queued: number;
+  restarts: number;
+  dead: boolean;
+}
+
+export interface PoolStats {
+  workers: WorkerStats[];
+  openDbs: number;
+}
+
+interface Mapped {
+  generation: number;
+  h: Promise<number>;
+}
+
+/** Attempts per call when a worker restarts between choosing it and sending (the call never ran). */
+const MAX_ATTEMPTS = 3;
+
+function now(): number {
+  return Date.now();
+}
+
+export class WorkerPool {
+  private readonly writer: WorkerProcess;
+  private readonly readerList: WorkerProcess[];
+  private readonly timeoutMs: number;
+  private readonly dbs = new Map<number, string>();
+  /** Per worker: logical h → that process's handle. */
+  private readonly handles = new Map<WorkerProcess, Map<number, Mapped>>();
+  private nextH = 1;
+  private closed = false;
+
+  constructor(opts: PoolOptions = {}) {
+    const base = {
+      command: opts.command ?? "rustsale-rul-worker",
+      args: opts.args ?? [],
+      timeoutMs: opts.timeoutMs ?? 30_000,
+      maxRestarts: opts.maxRestarts ?? 3,
+      maxQueued: opts.maxQueued ?? 1024,
+      spawn: opts.spawn ?? defaultSpawn,
+      onEvent: opts.onEvent,
+    };
+    this.timeoutMs = base.timeoutMs;
+    const readers = Math.max(0, Math.floor(opts.readers ?? 3));
+    this.writer = new WorkerProcess("writer", base);
+    this.readerList = [];
+    for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
+    for (const w of this.all()) this.handles.set(w, new Map());
+  }
+
+  /** Pings every worker; resolves once all answer. Rejects if one cannot start. */
+  async ready(): Promise<void> {
+    await Promise.all(this.all().map((w) => w.call("ping")));
+  }
+
+  async call<T = unknown>(op: string, args?: Record<string, unknown>, opts: CallOptions = {}): Promise<T> {
+    if (this.closed) throw new WorkerError("WORKER_CLOSED", "worker pool closed", false);
+    if (op === "db.open" || op === "db.close") {
+      throw new WorkerError("INVALID_CALL", `${op} goes through openDb()/closeDb(), not call()`, false);
+    }
+    let logical: number | null = null;
+    if (args !== undefined && args.h !== undefined) {
+      if (typeof args.h !== "number" || !this.dbs.has(args.h)) {
+        throw new WorkerError("INVALID_CALL", `unknown db handle ${String(args.h)}`, false);
+      }
+      logical = args.h;
+    }
+    const lane = opts.lane ?? laneOf(op);
+    const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
+    const deadline = timeoutMs > 0 ? now() + timeoutMs : Infinity;
+    let last: WorkerError | null = null;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
+      const left = deadline === Infinity ? 0 : deadline - now();
+      if (deadline !== Infinity && left <= 0) throw new WorkerError("TIMEOUT", `no reply in ${timeoutMs} ms`, false);
+      const w = this.pick(lane);
+      try {
+        if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
+        const generation = w.generation;
+        const h = await this.handleOn(w, logical, generation, left);
+        if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
+        if (!this.dbs.has(logical)) throw new WorkerError("INVALID_CALL", `db handle ${logical} was closed`, false);
+        const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
+        return await w.call<T>(op, { ...args, h }, { timeoutMs: rest, signal: opts.signal, generation });
+      } catch (err) {
+        if (!(err instanceof WorkerError) || err.maybeRan || !this.retryable(err, lane)) throw err;
+        last = err;
+      }
+    }
+    throw last ?? new WorkerError("WORKER_DEAD", "no worker could take the call", false);
+  }
+
+  /** Opens `path` read-write on the writer now; readers open it read-only on their first read. */
+  async openDb(path: string): Promise<DbRef> {
+    if (this.closed) throw new WorkerError("WORKER_CLOSED", "worker pool closed", false);
+    const h = this.nextH++;
+    this.dbs.set(h, path);
+    try {
+      let last: unknown = null;
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        try {
+          await this.handleOn(this.writer, h, this.writer.generation, this.timeoutMs);
+          return { h, path };
+        } catch (err) {
+          last = err;
+          if (!(err instanceof WorkerError) || err.maybeRan || err.code !== "WORKER_EXITED") throw err;
+        }
+      }
+      throw last;
+    } catch (err) {
+      this.dbs.delete(h);
+      for (const m of this.handles.values()) m.delete(h);
+      throw err;
+    }
+  }
+
+  /** Forgets the handle and closes it on every worker that opened it. Errors from closing are ignored. */
+  async closeDb(db: DbRef): Promise<void> {
+    if (!this.dbs.delete(db.h)) return;
+    const closing: Promise<unknown>[] = [];
+    for (const [w, m] of this.handles) {
+      const mapped = m.get(db.h);
+      m.delete(db.h);
+      if (mapped === undefined || mapped.generation !== w.generation || w.dead || w.isClosed) continue;
+      const generation = mapped.generation;
+      closing.push(
+        mapped.h.then((h) => w.call("db.close", { h }, { generation })).catch(() => undefined),
+      );
+    }
+    await Promise.all(closing);
+  }
+
+  /** Ends stdin of every worker; calls still waiting get WORKER_CLOSED. */
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.dbs.clear();
+    await Promise.all(this.all().map((w) => w.close()));
+  }
+
+  stats(): PoolStats {
+    return {
+      workers: this.all().map((w) => ({
+        name: w.name,
+        lane: w === this.writer ? "write" : "read",
+        pid: w.pid,
+        generation: w.generation,
+        inFlight: w.inFlight,
+        queued: w.queued,
+        restarts: w.restartCount,
+        dead: w.dead,
+      })),
+      openDbs: this.dbs.size,
+    };
+  }
+
+  /** Tests only: kill one worker ("writer", "reader1", …) as if it crashed. */
+  _kill(name: string): void {
+    for (const w of this.all()) if (w.name === name) w.kill();
+  }
+
+  private all(): WorkerProcess[] {
+    return [this.writer, ...this.readerList];
+  }
+
+  /** Writes → writer. Reads → the live reader with the fewest calls in flight, else the writer. */
+  private pick(lane: Lane): WorkerProcess {
+    if (lane === "read") {
+      let best: WorkerProcess | null = null;
+      for (const r of this.readerList) {
+        if (r.dead) continue;
+        if (best === null || r.inFlight < best.inFlight) best = r;
+      }
+      if (best !== null) return best;
+    }
+    return this.writer; // a dead writer rejects with WORKER_DEAD / SPAWN_FAILED itself
+  }
+
+  /** Retry unsent calls: a restart raced the send, or (reads) the chosen reader just died. */
+  private retryable(err: WorkerError, lane: Lane): boolean {
+    if (err.code === "WORKER_EXITED") return true;
+    if (lane === "read" && (err.code === "WORKER_DEAD" || err.code === "SPAWN_FAILED")) {
+      return this.readerList.some((r) => !r.dead) || !this.writer.dead;
+    }
+    return false;
+  }
+
+  /**
+   * This worker's handle for logical `h`, opening it on this process generation if needed. The open is shared by
+   * every caller on that generation, so it takes no caller's signal.
+   */
+  private handleOn(w: WorkerProcess, logical: number, generation: number, timeoutMs: number): Promise<number> {
+    const m = this.handles.get(w);
+    const path = this.dbs.get(logical);
+    if (m === undefined || path === undefined) {
+      return Promise.reject(new WorkerError("INVALID_CALL", `unknown db handle ${logical}`, false));
+    }
+    const have = m.get(logical);
+    if (have !== undefined && have.generation === generation) return have.h;
+    const mode = w === this.writer ? "rw" : "ro";
+    const h = w
+      .call<{ h: number }>("db.open", { path, mode }, { timeoutMs, generation })
+      .then((r) => {
+        if (typeof r?.h !== "number") throw new WorkerError("APP_ERROR", "db.open returned no handle", true);
+        return r.h;
+      });
+    const mapped: Mapped = { generation, h };
+    m.set(logical, mapped);
+    h.catch(() => {
+      if (m.get(logical) === mapped) m.delete(logical);
+    });
+    return h;
+  }
+}

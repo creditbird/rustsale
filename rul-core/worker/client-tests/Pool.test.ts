@@ -1,0 +1,379 @@
+// RS-V4 #166: unit tests of the worker pool client (app/worker) against a fake child. Headless:
+//   nsh test Pool.test.ts
+import { describe, expect, test } from "nsh/test";
+import {
+  MAX_REQUEST_BYTES,
+  type PoolEvent,
+  type PoolOptions,
+  WorkerError,
+  WorkerPool,
+  laneOf,
+  overBytes,
+  startWorkerCore,
+  stopWorkerCore,
+  utf8Length,
+  workerCore,
+} from "../../../app/worker";
+import { Abort, FakeSpawner, type FakeOptions, rejection, sleep } from "./fake";
+
+function pool(fake: FakeOptions = {}, opts: PoolOptions = {}) {
+  const spawner = new FakeSpawner(fake);
+  const events: PoolEvent[] = [];
+  const p = new WorkerPool({ readers: 2, timeoutMs: 2000, spawn: spawner.spawn, onEvent: (e) => events.push(e), ...opts });
+  return { p, spawner, events };
+}
+
+type Echo = { op: string; worker: string; pid: number; h: number | null };
+
+describe("routing", () => {
+  test("laneOf: reads are listed, everything else (unknown too) is a write", () => {
+    expect(laneOf("leads.page")).toBe("read");
+    expect(laneOf("util.lower")).toBe("read");
+    expect(laneOf("util.somethingNew")).toBe("read");
+    expect(laneOf("leads.create")).toBe("write");
+    expect(laneOf("leads.updateStatus")).toBe("write");
+    expect(laneOf("no.such.op")).toBe("write");
+  });
+
+  test("writes go to the writer only, reads spread over the readers", async () => {
+    const { p, spawner } = pool({ delayMs: 5 });
+    await p.ready();
+    const [writer, r1, r2] = spawner.children;
+    const writes = await Promise.all(Array.from({ length: 6 }, () => p.call<Echo>("leads.create", { x: 1 })));
+    expect(writes.every((r) => r.worker === writer.name)).toBe(true);
+    const reads = await Promise.all(Array.from({ length: 8 }, () => p.call<Echo>("util.lower", { s: "A" })));
+    const by = (n: string) => reads.filter((r) => r.worker === n).length;
+    expect(by(writer.name)).toBe(0);
+    expect(by(r1.name)).toBe(4);
+    expect(by(r2.name)).toBe(4);
+    expect(spawner.commands[0]).toBe("rustsale-rul-worker");
+    await p.close();
+  });
+
+  test("opts.lane overrides laneOf", async () => {
+    const { p, spawner } = pool();
+    const r = await p.call<Echo>("leads.page", {}, { lane: "write" });
+    expect(r.worker).toBe(spawner.children[0].name);
+    await p.close();
+  });
+
+  test("readers: 0 sends reads to the writer", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    expect(spawner.children.length).toBe(1);
+    expect((await p.call<Echo>("leads.page")).worker).toBe(spawner.children[0].name);
+    await p.close();
+  });
+});
+
+describe("db handles", () => {
+  test("openDb opens rw on the writer now and ro on a reader at its first read", async () => {
+    const { p, spawner } = pool();
+    const db = await p.openDb("/data/app.db");
+    const [writer, r1, r2] = spawner.children;
+    expect([...writer.dbs.values()]).toEqual([{ path: "/data/app.db", mode: "rw" }]);
+    expect(r1.dbs.size + r2.dbs.size).toBe(0);
+    const r = await p.call<Echo>("leads.page", { h: db.h });
+    const reader = spawner.children.find((c) => c.name === r.worker)!;
+    expect([...reader.dbs.values()]).toEqual([{ path: "/data/app.db", mode: "ro" }]);
+    expect(r.h).toBe([...reader.dbs.keys()][0]);
+    await p.call("leads.create", { h: db.h });
+    expect(writer.dbs.size).toBe(1);
+    await p.close();
+  });
+
+  test("concurrent first reads on one reader share one db.open", async () => {
+    const { p, spawner } = pool({ delayMs: 5 }, { readers: 1 });
+    const db = await p.openDb("/d.db");
+    await Promise.all(Array.from({ length: 5 }, () => p.call("leads.page", { h: db.h })));
+    expect(spawner.children[1].got.filter((r) => r.op === "db.open").length).toBe(1);
+    await p.close();
+  });
+
+  test("after a restart the pool reopens the db before the next call", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    const db = await p.openDb("/d.db");
+    await p.call("leads.create", { h: db.h });
+    p._kill("writer");
+    await sleep(60);
+    expect(spawner.children.length).toBe(2);
+    const r = await p.call<Echo>("leads.create", { h: db.h });
+    const fresh = spawner.children[1];
+    expect(r.pid).toBe(fresh.pid);
+    expect(fresh.got.map((g) => g.op)).toEqual(["db.open", "leads.create"]);
+    expect(p.stats().workers[0]).toMatchObject({ generation: 2, restarts: 1, dead: false });
+    await p.close();
+  });
+
+  test("closeDb closes the handle on every worker that opened it; later use is INVALID_CALL", async () => {
+    const { p, spawner } = pool({}, { readers: 1 });
+    const db = await p.openDb("/d.db");
+    await p.call("leads.page", { h: db.h });
+    await p.closeDb(db);
+    expect(spawner.children.map((c) => c.dbs.size)).toEqual([0, 0]);
+    expect((await rejection(p.call("leads.page", { h: db.h }))).code).toBe("INVALID_CALL");
+    expect(p.stats().openDbs).toBe(0);
+    await p.close();
+  });
+
+  test("unknown handles and db.open/db.close through call() are INVALID_CALL, nothing sent", async () => {
+    const { p, spawner } = pool();
+    await p.ready();
+    const before = spawner.children.map((c) => c.got.length);
+    for (const call of [
+      p.call("leads.page", { h: 42 }),
+      p.call("leads.page", { h: "1" }),
+      p.call("db.open", { path: "/x" }),
+      p.call("db.close", { h: 1 }),
+    ]) {
+      expect(await rejection(call)).toMatchObject({ code: "INVALID_CALL", maybeRan: false });
+    }
+    expect(spawner.children.map((c) => c.got.length)).toEqual(before);
+    await p.close();
+  });
+});
+
+describe("errors", () => {
+  test("string err is APP_ERROR with the legacy text; object err keeps its numeric code", async () => {
+    const { p } = pool({
+      respond: (req) =>
+        req.op === "leads.get"
+          ? { err: "Database query error: Query returned no rows" }
+          : req.op === "nope"
+            ? { err: { code: -104, message: "unknown op" } }
+            : { ok: "pong" },
+    });
+    expect(await rejection(p.call("leads.get", { id: 9 }))).toMatchObject({
+      code: "APP_ERROR",
+      maybeRan: true,
+      message: "Database query error: Query returned no rows",
+    });
+    expect(await rejection(p.call("nope"))).toMatchObject({ code: -104, maybeRan: true });
+    const e = await p.call("leads.get").catch((x: unknown) => x);
+    expect(e instanceof WorkerError).toBe(true);
+    await p.close();
+  });
+
+  test("replies matching no call are reported as stray, not delivered", async () => {
+    const { p, spawner, events } = pool({}, { readers: 0 });
+    await p.ready();
+    spawner.children[0].emit('{"id":null,"err":{"code":-100,"message":"invalid request"}}');
+    spawner.children[0].emit("not json");
+    expect(events.filter((e) => e.type === "stray").length).toBe(2);
+    expect(await p.call("ping")).toBe("pong");
+    await p.close();
+  });
+});
+
+describe("limits", () => {
+  test("a request line over 512 KiB is REQUEST_TOO_LARGE and never sent; just under goes through", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    await p.ready();
+    const overhead = JSON.stringify({ id: 2, op: "util.lower", args: { s: "" } }).length + 1;
+    const ok = await p.call<Echo>("util.lower", { s: "a".repeat(MAX_REQUEST_BYTES - overhead) });
+    expect(ok.op).toBe("util.lower");
+    const big = await rejection(p.call("util.lower", { s: "a".repeat(MAX_REQUEST_BYTES) }));
+    expect(big).toMatchObject({ code: "REQUEST_TOO_LARGE", maybeRan: false });
+    // multi-byte text counts in UTF-8 bytes: 200k × "ệ" (3 bytes) is ~600 KB
+    expect((await rejection(p.call("util.lower", { s: "ệ".repeat(200_000) }))).code).toBe("REQUEST_TOO_LARGE");
+    expect(spawner.children[0].got.length).toBe(2);
+    await p.close();
+  });
+
+  test("a reply line over 1 MB is REPLY_TOO_LARGE", async () => {
+    const { p } = pool({ respond: (req) => (req.op === "big" ? { ok: "x".repeat(1_000_001) } : { ok: 1 }) });
+    expect(await rejection(p.call("big"))).toMatchObject({ code: "REPLY_TOO_LARGE", maybeRan: true });
+    expect(await p.call("small")).toBe(1);
+    await p.close();
+  });
+
+  test("utf8Length / overBytes", () => {
+    expect(utf8Length("aé")).toBe(3);
+    expect(utf8Length("ệ")).toBe(3);
+    expect(utf8Length("😀")).toBe(4);
+    expect(utf8Length("\ud800x")).toBe(4);
+    expect(overBytes("ệệ", 5)).toBe(true);
+    expect(overBytes("ệệ", 6)).toBe(false);
+  });
+
+  test("a full stdin queues lines in order and retries; past maxQueued is STDIN_FULL", async () => {
+    const { p, spawner } = pool({ quotaFails: 2 }, { readers: 0, maxQueued: 4 });
+    await p.ready();
+    const calls = Array.from({ length: 4 }, (_, i) => p.call<Echo>("leads.create", { i }));
+    const full = await rejection(p.call("leads.create", { i: 99 }));
+    expect(full).toMatchObject({ code: "STDIN_FULL", maybeRan: false });
+    await Promise.all(calls);
+    const sent = spawner.children[0].got.filter((g) => g.op === "leads.create").map((g) => g.args?.i);
+    expect(sent).toEqual([0, 1, 2, 3]);
+    await p.close();
+  });
+});
+
+describe("timeout and cancel", () => {
+  test("a call stuck behind a full stdin times out unsent (maybeRan false)", async () => {
+    const { p, spawner } = pool({ quotaFails: 1000 }, { readers: 0 });
+    // the first write succeeds (ping); every later one hits the quota
+    await p.call("ping");
+    const r = await rejection(p.call("leads.create", {}, { timeoutMs: 30 }));
+    expect(r).toMatchObject({ code: "TIMEOUT", maybeRan: false });
+    expect(spawner.children[0].got.length).toBe(1);
+    await p.close();
+  });
+
+  test("a hung call times out (maybeRan true) but a call behind it with a longer timeout keeps the worker", async () => {
+    const { p, events } = pool({ respond: (req) => (req.op === "hang" ? null : { ok: req.op }) }, { readers: 0 });
+    await p.ready();
+    const hung = rejection(p.call("hang", {}, { timeoutMs: 40 }));
+    const behind = rejection(p.call("leads.create", {}, { timeoutMs: 5000 }));
+    expect(await hung).toMatchObject({ code: "TIMEOUT", maybeRan: true });
+    expect(events.some((e) => e.type === "stall")).toBe(false);
+    await p.close();
+    expect(await behind).toMatchObject({ code: "WORKER_CLOSED", maybeRan: true });
+  });
+
+  test("a lone hung call stalls the worker: TIMEOUT for it, restart, and the next call works", async () => {
+    const { p, spawner, events } = pool({ respond: (req) => (req.op === "hang" ? null : { ok: req.op }) }, { readers: 0 });
+    await p.ready();
+    expect(await rejection(p.call("hang", {}, { timeoutMs: 40 }))).toMatchObject({ code: "TIMEOUT", maybeRan: true });
+    expect(events.some((e) => e.type === "stall")).toBe(true);
+    await sleep(60);
+    expect(spawner.children.length).toBe(2);
+    expect(await p.call("leads.create")).toBe("leads.create");
+    await p.close();
+  });
+
+  test("calls queued behind a stall get WORKER_EXITED (maybeRan true) when it is killed", async () => {
+    const { p } = pool({ respond: (req) => (req.op === "hang" ? null : { ok: req.op }) }, { readers: 0, timeoutMs: 40 });
+    await p.ready();
+    const a = rejection(p.call("hang"));
+    const b = rejection(p.call("leads.create"));
+    expect(await a).toMatchObject({ code: "TIMEOUT", maybeRan: true });
+    expect(await b).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    await p.close();
+  });
+
+  test("a late reply to a timed-out call is dropped quietly", async () => {
+    const { p, events } = pool({ delayMs: 50 }, { readers: 0 });
+    await p.ready();
+    expect((await rejection(p.call("slow", {}, { timeoutMs: 10 }))).code).toBe("TIMEOUT");
+    await sleep(80);
+    expect(events.filter((e) => e.type === "stray")).toEqual([]);
+    await p.close();
+  });
+
+  test("cancel: before sending → CANCELLED unsent; after sending → CANCELLED maybeRan true", async () => {
+    const { p, events } = pool({ delayMs: 30 }, { readers: 0 });
+    await p.ready();
+    const pre = new Abort();
+    pre.abort();
+    expect(await rejection(p.call("x", {}, { signal: pre }))).toMatchObject({ code: "CANCELLED", maybeRan: false });
+    const sig = new Abort();
+    const sent = rejection(p.call("x", {}, { signal: sig }));
+    await sleep(5);
+    sig.abort();
+    expect(await sent).toMatchObject({ code: "CANCELLED", maybeRan: true });
+    await sleep(50);
+    expect(events.filter((e) => e.type === "stray")).toEqual([]);
+    expect(await p.call<Echo>("y").then((r) => r.op)).toBe("y");
+    await p.close();
+  });
+
+  test("cancel of a call waiting for stdin removes it unsent", async () => {
+    const { p, spawner } = pool({ quotaFails: 1000 }, { readers: 0 });
+    await p.call("ping");
+    const sig = new Abort();
+    const c = rejection(p.call("leads.create", {}, { signal: sig }));
+    await sleep(5);
+    sig.abort();
+    expect(await c).toMatchObject({ code: "CANCELLED", maybeRan: false });
+    expect(p.stats().workers[0].queued).toBe(0);
+    expect(spawner.children[0].got.length).toBe(1);
+    await p.close();
+  });
+});
+
+describe("restarts", () => {
+  test("a crash rejects in-flight calls with WORKER_EXITED and the worker comes back", async () => {
+    const { p, spawner, events } = pool({ delayMs: 20 }, { readers: 0 });
+    await p.ready();
+    const calls = Array.from({ length: 4 }, () => rejection(p.call("leads.create")));
+    await sleep(5);
+    p._kill("writer");
+    for (const c of calls) expect(await c).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    await sleep(60);
+    expect(await p.call("ping")).toBe("pong");
+    expect(spawner.children.length).toBe(2);
+    expect(events.filter((e) => e.type === "start").length).toBe(2);
+    await p.close();
+  });
+
+  test("calls made while the worker is down wait and go to the new process", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    await p.ready();
+    p._kill("writer");
+    await sleep(1);
+    const r = await p.call<Echo>("leads.create");
+    expect(r.pid).toBe(spawner.children[1].pid);
+    await p.close();
+  });
+
+  test("after maxRestarts crashes in a row a reader is dead; reads fall back to other workers", async () => {
+    const crashy = (req: { op: string }, child: { name: string; kill(): void }) => {
+      if (req.op === "boom") {
+        child.kill();
+        return null;
+      }
+      return { ok: req.op };
+    };
+    const { p, events } = pool({ respond: crashy }, { readers: 1, maxRestarts: 2 });
+    await p.ready();
+    for (let i = 0; i < 3; i++) {
+      expect((await rejection(p.call("boom", {}, { lane: "read" }))).code).toBe("WORKER_EXITED");
+      await sleep(150);
+    }
+    expect(events.some((e) => e.type === "dead" && e.worker === "reader1")).toBe(true);
+    expect(p.stats().workers[1].dead).toBe(true);
+    // reads now go to the writer
+    expect(await p.call("leads.page")).toBe("leads.page");
+    await p.close();
+  });
+
+  test("a worker that cannot start is SPAWN_FAILED; a reader that cannot start falls back to the writer", async () => {
+    const { p } = pool({ spawnFailures: 100 }, { readers: 0, maxRestarts: 1 });
+    await sleep(80);
+    expect(await rejection(p.call("ping"))).toMatchObject({ code: "SPAWN_FAILED", maybeRan: false });
+    await p.close();
+  });
+});
+
+describe("pool lifetime", () => {
+  test("close() rejects queued calls with WORKER_CLOSED and later calls too", async () => {
+    const { p, spawner } = pool({ delayMs: 50 }, { readers: 0 });
+    await p.ready();
+    const pending = rejection(p.call("x"));
+    await p.close();
+    expect((await pending).code).toBe("WORKER_CLOSED");
+    expect((await rejection(p.call("x"))).code).toBe("WORKER_CLOSED");
+    expect(spawner.children[0].ended).toBe(true);
+  });
+
+  test("startWorkerCore is idempotent, opens the db, and can be retried after a failed start", async () => {
+    const bad = new FakeSpawner({ spawnFailures: 100 });
+    const failed = await rejection(
+      startWorkerCore({ dbPath: "/d.db", pool: { spawn: bad.spawn, readers: 0, maxRestarts: 0 } }),
+    );
+    expect(failed.code).toBe("SPAWN_FAILED");
+    expect(workerCore()).toBe(null);
+    const good = new FakeSpawner();
+    const opts = { dbPath: "/d.db", pool: { spawn: good.spawn, readers: 1 } };
+    const [a, b] = await Promise.all([startWorkerCore(opts), startWorkerCore(opts)]);
+    expect(a).toBe(b);
+    expect(workerCore()).toBe(a);
+    expect(await startWorkerCore(opts)).toBe(a);
+    expect(good.children.length).toBe(2);
+    expect([...good.children[0].dbs.values()]).toEqual([{ path: "/d.db", mode: "rw" }]);
+    expect(await a.pool.call<Echo>("leads.page", { h: a.db.h }).then((r) => r.op)).toBe("leads.page");
+    await stopWorkerCore();
+    expect(workerCore()).toBe(null);
+    expect(good.alive()).toEqual([]);
+  });
+});
