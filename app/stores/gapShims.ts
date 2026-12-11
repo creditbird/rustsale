@@ -1,0 +1,332 @@
+/**
+ * RS-V4 P2 (#185, plan §3.1): the "GAP" functions of the legacy native module, done in TSX.
+ *
+ * - Notification and autostart use the first-class NSH APIs (`Notifications`, `Application.launchAtLogin`),
+ *   which NSH 0.8.x ships; no shell-out is needed.
+ * - Open file, save attachment and CSV export have no NSH API, so they use `process.run` (argv array, no shell)
+ *   and `fs/promises`, under the safety rules of the plan:
+ *   1. writes happen only inside `<dataDir>/exports` (never a path chosen by a remote sender);
+ *   2. `process.run` always gets an argv array, the path is one entry of it, never part of a command string;
+ *   3. a path to open must stay inside the attachment spool (absolute, no `..`, no NUL, no symlink on the way,
+ *      a regular file), and the file name of an attachment is sanitised like `sanitize_suggested_filename`;
+ *   4. notification and autostart take no text from outside.
+ *
+ * Every function takes its system calls from `GapDeps`, so a test can fake them; the real ones are `realDeps()`.
+ */
+import { Notifications } from "nsh";
+import { Application } from "nsh/desktop";
+import { isAbsolute, join, normalize, relative, sep } from "path";
+import fsPromises from "fs/promises";
+import process from "process";
+
+/** A failure with the native code the screens already know (`invalid_request`, `not_found`, `unavailable`, `internal`). */
+export class GapError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "GapError";
+    this.code = code;
+  }
+}
+
+/** The part of `fs/promises` the shims use. */
+export interface GapFs {
+  lstat(path: string): Promise<{ isFile(): boolean; isSymbolicLink(): boolean; size: number }>;
+  readFile(path: string): Promise<Uint8Array>;
+  writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
+  exists(path: string): Promise<boolean>;
+}
+
+/** What `process.run` answers. */
+export interface RunResult {
+  code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Every system call of the shims. */
+export interface GapDeps {
+  fs: GapFs;
+  /** `process.run`: the program and its argv, never a shell string. */
+  run(program: string, args: string[], options: { timeoutMs: number }): Promise<RunResult>;
+  /** `process.platform`: `linux`, `macos`, `windows`, ... */
+  platform: string;
+  notifications: {
+    requestPermission(): Promise<string>;
+    show(note: { id: string; title: string; body: string; silent: boolean }): Promise<boolean>;
+  };
+  login: {
+    launchAtLogin(): Promise<boolean>;
+    setLaunchAtLogin(enabled: boolean): Promise<void>;
+  };
+  /** Milliseconds since the epoch, for unique export names. */
+  now(): number;
+}
+
+/** The real system calls. */
+export function realDeps(): GapDeps {
+  return {
+    fs: fsPromises as unknown as GapFs,
+    run: (program, args, options) => process.run(program, args, options) as Promise<RunResult>,
+    platform: process.platform,
+    notifications: {
+      requestPermission: () => Notifications.requestPermission(),
+      show: (note) => Notifications.show(note),
+    },
+    login: {
+      launchAtLogin: () => Application.launchAtLogin(),
+      setLaunchAtLogin: (enabled) => Application.setLaunchAtLogin(enabled),
+    },
+    now: () => Date.now(),
+  };
+}
+
+let override: GapDeps | null = null;
+
+/** Test hook: every shim called without explicit `deps` uses these; `null` restores the real system calls. */
+export function setGapDeps(deps: GapDeps | null): void {
+  override = deps;
+}
+
+function currentDeps(): GapDeps {
+  return override ?? realDeps();
+}
+
+/** The folder shims write into, inside the app's data folder. */
+export function exportsDir(dataDir: string): string {
+  return join(dataDir, "exports");
+}
+
+/** The attachment spool of the core (`<dataDir>/attachments-spool`). */
+export function spoolDir(dataDir: string): string {
+  return join(dataDir, "attachments-spool");
+}
+
+/** Mirrors `extension_for_mime` of `native/src/media.rs` for the names it knows. */
+function extensionForMime(mime: string): string {
+  switch (mime.trim().toLowerCase()) {
+    case "image/png": return "png";
+    case "image/jpeg": return "jpg";
+    case "image/webp": return "webp";
+    case "image/gif": return "gif";
+    case "application/pdf": return "pdf";
+    case "video/mp4": return "mp4";
+    case "audio/mpeg": return "mp3";
+    case "text/plain": return "txt";
+    case "text/csv": return "csv";
+    case "application/zip": return "zip";
+    default: return "bin";
+  }
+}
+
+/**
+ * One safe base name from a name a remote sender chose: the last path segment, no control characters, no leading
+ * dots; `attachment-<id>.<ext>` when nothing is left. Same rules as `sanitize_suggested_filename` in `media.rs`.
+ */
+export function sanitizeFileName(fileName: string | null | undefined, attachmentId: number, mime: string): string {
+  const fallback = `attachment-${attachmentId}.${extensionForMime(mime)}`;
+  if (typeof fileName !== "string") return fallback;
+  const segments = fileName.split(/[/\\]/);
+  const last = (segments[segments.length - 1] ?? "").trim();
+  const noControl = Array.from(last)
+    .filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code > 0x1f && (code < 0x7f || code > 0x9f);
+    })
+    .join("");
+  const cleaned = noControl.trim().replace(/^\.+/, "");
+  if (cleaned === "" || cleaned === "." || cleaned === "..") return fallback;
+  return cleaned;
+}
+
+/**
+ * Checks that `candidate` is a regular file strictly inside `root` and returns it. Rejects an empty path, a NUL, a
+ * relative path, a `..` segment, a path outside `root`, a symlink anywhere between `root` and the file, a directory.
+ * (`fs/promises` has no `realpath`, so symlinks are refused instead of resolved.)
+ */
+export async function resolveContainedFile(candidate: string, root: string, fs: GapFs): Promise<string> {
+  if (typeof candidate !== "string" || candidate.trim() === "") {
+    throw new GapError("invalid_request", "file path must not be empty");
+  }
+  if (candidate.includes("\0")) throw new GapError("invalid_request", "file path contains a NUL byte");
+  if (!isAbsolute(candidate)) throw new GapError("invalid_request", "file path must be absolute");
+  if (candidate.split(/[/\\]/).includes("..")) {
+    throw new GapError("invalid_request", "path traversal is not allowed");
+  }
+  const target = normalize(candidate);
+  const base = normalize(root);
+  const rel = relative(base, target);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new GapError("invalid_request", "file path is outside RustSale's attachment spool directory");
+  }
+  let current = base;
+  const parts = rel.split(sep).filter((part) => part !== "");
+  for (const part of parts) {
+    current = join(current, part);
+    let stat;
+    try {
+      stat = await fs.lstat(current);
+    } catch {
+      throw new GapError("invalid_request", "attachment file does not exist inside the spool directory");
+    }
+    if (stat.isSymbolicLink()) throw new GapError("invalid_request", "a symlink is not allowed in the spool path");
+  }
+  const last = await fs.lstat(current);
+  if (!last.isFile()) throw new GapError("invalid_request", "attachment path must point to a regular file");
+  return current;
+}
+
+/** The program and argv that open `path` with the system's default handler. The path is one argv entry. */
+export function openCommand(platform: string, path: string): { program: string; args: string[] } {
+  if (platform === "macos") return { program: "open", args: [path] };
+  // `explorer.exe <file>` opens a file with its default handler without a shell (no `cmd /C start`).
+  if (platform === "windows") return { program: "explorer.exe", args: [path] };
+  return { program: "xdg-open", args: [path] };
+}
+
+/** Opens a spool file in the system's viewer; resolves `{ opened, localPath }` like the native function did. */
+export async function openAttachmentFile(
+  localPath: string,
+  dataDir: string,
+  deps: GapDeps = currentDeps(),
+): Promise<{ opened: true; localPath: string }> {
+  const canonical = await resolveContainedFile(localPath, spoolDir(dataDir), deps.fs);
+  const { program, args } = openCommand(deps.platform, canonical);
+  try {
+    const result = await deps.run(program, args, { timeoutMs: 15_000 });
+    // `xdg-open` and `open` answer 0 on success; `explorer.exe` answers 1 even when it worked.
+    if (result.code !== 0 && deps.platform !== "windows") {
+      throw new GapError("unavailable", "cannot open attachment with system viewer");
+    }
+  } catch (e) {
+    if (e instanceof GapError) throw e;
+    throw new GapError("unavailable", "cannot open attachment with system viewer");
+  }
+  return { opened: true, localPath: canonical };
+}
+
+/** A name inside `exports/` that does not replace an earlier file: `name.ext`, then `name (2).ext`, ... */
+async function freeExportPath(folder: string, fileName: string, fs: GapFs): Promise<string> {
+  const dot = fileName.lastIndexOf(".");
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const ext = dot > 0 ? fileName.slice(dot) : "";
+  for (let n = 1; n <= 999; n++) {
+    const name = n === 1 ? fileName : `${stem} (${n})${ext}`;
+    const path = join(folder, name);
+    if (!(await fs.exists(path))) return path;
+  }
+  throw new GapError("conflict", "too many files with the same name in the exports folder");
+}
+
+/** The number of bytes `text` takes in UTF-8. */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/** `writeFile` takes up to 8 MiB. */
+const MAX_WRITE_BYTES = 8 * 1024 * 1024;
+
+async function writeExport(
+  dataDir: string,
+  fileName: string,
+  data: string | Uint8Array,
+  fs: GapFs,
+): Promise<string> {
+  const folder = exportsDir(dataDir);
+  await fs.mkdir(folder, { recursive: true });
+  const path = await freeExportPath(folder, fileName, fs);
+  await fs.writeFile(path, data);
+  return path;
+}
+
+/**
+ * Saves `content` as a CSV in `<dataDir>/exports` (NSH has no save dialog) and resolves the path. The name is
+ * sanitised and always ends in `.csv`.
+ */
+export async function exportCsv(
+  defaultFileName: string,
+  content: string,
+  dataDir: string,
+  deps: GapDeps = currentDeps(),
+): Promise<string> {
+  const safe = sanitizeFileName(defaultFileName, 0, "text/csv");
+  const name = /\.csv$/i.test(safe) ? safe : `${safe}.csv`;
+  if (utf8Length(content) > MAX_WRITE_BYTES) {
+    throw new GapError("invalid_request", "the CSV is larger than 8 MiB");
+  }
+  return writeExport(dataDir, name, content, deps.fs);
+}
+
+/** What `ConversationNetwork.downloadAttachment` tells about a saved attachment. */
+export interface DownloadedAttachment {
+  localPath?: string | null;
+  mimeType?: string | null;
+  fileName?: string | null;
+}
+
+/**
+ * Copies an attachment from the spool into `<dataDir>/exports` and resolves `{ savedPath }`. The source must pass
+ * the spool containment check; the target name is the sanitised sender's name. A source over 8 MiB is refused.
+ */
+export async function saveAttachmentAs(
+  attachmentId: number,
+  attachment: DownloadedAttachment,
+  dataDir: string,
+  deps: GapDeps = currentDeps(),
+): Promise<{ savedPath: string }> {
+  if (!attachment.localPath) throw new GapError("not_found", "attachment has no local file to save");
+  const source = await resolveContainedFile(attachment.localPath, spoolDir(dataDir), deps.fs);
+  const stat = await deps.fs.lstat(source);
+  if (stat.size > MAX_WRITE_BYTES) throw new GapError("invalid_request", "the attachment is larger than 8 MiB");
+  const bytes = await deps.fs.readFile(source);
+  const name = sanitizeFileName(attachment.fileName, attachmentId, attachment.mimeType ?? "");
+  const savedPath = await writeExport(dataDir, name, bytes, deps.fs);
+  return { savedPath };
+}
+
+/** The notification settings that decide what the test shows. */
+export interface NotificationPrefs {
+  sound_enabled: boolean;
+  privacy_mode: boolean;
+}
+
+/** Shows the test notification; throws `unavailable` when the system does not take it. Same texts as the core's. */
+export async function testNotification(prefs: NotificationPrefs, deps: GapDeps = currentDeps()): Promise<void> {
+  const permission = await deps.notifications.requestPermission();
+  if (permission !== "granted") throw new GapError("unavailable", "desktop notifications are not allowed here");
+  const body = prefs.privacy_mode
+    ? "Bạn có tin nhắn mới (Chế độ riêng tư)"
+    : "Đây là thông báo thử nghiệm từ RustSale CRM. Tính năng hoạt động hoàn hảo!";
+  const shown = await deps.notifications.show({
+    id: "rustsale-test",
+    title: "[RustSale] Thông báo thử nghiệm",
+    body,
+    silent: !prefs.sound_enabled,
+  });
+  if (!shown) throw new GapError("unavailable", "the system did not show the notification");
+}
+
+/** Whether RustSale opens at login, and whether this system can do it. The shape the Settings screen reads. */
+export async function autostartState(deps: GapDeps = currentDeps()): Promise<{ enabled: boolean; supported: boolean }> {
+  const supported = deps.platform === "linux" || deps.platform === "macos" || deps.platform === "windows";
+  if (!supported) return { enabled: false, supported: false };
+  try {
+    return { enabled: await deps.login.launchAtLogin(), supported: true };
+  } catch {
+    // The system refused to answer (sandboxed, no session): the switch is shown as unsupported, not as an error.
+    return { enabled: false, supported: false };
+  }
+}
+
+/** Turns opening at login on or off and resolves what the system now has. */
+export async function setAutostart(enabled: boolean, deps: GapDeps = currentDeps()): Promise<{ enabled: boolean }> {
+  await deps.login.setLaunchAtLogin(enabled);
+  return { enabled: await deps.login.launchAtLogin() };
+}
