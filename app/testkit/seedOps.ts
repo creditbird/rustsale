@@ -3,8 +3,9 @@
  * worker (the real worker never gets a `test.*` op). The result shapes are the ones `Demo.seed` and
  * `Demo.seedZaloAccount` resolve, plus read ops a test uses in place of querying the seeded database.
  */
+import { WorkerPool, type PoolOptions } from "../worker";
 import { DEMO_ACCOUNT, demoConversations, demoJobs, demoZaloAccount, type DemoConversation, type DemoJob } from "./fixtures";
-import { FakeWorker, type OpHandler } from "./fakeWorker";
+import { DomainError, FakeWorker, fakeSpawn, type OpHandler } from "./fakeWorker";
 
 /** What `Demo.seed` resolves. */
 export interface SeedResult {
@@ -32,6 +33,9 @@ export function seedOps(state: SeedState): Record<string, OpHandler> {
       state.zaloAccount ??= demoZaloAccount();
       return { accountKey: state.zaloAccount.zaloUid };
     },
+    "test.fail": () => {
+      throw new DomainError("Database query error: Query returned no rows");
+    },
     "test.account": () => ({ ...DEMO_ACCOUNT }),
     "test.conversations": () => state.conversations.map((c) => ({ id: c.id, title: c.title, messages: c.messages.length })),
     "test.job": (args) => {
@@ -41,8 +45,22 @@ export function seedOps(state: SeedState): Record<string, OpHandler> {
   };
 }
 
-/** A fake worker with the seed ops and an empty database. */
-export function seededWorker(): { worker: FakeWorker; state: SeedState } {
+/**
+ * A real `WorkerPool` whose child processes are fake workers over one shared state (an empty database).
+ * One reader next to the writer keeps it light; pass `options` to change the pool.
+ */
+export function seededPool(options: PoolOptions = {}): { pool: WorkerPool; state: SeedState; workers: FakeWorker[] } {
   const state: SeedState = { conversations: [], jobs: [], zaloAccount: null };
-  return { worker: new FakeWorker(seedOps(state)), state };
+  const workers: FakeWorker[] = [];
+  const pool = new WorkerPool({
+    readers: 1,
+    timeoutMs: 5000,
+    ...options,
+    spawn: fakeSpawn(() => {
+      const worker = new FakeWorker(seedOps(state));
+      workers.push(worker);
+      return worker;
+    }),
+  });
+  return { pool, state, workers };
 }

@@ -3,14 +3,17 @@
  * `demo.rs`: a sandbox is a new or empty folder under the system temp folder, marked with a file, and never a path
  * that names the app's own data (`com.rustsale.crm*`, `rustsale-v4`).
  *
- * Difference from native: nsh's `os` has no `tmpdir` and `fs/promises` has no `realpath`, so the temp folder is
- * `$TMPDIR` (or `/tmp`) and paths are normalised lexically (`.`/`..`/`//`), not through symlinks.
+ * Differences from native: nsh's `os` has no `tmpdir` and `fs/promises` has no `realpath`, so the temp folder is the
+ * constant `TEMP_DIR` and paths are normalised lexically (`.`/`..`/`//`), not through symlinks. The app is not granted
+ * `capabilities.process.env` just for tests (decision: Nakroth), so nothing here reads `process.env`; the
+ * `Demo.shots_only` switch is a parameter of `shotsOnlyFrom`.
  */
 import { mkdir, readdir, stat, writeFile } from "fs/promises";
-import process from "process";
 
 /** The file `prepareSandbox` writes; the same name as native, so a sandbox is accepted by both. */
 export const MARKER = ".rustsale-demo-sandbox";
+/** The system temp folder a sandbox must live under. */
+export const TEMP_DIR = "/tmp";
 const REAL_DATA = "com.rustsale.crm";
 const REAL_V4_DATA = "rustsale-v4";
 
@@ -29,8 +32,9 @@ export function throwawayError(dir: string, temp: string): string | null {
   return null;
 }
 
-/** Lexical normalisation of an absolute path: drops `.`, empty parts and resolves `..`. */
+/** Lexical normalisation of an absolute path: drops `.`, empty parts and resolves `..`. Throws on a relative path. */
 export function normalize(path: string): string {
+  if (!path.startsWith("/")) throw new Error("the demo folder must be an absolute path");
   const out: string[] = [];
   for (const part of path.split("/")) {
     if (part === "" || part === ".") continue;
@@ -40,19 +44,17 @@ export function normalize(path: string): string {
   return `/${out.join("/")}`;
 }
 
-/** The system temp folder (`Demo.tempDir`): `$TMPDIR` or `/tmp`, normalised. */
+/** `Demo.tempDir`: the constant `TEMP_DIR` (no `process.env`, so `$TMPDIR` is not read). */
 export async function tempDir(): Promise<string> {
-  const fromEnv = process.env.TMPDIR;
-  return normalize(fromEnv !== undefined && fromEnv !== "" ? fromEnv : "/tmp");
+  return TEMP_DIR;
 }
 
-/** `Some(RS_SHOTS_ONLY)` (or `""`) when `RS_SHOTS=1`, else `null` (`Demo.shotsOnly`). Pure over its inputs. */
+/**
+ * `Some(RS_SHOTS_ONLY)` (or `""`) when `RS_SHOTS=1`, else `null` (`Demo.shotsOnly`). Pure over its inputs: the caller
+ * passes the two values (the app cannot read the environment, so a test or runner supplies them).
+ */
 export function shotsOnlyFrom(enabled: string | undefined, only: string | undefined): string | null {
   return enabled === "1" ? (only ?? "") : null;
-}
-
-export function shotsOnly(): string | null {
-  return shotsOnlyFrom(process.env.RS_SHOTS, process.env.RS_SHOTS_ONLY);
 }
 
 /**
@@ -100,7 +102,7 @@ export function memoryFs(): SandboxFs & { files: Map<string, string>; dirs: Set<
 /** Makes `dir` a sandbox (`Demo.prepare`). Idempotent for a folder it already marked. */
 export async function prepareSandbox(dir: string, fs: SandboxFs = realFs): Promise<void> {
   if (namesRealData(dir)) throw new Error(throwawayError(dir, "") ?? "refused");
-  const resolved = normalize(dir);
+  const resolved = normalize(dir); // throws on a relative path
   const refusal = throwawayError(resolved, await tempDir());
   if (refusal !== null) throw new Error(refusal);
   await fs.mkdir(resolved);
