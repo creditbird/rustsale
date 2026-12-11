@@ -9,7 +9,7 @@ name: NSH v4 app gates (no Rust)
 #            (#188), verifies SHA256SUMS + manifest + a ping smoke, uploads the package.
 #   app      Needs only rul + nsh (no cargo, no native/, no rustsale-core). Real gate only when
 #            `app/nsh.json` has no "rust" field (the cutover of docs/v4/phase2-tsx-migration-plan.md §3.2).
-#            Until then it runs the pure-TSX spike app (spikes/rsv4-157/worker-app) as a proof of shape,
+#            Until then it runs the pure-TSX spike app (rul-core/worker/conformance) as a proof of shape,
 #            so the job is exercised on every run but gates nothing.
 #   The engine sidecar (D1) stays in its own cached job (see `sidecar` in nsh-v3-gates.yml; P2-8 extends it).
 on:
@@ -28,9 +28,10 @@ on:
       - '.github/actions/rul-core/**'
       - 'scripts/v4/*rul-worker*.sh'
       - 'rul-core/src/rustsale_worker.rls'
+      - 'rul-core/worker/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
-      - 'spikes/rsv4-157/worker-app/**'
+      - 'rul-core/worker/conformance/**'
 
 permissions:
   contents: read
@@ -88,7 +89,7 @@ jobs:
             echo "gate=true" >> "$GITHUB_OUTPUT"
             echo 'app/nsh.json has no "rust": real gate (nsh check + nsh test --target tui in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "dir=spikes/rsv4-157/worker-app" >> "$GITHUB_OUTPUT"
+            echo "dir=rul-core/worker/conformance" >> "$GITHUB_OUTPUT"
             echo "gate=false" >> "$GITHUB_OUTPUT"
             echo 'app/nsh.json still has "rust": proof of shape on the pure-TSX spike app; nsh-v3-gates `nsh` remains the gate' | tee -a "$GITHUB_STEP_SUMMARY"
           fi

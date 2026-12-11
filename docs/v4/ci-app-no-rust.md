@@ -63,7 +63,7 @@ the old `core`, `native`, `nsh`, `sidecar`, `summary` gates stay. It is not in t
 
 The job reads `app/nsh.json`:
 
-- **Has `"rust"`** (today): runs the pure-TSX spike app `spikes/rsv4-157/worker-app` as a proof of shape. It gates nothing.
+- **Has `"rust"`** (today): runs the pure-TSX spike app `rul-core/worker/conformance` as a proof of shape. It gates nothing.
 - **No `"rust"`**: runs `nsh check` and `nsh test --target tui` in `app/` itself.
 
 Conditions to switch it on as required (= §3.2 of the plan): W1–W7 are cut over, no TSX file imports `rustsale/native`
