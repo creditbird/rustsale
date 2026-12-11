@@ -147,7 +147,7 @@ test("save runs the store only after Meta confirmed, with the confirmed scopes a
   expect(saved).toEqual([{ pageId: "123", pageName: "Shop", accessToken: "EAAtoken1", grantedScopes: ["pages_show_list"] }]);
 
   const bad = graph({ [ME]: { body: { id: "999", name: "x", category: "y" } } });
-  await expect(saveFacebookAccount({ fetch: bad.fetch, store }, { pageId: "123", accessToken: "EAAtoken1" })).rejects.toBeInstanceOf(NetError);
+  await expect(saveFacebookAccount({ fetch: bad.fetch, store }, { pageId: "123", accessToken: "EAAtoken1" })).rejects.toMatchObject({ name: "NetError" });
   expect(saved.length).toBe(1);
 });
 

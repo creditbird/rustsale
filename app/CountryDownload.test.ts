@@ -60,7 +60,7 @@ test("an HTML error page is not taken for a zip", async () => {
 test("a failed download reaches the sink never", async () => {
   let called = 0;
   const sink = { replace: async () => { called += 1; return "ready"; } };
-  await expect(loadCountryViaFetch({ fetch: () => reply(404, ZIP), sink }, "vn")).rejects.toBeDefined();
+  await expect(loadCountryViaFetch({ fetch: () => reply(404, ZIP), sink }, "vn")).rejects.toMatchObject({ code: "invalid_request" });
   expect(called).toBe(0);
   expect(await loadCountryViaFetch({ fetch: () => reply(200, ZIP), sink }, "vn")).toBe("ready");
   expect(called).toBe(1);

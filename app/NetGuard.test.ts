@@ -49,7 +49,7 @@ test("a blocked host never reaches fetch", async () => {
     called = true;
     return ok(url, init);
   };
-  await expect(guardedFetch(spy, "https://evil.test/", { hosts: ["graph.facebook.com"] })).rejects.toBeInstanceOf(NetError);
+  await expect(guardedFetch(spy, "https://evil.test/", { hosts: ["graph.facebook.com"] })).rejects.toMatchObject({ name: "NetError" });
   expect(called).toBe(false);
 });
 
@@ -61,7 +61,7 @@ test("a thrown fetch error comes back as unavailable without the token", async (
     await guardedFetch(boom, "https://graph.facebook.com/x", { hosts: ["graph.facebook.com"], secrets: ["EAAsecret9"] });
     throw new Error("should have thrown");
   } catch (e) {
-    expect(e).toBeInstanceOf(NetError);
+    expect(e instanceof NetError).toBe(true);
     const err = e as NetError;
     expect(err.code).toBe("unavailable");
     expect(err.message).not.toContain("EAAsecret9");
