@@ -170,9 +170,11 @@ fn links_follow_the_v3_rules() -> Res<()> {
     // Link: the newest direct conversation (group 12 does not count).
     let r = e.call(json!({"op":"conversationActions.linkIdentity","identityId":1,"leadId":a}))?;
     assert_eq!(r, json!({"ok": 11}));
+    let dbg = e.text("SELECT group_concat(id || ':' || COALESCE(lead_id,'null') || ':' || link_source, ' ') FROM channel_identities")?;
     assert_eq!(
         e.text("SELECT lead_id FROM channel_identities WHERE id = 1")?,
-        a.to_string()
+        a.to_string(),
+        "lead {a}, identities: {dbg}"
     );
     assert_eq!(
         e.text("SELECT link_source FROM channel_identities WHERE id = 1")?,

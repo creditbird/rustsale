@@ -120,7 +120,7 @@ fn tx_conv(
     upd_args: &[V],
 ) -> R<V> {
     let rt = d.rt;
-    let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
+    let begin = sql_s(f, &rt, "BEGIN")?;
     let rc = f.call(d.d_exec, &[db, begin])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
