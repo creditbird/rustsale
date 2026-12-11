@@ -1,6 +1,8 @@
 // Headless: the Settings screen against the real native module on a temp folder.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
 import { expect, open, test } from "nsh/test";
+import { fakeSystem } from "./gapFakes";
+import { setGapDeps } from "./stores/gapShims";
 import { eventually } from "./testing";
 import { ConversationNetwork, Demo, Host, Settings, Templates, Zalo } from "rustsale/native";
 
@@ -117,14 +119,46 @@ test("the language choice is saved through the core and read back", async () => 
   await eventually(async () => ((await Settings.language()) as { language: string }).language === "vi");
 });
 
-test("the autostart switch shows what the native module reports", async () => {
-  await Host.start(dir);
-  const app = await openSettings();
-  const state = (await Settings.autostart()) as { enabled: boolean; supported: boolean };
-  if (state.supported) {
+test("the autostart switch shows what the system reports and turns it on through the shim", async () => {
+  const sys = fakeSystem("linux");
+  setGapDeps(sys.deps);
+  try {
+    await Host.start(dir);
+    const app = await openSettings();
     await app.waitFor("id:settings-autostart");
-  } else {
+    expect(sys.login.enabled).toBe(false);
+    await app.press("id:settings-autostart");
+    await eventually(async () => sys.login.enabled);
+  } finally {
+    setGapDeps(null);
+  }
+});
+
+test("the autostart switch is replaced by a note when the system cannot do it", async () => {
+  const sys = fakeSystem("freebsd");
+  setGapDeps(sys.deps);
+  try {
+    await Host.start(dir);
+    const app = await openSettings();
     await app.waitFor("id:settings-autostart-unsupported");
+    expect(app.shows("id:settings-autostart")).toBe(false);
+  } finally {
+    setGapDeps(null);
+  }
+});
+
+test("the test notification button shows a notification through the shim", async () => {
+  const sys = fakeSystem("linux");
+  setGapDeps(sys.deps);
+  try {
+    await Host.start(dir);
+    const app = await openSettings();
+    await app.waitFor("id:settings-test-notify");
+    await app.press("id:settings-test-notify");
+    await eventually(async () => sys.notes.length === 1);
+    expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
+  } finally {
+    setGapDeps(null);
   }
 });
 
