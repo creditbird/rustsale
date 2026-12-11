@@ -49,3 +49,4 @@ function App() {
 }
 
 mount(App);
+export const qaAliceTypeError: number = "not a number";
