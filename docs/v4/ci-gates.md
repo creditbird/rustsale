@@ -10,7 +10,7 @@ The workflow runs on:
 - `workflow_dispatch` (always runs all gates, ignoring path filters)
 
 The lightweight `changes` job classifies changed files via the GitHub API:
-- **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding `docs/superpowers/` which contains plan files read at runtime by `core` tests, executable scripts such as `docs/v4/ui-baseline/capture.sh`, and workflow YAML; pushes whose compare API response reaches the 300-file cap also fall back to running all gates): skip `core`, `native`, `nsh`, and `sidecar`. `gate summary` records the skipped state and passes.
+- **Docs-only PRs/pushes** (only markdown/text/diagram/image/schema files under `docs/`, `Reports/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.github/*.md` — excluding `docs/superpowers/` which contains plan files read at runtime by `core` tests, executable scripts such as `docs/v4/ui-baseline/capture.sh`, and workflow YAML; renamed files are checked on both `filename` and `previous_filename`; pushes whose compare API response reaches the 300-file cap also fall back to running all gates): skip `core`, `native`, `nsh`, and `sidecar`. `gate summary` records the skipped state and passes.
 - **TSX-only PRs**: run all gates, with `nsh` reusing the warm Rust build cache (target: `<= 12 min` for combined `app` + `native` NSH checks/tests).
 - **Rust / workflow / script PRs**: run all gates, restoring the closest prior `.nsh-target` cache so only modified crates recompile.
 

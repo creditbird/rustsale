@@ -65,30 +65,37 @@ jobs:
           files=""
           push_truncated=false
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_NUMBER" ]; then
-            files="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')"
+            # Include previous_filename so renames out of code paths (e.g. crates/x.rs -> docs/x.md)
+            # are not misclassified as docs-only.
+            files="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[] | .filename, (.previous_filename // empty | select(length > 0))')"
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
             # GitHub compare API caps .files at 300 entries (even with pagination).
-            # If the list reaches 300 files, fall back to running all gates.
-            files="$(gh api "repos/$GH_REPO/compare/${PUSH_BEFORE}...${PUSH_AFTER}" --jq '.files[].filename' 2>/dev/null || true)"
-            if [ -n "$files" ]; then
-              file_count="$(printf '%s\n' "$files" | grep -c . || true)"
-              if [ "$file_count" -ge 300 ]; then
+            # Emit (.files | length) first so renames emitting previous_filename do not
+            # inflate the entry count, then fall back to all gates if count >= 300.
+            compare_out="$(gh api "repos/$GH_REPO/compare/${PUSH_BEFORE}...${PUSH_AFTER}" --jq '((.files // []) | length | tostring), ((.files // [])[] | .filename, (.previous_filename // empty | select(length > 0)))' 2>/dev/null || true)"
+            if [ -n "$compare_out" ]; then
+              file_count="${compare_out%%$'\n'*}"
+              if ! [[ "$file_count" =~ ^[0-9]+$ ]]; then
+                files=""
+              elif [ "$file_count" -ge 300 ]; then
                 push_truncated=true
+              elif [[ "$compare_out" == *$'\n'* ]]; then
+                files="${compare_out#*$'\n'}"
               fi
             fi
-          fi
-
-          if [ -z "$files" ]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
-            echo "Changed file list unavailable (or initial branch push): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
           fi
 
           if [ "$push_truncated" = "true" ]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "run_nsh=true" >> "$GITHUB_OUTPUT"
             echo "Push compare returned >=300 files (API cap): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ -z "$files" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_nsh=true" >> "$GITHUB_OUTPUT"
+            echo "Changed file list unavailable (or initial branch push): running all gates" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
