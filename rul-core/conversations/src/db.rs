@@ -2292,8 +2292,25 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         Ok(f.c(0))
     })?;
 
+    // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
+    let mut more = crm::define(m, d)?;
+    ops.append(&mut more);
+    // Plan names that are the same operation as an existing one.
+    for (alias, target) in [
+        ("leads.details", "leads.get"),
+        ("leads.categories", "categories.list"),
+    ] {
+        let fid = ops
+            .iter()
+            .find(|(n, _)| *n == target)
+            .map(|(_, fid)| *fid)
+            .ok_or(IrError::UnknownFid(0))?;
+        ops.push((alias, fid));
+    }
     Ok(ops)
 }
+
+mod crm;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
