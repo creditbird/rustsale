@@ -138,6 +138,79 @@ export async function limits(w: RulWorker, strays: string[]): Promise<Report> {
   return out;
 }
 
+/** `ok` or `<code>: <message>` of one call. */
+async function outcome(p: Promise<unknown>): Promise<string> {
+  return p.then(
+    () => "ok",
+    (e: unknown) => (e instanceof WorkerError ? `${e.code}: ${e.message}` : String(e)),
+  );
+}
+
+/**
+ * Review fixes of #161 (B1-B4): bad handles, the handle cap, paths outside the data dir, NUL
+ * bytes, request lines between the parse limit and the line buffer, `args: null`. None of them may
+ * take the worker down: the pid stays the same until the deliberate crash at the end.
+ */
+export async function hardening(w: RulWorker, strays: string[]): Promise<Report> {
+  const out: Report = {};
+  const pidBefore = w.pid;
+  const page = (h: number) => outcome(w.call("leads.page", { h, ...PAGE }));
+  const open = (path: string) => outcome(w.call("db.open", { path, mode: "rw" }));
+
+  // B1: only handles this process issued and has not closed.
+  const h = await openDb(w);
+  out.hBelow2e42 = Number.isSafeInteger(h) && h > 0 && h < 2 ** 42;
+  out.validPage = await page(h);
+  out.bogus = await page(12345);
+  out.bogusBig = await page(2 ** 41 + 7);
+  out.otherGen = await page(h ^ 0x10);
+  out.otherSlot = await page(h ^ 0x1);
+  await w.call("db.close", { h });
+  out.afterClose = await page(h);
+  out.closeTwice = await outcome(w.call("db.close", { h }));
+  const h2 = await openDb(w);
+  out.reopenNewH = h2 !== h;
+  // N1: at most 16 open at once.
+  const extra: number[] = [];
+  for (let i = 0; i < 15; i++) extra.push(await openDb(w));
+  out.seventeenth = await open("conformance.db");
+  for (const x of extra) await w.call("db.close", { h: x });
+  out.afterFree = await page(h2);
+
+  // B3 / B4: paths.
+  out.nulPath = await open("con\u0000formance.db");
+  out.dotdot = await open("../escape.db");
+  out.dotdotInner = await open("sub/../../escape.db");
+  out.dotdotBackslash = await open("sub\\..\\x.db");
+  out.absolute = await open("/tmp/rs161-abs.db");
+  out.backslashRoot = await open("\\server\\x.db");
+  out.drive = await open("C:x.db");
+  out.fileUri = await open("FILE:conformance.db");
+  out.empty = await open("");
+  out.dotsInName = await open("conformance..db"); // ".." inside a name is not a segment
+
+  // B2 / N2: raw lines.
+  const before = strays.length;
+  w.writeRaw('{"id":"n2","op":"ping","args":null}\n');
+  await writeRetry(w, "e".repeat(500_000));
+  await writeRetry(w, "e".repeat(500_001) + "\n"); // 1,000,001 bytes
+  for (let i = 0; i < 3; i++) await writeRetry(w, "f".repeat(349_525)); // 1,048,575 bytes
+  await writeRetry(w, "\n");
+  out.pongAfterLines = await w.call("ping");
+  out.lineStrays = strays.slice(before);
+  out.samePid = w.pid === pidBefore;
+
+  // B1: a handle from before a restart is invalid in the new process.
+  const gen = w.generation;
+  w.crash();
+  for (let t = 0; w.generation === gen && t < 500; t++) await new Promise((res) => setTimeout(res, 10));
+  out.restarted = w.generation === gen + 1 && w.pid !== pidBefore;
+  out.pongAfterCrash = await w.call("ping");
+  await openDb(w); // the new process has its own salt now
+  out.preRestart = await page(h2);
+  return out;
+}
+
 /** Writes raw text, waiting while NSH's 1 MiB pending-stdin quota is full. */
 async function writeRetry(w: RulWorker, text: string): Promise<void> {
   for (let t = 0; ; t++) {

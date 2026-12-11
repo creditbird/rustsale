@@ -20,7 +20,7 @@
 //! `docs/v4/rul-core-db.md`.
 
 use crate::gen::{base, JOUT, ST};
-use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, V};
+use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, M, V};
 use crate::ops::{define_entry, define_io, Io};
 use crate::rt::{
     arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open, sb_s, sget,
@@ -73,6 +73,41 @@ const SQLITE_DONE: i64 = 101;
 const OPEN_RW: i64 = 0x2 | 0x4 | 0x8000;
 /// `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX`.
 const OPEN_RO: i64 = 0x1 | 0x8000;
+/// `SQLITE_OPEN_NOFOLLOW` (SQLite 3.31+): the database file itself must not be a symlink.
+const OPEN_NOFOLLOW: i64 = 0x0100_0000;
+
+// ---- stdio worker handle table (RS #161 B1/N1) -------------------------------------------------
+// In the stdio worker (`Db::with_handle_table`) `h` is not the raw `sqlite3*` any more: it names a
+// slot of a small table that lives for the whole process. `h = salt << 20 | gen << 4 | slot`:
+// `slot` 0..15, `gen` (16 bits) bumps on every open of the slot, so a closed handle stays invalid,
+// and `salt` (22 random bits per process, from `sqlite3_randomness`) makes a handle from another
+// worker or from before a restart invalid. `h` stays below 2^42, so it is exact in a JS number.
+// The C-ABI library (`db.rls`) keeps the raw pointer: its host is trusted native code.
+
+/// Region slot of the handle table (`I64`, declared by the worker module).
+pub(crate) const HT: u8 = 10;
+/// Words of the handle table.
+pub(crate) const HT_WORDS: i64 = 40;
+/// Databases one worker keeps open at once; `db.open` past it is an app error.
+pub const MAX_HANDLES: i64 = 16;
+/// `HT[HT_SALT]`: this process's salt (0 until the first `db.open`).
+const HT_SALT: i64 = 0;
+/// `HT[HT_PTR + slot]`: the `sqlite3*` of the slot, 0 when free.
+const HT_PTR: i64 = 8;
+/// `HT[HT_GEN + slot]`: generation of the slot.
+const HT_GEN: i64 = 24;
+const SALT_MASK: i64 = 0x3f_ffff;
+const GEN_MASK: i64 = 0xffff;
+const SLOT_MASK: i64 = 0xf;
+
+/// App error for an `h` this worker did not issue or already closed.
+pub const MSG_BAD_HANDLE: &str =
+    "Database handle is not open in this worker (closed, from another worker, or from before a restart)";
+/// App error for a `db.open` path that could leave the data dir.
+pub const MSG_BAD_PATH: &str = "Database path must be relative to the data dir: no '..' segment, no leading slash or drive letter, no 'file:' prefix";
+/// App error when all [`MAX_HANDLES`] slots are in use.
+pub const MSG_TOO_MANY: &str = "Too many open databases in this worker (max 16): close one first";
+
 /// Largest page (legacy `MAX_PAGE_SIZE`).
 const MAX_PAGE: i64 = 200;
 /// Default page (legacy `DEFAULT_PAGE_SIZE`).
@@ -279,6 +314,13 @@ pub(crate) struct Db {
     vcur: Fid,
     keys: Fid,
     bind_filter: Fid,
+    // Stdio worker only (see `with_handle_table`); unused (`Fid(0)` / `Ffi(0)`) in the library.
+    handles: bool,
+    f_rand: Ffi,
+    h_get: Fid,
+    h_slot: Fid,
+    h_put: Fid,
+    p_check: Fid,
 }
 
 /// Mask of `ST[W_ERR] != 0`; ends the operation when a request check failed.
@@ -361,8 +403,15 @@ fn num_text(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     Ok(f.get(out))
 }
 
-/// Reads the connection handle `h` (sticky `-100` when it is absent).
-fn get_db(f: &mut Fb<'_>, rt: &Rt) -> R<V> {
+/// Reads the connection handle `h` (sticky `-100` when it is absent) and returns the `sqlite3*`.
+fn get_db(f: &mut Fb<'_>, d: &Db) -> R<V> {
+    Ok(get_db_h(f, d)?.0)
+}
+
+/// [`get_db`], also returning the raw `h`. With the worker handle table an `h` this process did
+/// not issue (or already closed) ends the operation with [`MSG_BAD_HANDLE`]; the worker stays up.
+fn get_db_h(f: &mut Fb<'_>, d: &Db) -> R<(V, V)> {
+    let rt = &d.rt;
     let z = f.c(0);
     let h = req_i(f, rt, z, "h")?;
     bail_on_err(f)?;
@@ -373,7 +422,17 @@ fn get_db(f: &mut Fb<'_>, rt: &Rt) -> R<V> {
         f.retk(0);
         Ok(())
     })?;
-    Ok(h)
+    if !d.handles {
+        return Ok((h, h));
+    }
+    let db = f.call(d.h_get, &[h])?;
+    let unknown = f.eqk(db, 0);
+    f.if_(unknown, |f| {
+        lit(f, rt, &format!("{{\"err\":\"{MSG_BAD_HANDLE}\"}}"))?;
+        f.retk(0);
+        Ok(())
+    })?;
+    Ok((db, h))
 }
 
 /// A string built from a literal.
@@ -433,7 +492,35 @@ impl Db {
             vcur: z,
             keys: z,
             bind_filter: z,
+            handles: false,
+            f_rand: Ffi(0),
+            h_get: z,
+            h_slot: z,
+            h_put: z,
+            p_check: z,
         }
+    }
+
+    /// Switches `db.*` to the worker handle table: `h` becomes an opaque, per-process token
+    /// (salt + generation + slot) instead of the raw `sqlite3*`, at most [`MAX_HANDLES`] are
+    /// open at once, and `db.open` only accepts paths confined to the data dir (relative, no
+    /// `..`, no NUL) opened with `SQLITE_OPEN_NOFOLLOW`. The C-ABI library keeps raw handles.
+    pub(crate) fn with_handle_table(mut self, m: &mut Module) -> Self {
+        self.handles = true;
+        self.f_rand = m.ffi(LIBSQLITE, "sqlite3_randomness", "i64,ptr_mut");
+        self.h_get = m.declare(
+            "h_get",
+            1,
+            "(h) -> sqlite3* | 0; 0 = not issued by this process or closed",
+        );
+        self.h_slot = m.declare("h_slot", 0, "() -> free slot | -1");
+        self.h_put = m.declare("h_put", 2, "(slot, sqlite3*) -> h");
+        self.p_check = m.declare(
+            "p_check",
+            1,
+            "(path S) -> 0 ok | 1 has NUL | 2 not confined to the data dir",
+        );
+        self
     }
 
     fn declare(&mut self, m: &mut Module) {
@@ -716,6 +803,8 @@ impl Db {
             Ok(f.ld64k(ST, W_FFI_OUT))
         })?;
 
+        // `ptr_nul` below: only internal literal SQL reaches d_exec, never request text (a NUL
+        // byte would trap the whole process, exit 71). Request strings go through `ptr_ro`.
         m.define(d.d_exec, |f| {
             let db = arg(f, 0);
             let sql = arg(f, 1);
@@ -928,6 +1017,197 @@ impl Db {
             }
             Ok(f.c(0))
         })?;
+        if d.handles {
+            d.define_handles(m)?;
+        }
+        Ok(())
+    }
+
+    /// Worker handle table (`HT`) and path confinement; see [`Db::with_handle_table`].
+    #[allow(clippy::too_many_lines)]
+    fn define_handles(&self, m: &mut Module) -> R<()> {
+        let d = *self;
+        let is_sep = |f: &mut Fb<'_>, b: V| -> M {
+            let a = f.eqk(b, i64::from(b'/'));
+            let w = f.eqk(b, i64::from(b'\\'));
+            f.mor(a, w)
+        };
+
+        // p_check(S): 0 ok, 1 NUL byte, 2 not confined to the data dir.
+        m.define(d.p_check, |f| {
+            let s = arg(f, 0);
+            let off = soff(f, s);
+            let len = slen(f, s);
+            let z = f.c(0);
+            // A NUL would truncate the C string (and trap ptr_nul): checked first, over all bytes.
+            f.for_range(z, len, |f, i, _| {
+                let iv = f.get(i);
+                let a = f.add(off, iv);
+                let b = f.ld8(JOUT, a);
+                let nul = f.eqk(b, 0);
+                f.ret_if(nul, 1)
+            })?;
+            let empty = f.eqk(len, 0);
+            f.ret_if(empty, 2)?;
+            // Absolute: leading '/' or '\\'.
+            let b0 = f.ld8(JOUT, off);
+            let abs = is_sep(f, b0);
+            f.ret_if(abs, 2)?;
+            // Drive letter or another scheme-like "x:" prefix.
+            let ge2 = f.gek(len, 2);
+            f.if_(ge2, |f| {
+                let o1 = f.addk(off, 1);
+                let b1 = f.ld8(JOUT, o1);
+                let colon = f.eqk(b1, i64::from(b':'));
+                f.ret_if(colon, 2)
+            })?;
+            // "file:" URI prefix, any case.
+            let ge5 = f.gek(len, 5);
+            f.if_(ge5, |f| {
+                let hit = f.vark(1)?;
+                for (k, ch) in (0_i64..).zip(b"file:") {
+                    let o = f.addk(off, k);
+                    let b = f.ld8(JOUT, o);
+                    let b = if ch.is_ascii_alphabetic() {
+                        f.andk(b, !0x20)
+                    } else {
+                        b
+                    };
+                    let want = i64::from(ch.to_ascii_uppercase());
+                    let miss = f.nek(b, want);
+                    f.if_(miss, |f| {
+                        f.setk(hit, 0);
+                        Ok(())
+                    })?;
+                }
+                let h = f.get(hit);
+                let uri = f.nek(h, 0);
+                f.ret_if(uri, 2)
+            })?;
+            // A ".." segment anywhere.
+            let at_start = f.vark(1)?;
+            let z = f.c(0);
+            f.for_range(z, len, |f, i, _| {
+                let iv = f.get(i);
+                let a = f.add(off, iv);
+                let b = f.ld8(JOUT, a);
+                let st = f.get(at_start);
+                let st = f.nek(st, 0);
+                let dot = f.eqk(b, i64::from(b'.'));
+                let cand = f.mand(st, dot);
+                f.if_(cand, |f| {
+                    let i1 = f.addk(iv, 1);
+                    let has1 = f.lt(i1, len);
+                    f.if_(has1, |f| {
+                        let a1 = f.addk(a, 1);
+                        let b1 = f.ld8(JOUT, a1);
+                        let dot2 = f.eqk(b1, i64::from(b'.'));
+                        f.if_(dot2, |f| {
+                            let i2 = f.addk(iv, 2);
+                            let end = f.ge(i2, len);
+                            f.ret_if(end, 2)?;
+                            let a2 = f.addk(a, 2);
+                            let b2 = f.ld8(JOUT, a2);
+                            let sep = is_sep(f, b2);
+                            f.ret_if(sep, 2)
+                        })
+                    })
+                })?;
+                f.setk(at_start, 0);
+                let sep = is_sep(f, b);
+                f.if_(sep, |f| {
+                    f.setk(at_start, 1);
+                    Ok(())
+                })
+            })?;
+            Ok(f.c(0))
+        })?;
+
+        // h_slot(): first free slot, or -1.
+        m.define(d.h_slot, |f| {
+            let z = f.c(0);
+            let n = f.c(MAX_HANDLES);
+            f.for_range(z, n, |f, i, _| {
+                let iv = f.get(i);
+                let pi = f.addk(iv, HT_PTR);
+                let p = f.ld64(HT, pi);
+                let free = f.eqk(p, 0);
+                f.ret_v_if(free, iv)
+            })?;
+            Ok(f.c(-1))
+        })?;
+
+        // h_put(slot, db) -> h = salt << 20 | gen << 4 | slot.
+        m.define(d.h_put, |f| {
+            let slot = arg(f, 0);
+            let db = arg(f, 1);
+            let s0 = f.ld64k(HT, HT_SALT);
+            let unset = f.eqk(s0, 0);
+            f.if_(unset, |f| {
+                // Per-process salt: an `h` from another worker or from before a restart
+                // (almost surely) fails the salt check instead of naming a live slot.
+                let n = f.c(8);
+                let o = f.c(HT_SALT);
+                let one = f.c(1);
+                let buf = f.ffi_buf(HT, Ptr::Mut, o, one);
+                f.ffi_call(d.f_rand, &[n, buf])?;
+                let r = f.ld64k(HT, HT_SALT);
+                let salt = f.andk(r, SALT_MASK);
+                let sv = f.var(salt)?;
+                let zero = f.eqk(salt, 0);
+                f.if_(zero, |f| {
+                    f.setk(sv, 1);
+                    Ok(())
+                })?;
+                let sv = f.get(sv);
+                f.st64k(HT, HT_SALT, sv);
+                Ok(())
+            })?;
+            let salt = f.ld64k(HT, HT_SALT);
+            let gi = f.addk(slot, HT_GEN);
+            let g0 = f.ld64(HT, gi);
+            let g1 = f.addk(g0, 1);
+            let g = f.andk(g1, GEN_MASK);
+            let gv = f.var(g)?;
+            let wrapped = f.eqk(g, 0);
+            f.if_(wrapped, |f| {
+                f.setk(gv, 1);
+                Ok(())
+            })?;
+            let g = f.get(gv);
+            f.st64(HT, gi, g);
+            let pi = f.addk(slot, HT_PTR);
+            f.st64(HT, pi, db);
+            let hs = f.shlk(salt, 20);
+            let hg = f.shlk(g, 4);
+            let h = f.or(hs, hg);
+            Ok(f.or(h, slot))
+        })?;
+
+        // h_get(h) -> sqlite3* | 0.
+        m.define(d.h_get, |f| {
+            let h = arg(f, 0);
+            let neg = f.lek(h, 0);
+            f.ret_if(neg, 0)?;
+            let salt = f.ld64k(HT, HT_SALT);
+            let none = f.eqk(salt, 0);
+            f.ret_if(none, 0)?;
+            let hs = f.shrk(h, 20);
+            let other = f.ne(hs, salt);
+            f.ret_if(other, 0)?;
+            let slot = f.andk(h, SLOT_MASK);
+            let pi = f.addk(slot, HT_PTR);
+            let p = f.ld64(HT, pi);
+            let free = f.eqk(p, 0);
+            f.ret_if(free, 0)?;
+            let g = f.shrk(h, 4);
+            let g = f.andk(g, GEN_MASK);
+            let gi = f.addk(slot, HT_GEN);
+            let cur = f.ld64(HT, gi);
+            let stale = f.ne(g, cur);
+            f.ret_if(stale, 0)?;
+            Ok(p)
+        })?;
         Ok(())
     }
 }
@@ -980,6 +1260,15 @@ fn prep_or_fail(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
     Ok(stmt)
 }
 
+/// The `h` handed to the client for a freshly opened `db`: the raw pointer for the library,
+/// a handle-table token for the worker.
+fn issue_h(f: &mut Fb<'_>, d: &Db, slot: Option<V>, db: V) -> R<V> {
+    match slot {
+        Some(slot) => f.call(d.h_put, &[slot, db]),
+        None => Ok(db),
+    }
+}
+
 fn lead_not_found(f: &mut Fb<'_>, rt: &Rt, id: V) -> R<()> {
     lit(f, rt, "{\"err\":\"lead ")?;
     oi64(f, rt, id)?;
@@ -1014,6 +1303,37 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.setk(flags, OPEN_RO);
             Ok(())
         })?;
+        // Worker only: confine the path, find a free handle slot, refuse symlinks.
+        let slot = if d.handles {
+            let pc = f.call(d.p_check, &[path])?;
+            let nul = f.eqk(pc, 1);
+            f.if_(nul, |f| {
+                let c = f.c(ERR_INVALID_REQUEST);
+                f.call(rt.err, &[c])?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let outside = f.eqk(pc, 2);
+            f.if_(outside, |f| {
+                lit(f, &rt, &format!("{{\"err\":\"{MSG_BAD_PATH}\"}}"))?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let slot = f.call(d.h_slot, &[])?;
+            let full = f.ltk(slot, 0);
+            f.if_(full, |f| {
+                lit(f, &rt, &format!("{{\"err\":\"{MSG_TOO_MANY}\"}}"))?;
+                f.retk(0);
+                Ok(())
+            })?;
+            let fl = f.get(flags);
+            let nofollow = f.c(OPEN_NOFOLLOW);
+            let nf = f.or(fl, nofollow);
+            f.set(flags, nf);
+            Some(slot)
+        } else {
+            None
+        };
         let fl = f.get(flags);
         let db = f.call(d.d_open, &[path, fl])?;
         let rc = f.ld64k(ST, W_RC);
@@ -1044,7 +1364,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         f.if_(ro, |f| {
             // Read-only connection: nothing to create, migrate or back-fill.
             lit(f, &rt, "{\"ok\":{\"h\":")?;
-            oi64(f, &rt, db)?;
+            let h = issue_h(f, d, slot, db)?;
+            oi64(f, &rt, h)?;
             lit(f, &rt, "}}")?;
             f.retk(0);
             Ok(())
@@ -1150,7 +1471,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         f.ffi_call(d.f_fin, &[sel])?;
         f.ffi_call(d.f_fin, &[upd])?;
         lit(f, &rt, "{\"ok\":{\"h\":")?;
-        oi64(f, &rt, db)?;
+        let h = issue_h(f, d, slot, db)?;
+        oi64(f, &rt, h)?;
         lit(f, &rt, "}}")?;
         Ok(f.c(0))
     })?;
@@ -1158,8 +1480,15 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- db.close ---------------------------------------------------------------------------
     let o = op(m, "db.close", "{h} -> {ok:true}");
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let (db, h) = get_db_h(f, d)?;
         f.ffi_call(d.f_close, &[db])?;
+        if d.handles {
+            // Free the slot; its generation stays, so this `h` is stale from now on.
+            let slot = f.andk(h, SLOT_MASK);
+            let i = f.addk(slot, HT_PTR);
+            let z = f.c(0);
+            f.st64(HT, i, z);
+        }
         lit(f, &rt, "{\"ok\":true}")?;
         Ok(f.c(0))
     })?;
@@ -1171,7 +1500,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h} -> {ok:{journalMode,synchronous,foreignKeys,...}}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let stmt = prep_or_fail(f, d, db, SQL_INFO)?;
         let rc = f.ffi_call(d.f_step, &[stmt])?;
         let bad = f.nek(rc, SQLITE_ROW);
@@ -1271,7 +1600,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,name,company,status,value,owner,email,phone,about?,address?,currency?} -> {ok:id}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let z = f.c(0);
         let name = req_s(f, &rt, z, "name")?;
         let company = req_s(f, &rt, z, "company")?;
@@ -1325,7 +1654,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id,name,...,currency?} -> {ok:true} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         let name = req_s(f, &rt, z, "name")?;
@@ -1394,7 +1723,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,id,status} -> {ok:true} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         let status = req_s(f, &rt, z, "status")?;
@@ -1422,7 +1751,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- leads.get --------------------------------------------------------------------------
     let o = op(m, "leads.get", "{h,id} -> {ok:Lead} | {err}");
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
@@ -1458,7 +1787,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- leads.listAll ----------------------------------------------------------------------
     let o = op(m, "leads.listAll", "{h} -> {ok:[Lead]}");
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let stmt = prep_or_fail(f, d, db, &sql_list_all())?;
         let mark = f.ld64k(ST, W_BUMP);
         lit(f, &rt, "{\"ok\":[")?;
@@ -1494,7 +1823,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- leads.owners -----------------------------------------------------------------------
     let o = op(m, "leads.owners", "{h} -> {ok:[owner]}");
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         let stmt = prep_or_fail(f, d, db, SQL_OWNERS)?;
         let mark = f.ld64k(ST, W_BUMP);
         lit(f, &rt, "{\"ok\":[")?;
@@ -1715,7 +2044,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         "{h,query?,cursor?,limit?} -> {ok:{items,total,nextCursor}} | {err}",
     );
     m.define(o, |f| {
-        let db = get_db(f, &rt)?;
+        let db = get_db(f, d)?;
         f.call(parse_page, &[])?;
         bail_on_err(f)?;
         let cursor = f.ld64k(ST, W_P_CURSOR);

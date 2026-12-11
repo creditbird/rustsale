@@ -13,11 +13,11 @@
 //! normalizer (dispatch on `args.channel`); `db.*` goes to the `db` entry and every other op to the
 //! `crm` entry (`leads.page`, `leads.get`, `util.lower`, ...), with `op` spliced into `args`.
 
-use crate::db::{declare_db, define_db};
+use crate::db::{declare_db, define_db, HT, HT_WORDS};
 use crate::gen::{base_with, IN, JSRC, OUT};
 use crate::ir::{Elem, Fb, Fid, IrError, Module, Region, V};
 use crate::ops::{define_io, define_normalize, helpers};
-use crate::rt::{build, eq_lit, key, kind, sget, starts_lit, Rt};
+use crate::rt::{build, eq_lit, key, keyp, kind, sget, starts_lit, Rt, MAX_SRC_PARSE};
 
 type R<T> = Result<T, IrError>;
 
@@ -55,7 +55,7 @@ pub const E_INVALID: i64 = -100;
 pub const E_OUT_TOO_SMALL: i64 = -102;
 /// Unknown op.
 pub const E_UNSUPPORTED: i64 = -104;
-/// Request line longer than [`LB_CAP`].
+/// Request line of [`LB_CAP`] bytes or more (lines over [`MAX_SRC_PARSE`] get [`E_INVALID`]).
 pub const E_LINE_TOO_LONG: i64 = -106;
 /// `id` is not a number, string or null, or is longer than 128 bytes.
 pub const E_BAD_ID: i64 = -107;
@@ -66,7 +66,7 @@ const MESSAGES: &[(i64, &str)] = &[
     (-103, "request needs more scratch memory than allowed"),
     (E_UNSUPPORTED, "unsupported op"),
     (-105, "database error while writing the result"),
-    (E_LINE_TOO_LONG, "request line longer than 1048576 bytes"),
+    (E_LINE_TOO_LONG, "request line of 1048576 bytes or more"),
     (
         E_BAD_ID,
         "id must be a number, string or null (max 128 bytes)",
@@ -154,6 +154,7 @@ pub fn module() -> R<Module> {
         (LB, LB_CAP, Elem::U8),
         (WB, WB_CAP, Elem::U8),
         (WS, WS_WORDS, Elem::I64),
+        (HT, HT_WORDS, Elem::I64),
     ] {
         m.region(Region {
             slot,
@@ -165,7 +166,7 @@ pub fn module() -> R<Module> {
         });
     }
     let rt = build(&mut m, j)?;
-    let d = declare_db(&mut m, rt);
+    let d = declare_db(&mut m, rt).with_handle_table(&mut m);
     let io = define_io(&mut m, &rt)?;
     let hx = helpers(&mut m, &rt)?;
     let conv = define_normalize(&mut m, &rt, io, &hx, None)?;
@@ -337,6 +338,15 @@ fn define_handle(m: &mut Module, w: &W) -> R<()> {
     m.define(w.handle, |f| {
         let off = f.param(0);
         let len = f.param(1);
+        let z = f.c(0);
+        f.st64k(WS, S_WCUR, z);
+        // Longer than the JSON parser takes: reject before `IN` (1,000,000 bytes) would trap.
+        let l = f.get(len);
+        let huge = f.gtk(l, MAX_SRC_PARSE);
+        f.if_(huge, |f| {
+            wlit(f, "{\"id\":null,");
+            fail(f, &w, E_INVALID)
+        })?;
         // Request line -> IN, then the shared `begin` parses it into the JSON tape.
         let l = f.get(len);
         f.rnew(IN, Elem::U8, l);
@@ -344,8 +354,6 @@ fn define_handle(m: &mut Module, w: &W) -> R<()> {
         let o = f.get(off);
         let l = f.get(len);
         f.call(w.copy_lb_in, &[z, o, l])?;
-        let z = f.c(0);
-        f.st64k(WS, S_WCUR, z);
         let ok = f.call(w.begin, &[])?;
         let bad = f.eqk(ok, 0);
         f.if_(bad, |f| {
@@ -408,8 +416,8 @@ fn define_handle(m: &mut Module, w: &W) -> R<()> {
             },
             |f| fail(f, &w, E_INVALID),
         )?;
-        // args: an object or absent (= {}).
-        let argn = key(f, &rt, root, "args")?;
+        // args: an object or absent (= {}); `null` is rejected like any other non-object.
+        let argn = keyp(f, &rt, root, "args")?;
         let a_off = f.vark(-1)?;
         let a_len = f.vark(0)?;
         let a_size = f.vark(0)?;
@@ -601,6 +609,8 @@ fn define_main(m: &mut Module, w: &W) -> R<()> {
         f.rnew(OUT, Elem::U8, c);
         let c = f.c(WS_WORDS);
         f.rnew(WS, Elem::I64, c);
+        let c = f.c(HT_WORDS);
+        f.rnew(HT, Elem::I64, c);
         f.forever(|f, _lp| {
             // Compact: move the unfinished line to the front.
             let start = f.ld64k(WS, S_START);
@@ -646,11 +656,18 @@ fn define_main(m: &mut Module, w: &W) -> R<()> {
             let fd = f.c(0);
             let wv = f.get(want);
             let n = f.sys_read(fd, LB, fill, wv);
-            let eof = f.lek(n, 0);
+            let eof = f.eqk(n, 0);
             f.if_(eof, |f| {
-                // stdin closed (EOF) or failed: clean exit.
+                // stdin closed: clean exit (a final line without `\n` is dropped).
                 let z = f.c(0);
                 f.sys_exit(z);
+                Ok(())
+            })?;
+            let failed = f.ltk(n, 0);
+            f.if_(failed, |f| {
+                // read(2) failed: exit 4 so the client can tell it from a clean EOF.
+                let c = f.c(4);
+                f.sys_exit(c);
                 Ok(())
             })?;
             let end = f.add(fill, n);

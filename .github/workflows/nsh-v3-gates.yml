@@ -415,11 +415,103 @@ jobs:
       - name: Package gate (stage_tree refuses a missing, stub or leaking sidecar; the staged one answers)
         run: packaging/linux/test-sidecar-gate.sh "$RUNNER_TEMP/app/cloak-runtime"
 
+  # ---- worker: rustsale-rul-worker conformance (RS-V4 #161 review: B1-B4, lifecycle) ----
+  # Regenerates rul-core/src/rustsale_worker.rls from worker.rs/db.rs (artifact
+  # `rustsale-worker-rls`), runs the conformance app against a worker built from the generated
+  # module (nsh check + nsh test --target tui + lifecycle.sh), then fails if the committed .rls is
+  # stale. Light: no rustsale-core, no NSH Rust build.
+  worker:
+    name: worker conformance
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: nsh-v4-worker
+          workspaces: '. -> target'
+      - name: Generate the worker module (gen-worker)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gen"
+          cargo run -q -p rustsale-rul-conversations --bin gen-worker -- "$RUNNER_TEMP/gen/rustsale_worker.rls"
+          test -s "$RUNNER_TEMP/gen/rustsale_worker.rls"
+      - name: Upload the generated module
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustsale-worker-rls
+          path: ${{ runner.temp }}/gen/rustsale_worker.rls
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test the generated module (the committed one is checked at the end)
+        run: |
+          set -euo pipefail
+          if cmp -s "$RUNNER_TEMP/gen/rustsale_worker.rls" rul-core/src/rustsale_worker.rls; then
+            echo "committed rustsale_worker.rls matches the generator"
+          else
+            echo "STALE=1" >> "$GITHUB_ENV"
+            cp "$RUNNER_TEMP/gen/rustsale_worker.rls" rul-core/src/rustsale_worker.rls
+          fi
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: nsh cache (binary, TypeScript 7, components, fonts)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: System deps (NSH TUI host)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Install nsh
+        run: |
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"
+            mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"
+            ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - name: Conformance (build worker, nsh check, nsh test --target tui, lifecycle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rul-core/worker/conformance/test.sh --lifecycle 2>&1 | tee "$RUNNER_TEMP/worker-conformance.log"
+      - name: Committed rustsale_worker.rls in sync with the generator
+        run: |
+          if [ "${STALE:-0}" = 1 ]; then
+            echo "::error file=rul-core/src/rustsale_worker.rls::stale: download the rustsale-worker-rls artifact of this run and commit it"
+            exit 1
+          fi
+      - name: Conformance log to summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/worker-conformance.log" ] || exit 0
+          { echo "### worker conformance"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   # ---- summary: one place to read the results and their durations ----
   summary:
     name: gate summary
     runs-on: ubuntu-24.04
-    needs: [changes, core, native, nsh, buildcfg, sidecar]
+    needs: [changes, core, native, nsh, buildcfg, sidecar, worker]
     if: always()
     steps:
       - name: Result table
@@ -446,10 +538,11 @@ jobs:
           NSH_RESULT: ${{ needs.nsh.result }}
           BUILDCFG_RESULT: ${{ needs.buildcfg.result }}
           SIDECAR_RESULT: ${{ needs.sidecar.result }}
+          WORKER_RESULT: ${{ needs.worker.result }}
         run: |
           set -euo pipefail
           [ "$CHANGES_RESULT" = success ]
-          for res in "$CORE_RESULT" "$NATIVE_RESULT" "$NSH_RESULT" "$BUILDCFG_RESULT" "$SIDECAR_RESULT"; do
+          for res in "$CORE_RESULT" "$NATIVE_RESULT" "$NSH_RESULT" "$BUILDCFG_RESULT" "$SIDECAR_RESULT" "$WORKER_RESULT"; do
             case "$res" in
               success|skipped) ;;
               *) exit 1 ;;
