@@ -9,6 +9,7 @@
 //!   `ET_DYN` image and calls its C-ABI exports (used by the parity tests).
 
 pub mod db;
+pub mod db_conv;
 pub mod gen;
 pub mod ir;
 pub mod ops;

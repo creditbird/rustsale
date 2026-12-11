@@ -32,7 +32,7 @@ fn run() -> Result<(), FixtureError> {
                      Generates (or verifies with --check) golden parity JSON fixtures from\n\
                      crates/rustsale-core into rul-core/tests/fixtures/.\n\
                      \n\
-                     --check-rul        replays crm_contacts + db_schema_01/02 on the Rul db module and\n\
+                     --check-rul        replays crm_contacts + db_schema_01/02/03 on the Rul db module and\n\
                      compares each answer with the committed fixture (prints passed/total)\n\
                      --dump-ddl <file>  runs the legacy init_db on a temp database and writes its\n\
                      schema (statements separated by `-- @@` lines) for the Rul db module."
@@ -64,7 +64,7 @@ fn run() -> Result<(), FixtureError> {
             }
         }
         println!(
-            "parity on Rul (crm_contacts 18 + db_schema 01/02): {passed}/{} passed",
+            "parity on Rul (crm_contacts 18 + db_schema 01/02/03): {passed}/{} passed",
             results.len()
         );
         if passed != results.len() {

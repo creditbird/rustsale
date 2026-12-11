@@ -67,8 +67,8 @@ const W_P_SORT: i64 = 61;
 const W_P_SQL: i64 = 62;
 const W_P_TAG: i64 = 63;
 
-const SQLITE_ROW: i64 = 100;
-const SQLITE_DONE: i64 = 101;
+pub(crate) const SQLITE_ROW: i64 = 100;
+pub(crate) const SQLITE_DONE: i64 = 101;
 /// `SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX`.
 const OPEN_RW: i64 = 0x2 | 0x4 | 0x8000;
 /// `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX`.
@@ -276,64 +276,64 @@ fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
 /// Function ids shared by the operations.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Db {
-    rt: Rt,
+    pub(crate) rt: Rt,
     // FFI.
-    f_open: Ffi,
-    f_close: Ffi,
-    f_exec: Ffi,
-    f_prep: Ffi,
-    f_fin: Ffi,
-    f_reset: Ffi,
-    f_step: Ffi,
-    f_btext: Ffi,
-    f_bint: Ffi,
-    f_bnull: Ffi,
-    f_ctext: Ffi,
-    f_cbytes: Ffi,
-    f_ctype: Ffi,
-    f_cint: Ffi,
-    f_errmsg: Ffi,
-    f_lastid: Ffi,
-    f_changes: Ffi,
-    f_busy: Ffi,
-    f_strlen: Ffi,
-    f_memcpy: Ffi,
+    pub(crate) f_open: Ffi,
+    pub(crate) f_close: Ffi,
+    pub(crate) f_exec: Ffi,
+    pub(crate) f_prep: Ffi,
+    pub(crate) f_fin: Ffi,
+    pub(crate) f_reset: Ffi,
+    pub(crate) f_step: Ffi,
+    pub(crate) f_btext: Ffi,
+    pub(crate) f_bint: Ffi,
+    pub(crate) f_bnull: Ffi,
+    pub(crate) f_ctext: Ffi,
+    pub(crate) f_cbytes: Ffi,
+    pub(crate) f_ctype: Ffi,
+    pub(crate) f_cint: Ffi,
+    pub(crate) f_errmsg: Ffi,
+    pub(crate) f_lastid: Ffi,
+    pub(crate) f_changes: Ffi,
+    pub(crate) f_busy: Ffi,
+    pub(crate) f_strlen: Ffi,
+    pub(crate) f_memcpy: Ffi,
     // Functions.
-    lcp: Fid,
-    put_cp: Fid,
-    ulow: Fid,
-    copy_c: Fid,
-    d_open: Fid,
-    d_exec: Fid,
-    d_prep: Fid,
-    d_scalar: Fid,
-    b_text: Fid,
-    c_text: Fid,
-    d_err: Fid,
-    e_db: Fid,
-    vcur: Fid,
-    keys: Fid,
-    bind_filter: Fid,
+    pub(crate) lcp: Fid,
+    pub(crate) put_cp: Fid,
+    pub(crate) ulow: Fid,
+    pub(crate) copy_c: Fid,
+    pub(crate) d_open: Fid,
+    pub(crate) d_exec: Fid,
+    pub(crate) d_prep: Fid,
+    pub(crate) d_scalar: Fid,
+    pub(crate) b_text: Fid,
+    pub(crate) c_text: Fid,
+    pub(crate) d_err: Fid,
+    pub(crate) e_db: Fid,
+    pub(crate) vcur: Fid,
+    pub(crate) keys: Fid,
+    pub(crate) bind_filter: Fid,
     // Stdio worker only (see `with_handle_table` / `with_path_confinement`); unused
     // (`Fid(0)` / `Ffi(0)`) when off.
-    handles: bool,
-    confine: bool,
-    f_rand: Ffi,
-    h_get: Fid,
-    h_slot: Fid,
-    h_put: Fid,
-    p_check: Fid,
+    pub(crate) handles: bool,
+    pub(crate) confine: bool,
+    pub(crate) f_rand: Ffi,
+    pub(crate) h_get: Fid,
+    pub(crate) h_slot: Fid,
+    pub(crate) h_put: Fid,
+    pub(crate) p_check: Fid,
 }
 
 /// Mask of `ST[W_ERR] != 0`; ends the operation when a request check failed.
-fn bail_on_err(f: &mut Fb<'_>) -> R<()> {
+pub(crate) fn bail_on_err(f: &mut Fb<'_>) -> R<()> {
     let e = f.ld64k(ST, W_ERR);
     let bad = f.nek(e, 0);
     f.ret_if(bad, 0)
 }
 
 /// Sticky `-100` (and a `0` result) when `m` does not hold.
-fn require(f: &mut Fb<'_>, rt: &Rt, ok: crate::ir::M) -> R<()> {
+pub(crate) fn require(f: &mut Fb<'_>, rt: &Rt, ok: crate::ir::M) -> R<()> {
     let bad = f.not(ok);
     f.if_(bad, |f| {
         let c = f.c(ERR_INVALID_REQUEST);
@@ -344,7 +344,7 @@ fn require(f: &mut Fb<'_>, rt: &Rt, ok: crate::ir::M) -> R<()> {
 }
 
 /// Required string member (sticky `-100` when it is not a JSON string).
-fn req_s(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(crate) fn req_s(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let s = sget(f, rt, obj, name)?;
     let bad = f.ltk(s, 0);
     f.if_(bad, |f| {
@@ -356,7 +356,7 @@ fn req_s(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Required integer member.
-fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(crate) fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let var = f.vark(0)?;
     let present = f.gek(n, 0);
@@ -389,7 +389,7 @@ fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Number text of a numeric member (`-1` unless the member is a JSON number).
-fn num_text(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(crate) fn num_text(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let out = f.vark(-1)?;
     let present = f.gek(n, 0);
@@ -406,13 +406,13 @@ fn num_text(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Reads the connection handle `h` (sticky `-100` when it is absent) and returns the `sqlite3*`.
-fn get_db(f: &mut Fb<'_>, d: &Db) -> R<V> {
+pub(crate) fn get_db(f: &mut Fb<'_>, d: &Db) -> R<V> {
     Ok(get_db_h(f, d)?.0)
 }
 
 /// [`get_db`], also returning the raw `h`. With the worker handle table an `h` this process did
 /// not issue (or already closed) ends the operation with [`MSG_BAD_HANDLE`]; the worker stays up.
-fn get_db_h(f: &mut Fb<'_>, d: &Db) -> R<(V, V)> {
+pub(crate) fn get_db_h(f: &mut Fb<'_>, d: &Db) -> R<(V, V)> {
     let rt = &d.rt;
     let z = f.c(0);
     let h = req_i(f, rt, z, "h")?;
@@ -438,7 +438,7 @@ fn get_db_h(f: &mut Fb<'_>, d: &Db) -> R<(V, V)> {
 }
 
 /// A string built from a literal.
-fn sql_s(f: &mut Fb<'_>, rt: &Rt, sql: &str) -> R<V> {
+pub(crate) fn sql_s(f: &mut Fb<'_>, rt: &Rt, sql: &str) -> R<V> {
     let st = sb_open(f)?;
     sb_lit(f, rt, sql)?;
     Ok(sb_close(f, st))
@@ -1258,7 +1258,7 @@ fn ok_raw(f: &mut Fb<'_>, rt: &Rt, raw: V) -> R<()> {
 }
 
 /// Step result is not `SQLITE_DONE`: writes the error (before finalize) and ends the operation.
-fn finish_write(f: &mut Fb<'_>, d: &Db, db: V, stmt: V, rc: V) -> R<()> {
+pub(crate) fn finish_write(f: &mut Fb<'_>, d: &Db, db: V, stmt: V, rc: V) -> R<()> {
     let bad = f.nek(rc, SQLITE_DONE);
     f.if_(bad, |f| {
         f.call(d.e_db, &[db])?;
@@ -1269,7 +1269,7 @@ fn finish_write(f: &mut Fb<'_>, d: &Db, db: V, stmt: V, rc: V) -> R<()> {
 }
 
 /// Prepares `sql`; on failure writes the database error and ends the operation.
-fn prep_or_fail(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
+pub(crate) fn prep_or_fail(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
     let s = sql_s(f, &d.rt, sql)?;
     let stmt = f.call(d.d_prep, &[db, s])?;
     let bad = f.eqk(stmt, 0);
@@ -2293,7 +2293,8 @@ pub(crate) fn declare_db(m: &mut Module, rt: Rt) -> Db {
 pub(crate) fn define_db(m: &mut Module, d: &Db, io: Io, export: bool) -> R<(Fid, Fid)> {
     let rt = d.rt;
     d.define_lib(m)?;
-    let ops = define_ops(m, d)?;
+    let mut ops = define_ops(m, d)?;
+    ops.extend(crate::db_conv::define_conv_ops(m, d)?);
     let (db_ops, crm_ops): (Vec<_>, Vec<_>) =
         ops.into_iter().partition(|(n, _)| n.starts_with("db."));
     let db = define_entry(
