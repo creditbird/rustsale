@@ -97,3 +97,5 @@ Rules that hold at every stage:
 - Heavy checks on demand go through `heavy-check.yml`, not by dispatching `nsh-v3-gates.yml` on a v4 branch.
 
 Blockers of #190 are listed on the issue itself; the conditions are §3.2 of [`phase2-tsx-migration-plan.md`](phase2-tsx-migration-plan.md).
+
+<!-- #219 probe: docs-only, DO NOT MERGE -->
