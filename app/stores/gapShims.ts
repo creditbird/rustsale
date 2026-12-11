@@ -15,7 +15,7 @@
  */
 import { Notifications } from "nsh";
 import { Application } from "nsh/desktop";
-import { isAbsolute, join, normalize, relative, sep } from "path";
+import { isAbsolute, join, normalize, relative } from "path";
 import fsPromises from "fs/promises";
 import process from "process";
 
@@ -65,10 +65,32 @@ export interface GapDeps {
   now(): number;
 }
 
+/** A `Stats` flag: a method on the real runtime, a plain boolean in a test stand-in (stand-ins cross as JSON). */
+function flagOf(value: unknown, owner: unknown): boolean {
+  return typeof value === "function" ? Boolean((value as () => unknown).call(owner)) : value === true;
+}
+
 /** The real system calls. */
 export function realDeps(): GapDeps {
   return {
-    fs: fsPromises as unknown as GapFs,
+    fs: {
+      async lstat(path) {
+        const raw = (await fsPromises.lstat(path)) as unknown as Record<string, unknown>;
+        const size = typeof raw.size === "number" ? raw.size : 0;
+        return {
+          isFile: () => flagOf(raw.isFile, raw),
+          isSymbolicLink: () => flagOf(raw.isSymbolicLink, raw),
+          size,
+        };
+      },
+      async readFile(path) {
+        const raw = (await fsPromises.readFile(path)) as unknown;
+        return raw instanceof Uint8Array ? raw : Uint8Array.from(raw as ArrayLike<number>);
+      },
+      writeFile: (path, data) => fsPromises.writeFile(path, data) as Promise<void>,
+      mkdir: (path, options) => fsPromises.mkdir(path, options) as Promise<unknown>,
+      exists: (path) => fsPromises.exists(path) as Promise<boolean>,
+    },
     run: (program, args, options) => process.run(program, args, options) as Promise<RunResult>,
     platform: process.platform,
     notifications: {
@@ -81,17 +103,6 @@ export function realDeps(): GapDeps {
     },
     now: () => Date.now(),
   };
-}
-
-let override: GapDeps | null = null;
-
-/** Test hook: every shim called without explicit `deps` uses these; `null` restores the real system calls. */
-export function setGapDeps(deps: GapDeps | null): void {
-  override = deps;
-}
-
-function currentDeps(): GapDeps {
-  return override ?? realDeps();
 }
 
 /** The folder shims write into, inside the app's data folder. */
@@ -158,11 +169,12 @@ export async function resolveContainedFile(candidate: string, root: string, fs: 
   const target = normalize(candidate);
   const base = normalize(root);
   const rel = relative(base, target);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  // `path` has no `sep` export in nsh 0.8.x (it is `undefined`), so both separators are named here.
+  if (rel === "" || rel === ".." || /^\.\.[/\\]/.test(rel) || isAbsolute(rel)) {
     throw new GapError("invalid_request", "file path is outside RustSale's attachment spool directory");
   }
   let current = base;
-  const parts = rel.split(sep).filter((part) => part !== "");
+  const parts = rel.split(/[/\\]/).filter((part) => part !== "");
   for (const part of parts) {
     current = join(current, part);
     let stat;
@@ -190,7 +202,7 @@ export function openCommand(platform: string, path: string): { program: string; 
 export async function openAttachmentFile(
   localPath: string,
   dataDir: string,
-  deps: GapDeps = currentDeps(),
+  deps: GapDeps = realDeps(),
 ): Promise<{ opened: true; localPath: string }> {
   const canonical = await resolveContainedFile(localPath, spoolDir(dataDir), deps.fs);
   const { program, args } = openCommand(deps.platform, canonical);
@@ -254,7 +266,7 @@ export async function exportCsv(
   defaultFileName: string,
   content: string,
   dataDir: string,
-  deps: GapDeps = currentDeps(),
+  deps: GapDeps = realDeps(),
 ): Promise<string> {
   const safe = sanitizeFileName(defaultFileName, 0, "text/csv");
   const name = /\.csv$/i.test(safe) ? safe : `${safe}.csv`;
@@ -279,7 +291,7 @@ export async function saveAttachmentAs(
   attachmentId: number,
   attachment: DownloadedAttachment,
   dataDir: string,
-  deps: GapDeps = currentDeps(),
+  deps: GapDeps = realDeps(),
 ): Promise<{ savedPath: string }> {
   if (!attachment.localPath) throw new GapError("not_found", "attachment has no local file to save");
   const source = await resolveContainedFile(attachment.localPath, spoolDir(dataDir), deps.fs);
@@ -298,7 +310,7 @@ export interface NotificationPrefs {
 }
 
 /** Shows the test notification; throws `unavailable` when the system does not take it. Same texts as the core's. */
-export async function testNotification(prefs: NotificationPrefs, deps: GapDeps = currentDeps()): Promise<void> {
+export async function testNotification(prefs: NotificationPrefs, deps: GapDeps = realDeps()): Promise<void> {
   const permission = await deps.notifications.requestPermission();
   if (permission !== "granted") throw new GapError("unavailable", "desktop notifications are not allowed here");
   const body = prefs.privacy_mode
@@ -314,7 +326,7 @@ export async function testNotification(prefs: NotificationPrefs, deps: GapDeps =
 }
 
 /** Whether RustSale opens at login, and whether this system can do it. The shape the Settings screen reads. */
-export async function autostartState(deps: GapDeps = currentDeps()): Promise<{ enabled: boolean; supported: boolean }> {
+export async function autostartState(deps: GapDeps = realDeps()): Promise<{ enabled: boolean; supported: boolean }> {
   const supported = deps.platform === "linux" || deps.platform === "macos" || deps.platform === "windows";
   if (!supported) return { enabled: false, supported: false };
   try {
@@ -326,7 +338,7 @@ export async function autostartState(deps: GapDeps = currentDeps()): Promise<{ e
 }
 
 /** Turns opening at login on or off and resolves what the system now has. */
-export async function setAutostart(enabled: boolean, deps: GapDeps = currentDeps()): Promise<{ enabled: boolean }> {
+export async function setAutostart(enabled: boolean, deps: GapDeps = realDeps()): Promise<{ enabled: boolean }> {
   await deps.login.setLaunchAtLogin(enabled);
   return { enabled: await deps.login.launchAtLogin() };
 }

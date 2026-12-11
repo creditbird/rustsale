@@ -1,17 +1,16 @@
 // Headless: the Settings screen against the real native module on a temp folder.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
 import { expect, open, test } from "nsh/test";
-import { fakeSystem } from "./gapFakes";
-import { setGapDeps } from "./stores/gapShims";
+import { fakeSystem, gapModules, type FakeSystem } from "./gapFakes";
 import { eventually } from "./testing";
 import { ConversationNetwork, Demo, Host, Settings, Templates, Zalo } from "rustsale/native";
 
 const dir = `/tmp/rustsale-v3-ui-l4-${Date.now()}`;
 
-async function openSettings() {
+async function openSettings(sys?: FakeSystem) {
   await Demo.prepare(dir);
   await Host.start(dir);
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", sys ? { modules: gapModules(sys) } : undefined);
   await app.setViewport(1280, 800);
   await app.press("id:nav-settings");
   await app.waitFor("id:settings-tab-general");
@@ -121,45 +120,30 @@ test("the language choice is saved through the core and read back", async () => 
 
 test("the autostart switch shows what the system reports and turns it on through the shim", async () => {
   const sys = fakeSystem("linux");
-  setGapDeps(sys.deps);
-  try {
-    await Host.start(dir);
-    const app = await openSettings();
-    await app.waitFor("id:settings-autostart");
-    expect(sys.login.enabled).toBe(false);
-    await app.press("id:settings-autostart");
-    await eventually(async () => sys.login.enabled);
-  } finally {
-    setGapDeps(null);
-  }
+  await Host.start(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-autostart");
+  expect(sys.login.enabled).toBe(false);
+  await app.press("id:settings-autostart");
+  await eventually(async () => sys.login.enabled);
 });
 
 test("the autostart switch is replaced by a note when the system cannot do it", async () => {
   const sys = fakeSystem("freebsd");
-  setGapDeps(sys.deps);
-  try {
-    await Host.start(dir);
-    const app = await openSettings();
-    await app.waitFor("id:settings-autostart-unsupported");
-    expect(app.shows("id:settings-autostart")).toBe(false);
-  } finally {
-    setGapDeps(null);
-  }
+  await Host.start(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-autostart-unsupported");
+  expect(app.shows("id:settings-autostart")).toBe(false);
 });
 
 test("the test notification button shows a notification through the shim", async () => {
   const sys = fakeSystem("linux");
-  setGapDeps(sys.deps);
-  try {
-    await Host.start(dir);
-    const app = await openSettings();
-    await app.waitFor("id:settings-test-notify");
-    await app.press("id:settings-test-notify");
-    await eventually(async () => sys.notes.length === 1);
-    expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
-  } finally {
-    setGapDeps(null);
-  }
+  await Host.start(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-test-notify");
+  await app.press("id:settings-test-notify");
+  await eventually(async () => sys.notes.length === 1);
+  expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
 });
 
 test("a Zalo account offers reconnect, and a missing account is refused", async () => {

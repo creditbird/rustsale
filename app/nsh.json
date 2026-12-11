@@ -16,5 +16,29 @@
       "width": 960,
       "height": 600
     }
+  },
+  "capabilities": {
+    "fs": {
+      "read": [
+        "${homeDir}/.local/share/rustsale-v4/attachments-spool",
+        "${homeDir}/.local/share/rustsale-v4/exports",
+        "${homeDir}/Library/Application Support/rustsale-v4/attachments-spool",
+        "${homeDir}/Library/Application Support/rustsale-v4/exports",
+        "${homeDir}/AppData/Roaming/rustsale-v4/attachments-spool",
+        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+      ],
+      "write": [
+        "${homeDir}/.local/share/rustsale-v4/exports",
+        "${homeDir}/Library/Application Support/rustsale-v4/exports",
+        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+      ]
+    },
+    "process": {
+      "execute": [
+        "xdg-open",
+        "open",
+        "explorer.exe"
+      ]
+    }
   }
 }

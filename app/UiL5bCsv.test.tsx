@@ -4,8 +4,7 @@ import { expect, open, test } from "nsh/test";
 import { Host, Leads } from "rustsale/native";
 import { importSay } from "./components/LeadImportDialog";
 import { coreDataDir, failure, MESSAGE_FOR_CODE } from "./stores/core";
-import { fakeSystem, textOf } from "./gapFakes";
-import { setGapDeps } from "./stores/gapShims";
+import { fakeSystem, gapModules, textOf, type FakeSystem } from "./gapFakes";
 
 const dir = `/tmp/rustsale-v3-ui-l5b-csv-${Date.now()}`;
 
@@ -30,10 +29,12 @@ const inspection = {
 async function openLeads(
   state: { executed: Options[]; exported: { filename: string; content: string } | null },
   stubs: Record<string, (...args: unknown[]) => unknown> = {},
+  sys?: FakeSystem,
 ) {
   await Host.start(dir);
   const app = await open("./App.tsx", {
     modules: {
+      ...(sys ? gapModules(sys) : {}),
       "rustsale/native": {
         "ImportLeads.pickFile": () => "/tmp/rustsale-ui-l5b-import.csv",
         "ImportLeads.inspectFile": () => inspection,
@@ -153,27 +154,22 @@ test("a failed import clears its progress", async () => {
 test("export writes every matching lead as CSV with the lead's own fields", async () => {
   const state = { executed: [] as Options[], exported: null as { filename: string; content: string } | null };
   const sys = fakeSystem();
-  setGapDeps(sys.deps);
-  try {
-    await Host.start(dir);
-    const name = `Csv ${Date.now()}`;
-    await Leads.add({ name, company: "Acme", phone: "0901234567", owner: "An", value: 15_000_000, status: "New" });
+  await Host.start(dir);
+  const name = `Csv ${Date.now()}`;
+  await Leads.add({ name, company: "Acme", phone: "0901234567", owner: "An", value: 15_000_000, status: "New" });
 
-    const app = await openLeads(state);
-    await app.waitFor("id:lead-list");
-    await app.press("id:lead-export");
-    await app.waitUntil(() => sys.writes.length > 0, { timeout: 8000 });
+  const app = await openLeads(state, {}, sys);
+  await app.waitFor("id:lead-list");
+  await app.press("id:lead-export");
+  await app.waitUntil(() => sys.writes.length > 0, { timeout: 8000 });
 
-    const written = sys.writes[0];
-    expect(written.path.startsWith(`${await coreDataDir()}/exports/`)).toBe(true);
-    state.exported = { filename: written.path.split("/").pop() ?? "", content: textOf(written.data) };
-    const saved = state.exported;
-    expect(saved.filename.startsWith("RustSale_Leads_")).toBe(true);
-    expect(saved.filename.endsWith(".csv")).toBe(true);
-    assertLeadRow(saved.content, name);
-  } finally {
-    setGapDeps(null);
-  }
+  const written = sys.writes[0];
+  expect(written.path.startsWith(`${await coreDataDir()}/exports/`)).toBe(true);
+  state.exported = { filename: written.path.split("/").pop() ?? "", content: textOf(written.data) };
+  const saved = state.exported;
+  expect(saved.filename.startsWith("RustSale_Leads_")).toBe(true);
+  expect(saved.filename.endsWith(".csv")).toBe(true);
+  assertLeadRow(saved.content, name);
 });
 
 function assertLeadRow(content: string, name: string) {

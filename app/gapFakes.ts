@@ -1,4 +1,9 @@
-/** In-memory system calls for tests of the GAP shims (see `stores/gapShims.ts`). Not used by the app. */
+/**
+ * In-memory system calls for tests of the GAP shims (see `stores/gapShims.ts`). Not used by the app.
+ * `fakeSystem().deps` is for tests that call a shim directly; `gapModules(sys)` is the `modules` option of `open`,
+ * which puts the same fake system in the place of the runtime modules the bundled app imports (a store's own state
+ * is not shared between the test file and the app, so a setter cannot be used for this).
+ */
 import type { GapDeps, GapFs, RunResult } from "./stores/gapShims";
 
 /** One byte per character: enough for the ASCII test data. */
@@ -109,4 +114,49 @@ export function fakeSystem(platform = "linux"): FakeSystem {
 /** Puts a regular file with `text` on the fake disk. */
 export function putFile(sys: FakeSystem, path: string, text = "x"): void {
   sys.files.set(path, { kind: "file", data: bytesOf(text) });
+}
+
+/** The bytes a stand-in gets for a `Uint8Array` argument: stand-ins cross as JSON, so it arrives as `{ "0": 65, ... }`. */
+function bytesFromJson(data: unknown): string | Uint8Array {
+  if (typeof data === "string" || data instanceof Uint8Array) return data;
+  return Uint8Array.from(Object.values(data as Record<string, number>));
+}
+
+/**
+ * The `modules` option of `open` that makes the app's `fs/promises`, `process`, `Notifications` and `Application`
+ * calls land on `sys`. Stand-ins answer JSON: a stat is plain booleans, a file is an array of bytes.
+ */
+export function gapModules(sys: FakeSystem): Record<string, Record<string, unknown>> {
+  return {
+    "fs/promises": {
+      "default.lstat": async (path: string) => {
+        const stat = await sys.deps.fs.lstat(path);
+        return { isFile: stat.isFile(), isSymbolicLink: stat.isSymbolicLink(), size: stat.size };
+      },
+      "default.readFile": async (path: string) => Array.from(await sys.deps.fs.readFile(path)),
+      "default.writeFile": async (path: string, data: unknown) => sys.deps.fs.writeFile(path, bytesFromJson(data)),
+      "default.mkdir": async (path: string, options?: { recursive?: boolean }) => {
+        await sys.deps.fs.mkdir(path, options);
+        return null;
+      },
+      "default.exists": async (path: string) => sys.deps.fs.exists(path),
+    },
+    process: {
+      "default.run": async (program: string, args: string[], options: { timeoutMs: number }) =>
+        sys.deps.run(program, args, options),
+      "default.platform": sys.deps.platform,
+    },
+    nsh: {
+      "Notifications.requestPermission": async () => sys.deps.notifications.requestPermission(),
+      "Notifications.show": async (note: { id: string; title: string; body: string; silent: boolean }) =>
+        sys.deps.notifications.show(note),
+    },
+    "nsh/desktop": {
+      "Application.launchAtLogin": async () => sys.deps.login.launchAtLogin(),
+      "Application.setLaunchAtLogin": async (enabled: boolean) => {
+        await sys.deps.login.setLaunchAtLogin(enabled);
+        return null;
+      },
+    },
+  };
 }

@@ -5,8 +5,8 @@
 // 4. Full v2 message & thread interactions (reply, react, copy, forward, recall, group members, Zalo sync, delete)
 import { expect, open, test } from "nsh/test";
 import { Demo, Host } from "rustsale/native";
-import { fakeSystem, putFile, textOf } from "./gapFakes";
-import { setGapDeps, spoolDir } from "./stores/gapShims";
+import { fakeSystem, gapModules, putFile, textOf } from "./gapFakes";
+import { spoolDir } from "./stores/gapShims";
 import { bodyOf, isRecalledMessage, type TimelineMessage } from "./stores/format";
 import {
   buildDeleteConversationRequest,
@@ -33,7 +33,7 @@ const dir = `/tmp/rustsale-v3-ui-conv-parity-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
 
 async function openStubbedConversation(
-  modules: Record<string, Record<string, (...args: unknown[]) => unknown>>,
+  modules: Record<string, Record<string, unknown>>,
 ) {
   prepared ??= (async () => {
     await Demo.prepare(dir);
@@ -161,7 +161,6 @@ test("RS #124: ComposerBox follows OpenMausBot 22px shell recipe with no blue fo
 
 test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open Lightbox, stickers & files work", async () => {
   const sys = fakeSystem("linux");
-  setGapDeps(sys.deps);
   const spool = spoolDir(dir);
   const pdfPath = `${spool}/hop-dong-2026.pdf`;
   putFile(sys, pdfPath, "PDF");
@@ -250,6 +249,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   ];
 
   const app = await openStubbedConversation({
+    ...gapModules(sys),
     "rustsale/native": {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: inboxItems.length, nextCursor: null }),
       "ConversationActions.contactTimeline": () => ({ items: timelineMessages, nextCursor: null }),
@@ -337,7 +337,6 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   await app.press("id:send");
   await app.waitUntil(() => sentMessages.length === 1, { timeout: 4000 });
   expect(sentMessages[0].conversationId).toBe(702);
-  setGapDeps(null);
 });
 
 // ---- 3. Full v2 interactions: Reply, React, Copy, Forward, Recall, Clipboard Image, Emoji/Sticker, Group, Delete ----
