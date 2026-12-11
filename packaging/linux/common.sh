@@ -165,3 +165,12 @@ assert_supabase_baked() {
   done
   echo "supabase settings: baked into $(basename "$runner") (url + anon key found, values not shown)" >&2
 }
+
+# RS-V4 W0-cfg (#169): writes app/stores/buildConfig.generated.ts, which the TSX imports statically. This is the key guard of the
+# new build path (an sb_secret_ key or a non-anon JWT stops the build; a release without usable settings stops unless
+# RUSTSALE_DEV_BUILD=1) and it deletes a stale module on failure, so `nsh package` must never run without it having passed.
+# Usage: generate_build_config [--out <file>]
+generate_build_config() {
+  command -v bun >/dev/null 2>&1 || { echo "bun is needed to generate the build-time config (scripts/v4/build-config)" >&2; return 1; }
+  bun "$REPO/scripts/v4/build-config/build-config.ts" --release --root "$REPO" "$@"
+}

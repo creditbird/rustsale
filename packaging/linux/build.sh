@@ -13,6 +13,7 @@ if [[ "${RUSTSALE_DEMO:-}" == "1" ]]; then
   exit 1
 fi
 assert_supabase_settings
+generate_build_config
 mkdir -p "$OUT"
 NSH_OUT="$OUT/nsh"
 rm -rf "$NSH_OUT"
