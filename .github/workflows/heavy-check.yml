@@ -1,0 +1,316 @@
+name: Heavy check (manual)
+
+# Heavy RustSale v4 work runs here, on GitHub runners, never on the shared dev machine (issue #204 / #108).
+# Manual only: Actions > "Heavy check (manual)" > Run workflow, or
+#   gh workflow run heavy-check.yml --ref v4/main -f task=parity-check-rul -f ref=<branch>
+# SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
+# are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
+# inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'What to run (fixed list)'
+        type: choice
+        required: true
+        options: [parity-check-rul, flaky-loop, qa-full, nsh-package]
+      ref:
+        description: 'Branch, tag or sha of THIS repo to test (empty = the ref the workflow was started from)'
+        required: false
+        default: ''
+      package:
+        description: 'flaky-loop: cargo package of the test'
+        type: choice
+        options: [rustsale-core, rustsale-rul-conversations, rustsale-rul-harness, rsv4-parity-fixtures]
+        default: rustsale-core
+      test_filter:
+        description: 'flaky-loop: cargo test name filter (letters, digits, _ and :: only), e.g. task15_test'
+        required: false
+        default: ''
+      loops:
+        description: 'flaky-loop: number of rounds (1-200)'
+        required: false
+        default: '50'
+      platform:
+        description: 'nsh-package: target platform'
+        type: choice
+        options: [linux, macos]
+        default: linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.test_filter }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '10'
+  RUST_VERSION: '1.98.1'   # same pin as nsh-v3-gates.yml and Containerfile.deb
+  NSH_VERSION: 'v0.8.1'
+  NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
+  NSH_MACOS_ARM64_SHA256: '9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55'
+  DEBIAN_FRONTEND: noninteractive
+  SYS_DEPS: lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+
+jobs:
+  # ---- plan: validate every input before any other job uses it ----
+  plan:
+    name: validate inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.v.outputs.ref }}
+      filter: ${{ steps.v.outputs.filter }}
+      loops: ${{ steps.v.outputs.loops }}
+    steps:
+      - id: v
+        env:
+          IN_REF: ${{ inputs.ref }}
+          IN_FILTER: ${{ inputs.test_filter }}
+          IN_LOOPS: ${{ inputs.loops }}
+          IN_TASK: ${{ inputs.task }}
+        run: |
+          set -euo pipefail
+          if [ -n "$IN_REF" ] && ! printf '%s' "$IN_REF" | grep -Eq '^[A-Za-z0-9._/-]{1,200}$'; then
+            echo "::error::ref has characters outside [A-Za-z0-9._/-]"; exit 1
+          fi
+          if [ -n "$IN_FILTER" ] && ! printf '%s' "$IN_FILTER" | grep -Eq '^[A-Za-z0-9_:]{1,120}$'; then
+            echo "::error::test_filter has characters outside [A-Za-z0-9_:]"; exit 1
+          fi
+          if ! printf '%s' "$IN_LOOPS" | grep -Eq '^[0-9]{1,3}$' || [ "$IN_LOOPS" -lt 1 ] || [ "$IN_LOOPS" -gt 200 ]; then
+            echo "::error::loops must be 1..200"; exit 1
+          fi
+          if [ "$IN_TASK" = flaky-loop ] && [ -z "$IN_FILTER" ]; then
+            echo "::error::flaky-loop needs test_filter"; exit 1
+          fi
+          {
+            echo "ref=$IN_REF"
+            echo "filter=$IN_FILTER"
+            echo "loops=$IN_LOOPS"
+          } >> "$GITHUB_OUTPUT"
+          printf 'task `%s`, ref `%s`\n' "$IN_TASK" "${IN_REF:-$GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---- parity-check-rul: the golden-fixture check of the Rul core against rustsale-core (Toro A2) ----
+  parity-check-rul:
+    name: parity-check-rul
+    needs: [plan]
+    if: inputs.task == 'parity-check-rul'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: heavy-v4-core-lld
+          workspaces: '. -> target'
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: cargo run -p rsv4-parity-fixtures -- --check-rul
+        run: cargo run -p rsv4-parity-fixtures -- --check-rul 2>&1 | tee "$RUNNER_TEMP/parity.log"
+      - name: Result lines
+        if: always()
+        run: |
+          { echo '### parity-check-rul'; echo '```'; tail -n 30 "$RUNNER_TEMP/parity.log" 2>/dev/null || echo "no log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: parity-check-rul-log
+          path: ${{ runner.temp }}/parity.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---- flaky-loop: one named test, N rounds, stop at the first failure ----
+  flaky-loop:
+    name: flaky-loop
+    needs: [plan]
+    if: inputs.task == 'flaky-loop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+      LOOP_PACKAGE: ${{ inputs.package }}
+      LOOP_FILTER: ${{ needs.plan.outputs.filter }}
+      LOOP_COUNT: ${{ needs.plan.outputs.loops }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: heavy-v4-core-lld
+          workspaces: '. -> target'
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: Build the test binary once
+        run: cargo test -p "$LOOP_PACKAGE" --no-run
+      - name: Loop
+        run: |
+          set -uo pipefail
+          pass=0; fail=0
+          for i in $(seq 1 "$LOOP_COUNT"); do
+            if cargo test -p "$LOOP_PACKAGE" "$LOOP_FILTER" -- --nocapture > "$RUNNER_TEMP/round.log" 2>&1; then
+              pass=$((pass+1))
+            else
+              fail=$((fail+1))
+              echo "::error::round $i failed"
+              cp "$RUNNER_TEMP/round.log" "$RUNNER_TEMP/fail-$i.log"
+              tail -n 60 "$RUNNER_TEMP/round.log"
+              break
+            fi
+          done
+          printf '### flaky-loop\n`%s` filter `%s`: %s/%s rounds passed, %s failed\n' "$LOOP_PACKAGE" "$LOOP_FILTER" "$pass" "$LOOP_COUNT" "$fail" >> "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ] && [ "$pass" -eq "$LOOP_COUNT" ]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: flaky-loop-failure-log
+          path: ${{ runner.temp }}/fail-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---- qa-full: every Rust gate of v4 in one run (fmt, clippy -D warnings, all tests of the workspace + native) ----
+  qa-full:
+    name: qa-full
+    needs: [plan]
+    if: inputs.task == 'qa-full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: heavy-v4-qa-lld
+          workspaces: |
+            . -> target
+            native -> target
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
+      - uses: ./.github/actions/rul-core
+      - name: workspace fmt + clippy + tests
+        run: |
+          set -euo pipefail
+          cargo fmt -p rustsale-core -p rustsale-rul-conversations -p rustsale-rul-harness --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace -- --nocapture 2>&1 | tee "$RUNNER_TEMP/ws-test.log"
+          cargo run --release -p rustsale-rul-harness --bin aot_bench 1000 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: native fmt + clippy + tests (abi_bridge with real Rul calls)
+        working-directory: native
+        run: |
+          set -euo pipefail
+          cargo fmt -p abi_bridge --check
+          cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
+          cargo test -p abi_bridge --features fault-fixtures -- --nocapture
+          cargo test 2>&1 | tee "$RUNNER_TEMP/native-test.log"
+      - name: Result lines
+        if: always()
+        run: |
+          {
+            echo '### qa-full: workspace tests'; echo '```'; grep -E '^test result|FAILED|panicked' "$RUNNER_TEMP/ws-test.log" 2>/dev/null | tail -n 40 || echo "no log"; echo '```'
+            echo '### qa-full: native tests'; echo '```'; grep -E '^test result|FAILED|panicked' "$RUNNER_TEMP/native-test.log" 2>/dev/null | tail -n 20 || echo "no log"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: qa-full-logs
+          path: |
+            ${{ runner.temp }}/ws-test.log
+            ${{ runner.temp }}/native-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---- nsh-package: `nsh package --target <platform>` of app/ (the runner build of native/ is included) ----
+  nsh-package:
+    name: nsh-package (${{ inputs.platform }})
+    needs: [plan]
+    if: inputs.task == 'nsh-package'
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-14' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
+      PKG_PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            .nsh-target
+          key: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-${{ hashFiles('native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-
+      - name: System deps (linux)
+        if: inputs.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
+      - name: Install nsh (sha256 pinned)
+        run: |
+          set -euo pipefail
+          if [ "$PKG_PLATFORM" = macos ]; then asset=nsh-macos-arm64.tar.gz; sum="$NSH_MACOS_ARM64_SHA256"
+          else asset=nsh-linux-x86_64.tar.gz; sum="$NSH_LINUX_X86_64_SHA256"; fi
+          tmp="$(mktemp -d)"
+          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${asset}" -o "$tmp/nsh.tar.gz"
+          echo "${sum}  $tmp/nsh.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+          test -x "$tmp/nsh/bin/nsh"
+          mkdir -p "$HOME/.local/bin"
+          rm -rf "$HOME/.nsh"; mv "$tmp/nsh" "$HOME/.nsh"
+          ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - uses: ./.github/actions/rul-core
+      - name: nsh package
+        working-directory: app
+        run: nsh package --target "$PKG_PLATFORM" 2>&1 | tee "$RUNNER_TEMP/nsh-package.log"
+      - name: Result
+        if: always()
+        run: |
+          { echo "### nsh package ($PKG_PLATFORM)"; echo '```'; tail -n 20 "$RUNNER_TEMP/nsh-package.log" 2>/dev/null || echo "no log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          find app -maxdepth 3 \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.app' \) -newer app/nsh.json | head -20 >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustsale-nsh-${{ inputs.platform }}
+          path: |
+            app/*.tar.gz
+            app/*.zip
+            app/*.app
+            app/dist/**
+            app/build/**
+          if-no-files-found: error
+          retention-days: 14
