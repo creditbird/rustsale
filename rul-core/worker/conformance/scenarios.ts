@@ -146,6 +146,12 @@ async function outcome(p: Promise<unknown>): Promise<string> {
   );
 }
 
+/** `x` with bit `bit` flipped, exact for any safe integer (JS `^` truncates to 32 bits). */
+function flipBit(x: number, bit: number): number {
+  const b = 2 ** bit;
+  return Math.floor(x / b) % 2 === 1 ? x - b : x + b;
+}
+
 /**
  * Review fixes of #161 (B1-B4): bad handles, the handle cap, paths outside the data dir, NUL
  * bytes, request lines between the parse limit and the line buffer, `args: null`. None of them may
@@ -163,8 +169,9 @@ export async function hardening(w: RulWorker, strays: string[]): Promise<Report>
   out.validPage = await page(h);
   out.bogus = await page(12345);
   out.bogusBig = await page(2 ** 41 + 7);
-  out.otherGen = await page(h ^ 0x10);
-  out.otherSlot = await page(h ^ 0x1);
+  // Handles go up to 2^42, so no JS `^` here: it works on 32 bits and can turn h negative.
+  out.otherGen = await page(flipBit(h, 4));
+  out.otherSlot = await page(flipBit(h, 0));
   await w.call("db.close", { h });
   out.afterClose = await page(h);
   out.closeTwice = await outcome(w.call("db.close", { h }));
