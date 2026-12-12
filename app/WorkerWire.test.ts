@@ -13,6 +13,7 @@ import {
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
+  NETWORK_KEYS,
   SUMMARY_KEYS,
   asCoreError,
   connectWorker,
@@ -40,8 +41,8 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The conversation/template groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS];
+/** The conversation groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates; then group members and managed accounts). */
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS, ...NETWORK_KEYS];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -228,7 +229,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS, ...NETWORK_KEYS]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -357,4 +358,36 @@ test("the inbox is probed with a one-row read; a binary without the op keeps onl
   expect(wired.notes.join(" ")).toContain("Inbox left on the native core: conversations.inboxPage: unsupported op");
   expect(backendFor("Conversations.inboxPage")).toBe("legacy");
   expect(backendFor("Conversations.directChatAccounts")).toBe("rul");
+});
+
+// ---- #175 slice 2: group members and managed accounts ----
+
+test("the three network reads are probed together; one missing op keeps all three on the native core", async () => {
+  await fresh();
+  const has = fakeCore();
+  const ok = await connectWorker({ start: async () => has.core });
+  for (const key of NETWORK_KEYS) {
+    expect(ok.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  expect(has.calls.some((c) => c.op === "conversationNetwork.groupMembers" && c.args?.conversationId === 0)).toBe(true);
+  expect(has.calls.some((c) => c.op === "conversationNetwork.whatsappAccounts")).toBe(true);
+  expect(has.calls.some((c) => c.op === "zalo.accounts")).toBe(true);
+  // The write and engine commands of the same modules are not on the worker.
+  for (const key of ["Zalo.verifySession", "Zalo.startQrLogin", "ConversationNetwork.forwardMessage", "ConversationNetwork.startWhatsappQr"]) {
+    expect(backendFor(key)).toBe("legacy");
+  }
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "zalo.accounts") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core });
+  for (const key of NETWORK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  expect(wired.notes.join(" ")).toContain("Group members and managed accounts left on the native core: zalo.accounts: unsupported op");
+  expect(backendFor("Conversations.inboxPage")).toBe("rul");
 });
