@@ -1,0 +1,8 @@
+# Build image for the Arch/CachyOS package (.pkg.tar.zst): Arch's own glibc, OpenSSL, GTK 4 and WebKitGTK 6.0.
+# Used by build-arch-container.sh; nothing of the repo is copied in. makepkg refuses root, so a `builder` user exists.
+FROM archlinux:latest
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN pacman -Syu --noconfirm --needed base-devel git curl pkgconf openssl gtk4 webkitgtk-6.0 gstreamer gst-plugins-base clang cmake sqlite libxkbcommon wayland libx11 zstd \
+    && pacman -Scc --noconfirm \
+    && useradd -m builder
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.98.1
