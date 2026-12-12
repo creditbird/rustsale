@@ -24,7 +24,10 @@ export type CrmHandler = (args: unknown[]) => Promise<unknown>;
 
 /** Rows per page when the screen does not say. */
 export const DEFAULT_PAGE = 50;
-/** Most rows one page may ask for. A reply is capped at 1 MB (protocol §1); 200 lead rows stay far below it. */
+/**
+ * Most rows one page may ask for. A reply is capped at 1,000,000 B (protocol §4). 200 ordinary lead rows stay far
+ * below it, but rows with long notes may not: a page that does not fit is asked again smaller (`readPage`, #167).
+ */
 export const MAX_PAGE = 200;
 /** Lead ids are plain numbers, so a page of them is small (1,000 ids is about 8 KB). */
 export const MAX_ID_PAGE = 1000;
@@ -51,6 +54,14 @@ function compact(o: Record<string, unknown>): Record<string, unknown> {
 function idOf(row: unknown): number | null {
   const id = (row as Row | null)?.id;
   return typeof id === "number" && Number.isFinite(id) ? id : null;
+}
+
+/**
+ * A limit the screen passed, sent as is (the worker clamps and reports a bad one); `undefined` when absent or not a
+ * number, so the worker's default applies. Only `readPage`'s halving needs it as a number.
+ */
+function limitArg(limit: unknown): number | undefined {
+  return typeof limit === "number" && Number.isFinite(limit) ? limit : undefined;
 }
 
 /** A page size the worker accepts: a whole number from 1 to `max`, `DEFAULT_PAGE` when the caller passed none. */
@@ -88,10 +99,42 @@ export function withNextCursor(reply: unknown): unknown {
   return { ...rest, nextCursor: snake };
 }
 
+/** Whether a read failed only because its answer did not fit one reply: `-102`, `-103` or an oversize line (#167). */
+export function isTooLarge(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === -102 || code === -103 || code === "REPLY_TOO_LARGE";
+}
+
+/**
+ * Calls a paged READ op, and when its page does not fit one reply (`isTooLarge`) asks the same cursor again with half
+ * the rows, down to one (WORKER_PROTOCOL.md §7, #167). A single row that still does not fit fails with the worker's
+ * error: that data must go by file path. `limit` undefined is sent as is first (the worker's default), then halved
+ * from `DEFAULT_PAGE`. Only for page reads: they have no side effects, so asking again is safe. Returns the reply and
+ * the limit that answered, which `fetchPage` needs to tell a full page from the last one.
+ */
+export async function readPage(
+  worker: CrmWorker,
+  op: string,
+  args: Record<string, unknown>,
+  limit: number | undefined,
+): Promise<{ reply: unknown; limit: number | undefined }> {
+  let size = limit;
+  for (;;) {
+    try {
+      return { reply: await worker.call(op, compact({ ...args, limit: size })), limit: size };
+    } catch (err) {
+      const from = size ?? DEFAULT_PAGE;
+      if (!isTooLarge(err) || from <= 1) throw err;
+      size = Math.max(1, Math.floor(from / 2));
+    }
+  }
+}
+
 /**
  * Asks the worker for ONE page of a list op and returns it with the next cursor. The cursor is the last row's id
  * when the page is full (`afterId` ops page upward by id, `beforeId` ops page down from the newest); a short page is
- * the last one. Never loops: the screen asks for the next page when the user scrolls or presses "more".
+ * the last one. Never walks the list: the screen asks for the next page when the user scrolls or presses "more". The
+ * one repeat is the same page asked smaller when it does not fit one reply (`readPage`).
  */
 export async function fetchPage(
   worker: CrmWorker,
@@ -101,9 +144,11 @@ export async function fetchPage(
 ): Promise<CursorPage<unknown>> {
   const limit = pageSize(opts.limit, opts.max ?? MAX_PAGE);
   const from = cursorOf(opts.cursor);
-  const reply = await worker.call(op, compact({ ...args, limit, [opts.cursorKey]: from }));
+  const asked = await readPage(worker, op, { ...args, [opts.cursorKey]: from }, limit);
+  const reply = asked.reply;
   if (!Array.isArray(reply)) throw new Error(`${op} answered ${typeof reply}, expected a list`);
-  if (reply.length < limit) return { items: reply, nextCursor: null };
+  // Compared with the limit that answered: a page shrunk to 25 rows that came back full is not the last one.
+  if (reply.length < (asked.limit ?? limit)) return { items: reply, nextCursor: null };
   const last = opts.ids === true ? reply[reply.length - 1] : idOf(reply[reply.length - 1]);
   if (typeof last !== "number" || last === from) throw new Error(`${op} did not move ${opts.cursorKey}`);
   return { items: reply, nextCursor: last };
@@ -124,7 +169,7 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     fetchPage(worker, op, args, { cursorKey: "afterId", cursor, limit });
   return {
     // Leads
-    "Leads.page": ([query, cursor, limit]) => call("leads.page", { query: asObject(query), cursor, limit }),
+    "Leads.page": async ([query, cursor, limit]) => (await readPage(worker, "leads.page", { query: asObject(query), cursor }, limitArg(limit))).reply,
     "Leads.details": ([id]) => call("leads.details", { id }),
     "Leads.add": ([lead]) => call("leads.add", asObject(lead)),
     "Leads.updateStatus": ([id, status]) => call("leads.updateStatus", { id, status }),
@@ -135,7 +180,7 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     // LeadsMore
     // The worker answers `next_cursor`; the screens read the camelCase `nextCursor` of every other page, so it is renamed here.
     "LeadsMore.outreachPage": async ([filters, cursor, limit]) =>
-      withNextCursor(await call("leadsMore.outreachPage", { ...asObject(filters), cursor, limit })),
+      withNextCursor((await readPage(worker, "leadsMore.outreachPage", { ...asObject(filters), cursor }, limitArg(limit))).reply),
     "LeadsMore.listPage": ([afterId, limit]) => page("leadsMore.list", {}, afterId, limit),
     "LeadsMore.activitiesPage": ([leadId, afterId, limit]) => page("leadsMore.activities", { leadId }, afterId, limit),
     "LeadsMore.outreachIdsPage": ([filters, excluded, beforeId, limit]) =>
@@ -143,14 +188,14 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
         cursorKey: "beforeId", cursor: beforeId, limit, max: MAX_ID_PAGE, ids: true,
       }),
     // One page too: the worker has no cap of its own for this op, so the 1..200 clamp (50 when absent) lives here.
-    "LeadsMore.recentActivities": ([limit]) => call("leadsMore.recentActivities", { limit: pageSize(limit) }),
+    "LeadsMore.recentActivities": async ([limit]) => (await readPage(worker, "leadsMore.recentActivities", {}, pageSize(limit))).reply,
     "LeadsMore.addActivity": ([activity]) => call("leadsMore.addActivity", asObject(activity)),
     "LeadsMore.update": ([lead]) => call("leadsMore.update", asObject(lead)),
     "LeadsMore.delete": ([id]) => call("leadsMore.delete", { id }),
 
     // Deals
     "Deals.page": async ([leadId, cursor, limit]) =>
-      withNextCursor(await call("deals.page", { leadId: idArg(leadId), cursor: cursorOf(cursor), limit: pageSize(limit) })),
+      withNextCursor((await readPage(worker, "deals.page", { leadId: idArg(leadId), cursor: cursorOf(cursor) }, pageSize(limit))).reply),
     "Deals.listPage": ([afterId, limit]) => page("deals.list", {}, afterId, limit),
     "Deals.updateStage": ([id, stage]) => call("deals.updateStage", { id, stage }),
     "Deals.create": ([deal]) => call("deals.create", asObject(deal)),

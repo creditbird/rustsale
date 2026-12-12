@@ -8,6 +8,7 @@ repo=$(cd "$here/../../.." && pwd)
 cd "$here"
 nsh check
 nsh test Pool.test.ts
+nsh test Large.test.ts
 if [ "${1:-}" = "--unit" ]; then exit 0; fi
 exe=$("$repo/scripts/v4/build-rul-worker.sh" | tail -1)
 # #241: the pool starts the worker by absolute path, never through PATH. Name the built file in the harness and in

@@ -2,7 +2,8 @@
 // The unit tests (Pool.test.ts) use a fake child and do not open it.
 import { mount, signal, Text, View } from "nsh";
 import process from "process";
-import { WorkerError, WorkerPool } from "../../../app/worker";
+import { WorkerError, WorkerPool, collectAll, pages, withSpool, writeSpool } from "../../../app/worker";
+import { readFile } from "fs/promises";
 import { REAL_WORKER } from "./workerPath";
 
 type Report = Record<string, unknown>;
@@ -64,6 +65,56 @@ async function poolScenario(): Promise<Report> {
   }
 }
 
+/** #167: big rows are paged with a shrinking limit, the unpaged listAll fails with -102, spool files round-trip. */
+async function largeScenario(): Promise<Report> {
+  const pool = new WorkerPool({ command: REAL_WORKER, readers: 1, timeoutMs: 20_000 });
+  try {
+    await pool.ready();
+    const db = await pool.openDb(`large-${Date.now()}.db`);
+    // 30 leads of ~60 KB each: ~1.8 MB in all, so 50 rows (or 25) do not fit one 1,000,000-byte reply.
+    for (let i = 0; i < 30; i++) {
+      await pool.call("leads.create", {
+        h: db.h,
+        name: `Khách ${String(i).padStart(2, "0")}`,
+        company: "C".repeat(60_000),
+        status: "New",
+        value: 1,
+        owner: "Lan",
+        email: "a@b.vn",
+        phone: "0900000001",
+      });
+    }
+    const limits: number[] = [];
+    const counting = {
+      call: <T,>(op: string, args?: Record<string, unknown>) => {
+        limits.push(args?.limit as number);
+        return pool.call<T>(op, args);
+      },
+    };
+    const names: string[] = [];
+    for await (const page of pages<{ name: string }>(counting, "leads.page", { h: db.h, query: { sort: "name" } }, { limit: 50 })) {
+      for (const l of page.items) names.push(l.name);
+    }
+    const listAll = await pool.call("leads.listAll", { h: db.h }).catch(code);
+    const all = await collectAll<{ name: string }>(pool, "leads.page", { h: db.h, query: { sort: "name" } });
+    const spool = await withSpool("a,b\nKhách,1\n", async (path) => ({ path, text: await readFile(path, "utf8") }));
+    const leftover = await writeSpool("x");
+    const gone = await leftover.remove().then(() => readFile(leftover.path, "utf8")).catch((e) => (e as { code?: string }).code);
+    return {
+      paged: names.length,
+      sorted: names.every((n, i) => i === 0 || names[i - 1] <= n),
+      firstLimits: limits.slice(0, 3),
+      listAll,
+      collected: all.length,
+      spoolPrefix: spool.path.startsWith("spool/req-"),
+      spoolText: spool.text,
+      gone,
+    };
+  } finally {
+    await pool.close();
+  }
+}
+
 function App() {
   const status = signal("idle");
   const report = signal("");
@@ -85,6 +136,9 @@ function App() {
       <Text testID="status">{hasProcess() ? status() : "no process"}</Text>
       <View role="button" onPress={run("Pool", poolScenario)} class="border px-2">
         <Text>Pool</Text>
+      </View>
+      <View role="button" onPress={run("Large", largeScenario)} class="border px-2">
+        <Text>Large</Text>
       </View>
       <Text testID="report" class="text-xs">{report()}</Text>
     </View>
