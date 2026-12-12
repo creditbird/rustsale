@@ -88,7 +88,7 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest) and the conversation reads of #172, and
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), the conversation reads of #172 and `spool.pending` (#261), and
 `Pool.test.ts` pins both lists (reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
@@ -105,6 +105,9 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page over the 1 MB reply cap is `-102` (#261) |
 | inbox rows (#173): `conversations.inboxPage` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §12 | as in `rul-core-db.md` §12; a slice over the 1 MB reply cap is `-102`, the host halves it |
 | conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| mark read and delete (#172): `conversations.markRead`, `conversationActions.deleteConversation` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §10 | as in `rul-core-db.md` §10 |
+| spool queue (#261): `spool.pending` | `read` | `crm` entry (`rustsale_crm_exec` body) | `{limit?}` (`rul-core-db.md` §10) | `{paths, shared, total}` |
+| spool queue (#261): `spool.done` | `effect` | `crm` entry (`rustsale_crm_exec` body) | `{paths}` (at most 200) | `{removed}` |
 
 Notes on the table:
 

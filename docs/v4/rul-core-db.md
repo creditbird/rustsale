@@ -46,6 +46,14 @@ page is the legacy camelCase `Page` with the opaque cursor tag `leads:<sort>:<as
   with `EXPLAIN QUERY PLAN` (no `TEMP B-TREE`, `USING INDEX idx_leads_sort_*`, both directions).
   Rul-only like the key columns: the parity schema cases drop `idx_leads_sort_*` from the Rul answer;
   the v3 schema is unchanged. Cost: 6 small indexes, built once on the first open of an existing file.
+* **Child-key indexes (#261)**: SQLite has no index on the child side of a foreign key unless the schema
+  makes one, and the v3 schema has none for five keys that point at `messages`. With `foreign_keys=ON`,
+  every deleted message then scans each child table, so `conversationActions.deleteConversation` cost about
+  2 s per 75 messages on 200k rows (`SCAN messages` for `reply_to_message_id`). `db::FK_INDEXES` adds
+  `idx_rs4_messages_reply_to`, `idx_rs4_message_attachments_message`, `idx_rs4_pinned_messages_message`,
+  `idx_rs4_send_batches_reply_to` and `idx_rs4_wa_campaign_recipients_message` (partial `IS NOT NULL` on
+  the nullable columns), created `IF NOT EXISTS` on every read-write open like the sort indexes. Rul-only:
+  the parity schema cases drop every `idx_rs4_` index; the v3 schema is unchanged. Measured in section 10.
 * **Lowercase** (`util.lower`): the run tables are generated from Rust's Unicode tables at
   generation time, so it equals `str::to_lowercase` per scalar for the BMP; `U+0130` is special-cased.
   Verified in `tests/db_leads.rs` over the whole BMP, and against the legacy goldens.
@@ -259,9 +267,7 @@ Differences from v3, all deliberate:
    thumbnails, blank paths skipped); the worker has no file access, so the host unlinks them after the
    reply, as v3 `cleanup_spool_files` does. At most 200 paths are returned, `pathsTotal` is the real count.
    Every path is also queued in `pending_spool_cleanups` in the same transaction (as in v3), so a sweeper
-   can finish a truncated or interrupted cleanup. **v4 has no sweeper yet** (v3 drains the table in
-   `repository.rs`): until #261 lands, files beyond the first 200, or of a delete replayed after
-   `WORKER_EXITED`, stay on disk.
+   can finish a truncated or interrupted cleanup; see "Spool queue" below (#261).
 3. **Same targets as v3.** A conversation id deletes that conversation whatever its kind; an identity or lead
    deletes its `direct` / `email_thread` conversations only (groups stay). An identity request also drops
    the identity row when it is unlinked and has no conversation left. Each deleted thread leaves the
@@ -275,6 +281,39 @@ Differences from v3, all deliberate:
 6. `deleted_at` / `created_at` use the SQLite `strftime` shape (as in section 9); v3 writes
    `chrono` RFC 3339 with an offset and nanoseconds. The only reader of the tombstone time
    (`message_occurred_after_tombstone`) parses both.
+
+**Spool queue (#261).** Two `db` ops let the host drain `pending_spool_cleanups` (source `db/spool.rs`):
+
+| Op | Kind | Request | Reply |
+|---|---|---|---|
+| `spool.pending` | read | `limit?` (absent: 200; clamped to `1..=200`; not a non-negative integer: `-100`) | `{"ok":{"paths":[..],"shared":[..],"total":N}}`, oldest first |
+| `spool.done` | write | `paths`: array of at most 200 strings (anything else: `-100`) | `{"ok":{"removed":N}}`; one auto-commit `DELETE` per path, so a replay removes 0 |
+
+`shared` holds the queued paths that an attachment still names (`message_attachments.local_path`,
+`conversation_staged_attachments.local_path` / `thumbnail_path`, compared trimmed): the host drops their rows
+without unlinking the file, as v3 `cleanup_spool_files` skips them. `paths` are the ones to unlink. The host
+side is `app/stores/spoolSweeper.ts` (`sweepSpool`, tests `app/SpoolSweeper.test.ts`): it unlinks each path
+that is absolute, has no `..` and lies inside the spool root (a path outside it only loses its row, as in v3),
+counts a missing file as removed, keeps the row of a file it could not unlink, sends one `spool.done` per batch
+and stops after 200 rounds; it never throws.
+
+**The sweeper is not wired into the app yet, on purpose.** (1) The v3 native core that the v4 app still starts
+already drains the same table on every start (`Host.start` → `recover_outbox_startup` →
+`cleanup_spool_files`), and `deleteConversation` still goes through that core, so nothing is left on disk
+that v3 would not clean. (2) Wiring it means granting the app `fs.write` on `${dataDir}/attachments-spool`,
+which `scripts/v4/nsh-capabilities/check-capabilities.ts` (#185) forbids today. It is wired, with that grant
+and a capability-test change for security review, when `deleteConversation` moves to the worker or the
+native core goes away. The `idx_rs4_` child-key indexes (section 2) are what makes the delete itself fast:
+
+| `deleteConversation`, 200k messages, `foreign_keys=ON` | before (no index) | after |
+|---|---|---|
+| one conversation of 75 messages | 2,026 ms / 1,989 ms | 1.03 ms / 0.87 ms |
+| the conversation of 50,000 messages | (not run: minutes) | 371 ms |
+
+`EXPLAIN QUERY PLAN` of the child lookups a deleted message makes: before, `SCAN messages`,
+`SCAN message_attachments`, `SCAN conversation_pinned_messages`, `SCAN message_send_batches`,
+`SCAN whatsapp_campaign_recipients`; after, `SEARCH <table> USING COVERING INDEX idx_rs4_* (<col>=?)` for all
+five (pinned by `tests/db_w2_followups.rs::fk_child_indexes_exist_after_open_and_serve_the_fk_lookups`).
 
 **v3 goldens.** `rul-core/tests/fixtures/conv_inbox_*.json` (generator `rsv4-parity-fixtures`, module
 `conv_inbox`) record v3 replies and table states for mark-read by conversation / identity / lead,
@@ -323,11 +362,37 @@ JSON text from SQL (the timelines, `deals.page`, `leads.get`, `deals.create`, `p
 `db.info`) checks the text's byte length against the rest of the reply buffer before copying it (`ok_col0`), and
 the output writers refuse a string longer than the buffer or than one bounded loop (one million bytes), so an
 oversized value is `-102`, never a runtime trap (QA B1 of PR #247: the worker used to exit with code 70;
-tests `oversized_pages_are_102_and_the_next_call_answers` and the conformance case `BigPage`). This is accepted for now because the ops are not
-wired into the host yet (see below). Before they are, #261 adds a byte budget per page (stop at about 700 KB and
-set `nextCursor` from the last row included) or a host retry with a smaller `limit`, with a large-body test.
-The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the pool's `READ_OPS`, so a long timeline read
-runs on a reader, not behind writes. Their query plan on a large database is measured in #261.
+tests `oversized_pages_are_102_and_the_next_call_answers` and the conformance case `BigPage`).
+
+**Byte budget (#261).** A timeline page stops once its items reach `PAGE_BYTE_BUDGET` (700,000 bytes of item
+JSON, a running `sum() OVER` in the statement): the newest row is always kept, `nextCursor` is the oldest row
+kept, and the next page carries on from there. 20 messages of 100 KB now come as four pages of 602,988 /
+602,986 / 602,982 / 201,010 bytes instead of one 2,009,660-byte page that was `-102`. Only one message larger
+than the cap on its own is still `-102` (test `timeline_pages_stop_at_the_byte_budget` walks 60 × 20 KB
+pages to the end: no duplicate, newest first, each reply under 1 MB).
+
+**Query plan on a large database (#261).** The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the
+pool's `READ_OPS`. The identity and contact timelines used to be one filter over all messages: on 2,000
+conversations / 200,000 messages SQLite either scanned `messages` through `idx_messages_inbox_recent` (no
+`sqlite_stat1`, which the app never writes) or searched every conversation and sorted all of their rows in a
+TEMP B-TREE. They now read in three steps: the conversations (`SEARCH cp USING COVERING INDEX
+idx_participants_identity`), for each one its newest `limit` ids after the cursor (`CORRELATED LIST SUBQUERY:
+SEARCH m2 USING COVERING INDEX idx_messages_conv_occurred`), then the full rows of the newest `limit` of those
+by rowid; the TEMP B-TREE sorts at most `limit` × conversations ids. The page is the same (195 pages compared
+byte for byte with the old statement).
+
+| sqlite 3.54, 200k messages, identity 1 in 301 conversations | before | after |
+|---|---|---|
+| `conversations.timeline`, conversation of 50,000 (plan unchanged) | — | 0.84 ms |
+| `identityTimeline`, identity in 301 conversations | 120 ms (message part) | 7.9 ms |
+| `identityTimeline`, identity in 1 conversation | 88 ms (message part) | 0.70 ms |
+| `contactTimeline`, lead in 301 conversations (4 channels) | — | 9.2 ms |
+| `contactTimeline`, lead in 2 conversations | — | 0.62 ms |
+| walk every page to the end: identity / contact / conversation | 3,113 / 1,104 / 25 ms | 103 / 137 / 42 ms |
+
+`tests/db_w2_followups.rs::large_database_plans_and_timings` seeds the same shape through the worker, asserts
+the plans (`idx_messages_conv_occurred`, no `SCAN` of `messages`) and prints p50 / p99 of the three timelines,
+`markRead` and `deleteConversation` (`--nocapture`).
 
 NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_PARITY` and have no
 `RUL_HANDLERS` entry; the TSX host keeps answering them from the legacy core.

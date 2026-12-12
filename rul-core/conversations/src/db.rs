@@ -164,12 +164,50 @@ pub const SORT_INDEXES: [(&str, &str); 6] = [
     ),
 ];
 
+/// RS-V4 #261: indexes on the child columns of the foreign keys to `messages(id)` that the legacy
+/// schema leaves unindexed. Deleting a message makes SQLite look up every child table by that column
+/// (`ON DELETE SET NULL` / `CASCADE`); without an index each deleted message scans the whole child
+/// table, so `deleteConversation` cost 2.0-3.2 s per 100 messages on a 200k-message database (QA of
+/// #172) and about 1 ms with them. `message_attachments` only has partial unique indexes
+/// (`WHERE remote_url / provider_attachment_id IS NOT NULL`), which a `message_id = ?` lookup cannot
+/// use. Nullable columns get a partial index (`= ?` implies `IS NOT NULL`, so the lookup uses it).
+/// Same rules as [`SORT_INDEXES`]: `IF NOT EXISTS` on every read-write open, Rul-only (the parity
+/// schema cases drop the `idx_rs4_` prefix), the v3 schema is unchanged.
+pub const FK_INDEXES: [(&str, &str); 5] = [
+    (
+        "idx_rs4_messages_reply_to",
+        "messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
+    ),
+    (
+        "idx_rs4_message_attachments_message",
+        "message_attachments(message_id)",
+    ),
+    (
+        "idx_rs4_pinned_messages_message",
+        "conversation_pinned_messages(message_id)",
+    ),
+    (
+        "idx_rs4_send_batches_reply_to",
+        "message_send_batches(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
+    ),
+    (
+        "idx_rs4_wa_campaign_recipients_message",
+        "whatsapp_campaign_recipients(message_id) WHERE message_id IS NOT NULL",
+    ),
+];
+
+/// Prefix of every Rul-only index of [`FK_INDEXES`].
+pub const RS4_INDEX_PREFIX: &str = "idx_rs4_";
+
 fn sort_indexes_script() -> String {
     let mut s = String::from("BEGIN;\n");
     for (name, expr) in SORT_INDEXES {
         s.push_str(&format!(
             "CREATE INDEX IF NOT EXISTS {name} ON leads({expr}, id);\n"
         ));
+    }
+    for (name, on) in FK_INDEXES {
+        s.push_str(&format!("CREATE INDEX IF NOT EXISTS {name} ON {on};\n"));
     }
     s.push_str("COMMIT;");
     s
@@ -1653,7 +1691,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 Ok(())
             })
         })?;
-        // Sort indexes (F1): `IF NOT EXISTS`, so also for databases opened by an earlier build.
+        // Sort indexes (F1) and foreign-key child indexes (#261): `IF NOT EXISTS`, so also for databases
+        // opened by an earlier build.
         let s = sql_s(f, &rt, &sort_indexes_script())?;
         let rc = f.call(d.d_exec, &[db, s])?;
         let bad = f.nek(rc, 0);
@@ -2508,6 +2547,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #173 PR 3: conversations.inboxPage (raw v3 list_inbox rows, a slice at a time) ----
     let mut inbox_page_ops = inbox_page::define(m, d)?;
     ops.append(&mut inbox_page_ops);
+    // ---- RS-V4 #261: spool sweeper (spool.pending, spool.done) --------------------------------------
+    let mut spool_ops = spool::define(m, d)?;
+    ops.append(&mut spool_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2527,7 +2569,11 @@ mod conv;
 mod crm;
 mod inbox;
 mod inbox_page;
+mod spool;
 mod timeline;
+
+pub use spool::SPOOL_BATCH;
+pub use timeline::{timeline_sql, PAGE_BYTE_BUDGET};
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
