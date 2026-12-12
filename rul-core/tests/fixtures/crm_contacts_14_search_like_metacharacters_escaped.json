@@ -32,7 +32,7 @@
         "raw": "a\\b"
       },
       {
-        "escaped": "%ánh\\_dương\\%%",
+        "escaped": "%anh\\_duong\\%%",
         "raw": "  ÁNH_DƯƠNG%  "
       }
     ],
