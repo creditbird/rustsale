@@ -3,6 +3,9 @@ import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import {
   BATCH_KEYS,
+  CONV_ACCOUNT_KEYS,
+  CONV_LINK_KEYS,
+  CONV_PIN_KEYS,
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
@@ -33,6 +36,9 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
+/** The W2 groups in the order `connectWorker` wires them (accounts, pins, links). */
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS];
+
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -58,7 +64,7 @@ test("a worker that has every op takes the leads and CRM commands, with the open
   await fresh();
   const { core, calls } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...W2_ALL]);
   for (const key of wired.keys) expect(backendFor(key)).toBe("rul");
   const log: string[] = [];
   const Leads = routed("Leads", () => legacy(log) as never) as unknown as { page(q: unknown, c: unknown, l: unknown): Promise<unknown> };
@@ -76,7 +82,7 @@ test("a worker without the #216 batch ops keeps Leads.byIds and Deals.page on th
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...SUMMARY_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...SUMMARY_KEYS, ...W2_ALL]);
   expect(wired.notes.join(" ")).toContain("Deals.page");
   expect(viaPort("Deals.page", [null, null, 50])).toBeNull();
   expect(viaPort("Categories.listPage", [undefined, 50])).not.toBeNull();
@@ -89,7 +95,7 @@ test("a worker without dashboard.summary keeps only that command on the legacy p
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...W2_ALL]);
   expect(wired.notes.join(" ")).toContain("Dashboard.summary");
   expect(viaPort("Dashboard.summary", [])).toBeNull();
   expect(viaPort("Deals.page", [null, null, 50])).not.toBeNull();
@@ -114,7 +120,7 @@ test("a worker without the #207 ops takes only the leads commands; the CRM comma
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...W2_ALL]);
   expect(wired.notes.join(" ")).toContain("unsupported op");
   expect(backendFor("Leads.page")).toBe("rul");
   expect(backendFor("LeadsMore.update")).toBe("legacy");
@@ -207,4 +213,51 @@ test("dbWorker adds the handle without changing the other arguments", async () =
     { op: "deals.create", args: { title: "x", h: 7 } },
     { op: "leads.owners", args: { h: 7 } },
   ]);
+});
+
+// ---- W2 (#173): conversation links, pins, direct-chat accounts ----
+
+test("the W2 groups are probed one by one: a binary without the pin op keeps only the pins on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "conversationActions.pinnedMessages") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_LINK_KEYS]);
+  expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
+  expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
+  expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
+  expect(backendFor("Conversations.directChatAccounts")).toBe("rul");
+  expect(calls.some((c) => c.op === "conversationActions.pinnedMessages" && c.args?.conversationId === 0)).toBe(true);
+});
+
+test("a link writer that answers 'identity 0 not found' proves the op is there; -104 sends the links back to the native core", async () => {
+  await fresh();
+  const has = fakeCore((op) => {
+    if (op === "conversationActions.linkIdentity") throw new WorkerError("APP_ERROR", "identity 0 not found", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => has.core });
+  for (const key of CONV_LINK_KEYS) expect(wired.keys).toContain(key);
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "conversationActions.linkIdentity") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => lacks.core });
+  for (const key of CONV_LINK_KEYS) expect(wired2.keys).not.toContain(key);
+  expect(wired2.notes.join(" ")).toContain("Conversation links left on the native core");
+  expect(backendFor("ConversationActions.relinkLead")).toBe("legacy");
+});
+
+test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  await connectWorker({ start: async () => core });
+  for (const key of [
+    "Conversations.inboxPage", "Conversations.markRead", "Conversations.timeline",
+    "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation",
+  ]) expect(backendFor(key)).toBe("legacy");
 });
