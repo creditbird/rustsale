@@ -540,3 +540,45 @@ fn owners_are_distinct_sorted_and_skip_blank_names() {
     insert_filtered(&conn, "D", "", 1.0, "VND", None, 0);
     assert_eq!(get_lead_owners(&conn).expect("owners"), vec!["an", "Binh"]);
 }
+
+#[test]
+fn search_ignores_accents_in_the_query_and_in_the_data() {
+    let conn = conn();
+    let nguyen = insert(&conn, "Nguyễn Văn An", "Công ty Á Châu", "New", 1.0);
+    let dao = insert(&conn, "Trần Thị Đào", "Xưởng Đạt", "New", 2.0);
+    let duc = insert(&conn, "Lê Văn Đức", "Acme", "New", 3.0);
+    insert(&conn, "Khách Thường", "Acme", "New", 4.0);
+
+    let ids = |text: &str| {
+        let query = LeadQuery {
+            search: Some(text.to_string()),
+            ..LeadQuery::default()
+        };
+        let mut ids: Vec<i64> = get_leads_page_internal(&conn, &query, None, 50)
+            .expect("page")
+            .items
+            .iter()
+            .filter_map(|l| l.id.map(i64::from))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    // Plain text finds the accented data, whatever the case.
+    assert_eq!(ids("nguyen"), vec![nguyen]);
+    assert_eq!(ids("NGUYEN van"), vec![nguyen]);
+    assert_eq!(ids("tran thi dao"), vec![dao]);
+    assert_eq!(ids("dao"), vec![dao]);
+    assert_eq!(ids("le van duc"), vec![duc]);
+    assert_eq!(ids("duc"), vec![duc]);
+    // `đ` and `Đ` are `d`, in the query too.
+    assert_eq!(ids("đào"), vec![dao]);
+    assert_eq!(ids("ĐỨC"), vec![duc]);
+    // An accented query still finds the same row, and does not find a different tone.
+    assert_eq!(ids("Nguyễn"), vec![nguyen]);
+    assert_eq!(ids("Trần Thị Đào"), vec![dao]);
+    // Company and the other accent-free text keep working.
+    assert_eq!(ids("cong ty a chau"), vec![nguyen]);
+    assert_eq!(ids("xuong dat"), vec![dao]);
+    assert!(ids("nguyen z").is_empty());
+}

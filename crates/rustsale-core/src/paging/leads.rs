@@ -136,9 +136,9 @@ fn filter_sql(query: &LeadQuery, usd_vnd: f64) -> (String, Vec<Value>) {
         params.push(Value::Text(like_pattern(search)));
         let n = params.len();
         sql.push_str(&format!(
-            " AND (unicode_lower(l.name) LIKE ?{n} ESCAPE '\\' OR unicode_lower(l.company) LIKE ?{n} ESCAPE '\\' \
-             OR unicode_lower(l.email) LIKE ?{n} ESCAPE '\\' OR unicode_lower(l.phone) LIKE ?{n} ESCAPE '\\' \
-             OR unicode_lower(l.owner) LIKE ?{n} ESCAPE '\\')"
+            " AND (unicode_fold(l.name) LIKE ?{n} ESCAPE '\\' OR unicode_fold(l.company) LIKE ?{n} ESCAPE '\\' \
+             OR unicode_fold(l.email) LIKE ?{n} ESCAPE '\\' OR unicode_fold(l.phone) LIKE ?{n} ESCAPE '\\' \
+             OR unicode_fold(l.owner) LIKE ?{n} ESCAPE '\\')"
         ));
     }
     if let Some(status) = query.status.as_deref().filter(|s| !s.is_empty()) {

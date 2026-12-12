@@ -38,17 +38,14 @@ export const REMOTE_IMAGE_HOSTS: readonly string[] = ["*.zdn.vn", "*.zadn.vn", "
 export const BUILD_CONFIG_HOST = "*.supabase.co";
 
 /**
- * The only folders `capabilities.fs` may name, on Linux, macOS and Windows. The app reads the attachment spool and the
- * exports folder, and writes only exports. A grant of `${homeDir}`, of the v4 data folder itself (the database lives
- * there) or a write into the spool is a widening, whatever else the code does.
+ * The only folders `capabilities.fs` may name: the attachment spool and the exports folder under `${dataDir}` (the
+ * data folder NSH gives the app, the same folder `startCore()` starts the core on). The app reads both and writes only
+ * exports. A grant of `${homeDir}`, of `${dataDir}` itself (the database lives there), a fixed per-OS path or a write
+ * into the spool is a widening, whatever else the code does.
  */
-const DATA_ROOTS = [
-  "${homeDir}/.local/share/rustsale-v4",
-  "${homeDir}/Library/Application Support/rustsale-v4",
-  "${homeDir}/AppData/Roaming/rustsale-v4",
-] as const;
-export const ALLOWED_FS_WRITE: readonly string[] = DATA_ROOTS.map((root) => `${root}/exports`);
-export const ALLOWED_FS_READ: readonly string[] = [...DATA_ROOTS.map((root) => `${root}/attachments-spool`), ...ALLOWED_FS_WRITE];
+export const DATA_ROOT = "${dataDir}";
+export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/exports`];
+export const ALLOWED_FS_READ: readonly string[] = [`${DATA_ROOT}/attachments-spool`, ...ALLOWED_FS_WRITE];
 
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
@@ -128,6 +125,25 @@ export function usages(appDir: string): Usage[] {
     });
   }
   return found;
+}
+
+/** `Host.start(` with nothing, or a literal `undefined`/`null`/`void 0` (the core then picks its own folder), before the closing paren. */
+const HOST_START_WITHOUT_FOLDER = /\bHost\s*\.\s*start\s*\(\s*(?:(?:undefined|null|void\s+0)\s*)?,?\s*\)/u;
+
+/**
+ * The core must start on the NSH data folder: a `Host.start(` call in app code with no argument lets the core pick its
+ * own folder (XDG_DATA_HOME, APPDATA), which the `${dataDir}` grants do not cover (#235). Returns one problem per call.
+ */
+export function hostStartProblems(appDir: string): Problem[] {
+  const problems: Problem[] = [];
+  for (const file of walk(appDir)) {
+    stripComments(readFileSync(join(appDir, file), "utf8")).forEach((text, i) => {
+      if (HOST_START_WITHOUT_FOLDER.test(text)) {
+        problems.push({ where: `${file}:${i + 1}`, rule: "`Host.start()` has no data folder (an empty call, or `undefined`/`null`/`void 0` as the argument); start the core on the NSH data folder (`Host.start(process.dataDir)`) so exports and the spool stay inside the `fs` grants" });
+      }
+    });
+  }
+  return problems;
 }
 
 interface Manifest {
@@ -281,7 +297,7 @@ export function check(
         }
         for (const folder of strings(granted)) {
           if (!allowedFs[mode].includes(folder)) {
-            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under the rustsale-v4 data folder${mode === "write" ? ", exports only for writing" : ""})` });
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under \${dataDir}${mode === "write" ? ", exports only for writing" : ""})` });
           }
         }
       }
@@ -301,7 +317,7 @@ export function check(
 if (import.meta.main) {
   const appDir = resolve(process.argv[2] ?? join(import.meta.dir, "..", "..", "..", "app"));
   const manifest = JSON.parse(readFileSync(join(appDir, "nsh.json"), "utf8")) as Manifest;
-  const problems = check(manifest, usages(appDir));
+  const problems = [...check(manifest, usages(appDir)), ...hostStartProblems(appDir)];
   if (problems.length === 0) {
     console.log(`ok: app/nsh.json grants match the APIs the app uses (${relative(process.cwd(), appDir) || "."})`);
   } else {
