@@ -1072,7 +1072,11 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let content = req_s(f, &rt, z, "content")?;
         let by = str_or(f, &rt, z, "performedBy", "")?;
         bail_on_err(f)?;
-        let begin = sql_s(f, &rt, "BEGIN")?;
+        // `BEGIN IMMEDIATE` (#261): the op reads (the lead exists) before it writes, so a deferred
+        // transaction would fail the read-to-write upgrade with `SQLITE_BUSY_SNAPSHOT` when another
+        // connection wrote in between, and SQLite does not retry an upgrade in the busy handler. Taking
+        // the write lock up front makes a second writer wait in the busy handler instead.
+        let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
         let rc = f.call(d.d_exec, &[db, begin])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
@@ -1153,7 +1157,11 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
-        let begin = sql_s(f, &rt, "BEGIN")?;
+        // `BEGIN IMMEDIATE` (#261): the op reads (the lead exists) before it writes, so a deferred
+        // transaction would fail the read-to-write upgrade with `SQLITE_BUSY_SNAPSHOT` when another
+        // connection wrote in between, and SQLite does not retry an upgrade in the busy handler. Taking
+        // the write lock up front makes a second writer wait in the busy handler instead.
+        let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
         let rc = f.call(d.d_exec, &[db, begin])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {

@@ -80,6 +80,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "templates.folders",
   "templates.emailTemplates",
   "templates.smtpAccounts",
+  // The spool queue of #261 (rul-core-db.md §10); `spool.done` deletes rows, so it is a write.
+  "spool.pending",
 ]);
 
 export function laneOf(op: string): Lane {

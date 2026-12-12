@@ -427,10 +427,38 @@ fn call_cap(e: &Env, req: &Value, cap: usize) -> Res<Call> {
     Ok(e.lib.crm(&serde_json::to_vec(&req)?, cap)?)
 }
 
+/// Inserts `n` inbound messages of `bytes` bytes each into conversation 901 (identity 801, lead
+/// 701), ids from `first`, one second apart on `day` (later ids are newer).
+fn big_messages(first: i64, n: i64, bytes: i64, day: &str) -> String {
+    format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {n})
+INSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id,
+  content_type, text_content, content_json, provider_timestamp, ingested_at, status)
+SELECT {first} + i - 1, 901, 801, 'inbound', 'big-' || ({first} + i), 'text',
+  replace(hex(zeroblob({half})), '0', 'x'), '{{}}',
+  printf('{day}T10:%02d:%02d.000Z', i / 60, i % 60),
+  printf('{day}T10:%02d:%02d.000Z', i / 60, i % 60), 'received'
+FROM n;",
+        half = bytes / 2
+    )
+}
+
+/// The three timeline requests on the golden seed (conversation 901, identity 801, lead 701).
+fn timeline_requests(limit: i64) -> [Value; 3] {
+    [
+        json!({"op":"conversations.timeline","conversationId":901,"limit":limit}),
+        json!({"op":"conversationActions.identityTimeline","identityId":801,"limit":limit}),
+        json!({"op":"conversationActions.contactTimeline","leadId":701,"channels":["zalo"],"limit":limit}),
+    ]
+}
+
 /// QA B1 of PR #247: a page whose JSON does not fit in the reply buffer is `-102` (reply too
 /// large), for the three timelines and for `deals.page` (same single-JSON-row path). Before the
 /// fix the text went through the byte loop of the output writer, which traps past one million
 /// bytes (the worker exited with code 70). The next call on the same handle still answers.
+///
+/// Since #261 a timeline page stops at `PAGE_BYTE_BUDGET` bytes of items, so only a single item
+/// over the cap (here one 1.1 MB message, the newest) still makes a timeline page `-102`.
 #[test]
 fn oversized_pages_are_102_and_the_next_call_answers() -> Res<()> {
     let g = golden("timeline_01_")?;
@@ -438,50 +466,117 @@ fn oversized_pages_are_102_and_the_next_call_answers() -> Res<()> {
         .pointer("/input/seedSql")
         .and_then(Value::as_str)
         .ok_or("seedSql")?;
-    // 60 inbound messages of 20,000 bytes in conversation 901 (identity 801, lead 701) and 60
-    // deals of lead 701 with a 20,000-byte title: about 1.2 MB of JSON per page.
+    // One inbound message of 1.1 MB in conversation 901 and 60 deals of lead 701 with a
+    // 20,000-byte title: about 1.2 MB of JSON per deals page.
     let big = format!(
         "{seed}
-WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
-INSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id,
-  content_type, text_content, content_json, provider_timestamp, ingested_at, status)
-SELECT 50000 + i, 901, 801, 'inbound', 'big-' || i, 'text',
-  replace(hex(zeroblob(10000)), '0', 'x'), '{{}}',
-  printf('2026-09-01T10:%02d:%02d.000Z', i / 60, i % 60),
-  printf('2026-09-01T10:%02d:%02d.000Z', i / 60, i % 60), 'received'
-FROM n;
+{}
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
 INSERT INTO deals (lead_id, title, value, stage, created_at, currency)
 SELECT 701, replace(hex(zeroblob(10000)), '0', 'x'), 0, 'New', '2026-09-01T00:00:00Z', 'VND'
-FROM n;"
+FROM n;",
+        big_messages(60_000, 1, 1_100_000, "2026-09-02")
     );
     let e = env("big", &big)?;
-    let too_big = [
-        json!({"op":"conversations.timeline","conversationId":901,"limit":100}),
-        json!({"op":"conversationActions.identityTimeline","identityId":801,"limit":100}),
-        json!({"op":"conversationActions.contactTimeline","leadId":701,"channels":["zalo"],"limit":100}),
-        json!({"op":"deals.page","leadId":701,"limit":100}),
-    ];
+    let mut too_big = timeline_requests(100).to_vec();
+    too_big.push(json!({"op":"deals.page","leadId":701,"limit":100}));
     for req in &too_big {
         assert_eq!(
             call_cap(&e, req, WORKER_REPLY)?,
             Call::AppError(-102),
             "{req}"
         );
-        // The handle is still usable: a small page answers.
-        let mut small = req.clone();
-        if let Some(o) = small.as_object_mut() {
-            o.insert("limit".into(), json!(5));
-        }
+        // The handle is still usable: a small page of another conversation answers.
+        let small = json!({"op":"conversations.timeline","conversationId":902,"limit":5});
         let Call::Ok(b) = call_cap(&e, &small, WORKER_REPLY)? else {
-            return Err(format!("{small}: no ok page").into());
+            return Err(format!("{small} after {req}: no ok page").into());
         };
         let v: Value = serde_json::from_slice(&b)?;
-        let n = v
-            .pointer("/ok/items")
+        assert!(
+            v.pointer("/ok/items").and_then(Value::as_array).is_some(),
+            "{small}: {v}"
+        );
+    }
+    // `deals.page` keeps its row limit: a small page of the same deals answers.
+    let Call::Ok(b) = call_cap(
+        &e,
+        &json!({"op":"deals.page","leadId":701,"limit":5}),
+        WORKER_REPLY,
+    )?
+    else {
+        return Err("deals.page limit 5: no ok page".into());
+    };
+    let v: Value = serde_json::from_slice(&b)?;
+    assert_eq!(
+        v.pointer("/ok/items")
             .and_then(Value::as_array)
-            .map(Vec::len);
-        assert_eq!(n, Some(5), "{small}: {}", at(&v, "ok"));
+            .map(Vec::len),
+        Some(5)
+    );
+    Ok(())
+}
+
+/// #261: 60 messages of 20,000 bytes (1.2 MB) in one conversation. Every timeline page stays
+/// under `PAGE_BYTE_BUDGET` bytes of items (so under the 1 MB reply cap) and ends early with a
+/// cursor; walking the cursors answers every message exactly once, newest first.
+#[test]
+fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
+    let g = golden("timeline_01_")?;
+    let seed = g
+        .pointer("/input/seedSql")
+        .and_then(Value::as_str)
+        .ok_or("seedSql")?;
+    let e = env(
+        "budget",
+        &format!("{seed}\n{}", big_messages(50_001, 60, 20_000, "2026-09-01")),
+    )?;
+    let budget = usize::try_from(db::PAGE_BYTE_BUDGET)?;
+    for first in timeline_requests(100) {
+        let mut req = first.clone();
+        let mut ids: Vec<i64> = Vec::new();
+        let mut pages = 0;
+        loop {
+            let Call::Ok(b) = call_cap(&e, &req, WORKER_REPLY)? else {
+                return Err(format!("{req}: no ok page").into());
+            };
+            pages += 1;
+            assert!(pages < 50, "{first}: too many pages");
+            let v: Value = serde_json::from_slice(&b)?;
+            let page = at(&v, "ok");
+            let items = at(page, "items").as_array().ok_or("items")?;
+            assert!(!items.is_empty(), "{req}: empty page");
+            let item_bytes: usize = items
+                .iter()
+                .map(|i| serde_json::to_vec(i).map(|v| v.len() + 1))
+                .sum::<Result<usize, _>>()?;
+            assert!(
+                items.len() == 1 || item_bytes <= budget + budget / 10,
+                "{req}: {} items, {item_bytes} bytes",
+                items.len()
+            );
+            assert!(b.len() < WORKER_REPLY, "{req}: reply of {} bytes", b.len());
+            ids.extend(
+                items
+                    .iter()
+                    .filter_map(|i| i.get("id").and_then(Value::as_i64)),
+            );
+            let next = at(page, "nextCursor");
+            if next.is_null() {
+                break;
+            }
+            if let Some(o) = req.as_object_mut() {
+                o.insert("before".into(), next.clone());
+            }
+        }
+        assert!(pages >= 2, "{first}: 1.2 MB fitted one page");
+        let mut seen = std::collections::HashSet::new();
+        assert!(
+            ids.iter().all(|id| seen.insert(*id)),
+            "{first}: an id twice"
+        );
+        let big: Vec<i64> = ids.iter().copied().filter(|id| *id > 50_000).collect();
+        let want: Vec<i64> = (50_001..=50_060).rev().collect();
+        assert_eq!(big, want, "{first}: big messages, newest first");
     }
     Ok(())
 }

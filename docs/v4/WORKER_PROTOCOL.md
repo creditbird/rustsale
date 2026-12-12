@@ -88,7 +88,7 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest) and the conversation reads of #172, and
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), the conversation reads of #172 and `spool.pending` (#261), and
 `Pool.test.ts` pins both lists (reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
@@ -109,6 +109,9 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
+| mark read and delete (#172): `conversations.markRead`, `conversationActions.deleteConversation` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §10 | as in `rul-core-db.md` §10 |
+| spool queue (#261): `spool.pending` | `read` | `crm` entry (`rustsale_crm_exec` body) | `{limit?}` (`rul-core-db.md` §10) | `{paths, shared, total}` |
+| spool queue (#261): `spool.done` | `effect` | `crm` entry (`rustsale_crm_exec` body) | `{paths}` (at most 200) | `{removed}` |
 
 Notes on the table:
 
