@@ -518,7 +518,8 @@ FROM n;",
 
 /// #261: 60 messages of 20,000 bytes (1.2 MB) in one conversation. Every timeline page stays
 /// under `PAGE_BYTE_BUDGET` bytes of items (so under the 1 MB reply cap) and ends early with a
-/// cursor; walking the cursors answers every message exactly once, newest first.
+/// cursor; walking the cursors answers every message exactly once: pages go from newest to oldest,
+/// items within a page oldest first (as v3).
 #[test]
 fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
     let g = golden("timeline_01_")?;
@@ -533,7 +534,7 @@ fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
     let budget = usize::try_from(db::PAGE_BYTE_BUDGET)?;
     for first in timeline_requests(100) {
         let mut req = first.clone();
-        let mut ids: Vec<i64> = Vec::new();
+        let mut page_ids: Vec<Vec<i64>> = Vec::new();
         let mut pages = 0;
         loop {
             let Call::Ok(b) = call_cap(&e, &req, WORKER_REPLY)? else {
@@ -555,10 +556,11 @@ fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
                 items.len()
             );
             assert!(b.len() < WORKER_REPLY, "{req}: reply of {} bytes", b.len());
-            ids.extend(
+            page_ids.push(
                 items
                     .iter()
-                    .filter_map(|i| i.get("id").and_then(Value::as_i64)),
+                    .filter_map(|i| i.get("id").and_then(Value::as_i64))
+                    .collect(),
             );
             let next = at(page, "nextCursor");
             if next.is_null() {
@@ -569,14 +571,16 @@ fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
             }
         }
         assert!(pages >= 2, "{first}: 1.2 MB fitted one page");
+        // Oldest page first, then each page's own order (oldest first): the whole timeline, oldest first.
+        let ids: Vec<i64> = page_ids.iter().rev().flatten().copied().collect();
         let mut seen = std::collections::HashSet::new();
         assert!(
             ids.iter().all(|id| seen.insert(*id)),
             "{first}: an id twice"
         );
         let big: Vec<i64> = ids.iter().copied().filter(|id| *id > 50_000).collect();
-        let want: Vec<i64> = (50_001..=50_060).rev().collect();
-        assert_eq!(big, want, "{first}: big messages, newest first");
+        let want: Vec<i64> = (50_001..=50_060).collect();
+        assert_eq!(big, want, "{first}: big messages, oldest first across pages");
     }
     Ok(())
 }

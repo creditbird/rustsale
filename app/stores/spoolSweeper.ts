@@ -52,10 +52,17 @@ function codeOf(e: unknown): unknown {
   return e !== null && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
 }
 
+/** nsh types `path.relative` as `unknown`; same guard as `gapShims.ts`. */
+function isRelativeFn(value: unknown): value is (from: string, to: string) => string {
+  return typeof value === "function";
+}
+
 /** Whether `path` is a file strictly inside `root` (absolute, no NUL, no `..` segment). */
 export function insideSpool(path: string, root: string): boolean {
   if (path.includes("\0") || !isAbsolute(path)) return false;
   if (path.split(/[/\\]/).includes("..")) return false;
+  // Without `path.relative` nothing is provably inside: never unlink.
+  if (!isRelativeFn(relative)) return false;
   const rel = relative(normalize(root), normalize(path));
   return rel !== "" && rel !== ".." && !/^\.\.[/\\]/.test(rel) && !isAbsolute(rel);
 }
