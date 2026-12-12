@@ -83,9 +83,9 @@ pub fn list_places_page_internal(
         params.push(Value::Text(like_pattern(search)));
         let n = params.len();
         filter.push_str(&format!(
-            " AND (lower(name) LIKE ?{n} ESCAPE '\\' OR lower(COALESCE(phone, '')) LIKE ?{n} ESCAPE '\\' \
-             OR lower(COALESCE(email, '')) LIKE ?{n} ESCAPE '\\' OR lower(COALESCE(address, '')) LIKE ?{n} ESCAPE '\\' \
-             OR lower(COALESCE(website, '')) LIKE ?{n} ESCAPE '\\')"
+            " AND (unicode_fold(name) LIKE ?{n} ESCAPE '\\' OR unicode_fold(COALESCE(phone, '')) LIKE ?{n} ESCAPE '\\' \
+             OR unicode_fold(COALESCE(email, '')) LIKE ?{n} ESCAPE '\\' OR unicode_fold(COALESCE(address, '')) LIKE ?{n} ESCAPE '\\' \
+             OR unicode_fold(COALESCE(website, '')) LIKE ?{n} ESCAPE '\\')"
         ));
     }
     if let Some(status) = query.import_status.as_deref().filter(|s| !s.is_empty()) {
