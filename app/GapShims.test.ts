@@ -370,10 +370,10 @@ test("a missing spool file stays invalid_request, so the denied message is only 
   expect(await codeOfFailure(openAttachmentFile(`${SPOOL}/none.bin`, DATA, sys.deps))).toBe("invalid_request");
 });
 
-test("data_folder_denied has a sentence for the person and is retried, never the generic one (#235)", () => {
+test("data_folder_denied has a sentence for the person and is `fix` (no Retry button), never the generic one (#235)", () => {
   const f = failure(new GapError(DATA_FOLDER_DENIED, "x"));
   expect(f.code).toBe(DATA_FOLDER_DENIED);
   expect(f.message).toBe(MESSAGE_FOR_CODE.data_folder_denied);
   expect(f.message).not.toBe(MESSAGE_FOR_CODE.internal);
-  expect(f.action).toBe("retry");
+  expect(f.action).toBe("fix");
 });

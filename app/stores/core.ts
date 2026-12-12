@@ -79,14 +79,15 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
 
 /**
  * Sorts a thrown error by what the person can do:
- * invalid_request is theirs to fix, not_found and conflict mean the list is out of date (refresh it),
+ * invalid_request and data_folder_denied are theirs to fix (the toast shows the sentence, no retry), not_found and conflict mean the list is out of date (refresh it),
  * and everything else (internal, unavailable, unknown) is retried. `say` replaces the sentence of a
  * code for one action (for example, a send that has no connected channel).
  */
 export function failure(e: unknown, say: Partial<Record<string, string>> = {}): Failure {
   const code = codeOf(e);
   const message = say[code] ?? MESSAGE_FOR_CODE[code] ?? MESSAGE_FOR_CODE.internal;
-  if (code === "invalid_request") return { code, action: "fix", message };
+  // data_folder_denied is the same every time (the data folder is outside the `fs` grants): no retry button, the message says what to do.
+  if (code === "invalid_request" || code === "data_folder_denied") return { code, action: "fix", message };
   if (code === "not_found" || code === "conflict") return { code, action: "refresh", message };
   return { code, action: "retry", message };
 }
