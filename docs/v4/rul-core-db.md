@@ -230,10 +230,10 @@ Differences from v3, all deliberate:
    (`links_wait_for_a_writer_in_another_process`).
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
-5. Batch B (not in this change): `markRead`, `timeline`, `contactTimeline`, `identityTimeline`, `inboxPage`,
-   `deleteConversation` (needs the host to delete the spool files after the commit).
+5. Batch B: `markRead` and `deleteConversation` are section 10 (#246); the three timeline ops are section 11;
+   `inboxPage` comes in its own change.
 
-## 10. Message timelines (issue #172, W2-rul batch B, PR 1)
+## 11. Message timelines (issue #172, W2-rul batch B, PR 1)
 
 Source: `rul-core/conversations/src/db/timeline.rs`; tests: `tests/db_timeline.rs`; v3 goldens:
 `rul-core/tests/fixtures/timeline_01..06` (generator `rul-core/tests/parity/src/timeline.rs`). Each op is one
@@ -260,6 +260,14 @@ What matches v3 (`get_*_timeline` + `collect_timeline_page` + the table reads of
   the account-name rule, broken `content_json` read as `{}`), attachments (MIME fallback by type,
   `width`/`height`/`durationSeconds` from `metadata_json`, no `localPath`), the reply target by id (a missing
   target keeps the placeholder), the send batch summary, mentions (`isAll`), `snapshotSequence`.
+
+**Reply size.** A page holds up to 100 messages and `textContent` / `content` have no size limit (e-mail
+bodies, long `content_json`), while a worker reply is capped at 1 MB (`WORKER_PROTOCOL.md`). A page whose JSON
+is larger fails with `-102` (reply too large); v3 has no cap. This is accepted for now because the ops are not
+wired into the host yet (see below). Before they are, #261 adds a byte budget per page (stop at about 700 KB and
+set `nextCursor` from the last row included) or a host retry with a smaller `limit`, with a large-body test.
+The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the pool's `READ_OPS`, so a long timeline read
+runs on a reader, not behind writes. Their query plan on a large database is measured in #261.
 
 NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_PARITY` and have no
 `RUL_HANDLERS` entry; the TSX host keeps answering them from the legacy core.

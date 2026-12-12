@@ -19,7 +19,7 @@
 //! * the WhatsApp sender resolution (`sender_jid`, LID to phone, name / avatar lookup);
 //! * the `invalid_utf8` error message of rows with broken UTF-8.
 //!
-//! See `docs/v4/rul-core-db.md` §10.
+//! See `docs/v4/rul-core-db.md` §11.
 
 use super::crm::{bi, bopt, bt_opt, one_json_row, prep_with};
 use super::*;
