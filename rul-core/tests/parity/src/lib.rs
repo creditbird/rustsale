@@ -13,6 +13,7 @@ pub mod db_schema;
 pub mod message_normalization;
 pub mod rul_backend;
 pub mod rul_schema;
+pub mod timeline;
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -131,6 +132,7 @@ pub fn generate_all_fixtures() -> Result<Vec<FixtureCase>, FixtureError> {
     fixtures.extend(crm_contacts::generate()?);
     fixtures.extend(db_schema::generate()?);
     fixtures.extend(crm_ops::generate()?);
+    fixtures.extend(timeline::generate()?);
 
     let mut seen = BTreeSet::new();
     for case in &fixtures {

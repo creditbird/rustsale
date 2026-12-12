@@ -414,7 +414,7 @@ pub(super) fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
 }
 
 /// Binds the string `s` as text, or NULL when `s < 0` (absent, see `opt_str`).
-fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
+pub(super) fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
     let some = f.gek(s, 0);
     f.if_else(
         some,
@@ -542,7 +542,7 @@ pub(super) fn define_paged(
 
 /// Steps a prepared, bound statement that answers one row with the whole result as JSON text in
 /// column 0; writes `{"ok":<text>}` and finalizes. No row or a step error writes the db error.
-fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
+pub(super) fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
     let rc = f.ffi_call(d.f_step, &[stmt])?;
     let bad = f.nek(rc, SQLITE_ROW);
     f.if_(bad, |f| {

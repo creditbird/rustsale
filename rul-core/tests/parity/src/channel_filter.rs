@@ -13,17 +13,12 @@ use serde_json::{json, Value};
 
 const SUITE: &str = "channel_filter";
 
-fn seed_multichannel_contact_db(conn: &Connection) -> Result<(), FixtureError> {
-    // Contact lead 101 with Vietnamese Unicode fields
-    conn.execute(
-        "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, about, address, has_zalo, zalo_reached, currency)
-         VALUES (101, 'Nguyễn Minh Quân', 'Công ty TNHH Ánh Dương', 'qualified', 25000000.0, '2026-09-01T09:00:00Z', 'Lan Anh', 'quan.nguyen@anhduong.vn', '0901234567', 'Khách hàng đa kênh', 'Quận 1, TP.HCM', 1, 1, 'VND')",
-        [],
-    )?;
+/// The multi-channel contact seed of cases 04..17 and 21 (also replayed by the `timeline`
+/// suite and the Rul timeline tests).
+pub(crate) const CONTACT_SEED_SQL: &str = "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, about, address, has_zalo, zalo_reached, currency)
+         VALUES (101, 'Nguyễn Minh Quân', 'Công ty TNHH Ánh Dương', 'qualified', 25000000.0, '2026-09-01T09:00:00Z', 'Lan Anh', 'quan.nguyen@anhduong.vn', '0901234567', 'Khách hàng đa kênh', 'Quận 1, TP.HCM', 1, 1, 'VND');
 
-    // Four channel accounts: Zalo, WhatsApp, Messenger, Email
-    conn.execute_batch(
-        "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at) VALUES
+         INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at) VALUES
             (1, 'zalo', 'zalo-acc-01', 'Zalo Bán Hàng', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
             (2, 'whatsapp', 'wa-acc-01', 'WhatsApp Hỗ Trợ', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
             (3, 'messenger', 'fb-page-01', 'Fanpage Ánh Dương', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),
@@ -65,11 +60,21 @@ fn seed_multichannel_contact_db(conn: &Connection) -> Result<(), FixtureError> {
          INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, remote_url, created_at) VALUES
             (501, 402, 'image', '', 'san-pham.jpg', 'https://cdn.example.test/wa/san-pham.jpg', '2026-09-01T11:00:00Z'),
             (502, 404, 'file', NULL, 'bao-gia-q3.pdf', 'https://cdn.example.test/email/bao-gia-q3.pdf', '2026-09-01T13:00:00Z'),
-            (503, 407, 'audio', '   ', 'voice-note.mp3', 'https://cdn.example.test/fb/voice-note.mp3', '2026-09-01T16:00:00Z');",
-    )?;
+            (503, 407, 'audio', '   ', 'voice-note.mp3', 'https://cdn.example.test/fb/voice-note.mp3', '2026-09-01T16:00:00Z');";
 
+fn seed_multichannel_contact_db(conn: &Connection) -> Result<(), FixtureError> {
+    conn.execute_batch(CONTACT_SEED_SQL)?;
     Ok(())
 }
+
+/// Case 21: two messages sharing one `occurred_at` across Zalo and WhatsApp.
+pub(crate) const TIE_SEED_SQL: &str = r#"INSERT INTO messages (
+                id, conversation_id, sender_identity_id, direction,
+                provider_message_id, content_type, text_content, content_json,
+                provider_timestamp, ingested_at, status
+             ) VALUES
+                (411, 301, 201, 'inbound', 'z-tie-411', 'text', 'Tin Zalo lúc 15:30:00.000Z', '{"text":"Tin Zalo lúc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:01.000Z', 'received'),
+                (412, 302, 202, 'inbound', 'wa-tie-412', 'text', 'Tin WhatsApp cùng mốc 15:30:00.000Z', '{"text":"Tin WhatsApp cùng mốc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:02.000Z', 'received');"#;
 
 fn timeline_summary(page: &TimelinePage) -> Value {
     let items: Vec<Value> = page
@@ -732,15 +737,7 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
         let (temp_db, conn) = TempCoreDb::new()?;
         seed_multichannel_contact_db(&conn)?;
         // Add two messages at the exact same occurred_at (2026-09-01T15:30:00.000Z) on Zalo & WhatsApp
-        conn.execute_batch(
-            r#"INSERT INTO messages (
-                id, conversation_id, sender_identity_id, direction,
-                provider_message_id, content_type, text_content, content_json,
-                provider_timestamp, ingested_at, status
-             ) VALUES
-                (411, 301, 201, 'inbound', 'z-tie-411', 'text', 'Tin Zalo lúc 15:30:00.000Z', '{"text":"Tin Zalo lúc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:01.000Z', 'received'),
-                (412, 302, 202, 'inbound', 'wa-tie-412', 'text', 'Tin WhatsApp cùng mốc 15:30:00.000Z', '{"text":"Tin WhatsApp cùng mốc 15:30:00.000Z"}', '2026-09-01T15:30:00.000Z', '2026-09-01T15:30:02.000Z', 'received');"#,
-        )?;
+        conn.execute_batch(TIE_SEED_SQL)?;
         let repo = ConversationRepository::new(temp_db.path().to_string());
         let channels = [Channel::Zalo, Channel::WhatsApp];
 

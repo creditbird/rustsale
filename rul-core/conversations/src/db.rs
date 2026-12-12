@@ -2299,6 +2299,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
     let mut conv_ops = conv::define(m, d)?;
     ops.append(&mut conv_ops);
+    // ---- RS-V4 #172 batch B (PR 1): message timelines ---------------------------------------------
+    let mut timeline_ops = timeline::define(m, d)?;
+    ops.append(&mut timeline_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2316,6 +2319,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 
 mod conv;
 mod crm;
+mod timeline;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {

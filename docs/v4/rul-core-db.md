@@ -229,3 +229,47 @@ Differences from v3, all deliberate:
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
 5. Batch B (not in this change): `markRead`, `timeline`, `contactTimeline`, `identityTimeline`, `inboxPage`,
    `deleteConversation` (needs the host to delete the spool files after the commit).
+
+## 10. Message timelines (issue #172, W2-rul batch B, PR 1)
+
+Source: `rul-core/conversations/src/db/timeline.rs`; tests: `tests/db_timeline.rs`; v3 goldens:
+`rul-core/tests/fixtures/timeline_01..06` (generator `rul-core/tests/parity/src/timeline.rs`). Each op is one
+SQL statement that answers the whole page as JSON. Requests carry `h` like every `db` op.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.timeline` | `conversationId`, `before?`, `limit?` | `{"ok":TimelinePage}` |
+| `conversationActions.identityTimeline` | `identityId`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the identity) |
+| `conversationActions.contactTimeline` | `leadId`, `channels?`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the lead, filtered by channel) |
+
+What matches v3 (`get_*_timeline` + `collect_timeline_page` + the table reads of `hydrate_messages`):
+
+* Order and paging: newest first by `COALESCE(provider_timestamp, ingested_at) DESC, id DESC`; `before` is
+  `{occurredAt, messageId}` (keyset, ties broken by id); `nextCursor` is the oldest row of a full page; the
+  items are returned oldest first.
+* `limit` like the native layer: absent, `null` or `<= 0` is 0, a fraction is truncated, then clamped to
+  `1..=100`.
+* `channels` absent, `null` or `[]` is the empty page with `snapshotSequence` 0; an unknown channel, a
+  non-array, a negative id or a malformed cursor is the invalid-request error (`-100`).
+* Rows v3 cannot read (unknown channel / direction / status, a `batch_index` outside `u32`) are skipped but
+  still count for the page size and the cursor.
+* Message fields of `map_conversation_message` (sender name rules from the raw payload and the identity,
+  the account-name rule, broken `content_json` read as `{}`), attachments (MIME fallback by type,
+  `width`/`height`/`durationSeconds` from `metadata_json`, no `localPath`), the reply target by id (a missing
+  target keeps the placeholder), the send batch summary, mentions (`isAll`), `snapshotSequence`.
+
+NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_PARITY` and have no
+`RUL_HANDLERS` entry; the TSX host keeps answering them from the legacy core.
+
+1. Reaction groups: items carry no `reactions` key (the goldens have them, sorted by icon because v3 groups
+   in a `HashMap`).
+2. Per-message `actions` (account capabilities, connection state, recall window on the wall clock): no
+   `actions` key. The goldens only use August 2026 messages, so the recall window is closed whatever the
+   clock.
+3. The quote parsed from `raw_payload_json` when a message has no `reply_to_message_id`.
+4. The sticker rewrite (`contentType = "sticker"`, sticker URL as attachment).
+5. The WhatsApp sender resolution (`sender_jid`, LID to phone, name / avatar lookup).
+6. The `invalid_utf8` error message for rows with broken UTF-8.
+
+`tests/db_timeline.rs` removes exactly these parts from both sides before comparing, and also replays the
+original `channel_filter_04..17` and `21` summaries.
