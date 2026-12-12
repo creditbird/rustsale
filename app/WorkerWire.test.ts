@@ -252,6 +252,22 @@ test("a link writer that answers 'identity 0 not found' proves the op is there; 
   expect(backendFor("ConversationActions.relinkLead")).toBe("legacy");
 });
 
+test("only the expected 'identity 0 not found' proves the link op is there; any other error keeps the links on the native core", async () => {
+  for (const message of ["database is locked", "no such table: channel_identities", "lead 0 not found", "identity 5 not found"]) {
+    await fresh();
+    const core = fakeCore((op) => {
+      if (op === "conversationActions.linkIdentity") throw new WorkerError("APP_ERROR", message, true);
+      return true;
+    });
+    const wired = await connectWorker({ start: async () => core.core });
+    for (const key of CONV_LINK_KEYS) expect(wired.keys).not.toContain(key);
+    expect(wired.notes.join(" ")).toContain(`Conversation links left on the native core: conversationActions.linkIdentity: APP_ERROR ${message}`);
+    expect(backendFor("ConversationActions.linkIdentity")).toBe("legacy");
+    // The other groups are probed on their own and stay on the worker.
+    for (const key of [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS]) expect(wired.keys).toContain(key);
+  }
+});
+
 test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
   await fresh();
   const { core } = fakeCore();

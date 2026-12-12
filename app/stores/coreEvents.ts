@@ -2,7 +2,7 @@
  * RS-V4 P2 W2-tsx (#173): the events the TSX host emits itself, next to the core's own.
  *
  * The native core publishes `conversation-invalidated` from its service layer and `Host.onEvent` delivers it. The
- * worker has no event bus (`docs/v4/rul-core-db.md` §7: its link writers return the conversation id), so after a
+ * worker has no event bus (`docs/v4/rul-core-db.md` §9: its link writers return the conversation id), so after a
  * worker op the host emits the same event here. A screen subscribes to both sources with the same handler,
  * so a screen cannot tell which core did the write.
  *

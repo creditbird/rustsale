@@ -2,7 +2,7 @@
  * RS-V4 P2 W2-tsx (#173): the TSX side of the conversation links, pins and direct-chat accounts on worker ops.
  *
  * The screens call `ConversationActions.*` and `Conversations.*` through `coreBridge.ts`. This file answers the
- * batch A commands of W2-rul (#172, `docs/v4/rul-core-db.md` §7) with the same pattern as `crmWorker.ts` (W1): the
+ * batch A commands of W2-rul (#172, `docs/v4/rul-core-db.md` §9) with the same pattern as `crmWorker.ts` (W1): the
  * legacy positional arguments and answers, and a `CrmWorker` injected, so it tests without a core or a worker.
  *
  * Events: v3 publishes `conversation-invalidated` from its service layer. The worker has no event bus, so its four
@@ -72,8 +72,9 @@ export function convHandlers(
   return {
     "ConversationActions.linkIdentity": async ([req]) => {
       const { identityId, leadId } = asObject(req);
-      const conversationId = conversationIdOf(await call("conversationActions.linkIdentity", { identityId, leadId }));
-      if (conversationId > 0) linked(conversationId, typeof leadId === "number" ? leadId : null);
+      const reply = await call("conversationActions.linkIdentity", { identityId, leadId });
+      // v3 `link_identity` publishes even when no conversation was touched (id 0); the other three writers do not.
+      if (typeof reply === "number" && Number.isInteger(reply) && reply >= 0) linked(reply, typeof leadId === "number" ? leadId : null);
       return null;
     },
     "ConversationActions.unlinkIdentity": async ([req]) => {

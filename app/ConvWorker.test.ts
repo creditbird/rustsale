@@ -53,12 +53,31 @@ test("relinkLead emits for the source lead and, when it differs, for the target 
   expect(rec.events).toEqual([[5, 1], [5, 2], [5, 3]]);
 });
 
-test("no event when the worker touched no conversation (id 0), when it failed, or when it answered something odd", async () => {
+test("unlinkIdentity, unlinkLead and relinkLead emit nothing when the worker touched no conversation (id 0), failed, or answered something odd", async () => {
   const rec = recorder();
+  const keys: [string, unknown][] = [
+    ["ConversationActions.unlinkIdentity", { identityId: 1 }],
+    ["ConversationActions.unlinkLead", { leadId: 1 }],
+    ["ConversationActions.relinkLead", { sourceLeadId: 1, targetLeadId: 2 }],
+  ];
   for (const answer of [0, -1, null, "7", 1.5]) {
     const { worker } = fake(() => answer);
-    await convHandlers(worker, rec.linked)["ConversationActions.unlinkLead"]?.([{ leadId: 1 }]);
+    const h = convHandlers(worker, rec.linked);
+    for (const [key, req] of keys) await h[key]?.([req]);
   }
+  expect(rec.events).toEqual([]);
+});
+
+test("linkIdentity emits for id 0 like v3 (it publishes unconditionally), but not for a failure or an odd answer", async () => {
+  const rec = recorder();
+  const { worker } = fake(() => 0);
+  expect(await convHandlers(worker, rec.linked)["ConversationActions.linkIdentity"]?.([{ identityId: 4, leadId: 9 }])).toBeNull();
+  expect(rec.events).toEqual([[0, 9]]);
+  for (const answer of [-1, null, "7", 1.5]) {
+    const odd = fake(() => answer);
+    await convHandlers(odd.worker, rec.linked)["ConversationActions.linkIdentity"]?.([{ identityId: 4, leadId: 9 }]);
+  }
+  expect(rec.events).toEqual([[0, 9]]);
   const failing = fake(() => { throw new WorkerError("APP_ERROR", "identity 1 not found", true); });
   let thrown: unknown = null;
   try {
@@ -67,7 +86,7 @@ test("no event when the worker touched no conversation (id 0), when it failed, o
     thrown = e;
   }
   expect(thrown instanceof WorkerError).toBe(true);
-  expect(rec.events).toEqual([]);
+  expect(rec.events).toEqual([[0, 9]]);
 });
 
 test("pins keep the legacy shapes: pin answers the row, unpin answers null, the list is asked per conversation", async () => {
