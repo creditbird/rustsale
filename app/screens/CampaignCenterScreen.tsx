@@ -1,5 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Campaigns, Leads, Templates } from "rustsale/native";
+import { Campaigns, Leads } from "rustsale/native";
+import { Templates } from "../stores/coreBridge";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
