@@ -2462,6 +2462,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
     let mut more = crm::define(m, d)?;
     ops.append(&mut more);
+    // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
+    let mut conv_ops = conv::define(m, d)?;
+    ops.append(&mut conv_ops);
     // ---- RS-V4 #174 (W3-rul): conversation quick templates ---------------------------------------
     let mut quick_ops = quick::define(m, d)?;
     ops.append(&mut quick_ops);
@@ -2480,6 +2483,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     Ok(ops)
 }
 
+mod conv;
 mod crm;
 mod quick;
 

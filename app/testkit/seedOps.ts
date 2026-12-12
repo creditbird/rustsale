@@ -56,6 +56,7 @@ export function seededPool(options: PoolOptions = {}): { pool: WorkerPool; state
   const pool = new WorkerPool({
     readers: 1,
     timeoutMs: 5000,
+    platform: "linux", // the children are fakes: any OS starts them without a packaged worker
     ...options,
     spawn: fakeSpawn(() => {
       const worker = new FakeWorker(seedOps(state));
