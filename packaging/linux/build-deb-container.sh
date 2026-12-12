@@ -40,12 +40,18 @@ if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
   install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
 fi
+# The engine sidecar (RS-V4 #182), when RUSTSALE_ENGINE points at a built rustsale-engine: copied next to the runner.
+mkdir -p "$WORK/engine"
+if [[ -n "${RUSTSALE_ENGINE:-}" ]]; then
+  [[ -x "$RUSTSALE_ENGINE" ]] || { echo "RUSTSALE_ENGINE=$RUSTSALE_ENGINE is not an executable file" >&2; exit 1; }
+  install -m 0755 "$RUSTSALE_ENGINE" "$WORK/engine/rustsale-engine"
+fi
 mkdir -p "$WORK/sidecar"
 "$HERE/build-sidecar.sh" "$WORK/sidecar"
 VOL="rustsale-deb-cache-$TAG"
 "$CTR" volume exists "$VOL" 2>/dev/null || "$CTR" volume create "$VOL" >/dev/null
 
-"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
+"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
   -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup \
   -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
@@ -54,6 +60,7 @@ VOL="rustsale-deb-cache-$TAG"
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
+    if [ -f /engine/rustsale-engine ]; then install -m 0755 /engine/rustsale-engine "$APP_DIR/rustsale-engine"; fi
     packaging/linux/build-deb.sh "$APP_DIR" /out
     chmod -R a+rX /out'
 echo "done: $OUT"

@@ -118,6 +118,13 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
+      - name: Build the engine sidecar (stub until crates/rustsale-engine exists), RS-V4 #182
+        run: |
+          set -euo pipefail
+          dir="$(scripts/v4/package-engine.sh "$RUNNER_TEMP/engine" 2>"$RUNNER_TEMP/engine-build.log")"
+          cat "$RUNNER_TEMP/engine-build.log" | tail -n 3 | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/v4/verify-engine.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "RUSTSALE_ENGINE=$dir/linux-x86_64/rustsale-engine" >> "$GITHUB_ENV"
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -173,6 +180,9 @@ jobs:
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            test -x /opt/rustsale-v4/rustsale-engine
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
+            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
             cd /
             start /usr/bin/rustsale-v4
             xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
