@@ -239,3 +239,212 @@ fn outreach_wrong_typed_requests_are_rejected_before_any_write() -> Res<()> {
     assert_eq!(e.scalar("SELECT COUNT(*) FROM outreach_templates")?, 0);
     Ok(())
 }
+
+/// A WhatsApp campaign row; returns its id.
+fn seed_campaign(e: &Env, name: &str, status: &str, accounts: &str, quiet: i64) -> Res<i64> {
+    e.sql(&format!(
+        "INSERT INTO whatsapp_outreach_campaigns \
+         (name, status, assigned_account_ids_json, quiet_hours_enabled, created_at, updated_at) \
+         VALUES ('{name}', '{status}', '{accounts}', {quiet}, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    ))?;
+    e.scalar("SELECT MAX(id) FROM whatsapp_outreach_campaigns")
+}
+
+/// A recipient row of campaign `cid`.
+fn seed_recipient(e: &Env, cid: i64, phone: &str, status: &str) -> Res<()> {
+    e.sql(&format!(
+        "INSERT INTO whatsapp_campaign_recipients \
+         (campaign_id, recipient_phone_raw, recipient_phone_e164, recipient_jid, status, created_at, updated_at) \
+         VALUES ({cid}, '{phone}', '+{phone}', '{phone}@s.whatsapp.net', '{status}', \
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    ))
+}
+
+fn status_of(e: &Env, cid: i64) -> Res<String> {
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":cid}))?;
+    Ok(r["ok"]["status"].as_str().ok_or("status")?.to_owned())
+}
+
+#[test]
+fn whatsapp_campaign_reads_have_the_v3_shape() -> Res<()> {
+    let e = env("wa-read")?;
+    let a = seed_campaign(&e, "A", "draft", "[11,12]", 1)?;
+    let b = seed_campaign(&e, "B", "paused", "[1,\"x\"]", 0)?;
+
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":a}))?;
+    let c = &r["ok"];
+    assert_eq!(c["id"], json!(a));
+    assert_eq!(c["name"], json!("A"));
+    assert_eq!(c["template_id"], Value::Null);
+    assert_eq!(c["assigned_account_ids"], json!([11, 12]));
+    assert_eq!(c["quiet_hours_enabled"], json!(true));
+    assert_eq!(c["rate_limit_min_delay_secs"], json!(8));
+    assert_eq!(c["quiet_hours_start"], json!("22:00"));
+    assert_eq!(c["timezone"], json!("Asia/Ho_Chi_Minh"));
+    assert_eq!(c["started_at"], Value::Null);
+
+    // v3 reads a malformed account list as empty.
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":b}))?;
+    assert_eq!(r["ok"]["assigned_account_ids"], json!([]));
+    assert_eq!(r["ok"]["quiet_hours_enabled"], json!(false));
+
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":9999}))?;
+    assert_eq!(err_of(&r), "Query returned no rows");
+
+    let ids: Vec<i64> = e
+        .rows("campaigns.whatsappCampaigns", json!({}))?
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert_eq!(ids, vec![b, a]);
+    let page = e.rows("campaigns.whatsappCampaigns", json!({"limit":1,"offset":1}))?;
+    assert_eq!(page.first().ok_or("page")?["id"], json!(a));
+    Ok(())
+}
+
+#[test]
+fn whatsapp_recipients_page_by_campaign() -> Res<()> {
+    let e = env("wa-recipients")?;
+    let a = seed_campaign(&e, "A", "draft", "[1]", 1)?;
+    let b = seed_campaign(&e, "B", "draft", "[1]", 1)?;
+    for p in ["8401", "8402", "8403"] {
+        seed_recipient(&e, a, p, "pending")?;
+    }
+    seed_recipient(&e, b, "8409", "sent")?;
+
+    let rows = e.rows(
+        "campaigns.whatsappCampaignRecipients",
+        json!({"campaign_id":a}),
+    )?;
+    let phones: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| r["recipient_phone_raw"].as_str())
+        .collect();
+    assert_eq!(phones, vec!["8401", "8402", "8403"]);
+    let first = rows.first().ok_or("first")?;
+    assert_eq!(first["campaign_id"], json!(a));
+    assert_eq!(first["recipient_phone_e164"], json!("+8401"));
+    assert_eq!(first["recipient_jid"], json!("8401@s.whatsapp.net"));
+    assert_eq!(first["status"], json!("pending"));
+    assert_eq!(first["lead_id"], Value::Null);
+    assert_eq!(first["attempt_count"], json!(0));
+
+    let page = e.rows(
+        "campaigns.whatsappCampaignRecipients",
+        json!({"campaign_id":a,"limit":1,"offset":2}),
+    )?;
+    assert_eq!(page.len(), 1);
+    assert_eq!(
+        page.first().ok_or("page")?["recipient_phone_raw"],
+        json!("8403")
+    );
+    let none = e.rows(
+        "campaigns.whatsappCampaignRecipients",
+        json!({"campaign_id":a,"limit":0}),
+    )?;
+    assert!(none.is_empty());
+    let other = e.rows(
+        "campaigns.whatsappCampaignRecipients",
+        json!({"campaign_id":b}),
+    )?;
+    assert_eq!(other.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn whatsapp_pause_resume_cancel_follow_v3() -> Res<()> {
+    let e = env("wa-state")?;
+    let draft = seed_campaign(&e, "D", "draft", "[1]", 1)?;
+    let done = seed_campaign(&e, "C", "completed", "[1]", 1)?;
+    let empty = seed_campaign(&e, "E", "paused", "[]", 1)?;
+    let zero = seed_campaign(&e, "Z", "paused", "[1,0]", 1)?;
+
+    // pause: draft -> paused; a completed campaign is untouched; a missing one is not an error.
+    assert_eq!(
+        e.call(json!({"op":"campaigns.pauseWhatsappCampaign","id":draft}))?,
+        json!({"ok":true})
+    );
+    assert_eq!(status_of(&e, draft)?, "paused");
+    e.call(json!({"op":"campaigns.pauseWhatsappCampaign","id":done}))?;
+    assert_eq!(status_of(&e, done)?, "completed");
+    assert_eq!(
+        e.call(json!({"op":"campaigns.pauseWhatsappCampaign","id":9999}))?,
+        json!({"ok":true})
+    );
+
+    // resume: paused -> queued; no valid account or a missing campaign is the v3 text.
+    assert_eq!(
+        e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":draft}))?,
+        json!({"ok":true})
+    );
+    assert_eq!(status_of(&e, draft)?, "queued");
+    for id in [empty, zero] {
+        let r = e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":id}))?;
+        assert_eq!(
+            err_of(&r),
+            "Invalid campaign: at least one valid WhatsApp account is required to start the campaign"
+        );
+        assert_eq!(status_of(&e, id)?, "paused");
+    }
+    let r = e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":9999}))?;
+    assert_eq!(err_of(&r), "Query returned no rows");
+    // A completed campaign passes the check but is not moved.
+    e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":done}))?;
+    assert_eq!(status_of(&e, done)?, "completed");
+
+    // cancel: pending recipients are skipped, the others stay, counters are refreshed.
+    let c = seed_campaign(&e, "X", "running", "[1]", 1)?;
+    seed_recipient(&e, c, "8501", "sent")?;
+    seed_recipient(&e, c, "8502", "pending")?;
+    seed_recipient(&e, c, "8503", "pending")?;
+    seed_recipient(&e, c, "8504", "failed")?;
+    assert_eq!(
+        e.call(json!({"op":"campaigns.cancelWhatsappCampaign","id":c}))?,
+        json!({"ok":true})
+    );
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":c}))?;
+    let v = &r["ok"];
+    assert_eq!(v["status"], json!("cancelled"));
+    assert_eq!(v["total_recipients"], json!(4));
+    assert_eq!(v["sent_count"], json!(1));
+    assert_eq!(v["failed_count"], json!(1));
+    assert_eq!(v["skipped_count"], json!(2));
+    let rows = e.rows(
+        "campaigns.whatsappCampaignRecipients",
+        json!({"campaign_id":c}),
+    )?;
+    let reasons: Vec<Value> = rows.iter().map(|r| r["skip_reason"].clone()).collect();
+    assert_eq!(
+        reasons,
+        vec![
+            Value::Null,
+            json!("campaign_cancelled"),
+            json!("campaign_cancelled"),
+            Value::Null
+        ]
+    );
+    assert_eq!(
+        e.call(json!({"op":"campaigns.cancelWhatsappCampaign","id":9999}))?,
+        json!({"ok":true})
+    );
+    Ok(())
+}
+
+#[test]
+fn whatsapp_wrong_typed_requests_are_rejected() -> Res<()> {
+    let e = env("wa-bad")?;
+    let c = seed_campaign(&e, "A", "draft", "[1]", 1)?;
+    for req in [
+        json!({"op":"campaigns.whatsappCampaign","id":"1"}),
+        json!({"op":"campaigns.pauseWhatsappCampaign","id":"1"}),
+        json!({"op":"campaigns.resumeWhatsappCampaign"}),
+        json!({"op":"campaigns.cancelWhatsappCampaign","id":null}),
+        json!({"op":"campaigns.whatsappCampaignRecipients"}),
+        json!({"op":"campaigns.whatsappCampaignRecipients","campaign_id":c,"limit":"5"}),
+        json!({"op":"campaigns.whatsappCampaigns","offset":-1}),
+    ] {
+        assert_eq!(e.raw(req.clone())?, Call::AppError(-100), "{req}");
+    }
+    assert_eq!(status_of(&e, c)?, "draft");
+    Ok(())
+}

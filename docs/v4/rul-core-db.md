@@ -260,6 +260,22 @@ Batch 1: Zalo outreach templates (`outreach_templates`), built from the same gen
 
 The v3 list has no `ORDER BY`; Rul orders by `id` so pages are stable.
 
+Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns`,
+`whatsapp_campaign_recipients`), from v3 `conversation::whatsapp::campaign`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Query returned no rows` |
+| `campaigns.whatsappCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first |
+| `campaigns.whatsappCampaignRecipients` (read) | `campaign_id`, `limit?`, `offset?` | recipients by `id` (default 100, at most 1000) |
+| `campaigns.pauseWhatsappCampaign` | `id` | `true`; only `running`/`queued`/`draft` change, a missing id is still `true` (as v3) |
+| `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Query returned no rows`; no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
+| `campaigns.cancelWhatsappCampaign` | `id` | `true`; status `cancelled`, `pending` recipients `skipped` (`campaign_cancelled`), counters refreshed |
+
+`assigned_account_ids` is a JSON array (v3 reads a malformed list as `[]`), `quiet_hours_enabled` a
+boolean. Timestamps written by these ops are `YYYY-MM-DDTHH:MM:SS.mmm+00:00` (v3 `chrono` RFC 3339
+has nanoseconds). `start_whatsapp_campaign` starts the network worker and stays out of Rul.
+
 
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
 
