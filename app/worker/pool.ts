@@ -88,6 +88,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "campaigns.whatsappCampaign",
   "campaigns.whatsappCampaigns",
   "campaigns.whatsappCampaignRecipients",
+  "campaigns.unifiedCampaigns",
+  "campaigns.unifiedCampaignSteps",
 ]);
 
 export function laneOf(op: string): Lane {
