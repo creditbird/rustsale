@@ -14,6 +14,7 @@
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
+import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
@@ -64,7 +65,7 @@ export const BATCH_KEYS: readonly string[] = ["Leads.byIds", "Deals.page"];
 export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
 
 /** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
-export { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
+export { CAMPAIGN_KEYS, CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
 
 /** Answered by the quick-template ops of W3-rul (#174); its own group (`quickWorker.ts`), probed by the list read. */
 export { QUICK_KEYS };
@@ -212,16 +213,18 @@ async function connect(deps: WireDeps): Promise<Wired> {
     [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
     // W3 (#175): the list read changes nothing; `limit: 1` keeps the probe reply small.
     [QUICK_KEYS, "Quick templates", "conversationActions.quickTemplates", { limit: 1 }, null],
+    // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
+    [TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null],
+    // W4-tsx-b (#178): a read that changes nothing proves the `campaigns.*` group is in the binary.
+    [CAMPAIGN_KEYS, "Campaigns", "campaigns.unifiedCampaigns", { limit: 1 }, null],
   ];
-  // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
-  convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
     else notes.push(`${label} left on the native core: ${note}`);
   }
   const worker = dbWorker(core.pool, core.db.h);
-  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker) }, keys);
+  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker), ...campaignHandlers(worker) }, keys);
   registerRulPort(portOver(handlers));
   routeToPort(keys);
   return { keys, notes };
