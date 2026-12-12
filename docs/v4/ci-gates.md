@@ -94,6 +94,7 @@ Rules that hold at every stage:
 
 - The v3 gates (`nsh-v3-gates.yml` with `core`, `native`, `nsh`) keep running on `master` and `feat/nsh-v3*`; v3 is the shipping product until cutover.
 - A sidecar is built in its own job and cached on its own key; it never moves back into the app job (plan decision D1).
-- Heavy checks on demand go through `heavy-check.yml`, not by dispatching `nsh-v3-gates.yml` on a v4 branch.
+- Heavy checks on demand go through `heavy-check.yml`, not by dispatching `nsh-v3-gates.yml` on a v4 branch. `heavy-check.yml` also runs `qa-full` on every push to `v4/main` that touches Rust inputs (`crates/`, `rul-core/`, `native/`, `Cargo.*`, `vendor/`), so main regressions are caught on main. No nightly cron yet: schedules only run from the default branch (`master`).
+- `rls-regen.yml` dispatches `nsh-v4-core.yml` and `nsh-v4-app-no-rust.yml` on the branch after pushing, because a `GITHUB_TOKEN` push triggers no PR events. Runs started by hand (`workflow_dispatch`) do not appear in the PR's checks tab; rls-regen mirrors their result as commit statuses on the tip SHA, which the PR does show.
 
 Blockers of #190 are listed on the issue itself; the conditions are §3.2 of [`phase2-tsx-migration-plan.md`](phase2-tsx-migration-plan.md).

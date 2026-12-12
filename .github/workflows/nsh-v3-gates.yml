@@ -17,6 +17,10 @@ on:
         description: 'Branch, tag or sha to test (run the workflow from a ref that has this file, e.g. --ref chore/nsh-v3-ci-gates)'
         required: false
         default: ''
+      only_nsh:
+        description: 'Run only the nsh job (app/ + native/ TSX tests). Used by nsh-v4-main-push.yml for pushes to v4/main'
+        type: boolean
+        default: false
   push:
     branches: ['master', 'feat/nsh-v3*', 'chore/nsh-v3-ci-gates']
   pull_request:
@@ -188,7 +192,7 @@ jobs:
   core:
     name: core (fmt, clippy, test)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true' && !inputs.only_nsh
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -236,7 +240,7 @@ jobs:
   native:
     name: native (clippy, test)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true' && !inputs.only_nsh
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -437,7 +441,7 @@ jobs:
   buildcfg:
     name: build config (bun tests, fail on secret key)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && !inputs.only_nsh
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -464,7 +468,7 @@ jobs:
   sidecar:
     name: sidecar (build, portable gate, package gate)
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && !inputs.only_nsh
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -489,7 +493,7 @@ jobs:
   worker:
     name: worker conformance
     needs: [changes]
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.rust == 'true' && !inputs.only_nsh
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

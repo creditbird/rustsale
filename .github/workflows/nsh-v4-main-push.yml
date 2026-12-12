@@ -1,0 +1,52 @@
+name: NSH v4 main push (app TSX tests)
+
+# RS-V4 #255 follow-up: nsh-v3-gates.yml is guarded off v4 refs, so a push to v4/main no longer ran the app/ TSX tests
+# (they live in its `nsh` job while app/nsh.json still has "rust"; they move into nsh-v4-app-no-rust.yml with #190).
+# This workflow starts that job alone (`only_nsh=true`) on the pushed commit and waits for it, so the push shows red/green here.
+# Runs on GitHub runners only. SECURITY: the only input used is the pushed ref name of this repo; the token can start
+# workflows (actions: write) and nothing else.
+on:
+  push:
+    branches: ['v4/main']
+    paths:
+      - 'app/**'
+      - 'rul-core/**'
+      - 'native/**'
+      - '.github/workflows/nsh-v4-main-push.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsh-v4-main-push-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  nsh-tsx:
+    name: app TSX tests (nsh job of nsh-v3-gates, only_nsh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REF: ${{ github.ref_name }}
+    steps:
+      - name: Start the nsh job and wait for it
+        run: |
+          set -euo pipefail
+          start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run nsh-v3-gates.yml --ref "$REF" -f only_nsh=true
+          id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            id="$(gh run list --workflow nsh-v3-gates.yml --branch "$REF" --event workflow_dispatch --limit 5 \
+                  --json databaseId,createdAt | jq -r --arg s "$start" '[.[]|select(.createdAt>=$s)]|sort_by(.createdAt)|last|.databaseId // empty')"
+            [ -n "$id" ] && break
+          done
+          [ -n "$id" ] || { echo "::error::dispatched run not found"; exit 1; }
+          echo "nsh-v3-gates run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" --exit-status --interval 60 >/dev/null
