@@ -289,7 +289,7 @@ fn whatsapp_campaign_reads_have_the_v3_shape() -> Res<()> {
     assert_eq!(r["ok"]["quiet_hours_enabled"], json!(false));
 
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":9999}))?;
-    assert_eq!(err_of(&r), "Query returned no rows");
+    assert_eq!(err_of(&r), "Database query error: Query returned no rows");
 
     let ids: Vec<i64> = e
         .rows("campaigns.whatsappCampaigns", json!({}))?
@@ -387,7 +387,7 @@ fn whatsapp_pause_resume_cancel_follow_v3() -> Res<()> {
         assert_eq!(status_of(&e, id)?, "paused");
     }
     let r = e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":9999}))?;
-    assert_eq!(err_of(&r), "Query returned no rows");
+    assert_eq!(err_of(&r), "Database query error: Query returned no rows");
     // A completed campaign passes the check but is not moved.
     e.call(json!({"op":"campaigns.resumeWhatsappCampaign","id":done}))?;
     assert_eq!(status_of(&e, done)?, "completed");

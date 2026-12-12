@@ -265,11 +265,11 @@ Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns
 
 | Op | Request | Reply |
 |----|---------|-------|
-| `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Query returned no rows` |
+| `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Database query error: Query returned no rows` (the `leads.get` text) |
 | `campaigns.whatsappCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first |
 | `campaigns.whatsappCampaignRecipients` (read) | `campaign_id`, `limit?`, `offset?` | recipients by `id` (default 100, at most 1000) |
 | `campaigns.pauseWhatsappCampaign` | `id` | `true`; only `running`/`queued`/`draft` change, a missing id is still `true` (as v3) |
-| `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Query returned no rows`; no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
+| `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Database query error: Query returned no rows` (the `leads.get` text); no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
 | `campaigns.cancelWhatsappCampaign` | `id` | `true`; status `cancelled`, `pending` recipients `skipped` (`campaign_cancelled`), counters refreshed |
 
 `assigned_account_ids` is a JSON array (v3 reads a malformed list as `[]`), `quiet_hours_enabled` a
