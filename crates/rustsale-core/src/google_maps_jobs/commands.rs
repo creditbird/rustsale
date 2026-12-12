@@ -585,6 +585,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::sync::Notify;
 
+    /// Failure watchdog for events the tests wait on. Each wait returns the
+    /// moment its event fires, so this only bounds a run that is already broken.
+    /// One second was too tight when the whole `rustsale-core` suite runs in
+    /// parallel and every repository call opens its own SQLite connection.
+    const EVENT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
     struct FakeProcessor {
         block: bool,
         executed_units: Mutex<Vec<String>>,
@@ -631,6 +637,9 @@ mod tests {
         }
 
         async fn shutdown(&self) -> Result<(), ScrapeJobError> {
+            // Keep `notify_waiters`: `notify_one` would leave a stray permit after a
+            // pause, so the next resume would finish its unit at once and make
+            // `cancel_job` in `pause_resume_cancel` fail (QA probe on #210).
             self.release.notify_waiters();
             Ok(())
         }
@@ -789,9 +798,9 @@ mod tests {
         harness.service.cancel_job(&first.id).await.unwrap();
         harness
             .runner
-            .wait_for_idle(std::time::Duration::from_secs(1))
+            .wait_for_idle(EVENT_DEADLINE)
             .await
-            .unwrap();
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -812,9 +821,9 @@ mod tests {
         assert_eq!(cancelled.status, ScrapeJobStatus::Cancelled);
         harness
             .runner
-            .wait_for_idle(std::time::Duration::from_secs(1))
+            .wait_for_idle(EVENT_DEADLINE)
             .await
-            .unwrap();
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -831,7 +840,7 @@ mod tests {
             .await
             .unwrap();
         harness.service.resume_job(&active.id).await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        tokio::time::timeout(EVENT_DEADLINE, async {
             loop {
                 if !harness.processor.executed_units.lock().unwrap().is_empty() {
                     break;
@@ -914,9 +923,9 @@ mod tests {
         harness.service.cancel_job(&active.id).await.unwrap();
         harness
             .runner
-            .wait_for_idle(std::time::Duration::from_secs(1))
+            .wait_for_idle(EVENT_DEADLINE)
             .await
-            .unwrap();
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -958,9 +967,9 @@ mod tests {
         harness.service.resume_job(&job.id).await.unwrap();
         harness
             .runner
-            .wait_for_idle(std::time::Duration::from_secs(1))
+            .wait_for_idle(EVENT_DEADLINE)
             .await
-            .unwrap();
+            .expect("the runner never went idle");
 
         assert!(harness
             .processor
