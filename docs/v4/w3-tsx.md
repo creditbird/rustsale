@@ -24,9 +24,16 @@ Five commands, answered by `app/stores/quickWorker.ts` when the worker has the o
 
 ## Paging
 
-The list reply is capped at 1 MB (`WORKER_PROTOCOL.md` §1) and 500 active templates of 4,000 characters are about 2 MB. With no
-`limit`/`offset` the handler reads pages of `QUICK_PAGE` (100) rows until a short page (at most 100 pages) and joins them. A
-caller that passes `limit` or `offset` gets exactly that one page.
+The list reply is capped at 1 MB (`WORKER_PROTOCOL.md` §1) and the template limits are in characters (body 4,000, title 100), so a
+Vietnamese row is up to ~12 KB in UTF-8 (~16.6 KB with 4-byte characters). QA repro (#267 B1): 120 templates of 4,000 `ệ` made a
+100-row page answer `-102`.
+
+- With no positive `limit`, the handler reads pages of `QUICK_PAGE` (40, about 660 KB worst case) until a short page and joins them.
+  It stops with an error (not a truncated list) after `QUICK_MAX_PAGES` (250 pages, 10,000 rows).
+- A page answered with `-102` (or the client's `REPLY_TOO_LARGE`) is halved and read again, down to one row; a single row that
+  still does not fit fails with the worker's error.
+- A caller's positive `limit` gets exactly that page (halved on `-102` too). `limit` 0 or absent means all rows from `offset`.
+  `offset` is never sent without a `limit`, because the worker reads an absent or zero `limit` as every row.
 
 ## `searchQuery` is refused
 

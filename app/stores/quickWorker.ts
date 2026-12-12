@@ -11,17 +11,22 @@
  * Errors keep the v3 texts (`Template not found`, `Shortcut already in use by another template`, ...), which the
  * worker's `{err}` replies already carry.
  *
- * The list is paged: a reply is capped at 1 MB (`WORKER_PROTOCOL.md` §1) and 500 active templates of 4,000 characters
- * are about 2 MB, so the handler reads pages of `PAGE` rows and joins them. A caller that passes `limit` or `offset`
- * gets exactly that one page. `searchQuery` (a v3 field no screen sends; the pickers rank in TSX with
- * `rankQuickTemplates`) has no worker op and is refused instead of being dropped silently.
+ * The list is paged: a reply is capped at 1 MB (`WORKER_PROTOCOL.md` §1) and the template limits are in characters (body 4,000,
+ * title 100), so a Vietnamese row is up to ~12 KB in UTF-8 (a 4-byte character: ~16.6 KB). The handler reads pages of
+ * `QUICK_PAGE` (40) rows, about 660 KB in the worst case. If a page still answers `-102` (reply too large) it is halved
+ * and read again, down to one row, so one oversized page never fails the whole list. Alice's repro for the old 100-row
+ * page: 120 templates of 4,000 `ệ` gave `-102`. A caller that passes a positive `limit` gets that one page (also halved on
+ * `-102`); `limit` 0 or absent means "all rows from `offset`", and `offset` is never sent without a `limit`, because the worker
+ * reads an absent or zero `limit` as every row. `searchQuery` (a v3 field no screen sends; the pickers rank in TSX with
+ * `rankQuickTemplates`) has no worker op and is refused instead of being dropped silently. A list that does not end
+ * within `MAX_PAGES` throws instead of coming back truncated.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 
-/** Rows per page when the handler reads the whole list. 100 templates stay far below the 1 MB reply cap in practice. */
-export const QUICK_PAGE = 100;
+/** Rows per page when the handler reads the whole list: 40 rows of 4,000 four-byte characters stay under the 1 MB reply cap. */
+export const QUICK_PAGE = 40;
 /** Pages the handler reads at most (10,000 rows); a worker that never answers a short page cannot loop forever. */
-const MAX_PAGES = 100;
+export const QUICK_MAX_PAGES = 250;
 
 /** The five commands; the probe in `workerWire.ts` decides whether they are routed. */
 export const QUICK_KEYS: readonly string[] = [
@@ -55,6 +60,12 @@ function nonNegativeInt(v: unknown): number | undefined {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
 }
 
+/** A worker answer of `-102` (or the client's own `REPLY_TOO_LARGE`): the page did not fit in one reply. */
+function replyTooLarge(e: unknown): boolean {
+  const code = e !== null && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
+  return code === -102 || code === "REPLY_TOO_LARGE";
+}
+
 export function quickHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
   return {
@@ -64,16 +75,30 @@ export function quickHandlers(worker: CrmWorker): Readonly<Record<string, CrmHan
         throw new Error("quickTemplates: searchQuery has no worker op; rank the list with rankQuickTemplates");
       }
       const base = { includeInactive: optBool(includeInactive), category: optString(category) };
-      const onePage = nonNegativeInt(limit) !== undefined || nonNegativeInt(offset) !== undefined;
-      if (onePage) return call("conversationActions.quickTemplates", { ...base, limit: nonNegativeInt(limit), offset: nonNegativeInt(offset) });
+      /** `limit` rows from `offset`; a too-large reply halves the page. A short answer means the list ended. */
+      const readPage = async (offset: number, size: number): Promise<unknown[]> => {
+        let reply: unknown;
+        try {
+          reply = await call("conversationActions.quickTemplates", { ...base, limit: size, offset });
+        } catch (e) {
+          if (!replyTooLarge(e) || size <= 1) throw e;
+          const half = Math.ceil(size / 2);
+          const first = await readPage(offset, half);
+          if (first.length < half) return first;
+          return first.concat(await readPage(offset + half, size - half));
+        }
+        return Array.isArray(reply) ? reply : [];
+      };
+      const wanted = nonNegativeInt(limit);
+      const start = nonNegativeInt(offset) ?? 0;
+      if (wanted !== undefined && wanted > 0) return readPage(start, wanted);
       const rows: unknown[] = [];
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const reply = await call("conversationActions.quickTemplates", { ...base, limit: QUICK_PAGE, offset: page * QUICK_PAGE });
-        if (!Array.isArray(reply)) return rows;
-        rows.push(...reply);
-        if (reply.length < QUICK_PAGE) break;
+      for (let page = 0; page < QUICK_MAX_PAGES; page += 1) {
+        const got = await readPage(start + page * QUICK_PAGE, QUICK_PAGE);
+        rows.push(...got);
+        if (got.length < QUICK_PAGE) return rows;
       }
-      return rows;
+      throw new Error(`quickTemplates: more than ${QUICK_MAX_PAGES * QUICK_PAGE} templates; narrow the list with category`);
     },
     "ConversationActions.createQuickTemplate": ([req]) => {
       const { shortcut, title, bodyText, content, category } = asObject(req);
