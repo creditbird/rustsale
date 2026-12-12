@@ -3,8 +3,8 @@
 //!
 //! The rules, limits and error text are the v3 ones (`conversation::quick_templates`): the shortcut is
 //! trimmed, stripped of leading `/`, trimmed and lower-cased; a shortcut is 1..=32 characters, a title
-//! 1..=100, a body 1..=4000; at most 500 active templates; an active shortcut is unique (an inactive
-//! template that owns the shortcut is replaced). Every write runs in one `BEGIN IMMEDIATE`
+//! 1..=100, a body 1..=4000, a category at most 200 (a v4 cap, #257 review N1); at most 500 active
+//! templates; an active shortcut is unique (an inactive template that owns the shortcut is replaced). Every write runs in one `BEGIN IMMEDIATE`
 //! transaction, so the checks and the write cannot interleave with another writer. See
 //! `docs/v4/rul-core-db.md` ("Quick templates") for the op contract.
 
@@ -23,25 +23,28 @@ const TPL_OBJ: &str = "json_object('id',id,'shortcut',shortcut,'title',title,'bo
 const MSG_SHORTCUT_LEN: &str = "Shortcut length must be between 1 and 32 characters";
 const MSG_TITLE_LEN: &str = "Title length must be between 1 and 100 characters";
 const MSG_BODY_LEN: &str = "Body length must be between 1 and 4000 characters";
+const MSG_CATEGORY_LEN: &str = "Category length must be at most 200 characters";
 const MSG_LIMIT: &str = "Template limit of 500 active templates reached";
 const MSG_CONFLICT: &str = "Template with this shortcut already exists";
 const MSG_IN_USE: &str = "Shortcut already in use by another template";
 const MSG_NOT_FOUND: &str = "Template not found";
 
-/// Field checks, then the limit and the conflict check of `create`. `?1` shortcut, `?2` title, `?3` body.
+/// Field checks, then the limit and the conflict check of `create`. `?1` shortcut, `?2` title, `?3` body, `?4` category (NULL = none).
 const SQL_CHECK_CREATE: &str = "SELECT CASE \
 WHEN length(?1) NOT BETWEEN 1 AND 32 THEN 1 \
 WHEN length(?2) NOT BETWEEN 1 AND 100 THEN 2 \
 WHEN length(?3) NOT BETWEEN 1 AND 4000 THEN 3 \
+WHEN length(COALESCE(?4, '')) > 200 THEN 6 \
 WHEN (SELECT COUNT(*) FROM conversation_quick_templates WHERE is_active = 1) >= 500 THEN 4 \
 WHEN EXISTS (SELECT 1 FROM conversation_quick_templates WHERE shortcut = ?1 AND is_active = 1) THEN 5 \
 ELSE 0 END";
 
-/// `?1` id, `?2` shortcut, `?3` title, `?4` body, `?5` new `is_active` (0 or 1).
+/// `?1` id, `?2` shortcut, `?3` title, `?4` body, `?5` new `is_active` (0 or 1), `?6` category (NULL = none).
 const SQL_CHECK_UPDATE: &str = "SELECT CASE \
 WHEN length(?2) NOT BETWEEN 1 AND 32 THEN 1 \
 WHEN length(?3) NOT BETWEEN 1 AND 100 THEN 2 \
 WHEN length(?4) NOT BETWEEN 1 AND 4000 THEN 3 \
+WHEN length(COALESCE(?6, '')) > 200 THEN 7 \
 WHEN NOT EXISTS (SELECT 1 FROM conversation_quick_templates WHERE id = ?1) THEN 4 \
 WHEN ?5 = 1 AND EXISTS (SELECT 1 FROM conversation_quick_templates WHERE id = ?1 AND is_active = 0) \
  AND (SELECT COUNT(*) FROM conversation_quick_templates WHERE is_active = 1) >= 500 THEN 5 \
@@ -354,7 +357,12 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             &d,
             db,
             SQL_CHECK_CREATE,
-            &[Arg::Text(sc), Arg::Text(title), Arg::Text(body)],
+            &[
+                Arg::Text(sc),
+                Arg::Text(title),
+                Arg::Text(body),
+                Arg::TextOpt(cat),
+            ],
         )?;
         reject(
             f,
@@ -367,6 +375,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 (3, MSG_BODY_LEN),
                 (4, MSG_LIMIT),
                 (5, MSG_CONFLICT),
+                (6, MSG_CATEGORY_LEN),
             ],
         )?;
         // An inactive template that owns the shortcut is replaced (v3).
@@ -419,6 +428,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 Arg::Text(title),
                 Arg::Text(body),
                 Arg::Int(active),
+                Arg::TextOpt(cat),
             ],
         )?;
         reject(
@@ -433,6 +443,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 (4, MSG_NOT_FOUND),
                 (5, MSG_LIMIT),
                 (6, MSG_IN_USE),
+                (7, MSG_CATEGORY_LEN),
             ],
         )?;
         // An inactive template of another id that owns the shortcut is replaced (v3).

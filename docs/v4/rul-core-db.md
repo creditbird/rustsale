@@ -241,6 +241,8 @@ v3 error text, wrong-type requests, against a real SQLite file). They are `rusts
 app error); a wrong-type request is `-100`. A `QuickTemplate` is the camelCase JSON of v3 `ConversationQuickTemplate`:
 `{id, shortcut, title, bodyText, category|null, isActive (bool), usageCount, lastUsedAt|null, createdAt, updatedAt}`.
 
+Limits (v3, plus one v4 cap): shortcut 1..=32 characters, title 1..=100, body 1..=4000, **category at most 200** (v4 only, #257 review N1: v3 had no cap, so two ~500 KB categories made every page of the list far too large; error `Category length must be at most 200 characters`), at most 500 active templates.
+
 | Op (group) | Request (besides `h`) | `ok` |
 |---|---|---|
 | `conversationActions.quickTemplates` (read) | `includeInactive?` (false), `category?` (case-insensitive match), `limit?` (0 or absent = all), `offset?` | `[QuickTemplate]` ordered by `shortcut`, then `id` |

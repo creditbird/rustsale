@@ -175,6 +175,7 @@ fn err_of(v: &Value) -> &str {
 const E_SHORTCUT: &str = "Shortcut length must be between 1 and 32 characters";
 const E_TITLE: &str = "Title length must be between 1 and 100 characters";
 const E_BODY: &str = "Body length must be between 1 and 4000 characters";
+const E_CATEGORY: &str = "Category length must be at most 200 characters";
 const E_LIMIT: &str = "Template limit of 500 active templates reached";
 const E_EXISTS: &str = "Template with this shortcut already exists";
 const E_IN_USE: &str = "Shortcut already in use by another template";
@@ -506,5 +507,42 @@ fn wrong_types_are_protocol_errors() -> Res<()> {
     }
     // A bad request never opened a transaction: a write still works.
     e.tpl("ok", "Ok", "ok")?;
+    Ok(())
+}
+
+#[test]
+fn category_is_capped_at_200_characters() -> Res<()> {
+    let e = env("category_cap")?;
+    let long = "c".repeat(201);
+    let r =
+        e.call(json!({"op":CREATE,"shortcut":"a","title":"T","bodyText":"B","category":long}))?;
+    assert_eq!(err_of(&r), E_CATEGORY, "{r}");
+    // Characters, not bytes: 200 two-byte letters fit.
+    let ok = "đ".repeat(200);
+    let r = e.call(json!({"op":CREATE,"shortcut":"a","title":"T","bodyText":"B","category":ok}))?;
+    let id = r
+        .pointer("/ok/id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("{r}"))?;
+    // The category is checked after the body and before the limit and the conflict.
+    let r =
+        e.call(json!({"op":CREATE,"shortcut":"a","title":"T","bodyText":"","category":long}))?;
+    assert_eq!(err_of(&r), E_BODY, "{r}");
+    let r =
+        e.call(json!({"op":CREATE,"shortcut":"a","title":"T","bodyText":"B","category":long}))?;
+    assert_eq!(err_of(&r), E_CATEGORY, "{r}");
+    // Update is capped too, and a rejected update changes nothing.
+    let r = e.call(
+        json!({"op":UPDATE,"id":id,"shortcut":"a","title":"T","bodyText":"B","category":long}),
+    )?;
+    assert_eq!(err_of(&r), E_CATEGORY, "{r}");
+    let r = e.call(
+        json!({"op":UPDATE,"id":id,"shortcut":"a","title":"T","bodyText":"B","category":" Sales "}),
+    )?;
+    assert_eq!(r.pointer("/ok/category"), Some(&json!("Sales")), "{r}");
+    assert_eq!(
+        e.scalar("SELECT COUNT(*) FROM conversation_quick_templates")?,
+        1
+    );
     Ok(())
 }
