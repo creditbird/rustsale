@@ -2468,6 +2468,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #176 slice 2: campaigns ------------------------------------------------------------
     let mut camp = campaigns::define(m, d)?;
     ops.append(&mut camp);
+    let mut uni = unified::define(m, d)?;
+    ops.append(&mut uni);
     // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
     let mut conv_ops = conv::define(m, d)?;
     ops.append(&mut conv_ops);
@@ -2491,6 +2493,7 @@ mod conv;
 mod crm;
 mod templates;
 mod tx;
+mod unified;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
