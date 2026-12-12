@@ -97,6 +97,8 @@ jobs:
         run: |
           set -euo pipefail
           # Even when nothing changed, a re-run is useful: the previous gate run may have failed on a stale .rls.
-          gh workflow run nsh-v3-gates.yml --ref "$BRANCH"
+          # v4 gates only (nsh-v3-gates is off for v4 PRs). Runs dispatched on the branch tip attach their check runs
+          # to that commit, so they show up in the PR's checks instead of "no checks reported".
+          gh workflow run nsh-v4-core.yml --ref "$BRANCH"
           gh workflow run nsh-v4-app-no-rust.yml --ref "$BRANCH" || echo "nsh-v4-app-no-rust.yml cannot be dispatched on this ref, skipped"
           echo "Gates started on $BRANCH: gh run list --branch $BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"

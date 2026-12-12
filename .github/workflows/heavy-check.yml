@@ -8,7 +8,20 @@ name: Heavy check (manual)
 # SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
 # are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
 # inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
+# Also runs `qa-full` automatically on every push to v4/main that touches Rust inputs, so a v4/main regression
+# (e.g. parity_golden #265) shows up on main, not first on a feature branch. A cron cannot be used yet: schedules only
+# run from the default branch (master), and v4/main is not it.
 on:
+  push:
+    branches: ['v4/main']
+    paths:
+      - 'crates/**'
+      - 'rul-core/**'
+      - 'native/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'vendor/**'
+      - '.github/workflows/heavy-check.yml'
   workflow_dispatch:
     inputs:
       task:
@@ -44,7 +57,7 @@ permissions:
 
 concurrency:
   group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.test_filter }}-${{ inputs.platform }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -72,8 +85,8 @@ jobs:
         env:
           IN_REF: ${{ inputs.ref }}
           IN_FILTER: ${{ inputs.test_filter }}
-          IN_LOOPS: ${{ inputs.loops }}
-          IN_TASK: ${{ inputs.task }}
+          IN_LOOPS: ${{ inputs.loops || '50' }}
+          IN_TASK: ${{ inputs.task || 'qa-full' }}
         run: |
           set -euo pipefail
           if [ -n "$IN_REF" ]; then
@@ -227,7 +240,7 @@ jobs:
   qa-full:
     name: qa-full
     needs: [plan]
-    if: inputs.task == 'qa-full'
+    if: (inputs.task || 'qa-full') == 'qa-full'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
