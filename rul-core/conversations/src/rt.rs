@@ -478,6 +478,26 @@ pub fn build(m: &mut Module, j: Json) -> R<Rt> {
 // Core: errors, memory, output, document access.
 // ---------------------------------------------------------------------------------------------
 
+/// Ends the current output function with the sticky [`ERR_OUT_TOO_SMALL`] when `len` bytes
+/// cannot fit in the rest of the caller buffer, or are more than one bounded loop may walk.
+///
+/// QA B1 of PR #247: without it a string over [`LOOP_MAX`] bytes ran the byte loop of
+/// `os` / `ojs` past its `loop_bound` proof, a runtime trap (exit 70) that killed the worker.
+fn out_room_or_fail(f: &mut Fb<'_>, rt: &Rt, len: V) -> R<()> {
+    let pos = f.ld64k(ST, W_OUT);
+    let cap = f.rlen(OUT);
+    let room = f.sub(cap, pos);
+    let short = f.gt(len, room);
+    let long = f.gek(len, LOOP_MAX);
+    let over = f.mor(short, long);
+    f.if_(over, |f| {
+        let c = f.c(ERR_OUT_TOO_SMALL);
+        f.call(rt.err, &[c])?;
+        f.retk(0);
+        Ok(())
+    })
+}
+
 fn define_core(m: &mut Module, rt: &Rt) -> R<()> {
     m.define(rt.err, |f| {
         let code = arg(f, 0);
@@ -549,6 +569,7 @@ fn define_core(m: &mut Module, rt: &Rt) -> R<()> {
     m.define(rt.ocd, |f| {
         let off = arg(f, 0);
         let len = arg(f, 1);
+        out_room_or_fail(f, rt, len)?;
         let z = f.c(0);
         f.for_range(z, len, |f, i, _| {
             let iv = f.get(i);
@@ -566,6 +587,7 @@ fn define_core(m: &mut Module, rt: &Rt) -> R<()> {
         f.ret_if(neg, 0)?;
         let off = soff(f, s);
         let len = slen(f, s);
+        out_room_or_fail(f, rt, len)?;
         let z = f.c(0);
         f.for_range(z, len, |f, i, _| {
             let iv = f.get(i);
@@ -580,6 +602,7 @@ fn define_core(m: &mut Module, rt: &Rt) -> R<()> {
     m.define(rt.osrc, |f| {
         let off = arg(f, 0);
         let len = arg(f, 1);
+        out_room_or_fail(f, rt, len)?;
         let z = f.c(0);
         f.for_range(z, len, |f, i, _| {
             let iv = f.get(i);
@@ -650,10 +673,13 @@ fn define_core(m: &mut Module, rt: &Rt) -> R<()> {
             f.retk(0);
             Ok(())
         })?;
-        let q = f.c(i64::from(b'"'));
-        f.call(rt.ob, &[q])?;
         let off = soff(f, s);
         let len = slen(f, s);
+        // Escaping never shrinks a string: `len` + the two quotes is a lower bound.
+        let quoted = f.addk(len, 2);
+        out_room_or_fail(f, rt, quoted)?;
+        let q = f.c(i64::from(b'"'));
+        f.call(rt.ob, &[q])?;
         let z = f.c(0);
         f.for_range(z, len, |f, i, _| {
             let iv = f.get(i);

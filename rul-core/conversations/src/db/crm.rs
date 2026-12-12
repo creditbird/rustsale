@@ -541,8 +541,9 @@ pub(super) fn define_paged(
 }
 
 /// Steps a prepared, bound statement that answers one row with the whole result as JSON text in
-/// column 0; writes `{"ok":<text>}` and finalizes. No row or a step error writes the db error.
-fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
+/// column 0; writes `{"ok":<text>}` and finalizes. No row or a step error writes the db error;
+/// a text too large for the reply is `-102` ([`ok_col0`]).
+pub(super) fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
     let rc = f.ffi_call(d.f_step, &[stmt])?;
     let bad = f.nek(rc, SQLITE_ROW);
     f.if_(bad, |f| {
@@ -551,10 +552,7 @@ fn one_json_row(f: &mut Fb<'_>, d: &Db, db: V, stmt: V) -> R<()> {
         f.retk(0);
         Ok(())
     })?;
-    let z0 = f.c(0);
-    let s = f.call(d.c_text, &[stmt, z0])?;
-    f.ffi_call(d.f_fin, &[stmt])?;
-    ok_raw(f, &d.rt, s)
+    ok_col0(f, d, stmt)
 }
 
 /// Page size: absent is the default (50), otherwise clamped to `1..=200` (legacy paging).
@@ -848,10 +846,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.retk(0);
             Ok(())
         })?;
-        let z0 = f.c(0);
-        let s = f.call(d.c_text, &[sel, z0])?;
-        f.ffi_call(d.f_fin, &[sel])?;
-        ok_raw(f, &rt, s)?;
+        ok_col0(f, &d, sel)?;
         Ok(f.c(0))
     })?;
 
@@ -1623,10 +1618,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.retk(0);
             Ok(())
         })?;
-        let z0 = f.c(0);
-        let s = f.call(d.c_text, &[stmt, z0])?;
-        f.ffi_call(d.f_fin, &[stmt])?;
-        ok_raw(f, &rt, s)?;
+        ok_col0(f, &d, stmt)?;
         Ok(f.c(0))
     })?;
 

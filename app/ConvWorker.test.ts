@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { CrmWorker } from "./stores/crmWorker";
-import { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_NATIVE_FALLBACK, CONV_PIN_KEYS, W2_KEYS, convHandlers } from "./stores/convWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_NATIVE_FALLBACK, CONV_PIN_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
 import { emitConversationLinked, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
 import { connectWorker, disconnectWorker, enableWorker } from "./stores/workerWire";
@@ -26,9 +26,10 @@ function recorder() {
   return { events, linked: (id: number, lead: number | null) => { events.push([id, lead]); } };
 }
 
-test("W2 answers the eight batch A commands and none of batch B", () => {
-  expect(W2_KEYS).toHaveLength(8);
-  expect([...CONV_LINK_KEYS, ...CONV_PIN_KEYS, ...CONV_ACCOUNT_KEYS].sort()).toEqual([...W2_KEYS]);
+test("W2 answers the eight batch A commands, the inbox, and none of the rest of batch B", () => {
+  expect(W2_KEYS).toHaveLength(9);
+  expect([...CONV_LINK_KEYS, ...CONV_PIN_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS].sort()).toEqual([...W2_KEYS]);
+  expect(CONV_NATIVE_FALLBACK).not.toContain("Conversations.inboxPage");
   for (const key of CONV_NATIVE_FALLBACK) expect(W2_KEYS).not.toContain(key);
 });
 
@@ -142,4 +143,97 @@ test("through the app wiring a link write goes to the worker and the screen's li
   expect(seen).toEqual([{ conversationId: 77, leadId: 15, channel: "zalo", reason: "link", messageId: null }]);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
+});
+
+// ---- #173 PR 3: Conversations.inboxPage ----
+
+function row(i: number) {
+  return {
+    key: `lead:${i}`, kind: "customer", leadId: i, conversationId: null, identityId: null, title: `Contact ${i}`,
+    avatarUrl: null, lastMessagePreview: `hi ${i}`, lastMessageAt: `2026-01-${String(1 + (i % 28)).padStart(2, "0")}`,
+    unreadCount: i % 3, channels: [{ channel: "zalo", messageCount: 1, unreadCount: i % 3 }], replyTargets: [],
+    participantCount: 1, participants: [],
+  };
+}
+
+/** A worker holding `n` inbox rows that answers `-102` for any slice longer than `cap` rows. */
+function inboxWorker(n: number, cap = Infinity) {
+  const rows = Array.from({ length: n }, (_, i) => row(i));
+  return fake((op, args) => {
+    if (op !== "conversations.inboxPage") throw new Error(`unexpected ${op}`);
+    const offset = Number(args?.offset ?? 0);
+    const limit = Number(args?.limit ?? 250);
+    if (Math.min(limit, n - offset) > cap) throw new WorkerError(-102, "reply too large", true);
+    return rows.slice(offset, offset + limit);
+  });
+}
+
+test("inboxPage reads the rows in slices of INBOX_SLICE and pages them like v3 (recent first, cursor, total)", async () => {
+  const { worker, calls } = inboxWorker(600);
+  const h = convHandlers(worker, recorder().linked);
+  const page = (await h["Conversations.inboxPage"]?.([{ sort: "recent" }, null, 50])) as { items: { key: string }[]; total: number; nextCursor: string | null };
+  expect(page.total).toBe(600);
+  expect(page.items).toHaveLength(50);
+  expect(typeof page.nextCursor).toBe("string");
+  expect(calls.map((c) => c.args)).toEqual([
+    { offset: 0, limit: INBOX_SLICE }, { offset: INBOX_SLICE, limit: INBOX_SLICE }, { offset: 2 * INBOX_SLICE, limit: INBOX_SLICE },
+  ]);
+  // Walk every page: each row once.
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 20; i += 1) {
+    const p = (await h["Conversations.inboxPage"]?.([{ sort: "recent" }, cursor, 200])) as { items: { key: string }[]; nextCursor: string | null };
+    seen.push(...p.items.map((it) => it.key));
+    cursor = p.nextCursor;
+    if (cursor === null) break;
+  }
+  expect(seen).toHaveLength(600);
+  expect(new Set(seen).size).toBe(600);
+});
+
+test("inboxPage halves a slice that answers -102 and still reads every row once", async () => {
+  const { worker, calls } = inboxWorker(300, 70);
+  const h = convHandlers(worker, recorder().linked);
+  const page = (await h["Conversations.inboxPage"]?.([null, undefined, 200])) as { items: unknown[]; total: number };
+  expect(page.total).toBe(300);
+  expect(page.items).toHaveLength(200);
+  expect(calls.some((c) => c.args?.limit === INBOX_SLICE)).toBe(true);
+  expect(calls.every((c) => Number(c.args?.limit) <= INBOX_SLICE)).toBe(true);
+});
+
+test("inboxPage passes on a -102 for one row and any other worker error", async () => {
+  for (const [cap, code] of [[0, -102], [Infinity, "APP_ERROR"]] as const) {
+    const { worker } = cap === 0 ? inboxWorker(3, 0) : fake(() => { throw new WorkerError("APP_ERROR", "no such table: leads", true); });
+    const h = convHandlers(worker, recorder().linked);
+    let thrown: unknown = null;
+    try {
+      await h["Conversations.inboxPage"]?.([{}, null, 10]);
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { code?: unknown } | null)?.code).toBe(code);
+  }
+});
+
+test("inboxPage checks the query before it reads and the cursor after, with v3 codes", async () => {
+  const { worker, calls } = inboxWorker(5);
+  const h = convHandlers(worker, recorder().linked);
+  for (const bad of [{ kind: "lead" }, { sort: "oldest" }, { channel: "sms" }, { unreadOnly: "yes" }, [1]]) {
+    let thrown: unknown = null;
+    try {
+      await h["Conversations.inboxPage"]?.([bad, null, 10]);
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { code?: unknown } | null)?.code).toBe("invalid_request");
+  }
+  expect(calls).toHaveLength(0);
+  let thrown: unknown = null;
+  try {
+    await h["Conversations.inboxPage"]?.([{}, "not json", 10]);
+  } catch (e) {
+    thrown = e;
+  }
+  expect((thrown as { code?: unknown } | null)?.code).toBe("invalid_cursor");
+  expect(calls).toHaveLength(1);
 });

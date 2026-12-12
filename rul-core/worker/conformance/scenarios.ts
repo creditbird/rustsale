@@ -258,3 +258,54 @@ export async function timeout(): Promise<Report> {
   t.close();
   return out;
 }
+
+/**
+ * QA B1 of PR #247: a timeline page whose reply does not fit in the worker's 1,000,000-byte reply
+ * buffer is `-102` (reply too large). Before the fix the worker trapped (exit 70) and every call
+ * in flight on it failed. 60 messages of 20,000 bytes in one conversation are about 2.4 MB of
+ * page JSON (text and content); a page of 5 still answers on the same process.
+ */
+export async function bigPage(w: RulWorker): Promise<Report> {
+  const { h } = await w.call<{ h: number }>("db.open", { path: "bigpage.db", mode: "rw" });
+  const text = "x".repeat(20_000);
+  let ids = { conversationId: 0, identityId: 0 };
+  for (let i = 0; i < 60; i++) {
+    const at = `2026-09-01T10:${String(i).padStart(2, "0")}:00.000Z`;
+    ids = await w.call<{ conversationId: number; identityId: number }>("conv.apply", {
+      h,
+      channel: "zalo",
+      providerAccountKey: "zalo-acc-big",
+      accountDisplayName: "Sale big",
+      participant: { identityNamespace: "zalo_uid", externalId: "zuid-big", displayName: "Khách lớn" },
+      senderIsParticipant: true,
+      externalThreadId: "zuid-big",
+      kind: "direct",
+      direction: "inbound",
+      providerMessageId: `big-${i}`,
+      contentType: "text",
+      textContent: text,
+      contentJson: JSON.stringify({ text }),
+      providerTimestamp: at,
+      ingestedAt: at,
+      status: "received",
+      attachments: [],
+    });
+  }
+  const pidBefore = w.pid;
+  const genBefore = w.generation;
+  const page = (op: string, args: Record<string, unknown>) =>
+    w.call<{ items: unknown[] }>(op, { h, ...args }).then(
+      (r) => r.items.length,
+      (e) => errCode(e),
+    );
+  const conv = { conversationId: ids.conversationId };
+  const ident = { identityId: ids.identityId };
+  return {
+    timeline100: await page("conversations.timeline", { ...conv, limit: 100 }),
+    identity100: await page("conversationActions.identityTimeline", { ...ident, limit: 100 }),
+    timeline5: await page("conversations.timeline", { ...conv, limit: 5 }),
+    identity5: await page("conversationActions.identityTimeline", { ...ident, limit: 5 }),
+    pong: await w.call("ping"),
+    samePid: w.pid === pidBefore && w.generation === genBefore,
+  };
+}
