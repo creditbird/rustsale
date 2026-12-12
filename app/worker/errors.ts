@@ -44,6 +44,11 @@ export class WorkerError extends Error {
    * the caller got an error. False means the worker never saw it, so retrying cannot run it twice (#168).
    */
   readonly maybeRan: boolean;
+  /**
+   * The key a write in `KEYED_OPS` was sent with (#168). After a `maybeRan` failure, call again with this key
+   * (`CallOptions.idempotencyKey`): the write runs at most once.
+   */
+  idempotencyKey?: string;
 
   constructor(code: number | WorkerFailure, message: string, maybeRan: boolean) {
     super(message);

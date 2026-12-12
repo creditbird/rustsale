@@ -255,3 +255,56 @@ to be revised first, and the app's own `rusqlite` connections would have to move
 runs the module with its connection open, then after each write a separate process reads the
 rows and takes `BEGIN IMMEDIATE` with a zero busy timeout (this fails if a transaction is
 still open). After the handle closes, a fresh connection is checked again.
+
+## 7. Idempotency keys (#168, P2-6)
+
+A write the pool sent to a worker that then crashed (`WORKER_EXITED`, `maybeRan: true`) may or
+may not have committed. Sending it again blindly could create a second lead. Idempotency keys
+make that retry safe: a keyed write runs at most once, and a repeat of the same key gets the
+first reply back.
+
+**Which ops.** The writes in `KEYED_OPS`: `rul-core/conversations/src/db/idem.rs`, mirrored in
+`app/worker/pool.ts` (the Rust test `db_idem.rs` checks that both lists are equal and that no
+keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
+`deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
+`conv.apply`. Other ops ignore the member.
+
+**Request.** The key is an args member:
+
+```json
+{"id":7,"op":"leads.create","args":{"h":1,"name":"An","idempotencyKey":"0b8c…"}}
+```
+
+- A string of 1 to 128 bytes. Anything else (empty, longer, a number, an object) is `-100`.
+  `null` or no member means "no key": the op runs as before.
+- The worker keeps keys for 24 hours, so a key only has to be unique within that time.
+
+**Worker.** For a keyed op on handle `h` the worker:
+
+1. Opens `BEGIN IMMEDIATE` and creates `rs_idempotency(key PRIMARY KEY, op, reply,
+   created_at)` if it is missing (in the same database file as the data).
+2. Looks the key up. If the key is already stored for **the same op**, the worker answers the stored
+   reply byte for byte and runs nothing. If the key is stored for **another op**, the answer is
+   `{"err":"Idempotency key was already used by another operation"}`, and nothing runs.
+3. Otherwise it runs the op inside that transaction. The op's own `BEGIN`/`COMMIT` becomes
+   `SAVEPOINT rs_op` / `RELEASE rs_op`, so the stored key and the op's rows commit together or
+   not at all.
+4. An `{"ok":…}` reply is stored with the key, and rows older than 24 h are pruned. An `{"err":…}`
+   reply is **not** stored, so a retry runs the op again. The op's effects commit as they would
+   without a key.
+5. Stored replies are at most 65,536 bytes. A keyed write whose reply is longer fails with `-102`
+   and is rolled back. No write op today comes close to that.
+
+**Client (`WorkerPool.call`).**
+
+- For a write in `KEYED_OPS` (lane chosen by `laneOf`, not forced) the pool makes a new key per
+  `call()` (`newIdempotencyKey()`: `crypto.randomUUID()` where the runtime has it, otherwise time
+  plus 80 random bits plus a counter). It sends the same key on every attempt of that call.
+- So a keyed write that hits `WORKER_EXITED` after it was sent **is retried**, like a read. Two
+  crashes on one call stop it (the same limit as reads), so one bad write cannot crash-loop the
+  writer.
+- The caller may pass its own key in `args.idempotencyKey` or `opts.idempotencyKey`. A bad key is
+  `INVALID_CALL` and nothing is sent.
+- Every `WorkerError` from a keyed write carries `idempotencyKey`. To retry it after `TIMEOUT` or
+  `CANCELLED` (`maybeRan: true`), call again with `{ idempotencyKey: err.idempotencyKey }`.
+- Unkeyed writes keep the old rule: never sent again once they may have run.

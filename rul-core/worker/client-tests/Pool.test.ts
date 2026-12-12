@@ -2,6 +2,8 @@
 //   nsh test Pool.test.ts
 import { describe, expect, test } from "nsh/test";
 import {
+  IDEMPOTENCY_FIELD,
+  KEYED_OPS,
   MAX_REQUEST_BYTES,
   type PoolEvent,
   type PoolOptions,
@@ -10,6 +12,7 @@ import {
   WorkerPool,
   isAbsolutePath,
   laneOf,
+  newIdempotencyKey,
   overBytes,
   startWorkerCore,
   stopWorkerCore,
@@ -431,7 +434,7 @@ describe("timeout and cancel", () => {
     const { p } = pool({ respond: (req) => (req.op === "hang" ? null : { ok: req.op }) }, { readers: 0, timeoutMs: 40 });
     await p.ready();
     const a = rejection(p.call("hang"));
-    const b = rejection(p.call("leads.create"));
+    const b = rejection(p.call("custom.write")); // unkeyed: a keyed write (#168) is sent again instead
     expect(await a).toMatchObject({ code: "TIMEOUT", maybeRan: true });
     expect(await b).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
     await p.close();
@@ -477,11 +480,121 @@ describe("timeout and cancel", () => {
   });
 });
 
+describe("idempotency keys (#168)", () => {
+  const keyOf = (r: { args?: Record<string, unknown> }) => r.args?.[IDEMPOTENCY_FIELD];
+
+  test("every keyed op is a write; a keyed write gets a fresh key per call, reads and other writes get none", async () => {
+    for (const op of KEYED_OPS) expect(laneOf(op)).toBe("write");
+    const { p, spawner } = pool({}, { readers: 1 });
+    await p.ready();
+    await p.call("leads.create", { name: "a" });
+    await p.call("leads.create", { name: "b" });
+    await p.call("leads.page", {});
+    await p.call("custom.write", {});
+    const got = spawner.children.flatMap((c) => c.got).filter((r) => r.op !== "ping");
+    const creates = got.filter((r) => r.op === "leads.create");
+    expect(creates.length).toBe(2);
+    const [a, b] = creates.map(keyOf);
+    expect(typeof a).toBe("string");
+    expect(typeof b).toBe("string");
+    expect(a).not.toBe(b);
+    expect(creates[0].args?.name).toBe("a");
+    for (const r of got.filter((r) => r.op !== "leads.create")) expect(keyOf(r)).toBe(undefined);
+    await p.close();
+  });
+
+  test("a keyed write in flight when the writer crashes is sent again with the same key", async () => {
+    const { p, spawner } = pool({ delayMs: 20 }, { readers: 0 });
+    await p.ready();
+    const c = p.call<Echo>("deals.create", { title: "x" });
+    await sleep(5);
+    p._kill("writer");
+    const r = await c;
+    expect(r.pid).toBe(spawner.children[1].pid);
+    const sent = spawner.children.flatMap((ch) => ch.got).filter((g) => g.op === "deals.create");
+    expect(sent.length).toBe(2);
+    expect(typeof keyOf(sent[0])).toBe("string");
+    expect(keyOf(sent[1])).toBe(keyOf(sent[0]));
+    await p.close();
+  });
+
+  test("a keyed write that keeps crashing the writer stops after two crashes and keeps its key on the error", async () => {
+    const crashy = (req: { op: string }, child: { kill(): void }) => {
+      if (req.op === "leads.update") {
+        child.kill();
+        return null;
+      }
+      return { ok: true };
+    };
+    const { p, spawner } = pool({ respond: crashy }, { readers: 0, maxRestarts: 10 });
+    await p.ready();
+    const e = await p.call("leads.update", { id: 1 }).then(
+      () => null,
+      (err: unknown) => err as WorkerError,
+    );
+    expect(e).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
+    const sent = spawner.children.flatMap((ch) => ch.got).filter((g) => g.op === "leads.update");
+    expect(sent.length).toBe(2);
+    expect(e?.idempotencyKey).toBe(keyOf(sent[0]));
+    await p.close();
+  });
+
+  test("a caller's key (in args or in opts) is used as is; a retry with it sends the same key", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    await p.ready();
+    await p.call("leads.create", { name: "a", [IDEMPOTENCY_FIELD]: "k-args" });
+    await p.call("leads.create", { name: "a" }, { idempotencyKey: "k-opts" });
+    await p.call("leads.create", { name: "a" }, { idempotencyKey: "k-opts" });
+    const keys = spawner.children[0].got.filter((g) => g.op === "leads.create").map(keyOf);
+    expect(keys).toEqual(["k-args", "k-opts", "k-opts"]);
+    await p.close();
+  });
+
+  test("a bad key is INVALID_CALL, nothing sent", async () => {
+    const { p, spawner } = pool({}, { readers: 0 });
+    await p.ready();
+    for (const bad of ["", "x".repeat(129), 7, {}]) {
+      const r = await rejection(p.call("leads.create", { [IDEMPOTENCY_FIELD]: bad }));
+      expect(r).toMatchObject({ code: "INVALID_CALL", maybeRan: false });
+    }
+    expect(await rejection(p.call("leads.create", {}, { idempotencyKey: "é".repeat(65) }))).toMatchObject({
+      code: "INVALID_CALL",
+      maybeRan: false,
+    });
+    await p.call("leads.create", {}, { idempotencyKey: "x".repeat(128) });
+    expect(spawner.children[0].got.filter((g) => g.op === "leads.create").length).toBe(1);
+    await p.close();
+  });
+
+  test("a timed-out keyed write carries its key, so the caller can retry it safely", async () => {
+    const { p } = pool({ respond: (req) => (req.op === "leads.create" ? null : { ok: true }) }, { readers: 0 });
+    await p.ready();
+    const e = await p.call("leads.create", {}, { timeoutMs: 30 }).then(
+      () => null,
+      (err: unknown) => err as WorkerError,
+    );
+    expect(e).toMatchObject({ code: "TIMEOUT", maybeRan: true });
+    expect(typeof e?.idempotencyKey).toBe("string");
+    await p.close();
+  });
+
+  test("newIdempotencyKey: unique, at most 128 bytes", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 1000; i++) {
+      const k = newIdempotencyKey();
+      expect(k.length > 0 && utf8Length(k) <= 128).toBe(true);
+      seen.add(k);
+    }
+    expect(seen.size).toBe(1000);
+  });
+});
+
 describe("restarts", () => {
   test("a crash rejects in-flight calls with WORKER_EXITED and the worker comes back", async () => {
     const { p, spawner, events } = pool({ delayMs: 20 }, { readers: 0 });
     await p.ready();
-    const calls = Array.from({ length: 4 }, () => rejection(p.call("leads.create")));
+    // an unkeyed write: a keyed one (#168) would be sent again to the new process
+    const calls = Array.from({ length: 4 }, () => rejection(p.call("custom.write")));
     await sleep(5);
     p._kill("writer");
     for (const c of calls) expect(await c).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
@@ -730,15 +843,15 @@ describe("resilience (#237)", () => {
     await p.close();
   });
 
-  test("N2: a write that reached the writer is never sent again", async () => {
+  test("N2: an unkeyed write that reached the writer is never sent again (keyed ones: see #168)", async () => {
     const { p, spawner } = pool({ delayMs: 30 }, { readers: 1 });
     await p.ready();
-    const write = rejection(p.call("leads.create"));
+    const write = rejection(p.call("custom.write"));
     await sleep(5);
     p._kill("writer");
     expect(await write).toMatchObject({ code: "WORKER_EXITED", maybeRan: true });
     await sleep(80);
-    const sent = spawner.children.flatMap((c) => c.got).filter((q) => q.op === "leads.create").length;
+    const sent = spawner.children.flatMap((c) => c.got).filter((q) => q.op === "custom.write").length;
     expect(sent).toBe(1);
     await p.close();
   });

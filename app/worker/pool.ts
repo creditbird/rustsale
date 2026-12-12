@@ -20,7 +20,7 @@ import {
   WorkerProcess,
   defaultSpawn,
 } from "./client";
-import { WorkerError } from "./errors";
+import { WorkerError, utf8Length } from "./errors";
 import { resolveWorkerCommand, spawnFailureMessage } from "./locate";
 import process from "process";
 
@@ -75,6 +75,55 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversations.inboxPage",
 ]);
 
+/**
+ * The writes that take an idempotency key (#168, WORKER_PROTOCOL.md §8). Keep equal to `KEYED_OPS` in
+ * `rul-core/conversations/src/db/idem.rs` (its test `db_idem.rs` compares both lists).
+ */
+export const KEYED_OPS: ReadonlySet<string> = new Set([
+  "leads.create",
+  "leads.add",
+  "leads.update",
+  "leads.updateStatus",
+  "leadsMore.addActivity",
+  "leadsMore.update",
+  "leadsMore.delete",
+  "deals.create",
+  "deals.updateStage",
+  "deals.delete",
+  "categories.create",
+  "categories.delete",
+  "categories.addLeads",
+  "categories.removeLeads",
+  "conversationActions.pinMessage",
+  "conversationActions.unpinMessage",
+  "conversationActions.linkIdentity",
+  "conversationActions.unlinkIdentity",
+  "conversationActions.unlinkLead",
+  "conversationActions.relinkLead",
+  "conversationActions.deleteConversation",
+  "conversations.markRead",
+  "conv.apply",
+]);
+
+/** The args member that carries the key. */
+export const IDEMPOTENCY_FIELD = "idempotencyKey";
+/** Longest key in UTF-8 bytes (the worker answers -100 beyond). */
+export const MAX_IDEMPOTENCY_KEY_BYTES = 128;
+
+let keySeq = 0;
+
+/**
+ * A fresh key: `crypto.randomUUID()` where the runtime has it, else time + 80 random bits + a counter. Keys live a
+ * day in the database, so they only need to be unique across that time.
+ */
+export function newIdempotencyKey(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (typeof c?.randomUUID === "function") return c.randomUUID();
+  const rnd = () => Math.floor(Math.random() * 0x10000000000).toString(16).padStart(10, "0");
+  keySeq = (keySeq + 1) % 0x100000000;
+  return `${Date.now().toString(36)}-${rnd()}-${rnd()}-${keySeq.toString(36)}`;
+}
+
 export function laneOf(op: string): Lane {
   return READ_OPS.has(op) || op.startsWith("util.") ? "read" : "write";
 }
@@ -85,6 +134,12 @@ export interface CallOptions {
   /** Overrides the pool default. 0 = no timeout. Covers a db reopen before the call too. */
   timeoutMs?: number;
   signal?: AbortLike;
+  /**
+   * For a write in `KEYED_OPS` (#168): the key to send. Default: a new key per `call()`, reused by the pool's own
+   * retries. Pass the key of an earlier call (`WorkerError.idempotencyKey`) to retry a write that failed with
+   * `maybeRan`: if it did commit, the worker answers the first reply instead of running it again.
+   */
+  idempotencyKey?: string;
 }
 
 export interface PoolOptions {
@@ -223,6 +278,21 @@ export class WorkerPool {
     // A listed read can run twice safely, so it is retried even after it reached a worker that then crashed.
     // Not when the caller forces lane "read" on an op the pool does not know.
     const idempotent = opts.lane === undefined && lane === "read";
+    // A keyed write (#168) carries one key on every attempt, so it may be sent again too: the worker runs it once.
+    let key: string | null = null;
+    if (lane === "write" && KEYED_OPS.has(op)) {
+      const given = args?.[IDEMPOTENCY_FIELD] ?? opts.idempotencyKey;
+      if (given !== undefined && given !== null) {
+        if (typeof given !== "string" || given === "" || utf8Length(given) > MAX_IDEMPOTENCY_KEY_BYTES) {
+          throw new WorkerError("INVALID_CALL", `${IDEMPOTENCY_FIELD} must be 1..${MAX_IDEMPOTENCY_KEY_BYTES} bytes`, false);
+        }
+        key = given;
+      } else {
+        key = newIdempotencyKey();
+      }
+      args = { ...args, [IDEMPOTENCY_FIELD]: key };
+    }
+    const retrySafe = idempotent || key !== null;
     const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
     if (!(timeoutMs >= 0)) {
       throw new WorkerError("INVALID_CALL", `timeoutMs must be >= 0, got ${String(timeoutMs)}`, false);
@@ -234,7 +304,7 @@ export class WorkerPool {
     // cannot take the write path down with it.
     const tried = new Set<WorkerProcess>();
     let crashes = 0;
-    const attempts = idempotent ? MAX_READ_ATTEMPTS : MAX_ATTEMPTS;
+    const attempts = retrySafe ? MAX_READ_ATTEMPTS : MAX_ATTEMPTS;
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
       const left = deadline === Infinity ? 0 : deadline - now();
@@ -253,14 +323,17 @@ export class WorkerPool {
         const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
         return await w.call<T>(op, { ...args, h }, { timeoutMs: rest, signal: opts.signal, generation });
       } catch (err) {
-        if (!(err instanceof WorkerError) || !this.retryable(err, lane)) throw err;
-        // A write that reached a worker is never sent again: it may have been applied.
-        if (err.maybeRan && !(idempotent && err.code === "WORKER_EXITED")) throw err;
+        if (!(err instanceof WorkerError)) throw err;
+        if (key !== null) err.idempotencyKey = key;
+        if (!this.retryable(err, lane)) throw err;
+        // An unkeyed write that reached a worker is never sent again: it may have been applied.
+        if (err.maybeRan && !(retrySafe && err.code === "WORKER_EXITED")) throw err;
         tried.add(w);
         last = err;
         if (err.maybeRan && ++crashes >= MAX_READ_CRASHES) throw err;
       }
     }
+    if (last !== null && key !== null) last.idempotencyKey = key;
     throw last ?? new WorkerError("WORKER_DEAD", "no worker could take the call", false);
   }
 
