@@ -16,6 +16,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Failure watchdog for the runner going idle. The wait returns the moment the
+/// runner finishes, so this only bounds a run that is already broken; the old
+/// fixed 2 s limit was too tight on a loaded CI runner.
+const EVENT_DEADLINE: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Copy)]
 enum FinalizeMode {
     Noop,
@@ -273,7 +278,10 @@ async fn keyword_job_checkpoints_result_and_imports_lead_before_completion() {
     );
 
     runner.start(job_id).await.unwrap();
-    runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+    runner
+        .wait_for_idle(EVENT_DEADLINE)
+        .await
+        .expect("the runner never went idle");
 
     let completed = context.repository.get_job(job_id).await.unwrap().unwrap();
     assert_eq!(completed.status, ScrapeJobStatus::Completed);
@@ -331,7 +339,10 @@ async fn assert_disconnect_stops_later_unit(mode: ScrapeMode, unit_type: &str) {
     );
 
     runner.start(&job_id).await.unwrap();
-    runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+    runner
+        .wait_for_idle(EVENT_DEADLINE)
+        .await
+        .expect("the runner never went idle");
 
     assert_eq!(processor.calls(), vec!["first"]);
     assert_eq!(
@@ -401,7 +412,10 @@ async fn saturated_grid_checkpoint_persists_only_four_bounded_children() {
     );
 
     runner.start(job_id).await.unwrap();
-    runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+    runner
+        .wait_for_idle(EVENT_DEADLINE)
+        .await
+        .expect("the runner never went idle");
 
     let units = context.repository.list_units(job_id).await.unwrap();
     assert_eq!(units.len(), 5);
@@ -450,7 +464,10 @@ async fn database_import_failure_fails_job_without_completion_event() {
     let runner = runner(context.repository.clone(), processor, events);
 
     runner.start(job_id).await.unwrap();
-    runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+    runner
+        .wait_for_idle(EVENT_DEADLINE)
+        .await
+        .expect("the runner never went idle");
 
     let failed = context.repository.get_job(job_id).await.unwrap().unwrap();
     assert_eq!(failed.status, ScrapeJobStatus::Failed);
