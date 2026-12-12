@@ -1127,6 +1127,12 @@ mod tests {
     use std::time::Duration;
     use tokio::sync::Notify;
 
+    /// Failure watchdog for events the tests wait on. Each wait returns the
+    /// moment its event fires, so this only bounds a run that is already broken.
+    /// The old 1-5 s limits were too tight on a loaded CI runner, where every
+    /// repository call opens its own SQLite connection.
+    const EVENT_DEADLINE: Duration = Duration::from_secs(30);
+
     struct FakeProcessor {
         outcomes: StdMutex<VecDeque<Result<UnitExecution, ScrapeJobError>>>,
         calls: StdMutex<Vec<String>>,
@@ -1217,11 +1223,20 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(job.profile_dir.clone());
-            self.started.notify_one();
-            if let Some(gate) = &self.gate {
-                if !self.gate_used.swap(true, Ordering::SeqCst) {
-                    gate.notified().await;
+            // Register on the gate before announcing the start. A test that calls
+            // `gate.notify_waiters()` right after `wait_started()` then always finds
+            // this waiter, and no stray permit is left behind for a later unit.
+            let mut gate_wait = match &self.gate {
+                Some(gate) if !self.gate_used.swap(true, Ordering::SeqCst) => {
+                    let mut notified = Box::pin(gate.notified());
+                    notified.as_mut().enable();
+                    Some(notified)
                 }
+                _ => None,
+            };
+            self.started.notify_one();
+            if let Some(notified) = gate_wait.as_mut() {
+                notified.await;
             }
             self.outcomes
                 .lock()
@@ -1457,7 +1472,10 @@ mod tests {
         assert!(runner.start("job-b").await.is_err());
         runner.cancel("job-a").await.unwrap();
         gate.notify_waiters();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -1480,11 +1498,13 @@ mod tests {
 
         runner.start("pause-blocking").await.unwrap();
         processor.wait_started().await;
-        let paused =
-            tokio::time::timeout(Duration::from_secs(1), runner.pause("pause-blocking")).await;
+        let paused = tokio::time::timeout(EVENT_DEADLINE, runner.pause("pause-blocking")).await;
         if paused.is_err() {
             gate.notify_waiters();
-            runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+            runner
+                .wait_for_idle(EVENT_DEADLINE)
+                .await
+                .expect("the runner never went idle");
         }
         let paused = paused
             .expect("pause should preempt the blocking unit")
@@ -1535,10 +1555,16 @@ mod tests {
         let next = runner.start("next-job").await;
         if next.is_err() {
             gate.notify_waiters();
-            runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+            runner
+                .wait_for_idle(EVENT_DEADLINE)
+                .await
+                .expect("the runner never went idle");
         }
         next.expect("cancel should release the active runner before returning");
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -1593,7 +1619,10 @@ mod tests {
 
         gate.notify_waiters();
         runner.cancel("cancel-active").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
@@ -1643,7 +1672,10 @@ mod tests {
         );
 
         gate.notify_waiters();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
     }
 
     async fn fatal_error_stops_later_unit(mode: ScrapeMode, unit_type: &str) {
@@ -1665,7 +1697,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start(&job_id).await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["first"]);
         assert_eq!(
@@ -1787,7 +1822,10 @@ mod tests {
         let runner = runner(repository.clone(), processor);
 
         runner.start("import-fail-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let finished = repository
             .get_job("import-fail-job")
@@ -1839,7 +1877,10 @@ mod tests {
             );
         }
         runner.start("retry-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(10)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls().len(), 4);
         assert_eq!(
@@ -1886,7 +1927,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("tolerant-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["a", "b", "c"]);
         let job = repository.get_job("tolerant-job").await.unwrap().unwrap();
@@ -1928,7 +1972,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("systemic-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let attempted = processor.calls().len();
         assert!(
@@ -1981,7 +2028,10 @@ mod tests {
         ));
 
         runner.start("intolerant-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["p1", "p2"]);
         assert_eq!(
@@ -2031,7 +2081,10 @@ mod tests {
         ));
 
         runner.start("withdrawn-places").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             processor.calls(),
@@ -2093,7 +2146,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("mid-listing").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             processor.calls(),
@@ -2123,7 +2179,10 @@ mod tests {
         );
 
         runner.confirm_action("mid-listing").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             processor.calls(),
@@ -2170,7 +2229,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("ratio-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(10)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         // Alternating outcomes: after 21 units there are 11 failures against 10
         // successes, the first point past the minimum sample where the ratio
@@ -2217,7 +2279,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("scattered-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls().len(), 9);
         let job = repository.get_job("scattered-job").await.unwrap().unwrap();
@@ -2246,7 +2311,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("search-fatal").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["s1"]);
         assert_eq!(
@@ -2281,7 +2349,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("throttled-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls().len(), 4);
         assert_eq!(
@@ -2332,7 +2403,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("place-limit-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let stored = repository
             .get_job("place-limit-job")
@@ -2371,7 +2445,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("budget-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["a"]);
         assert_eq!(
@@ -2410,7 +2487,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("truncated-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
         assert_eq!(
             repository
                 .get_job("truncated-job")
@@ -2422,7 +2502,10 @@ mod tests {
         );
 
         runner.start("truncated-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             repository
@@ -2468,7 +2551,10 @@ mod tests {
         ));
 
         runner.start("partial-finalize-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let stored = repository
             .get_job("partial-finalize-job")
@@ -2525,7 +2611,10 @@ mod tests {
         ));
 
         runner.start("counted-partial-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let stored = repository
             .get_job("counted-partial-job")
@@ -2579,7 +2668,10 @@ mod tests {
         ));
 
         runner.start("retry-stop-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls().len(), 4);
         let stored = repository.get_job("retry-stop-job").await.unwrap().unwrap();
@@ -2623,7 +2715,10 @@ mod tests {
         ));
 
         runner.start("fatal-stop-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let stored = repository.get_job("fatal-stop-job").await.unwrap().unwrap();
         assert_eq!(stored.status, ScrapeJobStatus::Failed);
@@ -2664,7 +2759,10 @@ mod tests {
         ));
 
         runner.start("completed-finalize-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(2)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let stored = repository
             .get_job("completed-finalize-job")
@@ -2708,7 +2806,10 @@ mod tests {
         processor.wait_started().await;
         runner.cancel("cancel-job").await.unwrap();
         gate.notify_waiters();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             repository
@@ -2749,7 +2850,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("pause-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(
             *processor.status_seen_on_shutdown.lock().unwrap(),
@@ -2845,7 +2949,10 @@ mod tests {
         let runner = runner(repository, processor.clone());
 
         runner.confirm_action("resume-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls().first().map(String::as_str), Some("first"));
         assert_eq!(processor.action_health_calls.load(Ordering::SeqCst), 1);
@@ -2964,10 +3071,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.start("fin-job").await.unwrap();
-        for _ in 0..200 {
-            if processor.finalize_calls.load(Ordering::SeqCst) > 0 {
-                break;
-            }
+        let deadline = tokio::time::Instant::now() + EVENT_DEADLINE;
+        while processor.finalize_calls.load(Ordering::SeqCst) == 0
+            && tokio::time::Instant::now() < deadline
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(processor.finalize_calls.load(Ordering::SeqCst), 1);
@@ -3040,7 +3147,10 @@ mod tests {
         let runner = runner(repository.clone(), processor.clone());
 
         runner.confirm_action("empty-results-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         assert_eq!(processor.calls(), vec!["first"]);
         assert_eq!(
@@ -3079,7 +3189,10 @@ mod tests {
         );
         let runner = runner(repository.clone(), processor.clone());
         runner.start("cancel-action-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(1)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let cancelled = runner.cancel("cancel-action-job").await.unwrap();
 
@@ -3196,7 +3309,10 @@ mod tests {
         ));
 
         runner.start("panic-job").await.unwrap();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
 
         let failed = repository.get_job("panic-job").await.unwrap().unwrap();
         assert_eq!(failed.status, ScrapeJobStatus::Failed);
@@ -3259,7 +3375,10 @@ mod tests {
         assert_eq!(unit_state.status, ScrapeUnitStatus::Running);
 
         gate.notify_waiters();
-        first.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        first
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
         assert_eq!(
             first_repository
                 .get_job("live-job")
@@ -3300,7 +3419,10 @@ mod tests {
         );
 
         gate.notify_waiters();
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
         let done = repository.get_job("race-job").await.unwrap().unwrap();
         assert_eq!(done.status, ScrapeJobStatus::Completed);
         assert_eq!(done.processed_units, 1);
@@ -3369,7 +3491,7 @@ mod tests {
 
         // Give the spawned task a chance to suspend on `wait_for_startup_recovery()`.
         tokio::time::sleep(Duration::from_millis(25)).await;
-        let active_id = tokio::time::timeout(Duration::from_millis(200), runner.active_job_id())
+        let active_id = tokio::time::timeout(EVENT_DEADLINE, runner.active_job_id())
             .await
             .expect("active_job_id must not block while retry_email_enrichment awaits recovery");
         assert!(active_id.is_none());
@@ -3377,7 +3499,10 @@ mod tests {
         runner.recover_startup().await.unwrap();
         let reopened = retry_task.await.unwrap().unwrap();
         assert_eq!(reopened.status, ScrapeJobStatus::Running);
-        runner.wait_for_idle(Duration::from_secs(5)).await.unwrap();
+        runner
+            .wait_for_idle(EVENT_DEADLINE)
+            .await
+            .expect("the runner never went idle");
     }
 
     #[tokio::test]
