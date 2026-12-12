@@ -73,6 +73,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationActions.contactTimeline",
   // The raw inbox rows of #173 PR 3 (rul-core-db.md §12); `convWorker.ts` pages them.
   "conversations.inboxPage",
+  // The spool queue of #261 (rul-core-db.md §10); `spool.done` deletes rows, so it is a write.
+  "spool.pending",
 ]);
 
 export function laneOf(op: string): Lane {

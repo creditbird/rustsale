@@ -71,7 +71,7 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
-  test("laneOf: the conversation ops of #172 and #173 follow their WORKER_PROTOCOL group", () => {
+  test("laneOf: the conversation ops of #172, #173 and #261 follow their WORKER_PROTOCOL group", () => {
     const reads = [
       "conversationActions.pinnedMessages",
       "conversations.directChatAccounts",
@@ -79,6 +79,7 @@ describe("routing", () => {
       "conversationActions.identityTimeline",
       "conversationActions.contactTimeline",
       "conversations.inboxPage",
+      "spool.pending",
     ];
     const effects = [
       "conversationActions.linkIdentity",
@@ -87,6 +88,9 @@ describe("routing", () => {
       "conversationActions.relinkLead",
       "conversationActions.pinMessage",
       "conversationActions.unpinMessage",
+      "spool.done",
+      "conversationActions.deleteConversation",
+      "conversations.markRead",
     ];
     for (const op of reads) expect(laneOf(op)).toBe("read");
     for (const op of effects) expect(laneOf(op)).toBe("write");
