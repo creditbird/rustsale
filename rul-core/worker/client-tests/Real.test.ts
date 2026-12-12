@@ -33,3 +33,31 @@ test("pool: writer + 2 ro readers on the real worker", async () => {
   });
   expect(r.events).toEqual(["exit", "start"]);
 }, 60000);
+
+test("#167: paging shrinks the page under 1 MB, listAll hits -102, spool files round-trip", async () => {
+  const app = await open("./App.tsx", { width: 1600, height: 1200 });
+  await app.press("role:button[Large]");
+  await app.waitUntil(
+    () => app.shows("text:done Large") || app.shows("text:failed Large") || app.shows("text:no process"),
+    { timeout: 60000 },
+  );
+  if (app.shows("text:no process")) {
+    console.log("SKIP: no process on this host; run with --target tui");
+    return;
+  }
+  const texts = app.texts();
+  const raw = texts[texts.length - 1];
+  console.log(`Large: ${raw.length > 800 ? raw.slice(0, 800) + "…" : raw}`);
+  expect(app.shows("text:done Large")).toBe(true);
+  const r = JSON.parse(raw) as Record<string, unknown>;
+  expect(r).toMatchObject({
+    paged: 30,
+    sorted: true,
+    firstLimits: [50, 25, 12],
+    listAll: -102,
+    collected: 30,
+    spoolPrefix: true,
+    spoolText: "a,b\nKhách,1\n",
+    gone: "ENOENT",
+  });
+}, 90000);

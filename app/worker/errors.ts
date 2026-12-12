@@ -30,6 +30,8 @@ export type WorkerFailure =
   | "STDIN_FULL"
   | "TIMEOUT"
   | "CANCELLED"
+  /** A paged walk (`pages()` / `collectAll()`, #167) passed its `maxPages` or `maxItems` cap. */
+  | "PAGE_LIMIT"
   /**
    * Client misuse: an unknown db handle, `db.open` / `db.close` sent through `call()`, args JSON cannot encode
    * (BigInt, a cycle), or a negative / NaN `timeoutMs`.

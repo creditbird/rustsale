@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { type CrmWorker, DEFAULT_PAGE, MAX_BYIDS, MAX_ID_PAGE, MAX_PAGE, W1_KEYS, crmHandlers, fetchPage, pageSize, withNextCursor } from "./stores/crmWorker";
+import { type CrmWorker, DEFAULT_PAGE, MAX_BYIDS, MAX_ID_PAGE, MAX_PAGE, W1_KEYS, crmHandlers, fetchPage, isTooLarge, pageSize, readPage, withNextCursor } from "./stores/crmWorker";
 
 type Call = { op: string; args: Record<string, unknown> | undefined };
 
@@ -220,4 +220,80 @@ test("a write that timed out is not retried by the handler: one call, the TIMEOU
   // exactly one worker call per write: nothing in the handler sends it twice
   expect(calls.length).toBe(writes.length);
   expect(calls.map((c) => c.op)).toEqual(["leads.add", "leads.updateStatus", "leadsMore.addActivity", "deals.create", "categories.addLeads"]);
+});
+
+// #167: a page that does not fit one 1,000,000-byte reply is asked again with half the rows, same cursor.
+const tooBig = (limit: unknown, fits: number) => {
+  if (typeof limit !== "number" || limit > fits) throw { code: -102, message: "reply too large", maybeRan: true };
+};
+
+test("isTooLarge: only -102, -103 and REPLY_TOO_LARGE", () => {
+  expect(isTooLarge({ code: -102 })).toBe(true);
+  expect(isTooLarge({ code: -103 })).toBe(true);
+  expect(isTooLarge({ code: "REPLY_TOO_LARGE" })).toBe(true);
+  for (const other of [{ code: -101 }, { code: "TIMEOUT" }, null, "x", new Error("-102")]) expect(isTooLarge(other)).toBe(false);
+});
+
+test("a list page over 1 MB is asked again smaller with the same cursor, and a full shrunk page is not the last", async () => {
+  const { worker, calls } = fake((_op, args) => {
+    tooBig(args?.limit, 30);
+    return rows(((args?.afterId as number) ?? 0) + 1, args?.limit as number);
+  });
+  const page = await crmHandlers(worker)["LeadsMore.listPage"]?.([10, 200]);
+  expect(calls.map((c) => [c.args?.afterId, c.args?.limit])).toEqual([[10, 200], [10, 100], [10, 50], [10, 25]]);
+  expect(page).toEqual({ items: rows(11, 25), nextCursor: 35 });
+});
+
+test("a shrunk page that comes back short is the last one", async () => {
+  const { worker } = fake((_op, args) => {
+    tooBig(args?.limit, 60);
+    return rows(1, 7);
+  });
+  expect(await fetchPage(worker, "deals.list", {}, { cursorKey: "afterId", limit: 200 })).toEqual({ items: rows(1, 7), nextCursor: null });
+});
+
+test("cursor-object pages shrink too: Leads.page from the worker default, Deals.page and outreachPage from their limit", async () => {
+  const { worker, calls } = fake((_op, args) => {
+    tooBig(args?.limit, 12);
+    return { items: [], next_cursor: null };
+  });
+  const h = crmHandlers(worker);
+  await h["Leads.page"]?.([{ search: "an" }, "c9"]);
+  await h["Deals.page"]?.([3, null, 40]);
+  await h["LeadsMore.outreachPage"]?.([{}, null, 20]);
+  expect(calls.map((c) => [c.op, c.args?.limit])).toEqual([
+    ["leads.page", undefined], ["leads.page", 25], ["leads.page", 12],
+    ["deals.page", 40], ["deals.page", 20], ["deals.page", 10],
+    ["leadsMore.outreachPage", 20], ["leadsMore.outreachPage", 10],
+  ]);
+  expect(calls[1]?.args).toEqual({ query: { search: "an" }, cursor: "c9", limit: 25 });
+});
+
+test("one row that alone is over 1 MB fails with the worker error after the page reached one row", async () => {
+  const big = { code: -102, message: "reply too large", maybeRan: true };
+  const { worker, calls } = fake(() => {
+    throw big;
+  });
+  let caught: unknown = null;
+  try {
+    await readPage(worker, "leadsMore.activities", { leadId: 1 }, 8);
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBe(big);
+  expect(calls.map((c) => c.args?.limit)).toEqual([8, 4, 2, 1]);
+});
+
+test("other errors are not retried by the shrinking read", async () => {
+  const { worker, calls } = fake(() => {
+    throw { code: "TIMEOUT", message: "no reply", maybeRan: true };
+  });
+  let code: unknown = null;
+  try {
+    await readPage(worker, "leads.page", {}, 50);
+  } catch (err) {
+    code = (err as { code?: unknown }).code;
+  }
+  expect(code).toBe("TIMEOUT");
+  expect(calls.length).toBe(1);
 });
