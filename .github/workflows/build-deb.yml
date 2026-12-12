@@ -1,6 +1,6 @@
 name: Build .deb (manual)
 
-# Builds rustsale_<version>_amd64.deb (with rustsale-rul-worker, RS-V4 #188) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
+# Builds rustsale-v4_<version>_amd64.deb (with rustsale-rul-worker, RS-V4 #188) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
 # queues `heavy-job` on the shared dev machine (issue #108). Manual only: Actions > "Build .deb (manual)" > Run workflow,
 # or `gh workflow run build-deb.yml --ref v4/main -f distro=ubuntu:24.04`.
 # It reuses packaging/linux/build-deb-container.sh unchanged (same Containerfile.deb, same assertions), so the package
@@ -18,9 +18,14 @@ on:
         description: 'Branch, tag or sha to build (empty = the ref the workflow was started from)'
         required: false
         default: ''
+      v3_run:
+        description: 'Run id of a master "Build .deb (manual)" run whose package is the v3 side of the side-by-side check (empty = the newest successful master run)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read  # the side-by-side check downloads the v3 package from a master run
 
 concurrency:
   group: build-deb-${{ inputs.ref || github.ref }}-${{ inputs.distro }}
@@ -138,26 +143,86 @@ jobs:
       - name: Hand the cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Verify (install, ldd, xvfb start, purge) in a clean ${{ matrix.base }}
+      - name: Get the v3 package (latest master build) for the side-by-side check
+        id: v3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V3_RUN: ${{ inputs.v3_run }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          run="$V3_RUN"
+          if [ -z "$run" ]; then
+            run="$(gh run list --workflow build-deb.yml --branch master --status success --limit 10 --json databaseId --jq '.[].databaseId' | while read -r id; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq ".artifacts[] | select(.name==\"rustsale-deb-$TAG\" and .expired==false) | .id" | grep -q .; then echo "$id"; break; fi
+            done)"
+          fi
+          [ -n "$run" ] || { echo "no successful master build-deb run with an unexpired rustsale-deb-$TAG artifact: run build-deb.yml on master first, or pass v3_run" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/v3"
+          gh run download "$run" -n "rustsale-deb-$TAG" -D "$RUNNER_TEMP/v3"
+          v3="$(ls "$RUNNER_TEMP"/v3/*.deb | head -n1)"
+          echo "v3 package from master run $run: $(basename "$v3")" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$v3" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "path=$v3" >> "$GITHUB_OUTPUT"
+      - name: Verify side by side with v3 (install both, ldd, xvfb start, purge) in a clean ${{ matrix.base }}
         env:
           BASE: ${{ matrix.base }}
+          V3_DEB: ${{ steps.v3.outputs.path }}
         run: |
           deb="$(ls "$RUNNER_TEMP"/out/*.deb | head -n1)"
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run --rm -v "$deb":/tmp/rustsale.deb:ro "$BASE" bash -euxc '
+          docker run --rm -v "$deb":/tmp/rustsale-v4.deb:ro -v "$V3_DEB":/tmp/rustsale-v3.deb:ro -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro "$BASE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y /tmp/rustsale.deb binutils file
-            echo "Depends: $(dpkg-query -W -f="\${Depends}" rustsale)"
-            echo "worker file: $(file -L /opt/rustsale/rustsale-rul-worker)"
-            needed="$(objdump -p /opt/rustsale/rustsale-rul-worker | awk "/NEEDED/{print \$2}" || true)"
+            apt-get install -y -qq xvfb xauth x11-utils binutils file
+            start() { # start <command>: still running after 12 s under xvfb (rc 124) = it started
+              local rc=0; (cd / && timeout 12 xvfb-run -a "$1") || rc=$?
+              echo "xvfb-run $1 rc=$rc (124 = still running at timeout = started)"; [ "$rc" = 124 ]
+            }
+
+            # --- v3 first ---
+            apt-get install -y /tmp/rustsale-v3.deb
+            test "$(dpkg-query -W -f="\${Package}" rustsale)" = rustsale
+            start /usr/bin/rustsale
+            dpkg -L rustsale | grep -v "^/\.\?$" | sort > /tmp/v3.files
+            (cd / && dpkg -L rustsale | while read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && md5sum "$f"; done | sort -k2) > /tmp/v3.md5
+            grep -x /opt/rustsale/RustSale /tmp/v3.files
+            grep -qx "StartupWMClass=com.rustsale.crm.v3" /usr/share/applications/com.rustsale.crm.v3.desktop
+            readlink /usr/bin/rustsale | tee /tmp/v3.link
+
+            # --- then v4 ---
+            apt-get install -y /tmp/rustsale-v4.deb
+            dpkg-query -W -f="v4 Package=\${Package} Version=\${Version}\n" rustsale-v4
+            echo "Depends: $(dpkg-query -W -f="\${Depends}" rustsale-v4)"
+            # v3 is still installed, at the same version, with the same files, bytes, link and desktop entry
+            dpkg-query -W -f="v3 Package=\${Package} Version=\${Version}\n" rustsale
+            dpkg -L rustsale | grep -v "^/\.\?$" | sort | diff - /tmp/v3.files
+            (cd / && dpkg -L rustsale | while read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && md5sum "$f"; done | sort -k2) | diff - /tmp/v3.md5
+            test "$(readlink /usr/bin/rustsale)" = "$(cat /tmp/v3.link)"
+            grep -qx "StartupWMClass=com.rustsale.crm.v3" /usr/share/applications/com.rustsale.crm.v3.desktop
+            dpkg --verify rustsale
+            # the two packages own disjoint paths
+            comm -12 /tmp/v3.files <(dpkg -L rustsale-v4 | grep -v "^/\.\?$" | sort) | while read -r f; do [ -d "$f" ] || { echo "path owned by both packages: $f"; exit 1; }; done
+            # v4 names
+            test -x /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            grep -qx "StartupWMClass=com.rustsale.crm.v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            grep -qx "Exec=rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            grep -qx "Icon=rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            test -f /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
+            ! dpkg -L rustsale-v4 | grep -E "^(/opt/rustsale|/usr/bin/rustsale|/usr/share/applications/com.rustsale.crm.v3.desktop|/usr/share/icons/hicolor/512x512/apps/rustsale.png)$"
+            # the package description does not claim a WebKit view is needed
+            ! dpkg-query -W -f="\${Description}" rustsale-v4 | grep -i webkit
+
+            echo "worker file: $(file -L /opt/rustsale-v4/rustsale-rul-worker)"
+            needed="$(objdump -p /opt/rustsale-v4/rustsale-rul-worker | awk "/NEEDED/{print \$2}" || true)"
             echo "worker NEEDED: ${needed:-<none>}"
             if [ -z "$needed" ]; then
               echo "worker is static (no NEEDED)"
             else
               # every shared lib the worker needs must belong to a package named in Depends (exact name match)
-              if ldd /opt/rustsale/rustsale-rul-worker | grep "not found"; then echo "worker has missing libs"; exit 1; fi
-              deps="$(dpkg-query -W -f="\${Depends}" rustsale | tr "," "\n" | tr "|" "\n" | sed "s/([^)]*)//g" | tr -d " ")"
+              if ldd /opt/rustsale-v4/rustsale-rul-worker | grep "not found"; then echo "worker has missing libs"; exit 1; fi
+              deps="$(dpkg-query -W -f="\${Depends}" rustsale-v4 | tr "," "\n" | tr "|" "\n" | sed "s/([^)]*)//g" | tr -d " ")"
               for so in $(echo "$needed" | grep -v -E "^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux)"); do
                 path="$(ldconfig -p | awk -v s="$so" "\$1==s{print \$NF; exit}")"; pkg="$(dpkg -S "$path" "$(readlink -f "$path")" 2>/dev/null | head -n1 | cut -d: -f1)"
                 echo "$so -> $pkg"
@@ -165,7 +230,7 @@ jobs:
                 echo "$deps" | grep -qx -- "$pkg" || { echo "Depends lacks $pkg for $so"; exit 1; }
               done
             fi
-            for f in $(dpkg -L rustsale | grep -E "/bin/[^/]+$"); do
+            for f in $(dpkg -L rustsale-v4 | grep -E "/bin/[^/]+$"); do
               if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
             done
             test -x /usr/bin/rustsale-rul-worker
@@ -173,10 +238,17 @@ jobs:
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
             cd /
-            apt-get install -y -qq xvfb xauth
-            rc=0; timeout 12 xvfb-run -a /usr/bin/rustsale || rc=$?
-            echo "xvfb-run rc=$rc (124 = still running at timeout = started)"
-            [ "$rc" = 124 ]
+            # both start, one after the other
+            start /usr/bin/rustsale-v4
+            start /usr/bin/rustsale
+            # the window class v4 really gets (informational: GTK on X11 may report the program name instead of the app id)
+            xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
+
+            # removing v4 leaves v3 as it was
+            apt-get purge -y rustsale-v4
+            dpkg -L rustsale | grep -v "^/\.\?$" | sort | diff - /tmp/v3.files
+            test -L /usr/bin/rustsale
+            start /usr/bin/rustsale
             apt-get purge -y rustsale'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
