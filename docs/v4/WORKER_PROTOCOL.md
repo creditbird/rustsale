@@ -80,8 +80,8 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), and `Pool.test.ts` pins both lists
-(reads on a reader, effects on the writer).
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest) and the conversation reads of #172, and
+`Pool.test.ts` pins both lists (reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
 |---|---|---|---|---|
@@ -93,6 +93,8 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | crm reads: `leads.page`, `leads.get`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern`, `leadsMore.list`, `leadsMore.activities`, `leadsMore.recentActivities`, `leadsMore.outreachPage`, `leadsMore.outreachIds`, `deals.list`, `categories.list`, `categories.leads`, `categories.forLead`, aliases `leads.details`, `leads.categories` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
+| conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
 
 Notes on the table:
 

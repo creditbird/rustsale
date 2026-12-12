@@ -208,13 +208,13 @@ v3 ones (`conversation::repository` / `service`). Requests carry `h` like every 
 | Op | Request | Reply |
 |---|---|---|
 | `conversationActions.linkIdentity` | `identityId`, `leadId` | `{"ok":conversationId}`; `identity N not found`, then `lead N not found` |
-| `conversationActions.unlinkIdentity` | `identityId` | `{"ok":conversationId}` |
-| `conversationActions.unlinkLead` | `leadId` | `{"ok":conversationId}` |
+| `conversationActions.unlinkIdentity` | `identityId` | `{"ok":conversationId}`; an unknown id is `{"ok":0}` (no-op, as in v3) |
+| `conversationActions.unlinkLead` | `leadId` | `{"ok":conversationId}`; an unknown id is `{"ok":0}` (no-op, as in v3) |
 | `conversationActions.relinkLead` | `sourceLeadId`, `targetLeadId` | `{"ok":conversationId}` (of the source lead) |
 | `conversationActions.pinMessage` | `conversationId`, `messageId`, `pinnedBy?` | `{"ok":PinnedMessage}` (camelCase) |
 | `conversationActions.unpinMessage` | `conversationId`, `messageId` | `{"ok":true}` (a message that is not pinned is not an error) |
-| `conversationActions.pinnedMessages` | `conversationId` | `{"ok":[PinnedMessage]}` newest first, at most 1000 |
-| `conversations.directChatAccounts` | | `{"ok":[{id,channel,displayName,connectionStatus}]}` enabled Zalo / WhatsApp, by id |
+| `conversationActions.pinnedMessages` | `conversationId` | `{"ok":[PinnedMessage]}` newest first, at most 1000; a pin whose message is gone is left out (inner `JOIN`, v3), while `pinMessage` returns it with null message fields |
+| `conversations.directChatAccounts` | | `{"ok":[{id,channel,displayName,connectionStatus}]}` enabled Zalo / WhatsApp, by id (ascending) |
 
 Differences from v3, all deliberate:
 
@@ -223,8 +223,11 @@ Differences from v3, all deliberate:
    so the host emits it from this id (for `relinkLead`: for the source lead, and the target lead when it
    differs). Decision (Tech Lead, 12/12/2026): the worker op returns the conversation id and the TSX host
    emits `ConversationInvalidatedEvent`; the worker never emits events.
-2. Each link writer reads the conversation and writes in one `BEGIN` transaction (v3 does the same
-   with a connection transaction); a failed existence check rolls back and writes nothing.
+2. Each link writer reads the conversation and writes in one `BEGIN IMMEDIATE` transaction (v3 does the same
+   with a connection transaction); a failed existence check rolls back and writes nothing. `IMMEDIATE`
+   takes the write lock at `BEGIN`, so a concurrent writer (another worker process) makes the op wait
+   up to the 5 s busy timeout instead of failing the read-to-write upgrade with `SQLITE_BUSY`
+   (`links_wait_for_a_writer_in_another_process`).
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
 5. Batch B: `markRead` and `deleteConversation` are in section 10; `inboxPage` and the three timeline ops come in
