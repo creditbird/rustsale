@@ -199,3 +199,39 @@ Assumptions and deviations (flagged in the PR):
      `value` first, ties by lower id, in the `deals.page` shape, ordered by currency then rank. The
      TSX side converts and picks the overall top 5.
    - Empty DB: every array is `[]`, every total `0`.
+
+## Quick templates: `conversationActions.*QuickTemplate*` (issue #174, W3-rul, first slice)
+
+Source: `rul-core/conversations/src/db/quick.rs`; tests: `rul-core/conversations/tests/db_quick.rs` (every op, every
+v3 error text, wrong-type requests, against a real SQLite file). They are `rustsale_crm_exec` ops on the table
+`conversation_quick_templates`. Replies are `{"ok":…}` or `{"err":"<v3 message>"}` (the worker returns the string as an
+app error); a wrong-type request is `-100`. A `QuickTemplate` is the camelCase JSON of v3 `ConversationQuickTemplate`:
+`{id, shortcut, title, bodyText, category|null, isActive (bool), usageCount, lastUsedAt|null, createdAt, updatedAt}`.
+
+| Op (group) | Request (besides `h`) | `ok` |
+|---|---|---|
+| `conversationActions.quickTemplates` (read) | `includeInactive?` (false), `category?` (case-insensitive match), `limit?` (0 or absent = all), `offset?` | `[QuickTemplate]` ordered by `shortcut`, then `id` |
+| `conversationActions.createQuickTemplate` (effect) | `shortcut`, `title`, `bodyText` (alias `content`), `category?` | the new `QuickTemplate` |
+| `conversationActions.updateQuickTemplate` (effect) | `id`, `shortcut`, `title`, `bodyText` (alias `content`), `category?`, `isActive?` (true) | the updated `QuickTemplate` |
+| `conversationActions.deleteQuickTemplate` (effect) | `id` | `true` |
+| `conversationActions.markQuickTemplateUsed` (effect) | `id` | `true`; `usageCount + 1`, `lastUsedAt` and `updatedAt` set; an inactive template is not found |
+
+Rules (v3 `conversation::quick_templates`): `shortcut` is trimmed, stripped of leading `/`, trimmed and lower-cased;
+`title` and `bodyText` are trimmed; an empty or blank `category` is stored as `NULL`. Lengths (in characters): shortcut
+1..=32, title 1..=100, body 1..=4000. At most 500 active templates. An active shortcut is unique; an inactive template
+that owns the shortcut is deleted and replaced. Error texts (all `err` strings): `Shortcut length must be between 1 and 32
+characters`, `Title length must be between 1 and 100 characters`, `Body length must be between 1 and 4000 characters`,
+`Template limit of 500 active templates reached` (create, or update that re-activates), `Template with this shortcut
+already exists` (create), `Shortcut already in use by another template` (update), `Template not found` (update, delete,
+markUsed). The checks run in that order.
+
+Deviations (flagged in the PR):
+
+1. No `searchQuery`: the TSX ranks client-side (`QuickTemplatesPanel.tsx`), so the list takes `includeInactive`,
+   `category`, `limit` and `offset` only. Paging by `limit`/`offset` because the order is `shortcut`, not id, and the
+   1 MB reply cap (-102) could be hit with about 250 maximal templates.
+2. The shortcut is lower-cased with the module's `ulow` (BMP-only, as for the lead keys), not full Unicode
+   `to_lowercase`; SQLite `length()` counts characters up to the first NUL.
+3. Every write runs in one `BEGIN IMMEDIATE` transaction, so the limit and the uniqueness check cannot interleave with
+   another writer; v3 ran them as separate statements.
+4. `bodyText` is the v4 name; `content` (the v3 request name) is accepted as an alias when `bodyText` is absent.

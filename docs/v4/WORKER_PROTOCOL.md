@@ -93,6 +93,8 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | crm reads: `leads.page`, `leads.get`, `leads.owners`, `leads.validateCurrency`, `util.lower`, `util.likePattern`, `leadsMore.list`, `leadsMore.activities`, `leadsMore.recentActivities`, `leadsMore.outreachPage`, `leadsMore.outreachIds`, `deals.list`, `categories.list`, `categories.leads`, `categories.forLead`, aliases `leads.details`, `leads.categories` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
+| `conversationActions.quickTemplates` | `read` | `crm` entry | `{h, includeInactive?, category?, limit?, offset?}` (`rul-core-db.md` "Quick templates") | `[QuickTemplate]` |
+| `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 
 Notes on the table:
 
