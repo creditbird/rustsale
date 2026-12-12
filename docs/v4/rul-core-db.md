@@ -276,6 +276,17 @@ Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns
 boolean. Timestamps written by these ops are `YYYY-MM-DDTHH:MM:SS.mmm+00:00` (v3 `chrono` RFC 3339
 has nanoseconds). `start_whatsapp_campaign` starts the network worker and stays out of Rul.
 
+Batch 3: unified (multi-step) campaigns (`campaigns`, `campaign_steps`, `campaign_executions`),
+from v3 `campaign::commands`; source `db/unified.rs`. Timestamps are the v3 `YYYY-MM-DDTHH:MM:SSZ`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.unifiedCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first (v3 has no paging) |
+| `campaigns.unifiedCampaignSteps` (read) | `campaign_id` | live (not retired) steps by `step_order`, then `id`; unknown campaign: `Campaign N not found`, never an empty list |
+| `campaigns.startUnifiedCampaign` | `id` | `true`, status `ACTIVE`; missing: `Campaign N not found` |
+| `campaigns.pauseUnifiedCampaign` | `id` | `true`, status `PAUSED`; missing: `Campaign N not found` |
+| `campaigns.deleteUnifiedCampaign` | `id` | `true`; steps and executions cascade (`ON DELETE CASCADE`); missing: `campaign N not found` (lower case, as v3 `db_write_error`) |
+
 
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
 

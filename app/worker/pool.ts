@@ -73,6 +73,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "campaigns.whatsappCampaign",
   "campaigns.whatsappCampaigns",
   "campaigns.whatsappCampaignRecipients",
+  "campaigns.unifiedCampaigns",
+  "campaigns.unifiedCampaignSteps",
   // Conversation reads of #172 W2 batch A (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.pinnedMessages",
   "conversations.directChatAccounts",
