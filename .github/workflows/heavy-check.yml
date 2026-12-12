@@ -44,7 +44,9 @@ permissions:
 
 concurrency:
   group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.test_filter }}-${{ inputs.platform }}
-  cancel-in-progress: false
+  # RS-V4 #200: a newer dispatch for the same task+ref replaces the older one (queue pile-up of 12/12). flaky-loop is a merge gate
+  # and keeps running to the end, so it is never cancelled by a later dispatch.
+  cancel-in-progress: ${{ inputs.task != 'flaky-loop' }}
 
 env:
   CARGO_TERM_COLOR: always
