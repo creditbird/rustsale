@@ -199,3 +199,48 @@ Assumptions and deviations (flagged in the PR):
      `value` first, ties by lower id, in the `deals.page` shape, ordered by currency then rank. The
      TSX side converts and picks the overall top 5.
    - Empty DB: every array is `[]`, every total `0`.
+
+## Templates, folders, email templates, SMTP accounts: `templates.*` (issue #176, W4-rul, first slice)
+
+Source: `rul-core/conversations/src/db/templates.rs` (ops) and `db/tx.rs` (transaction helpers);
+tests: `rul-core/conversations/tests/db_templates.rs` (every op, wrong-type requests, a rusqlite
+second connection for the stored data, and a comparison with the v3 reader `get_templates`). All ops
+are `crm` entry ops. Replies are `{"ok":…}` or `{"err":"<v3 message>"}`; wrong types are `-100`.
+Records keep the v3 snake_case field names. The v4 DB is single-tenant, so there is no `tenant_id`.
+Every write runs in one `BEGIN IMMEDIATE` transaction; a rejected write changes nothing.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `templates.list` (read) | `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?`, `limit?`, `offset?` | `[Template]`, newest `updated_at` first, then id desc |
+| `templates.folders` (read) | `limit?`, `offset?` | `[{id,name,color,created_at,updated_at}]` by name, id |
+| `templates.emailTemplates` (read) | `limit?`, `offset?` | `[{id,name,subject,content,created_at}]` by id |
+| `templates.smtpAccounts` (read) | `limit?`, `offset?` | `[{id,name,host,port,username,from_email,from_name,security}]` by id; **never the password** |
+| `templates.createTemplate` | `folder_id?`, `name`, `channel`, `stage?`, `subject?`, `content`, `media_url?`, `ai_prompt?`, `tags_json?` | new id |
+| `templates.updateTemplate` | `id` and the members of `createTemplate` (every column is rewritten, an absent optional one becomes `null`) | `true`; missing: `template N not found` |
+| `templates.deleteTemplate` | `id` | `true`; missing: `template N not found` |
+| `templates.incrementUsage` | `id` | `true`; bumps `usage_count`, `last_used_at`, `updated_at`; a missing id is not an error (v3) |
+| `templates.createFolder` / `templates.deleteFolder` | `name`, `color?` / `id` | new id / `true`; delete first unfiles its templates; missing: `template folder N not found` |
+| `templates.createEmailTemplate` / `updateEmailTemplate` / `deleteEmailTemplate` | `name`, `subject`, `content` / `id` and the same / `id` | new id / `true` / `true`; missing: `email template N not found` |
+| `templates.saveSmtpServer` | `id?` (update when > 0), `name`, `host`, `port`, `from_email`, `username?`, `password?`, `from_name?`, `security?`, `created_at?` | the id; blank `password` on an update keeps the stored one; `port is out of range` (not 1..=65535) comes before `SMTP server N not found` |
+| `templates.deleteSmtpServer` | `id` | `true`; missing: `SMTP server N not found` |
+
+`createTemplate` / `updateTemplate` check the channel in the transaction (`zalo`, `whatsapp`,
+`messenger`, `facebook`, `email`, as stored; v3 text `invalid template channel: expected one of …`).
+`templates.list` filters follow v3 `get_templates`: `channel` and `stage` ignore blank and `all`
+(`channel` is case-insensitive), `folder_id` > 0 is an equality and `-1` is "no folder" (`0` does not
+filter), `unfiled` true/false is "no folder"/"has a folder", `search_query` is a `LIKE` over name,
+content and subject, `tag` a `LIKE` over `tags_json`. They are flat members next to `h`.
+
+All four lists take `limit` / `offset` so a long table is read in pages under the 1 MB reply cap (no
+`limit`, or `0`, answers every row).
+
+Deviations (flagged in the PR):
+
+1. A database failure other than "not found" (for example a `folder_id` that does not exist) answers
+   the Rul text `Database query error: …`, not the v3 `Database error: …`.
+2. Negative ids are not range-checked: a `delete` or `update` of one is "not found"; `folder_id` on a
+   write must be a non-negative integer (anything else is `-100`).
+3. `templates.template` (one template by id) is not ported: nothing calls it.
+4. `tx.rs` repeats the transaction helpers of #174's `quick.rs`; they are to be merged into one module
+   once #174 lands.
+5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
