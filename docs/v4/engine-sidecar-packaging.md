@@ -1,6 +1,6 @@
 # RS-V4 #182 (P2-8) — Engine sidecar: packaging proposal
 
-Status: **draft proposal** (Teemee, CI and packaging). Stacked on #161 / #195 (worker packaging, #188).
+Status: **draft proposal** (Teemee, CI and packaging). Rebased on `v4/main` after #161 / #195 (worker packaging, #188) merged.
 The implementation of the engine functions belongs to Toro; this page fixes **how the sidecar is built,
 shipped, verified and started**, so that Toro's crate drops into a ready lane.
 Plan: `phase2-tsx-migration-plan.md` D1, D2, D4, §3 (ENG-ZALO 11, ENG-WA 5, ENG-MAIL 2, ENG-SCRAPER 8, xlsx import, `Util.hardwareId`).
@@ -13,7 +13,8 @@ Plan: `phase2-tsx-migration-plan.md` D1, D2, D4, §3 (ENG-ZALO 11, ENG-WA 5, ENG
 | Same binary as the worker? | **No.** Worker stays Rust-free (Rul AOT, ~0.2 MB, 0.5 s build). Engine is cargo-built (several MB, minutes) | Keeps the `app` job Rust-free (#189) and the worker build instant. |
 | Protocol | Same NDJSON framing as `WORKER_PROTOCOL.md` §1-§4 (ids, `ok`/`err`, negative codes), **plus unsolicited event lines** `{"event":"zalo.message","data":{...}}` (already allowed by §2 "events", extended in P2-8) | One TSX client for both processes. |
 | Long-lived? | **Yes, one process per app run**, not a pool: engines hold sessions (Zalo login, SMTP connection, scraper jobs). Respawn policy as worker §5, but a respawn re-runs `Host.start` for each engine | Pool semantics (stateless, N processes) do not fit sessions. |
-| Where state lives | Engine gets the data dir as cwd (same containment rules as worker §1). Secrets (Zalo cookies, SMTP passwords) are passed per call or read from the DB by the engine; **never** via argv or env | Argv/env show up in `ps` and crash reports. |
+| Where state lives | Data dir: cwd **and** `RUSTSALE_DATA_DIR` (a path is not a secret; same containment rules as worker §1). Secrets (Zalo cookies, SMTP passwords) come from the SecretStore (#229) or are passed per call; **never** secret values via argv or env | Argv/env show up in `ps` and crash reports. |
+| Headless (ARCHITECTURE §3b rules 1, 3, 4, PR #231) | The engine owns Zalo/WhatsApp/FB connections, inbound message handling, schedulers and campaigns, so they keep running with the UI closed. The UI is a client that attaches and detaches. Channel QR login is emitted as an event `{"event":"zalo.qr","data":{"png_b64":...,"expires_at":...}}` (same for `wa.qr`) so a remote UI can render it | Matches the #182 requirement comment. Consequence for lifecycle: with a headless app the engine is started by the app **or** as a service (systemd user unit in the `.deb`), so respawn/ownership is decided in §5. |
 
 ## 2. Build lane (CI)
 
@@ -64,6 +65,7 @@ Manifest change (schema stays 1; consumers that only know the worker keep workin
 
 - Exact crate list for `rustsale-engine` and whether `rustsale-core` needs a feature split so the engine does not drag in the Rul/DB layers the worker now owns. This decides the cold build time.
 - Event back-pressure: bounded channel and drop policy for `zalo.message` bursts (protocol extension in `WORKER_PROTOCOL.md`).
+- Who owns the engine process when headless: app-spawned child (dies with the app, so a UI-closed run needs a service wrapper) versus a systemd user unit with the app attaching over a Unix socket / stdio bridge. **Recommendation (80/20): app-spawned child first, plus a `rustsale-engine --serve` mode (same NDJSON over a Unix socket in the data dir, mode 0600) used by the systemd unit.** Needs a Nakroth decision before Toro codes the transport.
 - Whether xlsx import (D4) is its own op set or goes through `import.*` shared with CSV.
 
 ## 6. Not verified
