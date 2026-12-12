@@ -28,7 +28,7 @@ export interface InboxRow {
   lastMessagePreview?: string | null;
   lastMessageAt?: string | null;
   unreadCount: number;
-  channels: { channel: string }[];
+  channels: { channel: string; [field: string]: unknown }[];
   [field: string]: unknown;
 }
 

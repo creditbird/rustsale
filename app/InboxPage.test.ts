@@ -1,6 +1,6 @@
 // RS-V4 #173 PR 3: `inboxPage.ts` against the v3 `page_inbox` tests (crates/rustsale-core/src/paging/inbox/tests.rs).
 import { expect, test } from "nsh/test";
-import { type InboxPageQuery, type InboxRow, compareText, inboxPageSize, pageInbox, parseInboxQuery, rustTrim } from "./stores/inboxPage";
+import { type InboxPage, type InboxPageQuery, type InboxRow, compareText, inboxPageSize, pageInbox, parseInboxQuery, rustTrim } from "./stores/inboxPage";
 
 function item(key: string, title: string, at: string | null, unread: number, channel: string): InboxRow {
   return {
@@ -27,8 +27,8 @@ function walk(items: InboxRow[], query: InboxPageQuery, limit: number): string[]
   const keys: string[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < 100; i += 1) {
-    const page = pageInbox(items, query, cursor, limit);
-    keys.push(...page.items.map((it) => it.key));
+    const page: InboxPage = pageInbox(items, query, cursor, limit);
+    keys.push(...page.items.map((it: InboxRow) => it.key));
     if (page.nextCursor === null) return keys;
     cursor = page.nextCursor;
   }
