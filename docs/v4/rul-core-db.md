@@ -230,5 +230,60 @@ Differences from v3, all deliberate:
    (`links_wait_for_a_writer_in_another_process`).
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
-5. Batch B (not in this change): `markRead`, `timeline`, `contactTimeline`, `identityTimeline`, `inboxPage`,
-   `deleteConversation` (needs the host to delete the spool files after the commit).
+5. Batch B: `markRead` and `deleteConversation` are in section 10; `inboxPage` and the three timeline ops come in
+   their own changes.
+
+## 10. Mark read and delete conversation (issue #172, W2-rul batch B1)
+
+Source: `rul-core/conversations/src/db/inbox.rs`; tests: `tests/db_inbox.rs`. SQL is the v3 one
+(`mark_conversation_read_with_ids`, `delete_conversation_tx`, `delete_single_conv_tx`,
+`collect_conversation_files`). Both writers run in one `BEGIN IMMEDIATE` ... `COMMIT` (they read before they
+write, so the write lock is taken up front and a second writer makes them wait up to the busy timeout instead of
+failing the upgrade with `SQLITE_BUSY_SNAPSHOT`). The reply (ids, paths) is read from the `TEMP` tables before
+`COMMIT`, so a failed read rolls back rather than reporting an error for a change that was committed.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.markRead` | one of `leadId`, `identityId`, `conversationId` (none: nothing to do) | `{"ok":{"changed":N,"conversationIds":[..]}}`: inbound messages that were not `read`, and the conversations that had them (sorted, at most 1000) |
+| `conversationActions.deleteConversation` | exactly one of `conversationId`, `identityId`, `leadId`, positive | `{"ok":{"conversationIds":[..],"paths":[..],"pathsTotal":N}}` |
+
+Differences from v3, all deliberate:
+
+1. **Structured keys.** v3 takes the string `lead:N` / `identity:N` / `conversation:N`; the worker takes the
+   three members instead (the TSX host builds them from the key). More than one member is `-100`; none is a
+   no-op (v3: an unknown prefix changes nothing).
+2. **Events and files belong to the host** (same decision as section 9). `markRead` returns the conversations
+   whose unread count changed, so the host emits one `ConversationInvalidatedEvent` (reason `metadata`) per id,
+   and nothing when `changed` is `0`. `deleteConversation` returns the deleted conversation ids (event reason
+   `link`) and the spool files that were behind them (message attachments, staged attachments and their
+   thumbnails, blank paths skipped); the worker has no file access, so the host unlinks them after the
+   reply, as v3 `cleanup_spool_files` does. At most 200 paths are returned, `pathsTotal` is the real count.
+   Every path is also queued in `pending_spool_cleanups` in the same transaction (as in v3), so a sweeper
+   can finish a truncated or interrupted cleanup. **v4 has no sweeper yet** (v3 drains the table in
+   `repository.rs`): until #261 lands, files beyond the first 200, or of a delete replayed after
+   `WORKER_EXITED`, stay on disk.
+3. **Same targets as v3.** A conversation id deletes that conversation whatever its kind; an identity or lead
+   deletes its `direct` / `email_thread` conversations only (groups stay). An identity request also drops
+   the identity row when it is unlinked and has no conversation left. Each deleted thread leaves the
+   `deleted_conversations` tombstone (upsert), so it does not come back on the next sync.
+4. **Validation text.** Zero or several targets, or a non-positive id, answer
+   `Database query error: Wrong number of parameters passed to query. Got N, needed 1`. v3 raises the same
+   rusqlite `InvalidParameterCount` without that prefix (its Tauri command shows it as
+   `ProviderFailure: Wrong number ...`). A wrong member type is `-100`.
+5. **Scratch tables.** The conversations and files of one call live in the connection's `TEMP` tables
+   `_rs_ids` / `_rs_paths`, emptied at the start and at the end of every call.
+6. `deleted_at` / `created_at` use the SQLite `strftime` shape (as in section 9); v3 writes
+   `chrono` RFC 3339 with an offset and nanoseconds. The only reader of the tombstone time
+   (`message_occurred_after_tombstone`) parses both.
+
+**v3 goldens.** `rul-core/tests/fixtures/conv_inbox_*.json` (generator `rsv4-parity-fixtures`, module
+`conv_inbox`) record v3 replies and table states for mark-read by conversation / identity / lead,
+delete by conversation / identity / lead and the delete validation; `tests/golden_ops.rs` replays them on
+the worker. The golden delete reply is read off the v3 database (conversations removed, files queued).
+
+**Idempotency (P2-6, #168).** Both ops are replay-safe by construction, so they carry no key: a second
+`markRead` finds no unread message (`changed` 0), and a second `deleteConversation` finds no conversation
+(empty `conversationIds`, one tombstone, `INSERT OR IGNORE` queue). A call rejected with `WORKER_EXITED` can be
+sent again; the replay reply is the empty one, so the host must emit events from the **first** reply it
+receives and treat the empty replay as success. The generic key mechanism of #168 is separate and not part of
+this change.
