@@ -90,7 +90,7 @@ Long-term goal (owner, 11/12): RustSale runs headless in a container on a server
 | --- | --- | --- |
 | 1 | `app/stores/license.ts`: Supabase auth, payment order and payment polling (`setInterval`) run in TSX | #230 |
 | 1 | NET-1 (#186, merged via #213) ships Facebook account/pages checks and the country loader via TSX `fetch` (`facebookNet.ts`, `netDefaults.ts`, `countryDownload.ts`, through `netGuard.ts`) | #232 |
-| 1 | Background services (Zalo/WhatsApp listeners, schedulers, local API) start inside the app process via `Host.start` → `rustsale-core` | #182, #183 (engine sidecar) |
+| 1 | Background services (Zalo/WhatsApp listeners, schedulers, local API) start inside the app process via `Host.start` → `rustsale-core` | #182, #183 (engine sidecar). Option A (app-spawned child) leaves "connections stay alive with the UI closed" unmet on desktop until `--serve` ships: follow-up of #182 |
 | 2 | 25 non-test `.ts`/`.tsx` files under `app/` (16 of them `.tsx`) still import `"rustsale/native"` | #190 grep guard, waves W1–W7 |
 | 3 | Facebook token vault (`crates/rustsale-core/src/facebook/vault.rs`) keeps its master key only in the OS keyring; license session sits in TSX `Storage` | #229, #230 |
 | 4 | Partly met: Zalo QR arrives in the `zalo-qr-code` event and the WhatsApp QR is a PNG data URL from native `ConversationNetwork.whatsappQrImage` (`native/src/qr.rs`); both are base64 images, against §3a rule 1. Both must become worker/sidecar events carrying the raw QR string | #182, #183 |
