@@ -108,6 +108,10 @@ export const KEYED_OPS: ReadonlySet<string> = new Set([
   "conversationActions.unlinkLead",
   "conversationActions.relinkLead",
   "conversationActions.deleteConversation",
+  "conversationActions.createQuickTemplate",
+  "conversationActions.updateQuickTemplate",
+  "conversationActions.deleteQuickTemplate",
+  "conversationActions.markQuickTemplateUsed",
   "conversations.markRead",
   "conv.apply",
 ]);

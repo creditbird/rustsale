@@ -109,6 +109,7 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
+| other conversation writes: `conversationActions.deleteConversation`, `conversations.markRead`, `conv.apply` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` | as in `rul-core-db.md` |
 
 Notes on the table:
 
@@ -214,8 +215,9 @@ to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed b
 - **Temporary files:** SQLite puts its temp files (large sorts, `VACUUM`) in its default temp
   directory (`SQLITE_TMPDIR`, then `TMPDIR`, then `/var/tmp`, `/usr/tmp`, `/tmp`), not in the data
   dir. Set `TMPDIR` in the worker's environment to keep them inside the data dir.
-- **Idempotency:** a call rejected with `WORKER_EXITED` may or may not have run. Writes that must
-  not run twice need an app-level idempotency key (Phase 2 issue).
+- **Idempotency:** a call rejected with `WORKER_EXITED` may or may not have run. A write in
+  `KEYED_OPS` carries an idempotency key and is retried safely (§8); any other write is never
+  sent again.
 
 ## 6. Concurrency model
 
@@ -308,7 +310,10 @@ first reply back.
 `app/worker/pool.ts` (the Rust test `db_idem.rs` checks that both lists are equal and that no
 keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
 `deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
-`conv.apply`. Other ops ignore the member.
+`conv.apply`, and the quick-template writes (`conversationActions.createQuickTemplate`,
+`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`). Other ops ignore the
+member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
+list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
 
 **Request.** The key is an args member:
 
@@ -319,6 +324,9 @@ keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leads
 - A string of 1 to 128 bytes. Anything else (empty, longer, a number, an object) is `-100`.
   `null` or no member means "no key": the op runs as before.
 - The worker keeps keys for 24 hours, so a key only has to be unique within that time.
+- The worker compares only the key and the op name, not the other args. The same key with
+  different args gets the first reply and the new args are ignored, so a client must make a new
+  key for every new write (the pool does, per `call()`).
 
 **Worker.** For a keyed op on handle `h` the worker:
 
