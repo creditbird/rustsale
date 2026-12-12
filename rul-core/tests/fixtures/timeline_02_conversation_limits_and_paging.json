@@ -1,0 +1,1836 @@
+{
+  "schema_version": 1,
+  "id": "timeline_02_conversation_limits_and_paging",
+  "suite": "timeline",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+  ],
+  "description": "Limit clamping (absent, null, 0, negative, fraction, above 100), a full keyset chain of 4 per page over a conversation with skipped rows, and cursors on a shared occurred_at.",
+  "input": {
+    "calls": [
+      {
+        "conversationId": 901,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": 0,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": -5,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": 2.7,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": 3,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": 500,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": null,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 901,
+        "limit": 4,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": {
+          "messageId": 1012,
+          "occurredAt": "2026-08-10T09:45:00.000Z"
+        },
+        "conversationId": 901,
+        "limit": 4,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": {
+          "messageId": 1008,
+          "occurredAt": "2026-08-10T09:25:00.000Z"
+        },
+        "conversationId": 901,
+        "limit": 4,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": {
+          "messageId": 1004,
+          "occurredAt": "2026-08-10T09:10:00.000Z"
+        },
+        "conversationId": 901,
+        "limit": 4,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": {
+          "messageId": 1007,
+          "occurredAt": "2026-08-10T09:20:00.000Z"
+        },
+        "conversationId": 901,
+        "limit": 3,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": {
+          "messageId": 1006,
+          "occurredAt": "2026-08-10T09:20:00.000Z"
+        },
+        "conversationId": 901,
+        "limit": 3,
+        "op": "conversations.timeline"
+      },
+      {
+        "before": null,
+        "conversationId": 901,
+        "limit": 5,
+        "op": "conversations.timeline"
+      }
+    ],
+    "seedSql": "PRAGMA foreign_keys = OFF;\n\nINSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency) VALUES\n  (701, 'Trần Thị Mai', 'Cửa hàng Hoa Mai', 'qualified', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'mai@hoamai.vn', '0912345678', 'VND'),\n  (702, 'Lê Văn Bình', 'Bình An', 'new', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'binh@binhan.vn', '0987654321', 'VND');\n\nINSERT INTO channel_accounts (id, channel, provider_account_key, display_name, avatar_url, connection_status, created_at, updated_at, self_external_id) VALUES\n  (11, 'zalo', 'zalo-acc-11', 'Zalo Shop Mai', 'https://cdn.example.test/acc/11.jpg', 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z', 'zself-11'),\n  (12, 'whatsapp', 'wa-acc-12', 'WhatsApp Shop', NULL, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z', NULL),\n  (13, 'email', 'mail-acc-13', 'shop@hoamai.vn', NULL, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z', NULL),\n  (14, 'messenger', 'fb-acc-14', 'Fanpage Hoa Mai', NULL, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z', NULL);\n\nINSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, avatar_url, link_source, link_confidence, created_at, updated_at) VALUES\n  (801, 701, 'zalo', 11, 'zalo_uid', 'zuid-801', '0912345678', 'Trần Thị Mai', 'https://cdn.example.test/id/801.jpg', 'manual', 1.0, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (802, 701, 'whatsapp', 12, 'phone', '84912345678', '84912345678', 'Mai WA', NULL, 'auto_phone', 1.0, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (803, 701, 'email', 13, 'email', 'mai@hoamai.vn', 'mai@hoamai.vn', 'Mai Trần', NULL, 'manual', 1.0, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (804, NULL, 'zalo', 11, 'zalo_uid', 'zuid-804', NULL, 'Phạm Quốc Huy', 'https://cdn.example.test/id/804.jpg', 'unlinked', NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (805, NULL, 'zalo', 11, 'zalo_uid', 'zuid-805', NULL, ' ZALO Shop Mai ', NULL, 'unlinked', NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (806, 702, 'zalo', 11, 'zalo_uid', 'zuid-806', NULL, 'Member', NULL, 'manual', 1.0, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (807, 701, 'messenger', 14, 'facebook_psid', 'psid-807', NULL, 'Mai FB', NULL, 'manual', 1.0, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES\n  (901, 11, 'zuid-801', 'direct', 'Trần Thị Mai', 'active', '2026-08-10T10:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-10T10:00:00.000Z'),\n  (902, 11, 'zgroup-1', 'group', 'Nhóm Khách VIP', 'active', '2026-08-11T08:15:00.000Z', '2026-08-01T00:00:00Z', '2026-08-11T08:15:00.000Z'),\n  (903, 12, '84912345678@s.whatsapp.net', 'direct', 'Mai WA', 'active', '2026-08-12T07:05:00.000Z', '2026-08-01T00:00:00Z', '2026-08-12T07:05:00.000Z'),\n  (904, 13, 'mail-thread-1', 'email_thread', 'Đơn hàng hoa cưới', 'active', '2026-08-13T06:30:00.000Z', '2026-08-01T00:00:00Z', '2026-08-13T06:30:00.000Z'),\n  (905, 11, 'zuid-806', 'direct', 'Bình', 'active', '2026-08-14T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-14T05:00:00.000Z'),\n  (906, 14, 'psid-807', 'direct', 'Mai FB', 'active', '2026-08-15T04:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-15T04:00:00.000Z');\n\nINSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES\n  (901, 801, 'member', '2026-08-01T00:00:00Z'),\n  (902, 801, 'member', '2026-08-01T00:00:00Z'),\n  (902, 804, 'admin', '2026-08-01T00:00:00Z'),\n  (902, 805, 'member', '2026-08-01T00:00:00Z'),\n  (903, 802, 'member', '2026-08-01T00:00:00Z'),\n  (904, 803, 'member', '2026-08-01T00:00:00Z'),\n  (905, 806, 'member', '2026-08-01T00:00:00Z'),\n  (906, 807, 'member', '2026-08-01T00:00:00Z');\n\nINSERT INTO message_send_batches (id, conversation_id, channel_account_id, client_batch_id, reply_to_message_id, part_count, status, error_code, error_message, created_at, updated_at, completed_at) VALUES\n  ('sb-1', 901, 11, 'cb-1', NULL, 2, 'partial', 'E_NET', 'Một phần chưa gửi được', '2026-08-10T09:05:00Z', '2026-08-10T09:06:00Z', '2026-08-10T09:06:00Z'),\n  ('sb-2', 903, 12, 'cb-2', NULL, 1, 'sending', NULL, NULL, '2026-08-12T07:05:00Z', '2026-08-12T07:05:00Z', NULL);\n\nINSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, raw_payload_json, provider_timestamp, ingested_at, removed_at, status, error_code, error_message, reply_to_message_id, send_batch_id, batch_index) VALUES\n  (1001, 901, 801, 'inbound', 'z-1001', 'text', 'Chào shop, cho mình hỏi giá bó hoa hồng.', '{\"text\":\"Chào shop, cho mình hỏi giá bó hoa hồng.\"}', '{\"dName\":\"Mai Trần (Zalo)\"}', '2026-08-10T09:00:00.000Z', '2026-08-10T09:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1002, 901, NULL, 'outbound', 'z-1002', 'image', 'Mẫu hoa hồng đỏ', '{\"text\":\"Mẫu hoa hồng đỏ\"}', NULL, '2026-08-10T09:05:00.000Z', '2026-08-10T09:05:01.000Z', NULL, 'sent', NULL, NULL, NULL, 'sb-1', 0),\n  (1003, 901, NULL, 'outbound', NULL, 'text', 'Giá 450.000đ ạ', '{\"text\":\"Giá 450.000đ ạ\"}', NULL, '2026-08-10T09:06:00.000Z', '2026-08-10T09:06:01.000Z', NULL, 'failed', 'E_NET', 'Mất kết nối', 1001, 'sb-1', 1),\n  (1004, 901, 801, 'inbound', 'z-1004', 'text', 'Ok shop', '{\"text\":\"Ok shop\"}', '{}', '2026-08-10T09:10:00.000Z', '2026-08-10T09:10:01.000Z', NULL, 'read', NULL, NULL, 999999, NULL, NULL),\n  (1005, 901, 805, 'inbound', 'z-1005', 'text', 'Tin không có giờ provider', '{\"text\":\"Tin không có giờ provider\"}', NULL, NULL, '2026-08-10T09:15:00.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1006, 901, 801, 'inbound', 'z-1006', 'text', 'Tin trùng giờ A', '{\"text\":\"Tin trùng giờ A\"}', NULL, '2026-08-10T09:20:00.000Z', '2026-08-10T09:20:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1007, 901, 801, 'inbound', 'z-1007', 'text', 'Tin trùng giờ B', '{\"text\":\"Tin trùng giờ B\"}', NULL, '2026-08-10T09:20:00.000Z', '2026-08-10T09:20:02.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1008, 901, 801, 'inbound', 'z-1008', 'text', 'Nội dung JSON hỏng', 'not json{', NULL, '2026-08-10T09:25:00.000Z', '2026-08-10T09:25:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1009, 901, 801, 'inbound', 'z-1009', 'text', 'Trạng thái lạ', '{\"text\":\"Trạng thái lạ\"}', NULL, '2026-08-10T09:30:00.000Z', '2026-08-10T09:30:01.000Z', NULL, 'bogus', NULL, NULL, NULL, NULL, NULL),\n  (1010, 901, 801, 'inbound', 'z-1010', 'text', NULL, '{}', NULL, '2026-08-10T09:35:00.000Z', '2026-08-10T09:35:01.000Z', '2026-08-10T09:40:00.000Z', 'removed', NULL, NULL, NULL, NULL, NULL),\n  (1011, 901, 801, 'inbound', 'z-1011', 'sticker', NULL, '{\"stickerId\":\"123\",\"cateId\":\"10\"}', NULL, '2026-08-10T09:40:00.000Z', '2026-08-10T09:40:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1012, 901, 801, 'inbound', 'z-1012', 'image', '[Sticker]', '{\"cateId\":\"7\"}', NULL, '2026-08-10T09:45:00.000Z', '2026-08-10T09:45:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1013, 901, 801, 'inbound', 'z-1013', 'text', 'Trả lời tin trước', '{\"text\":\"Trả lời tin trước\"}', '{\"quote\":{\"globalMsgId\":\"z-1001\",\"msg\":\"Chào shop\",\"ownerId\":\"zuid-801\"}}', '2026-08-10T09:50:00.000Z', '2026-08-10T09:50:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1014, 901, NULL, 'system', NULL, 'system', 'Khách đã chấp nhận lời mời', '{}', NULL, '2026-08-10T09:55:00.000Z', '2026-08-10T09:55:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1015, 901, NULL, 'outbound', 'z-1015', 'text', 'Chỉ số lô quá lớn', '{\"text\":\"Chỉ số lô quá lớn\"}', NULL, '2026-08-10T10:00:00.000Z', '2026-08-10T10:00:01.000Z', NULL, 'sent', NULL, NULL, NULL, NULL, 4294967296),\n  (1101, 902, 804, 'inbound', 'zg-1101', 'text', '@Mai @all xem mẫu này', '{\"text\":\"@Mai @all xem mẫu này\"}', '{\"dName\":\"Nhóm Khách VIP\"}', '2026-08-11T08:00:00.000Z', '2026-08-11T08:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1102, 902, NULL, 'inbound', 'zg-1102', 'text', 'all @Bình xem giúp', '{\"text\":\"all @Bình xem giúp\"}', '{\"sender_name\":\"120363012345@g.us\"}', '2026-08-11T08:05:00.000Z', '2026-08-11T08:05:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1103, 902, NULL, 'outbound', 'zg-1103', 'text', 'Shop đã nhận', '{\"text\":\"Shop đã nhận\"}', NULL, '2026-08-11T08:10:00.000Z', '2026-08-11T08:10:01.000Z', NULL, 'delivered', NULL, NULL, 1101, NULL, NULL),\n  (1104, 902, 806, 'inbound', 'zg-1104', 'text', 'Cảm ơn shop', '{\"text\":\"Cảm ơn shop\"}', NULL, '2026-08-11T08:15:00.000Z', '2026-08-11T08:15:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1201, 903, 802, 'inbound', 'wa-1201', 'text', 'Hello shop', '{\"text\":\"Hello shop\"}', '{\"push_name\":\"Mai 🌸\"}', '2026-08-12T07:00:00.000Z', '2026-08-12T07:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1202, 903, NULL, 'outbound', NULL, 'text', 'Shop chào chị', '{\"text\":\"Shop chào chị\"}', NULL, '2026-08-12T07:05:00.000Z', '2026-08-12T07:05:01.000Z', NULL, 'sending', NULL, NULL, NULL, 'sb-2', 0),\n  (1301, 904, 803, 'inbound', 'em-1301', 'file', 'Gửi shop file đơn hàng', '{\"text\":\"Gửi shop file đơn hàng\"}', NULL, '2026-08-13T06:00:00.000Z', '2026-08-13T06:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1302, 904, NULL, 'outbound', 'em-1302', 'text', 'Shop đã nhận file', '{\"text\":\"Shop đã nhận file\"}', NULL, '2026-08-13T06:30:00.000Z', '2026-08-13T06:30:01.000Z', NULL, 'sent', NULL, NULL, 1301, NULL, NULL),\n  (1401, 905, 806, 'inbound', 'z-1401', 'text', 'Shop ơi', '{\"text\":\"Shop ơi\"}', NULL, '2026-08-14T05:00:00.000Z', '2026-08-14T05:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL),\n  (1501, 906, 807, 'inbound', 'fb-1501', 'text', 'Hi từ Messenger', '{\"text\":\"Hi từ Messenger\"}', NULL, '2026-08-15T04:00:00.000Z', '2026-08-15T04:00:01.000Z', NULL, 'received', NULL, NULL, NULL, NULL, NULL);\n\nINSERT INTO message_attachments (id, message_id, provider_attachment_id, attachment_type, file_name, mime_type, size_bytes, remote_url, local_path, thumbnail_url, metadata_json, created_at) VALUES\n  (601, 1002, 'pa-601', 'image', 'hoa-hong.jpg', '', 245760, 'https://cdn.example.test/z/hoa-hong.jpg', '/tmp/hoa-hong.jpg', 'https://cdn.example.test/z/hoa-hong-thumb.jpg', '{\"width\":1280,\"height\":960}', '2026-08-10T09:05:00Z'),\n  (602, 1002, 'pa-602', 'video', 'hoa-hong.mov', 'video/quicktime', 5242880, 'https://cdn.example.test/z/hoa-hong.mov', NULL, NULL, '{\"width\":-5,\"height\":720.5,\"duration_seconds\":12.5}', '2026-08-10T09:05:00Z'),\n  (603, 1011, NULL, 'image', NULL, NULL, NULL, 'https://cdn.example.test/z/sticker-123.png', NULL, NULL, 'not json', '2026-08-10T09:40:00Z'),\n  (604, 1301, NULL, 'file', 'don-hang.pdf', NULL, 20480, 'https://cdn.example.test/m/don-hang.pdf', NULL, NULL, '{}', '2026-08-13T06:00:00Z'),\n  (605, 1301, NULL, 'audio', 'ghi-am.ogg', '  audio/ogg ', 3072, 'https://cdn.example.test/m/ghi-am.ogg', NULL, NULL, '{\"duration_seconds\":3}', '2026-08-13T06:00:00Z');\n\nINSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) VALUES\n  (1001, 'zself-11', '/-heart', 1, '2026-08-10T09:01:00Z', NULL),\n  (1001, 'zuid-804', '❤️', 2, '2026-08-10T09:02:00Z', NULL),\n  (1001, 'zuid-801', 'like', 1, '2026-08-10T09:02:30Z', NULL),\n  (1001, 'zuid-805', 'unknown', 1, '2026-08-10T09:02:40Z', NULL),\n  (1001, 'zuid-804', '/-strong', 1, '2026-08-10T09:02:50Z', '2026-08-10T09:03:00Z'),\n  (1101, 'zuid-801', 'haha', 1, '2026-08-11T08:01:00Z', NULL);\n\nINSERT INTO message_mentions (id, message_id, identity_id, external_id, display_text, start_utf16, length_utf16, created_at) VALUES\n  (1, 1101, 801, 'zuid-801', '@Mai', 0, 4, '2026-08-11T08:00:00Z'),\n  (2, 1101, NULL, 'all', '@all', 5, 4, '2026-08-11T08:00:00Z'),\n  (3, 1102, 806, 'zuid-806', '@Bình', 4, 5, '2026-08-11T08:05:00Z'),\n  (4, 1102, NULL, NULL, 'all', 0, 3, '2026-08-11T08:05:00Z');\n\nINSERT INTO conversation_deltas (sequence, conversation_id, lead_id, channel, message_id, event_type, payload_json, created_at_ms) VALUES\n  (1, 901, 701, 'zalo', 1001, 'message', '{}', 1786352400000),\n  (2, 903, 701, 'whatsapp', 1201, 'message', '{}', 1786518000000),\n  (7, 904, 701, 'email', 1301, 'message', '{}', 1786600800000);\n"
+  },
+  "expected": {
+    "pages": [
+      {
+        "items": [],
+        "nextCursor": {
+          "messageId": 1015,
+          "occurredAt": "2026-08-10T10:00:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [],
+        "nextCursor": {
+          "messageId": 1015,
+          "occurredAt": "2026-08-10T10:00:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [],
+        "nextCursor": {
+          "messageId": 1015,
+          "occurredAt": "2026-08-10T10:00:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "system",
+            "conversationId": 901,
+            "direction": "system",
+            "errorMessage": null,
+            "id": 1014,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:55:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "received",
+            "textContent": "Khách đã chấp nhận lời mời"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1014,
+          "occurredAt": "2026-08-10T09:55:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Trả lời tin trước"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1013,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:50:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": null,
+              "occurredAt": null,
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop"
+            },
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Trả lời tin trước"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "system",
+            "conversationId": 901,
+            "direction": "system",
+            "errorMessage": null,
+            "id": 1014,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:55:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "received",
+            "textContent": "Khách đã chấp nhận lời mời"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1013,
+          "occurredAt": "2026-08-10T09:50:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Chào shop, cho mình hỏi giá bó hoa hồng."
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1001,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:00:00.000Z",
+            "reactions": [
+              {
+                "actors": [
+                  {
+                    "avatarUrl": null,
+                    "displayName": null,
+                    "externalId": "zself-11",
+                    "identityId": null
+                  },
+                  {
+                    "avatarUrl": "https://cdn.example.test/id/804.jpg",
+                    "displayName": "Phạm Quốc Huy",
+                    "externalId": "zuid-804",
+                    "identityId": 804
+                  }
+                ],
+                "count": 3,
+                "includesMe": true,
+                "reactionIcon": "❤️"
+              },
+              {
+                "actors": [
+                  {
+                    "avatarUrl": "https://cdn.example.test/id/801.jpg",
+                    "displayName": "Trần Thị Mai",
+                    "externalId": "zuid-801",
+                    "identityId": 801
+                  }
+                ],
+                "count": 1,
+                "includesMe": false,
+                "reactionIcon": "👍"
+              }
+            ],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Mai Trần (Zalo)",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Chào shop, cho mình hỏi giá bó hoa hồng."
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "hoa-hong.jpg",
+                "height": 960,
+                "id": 601,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/z/hoa-hong.jpg",
+                "sizeBytes": 245760,
+                "thumbnailUrl": "https://cdn.example.test/z/hoa-hong-thumb.jpg",
+                "width": 1280
+              },
+              {
+                "durationSeconds": 12.5,
+                "fileName": "hoa-hong.mov",
+                "height": null,
+                "id": 602,
+                "mediaType": "video",
+                "mimeType": "video/quicktime",
+                "remoteUrl": "https://cdn.example.test/z/hoa-hong.mov",
+                "sizeBytes": 5242880,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": 0,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Mẫu hoa hồng đỏ"
+            },
+            "contentType": "image",
+            "conversationId": 901,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 1002,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:05:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": {
+              "failedParts": 1,
+              "sendBatchId": "sb-1",
+              "sentParts": 1,
+              "status": "partial",
+              "totalParts": 2
+            },
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Mẫu hoa hồng đỏ"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": 1,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Giá 450.000đ ạ"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "outbound",
+            "errorMessage": "Mất kết nối",
+            "id": 1003,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:06:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 1001,
+              "occurredAt": "2026-08-10T09:00:00.000Z",
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop, cho mình hỏi giá bó hoa hồng."
+            },
+            "replyToMessageId": 1001,
+            "sendBatch": {
+              "failedParts": 1,
+              "sendBatchId": "sb-1",
+              "sentParts": 1,
+              "status": "partial",
+              "totalParts": 2
+            },
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "failed",
+            "textContent": "Giá 450.000đ ạ"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Ok shop"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1004,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:10:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 999999,
+              "occurredAt": null,
+              "senderDisplayName": null,
+              "textContent": null
+            },
+            "replyToMessageId": 999999,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "read",
+            "textContent": "Ok shop"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin không có giờ provider"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1005,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:15:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": "zuid-805",
+            "senderIdentityId": 805,
+            "status": "received",
+            "textContent": "Tin không có giờ provider"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin trùng giờ A"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1006,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:20:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Tin trùng giờ A"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin trùng giờ B"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1007,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:20:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Tin trùng giờ B"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1008,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:25:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Nội dung JSON hỏng"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": false,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1010,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:35:00.000Z",
+            "reactions": [],
+            "removedAt": "2026-08-10T09:40:00.000Z",
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "removed",
+            "textContent": null
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": null,
+                "height": null,
+                "id": 603,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/z/sticker-123.png",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "10",
+              "stickerId": "123"
+            },
+            "contentType": "sticker",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1011,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:40:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": null
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "7"
+            },
+            "contentType": "image",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1012,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:45:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "[Sticker]"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Trả lời tin trước"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1013,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:50:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": null,
+              "occurredAt": null,
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop"
+            },
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Trả lời tin trước"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "system",
+            "conversationId": 901,
+            "direction": "system",
+            "errorMessage": null,
+            "id": 1014,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:55:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "received",
+            "textContent": "Khách đã chấp nhận lời mời"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 7
+      },
+      {
+        "items": [],
+        "nextCursor": {
+          "messageId": 1015,
+          "occurredAt": "2026-08-10T10:00:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "7"
+            },
+            "contentType": "image",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1012,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:45:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "[Sticker]"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Trả lời tin trước"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1013,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:50:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": null,
+              "occurredAt": null,
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop"
+            },
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Trả lời tin trước"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "system",
+            "conversationId": 901,
+            "direction": "system",
+            "errorMessage": null,
+            "id": 1014,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:55:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "received",
+            "textContent": "Khách đã chấp nhận lời mời"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1012,
+          "occurredAt": "2026-08-10T09:45:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1008,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:25:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Nội dung JSON hỏng"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": false,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1010,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:35:00.000Z",
+            "reactions": [],
+            "removedAt": "2026-08-10T09:40:00.000Z",
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "removed",
+            "textContent": null
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": null,
+                "height": null,
+                "id": 603,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/z/sticker-123.png",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "10",
+              "stickerId": "123"
+            },
+            "contentType": "sticker",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1011,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:40:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": null
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1008,
+          "occurredAt": "2026-08-10T09:25:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Ok shop"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1004,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:10:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 999999,
+              "occurredAt": null,
+              "senderDisplayName": null,
+              "textContent": null
+            },
+            "replyToMessageId": 999999,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "read",
+            "textContent": "Ok shop"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin không có giờ provider"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1005,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:15:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": "zuid-805",
+            "senderIdentityId": 805,
+            "status": "received",
+            "textContent": "Tin không có giờ provider"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin trùng giờ A"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1006,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:20:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Tin trùng giờ A"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin trùng giờ B"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1007,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:20:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Tin trùng giờ B"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1004,
+          "occurredAt": "2026-08-10T09:10:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Chào shop, cho mình hỏi giá bó hoa hồng."
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1001,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:00:00.000Z",
+            "reactions": [
+              {
+                "actors": [
+                  {
+                    "avatarUrl": null,
+                    "displayName": null,
+                    "externalId": "zself-11",
+                    "identityId": null
+                  },
+                  {
+                    "avatarUrl": "https://cdn.example.test/id/804.jpg",
+                    "displayName": "Phạm Quốc Huy",
+                    "externalId": "zuid-804",
+                    "identityId": 804
+                  }
+                ],
+                "count": 3,
+                "includesMe": true,
+                "reactionIcon": "❤️"
+              },
+              {
+                "actors": [
+                  {
+                    "avatarUrl": "https://cdn.example.test/id/801.jpg",
+                    "displayName": "Trần Thị Mai",
+                    "externalId": "zuid-801",
+                    "identityId": 801
+                  }
+                ],
+                "count": 1,
+                "includesMe": false,
+                "reactionIcon": "👍"
+              }
+            ],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Mai Trần (Zalo)",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Chào shop, cho mình hỏi giá bó hoa hồng."
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "hoa-hong.jpg",
+                "height": 960,
+                "id": 601,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/z/hoa-hong.jpg",
+                "sizeBytes": 245760,
+                "thumbnailUrl": "https://cdn.example.test/z/hoa-hong-thumb.jpg",
+                "width": 1280
+              },
+              {
+                "durationSeconds": 12.5,
+                "fileName": "hoa-hong.mov",
+                "height": null,
+                "id": 602,
+                "mediaType": "video",
+                "mimeType": "video/quicktime",
+                "remoteUrl": "https://cdn.example.test/z/hoa-hong.mov",
+                "sizeBytes": 5242880,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": 0,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Mẫu hoa hồng đỏ"
+            },
+            "contentType": "image",
+            "conversationId": 901,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 1002,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:05:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": {
+              "failedParts": 1,
+              "sendBatchId": "sb-1",
+              "sentParts": 1,
+              "status": "partial",
+              "totalParts": 2
+            },
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Mẫu hoa hồng đỏ"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": 1,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Giá 450.000đ ạ"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "outbound",
+            "errorMessage": "Mất kết nối",
+            "id": 1003,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:06:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 1001,
+              "occurredAt": "2026-08-10T09:00:00.000Z",
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop, cho mình hỏi giá bó hoa hồng."
+            },
+            "replyToMessageId": 1001,
+            "sendBatch": {
+              "failedParts": 1,
+              "sendBatchId": "sb-1",
+              "sentParts": 1,
+              "status": "partial",
+              "totalParts": 2
+            },
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "failed",
+            "textContent": "Giá 450.000đ ạ"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Ok shop"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1004,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:10:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 999999,
+              "occurredAt": null,
+              "senderDisplayName": null,
+              "textContent": null
+            },
+            "replyToMessageId": 999999,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "read",
+            "textContent": "Ok shop"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin không có giờ provider"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1005,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:15:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": "zuid-805",
+            "senderIdentityId": 805,
+            "status": "received",
+            "textContent": "Tin không có giờ provider"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin trùng giờ A"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1006,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:20:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Tin trùng giờ A"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1004,
+          "occurredAt": "2026-08-10T09:10:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": 1,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Giá 450.000đ ạ"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "outbound",
+            "errorMessage": "Mất kết nối",
+            "id": 1003,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:06:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 1001,
+              "occurredAt": "2026-08-10T09:00:00.000Z",
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop, cho mình hỏi giá bó hoa hồng."
+            },
+            "replyToMessageId": 1001,
+            "sendBatch": {
+              "failedParts": 1,
+              "sendBatchId": "sb-1",
+              "sentParts": 1,
+              "status": "partial",
+              "totalParts": 2
+            },
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "failed",
+            "textContent": "Giá 450.000đ ạ"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Ok shop"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1004,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:10:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": 999999,
+              "occurredAt": null,
+              "senderDisplayName": null,
+              "textContent": null
+            },
+            "replyToMessageId": 999999,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "read",
+            "textContent": "Ok shop"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Tin không có giờ provider"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1005,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:15:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": "zuid-805",
+            "senderIdentityId": 805,
+            "status": "received",
+            "textContent": "Tin không có giờ provider"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1003,
+          "occurredAt": "2026-08-10T09:06:00.000Z"
+        },
+        "snapshotSequence": 7
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": null,
+                "height": null,
+                "id": 603,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/z/sticker-123.png",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "10",
+              "stickerId": "123"
+            },
+            "contentType": "sticker",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1011,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:40:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": null
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "cateId": "7"
+            },
+            "contentType": "image",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1012,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:45:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "[Sticker]"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {
+              "text": "Trả lời tin trước"
+            },
+            "contentType": "text",
+            "conversationId": 901,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 1013,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:50:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": {
+              "contentType": "text",
+              "mediaType": null,
+              "messageId": null,
+              "occurredAt": null,
+              "senderDisplayName": "Trần Thị Mai",
+              "textContent": "Chào shop"
+            },
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": "https://cdn.example.test/id/801.jpg",
+            "senderDisplayName": "Trần Thị Mai",
+            "senderExternalId": "zuid-801",
+            "senderIdentityId": 801,
+            "status": "received",
+            "textContent": "Trả lời tin trước"
+          },
+          {
+            "accountDisplayName": "Zalo Shop Mai",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 11,
+            "content": {},
+            "contentType": "system",
+            "conversationId": 901,
+            "direction": "system",
+            "errorMessage": null,
+            "id": 1014,
+            "mentions": [],
+            "occurredAt": "2026-08-10T09:55:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "received",
+            "textContent": "Khách đã chấp nhận lời mời"
+          }
+        ],
+        "nextCursor": {
+          "messageId": 1011,
+          "occurredAt": "2026-08-10T09:40:00.000Z"
+        },
+        "snapshotSequence": 7
+      }
+    ]
+  }
+}

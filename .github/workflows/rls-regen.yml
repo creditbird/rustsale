@@ -1,6 +1,7 @@
 name: Regenerate .rls (manual)
 
-# Regenerates the committed generated Rul modules (rul-core/src/{conversations,db,rustsale_worker}.rls) on a branch,
+# Regenerates the committed generated Rul modules (rul-core/src/{conversations,db,rustsale_worker}.rls) and the golden parity
+# fixtures (rul-core/tests/fixtures, from rustsale-core) on a branch,
 # commits them if they differ and pushes the branch, then starts the gates by hand (a push made with GITHUB_TOKEN
 # does not trigger workflows; the gate runs are mirrored as commit statuses so they show in the PR). Use it after a rebase conflict in those files: rebase, take either side of the .rls,
 # push, then
@@ -73,21 +74,25 @@ jobs:
             cargo run --locked -q -p rustsale-rul-conversations --bin "$g"
           done
           for f in conversations db rustsale_worker; do test -s "rul-core/src/$f.rls"; done
+      - name: Regenerate the parity fixtures from rustsale-core (RS-V4 #265; a no-op when they are current)
+        run: |
+          set -euo pipefail
+          cargo run --locked -q -p rsv4-parity-fixtures
       - name: Commit and push if changed
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls; then
+          if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls rul-core/tests/fixtures; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             echo "The committed .rls files already match the generators." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls
-          git commit -m "chore(rul): regenerate .rls from the generators (rls-regen workflow)"
+          git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls rul-core/tests/fixtures
+          git commit -m "chore(rul): regenerate .rls and parity fixtures from the generators (rls-regen workflow)"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           git -c "http.extraheader=AUTHORIZATION: basic $auth" push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
