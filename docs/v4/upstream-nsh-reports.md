@@ -1,7 +1,9 @@
 # Upstream NSH reports (P2-7, P2-9, P2-10) — RS #191
 
-Status 12/12/2026: texts are ready, **not yet filed** on `longbridge/nsh` (external publish, waiting for Nakroth's go).
-Searched `longbridge/nsh` issues for each topic: no duplicate (only #330, closed, about browser-host `process`/`net` errors, a different case).
+Status 12/12/2026: **filed** on `longbridge/nsh` (duplicate search re-run right before filing, no duplicate found):
+P2-7 → https://github.com/longbridge/nsh/issues/5801, P2-9 → https://github.com/longbridge/nsh/issues/5802, P2-10 → https://github.com/longbridge/nsh/issues/5803.
+Related but different, not duplicates: #330 (closed, browser-host `process`/`net` errors), #3923 (open, detached children on Windows).
+The upstream issue texts carry self-contained generic repros (no RS paths); the in-repo repros below are the source.
 All repros are pure TSX (no `"rust"`), NSH 0.8.1 (98b97b1), Linux, in `spikes/rsv4-157/`.
 
 ## P2-7 — `process.spawn`: every reply waits up to 5 ms because the pipe reader sleeps on `WouldBlock`
