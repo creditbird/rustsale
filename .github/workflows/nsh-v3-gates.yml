@@ -9,7 +9,7 @@ name: NSH v3 gates
 # (core, native, nsh) only run when the diff touches Rust inputs (output `rust` of `changes`; unknown paths count as Rust).
 # A PR that only changes app/ TSX, Rul worker app, docs or build-config scripts compiles no Rust: its gate is
 # nsh-v4-app-no-rust.yml plus `buildcfg` and `sidecar` here (no cargo). Pushes, master and feat/nsh-v3* PRs, and
-# workflow_dispatch keep running everything. Do not dispatch this workflow for v4 branches; use heavy-check.yml.
+# workflow_dispatch keep running everything. On v4 branches only a manual dispatch runs it (the automatic triggers are guarded off).
 on:
   workflow_dispatch:
     inputs:
@@ -45,13 +45,14 @@ jobs:
   # ---- changes: skip heavy build/test jobs on docs-only PRs/pushes (issue #156) ----
   changes:
     name: detect changed paths
-    # RS-V4 #248 guard: v3 gates are a no-op for v4 whichever copy of this file runs (old branch copies, manual dispatch).
-    # v4 = PR into v4/main, or a ref called v4/* or *rsv4*. Every other job needs `changes`, so they all skip with it.
-    # v4 gates: nsh-v4-app-no-rust.yml + nsh-v4-core.yml (automatic), heavy-check.yml (manual).
+    # RS-V4 #248 guard: the AUTOMATIC triggers (push, pull_request) are a no-op for v4 whichever copy of this file runs
+    # (old branch copies). v4 = PR into v4/main, or a ref called v4/* or *rsv4*. Every other job needs `changes`, so they all skip with it.
+    # workflow_dispatch is never blocked: until #190 it is the only way to run the app/ TSX tests and native/ clippy+test on a v4 branch.
     if: >-
-      github.base_ref != 'v4/main'
+      github.event_name == 'workflow_dispatch'
+      || (github.base_ref != 'v4/main'
       && !startsWith(inputs.ref || github.head_ref || github.ref_name, 'v4/')
-      && !contains(inputs.ref || github.head_ref || github.ref_name, 'rsv4')
+      && !contains(inputs.ref || github.head_ref || github.ref_name, 'rsv4'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
