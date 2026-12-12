@@ -45,8 +45,8 @@ Depends: $DEPENDS
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Description: RustSale v4, sales CRM for customer conversations and outreach
- Native (GTK 4) desktop app. Installs next to RustSale v3 (package
- rustsale): own directory, command, desktop entry and icon.
+ Native (GTK 4) desktop app with its own directory, command,
+ desktop entry and icon.
 CONTROL
 (cd "$ROOT" && find . -path ./DEBIAN -prune -o -type f -print0 | sort -z | xargs -0 md5sum | sed 's# \./# #' > DEBIAN/md5sums)
 
