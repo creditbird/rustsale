@@ -136,7 +136,7 @@ jobs:
           prefix-key: heavy-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: cargo run -p rsv4-parity-fixtures -- --check-rul
         run: cargo run -p rsv4-parity-fixtures -- --check-rul 2>&1 | tee "$RUNNER_TEMP/parity.log"
       - name: Result lines
@@ -185,7 +185,7 @@ jobs:
           prefix-key: heavy-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: Build the test binary once
         run: cargo test -p "$LOOP_PACKAGE" --no-run
       - name: Loop
@@ -257,7 +257,7 @@ jobs:
             . -> target
             native -> target
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
       - uses: ./.ci/.github/actions/rul-core
       - name: workspace fmt + clippy + tests
         run: |
@@ -328,7 +328,7 @@ jobs:
           restore-keys: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-
       - name: System deps (linux)
         if: inputs.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail

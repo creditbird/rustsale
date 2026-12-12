@@ -9,11 +9,19 @@ folder; the app's pooled client is P2-1, #166). Measurements:
 
 ## 1. Process and transport
 
-- The app spawns one worker per pool slot. Example:
-  `process.spawn("rustsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
+- The app spawns one worker per pool slot, **by the absolute path of the worker that ships in the
+  package** (#241). Example:
+  `process.spawn("/opt/rustsale-v4/rustsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
+  The path is `WORKER_PROGRAM` in `app/worker/locate.ts` (the Linux package installs the worker next
+  to the runner, `packaging/linux/common.sh`). The app never looks the worker up in `PATH`, so a
+  same-named program earlier in `PATH` (for example in `~/.local/bin`) cannot run in its place.
+  A bare or relative `PoolOptions.command` is refused with `SPAWN_FAILED`; tests and development
+  builds pass the absolute path of the worker they built. A missing file ends in `SPAWN_FAILED`
+  with a message that names the path and says to reinstall.
   `nsh.json` has **no `"rust"` field**. It grants
-  `capabilities.process.execute: ["rustsale-rul-worker"]` (exact match; a bare name resolves
-  through `PATH`).
+  `capabilities.process.execute: ["/opt/rustsale-v4/rustsale-rul-worker"]` (exact match of the
+  command string; `scripts/v4/nsh-capabilities` fails if the code and the grant differ, or if the
+  worker is named without a path).
 - Transport: **NDJSON over stdin/stdout**, UTF-8, one JSON object per line ending in `\n`. A
   trailing `\r` is stripped, so CRLF senders work. There is no network port and no shared memory.
 - stderr is not part of the protocol.

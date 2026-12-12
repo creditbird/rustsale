@@ -5,8 +5,10 @@ import {
   MAX_REQUEST_BYTES,
   type PoolEvent,
   type PoolOptions,
+  WORKER_PROGRAM,
   WorkerError,
   WorkerPool,
+  isAbsolutePath,
   laneOf,
   overBytes,
   startWorkerCore,
@@ -19,7 +21,7 @@ import { Abort, FakeSpawner, type FakeOptions, rejection, sleep } from "./fake";
 function pool(fake: FakeOptions = {}, opts: PoolOptions = {}) {
   const spawner = new FakeSpawner(fake);
   const events: PoolEvent[] = [];
-  const p = new WorkerPool({ readers: 2, timeoutMs: 2000, spawn: spawner.spawn, onEvent: (e) => events.push(e), ...opts });
+  const p = new WorkerPool({ readers: 2, timeoutMs: 2000, platform: "linux", spawn: spawner.spawn, onEvent: (e) => events.push(e), ...opts });
   return { p, spawner, events };
 }
 
@@ -111,7 +113,7 @@ describe("routing", () => {
     expect(by(writer.name)).toBe(0);
     expect(by(r1.name)).toBe(4);
     expect(by(r2.name)).toBe(4);
-    expect(spawner.commands[0]).toBe("rustsale-rul-worker");
+    expect(spawner.commands[0]).toBe(WORKER_PROGRAM);
     await p.close();
   });
 
@@ -536,7 +538,7 @@ describe("restarts", () => {
       return spawner.spawn(command, args);
     };
     const events: PoolEvent[] = [];
-    const p = new WorkerPool({ readers: 1, maxRestarts: 1, spawn, onEvent: (e) => events.push(e) });
+    const p = new WorkerPool({ readers: 1, maxRestarts: 1, platform: "linux", spawn, onEvent: (e) => events.push(e) });
     const db = await p.openDb("app.db");
     // asked while the reader is still between failed starts: it waits there, then moves to the writer
     const r = await p.call<Echo>("leads.page", { h: db.h });
@@ -755,12 +757,12 @@ describe("pool lifetime", () => {
   test("startWorkerCore is idempotent, opens the db, and can be retried after a failed start", async () => {
     const bad = new FakeSpawner({ spawnFailures: 100 });
     const failed = await rejection(
-      startWorkerCore({ dbPath: "/d.db", pool: { spawn: bad.spawn, readers: 0, maxRestarts: 0 } }),
+      startWorkerCore({ dbPath: "/d.db", pool: { platform: "linux", spawn: bad.spawn, readers: 0, maxRestarts: 0 } }),
     );
     expect(failed.code).toBe("SPAWN_FAILED");
     expect(workerCore()).toBe(null);
     const good = new FakeSpawner();
-    const opts = { dbPath: "/d.db", pool: { spawn: good.spawn, readers: 1 } };
+    const opts = { dbPath: "/d.db", pool: { platform: "linux", spawn: good.spawn, readers: 1 } };
     const [a, b] = await Promise.all([startWorkerCore(opts), startWorkerCore(opts)]);
     expect(a).toBe(b);
     expect(workerCore()).toBe(a);
@@ -771,5 +773,73 @@ describe("pool lifetime", () => {
     await stopWorkerCore();
     expect(workerCore()).toBe(null);
     expect(good.alive()).toEqual([]);
+  });
+});
+
+// RS-V4 #241: the worker is started by the absolute path of the packaged file, never by a name PATH could resolve.
+describe("worker command: no PATH lookup (#241)", () => {
+  test("by default every child is started by the absolute path of the installed worker", async () => {
+    const { p, spawner } = pool();
+    await p.ready();
+    expect(WORKER_PROGRAM).toBe("/opt/rustsale-v4/rustsale-rul-worker");
+    expect(spawner.commands.length).toBe(3);
+    // the command is the whole string before the first argument; none is a bare name
+    expect(spawner.commands.every((c) => c === WORKER_PROGRAM)).toBe(true);
+    expect(spawner.commands.some((c) => c === "rustsale-rul-worker")).toBe(false);
+    await p.close();
+  });
+
+  test("a bare or relative command is refused before anything starts", () => {
+    for (const command of ["rustsale-rul-worker", "./rustsale-rul-worker", "bin/rustsale-rul-worker", "~/.local/bin/rustsale-rul-worker", ""]) {
+      const spawner = new FakeSpawner();
+      let thrown: unknown = null;
+      try {
+        new WorkerPool({ command, platform: "linux", spawn: spawner.spawn });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown instanceof WorkerError).toBe(true);
+      expect((thrown as WorkerError).code).toBe("SPAWN_FAILED");
+      expect((thrown as WorkerError).maybeRan).toBe(false);
+      expect(spawner.commands).toEqual([]);
+    }
+  });
+
+  test("an absolute command of the caller (a development build) is used as given", async () => {
+    const { p, spawner } = pool({}, { command: "/tmp/build/rustsale-rul-worker" });
+    await p.ready();
+    expect(spawner.commands.every((c) => c === "/tmp/build/rustsale-rul-worker")).toBe(true);
+    await p.close();
+  });
+
+  test("a platform the package has no worker for needs an explicit absolute command", () => {
+    const spawner = new FakeSpawner();
+    let thrown: unknown = null;
+    try {
+      new WorkerPool({ platform: "macos", spawn: spawner.spawn });
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as WorkerError).code).toBe("SPAWN_FAILED");
+    expect(spawner.commands).toEqual([]);
+    const ok = new WorkerPool({ platform: "macos", command: "/opt/x/rustsale-rul-worker", spawn: spawner.spawn });
+    expect(ok instanceof WorkerPool).toBe(true);
+    return ok.close();
+  });
+
+  test("a missing worker file is reported with its path and the fix", async () => {
+    const { p } = pool({ spawnFailures: 100 }, { readers: 0, maxRestarts: 1 });
+    await sleep(80);
+    const err = await rejection(p.call("ping"));
+    expect(err.code).toBe("SPAWN_FAILED");
+    expect(err.message).toContain(WORKER_PROGRAM);
+    expect(err.message).toContain("missing");
+    expect(err.message).toContain("reinstall");
+    await p.close();
+  });
+
+  test("isAbsolutePath: POSIX and Windows roots only", () => {
+    for (const path of ["/opt/x", "C:\\x\\w.exe", "d:/x"]) expect(isAbsolutePath(path)).toBe(true);
+    for (const path of ["x", "./x", "../x", "~/x", "x/y", ""]) expect(isAbsolutePath(path)).toBe(false);
   });
 });

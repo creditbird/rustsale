@@ -89,7 +89,7 @@ fn sql_accounts() -> String {
 }
 
 /// Ends the open transaction with a rollback.
-fn rollback(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
+pub(super) fn rollback(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
     let r = sql_s(f, &d.rt, "ROLLBACK")?;
     f.call(d.d_exec, &[db, r])?;
     Ok(())
@@ -97,7 +97,7 @@ fn rollback(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
 
 /// Database failure inside the transaction: writes the error, finalizes `stmt`, rolls back and
 /// ends the operation.
-fn abort(f: &mut Fb<'_>, d: &Db, db: V, stmt: Option<V>) -> R<()> {
+pub(super) fn abort(f: &mut Fb<'_>, d: &Db, db: V, stmt: Option<V>) -> R<()> {
     f.call(d.e_db, &[db])?;
     if let Some(s) = stmt {
         f.ffi_call(d.f_fin, &[s])?;

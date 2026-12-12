@@ -21,6 +21,19 @@ import {
   defaultSpawn,
 } from "./client";
 import { WorkerError } from "./errors";
+import { resolveWorkerCommand, spawnFailureMessage } from "./locate";
+import process from "process";
+
+/** Wraps a spawn so a failed start says which file is missing (#241) instead of a bare OS error. */
+function withSpawnMessage(spawn: SpawnFn): SpawnFn {
+  return (command, args) => {
+    try {
+      return spawn(command, args);
+    } catch (err) {
+      throw new Error(spawnFailureMessage(command, err));
+    }
+  };
+}
 
 export type { AbortLike, ChildLike, SpawnFn };
 export type PoolEvent = WorkerEvent;
@@ -73,8 +86,13 @@ export interface CallOptions {
 }
 
 export interface PoolOptions {
-  /** Default "rustsale-rul-worker" (the app needs `capabilities.process.execute` for it). */
+  /**
+   * Absolute path of the worker. Default: the worker of the installed package (`WORKER_PROGRAM`, which
+   * `capabilities.process.execute` lists). A bare or relative name is refused, so PATH is never searched (#241).
+   */
   command?: string;
+  /** The OS name (`process.platform`), for choosing the packaged worker. Default: the running OS. */
+  platform?: string;
   args?: string[];
   /** Read-only workers next to the single writer. Default 3 (4 processes). */
   readers?: number;
@@ -165,13 +183,13 @@ export class WorkerPool {
 
   constructor(opts: PoolOptions = {}) {
     const base = {
-      command: opts.command ?? "rustsale-rul-worker",
+      command: resolveWorkerCommand(opts.command, opts.platform ?? process.platform),
       args: opts.args ?? [],
       timeoutMs: opts.timeoutMs ?? 30_000,
       maxRestarts: opts.maxRestarts ?? 3,
       maxQueued: opts.maxQueued ?? 1024,
       maxQueuedBytes: opts.maxQueuedBytes ?? 16 * 1024 * 1024,
-      spawn: opts.spawn ?? defaultSpawn,
+      spawn: withSpawnMessage(opts.spawn ?? defaultSpawn),
       onEvent: opts.onEvent,
     };
     this.timeoutMs = base.timeoutMs;

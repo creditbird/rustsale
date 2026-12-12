@@ -6,6 +6,7 @@
 //! `conversations.rls`) can be verified 1:1 against `crates/rustsale-core`.
 
 pub mod channel_filter;
+pub mod conv_inbox;
 pub mod conv_links;
 pub mod crm_backend;
 pub mod crm_contacts;
@@ -135,6 +136,7 @@ pub fn generate_all_fixtures() -> Result<Vec<FixtureCase>, FixtureError> {
     fixtures.extend(db_schema::generate()?);
     fixtures.extend(crm_ops::generate()?);
     fixtures.extend(conv_links::generate()?);
+    fixtures.extend(conv_inbox::generate()?);
     fixtures.extend(timeline::generate()?);
 
     let mut seen = BTreeSet::new();

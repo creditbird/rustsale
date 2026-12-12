@@ -1,10 +1,14 @@
-//! RS-V4 #172 (W2-rul): the stateful v3 goldens (`rul-core/tests/fixtures/conv_links_*.json`,
+//! RS-V4 #172 (W2-rul): the stateful v3 goldens (`rul-core/tests/fixtures/conv_{links,inbox}_*.json`,
 //! written by `rsv4-parity-fixtures`, shape in its `op_steps` module) replayed on the Rul `db`
 //! module: every request goes through the `crm` export on a fresh database seeded with the
 //! fixture's `seedSql`; each reply and the state after it must equal the v3 step.
 //!
 //! Wall-clock rule (as in the generator): a `YYYY-MM-DDTHH:MM:SS.mmmZ` string not before
 //! [`NOW_FLOOR`] is compared as [`NOW`].
+//!
+//! Error replies: a golden error that is a bare v3 `rusqlite` message (the delete validation)
+//! matches the Rul error carrying the database-error prefix [`DB_ERR`]
+//! (`docs/v4/rul-core-db.md`).
 
 use rusqlite::types::ValueRef;
 use rustsale_rul_conversations::db;
@@ -16,7 +20,24 @@ use std::sync::OnceLock;
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// The fixture families replayed here.
-const PREFIXES: &[&str] = &["conv_links_"];
+const PREFIXES: &[&str] = &["conv_links_", "conv_inbox_"];
+
+/// The prefix of a Rul database error (`e_db`).
+const DB_ERR: &str = "Database query error: ";
+
+/// The Rul reply equals the golden one, a prefixed database error matching the bare v3 message.
+fn same_reply(got: &Value, want: &Value) -> bool {
+    if got == want {
+        return true;
+    }
+    match (
+        got.get("err").and_then(Value::as_str),
+        want.get("err").and_then(Value::as_str),
+    ) {
+        (Some(g), Some(w)) => g.strip_prefix(DB_ERR) == Some(w),
+        _ => false,
+    }
+}
 
 const NOW: &str = "<now>";
 const NOW_FLOOR: &str = "2026-11-01";
@@ -219,7 +240,7 @@ fn replay(path: &Path, run: usize) -> Res<()> {
             other => return Err(format!("{name} step {i} {call}: {other:?}").into()),
         };
         let want = step.get("reply").ok_or("reply")?;
-        if &got != want {
+        if !same_reply(&got, want) {
             return Err(format!("{name} step {i} {call}:\n  rul {got}\n  v3  {want}").into());
         }
         let want_state = step
@@ -250,8 +271,8 @@ fn replay(path: &Path, run: usize) -> Res<()> {
 fn stateful_v3_goldens_replay_on_rul() -> Res<()> {
     let files = fixture_files()?;
     assert!(
-        files.len() >= 4,
-        "expected the conv_links goldens, found {}",
+        files.len() >= 9,
+        "expected the conv_links and conv_inbox goldens, found {}",
         files.len()
     );
     let mut failures = Vec::new();

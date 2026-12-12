@@ -9,7 +9,7 @@ name: NSH v3 gates
 # (core, native, nsh) only run when the diff touches Rust inputs (output `rust` of `changes`; unknown paths count as Rust).
 # A PR that only changes app/ TSX, Rul worker app, docs or build-config scripts compiles no Rust: its gate is
 # nsh-v4-app-no-rust.yml plus `buildcfg` and `sidecar` here (no cargo). Pushes, master and feat/nsh-v3* PRs, and
-# workflow_dispatch keep running everything. Do not dispatch this workflow for v4 branches; use heavy-check.yml.
+# workflow_dispatch keep running everything. On v4 branches only a manual dispatch runs it (the automatic triggers are guarded off).
 on:
   workflow_dispatch:
     inputs:
@@ -45,6 +45,17 @@ jobs:
   # ---- changes: skip heavy build/test jobs on docs-only PRs/pushes (issue #156) ----
   changes:
     name: detect changed paths
+    # RS-V4 #248 guard: the AUTOMATIC triggers (push, pull_request) are a no-op for v4, whichever copy of this file runs.
+    # pull_request: decided by the BASE branch (github.base_ref), so a PR into master from a branch named rsv4-* still runs.
+    # push: decided by the pushed ref (github.ref_name). v4 = v4/* or a name containing rsv4. Every other job needs `changes`,
+    # so they all skip with it. workflow_dispatch is never blocked: until #190 it is the only way to run the app/ TSX tests
+    # and native/ clippy+test on a v4 branch.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+          && !startsWith(github.base_ref, 'v4/') && !contains(github.base_ref, 'rsv4'))
+      || (github.event_name == 'push'
+          && !startsWith(github.ref_name, 'v4/') && !contains(github.ref_name, 'rsv4'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -197,7 +208,7 @@ jobs:
           prefix-key: nsh-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
@@ -245,7 +256,7 @@ jobs:
           prefix-key: nsh-v4-native-lld
           workspaces: 'native -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: nsh-core / nsh-base are pinned to the NSH version of this workflow
         run: |
           grep -q 'nsh-core = "=0.8.1"' native/Cargo.toml
@@ -332,7 +343,7 @@ jobs:
       - name: Restore mtimes for unchanged Rust inputs
         run: python3 -I scripts/v4/ci-rust-mtimes.py restore .nsh-target/.ci-rust-mtimes.json
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -528,7 +539,7 @@ jobs:
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
       - name: System deps (NSH TUI host)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -576,7 +587,7 @@ jobs:
     name: gate summary
     runs-on: ubuntu-24.04
     needs: [changes, core, native, nsh, buildcfg, sidecar, worker]
-    if: always()
+    if: always() && needs.changes.result != 'skipped'
     steps:
       - name: Result table
         env:
