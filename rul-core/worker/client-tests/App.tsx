@@ -3,6 +3,7 @@
 import { mount, signal, Text, View } from "nsh";
 import process from "process";
 import { WorkerError, WorkerPool } from "../../../app/worker";
+import { REAL_WORKER } from "./workerPath";
 
 type Report = Record<string, unknown>;
 
@@ -12,7 +13,7 @@ const code = (e: unknown) => (e instanceof WorkerError ? e.code : String(e));
 /** Writer + 2 readers on one WAL db: routing, ro readers see the writer's commits, reader restart, limits. */
 async function poolScenario(): Promise<Report> {
   const events: string[] = [];
-  const pool = new WorkerPool({ readers: 2, timeoutMs: 10_000, onEvent: (e) => events.push(e.type) });
+  const pool = new WorkerPool({ command: REAL_WORKER, readers: 2, timeoutMs: 10_000, onEvent: (e) => events.push(e.type) });
   try {
     await pool.ready();
     const db = await pool.openDb(`pool-${Date.now()}.db`);
