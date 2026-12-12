@@ -1107,3 +1107,87 @@ fn save_edit_plan_errors_and_failures_leave_everything_as_it_was() -> Res<()> {
     assert_eq!(live_step_ids(&e, other)?, [foreign]);
     Ok(())
 }
+
+#[test]
+fn create_whatsapp_campaign_inserts_a_draft_with_the_v3_defaults() -> Res<()> {
+    let e = env("wa-create")?;
+    let r = e.call(json!({
+        "op":"campaigns.createWhatsappCampaign","name":"  Tet  ","assigned_account_ids":[3,4]
+    }))?;
+    let id = ok_of(&r)?.as_i64().ok_or("id")?;
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":id}))?;
+    let c = ok_of(&r)?;
+    assert_eq!(c["name"], json!("Tet"));
+    assert_eq!(c["status"], json!("draft"));
+    assert_eq!(c["assigned_account_ids"], json!([3, 4]));
+    assert_eq!(c["template_id"], Value::Null);
+    assert_eq!(c["rate_limit_min_delay_secs"], json!(8));
+    assert_eq!(c["rate_limit_max_delay_secs"], json!(20));
+    assert_eq!(c["burst_limit_per_batch"], json!(25));
+    assert_eq!(c["burst_pause_secs"], json!(60));
+    assert_eq!(c["quiet_hours_enabled"], json!(true));
+    assert_eq!(c["quiet_hours_start"], json!("22:00"));
+    assert_eq!(c["quiet_hours_end"], json!("07:30"));
+    assert_eq!(c["timezone"], json!("Asia/Ho_Chi_Minh"));
+    assert_eq!(c["total_recipients"], json!(0));
+
+    let r = e.call(json!({
+        "op":"campaigns.createWhatsappCampaign","name":"B","assigned_account_ids":[1],
+        "template_id":9,"rate_limit_min_delay_secs":0,"rate_limit_max_delay_secs":5,
+        "burst_limit_per_batch":2,"burst_pause_secs":3,"quiet_hours_enabled":false,
+        "quiet_hours_start":"21:00","quiet_hours_end":"06:00","timezone":"UTC"
+    }))?;
+    let id = ok_of(&r)?.as_i64().ok_or("id")?;
+    let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":id}))?;
+    let c = ok_of(&r)?;
+    assert_eq!(c["template_id"], json!(9));
+    assert_eq!(c["rate_limit_min_delay_secs"], json!(0));
+    assert_eq!(c["rate_limit_max_delay_secs"], json!(5));
+    assert_eq!(c["burst_limit_per_batch"], json!(2));
+    assert_eq!(c["burst_pause_secs"], json!(3));
+    assert_eq!(c["quiet_hours_enabled"], json!(false));
+    assert_eq!(c["quiet_hours_start"], json!("21:00"));
+    assert_eq!(c["quiet_hours_end"], json!("06:00"));
+    assert_eq!(c["timezone"], json!("UTC"));
+    Ok(())
+}
+
+#[test]
+fn create_whatsapp_campaign_refuses_what_v3_refuses_and_writes_nothing() -> Res<()> {
+    let e = env("wa-create-bad")?;
+    let no_account = "Invalid campaign: at least one WhatsApp account is required; connect an account and assign it to the campaign";
+    let bad_delays = "Invalid rate limit delays: min_delay must be non-negative and <= max_delay";
+    let cases = [
+        (json!({"name":"   ","assigned_account_ids":[1]}), "Invalid campaign: name must not be empty"),
+        (json!({"name":"A","assigned_account_ids":[]}), no_account),
+        (json!({"name":"A","assigned_account_ids":[0]}), no_account),
+        (json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":-1}), bad_delays),
+        (
+            json!({"name":"A","assigned_account_ids":[1],
+                   "rate_limit_min_delay_secs":9,"rate_limit_max_delay_secs":8}),
+            bad_delays,
+        ),
+        // the defaults count: a minimum above the default maximum (20) is refused
+        (json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":21}), bad_delays),
+    ];
+    for (mut req, want) in cases {
+        if let Some(o) = req.as_object_mut() {
+            o.insert("op".into(), json!("campaigns.createWhatsappCampaign"));
+        }
+        let r = e.call(req.clone())?;
+        assert_eq!(err_of(&r), want, "{req}");
+    }
+    // a wrong-typed request is rejected before any write
+    for req in [
+        json!({"op":"campaigns.createWhatsappCampaign","assigned_account_ids":[1]}),
+        json!({"op":"campaigns.createWhatsappCampaign","name":"A"}),
+        json!({"op":"campaigns.createWhatsappCampaign","name":"A","assigned_account_ids":"1"}),
+        json!({"op":"campaigns.createWhatsappCampaign","name":"A","assigned_account_ids":["x"]}),
+        json!({"op":"campaigns.createWhatsappCampaign","name":"A","assigned_account_ids":[1],"quiet_hours_enabled":"yes"}),
+        json!({"op":"campaigns.createWhatsappCampaign","name":"A","assigned_account_ids":[1],"burst_pause_secs":-1}),
+    ] {
+        assert!(!matches!(e.raw(req.clone())?, Call::Ok(_)), "{req}");
+    }
+    assert_eq!(e.scalar("SELECT COUNT(*) FROM whatsapp_outreach_campaigns")?, 0);
+    Ok(())
+}

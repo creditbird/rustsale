@@ -268,6 +268,7 @@ Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns
 | `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Database query error: Query returned no rows` (the `leads.get` text) |
 | `campaigns.whatsappCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first |
 | `campaigns.whatsappCampaignRecipients` (read) | `campaign_id`, `limit?`, `offset?` | recipients by `id` (default 100, at most 1000) |
+| `campaigns.createWhatsappCampaign` | `name`, `assigned_account_ids`, optional delays / burst / quiet hours / `timezone` / `template_id` | the new id (`draft`); errors are the v3 ones: `Invalid campaign: name must not be empty`, `Invalid campaign: at least one WhatsApp account is required; ...`, `Invalid rate limit delays: ...`. A negative account id, burst limit or pause is a bad request (`-100`) here; v3 stored it |
 | `campaigns.pauseWhatsappCampaign` | `id` | `true`; only `running`/`queued`/`draft` change, a missing id is still `true` (as v3) |
 | `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Database query error: Query returned no rows` (the `leads.get` text); no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
 | `campaigns.cancelWhatsappCampaign` | `id` | `true`; status `cancelled`, `pending` recipients `skipped` (`campaign_cancelled`), counters refreshed |
