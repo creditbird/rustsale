@@ -190,6 +190,17 @@ const SQL_HAS_LEADS: &str =
     "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='leads'";
 const SQL_HAS_KEYS: &str =
     "SELECT count(*) FROM pragma_table_info('leads') WHERE name='search_key'";
+/// `search_key` holds accent-folded text since this marker exists in `app_metadata`. Without it the
+/// keys were plain lower case, so every key is cleared once and the back-fill below rebuilds it. The
+/// marker and the clearing are one transaction: a crash leaves either both or neither, and a row
+/// still `NULL` is always rebuilt by the next open.
+const SQL_ENSURE_META: &str =
+    "CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+const SQL_HAS_FOLD: &str = "SELECT count(*) FROM app_metadata WHERE key = 'search_key_fold'";
+const FOLD_SCRIPT: &str = "BEGIN;\n\
+UPDATE leads SET search_key = NULL;\n\
+INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('search_key_fold', '1');\n\
+COMMIT;";
 const SQL_BACKFILL_SEL: &str = "SELECT id, name, company, status, email, phone, owner FROM leads WHERE id > ?1 AND search_key IS NULL ORDER BY id LIMIT 1";
 const SQL_BACKFILL_UPD: &str = "UPDATE leads SET name_key = ?1, company_key = ?2, status_key = ?3, owner_key = ?4, search_key = ?5 WHERE id = ?6";
 
@@ -313,6 +324,40 @@ fn lower_runs() -> Vec<(i64, i64, i64, i64)> {
     runs
 }
 
+/// The Vietnamese letters (lower case) and the ASCII letter each folds to, for accent-insensitive search.
+/// Equal to `rustsale_core::db::fold_search` (`remove_vietnamese_accents`); `worker_fold_matches_the_core_fold` (tests/db_leads.rs)
+/// pins that for every letter in this table.
+pub const FOLD_GROUPS: [(char, &str); 7] = [
+    ('a', "àáảãạăằắẳẵặâầấẩẫậ"),
+    ('e', "èéẻẽẹêềếểễệ"),
+    ('i', "ìíỉĩị"),
+    ('o', "òóỏõọôồốổỗộơờớởỡợ"),
+    ('u', "ùúủũụưừứửữự"),
+    ('y', "ỳýỷỹỵ"),
+    ('d', "đ"),
+];
+
+/// `(lo, hi, base)` runs of consecutive scalars that fold to the same ASCII letter.
+pub(crate) fn fold_runs() -> Vec<(i64, i64, i64)> {
+    let mut all: Vec<(i64, i64)> = FOLD_GROUPS
+        .iter()
+        .flat_map(|(base, chars)| {
+            chars
+                .chars()
+                .map(move |c| (i64::from(c as u32), i64::from(*base as u32)))
+        })
+        .collect();
+    all.sort_unstable();
+    let mut runs: Vec<(i64, i64, i64)> = Vec::new();
+    for (cp, base) in all {
+        match runs.last_mut() {
+            Some((_, hi, b)) if *b == base && *hi + 1 == cp => *hi = cp,
+            _ => runs.push((cp, cp, base)),
+        }
+    }
+    runs
+}
+
 /// Function ids shared by the operations.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Db {
@@ -342,6 +387,9 @@ pub(crate) struct Db {
     pub(crate) lcp: Fid,
     pub(crate) put_cp: Fid,
     pub(crate) ulow: Fid,
+    pub(crate) fcp: Fid,
+    pub(crate) put_fcp: Fid,
+    pub(crate) ufold: Fid,
     pub(crate) copy_c: Fid,
     pub(crate) d_open: Fid,
     pub(crate) d_exec: Fid,
@@ -522,6 +570,9 @@ impl Db {
             lcp: z,
             put_cp: z,
             ulow: z,
+            fcp: z,
+            put_fcp: z,
+            ufold: z,
             copy_c: z,
             d_open: z,
             d_exec: z,
@@ -583,6 +634,21 @@ impl Db {
         );
         self.put_cp = m.declare("put_cp", 1, "(cp) -> 0; appends the UTF-8 form of cp");
         self.ulow = m.declare("ulow", 1, "(S) -> S | -1; str::to_lowercase");
+        self.fcp = m.declare(
+            "fcp",
+            1,
+            "(cp) -> cp; a lower-case Vietnamese letter as its ASCII base (đ -> d)",
+        );
+        self.put_fcp = m.declare(
+            "put_fcp",
+            1,
+            "(cp) -> 0; appends fold(lower(cp)); a combining mark U+0300..U+036F appends nothing",
+        );
+        self.ufold = m.declare(
+            "ufold",
+            1,
+            "(S) -> S | -1; lower case, no Vietnamese marks (search keys and the search text)",
+        );
         self.copy_c = m.declare(
             "copy_c",
             2,
@@ -699,89 +765,124 @@ impl Db {
             Ok(f.c(0))
         })?;
 
-        m.define(d.ulow, |f| {
-            let s = arg(f, 0);
-            let neg = f.ltk(s, 0);
-            f.ret_if(neg, -1)?;
-            let off = soff(f, s);
-            let len = slen(f, s);
-            let st = sb_open(f)?;
-            let i = f.vark(0)?;
-            f.loop_(crate::ir::LOOP_MAX, |f, lp| {
-                let iv = f.get(i);
-                let done = f.ge(iv, len);
-                f.break_if(lp, done)?;
-                let p = f.add(off, iv);
-                let b0 = f.ld8(JOUT, p);
-                // Remaining bytes after this one.
-                let rest = f.sub(len, iv);
-                // One byte.
-                let one = f.ltk(b0, 0x80);
-                f.if_(one, |f| {
-                    let l = f.call(d.lcp, &[b0])?;
-                    f.call(rt.sb_b, &[l])?;
-                    f.inc(i, 1);
-                    f.continue_(lp)
+        m.define(d.fcp, |f| {
+            let cp = arg(f, 0);
+            for (lo, hi, base) in fold_runs() {
+                let hit = f.in_range(cp, lo, hi);
+                f.if_(hit, |f| {
+                    f.retk(base);
+                    Ok(())
                 })?;
-                // Two bytes.
-                let is2 = f.in_range(b0, 0xc2, 0xdf);
-                let have2 = f.gek(rest, 2);
-                let two = f.mand(is2, have2);
-                f.if_(two, |f| {
-                    let p1 = f.addk(p, 1);
-                    let b1 = f.ld8(JOUT, p1);
-                    let h = f.andk(b0, 0x1f);
-                    let h = f.shlk(h, 6);
-                    let l = f.andk(b1, 0x3f);
-                    let cp = f.or(h, l);
-                    // U+0130 lowercases to "i" + U+0307 (the only multi-scalar BMP case).
-                    let dot = f.eqk(cp, 0x130);
-                    f.if_else(
-                        dot,
-                        |f| {
-                            let c = f.c(i64::from(b'i'));
-                            f.call(rt.sb_b, &[c])?;
-                            let c = f.c(0x307);
-                            f.call(d.put_cp, &[c])?;
-                            Ok(())
-                        },
-                        |f| {
+            }
+            Ok(cp)
+        })?;
+
+        m.define(d.put_fcp, |f| {
+            let cp = arg(f, 0);
+            let l = f.call(d.lcp, &[cp])?;
+            let mark = f.in_range(l, 0x300, 0x36f);
+            f.ret_if(mark, 0)?;
+            let r = f.call(d.fcp, &[l])?;
+            f.call(d.put_cp, &[r])?;
+            Ok(f.c(0))
+        })?;
+
+        for (lower_id, fold) in [(d.ulow, false), (d.ufold, true)] {
+            m.define(lower_id, |f| {
+                let s = arg(f, 0);
+                let neg = f.ltk(s, 0);
+                f.ret_if(neg, -1)?;
+                let off = soff(f, s);
+                let len = slen(f, s);
+                let st = sb_open(f)?;
+                let i = f.vark(0)?;
+                f.loop_(crate::ir::LOOP_MAX, |f, lp| {
+                    let iv = f.get(i);
+                    let done = f.ge(iv, len);
+                    f.break_if(lp, done)?;
+                    let p = f.add(off, iv);
+                    let b0 = f.ld8(JOUT, p);
+                    // Remaining bytes after this one.
+                    let rest = f.sub(len, iv);
+                    // One byte.
+                    let one = f.ltk(b0, 0x80);
+                    f.if_(one, |f| {
+                        let l = f.call(d.lcp, &[b0])?;
+                        f.call(rt.sb_b, &[l])?;
+                        f.inc(i, 1);
+                        f.continue_(lp)
+                    })?;
+                    // Two bytes.
+                    let is2 = f.in_range(b0, 0xc2, 0xdf);
+                    let have2 = f.gek(rest, 2);
+                    let two = f.mand(is2, have2);
+                    f.if_(two, |f| {
+                        let p1 = f.addk(p, 1);
+                        let b1 = f.ld8(JOUT, p1);
+                        let h = f.andk(b0, 0x1f);
+                        let h = f.shlk(h, 6);
+                        let l = f.andk(b1, 0x3f);
+                        let cp = f.or(h, l);
+                        // U+0130 lowercases to "i" + U+0307 (the only multi-scalar BMP case).
+                        let dot = f.eqk(cp, 0x130);
+                        f.if_else(
+                            dot,
+                            |f| {
+                                let c = f.c(i64::from(b'i'));
+                                f.call(rt.sb_b, &[c])?;
+                                // The fold drops the dot: `İ` is plain `i`.
+                                if !fold {
+                                    let c = f.c(0x307);
+                                    f.call(d.put_cp, &[c])?;
+                                }
+                                Ok(())
+                            },
+                            |f| {
+                                if fold {
+                                    f.call(d.put_fcp, &[cp])?;
+                                } else {
+                                    let r = f.call(d.lcp, &[cp])?;
+                                    f.call(d.put_cp, &[r])?;
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        f.inc(i, 2);
+                        f.continue_(lp)
+                    })?;
+                    // Three bytes.
+                    let is3 = f.in_range(b0, 0xe0, 0xef);
+                    let have3 = f.gek(rest, 3);
+                    let three = f.mand(is3, have3);
+                    f.if_(three, |f| {
+                        let p1 = f.addk(p, 1);
+                        let b1 = f.ld8(JOUT, p1);
+                        let p2 = f.addk(p, 2);
+                        let b2 = f.ld8(JOUT, p2);
+                        let h = f.andk(b0, 0x0f);
+                        let h = f.shlk(h, 12);
+                        let m1 = f.andk(b1, 0x3f);
+                        let m1 = f.shlk(m1, 6);
+                        let l = f.andk(b2, 0x3f);
+                        let hm = f.or(h, m1);
+                        let cp = f.or(hm, l);
+                        if fold {
+                            f.call(d.put_fcp, &[cp])?;
+                        } else {
                             let r = f.call(d.lcp, &[cp])?;
                             f.call(d.put_cp, &[r])?;
-                            Ok(())
-                        },
-                    )?;
-                    f.inc(i, 2);
-                    f.continue_(lp)
+                        }
+                        f.inc(i, 3);
+                        f.continue_(lp)
+                    })?;
+                    // Anything else (or a truncated sequence): copy the byte.
+                    f.call(rt.sb_b, &[b0])?;
+                    f.inc(i, 1);
+                    Ok(())
                 })?;
-                // Three bytes.
-                let is3 = f.in_range(b0, 0xe0, 0xef);
-                let have3 = f.gek(rest, 3);
-                let three = f.mand(is3, have3);
-                f.if_(three, |f| {
-                    let p1 = f.addk(p, 1);
-                    let b1 = f.ld8(JOUT, p1);
-                    let p2 = f.addk(p, 2);
-                    let b2 = f.ld8(JOUT, p2);
-                    let h = f.andk(b0, 0x0f);
-                    let h = f.shlk(h, 12);
-                    let m1 = f.andk(b1, 0x3f);
-                    let m1 = f.shlk(m1, 6);
-                    let l = f.andk(b2, 0x3f);
-                    let hm = f.or(h, m1);
-                    let cp = f.or(hm, l);
-                    let r = f.call(d.lcp, &[cp])?;
-                    f.call(d.put_cp, &[r])?;
-                    f.inc(i, 3);
-                    f.continue_(lp)
-                })?;
-                // Anything else (or a truncated sequence): copy the byte.
-                f.call(rt.sb_b, &[b0])?;
-                f.inc(i, 1);
-                Ok(())
+                Ok(sb_close(f, st))
             })?;
-            Ok(sb_close(f, st))
-        })?;
+        }
 
         // ---- C <-> json.out copies ----------------------------------------------------
         m.define(d.copy_c, |f| {
@@ -1005,6 +1106,12 @@ impl Db {
             let e = f.call(d.ulow, &[email])?;
             let p = f.call(d.ulow, &[phone])?;
             let o = f.call(d.ulow, &[owner])?;
+            // The search key is folded (no accents): `nguyen` finds `Nguyễn`. Sort keys stay plain lower case.
+            let fname = f.call(d.ufold, &[name])?;
+            let fcompany = f.call(d.ufold, &[company])?;
+            let femail = f.call(d.ufold, &[email])?;
+            let fphone = f.call(d.ufold, &[phone])?;
+            let fowner = f.call(d.ufold, &[owner])?;
             f.call(d.b_text, &[stmt, base_idx, n])?;
             let i1 = f.addk(base_idx, 1);
             f.call(d.b_text, &[stmt, i1, c])?;
@@ -1014,7 +1121,10 @@ impl Db {
             f.call(d.b_text, &[stmt, i3, o])?;
             // search_key = name US company US email US phone US owner (US = 0x1f).
             let st = sb_open(f)?;
-            for (k, part) in [n, c, e, p, o].into_iter().enumerate() {
+            for (k, part) in [fname, fcompany, femail, fphone, fowner]
+                .into_iter()
+                .enumerate()
+            {
                 if k > 0 {
                     let us = f.c(0x1f);
                     f.call(rt.sb_b, &[us])?;
@@ -1478,6 +1588,27 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 Ok(())
             })
         })?;
+        // Search keys hold accent-folded text since the `search_key_fold` marker; an older database has
+        // plain lower-case keys, so clear them once and let the back-fill below rebuild them.
+        let s = sql_s(f, &rt, SQL_ENSURE_META)?;
+        let rc = f.call(d.d_exec, &[db, s])?;
+        let bad = f.nek(rc, 0);
+        f.if_(bad, |f| {
+            bail!(f, false);
+            Ok(())
+        })?;
+        let q = sql_s(f, &rt, SQL_HAS_FOLD)?;
+        let hf = f.call(d.d_scalar, &[db, q])?;
+        let unfolded = f.eqk(hf, 0);
+        f.if_(unfolded, |f| {
+            let s = sql_s(f, &rt, FOLD_SCRIPT)?;
+            let rc = f.call(d.d_exec, &[db, s])?;
+            let bad = f.nek(rc, 0);
+            f.if_(bad, |f| {
+                bail!(f, true);
+                Ok(())
+            })
+        })?;
         // Sort indexes (F1): `IF NOT EXISTS`, so also for databases opened by an earlier build.
         let s = sql_s(f, &rt, &sort_indexes_script())?;
         let rc = f.call(d.d_exec, &[db, s])?;
@@ -1934,7 +2065,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     m.define(parse_page, |f| {
         let z = f.c(0);
         let q = key(f, &rt, z, "query")?;
-        // Search: trimmed, lowercased; empty means no filter.
+        // Search: trimmed, lower case and without accents (the same fold as `search_key`); empty means no filter.
         let search = sget(f, &rt, q, "search")?;
         let sv = f.vark(-1)?;
         let has = f.gek(search, 0);
@@ -1943,7 +2074,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             let n = slen(f, t);
             let some = f.gtk(n, 0);
             f.if_(some, |f| {
-                let l = f.call(d.ulow, &[t])?;
+                let l = f.call(d.ufold, &[t])?;
                 f.set(sv, l);
                 Ok(())
             })

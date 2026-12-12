@@ -160,7 +160,7 @@ fn leads_page_search_sort_and_cursor() -> Res<()> {
         set(&mut r, "h", json!(h));
         call(&lib, Sym::Crm, &r)?;
     }
-    // Accent-sensitive lowercase search, case-insensitive.
+    // Case-insensitive search; accents in the query are ignored too.
     let p = call(
         &lib,
         Sym::Crm,
@@ -312,5 +312,118 @@ fn lower_matches_rust_for_the_bmp() -> Res<()> {
         bad.len(),
         bad.iter().take(40).collect::<Vec<_>>()
     );
+    Ok(())
+}
+
+/// Creates one lead per name and returns the open handle.
+fn seed(lib: &Loaded, h: i64, names: &[&str]) -> Res<()> {
+    for n in names {
+        let mut r = lead(n, "Co", "Owner", 1.0);
+        set(&mut r, "h", json!(h));
+        call(lib, Sym::Crm, &r)?;
+    }
+    Ok(())
+}
+
+fn page_total(lib: &Loaded, h: i64, search: &str) -> Res<i64> {
+    let p = call(
+        lib,
+        Sym::Crm,
+        &json!({"op":"leads.page","h":h,"query":{"search":search},"limit":10}),
+    )?;
+    p.pointer("/ok/total")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("page: {p}").into())
+}
+
+/// RS #248: typing without accents finds accented names, and typing accents finds them too.
+#[test]
+fn leads_page_search_ignores_accents() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("fold");
+    let h = open(&lib, &t)?;
+    seed(&lib, h, &["Nguyễn Văn An", "Trần Thị Đào", "Lê Văn Đức"])?;
+    for (q, want) in [
+        ("nguyen", 1),
+        ("NGUYỄN", 1),
+        ("nguyen van", 1),
+        ("tran thi dao", 1),
+        ("Trần Thị Đào", 1),
+        ("dao", 1),
+        ("đào", 1),
+        ("le van duc", 1),
+        ("ĐỨC", 1),
+        ("duc", 1),
+        ("van", 2),
+        ("khong co", 0),
+    ] {
+        assert_eq!(page_total(&lib, h, q)?, want, "query {q:?}");
+    }
+    Ok(())
+}
+
+/// A decomposed name (base letters plus combining marks) is found by the plain-ASCII query.
+#[test]
+fn leads_page_search_folds_combining_marks() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("combining");
+    let h = open(&lib, &t)?;
+    seed(&lib, h, &["Nguye\u{302}\u{303}n Va\u{306}n An"])?;
+    assert_eq!(page_total(&lib, h, "nguyen van an")?, 1);
+    assert_eq!(page_total(&lib, h, "Nguyễn")?, 1);
+    Ok(())
+}
+
+/// Every letter the worker folds is found by the query the native core folds it to, both ways.
+#[test]
+fn worker_fold_matches_the_core_fold() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("corefold");
+    let h = open(&lib, &t)?;
+    let letters: Vec<char> = db::FOLD_GROUPS
+        .iter()
+        .flat_map(|(_, chars)| chars.chars())
+        .chain("ĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ".chars())
+        .collect();
+    for c in &letters {
+        let name = format!("zz{c}zz");
+        seed(&lib, h, &[&name])?;
+        let folded = rustsale_core::db::fold_search(&name);
+        assert!(folded.is_ascii(), "core fold of {name:?} is {folded:?}");
+        assert_eq!(page_total(&lib, h, &folded)?, 1, "{name:?} by {folded:?}");
+        assert_eq!(page_total(&lib, h, &name)?, 1, "{name:?} by itself");
+        let conn = rusqlite::Connection::open(&t.0)?;
+        conn.execute("DELETE FROM leads", [])?;
+    }
+    Ok(())
+}
+
+/// A database written before accent folding (plain lower-case keys, no marker) is rebuilt at open.
+#[test]
+fn open_rebuilds_old_search_keys_once() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("migrate");
+    let h = open(&lib, &t)?;
+    seed(&lib, h, &["Nguyễn Văn An"])?;
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    {
+        // Put the file back in its old shape: plain lower-case key, no marker.
+        let conn = rusqlite::Connection::open(&t.0)?;
+        conn.execute("UPDATE leads SET search_key = lower(name)", [])?;
+        conn.execute("DELETE FROM app_metadata WHERE key = 'search_key_fold'", [])?;
+    }
+    let h = open(&lib, &t)?;
+    assert_eq!(page_total(&lib, h, "nguyen")?, 1, "rebuilt on open");
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    let conn = rusqlite::Connection::open(&t.0)?;
+    let marker: i64 = conn.query_row(
+        "SELECT count(*) FROM app_metadata WHERE key = 'search_key_fold'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(marker, 1);
+    // A second open keeps the rebuilt key (no second wipe is needed).
+    let key: String = conn.query_row("SELECT search_key FROM leads", [], |r| r.get(0))?;
+    assert!(key.starts_with("nguyen van an"), "{key}");
     Ok(())
 }
