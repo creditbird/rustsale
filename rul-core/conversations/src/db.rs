@@ -2462,6 +2462,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
     let mut more = crm::define(m, d)?;
     ops.append(&mut more);
+    // ---- RS-V4 #176: templates, email templates, folders, SMTP accounts ------------------------
+    let mut tpl = templates::define(m, d)?;
+    ops.append(&mut tpl);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2478,6 +2481,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 }
 
 mod crm;
+mod templates;
+mod tx;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {

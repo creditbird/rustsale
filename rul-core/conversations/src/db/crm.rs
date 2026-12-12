@@ -226,7 +226,7 @@ fn outreach_sql(chan: i64, kind: i64) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// Optional string: absent or `null` is `-1`; a present non-string is a sticky `-100`.
-fn opt_str(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(super) fn opt_str(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let out = f.vark(-1)?;
     let has = f.gek(n, 0);
@@ -241,7 +241,7 @@ fn opt_str(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// String with a default: absent is `default`; a present non-string (`null` included) is `-100`.
-fn str_or(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str, default: &str) -> R<V> {
+pub(super) fn str_or(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str, default: &str) -> R<V> {
     let n = keyp(f, rt, obj, name)?;
     let out = f.vark(-1)?;
     let present = f.gek(n, 0);
@@ -294,7 +294,7 @@ fn num0(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 
 /// Optional non-negative integer: absent or `null` is `-1`; anything else that is not a
 /// non-negative number is a sticky `-100`.
-fn opt_nat(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(super) fn opt_nat(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let out = f.vark(-1)?;
     let has = f.gek(n, 0);
@@ -384,20 +384,20 @@ fn max0(f: &mut Fb<'_>, v: V) -> R<V> {
     Ok(f.get(out))
 }
 
-fn bi(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
+pub(super) fn bi(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
     let i = f.c(idx);
     f.ffi_call(d.f_bint, &[stmt, i, v])?;
     Ok(())
 }
 
-fn bt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
+pub(super) fn bt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
     let i = f.c(idx);
     f.call(d.b_text, &[stmt, i, s])?;
     Ok(())
 }
 
 /// Binds `v` as an integer, or NULL when `v < 0`.
-fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
+pub(super) fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
     let i = f.c(idx);
     let some = f.gek(v, 0);
     f.if_else(
@@ -414,7 +414,7 @@ fn bopt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, v: V) -> R<()> {
 }
 
 /// Binds the string `s` as text, or NULL when `s < 0` (absent, see `opt_str`).
-fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
+pub(super) fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
     let some = f.gek(s, 0);
     f.if_else(
         some,
@@ -428,7 +428,7 @@ fn bt_opt(f: &mut Fb<'_>, d: &Db, stmt: V, idx: i64, s: V) -> R<()> {
 }
 
 /// Prepares `sql`; on failure writes the error with `e` and ends the operation.
-fn prep_with(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, sql: &str) -> R<V> {
+pub(super) fn prep_with(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, sql: &str) -> R<V> {
     let s = sql_s(f, &d.rt, sql)?;
     let stmt = f.call(d.d_prep, &[db, s])?;
     let bad = f.eqk(stmt, 0);
@@ -452,7 +452,7 @@ fn done_or_fail(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, stmt: V, rc: V) -> R<()> 
 }
 
 /// `{"err":"<what> <id> not found"}`.
-fn not_found(f: &mut Fb<'_>, rt: &Rt, what: &str, id: V) -> R<()> {
+pub(super) fn not_found(f: &mut Fb<'_>, rt: &Rt, what: &str, id: V) -> R<()> {
     lit(f, rt, &format!("{{\"err\":\"{what} "))?;
     oi64(f, rt, id)?;
     lit(f, rt, " not found\"}")
@@ -474,7 +474,7 @@ fn err_fmt(f: &mut Fb<'_>, rt: &Rt, pre: &str, s: Option<V>, post: &str) -> R<()
 
 /// Streams the rows of a prepared, bound statement as `{"ok":[col0, ...]}` (column 0 is raw JSON
 /// text) and finalizes it. A failure in the middle of the set is the sticky `-105`.
-fn stream_rows(f: &mut Fb<'_>, d: &Db, stmt: V) -> R<()> {
+pub(super) fn stream_rows(f: &mut Fb<'_>, d: &Db, stmt: V) -> R<()> {
     let rt = d.rt;
     let mark = f.ld64k(ST, W_BUMP);
     lit(f, &rt, "{\"ok\":[")?;
