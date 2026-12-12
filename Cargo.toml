@@ -8,7 +8,7 @@ members = ["crates/rustsale-core", "rul-core/tests/parity", "rul-core/conversati
 # test it with `cargo test --manifest-path vendor/whatsapp-rust-sqlite-storage/Cargo.toml`.
 # src-tauri (the v2 Tauri shell) is dead code kept read-only as the parity reference until cutover
 # (docs/v3/ARCHITECTURE.md); it is not built, linted or tested, so it stays out of the workspace (issue #103).
-exclude = ["crates/zca-rs", "vendor/whatsapp-rust-sqlite-storage", "src-tauri"]
+exclude = ["sidecars/engine-stub", "crates/zca-rs", "vendor/whatsapp-rust-sqlite-storage", "src-tauri"]
 
 [patch.crates-io]
 # RUSTSEC-2026-0459: bump libsqlite3-sys to 0.40.0 (SQLite 3.54.1) and diesel to 2.4.0

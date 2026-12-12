@@ -15,6 +15,7 @@ vite.config.ts.timestamp-*
 app/stores/buildConfig.generated.ts
 app/stores/buildConfig.generated.ts.tmp-*
 target/
+sidecars/engine-stub/target/
 target-*/
 src-tauri/target/
 src-tauri/target-*/
