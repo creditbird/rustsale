@@ -598,6 +598,12 @@ fn unified_campaign_wrong_typed_requests_are_rejected() -> Res<()> {
         json!({"op":"campaigns.unifiedCampaignSteps","campaign_id":"1"}),
         json!({"op":"campaigns.unifiedCampaignSteps"}),
         json!({"op":"campaigns.unifiedCampaigns","limit":"2"}),
+        json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":1}),
+        json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":1,"lead_ids":[1,"2"]}),
+        json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":1,"lead_ids":[-3]}),
+        json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1}),
+        json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1,"steps":[7]}),
+        json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1,"steps":[{"id":"7"}]}),
     ] {
         assert!(
             matches!(
@@ -613,5 +619,150 @@ fn unified_campaign_wrong_typed_requests_are_rejected() -> Res<()> {
         ))?,
         1
     );
+    Ok(())
+}
+
+#[test]
+fn enroll_leads_creates_pending_executions_at_the_first_step() -> Res<()> {
+    let e = env("uni-enroll")?;
+    let c = seed_unified(&e, "C", "ACTIVE")?;
+    let empty = seed_unified(&e, "Empty", "ACTIVE")?;
+    let retired = seed_step(&e, c, 0, "ZALO", true)?;
+    let first = seed_step(&e, c, 1, "ZALO", false)?;
+    seed_step(&e, c, 2, "EMAIL", false)?;
+    seed_lead(&e, 1, "0911111111")?;
+    seed_lead(&e, 2, "0922222222")?;
+    // No lead ids: nothing happens, even for a campaign without steps.
+    assert_eq!(
+        e.call(
+            json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":empty,"lead_ids":[]})
+        )?,
+        json!({"ok":0})
+    );
+    // A campaign without live steps cannot enroll anyone.
+    let r = e.call(
+        json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":empty,"lead_ids":[1]}),
+    )?;
+    assert_eq!(
+        err_of(&r),
+        format!("Campaign {empty} has no steps defined. Cannot enroll leads.")
+    );
+    assert_eq!(e.scalar("SELECT COUNT(*) FROM campaign_executions")?, 0);
+    // Enrolled at the first live step (the retired one is skipped), phone from the lead.
+    assert_eq!(
+        e.call(json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":c,"lead_ids":[2,1]}))?,
+        json!({"ok":2})
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT COUNT(*) FROM campaign_executions WHERE campaign_id = {c} \
+             AND step_id = {first} AND status = 'PENDING'"
+        ))?,
+        2
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT COUNT(*) FROM campaign_executions WHERE step_id = {retired}"
+        ))?,
+        0
+    );
+    assert_eq!(
+        e.scalar(
+            "SELECT COUNT(*) FROM campaign_executions WHERE (lead_id = 1 AND target_phone = '0911111111') \
+             OR (lead_id = 2 AND target_phone = '0922222222')"
+        )?,
+        2
+    );
+    // The step has a 5 minute delay: not due yet, in the v3 `...Z` format.
+    assert_eq!(
+        e.scalar(
+            "SELECT COUNT(*) FROM campaign_executions WHERE scheduled_at LIKE '____-__-__T__:__:__Z' \
+             AND scheduled_at > strftime('%Y-%m-%dT%H:%M:%SZ','now')"
+        )?,
+        2
+    );
+    // The journey of each lead points at the campaign.
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT COUNT(*) FROM lead_journey_states WHERE current_stage = 'ENROLLED' \
+             AND active_campaign_id = {c}"
+        ))?,
+        2
+    );
+    // An existing journey keeps its other columns.
+    e.sql(
+        "UPDATE lead_journey_states SET notes = 'giu', active_campaign_id = NULL WHERE lead_id = 1",
+    )?;
+    assert_eq!(
+        e.call(json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":c,"lead_ids":[1]}))?,
+        json!({"ok":1})
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT COUNT(*) FROM lead_journey_states WHERE lead_id = 1 AND notes = 'giu' \
+             AND active_campaign_id = {c}"
+        ))?,
+        1
+    );
+    assert_eq!(e.scalar("SELECT COUNT(*) FROM lead_journey_states")?, 2);
+    // A lead that does not exist rolls everything back.
+    let r = e.call(
+        json!({"op":"campaigns.enrollLeadsIntoCampaign","campaign_id":c,"lead_ids":[1,9999]}),
+    )?;
+    assert!(r.get("err").is_some(), "{r}");
+    assert_eq!(e.scalar("SELECT COUNT(*) FROM campaign_executions")?, 3);
+    Ok(())
+}
+
+#[test]
+fn save_impact_lists_removed_steps_with_pending_leads() -> Res<()> {
+    let e = env("uni-impact")?;
+    let c = seed_unified(&e, "C", "ACTIVE")?;
+    let other = seed_unified(&e, "O", "ACTIVE")?;
+    let s1 = seed_step(&e, c, 1, "ZALO", false)?;
+    let s2 = seed_step(&e, c, 2, "EMAIL", false)?;
+    let s3 = seed_step(&e, c, 3, "SMS", false)?;
+    let s4 = seed_step(&e, c, 4, "ZALO", false)?;
+    let gone = seed_step(&e, c, 5, "ZALO", true)?;
+    let foreign = seed_step(&e, other, 1, "ZALO", false)?;
+    // s2: two leads (one twice); s3: one sent only; s4: one pending; retired step: pending too.
+    seed_exec(&e, c, s2, 1, "PENDING")?;
+    seed_exec(&e, c, s2, 1, "PENDING")?;
+    seed_exec(&e, c, s2, 2, "PENDING")?;
+    seed_exec(&e, c, s3, 3, "SENT")?;
+    seed_exec(&e, c, s4, 4, "PENDING")?;
+    seed_exec(&e, c, gone, 5, "PENDING")?;
+    let impact = |steps: Value| {
+        e.call(json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":c,"steps":steps}))
+    };
+    // Keeping everything (and adding a new step) costs nothing.
+    let keep = json!([{"id":s1},{"id":s2},{"id":s3},{"id":s4},{"channel":"SMS"},{"id":null}]);
+    assert_eq!(impact(keep)?, json!({"ok":[]}));
+    // Dropping s2 and s4 reports both, in step order; s3 has nobody waiting.
+    assert_eq!(
+        impact(json!([{"id":s1}]))?,
+        json!({"ok":[
+            {"step_id":s2,"step_order":2,"channel":"EMAIL","pending_leads":2},
+            {"step_id":s4,"step_order":4,"channel":"ZALO","pending_leads":1}
+        ]})
+    );
+    // Only the live steps count (the retired one never shows up).
+    assert_eq!(impact(json!([]))?, impact(json!([{"channel":"X"}]))?,);
+    // v3 plan errors.
+    assert_eq!(
+        err_of(&impact(json!([{"id":s1},{"id":foreign}]))?),
+        format!("Invalid step id {foreign}: it is not a step of campaign {c}")
+    );
+    assert_eq!(
+        err_of(&impact(json!([{"id":gone}]))?),
+        format!("Invalid step id {gone}: it is not a step of campaign {c}")
+    );
+    assert_eq!(
+        err_of(&impact(json!([{"id":s1},{"id":s2},{"id":s1}]))?),
+        format!("Invalid steps: step id {s1} appears twice")
+    );
+    let r =
+        e.call(json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":9999,"steps":[]}))?;
+    assert_eq!(err_of(&r), "Campaign 9999 not found");
     Ok(())
 }
