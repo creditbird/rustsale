@@ -90,8 +90,7 @@ fn sql_accounts() -> String {
 
 /// Ends the open transaction with a rollback.
 pub(super) fn rollback(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let r = sql_s(f, &d.rt, "ROLLBACK")?;
-    f.call(d.d_exec, &[db, r])?;
+    f.call(d.tx_rollback, &[db])?;
     Ok(())
 }
 
@@ -124,8 +123,8 @@ fn tx_conv(
     let rt = d.rt;
     // IMMEDIATE: the write lock is taken up front, so a concurrent writer makes this wait in the
     // busy handler instead of failing the read-then-write upgrade with SQLITE_BUSY.
-    let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
-    let rc = f.call(d.d_exec, &[db, begin])?;
+    let begin = f.c(1);
+    let rc = f.call(d.tx_begin, &[db, begin])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
         f.call(d.e_db, &[db])?;
@@ -172,8 +171,7 @@ fn tx_conv(
     let bad = f.nek(rc, SQLITE_DONE);
     f.if_(bad, |f| abort(f, d, db, Some(us)))?;
     f.ffi_call(d.f_fin, &[us])?;
-    let commit = sql_s(f, &rt, "COMMIT")?;
-    let rc = f.call(d.d_exec, &[db, commit])?;
+    let rc = f.call(d.tx_commit, &[db])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| abort(f, d, db, None))?;
     Ok(f.get(conv_v))

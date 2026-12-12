@@ -22,7 +22,7 @@
 //! pending-reaction replay, outbox/forward bookkeeping on a dedupe hit, inbound read sweeps of
 //! earlier outbound messages and the `conversation_deltas` event.
 
-use crate::db::{bail_on_err, get_db, prep_or_fail, req_s, sql_s, Db, SQLITE_DONE, SQLITE_ROW};
+use crate::db::{bail_on_err, get_db, prep_or_fail, req_s, Db, SQLITE_DONE, SQLITE_ROW};
 use crate::ir::{Fb, Fid, IrError, Module, V};
 use crate::rt::{arg, eq_lit, key, kind, lit, oi64, sget, Rt};
 
@@ -595,8 +595,8 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
         let nm = f.call(rt.j.size, &[ment])?;
         let has_m = f.gek(nm, 1);
         f.if_(has_m, |f| unsupported(f, &rt, "mentions"))?;
-        let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
-        let rc = f.call(d.d_exec, &[db, begin])?;
+        let begin = f.c(1);
+        let rc = f.call(d.tx_begin, &[db, begin])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;
@@ -605,8 +605,7 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
         })?;
         // One failure path: the helper already wrote the error, roll the transaction back.
         let rb = |f: &mut Fb<'_>| -> R<()> {
-            let r = sql_s(f, &rt, "ROLLBACK")?;
-            f.call(d.d_exec, &[db, r])?;
+            f.call(d.tx_rollback, &[db])?;
             f.retk(0);
             Ok(())
         };
@@ -631,8 +630,7 @@ pub(crate) fn define_conv_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fi
         let mi = f.call(message, &[db, acc, conv, ident])?;
         let bad = f.eqk(mi, 0);
         f.if_(bad, |f| rb(f))?;
-        let commit = sql_s(f, &rt, "COMMIT")?;
-        let rc = f.call(d.d_exec, &[db, commit])?;
+        let rc = f.call(d.tx_commit, &[db])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;

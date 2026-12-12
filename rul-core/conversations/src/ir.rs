@@ -188,6 +188,9 @@ pub enum IrError {
     /// Unknown function id.
     #[error("unknown function id {0}")]
     UnknownFid(u32),
+    /// A name in a list of operations (such as the keyed writes of #168) that no operation has.
+    #[error("unknown operation {0}")]
+    UnknownOp(String),
 }
 
 impl Module {
