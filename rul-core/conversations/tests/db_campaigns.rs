@@ -162,6 +162,11 @@ impl Env {
     }
 }
 
+/// The `ok` payload of a reply (an error reply is a test failure, not a panic).
+fn ok_of(v: &Value) -> Res<&Value> {
+    Ok(v.get("ok").ok_or_else(|| format!("reply has no ok: {v}"))?)
+}
+
 fn err_of(v: &Value) -> &str {
     v.get("err").and_then(Value::as_str).unwrap_or("")
 }
@@ -262,7 +267,11 @@ fn seed_recipient(e: &Env, cid: i64, phone: &str, status: &str) -> Res<()> {
 
 fn status_of(e: &Env, cid: i64) -> Res<String> {
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":cid}))?;
-    Ok(r["ok"]["status"].as_str().ok_or("status")?.to_owned())
+    Ok(ok_of(&r)?
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or("status")?
+        .to_owned())
 }
 
 #[test]
@@ -272,7 +281,7 @@ fn whatsapp_campaign_reads_have_the_v3_shape() -> Res<()> {
     let b = seed_campaign(&e, "B", "paused", "[1,\"x\"]", 0)?;
 
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":a}))?;
-    let c = &r["ok"];
+    let c = ok_of(&r)?;
     assert_eq!(c["id"], json!(a));
     assert_eq!(c["name"], json!("A"));
     assert_eq!(c["template_id"], Value::Null);
@@ -285,8 +294,9 @@ fn whatsapp_campaign_reads_have_the_v3_shape() -> Res<()> {
 
     // v3 reads a malformed account list as empty.
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":b}))?;
-    assert_eq!(r["ok"]["assigned_account_ids"], json!([]));
-    assert_eq!(r["ok"]["quiet_hours_enabled"], json!(false));
+    let c = ok_of(&r)?;
+    assert_eq!(c["assigned_account_ids"], json!([]));
+    assert_eq!(c["quiet_hours_enabled"], json!(false));
 
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":9999}))?;
     assert_eq!(err_of(&r), "Database query error: Query returned no rows");
@@ -403,7 +413,7 @@ fn whatsapp_pause_resume_cancel_follow_v3() -> Res<()> {
         json!({"ok":true})
     );
     let r = e.call(json!({"op":"campaigns.whatsappCampaign","id":c}))?;
-    let v = &r["ok"];
+    let v = ok_of(&r)?;
     assert_eq!(v["status"], json!("cancelled"));
     assert_eq!(v["total_recipients"], json!(4));
     assert_eq!(v["sent_count"], json!(1));
