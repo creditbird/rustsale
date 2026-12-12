@@ -7,7 +7,8 @@
  *
  * Events: v3 publishes `conversation-invalidated` from its service layer. The worker has no event bus, so its four
  * link writers return the conversation id and the host emits the event here (decision for #173: the TSX host owns
- * it). The event is emitted only after the worker answered, and only when a conversation was touched (id above 0).
+ * it). The event is emitted only after the worker answered, and only when a conversation was touched (id above 0);
+ * `linkIdentity` is the exception: v3 publishes it for id 0 too.
  *
  * Inbox (#173 PR 3): `Conversations.inboxPage` reads the raw v3 `list_inbox` rows from the worker
  * (`conversations.inboxPage`, at most 1,500 rows) in slices of `INBOX_SLICE`, halving a slice that answers `-102` (over
