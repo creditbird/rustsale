@@ -208,7 +208,7 @@ jobs:
           prefix-key: nsh-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
@@ -256,7 +256,7 @@ jobs:
           prefix-key: nsh-v4-native-lld
           workspaces: 'native -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: nsh-core / nsh-base are pinned to the NSH version of this workflow
         run: |
           grep -q 'nsh-core = "=0.8.1"' native/Cargo.toml
@@ -343,7 +343,7 @@ jobs:
       - name: Restore mtimes for unchanged Rust inputs
         run: python3 -I scripts/v4/ci-rust-mtimes.py restore .nsh-target/.ci-rust-mtimes.json
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
@@ -539,7 +539,7 @@ jobs:
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
       - name: System deps (NSH TUI host)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then

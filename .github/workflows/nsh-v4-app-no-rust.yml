@@ -131,7 +131,7 @@ jobs:
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
       - name: System deps (nsh TUI host only; no compiler toolchain)
         if: steps.mode.outputs.run == 'true'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         if: steps.mode.outputs.run == 'true'
         run: |
@@ -206,7 +206,7 @@ jobs:
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
       - name: System deps (nsh TUI host only; no compiler toolchain)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev libxkbcommon-dev libwayland-dev libx11-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Install nsh
         run: |
           if [ ! -x "$HOME/.local/bin/nsh" ]; then
