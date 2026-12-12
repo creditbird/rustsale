@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Shared by the package scripts: finds the runner in an `nsh package --target linux` output directory and
-# stages the install tree (/opt/rustsale, /usr/bin/rustsale, .desktop, icon).
+# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, .desktop, icon).
 # shellcheck shell=bash
 set -euo pipefail
 
-PKG_NAME=rustsale
+# v4 installs next to v3 (package `rustsale`, /opt/rustsale, `rustsale`, com.rustsale.crm.v3.desktop), never over it (issue #248).
+# APP_ID is the app id of app/nsh.json: the desktop file's StartupWMClass must equal it.
+PKG_NAME=rustsale-v4
+INSTALL_DIR=/opt/rustsale-v4
+BIN_NAME=rustsale-v4
+APP_ID=com.rustsale.crm.v4
+ICON_NAME=rustsale-v4
 # The GTK4 / WebKitGTK 6.0 floor the runner links against (docs/v3/perf.md section 4b).
 GTK_MIN=4.14
 
@@ -42,24 +48,24 @@ assert_sidecar() {
   fi
 }
 
-# Copies the nsh output into $2/opt/rustsale and adds the launcher, desktop file and icon.
+# Copies the nsh output into $2$INSTALL_DIR and adds the launcher, desktop file and icon.
 stage_tree() {
   local src="$1" root="$2" runner
   runner="$(find_runner "$src")"
   assert_sidecar "$src"
-  install -d "$root/opt/rustsale" "$root/usr/bin" "$root/usr/share/applications" \
+  install -d "$root$INSTALL_DIR" "$root/usr/bin" "$root/usr/share/applications" \
     "$root/usr/share/icons/hicolor/512x512/apps"
-  cp -a "$src"/. "$root/opt/rustsale/"
+  cp -a "$src"/. "$root$INSTALL_DIR/"
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
-  find "$root/opt/rustsale" -maxdepth 1 -name '*.desktop' -delete
-  ln -s "/opt/rustsale/$(basename "$runner")" "$root/usr/bin/rustsale"
+  find "$root$INSTALL_DIR" -maxdepth 1 -name '*.desktop' -delete
+  ln -s "$INSTALL_DIR/$(basename "$runner")" "$root/usr/bin/$BIN_NAME"
   # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
   if [[ -f "$src/rustsale-rul-worker" ]]; then
-    chmod 0755 "$root/opt/rustsale/rustsale-rul-worker"
-    ln -s /opt/rustsale/rustsale-rul-worker "$root/usr/bin/rustsale-rul-worker"
+    chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
+    ln -s "$INSTALL_DIR/rustsale-rul-worker" "$root/usr/bin/rustsale-rul-worker"
   fi
-  install -m 0644 "$HERE/rustsale.desktop" "$root/usr/share/applications/com.rustsale.crm.v3.desktop"
-  install -m 0644 "$HERE/rustsale.png" "$root/usr/share/icons/hicolor/512x512/apps/rustsale.png"
+  install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
+  install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
 }
 
