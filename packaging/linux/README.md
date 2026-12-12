@@ -1,14 +1,14 @@
 # RustSale Linux packages (GTK 4)
 
 The Linux release is the GTK 4 host built by `nsh package --target linux` (decision of 22/11, issue #48).
-That runner links `libwebkitgtk-6.0.so.4`, `libjavascriptcoregtk-6.0.so.1` and `libgtk-4.so.1` at load
-time (DT_NEEDED, `docs/v3/perf.md` section 4b), so a missing library stops the binary before it starts. The
+The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (DT_NEEDED), so a missing
+library stops the binary before it starts. It does not link WebKitGTK. The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
 
 | Format | Files | Declares |
 |---|---|---|
-| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps`: `libc6 (>= 2.39)`, `libssl3t64 (>= 3.0.0)`, `libgtk-4-1`, `libwebkitgtk-6.0-4`, `libjavascriptcoregtk-6.0-1`, `libsoup-3.0-0`, GStreamer, pango, cairo, ... |
-| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(webkitgtk-6.0 gtk4 'openssl>=4' 'glibc>=2.44')` |
+| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps`: `libc6 (>= 2.39)`, `libssl3t64 (>= 3.0.0)`, `libgtk-4-1`, pango, cairo, ... |
+| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 sqlite 'openssl>=4' 'glibc>=2.44')` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
 
 Install tree (the same in all three): `/opt/rustsale-v4/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (symlink),
@@ -50,7 +50,7 @@ The runner is linked against the libraries of the machine that built it (here Ar
 
 | Target | Result |
 |---|---|
-| Arch Linux (clean container, `pacman -U`) | pulls `webkitgtk-6.0`, `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
+| Arch Linux (clean container, `pacman -U`) | pulls `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
 | Fedora 44 (glibc 2.43, OpenSSL 3, clean container) | `dnf install ./rustsale-*.rpm` is refused (`glibc >= 2.44`, `libssl.so.4`) |
 | Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `webkitgtk6.0` and `gtk4`; `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
 | Ubuntu 24.04 (glibc 2.39, OpenSSL 3) | the Arch-built `.deb` is refused (`libc6 (>= 2.44)`, and the binary needs `libssl.so.4`). The `.deb` built in `ubuntu:24.04` (`build-deb-container.sh`) installs in a clean `ubuntu:24.04`, `ldd` has no `not found`, and the app keeps running for 15 s under Xvfb |
@@ -109,5 +109,4 @@ readelf -d /opt/rustsale-v4/RustSale | grep NEEDED
 ldd /opt/rustsale-v4/RustSale | grep 'not found'    # must print nothing
 ```
 
-`libwebkitgtk-6.0.so.4`, `libjavascriptcoregtk-6.0.so.1` and `libgtk-4.so.1` in `NEEDED` correspond to the declared
-packages. When upstream nsh can build a host without the `webview` feature, the WebKit dependency can go.
+`libgtk-4.so.1` and the other libraries in `NEEDED` correspond to the declared packages. WebKit is not among them.

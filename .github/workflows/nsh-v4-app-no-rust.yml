@@ -118,7 +118,7 @@ jobs:
           else
             echo "gate=false" >> "$GITHUB_OUTPUT"
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo 'app/nsh.json still has "rust" and there is no pure-TSX app in this tree: nothing to run here without cargo. The TSX tests of app/ run in nsh-v3-gates `nsh` when a PR touches Rust inputs and on every push to v4/main; they become a Rust-free gate of this workflow when "rust" leaves app/nsh.json (#190)' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'app/nsh.json still has "rust" and there is no pure-TSX app in this tree: nothing to run here without cargo. The TSX tests of app/ run in nsh-v3-gates `nsh` when a PR touches Rust inputs, and on a push to v4/main that touches app/, rul-core/ or native/ (nsh-v4-main-push.yml); they become a Rust-free gate of this workflow when "rust" leaves app/nsh.json (#190)' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       - name: nsh cache
         if: steps.mode.outputs.run == 'true'
