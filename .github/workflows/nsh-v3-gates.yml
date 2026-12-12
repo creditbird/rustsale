@@ -45,14 +45,17 @@ jobs:
   # ---- changes: skip heavy build/test jobs on docs-only PRs/pushes (issue #156) ----
   changes:
     name: detect changed paths
-    # RS-V4 #248 guard: the AUTOMATIC triggers (push, pull_request) are a no-op for v4 whichever copy of this file runs
-    # (old branch copies). v4 = PR into v4/main, or a ref called v4/* or *rsv4*. Every other job needs `changes`, so they all skip with it.
-    # workflow_dispatch is never blocked: until #190 it is the only way to run the app/ TSX tests and native/ clippy+test on a v4 branch.
+    # RS-V4 #248 guard: the AUTOMATIC triggers (push, pull_request) are a no-op for v4, whichever copy of this file runs.
+    # pull_request: decided by the BASE branch (github.base_ref), so a PR into master from a branch named rsv4-* still runs.
+    # push: decided by the pushed ref (github.ref_name). v4 = v4/* or a name containing rsv4. Every other job needs `changes`,
+    # so they all skip with it. workflow_dispatch is never blocked: until #190 it is the only way to run the app/ TSX tests
+    # and native/ clippy+test on a v4 branch.
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.base_ref != 'v4/main'
-      && !startsWith(inputs.ref || github.head_ref || github.ref_name, 'v4/')
-      && !contains(inputs.ref || github.head_ref || github.ref_name, 'rsv4'))
+      || (github.event_name == 'pull_request'
+          && !startsWith(github.base_ref, 'v4/') && !contains(github.base_ref, 'rsv4'))
+      || (github.event_name == 'push'
+          && !startsWith(github.ref_name, 'v4/') && !contains(github.ref_name, 'rsv4'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
