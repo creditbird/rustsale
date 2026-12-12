@@ -9471,7 +9471,7 @@ node $f98_29 = Call i64x1 a=15 b=$f98_27 c=$f98_28
 node $f98_30 = ConstI64 i64x1 const_i64=0
 node $f98_end = End i64x1 a=$f98_30 b=1
 
-# func 99: op_util_likePattern(0) {s} -> {ok: '%' + escape(lower(trim(s))) + '%'} (paging::like_pattern)
+# func 99: op_util_likePattern(0) {s} -> {ok: '%' + escape(fold(trim(s))) + '%'} (paging::like_pattern; fold = lower case, no accents)
 node $f99_fn = Func i64x1 a=99 b=0
 node $f99_0 = ConstI64 i64x1 const_i64=0
 node $f99_1 = ConstI64 i64x1 const_i64=46708
@@ -9496,7 +9496,7 @@ node $f99_19 = ConstI64 i64x1 const_i64=0
 node $f99_20 = Return i64x1 a=$f99_19 b=0
 node $f99_21 = End i64x1 a=0 b=0
 node $f99_22 = Call i64x1 a=30 b=$f99_6 c=none
-node $f99_23 = Call i64x1 a=76 b=$f99_22 c=none
+node $f99_23 = Call i64x1 a=79 b=$f99_22 c=none
 node $f99_24 = ConstI64 i64x1 const_i64=4294967295
 node $f99_25 = BitAnd i64x1 a=$f99_23 b=$f99_24
 node $f99_26 = ConstI64 i64x1 const_i64=32
