@@ -13,7 +13,7 @@ legacy argument and answer shapes, so the four W2 screens do not change their ca
 | `ConversationActions.pinMessage` / `unpinMessage` / `pinnedMessages` | `conversationActions.*` | `ConversationScreen.tsx` |
 | `Conversations.directChatAccounts` | `conversations.directChatAccounts` | `NewChatDialog.tsx` |
 
-`workerWire.ts` probes three groups at start (accounts, pins, links) with ops that change nothing: the link probe
+`workerWire.ts` probes four groups at start (accounts, inbox, pins, links) with ops that change nothing: the link probe
 asks for `identity 0`, which fails its existence check before any write. Only the `APP_ERROR` whose message is exactly
 `identity 0 not found` counts as "the op exists"; every other error (`-104 unsupported op`, `database is locked`,
 `no such table`, a dead worker) sends the group back to the native core and is written in the connect notes. A group is routed only when its
@@ -21,10 +21,17 @@ probe passes, so a binary with only some ops still serves those.
 
 ## Still on the native core (no worker op yet — batch B of #172)
 
-`Conversations.inboxPage`, `Conversations.markRead`, `Conversations.timeline`, `ConversationActions.contactTimeline`,
+`Conversations.markRead`, `Conversations.timeline`, `ConversationActions.contactTimeline`,
 `ConversationActions.identityTimeline`, `ConversationActions.deleteConversation` (`DeleteConversationModal.tsx` is
 fully on native until `deleteConversation` lands). The list is `CONV_NATIVE_FALLBACK` in `convWorker.ts`; when an op
 lands, add its handler, key and probe, and move the entry out of that list.
+
+## Inbox (#173 PR 3)
+
+`Conversations.inboxPage(query, cursor, limit)` is on the worker when its probe (`conversations.inboxPage` with
+`limit: 1`) answers. The worker op hands out the raw v3 inbox rows a slice at a time; `convWorker.ts` reads them all
+(slices of 250, a `-102` slice halved) and `inboxPage.ts` filters, sorts and pages them like v3 `page_inbox`. The
+screen keeps its call and its `{ items, total, nextCursor }` answer. Details and differences: `rul-core-db.md` §12.
 
 ## Events (decision: the TSX host emits)
 

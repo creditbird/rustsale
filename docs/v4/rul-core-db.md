@@ -231,7 +231,7 @@ Differences from v3, all deliberate:
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
 5. Batch B: `markRead` and `deleteConversation` are section 10 (#246); the three timeline ops are section 11;
-   `inboxPage` comes in its own change.
+   `inboxPage` is section 12 (#173 PR 3).
 
 ## 10. Mark read and delete conversation (issue #172, W2-rul batch B1)
 
@@ -344,3 +344,48 @@ NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_P
 
 `tests/db_timeline.rs` removes exactly these parts from both sides before comparing, and also replays the
 original `channel_filter_04..17` and `21` summaries.
+
+## 12. Inbox rows (issue #173, W2-tsx PR 3)
+
+Source: `rul-core/conversations/src/db/inbox_page.rs`; tests: `tests/db_inbox_page.rs` (compares every row with
+v3 `ConversationRepository::list_inbox` on the same database); host: `app/stores/convWorker.ts` +
+`app/stores/inboxPage.ts`.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.inboxPage` | `offset?`, `limit?` | `{"ok":[InboxItem]}`: rows `offset..offset+limit` of the v3 inbox list |
+
+v3 builds the inbox in Rust from three queries (customers `lead:N`, unknown identities `identity:N`, groups
+`conversation:N`, `LIMIT 500` each) and then filters, sorts and pages the whole list (`paging::inbox::page_inbox`).
+The worker keeps that split:
+
+* The op answers the raw `InboxItem` rows, in a fixed order: customers, then unknowns, then groups, each in its v3
+  group order. `limit` absent is 250, otherwise clamped to `1..=1500`; `offset` absent is 0. A negative value or a
+  non-number is `-100`. The list has at most 1,500 rows, so a slice past the end is `[]`.
+* Only the rows of the slice are built (title rules, avatar, reply targets, last message, per-channel badges,
+  unread counts, group participants), in one statement that answers one JSON text.
+* The host (`Conversations.inboxPage`) reads slices of 250 until a short one, keeps the first copy of a key it sees
+  twice (the inbox moved between two reads), then runs the TSX port of `page_inbox`: the same filters (`kind`,
+  `unreadOnly`, `channel`, `search` trimmed with Rust's whitespace set, lowercased, in the title or the preview), the
+  same sorts and directions, the same order (sort key, then the row `key` by code point), page size 0 → 50, at
+  most 200, and the same cursor JSON and tag check, so a cursor made by the native core works on the worker and back.
+  `invalid_request` for a query v3 would not deserialize (checked before the read), `invalid_cursor` after it.
+
+**Reply size.** A slice whose JSON is over the 1 MB reply cap is `-102` (`ok_col0`, section 11); the host halves it
+and reads again, down to one row (the pattern of the quick templates, #267). One row over 1 MB on its own (a single
+preview of about a megabyte) still fails the inbox with `-102`; v3 has no cap. Test:
+`slice_over_the_reply_cap_is_102`.
+
+**Cost.** Each slice runs the three group queries again to rank the keys, so a full inbox read is up to 6 statements
+(1,500 rows). The op is a `read` op (WORKER_PROTOCOL §3, pool `READ_OPS`). Its plan on a large database is not
+measured yet.
+
+Differences from v3 (accepted, tested where noted):
+
+1. Ties inside a group (same `last_message_at`) are broken by id; v3 leaves them in SQLite's order. The host sorts
+   the whole list again, so the page order is the same.
+2. `TRIM` of names uses the Unicode whitespace set of Rust `str::trim` (`WS`); SQLite's default trims only spaces.
+3. A `dName` in `raw_payload_json` that is not a non-blank text is skipped (v3 fails the whole inbox on a non-string).
+4. A preview or title with broken UTF-8 (or a BLOB) is passed as SQLite reads it; v3 repairs it with
+   `String::from_utf8_lossy`.
+5. A JSON parse failure of a cursor is `invalid_cursor` with the host's own message (v3 quotes serde's).
