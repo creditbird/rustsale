@@ -71,6 +71,22 @@ impl ApiError {
             format!("attachment is larger than {max_bytes} bytes"),
         )
     }
+    /// `send_image`: the path is outside the configured image directories.
+    pub fn path_not_allowed(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "PATH_NOT_ALLOWED", message)
+    }
+    /// `send_image`: no regular file at the (allowed) path.
+    pub fn file_not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", message)
+    }
+    /// `send_image`: the file content is not a jpg, png or webp image.
+    pub fn unsupported_image(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_IMAGE",
+            message,
+        )
+    }
     pub fn rate_limited(retry_after: u64) -> Self {
         Self {
             retry_after: Some(retry_after),
