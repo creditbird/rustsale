@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { CrmWorker } from "./stores/crmWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_NATIVE_FALLBACK, CONV_PIN_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
-import { emitConversationLinked, onLocalEvent } from "./stores/coreEvents";
+import { emitConversationLinked, emitCoreEvent, joinCoreEventSources, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
 import { connectWorker, disconnectWorker, enableWorker } from "./stores/workerWire";
 import { WorkerError } from "./worker/errors";
@@ -236,4 +236,25 @@ test("inboxPage checks the query before it reads and the cursor after, with v3 c
   }
   expect((thrown as { code?: unknown } | null)?.code).toBe("invalid_cursor");
   expect(calls).toHaveLength(1);
+});
+
+test("joinCoreEventSources: one listener hears the native source and the host's own, and one stop ends both", () => {
+  let nativeListener: ((name: string, payload: unknown) => void) | null = null;
+  const heard: string[] = [];
+  const stop = joinCoreEventSources((l) => { nativeListener = l; return () => { nativeListener = null; }; }, (name) => { heard.push(name); });
+  nativeListener?.("from-native", null);
+  emitCoreEvent("from-host", null);
+  expect(heard).toEqual(["from-native", "from-host"]);
+  stop();
+  stop();
+  expect(nativeListener).toBeNull();
+  emitCoreEvent("after-stop", null);
+  expect(heard).toHaveLength(2);
+});
+
+test("joinCoreEventSources: a native source that throws leaves no host listener behind", () => {
+  const heard: string[] = [];
+  expect(() => joinCoreEventSources(() => { throw new Error("native down"); }, (name) => { heard.push(name); })).toThrow("native down");
+  emitCoreEvent("x", null);
+  expect(heard).toEqual([]);
 });
