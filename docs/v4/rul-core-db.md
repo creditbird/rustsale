@@ -259,12 +259,19 @@ Differences from v3, all deliberate:
    the identity row when it is unlinked and has no conversation left. Each deleted thread leaves the
    `deleted_conversations` tombstone (upsert), so it does not come back on the next sync.
 4. **Validation text.** Zero or several targets, or a non-positive id, answer
-   `Database query error: Wrong number of parameters passed to query. Got N, needed 1` (v3: rusqlite
-   `InvalidParameterCount`). A wrong member type is `-100`.
+   `Database query error: Wrong number of parameters passed to query. Got N, needed 1`. v3 raises the same
+   rusqlite `InvalidParameterCount` without that prefix (its Tauri command shows it as
+   `ProviderFailure: Wrong number ...`). A wrong member type is `-100`.
 5. **Scratch tables.** The conversations and files of one call live in the connection's `TEMP` tables
    `_rs_ids` / `_rs_paths`, emptied at the start and at the end of every call.
 6. `deleted_at` / `created_at` use the SQLite `strftime` shape (as in section 9); v3 writes
-   `chrono` RFC 3339 with an offset.
+   `chrono` RFC 3339 with an offset and nanoseconds. The only reader of the tombstone time
+   (`message_occurred_after_tombstone`) parses both.
+
+**v3 goldens.** `rul-core/tests/fixtures/conv_inbox_*.json` (generator `rsv4-parity-fixtures`, module
+`conv_inbox`) record v3 replies and table states for mark-read by conversation / identity / lead,
+delete by conversation / identity / lead and the delete validation; `tests/golden_ops.rs` replays them on
+the worker. The golden delete reply is read off the v3 database (conversations removed, files queued).
 
 **Idempotency (P2-6, #168).** Both ops are replay-safe by construction, so they carry no key: a second
 `markRead` finds no unread message (`changed` 0), and a second `deleteConversation` finds no conversation
