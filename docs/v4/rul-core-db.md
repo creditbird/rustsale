@@ -230,8 +230,8 @@ Differences from v3, all deliberate:
    (`links_wait_for_a_writer_in_another_process`).
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
-5. Batch B: `markRead` and `deleteConversation` are in section 10; `inboxPage` and the three timeline ops come in
-   their own changes.
+5. Batch B: `markRead` and `deleteConversation` are section 10 (#246); the three timeline ops are section 11;
+   `inboxPage` comes in its own change.
 
 ## 10. Mark read and delete conversation (issue #172, W2-rul batch B1)
 
@@ -287,3 +287,60 @@ the worker. The golden delete reply is read off the v3 database (conversations r
 sent again; the replay reply is the empty one, so the host must emit events from the **first** reply it
 receives and treat the empty replay as success. The generic key mechanism of #168 is separate and not part of
 this change.
+
+## 11. Message timelines (issue #172, W2-rul batch B, PR 1)
+
+Source: `rul-core/conversations/src/db/timeline.rs`; tests: `tests/db_timeline.rs`; v3 goldens:
+`rul-core/tests/fixtures/timeline_01..06` (generator `rul-core/tests/parity/src/timeline.rs`). Each op is one
+SQL statement that answers the whole page as JSON. Requests carry `h` like every `db` op.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.timeline` | `conversationId`, `before?`, `limit?` | `{"ok":TimelinePage}` |
+| `conversationActions.identityTimeline` | `identityId`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the identity) |
+| `conversationActions.contactTimeline` | `leadId`, `channels?`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the lead, filtered by channel) |
+
+What matches v3 (`get_*_timeline` + `collect_timeline_page` + the table reads of `hydrate_messages`):
+
+* Order and paging: newest first by `COALESCE(provider_timestamp, ingested_at) DESC, id DESC`; `before` is
+  `{occurredAt, messageId}` (keyset, ties broken by id); `nextCursor` is the oldest row of a full page; the
+  items are returned oldest first.
+* `limit` like the native layer: absent, `null` or `<= 0` is 0, a fraction is truncated, then clamped to
+  `1..=100`.
+* `channels` absent, `null` or `[]` is the empty page with `snapshotSequence` 0; an unknown channel, a
+  non-array, a negative id or a malformed cursor is the invalid-request error (`-100`).
+* Rows v3 cannot read (unknown channel / direction / status, a `batch_index` outside `u32`) are skipped but
+  still count for the page size and the cursor.
+* Message fields of `map_conversation_message` (sender name rules from the raw payload and the identity,
+  the account-name rule, broken `content_json` read as `{}`), attachments (MIME fallback by type,
+  `width`/`height`/`durationSeconds` from `metadata_json`, no `localPath`), the reply target by id (a missing
+  target keeps the placeholder), the send batch summary, mentions (`isAll`), `snapshotSequence`.
+
+**Reply size.** A page holds up to 100 messages and `textContent` / `content` have no size limit (e-mail
+bodies, long `content_json`), while a worker reply is capped at 1 MB (`WORKER_PROTOCOL.md`). A page whose JSON
+is larger fails with `-102` (reply too large) and the worker stays up; v3 has no cap. Every op that answers one
+JSON text from SQL (the timelines, `deals.page`, `leads.get`, `deals.create`, `pinMessage`, `dashboard.summary`,
+`db.info`) checks the text's byte length against the rest of the reply buffer before copying it (`ok_col0`), and
+the output writers refuse a string longer than the buffer or than one bounded loop (one million bytes), so an
+oversized value is `-102`, never a runtime trap (QA B1 of PR #247: the worker used to exit with code 70;
+tests `oversized_pages_are_102_and_the_next_call_answers` and the conformance case `BigPage`). This is accepted for now because the ops are not
+wired into the host yet (see below). Before they are, #261 adds a byte budget per page (stop at about 700 KB and
+set `nextCursor` from the last row included) or a host retry with a smaller `limit`, with a large-body test.
+The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the pool's `READ_OPS`, so a long timeline read
+runs on a reader, not behind writes. Their query plan on a large database is measured in #261.
+
+NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_PARITY` and have no
+`RUL_HANDLERS` entry; the TSX host keeps answering them from the legacy core.
+
+1. Reaction groups: items carry no `reactions` key (the goldens have them, sorted by icon because v3 groups
+   in a `HashMap`).
+2. Per-message `actions` (account capabilities, connection state, recall window on the wall clock): no
+   `actions` key. The goldens only use August 2026 messages, so the recall window is closed whatever the
+   clock.
+3. The quote parsed from `raw_payload_json` when a message has no `reply_to_message_id`.
+4. The sticker rewrite (`contentType = "sticker"`, sticker URL as attachment).
+5. The WhatsApp sender resolution (`sender_jid`, LID to phone, name / avatar lookup).
+6. The `invalid_utf8` error message for rows with broken UTF-8.
+
+`tests/db_timeline.rs` removes exactly these parts from both sides before comparing, and also replays the
+original `channel_filter_04..17` and `21` summaries.

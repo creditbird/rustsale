@@ -102,6 +102,7 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
 | conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page over the 1 MB reply cap is `-102` (#261) |
 | conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
 
 Notes on the table:

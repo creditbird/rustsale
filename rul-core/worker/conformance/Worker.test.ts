@@ -49,6 +49,18 @@ test("a crash rejects pending calls and the client restarts the worker", async (
   expect(r.pong).toBe("pong");
 });
 
+test("a page over the 1 MB reply buffer is -102 and the worker stays up (QA B1 of #247)", async () => {
+  const { r } = await runScenario("BigPage", 60000);
+  expect(r).toEqual({
+    timeline100: -102,
+    identity100: -102,
+    timeline5: 5,
+    identity5: 5,
+    pong: "pong",
+    samePid: true,
+  });
+});
+
 test("payloads near the limits", async () => {
   const { r } = await runScenario("Limits");
   expect(r.near512k).toBe(500 * 1024);
