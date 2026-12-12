@@ -17,6 +17,7 @@ import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./cr
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
+import { NETWORK_KEYS, networkHandlers } from "./networkWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
 
@@ -71,6 +72,9 @@ export { QUICK_KEYS };
 
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
+
+/** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
+export { NETWORK_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -220,8 +224,18 @@ async function connect(deps: WireDeps): Promise<Wired> {
     if (note === null) keys.push(...group);
     else notes.push(`${label} left on the native core: ${note}`);
   }
+  // W3 slice 2 (#175): three read ops; `groupMembers` of conversation 0 is `[]`.
+  const networkNote =
+    (await supports(core, "conversationNetwork.groupMembers", { conversationId: 0 })) ??
+    (await supports(core, "conversationNetwork.whatsappAccounts", {})) ??
+    (await supports(core, "zalo.accounts", {}));
+  if (networkNote === null) keys.push(...NETWORK_KEYS);
+  else notes.push(`Group members and managed accounts left on the native core: ${networkNote}`);
   const worker = dbWorker(core.pool, core.db.h);
-  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker) }, keys);
+  const handlers = guarded(
+    { ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker), ...networkHandlers(worker) },
+    keys,
+  );
   registerRulPort(portOver(handlers));
   routeToPort(keys);
   return { keys, notes };
