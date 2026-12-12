@@ -389,3 +389,37 @@ Differences from v3 (accepted, tested where noted):
 4. A preview or title with broken UTF-8 (or a BLOB) is passed as SQLite reads it; v3 repairs it with
    `String::from_utf8_lossy`.
 5. A JSON parse failure of a cursor is `invalid_cursor` with the host's own message (v3 quotes serde's).
+
+## 14. Group members and managed accounts (issue #174, W3-rul, slice 2)
+
+Source: `rul-core/conversations/src/db/network.rs`; tests: `tests/db_network.rs` (compares every answer with the v3
+functions on the same database). All three ops are `read` ops (WORKER_PROTOCOL §3, pool `READ_OPS`) and answer one JSON
+array built by one statement. Nothing here talks to a network; whatever needs a live client (`deepScan`, `sync`,
+send, disconnect) stays in the engine sidecar.
+
+| Op | Request | Answer | v3 |
+| --- | --- | --- | --- |
+| `conversationNetwork.groupMembers` | `{h, conversationId}` | `[{identity_id, external_id, display_name, avatar_url, participant_role, lead_id, lead_name, categories:[{id, name}]}]` | `commands::get_group_members_unrestricted` (`fetch_group_members_impl`) |
+| `conversationNetwork.whatsappAccounts` | `{h}` | `[{id, provider_account_key, display_name, phone_number}]` | `WhatsAppSupervisor::get_connected_accounts` |
+| `zalo.accounts` | `{h}` | `[{accountKey, displayName, avatar, authStatus, authCheckedAt, authError, runtimeStatus, lastConnectedAt, lastError}]` | `commands::get_managed_zalo_accounts_internal` |
+
+The key names are the ones the v3 structs serialize (`GroupMemberDetail` and `ConnectedWhatsAppAccount` have no
+`rename_all`, so they are snake_case; `ManagedZaloAccount` is camelCase), so the TSX callers do not change.
+
+**Group members.** The UIDs are the ones v3 `collect_group_member_local_evidence` finds in the conversation:
+participants who have not left, message senders, mentions (identity UID, else the mention's own `external_id`), live
+reactions and quote owners. A UID is trimmed and dropped when empty or `0`, `-1`, `null`, `undefined` in any ASCII
+case. Each UID is resolved to one identity of the conversation's channel (default `zalo` when the conversation is
+unknown) with the v3 ranking, its role is the best participant row (not left first, admin, deputy, other), and the
+list is ordered admin, deputy, other, then by display name. A conversation with no UID, or one that does not exist,
+is `[]`. A negative `conversationId` is `-100`.
+
+**WhatsApp accounts.** Enabled `whatsapp` channel accounts whose `connection_status` is `connected` or `synced`, by
+id, with the phone number of their session (a missing session is `null`).
+
+Differences from v3 (accepted, tested where noted):
+
+1. `TRIM` of a UID uses the Unicode whitespace set of Rust `str::trim` (`WS`), like `inbox_page.rs`.
+2. Members that tie on role and name are ordered by external id; the categories of a lead are ordered by category
+   id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
+3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
