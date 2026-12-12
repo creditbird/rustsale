@@ -551,8 +551,10 @@ fn unified_campaign_list_steps_state_and_delete() -> Res<()> {
     // Start and pause change the status (and updated_at) and nothing else.
     let r = e.call(json!({"op":"campaigns.startUnifiedCampaign","id":a}))?;
     assert_eq!(r, json!({"ok":true}));
-    let r = e.rows("campaigns.unifiedCampaigns", json!({"limit":1,"offset":1}))?;
-    let c = r.first().ok_or("started")?;
+    // Read `a` by id: `Empty` was seeded after the first page read, so an offset no longer
+    // points at `a` (it points at `b`, which was ACTIVE and never touched).
+    let r = e.rows("campaigns.unifiedCampaigns", json!({}))?;
+    let c = r.iter().find(|c| c["id"] == json!(a)).ok_or("started")?;
     assert_eq!(c["status"], json!("ACTIVE"));
     assert_eq!(c["description"], json!("d"));
     assert_eq!(c["created_at"], json!("2026-01-01T00:00:00Z"));
