@@ -1223,11 +1223,20 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(job.profile_dir.clone());
-            self.started.notify_one();
-            if let Some(gate) = &self.gate {
-                if !self.gate_used.swap(true, Ordering::SeqCst) {
-                    gate.notified().await;
+            // Register on the gate before announcing the start. A test that calls
+            // `gate.notify_waiters()` right after `wait_started()` then always finds
+            // this waiter, and no stray permit is left behind for a later unit.
+            let mut gate_wait = match &self.gate {
+                Some(gate) if !self.gate_used.swap(true, Ordering::SeqCst) => {
+                    let mut notified = Box::pin(gate.notified());
+                    notified.as_mut().enable();
+                    Some(notified)
                 }
+                _ => None,
+            };
+            self.started.notify_one();
+            if let Some(notified) = gate_wait.as_mut() {
+                notified.await;
             }
             self.outcomes
                 .lock()
@@ -1462,7 +1471,7 @@ mod tests {
         processor.wait_started().await;
         assert!(runner.start("job-b").await.is_err());
         runner.cancel("job-a").await.unwrap();
-        gate.notify_one();
+        gate.notify_waiters();
         runner
             .wait_for_idle(EVENT_DEADLINE)
             .await
@@ -1491,7 +1500,7 @@ mod tests {
         processor.wait_started().await;
         let paused = tokio::time::timeout(EVENT_DEADLINE, runner.pause("pause-blocking")).await;
         if paused.is_err() {
-            gate.notify_one();
+            gate.notify_waiters();
             runner
                 .wait_for_idle(EVENT_DEADLINE)
                 .await
@@ -1545,7 +1554,7 @@ mod tests {
         runner.cancel("cancel-blocking").await.unwrap();
         let next = runner.start("next-job").await;
         if next.is_err() {
-            gate.notify_one();
+            gate.notify_waiters();
             runner
                 .wait_for_idle(EVENT_DEADLINE)
                 .await
@@ -1608,7 +1617,7 @@ mod tests {
             "inactive cancel waited for an idle slot it does not own"
         );
 
-        gate.notify_one();
+        gate.notify_waiters();
         runner.cancel("cancel-active").await.unwrap();
         runner
             .wait_for_idle(EVENT_DEADLINE)
@@ -1662,7 +1671,7 @@ mod tests {
             "a failed pause must not cancel the runner token"
         );
 
-        gate.notify_one();
+        gate.notify_waiters();
         runner
             .wait_for_idle(EVENT_DEADLINE)
             .await
@@ -2796,7 +2805,7 @@ mod tests {
         runner.start("cancel-job").await.unwrap();
         processor.wait_started().await;
         runner.cancel("cancel-job").await.unwrap();
-        gate.notify_one();
+        gate.notify_waiters();
         runner
             .wait_for_idle(EVENT_DEADLINE)
             .await
@@ -3365,7 +3374,7 @@ mod tests {
             .unwrap();
         assert_eq!(unit_state.status, ScrapeUnitStatus::Running);
 
-        gate.notify_one();
+        gate.notify_waiters();
         first
             .wait_for_idle(EVENT_DEADLINE)
             .await
@@ -3409,7 +3418,7 @@ mod tests {
             ScrapeJobStatus::Running
         );
 
-        gate.notify_one();
+        gate.notify_waiters();
         runner
             .wait_for_idle(EVENT_DEADLINE)
             .await
