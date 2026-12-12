@@ -459,7 +459,7 @@ FROM n;"
     let too_big = [
         json!({"op":"conversations.timeline","conversationId":901,"limit":100}),
         json!({"op":"conversationActions.identityTimeline","identityId":801,"limit":100}),
-        json!({"op":"conversationActions.contactTimeline","leadId":701,"limit":100}),
+        json!({"op":"conversationActions.contactTimeline","leadId":701,"channels":["zalo"],"limit":100}),
         json!({"op":"deals.page","leadId":701,"limit":100}),
     ];
     for req in &too_big {
