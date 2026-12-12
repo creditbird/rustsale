@@ -1,6 +1,7 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Facebook, Host, Settings, Zalo } from "rustsale/native";
+import { Templates } from "../stores/coreBridge";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";

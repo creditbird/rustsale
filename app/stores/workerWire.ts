@@ -15,6 +15,7 @@ import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
+import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
 
@@ -63,6 +64,9 @@ export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
 
 /** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
 export { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
+
+/** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
+export { TEMPLATE_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -202,13 +206,15 @@ async function connect(deps: WireDeps): Promise<Wired> {
     [CONV_PIN_KEYS, "Message pins", "conversationActions.pinnedMessages", { conversationId: 0 }, null],
     [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
   ];
+  // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
+  convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
     else notes.push(`${label} left on the native core: ${note}`);
   }
   const worker = dbWorker(core.pool, core.db.h);
-  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker) }, keys);
+  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...templateHandlers(worker) }, keys);
   registerRulPort(portOver(handlers));
   routeToPort(keys);
   return { keys, notes };
