@@ -69,6 +69,20 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the conversation ops of #172 follow their WORKER_PROTOCOL group", () => {
+    const reads = ["conversationActions.pinnedMessages", "conversations.directChatAccounts"];
+    const effects = [
+      "conversationActions.linkIdentity",
+      "conversationActions.unlinkIdentity",
+      "conversationActions.unlinkLead",
+      "conversationActions.relinkLead",
+      "conversationActions.pinMessage",
+      "conversationActions.unpinMessage",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("a CRM read goes to a reader, a CRM write to the writer", async () => {
     const { p, spawner } = pool();
     await p.ready();

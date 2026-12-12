@@ -361,3 +361,72 @@ fn worker_image_contains_every_conv_op() -> Res<()> {
     }
     Ok(())
 }
+
+const HOLDER_DB: &str = "RSV4_LINKS_LOCK_DB";
+const HOLDER_MARK: &str = "RSV4_LINKS_LOCK_MARK";
+
+/// Child-process half of [`links_wait_for_a_writer_in_another_process`]; a no-op in a normal run.
+/// Holds the write lock of the file in `RSV4_LINKS_LOCK_DB` with a real write, says so by creating
+/// the file in `RSV4_LINKS_LOCK_MARK`, keeps the lock for a while, then commits.
+#[test]
+fn lock_holder() -> Res<()> {
+    let (Ok(path), Ok(mark)) = (std::env::var(HOLDER_DB), std::env::var(HOLDER_MARK)) else {
+        return Ok(());
+    };
+    let c = rusqlite::Connection::open(path)?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.execute_batch(
+        "BEGIN IMMEDIATE; UPDATE channel_conversations SET updated_at = 'held' WHERE id = 10;",
+    )?;
+    std::fs::write(mark, b"held")?;
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    c.execute_batch("COMMIT;")?;
+    Ok(())
+}
+
+/// A link writer started while another process holds the write lock waits for it (busy timeout)
+/// and succeeds. POSIX locks do not conflict inside one process, so the other writer is this test
+/// binary run again as a child (only `lock_holder`). With a deferred `BEGIN` the op's read would
+/// pin a snapshot older than the child's commit and the write would fail with `SQLITE_BUSY`.
+#[test]
+fn links_wait_for_a_writer_in_another_process() -> Res<()> {
+    let e = env("lockwait")?;
+    e.seed()?;
+    let a = e.lead("Ann", "0911111111", "")?;
+    let mark = std::env::temp_dir().join(format!("rsv4-conv-lockwait-{}.mark", std::process::id()));
+    let _ = std::fs::remove_file(&mark);
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .args(["lock_holder", "--exact", "--nocapture", "--test-threads=1"])
+        .env(HOLDER_DB, e.t.path())
+        .env(HOLDER_MARK, &mark)
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !mark.exists() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            return Err("the lock holder never took the lock".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let started = std::time::Instant::now();
+    let r = e.call(json!({"op":"conversationActions.linkIdentity","identityId":1,"leadId":a}))?;
+    let waited = started.elapsed();
+    let status = child.wait()?;
+    let _ = std::fs::remove_file(&mark);
+    assert!(status.success(), "lock holder: {status}");
+    assert_eq!(r, json!({"ok": 11}));
+    assert!(
+        waited >= std::time::Duration::from_millis(200),
+        "the op did not wait for the other writer ({waited:?})"
+    );
+    assert_eq!(
+        e.text("SELECT lead_id FROM channel_identities WHERE id = 1")?,
+        a.to_string()
+    );
+    assert_eq!(
+        e.text("SELECT updated_at FROM channel_conversations WHERE id = 10")?,
+        "held"
+    );
+    Ok(())
+}
