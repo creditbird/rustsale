@@ -34,6 +34,7 @@ pub mod models;
 pub mod notification;
 pub mod paging;
 pub mod scrapers;
+pub mod secret_store;
 pub mod tray;
 #[cfg(test)]
 mod ui2_core_test;
