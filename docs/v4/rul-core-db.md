@@ -244,6 +244,7 @@ Deviations (flagged in the PR):
 4. `tx.rs` repeats the transaction helpers of #174's `quick.rs`; they are to be merged into one module
    once #174 lands.
 5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
+
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
 
 Source: `rul-core/conversations/src/db/conv.rs`; tests: `tests/db_links.rs`. SQL and error text are the
