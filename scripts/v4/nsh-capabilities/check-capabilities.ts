@@ -127,6 +127,9 @@ export function usages(appDir: string): Usage[] {
   return found;
 }
 
+/** `Host.start(` with nothing, or a literal `undefined`/`null`/`void 0` (the core then picks its own folder), before the closing paren. */
+const HOST_START_WITHOUT_FOLDER = /\bHost\s*\.\s*start\s*\(\s*(?:(?:undefined|null|void\s+0)\s*)?,?\s*\)/u;
+
 /**
  * The core must start on the NSH data folder: a `Host.start(` call in app code with no argument lets the core pick its
  * own folder (XDG_DATA_HOME, APPDATA), which the `${dataDir}` grants do not cover (#235). Returns one problem per call.
@@ -135,8 +138,8 @@ export function hostStartProblems(appDir: string): Problem[] {
   const problems: Problem[] = [];
   for (const file of walk(appDir)) {
     stripComments(readFileSync(join(appDir, file), "utf8")).forEach((text, i) => {
-      if (/\bHost\s*\.\s*start\s*\(\s*\)/u.test(text)) {
-        problems.push({ where: `${file}:${i + 1}`, rule: "`Host.start()` has no data folder; start the core on the NSH data folder (`Host.start(process.dataDir)`) so exports and the spool stay inside the `fs` grants" });
+      if (HOST_START_WITHOUT_FOLDER.test(text)) {
+        problems.push({ where: `${file}:${i + 1}`, rule: "`Host.start()` has no data folder (an empty call, or `undefined`/`null`/`void 0` as the argument); start the core on the NSH data folder (`Host.start(process.dataDir)`) so exports and the spool stay inside the `fs` grants" });
       }
     });
   }

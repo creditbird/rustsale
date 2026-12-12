@@ -278,6 +278,23 @@ describe("Host.start must get the NSH data folder (#235)", () => {
     expect(hostStartProblems(app)).toEqual([]);
   });
 
+  test("N3: Host.start(undefined), null, void 0 and spacing variants are caught; a real folder is not", () => {
+    const bad = [
+      "await Host.start(undefined);",
+      "await Host.start( undefined );",
+      "await Host.start(null);",
+      "await Host.start(void 0);",
+      "await Host . start ( undefined , );",
+    ];
+    bad.forEach((code, i) => writeFileSync(join(app, "stores", `b${i}.ts`), `${code}\n`));
+    expect(hostStartProblems(app).map((p) => p.where).sort()).toEqual(bad.map((_, i) => `stores/b${i}.ts:1`).sort());
+    for (const f of bad.map((_, i) => `b${i}.ts`)) rmSync(join(app, "stores", f));
+    for (const code of ["await Host.start(process.dataDir);", "await Host.start(process.dataDir ?? undefined);", "await Host.start(dir);", "const undefinedHost = Host.startedAt(undefined);"]) {
+      writeFileSync(join(app, "stores", "ok.ts"), `${code}\n`);
+      expect(hostStartProblems(app)).toEqual([]);
+    }
+  });
+
   test("the real app starts the core on the NSH data folder", () => {
     expect(hostStartProblems(REAL_APP)).toEqual([]);
   });
