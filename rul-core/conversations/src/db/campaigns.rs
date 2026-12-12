@@ -3,11 +3,11 @@
 //! helpers as `templates.rs`. Records keep the v3 snake_case names and error texts
 //! (`rustsale-core` `db.rs` / `commands.rs`: `outreach template <id> not found`).
 
-use super::crm::{bi, bopt, opt_nat, prep_with, stream_rows};
+use super::crm::{bi, bopt, id_array, opt_nat, opt_str, prep_with, req_arr, stream_rows};
 use super::templates::{
     declare, define_by_id, define_create, define_list, define_update, sql_paged, Fld, NOW,
 };
-use super::tx::{begin, commit, reject, tx_exec, tx_int, Arg};
+use super::tx::{begin, commit, opt_signed, opt_tri, reject, tx_exec, tx_int, Arg};
 use super::*;
 
 /// `now` as v3 writes it (`chrono` RFC 3339, UTC); SQLite gives milliseconds.
@@ -87,6 +87,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     define_outreach(m, d, &mut ops)?;
     define_wa_reads(m, d, &mut ops)?;
     define_wa_state(m, d, &mut ops)?;
+    define_wa_create(m, d, &mut ops)?;
     Ok(ops)
 }
 
@@ -339,4 +340,102 @@ fn sql_refresh_counters() -> String {
         failed = n(" AND status IN ('failed', 'blocked', 'delivery_unknown')"),
         skipped = n(" AND status = 'skipped'"),
     )
+}
+
+const MSG_NAME_EMPTY: &str = "Invalid campaign: name must not be empty";
+const MSG_NO_ACCOUNT_DRAFT: &str = "Invalid campaign: at least one WhatsApp account is required; connect an account and assign it to the campaign";
+const MSG_BAD_DELAYS: &str =
+    "Invalid rate limit delays: min_delay must be non-negative and <= max_delay";
+
+/// The delay a request leaves out (v3 `rate_limit_min_delay_secs.unwrap_or(8)` / `max .. 20`).
+/// `?4` / `?5` are the presence and value of the minimum, `?6` / `?7` those of the maximum.
+const MIN_DELAY: &str = "(CASE WHEN ?4 = 1 THEN ?5 ELSE 8 END)";
+const MAX_DELAY: &str = "(CASE WHEN ?6 = 1 THEN ?7 ELSE 20 END)";
+
+/// v3 `create_campaign` checks, in v3 order: `1` empty name, `2` no valid account, `3` bad
+/// delays, else `0`. `?1` trimmed name, `?3` the accounts as a JSON array, `?4..?7` the delays.
+fn sql_check_create() -> String {
+    format!(
+        "SELECT CASE WHEN ?1 = '' THEN 1 WHEN {ids} = 0 THEN 2 \
+         WHEN {MIN_DELAY} < 0 OR {MAX_DELAY} < {MIN_DELAY} THEN 3 ELSE 0 END",
+        ids = ids_valid("?3")
+    )
+}
+
+/// `?1` name, `?2` template id, `?3` accounts, `?4..?7` delays, `?8` burst limit, `?9` burst
+/// pause, `?10` quiet hours (`-1` absent, else 0 / 1), `?11` start, `?12` end, `?13` timezone.
+fn sql_insert_wa() -> String {
+    format!(
+        "INSERT INTO whatsapp_outreach_campaigns (name, template_id, status, assigned_account_ids_json, \
+         rate_limit_min_delay_secs, rate_limit_max_delay_secs, burst_limit_per_batch, burst_pause_secs, \
+         quiet_hours_enabled, quiet_hours_start, quiet_hours_end, timezone, created_at, updated_at) \
+         VALUES (?1, ?2, 'draft', ?3, {MIN_DELAY}, {MAX_DELAY}, COALESCE(?8, 25), COALESCE(?9, 60), \
+         CASE WHEN ?10 = 0 THEN 0 ELSE 1 END, COALESCE(?11, '22:00'), COALESCE(?12, '07:30'), \
+         COALESCE(?13, 'Asia/Ho_Chi_Minh'), {NOW_RFC}, {NOW_RFC})"
+    )
+}
+
+/// `campaigns.createWhatsappCampaign` (v3 `create_campaign`): one draft campaign, checked and
+/// inserted in one `BEGIN IMMEDIATE`.
+fn define_wa_create(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<()> {
+    let o = declare(
+        m,
+        ops,
+        "campaigns.createWhatsappCampaign",
+        "{h,name,template_id?,assigned_account_ids:[id],rate_limit_min_delay_secs?,rate_limit_max_delay_secs?,\
+         burst_limit_per_batch?,burst_pause_secs?,quiet_hours_enabled?,quiet_hours_start?,quiet_hours_end?,timezone?} \
+         -> {ok:id} | {err:\"Invalid campaign: ...\"} | {err:\"Invalid rate limit delays: ...\"}",
+    );
+    let (d, check, insert) = (*d, sql_check_create(), sql_insert_wa());
+    let rt = d.rt;
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let raw = req_s(f, &rt, z, "name")?;
+        let template = opt_nat(f, &rt, z, "template_id")?;
+        let arr = req_arr(f, &rt, z, "assigned_account_ids")?;
+        let (min_p, min_v) = opt_signed(f, &rt, z, "rate_limit_min_delay_secs")?;
+        let (max_p, max_v) = opt_signed(f, &rt, z, "rate_limit_max_delay_secs")?;
+        let burst = opt_nat(f, &rt, z, "burst_limit_per_batch")?;
+        let pause = opt_nat(f, &rt, z, "burst_pause_secs")?;
+        let quiet = opt_tri(f, &rt, z, "quiet_hours_enabled")?;
+        let start = opt_str(f, &rt, z, "quiet_hours_start")?;
+        let end = opt_str(f, &rt, z, "quiet_hours_end")?;
+        let tz = opt_str(f, &rt, z, "timezone")?;
+        bail_on_err(f)?;
+        let ids = id_array(f, &rt, arr)?;
+        bail_on_err(f)?;
+        let name = f.call(rt.trim, &[raw])?;
+        let args = [
+            Arg::Text(name),
+            Arg::IntOpt(template),
+            Arg::Text(ids),
+            Arg::Int(min_p),
+            Arg::Int(min_v),
+            Arg::Int(max_p),
+            Arg::Int(max_v),
+            Arg::IntOpt(burst),
+            Arg::IntOpt(pause),
+            Arg::Int(quiet),
+            Arg::TextOpt(start),
+            Arg::TextOpt(end),
+            Arg::TextOpt(tz),
+        ];
+        begin(f, &d, db)?;
+        let code = tx_int(f, &d, db, &check, args.get(..7).unwrap_or(&args))?;
+        reject(
+            f,
+            &d,
+            db,
+            code,
+            &[(1, MSG_NAME_EMPTY), (2, MSG_NO_ACCOUNT_DRAFT), (3, MSG_BAD_DELAYS)],
+        )?;
+        tx_exec(f, &d, db, &insert, &args)?;
+        let id = f.ffi_call(d.f_lastid, &[db])?;
+        commit(f, &d, db)?;
+        lit(f, &rt, "{\"ok\":")?;
+        oi64(f, &rt, id)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })
 }
