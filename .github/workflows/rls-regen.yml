@@ -2,7 +2,7 @@ name: Regenerate .rls (manual)
 
 # Regenerates the committed generated Rul modules (rul-core/src/{conversations,db,rustsale_worker}.rls) on a branch,
 # commits them if they differ and pushes the branch, then starts the gates by hand (a push made with GITHUB_TOKEN
-# does not trigger workflows). Use it after a rebase conflict in those files: rebase, take either side of the .rls,
+# does not trigger workflows; the gate runs are mirrored as commit statuses so they show in the PR). Use it after a rebase conflict in those files: rebase, take either side of the .rls,
 # push, then
 #   gh workflow run rls-regen.yml --ref v4/main -f branch=<branch>
 # SECURITY: the repo is public. `branch` is validated against a strict pattern and only reaches steps through env vars.
@@ -28,10 +28,11 @@ jobs:
   regen:
     name: regenerate and push
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     permissions:
       contents: write
       actions: write
+      statuses: write
     env:
       BRANCH: ${{ inputs.branch }}
     steps:
@@ -91,14 +92,42 @@ jobs:
           git -c "http.extraheader=AUTHORIZATION: basic $auth" push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "Pushed $(git rev-parse --short HEAD) to $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Start the gates on the branch (a GITHUB_TOKEN push does not trigger them)
+      - name: Start the v4 gates on the branch and report them as commit statuses on the PR
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # Even when nothing changed, a re-run is useful: the previous gate run may have failed on a stale .rls.
-          # v4 gates only (nsh-v3-gates is off for v4 PRs). Runs dispatched on the branch tip attach their check runs
-          # to that commit, so they show up in the PR's checks instead of "no checks reported".
-          gh workflow run nsh-v4-core.yml --ref "$BRANCH"
-          gh workflow run nsh-v4-app-no-rust.yml --ref "$BRANCH" || echo "nsh-v4-app-no-rust.yml cannot be dispatched on this ref, skipped"
-          echo "Gates started on $BRANCH: gh run list --branch $BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A GITHUB_TOKEN push triggers no PR events, and check runs of workflow_dispatch runs are NOT listed in the PR's
+          # checks (verified on draft PR #268: 13 check runs on the sha, 0 in the PR rollup). Commit statuses are, so each
+          # dispatched run is mirrored as a status on the branch tip: pending now, success/failure when the run ends.
+          # nsh-v3-gates is off for v4 PRs, so it is not started here.
+          sha="$(git rev-parse HEAD)"
+          status() { gh api "repos/$GH_REPO/statuses/$sha" -f state="$1" -f context="$2" -f description="$3" -f target_url="$4" >/dev/null; }
+          start() {
+            local wf="$1" ctx="$2" t id=""
+            t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run "$wf" --ref "$BRANCH" || { status error "$ctx" "could not start $wf" "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"; return 1; }
+            for _ in $(seq 1 30); do
+              sleep 10
+              id="$(gh run list --workflow "$wf" --branch "$BRANCH" --event workflow_dispatch --limit 5 --json databaseId,createdAt \
+                    | jq -r --arg s "$t" '[.[]|select(.createdAt>=$s)]|sort_by(.createdAt)|last|.databaseId // empty')"
+              [ -n "$id" ] && break
+            done
+            [ -n "$id" ] || { status error "$ctx" "dispatched run not found" "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"; return 1; }
+            status pending "$ctx" "running" "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id"
+            echo "$ctx: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$id"
+          }
+          wait_for() {
+            local id="$1" ctx="$2"
+            if gh run watch "$id" --exit-status --interval 60 >/dev/null; then st=success; else st=failure; fi
+            status "$st" "$ctx" "$st" "$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$id"
+            [ "$st" = success ]
+          }
+          core_id="$(start nsh-v4-core.yml 'rls-regen / nsh-v4-core' | tail -n1)"
+          app_id="$(start nsh-v4-app-no-rust.yml 'rls-regen / nsh-v4-app-no-rust' | tail -n1)"
+          rc=0
+          wait_for "$app_id" 'rls-regen / nsh-v4-app-no-rust' || rc=1
+          wait_for "$core_id" 'rls-regen / nsh-v4-core' || rc=1
+          exit "$rc"
