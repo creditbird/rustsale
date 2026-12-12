@@ -5,6 +5,7 @@
 use rustsale_rul_conversations::db;
 use rustsale_rul_conversations::plugin::{compile_db, Call, Image, Loaded};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -45,10 +46,18 @@ impl Drop for Tmp {
 }
 
 /// A loaded module with one open connection.
+///
+/// The test's `rusqlite` is a second SQLite copy (bundled) in the same process as the module's
+/// `libsqlite3.so.0`. POSIX locks are per process, so two copies on one file do not see each
+/// other's locks: a closing `rusqlite` connection takes itself for the last one, checkpoints and
+/// deletes the `-wal` / `-shm` the module still has open, and the module's later writes go to the
+/// unlinked WAL (sqlite.org/howtocorrupt.html §2.2.1; "database disk image is malformed"). So the
+/// two never have the file open at once: [`Env::sql`] and [`Env::scalar`] close the module's
+/// connection first and open a new one afterwards.
 struct Env {
     lib: Loaded,
     t: Tmp,
-    h: i64,
+    h: Cell<i64>,
 }
 
 fn raw_call(lib: &Loaded, db_sym: bool, req: &Value) -> Res<Call> {
@@ -67,18 +76,22 @@ fn raw_call(lib: &Loaded, db_sym: bool, req: &Value) -> Res<Call> {
     }
 }
 
-fn env(tag: &str) -> Res<Env> {
-    let lib = image()?.load(&std::env::temp_dir())?;
-    let t = Tmp::new(tag);
-    let r = raw_call(&lib, true, &json!({"op":"db.open","path":t.path()}))?;
+/// `db.open` on `t`; returns the handle.
+fn open(lib: &Loaded, t: &Tmp) -> Res<i64> {
+    let r = raw_call(lib, true, &json!({"op":"db.open","path":t.path()}))?;
     let Call::Ok(b) = r else {
         return Err(format!("open: {r:?}").into());
     };
     let v: Value = serde_json::from_slice(&b)?;
-    let h = v
-        .pointer("/ok/h")
+    v.pointer("/ok/h")
         .and_then(Value::as_i64)
-        .ok_or("open handle")?;
+        .ok_or_else(|| "open handle".into())
+}
+
+fn env(tag: &str) -> Res<Env> {
+    let lib = image()?.load(&std::env::temp_dir())?;
+    let t = Tmp::new(tag);
+    let h = Cell::new(open(&lib, &t)?);
     Ok(Env { lib, t, h })
 }
 
@@ -86,7 +99,7 @@ impl Env {
     /// Calls a `crm` operation (the handle is added to the request).
     fn call(&self, mut req: Value) -> Res<Value> {
         if let Some(o) = req.as_object_mut() {
-            o.insert("h".into(), json!(self.h));
+            o.insert("h".into(), json!(self.h.get()));
         }
         match raw_call(&self.lib, false, &req)? {
             Call::Ok(b) => Ok(serde_json::from_slice(&b)?),
@@ -97,23 +110,35 @@ impl Env {
     /// The raw call result (status codes included).
     fn raw(&self, mut req: Value) -> Res<Call> {
         if let Some(o) = req.as_object_mut() {
-            o.insert("h".into(), json!(self.h));
+            o.insert("h".into(), json!(self.h.get()));
         }
         raw_call(&self.lib, false, &req)
     }
 
+    /// Runs `body` on a `rusqlite` connection while the module's connection is closed (see
+    /// [`Env`]), then opens the module's connection again.
+    fn outside<T>(&self, body: impl FnOnce(&rusqlite::Connection) -> Res<T>) -> Res<T> {
+        let r = raw_call(&self.lib, true, &json!({"op":"db.close","h":self.h.get()}))?;
+        if !matches!(r, Call::Ok(_)) {
+            return Err(format!("close: {r:?}").into());
+        }
+        let out = {
+            let c = rusqlite::Connection::open(&self.t.0)?;
+            c.busy_timeout(std::time::Duration::from_secs(5))?;
+            body(&c)
+        };
+        self.h.set(open(&self.lib, &self.t)?);
+        out
+    }
+
     /// Runs SQL on a second connection.
     fn sql(&self, script: &str) -> Res<()> {
-        let c = rusqlite::Connection::open(&self.t.0)?;
-        c.busy_timeout(std::time::Duration::from_secs(5))?;
-        c.execute_batch(script)?;
-        Ok(())
+        self.outside(|c| Ok(c.execute_batch(script)?))
     }
 
     /// One integer from a second connection.
     fn scalar(&self, sql: &str) -> Res<i64> {
-        let c = rusqlite::Connection::open(&self.t.0)?;
-        Ok(c.query_row(sql, [], |r| r.get(0))?)
+        self.outside(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
     }
 
     /// New template through the create op; returns its id.
