@@ -428,7 +428,11 @@ fn define_wa_create(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) 
             &d,
             db,
             code,
-            &[(1, MSG_NAME_EMPTY), (2, MSG_NO_ACCOUNT_DRAFT), (3, MSG_BAD_DELAYS)],
+            &[
+                (1, MSG_NAME_EMPTY),
+                (2, MSG_NO_ACCOUNT_DRAFT),
+                (3, MSG_BAD_DELAYS),
+            ],
         )?;
         tx_exec(f, &d, db, &insert, &args)?;
         let id = f.ffi_call(d.f_lastid, &[db])?;
