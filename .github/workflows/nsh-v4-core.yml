@@ -1,0 +1,88 @@
+name: NSH v4 core (Rust crates)
+
+# RS-V4 #248 follow-up: nsh-v3-gates.yml is off for v4, so this keeps the v4-relevant part of its `core` job:
+# fmt + clippy + test of rustsale-core, and the rul-core crates (rustsale-rul-conversations: worker parity db_leads,
+# unicode fold, data_perms; rustsale-rul-harness). Needed while app/nsh.json still has "rust": "../native" (until #190).
+# Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
+# docs or the Rust-free worker skip it. Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or sha to test'
+        required: false
+        default: ''
+  pull_request:
+    branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    paths:
+      - 'crates/**'
+      - 'rul-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'vendor/**'
+      - '.github/actions/rust-pinned/**'
+      - '.github/actions/rul-core/**'
+      - '.github/workflows/nsh-v4-core.yml'
+  push:
+    branches: ['v4/main']
+    paths:
+      - 'crates/**'
+      - 'rul-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'vendor/**'
+      - '.github/workflows/nsh-v4-core.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsh-v4-core-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ inputs.ref || github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '10'
+  RUST_VERSION: '1.98.1'   # same pin as nsh-v3-gates.yml, heavy-check.yml and Containerfile.deb
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  core:
+    name: core (fmt, clippy, test, rul-core crates)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: nsh-v4-core-lld
+          workspaces: '. -> target'
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: cargo fmt
+        run: cargo fmt -p rustsale-core --check
+      - name: cargo clippy
+        run: cargo clippy -p rustsale-core --all-targets -- -D warnings
+      - name: cargo test (lib)
+        run: cargo test -p rustsale-core --lib
+      - name: rul-core conversations (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-rul-conversations --check
+          cargo clippy -p rustsale-rul-conversations --all-targets -- -D warnings
+          cargo test -p rustsale-rul-conversations -- --nocapture
+      - name: rul-core harness (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-rul-harness --check
+          cargo clippy -p rustsale-rul-harness --all-targets -- -D warnings
+          cargo test -p rustsale-rul-harness -- --nocapture

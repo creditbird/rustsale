@@ -45,6 +45,13 @@ jobs:
   # ---- changes: skip heavy build/test jobs on docs-only PRs/pushes (issue #156) ----
   changes:
     name: detect changed paths
+    # RS-V4 #248 guard: v3 gates are a no-op for v4 whichever copy of this file runs (old branch copies, manual dispatch).
+    # v4 = PR into v4/main, or a ref called v4/* or *rsv4*. Every other job needs `changes`, so they all skip with it.
+    # v4 gates: nsh-v4-app-no-rust.yml + nsh-v4-core.yml (automatic), heavy-check.yml (manual).
+    if: >-
+      github.base_ref != 'v4/main'
+      && !startsWith(inputs.ref || github.head_ref || github.ref_name, 'v4/')
+      && !contains(inputs.ref || github.head_ref || github.ref_name, 'rsv4')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -576,7 +583,7 @@ jobs:
     name: gate summary
     runs-on: ubuntu-24.04
     needs: [changes, core, native, nsh, buildcfg, sidecar, worker]
-    if: always()
+    if: always() && needs.changes.result != 'skipped'
     steps:
       - name: Result table
         env:
