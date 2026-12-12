@@ -2508,6 +2508,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #173 PR 3: conversations.inboxPage (raw v3 list_inbox rows, a slice at a time) ----
     let mut inbox_page_ops = inbox_page::define(m, d)?;
     ops.append(&mut inbox_page_ops);
+    // ---- RS-V4 #174 (W3-rul): conversation quick templates ---------------------------------------
+    let mut quick_ops = quick::define(m, d)?;
+    ops.append(&mut quick_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2527,6 +2530,7 @@ mod conv;
 mod crm;
 mod inbox;
 mod inbox_page;
+mod quick;
 mod timeline;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
