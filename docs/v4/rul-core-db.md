@@ -33,7 +33,7 @@ page is the legacy camelCase `Page` with the opaque cursor tag `leads:<sort>:<as
 * **`search_key`** (Nakroth ruling): `name_key`, `company_key`, `status_key`, `owner_key`,
   `search_key` are written at write time with a Rul-side Vietnamese lowercase, plus the index
   `idx_leads_name_key(name_key, id)`. Search is `LIKE ? ESCAPE '\'` on `search_key`
-  (`util.likePattern` escapes `% _ \`); name sort is `name_key, id`. Rul modules cannot register a
+  (`util.likePattern` folds the text like the core, #265, and escapes `% _ \`); name sort is `name_key, id`. Rul modules cannot register a
   SQLite callback, so the legacy `unicode_lower()` SQL function does not exist here; the key columns
   replace it.
 * **Sort indexes (RS-V4 F1, PERF-1)**: `leads.page` orders by an expression (`COALESCE(name_key,'')`,
