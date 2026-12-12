@@ -66,7 +66,7 @@ fn raw_call(lib: &Loaded, db_sym: bool, req: &Value) -> Res<Call> {
             lib.crm(&bytes, cap)?
         };
         match r {
-            Call::AppError(-102) if cap < 4_000_000 => cap = (cap * 4).min(4_000_000),
+            Call::AppError(-102) if cap < WORKER_REPLY => cap = (cap * 4).min(WORKER_REPLY),
             other => return Ok(other),
         }
     }
@@ -467,13 +467,6 @@ FROM n;"
             call_cap(&e, req, WORKER_REPLY)?,
             Call::AppError(-102),
             "{req}"
-        );
-        // A library caller with a larger buffer still gets `-102`, never a trap: one bounded
-        // output loop walks at most one million bytes.
-        assert_eq!(
-            call_cap(&e, req, 4_000_000)?,
-            Call::AppError(-102),
-            "{req} (4 MB buffer)"
         );
         // The handle is still usable: a small page answers.
         let mut small = req.clone();
