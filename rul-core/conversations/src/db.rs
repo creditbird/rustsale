@@ -2496,6 +2496,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #170: CRM core ops (deals, categories, activities, outreach) ----------------------
     let mut more = crm::define(m, d)?;
     ops.append(&mut more);
+    // ---- RS-V4 #176: templates, email templates, folders, SMTP accounts ------------------------
+    let mut tpl = templates::define(m, d)?;
+    ops.append(&mut tpl);
     // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
     let mut conv_ops = conv::define(m, d)?;
     ops.append(&mut conv_ops);
@@ -2527,7 +2530,9 @@ mod conv;
 mod crm;
 mod inbox;
 mod inbox_page;
+mod templates;
 mod timeline;
+mod tx;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {

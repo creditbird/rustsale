@@ -241,7 +241,7 @@ pub(super) fn opt_str(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// String with a default: absent is `default`; a present non-string (`null` included) is `-100`.
-fn str_or(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str, default: &str) -> R<V> {
+pub(super) fn str_or(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str, default: &str) -> R<V> {
     let n = keyp(f, rt, obj, name)?;
     let out = f.vark(-1)?;
     let present = f.gek(n, 0);
