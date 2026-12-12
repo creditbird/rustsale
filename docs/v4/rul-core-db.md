@@ -245,6 +245,22 @@ Deviations (flagged in the PR):
    once #174 lands.
 5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
 
+## Campaigns: `campaigns.*` (issue #176, W4-rul, second slice, stacked on #264)
+
+Batch 1: Zalo outreach templates (`outreach_templates`), built from the same generic helpers as
+`templates.*` (`db/campaigns.rs` reuses `define_list` / `define_create` / `define_update` /
+`define_by_id`). Records keep the v3 names; the v3 text is `outreach template N not found`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.outreachTemplates` (read) | `limit?`, `offset?` | `[{id, name, content, image_url, created_at}]` by `id` |
+| `campaigns.createOutreachTemplate` | `name`, `content`, `image_url?` | new id |
+| `campaigns.updateOutreachTemplate` | `id`, `name`, `content`, `image_url?` | `true`; missing: `outreach template N not found` |
+| `campaigns.deleteOutreachTemplate` | `id` | `true`; missing: same text |
+
+The v3 list has no `ORDER BY`; Rul orders by `id` so pages are stable.
+
+
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
 
 Source: `rul-core/conversations/src/db/conv.rs`; tests: `tests/db_links.rs`. SQL and error text are the

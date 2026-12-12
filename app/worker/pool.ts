@@ -69,6 +69,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "templates.folders",
   "templates.emailTemplates",
   "templates.smtpAccounts",
+  "campaigns.outreachTemplates",
   // Conversation reads of #172 W2 batch A (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.pinnedMessages",
   "conversations.directChatAccounts",

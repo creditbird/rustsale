@@ -2465,6 +2465,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #176: templates, email templates, folders, SMTP accounts ------------------------
     let mut tpl = templates::define(m, d)?;
     ops.append(&mut tpl);
+    // ---- RS-V4 #176 slice 2: campaigns ------------------------------------------------------------
+    let mut camp = campaigns::define(m, d)?;
+    ops.append(&mut camp);
     // ---- RS-V4 #172: conversation links, pins, direct-chat accounts -------------------------------
     let mut conv_ops = conv::define(m, d)?;
     ops.append(&mut conv_ops);
@@ -2483,6 +2486,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     Ok(ops)
 }
 
+mod campaigns;
 mod conv;
 mod crm;
 mod templates;

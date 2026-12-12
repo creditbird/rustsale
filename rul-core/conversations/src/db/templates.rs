@@ -17,7 +17,7 @@ use super::tx::{
 use super::*;
 
 /// v3 `strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`.
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+pub(super) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
 
 const EMAIL_OBJ: &str =
     "json_object('id',id,'name',name,'subject',subject,'content',content,'created_at',created_at)";
@@ -38,7 +38,7 @@ fn sql_check_channel(n: usize) -> String {
 }
 
 /// One page of `table` ordered by `order`: `?1` limit (NULL or 0 = all), `?2` offset (NULL = 0).
-fn sql_paged(obj: &str, table: &str, order: &str) -> String {
+pub(super) fn sql_paged(obj: &str, table: &str, order: &str) -> String {
     format!(
         "SELECT {obj} FROM {table} ORDER BY {order} LIMIT CASE WHEN ?1 > 0 THEN ?1 ELSE -1 END OFFSET COALESCE(?2, 0)"
     )
@@ -126,7 +126,7 @@ const SQL_SAVED_ID: &str =
 
 /// How one request member becomes a bound argument.
 #[derive(Clone, Copy)]
-enum Fld {
+pub(super) enum Fld {
     /// Required string.
     Req(&'static str),
     /// String, NULL when absent.
@@ -151,12 +151,12 @@ fn read_flds(f: &mut Fb<'_>, rt: &Rt, obj: V, flds: &[Fld]) -> R<Vec<Arg>> {
 /// The channel check run in the transaction before a write: the channel is placeholder `?sql_n`,
 /// and the check is bound to the first `upto` arguments.
 #[derive(Clone, Copy)]
-struct Check {
+pub(super) struct Check {
     sql_n: usize,
     upto: usize,
 }
 
-fn declare(
+pub(super) fn declare(
     m: &mut Module,
     ops: &mut Vec<(&'static str, Fid)>,
     name: &'static str,
@@ -168,7 +168,7 @@ fn declare(
 }
 
 /// A list: `{h,limit?,offset?}` -> `{ok:[row]}`.
-fn define_list(m: &mut Module, d: &Db, fid: Fid, sql: String) -> R<()> {
+pub(super) fn define_list(m: &mut Module, d: &Db, fid: Fid, sql: String) -> R<()> {
     let d = *d;
     let rt = d.rt;
     m.define(fid, |f| {
@@ -187,7 +187,7 @@ fn define_list(m: &mut Module, d: &Db, fid: Fid, sql: String) -> R<()> {
 
 /// An insert: the members `flds` bound to `?1..`; answers `{ok:<new id>}`. `check` is the optional
 /// channel check (`sql_n` is the placeholder of the channel).
-fn define_create(
+pub(super) fn define_create(
     m: &mut Module,
     d: &Db,
     fid: Fid,
@@ -225,7 +225,7 @@ fn define_create(
 
 /// An update by id: `id` is `?1`, the members `flds` are `?2..`; answers `{ok:true}` or
 /// `{err:"<what> <id> not found"}`.
-fn define_update(
+pub(super) fn define_update(
     m: &mut Module,
     d: &Db,
     fid: Fid,
@@ -264,7 +264,7 @@ fn define_update(
 
 /// A delete (or counter bump) by id: the `pre` statements run first, bound to the id; with
 /// `strict` no changed row is `{err:"<what> <id> not found"}`; answers `{ok:true}`.
-fn define_by_id(
+pub(super) fn define_by_id(
     m: &mut Module,
     d: &Db,
     fid: Fid,
