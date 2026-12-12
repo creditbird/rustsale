@@ -29,6 +29,24 @@ export class GapError extends Error {
   }
 }
 
+/**
+ * The code of a refused file call: NSH denied `fs` for a path outside `capabilities.fs` (`ERR_ACCESS_DENIED`). The
+ * screens answer it with a sentence of its own (`MESSAGE_FOR_CODE` in `stores/core.ts`), not the raw error.
+ */
+export const DATA_FOLDER_DENIED = "data_folder_denied";
+
+/** Whether `e` is NSH refusing a file path that no `fs` grant covers. */
+export function isFsDenied(e: unknown): boolean {
+  if (typeof e !== "object" || e === null) return false;
+  const { code, permission } = e as { code?: unknown; permission?: unknown };
+  return code === "ERR_ACCESS_DENIED" && (permission === undefined || permission === "fs");
+}
+
+/** `e` as it leaves a shim: a refused file call becomes `data_folder_denied`, every other error stays as it is. */
+function asGapFailure(e: unknown): unknown {
+  return isFsDenied(e) ? new GapError(DATA_FOLDER_DENIED, "the data folder is outside the area the app may read or write") : e;
+}
+
 /** The part of `fs/promises` the shims use. */
 export interface GapFs {
   lstat(path: string): Promise<{ isFile(): boolean; isSymbolicLink(): boolean; size: number }>;
@@ -203,12 +221,15 @@ export async function resolveContainedFile(candidate: string, root: string, fs: 
     let stat;
     try {
       stat = await fs.lstat(current);
-    } catch {
+    } catch (e) {
+      if (isFsDenied(e)) throw asGapFailure(e);
       throw new GapError("invalid_request", "attachment file does not exist inside the spool directory");
     }
     if (stat.isSymbolicLink()) throw new GapError("invalid_request", "a symlink is not allowed in the spool path");
   }
-  const last = await fs.lstat(current);
+  const last = await fs.lstat(current).catch((e: unknown) => {
+    throw asGapFailure(e);
+  });
   if (!last.isFile()) throw new GapError("invalid_request", "attachment path must point to a regular file");
   return current;
 }
@@ -294,10 +315,14 @@ async function writeExport(
   fs: GapFs,
 ): Promise<string> {
   const folder = exportsDir(dataDir);
-  await fs.mkdir(folder, { recursive: true });
-  const path = await freeExportPath(folder, fileName, fs);
-  await fs.writeFile(path, data);
-  return path;
+  try {
+    await fs.mkdir(folder, { recursive: true });
+    const path = await freeExportPath(folder, fileName, fs);
+    await fs.writeFile(path, data);
+    return path;
+  } catch (e) {
+    throw asGapFailure(e);
+  }
 }
 
 /**
@@ -337,9 +362,14 @@ export async function saveAttachmentAs(
 ): Promise<{ savedPath: string }> {
   if (!attachment.localPath) throw new GapError("not_found", "attachment has no local file to save");
   const source = await resolveContainedFile(attachment.localPath, spoolDir(dataDir), deps.fs);
-  const stat = await deps.fs.lstat(source);
-  if (stat.size > MAX_WRITE_BYTES) throw new GapError("invalid_request", "the attachment is larger than 8 MiB");
-  const bytes = await deps.fs.readFile(source);
+  let bytes: Uint8Array;
+  try {
+    const stat = await deps.fs.lstat(source);
+    if (stat.size > MAX_WRITE_BYTES) throw new GapError("invalid_request", "the attachment is larger than 8 MiB");
+    bytes = await deps.fs.readFile(source);
+  } catch (e) {
+    throw asGapFailure(e);
+  }
   const name = sanitizeFileName(attachment.fileName, attachmentId, attachment.mimeType ?? "");
   const savedPath = await writeExport(dataDir, name, bytes, deps.fs);
   return { savedPath };

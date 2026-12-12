@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, BUILD_CONFIG_HOST, check, covers, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, BUILD_CONFIG_HOST, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ.length).toBe(6);
-    expect(ALLOWED_FS_WRITE.length).toBe(3);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/exports"]);
   });
 
   test("(a1) graph.facebook.com widened to *.facebook.com", () => {
@@ -129,10 +129,16 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants") && x.includes("attachments-spool"))).toBe(true);
   });
 
+  test("(c4) a fixed per-OS data path is red again (#235: the root is ${dataDir}, not a path that XDG_DATA_HOME can move)", () => {
+    const m = real();
+    m.capabilities.fs.read.push("${homeDir}/.local/share/rustsale-v4/exports");
+    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rustsale-v4/exports"))).toBe(true);
+  });
+
   test("the whole data folder (it holds the database) and a bare `fs: true` are refused as well", () => {
     const dataFolder = real();
-    dataFolder.capabilities.fs.read.push("${homeDir}/.local/share/rustsale-v4");
-    expect(problemsOf(dataFolder).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rustsale-v4,"))).toBe(true);
+    dataFolder.capabilities.fs.read.push("${dataDir}");
+    expect(problemsOf(dataFolder).some((x) => x.includes("`fs.read` grants ${dataDir},"))).toBe(true);
     const everything = real();
     everything.capabilities.fs = true;
     expect(problemsOf(everything).some((x) => x.includes("not grant the whole file system"))).toBe(true);
@@ -253,5 +259,43 @@ describe("usages()", () => {
         "process:stores/w.ts:4:tool-c",
       ].sort(),
     );
+  });
+});
+
+describe("Host.start must get the NSH data folder (#235)", () => {
+  let app: string;
+  beforeEach(() => {
+    app = mkdtempSync(join(tmpdir(), "caps-host-"));
+    mkdirSync(join(app, "stores"), { recursive: true });
+  });
+  afterEach(() => rmSync(app, { recursive: true, force: true }));
+
+  test("red: a Host.start() with no folder, green: with the NSH data folder, tests and comments are skipped", () => {
+    writeFileSync(join(app, "stores", "bad.ts"), 'const a = 1;\nawait Host.start();\n// Host.start() in a comment\n');
+    expect(hostStartProblems(app).map((p) => p.where)).toEqual(["stores/bad.ts:2"]);
+    writeFileSync(join(app, "stores", "bad.ts"), "await Host.start(process.dataDir ?? undefined);\n");
+    writeFileSync(join(app, "stores", "x.test.ts"), "await Host.start();\n");
+    expect(hostStartProblems(app)).toEqual([]);
+  });
+
+  test("N3: Host.start(undefined), null, void 0 and spacing variants are caught; a real folder is not", () => {
+    const bad = [
+      "await Host.start(undefined);",
+      "await Host.start( undefined );",
+      "await Host.start(null);",
+      "await Host.start(void 0);",
+      "await Host . start ( undefined , );",
+    ];
+    bad.forEach((code, i) => writeFileSync(join(app, "stores", `b${i}.ts`), `${code}\n`));
+    expect(hostStartProblems(app).map((p) => p.where).sort()).toEqual(bad.map((_, i) => `stores/b${i}.ts:1`).sort());
+    for (const f of bad.map((_, i) => `b${i}.ts`)) rmSync(join(app, "stores", f));
+    for (const code of ["await Host.start(process.dataDir);", "await Host.start(process.dataDir ?? undefined);", "await Host.start(dir);", "const undefinedHost = Host.startedAt(undefined);"]) {
+      writeFileSync(join(app, "stores", "ok.ts"), `${code}\n`);
+      expect(hostStartProblems(app)).toEqual([]);
+    }
+  });
+
+  test("the real app starts the core on the NSH data folder", () => {
+    expect(hostStartProblems(REAL_APP)).toEqual([]);
   });
 });

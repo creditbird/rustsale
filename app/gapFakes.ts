@@ -42,6 +42,13 @@ export interface FakeSystem {
   shown: boolean;
   /** Makes `Application.launchAtLogin` throw. */
   loginFails: boolean;
+  /** Every file call on a path under this folder fails like NSH does outside `capabilities.fs` (`ERR_ACCESS_DENIED`). */
+  denyUnder: string | null;
+}
+
+/** The error NSH throws for a path no `fs` grant covers. */
+export function accessDenied(path: string): Error {
+  return Object.assign(new Error(`access denied: fs ${path}`), { code: "ERR_ACCESS_DENIED", permission: "fs", resource: path });
 }
 
 export function fakeSystem(platform = "linux"): FakeSystem {
@@ -56,10 +63,15 @@ export function fakeSystem(platform = "linux"): FakeSystem {
     permission: "granted",
     shown: true,
     loginFails: false,
+    denyUnder: null,
     deps: undefined as unknown as GapDeps,
+  };
+  const guard = (path: string): void => {
+    if (sys.denyUnder !== null && (path === sys.denyUnder || path.startsWith(`${sys.denyUnder}/`))) throw accessDenied(path);
   };
   const fs: GapFs = {
     async lstat(path) {
+      guard(path);
       const f = files.get(path);
       if (!f) throw new Error(`ENOENT: ${path}`);
       return {
@@ -69,11 +81,13 @@ export function fakeSystem(platform = "linux"): FakeSystem {
       };
     },
     async readFile(path) {
+      guard(path);
       const f = files.get(path);
       if (!f || f.kind !== "file") throw new Error(`ENOENT: ${path}`);
       return f.data ?? new Uint8Array();
     },
     async writeFile(path, data) {
+      guard(path);
       sys.writes.push({ path, data });
       files.set(path, {
         kind: "file",
@@ -81,9 +95,11 @@ export function fakeSystem(platform = "linux"): FakeSystem {
       });
     },
     async mkdir(path) {
+      guard(path);
       files.set(path, { kind: "dir" });
     },
     async exists(path) {
+      guard(path);
       return files.has(path);
     },
   };
