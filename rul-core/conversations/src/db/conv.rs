@@ -73,7 +73,9 @@ fn sql_pin_get() -> String {
     )
 }
 
-/// A conversation holds a handful of pins; the list is capped so the reply stays bounded.
+/// A conversation holds a handful of pins; the list is capped so the reply stays bounded. Inner
+/// `JOIN` on `messages` (v3): a pin whose message is gone is not listed, while `pinMessage`
+/// (`sql_pin_get`, `LEFT JOIN`) still returns it with null message fields.
 fn sql_pins() -> String {
     format!(
         "SELECT {PIN_OBJ} FROM conversation_pinned_messages cpm JOIN messages m ON cpm.message_id = m.id LEFT JOIN channel_identities ci ON m.sender_identity_id = ci.id WHERE cpm.conversation_id = ?1 ORDER BY cpm.pinned_at DESC, cpm.id DESC LIMIT 1000"
@@ -120,7 +122,9 @@ fn tx_conv(
     upd_args: &[V],
 ) -> R<V> {
     let rt = d.rt;
-    let begin = sql_s(f, &rt, "BEGIN")?;
+    // IMMEDIATE: the write lock is taken up front, so a concurrent writer makes this wait in the
+    // busy handler instead of failing the read-then-write upgrade with SQLITE_BUSY.
+    let begin = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
     let rc = f.call(d.d_exec, &[db, begin])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
@@ -363,7 +367,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let o = op(
         m,
         "conversationActions.pinnedMessages",
-        "{h,conversationId} -> {ok:[PinnedMessage]} newest first (at most 1000)",
+        "{h,conversationId} -> {ok:[PinnedMessage]} newest first (at most 1000; pins whose message is gone are left out)",
     );
     let e_q = d.e_db;
     m.define(o, |f| {
@@ -381,7 +385,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let o = op(
         m,
         "conversations.directChatAccounts",
-        "{h} -> {ok:[DirectChatAccount]} enabled Zalo / WhatsApp accounts, oldest first",
+        "{h} -> {ok:[DirectChatAccount]} enabled Zalo / WhatsApp accounts, by id",
     );
     m.define(o, |f| {
         let db = get_db(f, &d)?;
