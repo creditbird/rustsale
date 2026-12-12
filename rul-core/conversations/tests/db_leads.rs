@@ -385,16 +385,35 @@ fn worker_fold_matches_the_core_fold() -> Res<()> {
         .flat_map(|(_, chars)| chars.chars())
         .chain("ĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ".chars())
         .collect();
+    // Every letter is checked and every mismatch is reported (not just the first), each with what the
+    // worker returned and what is in the table, so a failure shows the pattern.
+    let mut bad: Vec<String> = Vec::new();
     for c in &letters {
         let name = format!("zz{c}zz");
         seed(&lib, h, &[&name])?;
         let folded = rustsale_core::db::fold_search(&name);
         assert!(folded.is_ascii(), "core fold of {name:?} is {folded:?}");
-        assert_eq!(page_total(&lib, h, &folded)?, 1, "{name:?} by {folded:?}");
-        assert_eq!(page_total(&lib, h, &name)?, 1, "{name:?} by itself");
+        let by_folded = page_total(&lib, h, &folded)?;
+        let by_name = page_total(&lib, h, &name)?;
         let conn = rusqlite::Connection::open(&t.0)?;
+        if by_folded != 1 || by_name != 1 {
+            let (rows, keys): (i64, String) = conn.query_row(
+                "SELECT count(*), COALESCE(group_concat(name || '=' || hex(search_key), ' | '), '') FROM leads",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            bad.push(format!(
+                "{name:?} (U+{:04X}): by {folded:?} -> {by_folded}, by itself -> {by_name}; table has {rows} row(s): {keys}",
+                u32::from(*c)
+            ));
+        }
         conn.execute("DELETE FROM leads", [])?;
     }
+    assert!(
+        bad.is_empty(),
+        "worker fold differs from the core fold:\n{}",
+        bad.join("\n")
+    );
     Ok(())
 }
 
