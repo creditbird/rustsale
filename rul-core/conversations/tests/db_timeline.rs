@@ -15,6 +15,12 @@ use std::sync::OnceLock;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// `v[k]` without indexing (the crate denies `clippy::indexing_slicing`): `Null` when absent.
+fn at<'a>(v: &'a Value, k: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    v.get(k).unwrap_or(&NULL)
+}
+
 fn image() -> Res<&'static Image> {
     static IMG: OnceLock<Result<Image, String>> = OnceLock::new();
     IMG.get_or_init(|| {
@@ -228,8 +234,8 @@ fn golden_timeline_01_conversation_full_pages() -> Res<()> {
     for k in ["attachments", "reactions", "mentions"] {
         assert!(nonempty(&items, k), "timeline_01 has no {k}");
     }
-    assert!(items.iter().any(|i| !i["sendBatch"].is_null()));
-    assert!(items.iter().any(|i| !i["replyTarget"].is_null()));
+    assert!(items.iter().any(|i| !at(i, "sendBatch").is_null()));
+    assert!(items.iter().any(|i| !at(i, "replyTarget").is_null()));
     Ok(())
 }
 
@@ -263,36 +269,36 @@ fn golden_timeline_06_channel_filter_tie() -> Res<()> {
 
 /// v3 `channel_filter::timeline_summary` of a (projected) page.
 fn summary(page: &Value) -> Value {
-    let items: Vec<Value> = page["items"]
+    let items: Vec<Value> = at(page, "items")
         .as_array()
         .cloned()
         .unwrap_or_default()
         .into_iter()
         .map(|m| {
-            let atts: Vec<Value> = m["attachments"]
+            let atts: Vec<Value> = at(&m, "attachments")
                 .as_array()
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
                 .map(|a| {
-                    json!({"id": a["id"], "mediaType": a["mediaType"], "mimeType": a["mimeType"], "fileName": a["fileName"]})
+                    json!({"id": at(&a, "id"), "mediaType": at(&a, "mediaType"), "mimeType": at(&a, "mimeType"), "fileName": at(&a, "fileName")})
                 })
                 .collect();
             json!({
-                "id": m["id"], "conversationId": m["conversationId"], "channel": m["channel"],
-                "direction": m["direction"], "contentType": m["contentType"],
-                "textContent": m["textContent"], "occurredAt": m["occurredAt"],
-                "status": m["status"], "senderDisplayName": m["senderDisplayName"],
+                "id": at(&m, "id"), "conversationId": at(&m, "conversationId"), "channel": at(&m, "channel"),
+                "direction": at(&m, "direction"), "contentType": at(&m, "contentType"),
+                "textContent": at(&m, "textContent"), "occurredAt": at(&m, "occurredAt"),
+                "status": at(&m, "status"), "senderDisplayName": at(&m, "senderDisplayName"),
                 "attachments": atts,
             })
         })
         .collect();
     json!({
         "count": items.len(),
-        "messageIds": items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>(),
-        "channelsPresent": items.iter().map(|i| i["channel"].clone()).collect::<Vec<_>>(),
-        "nextCursor": page["nextCursor"],
-        "snapshotSequence": page["snapshotSequence"],
+        "messageIds": items.iter().map(|i| at(i, "id").clone()).collect::<Vec<_>>(),
+        "channelsPresent": items.iter().map(|i| at(i, "channel").clone()).collect::<Vec<_>>(),
+        "nextCursor": at(page, "nextCursor"),
+        "snapshotSequence": at(page, "snapshotSequence"),
         "items": items,
     })
 }
@@ -302,7 +308,7 @@ fn summary_pr1(s: &Value) -> Value {
     let mut s = s.clone();
     if let Some(items) = s.get_mut("items").and_then(Value::as_array_mut) {
         for i in items {
-            if i["channel"] == "whatsapp" {
+            if at(i, "channel").as_str() == Some("whatsapp") {
                 if let Some(o) = i.as_object_mut() {
                     o.remove("senderDisplayName");
                 }
@@ -314,8 +320,8 @@ fn summary_pr1(s: &Value) -> Value {
 
 fn contact(e: &Env, lead: &Value, channels: &Value, before: Value, limit: i64) -> Res<Value> {
     let mut req = json!({"op":"conversationActions.contactTimeline","leadId":lead,"channels":channels,"limit":limit});
-    if !before.is_null() {
-        req["before"] = before;
+    if let (false, Some(o)) = (before.is_null(), req.as_object_mut()) {
+        o.insert("before".into(), before);
     }
     Ok(summary_pr1(&summary(&e.page(&req)?)))
 }
@@ -331,23 +337,35 @@ fn golden_channel_filter_timelines() -> Res<()> {
     let e = env("cf", seed)?;
     for n in 4..=15 {
         let g = golden(&format!("channel_filter_{n:02}_"))?;
-        let inp = &g["input"];
-        let got = contact(&e, &inp["leadId"], &inp["channels"], Value::Null, 50)?;
-        assert_eq!(got, summary_pr1(&g["expected"]), "channel_filter_{n:02}");
+        let inp = at(&g, "input");
+        let got = contact(&e, at(inp, "leadId"), at(inp, "channels"), Value::Null, 50)?;
+        assert_eq!(
+            got,
+            summary_pr1(at(&g, "expected")),
+            "channel_filter_{n:02}"
+        );
     }
     let g = golden("channel_filter_16_")?;
     for k in ["emptyChannels", "missingLead", "duplicateChannels"] {
-        let inp = &g["input"][k];
-        let got = contact(&e, &inp["leadId"], &inp["channels"], Value::Null, 50)?;
-        assert_eq!(got, summary_pr1(&g["expected"][k]), "channel_filter_16 {k}");
+        let inp = at(at(&g, "input"), k);
+        let got = contact(&e, at(inp, "leadId"), at(inp, "channels"), Value::Null, 50)?;
+        assert_eq!(
+            got,
+            summary_pr1(at(at(&g, "expected"), k)),
+            "channel_filter_16 {k}"
+        );
     }
     let g = golden("channel_filter_17_")?;
     let all = json!(["zalo", "whatsapp", "messenger", "email"]);
     let mut before = Value::Null;
     for k in ["page1", "page2", "page3"] {
         let got = contact(&e, &json!(101), &all, before.clone(), 3)?;
-        assert_eq!(got, summary_pr1(&g["expected"][k]), "channel_filter_17 {k}");
-        before = got["nextCursor"].clone();
+        assert_eq!(
+            got,
+            summary_pr1(at(at(&g, "expected"), k)),
+            "channel_filter_17 {k}"
+        );
+        before = at(&got, "nextCursor").clone();
     }
 
     let g6 = golden("timeline_06_")?;
@@ -359,11 +377,14 @@ fn golden_channel_filter_timelines() -> Res<()> {
     let g = golden("channel_filter_21_")?;
     let zw = json!(["zalo", "whatsapp"]);
     let all_page = contact(&e6, &json!(101), &zw, Value::Null, 20)?;
-    assert_eq!(all_page["messageIds"], g["expected"]["allMessageIds"]);
+    assert_eq!(
+        at(&all_page, "messageIds"),
+        at(at(&g, "expected"), "allMessageIds")
+    );
     let latest = contact(&e6, &json!(101), &zw, Value::Null, 1)?;
-    assert_eq!(latest, summary_pr1(&g["expected"]["latestOne"]));
-    let after = contact(&e6, &json!(101), &zw, latest["nextCursor"].clone(), 2)?;
-    assert_eq!(after, summary_pr1(&g["expected"]["afterTieCursor"]));
+    assert_eq!(latest, summary_pr1(at(at(&g, "expected"), "latestOne")));
+    let after = contact(&e6, &json!(101), &zw, at(&latest, "nextCursor").clone(), 2)?;
+    assert_eq!(after, summary_pr1(at(at(&g, "expected"), "afterTieCursor")));
     Ok(())
 }
 
