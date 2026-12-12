@@ -1,0 +1,7 @@
+{
+  "name": "P2-10 headless process repro",
+  "id": "com.rustsale.repro.p210",
+  "version": "0.0.1",
+  "build": 1,
+  "capabilities": { "process": { "execute": ["cat"] } }
+}
