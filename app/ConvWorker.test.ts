@@ -239,15 +239,15 @@ test("inboxPage checks the query before it reads and the cursor after, with v3 c
 });
 
 test("joinCoreEventSources: one listener hears the native source and the host's own, and one stop ends both", () => {
-  let nativeListener: ((name: string, payload: unknown) => void) | null = null;
+  const native: { listener: ((name: string, payload: unknown) => void) | null } = { listener: null };
   const heard: string[] = [];
-  const stop = joinCoreEventSources((l) => { nativeListener = l; return () => { nativeListener = null; }; }, (name) => { heard.push(name); });
-  nativeListener?.("from-native", null);
+  const stop = joinCoreEventSources((l) => { native.listener = l; return () => { native.listener = null; }; }, (name) => { heard.push(name); });
+  native.listener?.("from-native", null);
   emitCoreEvent("from-host", null);
   expect(heard).toEqual(["from-native", "from-host"]);
   stop();
   stop();
-  expect(nativeListener).toBeNull();
+  expect(native.listener).toBeNull();
   emitCoreEvent("after-stop", null);
   expect(heard).toHaveLength(2);
 });
