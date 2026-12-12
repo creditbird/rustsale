@@ -71,6 +71,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversations.timeline",
   "conversationActions.identityTimeline",
   "conversationActions.contactTimeline",
+  // The raw inbox rows of #173 PR 3 (rul-core-db.md §12); `convWorker.ts` pages them.
+  "conversations.inboxPage",
 ]);
 
 export function laneOf(op: string): Lane {

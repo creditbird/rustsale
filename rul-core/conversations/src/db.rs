@@ -2505,6 +2505,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #172 batch B (PR 1): message timelines ---------------------------------------------
     let mut timeline_ops = timeline::define(m, d)?;
     ops.append(&mut timeline_ops);
+    // ---- RS-V4 #173 PR 3: conversations.inboxPage (raw v3 list_inbox rows, a slice at a time) ----
+    let mut inbox_page_ops = inbox_page::define(m, d)?;
+    ops.append(&mut inbox_page_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2523,6 +2526,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 mod conv;
 mod crm;
 mod inbox;
+mod inbox_page;
 mod timeline;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
