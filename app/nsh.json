@@ -108,7 +108,7 @@
         "xdg-open",
         "open",
         "explorer.exe",
-        "rustsale-rul-worker"
+        "/opt/rustsale-v4/rustsale-rul-worker"
       ]
     }
   }

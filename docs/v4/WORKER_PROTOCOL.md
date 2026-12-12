@@ -9,11 +9,19 @@ folder; the app's pooled client is P2-1, #166). Measurements:
 
 ## 1. Process and transport
 
-- The app spawns one worker per pool slot. Example:
-  `process.spawn("rustsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
+- The app spawns one worker per pool slot, **by the absolute path of the worker that ships in the
+  package** (#241). Example:
+  `process.spawn("/opt/rustsale-v4/rustsale-rul-worker", [], { lines: true, stdin: "pipe" })`.
+  The path is `WORKER_PROGRAM` in `app/worker/locate.ts` (the Linux package installs the worker next
+  to the runner, `packaging/linux/common.sh`). The app never looks the worker up in `PATH`, so a
+  same-named program earlier in `PATH` (for example in `~/.local/bin`) cannot run in its place.
+  A bare or relative `PoolOptions.command` is refused with `SPAWN_FAILED`; tests and development
+  builds pass the absolute path of the worker they built. A missing file ends in `SPAWN_FAILED`
+  with a message that names the path and says to reinstall.
   `nsh.json` has **no `"rust"` field**. It grants
-  `capabilities.process.execute: ["rustsale-rul-worker"]` (exact match; a bare name resolves
-  through `PATH`).
+  `capabilities.process.execute: ["/opt/rustsale-v4/rustsale-rul-worker"]` (exact match of the
+  command string; `scripts/v4/nsh-capabilities` fails if the code and the grant differ, or if the
+  worker is named without a path).
 - Transport: **NDJSON over stdin/stdout**, UTF-8, one JSON object per line ending in `\n`. A
   trailing `\r` is stripped, so CRLF senders work. There is no network port and no shared memory.
 - stderr is not part of the protocol.
@@ -80,8 +88,8 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), and `Pool.test.ts` pins both lists
-(reads on a reader, effects on the writer).
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest) and the conversation reads of #172, and
+`Pool.test.ts` pins both lists (reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
 |---|---|---|---|---|
@@ -95,6 +103,8 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
+| conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
 
 Notes on the table:
 

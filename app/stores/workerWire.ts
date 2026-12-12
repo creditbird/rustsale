@@ -14,6 +14,7 @@
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
+import { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
 
@@ -59,6 +60,9 @@ export const BATCH_KEYS: readonly string[] = ["Leads.byIds", "Deals.page"];
 
 /** Answered by `dashboard.summary` of #227; its own group, so a binary without it still serves the pages. */
 export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
+
+/** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
+export { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -145,11 +149,17 @@ export function enableWorker(on: boolean = true): void {
   enabled = on;
 }
 
-async function supports(core: WorkerCore, op: string, args: Record<string, unknown>): Promise<string | null> {
+/**
+ * `null` when the worker has `op`. With `expectedError`, the application error with exactly that message (the probe
+ * id that does not exist) also proves the op exists. Any other error counts as missing: an unsupported op, a dead
+ * worker, and also `database is locked` or `no such table`, which say nothing about the op.
+ */
+async function supports(core: WorkerCore, op: string, args: Record<string, unknown>, expectedError: string | null = null): Promise<string | null> {
   try {
     await core.pool.call(op, { ...args, h: core.db.h });
     return null;
   } catch (e) {
+    if (expectedError !== null && e instanceof WorkerError && e.code === "APP_ERROR" && e.message === expectedError) return null;
     if (e instanceof WorkerError) return e.code === UNSUPPORTED_OP ? `${op}: unsupported op` : `${op}: ${String(e.code)} ${e.message}`;
     return `${op}: ${String(e)}`;
   }
@@ -185,7 +195,20 @@ async function connect(deps: WireDeps): Promise<Wired> {
     if (summaryNote === null) keys.push(...SUMMARY_KEYS);
     else notes.push(`Dashboard.summary left on the native core: ${summaryNote}`);
   }
-  const handlers = guarded(crmHandlers(dbWorker(core.pool, core.db.h)), keys);
+  // W2 (#173). Each group is probed by an op that changes nothing: the link writers fail their existence check
+  // (`identity 0 not found`) before they write, which is an application error and proves the op is there.
+  const convProbes: [readonly string[], string, string, Record<string, unknown>, string | null][] = [
+    [CONV_ACCOUNT_KEYS, "Direct-chat accounts", "conversations.directChatAccounts", {}, null],
+    [CONV_PIN_KEYS, "Message pins", "conversationActions.pinnedMessages", { conversationId: 0 }, null],
+    [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
+  ];
+  for (const [group, label, op, args, expectedError] of convProbes) {
+    const note = await supports(core, op, args, expectedError);
+    if (note === null) keys.push(...group);
+    else notes.push(`${label} left on the native core: ${note}`);
+  }
+  const worker = dbWorker(core.pool, core.db.h);
+  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker) }, keys);
   registerRulPort(portOver(handlers));
   routeToPort(keys);
   return { keys, notes };

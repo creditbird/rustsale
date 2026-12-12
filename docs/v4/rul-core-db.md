@@ -244,3 +244,35 @@ Deviations (flagged in the PR):
 4. `tx.rs` repeats the transaction helpers of #174's `quick.rs`; they are to be merged into one module
    once #174 lands.
 5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
+## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
+
+Source: `rul-core/conversations/src/db/conv.rs`; tests: `tests/db_links.rs`. SQL and error text are the
+v3 ones (`conversation::repository` / `service`). Requests carry `h` like every `db` op.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversationActions.linkIdentity` | `identityId`, `leadId` | `{"ok":conversationId}`; `identity N not found`, then `lead N not found` |
+| `conversationActions.unlinkIdentity` | `identityId` | `{"ok":conversationId}`; an unknown id is `{"ok":0}` (no-op, as in v3) |
+| `conversationActions.unlinkLead` | `leadId` | `{"ok":conversationId}`; an unknown id is `{"ok":0}` (no-op, as in v3) |
+| `conversationActions.relinkLead` | `sourceLeadId`, `targetLeadId` | `{"ok":conversationId}` (of the source lead) |
+| `conversationActions.pinMessage` | `conversationId`, `messageId`, `pinnedBy?` | `{"ok":PinnedMessage}` (camelCase) |
+| `conversationActions.unpinMessage` | `conversationId`, `messageId` | `{"ok":true}` (a message that is not pinned is not an error) |
+| `conversationActions.pinnedMessages` | `conversationId` | `{"ok":[PinnedMessage]}` newest first, at most 1000; a pin whose message is gone is left out (inner `JOIN`, v3), while `pinMessage` returns it with null message fields |
+| `conversations.directChatAccounts` | | `{"ok":[{id,channel,displayName,connectionStatus}]}` enabled Zalo / WhatsApp, by id (ascending) |
+
+Differences from v3, all deliberate:
+
+1. The four link writers return the **conversation id** (`0` = none) instead of `null`. v3 publishes a
+   `ConversationInvalidatedEvent` (reason `link`) from the service layer; the worker has no event bus,
+   so the host emits it from this id (for `relinkLead`: for the source lead, and the target lead when it
+   differs). Decision (Tech Lead, 12/12/2026): the worker op returns the conversation id and the TSX host
+   emits `ConversationInvalidatedEvent`; the worker never emits events.
+2. Each link writer reads the conversation and writes in one `BEGIN IMMEDIATE` transaction (v3 does the same
+   with a connection transaction); a failed existence check rolls back and writes nothing. `IMMEDIATE`
+   takes the write lock at `BEGIN`, so a concurrent writer (another worker process) makes the op wait
+   up to the 5 s busy timeout instead of failing the read-to-write upgrade with `SQLITE_BUSY`
+   (`links_wait_for_a_writer_in_another_process`).
+3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
+4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
+5. Batch B (not in this change): `markRead`, `timeline`, `contactTimeline`, `identityTimeline`, `inboxPage`,
+   `deleteConversation` (needs the host to delete the spool files after the commit).

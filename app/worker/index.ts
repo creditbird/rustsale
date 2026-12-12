@@ -25,3 +25,4 @@ export {
   laneOf,
 } from "./pool";
 export { type WorkerCore, type WorkerCoreOptions, startWorkerCore, stopWorkerCore, workerCore } from "./core";
+export { WORKER_FILE, WORKER_PROGRAM, isAbsolutePath, resolveWorkerCommand, spawnFailureMessage } from "./locate";

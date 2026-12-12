@@ -6,6 +6,7 @@ import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, Loading
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { coreDataDir, startCore, type Page } from "../stores/core";
+import { onLocalEvent } from "../stores/coreEvents";
 import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import { pager } from "../stores/paged";
 import {
@@ -922,7 +923,8 @@ export function ConversationScreen() {
     const id = (payload as { conversationId?: unknown } | null)?.conversationId;
     return typeof id === "number" ? id : null;
   };
-  const stop = Host.onEvent((name, payload) => {
+  // Native events and the ones the host emits after a worker write (`coreEvents.ts`, #173) arrive the same way.
+  const onCoreEvent = (name: string, payload: unknown) => {
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
     reloadInboxSoon();
     const c = current();
@@ -940,10 +942,13 @@ export function ConversationScreen() {
     } else {
       void refreshTimeline(c);
     }
-  });
+  };
+  const stopNativeEvents = Host.onEvent(onCoreEvent);
+  const stopLocalEvents = onLocalEvent(onCoreEvent);
   const fbClock = setInterval(() => fbNow.set(Date.now()), 30_000);
   cleanup(() => {
-    stop();
+    stopNativeEvents();
+    stopLocalEvents();
     clearInterval(fbClock);
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);

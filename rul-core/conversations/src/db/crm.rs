@@ -374,7 +374,7 @@ fn id_array(f: &mut Fb<'_>, rt: &Rt, arr: V) -> R<V> {
 }
 
 /// `max(v, 0)`.
-fn max0(f: &mut Fb<'_>, v: V) -> R<V> {
+pub(super) fn max0(f: &mut Fb<'_>, v: V) -> R<V> {
     let out = f.var(v)?;
     let neg = f.ltk(v, 0);
     f.if_(neg, |f| {
@@ -441,7 +441,7 @@ pub(super) fn prep_with(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, sql: &str) -> R<V
 }
 
 /// Step result is not `SQLITE_DONE`: writes the error with `e` (before finalize), ends the op.
-fn done_or_fail(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, stmt: V, rc: V) -> R<()> {
+pub(super) fn done_or_fail(f: &mut Fb<'_>, d: &Db, e: Fid, db: V, stmt: V, rc: V) -> R<()> {
     let bad = f.nek(rc, SQLITE_DONE);
     f.if_(bad, |f| {
         f.call(e, &[db])?;
@@ -459,7 +459,7 @@ pub(super) fn not_found(f: &mut Fb<'_>, rt: &Rt, what: &str, id: V) -> R<()> {
 }
 
 /// `{"err":"<pre><s><post>"}` (`s` is JSON-escaped).
-fn err_fmt(f: &mut Fb<'_>, rt: &Rt, pre: &str, s: Option<V>, post: &str) -> R<()> {
+pub(super) fn err_fmt(f: &mut Fb<'_>, rt: &Rt, pre: &str, s: Option<V>, post: &str) -> R<()> {
     let st = sb_open(f)?;
     sb_lit(f, rt, pre)?;
     if let Some(s) = s {
@@ -507,7 +507,7 @@ pub(super) fn stream_rows(f: &mut Fb<'_>, d: &Db, stmt: V) -> R<()> {
 }
 
 /// Body of a read-only list: required integer members, then the optional `afterId` / `limit`.
-fn define_paged(
+pub(super) fn define_paged(
     m: &mut Module,
     d: &Db,
     fid: Fid,
