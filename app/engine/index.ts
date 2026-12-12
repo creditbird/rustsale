@@ -10,3 +10,4 @@ export {
   type Timers,
   realTimers,
 } from "./supervisor";
+export { type EngineCallOptions, EngineClient, type EngineClientOptions } from "./client";
