@@ -203,6 +203,13 @@ INSERT OR REPLACE INTO app_metadata (key, value) VALUES ('search_key_fold', '1')
 COMMIT;";
 const SQL_BACKFILL_SEL: &str = "SELECT id, name, company, status, email, phone, owner FROM leads WHERE id > ?1 AND search_key IS NULL ORDER BY id LIMIT 1";
 const SQL_BACKFILL_UPD: &str = "UPDATE leads SET name_key = ?1, company_key = ?2, status_key = ?3, owner_key = ?4, search_key = ?5 WHERE id = ?6";
+/// The back-fill commits every this many rows. One auto-commit per row made the first open of a large
+/// database (after the fold marker cleared every key) block the worker for a long time; a batch keeps
+/// the write lock short and the commit count low. A crash loses at most one batch: the rows are still
+/// `NULL`, so the next open rebuilds them.
+const BACKFILL_BATCH: i64 = 1000;
+const SQL_TX_BEGIN: &str = "BEGIN IMMEDIATE;";
+const SQL_TX_COMMIT: &str = "COMMIT;";
 
 const SQL_INFO: &str = "SELECT json_object(\
 'journalMode',(SELECT journal_mode FROM pragma_journal_mode),\
@@ -1617,7 +1624,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             bail!(f, true);
             Ok(())
         })?;
-        // Back-fill keys of rows written by something else (one row per round, by id).
+        // Back-fill keys of rows written by something else (one row per round, by id), committed in
+        // batches of `BACKFILL_BATCH`.
         let mark = f.ld64k(ST, W_BUMP);
         let sel_s = sql_s(f, &rt, SQL_BACKFILL_SEL)?;
         let sel = f.call(d.d_prep, &[db, sel_s])?;
@@ -1631,6 +1639,23 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             bail!(f, false);
             Ok(())
         })?;
+        // A failed transaction statement ends the open like a failed update: the error is kept, both
+        // statements are finalized and the connection is closed, which rolls the open batch back.
+        let tx = |f: &mut Fb<'_>, sql: &str| -> R<()> {
+            let s = sql_s(f, &rt, sql)?;
+            let rc = f.call(d.d_exec, &[db, s])?;
+            let bad = f.nek(rc, 0);
+            f.if_(bad, |f| {
+                f.call(d.e_db, &[db])?;
+                f.ffi_call(d.f_fin, &[sel])?;
+                f.ffi_call(d.f_fin, &[upd])?;
+                f.ffi_call(d.f_close, &[db])?;
+                f.retk(0);
+                Ok(())
+            })
+        };
+        tx(f, SQL_TX_BEGIN)?;
+        let in_batch = f.vark(0)?;
         let last = f.vark(0)?;
         f.loop_(crate::ir::LOOP_MAX, |f, lp| {
             let l = f.get(last);
@@ -1670,8 +1695,20 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             })?;
             f.set(last, id);
             f.st64k(ST, W_BUMP, mark);
+            let n = f.get(in_batch);
+            let n = f.addk(n, 1);
+            f.set(in_batch, n);
+            let full = f.gek(n, BACKFILL_BATCH);
+            f.if_(full, |f| {
+                tx(f, SQL_TX_COMMIT)?;
+                tx(f, SQL_TX_BEGIN)?;
+                let z = f.c(0);
+                f.set(in_batch, z);
+                Ok(())
+            })?;
             Ok(())
         })?;
+        tx(f, SQL_TX_COMMIT)?;
         f.ffi_call(d.f_fin, &[sel])?;
         f.ffi_call(d.f_fin, &[upd])?;
         lit(f, &rt, "{\"ok\":{\"h\":")?;

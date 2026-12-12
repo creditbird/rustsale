@@ -18,6 +18,9 @@ pub const FILE_MODE: u32 = 0o600;
 ///
 /// Only the last component is created with `0700`: parents such as `~/.local/share` keep the default.
 /// An existing folder with wider modes is tightened.
+///
+/// This `chmod`s whatever `path` it is given, so pass the application's own data folder and never a
+/// shared one such as the home directory.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

@@ -398,6 +398,89 @@ fn worker_fold_matches_the_core_fold() -> Res<()> {
     Ok(())
 }
 
+/// The other direction: every letter the native core folds (found by walking the whole BMP, not by
+/// reading the worker's own table) is in `FOLD_GROUPS` under the same ASCII letter, and the worker finds
+/// it, in lower and upper case, by that letter. A letter added to the core's table but not to
+/// `FOLD_GROUPS` fails here.
+#[test]
+fn every_core_fold_is_known_to_the_worker() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("coreall");
+    let h = open(&lib, &t)?;
+    let core_letters: Vec<char> = (0u32..=0xFFFF)
+        .filter_map(char::from_u32)
+        .filter(|c| {
+            let s = c.to_string();
+            rustsale_core::ai::intent::remove_vietnamese_accents(&s) != s
+        })
+        .collect();
+    // 67 lower-case Vietnamese letters at the time of writing; a floor, so a short walk cannot pass.
+    assert!(
+        core_letters.len() >= 60,
+        "walked {} letters",
+        core_letters.len()
+    );
+    let conn = rusqlite::Connection::open(&t.0)?;
+    for c in &core_letters {
+        let base = rustsale_core::ai::intent::remove_vietnamese_accents(&c.to_string());
+        let listed = db::FOLD_GROUPS
+            .iter()
+            .any(|(b, chars)| b.to_string() == base && chars.contains(*c));
+        assert!(
+            listed,
+            "{c:?} folds to {base:?} in the core but is not in FOLD_GROUPS"
+        );
+        let mut variants = vec![c.to_string()];
+        let upper = c.to_uppercase().to_string();
+        if upper != c.to_string() {
+            variants.push(upper);
+        }
+        for v in variants {
+            let name = format!("zz{v}zz");
+            seed(&lib, h, &[&name])?;
+            let folded = rustsale_core::db::fold_search(&name);
+            assert_eq!(folded, format!("zz{base}zz"), "core fold of {name:?}");
+            assert_eq!(page_total(&lib, h, &folded)?, 1, "{name:?} by {folded:?}");
+            conn.execute("DELETE FROM leads", [])?;
+        }
+    }
+    Ok(())
+}
+
+/// More rows than one back-fill batch (1000) are rebuilt in several commits, and none stays `NULL`.
+#[test]
+fn open_rebuilds_keys_across_several_batches() -> Res<()> {
+    const ROWS: i64 = 2_300;
+    let lib = load()?;
+    let t = Tmp::new("batches");
+    let h = open(&lib, &t)?;
+    for i in 0..ROWS {
+        seed(&lib, h, &[&format!("Nguyễn Văn {i}")])?;
+    }
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    {
+        // Back to the old shape: no marker, so open clears every key and the back-fill rebuilds them.
+        let conn = rusqlite::Connection::open(&t.0)?;
+        conn.execute("UPDATE leads SET search_key = lower(name)", [])?;
+        conn.execute("DELETE FROM app_metadata WHERE key = 'search_key_fold'", [])?;
+    }
+    let h = open(&lib, &t)?;
+    assert_eq!(
+        page_total(&lib, h, "nguyen van")?,
+        ROWS,
+        "every row found without accents"
+    );
+    call(&lib, Sym::Db, &json!({"op":"db.close","h":h}))?;
+    let conn = rusqlite::Connection::open(&t.0)?;
+    let empty: i64 = conn.query_row(
+        "SELECT count(*) FROM leads WHERE search_key IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(empty, 0);
+    Ok(())
+}
+
 /// A database written before accent folding (plain lower-case keys, no marker) is rebuilt at open.
 #[test]
 fn open_rebuilds_old_search_keys_once() -> Res<()> {
