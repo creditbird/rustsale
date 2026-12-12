@@ -286,6 +286,8 @@ from v3 `campaign::commands`; source `db/unified.rs`. Timestamps are the v3 `YYY
 | `campaigns.startUnifiedCampaign` | `id` | `true`, status `ACTIVE`; missing: `Campaign N not found` |
 | `campaigns.pauseUnifiedCampaign` | `id` | `true`, status `PAUSED`; missing: `Campaign N not found` |
 | `campaigns.deleteUnifiedCampaign` | `id` | `true`; steps and executions cascade (`ON DELETE CASCADE`); missing: `campaign N not found` (lower case, as v3 `db_write_error`) |
+| `campaigns.enrollLeadsIntoCampaign` | `campaign_id`, `lead_ids` | number of leads enrolled: one `PENDING` execution per lead at the first live step (due after its `delay_minutes`, `target_phone` from the lead), journey stage `ENROLLED`; empty list: `0`; no live step: `Campaign N has no steps defined. Cannot enroll leads.`. Deviation from v3: one transaction, so an unknown lead rolls everything back (v3 keeps the earlier leads) |
+| `campaigns.unifiedCampaignSaveImpact` (read) | `campaign_id`, `steps` | live steps the submitted list drops that still have `PENDING` customers: `[{step_id, step_order, channel, pending_leads}]`; plan errors as v3 (`Invalid step id N: it is not a step of campaign C`, `Invalid steps: step id N appears twice`); unknown campaign: `Campaign N not found` |
 
 
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
