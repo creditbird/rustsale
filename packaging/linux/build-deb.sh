@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rustsale_<version>_amd64.deb from an `nsh package --target linux` output directory.
+# Builds rustsale-v4_<version>_amd64.deb from an `nsh package --target linux` output directory.
 # Usage: build-deb.sh <nsh-output-dir> <out-dir>
 # Uses dpkg-deb when present, otherwise assembles the archive with ar and tar (no Debian host needed).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -42,10 +42,9 @@ Architecture: $ARCH
 Depends: $DEPENDS
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
-Description: RustSale, sales CRM for customer conversations and outreach
- Native (GTK 4) desktop app. The runner links WebKitGTK 6.0 at load time,
- so libwebkitgtk-6.0-4 and libgtk-4-1 must be installed even though the
- app opens no web view.
+Description: RustSale v4, sales CRM for customer conversations and outreach
+ Native (GTK 4) desktop app. Installs next to RustSale v3 (package
+ rustsale): own directory, command, desktop entry and icon.
 CONTROL
 (cd "$ROOT" && find . -path ./DEBIAN -prune -o -type f -print0 | sort -z | xargs -0 md5sum | sed 's# \./# #' > DEBIAN/md5sums)
 

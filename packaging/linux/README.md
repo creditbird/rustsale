@@ -11,8 +11,9 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(webkitgtk-6.0 gtk4 'openssl>=4' 'glibc>=2.44')` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
 
-Install tree (the same in all three): `/opt/rustsale/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale` (symlink),
-`/usr/share/applications/com.rustsale.crm.v3.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale.png`.
+Install tree (the same in all three): `/opt/rustsale-v4/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (symlink),
+`/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
+These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 
 ## Build
 
@@ -33,7 +34,7 @@ Without `dpkg-deb` (Arch, for example) `build-deb.sh` assembles the archive with
 
 Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The runner finds it
 at `<dir of the runner>/cloak-runtime` (`default_sidecar_path()` in `crates/rustsale-core/src/scrapers/browser.rs`), so every package puts it at
-`/opt/rustsale/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
+`/opt/rustsale-v4/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
 
 - `build-sidecar.sh <app-dir>` compiles it (`bun`, about 10 s, 83 MB) through `scripts/build-cloak-runtime.ts`, which runs
   `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
@@ -103,9 +104,9 @@ Do not commit real values; the anon key is public by design but still belongs to
 ## Check an installed package
 
 ```sh
-dpkg -s rustsale | grep Depends           # or: pacman -Qi rustsale | grep Depends
-readelf -d /opt/rustsale/RustSale | grep NEEDED
-ldd /opt/rustsale/RustSale | grep 'not found'    # must print nothing
+dpkg -s rustsale-v4 | grep Depends           # or: pacman -Qi rustsale-v4 | grep Depends
+readelf -d /opt/rustsale-v4/RustSale | grep NEEDED
+ldd /opt/rustsale-v4/RustSale | grep 'not found'    # must print nothing
 ```
 
 `libwebkitgtk-6.0.so.4`, `libjavascriptcoregtk-6.0.so.1` and `libgtk-4.so.1` in `NEEDED` correspond to the declared
