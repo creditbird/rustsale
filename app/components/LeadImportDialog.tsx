@@ -1,5 +1,6 @@
 import { cleanup, Scroll, signal, Text, View } from "nsh";
-import { Host, ImportLeads } from "rustsale/native";
+import { ImportLeads } from "rustsale/native";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Button, Checkbox, Input, Modal, Select } from "../ui";
 import {
   MAPPING_FIELDS,
@@ -47,7 +48,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
   const summary = signal<ImportSummary | null>(null);
   const error = signal<string | null>(null);
 
-  const stop = Host.onEvent((name, payload) => {
+  const stop = subscribeCoreEvents((name, payload) => {
     if (name !== "lead-import-progress") return;
     const p = payload as Partial<ImportProgress> | null;
     if (p === null || typeof p.percentage !== "number") return;
