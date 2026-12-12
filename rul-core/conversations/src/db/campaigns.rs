@@ -58,7 +58,7 @@ const RECIPIENT_OBJ: &str = "json_object('id',id,'campaign_id',campaign_id,'lead
     'attempt_count',attempt_count,'last_attempt_at',last_attempt_at,'last_error',last_error,\
     'created_at',created_at,'updated_at',updated_at)";
 
-const MSG_NO_ROWS: &str = "Query returned no rows";
+const MSG_NO_ROWS: &str = "Database query error: Query returned no rows";
 const MSG_NO_ACCOUNT: &str =
     "Invalid campaign: at least one valid WhatsApp account is required to start the campaign";
 
@@ -145,7 +145,7 @@ fn define_outreach(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -
     )
 }
 
-/// One row by `id` as `{ok:<json>}`; a missing row is the v3 `Query returned no rows`.
+/// One row by `id` as `{ok:<json>}`; a missing row is `Database query error: Query returned no rows` (as `leads.get`).
 fn define_get(m: &mut Module, d: &Db, fid: Fid, sql: String) -> R<()> {
     let d = *d;
     let rt = d.rt;
@@ -209,7 +209,7 @@ fn define_wa_reads(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -
         m,
         ops,
         "campaigns.whatsappCampaign",
-        "{h,id} -> {ok:WhatsAppCampaign} | {err:\"Query returned no rows\"}",
+        "{h,id} -> {ok:WhatsAppCampaign} | {err:\"Database query error: Query returned no rows\"}",
     );
     define_get(
         m,
@@ -295,7 +295,7 @@ fn define_wa_state(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -
         m,
         ops,
         "campaigns.resumeWhatsappCampaign",
-        "{h,id} -> {ok:true} | {err:\"Query returned no rows\"} | {err:\"Invalid campaign: ...\"}",
+        "{h,id} -> {ok:true} | {err:\"Database query error: Query returned no rows\"} | {err:\"Invalid campaign: ...\"}",
     );
     define_resume(m, d, o)?;
 
