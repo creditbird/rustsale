@@ -66,7 +66,7 @@ test("no event when the worker touched no conversation (id 0), when it failed, o
   } catch (e) {
     thrown = e;
   }
-  expect(thrown).toBeInstanceOf(WorkerError);
+  expect(thrown instanceof WorkerError).toBe(true);
   expect(rec.events).toEqual([]);
 });
 
