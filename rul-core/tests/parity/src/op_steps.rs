@@ -88,6 +88,11 @@ pub(crate) fn req_i(req: &Value, k: &str) -> Result<i64, FixtureError> {
         .ok_or_else(|| FixtureError::Core(format!("request {req}: no integer `{k}`")))
 }
 
+/// Optional integer member `k` of a request.
+pub(crate) fn opt_i(req: &Value, k: &str) -> Option<i64> {
+    req.get(k).and_then(Value::as_i64)
+}
+
 /// The `op` of a request.
 pub(crate) fn op_of(req: &Value) -> Result<&str, FixtureError> {
     req.get("op")

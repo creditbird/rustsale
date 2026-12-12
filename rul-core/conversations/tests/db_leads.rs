@@ -419,6 +419,32 @@ fn worker_fold_matches_the_core_fold() -> Res<()> {
     Ok(())
 }
 
+/// RS-V4 #265: `util.likePattern` is `rustsale_core::paging::like_pattern`, which folds the text (`fold_search`, #250):
+/// accents and case are gone, `%`, `_` and `\` are escaped.
+#[test]
+fn like_pattern_matches_the_core() -> Res<()> {
+    let lib = load()?;
+    for raw in [
+        "100%",
+        "vip_tier",
+        "a\\b",
+        "  ÁNH_DƯƠNG%  ",
+        "Nguyễn Văn Đạt",
+        "",
+        "   ",
+        "ABC xyz",
+    ] {
+        let reply = call(&lib, Sym::Crm, &json!({"op":"util.likePattern","s":raw}))?;
+        let want = rustsale_core::paging::like_pattern(raw);
+        assert_eq!(
+            reply.get("ok").and_then(Value::as_str),
+            Some(want.as_str()),
+            "pattern of {raw:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `leads.update` rewrites the search key: the old name stops matching, the new one (typed with or
 /// without accents) matches.
 #[test]

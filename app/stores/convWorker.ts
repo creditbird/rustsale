@@ -10,11 +10,16 @@
  * it). The event is emitted only after the worker answered, and only when a conversation was touched (id above 0);
  * `linkIdentity` is the exception: v3 publishes it for id 0 too.
  *
+ * Inbox (#173 PR 3): `Conversations.inboxPage` reads the raw v3 `list_inbox` rows from the worker
+ * (`conversations.inboxPage`, at most 1,500 rows) in slices of `INBOX_SLICE`, halving a slice that answers `-102` (over
+ * the 1 MB reply cap) like the quick templates (#267), then filters, sorts and pages them in `inboxPage.ts` as v3 `page_inbox`.
+ *
  * Not here (still native until batch B of #172 lands, see `docs/v4/phase2-tsx-migration-plan.md` §2 W2):
- * `Conversations.inboxPage|markRead|timeline`, `ConversationActions.contactTimeline|identityTimeline|deleteConversation`.
+ * `Conversations.markRead|timeline`, `ConversationActions.contactTimeline|identityTimeline|deleteConversation`.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationLinked } from "./coreEvents";
+import { type InboxRow, pageInbox, parseInboxQuery } from "./inboxPage";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
 export type LinkedEmitter = (conversationId: number, leadId: number | null) => void;
@@ -52,12 +57,25 @@ export const CONV_PIN_KEYS: readonly string[] = [
 /** The accounts of the new-chat dialog. */
 export const CONV_ACCOUNT_KEYS: readonly string[] = ["Conversations.directChatAccounts"];
 
+/** The inbox list. */
+export const CONV_INBOX_KEYS: readonly string[] = ["Conversations.inboxPage"];
+
+/** Rows per worker read of the inbox; a slice over the 1 MB reply cap (`-102`) is halved and read again. */
+export const INBOX_SLICE = 250;
+/** Slices read at most: v3 `list_inbox` has at most 1,500 rows (500 per group), so 6 full slices end it. */
+export const INBOX_MAX_SLICES = 12;
+
+/** A worker answer of `-102` (or the client's own `REPLY_TOO_LARGE`): the slice did not fit in one reply. */
+function replyTooLarge(e: unknown): boolean {
+  const code = e !== null && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
+  return code === -102 || code === "REPLY_TOO_LARGE";
+}
+
 /**
  * Commands of W2 that have no worker op yet (batch B of #172). They stay on the native core; when an op lands, add
  * its handler and key here, and its probe in `workerWire.ts`.
  */
 export const CONV_NATIVE_FALLBACK: readonly string[] = [
-  "Conversations.inboxPage",
   "Conversations.markRead",
   "Conversations.timeline",
   "ConversationActions.contactTimeline",
@@ -70,6 +88,35 @@ export function convHandlers(
   linked: LinkedEmitter = emitConversationLinked,
 ): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
+  /** Rows `offset..offset+size` of the inbox; a slice over the reply cap is read as two halves (down to one row). */
+  const readSlice = async (offset: number, size: number): Promise<InboxRow[]> => {
+    let reply: unknown;
+    try {
+      reply = await call("conversations.inboxPage", { offset, limit: size });
+    } catch (e) {
+      if (!replyTooLarge(e) || size <= 1) throw e;
+      const half = Math.ceil(size / 2);
+      const first = await readSlice(offset, half);
+      if (first.length < half) return first;
+      return first.concat(await readSlice(offset + half, size - half));
+    }
+    return Array.isArray(reply) ? (reply as InboxRow[]) : [];
+  };
+  /** Every inbox row, in v3 group order; a row seen twice (the inbox moved between slices) is kept once. */
+  const readInbox = async (): Promise<InboxRow[]> => {
+    const rows: InboxRow[] = [];
+    const seen = new Set<string>();
+    for (let slice = 0; slice < INBOX_MAX_SLICES; slice += 1) {
+      const got = await readSlice(slice * INBOX_SLICE, INBOX_SLICE);
+      for (const row of got) {
+        if (seen.has(row.key)) continue;
+        seen.add(row.key);
+        rows.push(row);
+      }
+      if (got.length < INBOX_SLICE) return rows;
+    }
+    throw new Error(`inboxPage: the worker answered more than ${INBOX_MAX_SLICES * INBOX_SLICE} inbox rows`);
+  };
   return {
     "ConversationActions.linkIdentity": async ([req]) => {
       const { identityId, leadId } = asObject(req);
@@ -114,6 +161,13 @@ export function convHandlers(
     "ConversationActions.pinnedMessages": ([conversationId]) => call("conversationActions.pinnedMessages", { conversationId }),
 
     "Conversations.directChatAccounts": () => call("conversations.directChatAccounts"),
+
+    // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).
+    "Conversations.inboxPage": async ([query, cursor, limit]) => {
+      const q = parseInboxQuery(query);
+      const rows = await readInbox();
+      return pageInbox(rows, q, typeof cursor === "string" ? cursor : null, limit);
+    },
   };
 }
 
