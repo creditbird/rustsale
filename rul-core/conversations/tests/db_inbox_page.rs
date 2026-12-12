@@ -289,7 +289,10 @@ fn rows_match_v3_list_inbox() -> Res<()> {
     }
     // No arguments: the default slice (250) holds the whole seed.
     let r = e.call(json!({"op":"conversations.inboxPage"}))?;
-    assert_eq!(by_key(r["ok"].as_array().ok_or("ok")?)?, want);
+    assert_eq!(
+        by_key(r.get("ok").and_then(Value::as_array).ok_or("ok")?)?,
+        want
+    );
     Ok(())
 }
 
@@ -301,7 +304,7 @@ fn empty_inbox_and_slice_arguments() -> Res<()> {
     e.sql(SEED)?;
     // `limit` 0 is clamped to 1; an offset past the end is an empty slice.
     let r = e.call(json!({"op":"conversations.inboxPage","limit":0}))?;
-    assert_eq!(r["ok"].as_array().map(Vec::len), Some(1));
+    assert_eq!(r.get("ok").and_then(Value::as_array).map(Vec::len), Some(1));
     let r = e.call(json!({"op":"conversations.inboxPage","offset":12,"limit":5}))?;
     assert_eq!(r, json!({"ok":[]}));
     for bad in [
@@ -333,9 +336,11 @@ fn slice_over_the_reply_cap_is_102() -> Res<()> {
     );
     for offset in 0..4 {
         let r = e.call(json!({"op":"conversations.inboxPage","offset":offset,"limit":1}))?;
-        let row = r["ok"].get(0).ok_or("one row")?;
+        let row = r.get("ok").and_then(|v| v.get(0)).ok_or("one row")?;
         assert_eq!(
-            row["lastMessagePreview"].as_str().map(str::len),
+            row.get("lastMessagePreview")
+                .and_then(Value::as_str)
+                .map(str::len),
             Some(300_000)
         );
     }
