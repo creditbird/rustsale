@@ -91,6 +91,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "campaigns.unifiedCampaigns",
   "campaigns.unifiedCampaignSteps",
   "campaigns.unifiedCampaignSaveImpact",
+  "campaigns.unifiedCampaignAnalytics",
 ]);
 
 export function laneOf(op: string): Lane {
