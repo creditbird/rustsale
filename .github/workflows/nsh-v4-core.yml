@@ -76,7 +76,7 @@ jobs:
           prefix-key: nsh-v4-core-lld
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
@@ -128,7 +128,7 @@ jobs:
           prefix-key: nsh-v4-worker
           workspaces: '. -> target'
       - name: System deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
       - name: Generate the worker module and compare with the committed one
         run: |
           set -euo pipefail

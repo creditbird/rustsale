@@ -11,7 +11,7 @@ INSTALL_DIR=/opt/rustsale-v4
 BIN_NAME=rustsale-v4
 APP_ID=com.rustsale.crm.v4
 ICON_NAME=rustsale-v4
-# The GTK4 / WebKitGTK 6.0 floor the runner links against (docs/v3/perf.md section 4b).
+# The GTK4 floor the v4 runner links against.
 GTK_MIN=4.14
 
 here() { cd "$(dirname "${BASH_SOURCE[0]}")" && pwd; }
