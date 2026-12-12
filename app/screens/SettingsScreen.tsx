@@ -1,6 +1,7 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Facebook, Settings, Templates, Zalo } from "rustsale/native";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
@@ -508,7 +509,7 @@ function ZaloAccounts() {
     qrError.set(null);
   };
 
-  const stop = Host.onEvent((name, payload) => {
+  const stop = subscribeCoreEvents((name, payload) => {
     if (name === "zalo-qr-code" && qrOpen()) {
       const p = payload as { image_base64?: string };
       if (p.image_base64) {
@@ -1147,7 +1148,7 @@ function WhatsAppAccounts() {
     await load();
   };
 
-  const stop = Host.onEvent((name, payload) => {
+  const stop = subscribeCoreEvents((name, payload) => {
     const attempt = attemptId();
     if (!attempt || !qrOpen()) return;
     if (name === "whatsapp-qr-code") {
