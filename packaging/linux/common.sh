@@ -53,6 +53,11 @@ stage_tree() {
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
   find "$root/opt/rustsale" -maxdepth 1 -name '*.desktop' -delete
   ln -s "/opt/rustsale/$(basename "$runner")" "$root/usr/bin/rustsale"
+  # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
+  if [[ -f "$src/rustsale-rul-worker" ]]; then
+    chmod 0755 "$root/opt/rustsale/rustsale-rul-worker"
+    ln -s /opt/rustsale/rustsale-rul-worker "$root/usr/bin/rustsale-rul-worker"
+  fi
   install -m 0644 "$HERE/rustsale.desktop" "$root/usr/share/applications/com.rustsale.crm.v3.desktop"
   install -m 0644 "$HERE/rustsale.png" "$root/usr/share/icons/hicolor/512x512/apps/rustsale.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -84,10 +89,13 @@ warn_needed() {
 # The Depends line dpkg-shlibdeps works out for the runner, from the shlibs data of the distro it is built on.
 # Fails when it finds nothing: an empty Depends would let apt install a package that cannot start.
 shlibs_depends() {
-  local runner="$1" work="$2" out
+  local runner="$1" work="$2" out extra=() f
+  shift 2
+  # Further executables shipped in the package (the Rul worker links libsqlite3 dynamically); their libs join Depends.
+  for f in "$@"; do [[ -x "$f" ]] && extra+=("-e$f"); done
   mkdir -p "$work/shlibdeps/debian"
   printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$PKG_NAME" "$PKG_NAME" > "$work/shlibdeps/debian/control"
-  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" "${extra[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
   [[ -n "$out" ]] || { echo "dpkg-shlibdeps found no dependencies for $runner" >&2; return 1; }
   printf '%s\n' "$out"
 }

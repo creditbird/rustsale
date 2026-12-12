@@ -22,7 +22,7 @@ RUNNER="$(find_runner "$SRC")"
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # On a Debian or Ubuntu host (the container of build-deb-container.sh) the dependencies come from the distro's
   # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, libwebkitgtk-6.0-4, ...
-  DEPENDS="$(shlibs_depends "$RUNNER" "$WORK")"
+  DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" "$SRC/rustsale-rul-worker")"
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   warn_needed "$RUNNER"
