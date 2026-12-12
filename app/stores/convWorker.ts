@@ -7,7 +7,8 @@
  *
  * Events: v3 publishes `conversation-invalidated` from its service layer. The worker has no event bus, so its four
  * link writers return the conversation id and the host emits the event here (decision for #173: the TSX host owns
- * it). The event is emitted only after the worker answered, and only when a conversation was touched (id above 0).
+ * it). The event is emitted only after the worker answered, and only when a conversation was touched (id above 0);
+ * `linkIdentity` is the exception: v3 publishes it for id 0 too.
  *
  * Not here (still native until batch B of #172 lands, see `docs/v4/phase2-tsx-migration-plan.md` §2 W2):
  * `Conversations.inboxPage|markRead|timeline`, `ConversationActions.contactTimeline|identityTimeline|deleteConversation`.
