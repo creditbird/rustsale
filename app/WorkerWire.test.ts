@@ -7,6 +7,7 @@ import {
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
+  QUICK_KEYS,
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
@@ -37,8 +38,8 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The W2 groups in the order `connectWorker` wires them (accounts, pins, links). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS];
+/** The conversation groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates). */
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -225,7 +226,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -267,6 +268,35 @@ test("only the expected 'identity 0 not found' proves the link op is there; any 
     // The other groups are probed on their own and stay on the worker.
     for (const key of [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS]) expect(wired.keys).toContain(key);
   }
+});
+
+test("the quick-template group has its own probe: a binary without the ops keeps only those five on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "conversationActions.quickTemplates") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of QUICK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS]) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Quick templates left on the native core");
+  // The probe is the list read with one row: it changes nothing.
+  const probe = calls.find((c) => c.op === "conversationActions.quickTemplates");
+  expect(probe?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("a quick-template probe that fails with anything but -104 (a locked database) is not 'the op exists' either", async () => {
+  await fresh();
+  const { core } = fakeCore((op) => {
+    if (op === "conversationActions.quickTemplates") throw new WorkerError("APP_ERROR", "database is locked", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of QUICK_KEYS) expect(wired.keys).not.toContain(key);
+  expect(wired.notes.join(" ")).toContain("database is locked");
 });
 
 test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
