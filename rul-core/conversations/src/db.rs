@@ -20,12 +20,12 @@
 //! registered on the connection (Rul modules cannot register callbacks), see
 //! `docs/v4/rul-core-db.md`.
 
-use crate::gen::{base, JOUT, ST};
+use crate::gen::{base, JOUT, OUT, ST};
 use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, M, V};
 use crate::ops::{define_entry, define_io, Io};
 use crate::rt::{
     arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open, sb_s, sget,
-    slen, soff, spack, Rt, ERR_INVALID_REQUEST, W_BUMP, W_ERR,
+    slen, soff, spack, Rt, ERR_INVALID_REQUEST, ERR_OUT_TOO_SMALL, W_BUMP, W_ERR, W_OUT,
 };
 
 type R<T> = Result<T, IrError>;
@@ -898,6 +898,17 @@ impl Db {
             let null = f.eqk(ptr, 0);
             f.ret_if(null, -1)?;
             let off = f.call(rt.bump, &[len])?;
+            // `bump` refused (sticky -104, `off` = 0) and `len` is larger than the region: there
+            // is nowhere to copy to, so answer an empty string; the sticky error ends the request.
+            let end = f.add(off, len);
+            let have = f.rlen(JOUT);
+            let past = f.gt(end, have);
+            f.if_(past, |f| {
+                let z = f.c(0);
+                let s = spack(f, off, z);
+                f.ret(s);
+                Ok(())
+            })?;
             let empty = f.eqk(len, 0);
             f.if_(empty, |f| {
                 let s = spack(f, off, len);
@@ -1412,6 +1423,34 @@ fn ok_raw(f: &mut Fb<'_>, rt: &Rt, raw: V) -> R<()> {
     lit(f, rt, "}")
 }
 
+/// Bytes `ok_raw` adds around the JSON text: `{"ok":` and `}`.
+const OK_ENVELOPE: i64 = 7;
+
+/// Writes `{"ok":<column 0 of stmt>}` (the column is one JSON text) and finalizes `stmt`.
+///
+/// QA B1 of PR #247: the size is checked *before* the text is copied. A value that does not fit
+/// in the rest of the caller buffer ends the operation with `-102` (reply too large), so the
+/// worker answers an error instead of copying a multi-MB value into `json.out` or looping past
+/// the loop bound of the output writer (a runtime trap, exit 70).
+pub(crate) fn ok_col0(f: &mut Fb<'_>, d: &Db, stmt: V) -> R<()> {
+    let z0 = f.c(0);
+    let n = f.ffi_call(d.f_cbytes, &[stmt, z0])?;
+    let pos = f.ld64k(ST, W_OUT);
+    let cap = f.rlen(OUT);
+    let room = f.sub(cap, pos);
+    let need = f.addk(n, OK_ENVELOPE);
+    let over = f.gt(need, room);
+    f.if_(over, |f| {
+        f.ffi_call(d.f_fin, &[stmt])?;
+        sticky(f, &d.rt, ERR_OUT_TOO_SMALL)?;
+        f.retk(0);
+        Ok(())
+    })?;
+    let s = f.call(d.c_text, &[stmt, z0])?;
+    f.ffi_call(d.f_fin, &[stmt])?;
+    ok_raw(f, &d.rt, s)
+}
+
 /// Step result is not `SQLITE_DONE`: writes the error (before finalize) and ends the operation.
 pub(crate) fn finish_write(f: &mut Fb<'_>, d: &Db, db: V, stmt: V, rc: V) -> R<()> {
     let bad = f.nek(rc, SQLITE_DONE);
@@ -1749,10 +1788,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.retk(0);
             Ok(())
         })?;
-        let z = f.c(0);
-        let s = f.call(d.c_text, &[stmt, z])?;
-        f.ffi_call(d.f_fin, &[stmt])?;
-        ok_raw(f, &rt, s)?;
+        ok_col0(f, d, stmt)?;
         Ok(f.c(0))
     })?;
 
@@ -2000,10 +2036,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let rc = f.ffi_call(d.f_step, &[stmt])?;
         let row = f.eqk(rc, SQLITE_ROW);
         f.if_(row, |f| {
-            let z0 = f.c(0);
-            let s = f.call(d.c_text, &[stmt, z0])?;
-            f.ffi_call(d.f_fin, &[stmt])?;
-            ok_raw(f, &rt, s)?;
+            ok_col0(f, d, stmt)?;
             f.retk(0);
             Ok(())
         })?;

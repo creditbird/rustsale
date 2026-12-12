@@ -414,3 +414,81 @@ fn bad_requests_are_refused() -> Res<()> {
     }
     Ok(())
 }
+
+/// The worker's reply buffer (`MAX_REPLY` of the stdio worker).
+const WORKER_REPLY: usize = 1_000_000;
+
+/// One call with a fixed output buffer, the way the worker makes it (no retry with a larger one).
+fn call_cap(e: &Env, req: &Value, cap: usize) -> Res<Call> {
+    let mut req = req.clone();
+    if let Some(o) = req.as_object_mut() {
+        o.insert("h".into(), json!(e.h));
+    }
+    Ok(e.lib.crm(&serde_json::to_vec(&req)?, cap)?)
+}
+
+/// QA B1 of PR #247: a page whose JSON does not fit in the reply buffer is `-102` (reply too
+/// large), for the three timelines and for `deals.page` (same single-JSON-row path). Before the
+/// fix the text went through the byte loop of the output writer, which traps past one million
+/// bytes (the worker exited with code 70). The next call on the same handle still answers.
+#[test]
+fn oversized_pages_are_102_and_the_next_call_answers() -> Res<()> {
+    let g = golden("timeline_01_")?;
+    let seed = g
+        .pointer("/input/seedSql")
+        .and_then(Value::as_str)
+        .ok_or("seedSql")?;
+    // 60 inbound messages of 20,000 bytes in conversation 901 (identity 801, lead 701) and 60
+    // deals of lead 701 with a 20,000-byte title: about 1.2 MB of JSON per page.
+    let big = format!(
+        "{seed}
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+INSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id,
+  content_type, text_content, content_json, provider_timestamp, ingested_at, status)
+SELECT 50000 + i, 901, 801, 'inbound', 'big-' || i, 'text',
+  replace(hex(zeroblob(10000)), '0', 'x'), '{{}}',
+  printf('2026-09-01T10:%02d:%02d.000Z', i / 60, i % 60),
+  printf('2026-09-01T10:%02d:%02d.000Z', i / 60, i % 60), 'received'
+FROM n;
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+INSERT INTO deals (lead_id, title, value, stage, created_at, currency)
+SELECT 701, replace(hex(zeroblob(10000)), '0', 'x'), 0, 'New', '2026-09-01T00:00:00Z', 'VND'
+FROM n;"
+    );
+    let e = env("big", &big)?;
+    let too_big = [
+        json!({"op":"conversations.timeline","conversationId":901,"limit":100}),
+        json!({"op":"conversationActions.identityTimeline","identityId":801,"limit":100}),
+        json!({"op":"conversationActions.contactTimeline","leadId":701,"limit":100}),
+        json!({"op":"deals.page","leadId":701,"limit":100}),
+    ];
+    for req in &too_big {
+        assert_eq!(
+            call_cap(&e, req, WORKER_REPLY)?,
+            Call::AppError(-102),
+            "{req}"
+        );
+        // A library caller with a larger buffer still gets `-102`, never a trap: one bounded
+        // output loop walks at most one million bytes.
+        assert_eq!(
+            call_cap(&e, req, 4_000_000)?,
+            Call::AppError(-102),
+            "{req} (4 MB buffer)"
+        );
+        // The handle is still usable: a small page answers.
+        let mut small = req.clone();
+        if let Some(o) = small.as_object_mut() {
+            o.insert("limit".into(), json!(5));
+        }
+        let Call::Ok(b) = call_cap(&e, &small, WORKER_REPLY)? else {
+            return Err(format!("{small}: no ok page").into());
+        };
+        let v: Value = serde_json::from_slice(&b)?;
+        let n = v
+            .pointer("/ok/items")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        assert_eq!(n, Some(5), "{small}: {}", at(&v, "ok"));
+    }
+    Ok(())
+}

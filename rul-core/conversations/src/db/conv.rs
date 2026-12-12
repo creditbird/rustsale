@@ -331,10 +331,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             f.retk(0);
             Ok(())
         })?;
-        let z0 = f.c(0);
-        let s = f.call(d.c_text, &[sel, z0])?;
-        f.ffi_call(d.f_fin, &[sel])?;
-        ok_raw(f, &rt, s)?;
+        ok_col0(f, &d, sel)?;
         Ok(f.c(0))
     })?;
 

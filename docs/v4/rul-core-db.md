@@ -263,7 +263,12 @@ What matches v3 (`get_*_timeline` + `collect_timeline_page` + the table reads of
 
 **Reply size.** A page holds up to 100 messages and `textContent` / `content` have no size limit (e-mail
 bodies, long `content_json`), while a worker reply is capped at 1 MB (`WORKER_PROTOCOL.md`). A page whose JSON
-is larger fails with `-102` (reply too large); v3 has no cap. This is accepted for now because the ops are not
+is larger fails with `-102` (reply too large) and the worker stays up; v3 has no cap. Every op that answers one
+JSON text from SQL (the timelines, `deals.page`, `leads.get`, `deals.create`, `pinMessage`, `dashboard.summary`,
+`db.info`) checks the text's byte length against the rest of the reply buffer before copying it (`ok_col0`), and
+the output writers refuse a string longer than the buffer or than one bounded loop (one million bytes), so an
+oversized value is `-102`, never a runtime trap (QA B1 of PR #247: the worker used to exit with code 70;
+tests `oversized_pages_are_102_and_the_next_call_answers` and the conformance case `BigPage`). This is accepted for now because the ops are not
 wired into the host yet (see below). Before they are, #261 adds a byte budget per page (stop at about 700 KB and
 set `nextCursor` from the last row included) or a host retry with a smaller `limit`, with a large-body test.
 The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the pool's `READ_OPS`, so a long timeline read
