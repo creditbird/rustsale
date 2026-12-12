@@ -7,7 +7,7 @@ name: NSH v4 main push (app TSX tests)
 # workflows (actions: write) and nothing else.
 on:
   push:
-    branches: ['v4/main', 'ci/rsv4-qafull-push']
+    branches: ['v4/main']
     paths:
       - 'app/**'
       - 'rul-core/**'
