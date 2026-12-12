@@ -34,6 +34,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let mut ops: Vec<(&'static str, Fid)> = Vec::new();
     define_simple(m, d, &mut ops)?;
     define_enroll_impact(m, d, &mut ops)?;
+    define_analytics(m, d, &mut ops)?;
     Ok(ops)
 }
 
@@ -400,6 +401,108 @@ fn define_save_impact(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
         bi(f, &d, stmt, 1, cid)?;
         bt(f, &d, stmt, 2, ids)?;
         stream_rows(f, &d, stmt)?;
+        Ok(f.c(0))
+    })
+}
+
+// ---- analytics ------------------------------------------------------------------------------
+
+/// Executions of one campaign counted by status (`?1` = campaign), as columns of one row.
+const SQL_EXEC_COUNTS: &str = "SELECT COUNT(DISTINCT lead_id) AS enrolled, COUNT(*) AS total, \
+    COALESCE(SUM(status = 'PENDING'), 0) AS pending, COALESCE(SUM(status = 'SENT'), 0) AS sent, \
+    COALESCE(SUM(status = 'DELIVERED'), 0) AS delivered, \
+    COALESCE(SUM(status = 'REPLIED'), 0) AS replied, COALESCE(SUM(status = 'FAILED'), 0) AS failed, \
+    COALESCE(SUM(status = 'SKIPPED'), 0) AS skipped \
+    FROM campaign_executions WHERE campaign_id = ?1";
+
+/// Customers of the campaign who have a won or qualified deal (v3 `converted_count`).
+const SQL_CONVERTED: &str = "SELECT COUNT(DISTINCT ce.lead_id) AS n FROM campaign_executions ce \
+    JOIN deals d ON ce.lead_id = d.lead_id WHERE ce.campaign_id = ?1 \
+    AND UPPER(d.stage) IN ('WON', 'CLOSED_WON', 'QUALIFIED')";
+
+/// One step's executions by status (v3 `StepAnalytics`).
+fn step_count(status: &str) -> String {
+    format!(
+        "(SELECT COUNT(*) FROM campaign_executions WHERE step_id = cs.id AND status = '{status}')"
+    )
+}
+
+/// Per step: the live ones and the retired ones that still have executions, live first (v3
+/// `get_campaign_steps_for_analytics`).
+fn sql_step_breakdown() -> String {
+    format!(
+        "(SELECT json_group_array(json(o)) FROM (SELECT json_object('step_id',cs.id,\
+         'step_order',cs.step_order,'channel',cs.channel,\
+         'retired',json(CASE WHEN cs.retired_at IS NULL THEN 'false' ELSE 'true' END),\
+         'pending',{},'sent',{},'delivered',{},'replied',{},'failed',{},'skipped',{}) AS o \
+         FROM campaign_steps cs WHERE cs.campaign_id = c.id AND (cs.retired_at IS NULL OR EXISTS \
+         (SELECT 1 FROM campaign_executions ce WHERE ce.step_id = cs.id)) \
+         ORDER BY (cs.retired_at IS NOT NULL) ASC, cs.step_order ASC, cs.id ASC))",
+        step_count("PENDING"),
+        step_count("SENT"),
+        step_count("DELIVERED"),
+        step_count("REPLIED"),
+        step_count("FAILED"),
+        step_count("SKIPPED"),
+    )
+}
+
+/// The whole `CampaignAnalytics` record of campaign `?1` as one JSON text; no row when the
+/// campaign does not exist. Rates are percentages (replied over sent, delivered and replied;
+/// converted over enrolled), `0.0` without a base.
+fn sql_analytics() -> String {
+    format!(
+        "SELECT json_object('campaign_id',c.id,'campaign_name',c.name,'campaign_status',c.status,\
+         'total_enrolled',e.enrolled,\
+         'total_steps',(SELECT COUNT(*) FROM campaign_steps WHERE campaign_id = c.id AND retired_at IS NULL),\
+         'total_executions',e.total,'pending_count',e.pending,'sent_count',e.sent,\
+         'delivered_count',e.delivered,'replied_count',e.replied,'failed_count',e.failed,\
+         'skipped_count',e.skipped,'converted_count',v.n,\
+         'response_rate',CASE WHEN e.sent + e.delivered + e.replied > 0 \
+          THEN e.replied * 100.0 / (e.sent + e.delivered + e.replied) ELSE 0.0 END,\
+         'conversion_rate',CASE WHEN e.enrolled > 0 THEN v.n * 100.0 / e.enrolled ELSE 0.0 END,\
+         'step_breakdown',json({})) \
+         FROM campaigns c, ({SQL_EXEC_COUNTS}) e, ({SQL_CONVERTED}) v WHERE c.id = ?1",
+        sql_step_breakdown()
+    )
+}
+
+fn define_analytics(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<()> {
+    let o = declare(
+        m,
+        ops,
+        "campaigns.unifiedCampaignAnalytics",
+        "{h,campaign_id} -> {ok:CampaignAnalytics} | {err:\"Campaign <id> not found\"}",
+    );
+    let d = *d;
+    let rt = d.rt;
+    let sql = sql_analytics();
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let cid = req_i(f, &rt, z, "campaign_id")?;
+        bail_on_err(f)?;
+        let stmt = prep_with(f, &d, d.e_db, db, &sql)?;
+        bi(f, &d, stmt, 1, cid)?;
+        let rc = f.ffi_call(d.f_step, &[stmt])?;
+        let row = f.eqk(rc, SQLITE_ROW);
+        f.if_(row, |f| {
+            let z0 = f.c(0);
+            let s = f.call(d.c_text, &[stmt, z0])?;
+            f.ffi_call(d.f_fin, &[stmt])?;
+            ok_raw(f, &rt, s)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        let empty = f.eqk(rc, SQLITE_DONE);
+        f.if_(empty, |f| {
+            f.ffi_call(d.f_fin, &[stmt])?;
+            not_found(f, &rt, "Campaign", cid)?;
+            f.retk(0);
+            Ok(())
+        })?;
+        f.call(d.e_db, &[db])?;
+        f.ffi_call(d.f_fin, &[stmt])?;
         Ok(f.c(0))
     })
 }

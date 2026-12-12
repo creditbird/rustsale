@@ -604,6 +604,8 @@ fn unified_campaign_wrong_typed_requests_are_rejected() -> Res<()> {
         json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1}),
         json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1,"steps":[7]}),
         json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1,"steps":[{"id":"7"}]}),
+        json!({"op":"campaigns.unifiedCampaignAnalytics"}),
+        json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":"1"}),
     ] {
         assert!(
             matches!(
@@ -763,6 +765,85 @@ fn save_impact_lists_removed_steps_with_pending_leads() -> Res<()> {
     );
     let r =
         e.call(json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":9999,"steps":[]}))?;
+    assert_eq!(err_of(&r), "Campaign 9999 not found");
+    Ok(())
+}
+
+#[test]
+fn analytics_counts_executions_by_status_and_step() -> Res<()> {
+    let e = env("uni-analytics")?;
+    let c = seed_unified(&e, "Chien dich", "ACTIVE")?;
+    let empty = seed_unified(&e, "Rong", "DRAFT")?;
+    let other = seed_unified(&e, "Khac", "ACTIVE")?;
+    let s1 = seed_step(&e, c, 1, "ZALO", false)?;
+    let s2 = seed_step(&e, c, 2, "EMAIL", false)?;
+    let gone = seed_step(&e, c, 3, "SMS", true)?;
+    let unused = seed_step(&e, c, 4, "SMS", true)?;
+    let o1 = seed_step(&e, other, 1, "ZALO", false)?;
+    // Leads 1..4 in `c`: lead 1 twice (two steps), lead 3 replied and has a won deal.
+    seed_exec(&e, c, s1, 1, "SENT")?;
+    seed_exec(&e, c, s2, 1, "PENDING")?;
+    seed_exec(&e, c, s1, 2, "DELIVERED")?;
+    seed_exec(&e, c, s1, 3, "REPLIED")?;
+    seed_exec(&e, c, s1, 4, "FAILED")?;
+    seed_exec(&e, c, gone, 5, "SKIPPED")?;
+    seed_exec(&e, other, o1, 1, "SENT")?;
+    e.sql(
+        "INSERT INTO deals (lead_id, title, stage, created_at) VALUES \
+         (3, 'a', 'won', '2026-01-01T00:00:00Z'), (3, 'b', 'CLOSED_WON', '2026-01-01T00:00:00Z'), \
+         (2, 'c', 'LOST', '2026-01-01T00:00:00Z'), (1, 'd', 'NEW', '2026-01-01T00:00:00Z')",
+    )?;
+    let r = e.call(json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":c}))?;
+    let a = r.get("ok").ok_or_else(|| format!("{r}"))?;
+    let want = |k: &str, v: Value| assert_eq!(a.get(k), Some(&v), "{k}: {a}");
+    want("campaign_id", json!(c));
+    want("campaign_name", json!("Chien dich"));
+    want("campaign_status", json!("ACTIVE"));
+    want("total_enrolled", json!(5));
+    want("total_steps", json!(2));
+    want("total_executions", json!(6));
+    want("pending_count", json!(1));
+    want("sent_count", json!(1));
+    want("delivered_count", json!(1));
+    want("replied_count", json!(1));
+    want("failed_count", json!(1));
+    want("skipped_count", json!(1));
+    want("converted_count", json!(1));
+    // 1 reply out of 3 (sent, delivered, replied); 1 converted out of 5 enrolled.
+    let rate = |k: &str| a.get(k).and_then(Value::as_f64).unwrap_or(-1.0);
+    assert!((rate("response_rate") - 100.0 / 3.0).abs() < 1e-9, "{a}");
+    assert!((rate("conversion_rate") - 20.0).abs() < 1e-9, "{a}");
+    // Live steps first, then retired steps that still have executions; the unused one is gone.
+    let ids: Vec<i64> = a
+        .get("step_breakdown")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{a}"))?
+        .iter()
+        .filter_map(|s| s.get("step_id").and_then(Value::as_i64))
+        .collect();
+    assert_eq!(ids, vec![s1, s2, gone]);
+    assert!(!ids.contains(&unused));
+    let first = a
+        .pointer("/step_breakdown/0")
+        .ok_or_else(|| format!("{a}"))?;
+    assert_eq!(
+        first,
+        &json!({"step_id":s1,"step_order":1,"channel":"ZALO","retired":false,
+                "pending":0,"sent":1,"delivered":1,"replied":1,"failed":1,"skipped":0})
+    );
+    assert_eq!(
+        a.pointer("/step_breakdown/2/retired"),
+        Some(&json!(true)),
+        "{a}"
+    );
+    // A campaign without executions: zeros, rates 0.
+    let r = e.call(json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":empty}))?;
+    let z = r.get("ok").ok_or_else(|| format!("{r}"))?;
+    assert_eq!(z.get("total_executions"), Some(&json!(0)));
+    assert_eq!(z.get("response_rate").and_then(Value::as_f64), Some(0.0));
+    assert_eq!(z.get("conversion_rate").and_then(Value::as_f64), Some(0.0));
+    assert_eq!(z.get("step_breakdown"), Some(&json!([])));
+    let r = e.call(json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":9999}))?;
     assert_eq!(err_of(&r), "Campaign 9999 not found");
     Ok(())
 }
