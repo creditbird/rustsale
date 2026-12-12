@@ -1,0 +1,224 @@
+/**
+ * RS-V4 #173 PR 3: the inbox filter, sort and cursor of v3 `page_inbox` (`crates/rustsale-core/src/paging/inbox.rs`),
+ * ported to TSX so `Conversations.inboxPage` can run on the worker.
+ *
+ * The worker op `conversations.inboxPage` answers the raw rows of v3 `list_inbox` (customers, unknowns, groups), a
+ * slice at a time (`docs/v4/rul-core-db.md` §12). Paging over those rows stays in the host, as in v3: the order is the
+ * sort key, then the unique row `key`, so a cursor never repeats or skips a row.
+ *
+ * Same answers as v3 for the same rows:
+ * - text compares by code point (Rust `String` order), not by UTF-16 unit;
+ * - `search` is trimmed with Rust's whitespace set (`str::trim`), lowercased, and matched in the title or the preview;
+ * - the cursor is the JSON v3 writes (`{"tag","key":{"Text"|"Int"|"Num":v},"id":{"Text":key}}`), so a cursor from
+ *   the native core keeps working on the worker and back;
+ * - a page size of 0 is 50, more than 200 is 200;
+ * - errors carry v3's codes: `invalid_cursor` (same messages, except the text of a JSON parse failure) and
+ *   `invalid_request` for a query v3 would not deserialize.
+ */
+
+export type InboxKind = "customer" | "unknown" | "group";
+export type InboxChannelId = "zalo" | "whatsapp" | "messenger" | "email";
+export type InboxSort = "recent" | "unread" | "title";
+
+/** The fields of a v3 `InboxItem` that paging reads; the rest pass through untouched. */
+export interface InboxRow {
+  key: string;
+  kind: InboxKind;
+  title: string;
+  lastMessagePreview?: string | null;
+  lastMessageAt?: string | null;
+  unreadCount: number;
+  channels: { channel: string; [field: string]: unknown }[];
+  [field: string]: unknown;
+}
+
+export interface InboxPageQuery {
+  search?: string;
+  kind?: InboxKind;
+  channel?: InboxChannelId;
+  unreadOnly: boolean;
+  sort: InboxSort;
+  reverse: boolean;
+}
+
+export interface InboxPage<T extends InboxRow = InboxRow> {
+  items: T[];
+  total: number;
+  nextCursor: string | null;
+}
+
+export const INBOX_DEFAULT_PAGE = 50;
+export const INBOX_MAX_PAGE = 200;
+
+const KINDS: readonly string[] = ["customer", "unknown", "group"];
+const CHANNELS: readonly string[] = ["zalo", "whatsapp", "messenger", "email"];
+const SORTS: readonly string[] = ["recent", "unread", "title"];
+
+/** Characters Rust's `str::trim` removes (Unicode `White_Space`); JS `trim` differs on U+0085 and U+FEFF. */
+const RUST_WS = "\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000";
+const TRIM = new RegExp(`^[${RUST_WS}]+|[${RUST_WS}]+$`, "gu");
+
+export function rustTrim(s: string): string {
+  return s.replace(TRIM, "");
+}
+
+function pageError(code: "invalid_cursor" | "invalid_request", message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+/** Rust `String` order: by code point. JS `<` orders by UTF-16 unit, which differs past U+FFFF. */
+export function compareText(a: string, b: string): number {
+  if (a === b) return 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i += 1) {
+    const x = a.codePointAt(i) ?? 0;
+    const y = b.codePointAt(i) ?? 0;
+    if (x !== y) return x < y ? -1 : 1;
+    if (x > 0xffff) i += 1;
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+}
+
+function optEnum<T extends string>(o: Record<string, unknown>, field: string, allowed: readonly string[]): T | undefined {
+  const v = o[field];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || !allowed.includes(v)) {
+    throw pageError("invalid_request", `${field}: unknown variant \`${String(v)}\`, expected one of ${allowed.map((a) => `\`${a}\``).join(", ")}`);
+  }
+  return v as T;
+}
+
+function bool(o: Record<string, unknown>, field: string): boolean {
+  const v = o[field];
+  if (v === undefined) return false;
+  if (typeof v !== "boolean") throw pageError("invalid_request", `${field}: expected a boolean`);
+  return v;
+}
+
+/** The query as v3 deserializes it (`#[serde(default)]`, camelCase, unknown fields ignored); throws `invalid_request`. */
+export function parseInboxQuery(raw: unknown): InboxPageQuery {
+  if (raw === undefined || raw === null) return { unreadOnly: false, sort: "recent", reverse: false };
+  if (typeof raw !== "object" || Array.isArray(raw)) throw pageError("invalid_request", "query: expected an object");
+  const o = raw as Record<string, unknown>;
+  const search = o.search;
+  if (search !== undefined && search !== null && typeof search !== "string") throw pageError("invalid_request", "search: expected a string");
+  return {
+    search: typeof search === "string" ? search : undefined,
+    kind: optEnum<InboxKind>(o, "kind", KINDS),
+    channel: optEnum<InboxChannelId>(o, "channel", CHANNELS),
+    unreadOnly: bool(o, "unreadOnly"),
+    sort: optEnum<InboxSort>(o, "sort", SORTS) ?? "recent",
+    reverse: bool(o, "reverse"),
+  };
+}
+
+/** v3 `page_size` over the native `limit` conversion: a positive finite number truncated, else 0; 0 → 50; at most 200. */
+export function inboxPageSize(limit: unknown): number {
+  const n = typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? Math.min(Math.trunc(limit), 0xffffffff) : 0;
+  return n === 0 ? INBOX_DEFAULT_PAGE : Math.min(n, INBOX_MAX_PAGE);
+}
+
+type KeyValue = { Int: number } | { Num: number } | { Text: string };
+
+function descending(q: InboxPageQuery): boolean {
+  return (q.sort !== "title") !== q.reverse;
+}
+
+function tagOf(q: InboxPageQuery): string {
+  return `inbox:${q.sort}:${descending(q) ? "desc" : "asc"}`;
+}
+
+function matches(q: InboxPageQuery, item: InboxRow): boolean {
+  if (q.kind !== undefined && q.kind !== item.kind) return false;
+  if (q.unreadOnly && item.unreadCount === 0) return false;
+  if (q.channel !== undefined && !item.channels.some((b) => b.channel === q.channel)) return false;
+  const text = q.search === undefined ? "" : rustTrim(q.search);
+  if (text === "") return true;
+  const needle = text.toLowerCase();
+  if (item.title.toLowerCase().includes(needle)) return true;
+  return typeof item.lastMessagePreview === "string" && item.lastMessagePreview.toLowerCase().includes(needle);
+}
+
+function sortKey(item: InboxRow, sort: InboxSort): KeyValue {
+  if (sort === "recent") return { Text: item.lastMessageAt ?? "" };
+  if (sort === "unread") return { Int: item.unreadCount };
+  return { Text: item.title.toLowerCase() };
+}
+
+function rank(k: KeyValue): number {
+  return "Int" in k ? 0 : "Num" in k ? 1 : 2;
+}
+
+/** v3 `compare_key`: same kinds compare by value; mixed kinds (a foreign cursor) order Int < Num < Text. */
+function compareKey(a: KeyValue, b: KeyValue): number {
+  if ("Text" in a && "Text" in b) return compareText(a.Text, b.Text);
+  if ("Int" in a && "Int" in b) return a.Int === b.Int ? 0 : a.Int < b.Int ? -1 : 1;
+  if ("Num" in a && "Num" in b) return totalCmp(a.Num, b.Num);
+  return rank(a) - rank(b);
+}
+
+/** Rust `f64::total_cmp` for the values a JSON cursor can hold (no NaN, no infinities). */
+function totalCmp(a: number, b: number): number {
+  if (a === b) return Object.is(a, b) ? 0 : Object.is(a, -0) ? -1 : 1;
+  return a < b ? -1 : 1;
+}
+
+function compare(a: [KeyValue, string], b: [KeyValue, string], desc: boolean): number {
+  const c = compareKey(a[0], b[0]) || compareText(a[1], b[1]);
+  return desc ? -c : c;
+}
+
+function keyValue(v: unknown): KeyValue | null {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return null;
+  const fields = Object.keys(v);
+  if (fields.length !== 1) return null;
+  const x = (v as Record<string, unknown>)[fields[0]];
+  if (fields[0] === "Text" && typeof x === "string") return { Text: x };
+  if (fields[0] === "Int" && typeof x === "number" && Number.isInteger(x)) return { Int: x };
+  if (fields[0] === "Num" && typeof x === "number") return { Num: x };
+  return null;
+}
+
+/** v3 `Cursor::decode` plus the inbox's own check that the row key is text. */
+function decodeCursor(raw: string, tag: string): { key: KeyValue; id: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw pageError("invalid_cursor", e instanceof Error ? e.message : "not JSON");
+  }
+  const o = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  const key = o === null ? null : keyValue(o.key);
+  const id = o === null ? null : keyValue(o.id);
+  if (o === null || typeof o.tag !== "string" || key === null || id === null) {
+    throw pageError("invalid_cursor", "expected `{tag, key, id}`");
+  }
+  if (o.tag !== tag) throw pageError("invalid_cursor", `made for \`${o.tag}\`, used with \`${tag}\``);
+  if (!("Text" in id)) throw pageError("invalid_cursor", "row key is not text");
+  return { key, id: id.Text };
+}
+
+/** The cursor JSON v3 writes (serde field order: tag, key, id). */
+function encodeCursor(tag: string, key: KeyValue, id: string): string {
+  return JSON.stringify({ tag, key, id: { Text: id } });
+}
+
+/** One page of `items` matching `query`, after `cursor`: v3 `page_inbox`. */
+export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxPageQuery, cursor: string | null | undefined, limit: unknown): InboxPage<T> {
+  const size = inboxPageSize(limit);
+  const tag = tagOf(query);
+  const desc = descending(query);
+  const after = cursor === undefined || cursor === null ? null : decodeCursor(cursor, tag);
+  const rows = items.filter((item) => matches(query, item)).map((item) => [sortKey(item, query.sort), item] as const);
+  const total = rows.length;
+  rows.sort((a, b) => compare([a[0], a[1].key], [b[0], b[1].key], desc));
+  const rest = after === null ? rows : rows.filter(([k, item]) => compare([k, item.key], [after.key, after.id], desc) > 0);
+  const page = rest.slice(0, size);
+  const hasMore = rest.length > size;
+  const last = page[page.length - 1];
+  return {
+    items: page.map(([, item]) => item),
+    total,
+    nextCursor: hasMore && last !== undefined ? encodeCursor(tag, last[0], last[1].key) : null,
+  };
+}

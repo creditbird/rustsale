@@ -106,6 +106,8 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `campaigns.outreachTemplates`, `campaigns.whatsappCampaign`, `campaigns.whatsappCampaigns`, `campaigns.whatsappCampaignRecipients`, `campaigns.unifiedCampaigns`, `campaigns.unifiedCampaignSteps`, `campaigns.unifiedCampaignSaveImpact`, `campaigns.unifiedCampaignAnalytics` | `read` | `crm` entry | `{h, limit?, offset?}`; outreach templates by `id`. `whatsappCampaign` is `{h, id}`; `whatsappCampaigns` is newest first; `whatsappCampaignRecipients` is `{h, campaign_id, limit?, offset?}` (default 100, at most 1000). `unifiedCampaigns` is newest first (`{h, limit?, offset?}`); `unifiedCampaignSteps` is `{h, campaign_id}`, live steps in `step_order` then `id`, an unknown campaign is `Campaign N not found`. `unifiedCampaignAnalytics` is `{h, campaign_id}` and answers the v3 `CampaignAnalytics` record (counts per status, `response_rate` and `conversion_rate` in percent, `step_breakdown` with the live steps then the retired ones that still have executions); unknown campaign: `Campaign N not found`. `unifiedCampaignSaveImpact` is `{h, campaign_id, steps:[{id?, ..}]}`: the live steps the submitted list leaves out that still have `PENDING` customers, `[{step_id, step_order, channel, pending_leads}]` in step order; v3 plan errors `Invalid step id N: it is not a step of campaign C` / `Invalid steps: step id N appears twice`. |
 | `campaigns.createOutreachTemplate`, `campaigns.updateOutreachTemplate`, `campaigns.deleteOutreachTemplate`, `campaigns.createWhatsappCampaign`, `campaigns.pauseWhatsappCampaign`, `campaigns.resumeWhatsappCampaign`, `campaigns.cancelWhatsappCampaign`, `campaigns.startUnifiedCampaign`, `campaigns.pauseUnifiedCampaign`, `campaigns.deleteUnifiedCampaign`, `campaigns.enrollLeadsIntoCampaign`, `campaigns.saveUnifiedCampaign` | `effect` | `crm` entry | `{h, name, content, image_url?}` (update adds `id`; delete is `{h, id}`); `BEGIN IMMEDIATE`; missing id: `outreach template N not found`. The WhatsApp state ops take `{h, id}`; `createWhatsappCampaign` takes `{h, name, template_id?, assigned_account_ids:[id], rate_limit_min_delay_secs?, rate_limit_max_delay_secs?, burst_limit_per_batch?, burst_pause_secs?, quiet_hours_enabled?, quiet_hours_start?, quiet_hours_end?, timezone?}` and answers the new id (a `draft`; v3 defaults 8 / 20 s, 25 per burst, 60 s pause, quiet hours on 22:00-07:30 `Asia/Ho_Chi_Minh`). `startUnifiedCampaign` / `pauseUnifiedCampaign` are `{h, id}` and set status `ACTIVE` / `PAUSED` (missing: `Campaign N not found`); `enrollLeadsIntoCampaign` is `{h, campaign_id, lead_ids:[int]}` and answers the number enrolled (all-or-nothing in one transaction; no live step: `Campaign N has no steps defined. Cannot enroll leads.`). `deleteUnifiedCampaign` is `{h, id}`, its steps and executions cascade (missing: `campaign N not found`). `saveUnifiedCampaign` is `{h, campaign:{id?, name, description?, channel_type, status, audience_filter_json?, schedule_config_json?}, steps:[{id?, step_order, channel, delay_minutes, condition_type, template_content, ai_prompt_override?, template_id?}], confirm_remove_pending?}` and answers the campaign id: one `BEGIN IMMEDIATE` transaction that inserts the campaign (a positive `id` updates it instead; step ids of a new campaign are ignored), cancels the `PENDING` sends of the steps the list leaves out (`Step removed while editing the campaign`), retires the removed steps that have executions and deletes the others, then updates or inserts the submitted steps. Edit errors are the `unifiedCampaignSaveImpact` ones plus `Campaign N not found` and `Confirmation required: removing step(s) with pending leads (step O (id I): N pending lead(s), ...); set confirm_remove_pending=true to proceed`; any error rolls everything back. |
 | conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page over the 1 MB reply cap is `-102` (#261) |
+| inbox rows (#173): `conversations.inboxPage` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §12 | as in `rul-core-db.md` §12; a slice over the 1 MB reply cap is `-102`, the host halves it |
 | conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
 
 Notes on the table:
@@ -225,3 +227,35 @@ throughput gain at 4–16 in flight with a pool, against a single worker
 opens the database `rw` and takes every write, plus N readers that open it `ro` and take reads
 (least busy first). Database handles are per process, so the pool maps a logical handle to each
 worker's own and reopens it after a restart. Tests: `rul-core/worker/client-tests/`.
+
+### One SQLite library per process (#258)
+
+A process must never open the same database file through two SQLite copies, for example the
+bundled `rusqlite` of `rustsale-core` and the system `libsqlite3` that the Rul `db` module loads.
+POSIX advisory locks belong to the process, and each copy keeps its own lock and inode tables. When one
+copy closes its connection, it drops locks the other copy still relies on. It can then checkpoint
+and delete the `-wal` / `-shm` files the other copy still has open, so writes are lost or show up
+stale (sqlite.org/howtocorrupt.html §2.2.1). Across processes this does not happen: the pool's
+workers and the app process use ordinary WAL locking.
+
+Where each SQLite copy runs (audit of `v4/main` 366a522, 12/12/2026):
+
+- **Worker processes** (`rustsale-rul-worker`) load the Rul `db` module, which uses the system
+  `libsqlite3`. They do not link `rusqlite`.
+- **The app process** (`native/`) uses `rustsale-core` (bundled `rusqlite`). It loads
+  `librustsale_core` through `abi_bridge::CoreLib` only for the stateless exports (`rustsale_conv_*`,
+  `rustsale_core_abi_version`, probes). `abi_bridge::db` (`DbLib`, `DbPool`, `rustsale_db_exec` /
+  `rustsale_crm_exec`) is not referenced from `native/src`.
+- **Tests and the parity harness** do mix both copies in one process. They close the Rul handle
+  before they touch the file with `rusqlite` and open it again afterwards (`outside()` in
+  `rul-core/conversations/tests/db_*.rs`, `exec_batch` in `rul-core/tests/parity/src/rul_backend.rs`).
+  New tests must do the same, or do the `rusqlite` side in a child process
+  (`tests/db_commit_visibility.rs`, `tests/db_links.rs`).
+
+Calling `DbLib` / `DbPool` from the app process would break this rule. That needs this section
+to be revised first, and the app's own `rusqlite` connections would have to move to the worker.
+
+`tests/db_commit_visibility.rs` checks that every write op has committed when it returns. It
+runs the module with its connection open, then after each write a separate process reads the
+rows and takes `BEGIN IMMEDIATE` with a zero busy timeout (this fails if a transaction is
+still open). After the handle closes, a fresh connection is checked again.
