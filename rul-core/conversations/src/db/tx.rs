@@ -96,6 +96,20 @@ pub(super) fn tx_int(f: &mut Fb<'_>, d: &Db, db: V, sql: &str, args: &[Arg]) -> 
     Ok(v)
 }
 
+/// Runs a `SELECT` of one text value inside the transaction and writes that text raw to the
+/// reply (the statement builds the whole JSON reply itself).
+pub(super) fn tx_emit(f: &mut Fb<'_>, d: &Db, db: V, sql: &str, args: &[Arg]) -> R<()> {
+    let st = tx_prep(f, d, db, sql, args)?;
+    let rc = f.ffi_call(d.f_step, &[st])?;
+    let bad = f.nek(rc, SQLITE_ROW);
+    f.if_(bad, |f| abort(f, d, db, Some(st)))?;
+    let z = f.c(0);
+    let s = f.call(d.c_text, &[st, z])?;
+    f.call(d.rt.os, &[s])?;
+    f.ffi_call(d.f_fin, &[st])?;
+    Ok(())
+}
+
 /// Runs a write statement inside the transaction; returns the number of rows it changed.
 pub(super) fn tx_exec(f: &mut Fb<'_>, d: &Db, db: V, sql: &str, args: &[Arg]) -> R<V> {
     let st = tx_prep(f, d, db, sql, args)?;

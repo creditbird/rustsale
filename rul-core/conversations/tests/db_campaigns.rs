@@ -606,6 +606,13 @@ fn unified_campaign_wrong_typed_requests_are_rejected() -> Res<()> {
         json!({"op":"campaigns.unifiedCampaignSaveImpact","campaign_id":1,"steps":[{"id":"7"}]}),
         json!({"op":"campaigns.unifiedCampaignAnalytics"}),
         json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":"1"}),
+        json!({"op":"campaigns.saveUnifiedCampaign","steps":[]}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":5,"steps":[]}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":{"status":"DRAFT","channel_type":"x"},"steps":[]}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":{"name":"A","status":"DRAFT","channel_type":"x"}}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":{"name":"A","status":"DRAFT","channel_type":"x"},"steps":[{"channel":"z"}]}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":{"name":"A","status":"DRAFT","channel_type":"x","id":"3"},"steps":[]}),
+        json!({"op":"campaigns.saveUnifiedCampaign","campaign":{"name":"A","status":"DRAFT","channel_type":"x"},"steps":[],"confirm_remove_pending":"yes"}),
     ] {
         assert!(
             matches!(
@@ -845,5 +852,248 @@ fn analytics_counts_executions_by_status_and_step() -> Res<()> {
     assert_eq!(z.get("step_breakdown"), Some(&json!([])));
     let r = e.call(json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":9999}))?;
     assert_eq!(err_of(&r), "Campaign 9999 not found");
+    Ok(())
+}
+
+/// A step of a save request (`id` is `null` for a new one).
+fn step_json(id: Value, order: i64, text: &str) -> Value {
+    json!({
+        "id": id, "step_order": order, "channel": "zalo", "delay_minutes": 30,
+        "condition_type": "ALWAYS", "template_content": text,
+        "ai_prompt_override": null, "template_id": null
+    })
+}
+
+/// The campaign of a save request.
+fn campaign_json(id: Value, name: &str, status: &str) -> Value {
+    json!({
+        "id": id, "name": name, "description": null, "channel_type": "omnichannel",
+        "status": status, "audience_filter_json": null, "schedule_config_json": null
+    })
+}
+
+/// Ids of the live steps of `cid`, in order.
+fn live_step_ids(e: &Env, cid: i64) -> Res<Vec<i64>> {
+    let rows = e.rows(
+        "campaigns.unifiedCampaignSteps",
+        json!({"campaign_id": cid}),
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+        .collect())
+}
+
+/// One text value from a second connection.
+fn text_of(e: &Env, sql: &str) -> Res<String> {
+    e.outside(|c| Ok(c.query_row(sql, [], |r| r.get::<_, String>(0))?))
+}
+
+#[test]
+fn save_creates_a_draft_campaign_with_its_steps() -> Res<()> {
+    let e = env("uni-save-new")?;
+    let r = e.call(json!({
+        "op": "campaigns.saveUnifiedCampaign",
+        "campaign": campaign_json(Value::Null, "Moi", "DRAFT"),
+        // Step ids of a new campaign are ignored (they would belong to another campaign).
+        "steps": [step_json(json!(777), 2, "hai"), step_json(Value::Null, 1, "mot")],
+    }))?;
+    let cid = r.get("ok").and_then(Value::as_i64).ok_or("no id")?;
+    assert!(cid > 0);
+    assert_eq!(
+        text_of(&e, &format!("SELECT name FROM campaigns WHERE id = {cid}"))?,
+        "Moi"
+    );
+    assert_eq!(
+        text_of(
+            &e,
+            &format!("SELECT status FROM campaigns WHERE id = {cid}")
+        )?,
+        "DRAFT"
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT created_at = updated_at AND created_at LIKE '____-__-__T__:__:__Z' \
+             FROM campaigns WHERE id = {cid}"
+        ))?,
+        1
+    );
+    let rows = e.rows(
+        "campaigns.unifiedCampaignSteps",
+        json!({"campaign_id": cid}),
+    )?;
+    let texts: Vec<&str> = rows
+        .iter()
+        .filter_map(|s| s.get("template_content").and_then(Value::as_str))
+        .collect();
+    assert_eq!(texts, ["mot", "hai"]);
+    assert_eq!(
+        e.scalar("SELECT COUNT(*) FROM campaign_steps WHERE id = 777")?,
+        0
+    );
+    // A campaign without steps saves too.
+    let none = e.make(
+        "campaigns.saveUnifiedCampaign",
+        json!({"campaign": campaign_json(Value::Null, "Trong", "DRAFT"), "steps": []}),
+    )?;
+    assert!(none > cid);
+    Ok(())
+}
+
+#[test]
+fn save_edit_updates_keeps_retires_and_deletes_steps() -> Res<()> {
+    let e = env("uni-save-edit")?;
+    let c = seed_unified(&e, "Cu", "ACTIVE")?;
+    let s1 = seed_step(&e, c, 1, "zalo", false)?;
+    let s2 = seed_step(&e, c, 2, "zalo", false)?;
+    let s3 = seed_step(&e, c, 3, "zalo", false)?;
+    let s4 = seed_step(&e, c, 4, "zalo", false)?;
+    seed_exec(&e, c, s2, 1, "PENDING")?;
+    seed_exec(&e, c, s2, 2, "SENT")?;
+    seed_exec(&e, c, s3, 3, "SENT")?;
+    let save = |confirm: Option<bool>| {
+        let mut req = json!({
+            "op": "campaigns.saveUnifiedCampaign",
+            "campaign": campaign_json(json!(c), "Moi", "PAUSED"),
+            "steps": [step_json(json!(s1), 1, "sua"), step_json(Value::Null, 2, "them")],
+        });
+        if let (Some(o), Some(v)) = (req.as_object_mut(), confirm) {
+            o.insert("confirm_remove_pending".into(), json!(v));
+        }
+        e.call(req)
+    };
+    // s2 still has a customer waiting: nothing changes without the confirmation.
+    let want = format!(
+        "Confirmation required: removing step(s) with pending leads \
+         (step 2 (id {s2}): 1 pending lead(s)); set confirm_remove_pending=true to proceed"
+    );
+    assert_eq!(err_of(&save(None)?), want);
+    assert_eq!(err_of(&save(Some(false))?), want);
+    assert_eq!(
+        text_of(&e, &format!("SELECT name FROM campaigns WHERE id = {c}"))?,
+        "Cu"
+    );
+    assert_eq!(live_step_ids(&e, c)?, [s1, s2, s3, s4]);
+    assert_eq!(
+        e.scalar("SELECT COUNT(*) FROM campaign_executions WHERE status = 'PENDING'")?,
+        1
+    );
+    // Confirmed: the id comes back, s1 is edited in place, the removed steps go away.
+    assert_eq!(save(Some(true))?, json!({"ok": c}));
+    assert_eq!(
+        text_of(
+            &e,
+            &format!(
+                "SELECT name || '/' || status || '/' || channel_type FROM campaigns WHERE id = {c}"
+            )
+        )?,
+        "Moi/PAUSED/omnichannel"
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT created_at = '2026-01-01T00:00:00Z' AND updated_at <> created_at \
+             FROM campaigns WHERE id = {c}"
+        ))?,
+        1
+    );
+    let live = live_step_ids(&e, c)?;
+    assert_eq!(live.len(), 2);
+    assert_eq!(live.first(), Some(&s1));
+    assert_eq!(
+        text_of(&e, &format!("SELECT template_content || '/' || delay_minutes FROM campaign_steps WHERE id = {s1}"))?,
+        "sua/30"
+    );
+    // s2 and s3 have executions: retired, not deleted. s4 had none: deleted.
+    for gone in [s2, s3] {
+        assert_eq!(
+            e.scalar(&format!(
+                "SELECT retired_at IS NOT NULL FROM campaign_steps WHERE id = {gone}"
+            ))?,
+            1
+        );
+    }
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT COUNT(*) FROM campaign_steps WHERE id = {s4}"
+        ))?,
+        0
+    );
+    // The waiting customer is cancelled with the v3 note; the sent ones stay as they were.
+    assert_eq!(
+        text_of(
+            &e,
+            &format!("SELECT status || '/' || error_message FROM campaign_executions WHERE step_id = {s2} AND lead_id = 1")
+        )?,
+        "CANCELLED/Step removed while editing the campaign"
+    );
+    assert_eq!(
+        e.scalar("SELECT COUNT(*) FROM campaign_executions WHERE status = 'SENT'")?,
+        2
+    );
+    // Saving the same steps again changes nothing but the campaign row.
+    let again = json!({
+        "op": "campaigns.saveUnifiedCampaign",
+        "campaign": campaign_json(json!(c), "Moi", "PAUSED"),
+        "steps": live.iter().enumerate().map(|(i, id)| step_json(json!(id), i64::try_from(i).unwrap_or(0) + 1, "x")).collect::<Vec<_>>(),
+    });
+    assert_eq!(e.call(again)?, json!({"ok": c}));
+    assert_eq!(live_step_ids(&e, c)?, live);
+    Ok(())
+}
+
+#[test]
+fn save_edit_plan_errors_and_failures_leave_everything_as_it_was() -> Res<()> {
+    let e = env("uni-save-errors")?;
+    let c = seed_unified(&e, "Cu", "DRAFT")?;
+    let other = seed_unified(&e, "Khac", "DRAFT")?;
+    let s1 = seed_step(&e, c, 1, "zalo", false)?;
+    let foreign = seed_step(&e, other, 1, "zalo", false)?;
+    let save = |cid: i64, steps: Vec<Value>| {
+        e.call(json!({
+            "op": "campaigns.saveUnifiedCampaign",
+            "campaign": campaign_json(json!(cid), "Moi", "ACTIVE"),
+            "steps": steps,
+        }))
+    };
+    assert_eq!(err_of(&save(9999, vec![])?), "Campaign 9999 not found");
+    assert_eq!(
+        err_of(&save(c, vec![step_json(json!(foreign), 1, "x")])?),
+        format!("Invalid step id {foreign}: it is not a step of campaign {c}")
+    );
+    assert_eq!(
+        err_of(&save(
+            c,
+            vec![step_json(json!(s1), 1, "x"), step_json(json!(s1), 2, "y")]
+        )?),
+        format!("Invalid steps: step id {s1} appears twice")
+    );
+    // A step that points at a template that does not exist fails the whole save.
+    let mut bad = step_json(Value::Null, 2, "y");
+    if let Some(o) = bad.as_object_mut() {
+        o.insert("template_id".into(), json!(987_654));
+    }
+    let failed = match e.raw(json!({
+        "op": "campaigns.saveUnifiedCampaign",
+        "campaign": campaign_json(json!(c), "Moi", "ACTIVE"),
+        "steps": [step_json(json!(s1), 1, "sua"), bad],
+    }))? {
+        Call::Ok(b) => serde_json::from_slice::<Value>(&b)?.get("err").is_some(),
+        _ => true,
+    };
+    assert!(failed);
+    assert_eq!(
+        text_of(&e, &format!("SELECT name FROM campaigns WHERE id = {c}"))?,
+        "Cu"
+    );
+    assert_eq!(
+        text_of(
+            &e,
+            &format!("SELECT template_content FROM campaign_steps WHERE id = {s1}")
+        )?,
+        "noi dung 1"
+    );
+    assert_eq!(live_step_ids(&e, c)?, [s1]);
+    // The other campaign was never touched.
+    assert_eq!(live_step_ids(&e, other)?, [foreign]);
     Ok(())
 }

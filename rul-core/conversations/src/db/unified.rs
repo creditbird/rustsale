@@ -3,11 +3,13 @@
 //! (`rustsale-core` `campaign/commands.rs`: `Campaign <id> not found`). Timestamps are written
 //! as v3 does (`strftime('%Y-%m-%dT%H:%M:%SZ')`).
 
-use super::crm::{bi, bt, id_array, not_found, prep_with, req_arr, stream_rows};
+use super::crm::{bi, bt, id_array, not_found, opt_nat, opt_str, prep_with, req_arr, stream_rows};
 use super::templates::{declare, define_by_id, define_list, sql_paged, NOW};
-use super::tx::{begin, bind_all, commit, rollback, tx_exec, tx_int, Arg};
+use super::tx::{
+    begin, bind_all, commit, opt_signed, opt_tri, rollback, tx_emit, tx_exec, tx_int, Arg,
+};
 use super::*;
-use crate::rt::for_each;
+use crate::rt::{arg, for_each};
 
 const CAMPAIGN_OBJ: &str = "json_object('id',id,'name',name,'description',description,\
     'channel_type',channel_type,'status',status,'audience_filter_json',audience_filter_json,\
@@ -35,6 +37,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     define_simple(m, d, &mut ops)?;
     define_enroll_impact(m, d, &mut ops)?;
     define_analytics(m, d, &mut ops)?;
+    define_save(m, d, &mut ops)?;
     Ok(ops)
 }
 
@@ -180,16 +183,37 @@ fn sql_bad_step(column: &str) -> String {
 }
 
 /// The live steps `?2` leaves out that still have customers waiting (`PENDING`), with how many
-/// distinct customers, in step order (v3 `get_unified_campaign_save_impact_internal`).
-fn sql_impact() -> String {
-    "SELECT json_object('step_id',id,'step_order',step_order,'channel',channel,\
-     'pending_leads',pending) FROM (SELECT s.id AS id, s.step_order AS step_order, \
+/// distinct customers: the `FROM` of the impact queries (columns `id`, `step_order`, `channel`,
+/// `pending`).
+const IMPACT_FROM: &str = "FROM (SELECT s.id AS id, s.step_order AS step_order, \
      s.channel AS channel, (SELECT COUNT(DISTINCT lead_id) FROM campaign_executions \
      WHERE step_id = s.id AND status = 'PENDING') AS pending FROM campaign_steps s \
      WHERE s.campaign_id = ?1 AND s.retired_at IS NULL \
-     AND s.id NOT IN (SELECT value FROM json_each(?2))) WHERE pending > 0 \
-     ORDER BY step_order ASC, id ASC"
-        .to_string()
+     AND s.id NOT IN (SELECT value FROM json_each(?2))) WHERE pending > 0";
+
+/// The removed steps with pending customers, in step order (v3
+/// `get_unified_campaign_save_impact_internal`).
+fn sql_impact() -> String {
+    format!(
+        "SELECT json_object('step_id',id,'step_order',step_order,'channel',channel,\
+         'pending_leads',pending) {IMPACT_FROM} ORDER BY step_order ASC, id ASC"
+    )
+}
+
+/// How many removed steps still have customers waiting.
+fn sql_impact_count() -> String {
+    format!("SELECT COUNT(*) {IMPACT_FROM}")
+}
+
+/// The whole `{"err":"Confirmation required: ..."}` reply of a save that removes steps with
+/// pending customers (v3 `save_unified_campaign_internal`).
+fn sql_confirm_reply() -> String {
+    format!(
+        "SELECT '{{\"err\":\"Confirmation required: removing step(s) with pending leads (' || \
+         group_concat('step ' || step_order || ' (id ' || id || '): ' || pending || \
+         ' pending lead(s)', ', ') || '); set confirm_remove_pending=true to proceed\"}}' \
+         FROM (SELECT id, step_order, pending {IMPACT_FROM} ORDER BY step_order ASC, id ASC)"
+    )
 }
 
 /// `[id, ...]` of the submitted steps that carry a positive `id` (the others are new). Every
@@ -503,6 +527,321 @@ fn define_analytics(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) 
         })?;
         f.call(d.e_db, &[db])?;
         f.ffi_call(d.f_fin, &[stmt])?;
+        Ok(f.c(0))
+    })
+}
+
+// ---- save -----------------------------------------------------------------------------------
+
+const SQL_CAMPAIGN_UPDATE: &str = "UPDATE campaigns SET name = ?1, description = ?2, \
+     channel_type = ?3, status = ?4, audience_filter_json = ?5, schedule_config_json = ?6, \
+     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?7";
+
+const SQL_CAMPAIGN_INSERT: &str =
+    "INSERT INTO campaigns (name, description, channel_type, status, \
+     audience_filter_json, schedule_config_json, created_at, updated_at) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%SZ','now'), \
+     strftime('%Y-%m-%dT%H:%M:%SZ','now'))";
+
+const SQL_STEP_UPDATE: &str = "UPDATE campaign_steps SET step_order = ?1, channel = ?2, \
+     delay_minutes = ?3, condition_type = ?4, template_content = ?5, ai_prompt_override = ?6, \
+     template_id = ?7 WHERE id = ?9 AND campaign_id = ?8";
+
+const SQL_STEP_INSERT: &str = "INSERT INTO campaign_steps (campaign_id, step_order, channel, \
+     delay_minutes, condition_type, template_content, ai_prompt_override, created_at, template_id) \
+     VALUES (?8, ?1, ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?7)";
+
+/// Live steps of campaign `?1` that the submitted ids `?2` leave out.
+const REMOVED: &str = "campaign_id = ?1 AND retired_at IS NULL \
+     AND id NOT IN (SELECT value FROM json_each(?2))";
+
+/// The pending sends of the removed steps are cancelled (v3 text and status).
+fn sql_cancel_removed() -> String {
+    format!(
+        "UPDATE campaign_executions SET status = 'CANCELLED', \
+         error_message = 'Step removed while editing the campaign', \
+         executed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE status = 'PENDING' \
+         AND step_id IN (SELECT id FROM campaign_steps WHERE {REMOVED})"
+    )
+}
+
+/// A removed step that has any execution is kept, retired (history stays readable).
+fn sql_retire_removed() -> String {
+    format!(
+        "UPDATE campaign_steps SET retired_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') \
+         WHERE {REMOVED} AND EXISTS (SELECT 1 FROM campaign_executions \
+         WHERE step_id = campaign_steps.id)"
+    )
+}
+
+/// The other removed steps (no execution at all) are deleted; the retired ones no longer match.
+fn sql_delete_removed() -> String {
+    format!("DELETE FROM campaign_steps WHERE {REMOVED}")
+}
+
+/// The six campaign columns of a save request, bound as `?1..?6`.
+fn campaign_args(f: &mut Fb<'_>, rt: &Rt, c: V) -> R<[Arg; 6]> {
+    let name = req_s(f, rt, c, "name")?;
+    let description = opt_str(f, rt, c, "description")?;
+    let channel_type = req_s(f, rt, c, "channel_type")?;
+    let status = req_s(f, rt, c, "status")?;
+    let audience = opt_str(f, rt, c, "audience_filter_json")?;
+    let schedule = opt_str(f, rt, c, "schedule_config_json")?;
+    Ok([
+        Arg::Text(name),
+        Arg::TextOpt(description),
+        Arg::Text(channel_type),
+        Arg::Text(status),
+        Arg::TextOpt(audience),
+        Arg::TextOpt(schedule),
+    ])
+}
+
+/// The seven step columns of a save request, bound as `?1..?7`.
+fn step_args(f: &mut Fb<'_>, rt: &Rt, e: V) -> R<[Arg; 7]> {
+    let order = req_i(f, rt, e, "step_order")?;
+    let channel = req_s(f, rt, e, "channel")?;
+    let delay = req_i(f, rt, e, "delay_minutes")?;
+    let condition = req_s(f, rt, e, "condition_type")?;
+    let content = req_s(f, rt, e, "template_content")?;
+    let ai = opt_str(f, rt, e, "ai_prompt_override")?;
+    let template = opt_nat(f, rt, e, "template_id")?;
+    Ok([
+        Arg::Int(order),
+        Arg::Text(channel),
+        Arg::Int(delay),
+        Arg::Text(condition),
+        Arg::Text(content),
+        Arg::TextOpt(ai),
+        Arg::IntOpt(template),
+    ])
+}
+
+/// `ret_if` of a helper answer: `0` means the helper already wrote the reply.
+fn end_if_zero(f: &mut Fb<'_>, v: V) -> R<()> {
+    let dead = f.eqk(v, 0);
+    f.ret_if(dead, 0)
+}
+
+fn define_save(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<()> {
+    let valid = m.declare(
+        "save_valid",
+        0,
+        "() -> 0; checks the types of a unified campaign save",
+    );
+    let plan = m.declare(
+        "save_plan",
+        4,
+        "(db, campaign, ids, confirm) -> 1 | 0; step checks and the removal confirmation",
+    );
+    let camp = m.declare(
+        "save_campaign",
+        3,
+        "(db, campaign obj, id) -> campaign id | 0",
+    );
+    let retire = m.declare("save_retire", 3, "(db, campaign, ids) -> 1 | 0");
+    let steps = m.declare("save_steps", 4, "(db, campaign, steps, editing) -> 1 | 0");
+    define_save_valid(m, d, valid)?;
+    define_save_plan(m, d, plan)?;
+    define_save_campaign(m, d, camp)?;
+    define_save_retire(m, d, retire)?;
+    define_save_steps(m, d, steps)?;
+    let o = declare(
+        m,
+        ops,
+        "campaigns.saveUnifiedCampaign",
+        "{h,campaign:{id?,name,description?,channel_type,status,audience_filter_json?,schedule_config_json?},\
+         steps:[{id?,step_order,channel,delay_minutes,condition_type,template_content,\
+         ai_prompt_override?,template_id?}],confirm_remove_pending?} -> {ok:campaign_id} | {err:..}",
+    );
+    define_save_op(m, d, o, [plan, camp, retire, steps], valid)
+}
+
+/// Every type check of a save, before the transaction opens: a bad request is `-100` and nothing
+/// is written.
+fn define_save_valid(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let rt = d.rt;
+    m.define(fid, |f| {
+        let z = f.c(0);
+        let c = key(f, &rt, z, "campaign")?;
+        let has = f.gek(c, 0);
+        require(f, &rt, has)?;
+        let k = kind(f, &rt, c)?;
+        let is_obj = f.eqk(k, 7);
+        require(f, &rt, is_obj)?;
+        campaign_args(f, &rt, c)?;
+        opt_signed(f, &rt, c, "id")?;
+        opt_tri(f, &rt, z, "confirm_remove_pending")?;
+        let arr = req_arr(f, &rt, z, "steps")?;
+        bail_on_err(f)?;
+        for_each(f, &rt, arr, |f, _i, e| {
+            step_args(f, &rt, e)?;
+            Ok(())
+        })?;
+        Ok(f.c(0))
+    })
+}
+
+/// The edit checks inside the transaction (campaign exists, step ids valid) and the v3 refusal
+/// to drop steps that still have pending customers without `confirm_remove_pending`.
+fn define_save_plan(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let d = *d;
+    let (count, reply) = (sql_impact_count(), sql_confirm_reply());
+    m.define(fid, |f| {
+        let db = arg(f, 0);
+        let cid = arg(f, 1);
+        let ids = arg(f, 2);
+        let confirm = arg(f, 3);
+        plan_check(f, &d, db, cid, ids, true)?;
+        let n = tx_int(f, &d, db, &count, &[Arg::Int(cid), Arg::Text(ids)])?;
+        let pending = f.gtk(n, 0);
+        let unconfirmed = f.nek(confirm, 1);
+        f.if_(pending, |f| {
+            f.if_(unconfirmed, |f| {
+                tx_emit(f, &d, db, &reply, &[Arg::Int(cid), Arg::Text(ids)])?;
+                rollback(f, &d, db)?;
+                f.retk(0);
+                Ok(())
+            })
+        })?;
+        Ok(f.c(1))
+    })
+}
+
+/// Inserts or updates the campaign row; answers its id (`0` when the statement failed).
+fn define_save_campaign(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let d = *d;
+    let rt = d.rt;
+    m.define(fid, |f| {
+        let db = arg(f, 0);
+        let c = arg(f, 1);
+        let id = arg(f, 2);
+        let [a, b, ct, st, au, sc] = campaign_args(f, &rt, c)?;
+        let out = f.var(id)?;
+        let editing = f.gtk(id, 0);
+        f.if_else(
+            editing,
+            |f| {
+                tx_exec(
+                    f,
+                    &d,
+                    db,
+                    SQL_CAMPAIGN_UPDATE,
+                    &[a, b, ct, st, au, sc, Arg::Int(id)],
+                )?;
+                Ok(())
+            },
+            |f| {
+                tx_exec(f, &d, db, SQL_CAMPAIGN_INSERT, &[a, b, ct, st, au, sc])?;
+                let n = f.ffi_call(d.f_lastid, &[db])?;
+                f.set(out, n);
+                Ok(())
+            },
+        )?;
+        Ok(f.get(out))
+    })
+}
+
+/// Cancels the pending sends of the removed steps, then retires the removed steps that have
+/// executions and deletes the rest.
+fn define_save_retire(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let d = *d;
+    let (cancel, retire, delete) = (
+        sql_cancel_removed(),
+        sql_retire_removed(),
+        sql_delete_removed(),
+    );
+    m.define(fid, |f| {
+        let db = arg(f, 0);
+        let cid = arg(f, 1);
+        let ids = arg(f, 2);
+        let a = [Arg::Int(cid), Arg::Text(ids)];
+        tx_exec(f, &d, db, &cancel, &a)?;
+        tx_exec(f, &d, db, &retire, &a)?;
+        tx_exec(f, &d, db, &delete, &a)?;
+        Ok(f.c(1))
+    })
+}
+
+/// Updates the submitted steps that carry an id (edit only) and inserts the others.
+fn define_save_steps(m: &mut Module, d: &Db, fid: Fid) -> R<()> {
+    let d = *d;
+    let rt = d.rt;
+    m.define(fid, |f| {
+        let db = arg(f, 0);
+        let cid = arg(f, 1);
+        let arr = arg(f, 2);
+        let editing = arg(f, 3);
+        let edit = f.eqk(editing, 1);
+        for_each(f, &rt, arr, |f, _i, e| {
+            let [a, b, c, dd, ee, g, h] = step_args(f, &rt, e)?;
+            let (_present, id) = opt_signed(f, &rt, e, "id")?;
+            let has_id = f.gtk(id, 0);
+            let upd = f.vark(0)?;
+            f.if_(edit, |f| {
+                f.if_(has_id, |f| {
+                    f.setk(upd, 1);
+                    Ok(())
+                })
+            })?;
+            let u = f.get(upd);
+            let is_upd = f.eqk(u, 1);
+            f.if_else(
+                is_upd,
+                |f| {
+                    let args = [a, b, c, dd, ee, g, h, Arg::Int(cid), Arg::Int(id)];
+                    tx_exec(f, &d, db, SQL_STEP_UPDATE, &args)?;
+                    Ok(())
+                },
+                |f| {
+                    let args = [a, b, c, dd, ee, g, h, Arg::Int(cid)];
+                    tx_exec(f, &d, db, SQL_STEP_INSERT, &args)?;
+                    Ok(())
+                },
+            )
+        })?;
+        Ok(f.c(1))
+    })
+}
+
+/// One transaction: the campaign row, the removed steps, then the submitted steps. A new campaign
+/// (no positive `id`) ignores the step ids, as v3 does.
+fn define_save_op(m: &mut Module, d: &Db, fid: Fid, helpers: [Fid; 4], valid: Fid) -> R<()> {
+    let d = *d;
+    let rt = d.rt;
+    let [plan, camp, retire, steps] = helpers;
+    m.define(fid, |f| {
+        let db = get_db(f, &d)?;
+        f.call(valid, &[])?;
+        bail_on_err(f)?;
+        let z = f.c(0);
+        let c = key(f, &rt, z, "campaign")?;
+        let arr = key(f, &rt, z, "steps")?;
+        let confirm = opt_tri(f, &rt, z, "confirm_remove_pending")?;
+        let (_present, id) = opt_signed(f, &rt, c, "id")?;
+        let ids = submitted_ids(f, &rt, arr)?;
+        bail_on_err(f)?;
+        begin(f, &d, db)?;
+        let editing = f.gtk(id, 0);
+        let flag = f.vark(0)?;
+        f.if_(editing, |f| {
+            f.setk(flag, 1);
+            let ok = f.call(plan, &[db, id, ids, confirm])?;
+            end_if_zero(f, ok)
+        })?;
+        let cid = f.call(camp, &[db, c, id])?;
+        end_if_zero(f, cid)?;
+        f.if_(editing, |f| {
+            let ok = f.call(retire, &[db, cid, ids])?;
+            end_if_zero(f, ok)
+        })?;
+        let editing_flag = f.get(flag);
+        let ok = f.call(steps, &[db, cid, arr, editing_flag])?;
+        end_if_zero(f, ok)?;
+        commit(f, &d, db)?;
+        lit(f, &rt, "{\"ok\":")?;
+        oi64(f, &rt, cid)?;
+        lit(f, &rt, "}")?;
         Ok(f.c(0))
     })
 }
