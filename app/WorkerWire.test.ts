@@ -1,12 +1,14 @@
 import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
+import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   BATCH_KEYS,
   CONV_ACCOUNT_KEYS,
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
+  TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
@@ -38,7 +40,7 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
 }
 
 /** The W2 groups in the order `connectWorker` wires them (accounts, pins, links). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS];
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -225,7 +227,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -267,6 +269,33 @@ test("only the expected 'identity 0 not found' proves the link op is there; any 
     // The other groups are probed on their own and stay on the worker.
     for (const key of [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS]) expect(wired.keys).toContain(key);
   }
+});
+
+test("the templates group has its own probe: a binary without templates.* keeps only those 15 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "templates.folders") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(TEMPLATE_KEYS).toHaveLength(15);
+  for (const key of TEMPLATE_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS]) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Templates left on the native core");
+  // The probe reads one row: it changes nothing.
+  expect(calls.find((c) => c.op === "templates.folders")?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("with the ops present the templates commands go to the worker, and testSmtpConnection / template stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of TEMPLATE_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.keys).toContain("Templates.smtpAccounts");
+  for (const key of TEMPLATE_NATIVE_FALLBACK) expect(backendFor(key)).toBe("legacy");
 });
 
 test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
