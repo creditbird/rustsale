@@ -10,5 +10,13 @@ nsh check
 nsh test Pool.test.ts
 if [ "${1:-}" = "--unit" ]; then exit 0; fi
 exe=$("$repo/scripts/v4/build-rul-worker.sh" | tail -1)
-export PATH="$(dirname "$exe"):$PATH"
+# #241: the pool starts the worker by absolute path, never through PATH. Name the built file in the harness and in
+# `process.execute` (NSH matches the command string exactly), and put the committed files back on exit.
+case "$exe" in /*) ;; *) echo "build-rul-worker.sh printed a relative path: $exe" >&2; exit 1 ;; esac
+cp workerPath.ts "$here/.workerPath.ts.orig"
+cp nsh.json "$here/.nsh.json.orig"
+restore() { mv -f "$here/.workerPath.ts.orig" workerPath.ts; mv -f "$here/.nsh.json.orig" nsh.json; }
+trap restore EXIT
+printf 'export const REAL_WORKER: string | undefined = "%s";\n' "$exe" > workerPath.ts
+sed "s#/opt/rustsale-v4/rustsale-rul-worker#$exe#" "$here/.nsh.json.orig" > nsh.json
 nsh test --target tui Real.test.ts

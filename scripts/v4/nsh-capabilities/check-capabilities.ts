@@ -103,7 +103,12 @@ const PROGRAM_LITERALS: RegExp[] = [
   /\bprogram:\s*"([^"]+)"/gu,
   /\bprocess\s*\.\s*(?:spawn|run)\s*\(\s*"([^"]+)"/gu,
   /\bcommand\b[^\n"]*(?:\?\?|\|\|)\s*"([^"]+)"/gu,
+  /\bWORKER_PROGRAM\s*=\s*"([^"]+)"/gu,
 ];
+
+/** The worker the package ships (#241): started by absolute path only, so PATH never picks another program. */
+const WORKER_FILE_NAME = "rustsale-rul-worker";
+const isAbsoluteProgram = (program: string): boolean => program.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(program);
 
 /** Everything in the app's non-test code that needs a capability. */
 export function usages(appDir: string): Usage[] {
@@ -272,6 +277,13 @@ export function check(
     if (!programs.some((u) => u.program === e)) {
       problems.push({ where: "nsh.json", rule: `\`process.execute\` lists ${e}, which no code runs` });
     }
+  }
+  // The worker is a program NSH would otherwise find through PATH; a same-named file earlier in PATH would run instead.
+  const bareWorkers = [...programs.map((u) => u.program as string), ...execute].filter(
+    (p) => p.endsWith(WORKER_FILE_NAME) && !isAbsoluteProgram(p),
+  );
+  for (const p of new Set(bareWorkers)) {
+    problems.push({ where: "nsh.json", rule: `the worker is named \`${p}\`, which resolves through PATH; use its absolute install path (#241)` });
   }
   if (strings(proc.env).length > 0 || proc.exit === true) {
     problems.push({ where: "nsh.json", rule: "`process.env` / `process.exit` are granted; the app needs neither" });
