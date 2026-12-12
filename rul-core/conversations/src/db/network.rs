@@ -24,7 +24,9 @@ const WS: &str = "' ' || char(9, 10, 11, 12, 13, 133, 160, 5760, 8192, 8193, 819
 ///
 /// `ids` is v3 `collect_group_member_local_evidence` (`normalized_group_member_uid`: trimmed, not
 /// empty, not `0` / `-1` / `null` / `undefined` in any ASCII case); `ranked` and `mem` are the v3
-/// statement. v3 does not order the categories of a lead nor the members that tie on role and
+/// statement, except that the role of a member is computed once per external id (`rl`, window
+/// function) instead of by a correlated subquery per member (QA C2 on #274: 5.4 s -> 0.2 s on 3k).
+/// v3 does not order the categories of a lead nor the members that tie on role and
 /// name: here they are ordered by category id and by external id.
 fn sql_group_members() -> String {
     format!(
@@ -52,16 +54,17 @@ fn sql_group_members() -> String {
                    CASE WHEN ci.display_name IS NOT NULL AND TRIM(ci.display_name) <> '' THEN 0 ELSE 1 END, ci.id) AS rk \
                FROM channel_identities ci \
                WHERE ci.channel = (SELECT c FROM ch2) AND ci.external_id IN (SELECT e FROM ids)), \
-         mem AS (SELECT r.id AS id, r.external_id AS ext, COALESCE(NULLIF(TRIM(r.display_name), ''), (SELECT dn FROM ch2)) AS name, \
-                 r.avatar_url AS avatar, \
-                 COALESCE((SELECT cp.participant_role FROM conversation_participants cp \
-                           JOIN channel_identities ri ON ri.id = cp.identity_id \
-                           WHERE cp.conversation_id = ?1 AND ri.external_id = r.external_id \
-                           ORDER BY CASE WHEN cp.left_at IS NULL THEN 0 ELSE 1 END, \
-                                    CASE cp.participant_role WHEN 'admin' THEN 0 WHEN 'deputy' THEN 1 ELSE 2 END \
-                           LIMIT 1), 'member') AS role, \
+         rl AS MATERIALIZED (SELECT ri.external_id AS ext, cp.participant_role AS role, \
+                 ROW_NUMBER() OVER (PARTITION BY ri.external_id ORDER BY \
+                   CASE WHEN cp.left_at IS NULL THEN 0 ELSE 1 END, \
+                   CASE cp.participant_role WHEN 'admin' THEN 0 WHEN 'deputy' THEN 1 ELSE 2 END) AS rn \
+               FROM conversation_participants cp JOIN channel_identities ri ON ri.id = cp.identity_id \
+               WHERE cp.conversation_id = ?1), \
+         mem AS MATERIALIZED (SELECT r.id AS id, r.external_id AS ext, COALESCE(NULLIF(TRIM(r.display_name), ''), (SELECT dn FROM ch2)) AS name, \
+                 r.avatar_url AS avatar, COALESCE(rl.role, 'member') AS role, \
                  l.id AS lid, l.name AS lname \
-               FROM ranked r LEFT JOIN leads l ON l.id = r.lead_id WHERE r.rk = 1) \
+               FROM ranked r LEFT JOIN rl ON rl.ext = r.external_id AND rl.rn = 1 \
+               LEFT JOIN leads l ON l.id = r.lead_id WHERE r.rk = 1) \
          SELECT COALESCE(json_group_array(json(j)), '[]') FROM ( \
            SELECT json_object('identity_id', mem.id, 'external_id', mem.ext, 'display_name', mem.name, 'avatar_url', mem.avatar, \
                'participant_role', mem.role, 'lead_id', mem.lid, 'lead_name', mem.lname, \
