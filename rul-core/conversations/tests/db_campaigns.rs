@@ -448,3 +448,170 @@ fn whatsapp_wrong_typed_requests_are_rejected() -> Res<()> {
     assert_eq!(status_of(&e, c)?, "draft");
     Ok(())
 }
+
+/// A unified campaign row; returns its id.
+fn seed_unified(e: &Env, name: &str, status: &str) -> Res<i64> {
+    e.sql(&format!(
+        "INSERT INTO campaigns (name, description, channel_type, status, created_at, updated_at) \
+         VALUES ('{name}', 'd', 'omnichannel', '{status}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    ))?;
+    e.scalar("SELECT MAX(id) FROM campaigns")
+}
+
+/// A step of campaign `cid`; `retired` marks it as removed by an edit. Returns its id.
+fn seed_step(e: &Env, cid: i64, order: i64, channel: &str, retired: bool) -> Res<i64> {
+    let retired = if retired {
+        "'2026-01-02T00:00:00Z'"
+    } else {
+        "NULL"
+    };
+    e.sql(&format!(
+        "INSERT INTO campaign_steps \
+         (campaign_id, step_order, channel, delay_minutes, template_content, created_at, retired_at) \
+         VALUES ({cid}, {order}, '{channel}', 5, 'noi dung {order}', '2026-01-01T00:00:00Z', {retired})"
+    ))?;
+    e.scalar("SELECT MAX(id) FROM campaign_steps")
+}
+
+/// A lead with id `id` (kept when it exists) and the given phone.
+fn seed_lead(e: &Env, id: i64, phone: &str) -> Res<()> {
+    e.sql(&format!(
+        "INSERT OR IGNORE INTO leads (id, name, company, status, last_activity, owner, email, phone) \
+         VALUES ({id}, 'Lead {id}', 'Co', 'New', '2026-01-01T00:00:00Z', 'o', 'l{id}@example.test', '{phone}')"
+    ))
+}
+
+/// An execution of `step` of campaign `cid` for `lead` (the lead is created when missing).
+fn seed_exec(e: &Env, cid: i64, step: i64, lead: i64, status: &str) -> Res<()> {
+    seed_lead(e, lead, "0900000000")?;
+    e.sql(&format!(
+        "INSERT INTO campaign_executions (campaign_id, step_id, lead_id, status, scheduled_at, created_at) \
+         VALUES ({cid}, {step}, {lead}, '{status}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    ))
+}
+
+#[test]
+fn unified_campaign_list_steps_state_and_delete() -> Res<()> {
+    let e = env("uni-basic")?;
+    assert!(e.rows("campaigns.unifiedCampaigns", json!({}))?.is_empty());
+    let a = seed_unified(&e, "A", "DRAFT")?;
+    let b = seed_unified(&e, "B", "ACTIVE")?;
+    let s2 = seed_step(&e, a, 2, "zalo", false)?;
+    let s1 = seed_step(&e, a, 1, "email", false)?;
+    let gone = seed_step(&e, a, 3, "zalo", true)?;
+    let other = seed_step(&e, b, 1, "zalo", false)?;
+    seed_exec(&e, a, s1, 7, "PENDING")?;
+    seed_exec(&e, a, gone, 7, "SENT")?;
+    seed_exec(&e, b, other, 8, "PENDING")?;
+
+    let ids: Vec<i64> = e
+        .rows("campaigns.unifiedCampaigns", json!({}))?
+        .iter()
+        .filter_map(|c| c["id"].as_i64())
+        .collect();
+    assert_eq!(ids, vec![b, a]);
+    let page = e.rows("campaigns.unifiedCampaigns", json!({"limit":1,"offset":1}))?;
+    let c = page.first().ok_or("page")?;
+    assert_eq!(c["id"], json!(a));
+    assert_eq!(c["name"], json!("A"));
+    assert_eq!(c["channel_type"], json!("omnichannel"));
+    assert_eq!(c["audience_filter_json"], Value::Null);
+
+    // Steps: in step order, the retired one and another campaign's are left out.
+    let steps = e.rows("campaigns.unifiedCampaignSteps", json!({"campaign_id":a}))?;
+    let got: Vec<i64> = steps.iter().filter_map(|s| s["id"].as_i64()).collect();
+    assert_eq!(got, vec![s1, s2]);
+    let first = steps.first().ok_or("step")?;
+    assert_eq!(first["campaign_id"], json!(a));
+    assert_eq!(first["channel"], json!("email"));
+    assert_eq!(first["delay_minutes"], json!(5));
+    assert_eq!(first["condition_type"], json!("ALWAYS"));
+    assert_eq!(first["ai_prompt_override"], Value::Null);
+    assert_eq!(first["template_id"], Value::Null);
+    let empty = seed_unified(&e, "Empty", "DRAFT")?;
+    assert!(e
+        .rows(
+            "campaigns.unifiedCampaignSteps",
+            json!({"campaign_id":empty})
+        )?
+        .is_empty());
+    let r = e.call(json!({"op":"campaigns.unifiedCampaignSteps","campaign_id":9999}))?;
+    assert_eq!(err_of(&r), "Campaign 9999 not found");
+
+    // Start and pause change the status (and updated_at) and nothing else.
+    let r = e.call(json!({"op":"campaigns.startUnifiedCampaign","id":a}))?;
+    assert_eq!(r, json!({"ok":true}));
+    let r = e.rows("campaigns.unifiedCampaigns", json!({"limit":1,"offset":1}))?;
+    let c = r.first().ok_or("started")?;
+    assert_eq!(c["status"], json!("ACTIVE"));
+    assert_eq!(c["description"], json!("d"));
+    assert_eq!(c["created_at"], json!("2026-01-01T00:00:00Z"));
+    assert!(c["updated_at"]
+        .as_str()
+        .is_some_and(|t| t.ends_with('Z') && t != "2026-01-01T00:00:00Z"));
+    let r = e.call(json!({"op":"campaigns.pauseUnifiedCampaign","id":a}))?;
+    assert_eq!(r, json!({"ok":true}));
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT status = 'PAUSED' FROM campaigns WHERE id = {a}"
+        ))?,
+        1
+    );
+    for op in [
+        "campaigns.startUnifiedCampaign",
+        "campaigns.pauseUnifiedCampaign",
+    ] {
+        let r = e.call(json!({"op":op,"id":9999}))?;
+        assert_eq!(err_of(&r), "Campaign 9999 not found", "{op}");
+    }
+
+    // Delete takes the campaign's steps and executions with it, and only those.
+    let r = e.call(json!({"op":"campaigns.deleteUnifiedCampaign","id":a}))?;
+    assert_eq!(r, json!({"ok":true}));
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT (SELECT COUNT(*) FROM campaign_steps WHERE campaign_id = {a}) \
+             + (SELECT COUNT(*) FROM campaign_executions WHERE campaign_id = {a})"
+        ))?,
+        0
+    );
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT (SELECT COUNT(*) FROM campaign_steps WHERE campaign_id = {b}) \
+             + (SELECT COUNT(*) FROM campaign_executions WHERE campaign_id = {b})"
+        ))?,
+        2
+    );
+    let r = e.call(json!({"op":"campaigns.deleteUnifiedCampaign","id":a}))?;
+    assert_eq!(err_of(&r), format!("campaign {a} not found"));
+    Ok(())
+}
+
+#[test]
+fn unified_campaign_wrong_typed_requests_are_rejected() -> Res<()> {
+    let e = env("uni-bad")?;
+    let a = seed_unified(&e, "A", "DRAFT")?;
+    for req in [
+        json!({"op":"campaigns.startUnifiedCampaign","id":"1"}),
+        json!({"op":"campaigns.pauseUnifiedCampaign"}),
+        json!({"op":"campaigns.deleteUnifiedCampaign","id":"1"}),
+        json!({"op":"campaigns.unifiedCampaignSteps","campaign_id":"1"}),
+        json!({"op":"campaigns.unifiedCampaignSteps"}),
+        json!({"op":"campaigns.unifiedCampaigns","limit":"2"}),
+    ] {
+        assert!(
+            matches!(
+                e.raw(req.clone())?,
+                Call::Status(-100) | Call::AppError(-100)
+            ),
+            "{req}"
+        );
+    }
+    assert_eq!(
+        e.scalar(&format!(
+            "SELECT status = 'DRAFT' FROM campaigns WHERE id = {a}"
+        ))?,
+        1
+    );
+    Ok(())
+}

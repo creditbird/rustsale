@@ -2520,6 +2520,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #176 slice 2: campaigns ------------------------------------------------------------
     let mut camp = campaigns::define(m, d)?;
     ops.append(&mut camp);
+    let mut uni = unified::define(m, d)?;
+    ops.append(&mut uni);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2545,6 +2547,7 @@ mod quick;
 mod templates;
 mod timeline;
 mod tx;
+mod unified;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
