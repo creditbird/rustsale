@@ -28,7 +28,8 @@ permissions:
 
 concurrency:
   group: build-deb-${{ inputs.ref || github.ref }}-${{ inputs.distro }}
-  cancel-in-progress: false
+  # RS-V4 #200: manual only, one run per ref+distro; a newer dispatch replaces the older one (queue pile-up of 12/12)
+  cancel-in-progress: true
 
 env:
   NSH_VERSION: 'v0.8.1'
