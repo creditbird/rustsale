@@ -310,7 +310,7 @@ Titles are drafts; Nakroth creates the issues. Roles: **T** = Toro (Rul, worker,
 | 1 | PR-A: remove 26 unused native functions | §4. Rust defs, bridge, native tests. | S | T | — |
 | 2 | P2-1: worker pool and routing in the TSX client | N workers, one writer, restart reopen, `STDIN_FULL` backpressure, `Host.start` replacement. | L | I + T | #161 merged |
 | 3 | P2-3: large payloads by file path and cursors | Worker + client guard (512 KiB / 1 MB). | M | T | P2-1 |
-| 4 | P2-6: idempotency keys for write ops | Keys on `leads.create` and the write ops of every wave. | M | T | P2-1 |
+| 4 | P2-6: idempotency keys for write ops | Keys on `leads.create` and the write ops of every wave. Done in #168: W1/W2 writes, `conversations.markRead`, `conv.apply` (WORKER_PROTOCOL.md §7). | M | T | P2-1 |
 | 5 | W0-cfg: move the build-time Supabase config and key guard out of `native/build.rs` | §3.1 (B3): build script, generated config module, validator tests, CI step that fails on a secret key; replaces `Util.supabaseConfig`. Mandatory for condition 9. | M | I + D | — |
 | 6 | W1-rul: CRM core ops (LeadsMore, Deals, Categories) + worker commands | 27 functions (25 active). | L | T | #152, M3 |
 | 7 | W1-tsx: switch leads, deals, categories screens to worker ops | Files in §2 W1; tests in §2 W1. | M | I | W1-rul, P2-1 |

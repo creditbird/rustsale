@@ -97,8 +97,8 @@ fn exec_in_tx(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<()> {
 /// lock is taken up front: a second writer makes `BEGIN` wait in the busy handler instead of the
 /// read-to-write upgrade failing with `SQLITE_BUSY_SNAPSHOT` (no busy wait on an upgrade).
 fn begin(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let s = sql_s(f, &d.rt, "BEGIN IMMEDIATE")?;
-    let rc = f.call(d.d_exec, &[db, s])?;
+    let s = f.c(1);
+    let rc = f.call(d.tx_begin, &[db, s])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
         f.call(d.e_db, &[db])?;
@@ -162,8 +162,7 @@ fn read_text_in_tx(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
 
 /// `COMMIT`; a failure rolls back and ends the operation.
 fn commit(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let s = sql_s(f, &d.rt, "COMMIT")?;
-    let rc = f.call(d.d_exec, &[db, s])?;
+    let rc = f.call(d.tx_commit, &[db])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
         f.call(d.e_db, &[db])?;

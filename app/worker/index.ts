@@ -15,6 +15,9 @@ export {
   type AbortLike,
   type CallOptions,
   type DbRef,
+  IDEMPOTENCY_FIELD,
+  KEYED_OPS,
+  MAX_IDEMPOTENCY_KEY_BYTES,
   type Lane,
   type PoolEvent,
   type PoolOptions,
@@ -23,6 +26,7 @@ export {
   type WorkerStats,
   WorkerPool,
   laneOf,
+  newIdempotencyKey,
 } from "./pool";
 export { type WorkerCore, type WorkerCoreOptions, startWorkerCore, stopWorkerCore, workerCore } from "./core";
 export { WORKER_FILE, WORKER_PROGRAM, isAbsolutePath, resolveWorkerCommand, spawnFailureMessage } from "./locate";
