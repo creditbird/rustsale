@@ -2,8 +2,10 @@
 // run against in-memory system calls. Real-platform behaviour (xdg-open, a real notification) is not covered.
 import { expect, test } from "nsh/test";
 import { fakeSystem, putFile, textOf } from "./gapFakes";
+import { failure, MESSAGE_FOR_CODE } from "./stores/core";
 import {
   autostartState,
+  DATA_FOLDER_DENIED,
   exportCsv,
   exportsDir,
   GapError,
@@ -332,4 +334,46 @@ test("setAutostart turns it on and off and answers what the system now has", asy
   expect(sys.login.enabled).toBe(true);
   expect(await setAutostart(false, sys.deps)).toEqual({ enabled: false });
   expect(sys.login.enabled).toBe(false);
+});
+
+// ---- #235: a data folder outside the grants gets its own message, not "does not exist" or a raw error ----
+
+test("open: a spool outside the fs grants is data_folder_denied, not a missing file (#235)", async () => {
+  const sys = fakeSystem();
+  putFile(sys, `${SPOOL}/abc.bin`, "x");
+  sys.denyUnder = DATA;
+  expect(await codeOfFailure(openAttachmentFile(`${SPOOL}/abc.bin`, DATA, sys.deps))).toBe(DATA_FOLDER_DENIED);
+  expect(sys.runs.length).toBe(0);
+});
+
+test("save: reading the spool or writing exports outside the grants is data_folder_denied (#235)", async () => {
+  const attachment = (): { localPath: string; fileName: string } => ({ localPath: `${SPOOL}/abc.bin`, fileName: "a.pdf" });
+  const readDenied = fakeSystem();
+  putFile(readDenied, `${SPOOL}/abc.bin`, "x");
+  readDenied.denyUnder = SPOOL;
+  expect(await codeOfFailure(saveAttachmentAs(1, attachment(), DATA, readDenied.deps))).toBe(DATA_FOLDER_DENIED);
+  const writeDenied = fakeSystem();
+  putFile(writeDenied, `${SPOOL}/abc.bin`, "x");
+  writeDenied.denyUnder = exportsDir(DATA);
+  expect(await codeOfFailure(saveAttachmentAs(1, attachment(), DATA, writeDenied.deps))).toBe(DATA_FOLDER_DENIED);
+  expect(writeDenied.writes.length).toBe(0);
+});
+
+test("csv export outside the grants is data_folder_denied (#235)", async () => {
+  const sys = fakeSystem();
+  sys.denyUnder = exportsDir(DATA);
+  expect(await codeOfFailure(exportCsv("a.csv", "x", DATA, sys.deps))).toBe(DATA_FOLDER_DENIED);
+});
+
+test("a missing spool file stays invalid_request, so the denied message is only for a real denial (#235)", async () => {
+  const sys = fakeSystem();
+  expect(await codeOfFailure(openAttachmentFile(`${SPOOL}/none.bin`, DATA, sys.deps))).toBe("invalid_request");
+});
+
+test("data_folder_denied has a sentence for the person and is retried, never the generic one (#235)", () => {
+  const f = failure(new GapError(DATA_FOLDER_DENIED, "x"));
+  expect(f.code).toBe(DATA_FOLDER_DENIED);
+  expect(f.message).toBe(MESSAGE_FOR_CODE.data_folder_denied);
+  expect(f.message).not.toBe(MESSAGE_FOR_CODE.internal);
+  expect(f.action).toBe("retry");
 });

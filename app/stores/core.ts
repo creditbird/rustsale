@@ -1,3 +1,4 @@
+import process from "process";
 import { Host } from "rustsale/native";
 import { connectRulCore } from "./rulPort";
 import { connectWorker } from "./workerWire";
@@ -23,12 +24,22 @@ export interface Failure {
 let started: Promise<void> | null = null;
 
 /**
- * Starts the native core once (the v3-dev folder unless a test started it on another folder first:
+ * The folder the core must run on: the data folder NSH grants (`${dataDir}` in `nsh.json`), so the exports and the
+ * attachment spool the core writes are always inside the `fs` grants, whatever XDG_DATA_HOME or APPDATA say.
+ * `undefined` when the host has no data folder (the core then picks its own default).
+ */
+function nshDataDir(): string | undefined {
+  const dir = (process as { dataDir?: string | null }).dataDir;
+  return typeof dir === "string" && dir !== "" ? dir : undefined;
+}
+
+/**
+ * Starts the native core once, on the NSH data folder (unless a test started it on another folder first:
  * `Host.start` answers the same for every later call). A failed start can be tried again.
  */
 export function startCore(): Promise<void> {
   if (started === null) {
-    started = Host.start()
+    started = Host.start(nshDataDir())
       .then(() => {
         // RS-V4 #135: a no-op while RUL_PARITY is empty; never blocks or fails the start.
         void connectRulCore();
@@ -47,7 +58,7 @@ export function startCore(): Promise<void> {
 /** The data folder the core runs on (`Host.start` answers the same for every call after the first). */
 export async function coreDataDir(): Promise<string> {
   await startCore();
-  return ((await Host.start()) as { dataDir: string }).dataDir;
+  return ((await Host.start(nshDataDir())) as { dataDir: string }).dataDir;
 }
 
 /** The code of anything thrown: `e.code` for native errors, `internal` for the rest. */
@@ -63,6 +74,7 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
   conflict: "Dữ liệu vừa được thay đổi ở nơi khác, đã làm mới.",
   unavailable: "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sau ít giây.",
   internal: "Có lỗi khi xử lý. Thử lại nhé.",
+  data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RustSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
 };
 
 /**
