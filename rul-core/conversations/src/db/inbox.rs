@@ -93,9 +93,11 @@ fn exec_in_tx(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<()> {
     f.if_(bad, |f| abort(f, d, db, None))
 }
 
-/// `BEGIN`; a failure ends the operation.
+/// `BEGIN IMMEDIATE`; a failure ends the operation. Both ops read before they write, so the write
+/// lock is taken up front: a second writer makes `BEGIN` wait in the busy handler instead of the
+/// read-to-write upgrade failing with `SQLITE_BUSY_SNAPSHOT` (no busy wait on an upgrade).
 fn begin(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let s = sql_s(f, &d.rt, "BEGIN")?;
+    let s = sql_s(f, &d.rt, "BEGIN IMMEDIATE")?;
     let rc = f.call(d.d_exec, &[db, s])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
@@ -141,17 +143,17 @@ fn step_fn(m: &mut Module, d: &Db, name: &str, sql: &str) -> R<Fid> {
     Ok(fid)
 }
 
-/// The single text column of the first row of `sql` (no parameters).
-fn read_text(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
-    let st = prep_or_fail(f, d, db, sql)?;
+/// The single text column of the first row of `sql` (no parameters), read inside the open
+/// transaction; a failure rolls back and ends the operation, so nothing is committed without
+/// its reply.
+fn read_text_in_tx(f: &mut Fb<'_>, d: &Db, db: V, sql: &str) -> R<V> {
+    let s = sql_s(f, &d.rt, sql)?;
+    let st = f.call(d.d_prep, &[db, s])?;
+    let none = f.eqk(st, 0);
+    f.if_(none, |f| abort(f, d, db, None))?;
     let rc = f.ffi_call(d.f_step, &[st])?;
     let bad = f.nek(rc, SQLITE_ROW);
-    f.if_(bad, |f| {
-        f.call(d.e_db, &[db])?;
-        f.ffi_call(d.f_fin, &[st])?;
-        f.retk(0);
-        Ok(())
-    })?;
+    f.if_(bad, |f| abort(f, d, db, Some(st)))?;
     let z = f.c(0);
     let s = f.call(d.c_text, &[st, z])?;
     f.ffi_call(d.f_fin, &[st])?;
@@ -264,16 +266,10 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 Ok(())
             })?;
         }
+        // Reply first, then commit: a failed read rolls back instead of losing a committed change.
+        let ids = read_text_in_tx(f, &d, db, &sql_ids_json())?;
+        exec_in_tx(f, &d, db, TEMP_CLEAR)?;
         commit(f, &d, db)?;
-        let ids = read_text(f, &d, db, &sql_ids_json())?;
-        let clear = sql_s(f, &rt, TEMP_CLEAR)?;
-        let rc = f.call(d.d_exec, &[db, clear])?;
-        let bad = f.nek(rc, 0);
-        f.if_(bad, |f| {
-            f.call(d.e_db, &[db])?;
-            f.retk(0);
-            Ok(())
-        })?;
         lit(f, &rt, "{\"ok\":{\"changed\":")?;
         let n = f.get(changed);
         oi64(f, &rt, n)?;
@@ -336,16 +332,9 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             let r = f.call(orphan, &[db, id])?;
             step_failed(f, r)
         })?;
+        let reply = read_text_in_tx(f, &d, db, &sql_delete_reply())?;
+        exec_in_tx(f, &d, db, TEMP_CLEAR)?;
         commit(f, &d, db)?;
-        let reply = read_text(f, &d, db, &sql_delete_reply())?;
-        let clear = sql_s(f, &rt, TEMP_CLEAR)?;
-        let rc = f.call(d.d_exec, &[db, clear])?;
-        let bad = f.nek(rc, 0);
-        f.if_(bad, |f| {
-            f.call(d.e_db, &[db])?;
-            f.retk(0);
-            Ok(())
-        })?;
         ok_raw(f, &rt, reply)?;
         Ok(f.c(0))
     })?;

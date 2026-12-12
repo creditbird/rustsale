@@ -234,7 +234,10 @@ Differences from v3, all deliberate:
 
 Source: `rul-core/conversations/src/db/inbox.rs`; tests: `tests/db_inbox.rs`. SQL is the v3 one
 (`mark_conversation_read_with_ids`, `delete_conversation_tx`, `delete_single_conv_tx`,
-`collect_conversation_files`). Both writers run in one `BEGIN` ... `COMMIT`.
+`collect_conversation_files`). Both writers run in one `BEGIN IMMEDIATE` ... `COMMIT` (they read before they
+write, so the write lock is taken up front and a second writer makes them wait up to the busy timeout instead of
+failing the upgrade with `SQLITE_BUSY_SNAPSHOT`). The reply (ids, paths) is read from the `TEMP` tables before
+`COMMIT`, so a failed read rolls back rather than reporting an error for a change that was committed.
 
 | Op | Request | Reply |
 |---|---|---|
@@ -253,7 +256,9 @@ Differences from v3, all deliberate:
    thumbnails, blank paths skipped); the worker has no file access, so the host unlinks them after the
    reply, as v3 `cleanup_spool_files` does. At most 200 paths are returned, `pathsTotal` is the real count.
    Every path is also queued in `pending_spool_cleanups` in the same transaction (as in v3), so a sweeper
-   can finish a truncated or interrupted cleanup.
+   can finish a truncated or interrupted cleanup. **v4 has no sweeper yet** (v3 drains the table in
+   `repository.rs`): until #261 lands, files beyond the first 200, or of a delete replayed after
+   `WORKER_EXITED`, stay on disk.
 3. **Same targets as v3.** A conversation id deletes that conversation whatever its kind; an identity or lead
    deletes its `direct` / `email_thread` conversations only (groups stay). An identity request also drops
    the identity row when it is unlinked and has no conversation left. Each deleted thread leaves the
