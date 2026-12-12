@@ -1158,17 +1158,26 @@ fn create_whatsapp_campaign_refuses_what_v3_refuses_and_writes_nothing() -> Res<
     let no_account = "Invalid campaign: at least one WhatsApp account is required; connect an account and assign it to the campaign";
     let bad_delays = "Invalid rate limit delays: min_delay must be non-negative and <= max_delay";
     let cases = [
-        (json!({"name":"   ","assigned_account_ids":[1]}), "Invalid campaign: name must not be empty"),
+        (
+            json!({"name":"   ","assigned_account_ids":[1]}),
+            "Invalid campaign: name must not be empty",
+        ),
         (json!({"name":"A","assigned_account_ids":[]}), no_account),
         (json!({"name":"A","assigned_account_ids":[0]}), no_account),
-        (json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":-1}), bad_delays),
+        (
+            json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":-1}),
+            bad_delays,
+        ),
         (
             json!({"name":"A","assigned_account_ids":[1],
                    "rate_limit_min_delay_secs":9,"rate_limit_max_delay_secs":8}),
             bad_delays,
         ),
         // the defaults count: a minimum above the default maximum (20) is refused
-        (json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":21}), bad_delays),
+        (
+            json!({"name":"A","assigned_account_ids":[1],"rate_limit_min_delay_secs":21}),
+            bad_delays,
+        ),
     ];
     for (mut req, want) in cases {
         if let Some(o) = req.as_object_mut() {
@@ -1188,6 +1197,9 @@ fn create_whatsapp_campaign_refuses_what_v3_refuses_and_writes_nothing() -> Res<
     ] {
         assert!(!matches!(e.raw(req.clone())?, Call::Ok(_)), "{req}");
     }
-    assert_eq!(e.scalar("SELECT COUNT(*) FROM whatsapp_outreach_campaigns")?, 0);
+    assert_eq!(
+        e.scalar("SELECT COUNT(*) FROM whatsapp_outreach_campaigns")?,
+        0
+    );
     Ok(())
 }
