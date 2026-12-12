@@ -102,6 +102,7 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
 | conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
+| message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page over the 1 MB reply cap is `-102` (#261) |
 | conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
 | `conversationActions.quickTemplates` | `read` | `crm` entry | `{h, includeInactive?, category?, limit?, offset?}` (`rul-core-db.md` "Quick templates") | `[QuickTemplate]` |
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
@@ -223,3 +224,35 @@ throughput gain at 4–16 in flight with a pool, against a single worker
 opens the database `rw` and takes every write, plus N readers that open it `ro` and take reads
 (least busy first). Database handles are per process, so the pool maps a logical handle to each
 worker's own and reopens it after a restart. Tests: `rul-core/worker/client-tests/`.
+
+### One SQLite library per process (#258)
+
+A process must never open the same database file through two SQLite copies, for example the
+bundled `rusqlite` of `rustsale-core` and the system `libsqlite3` that the Rul `db` module loads.
+POSIX advisory locks belong to the process, and each copy keeps its own lock and inode tables. When one
+copy closes its connection, it drops locks the other copy still relies on. It can then checkpoint
+and delete the `-wal` / `-shm` files the other copy still has open, so writes are lost or show up
+stale (sqlite.org/howtocorrupt.html §2.2.1). Across processes this does not happen: the pool's
+workers and the app process use ordinary WAL locking.
+
+Where each SQLite copy runs (audit of `v4/main` 366a522, 12/12/2026):
+
+- **Worker processes** (`rustsale-rul-worker`) load the Rul `db` module, which uses the system
+  `libsqlite3`. They do not link `rusqlite`.
+- **The app process** (`native/`) uses `rustsale-core` (bundled `rusqlite`). It loads
+  `librustsale_core` through `abi_bridge::CoreLib` only for the stateless exports (`rustsale_conv_*`,
+  `rustsale_core_abi_version`, probes). `abi_bridge::db` (`DbLib`, `DbPool`, `rustsale_db_exec` /
+  `rustsale_crm_exec`) is not referenced from `native/src`.
+- **Tests and the parity harness** do mix both copies in one process. They close the Rul handle
+  before they touch the file with `rusqlite` and open it again afterwards (`outside()` in
+  `rul-core/conversations/tests/db_*.rs`, `exec_batch` in `rul-core/tests/parity/src/rul_backend.rs`).
+  New tests must do the same, or do the `rusqlite` side in a child process
+  (`tests/db_commit_visibility.rs`, `tests/db_links.rs`).
+
+Calling `DbLib` / `DbPool` from the app process would break this rule. That needs this section
+to be revised first, and the app's own `rusqlite` connections would have to move to the worker.
+
+`tests/db_commit_visibility.rs` checks that every write op has committed when it returns. It
+runs the module with its connection open, then after each write a separate process reads the
+rows and takes `BEGIN IMMEDIATE` with a zero busy timeout (this fails if a transaction is
+still open). After the handle closes, a fresh connection is checked again.

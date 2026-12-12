@@ -72,7 +72,13 @@ describe("routing", () => {
   });
 
   test("laneOf: the conversation ops of #172 follow their WORKER_PROTOCOL group", () => {
-    const reads = ["conversationActions.pinnedMessages", "conversations.directChatAccounts"];
+    const reads = [
+      "conversationActions.pinnedMessages",
+      "conversations.directChatAccounts",
+      "conversations.timeline",
+      "conversationActions.identityTimeline",
+      "conversationActions.contactTimeline",
+    ];
     const effects = [
       "conversationActions.linkIdentity",
       "conversationActions.unlinkIdentity",

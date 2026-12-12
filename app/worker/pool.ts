@@ -67,6 +67,10 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   // Conversation reads of #172 W2 batch A (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.pinnedMessages",
   "conversations.directChatAccounts",
+  // Message timelines of #172 W2 batch B (rul-core-db.md §11); not wired into the host yet.
+  "conversations.timeline",
+  "conversationActions.identityTimeline",
+  "conversationActions.contactTimeline",
   // Quick templates of #174 (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.quickTemplates",
 ]);

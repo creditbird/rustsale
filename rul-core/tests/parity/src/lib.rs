@@ -16,6 +16,7 @@ pub mod message_normalization;
 pub(crate) mod op_steps;
 pub mod rul_backend;
 pub mod rul_schema;
+pub mod timeline;
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -136,6 +137,7 @@ pub fn generate_all_fixtures() -> Result<Vec<FixtureCase>, FixtureError> {
     fixtures.extend(crm_ops::generate()?);
     fixtures.extend(conv_links::generate()?);
     fixtures.extend(conv_inbox::generate()?);
+    fixtures.extend(timeline::generate()?);
 
     let mut seen = BTreeSet::new();
     for case in &fixtures {
