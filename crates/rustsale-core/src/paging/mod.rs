@@ -108,11 +108,12 @@ impl Cursor {
     }
 }
 
-/// Escapes `%`, `_` and `\` so user text is matched literally by `LIKE ... ESCAPE '\'`.
+/// Escapes `%`, `_` and `\` so user text is matched literally by `LIKE ... ESCAPE '\'`. The text is
+/// folded ([`crate::db::fold_search`]): compare it with `unicode_fold(column)`.
 pub fn like_pattern(search: &str) -> String {
     let mut pattern = String::with_capacity(search.len() + 2);
     pattern.push('%');
-    for ch in search.trim().to_lowercase().chars() {
+    for ch in crate::db::fold_search(search.trim()).chars() {
         if matches!(ch, '%' | '_' | '\\') {
             pattern.push('\\');
         }
