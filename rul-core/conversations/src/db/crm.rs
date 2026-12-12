@@ -330,7 +330,7 @@ fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Required JSON array member (sticky `-100` otherwise); returns its node.
-fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(super) fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let good = f.vark(0)?;
     let has = f.gek(n, 0);
@@ -349,7 +349,7 @@ fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// `[1,2,3]` text of an array of non-negative integers (sticky `-100` for anything else).
-fn id_array(f: &mut Fb<'_>, rt: &Rt, arr: V) -> R<V> {
+pub(super) fn id_array(f: &mut Fb<'_>, rt: &Rt, arr: V) -> R<V> {
     let st = sb_open(f)?;
     sb_lit(f, rt, "[")?;
     for_each(f, rt, arr, |f, i, e| {

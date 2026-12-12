@@ -245,6 +245,54 @@ Deviations (flagged in the PR):
    once #174 lands.
 5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
 
+## Campaigns: `campaigns.*` (issue #176, W4-rul, second slice, stacked on #264)
+
+Batch 1: Zalo outreach templates (`outreach_templates`), built from the same generic helpers as
+`templates.*` (`db/campaigns.rs` reuses `define_list` / `define_create` / `define_update` /
+`define_by_id`). Records keep the v3 names; the v3 text is `outreach template N not found`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.outreachTemplates` (read) | `limit?`, `offset?` | `[{id, name, content, image_url, created_at}]` by `id` |
+| `campaigns.createOutreachTemplate` | `name`, `content`, `image_url?` | new id |
+| `campaigns.updateOutreachTemplate` | `id`, `name`, `content`, `image_url?` | `true`; missing: `outreach template N not found` |
+| `campaigns.deleteOutreachTemplate` | `id` | `true`; missing: same text |
+
+The v3 list has no `ORDER BY`; Rul orders by `id` so pages are stable.
+
+Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns`,
+`whatsapp_campaign_recipients`), from v3 `conversation::whatsapp::campaign`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Database query error: Query returned no rows` (the `leads.get` text) |
+| `campaigns.whatsappCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first |
+| `campaigns.whatsappCampaignRecipients` (read) | `campaign_id`, `limit?`, `offset?` | recipients by `id` (default 100, at most 1000) |
+| `campaigns.createWhatsappCampaign` | `name`, `assigned_account_ids`, optional delays / burst / quiet hours / `timezone` / `template_id` | the new id (`draft`); errors are the v3 ones: `Invalid campaign: name must not be empty`, `Invalid campaign: at least one WhatsApp account is required; ...`, `Invalid rate limit delays: ...`. A negative account id, burst limit or pause is a bad request (`-100`) here; v3 stored it |
+| `campaigns.pauseWhatsappCampaign` | `id` | `true`; only `running`/`queued`/`draft` change, a missing id is still `true` (as v3) |
+| `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Database query error: Query returned no rows` (the `leads.get` text); no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
+| `campaigns.cancelWhatsappCampaign` | `id` | `true`; status `cancelled`, `pending` recipients `skipped` (`campaign_cancelled`), counters refreshed |
+
+`assigned_account_ids` is a JSON array (v3 reads a malformed list as `[]`), `quiet_hours_enabled` a
+boolean. Timestamps written by these ops are `YYYY-MM-DDTHH:MM:SS.mmm+00:00` (v3 `chrono` RFC 3339
+has nanoseconds). `start_whatsapp_campaign` starts the network worker and stays out of Rul.
+
+Batch 3: unified (multi-step) campaigns (`campaigns`, `campaign_steps`, `campaign_executions`),
+from v3 `campaign::commands`; source `db/unified.rs`. Timestamps are the v3 `YYYY-MM-DDTHH:MM:SSZ`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.unifiedCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first (v3 has no paging) |
+| `campaigns.unifiedCampaignSteps` (read) | `campaign_id` | live (not retired) steps by `step_order`, then `id`; unknown campaign: `Campaign N not found`, never an empty list |
+| `campaigns.startUnifiedCampaign` | `id` | `true`, status `ACTIVE`; missing: `Campaign N not found` |
+| `campaigns.pauseUnifiedCampaign` | `id` | `true`, status `PAUSED`; missing: `Campaign N not found` |
+| `campaigns.deleteUnifiedCampaign` | `id` | `true`; steps and executions cascade (`ON DELETE CASCADE`); missing: `campaign N not found` (lower case, as v3 `db_write_error`) |
+| `campaigns.enrollLeadsIntoCampaign` | `campaign_id`, `lead_ids` | number of leads enrolled: one `PENDING` execution per lead at the first live step (due after its `delay_minutes`, `target_phone` from the lead), journey stage `ENROLLED`; empty list: `0`; no live step: `Campaign N has no steps defined. Cannot enroll leads.`. Deviation from v3: one transaction, so an unknown lead rolls everything back (v3 keeps the earlier leads) |
+| `campaigns.unifiedCampaignSaveImpact` (read) | `campaign_id`, `steps` | live steps the submitted list drops that still have `PENDING` customers: `[{step_id, step_order, channel, pending_leads}]`; plan errors as v3 (`Invalid step id N: it is not a step of campaign C`, `Invalid steps: step id N appears twice`); unknown campaign: `Campaign N not found` |
+| `campaigns.unifiedCampaignAnalytics` (read) | `campaign_id` | v3 `CampaignAnalytics` in one query: `total_enrolled` (distinct leads), `total_steps` (live), `total_executions`, `pending/sent/delivered/replied/failed/skipped_count`, `converted_count` (leads with a deal at WON, CLOSED_WON or QUALIFIED), `response_rate` (replied over sent+delivered+replied, percent), `conversion_rate` (converted over enrolled, percent), `step_breakdown`; unknown campaign: `Campaign N not found`. Deviation: rates are printed by SQLite with 15 significant digits (v3 prints 17) |
+| `campaigns.saveUnifiedCampaign` | `campaign`, `steps`, `confirm_remove_pending?` | the campaign id. One transaction (v3 `save_unified_campaign_internal`): campaign insert/update (`updated_at` now), removed live steps: `PENDING` executions `CANCELLED` with `Step removed while editing the campaign`, step kept as retired when it has executions, deleted otherwise; submitted steps with an id of the campaign are updated, the others inserted. Errors: `Campaign N not found`, the two plan errors of `unifiedCampaignSaveImpact`, `Confirmation required: ...` (v3 text). Deviation: a step update is scoped to the campaign (v3 updates by step id only), and a new campaign ignores submitted step ids as in v3 |
+
+
 ## 9. Conversation links, pins, direct-chat accounts (issue #172, W2-rul batch A)
 
 Source: `rul-core/conversations/src/db/conv.rs`; tests: `tests/db_links.rs`. SQL and error text are the
