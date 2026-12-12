@@ -637,9 +637,10 @@ mod tests {
         }
 
         async fn shutdown(&self) -> Result<(), ScrapeJobError> {
-            // `notify_one` stores a permit, so a shutdown that lands before `execute`
-            // reaches `notified()` still releases it. `notify_waiters` would be lost.
-            self.release.notify_one();
+            // Keep `notify_waiters`: `notify_one` would leave a stray permit after a
+            // pause, so the next resume would finish its unit at once and make
+            // `cancel_job` in `pause_resume_cancel` fail (QA probe on #210).
+            self.release.notify_waiters();
             Ok(())
         }
     }
