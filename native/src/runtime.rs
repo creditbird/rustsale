@@ -15,8 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Folder name of the v4 data under the user's data dir. Isolated from every earlier version.
 pub(crate) const DEV_DATA_FOLDER: &str = "rustsale-v4";
 /// Folder names that start with this belong to earlier versions: the live v2 app
-/// (`com.rustsale.crm`), the running v3 (`com.rustsale.crm.v3-dev`) and any sibling. v4 never opens them.
+/// (`com.rustsale.crm`), the running v3 (`com.rustsale.crm.v3`, `com.rustsale.crm.v3-dev`) and any sibling.
+/// v4 never opens them, except the one name in [`V4_APP_FOLDER`].
 const LEGACY_DATA_PREFIX: &str = "com.rustsale.crm";
+/// The NSH app id of v4 (`app/nsh.json`). Under `nsh run`/`nsh dev` the `dataDir` key does not apply and NSH
+/// puts `process.dataDir` in `~/.local/share/<id>`, so this one name under the legacy prefix must pass (#235).
+/// The match is exact (any letter case): a longer name such as `com.rustsale.crm.v4evil` or `com.rustsale.crm.v4.x`
+/// is still refused, because the check fails closed on every name it does not know.
+const V4_APP_FOLDER: &str = "com.rustsale.crm.v4";
 /// Port of the v4 development local API (v2 uses 8787, v3-dev 8797).
 pub(crate) const DEV_LOCAL_API_PORT: u16 = 8807;
 /// The variable that would turn the Zalo webhook on.
@@ -69,13 +75,21 @@ fn dirs_data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Refuses every earlier version's folder (`com.rustsale.crm*`: live v2, running v3-dev), whatever
-/// way the path is spelled: any path component that starts with the prefix, in any letter case.
+/// Whether a path component names the folder of v2 or v3: it starts with the legacy prefix (any letter case)
+/// and is not exactly the v4 app folder.
+fn is_legacy_folder(component: Component<'_>) -> bool {
+    let Component::Normal(name) = component else {
+        return false;
+    };
+    let name = name.to_string_lossy().to_lowercase();
+    name.starts_with(LEGACY_DATA_PREFIX) && name != V4_APP_FOLDER
+}
+
+/// Refuses every earlier version's folder (`com.rustsale.crm*`: live v2, v3, running v3-dev), whatever
+/// way the path is spelled: any path component that starts with the prefix, in any letter case. The v4 app
+/// folder (`com.rustsale.crm.v4`, where NSH puts `process.dataDir` in `nsh run`/`nsh dev`) is the only exception.
 pub(crate) fn check_data_dir(dir: &Path) -> Result<(), CoreApiError> {
-    if dir.components().any(|c| {
-        matches!(c, Component::Normal(name)
-            if name.to_string_lossy().to_lowercase().starts_with(LEGACY_DATA_PREFIX))
-    }) {
+    if dir.components().any(is_legacy_folder) {
         return Err(CoreApiError::invalid(
             "v4 must not use the data folder of v2 or v3 (com.rustsale.crm*): use rustsale-v4",
         ));
@@ -626,6 +640,40 @@ mod tests {
         }
         assert_eq!(seen.first(), seen.last(), "app and native must agree");
         Ok(())
+    }
+
+    /// #235: `nsh run`/`nsh dev` give `process.dataDir` = `~/.local/share/com.rustsale.crm.v4`, which the
+    /// core must accept; the v2/v3 ids stay refused in any letter case, and so does every longer sibling name.
+    #[test]
+    fn the_v4_app_folder_passes_and_every_other_legacy_name_is_refused() {
+        for path in [
+            "/home/u/.local/share/com.rustsale.crm.v4",
+            "/home/u/.local/share/com.rustsale.crm.v4/",
+            "/home/u/.local/share/com.rustsale.crm.v4/rustsale.db",
+            "/home/u/.local/share/COM.RustSale.CRM.V4",
+            "com.rustsale.crm.v4",
+        ] {
+            assert!(check_data_dir(Path::new(path)).is_ok(), "{path}");
+        }
+        for path in [
+            "/home/u/.local/share/COM.RUSTSALE.CRM",
+            "/home/u/.local/share/Com.RustSale.Crm.V3",
+            "/home/u/.local/share/COM.RUSTSALE.CRM.V3-DEV/x",
+            "/home/u/.local/share/com.rustsale.crm.v3.desktop",
+            // Not the exact v4 id: refused (fail closed), whatever follows `v4`.
+            "/home/u/.local/share/com.rustsale.crm.v4evil",
+            "/home/u/.local/share/com.rustsale.crm.v4.desktop",
+            "/home/u/.local/share/com.rustsale.crm.v4-dev",
+            "/home/u/.local/share/com.rustsale.crm.v3x",
+            "/home/u/.local/share/com.rustsale.crm.v2bench",
+            // A v4 folder does not launder a v3 folder below or above it.
+            "/home/u/.local/share/com.rustsale.crm.v4/com.rustsale.crm.v3-dev",
+            "/home/u/.local/share/com.rustsale.crm/com.rustsale.crm.v4",
+            // `..` is still refused, even next to the v4 folder.
+            "/home/u/.local/share/com.rustsale.crm.v4/../x",
+        ] {
+            assert!(check_data_dir(Path::new(path)).is_err(), "{path}");
+        }
     }
 
     #[test]

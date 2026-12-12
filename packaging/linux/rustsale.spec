@@ -1,6 +1,6 @@
 # RPM spec for the RustSale Linux (GTK 4) release. Repackages the output of `nsh package --target linux`.
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
-Name:           rustsale
+Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
 Release:        1%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
@@ -19,7 +19,7 @@ Requires:       gtk4 >= 4.14
 Requires:       glibc >= 2.44
 Requires:       libssl.so.4()(64bit)
 Requires:       libcrypto.so.4()(64bit)
-Source0:        rustsale-root.tar.gz
+Source0:        rustsale-v4-root.tar.gz
 
 %description
 RustSale is a native (GTK 4) desktop app for customer conversations, outreach and lead management.
@@ -34,10 +34,10 @@ tar -xzf %{SOURCE0}
 cp -a . %{buildroot}/
 
 %files
-/opt/rustsale
-/usr/bin/rustsale
-/usr/share/applications/com.rustsale.crm.v3.desktop
-/usr/share/icons/hicolor/512x512/apps/rustsale.png
+/opt/rustsale-v4
+/usr/bin/rustsale-v4
+/usr/share/applications/com.rustsale.crm.v4.desktop
+/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
 * Mon Nov 23 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-1

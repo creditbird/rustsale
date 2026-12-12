@@ -14,6 +14,7 @@ pub mod commands;
 #[cfg(test)]
 mod commands_test;
 pub mod conversation;
+pub mod data_perms;
 pub mod db;
 #[cfg(test)]
 mod db_test;
@@ -112,7 +113,7 @@ impl Core {
         handle.manage(notification_manager.clone());
 
         let app_data_dir = config.data_dir.clone();
-        std::fs::create_dir_all(&app_data_dir).map_err(|source| CoreError::DataDir {
+        data_perms::create_private_dir(&app_data_dir).map_err(|source| CoreError::DataDir {
             path: app_data_dir.clone(),
             source,
         })?;
@@ -133,6 +134,12 @@ impl Core {
         .map_err(|source| CoreError::Logging(source.to_string()))?;
         handle.manage(diagnostics);
         let db_path = app_data_dir.join("rustsale.db");
+        // Owner-only before SQLite creates the file (its `-wal`/`-shm` take the same mode), and
+        // again after init so a database an earlier build left at 0644 is tightened.
+        data_perms::secure_database(&db_path).map_err(|source| CoreError::DataDir {
+            path: db_path.clone(),
+            source,
+        })?;
         let db_path_str = db_path
             .to_str()
             .ok_or_else(|| CoreError::NonUtf8Path(db_path.clone()))?;
@@ -140,6 +147,10 @@ impl Core {
         #[allow(unused_mut)]
         let mut conn =
             db::init_db(db_path_str).map_err(|source| CoreError::Database(source.to_string()))?;
+        data_perms::secure_database(&db_path).map_err(|source| CoreError::DataDir {
+            path: db_path.clone(),
+            source,
+        })?;
         #[cfg(debug_assertions)]
         db::seed_data(&mut conn).map_err(|source| CoreError::Database(source.to_string()))?;
 

@@ -1919,4 +1919,29 @@ mod tests {
             rusqlite::version()
         );
     }
+
+    #[test]
+    fn fold_search_drops_accents_case_and_combining_marks() {
+        use crate::db::fold_search;
+        assert_eq!(fold_search("Nguyễn"), "nguyen");
+        assert_eq!(fold_search("Trần Thị Đào"), "tran thi dao");
+        assert_eq!(fold_search("Lê Văn Đức"), "le van duc");
+        assert_eq!(fold_search("đ Đ"), "d d");
+        // Decomposed input (`e` + U+0302 + U+0303) folds like the precomposed one.
+        assert_eq!(fold_search("Nguye\u{302}\u{303}n"), "nguyen");
+        assert_eq!(fold_search("50%_off"), "50%_off");
+    }
+
+    #[test]
+    fn unicode_fold_is_registered_and_passes_null() {
+        let conn = crate::db::init_db(":memory:").expect("db");
+        let folded: Option<String> = conn
+            .query_row("SELECT unicode_fold('Đặng Văn B')", [], |r| r.get(0))
+            .expect("fold");
+        assert_eq!(folded.as_deref(), Some("dang van b"));
+        let none: Option<String> = conn
+            .query_row("SELECT unicode_fold(NULL)", [], |r| r.get(0))
+            .expect("null");
+        assert!(none.is_none());
+    }
 }
