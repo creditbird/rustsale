@@ -80,6 +80,10 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "templates.folders",
   "templates.emailTemplates",
   "templates.smtpAccounts",
+  // Group members and managed accounts of #174 slice 2 (WORKER_PROTOCOL.md §3, group `read`).
+  "conversationNetwork.groupMembers",
+  "conversationNetwork.whatsappAccounts",
+  "zalo.accounts",
 ]);
 
 export function laneOf(op: string): Lane {
