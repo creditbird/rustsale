@@ -207,3 +207,38 @@ fn cursor_for_another_sort_is_rejected() {
         Err(PageError::InvalidCursor(_))
     ));
 }
+
+#[test]
+fn search_ignores_accents() {
+    let conn = conn();
+    insert(
+        &conn,
+        "job-1",
+        "p1",
+        "Quán Cà Phê Đức",
+        Some("0900000001"),
+        "2026-01-01",
+        "pending",
+    );
+    insert(
+        &conn,
+        "job-1",
+        "p2",
+        "Tiệm Bánh",
+        Some("0900000002"),
+        "2026-01-01",
+        "pending",
+    );
+    let by = |text: &str| {
+        let query = PlaceQuery {
+            search: Some(text.into()),
+            ..PlaceQuery::default()
+        };
+        list_places_page_internal(&conn, "job-1", &query, None, 50)
+            .expect("page")
+            .total
+    };
+    assert_eq!(by("quan ca phe duc"), 1);
+    assert_eq!(by("ĐỨC"), 1);
+    assert_eq!(by("banh"), 1);
+}

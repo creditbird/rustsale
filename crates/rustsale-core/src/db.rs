@@ -43,7 +43,9 @@ fn add_column_if_missing(
 /// Registers Unicode-aware SQL helper functions on `conn`.
 ///
 /// Bundled SQLite `lower()` only folds ASCII, so queries that match or sort
-/// Vietnamese text case-insensitively call `unicode_lower(...)` instead.
+/// Vietnamese text case-insensitively call `unicode_lower(...)` instead. Searches that must also
+/// ignore accents (`nguyen` finds `Nguyễn`) call `unicode_fold(...)` on the column and
+/// [`fold_search`] on the text they look for.
 ///
 /// Only connections from `open_db_connection`/`init_db` have these.
 /// Do NOT use `unicode_lower` in indexes, views, triggers or CHECK constraints,
@@ -59,7 +61,31 @@ pub fn register_sql_functions(conn: &Connection) -> Result<()> {
             let value: Option<String> = ctx.get(0)?;
             Ok(value.map(|text| text.to_lowercase()))
         },
+    )?;
+    conn.create_scalar_function(
+        "unicode_fold",
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            let value: Option<String> = ctx.get(0)?;
+            Ok(value.map(|text| fold_search(&text)))
+        },
     )
+}
+
+/// Folds `text` for accent-insensitive search: lower case, no Vietnamese tone or vowel marks
+/// (precomposed or combining), and `đ` / `Đ` as `d`. `"Trần Thị Đào"` folds to `"tran thi dao"`.
+///
+/// The Rul worker's `search_key` (`rul-core`, `ufold`) folds the same way; keep the two in step.
+pub fn fold_search(text: &str) -> String {
+    let lowered = text.to_lowercase();
+    let stripped: String = lowered
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect();
+    crate::ai::intent::remove_vietnamese_accents(&stripped)
 }
 
 pub fn open_db_connection(db_path: &str) -> Result<Connection> {
