@@ -978,6 +978,47 @@ mod tests {
             .contains(&unit_id));
     }
 
+    /// QA #210 probe: after pause, resuming a job whose processor blocks until
+    /// shutdown must leave the unit blocked. A stray `Notify` permit left by
+    /// `shutdown` would release the resumed unit at once and complete the job.
+    #[tokio::test]
+    async fn qa210_pause_then_resume_keeps_blocking_processor_blocked() {
+        for round in 0..12 {
+            let harness = Harness::new(true);
+            let job = harness
+                .service
+                .create_job(keyword_request("cafe"))
+                .await
+                .unwrap();
+            harness.service.resume_job(&job.id).await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    if !harness.processor.executed_units.lock().unwrap().is_empty() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the first execute never started");
+            harness.service.pause_job(&job.id).await.unwrap();
+            harness.service.resume_job(&job.id).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let current = harness.repository.get_job(&job.id).await.unwrap().unwrap();
+            assert_eq!(
+                current.status,
+                ScrapeJobStatus::Running,
+                "round {round}: the resumed unit was released without a shutdown (stray permit)"
+            );
+            harness.service.cancel_job(&job.id).await.unwrap();
+            harness
+                .runner
+                .wait_for_idle(std::time::Duration::from_secs(30))
+                .await
+                .unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn google_maps_scrape_job_command_delete_rejects_non_terminal_job() {
         let harness = Harness::new(false);
