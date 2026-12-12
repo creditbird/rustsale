@@ -8699,82 +8699,80 @@ node $f90_13 = RegionLoad i64x1 a=6 b=$f90_12
 node $f90_14 = Call i64x1 a=76 b=$f90_3 c=none
 node $f90_15 = Call i64x1 a=76 b=$f90_5 c=none
 node $f90_16 = Call i64x1 a=76 b=$f90_7 c=none
-node $f90_17 = Call i64x1 a=76 b=$f90_9 c=none
-node $f90_18 = Call i64x1 a=76 b=$f90_11 c=none
-node $f90_19 = Call i64x1 a=76 b=$f90_13 c=none
-node $f90_20 = Call i64x1 a=79 b=$f90_3 c=none
-node $f90_21 = Call i64x1 a=79 b=$f90_5 c=none
-node $f90_22 = Call i64x1 a=79 b=$f90_9 c=none
-node $f90_23 = Call i64x1 a=79 b=$f90_11 c=none
-node $f90_24 = Call i64x1 a=79 b=$f90_13 c=none
-node $f90_25 = CallArg i64x1 a=$f90_14 b=none
-node $f90_26 = Call i64x1 a=85 b=$f90_0 c=$f90_1
-node $f90_27 = ConstI64 i64x1 const_i64=1
-node $f90_28 = Add i64x1 a=$f90_1 b=$f90_27
-node $f90_29 = CallArg i64x1 a=$f90_15 b=none
-node $f90_30 = Call i64x1 a=85 b=$f90_0 c=$f90_28
-node $f90_31 = ConstI64 i64x1 const_i64=2
-node $f90_32 = Add i64x1 a=$f90_1 b=$f90_31
-node $f90_33 = CallArg i64x1 a=$f90_16 b=none
-node $f90_34 = Call i64x1 a=85 b=$f90_0 c=$f90_32
-node $f90_35 = ConstI64 i64x1 const_i64=3
-node $f90_36 = Add i64x1 a=$f90_1 b=$f90_35
-node $f90_37 = CallArg i64x1 a=$f90_19 b=none
-node $f90_38 = Call i64x1 a=85 b=$f90_0 c=$f90_36
-node $f90_39 = ConstI64 i64x1 const_i64=2
-node $f90_40 = RegionLoad i64x1 a=6 b=$f90_39
-node $f90_41 = LocalSet i64x1 a=2 b=$f90_40
-node $f90_42 = ConstI64 i64x1 const_i64=0
-node $f90_43 = CmpLt maskx1 a=$f90_20 b=$f90_42
-node $f90_44 = MaskNot maskx1 a=$f90_43 b=0
-node $f90_45 = If i64x1 a=$f90_44 b=0
-node $f90_46 = Call i64x1 a=40 b=$f90_20 c=none
-node $f90_47 = End i64x1 a=0 b=0
-node $f90_48 = ConstI64 i64x1 const_i64=31
-node $f90_49 = Call i64x1 a=39 b=$f90_48 c=none
-node $f90_50 = ConstI64 i64x1 const_i64=0
-node $f90_51 = CmpLt maskx1 a=$f90_21 b=$f90_50
-node $f90_52 = MaskNot maskx1 a=$f90_51 b=0
-node $f90_53 = If i64x1 a=$f90_52 b=0
-node $f90_54 = Call i64x1 a=40 b=$f90_21 c=none
-node $f90_55 = End i64x1 a=0 b=0
-node $f90_56 = ConstI64 i64x1 const_i64=31
-node $f90_57 = Call i64x1 a=39 b=$f90_56 c=none
-node $f90_58 = ConstI64 i64x1 const_i64=0
-node $f90_59 = CmpLt maskx1 a=$f90_22 b=$f90_58
-node $f90_60 = MaskNot maskx1 a=$f90_59 b=0
-node $f90_61 = If i64x1 a=$f90_60 b=0
-node $f90_62 = Call i64x1 a=40 b=$f90_22 c=none
-node $f90_63 = End i64x1 a=0 b=0
-node $f90_64 = ConstI64 i64x1 const_i64=31
-node $f90_65 = Call i64x1 a=39 b=$f90_64 c=none
-node $f90_66 = ConstI64 i64x1 const_i64=0
-node $f90_67 = CmpLt maskx1 a=$f90_23 b=$f90_66
-node $f90_68 = MaskNot maskx1 a=$f90_67 b=0
-node $f90_69 = If i64x1 a=$f90_68 b=0
-node $f90_70 = Call i64x1 a=40 b=$f90_23 c=none
-node $f90_71 = End i64x1 a=0 b=0
-node $f90_72 = ConstI64 i64x1 const_i64=31
-node $f90_73 = Call i64x1 a=39 b=$f90_72 c=none
-node $f90_74 = ConstI64 i64x1 const_i64=0
-node $f90_75 = CmpLt maskx1 a=$f90_24 b=$f90_74
-node $f90_76 = MaskNot maskx1 a=$f90_75 b=0
-node $f90_77 = If i64x1 a=$f90_76 b=0
-node $f90_78 = Call i64x1 a=40 b=$f90_24 c=none
-node $f90_79 = End i64x1 a=0 b=0
-node $f90_80 = LocalGet i64x1 a=2 b=0
-node $f90_81 = ConstI64 i64x1 const_i64=2
-node $f90_82 = RegionLoad i64x1 a=6 b=$f90_81
-node $f90_83 = Sub i64x1 a=$f90_82 b=$f90_80
-node $f90_84 = ConstI64 i64x1 const_i64=32
-node $f90_85 = Shl i64x1 a=$f90_83 b=$f90_84
-node $f90_86 = BitOr i64x1 a=$f90_80 b=$f90_85
-node $f90_87 = ConstI64 i64x1 const_i64=4
-node $f90_88 = Add i64x1 a=$f90_1 b=$f90_87
-node $f90_89 = CallArg i64x1 a=$f90_86 b=none
-node $f90_90 = Call i64x1 a=85 b=$f90_0 c=$f90_88
-node $f90_91 = ConstI64 i64x1 const_i64=0
-node $f90_end = End i64x1 a=$f90_91 b=1
+node $f90_17 = Call i64x1 a=76 b=$f90_13 c=none
+node $f90_18 = Call i64x1 a=79 b=$f90_3 c=none
+node $f90_19 = Call i64x1 a=79 b=$f90_5 c=none
+node $f90_20 = Call i64x1 a=79 b=$f90_9 c=none
+node $f90_21 = Call i64x1 a=79 b=$f90_11 c=none
+node $f90_22 = Call i64x1 a=79 b=$f90_13 c=none
+node $f90_23 = CallArg i64x1 a=$f90_14 b=none
+node $f90_24 = Call i64x1 a=85 b=$f90_0 c=$f90_1
+node $f90_25 = ConstI64 i64x1 const_i64=1
+node $f90_26 = Add i64x1 a=$f90_1 b=$f90_25
+node $f90_27 = CallArg i64x1 a=$f90_15 b=none
+node $f90_28 = Call i64x1 a=85 b=$f90_0 c=$f90_26
+node $f90_29 = ConstI64 i64x1 const_i64=2
+node $f90_30 = Add i64x1 a=$f90_1 b=$f90_29
+node $f90_31 = CallArg i64x1 a=$f90_16 b=none
+node $f90_32 = Call i64x1 a=85 b=$f90_0 c=$f90_30
+node $f90_33 = ConstI64 i64x1 const_i64=3
+node $f90_34 = Add i64x1 a=$f90_1 b=$f90_33
+node $f90_35 = CallArg i64x1 a=$f90_17 b=none
+node $f90_36 = Call i64x1 a=85 b=$f90_0 c=$f90_34
+node $f90_37 = ConstI64 i64x1 const_i64=2
+node $f90_38 = RegionLoad i64x1 a=6 b=$f90_37
+node $f90_39 = LocalSet i64x1 a=2 b=$f90_38
+node $f90_40 = ConstI64 i64x1 const_i64=0
+node $f90_41 = CmpLt maskx1 a=$f90_18 b=$f90_40
+node $f90_42 = MaskNot maskx1 a=$f90_41 b=0
+node $f90_43 = If i64x1 a=$f90_42 b=0
+node $f90_44 = Call i64x1 a=40 b=$f90_18 c=none
+node $f90_45 = End i64x1 a=0 b=0
+node $f90_46 = ConstI64 i64x1 const_i64=31
+node $f90_47 = Call i64x1 a=39 b=$f90_46 c=none
+node $f90_48 = ConstI64 i64x1 const_i64=0
+node $f90_49 = CmpLt maskx1 a=$f90_19 b=$f90_48
+node $f90_50 = MaskNot maskx1 a=$f90_49 b=0
+node $f90_51 = If i64x1 a=$f90_50 b=0
+node $f90_52 = Call i64x1 a=40 b=$f90_19 c=none
+node $f90_53 = End i64x1 a=0 b=0
+node $f90_54 = ConstI64 i64x1 const_i64=31
+node $f90_55 = Call i64x1 a=39 b=$f90_54 c=none
+node $f90_56 = ConstI64 i64x1 const_i64=0
+node $f90_57 = CmpLt maskx1 a=$f90_20 b=$f90_56
+node $f90_58 = MaskNot maskx1 a=$f90_57 b=0
+node $f90_59 = If i64x1 a=$f90_58 b=0
+node $f90_60 = Call i64x1 a=40 b=$f90_20 c=none
+node $f90_61 = End i64x1 a=0 b=0
+node $f90_62 = ConstI64 i64x1 const_i64=31
+node $f90_63 = Call i64x1 a=39 b=$f90_62 c=none
+node $f90_64 = ConstI64 i64x1 const_i64=0
+node $f90_65 = CmpLt maskx1 a=$f90_21 b=$f90_64
+node $f90_66 = MaskNot maskx1 a=$f90_65 b=0
+node $f90_67 = If i64x1 a=$f90_66 b=0
+node $f90_68 = Call i64x1 a=40 b=$f90_21 c=none
+node $f90_69 = End i64x1 a=0 b=0
+node $f90_70 = ConstI64 i64x1 const_i64=31
+node $f90_71 = Call i64x1 a=39 b=$f90_70 c=none
+node $f90_72 = ConstI64 i64x1 const_i64=0
+node $f90_73 = CmpLt maskx1 a=$f90_22 b=$f90_72
+node $f90_74 = MaskNot maskx1 a=$f90_73 b=0
+node $f90_75 = If i64x1 a=$f90_74 b=0
+node $f90_76 = Call i64x1 a=40 b=$f90_22 c=none
+node $f90_77 = End i64x1 a=0 b=0
+node $f90_78 = LocalGet i64x1 a=2 b=0
+node $f90_79 = ConstI64 i64x1 const_i64=2
+node $f90_80 = RegionLoad i64x1 a=6 b=$f90_79
+node $f90_81 = Sub i64x1 a=$f90_80 b=$f90_78
+node $f90_82 = ConstI64 i64x1 const_i64=32
+node $f90_83 = Shl i64x1 a=$f90_81 b=$f90_82
+node $f90_84 = BitOr i64x1 a=$f90_78 b=$f90_83
+node $f90_85 = ConstI64 i64x1 const_i64=4
+node $f90_86 = Add i64x1 a=$f90_1 b=$f90_85
+node $f90_87 = CallArg i64x1 a=$f90_84 b=none
+node $f90_88 = Call i64x1 a=85 b=$f90_0 c=$f90_86
+node $f90_89 = ConstI64 i64x1 const_i64=0
+node $f90_end = End i64x1 a=$f90_89 b=1
 
 # func 91: bind_filter(1) (stmt) -> 0; binds ?1..?8 of the leads filter
 node $f91_fn = Func i64x1 a=91 b=0

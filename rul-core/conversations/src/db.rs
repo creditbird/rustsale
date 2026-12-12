@@ -1110,8 +1110,6 @@ impl Db {
             let n = f.call(d.ulow, &[name])?;
             let c = f.call(d.ulow, &[company])?;
             let s = f.call(d.ulow, &[status])?;
-            let e = f.call(d.ulow, &[email])?;
-            let p = f.call(d.ulow, &[phone])?;
             let o = f.call(d.ulow, &[owner])?;
             // The search key is folded (no accents): `nguyen` finds `Nguyễn`. Sort keys stay plain lower case.
             let fname = f.call(d.ufold, &[name])?;
