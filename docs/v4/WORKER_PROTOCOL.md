@@ -110,6 +110,8 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
+| `campaigns.outreachTemplates` | `read` | `crm` entry | `{h, limit?, offset?}`; Zalo outreach templates by `id`. |
+| `campaigns.createOutreachTemplate`, `campaigns.updateOutreachTemplate`, `campaigns.deleteOutreachTemplate` | `effect` | `crm` entry | `{h, name, content, image_url?}` (update adds `id`; delete is `{h, id}`); `BEGIN IMMEDIATE`; missing id: `outreach template N not found`. |
 
 Notes on the table:
 

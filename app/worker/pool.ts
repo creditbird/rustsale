@@ -84,6 +84,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationNetwork.groupMembers",
   "conversationNetwork.whatsappAccounts",
   "zalo.accounts",
+  "campaigns.outreachTemplates",
 ]);
 
 export function laneOf(op: string): Lane {

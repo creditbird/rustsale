@@ -505,3 +505,18 @@ Differences from v3 (accepted, tested where noted):
 2. Members that tie on role and name are ordered by external id; the categories of a lead are ordered by category
    id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
 3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
+
+## Campaigns: `campaigns.*` (issue #176, W4-rul, second slice, stacked on #264)
+
+Batch 1: Zalo outreach templates (`outreach_templates`), built from the same generic helpers as
+`templates.*` (`db/campaigns.rs` reuses `define_list` / `define_create` / `define_update` /
+`define_by_id`). Records keep the v3 names; the v3 text is `outreach template N not found`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.outreachTemplates` (read) | `limit?`, `offset?` | `[{id, name, content, image_url, created_at}]` by `id` |
+| `campaigns.createOutreachTemplate` | `name`, `content`, `image_url?` | new id |
+| `campaigns.updateOutreachTemplate` | `id`, `name`, `content`, `image_url?` | `true`; missing: `outreach template N not found` |
+| `campaigns.deleteOutreachTemplate` | `id` | `true`; missing: same text |
+
+The v3 list has no `ORDER BY`; Rul orders by `id` so pages are stable.
