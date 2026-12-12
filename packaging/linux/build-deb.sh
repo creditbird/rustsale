@@ -21,13 +21,15 @@ assert_supabase_baked "$(find_runner "$SRC")"
 RUNNER="$(find_runner "$SRC")"
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # On a Debian or Ubuntu host (the container of build-deb-container.sh) the dependencies come from the distro's
-  # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, libwebkitgtk-6.0-4, ...
+  # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, ...
   DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" "$SRC/rustsale-rul-worker")"
+  # The Rul AOT worker has no section headers, so dpkg-shlibdeps skips it silently: declare libsqlite3 by hand.
+  case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libwebkitgtk-6.0-4, libgtk-4-1 (>= $GTK_MIN)"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 

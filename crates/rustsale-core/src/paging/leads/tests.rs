@@ -201,11 +201,17 @@ fn search_matches_vietnamese_accented_letters_in_both_case_directions() {
     assert_eq!(by("đặng.b@example.test").total, 1);
     assert_eq!(by("ÁNH.C@EXAMPLE.TEST").total, 1);
 
-    // Company with "Ổ" / "ổ" in both directions.
-    assert_eq!(by("ổ").total, 2);
-    assert_eq!(by("Ổ").total, 2);
+    // Company with "Ổ" / "ổ" in both directions. Search is accent-insensitive since #250, so a bare "ổ" folds to
+    // "o" and also matches every row that contains an "o" (here all three: "Công ty", "xưởng", owner "owner").
+    // The case directions are therefore pinned with phrases that only one row contains.
+    assert_eq!(by("ổ").total, 3);
+    assert_eq!(by("Ổ").total, 3);
     assert_eq!(by("công ty ổ khóa").total, 1);
+    assert_eq!(by("Ổ KHÓA").total, 1);
+    assert_eq!(by("ổ khóa").total, 1);
     assert_eq!(by("XƯỞNG Ổ CẮM").total, 1);
+    assert_eq!(by("Ổ CẮM").total, 1);
+    assert_eq!(by("ổ cắm").total, 1);
 
     // Phone still matches and unrelated text returns nothing.
     assert_eq!(by("0901112222").total, 1);

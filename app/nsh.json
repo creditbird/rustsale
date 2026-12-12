@@ -96,17 +96,11 @@
     "application": true,
     "fs": {
       "read": [
-        "${homeDir}/.local/share/rustsale-v4/attachments-spool",
-        "${homeDir}/.local/share/rustsale-v4/exports",
-        "${homeDir}/Library/Application Support/rustsale-v4/attachments-spool",
-        "${homeDir}/Library/Application Support/rustsale-v4/exports",
-        "${homeDir}/AppData/Roaming/rustsale-v4/attachments-spool",
-        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+        "${dataDir}/attachments-spool",
+        "${dataDir}/exports"
       ],
       "write": [
-        "${homeDir}/.local/share/rustsale-v4/exports",
-        "${homeDir}/Library/Application Support/rustsale-v4/exports",
-        "${homeDir}/AppData/Roaming/rustsale-v4/exports"
+        "${dataDir}/exports"
       ]
     },
     "process": {
