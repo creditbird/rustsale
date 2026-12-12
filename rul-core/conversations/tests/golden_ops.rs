@@ -132,6 +132,50 @@ fn fixture_files() -> Res<Vec<PathBuf>> {
     Ok(v)
 }
 
+/// `db.open` on `tmp`; returns the handle.
+fn open(lib: &Loaded, tmp: &Tmp) -> Res<i64> {
+    let r = raw_call(
+        lib,
+        true,
+        &json!({"op":"db.open","path":tmp.0.to_string_lossy()}),
+    )?;
+    let Call::Ok(b) = r else {
+        return Err(format!("open: {r:?}").into());
+    };
+    let v: Value = serde_json::from_slice(&b)?;
+    v.pointer("/ok/h")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "open handle".into())
+}
+
+/// Runs `body` on a `rusqlite` connection while the module's connection `h` is closed, then
+/// opens the module's connection again (new `h`).
+///
+/// The test's `rusqlite` is a second SQLite copy (bundled) in the same process as the module's
+/// `libsqlite3.so.0`. POSIX locks are per process, so two copies on one file do not see each
+/// other's locks: a closing `rusqlite` connection takes itself for the last one, checkpoints and
+/// deletes the `-wal` / `-shm` the module still has open, and the module's later writes go to the
+/// unlinked WAL (sqlite.org/howtocorrupt.html §2.2.1; the `STALE-DIAG` line of `db_crm`). So the
+/// two never have the file open at once.
+fn outside<T>(
+    lib: &Loaded,
+    tmp: &Tmp,
+    h: &mut i64,
+    body: impl FnOnce(&rusqlite::Connection) -> Res<T>,
+) -> Res<T> {
+    let r = raw_call(lib, true, &json!({"op":"db.close","h":*h}))?;
+    if !matches!(r, Call::Ok(_)) {
+        return Err(format!("close: {r:?}").into());
+    }
+    let out = {
+        let c = rusqlite::Connection::open(&tmp.0)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        body(&c)
+    };
+    *h = open(lib, tmp)?;
+    out
+}
+
 /// Replays one fixture; `Err` describes the first difference.
 fn replay(path: &Path, run: usize) -> Res<()> {
     let name = path.display().to_string();
@@ -160,22 +204,10 @@ fn replay(path: &Path, run: usize) -> Res<()> {
     let lib = image()?.load(&std::env::temp_dir())?;
     let tmp =
         Tmp(std::env::temp_dir().join(format!("rsv4-golden-ops-{}-{run}.db", std::process::id())));
-    let r = raw_call(
-        &lib,
-        true,
-        &json!({"op":"db.open","path":tmp.0.to_string_lossy()}),
-    )?;
-    let Call::Ok(b) = r else {
-        return Err(format!("{name}: open: {r:?}").into());
-    };
-    let opened: Value = serde_json::from_slice(&b)?;
-    let h = opened
-        .pointer("/ok/h")
-        .and_then(Value::as_i64)
-        .ok_or("open handle")?;
-    let conn = rusqlite::Connection::open(&tmp.0)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    conn.execute_batch(seed)?;
+    // The module creates the schema; the seed and every state read run while its connection is
+    // closed (see [`outside`]).
+    let mut h = open(&lib, &tmp)?;
+    outside(&lib, &tmp, &mut h, |c| Ok(c.execute_batch(seed)?))?;
 
     for (i, (call, step)) in calls.iter().zip(steps).enumerate() {
         let mut req = call.clone();
@@ -194,11 +226,14 @@ fn replay(path: &Path, run: usize) -> Res<()> {
             .get("state")
             .and_then(Value::as_object)
             .ok_or("state")?;
-        let mut got_state = Map::new();
-        for (k, sql) in state_sql {
-            let sql = sql.as_str().ok_or("stateSql value")?;
-            got_state.insert(k.clone(), rows(&conn, sql)?);
-        }
+        let got_state = outside(&lib, &tmp, &mut h, |c| {
+            let mut m = Map::new();
+            for (k, sql) in state_sql {
+                let sql = sql.as_str().ok_or("stateSql value")?;
+                m.insert(k.clone(), rows(c, sql)?);
+            }
+            Ok(m)
+        })?;
         if &got_state != want_state {
             return Err(format!(
                 "{name} step {i} {call}: state\n  rul {}\n  v3  {}",

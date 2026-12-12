@@ -56,10 +56,16 @@ jobs:
           fi
       - name: conversations fmt
         run: cargo fmt -p rustsale-rul-conversations -p rsv4-parity-fixtures --check
+      - name: golden replay on Rul
+        run: cargo test -p rustsale-rul-conversations --test golden_ops -- --nocapture
+      # --no-fail-fast: the known db_leads fold failure (#254) must not hide later test binaries.
       - name: conversations test
-        run: cargo test -p rustsale-rul-conversations -- --nocapture
+        if: ${{ !cancelled() }}
+        run: cargo test -p rustsale-rul-conversations --no-fail-fast -- --nocapture
       - name: parity crate tests (fixtures in sync)
+        if: ${{ !cancelled() }}
         run: cargo test -p rsv4-parity-fixtures
       # unused_variables allowed only for the two db.rs leads/fold bindings that #254 removes.
       - name: conversations clippy
+        if: ${{ !cancelled() }}
         run: cargo clippy -p rustsale-rul-conversations -p rsv4-parity-fixtures --all-targets -- -D warnings -A unused_variables
