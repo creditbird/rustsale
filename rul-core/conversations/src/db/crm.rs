@@ -312,7 +312,7 @@ pub(super) fn opt_nat(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Optional boolean (`0` when absent); a present non-boolean is a sticky `-100`.
-fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(super) fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let out = f.vark(0)?;
     let has = f.gek(n, 0);
