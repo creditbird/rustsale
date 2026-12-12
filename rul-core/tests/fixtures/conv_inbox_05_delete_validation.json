@@ -1,0 +1,931 @@
+{
+  "schema_version": 1,
+  "id": "conv_inbox_05_delete_validation",
+  "suite": "conv_inbox",
+  "target_functions": [
+    "DeleteConversationRequest::validate"
+  ],
+  "description": "deleteConversation needs exactly one positive target (DeleteConversationRequest::validate); otherwise nothing is deleted.",
+  "input": {
+    "calls": [
+      {
+        "op": "conversationActions.deleteConversation"
+      },
+      {
+        "conversationId": 901,
+        "leadId": 701,
+        "op": "conversationActions.deleteConversation"
+      },
+      {
+        "conversationId": 901,
+        "identityId": 801,
+        "leadId": 701,
+        "op": "conversationActions.deleteConversation"
+      },
+      {
+        "conversationId": 0,
+        "op": "conversationActions.deleteConversation"
+      },
+      {
+        "leadId": 0,
+        "op": "conversationActions.deleteConversation"
+      }
+    ],
+    "seedSql": "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency) VALUES\n  (701, 'Trần Thị Mai', 'Cửa hàng Hoa Mai', 'qualified', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'mai@hoamai.vn', '0912345678', 'VND'),\n  (702, 'Lê Văn Bình', 'Bình An', 'new', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'binh@binhan.vn', '0987654321', 'VND'),\n  (703, 'Phạm Quốc Huy', 'Huy Phát', 'new', 0, '2026-08-01T00:00:00Z', 'Minh Trí', 'huy@huyphat.vn', '0909000111', 'VND');\n\nINSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES\n  (11, 'zalo', 'zalo-acc-11', 'Zalo Shop Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (12, 'whatsapp', 'wa-acc-12', NULL, 1, 'disconnected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (13, 'email', 'mail-acc-13', 'shop@hoamai.vn', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (14, 'messenger', 'fb-acc-14', 'Fanpage Hoa Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (15, 'zalo', 'zalo-acc-15', 'Zalo cũ', 0, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (16, 'whatsapp', 'wa-acc-16', 'WA Kho', 1, 'qr_pending', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, link_confidence, verified_at, created_at, updated_at) VALUES\n  (801, 701, 'zalo', 11, 'zalo_uid', 'zuid-801', '0912345678', 'Trần Thị Mai', 'manual', 1.0, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (802, 701, 'whatsapp', 12, 'phone', '84912345678', '84912345678', 'Mai WA', 'auto_phone', 0.9, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (803, NULL, 'zalo', 11, 'zalo_uid', 'zuid-803', NULL, 'Khách lạ', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (804, 702, 'zalo', 11, 'zalo_uid', 'zuid-804', NULL, NULL, 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (805, 702, 'email', 13, 'email', 'binh@binhan.vn', 'binh@binhan.vn', 'Bình', 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (806, NULL, 'messenger', 14, 'facebook_psid', 'psid-806', NULL, 'Fan mới', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES\n  (901, 11, 'zuid-801', 'direct', 'Trần Thị Mai', '2026-08-10T10:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-10T10:00:00.000Z'),\n  (902, 11, 'zgroup-1', 'group', 'Nhóm Khách VIP', '2026-08-20T08:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-20T08:00:00.000Z'),\n  (903, 12, '84912345678@s.whatsapp.net', 'direct', 'Mai WA', '2026-08-12T07:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-12T07:00:00.000Z'),\n  (904, 13, 'mail-thread-1', 'email_thread', 'Đơn hàng hoa cưới', '2026-08-14T06:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-14T06:00:00.000Z'),\n  (905, 11, 'zuid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (906, 14, 'psid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (907, 11, 'zuid-803', 'direct', 'Khách lạ', NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO conversation_participants (conversation_id, identity_id) VALUES\n  (901, 801), (902, 801), (902, 804), (903, 802), (904, 805), (905, 804), (906, 804), (907, 803);\n\nINSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at) VALUES\n  (1001, 901, 801, 'inbound', 'text', 'Chào shop, cho mình hỏi giá bó hoa hồng.', '2026-08-10T09:00:00.000Z', '2026-08-10T09:00:01.000Z'),\n  (1002, 901, NULL, 'outbound', 'text', 'Giá 450.000đ ạ', '2026-08-10T09:05:00.000Z', '2026-08-10T09:05:01.000Z'),\n  (1003, 905, 804, 'inbound', 'text', 'Ok shop', '2026-08-16T05:00:00.000Z', '2026-08-16T05:00:01.000Z'),\n  (1004, 902, 801, 'inbound', 'image', NULL, '2026-08-20T08:00:00.000Z', '2026-08-20T08:00:01.000Z'),\n  (1005, 903, 802, 'inbound', 'text', 'Hello shop', '2026-08-12T07:00:00.000Z', '2026-08-12T07:00:01.000Z');\n\nINSERT INTO conversation_pinned_messages (id, conversation_id, message_id, pinned_by, pinned_at) VALUES\n  (1, 901, 1001, 'Lan Anh', '2026-08-10T10:05:00.000Z'),\n  (2, 901, 1002, NULL, '2026-08-11T09:00:00.000Z'),\n  (3, 903, 1005, 'Minh', '2026-08-12T08:00:00.000Z');\n\nINSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, status, provider_timestamp, ingested_at) VALUES\n  (1006, 901, 801, 'inbound', 'text', 'Đã xem rồi', 'read', '2026-08-10T09:30:00.000Z', '2026-08-10T09:30:01.000Z'),\n  (1007, 902, 804, 'inbound', 'text', 'Mẫu này còn không?', 'received', '2026-08-20T07:00:00.000Z', '2026-08-20T07:00:01.000Z'),\n  (1008, 904, 805, 'inbound', 'file', 'Gửi shop file đơn hàng', 'received', '2026-08-14T06:00:00.000Z', '2026-08-14T06:00:01.000Z'),\n  (1009, 906, 804, 'inbound', 'text', 'Hi từ Messenger', 'delivered', '2026-08-16T05:00:00.000Z', '2026-08-16T05:00:01.000Z'),\n  (1010, 907, 803, 'inbound', 'image', NULL, 'received', '2026-08-03T00:00:00.000Z', '2026-08-03T00:00:01.000Z'),\n  (1011, 903, NULL, 'outbound', 'text', 'Shop chào chị', 'sent', '2026-08-12T07:05:00.000Z', '2026-08-12T07:05:01.000Z');\n\nINSERT INTO message_attachments (id, message_id, attachment_type, file_name, local_path, created_at) VALUES\n  (601, 1001, 'image', 'hoa-hong.jpg', '/spool/a/901-1.jpg', '2026-08-10T09:00:00Z'),\n  (602, 1002, 'file', 'bao-gia.pdf', '   ', '2026-08-10T09:05:00Z'),\n  (603, 1003, 'video', 'clip.mp4', '/spool/a/905-1.mp4', '2026-08-16T05:00:00Z'),\n  (604, 1008, 'file', 'don-hang.pdf', '/spool/a/904-1.pdf', '2026-08-14T06:00:00Z'),\n  (605, 1004, 'image', 'nhom.jpg', '/spool/a/902-1.jpg', '2026-08-20T08:00:00Z'),\n  (606, 1010, 'image', NULL, '/spool/a/907-1.jpg', '2026-08-03T00:00:00Z'),\n  (607, 1005, 'image', 'wa.jpg', NULL, '2026-08-12T07:00:00Z');\n\nINSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, thumbnail_path, expires_at, created_at) VALUES\n  ('st-1', 901, 'sa-1', 'image', 'image/jpeg', 'nhap.jpg', 1024, '/spool/staged/901-s1.jpg', '/spool/staged/901-s1-thumb.jpg', '2026-08-11T00:00:00Z', '2026-08-10T00:00:00Z'),\n  ('st-2', 906, 'sa-2', 'video', 'video/mp4', 'nhap.mp4', 4096, '/spool/staged/906-s1.mp4', NULL, '2026-08-17T00:00:00Z', '2026-08-16T00:00:00Z');\n\nINSERT INTO deleted_conversations (channel_account_id, external_thread_id, kind, deleted_at) VALUES\n  (11, 'zuid-801', 'direct', '2026-08-05T00:00:00.000Z');\n",
+    "stateSql": {
+      "attachments": "SELECT id FROM message_attachments ORDER BY id",
+      "conversations": "SELECT id FROM channel_conversations ORDER BY id",
+      "identities": "SELECT id, lead_id FROM channel_identities ORDER BY id",
+      "messages": "SELECT id FROM messages ORDER BY id",
+      "participants": "SELECT conversation_id, identity_id FROM conversation_participants ORDER BY 1, 2",
+      "pins": "SELECT id FROM conversation_pinned_messages ORDER BY id",
+      "spoolCleanups": "SELECT local_path, CASE WHEN created_at >= '2026-11-01' AND julianday(created_at) IS NOT NULL THEN '<now>' ELSE created_at END FROM pending_spool_cleanups ORDER BY local_path",
+      "staged": "SELECT id FROM conversation_staged_attachments ORDER BY id",
+      "tombstones": "SELECT channel_account_id, external_thread_id, kind, CASE WHEN deleted_at >= '2026-11-01' AND julianday(deleted_at) IS NOT NULL THEN '<now>' ELSE deleted_at END FROM deleted_conversations ORDER BY 1, 2, 3"
+    }
+  },
+  "expected": {
+    "steps": [
+      {
+        "reply": {
+          "err": "Wrong number of parameters passed to query. Got 0, needed 1"
+        },
+        "state": {
+          "attachments": [
+            [
+              601
+            ],
+            [
+              602
+            ],
+            [
+              603
+            ],
+            [
+              604
+            ],
+            [
+              605
+            ],
+            [
+              606
+            ],
+            [
+              607
+            ]
+          ],
+          "conversations": [
+            [
+              901
+            ],
+            [
+              902
+            ],
+            [
+              903
+            ],
+            [
+              904
+            ],
+            [
+              905
+            ],
+            [
+              906
+            ],
+            [
+              907
+            ]
+          ],
+          "identities": [
+            [
+              801,
+              701
+            ],
+            [
+              802,
+              701
+            ],
+            [
+              803,
+              null
+            ],
+            [
+              804,
+              702
+            ],
+            [
+              805,
+              702
+            ],
+            [
+              806,
+              null
+            ]
+          ],
+          "messages": [
+            [
+              1001
+            ],
+            [
+              1002
+            ],
+            [
+              1003
+            ],
+            [
+              1004
+            ],
+            [
+              1005
+            ],
+            [
+              1006
+            ],
+            [
+              1007
+            ],
+            [
+              1008
+            ],
+            [
+              1009
+            ],
+            [
+              1010
+            ],
+            [
+              1011
+            ]
+          ],
+          "participants": [
+            [
+              901,
+              801
+            ],
+            [
+              902,
+              801
+            ],
+            [
+              902,
+              804
+            ],
+            [
+              903,
+              802
+            ],
+            [
+              904,
+              805
+            ],
+            [
+              905,
+              804
+            ],
+            [
+              906,
+              804
+            ],
+            [
+              907,
+              803
+            ]
+          ],
+          "pins": [
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ]
+          ],
+          "spoolCleanups": [],
+          "staged": [
+            [
+              "st-1"
+            ],
+            [
+              "st-2"
+            ]
+          ],
+          "tombstones": [
+            [
+              11,
+              "zuid-801",
+              "direct",
+              "2026-08-05T00:00:00.000Z"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "Wrong number of parameters passed to query. Got 2, needed 1"
+        },
+        "state": {
+          "attachments": [
+            [
+              601
+            ],
+            [
+              602
+            ],
+            [
+              603
+            ],
+            [
+              604
+            ],
+            [
+              605
+            ],
+            [
+              606
+            ],
+            [
+              607
+            ]
+          ],
+          "conversations": [
+            [
+              901
+            ],
+            [
+              902
+            ],
+            [
+              903
+            ],
+            [
+              904
+            ],
+            [
+              905
+            ],
+            [
+              906
+            ],
+            [
+              907
+            ]
+          ],
+          "identities": [
+            [
+              801,
+              701
+            ],
+            [
+              802,
+              701
+            ],
+            [
+              803,
+              null
+            ],
+            [
+              804,
+              702
+            ],
+            [
+              805,
+              702
+            ],
+            [
+              806,
+              null
+            ]
+          ],
+          "messages": [
+            [
+              1001
+            ],
+            [
+              1002
+            ],
+            [
+              1003
+            ],
+            [
+              1004
+            ],
+            [
+              1005
+            ],
+            [
+              1006
+            ],
+            [
+              1007
+            ],
+            [
+              1008
+            ],
+            [
+              1009
+            ],
+            [
+              1010
+            ],
+            [
+              1011
+            ]
+          ],
+          "participants": [
+            [
+              901,
+              801
+            ],
+            [
+              902,
+              801
+            ],
+            [
+              902,
+              804
+            ],
+            [
+              903,
+              802
+            ],
+            [
+              904,
+              805
+            ],
+            [
+              905,
+              804
+            ],
+            [
+              906,
+              804
+            ],
+            [
+              907,
+              803
+            ]
+          ],
+          "pins": [
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ]
+          ],
+          "spoolCleanups": [],
+          "staged": [
+            [
+              "st-1"
+            ],
+            [
+              "st-2"
+            ]
+          ],
+          "tombstones": [
+            [
+              11,
+              "zuid-801",
+              "direct",
+              "2026-08-05T00:00:00.000Z"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "Wrong number of parameters passed to query. Got 3, needed 1"
+        },
+        "state": {
+          "attachments": [
+            [
+              601
+            ],
+            [
+              602
+            ],
+            [
+              603
+            ],
+            [
+              604
+            ],
+            [
+              605
+            ],
+            [
+              606
+            ],
+            [
+              607
+            ]
+          ],
+          "conversations": [
+            [
+              901
+            ],
+            [
+              902
+            ],
+            [
+              903
+            ],
+            [
+              904
+            ],
+            [
+              905
+            ],
+            [
+              906
+            ],
+            [
+              907
+            ]
+          ],
+          "identities": [
+            [
+              801,
+              701
+            ],
+            [
+              802,
+              701
+            ],
+            [
+              803,
+              null
+            ],
+            [
+              804,
+              702
+            ],
+            [
+              805,
+              702
+            ],
+            [
+              806,
+              null
+            ]
+          ],
+          "messages": [
+            [
+              1001
+            ],
+            [
+              1002
+            ],
+            [
+              1003
+            ],
+            [
+              1004
+            ],
+            [
+              1005
+            ],
+            [
+              1006
+            ],
+            [
+              1007
+            ],
+            [
+              1008
+            ],
+            [
+              1009
+            ],
+            [
+              1010
+            ],
+            [
+              1011
+            ]
+          ],
+          "participants": [
+            [
+              901,
+              801
+            ],
+            [
+              902,
+              801
+            ],
+            [
+              902,
+              804
+            ],
+            [
+              903,
+              802
+            ],
+            [
+              904,
+              805
+            ],
+            [
+              905,
+              804
+            ],
+            [
+              906,
+              804
+            ],
+            [
+              907,
+              803
+            ]
+          ],
+          "pins": [
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ]
+          ],
+          "spoolCleanups": [],
+          "staged": [
+            [
+              "st-1"
+            ],
+            [
+              "st-2"
+            ]
+          ],
+          "tombstones": [
+            [
+              11,
+              "zuid-801",
+              "direct",
+              "2026-08-05T00:00:00.000Z"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "Wrong number of parameters passed to query. Got 0, needed 1"
+        },
+        "state": {
+          "attachments": [
+            [
+              601
+            ],
+            [
+              602
+            ],
+            [
+              603
+            ],
+            [
+              604
+            ],
+            [
+              605
+            ],
+            [
+              606
+            ],
+            [
+              607
+            ]
+          ],
+          "conversations": [
+            [
+              901
+            ],
+            [
+              902
+            ],
+            [
+              903
+            ],
+            [
+              904
+            ],
+            [
+              905
+            ],
+            [
+              906
+            ],
+            [
+              907
+            ]
+          ],
+          "identities": [
+            [
+              801,
+              701
+            ],
+            [
+              802,
+              701
+            ],
+            [
+              803,
+              null
+            ],
+            [
+              804,
+              702
+            ],
+            [
+              805,
+              702
+            ],
+            [
+              806,
+              null
+            ]
+          ],
+          "messages": [
+            [
+              1001
+            ],
+            [
+              1002
+            ],
+            [
+              1003
+            ],
+            [
+              1004
+            ],
+            [
+              1005
+            ],
+            [
+              1006
+            ],
+            [
+              1007
+            ],
+            [
+              1008
+            ],
+            [
+              1009
+            ],
+            [
+              1010
+            ],
+            [
+              1011
+            ]
+          ],
+          "participants": [
+            [
+              901,
+              801
+            ],
+            [
+              902,
+              801
+            ],
+            [
+              902,
+              804
+            ],
+            [
+              903,
+              802
+            ],
+            [
+              904,
+              805
+            ],
+            [
+              905,
+              804
+            ],
+            [
+              906,
+              804
+            ],
+            [
+              907,
+              803
+            ]
+          ],
+          "pins": [
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ]
+          ],
+          "spoolCleanups": [],
+          "staged": [
+            [
+              "st-1"
+            ],
+            [
+              "st-2"
+            ]
+          ],
+          "tombstones": [
+            [
+              11,
+              "zuid-801",
+              "direct",
+              "2026-08-05T00:00:00.000Z"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "Wrong number of parameters passed to query. Got 0, needed 1"
+        },
+        "state": {
+          "attachments": [
+            [
+              601
+            ],
+            [
+              602
+            ],
+            [
+              603
+            ],
+            [
+              604
+            ],
+            [
+              605
+            ],
+            [
+              606
+            ],
+            [
+              607
+            ]
+          ],
+          "conversations": [
+            [
+              901
+            ],
+            [
+              902
+            ],
+            [
+              903
+            ],
+            [
+              904
+            ],
+            [
+              905
+            ],
+            [
+              906
+            ],
+            [
+              907
+            ]
+          ],
+          "identities": [
+            [
+              801,
+              701
+            ],
+            [
+              802,
+              701
+            ],
+            [
+              803,
+              null
+            ],
+            [
+              804,
+              702
+            ],
+            [
+              805,
+              702
+            ],
+            [
+              806,
+              null
+            ]
+          ],
+          "messages": [
+            [
+              1001
+            ],
+            [
+              1002
+            ],
+            [
+              1003
+            ],
+            [
+              1004
+            ],
+            [
+              1005
+            ],
+            [
+              1006
+            ],
+            [
+              1007
+            ],
+            [
+              1008
+            ],
+            [
+              1009
+            ],
+            [
+              1010
+            ],
+            [
+              1011
+            ]
+          ],
+          "participants": [
+            [
+              901,
+              801
+            ],
+            [
+              902,
+              801
+            ],
+            [
+              902,
+              804
+            ],
+            [
+              903,
+              802
+            ],
+            [
+              904,
+              805
+            ],
+            [
+              905,
+              804
+            ],
+            [
+              906,
+              804
+            ],
+            [
+              907,
+              803
+            ]
+          ],
+          "pins": [
+            [
+              1
+            ],
+            [
+              2
+            ],
+            [
+              3
+            ]
+          ],
+          "spoolCleanups": [],
+          "staged": [
+            [
+              "st-1"
+            ],
+            [
+              "st-2"
+            ]
+          ],
+          "tombstones": [
+            [
+              11,
+              "zuid-801",
+              "direct",
+              "2026-08-05T00:00:00.000Z"
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}
