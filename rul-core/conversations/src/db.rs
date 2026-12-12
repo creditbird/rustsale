@@ -1827,14 +1827,15 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let o = op(
         m,
         "util.likePattern",
-        "{s} -> {ok: '%' + escape(lower(trim(s))) + '%'} (paging::like_pattern)",
+        "{s} -> {ok: '%' + escape(fold(trim(s))) + '%'} (paging::like_pattern; fold = lower case, no accents)",
     );
     m.define(o, |f| {
         let z = f.c(0);
         let s = req_s(f, &rt, z, "s")?;
         bail_on_err(f)?;
         let t = f.call(rt.trim, &[s])?;
-        let l = f.call(d.ulow, &[t])?;
+        // RS-V4 #265: the core folds the text (`fold_search`, #250), so the pattern matches `unicode_fold(column)`.
+        let l = f.call(d.ufold, &[t])?;
         let off = soff(f, l);
         let len = slen(f, l);
         let st = sb_open(f)?;
