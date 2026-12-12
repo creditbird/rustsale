@@ -1,5 +1,5 @@
 name: QA perf 221 (temporary, QA branch only)
-# RS-V4 #221 PERF-1 full run (leads + W2 conversations). Lives only on qa/rsv4-221-perf*; never merged.
+# RS-V4 #136 G2 stress (this branch) / #221 PERF-1 (qa/rsv4-221-perf-w2). Lives only on qa/rsv4-221-perf*; never merged.
 on:
   push:
     branches: ['qa/rsv4-221-perf*']
@@ -34,14 +34,18 @@ jobs:
           set -euo pipefail
           exe="$(scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/worker" | tail -n 1)"
           echo "RS_WORKER=$exe" >> "$GITHUB_ENV"
-      - name: Build bench (release, rustsale-core v3 in process)
-        run: cargo build --release -p rsv4-parity-fixtures --example perf221
-      - name: Run perf221 (10k leads, 10k conversations, 1000 iters) x3
+      - name: Build stress136 (release)
+        run: cargo build --release -p rsv4-parity-fixtures --example stress136
+      - name: "#136 G2: 16 and 32 worker processes on one WAL file"
         run: |
           set -euo pipefail
           nproc; lscpu | grep -E 'Model name|^CPU\(s\)' || true
-          for r in 1 2 3; do
-            echo "### round $r" | tee -a "$GITHUB_STEP_SUMMARY"
-            target/release/examples/perf221 10000 1000 10000 | tee "$RUNNER_TEMP/r$r.txt"
-            cat "$RUNNER_TEMP/r$r.txt" >> "$GITHUB_STEP_SUMMARY"
+          for w in 16 32; do
+            echo "### $w workers" | tee -a "$GITHUB_STEP_SUMMARY"
+            set +e
+            target/release/examples/stress136 $w 500 5000 2000 | tee "$RUNNER_TEMP/s$w.txt"
+            rc=${PIPESTATUS[0]}
+            set -e
+            cat "$RUNNER_TEMP/s$w.txt" >> "$GITHUB_STEP_SUMMARY"
+            [ "$rc" = 0 ] || { echo "stress $w failed rc=$rc"; exit 1; }
           done
