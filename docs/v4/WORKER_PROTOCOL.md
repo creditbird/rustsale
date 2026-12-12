@@ -273,7 +273,10 @@ three rules so no call depends on its data being small:
    item over 1 MB cannot be paged: that fails with `REPLY_TOO_LARGE`, and such data must go by
    file path. A cursor that does not move is `BAD_REPLY`; a walk over `maxPages` (10,000) or
    `maxItems` (100,000) is `PAGE_LIMIT`. Reads may be retried by the pool, so a page op must not
-   have side effects.
+   have side effects. The W1 screens ask one page per call (`app/stores/crmWorker.ts`), so there
+   `readPage()` does the same halving for that one page (`*Page` lists, `Leads.page`, `Deals.page`,
+   `LeadsMore.outreachPage`, `LeadsMore.recentActivities`); a shrunk page that comes back full
+   still has a next cursor.
 3. **Big inputs go by file path.** The client writes the payload with `writeSpool()` (or
    `withSpool()`, which deletes the file when the call settles) to `spool/<prefix>-<unique>`
    inside the data dir, which is the worker's working directory, and passes that **relative**
