@@ -375,6 +375,11 @@ fn leads_page_search_folds_combining_marks() -> Res<()> {
 }
 
 /// Every letter the worker folds is found by the query the native core folds it to, both ways.
+///
+/// One table, one lead per letter, each with its own index in the name (`k003Ảk`), so a query matches
+/// exactly the lead of its own letter (exactly 1) and no lead is ever deleted. (The first version cleared
+/// the table with a second SQLite connection opened in the test process; that connection did not see the
+/// worker's rows, the delete removed nothing, and the counts grew letter by letter.)
 #[test]
 fn worker_fold_matches_the_core_fold() -> Res<()> {
     let lib = load()?;
@@ -385,16 +390,58 @@ fn worker_fold_matches_the_core_fold() -> Res<()> {
         .flat_map(|(_, chars)| chars.chars())
         .chain("ĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ".chars())
         .collect();
-    for c in &letters {
-        let name = format!("zz{c}zz");
-        seed(&lib, h, &[&name])?;
-        let folded = rustsale_core::db::fold_search(&name);
-        assert!(folded.is_ascii(), "core fold of {name:?} is {folded:?}");
-        assert_eq!(page_total(&lib, h, &folded)?, 1, "{name:?} by {folded:?}");
-        assert_eq!(page_total(&lib, h, &name)?, 1, "{name:?} by itself");
-        let conn = rusqlite::Connection::open(&t.0)?;
-        conn.execute("DELETE FROM leads", [])?;
+    let names: Vec<String> = letters
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("k{i:03}{c}k"))
+        .collect();
+    for name in &names {
+        seed(&lib, h, &[name])?;
     }
+    // Every mismatch is collected, so one failure lists all the letters that differ.
+    let mut bad: Vec<String> = Vec::new();
+    for name in &names {
+        let folded = rustsale_core::db::fold_search(name);
+        assert!(folded.is_ascii(), "core fold of {name:?} is {folded:?}");
+        let by_folded = page_total(&lib, h, &folded)?;
+        let by_name = page_total(&lib, h, name)?;
+        if by_folded != 1 || by_name != 1 {
+            bad.push(format!(
+                "{name:?}: by {folded:?} -> {by_folded}, by itself -> {by_name} (want 1 and 1)"
+            ));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "worker fold differs from the core fold:\n{}",
+        bad.join("\n")
+    );
+    Ok(())
+}
+
+/// `leads.update` rewrites the search key: the old name stops matching, the new one (typed with or
+/// without accents) matches.
+#[test]
+fn leads_update_rewrites_the_search_key() -> Res<()> {
+    let lib = load()?;
+    let t = Tmp::new("upd");
+    let h = open(&lib, &t)?;
+    let mut req = lead("Nguyễn Văn An", "Co", "Owner", 1.0);
+    set(&mut req, "h", json!(h));
+    let r = call(&lib, Sym::Crm, &req)?;
+    let id = r.get("ok").and_then(Value::as_i64).ok_or("create id")?;
+    assert_eq!(page_total(&lib, h, "nguyen")?, 1);
+    let upd = call(
+        &lib,
+        Sym::Crm,
+        &json!({"op":"leads.update","h":h,"id":id,"name":"Trần Thị Đào","company":"Co","status":"New",
+                "value":1.0,"owner":"Owner","email":"a@b.vn","phone":"0900000001"}),
+    )?;
+    assert_eq!(upd, json!({"ok": true}));
+    assert_eq!(page_total(&lib, h, "nguyen")?, 0);
+    assert_eq!(page_total(&lib, h, "Nguyễn")?, 0);
+    assert_eq!(page_total(&lib, h, "tran thi dao")?, 1);
+    assert_eq!(page_total(&lib, h, "Đào")?, 1);
     Ok(())
 }
 
