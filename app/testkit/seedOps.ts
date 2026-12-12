@@ -27,7 +27,8 @@ export function seedOps(state: SeedState): Record<string, OpHandler> {
         state.conversations = demoConversations();
         state.jobs = demoJobs(25);
       }
-      return { longConversationId: 1, longConversationMessages: 30 };
+      const long = state.conversations.reduce((a, c) => (c.messages.length > a.messages.length ? c : a), state.conversations[0]);
+      return { longConversationId: long.id, longConversationMessages: long.messages.length };
     },
     "test.seedZaloAccount": () => {
       state.zaloAccount ??= demoZaloAccount();

@@ -106,6 +106,8 @@ export class FakeWorker {
   private chain: Promise<unknown> = Promise.resolve();
   /** Every request the worker accepted, in order (a test reads this to see what the app asked). */
   readonly seen: { op: string; args: Record<string, unknown> }[] = [];
+  /** Non-domain errors a handler threw (a bug in a test handler); the caller still sees `-100 invalid request`. */
+  readonly failures: { op: string; error: unknown }[] = [];
 
   constructor(handlers: Readonly<Record<string, OpHandler>> = {}) {
     this.ops.set("ping", () => "pong");
@@ -169,6 +171,7 @@ export class FakeWorker {
       return utf8Length(reply) > MAX_REPLY_BYTES ? failWith(idText, E_REPLY_TOO_LARGE) : reply;
     } catch (error) {
       if (error instanceof DomainError) return `{"id":${idText},"err":${JSON.stringify(error.message)}}`;
+      this.failures.push({ op, error });
       return failWith(idText, E_INVALID);
     }
   }

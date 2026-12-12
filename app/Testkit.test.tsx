@@ -146,6 +146,21 @@ test("through the real pool: a reply that does not fit is -102 and the worker st
   }
 });
 
+test("a non-domain error from a handler is recorded in worker.failures and still replies -100", async () => {
+  const { pool, workers } = seededPool();
+  try {
+    for (const w of workers) w.serve("test.bug", () => (null as unknown as { x: number }).x);
+    const err = await rejection(pool.call("test.bug"));
+    expect(err).toMatchObject({ code: -100 });
+    const failed = workers.flatMap((w) => w.failures);
+    expect(failed).toHaveLength(1);
+    expect(failed[0].op).toBe("test.bug");
+    expect(await pool.call("ping")).toBe("pong");
+  } finally {
+    await pool.close();
+  }
+});
+
 test("through the real pool: the seed ops give what Demo.seed and Demo.seedZaloAccount resolve; seeding twice adds nothing", async () => {
   const { pool, state } = seededPool();
   try {
