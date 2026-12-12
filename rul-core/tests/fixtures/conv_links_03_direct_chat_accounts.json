@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "conv_links_03_direct_chat_accounts",
+  "suite": "conv_links",
+  "target_functions": [
+    "ConversationRepository::list_direct_chat_accounts"
+  ],
+  "description": "directChatAccounts: enabled Zalo and WhatsApp accounts by id, the connection status verbatim, a missing display name as null.",
+  "input": {
+    "calls": [
+      {
+        "op": "conversations.directChatAccounts"
+      }
+    ],
+    "seedSql": "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency) VALUES\n  (701, 'Trần Thị Mai', 'Cửa hàng Hoa Mai', 'qualified', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'mai@hoamai.vn', '0912345678', 'VND'),\n  (702, 'Lê Văn Bình', 'Bình An', 'new', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'binh@binhan.vn', '0987654321', 'VND'),\n  (703, 'Phạm Quốc Huy', 'Huy Phát', 'new', 0, '2026-08-01T00:00:00Z', 'Minh Trí', 'huy@huyphat.vn', '0909000111', 'VND');\n\nINSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES\n  (11, 'zalo', 'zalo-acc-11', 'Zalo Shop Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (12, 'whatsapp', 'wa-acc-12', NULL, 1, 'disconnected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (13, 'email', 'mail-acc-13', 'shop@hoamai.vn', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (14, 'messenger', 'fb-acc-14', 'Fanpage Hoa Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (15, 'zalo', 'zalo-acc-15', 'Zalo cũ', 0, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (16, 'whatsapp', 'wa-acc-16', 'WA Kho', 1, 'qr_pending', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, link_confidence, verified_at, created_at, updated_at) VALUES\n  (801, 701, 'zalo', 11, 'zalo_uid', 'zuid-801', '0912345678', 'Trần Thị Mai', 'manual', 1.0, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (802, 701, 'whatsapp', 12, 'phone', '84912345678', '84912345678', 'Mai WA', 'auto_phone', 0.9, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (803, NULL, 'zalo', 11, 'zalo_uid', 'zuid-803', NULL, 'Khách lạ', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (804, 702, 'zalo', 11, 'zalo_uid', 'zuid-804', NULL, NULL, 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (805, 702, 'email', 13, 'email', 'binh@binhan.vn', 'binh@binhan.vn', 'Bình', 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (806, NULL, 'messenger', 14, 'facebook_psid', 'psid-806', NULL, 'Fan mới', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES\n  (901, 11, 'zuid-801', 'direct', 'Trần Thị Mai', '2026-08-10T10:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-10T10:00:00.000Z'),\n  (902, 11, 'zgroup-1', 'group', 'Nhóm Khách VIP', '2026-08-20T08:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-20T08:00:00.000Z'),\n  (903, 12, '84912345678@s.whatsapp.net', 'direct', 'Mai WA', '2026-08-12T07:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-12T07:00:00.000Z'),\n  (904, 13, 'mail-thread-1', 'email_thread', 'Đơn hàng hoa cưới', '2026-08-14T06:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-14T06:00:00.000Z'),\n  (905, 11, 'zuid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (906, 14, 'psid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (907, 11, 'zuid-803', 'direct', 'Khách lạ', NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO conversation_participants (conversation_id, identity_id) VALUES\n  (901, 801), (902, 801), (902, 804), (903, 802), (904, 805), (905, 804), (906, 804), (907, 803);\n\nINSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at) VALUES\n  (1001, 901, 801, 'inbound', 'text', 'Chào shop, cho mình hỏi giá bó hoa hồng.', '2026-08-10T09:00:00.000Z', '2026-08-10T09:00:01.000Z'),\n  (1002, 901, NULL, 'outbound', 'text', 'Giá 450.000đ ạ', '2026-08-10T09:05:00.000Z', '2026-08-10T09:05:01.000Z'),\n  (1003, 905, 804, 'inbound', 'text', 'Ok shop', '2026-08-16T05:00:00.000Z', '2026-08-16T05:00:01.000Z'),\n  (1004, 902, 801, 'inbound', 'image', NULL, '2026-08-20T08:00:00.000Z', '2026-08-20T08:00:01.000Z'),\n  (1005, 903, 802, 'inbound', 'text', 'Hello shop', '2026-08-12T07:00:00.000Z', '2026-08-12T07:00:01.000Z');\n\nINSERT INTO conversation_pinned_messages (id, conversation_id, message_id, pinned_by, pinned_at) VALUES\n  (1, 901, 1001, 'Lan Anh', '2026-08-10T10:05:00.000Z'),\n  (2, 901, 1002, NULL, '2026-08-11T09:00:00.000Z'),\n  (3, 903, 1005, 'Minh', '2026-08-12T08:00:00.000Z');\n",
+    "stateSql": {}
+  },
+  "expected": {
+    "steps": [
+      {
+        "reply": {
+          "ok": [
+            {
+              "channel": "zalo",
+              "connectionStatus": "connected",
+              "displayName": "Zalo Shop Mai",
+              "id": 11
+            },
+            {
+              "channel": "whatsapp",
+              "connectionStatus": "disconnected",
+              "displayName": null,
+              "id": 12
+            },
+            {
+              "channel": "whatsapp",
+              "connectionStatus": "qr_pending",
+              "displayName": "WA Kho",
+              "id": 16
+            }
+          ]
+        },
+        "state": {}
+      }
+    ]
+  }
+}
