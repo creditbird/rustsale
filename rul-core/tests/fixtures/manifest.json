@@ -1,9 +1,11 @@
 {
   "schema_version": 1,
   "source_crate": "crates/rustsale-core",
-  "total_fixtures": 74,
+  "total_fixtures": 83,
   "suite_counts": {
     "channel_filter": 22,
+    "conv_inbox": 5,
+    "conv_links": 4,
     "crm_contacts": 18,
     "crm_ops": 6,
     "db_schema": 6,
@@ -672,6 +674,84 @@
         "rustsale_core::db::update_email_template",
         "rustsale_core::db::delete_email_template",
         "rustsale_core::commands::replace_email_template_variables"
+      ]
+    },
+    {
+      "id": "conv_links_01_link_writers",
+      "suite": "conv_links",
+      "file": "conv_links_01_link_writers.json",
+      "target_functions": [
+        "ConversationService::link_identity (existence checks)",
+        "ConversationRepository::link_identity",
+        "ConversationRepository::unlink_identity",
+        "ConversationRepository::unlink_lead",
+        "ConversationRepository::relink_lead"
+      ]
+    },
+    {
+      "id": "conv_links_02_pins",
+      "suite": "conv_links",
+      "file": "conv_links_02_pins.json",
+      "target_functions": [
+        "ConversationRepository::pin_message",
+        "ConversationRepository::unpin_message",
+        "ConversationRepository::list_pinned_messages"
+      ]
+    },
+    {
+      "id": "conv_links_03_direct_chat_accounts",
+      "suite": "conv_links",
+      "file": "conv_links_03_direct_chat_accounts.json",
+      "target_functions": [
+        "ConversationRepository::list_direct_chat_accounts"
+      ]
+    },
+    {
+      "id": "conv_links_04_direct_chat_accounts_empty",
+      "suite": "conv_links",
+      "file": "conv_links_04_direct_chat_accounts_empty.json",
+      "target_functions": [
+        "ConversationRepository::list_direct_chat_accounts"
+      ]
+    },
+    {
+      "id": "conv_inbox_01_mark_read",
+      "suite": "conv_inbox",
+      "file": "conv_inbox_01_mark_read.json",
+      "target_functions": [
+        "ConversationRepository::mark_conversation_read_with_ids"
+      ]
+    },
+    {
+      "id": "conv_inbox_02_delete_conversation",
+      "suite": "conv_inbox",
+      "file": "conv_inbox_02_delete_conversation.json",
+      "target_functions": [
+        "ConversationRepository::delete_conversation"
+      ]
+    },
+    {
+      "id": "conv_inbox_03_delete_by_identity",
+      "suite": "conv_inbox",
+      "file": "conv_inbox_03_delete_by_identity.json",
+      "target_functions": [
+        "ConversationRepository::delete_conversation"
+      ]
+    },
+    {
+      "id": "conv_inbox_04_delete_by_lead",
+      "suite": "conv_inbox",
+      "file": "conv_inbox_04_delete_by_lead.json",
+      "target_functions": [
+        "ConversationRepository::delete_conversation"
+      ]
+    },
+    {
+      "id": "conv_inbox_05_delete_validation",
+      "suite": "conv_inbox",
+      "file": "conv_inbox_05_delete_validation.json",
+      "target_functions": [
+        "DeleteConversationRequest::validate"
       ]
     }
   ]
