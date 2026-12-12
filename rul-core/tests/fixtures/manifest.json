@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "source_crate": "crates/rustsale-core",
-  "total_fixtures": 74,
+  "total_fixtures": 80,
   "suite_counts": {
     "channel_filter": 22,
     "crm_contacts": 18,
     "crm_ops": 6,
     "db_schema": 6,
-    "message_normalization": 22
+    "message_normalization": 22,
+    "timeline": 6
   },
   "fixtures": [
     {
@@ -672,6 +673,56 @@
         "rustsale_core::db::update_email_template",
         "rustsale_core::db::delete_email_template",
         "rustsale_core::commands::replace_email_template_variables"
+      ]
+    },
+    {
+      "id": "timeline_01_conversation_full_pages",
+      "suite": "timeline",
+      "file": "timeline_01_conversation_full_pages.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+      ]
+    },
+    {
+      "id": "timeline_02_conversation_limits_and_paging",
+      "suite": "timeline",
+      "file": "timeline_02_conversation_limits_and_paging.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline"
+      ]
+    },
+    {
+      "id": "timeline_03_identity_timeline",
+      "suite": "timeline",
+      "file": "timeline_03_identity_timeline.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_identity_timeline"
+      ]
+    },
+    {
+      "id": "timeline_04_contact_timeline",
+      "suite": "timeline",
+      "file": "timeline_04_contact_timeline.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+      ]
+    },
+    {
+      "id": "timeline_05_channel_filter_seed",
+      "suite": "timeline",
+      "file": "timeline_05_channel_filter_seed.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline",
+        "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline",
+        "rustsale_core::conversation::repository::ConversationRepository::get_identity_timeline"
+      ]
+    },
+    {
+      "id": "timeline_06_channel_filter_tie",
+      "suite": "timeline",
+      "file": "timeline_06_channel_filter_tie.json",
+      "target_functions": [
+        "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
       ]
     }
   ]
