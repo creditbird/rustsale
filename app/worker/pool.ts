@@ -64,14 +64,11 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "categories.list",
   "categories.leads",
   "categories.forLead",
-<<<<<<< HEAD
-  // Quick templates of #174 (WORKER_PROTOCOL.md §3, group `read`).
-  "conversationActions.quickTemplates",
-=======
   // Conversation reads of #172 W2 batch A (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.pinnedMessages",
   "conversations.directChatAccounts",
->>>>>>> origin/v4/main
+  // Quick templates of #174 (WORKER_PROTOCOL.md §3, group `read`).
+  "conversationActions.quickTemplates",
 ]);
 
 export function laneOf(op: string): Lane {

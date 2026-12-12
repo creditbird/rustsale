@@ -85,6 +85,17 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the quick-template ops of #174 follow their WORKER_PROTOCOL group (the list on a reader, the writes on the writer)", () => {
+    expect(laneOf("conversationActions.quickTemplates")).toBe("read");
+    const effects = [
+      "conversationActions.createQuickTemplate",
+      "conversationActions.updateQuickTemplate",
+      "conversationActions.deleteQuickTemplate",
+      "conversationActions.markQuickTemplateUsed",
+    ];
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("a CRM read goes to a reader, a CRM write to the writer", async () => {
     const { p, spawner } = pool();
     await p.ready();
