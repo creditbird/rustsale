@@ -79,6 +79,9 @@ describe("routing", () => {
       "conversationActions.identityTimeline",
       "conversationActions.contactTimeline",
       "conversations.inboxPage",
+      "conversationNetwork.groupMembers",
+      "conversationNetwork.whatsappAccounts",
+      "zalo.accounts",
     ];
     const effects = [
       "conversationActions.linkIdentity",

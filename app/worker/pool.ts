@@ -73,6 +73,10 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationActions.contactTimeline",
   // The raw inbox rows of #173 PR 3 (rul-core-db.md §12); `convWorker.ts` pages them.
   "conversations.inboxPage",
+  // Group members and managed accounts of #174 slice 2 (WORKER_PROTOCOL.md §3, group `read`).
+  "conversationNetwork.groupMembers",
+  "conversationNetwork.whatsappAccounts",
+  "zalo.accounts",
 ]);
 
 export function laneOf(op: string): Lane {
