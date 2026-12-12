@@ -5,6 +5,7 @@ import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   BATCH_KEYS,
   CONV_ACCOUNT_KEYS,
+  CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
   TEMPLATE_KEYS,
@@ -39,7 +40,7 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
 }
 
 /** The W2 groups in the order `connectWorker` wires them (accounts, pins, links). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS];
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -226,7 +227,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...TEMPLATE_KEYS]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -302,7 +303,28 @@ test("the commands of batch B (no worker op yet) stay on the native core even wh
   const { core } = fakeCore();
   await connectWorker({ start: async () => core });
   for (const key of [
-    "Conversations.inboxPage", "Conversations.markRead", "Conversations.timeline",
+    "Conversations.markRead", "Conversations.timeline",
     "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation",
   ]) expect(backendFor(key)).toBe("legacy");
+});
+
+// ---- #173 PR 3: the inbox ----
+
+test("the inbox is probed with a one-row read; a binary without the op keeps only the inbox on the native core", async () => {
+  await fresh();
+  const has = fakeCore();
+  await connectWorker({ start: async () => has.core });
+  expect(backendFor("Conversations.inboxPage")).toBe("rul");
+  expect(has.calls.some((c) => c.op === "conversations.inboxPage" && c.args?.limit === 1)).toBe(true);
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "conversations.inboxPage") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core });
+  for (const key of CONV_INBOX_KEYS) expect(wired.keys).not.toContain(key);
+  expect(wired.notes.join(" ")).toContain("Inbox left on the native core: conversations.inboxPage: unsupported op");
+  expect(backendFor("Conversations.inboxPage")).toBe("legacy");
+  expect(backendFor("Conversations.directChatAccounts")).toBe("rul");
 });

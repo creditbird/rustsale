@@ -14,7 +14,7 @@
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
-import { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
@@ -63,7 +63,7 @@ export const BATCH_KEYS: readonly string[] = ["Leads.byIds", "Deals.page"];
 export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
 
 /** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
-export { CONV_ACCOUNT_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
+export { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
 
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
@@ -203,6 +203,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
   // (`identity 0 not found`) before they write, which is an application error and proves the op is there.
   const convProbes: [readonly string[], string, string, Record<string, unknown>, string | null][] = [
     [CONV_ACCOUNT_KEYS, "Direct-chat accounts", "conversations.directChatAccounts", {}, null],
+    [CONV_INBOX_KEYS, "Inbox", "conversations.inboxPage", { limit: 1 }, null],
     [CONV_PIN_KEYS, "Message pins", "conversationActions.pinnedMessages", { conversationId: 0 }, null],
     [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
   ];

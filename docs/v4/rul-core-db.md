@@ -230,8 +230,8 @@ Differences from v3, all deliberate:
    (`links_wait_for_a_writer_in_another_process`).
 3. Timestamps are SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`, the same shape as v3 `utc_now()`.
 4. The pinned list has a hard cap of 1000 rows (bounded reply); v3 has none.
-5. Batch B: `markRead` and `deleteConversation` are in section 10; `inboxPage` and the three timeline ops come in
-   their own changes.
+5. Batch B: `markRead` and `deleteConversation` are section 10 (#246); the three timeline ops are section 11;
+   `inboxPage` is section 12 (#173 PR 3).
 
 ## 10. Mark read and delete conversation (issue #172, W2-rul batch B1)
 
@@ -287,3 +287,105 @@ the worker. The golden delete reply is read off the v3 database (conversations r
 sent again; the replay reply is the empty one, so the host must emit events from the **first** reply it
 receives and treat the empty replay as success. The generic key mechanism of #168 is separate and not part of
 this change.
+
+## 11. Message timelines (issue #172, W2-rul batch B, PR 1)
+
+Source: `rul-core/conversations/src/db/timeline.rs`; tests: `tests/db_timeline.rs`; v3 goldens:
+`rul-core/tests/fixtures/timeline_01..06` (generator `rul-core/tests/parity/src/timeline.rs`). Each op is one
+SQL statement that answers the whole page as JSON. Requests carry `h` like every `db` op.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.timeline` | `conversationId`, `before?`, `limit?` | `{"ok":TimelinePage}` |
+| `conversationActions.identityTimeline` | `identityId`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the identity) |
+| `conversationActions.contactTimeline` | `leadId`, `channels?`, `before?`, `limit?` | `{"ok":TimelinePage}` (direct and e-mail conversations of the lead, filtered by channel) |
+
+What matches v3 (`get_*_timeline` + `collect_timeline_page` + the table reads of `hydrate_messages`):
+
+* Order and paging: newest first by `COALESCE(provider_timestamp, ingested_at) DESC, id DESC`; `before` is
+  `{occurredAt, messageId}` (keyset, ties broken by id); `nextCursor` is the oldest row of a full page; the
+  items are returned oldest first.
+* `limit` like the native layer: absent, `null` or `<= 0` is 0, a fraction is truncated, then clamped to
+  `1..=100`.
+* `channels` absent, `null` or `[]` is the empty page with `snapshotSequence` 0; an unknown channel, a
+  non-array, a negative id or a malformed cursor is the invalid-request error (`-100`).
+* Rows v3 cannot read (unknown channel / direction / status, a `batch_index` outside `u32`) are skipped but
+  still count for the page size and the cursor.
+* Message fields of `map_conversation_message` (sender name rules from the raw payload and the identity,
+  the account-name rule, broken `content_json` read as `{}`), attachments (MIME fallback by type,
+  `width`/`height`/`durationSeconds` from `metadata_json`, no `localPath`), the reply target by id (a missing
+  target keeps the placeholder), the send batch summary, mentions (`isAll`), `snapshotSequence`.
+
+**Reply size.** A page holds up to 100 messages and `textContent` / `content` have no size limit (e-mail
+bodies, long `content_json`), while a worker reply is capped at 1 MB (`WORKER_PROTOCOL.md`). A page whose JSON
+is larger fails with `-102` (reply too large) and the worker stays up; v3 has no cap. Every op that answers one
+JSON text from SQL (the timelines, `deals.page`, `leads.get`, `deals.create`, `pinMessage`, `dashboard.summary`,
+`db.info`) checks the text's byte length against the rest of the reply buffer before copying it (`ok_col0`), and
+the output writers refuse a string longer than the buffer or than one bounded loop (one million bytes), so an
+oversized value is `-102`, never a runtime trap (QA B1 of PR #247: the worker used to exit with code 70;
+tests `oversized_pages_are_102_and_the_next_call_answers` and the conformance case `BigPage`). This is accepted for now because the ops are not
+wired into the host yet (see below). Before they are, #261 adds a byte budget per page (stop at about 700 KB and
+set `nextCursor` from the last row included) or a host retry with a smaller `limit`, with a large-body test.
+The three ops are `read` ops (WORKER_PROTOCOL §3) and are in the pool's `READ_OPS`, so a long timeline read
+runs on a reader, not behind writes. Their query plan on a large database is measured in #261.
+
+NOT PORTED YET — PR 2 of #172. Until it lands the three ops stay out of `RUL_PARITY` and have no
+`RUL_HANDLERS` entry; the TSX host keeps answering them from the legacy core.
+
+1. Reaction groups: items carry no `reactions` key (the goldens have them, sorted by icon because v3 groups
+   in a `HashMap`).
+2. Per-message `actions` (account capabilities, connection state, recall window on the wall clock): no
+   `actions` key. The goldens only use August 2026 messages, so the recall window is closed whatever the
+   clock.
+3. The quote parsed from `raw_payload_json` when a message has no `reply_to_message_id`.
+4. The sticker rewrite (`contentType = "sticker"`, sticker URL as attachment).
+5. The WhatsApp sender resolution (`sender_jid`, LID to phone, name / avatar lookup).
+6. The `invalid_utf8` error message for rows with broken UTF-8.
+
+`tests/db_timeline.rs` removes exactly these parts from both sides before comparing, and also replays the
+original `channel_filter_04..17` and `21` summaries.
+
+## 12. Inbox rows (issue #173, W2-tsx PR 3)
+
+Source: `rul-core/conversations/src/db/inbox_page.rs`; tests: `tests/db_inbox_page.rs` (compares every row with
+v3 `ConversationRepository::list_inbox` on the same database); host: `app/stores/convWorker.ts` +
+`app/stores/inboxPage.ts`.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.inboxPage` | `offset?`, `limit?` | `{"ok":[InboxItem]}`: rows `offset..offset+limit` of the v3 inbox list |
+
+v3 builds the inbox in Rust from three queries (customers `lead:N`, unknown identities `identity:N`, groups
+`conversation:N`, `LIMIT 500` each) and then filters, sorts and pages the whole list (`paging::inbox::page_inbox`).
+The worker keeps that split:
+
+* The op answers the raw `InboxItem` rows, in a fixed order: customers, then unknowns, then groups, each in its v3
+  group order. `limit` absent is 250, otherwise clamped to `1..=1500`; `offset` absent is 0. A negative value or a
+  non-number is `-100`. The list has at most 1,500 rows, so a slice past the end is `[]`.
+* Only the rows of the slice are built (title rules, avatar, reply targets, last message, per-channel badges,
+  unread counts, group participants), in one statement that answers one JSON text.
+* The host (`Conversations.inboxPage`) reads slices of 250 until a short one, keeps the first copy of a key it sees
+  twice (the inbox moved between two reads), then runs the TSX port of `page_inbox`: the same filters (`kind`,
+  `unreadOnly`, `channel`, `search` trimmed with Rust's whitespace set, lowercased, in the title or the preview), the
+  same sorts and directions, the same order (sort key, then the row `key` by code point), page size 0 → 50, at
+  most 200, and the same cursor JSON and tag check, so a cursor made by the native core works on the worker and back.
+  `invalid_request` for a query v3 would not deserialize (checked before the read), `invalid_cursor` after it.
+
+**Reply size.** A slice whose JSON is over the 1 MB reply cap is `-102` (`ok_col0`, section 11); the host halves it
+and reads again, down to one row (the pattern of the quick templates, #267). One row over 1 MB on its own (a single
+preview of about a megabyte) still fails the inbox with `-102`; v3 has no cap. Test:
+`slice_over_the_reply_cap_is_102`.
+
+**Cost.** Each slice runs the three group queries again to rank the keys, so a full inbox read is up to 6 statements
+(1,500 rows). The op is a `read` op (WORKER_PROTOCOL §3, pool `READ_OPS`). Its plan on a large database is not
+measured yet.
+
+Differences from v3 (accepted, tested where noted):
+
+1. Ties inside a group (same `last_message_at`) are broken by id; v3 leaves them in SQLite's order. The host sorts
+   the whole list again, so the page order is the same.
+2. `TRIM` of names uses the Unicode whitespace set of Rust `str::trim` (`WS`); SQLite's default trims only spaces.
+3. A `dName` in `raw_payload_json` that is not a non-blank text is skipped (v3 fails the whole inbox on a non-string).
+4. A preview or title with broken UTF-8 (or a BLOB) is passed as SQLite reads it; v3 repairs it with
+   `String::from_utf8_lossy`.
+5. A JSON parse failure of a cursor is `invalid_cursor` with the host's own message (v3 quotes serde's).

@@ -1,0 +1,3298 @@
+{
+  "schema_version": 1,
+  "id": "timeline_05_channel_filter_seed",
+  "suite": "timeline",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline",
+    "rustsale_core::conversation::repository::ConversationRepository::get_conversation_timeline",
+    "rustsale_core::conversation::repository::ConversationRepository::get_identity_timeline"
+  ],
+  "description": "The channel_filter_04..17 contact timelines as full v3 pages on the same seed, plus the conversation and identity timelines of that seed.",
+  "input": {
+    "calls": [
+      {
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "whatsapp"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "messenger"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "whatsapp"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "messenger"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "whatsapp",
+          "messenger"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "whatsapp",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "messenger",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "zalo"
+        ],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [],
+        "leadId": 101,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger",
+          "email"
+        ],
+        "leadId": 99999,
+        "limit": 50,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 3,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "before": {
+          "messageId": 406,
+          "occurredAt": "2026-09-01T15:00:00.000Z"
+        },
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 3,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "before": {
+          "messageId": 403,
+          "occurredAt": "2026-09-01T12:00:00.000Z"
+        },
+        "channels": [
+          "zalo",
+          "whatsapp",
+          "messenger",
+          "email"
+        ],
+        "leadId": 101,
+        "limit": 3,
+        "op": "conversationActions.contactTimeline"
+      },
+      {
+        "conversationId": 301,
+        "limit": 50,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 302,
+        "limit": 50,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 303,
+        "limit": 50,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 304,
+        "limit": 50,
+        "op": "conversations.timeline"
+      },
+      {
+        "conversationId": 305,
+        "limit": 50,
+        "op": "conversations.timeline"
+      },
+      {
+        "identityId": 201,
+        "limit": 50,
+        "op": "conversationActions.identityTimeline"
+      },
+      {
+        "identityId": 202,
+        "limit": 50,
+        "op": "conversationActions.identityTimeline"
+      },
+      {
+        "identityId": 203,
+        "limit": 50,
+        "op": "conversationActions.identityTimeline"
+      },
+      {
+        "identityId": 204,
+        "limit": 50,
+        "op": "conversationActions.identityTimeline"
+      }
+    ],
+    "seedSql": "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, about, address, has_zalo, zalo_reached, currency)\n         VALUES (101, 'Nguyễn Minh Quân', 'Công ty TNHH Ánh Dương', 'qualified', 25000000.0, '2026-09-01T09:00:00Z', 'Lan Anh', 'quan.nguyen@anhduong.vn', '0901234567', 'Khách hàng đa kênh', 'Quận 1, TP.HCM', 1, 1, 'VND');\n\n         INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at) VALUES\n            (1, 'zalo', 'zalo-acc-01', 'Zalo Bán Hàng', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (2, 'whatsapp', 'wa-acc-01', 'WhatsApp Hỗ Trợ', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (3, 'messenger', 'fb-page-01', 'Fanpage Ánh Dương', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (4, 'email', 'smtp-acc-01', 'sales@anhduong.vn', 'connected', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z');\n\n         INSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, link_confidence, created_at, updated_at) VALUES\n            (201, 101, 'zalo', 1, 'zalo_uid', 'zuid-101', '0901234567', 'Nguyễn Minh Quân', 'manual', 1.0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (202, 101, 'whatsapp', 2, 'phone', '84901234567', '84901234567', 'Quân Nguyễn WA', 'auto_phone', 1.0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (203, 101, 'messenger', 3, 'facebook_psid', 'psid-101', NULL, 'Minh Quân FB', 'manual', 1.0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'),\n            (204, 101, 'email', 4, 'email', 'quan.nguyen@anhduong.vn', 'quan.nguyen@anhduong.vn', 'Nguyễn Minh Quân', 'manual', 1.0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z');\n\n         INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES\n            (301, 1, 'zuid-101', 'direct', 'Nguyễn Minh Quân', 'active', '2026-09-01T14:00:00.000Z', '2026-09-01T00:00:00Z', '2026-09-01T14:00:00.000Z'),\n            (302, 2, '84901234567@s.whatsapp.net', 'direct', 'Quân Nguyễn WA', 'active', '2026-09-01T15:00:00.000Z', '2026-09-01T00:00:00Z', '2026-09-01T15:00:00.000Z'),\n            (303, 3, 't-fb-101', 'direct', 'Minh Quân FB', 'active', '2026-09-01T16:00:00.000Z', '2026-09-01T00:00:00Z', '2026-09-01T16:00:00.000Z'),\n            (304, 4, 'mail-thread-101', 'email_thread', 'Báo giá hợp đồng Q3', 'active', '2026-09-01T17:00:00.000Z', '2026-09-01T00:00:00Z', '2026-09-01T17:00:00.000Z'),\n            -- Group conversation must NOT appear in direct/email_thread contact timeline\n            (305, 1, 'zalo-group-999', 'group', 'Nhóm Nội Bộ', 'active', '2026-09-01T18:00:00.000Z', '2026-09-01T00:00:00Z', '2026-09-01T18:00:00.000Z');\n\n         INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES\n            (301, 201, 'member', '2026-09-01T00:00:00Z'),\n            (302, 202, 'member', '2026-09-01T00:00:00Z'),\n            (303, 203, 'member', '2026-09-01T00:00:00Z'),\n            (304, 204, 'member', '2026-09-01T00:00:00Z'),\n            (305, 201, 'member', '2026-09-01T00:00:00Z');\n\n         INSERT INTO messages (id, conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status) VALUES\n            (401, 301, 201, 'inbound', 'z-msg-1', 'text', 'Chào shop, mình cần hỏi báo giá qua Zalo.', '{\"text\":\"Chào shop, mình cần hỏi báo giá qua Zalo.\"}', '2026-09-01T10:00:00.000Z', '2026-09-01T10:00:01.000Z', 'received'),\n            (402, 302, 202, 'inbound', 'wa-msg-1', 'image', 'Ảnh mẫu sản phẩm từ WhatsApp', '{\"text\":\"Ảnh mẫu sản phẩm từ WhatsApp\"}', '2026-09-01T11:00:00.000Z', '2026-09-01T11:00:01.000Z', 'received'),\n            (403, 303, 203, 'inbound', 'fb-msg-1', 'text', 'Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!', '{\"text\":\"Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!\"}', '2026-09-01T12:00:00.000Z', '2026-09-01T12:00:01.000Z', 'received'),\n            (404, 304, 204, 'inbound', 'em-msg-1', 'file', 'Đính kèm bảng báo giá PDF qua Email', '{\"text\":\"Đính kèm bảng báo giá PDF qua Email\"}', '2026-09-01T13:00:00.000Z', '2026-09-01T13:00:01.000Z', 'received'),\n            (405, 301, NULL, 'outbound', 'z-msg-2', 'text', 'Dạ em đã gửi bảng giá chi tiết qua Zalo ạ.', '{\"text\":\"Dạ em đã gửi bảng giá chi tiết qua Zalo ạ.\"}', '2026-09-01T14:00:00.000Z', '2026-09-01T14:00:01.000Z', 'sent'),\n            (406, 302, NULL, 'outbound', 'wa-msg-2', 'text', 'Xác nhận lịch giao hàng trên WhatsApp.', '{\"text\":\"Xác nhận lịch giao hàng trên WhatsApp.\"}', '2026-09-01T15:00:00.000Z', '2026-09-01T15:00:01.000Z', 'delivered'),\n            (407, 303, 203, 'inbound', 'fb-msg-2', 'audio', 'Ghi âm phản hồi Messenger', '{\"text\":\"Ghi âm phản hồi Messenger\"}', '2026-09-01T16:00:00.000Z', '2026-09-01T16:00:01.000Z', 'received'),\n            (408, 304, NULL, 'outbound', 'em-msg-2', 'text', 'Kính gửi anh Quân hợp đồng đã ký.', '{\"text\":\"Kính gửi anh Quân hợp đồng đã ký.\"}', '2026-09-01T17:00:00.000Z', '2026-09-01T17:00:01.000Z', 'sent'),\n            -- Group message should be excluded by get_contact_timeline\n            (409, 305, 201, 'inbound', 'z-grp-1', 'text', 'Tin nhắn nhóm không nằm trong timeline 1:1', '{\"text\":\"Tin nhắn nhóm không nằm trong timeline 1:1\"}', '2026-09-01T18:00:00.000Z', '2026-09-01T18:00:01.000Z', 'received');\n\n         INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, remote_url, created_at) VALUES\n            (501, 402, 'image', '', 'san-pham.jpg', 'https://cdn.example.test/wa/san-pham.jpg', '2026-09-01T11:00:00Z'),\n            (502, 404, 'file', NULL, 'bao-gia-q3.pdf', 'https://cdn.example.test/email/bao-gia-q3.pdf', '2026-09-01T13:00:00Z'),\n            (503, 407, 'audio', '   ', 'voice-note.mp3', 'https://cdn.example.test/fb/voice-note.mp3', '2026-09-01T16:00:00Z');"
+  },
+  "expected": {
+    "pages": [
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": {
+          "messageId": 406,
+          "occurredAt": "2026-09-01T15:00:00.000Z"
+        },
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          }
+        ],
+        "nextCursor": {
+          "messageId": 403,
+          "occurredAt": "2026-09-01T12:00:00.000Z"
+        },
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Tin nhắn nhóm không nằm trong timeline 1:1"
+            },
+            "contentType": "text",
+            "conversationId": 305,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 409,
+            "mentions": [],
+            "occurredAt": "2026-09-01T18:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Tin nhắn nhóm không nằm trong timeline 1:1"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Chào shop, mình cần hỏi báo giá qua Zalo."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 401,
+            "mentions": [],
+            "occurredAt": "2026-09-01T10:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "zuid-101",
+            "senderIdentityId": 201,
+            "status": "received",
+            "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+          },
+          {
+            "accountDisplayName": "Zalo Bán Hàng",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "zalo",
+            "channelAccountId": 1,
+            "content": {
+              "text": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+            },
+            "contentType": "text",
+            "conversationId": 301,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 405,
+            "mentions": [],
+            "occurredAt": "2026-09-01T14:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "san-pham.jpg",
+                "height": null,
+                "id": 501,
+                "mediaType": "image",
+                "mimeType": "image/jpeg",
+                "remoteUrl": "https://cdn.example.test/wa/san-pham.jpg",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Ảnh mẫu sản phẩm từ WhatsApp"
+            },
+            "contentType": "image",
+            "conversationId": 302,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 402,
+            "mentions": [],
+            "occurredAt": "2026-09-01T11:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Quân Nguyễn WA",
+            "senderExternalId": "84901234567",
+            "senderIdentityId": 202,
+            "status": "received",
+            "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+          },
+          {
+            "accountDisplayName": "WhatsApp Hỗ Trợ",
+            "actions": {
+              "copy": true,
+              "forward": true,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "whatsapp",
+            "channelAccountId": 2,
+            "content": {
+              "text": "Xác nhận lịch giao hàng trên WhatsApp."
+            },
+            "contentType": "text",
+            "conversationId": 302,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 406,
+            "mentions": [],
+            "occurredAt": "2026-09-01T15:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "delivered",
+            "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+            },
+            "contentType": "text",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 403,
+            "mentions": [],
+            "occurredAt": "2026-09-01T12:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+          },
+          {
+            "accountDisplayName": "Fanpage Ánh Dương",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": true,
+              "recall": false,
+              "reply": true
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "voice-note.mp3",
+                "height": null,
+                "id": 503,
+                "mediaType": "audio",
+                "mimeType": "audio/mpeg",
+                "remoteUrl": "https://cdn.example.test/fb/voice-note.mp3",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "messenger",
+            "channelAccountId": 3,
+            "content": {
+              "text": "Ghi âm phản hồi Messenger"
+            },
+            "contentType": "audio",
+            "conversationId": 303,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 407,
+            "mentions": [],
+            "occurredAt": "2026-09-01T16:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Minh Quân FB",
+            "senderExternalId": "psid-101",
+            "senderIdentityId": 203,
+            "status": "received",
+            "textContent": "Ghi âm phản hồi Messenger"
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      },
+      {
+        "items": [
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [
+              {
+                "durationSeconds": null,
+                "fileName": "bao-gia-q3.pdf",
+                "height": null,
+                "id": 502,
+                "mediaType": "file",
+                "mimeType": "application/octet-stream",
+                "remoteUrl": "https://cdn.example.test/email/bao-gia-q3.pdf",
+                "sizeBytes": null,
+                "thumbnailUrl": null,
+                "width": null
+              }
+            ],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Đính kèm bảng báo giá PDF qua Email"
+            },
+            "contentType": "file",
+            "conversationId": 304,
+            "direction": "inbound",
+            "errorMessage": null,
+            "id": 404,
+            "mentions": [],
+            "occurredAt": "2026-09-01T13:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": "Nguyễn Minh Quân",
+            "senderExternalId": "quan.nguyen@anhduong.vn",
+            "senderIdentityId": 204,
+            "status": "received",
+            "textContent": "Đính kèm bảng báo giá PDF qua Email"
+          },
+          {
+            "accountDisplayName": "sales@anhduong.vn",
+            "actions": {
+              "copy": true,
+              "forward": false,
+              "react": false,
+              "recall": false,
+              "reply": false
+            },
+            "attachments": [],
+            "batchIndex": null,
+            "channel": "email",
+            "channelAccountId": 4,
+            "content": {
+              "text": "Kính gửi anh Quân hợp đồng đã ký."
+            },
+            "contentType": "text",
+            "conversationId": 304,
+            "direction": "outbound",
+            "errorMessage": null,
+            "id": 408,
+            "mentions": [],
+            "occurredAt": "2026-09-01T17:00:00.000Z",
+            "reactions": [],
+            "removedAt": null,
+            "replyTarget": null,
+            "replyToMessageId": null,
+            "sendBatch": null,
+            "senderAvatarUrl": null,
+            "senderDisplayName": null,
+            "senderExternalId": null,
+            "senderIdentityId": null,
+            "status": "sent",
+            "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+          }
+        ],
+        "nextCursor": null,
+        "snapshotSequence": 0
+      }
+    ]
+  }
+}
