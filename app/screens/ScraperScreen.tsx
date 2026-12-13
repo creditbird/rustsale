@@ -5,6 +5,7 @@ import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
+import { route } from "../stores/nav";
 import { pager } from "../stores/paged";
 import { isInstalled, jobRequest, runtimeVerdict, toggleArea, validateAreas, type PickedArea } from "../stores/scraperRuntime";
 import {
@@ -24,10 +25,34 @@ interface Job {
   processed_units: number;
   failed_units: number;
   businesses_discovered: number;
+  /** Leads the importer saved from this job's places (0 until the importing stage runs). */
+  leads_created?: number;
   last_error_message: string | null;
   action_required: string | null;
 }
-interface Place { id: string; name: string; address: string | null; phone: string | null; import_status: string }
+interface Place { id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }
+
+/** The results filter chips: "imported" keeps the places saved as leads, "phone" the ones with a phone number. */
+export interface ResultsFilter { imported: boolean; phone: boolean }
+
+/** The `query` of `GoogleMaps.resultsPage` for the search box and the chips; null when nothing filters. */
+export function resultsQuery(search: string, f: ResultsFilter): Record<string, unknown> | null {
+  const query: Record<string, unknown> = {};
+  const text = search.trim();
+  if (text !== "") query.search = text;
+  if (f.imported) query.import_status = "imported";
+  if (f.phone) query.has_phone = true;
+  return Object.keys(query).length === 0 ? null : query;
+}
+
+/** What a place's `import_status` says about the lead the importer made from it. */
+export function importBadge(status: string): { label: string; tone: BadgeTone } {
+  if (status === "imported") return { label: "Đã lưu KH", tone: "success" };
+  if (status === "duplicate") return { label: "Trùng KH", tone: "neutral" };
+  if (status === "pending") return { label: "Chờ lưu", tone: "warning" };
+  if (status.startsWith("skipped")) return { label: "Bỏ qua", tone: "neutral" };
+  return { label: status, tone: "neutral" };
+}
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Đang chờ", running: "Đang chạy", paused: "Tạm dừng", completed: "Hoàn tất",
@@ -64,11 +89,21 @@ export function canDelete(status: string): boolean {
   return DELETABLE.includes(status);
 }
 
+/**
+ * What a job waiting on the person needs from them (captcha or consent). The core relaunches the browser with a
+ * window for this step; without a desktop session no window can open and the "Tiếp tục" press reports why.
+ */
+export function actionHint(actionRequired: string | null): string {
+  const what = actionRequired !== null && actionRequired.trim() !== "" ? `${actionRequired.trim()}. ` : "";
+  return `${what}Mở cửa sổ trình duyệt vừa hiện ra, xử lý bước xác minh của Google rồi bấm “Tiếp tục”. Không thấy cửa sổ? Hãy mở RustSale trong phiên màn hình desktop.`;
+}
+
 /** "3/10 ô · 2 ô lỗi · 14 địa điểm · đang quét": what the job has done, and which step it is on while it runs. */
-export function progressLine(j: Pick<Job, "status" | "stage" | "processed_units" | "total_units" | "failed_units" | "businesses_discovered">): string {
+export function progressLine(j: Pick<Job, "status" | "stage" | "processed_units" | "total_units" | "failed_units" | "businesses_discovered" | "leads_created">): string {
   const parts = [`${j.processed_units}/${j.total_units} ô`];
   if (j.failed_units > 0) parts.push(`${j.failed_units} ô lỗi`);
   parts.push(`${j.businesses_discovered} địa điểm`);
+  if ((j.leads_created ?? 0) > 0) parts.push(`${j.leads_created} đã lưu KH`);
   if (active(j.status) && STAGE_LABEL[j.stage]) parts.push(STAGE_LABEL[j.stage]);
   return parts.join(" · ");
 }
@@ -115,11 +150,14 @@ export function ScraperScreen() {
   /** A Create job in flight: a second press would queue a duplicate job while the browser installs. */
   const submitting = signal(false);
 
+  /** The results panel's search box and chips; both go to the core as the `query` of the page request. */
+  const resultSearch = signal("");
+  const resultFilter = signal<ResultsFilter>({ imported: false, phone: false });
   const places = pager<Place>(
     async (cursor) => {
       const job = selected();
       if (!job) return { items: [], total: 0, nextCursor: null };
-      return (await GoogleMaps.resultsPage(job.id, null, cursor, 50)) as Page<Place>;
+      return (await GoogleMaps.resultsPage(job.id, resultsQuery(resultSearch(), resultFilter()), cursor, 50)) as Page<Place>;
     },
     (e, retry) => { report(e, { retry }); },
   );
@@ -319,7 +357,19 @@ export function ScraperScreen() {
     controlling.set(null);
     await refresh();
   };
-  const show = (job: Job) => { selected.set(job); void places.reload(); };
+  const show = (job: Job) => {
+    selected.set(job);
+    resultSearch.set("");
+    resultFilter.set({ imported: false, phone: false });
+    void places.reload();
+  };
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  const onResultSearch = (v: string) => {
+    resultSearch.set(v);
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void places.reload(); }, 200);
+  };
+  const setResultFilter = (next: ResultsFilter) => { resultFilter.set(next); void places.reload(); };
 
   // Progress arrives as core events; re-read the list instead of guessing the payload.
   const stop = subscribeCoreEvents((name) => { if (name === "google-maps-scrape-job-event") void refresh(); });
@@ -440,6 +490,9 @@ export function ScraperScreen() {
                 <If when={j().last_error_message}>
                   {(m) => <Text testID={`job-error-${j().id}`} class="text-xs text-danger">{m()}</Text>}
                 </If>
+                <If when={j().status === "paused_requires_action"}>
+                  <Text testID={`job-action-${j().id}`} class="text-xs text-warning">{actionHint(j().action_required)}</Text>
+                </If>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <If when={active(j().status)}>
                     <Button testID={`pause-${j().id}`} size="sm" label="Tạm dừng" disabled={controlling() !== null} onPress={() => { void control(j(), "pause"); }} />
@@ -474,14 +527,38 @@ export function ScraperScreen() {
                 <Text class="text-[15px] font-semibold text-ink">Kết quả</Text>
                 <Text testID="results-caption" class="truncate text-xs text-ink-secondary">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
               </View>
-              <IconButton icon="x" label="Đóng bảng kết quả" onPress={() => selected.set(null)} />
+              <IconButton testID="results-close" icon="x" label="Đóng bảng kết quả" onPress={() => selected.set(null)} />
             </View>
-            <List testID="results-list" each={places.items()} keyExtractor={(p) => p.id} estimatedItemSize={52}
+            <View class="gap-2 border-b-[0.5px] border-edge px-4 py-2.5">
+              <Input testID="results-search" variant="search" value={resultSearch()} placeholder="Tìm tên, SĐT, email, địa chỉ…" onValue={onResultSearch} />
+              <View class="flex-row flex-wrap items-center gap-2">
+                <Chip testID="results-filter-all" label="Tất cả" selected={!resultFilter().imported && !resultFilter().phone}
+                  onPress={() => setResultFilter({ imported: false, phone: false })} />
+                <Chip testID="results-filter-imported" label="Đã lưu KH" selected={resultFilter().imported}
+                  onPress={() => setResultFilter({ ...resultFilter(), imported: !resultFilter().imported })} />
+                <Chip testID="results-filter-phone" label="Có SĐT" selected={resultFilter().phone}
+                  onPress={() => setResultFilter({ ...resultFilter(), phone: !resultFilter().phone })} />
+                <View class="flex-1" />
+                <Button testID="results-open-leads" size="sm" label="Xem Khách hàng" onPress={() => route.set("leads")} />
+              </View>
+            </View>
+            <If when={places.ready() && places.items().length === 0}>
+              <Text testID="results-empty" class="px-4 py-6 text-center text-xs text-ink-secondary">
+                {resultsQuery(resultSearch(), resultFilter()) === null ? "Job này chưa có địa điểm nào." : "Không có địa điểm nào khớp bộ lọc."}
+              </Text>
+            </If>
+            <List testID="results-list" each={places.items()} keyExtractor={(p) => p.id} estimatedItemSize={64}
               onLoadMore={() => { void places.more(); }} class="flex-1">
               {(p) => (
                 <View class="gap-0.5 border-b-[0.5px] border-edge px-4 py-2.5">
-                  <Text class="truncate text-[13px] font-medium text-ink">{p().name}</Text>
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{p().name}</Text>
+                    <View testID={`result-import-${p().id}`}><Badge label={importBadge(p().import_status).label} tone={importBadge(p().import_status).tone} /></View>
+                  </View>
                   <Text class="truncate text-xs text-ink-secondary">{`${p().phone ?? "Chưa có SĐT"} · ${p().address ?? ""}`}</Text>
+                  <If when={p().email}>
+                    <Text testID={`result-email-${p().id}`} class="truncate text-xs text-ink-secondary">{p().email}</Text>
+                  </If>
                 </View>
               )}
             </List>

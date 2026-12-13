@@ -170,6 +170,7 @@ fn run() -> u8 {
             startup_core.attach_events(ctx.events.clone());
             startup_svc.start_background_tasks();
             startup_scraper.start(ctx);
+            startup_core.start_background();
         },
     );
     whatsapp.shutdown();

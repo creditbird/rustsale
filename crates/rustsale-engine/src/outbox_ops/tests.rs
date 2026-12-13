@@ -197,7 +197,7 @@ fn code_of(result: &OpResult) -> i64 {
 // ---- registration ----
 
 #[test]
-fn registers_five_effect_ops_with_the_documented_lanes() {
+fn registers_five_effect_ops_and_one_read_op_with_the_documented_lanes() {
     let fx = Fixture::new();
     for name in NAMES {
         assert_eq!(fx.registry.group_of(name), Some(Group::Effect), "{name}");
@@ -207,7 +207,13 @@ fn registers_five_effect_ops_with_the_documented_lanes() {
     for name in &NAMES[1..] {
         assert_eq!(lane(name), Lane::Slow, "{name}");
     }
-    assert_eq!(fx.registry.names().len(), 5);
+    // The reactions read op (A5-1) is the sixth op: `Read`, `Fast`.
+    assert_eq!(
+        fx.registry.group_of(OP_MESSAGE_REACTIONS),
+        Some(Group::Read)
+    );
+    assert_eq!(lane(OP_MESSAGE_REACTIONS), Lane::Fast);
+    assert_eq!(fx.registry.names().len(), 6);
 }
 
 #[test]
@@ -484,6 +490,19 @@ fn core_text_is_sorted_and_schema_faults_are_hidden() {
         code_of(&Err(from_core_text("account is disconnected".into()))),
         -301
     );
+    // A5-6: a transient SQLite lock is the retryable busy code, never a refused request.
+    for text in [
+        "database is locked",
+        "error returned from database: (code: 5) database table is locked",
+        "SQLITE_BUSY: cannot start a transaction",
+    ] {
+        assert_eq!(code_of(&Err(from_core_text(text.into()))), -108, "{text}");
+    }
+    let locked = ConversationCommandError {
+        code: ConversationErrorCode::ProviderFailure,
+        message: "database is locked".into(),
+    };
+    assert_eq!(code_of(&Err(from_command_error(&locked))), -108);
     match from_core_text("something odd".into()) {
         OpError::Domain(text) => assert_eq!(text, "something odd"),
         other => panic!("unexpected {other:?}"),

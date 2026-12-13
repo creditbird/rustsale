@@ -5,6 +5,7 @@ import { emitConversationLinked, emitCoreEvent, joinCoreEventSources, onLocalEve
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
 import { type InboxRow, pageInbox, parseInboxQuery } from "./stores/inboxPage";
 import { connectWorker, disconnectWorker, enableWorker } from "./stores/workerWire";
+import { useEngineCaller } from "./stores/engineOps";
 import { WorkerError } from "./worker/errors";
 import type { WorkerCore } from "./worker/core";
 
@@ -456,5 +457,35 @@ test("any other inboxTop error, and a reply of the wrong shape, reach the screen
       thrown = e;
     }
     expect(thrown instanceof Error).toBe(true);
+  }
+});
+
+test("A5-1: the three timelines get their reactions back from the engine, and a failing engine leaves the page as it was", async () => {
+  const page = { items: [{ id: 11, text: "a" }, { id: 12, text: "b" }, { id: 13, text: "c" }], nextBefore: null };
+  const groups = [{ reactionIcon: "👍", count: 1, includesMe: true, actors: [] }];
+  const engineCalls: { op: string; args: Record<string, unknown> | undefined }[] = [];
+  useEngineCaller(async (op, args) => {
+    engineCalls.push({ op, args });
+    return { "12": groups };
+  });
+  try {
+    const { worker } = fake(() => page);
+    const h = convHandlers(worker, recorder().linked, invalidations().invalidated);
+    const want = { items: [{ id: 11, text: "a" }, { id: 12, text: "b", reactions: groups }, { id: 13, text: "c" }], nextBefore: null };
+    expect(await h["Conversations.timeline"]?.([5, null, 40])).toEqual(want);
+    expect(await h["ConversationActions.contactTimeline"]?.([8, undefined, null, 40])).toEqual(want);
+    expect(await h["ConversationActions.identityTimeline"]?.([3, null, 40])).toEqual(want);
+    expect(engineCalls).toHaveLength(3);
+    expect(engineCalls[0]).toEqual({ op: "conversationActions.messageReactions", args: { messageIds: [11, 12, 13] } });
+
+    // An empty page asks nothing; an engine error keeps the worker's page and does not throw.
+    engineCalls.length = 0;
+    const empty = convHandlers(fake(() => ({ items: [], nextBefore: null })).worker, recorder().linked, invalidations().invalidated);
+    expect(await empty["Conversations.timeline"]?.([5])).toEqual({ items: [], nextBefore: null });
+    expect(engineCalls).toHaveLength(0);
+    useEngineCaller(async () => { throw new WorkerError(-109, "internal engine error", true); });
+    expect(await h["Conversations.timeline"]?.([5])).toEqual(page);
+  } finally {
+    useEngineCaller(null);
   }
 });

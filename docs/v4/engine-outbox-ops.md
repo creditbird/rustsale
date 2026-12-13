@@ -23,6 +23,18 @@ sends it that way.
 Lanes: `sendMessage` is a single insert plus a wake-up, so it stays `Fast`. `sendBatch` copies staged attachments
 from the spool, and the other three can scan or write many rows, so they run `Slow` and never delay `ping`.
 
+Also in this module, as a `Read` / `Fast` op: `conversationActions.messageReactions` `{messageIds[]}` (at most 500) answers
+`{"<messageId>": ConversationReactionGroup[]}` read from `message_reactions`; a message with no live reaction is left out.
+The Rul timeline ops do not read reactions, so `convWorker.ts` calls it after each timeline page and sets `reactions` on
+the messages (RS #335 A5-1).
+
+A transient SQLite lock (`database is locked`, `database table is locked`, `SQLITE_BUSY`) is answered as `-108` (busy)
+by `from_core_text` and `from_command_error`, so the app shows **Thử lại** instead of a refused request (A5-6).
+
+`conversationNetwork.stageAttachmentPaths` (`media_spool`) takes an optional `fileNames[]` (one per path): the name the
+person picked. It is cut to its last path segment, stripped of control and bidi characters and Windows device names,
+and used only when its extension equals the source's; otherwise the spool name stays (A5-2).
+
 Row ids must be in `0..=2^53` (the native `id64` bound). Category ids must be in `0..=i32::MAX`.
 
 ## Errors

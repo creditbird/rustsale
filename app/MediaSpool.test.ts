@@ -161,7 +161,7 @@ test("a picked file is written as <uuid>.<ext>, the engine gets only paths, and 
   expect(staged).toEqual([{ stagedAttachmentId: STAGE_ID }]);
   expect(f.requests).toEqual([{ multiple: true, maxSize: MAX_STAGE_BYTES }]);
   expect(f.engineCalls).toEqual([
-    { op: "conversationNetwork.stageAttachmentPaths", args: { conversationId: 42, paths: [`${INCOMING}/${UUID_A}.pdf`] } },
+    { op: "conversationNetwork.stageAttachmentPaths", args: { conversationId: 42, paths: [`${INCOMING}/${UUID_A}.pdf`], fileNames: ["Bao gia.PDF"] } },
   ]);
   expect(f.seenAtEngine[0]).toEqual([`${INCOMING}/${UUID_A}.pdf`]);
   expect(f.files.size).toBe(0);
@@ -171,7 +171,7 @@ test("several files are staged in one call, in the order picked", async () => {
   const f = fake({ picked: [pickedFile("a.png", PNG), pickedFile("b.jpg", JPEG)] });
   await pickAndStageAttachments(1, DATA, f.deps);
   expect(f.engineCalls).toHaveLength(1);
-  expect(f.engineCalls[0]?.args).toEqual({ conversationId: 1, paths: [`${INCOMING}/${UUID_A}.png`, `${INCOMING}/${UUID_B}.jpg`] });
+  expect(f.engineCalls[0]?.args).toEqual({ conversationId: 1, paths: [`${INCOMING}/${UUID_A}.png`, `${INCOMING}/${UUID_B}.jpg`], fileNames: ["a.png", "b.jpg"] });
   expect(f.files.size).toBe(0);
 });
 

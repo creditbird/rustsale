@@ -9,9 +9,22 @@ import { mount, View } from "nsh";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { Button } from "../ui";
 import { Shell } from "../Shell";
-import { installTestRpcBridge, TEST_RPC_PROGRAM } from "./testBridge";
+import { useEngineCaller } from "../stores/engineOps";
+import { installTestRpcBridge, rpcCall, TEST_RPC_PROGRAM } from "./testBridge";
 
 installTestRpcBridge();
+
+// The engine reports a country download as `catalog-progress` events while `catalog.loadCountry` is open. A test cannot
+// deliver an event into this engine from outside, so the call itself makes them: first another country's (the picker must
+// ignore it), then the asked country's, in the engine's snake_case payload.
+useEngineCaller(async (op, args) => {
+  if (op === "catalog.loadCountry") {
+    const code = String((args as { code?: unknown } | undefined)?.code ?? "");
+    emitCoreEvent("catalog-progress", { code: "ZZ", phase: "downloading", bytes_done: 1, bytes_total: null });
+    emitCoreEvent("catalog-progress", { code, phase: "downloading", bytes_done: 12582912, bytes_total: 100663296 });
+  }
+  return rpcCall(`Engine.${op}`, args === undefined ? [] : [args]);
+});
 
 const message = (id: number, text: string) => ({
   id, direction: "inbound", contentType: "text", textContent: text, occurredAt: "2026-07-20T12:00:00.000Z", status: "received",

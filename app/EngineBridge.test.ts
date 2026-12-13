@@ -280,6 +280,10 @@ test("engine numeric conversation codes, protocol codes and transport failures m
   expect(code(new WorkerError(-100, "invalid arguments", true))).toBe("invalid_request");
   expect(code(new WorkerError(-104, "unsupported op", true))).toBe("internal");
   expect(code(new WorkerError(-108, "engine busy", true))).toBe("unavailable");
+  // A5-6: a transient SQLite lock is retryable whatever code carries it, never a refused request.
+  expect(code(new WorkerError(-314, "database is locked", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "error returned from database: database table is locked", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "SQLITE_BUSY: cannot start a transaction", true))).toBe("unavailable");
   expect(code(new WorkerError(-109, "internal engine error", true))).toBe("internal");
   expect(code(new WorkerError("WORKER_DEAD", "engine is dead", false))).toBe("unavailable");
   expect(code(new WorkerError("APP_ERROR", "SMTP session not found", true))).toBe("not_found");

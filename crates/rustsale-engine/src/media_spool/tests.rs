@@ -746,3 +746,30 @@ fn internal_spool_errors_do_not_leak_paths_or_os_messages() {
         other => panic!("expected coded ERR_INTERNAL, got {other:?}"),
     }
 }
+
+#[test]
+fn stage_attachment_paths_keeps_the_picked_file_names_and_is_compatible_without_them() {
+    let fx = Fixture::new();
+    let (conv_id, _) = fx.seed_conversation_with_attachment("p-names", None, None);
+
+    let named = fx.attachment_spool_dir().join("0a1b2c3d.txt");
+    fs::write(&named, b"hello").unwrap();
+    let plain = fx.attachment_spool_dir().join("4e5f6a7b.txt");
+    fs::write(&plain, b"world").unwrap();
+
+    let reply = fx.call_ok(
+        OP_STAGE_ATTACHMENT_PATHS,
+        &json!({
+            "conversationId": conv_id,
+            "paths": [named.to_str().unwrap()],
+            "fileNames": ["../bao-gia-khach.txt"],
+        }),
+    );
+    assert_eq!(reply[0]["fileName"], "bao-gia-khach.txt");
+
+    let reply = fx.call_ok(
+        OP_STAGE_ATTACHMENT_PATHS,
+        &json!({ "conversationId": conv_id, "paths": [plain.to_str().unwrap()] }),
+    );
+    assert_eq!(reply[0]["fileName"], "4e5f6a7b.txt");
+}

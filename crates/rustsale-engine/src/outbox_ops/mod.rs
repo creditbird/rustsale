@@ -48,6 +48,10 @@ pub const OP_SEND_BATCH: &str = "conversationActions.sendBatch";
 pub const OP_START_DIRECT: &str = "conversationNetwork.startDirect";
 pub const OP_FORWARD_MESSAGE: &str = "conversationNetwork.forwardMessage";
 pub const OP_IMPORT_GROUP_MEMBERS: &str = "conversationNetwork.importGroupMembers";
+/// Read op: reaction groups of a page of messages (the worker timeline ops do not project them).
+pub const OP_MESSAGE_REACTIONS: &str = "conversationActions.messageReactions";
+/// The most message ids one `messageReactions` call accepts (a timeline page is far smaller).
+const MAX_REACTION_IDS: usize = 500;
 
 type Handler = fn(&AppHandle, &str) -> OpResult;
 
@@ -66,6 +70,7 @@ pub fn register(registry: &mut Registry, provider: CoreProvider) -> Result<(), R
     if table
         .iter()
         .any(|(name, _, _)| registry.group_of(name).is_some())
+        || registry.group_of(OP_MESSAGE_REACTIONS).is_some()
     {
         return Err(RegisterError::Duplicate);
     }
@@ -79,6 +84,18 @@ pub fn register(registry: &mut Registry, provider: CoreProvider) -> Result<(), R
             handler(&app, args)
         })?;
     }
+    let reactions_provider = CoreProvider::clone(&provider);
+    registry.register(
+        OP_MESSAGE_REACTIONS,
+        Group::Read,
+        Lane::Fast,
+        move |_ctx, args| {
+            let (app, runtime) =
+                reactions_provider().map_err(|detail| core_unavailable(&detail))?;
+            let _entered = runtime.enter();
+            message_reactions(&app, args)
+        },
+    )?;
     Ok(())
 }
 
@@ -183,4 +200,29 @@ fn import_group_members(app: &AppHandle, args: &str) -> OpResult {
     let result = core_commands::batch_import_group_members_to_leads(state, request)
         .map_err(from_core_text)?;
     to_json(&result)
+}
+
+/// Arguments of `conversationActions.messageReactions`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MessageReactionsArgs {
+    #[serde(alias = "messageIds")]
+    message_ids: Vec<i64>,
+}
+
+/// Reaction groups per message id: `{ "<message_id>": [group, ...] }`. Messages with no live reaction are left out.
+fn message_reactions(app: &AppHandle, args: &str) -> OpResult {
+    let request: MessageReactionsArgs = parse(args, OP_MESSAGE_REACTIONS)?;
+    if request.message_ids.len() > MAX_REACTION_IDS {
+        return Err(invalid_args(OP_MESSAGE_REACTIONS));
+    }
+    for id in &request.message_ids {
+        check_id(*id)?;
+    }
+    let state = conversation_state(app)?;
+    let groups = state
+        .service
+        .message_reaction_groups(&request.message_ids)
+        .map_err(|e| from_core_text(e.to_string()))?;
+    to_json(&groups)
 }

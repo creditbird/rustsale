@@ -2,7 +2,7 @@
 //! numeric codes in place of the string codes (`WORKER_PROTOCOL.md` section 8: `"err":{"code":N,"message":"..."}`).
 
 use crate::dispatch::OpError;
-use crate::proto::{ERR_INTERNAL, ERR_INVALID_REQUEST};
+use crate::proto::{ERR_BUSY, ERR_INTERNAL, ERR_INVALID_REQUEST};
 use rustsale_core::conversation::error::{
     ConversationCommandError, ConversationErrorCode, SendTargetError,
 };
@@ -70,8 +70,23 @@ pub fn core_unavailable(detail: &str) -> OpError {
     coded(ERR_INTERNAL, "conversation core unavailable")
 }
 
-/// A typed core failure keeps its own stable code and message.
+/// SQLite said another connection holds the lock (`database is locked`, `SQLITE_BUSY`). It clears by itself, so
+/// the app gets the retryable `unavailable` instead of a refused request.
+pub fn is_transient_lock(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("database is locked")
+        || lower.contains("database table is locked")
+        || lower.contains("sqlite_busy")
+        || lower.contains("sqlite_locked")
+        || lower.contains("database is busy")
+}
+
+/// A typed core failure keeps its own stable code and message, except a transient SQLite lock: that is `-108`
+/// (busy, retry) whatever code the core put on it.
 pub fn from_command_error(error: &ConversationCommandError) -> OpError {
+    if is_transient_lock(&error.message) {
+        return coded(ERR_BUSY, error.message.clone());
+    }
     coded(code_number(error.code), error.message.clone())
 }
 
@@ -103,6 +118,9 @@ pub fn from_send_target(error: &SendTargetError) -> OpError {
 /// on (the rules of `CoreApiError::from(String)` in `native/src/error.rs`); anything else stays a legacy text
 /// error the app shows as is.
 pub fn from_core_text(message: String) -> OpError {
+    if is_transient_lock(&message) {
+        return coded(ERR_BUSY, message);
+    }
     let lower = message.to_lowercase();
     let schema_fault = lower.contains("no such table")
         || lower.contains("no such column")

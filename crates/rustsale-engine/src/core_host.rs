@@ -5,8 +5,10 @@
 //! process. A second `ConversationState` would give two sets of channel supervisors, and `notify_outbox` would
 //! wake the wrong one (split brain).
 //!
-//! The core starts on the first [`CoreProvider`] call, not at boot: ops that never touch the core cost nothing.
-//! A failed start is not cached, so the next call tries again. The rules follow `native/src/runtime.rs`:
+//! The core starts on the first [`CoreProvider`] call, or in the background right after boot
+//! ([`CoreHost::start_background`]): the channel supervisors must run from the moment the app opens, or no incoming
+//! message raises `conversation-message-delta` until some op happens to touch the core. The boot thread never
+//! blocks the op loop, so `ping` stays fast. A failed start is not cached, so the next call tries again. The rules follow `native/src/runtime.rs`:
 //!
 //! - the data dir must not be the folder of v2 or v3 (`com.rustsale.crm*`, except `com.rustsale.crm.v4`);
 //! - the Zalo webhook env var must be unset;
@@ -23,6 +25,7 @@ use crate::dispatch::EventSink;
 use rustsale_core::host::{AppHandle, EventSink as CoreEventSink, PortError, Ports};
 use rustsale_core::{Core, CoreConfig};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
@@ -33,6 +36,8 @@ const LEGACY_DATA_PREFIX: &str = "com.rustsale.crm";
 const V4_APP_FOLDER: &str = "com.rustsale.crm.v4";
 /// The v3 development guard: a set URL stops the start.
 const WEBHOOK_ENV: &str = "RUSTSALE_ZALO_WEBHOOK_URL";
+/// Name of the thread that starts the core after boot.
+const BOOT_THREAD: &str = "rustsale-core-boot";
 /// How long [`CoreHost::shutdown`] waits for the runtime tasks.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -116,6 +121,8 @@ pub struct CoreHost {
     data_dir: PathBuf,
     events: Arc<EventForwarder>,
     started: Mutex<Option<Started>>,
+    /// Set by `shutdown`: nothing may start the core afterwards (a boot thread that lost the race with EOF).
+    closed: AtomicBool,
 }
 
 impl CoreHost {
@@ -129,6 +136,7 @@ impl CoreHost {
             data_dir,
             events: Arc::new(EventForwarder::default()),
             started: Mutex::new(None),
+            closed: AtomicBool::new(false),
         }))
     }
 
@@ -160,6 +168,9 @@ impl CoreHost {
                 started.runtime.handle().clone(),
             ));
         }
+        if self.closed.load(Ordering::Acquire) {
+            return Err("the engine is shutting down".to_owned());
+        }
         check_webhook_off(std::env::var(WEBHOOK_ENV).ok().as_deref())?;
         rustsale_core::install_rustls_crypto_provider();
         let runtime = Builder::new_multi_thread()
@@ -182,6 +193,27 @@ impl CoreHost {
         Ok(handles)
     }
 
+    /// Starts the core on a named background thread so the channel supervisors run from boot.
+    ///
+    /// Returns at once and never writes to stdout (the NDJSON channel): a failed start goes to stderr only, and the
+    /// next op that needs the core tries again. Does nothing after [`CoreHost::shutdown`].
+    pub fn start_background(self: &Arc<Self>) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let host = Arc::clone(self);
+        let spawned = std::thread::Builder::new()
+            .name(BOOT_THREAD.to_owned())
+            .spawn(move || {
+                if let Err(e) = host.get() {
+                    eprintln!("rustsale-engine: core boot: {e}");
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("rustsale-engine: cannot spawn {BOOT_THREAD}: {e}");
+        }
+    }
+
     /// Whether the core is running.
     #[must_use]
     pub fn is_started(&self) -> bool {
@@ -193,6 +225,7 @@ impl CoreHost {
 
     /// Stops the core and the runtime (stdin EOF). Does nothing when the core never started.
     pub fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
         let started = self
             .started
             .lock()
@@ -244,6 +277,19 @@ mod tests {
         let host = CoreHost::new(PathBuf::from("/tmp/rustsale-v4-never-started")).unwrap();
         assert!(!host.is_started());
         host.shutdown();
+        assert!(!host.is_started());
+    }
+
+    #[test]
+    fn nothing_starts_the_core_after_shutdown() {
+        let host = CoreHost::new(PathBuf::from("/tmp/rustsale-v4-closed-host")).unwrap();
+        host.shutdown();
+        assert_eq!(
+            host.get().err().as_deref(),
+            Some("the engine is shutting down")
+        );
+        // A boot thread that lost the race with EOF is a no-op and starts nothing.
+        host.start_background();
         assert!(!host.is_started());
     }
 
