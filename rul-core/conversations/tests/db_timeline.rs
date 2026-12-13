@@ -580,7 +580,10 @@ fn timeline_pages_stop_at_the_byte_budget() -> Res<()> {
         );
         let big: Vec<i64> = ids.iter().copied().filter(|id| *id > 50_000).collect();
         let want: Vec<i64> = (50_001..=50_060).collect();
-        assert_eq!(big, want, "{first}: big messages, oldest first across pages");
+        assert_eq!(
+            big, want,
+            "{first}: big messages, oldest first across pages"
+        );
     }
     Ok(())
 }
