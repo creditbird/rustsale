@@ -634,10 +634,8 @@ fn invalid_args_return_minus_100_for_all_twelve_ops() {
         ),
     ];
 
-    for (_, line) in cases {
-        h.send(line);
-    }
     for (id, line) in cases {
+        h.send(line);
         let reply = h.out.wait_for_reply(id, Duration::from_secs(5));
         assert_eq!(
             reply
