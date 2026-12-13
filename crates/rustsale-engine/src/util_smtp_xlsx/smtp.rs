@@ -87,7 +87,7 @@ impl PasswordRedactor {
             }
         }
         // Replace longest needles first so encoded blobs are not partially matched before full match.
-        needles.sort_by(|a, b| b.len().cmp(&a.len()));
+        needles.sort_by_key(|a| std::cmp::Reverse(a.len()));
         needles.dedup();
         Self { needles }
     }

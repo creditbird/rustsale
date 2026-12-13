@@ -54,7 +54,7 @@ struct DiscardFileReply {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ExecuteImportArgs {
-    Wrapped { options: LeadImportOptions },
+    Wrapped { options: Box<LeadImportOptions> },
     Flat(Box<LeadImportOptions>),
 }
 
@@ -358,8 +358,7 @@ fn handle_inspect_file(ctx: &OpCtx, args_raw: &str) -> OpResult {
 fn handle_execute(ctx: &OpCtx, args_raw: &str) -> OpResult {
     let parsed: ExecuteImportArgs = parse_args(args_raw)?;
     let mut options = match parsed {
-        ExecuteImportArgs::Wrapped { options } => options,
-        ExecuteImportArgs::Flat(options) => *options,
+        ExecuteImportArgs::Wrapped { options } | ExecuteImportArgs::Flat(options) => *options,
     };
 
     if options

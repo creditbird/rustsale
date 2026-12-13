@@ -37,7 +37,7 @@ fn run_engine(data_dir: &std::path::Path, requests: &[Value]) -> NdjsonRun {
     run_engine_with_registry(&registry, data_dir, requests)
 }
 
-fn reply_by_id<'a>(run: &'a NdjsonRun, id: i64) -> &'a Value {
+fn reply_by_id(run: &NdjsonRun, id: i64) -> &Value {
     run.replies
         .iter()
         .find(|r| r.get("id").and_then(Value::as_i64) == Some(id))
