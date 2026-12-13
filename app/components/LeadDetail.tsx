@@ -1,5 +1,5 @@
 import { effect, signal, Text, View } from "nsh";
-import { Campaigns } from "rustsale/native";
+import { Campaigns } from "../stores/coreBridge";
 import { LeadsMore, Templates, Zalo } from "../stores/coreBridge";
 import { Badge, Button, Chip, DetailPanel, IconButton, Input, Modal, Section, Select, Textarea } from "../ui";
 import type { BadgeTone } from "../ui/Badge";

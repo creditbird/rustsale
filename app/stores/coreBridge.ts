@@ -6,6 +6,7 @@
  */
 import {
   Ai as NativeAi,
+  Campaigns as NativeCampaigns,
   Categories as NativeCategories,
   ConversationActions as NativeConversationActions,
   ConversationNetwork as NativeConversationNetwork,
@@ -33,6 +34,7 @@ export const Zalo: typeof NativeZalo = routed("Zalo", () => NativeZalo);
 export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
 export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);
 export const Templates: typeof NativeTemplates = routed("Templates", () => NativeTemplates);
+export const Campaigns: typeof NativeCampaigns = routed("Campaigns", () => NativeCampaigns);
 export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
 export const GoogleMaps: typeof NativeGoogleMaps = routed("GoogleMaps", () => NativeGoogleMaps);
 export const GoogleMapsMore: typeof NativeGoogleMapsMore = routed("GoogleMapsMore", () => NativeGoogleMapsMore);

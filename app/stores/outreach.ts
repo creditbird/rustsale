@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import { LeadsMore } from "rustsale/native";
+import { LeadsMore } from "./coreBridge";
 import { startCore, type Page } from "./core";
 import { categoriesPage, readPages } from "./crmPages";
 import { pager } from "./paged";

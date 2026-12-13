@@ -1,6 +1,6 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
-import { Campaigns } from "rustsale/native";
+import { Campaigns } from "../stores/coreBridge";
 import { Templates } from "../stores/coreBridge";
 import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
