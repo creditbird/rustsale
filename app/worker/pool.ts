@@ -93,6 +93,15 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "settings.language",
   "ai.proposals",
   "ai.leadEvidenceContext",
+  // Campaigns reads of #176 slice 2 (WORKER_PROTOCOL.md §3, group `read`).
+  "campaigns.outreachTemplates",
+  "campaigns.whatsappCampaign",
+  "campaigns.whatsappCampaigns",
+  "campaigns.whatsappCampaignRecipients",
+  "campaigns.unifiedCampaigns",
+  "campaigns.unifiedCampaignSteps",
+  "campaigns.unifiedCampaignSaveImpact",
+  "campaigns.unifiedCampaignAnalytics",
 ]);
 
 /**

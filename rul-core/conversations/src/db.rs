@@ -2678,6 +2678,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #261: spool sweeper (spool.pending, spool.done) ----------------------------------
     let mut spool_ops = spool::define(m, d)?;
     ops.append(&mut spool_ops);
+    // ---- RS-V4 #176 slice 2: campaigns ------------------------------------------------------------
+    let mut camp = campaigns::define(m, d)?;
+    ops.append(&mut camp);
+    let mut uni = unified::define(m, d)?;
+    ops.append(&mut uni);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2693,6 +2698,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     Ok(ops)
 }
 
+mod campaigns;
 mod conv;
 mod crm;
 mod idem;
@@ -2704,6 +2710,7 @@ mod spool;
 mod templates;
 mod timeline;
 mod tx;
+mod unified;
 
 pub use spool::SPOOL_BATCH;
 pub use timeline::{timeline_sql, PAGE_BYTE_BUDGET};
