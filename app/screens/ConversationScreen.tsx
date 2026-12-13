@@ -35,6 +35,7 @@ import {
   type AttachmentMediaPayload,
   type ComposerAttachmentItem,
   type GalleryImageItem,
+  type GroupMemberDetail,
   type InboxItem,
   type InboxReplyTarget,
   type PinnedMessage,
@@ -65,15 +66,30 @@ import {
   RecallMessageModal,
 } from "../components/conversation/DeleteConversationModal";
 import { NewChatDialog } from "./NewChatDialog";
+import { activeMentionQuery, applyMention, mentionsFor } from "../stores/mentions";
 import { dismiss, notify, report } from "../stores/toast";
 
 type Message = TimelineMessage;
 interface TimelinePage { items: Message[]; nextCursor?: unknown | null; nextBefore?: unknown | null }
 
+const KEPT = "Nội dung vẫn được giữ";
 const SEND_SAYS = {
-  unavailable: "Chưa gửi được: kênh chưa đăng nhập hoặc chưa bật. Nội dung vẫn được giữ, thử lại sau khi kết nối kênh.",
-  not_found: "Chưa gửi được: tài khoản kênh này không còn nữa. Nội dung vẫn được giữ.",
-  invalid_request: "Chưa gửi được: kênh này chưa được hỗ trợ hoặc nội dung chưa hợp lệ. Nội dung vẫn được giữ.",
+  unavailable: `Chưa gửi được: kênh chưa đăng nhập hoặc chưa bật. ${KEPT}, thử lại sau khi kết nối kênh.`,
+  not_found: `Chưa gửi được: tài khoản kênh này không còn nữa. ${KEPT}.`,
+  invalid_request: `Chưa gửi được: kênh này chưa được hỗ trợ hoặc nội dung chưa hợp lệ. ${KEPT}.`,
+  capability_denied: `Chưa gửi được: tài khoản này chưa được cấp quyền gửi tin. ${KEPT}; kiểm tra quyền của gói/tài khoản rồi gửi lại.`,
+  account_disconnected: `Chưa gửi được: tài khoản kênh đã mất kết nối. ${KEPT}; vào Cài đặt kết nối lại kênh rồi gửi lại.`,
+  stage_expired: `Chưa gửi được: tệp đính kèm đã hết hạn lưu tạm. ${KEPT}; bỏ tệp ra và đính kèm lại.`,
+  stage_already_claimed: `Chưa gửi được: tệp đính kèm này đã được dùng cho một tin khác. ${KEPT}; đính kèm lại tệp rồi gửi.`,
+  file_too_large: `Chưa gửi được: tệp đính kèm vượt dung lượng cho phép của kênh. ${KEPT}; bỏ hoặc nén tệp rồi gửi lại.`,
+  unsupported_media: `Chưa gửi được: kênh không hỗ trợ định dạng tệp này. ${KEPT}; đổi sang tệp khác rồi gửi lại.`,
+  provider_auth: `Chưa gửi được: kênh từ chối phiên đăng nhập. ${KEPT}; đăng nhập lại kênh trong Cài đặt rồi gửi lại.`,
+  provider_rate_limited: `Chưa gửi được: kênh đang giới hạn tốc độ gửi. ${KEPT}; đợi một lát rồi bấm Thử lại.`,
+  provider_failure: `Chưa gửi được: kênh báo lỗi khi nhận tin. ${KEPT}; bấm Thử lại sau ít phút.`,
+  delivery_unknown: `Chưa rõ tin đã tới người nhận hay chưa. ${KEPT}; xem lại cuộc trò chuyện trước khi gửi lại để tránh gửi trùng.`,
+  invalid_mention_range: `Chưa gửi được: vị trí @nhắc tên không còn khớp với nội dung. ${KEPT}; chọn lại tên từ gợi ý rồi gửi.`,
+  mention_participant_not_found: `Chưa gửi được: người được @nhắc không còn trong nhóm. ${KEPT}; xoá @tên đó hoặc chọn người khác.`,
+  mention_direct_conversation_unsupported: `Chưa gửi được: chỉ nhóm mới @nhắc tên được. ${KEPT}; xoá @tên rồi gửi lại.`,
 };
 
 /**
@@ -122,6 +138,10 @@ export function ConversationScreen() {
 
   // Composer: reply, staged attachments, emoji/sticker popover
   const replyingTo = signal<Message | null>(null);
+  // `@mention` in groups: the members of the open group (loaded on the first `@`) and the ones picked for this draft.
+  const mentionMembers = signal<GroupMemberDetail[]>([]);
+  const pickedMentions = signal<GroupMemberDetail[]>([]);
+  let mentionMembersFor: number | null = null;
   const attachments = signal<ComposerAttachmentItem[]>([]);
   const pickingFiles = signal(false);
   const emojiPickerOpen = signal(false);
@@ -439,10 +459,15 @@ export function ConversationScreen() {
       fbSelectedTag.set(null);
       const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
+      // The members and the picked @mentions belong to the group that was open, never to this one.
+      mentionMembers.set([]);
+      pickedMentions.set([]);
+      mentionMembersFor = null;
     } else {
       syncComposerTarget(c, nextChannels);
     }
     current.set(c);
+    if (prevKey !== c.key && isGroupConversation(c) && activeMentionQuery(draft()) !== null) void loadMentionMembers();
     void loadTimeline(c, nextChannels);
     void loadPins(c);
   };
@@ -632,6 +657,7 @@ export function ConversationScreen() {
           : "Lịch sử nhóm Zalo đã ở trạng thái mới nhất.",
         "success",
       );
+      refreshMentionMembers();
       await refreshTimeline(c);
     } catch (e) {
       report(e, { retry: () => { void syncZaloGroupHistory(); } });
@@ -679,8 +705,41 @@ export function ConversationScreen() {
 
   // ---- Composer handlers (OS picker, clipboard, quick templates, emoji/sticker, send) ----
 
+  const loadMentionMembers = async (keepPicked = false) => {
+    const t = activeTarget();
+    if (!t || mentionMembersFor === t.conversationId) return;
+    const convId = t.conversationId;
+    mentionMembersFor = convId;
+    mentionMembers.set([]);
+    if (!keepPicked) pickedMentions.set([]);
+    try {
+      const rows = (await ConversationNetwork.groupMembers(convId)) as GroupMemberDetail[];
+      if (mentionMembersFor === convId) mentionMembers.set(Array.isArray(rows) ? rows : []);
+    } catch (e) {
+      // Suggestions are optional: the message can still be typed and sent without them.
+      if (mentionMembersFor === convId) mentionMembersFor = null;
+      report(e, { retry: () => { void loadMentionMembers(keepPicked); } });
+    }
+  };
+
+  /** The group's members may have changed (sync, import, a member list opened): read them again, keep the picks. */
+  const refreshMentionMembers = () => {
+    mentionMembersFor = null;
+    if (isActiveGroup() && activeMentionQuery(draft()) !== null) void loadMentionMembers(true);
+  };
+
+  const pickMention = (member: GroupMemberDetail) => {
+    const token = activeMentionQuery(draft());
+    if (token === null) return;
+    draft.set(applyMention(draft(), token, member));
+    if (!pickedMentions().some((p) => p.identity_id === member.identity_id)) {
+      pickedMentions.set([...pickedMentions(), member]);
+    }
+  };
+
   const handleDraftChange = (val: string) => {
     draft.set(val);
+    if (isActiveGroup() && activeMentionQuery(val) !== null) void loadMentionMembers();
     const token = findSlashToken(val, val.length);
     if (token) {
       activeSlashToken.set(token);
@@ -867,13 +926,20 @@ export function ConversationScreen() {
     sending.set(true);
     try {
       const replyId = replyingTo()?.id ?? null;
-      if (readyAttachments.length > 0 || replyId !== null || (t.channel === "messenger" && fbSelectedTag() !== null)) {
+      // The plain send has no mention field, so a draft with `@mentions` goes out as a batch with a text part.
+      const mentions = isActiveGroup() ? mentionsFor(text, pickedMentions(), { allowAll: isZaloGroup() }) : [];
+      if (readyAttachments.length > 0 || replyId !== null || mentions.length > 0 || (t.channel === "messenger" && fbSelectedTag() !== null)) {
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const parts: Record<string, unknown>[] = [];
         let partIndex = 0;
         if (text !== "") {
           partIndex += 1;
-          parts.push({ clientPartId: `${batchId}-p${partIndex}`, type: "text", text });
+          parts.push({
+            clientPartId: `${batchId}-p${partIndex}`,
+            type: "text",
+            text,
+            ...(mentions.length > 0 ? { mentions } : {}),
+          });
         }
         for (const att of readyAttachments) {
           partIndex += 1;
@@ -903,6 +969,7 @@ export function ConversationScreen() {
       return;
     }
     draft.set("");
+    pickedMentions.set([]);
     attachments.set([]);
     replyingTo.set(null);
     emojiPickerOpen.set(false);
@@ -919,7 +986,9 @@ export function ConversationScreen() {
     inboxTimer = setTimeout(() => { inboxTimer = null; void inbox.reload(); }, 150);
   };
   const conversationOf = (payload: unknown): number | null => {
-    const id = (payload as { conversationId?: unknown } | null)?.conversationId;
+    // The engine and the host emit camelCase, native shell events can carry snake_case (like shellDesktop.ts).
+    const p = payload as { conversationId?: unknown; conversation_id?: unknown } | null;
+    const id = p?.conversationId ?? p?.conversation_id;
     return typeof id === "number" ? id : null;
   };
   // Native events and the ones the host emits after a worker write (`coreEvents.ts`, #173) arrive the same way.
@@ -1225,6 +1294,9 @@ export function ConversationScreen() {
                 emojiOpen={emojiPickerOpen}
                 templatesOpen={quickPickerOpen}
                 onDraftChange={handleDraftChange}
+                mentionMembers={() => (isActiveGroup() ? mentionMembers() : [])}
+                onPickMention={pickMention}
+                mentionAll={isZaloGroup}
                 onSend={() => { void send(); }}
                 onCancelReply={() => replyingTo.set(null)}
                 onPickAttachments={() => { void pickAttachments(); }}
@@ -1292,8 +1364,8 @@ export function ConversationScreen() {
         open={groupMembersOpen}
         conversationId={() => activeTarget()?.conversationId ?? current()?.conversationId ?? null}
         groupTitle={() => current()?.title ?? ""}
-        onClose={() => groupMembersOpen.set(false)}
-        onImported={() => { void inbox.reload(); }}
+        onClose={() => { groupMembersOpen.set(false); refreshMentionMembers(); }}
+        onImported={() => { void inbox.reload(); refreshMentionMembers(); }}
       />
       <DeleteConversationModal
         open={deleteConvOpen}

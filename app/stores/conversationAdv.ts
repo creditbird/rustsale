@@ -630,9 +630,25 @@ export function resolveIdentityId(item: InboxItem): number | null {
   return typeof first === "number" && first > 0 ? first : null;
 }
 
+const PHONE_RE = /^\+?[0-9][0-9\s.-]{6,19}$/;
+
+/**
+ * Phone to pre-fill when creating a lead from a conversation. A `kind: "unknown"` conversation has no
+ * participants, so its title (or subtitle) is the number the sender wrote from when it looks like a phone.
+ */
 export function resolveInitialPhone(item: InboxItem): string {
   const ext = item.participants?.[0]?.externalId?.trim() ?? "";
-  return /^[+0-9][0-9\s-]{6,18}$/.test(ext) ? ext : "";
+  if (/^[+0-9][0-9\s-]{6,18}$/.test(ext)) return ext;
+  for (const raw of [item.title, (item as { subtitle?: unknown }).subtitle]) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    // The core names an unknown contact "Unknown (<number>)", and a WhatsApp one by its JID ("<number>@s.whatsapp.net").
+    const candidate = text
+      .replace(/^Unknown\s*\((.+)\)$/i, "$1")
+      .replace(/@s\.whatsapp\.net$/i, "")
+      .trim();
+    if (PHONE_RE.test(candidate)) return candidate;
+  }
+  return "";
 }
 
 export function validateNewLeadForm(name: string): string | null {

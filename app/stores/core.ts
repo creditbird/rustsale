@@ -131,19 +131,73 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
   unavailable: "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sau ít giây.",
   internal: "Có lỗi khi xử lý. Thử lại nhé.",
   data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RustSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
+  // Conversation engine codes (`-300..-327`, see `engineBridge.ts`): what happened and what to do about it.
+  capability_denied: "Kênh này không cho phép thao tác đó. Kiểm tra quyền của tài khoản trên kênh rồi thử lại.",
+  account_disconnected: "Tài khoản kênh chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",
+  stage_expired: "Tệp đính kèm đã hết hạn lưu tạm. Chọn lại tệp rồi gửi lại.",
+  stage_already_claimed: "Tệp đính kèm này đã được dùng cho một tin khác. Chọn lại tệp rồi gửi lại.",
+  file_too_large: "Tệp quá lớn so với giới hạn của kênh. Chọn tệp nhỏ hơn rồi thử lại.",
+  unsupported_media: "Kênh này chưa hỗ trợ loại tệp đó. Chọn ảnh, video hoặc tệp khác.",
+  quote_not_ready: "Tin được trích dẫn chưa đồng bộ xong. Chờ ít giây rồi trả lời lại.",
+  provider_auth: "Phiên đăng nhập của kênh đã hết hạn. Vào Cài đặt đăng nhập lại kênh rồi thử lại.",
+  provider_rate_limited: "Kênh đang giới hạn tần suất gửi. Chờ ít phút rồi thử lại.",
+  delivery_unknown: "Chưa rõ tin đã tới người nhận hay chưa. Xem lại cuộc trò chuyện trước khi gửi lại để tránh gửi trùng.",
+  recall_not_allowed: "Không thu hồi được tin này (quá thời hạn hoặc không phải tin của bạn).",
+  media_metadata_unavailable: "Chưa đọc được thông tin tệp từ kênh. Thử lại sau ít giây.",
+  provider_failure: "Kênh báo lỗi khi xử lý yêu cầu. Thử lại sau ít phút.",
+  reaction_not_supported: "Kênh này không hỗ trợ thả cảm xúc cho tin nhắn.",
+  reaction_removal_not_verified: "Chưa xác nhận được việc gỡ cảm xúc trên kênh. Xem lại tin nhắn rồi thử lại.",
+  reaction_delivery_unknown: "Chưa rõ cảm xúc đã được gửi tới kênh hay chưa. Xem lại tin nhắn trước khi thử lại.",
+  forward_not_supported: "Kênh này không hỗ trợ chuyển tiếp tin nhắn.",
+  forward_source_missing_provider_ids: "Tin gốc chưa có mã trên kênh nên chưa chuyển tiếp được. Đồng bộ hội thoại rồi thử lại.",
+  forward_target_account_mismatch: "Nơi nhận phải dùng cùng tài khoản kênh với tin gốc. Chọn lại nơi nhận.",
+  forward_target_limit_exceeded: "Chọn quá số nơi nhận cho phép trong một lần chuyển tiếp. Bớt người nhận rồi thử lại.",
+  forward_delivery_unknown: "Chưa rõ tin chuyển tiếp đã tới nơi nhận hay chưa. Xem lại các cuộc trò chuyện trước khi chuyển lại.",
+  template_limit_exceeded: "Đã đủ số mẫu tin nhắn tối đa. Xoá bớt mẫu không dùng rồi thêm lại.",
+  template_shortcut_conflict: "Phím tắt này đã có mẫu khác dùng. Đặt phím tắt khác.",
+  invalid_mention_range: "Vị trí nhắc tên (@) không khớp nội dung tin. Gõ lại tên cần nhắc.",
+  mention_participant_not_found: "Người được nhắc tên không còn trong nhóm. Chọn lại thành viên.",
+  mention_direct_conversation_unsupported: "Chỉ nhắc tên (@) được trong nhóm, không dùng được ở trò chuyện riêng.",
 };
+
+/** Codes the person can fix (or must check first): no Retry button, the sentence says what to do. */
+const FIX_CODES: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "data_folder_denied",
+  "capability_denied",
+  "account_disconnected",
+  "file_too_large",
+  "unsupported_media",
+  "provider_auth",
+  "delivery_unknown", // a retry would send twice
+  "recall_not_allowed",
+  "reaction_not_supported",
+  "reaction_delivery_unknown",
+  "forward_not_supported",
+  "forward_source_missing_provider_ids",
+  "forward_target_account_mismatch",
+  "forward_target_limit_exceeded",
+  "forward_delivery_unknown", // a retry would forward twice
+  "template_limit_exceeded",
+  "template_shortcut_conflict",
+  "invalid_mention_range",
+  "mention_participant_not_found",
+  "mention_direct_conversation_unsupported",
+]);
+
+/** The list or the staged file is out of date: the screen refreshes it. */
+const REFRESH_CODES: ReadonlySet<string> = new Set(["not_found", "conflict", "stage_expired", "stage_already_claimed"]);
 
 /**
  * Sorts a thrown error by what the person can do:
- * invalid_request and data_folder_denied are theirs to fix (the toast shows the sentence, no retry), not_found and conflict mean the list is out of date (refresh it),
- * and everything else (internal, unavailable, unknown) is retried. `say` replaces the sentence of a
+ * `FIX_CODES` are theirs to fix (the toast shows the sentence, no retry), `REFRESH_CODES` mean what is on screen is out of date (refresh it),
+ * and everything else (internal, unavailable, rate limited, provider failure, unknown) is retried. `say` replaces the sentence of a
  * code for one action (for example, a send that has no connected channel).
  */
 export function failure(e: unknown, say: Partial<Record<string, string>> = {}): Failure {
   const code = codeOf(e);
   const message = say[code] ?? MESSAGE_FOR_CODE[code] ?? MESSAGE_FOR_CODE.internal;
-  // data_folder_denied is the same every time (the data folder is outside the `fs` grants): no retry button, the message says what to do.
-  if (code === "invalid_request" || code === "data_folder_denied") return { code, action: "fix", message };
-  if (code === "not_found" || code === "conflict") return { code, action: "refresh", message };
+  if (FIX_CODES.has(code)) return { code, action: "fix", message };
+  if (REFRESH_CODES.has(code)) return { code, action: "refresh", message };
   return { code, action: "retry", message };
 }

@@ -1,8 +1,9 @@
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Conversations, ConversationNetwork } from "../stores/coreBridge";
 import { Button, ErrorState, Input, LoadingState, Modal, ROW } from "../ui";
 import { accountLabel, parseDirectChat, type DirectChatAccount } from "../stores/inboxFilter";
+import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
 
 export interface NewChatDialogProps {
@@ -31,6 +32,9 @@ export function NewChatDialog(props: NewChatDialogProps) {
 
   const load = async () => {
     try {
+      // The screen mounts this dialog before the core is wired (`routeAll = false`): wait for it, or the read
+      // fails with "no core wired" and shows a false error.
+      await startCore();
       const rows = (await Conversations.directChatAccounts()) as DirectChatAccount[];
       accounts.set(rows);
       failed.set(false);
@@ -42,8 +46,13 @@ export function NewChatDialog(props: NewChatDialogProps) {
       loaded.set(true);
     }
   };
-  // The list is small and local, so read it once when the screen mounts.
-  void load();
+  // The list is small and local: read it each time the dialog opens (accounts may have been added or
+  // reconnected since), never while it is closed.
+  effect(() => {
+    if (!props.open) return;
+    loaded.set(false);
+    void load();
+  });
 
   const submit = async () => {
     if (busy()) return;
@@ -67,7 +76,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
   };
 
   return (
-    <Modal open={props.open} title="Tin nhắn mới" onClose={props.onClose}>
+    <Modal testID="new-chat-modal" open={props.open} title="Tin nhắn mới" onClose={props.onClose}>
       <View class="gap-3">
         <If when={!loaded()}><LoadingState rows={2} /></If>
         <If when={loaded() && failed() && accounts().length === 0}>
