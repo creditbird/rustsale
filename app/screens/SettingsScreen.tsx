@@ -10,6 +10,7 @@ import { facebookTokenFromInput } from "../stores/facebookToken";
 import { discoverPagesChecked, saveAccountChecked } from "../stores/netDefaults";
 import { sayFor } from "../stores/netGuard";
 import { notify, report } from "../stores/toast";
+import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 
 interface NotificationSettings {
@@ -414,6 +415,24 @@ function GeneralSettings() {
         <View class="flex-row justify-end">
           <Button testID="settings-update-check" label="Kiểm tra cập nhật" disabled={updateBusy()}
             onPress={() => { void checkUpdates(); }} />
+        </View>
+      </View>
+
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">Engine kênh</Text>
+        <Text testID="settings-engine-status" class="text-[13px] text-ink-secondary">{engineStateLabel(engineState())}</Text>
+        <If when={engineRestarts() > 0}>
+          <Text testID="settings-engine-restarts" class="text-[13px] text-ink-secondary">{`Đã tự khởi động lại ${engineRestarts()} lần.`}</Text>
+        </If>
+        <If when={engineProblem() !== null}>
+          <Text testID="settings-engine-problem" class="text-[13px] text-danger">{engineProblem() ?? ""}</Text>
+        </If>
+        <View class="flex-row justify-end gap-2">
+          <Button testID="settings-engine-stop" label="Dừng"
+            disabled={!engineCanStop(engineState())} onPress={() => { void stopEngine(); }} />
+          <Button testID="settings-engine-start" label={engineState() === "dead" ? "Thử lại" : "Khởi động"}
+            disabled={!engineCanStart(engineState())}
+            onPress={() => startEngine()} />
         </View>
       </View>
     </View>

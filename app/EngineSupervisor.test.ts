@@ -408,6 +408,19 @@ test("#214 N1: fatal exit code 75 (engine.lock busy) goes straight to dead witho
   expect(dead !== undefined && dead.type === "dead" && dead.reason.includes("75")).toBe(true);
 });
 
+test("fatal exit codes 64 (EX_USAGE) and 78 (EX_CONFIG) go straight to dead without restarting", () => {
+  for (const code of [64, 78]) {
+    const r = rig(["ok"]);
+    r.sup.start();
+    r.children[0]?.exit({ code, signal: null });
+    expect(r.sup.state).toBe("dead");
+    expect(r.sup.restarts).toBe(0);
+    expect(r.spawned.length).toBe(1);
+    const dead = r.events.find((e) => e.type === "dead");
+    expect(dead !== undefined && dead.type === "dead" && dead.reason.includes(String(code))).toBe(true);
+  }
+});
+
 test("ping write error (back-pressure) emits ping-write-error event", () => {
   const r = rig(["manual-pong"]);
   r.sup.start();

@@ -7,7 +7,7 @@
  * - health ping after `pingIntervalMs` of stdout silence; any stdout line proves liveness and resets the quiet timer;
  *   if no `pong` or stdout arrives within `pingTimeoutMs` -> the process is killed and restarted;
  * - restart with backoff, at most `maxRestarts` in a row without a healthy run, then `dead` (a missing/unrunnable
- *   file or a fatal exit code such as 75 for `engine.lock` contention is `dead` at once: retrying cannot help);
+ *   file or a fatal exit code (75 `engine.lock` contention, 64 EX_USAGE, 78 EX_CONFIG) is `dead` at once: retrying cannot help);
  * - clean stop: state becomes `stopping`, close stdin (the engine exits 0 on EOF), kill after `shutdownGraceMs`,
  *   hard-cap at `2 * shutdownGraceMs` so `stop()` never hangs; `start()` during `stopping` launches once stopped.
  *
@@ -62,7 +62,7 @@ export interface EngineSupervisorOptions {
   maxRestarts?: number;
   /** Delay before restart n (1-based); the last value repeats. */
   backoffMs?: number[];
-  /** Exit codes that transition immediately to `dead` without restarting (default `[75]`, `engine.lock` busy). */
+  /** Exit codes that transition immediately to `dead` without restarting (default `[75, 64, 78]`: `engine.lock` busy, `EX_USAGE`, `EX_CONFIG`). */
   fatalExitCodes?: number[];
   /** A process that stays alive this long is healthy: the restart count is forgiven. */
   healthyMs?: number;
@@ -74,6 +74,9 @@ export interface EngineSupervisorOptions {
 }
 
 export const ENGINE_LOCK_EXIT_CODE = 75;
+/** `EX_USAGE` and `EX_CONFIG` (sysexits.h): the engine rejected its arguments or its config, so a restart repeats the failure. */
+export const ENGINE_USAGE_EXIT_CODE = 64;
+export const ENGINE_CONFIG_EXIT_CODE = 78;
 
 const DEFAULTS = {
   startupTimeoutMs: 30_000,
@@ -81,7 +84,7 @@ const DEFAULTS = {
   pingTimeoutMs: 3_000,
   maxRestarts: 5,
   backoffMs: [200, 1_000, 5_000],
-  fatalExitCodes: [ENGINE_LOCK_EXIT_CODE],
+  fatalExitCodes: [ENGINE_LOCK_EXIT_CODE, ENGINE_USAGE_EXIT_CODE, ENGINE_CONFIG_EXIT_CODE],
   healthyMs: 60_000,
   shutdownGraceMs: 2_000,
 };
