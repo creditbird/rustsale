@@ -80,6 +80,13 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "templates.folders",
   "templates.emailTemplates",
   "templates.smtpAccounts",
+  // Settings and AI proposals of #179 (WORKER_PROTOCOL.md §3, group `read`).
+  "settings.currency",
+  "settings.notifications",
+  "settings.tray",
+  "settings.language",
+  "ai.proposals",
+  "ai.leadEvidenceContext",
 ]);
 
 export function laneOf(op: string): Lane {

@@ -471,3 +471,52 @@ Deviations (flagged in the PR):
 4. `tx.rs` repeats the transaction helpers of #174's `quick.rs`; they are to be merged into one module
    once #174 lands.
 5. The campaigns and outreach-template ops of #176 (`campaigns.*`) are the second slice.
+
+## Settings and AI proposals: `settings.*`, `ai.*` (issue #179, W5-rul)
+
+Source: `rul-core/conversations/src/db/settings.rs` and `db/ai.rs` (ops), `db/tx.rs` (transaction
+helpers); tests: `rul-core/conversations/tests/db_settings.rs` and `db_ai.rs` (every op, wrong-type
+requests, a rusqlite second connection for the stored data, and comparisons with the v3 functions of
+`rustsale-core`). All ops are `crm` entry ops. Replies are `{"ok":…}` or `{"err":"<v3 message>"}`;
+wrong types are `-100`. Records keep the v3 snake_case field names. Every write runs in one
+`BEGIN IMMEDIATE` transaction; a rejected write changes nothing.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `settings.currency` (read) | none | `{base_currency, exchange_rate}`; `VND` and `25400` when nothing valid is stored |
+| `settings.updateCurrency` | `base_currency`, `exchange_rate` (JSON number) | the new `{base_currency, exchange_rate}`; `Invalid currency '<x>': RustSale CRM currently only supports 'VND' and 'USD'`, `Exchange rate must be a positive number` |
+| `settings.notifications` (read) | none | `{enabled, sound_enabled, privacy_mode, mute_groups}`; `true,true,false,false` when nothing valid is stored |
+| `settings.updateNotifications` | `enabled`, `sound_enabled`, `privacy_mode`, `mute_groups` (all booleans, all required) | `true` |
+| `settings.tray` (read) | none | `{close_to_tray, dnd_enabled}`; `true,false` when nothing valid is stored |
+| `settings.setCloseToTray` / `settings.setDoNotDisturb` | `enabled` | `true`; keeps the other stored flag |
+| `settings.language` (read) | none | `{language}`: `en` or `vi` (a missing or unknown stored value reads `vi`) |
+| `settings.setLanguage` | `language` (trimmed; `''`, `vi`, `en` in any case) | the new `{language}`; `Invalid language '<x>': RustSale CRM supports 'vi' and 'en'` |
+| `ai.proposals` (read) | `status?` (`ALL`, blank, or one of `APPROVED`/`REJECTED`/`APPLIED`/`PENDING`, any case), `limit?`, `offset?` | `[AiActionProposal]`, newest id first; `Invalid status '<x>'. Must be ALL or one of: ["APPROVED", "REJECTED", "APPLIED", "PENDING"]` |
+| `ai.editProposal` | `proposal_id`, `content` (trimmed, 1..=8000 characters) | `true`; only a `PENDING` proposal: `AI proposal N not found`, `AI proposal N is already <S>; only a pending proposal can be edited` |
+| `ai.reviewProposal` | `proposal_id`, `status`, `reviewer` (trimmed) | `true`; sets `status`, `reviewed_by`, `reviewed_at`; v3 flow `PENDING→APPROVED|REJECTED`, `APPROVED→APPLIED|REJECTED|PENDING`, `REJECTED→PENDING`, `APPLIED` final, else `AI proposal N is already <S>; its status cannot change to <T>[ (allowed: …)]` |
+| `ai.leadEvidenceContext` (read) | `lead_id` | the v3 `LeadEvidenceContext` (lead, latest deal, journey, last 15 non-empty messages oldest first, `known_products`, `categories`, `verified_channels`); missing lead: `Lead with ID N not found` |
+
+`AiActionProposal` is `{id, lead_id, conversation_id, platform, proposed_content, reasoning, status,
+reviewed_by, reviewed_at, created_at}`. `ai.proposals` takes `limit` / `offset` (a v4 extra: v3 has
+no paging) so a long table is read in pages under the 1 MB reply cap (no `limit`, or `0`, answers
+every row).
+
+Deviations (flagged in the PR):
+
+1. **The tray and notification settings of v3 live in memory** (`TrayState`, `NotificationManager`),
+   loaded from `app_metadata` keys `tray_config` / `notification_settings` at startup; the native
+   shell reads them from there (close-to-tray, do-not-disturb, notification sounds). These ops only
+   read and write the stored rows, so a shell that keeps its own copy sees a change after a restart
+   or a refresh only. v3 also emits the `tray-dnd-changed` event, which a worker cannot. Route the
+   five tray / notification ops to the worker only together with a native sync hook.
+2. `settings.updateCurrency` stores the rate as the number text of the request (`25400.0` stays
+   `25400.0`; v3 stores `25400`); a stored rate of more than 15 digits is read back exactly, not
+   rounded. A stored rate is read like v3 reads any `f64` text (zero and negative values included),
+   except text that is not a JSON number (`+3`, `.5`, `5.`, `inf`) or not finite, which reads as the
+   default `25400` here (v3 parses the first three).
+3. `ai.reviewProposal` and `ai.editProposal` answer `AI proposal N has an unknown status; …` when the
+   stored status is none of the four (v3 echoes the stored text).
+4. `ai.leadEvidenceContext` lists `categories` by category id and `verified_channels` by name
+   (v3 has no `ORDER BY`; its plans give the same order). Text trimming of message text and
+   `content` is ASCII-whitespace for the SQL parts and `rt.trim` for the request strings.
+5. `autostart`, `setAutostart` and `Ai.pendingProposals` stay native.
