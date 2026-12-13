@@ -4,17 +4,26 @@
 import "../assets/fonts/Inter-Regular.ttf";
 import "../assets/fonts/Inter-Medium.ttf";
 import "../assets/fonts/Inter-SemiBold.ttf";
+import process from "process";
 import { mount, View } from "nsh";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { Button } from "../ui";
 import { Shell } from "../Shell";
-import { installTestRpcBridge } from "./testBridge";
+import { installTestRpcBridge, TEST_RPC_PROGRAM } from "./testBridge";
 
 installTestRpcBridge();
 
 const message = (id: number, text: string) => ({
   id, direction: "inbound", contentType: "text", textContent: text, occurredAt: "2026-07-20T12:00:00.000Z", status: "received",
 });
+
+// A WhatsApp login event carries the attempt id the Settings dialog made up, which only the test knows (its `startWhatsappQr`
+// override saw it): the test answers `Test.whatsappEvent` with the exact wire payload, and the button emits it.
+async function emitFromTest(name: string, variant: string) {
+  const reply = await process.run(TEST_RPC_PROGRAM, [JSON.stringify({ key: "Test.whatsappEvent", args: [name, variant] })]);
+  const parsed = JSON.parse(reply.stdout) as { ok: boolean; value: unknown };
+  if (parsed.ok) emitCoreEvent(name, parsed.value);
+}
 
 function EventApp() {
   return (
@@ -30,6 +39,10 @@ function EventApp() {
         <Button testID="emit-email-log" size="sm" label="email-log" onPress={() => emitCoreEvent("email-outreach-log", { message: "Successfully sent email to An (an@example.test)" })} />
         <Button testID="emit-email-progress" size="sm" label="email-progress" onPress={() => emitCoreEvent("email-outreach-progress", { progress: 50, status: "running", message: "Processed 1/2 leads" })} />
         <Button testID="emit-email-complete" size="sm" label="email-complete" onPress={() => emitCoreEvent("email-outreach-complete", { total_sent: 2, message: "Email outreach completed. 2 emails sent." })} />
+        <Button testID="emit-wa-qr" size="sm" label="wa-qr" onPress={() => { void emitFromTest("whatsapp-qr-code", "own"); }} />
+        <Button testID="emit-wa-qr-other" size="sm" label="wa-qr-other" onPress={() => { void emitFromTest("whatsapp-qr-code", "other"); }} />
+        <Button testID="emit-wa-success" size="sm" label="wa-success" onPress={() => { void emitFromTest("whatsapp-login-success", "own"); }} />
+        <Button testID="emit-wa-error" size="sm" label="wa-error" onPress={() => { void emitFromTest("whatsapp-login-error", "own"); }} />
         <Button testID="emit-scrape" size="sm" label="scrape" onPress={() => emitCoreEvent("google-maps-scrape-job-event", {})} />
       </View>
     </View>

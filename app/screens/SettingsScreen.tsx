@@ -65,6 +65,17 @@ interface FacebookAccount {
   updatedAt: string;
 }
 
+/** Payload of `whatsapp-qr-code`: camelCase on the wire (`WhatsAppQrCodePayload`); snake_case kept only as a fallback. */
+interface WhatsAppQrPayload {
+  attemptId?: string;
+  qrRaw?: string;
+  expiresInSec?: number;
+  sequence?: number;
+  attempt_id?: string;
+  qr_raw?: string;
+  expires_in_sec?: number;
+}
+
 interface WhatsAppAccount {
   id: number;
   provider_account_key: string;
@@ -1175,13 +1186,17 @@ function WhatsAppAccounts() {
     const attempt = attemptId();
     if (!attempt || !qrOpen()) return;
     if (name === "whatsapp-qr-code") {
-      const p = payload as { attempt_id?: string; qr_raw?: string; expires_in_sec?: number; sequence?: number };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
-      qrRaw.set(p.qr_raw ?? null);
-      if (p.qr_raw) {
+      // The core serialises these payloads in camelCase (`WhatsAppQrCodePayload`, `#[serde(rename_all = "camelCase")]`);
+      // the snake_case names are only a fallback for older frames.
+      const p = payload as WhatsAppQrPayload;
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
+      const code = p.qrRaw ?? p.qr_raw;
+      qrRaw.set(code ?? null);
+      if (code) {
         // The core sends the code's content. RS-V4 #184: the engine draws it into a PNG under `qr-spool` and the shell
         // reads the file (`mediaBridge.ts`; no QR encoder in TSX).
-        const raw = p.qr_raw;
+        const raw = code;
         void (async () => {
           let image: string | null = null;
           try {
@@ -1195,18 +1210,20 @@ function WhatsAppAccounts() {
       } else {
         qrImage.set(null);
       }
-      qrSeconds.set(p.expires_in_sec ?? 0);
+      qrSeconds.set(p.expiresInSec ?? p.expires_in_sec ?? 0);
       qrSequence.set(p.sequence ?? 0);
       qrStatus.set("Mở WhatsApp → Thiết bị liên kết → Liên kết thiết bị, rồi quét mã.");
     } else if (name === "whatsapp-login-success") {
-      const p = payload as { attempt_id?: string };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
+      const p = payload as { attemptId?: string; attempt_id?: string };
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
       closeQr();
       notify("Đã kết nối WhatsApp", "success");
       void load();
     } else if (name === "whatsapp-login-error") {
-      const p = payload as { attempt_id?: string };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
+      const p = payload as { attemptId?: string; attempt_id?: string };
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
       qrError.set("Kết nối WhatsApp thất bại. Thử lại.");
       qrStatus.set("");
     }

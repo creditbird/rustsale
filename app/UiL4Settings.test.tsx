@@ -178,3 +178,77 @@ test("the core bridge draws a WhatsApp QR code as a PNG image", async () => {
   expect(url.startsWith("data:image/png;base64,")).toBe(true);
   await expect(ConversationNetwork.whatsappQrImage("   ")).rejects.toThrow();
 });
+
+// The core serialises the three WhatsApp login events in camelCase (`WhatsAppQrCodePayload`, `WhatsAppLoginSuccessPayload`,
+// `WhatsAppLoginErrorPayload` in `crates/rustsale-core/src/conversation/whatsapp/login.rs`, `#[serde(rename_all = "camelCase")]`);
+// `rustsale-engine` forwards them unchanged. These tests feed the exact wire shape (#332).
+const WA_QR = "2@qr-wire-content";
+const WA_STATUS = "Mở WhatsApp → Thiết bị liên kết";
+
+async function openWhatsappDialog() {
+  await Demo.prepare(dir);
+  await startTestCore(dir);
+  let attempt = "";
+  const wire = (name: string, variant: string): unknown => {
+    const attemptId = variant === "other" ? `${attempt}-other` : attempt;
+    if (name === "whatsapp-qr-code") return { attemptId, qrRaw: WA_QR, expiresInSec: 60, sequence: 1 };
+    if (name === "whatsapp-login-success") {
+      return { attemptId, accountId: 7, accountKey: "wa-7", phoneNumber: "84900000000", pushName: null, lid: null, avatarUrl: null };
+    }
+    return { attemptId, error: "pairing failed" };
+  };
+  const app = await openTestApp({
+    entry: "./harness/EventApp.tsx",
+    overrides: {
+      "ConversationNetwork.startWhatsappQr": (id: unknown) => { attempt = String(id); return null; },
+      "Test.whatsappEvent": (name: unknown, variant: unknown) => wire(String(name), String(variant)),
+    },
+  });
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-whatsapp");
+  await app.press("id:settings-tab-whatsapp");
+  await app.waitFor("id:settings-wa-add");
+  await app.press("id:settings-wa-add");
+  await app.waitFor("id:settings-wa-qr");
+  await eventually(async () => attempt !== "");
+  return app;
+}
+
+test("a camelCase whatsapp-qr-code event draws the QR code and its countdown", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitFor("id:settings-wa-qr-image");
+  await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
+  await app.waitUntil(() => has(app, WA_STATUS));
+});
+
+test("a whatsapp-qr-code event for another attempt is ignored", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr-other");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(has(app, "Mã #1")).toBe(false);
+  await app.press("id:emit-wa-qr");
+  await app.waitFor("id:settings-wa-qr-image");
+  await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
+});
+
+test("a camelCase whatsapp-login-success event closes the dialog and reloads the accounts", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitUntil(() => has(app, WA_STATUS));
+  await app.press("id:emit-wa-success");
+  await app.waitUntil(() => !has(app, WA_STATUS));
+  await app.waitUntil(() => has(app, "Đã kết nối WhatsApp"));
+});
+
+test("a camelCase whatsapp-login-error event shows the error in the dialog", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitUntil(() => has(app, WA_STATUS));
+  await app.press("id:emit-wa-error");
+  await app.waitFor("id:settings-wa-qr-error");
+  await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại."));
+});
