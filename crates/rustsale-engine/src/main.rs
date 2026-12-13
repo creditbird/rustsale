@@ -14,7 +14,7 @@ use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::outbox_ops;
-use rustsale_engine::{exit, scraper_ops, serve_with_on_start, Config, Registry};
+use rustsale_engine::{exit, scraper_ops, serve_with_on_start, whatsapp_ops, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -114,6 +114,14 @@ fn run() -> u8 {
             return exit::CONFIG;
         }
     };
+    let whatsapp = match whatsapp_ops::register(&mut registry, core_host.provider(), &args.data_dir)
+    {
+        Ok(handle) => handle,
+        Err(e) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::CONFIG;
+        }
+    };
 
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
@@ -133,6 +141,7 @@ fn run() -> u8 {
             startup_scraper.start(ctx);
         },
     );
+    whatsapp.shutdown();
     scraper.shutdown();
     core_host.shutdown();
     license_service.shutdown();
