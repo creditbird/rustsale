@@ -13,12 +13,15 @@ pub struct ApiError {
     pub code: &'static str,
     pub message: String,
     pub retry_after: Option<u64>,
+    pub details: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
 pub struct ErrorBody<'a> {
     pub code: &'a str,
     pub message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<&'a serde_json::Value>,
 }
 
 impl ApiError {
@@ -28,7 +31,13 @@ impl ApiError {
             code,
             message: message.into(),
             retry_after: None,
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: impl Serialize) -> Self {
+        self.details = serde_json::to_value(details).ok();
+        self
     }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
@@ -71,6 +80,26 @@ impl ApiError {
             format!("attachment is larger than {max_bytes} bytes"),
         )
     }
+    /// `send_image`: the path is outside the configured image directories.
+    pub fn path_not_allowed(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "PATH_NOT_ALLOWED", message)
+    }
+    /// `send_image`: no regular file at the (allowed) path.
+    pub fn file_not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", message)
+    }
+    /// `send_image`: the file content is not a jpg, png or webp image.
+    pub fn unsupported_image(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_IMAGE",
+            message,
+        )
+    }
+    /// `send_image`: image dimensions or decoded pixel budget exceed the supported limit.
+    pub fn image_too_large(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "IMAGE_TOO_LARGE", message)
+    }
     pub fn rate_limited(retry_after: u64) -> Self {
         Self {
             retry_after: Some(retry_after),
@@ -94,6 +123,7 @@ impl ApiError {
         ErrorBody {
             code: self.code,
             message: &self.message,
+            details: self.details.as_ref(),
         }
     }
 }

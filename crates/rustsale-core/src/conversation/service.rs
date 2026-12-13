@@ -798,6 +798,38 @@ impl ConversationService {
         Ok(res)
     }
 
+    /// Queues several batches atomically (all or none), then publishes the events.
+    pub fn enqueue_batches(
+        &self,
+        requests: &[super::types::SendConversationBatchRequest],
+    ) -> Result<Vec<super::types::SendConversationBatchResult>, super::error::ConversationError>
+    {
+        self.enqueue_batches_tracked(requests)
+            .map_err(|err| err.error)
+    }
+
+    /// Queues several batches atomically (all or none), reporting which batch failed on rollback.
+    pub fn enqueue_batches_tracked(
+        &self,
+        requests: &[super::types::SendConversationBatchRequest],
+    ) -> Result<Vec<super::types::SendConversationBatchResult>, super::error::BatchEnqueueError>
+    {
+        let now = crate::conversation::types::utc_now();
+        let results = self
+            .repository
+            .enqueue_outbound_batches_tracked(requests, &now)?;
+        for res in &results {
+            for msg in &res.messages {
+                let _ = self
+                    .publish_message_invalidation(msg.id, ConversationInvalidationReason::Message);
+            }
+            for delta in &res.delta_events {
+                self.events.publish_delta(delta.clone());
+            }
+        }
+        Ok(results)
+    }
+
     /// Checks, without writing anything, that `request` can be queued: the conversation and the
     /// account exist, the account owns the conversation and is connected.
     pub fn check_send_target(
