@@ -326,7 +326,11 @@ async fn legacy_google_maps_wrapper_never_emits_duplicate_terminal_event() {
     let job = legacy_start_google_maps_scrape(harness.service.as_ref(), legacy_request())
         .await
         .unwrap();
-    harness.runner.wait_for_idle(EVENT_DEADLINE).await.unwrap();
+    harness
+        .runner
+        .wait_for_idle(EVENT_DEADLINE)
+        .await
+        .expect("the runner never went idle");
 
     let mut terminal_count = 0;
     while let Ok(event) = receiver.try_recv() {
