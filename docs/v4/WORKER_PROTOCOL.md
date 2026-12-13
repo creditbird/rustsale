@@ -129,13 +129,13 @@ exports themselves are not built into the worker. Phase 2 adds ops by adding ent
 `worker.rs`, not by changing the framing.
 
 Database handles (`h`) are **opaque tokens** that belong to one worker process, not pointers. Treat
-them as integers to pass back, nothing more (they are below 2^42, exact in a JS number). A worker
-keeps at most **16** databases open at once. An `h` that this process did not issue, already
-closed, or issued before a restart gets an app error and the worker stays up; closing twice is
-the same error, not a crash. Handles are lost when the worker restarts, so a client must reopen
+them as integers to pass back, nothing more (53-bit positive integers, ≤ 2^53 − 1 = `Number.MAX_SAFE_INTEGER`,
+exact in a JS number). A worker keeps at most **16** databases open at once. An `h` that this process did
+not issue, already closed, or issued before a restart gets an app error and the worker stays up; closing
+twice is the same error, not a crash. Handles are lost when the worker restarts, so a client must reopen
 after a restart (§5).
 
-**Handle table (RS #215).** `h = salt << 20 | generation << 4 | slot` (slot 0-15, generation bumps on every open of the slot, salt is random per process). What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
+**Handle table (RS #215, #228).** `h = salt << 33 | generation << 4 | slot` (4-bit slot `0..15`, 29-bit generation `1..=0x1fff_ffff` bumping on every open of the slot, 20-bit per-process random non-zero salt `1..=0xf_ffff`; 53 bits total, ≤ `Number.MAX_SAFE_INTEGER`). Once a slot's generation reaches `0x1fff_ffff` (536,870,911 opens) that slot retires for the life of the worker process rather than wrapping, so a stale `h` can never alias a later open (ABA is impossible); restarting the worker allocates a fresh salt and clears retired slots. What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` and `rul-core/conversations/tests/worker_handles.rs` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
 
 | `h` sent | Reply |
 |---|---|

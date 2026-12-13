@@ -9166,7 +9166,7 @@ node $f92_12 = If i64x1 a=$f92_11 b=0
 node $f92_13 = ConstI64 i64x1 const_i64=0
 node $f92_14 = Return i64x1 a=$f92_13 b=0
 node $f92_15 = End i64x1 a=0 b=0
-node $f92_16 = ConstI64 i64x1 const_i64=20
+node $f92_16 = ConstI64 i64x1 const_i64=33
 node $f92_17 = ShrU i64x1 a=$f92_0 b=$f92_16
 node $f92_18 = CmpEq maskx1 a=$f92_17 b=$f92_9
 node $f92_19 = MaskNot maskx1 a=$f92_18 b=0
@@ -9187,7 +9187,7 @@ node $f92_33 = Return i64x1 a=$f92_32 b=0
 node $f92_34 = End i64x1 a=0 b=0
 node $f92_35 = ConstI64 i64x1 const_i64=4
 node $f92_36 = ShrU i64x1 a=$f92_0 b=$f92_35
-node $f92_37 = ConstI64 i64x1 const_i64=65535
+node $f92_37 = ConstI64 i64x1 const_i64=536870911
 node $f92_38 = BitAnd i64x1 a=$f92_36 b=$f92_37
 node $f92_39 = ConstI64 i64x1 const_i64=24
 node $f92_40 = Add i64x1 a=$f92_25 b=$f92_39
@@ -9219,18 +9219,24 @@ node $f93_13 = Add i64x1 a=$f93_11 b=$f93_12
 node $f93_14 = RegionLoad i64x1 a=10 b=$f93_13
 node $f93_15 = ConstI64 i64x1 const_i64=0
 node $f93_16 = CmpEq maskx1 a=$f93_14 b=$f93_15
-node $f93_17 = If i64x1 a=$f93_16 b=0
-node $f93_18 = Return i64x1 a=$f93_11 b=0
-node $f93_19 = End i64x1 a=0 b=0
-node $f93_20 = LocalGet i64x1 a=0 b=0
-node $f93_21 = ConstI64 i64x1 const_i64=1
-node $f93_22 = Add i64x1 a=$f93_20 b=$f93_21
-node $f93_23 = LocalSet i64x1 a=0 b=$f93_22
-node $f93_24 = Br i64x1 a=0 b=0
+node $f93_17 = ConstI64 i64x1 const_i64=24
+node $f93_18 = Add i64x1 a=$f93_11 b=$f93_17
+node $f93_19 = RegionLoad i64x1 a=10 b=$f93_18
+node $f93_20 = ConstI64 i64x1 const_i64=536870911
+node $f93_21 = CmpLt maskx1 a=$f93_19 b=$f93_20
+node $f93_22 = MaskAnd maskx1 a=$f93_16 b=$f93_21
+node $f93_23 = If i64x1 a=$f93_22 b=0
+node $f93_24 = Return i64x1 a=$f93_11 b=0
 node $f93_25 = End i64x1 a=0 b=0
-node $f93_26 = End i64x1 a=0 b=0
-node $f93_27 = ConstI64 i64x1 const_i64=-1
-node $f93_end = End i64x1 a=$f93_27 b=1
+node $f93_26 = LocalGet i64x1 a=0 b=0
+node $f93_27 = ConstI64 i64x1 const_i64=1
+node $f93_28 = Add i64x1 a=$f93_26 b=$f93_27
+node $f93_29 = LocalSet i64x1 a=0 b=$f93_28
+node $f93_30 = Br i64x1 a=0 b=0
+node $f93_31 = End i64x1 a=0 b=0
+node $f93_32 = End i64x1 a=0 b=0
+node $f93_33 = ConstI64 i64x1 const_i64=-1
+node $f93_end = End i64x1 a=$f93_33 b=1
 
 # func 94: h_put(2) (slot, sqlite3*) -> h
 node $f94_fn = Func i64x1 a=94 b=0
@@ -9248,7 +9254,7 @@ node $f94_10 = FfiBuf i64x1 a=10 b=ptr_mut c=$f94_8 d=$f94_9
 node $f94_11 = FfiCall i64x1 a=20 b=$f94_7 c=$f94_10 d=none
 node $f94_12 = ConstI64 i64x1 const_i64=0
 node $f94_13 = RegionLoad i64x1 a=10 b=$f94_12
-node $f94_14 = ConstI64 i64x1 const_i64=4194303
+node $f94_14 = ConstI64 i64x1 const_i64=1048575
 node $f94_15 = BitAnd i64x1 a=$f94_13 b=$f94_14
 node $f94_16 = LocalSet i64x1 a=2 b=$f94_15
 node $f94_17 = ConstI64 i64x1 const_i64=0
@@ -9268,27 +9274,17 @@ node $f94_30 = Add i64x1 a=$f94_0 b=$f94_29
 node $f94_31 = RegionLoad i64x1 a=10 b=$f94_30
 node $f94_32 = ConstI64 i64x1 const_i64=1
 node $f94_33 = Add i64x1 a=$f94_31 b=$f94_32
-node $f94_34 = ConstI64 i64x1 const_i64=65535
-node $f94_35 = BitAnd i64x1 a=$f94_33 b=$f94_34
-node $f94_36 = LocalSet i64x1 a=3 b=$f94_35
-node $f94_37 = ConstI64 i64x1 const_i64=0
-node $f94_38 = CmpEq maskx1 a=$f94_35 b=$f94_37
-node $f94_39 = If i64x1 a=$f94_38 b=0
-node $f94_40 = ConstI64 i64x1 const_i64=1
-node $f94_41 = LocalSet i64x1 a=3 b=$f94_40
-node $f94_42 = End i64x1 a=0 b=0
-node $f94_43 = LocalGet i64x1 a=3 b=0
-node $f94_44 = RegionStore i64x1 a=10 b=$f94_30 c=$f94_43
-node $f94_45 = ConstI64 i64x1 const_i64=8
-node $f94_46 = Add i64x1 a=$f94_0 b=$f94_45
-node $f94_47 = RegionStore i64x1 a=10 b=$f94_46 c=$f94_1
-node $f94_48 = ConstI64 i64x1 const_i64=20
-node $f94_49 = Shl i64x1 a=$f94_28 b=$f94_48
-node $f94_50 = ConstI64 i64x1 const_i64=4
-node $f94_51 = Shl i64x1 a=$f94_43 b=$f94_50
-node $f94_52 = BitOr i64x1 a=$f94_49 b=$f94_51
-node $f94_53 = BitOr i64x1 a=$f94_52 b=$f94_0
-node $f94_end = End i64x1 a=$f94_53 b=1
+node $f94_34 = RegionStore i64x1 a=10 b=$f94_30 c=$f94_33
+node $f94_35 = ConstI64 i64x1 const_i64=8
+node $f94_36 = Add i64x1 a=$f94_0 b=$f94_35
+node $f94_37 = RegionStore i64x1 a=10 b=$f94_36 c=$f94_1
+node $f94_38 = ConstI64 i64x1 const_i64=33
+node $f94_39 = Shl i64x1 a=$f94_28 b=$f94_38
+node $f94_40 = ConstI64 i64x1 const_i64=4
+node $f94_41 = Shl i64x1 a=$f94_33 b=$f94_40
+node $f94_42 = BitOr i64x1 a=$f94_39 b=$f94_41
+node $f94_43 = BitOr i64x1 a=$f94_42 b=$f94_0
+node $f94_end = End i64x1 a=$f94_43 b=1
 
 # func 95: p_check(1) (path S) -> 0 ok | 1 has NUL | 2 not confined to the data dir
 node $f95_fn = Func i64x1 a=95 b=0

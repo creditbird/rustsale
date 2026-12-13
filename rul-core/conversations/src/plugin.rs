@@ -158,6 +158,33 @@ pub fn compile_db(source: &str) -> Result<Image, PluginError> {
     aot(&linked)
 }
 
+/// Assembles `json_tape` and the stdio worker module (`cap STDIO|DIVERGE|FFI`), links them and
+/// AOT-compiles the standalone executable to `out_path` (`chmod 0755`).
+///
+/// # Errors
+/// [`PluginError`] for assemble / capability / link / compile failures.
+pub fn compile_worker_executable(source: &str, out_path: &Path) -> Result<(), PluginError> {
+    let want_cap = rul::bytecode::CAP_STDIO | rul::bytecode::CAP_DIVERGE | rul::bytecode::CAP_FFI;
+    let json = rul::transpiler::assemble_rls(rul::mcp_catalog::STDLIB_JSON_TAPE_RLS)
+        .map_err(|e| PluginError::Assemble("json_tape", e.to_string()))?;
+    let worker = rul::transpiler::assemble_rls(source)
+        .map_err(|e| PluginError::Assemble("worker", e.to_string()))?;
+    if worker.capability_mask != want_cap {
+        return Err(PluginError::CapabilityNotAllowed(worker.capability_mask));
+    }
+    let linked = rul::linker::link_modules(
+        &[json, worker],
+        &rul::linker::LinkOptions {
+            entry_export: None,
+            capability_mask: Some(want_cap),
+        },
+    )
+    .map_err(|e| PluginError::Link(e.to_string()))?;
+    rul::aot::compile_rl_to_executable(&linked.program, out_path)
+        .map_err(|e| PluginError::Compile(e.to_string()))?;
+    Ok(())
+}
+
 /// Links without the export check (unit tests of the builder only; the image has no callable
 /// exports outside this crate).
 #[cfg(test)]
