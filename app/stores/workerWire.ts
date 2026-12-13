@@ -14,6 +14,7 @@
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
+import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
@@ -74,6 +75,9 @@ export { QUICK_KEYS };
 
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
+
+/** Answered by the `campaigns.*` ops of W4-rul (#176 slices 1-2): outreach templates, WhatsApp and unified campaigns. One probe for the group. */
+export { CAMPAIGN_KEYS };
 
 /** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
 export { NETWORK_KEYS };
@@ -235,6 +239,8 @@ async function connect(deps: WireDeps): Promise<Wired> {
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
+  // W4-tsx-b (#178): the `campaigns.*` group, probed by a read of one unified campaign.
+  convProbes.push([CAMPAIGN_KEYS, "Campaigns", "campaigns.unifiedCampaigns", { limit: 1 }, null]);
   // W5-tsx (#179): `settings.*` and `ai.*` are probed separately with read-only calls, so either slice can land independently.
   convProbes.push(
     [SETTINGS_KEYS, "Settings", "settings.currency", {}, null],
@@ -259,6 +265,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
       ...convHandlers(worker),
       ...quickHandlers(worker),
       ...templateHandlers(worker),
+      ...campaignHandlers(worker),
       ...networkHandlers(worker),
       ...settingsHandlers(worker),
       ...aiHandlers(worker),

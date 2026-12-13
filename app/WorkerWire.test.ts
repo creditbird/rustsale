@@ -7,6 +7,7 @@ import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   AI_KEYS,
   BATCH_KEYS,
+  CAMPAIGN_KEYS,
   CONV_ACCOUNT_KEYS,
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
@@ -45,7 +46,7 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates; W5: settings, AI approval; then group members and managed accounts). */
+/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates, campaigns; W5: settings, AI approval; then group members and managed accounts). */
 const W2_ALL = [
   ...CONV_ACCOUNT_KEYS,
   ...CONV_INBOX_KEYS,
@@ -53,6 +54,7 @@ const W2_ALL = [
   ...CONV_LINK_KEYS,
   ...QUICK_KEYS,
   ...TEMPLATE_KEYS,
+  ...CAMPAIGN_KEYS,
   ...SETTINGS_KEYS,
   ...AI_KEYS,
   ...NETWORK_KEYS,
@@ -257,6 +259,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...CONV_LINK_KEYS,
     ...QUICK_KEYS,
     ...TEMPLATE_KEYS,
+    ...CAMPAIGN_KEYS,
     ...SETTINGS_KEYS,
     ...AI_KEYS,
     ...NETWORK_KEYS,
@@ -485,4 +488,35 @@ test("with W5 ops present Settings (currency/language) and Ai route to the worke
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
   }
+});
+
+// ---- #178: campaigns ----
+
+test("the campaigns group is probed with a one-row read; a binary without it keeps only the campaigns on the native core", async () => {
+  await fresh();
+  const has = fakeCore();
+  await connectWorker({ start: async () => has.core });
+  expect(backendFor("Campaigns.unifiedCampaigns")).toBe("rul");
+  expect(has.calls.some((c) => c.op === "campaigns.unifiedCampaigns" && c.args?.limit === 1)).toBe(true);
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "campaigns.unifiedCampaigns") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core });
+  for (const key of CAMPAIGN_KEYS) expect(wired.keys).not.toContain(key);
+  expect(wired.notes.join(" ")).toContain("Campaigns left on the native core: campaigns.unifiedCampaigns: unsupported op");
+  expect(backendFor("Campaigns.saveUnifiedCampaign")).toBe("legacy");
+  expect(backendFor("Conversations.inboxPage")).toBe("rul");
+});
+
+test("populate and the network campaign jobs stay on the native core even when the worker has the campaigns group", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  await connectWorker({ start: async () => core });
+  for (const key of [
+    "Campaigns.populateWhatsappCampaignRecipients", "Campaigns.startWhatsappCampaign",
+    "Campaigns.startZaloOutreach", "Campaigns.sendEmailOutreach",
+  ]) expect(backendFor(key)).toBe("legacy");
 });
