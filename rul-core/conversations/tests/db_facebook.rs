@@ -21,6 +21,20 @@ use std::sync::OnceLock;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// `v[key] = val` without indexing (the crate denies `clippy::indexing_slicing`).
+fn set(v: &mut Value, key: &str, val: Value) {
+    if let Some(o) = v.as_object_mut() {
+        o.insert(key.to_string(), val);
+    }
+}
+
+/// `arr[from..to]` as a JSON array, without slice indexing.
+fn cut_of(arr: &[Value], from: usize, to: usize) -> Res<Value> {
+    Ok(Value::Array(
+        arr.get(from..to).ok_or("slice out of range")?.to_vec(),
+    ))
+}
+
 fn image() -> Res<&'static Image> {
     static IMG: OnceLock<Result<Image, String>> = OnceLock::new();
     IMG.get_or_init(|| {
@@ -284,7 +298,7 @@ fn accounts_match_v3_without_token() -> Res<()> {
     assert!(!raw.contains("SECRET-DUMMY-TOKEN"), "token leaked: {raw}");
     // Paging.
     let page = e.ok(json!({"op":"facebook.accounts","limit":2,"offset":1}))?;
-    assert_eq!(page, json!(want.as_array().ok_or("a")?[1..3]));
+    assert_eq!(page, cut_of(want.as_array().ok_or("a")?, 1, 3)?);
     Ok(())
 }
 
@@ -555,24 +569,24 @@ fn publish_now_and_cancel_match_v3() -> Res<()> {
         )?;
         Ok(r.into_iter().next().unwrap_or(Value::Null))
     };
-    for i in 0..STATUSES.len() {
+    for (i, st) in STATUSES.iter().enumerate() {
         let want = e.outside(|c| Ok(s(publish_facebook_post_now_impl(c, (100 + i) as i64))?))?;
         let got = e.ok(json!({"op":"facebook.publishPostNow","id":200 + i}))?;
-        assert_eq!(got, json!(want), "publish {}", STATUSES[i]);
+        assert_eq!(got, json!(want), "publish {st}");
         let (a, b) = e.outside(|c| Ok((state(c, 100 + i)?, state(c, 200 + i)?)))?;
-        assert_eq!(a, b, "publish {}", STATUSES[i]);
+        assert_eq!(a, b, "publish {st}");
     }
     assert_eq!(
         e.ok(json!({"op":"facebook.publishPostNow","id":9999}))?,
         json!(false)
     );
-    for i in 0..STATUSES.len() {
+    for (i, st) in STATUSES.iter().enumerate() {
         let want =
             e.outside(|c| Ok(s(cancel_facebook_scheduled_post_impl(c, (100 + i) as i64))?))?;
         let got = e.ok(json!({"op":"facebook.cancelScheduledPost","id":200 + i}))?;
-        assert_eq!(got, json!(want), "cancel {}", STATUSES[i]);
+        assert_eq!(got, json!(want), "cancel {st}");
         let (a, b) = e.outside(|c| Ok((state(c, 100 + i)?, state(c, 200 + i)?)))?;
-        assert_eq!(a, b, "cancel {}", STATUSES[i]);
+        assert_eq!(a, b, "cancel {st}");
     }
     assert_eq!(
         e.ok(json!({"op":"facebook.cancelScheduledPost","id":9999}))?,
@@ -629,7 +643,7 @@ fn scheduled_posts_match_v3() -> Res<()> {
         all
     );
     let cut = e.ok(json!({"op":"facebook.scheduledPosts","limit":3,"offset":2}))?;
-    assert_eq!(cut, json!(arr[2..5]));
+    assert_eq!(cut, cut_of(arr, 2, 5)?);
     Ok(())
 }
 
@@ -699,7 +713,7 @@ fn comment_automations_match_v3() -> Res<()> {
     assert_eq!(r2.get("auto_like"), Some(&json!(false)));
     assert_eq!(r2.get("is_enabled"), Some(&json!(false)));
     let cut = e.ok(json!({"op":"facebook.commentAutomations","limit":2,"offset":1}))?;
-    assert_eq!(cut, json!(arr[1..3]));
+    assert_eq!(cut, cut_of(arr, 1, 3)?);
     Ok(())
 }
 
@@ -759,13 +773,13 @@ fn create_update_delete_automation_match_v3() -> Res<()> {
             Ok((mk(c)?, mk(c)?))
         })?;
         let mut v3 = patch.clone();
-        v3["id"] = json!(ids.0);
+        set(&mut v3, "id", json!(ids.0));
         let want = e.outside(|c| {
             let req: UpdateCommentAutomationRequest = serde_json::from_value(v3.clone())?;
             Ok(s(update_comment_automation_impl(c, req))?)
         })?;
         let mut rul = patch.clone();
-        rul["id"] = json!(ids.1);
+        set(&mut rul, "id", json!(ids.1));
         let got = e.ok(rul_req("facebook.updateCommentAutomation", &rul))?;
         assert_eq!(got, json!(want), "{patch}");
         let (a, b) = e.outside(|c| Ok((automation_row(c, ids.0)?, automation_row(c, ids.1)?)))?;
@@ -831,10 +845,10 @@ fn comment_logs_match_v3() -> Res<()> {
             })?;
             let mut req = json!({"op":"facebook.commentLogs"});
             if let Some(p) = page {
-                req["page_id"] = json!(p);
+                set(&mut req, "page_id", json!(p));
             }
             if let Some(l) = limit {
-                req["limit"] = json!(l);
+                set(&mut req, "limit", json!(l));
             }
             assert_eq!(e.ok(req)?, want, "page {page:?} limit {limit:?}");
         }
@@ -850,7 +864,7 @@ fn comment_logs_match_v3() -> Res<()> {
     );
     // Paging within the clamp.
     let cut = e.ok(json!({"op":"facebook.commentLogs","limit":5,"offset":3}))?;
-    assert_eq!(cut, json!(default.as_array().ok_or("a")?[3..8]));
+    assert_eq!(cut, cut_of(default.as_array().ok_or("a")?, 3, 8)?);
     assert_eq!(
         e.ok(json!({"op":"facebook.commentLogs","page_id":""}))?,
         default
@@ -900,7 +914,7 @@ fn bad_requests_are_100_and_change_nothing() -> Res<()> {
     let ok_rule = json!({"channel_account_id":1,"page_id":"page1","rule_name":"r"});
     let with = |base: &Value, k: &str, v: Value| {
         let mut b = base.clone();
-        b[k] = v;
+        set(&mut b, k, v);
         b
     };
     let without = |base: &Value, k: &str| {
