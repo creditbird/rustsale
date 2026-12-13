@@ -33,6 +33,7 @@ pub mod dispatch;
 pub mod frame;
 pub mod license;
 pub mod lock;
+pub mod media_spool;
 pub mod net1;
 pub mod outbox;
 pub mod outbox_ops;
