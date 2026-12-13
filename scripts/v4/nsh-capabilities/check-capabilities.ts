@@ -6,7 +6,7 @@
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
 //     without `schemes: ["https"]`, a wildcard that is not one of the known CDN / build-config patterns, a rule
 //     without `methods: ["GET"]` for any host but the build-config one), or names a host nothing in the app uses;
-//   - an `fs` grant names a folder outside the fixed list (read: spool and exports; write: exports only);
+//   - an `fs` grant names a folder outside the fixed list (read: attachment spool, exports and import spool; write: exports and import spool only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
 //
@@ -44,7 +44,7 @@ export const BUILD_CONFIG_HOST = "*.supabase.co";
  * into the spool is a widening, whatever else the code does.
  */
 export const DATA_ROOT = "${dataDir}";
-export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/exports`];
+export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`];
 export const ALLOWED_FS_READ: readonly string[] = [`${DATA_ROOT}/attachments-spool`, ...ALLOWED_FS_WRITE];
 
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
@@ -312,7 +312,7 @@ export function check(
         }
         for (const folder of strings(granted)) {
           if (!allowedFs[mode].includes(folder)) {
-            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under \${dataDir}${mode === "write" ? ", exports only for writing" : ""})` });
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the attachment spool, exports and import spool under \${dataDir}${mode === "write" ? ", the attachment spool is read-only" : ""})` });
           }
         }
       }

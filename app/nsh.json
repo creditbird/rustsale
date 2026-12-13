@@ -91,16 +91,19 @@
         }
       ]
     },
+    "picker": true,
     "clipboard": true,
     "notifications": true,
     "application": true,
     "fs": {
       "read": [
         "${dataDir}/attachments-spool",
-        "${dataDir}/exports"
+        "${dataDir}/exports",
+        "${dataDir}/import-spool"
       ],
       "write": [
-        "${dataDir}/exports"
+        "${dataDir}/exports",
+        "${dataDir}/import-spool"
       ]
     },
     "process": {

@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports"]);
-    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/exports"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/exports", "${dataDir}/import-spool"]);
   });
 
   test("(a1) graph.facebook.com widened to *.facebook.com", () => {
@@ -125,8 +125,20 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("(c3) fs.write gains the attachment spool, which the app only reads", () => {
     const m = real();
-    m.capabilities.fs.write.push(ALLOWED_FS_READ[0]);
+    m.capabilities.fs.write.push(ALLOWED_FS_READ[0]);  // the attachment spool: read-only
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants") && x.includes("attachments-spool"))).toBe(true);
+  });
+
+  test("(c3b) fs.write gains the import spool: green (it is on the allow-list), and a sibling folder is red", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/import-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/import-spool-2");
+    m.capabilities.fs.read.push("/tmp");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/import-spool-2"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants /tmp"))).toBe(true);
   });
 
   test("(c4) a fixed per-OS data path is red again (#235: the root is ${dataDir}, not a path that XDG_DATA_HOME can move)", () => {
