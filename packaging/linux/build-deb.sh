@@ -16,7 +16,12 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-assert_supabase_baked "$(find_runner "$SRC")"
+# Post-#318 (#230): license auth and Supabase config live in rustsale-engine; check the engine binary when staged.
+if [[ -x "$SRC/rustsale-engine" ]]; then
+  assert_supabase_baked "$SRC/rustsale-engine"
+else
+  assert_supabase_baked "$(find_runner "$SRC")"
+fi
 
 RUNNER="$(find_runner "$SRC")"
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then

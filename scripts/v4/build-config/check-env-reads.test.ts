@@ -26,10 +26,46 @@ describe("check-env-reads (Alice R2)", () => {
     expect(found).toEqual(["stores/a.ts:1", "stores/b.tsx:3", "stores/c.ts:1"]);
   });
 
-  test("any mention of VITE_SUPABASE_* is refused, however it is reached", () => {
+  test("any mention of VITE_SUPABASE_* or RUSTSALE_SUPABASE_* is refused, however it is reached", () => {
     put("stores/a.ts", 'const k = "VITE_SUPABASE_ANON_KEY";\n');
     put("stores/b.ts", "const { VITE_SUPABASE_URL: u } = cfg;\n");
-    expect(scan(app).length).toBe(2);
+    put("stores/c.ts", 'const r = "RUSTSALE_SUPABASE_URL";\n');
+    expect(scan(app).length).toBe(3);
+  });
+
+  test("optional chaining and bracket indexing on process, Bun, and import.meta are refused", () => {
+    put(
+      "stores/opt.ts",
+      [
+        'const a = process?.env?.X;',
+        'const b = process["env"];',
+        "const c = process['env'];",
+        "const d = process[`env`];",
+        'const e = process?.["env"];',
+        'const f = Bun?.env?.X;',
+        'const g = Bun["env"];',
+        "const h = Bun?.['env'];",
+        'const i = import.meta?.env?.X;',
+        'const j = import.meta["env"];',
+        "const k = import.meta?.['env'];",
+        "",
+      ].join("\n"),
+    );
+    expect(scan(app).map((f) => f.line)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  test("non-env properties with similar names are not flagged", () => {
+    put(
+      "stores/ok.ts",
+      [
+        'const a = process.environment;',
+        'const b = process["environment"];',
+        'const c = myProcess.env;',
+        'const d = myBun.env;',
+        "",
+      ].join("\n"),
+    );
+    expect(scan(app)).toEqual([]);
   });
 
   test("a computed key hides the name, so the env read itself is refused", () => {

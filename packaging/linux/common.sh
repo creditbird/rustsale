@@ -111,25 +111,32 @@ shlibs_depends() {
 }
 
 # ---- Supabase build settings (issue #88): a release package must be able to log in. ----
-# The value of VITE_SUPABASE_* the way native/build_env.rs resolves it: the environment wins, then the repo-root
-# .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed, never sourced. Values are
-# only ever compared, never printed.
+# The value of VITE_SUPABASE_* in the same order as scripts/v4/build-config/build-config.ts: the environment wins,
+# then app/.env, then repo-root .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed,
+# never sourced. Values are only ever compared, never printed.
 supabase_value() {
   local key="$1" v="${!1:-}" f files=()
-  # Same rule as native/build_env.rs: the environment wins when it holds a real value; otherwise the first
-  # `KEY=` line of native/.env then the repo-root .env (build.rs reads them in that order) is used, if real.
   if ! supabase_is_real "$v"; then
-    for f in "$REPO/native/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
+    for f in "$REPO/app/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
     v=""
     if (( ${#files[@]} )); then
       v="$(awk -v k="$key" '
+        { sub(/\r$/, "") }
         /^[[:space:]]*#/ { next }
         { sub(/^[[:space:]]*export[[:space:]]+/, "") }
         { i = index($0, "="); if (i == 0) next
           name = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
           if (name != k) next
           val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-          if (val ~ /^".*"$/ || val ~ /^\047.*\047$/) val = substr(val, 2, length(val) - 2)
+          if (val ~ /^"[^"]*"([[:space:]]*(#.*)?)?$/) {
+            sub(/^"/, "", val); sub(/"([[:space:]]*(#.*)?)?$/, "", val)
+          } else if (val ~ /^\047[^\047]*\047([[:space:]]*(#.*)?)?$/) {
+            sub(/^\047/, "", val); sub(/\047([[:space:]]*(#.*)?)?$/, "", val)
+          } else if (val ~ /^#/) {
+            val = ""
+          } else {
+            sub(/[[:space:]]+#.*$/, "", val)
+          }
           print val; exit }' "${files[@]}")"
     fi
     supabase_is_real "$v" || v=""
@@ -166,22 +173,40 @@ assert_supabase_settings() {
   echo "supabase settings: url and anon key present (values not shown)" >&2
 }
 
-# Fails when the runner does not carry the exact URL and anon key that the build was given: proves they were baked
+# Fails when the target binary does not carry the exact URL and anon key that the build was given: proves they were baked
 # in at build time. The patterns go through a file descriptor, so they appear in no command line or log.
 assert_supabase_baked() {
-  local runner="$1" key v
+  local target="$1" key v
   if dev_build; then
-    echo "warning: RUSTSALE_DEV_BUILD=1: not checking the Supabase settings in $runner" >&2
+    echo "warning: RUSTSALE_DEV_BUILD=1: not checking the Supabase settings in $target" >&2
     return 0
   fi
   for key in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
     v="$(supabase_value "$key")"
-    if [[ -z "$v" ]] || ! grep -aqF -f <(printf '%s\n' "$v") "$runner"; then
-      echo "refusing to package: $runner does not contain the build's $key (issue #88)" >&2
+    if [[ -z "$v" ]] || ! grep -aqF -f <(printf '%s\n' "$v") "$target"; then
+      echo "refusing to package: $target does not contain the build's $key (issue #88)" >&2
       return 1
     fi
   done
-  echo "supabase settings: baked into $(basename "$runner") (url + anon key found, values not shown)" >&2
+  echo "supabase settings: baked into $(basename "$target") (url + anon key found, values not shown)" >&2
+}
+
+# Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
+# - VITE_SUPABASE_* for legacy native/build.rs (until #190) and assert_supabase_baked inside build-deb.sh/build-tarball.sh;
+# - RUSTSALE_SUPABASE_* for rustsale-engine's compile-time option_env! (post-#318/#230 license ownership).
+# Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
+export_supabase_env() {
+  local url key
+  url="$(supabase_value VITE_SUPABASE_URL)"
+  key="$(supabase_value VITE_SUPABASE_ANON_KEY)"
+  if [[ -n "$url" && -n "$key" ]]; then
+    export VITE_SUPABASE_URL="$url"
+    export VITE_SUPABASE_ANON_KEY="$key"
+    export RUSTSALE_SUPABASE_URL="$url"
+    export RUSTSALE_SUPABASE_ANON_KEY="$key"
+  else
+    unset VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY RUSTSALE_SUPABASE_URL RUSTSALE_SUPABASE_ANON_KEY
+  fi
 }
 
 # RS-V4 W0-cfg (#169): writes app/stores/buildConfig.generated.ts, which the TSX imports statically. This is the key guard of the

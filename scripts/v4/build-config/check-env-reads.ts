@@ -20,10 +20,22 @@ const SOURCE = /\.(ts|tsx)$/u;
 const EXEMPT = /(\.test\.(ts|tsx)|\.generated\.ts)$/u;
 
 const RULES: { rule: string; re: RegExp }[] = [
-  { rule: "mentions VITE_SUPABASE_* (the settings come from the generated module only)", re: /VITE_SUPABASE/u },
-  { rule: "reads import.meta.env", re: /import\s*\.\s*meta\s*\.\s*env\b/u },
-  { rule: "reads process.env", re: /\bprocess\s*\.\s*env\b/u },
-  { rule: "reads Bun.env", re: /\bBun\s*\.\s*env\b/u },
+  {
+    rule: "mentions VITE_SUPABASE_* or RUSTSALE_SUPABASE_* (Supabase settings stay in rustsale-engine / build config only)",
+    re: /(?:VITE|RUSTSALE)_SUPABASE/u,
+  },
+  {
+    rule: "reads import.meta.env",
+    re: /\bimport\s*\.\s*meta(?:\??\s*\.\s*env\b|(?:\?\s*\.)?\s*\[\s*["'`]env["'`]\s*\])/u,
+  },
+  {
+    rule: "reads process.env",
+    re: /\bprocess(?:\??\s*\.\s*env\b|(?:\?\s*\.)?\s*\[\s*["'`]env["'`]\s*\])/u,
+  },
+  {
+    rule: "reads Bun.env",
+    re: /\bBun(?:\??\s*\.\s*env\b|(?:\?\s*\.)?\s*\[\s*["'`]env["'`]\s*\])/u,
+  },
 ];
 
 /** Removes comments and string-free noise cheaply: block comments keep their line count, line comments are cut. */
