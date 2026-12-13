@@ -9,7 +9,7 @@ import { facebookTokenFromInput } from "../stores/facebookToken";
 import { discoverPagesChecked, saveAccountChecked } from "../stores/netDefaults";
 import { sayFor } from "../stores/netGuard";
 import { notify, report } from "../stores/toast";
-import { engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
+import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 
 interface NotificationSettings {
@@ -428,9 +428,9 @@ function GeneralSettings() {
         </If>
         <View class="flex-row justify-end gap-2">
           <Button testID="settings-engine-stop" label="Dừng"
-            disabled={engineState() === "stopped" || engineState() === "dead"} onPress={() => { void stopEngine(); }} />
+            disabled={!engineCanStop(engineState())} onPress={() => { void stopEngine(); }} />
           <Button testID="settings-engine-start" label={engineState() === "dead" ? "Thử lại" : "Khởi động"}
-            disabled={engineState() === "starting" || engineState() === "running" || engineState() === "backoff"}
+            disabled={!engineCanStart(engineState())}
             onPress={() => startEngine()} />
         </View>
       </View>

@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { EngineClient, type EngineClientOptions, type Timers } from "./engine";
 import { emitCoreEvent, onLocalEvent } from "./stores/coreEvents";
-import { engineProblem, engineRestarts, engineState, startEngine, stopEngine, useEngineFactory } from "./stores/engine";
+import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine, useEngineFactory } from "./stores/engine";
 import { WorkerError } from "./worker/errors";
 import type { ChildExit, ChildLike } from "./worker/client";
 
@@ -244,5 +244,32 @@ test("startEngine never throws: a missing file shows as a problem", () => {
   startEngine({ dataDir: "/data/rs" });
   expect(engineState()).toBe("dead");
   expect((engineProblem() ?? "").includes("missing")).toBe(true);
+  useEngineFactory(null);
+});
+
+test("the Settings card knows `stopping`: a label of its own, no Start and no Stop while the process goes", async () => {
+  const clock = new Clock();
+  const kids: FakeChild[] = [];
+  useEngineFactory((o) => new EngineClient({
+    ...o, command: "/opt/x/e", timers: clock, shutdownGraceMs: 100,
+    spawn: () => { const c = new FakeChild(400 + kids.length); kids.push(c); return c; },
+  }));
+  startEngine({ dataDir: "/data/rs" });
+  expect(engineState()).toBe("running");
+  expect(engineCanStop("running")).toBe(true);
+  expect(engineCanStart("running")).toBe(false);
+  const done = stopEngine();
+  expect(engineState()).toBe("stopping");
+  expect(engineStateLabel("stopping")).toBe("Đang dừng…");
+  expect(engineCanStart("stopping")).toBe(false);
+  expect(engineCanStop("stopping")).toBe(false);
+  await done;
+  expect(engineState()).toBe("stopped");
+  expect(engineCanStart("stopped")).toBe(true);
+  expect(engineCanStop("stopped")).toBe(false);
+  expect(engineCanStart("dead")).toBe(true);
+  expect(engineCanStop("dead")).toBe(false);
+  expect(engineCanStop("backoff")).toBe(true);
+  expect(engineCanStart("backoff")).toBe(false);
   useEngineFactory(null);
 });

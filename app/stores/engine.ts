@@ -67,8 +67,20 @@ export function startEngine(opts: Partial<EngineClientOptions> = {}): void {
 export async function stopEngine(): Promise<void> {
   if (client === null) return;
   const c = client;
-  await c.stop();
+  const stopped = c.stop();
+  sync(c, null); // `stop()` sets `stopping` at once: the card shows it while the process goes
+  await stopped;
   sync(c, null);
+}
+
+/** Start is offered only when no process is up or coming up; `stopping` waits until the old process has gone. */
+export function engineCanStart(s: EngineState): boolean {
+  return s === "stopped" || s === "dead";
+}
+
+/** Stop is offered while there is something to stop; `stopping` is already on its way. */
+export function engineCanStop(s: EngineState): boolean {
+  return s === "starting" || s === "running" || s === "backoff";
 }
 
 /** The words the Settings card shows for a state (Vietnamese, as the rest of the screen). */
@@ -78,6 +90,7 @@ export function engineStateLabel(s: EngineState): string {
     case "starting": return "Đang khởi động…";
     case "running": return "Đang chạy";
     case "backoff": return "Gặp lỗi, đang khởi động lại…";
+    case "stopping": return "Đang dừng…";
     case "dead": return "Không chạy được";
   }
 }
