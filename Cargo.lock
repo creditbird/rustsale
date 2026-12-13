@@ -3635,13 +3635,18 @@ dependencies = [
 name = "rustsale-engine"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "fs2",
+ "rand 0.8.7",
  "reqwest 0.12.28",
  "rustsale-core",
+ "rustsale-engine",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "url",

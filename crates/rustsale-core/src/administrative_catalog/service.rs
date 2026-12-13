@@ -127,6 +127,19 @@ impl AdministrativeCatalogService {
         )
     }
 
+    /// Builds the service around a caller-supplied downloader with the default size limits. The engine uses it
+    /// to route the GeoNames downloads through its guarded client (RS-V4 #232).
+    pub fn with_default_limits(
+        repository: AdministrativeCatalogRepository,
+        downloader: Arc<dyn AdministrativeCatalogDownloader>,
+    ) -> Result<Self> {
+        Self::build(
+            repository,
+            downloader,
+            AdministrativeCatalogLimits::default(),
+        )
+    }
+
     #[cfg(test)]
     fn with_downloader(
         repository: AdministrativeCatalogRepository,

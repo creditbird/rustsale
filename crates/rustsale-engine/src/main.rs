@@ -9,6 +9,7 @@ use rustsale_core::secret_store::{
 use rustsale_engine::cli;
 use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
+use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::{exit, serve_with_on_start, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
@@ -83,6 +84,10 @@ fn run() -> u8 {
     let mut registry = Registry::with_builtin();
     if let Err(e) = license_service.register_ops(&mut registry) {
         eprintln!("rustsale-engine: cannot register license ops: {e:?}");
+        return exit::CONFIG;
+    }
+    if let Err(e) = net1::register_ops(&mut registry, Net1Config::production()) {
+        eprintln!("rustsale-engine: {e}");
         return exit::CONFIG;
     }
 

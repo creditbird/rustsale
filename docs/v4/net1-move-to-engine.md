@@ -99,3 +99,22 @@ Consequence for order of work (§4): the engine transport must have async dispat
 No code was run. Line numbers are `v4/main` at b2faa42 and move. Not checked: whether core's current
 `load_country` already refuses redirects and counts bytes while streaming (the TSX port does); that is the
 first thing to read when the engine crate exists, and any gap is fixed in core, not in the op.
+
+## Status: engine side (RS-V4 #232)
+
+`crates/rustsale-engine/src/net1/` implements `facebook.discoverPages`, `facebook.saveAccount` and
+`catalog.loadCountry` (all Slow lane). The TSX files listed above are **not** deleted here: that is the cut-over PR.
+
+- Error codes: `-110 PAGE_REF_EXPIRED`, `-111 NET_UNAVAILABLE` (retry), `-112 NET_REJECTED` (wrong token, blocked
+  URL, redirect, oversize, not an archive), plus the protocol's `-100` (bad args) and `-108` (same country already
+  loading). Messages never contain a token or the App Secret.
+- `catalog.loadCountry` replies with the core's `AdministrativeCountryStatus` (snake_case). A failed download is
+  `state: "failed"` with `last_error`, as the native command did. Events: `catalog-progress`
+  `{code, phase, bytes_done, bytes_total}` with phases `download-country`, `download-admin5`, `importing`, `done`
+  or `failed`, at most every 100 ms.
+- App credentials: `facebook_app_secret` in the process secret store, then the same environment variables the core
+  reads (`APP_SECRET`, `FACEBOOK_APP_SECRET`, ...); the App ID comes from the `appId` arg or the environment.
+- Deviation from the text above, pending approval: the core service keeps each GeoNames archive in RAM (a `Vec<u8>`
+  capped at 128 MiB, counted as bytes arrive) instead of a 0600 temp file. The engine therefore writes no temp
+  file; the cost is up to ~256 MiB resident during one load (country + adminCode5), one load per country at a time.
+- The one core change is additive: `AdministrativeCatalogService::with_default_limits(repo, downloader)`.
