@@ -1,0 +1,21 @@
+# RS-V4 #182 (P2-8): stand-in for `rustsale-engine` until Toro's crate exists. It answers `ping` and exits 0 on EOF,
+# so the packaging lane (build, manifest, .deb install, smoke) and the app supervisor are testable end to end.
+# Std only, its own tiny workspace: it does not link rustsale-core and is not a member of the root workspace.
+[package]
+name = "rustsale-engine-stub"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "rustsale-engine"
+path = "src/main.rs"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

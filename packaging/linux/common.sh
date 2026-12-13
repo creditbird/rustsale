@@ -64,6 +64,10 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
     ln -s "$INSTALL_DIR/rustsale-rul-worker" "$root/usr/bin/rustsale-rul-worker"
   fi
+  # RS-V4 #182: the engine sidecar sits next to the runner and is started by this absolute path only (no /usr/bin link).
+  if [[ -f "$src/rustsale-engine" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-engine"
+  fi
   install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
