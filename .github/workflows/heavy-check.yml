@@ -3,6 +3,7 @@ name: Heavy check (manual)
 # Heavy RustSale v4 work runs here, on GitHub runners, never on the shared dev machine (issue #204 / #108).
 # Manual only: Actions > "Heavy check (manual)" > Run workflow, or
 #   gh workflow run heavy-check.yml --ref v4/main -f task=parity-check-rul -f ref=<branch>
+#   gh workflow run heavy-check.yml --ref v4/main -f task=app-nsh -f ref=<branch>
 # The helper actions (rust-pinned, rul-core) come from the workflow's own commit (.ci/), so any ref can be tested,
 # including old branches that predate them.
 # SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
@@ -28,7 +29,7 @@ on:
         description: 'What to run (fixed list)'
         type: choice
         required: true
-        options: [parity-check-rul, flaky-loop, qa-full, nsh-package]
+        options: [parity-check-rul, flaky-loop, qa-full, nsh-package, app-nsh]
       ref:
         description: 'Branch, tag or sha of THIS repo to test (empty = the ref the workflow was started from)'
         required: false
@@ -379,3 +380,170 @@ jobs:
             app/build/**
           if-no-files-found: error
           retention-days: 14
+
+  # ---- app-nsh: lightweight `nsh test` + `nsh check` for app/ only (no core/native/sidecar/conformance) ----
+  # While app/nsh.json still has "rust": "../native" (until #190), nsh-v4-app-no-rust.yml runs gate=false and
+  # skips app/ TSX tests. Dispatching this task instead of the full nsh-v3-gates.yml runs only app/ checks
+  # on a single runner and reuses the shared v4/main .nsh-target + mtime cache.
+  app-nsh:
+    name: app-nsh (nsh test + nsh check)
+    needs: [plan]
+    if: inputs.task == 'app-nsh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Workflow's own helper actions (so the tested ref does not need them)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .ci
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.ci/.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Compute Rust input hash
+        id: rust-hash
+        run: |
+          set -euo pipefail
+          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
+            python3 -I scripts/v4/ci-rust-mtimes.py self-test
+            h="$(python3 -I scripts/v4/ci-rust-mtimes.py hash)"
+          else
+            h="no-mtimes-script"
+          fi
+          echo "hash=$h" >> "$GITHUB_OUTPUT"
+          echo "Rust input hash: $h"
+      - name: nsh cache (binary, TypeScript 7, components, fonts)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: Cargo registry cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: |
+            nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-
+      - name: NSH Rust build cache (.nsh-target + .nsh/rust workspaces)
+        id: nsh-build-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .nsh-target
+            app/.nsh/rust
+            native/.nsh/rust
+          key: nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-${{ steps.rust-hash.outputs.hash }}
+          restore-keys: |
+            nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-
+      - name: Restore mtimes for unchanged Rust inputs
+        run: |
+          set -euo pipefail
+          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
+            python3 -I scripts/v4/ci-rust-mtimes.py restore .nsh-target/.ci-rust-mtimes.json
+          fi
+      - name: System deps
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
+      - name: Install nsh (sha256 pinned)
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"
+            mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"
+            ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Generate build-time config (dev profile; license.ts imports it statically)
+        run: |
+          set -euo pipefail
+          if [ -f scripts/v4/build-config/build-config.ts ]; then
+            bun scripts/v4/build-config/build-config.ts
+          fi
+      - name: nsh test (app, RUSTSALE_DEMO=1)
+        run: |
+          set -euo pipefail
+          if [ -f native/.nsh/rust/Cargo.lock ]; then
+            mkdir -p app/.nsh/rust
+            if [ ! -f app/.nsh/rust/Cargo.lock ] || ! cmp -s native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock; then
+              cp -p native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock
+            fi
+          fi
+          cd app
+          RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/app-nsh-test.log"
+      - name: nsh check (app, RUSTSALE_DEMO=1)
+        run: |
+          set -euo pipefail
+          # nsh check resets app/.nsh/rust/hack/Cargo.toml to an empty key, which would force
+          # nsh test to re-unify and relink on the next cached run. Preserve and restore it.
+          hack_backup=""
+          if [ -f app/.nsh/rust/hack/Cargo.toml ]; then
+            hack_backup="$RUNNER_TEMP/app-hack-Cargo.toml"
+            cp -p app/.nsh/rust/hack/Cargo.toml "$hack_backup"
+          fi
+          (
+            cd app
+            RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh check 2>&1 | tee "$RUNNER_TEMP/app-nsh-check.log"
+          )
+          if [ -n "$hack_backup" ] && [ -f "$hack_backup" ]; then
+            cp -p "$hack_backup" app/.nsh/rust/hack/Cargo.toml
+          fi
+      - name: Save Rust mtimes and report cache footprint
+        run: |
+          set -euo pipefail
+          rm -rf .nsh-target/debug/incremental
+          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
+            python3 -I scripts/v4/ci-rust-mtimes.py save .nsh-target/.ci-rust-mtimes.json
+          fi
+          du -sh .nsh-target app/.nsh/rust native/.nsh/rust ~/.nsh ~/.cache/nsh 2>/dev/null || true
+      - name: Result lines
+        if: always()
+        env:
+          BUILD_CACHE_HIT: ${{ steps.nsh-build-cache.outputs.cache-hit }}
+        run: |
+          {
+            printf '### app-nsh (`nsh-build-cache` hit: `%s`)\n' "${BUILD_CACHE_HIT:-false}"
+            echo "#### nsh test"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/app-nsh-test.log" 2>/dev/null || echo "no log (the step did not run)"
+            echo '```'
+            echo "#### nsh check"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/app-nsh-check.log" 2>/dev/null || echo "no log (the step did not run)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: app-nsh-logs
+          path: |
+            ${{ runner.temp }}/app-nsh-test.log
+            ${{ runner.temp }}/app-nsh-check.log
+          if-no-files-found: ignore
+          retention-days: 7
