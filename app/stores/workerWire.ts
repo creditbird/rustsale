@@ -108,6 +108,9 @@ export function asCoreError(e: unknown): unknown {
     if (/\b(invalid|required|unsupported)\b|must not be empty/iu.test(e.message)) {
       return new CoreError("invalid_request", e.message);
     }
+    if (/\b(not logged in|disconnected|unavailable|not running)\b/iu.test(e.message)) {
+      return new CoreError("unavailable", e.message);
+    }
     if (/\b(already|conflict|duplicate)\b/iu.test(e.message)) return new CoreError("conflict", e.message);
     return new CoreError("invalid_request", e.message);
   }
