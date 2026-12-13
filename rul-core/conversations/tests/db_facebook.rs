@@ -983,13 +983,11 @@ fn bad_requests_are_100_and_change_nothing() -> Res<()> {
         let req = rul_req(op, &body);
         assert_eq!(e.raw(req.clone())?, Call::AppError(-100), "{req}");
     }
-    // Unknown handle: still a bad request, not a crash.
-    let r = raw_call(
-        &e.lib,
-        false,
-        &json!({"op":"facebook.accounts","h":987_654}),
-    )?;
-    assert!(!matches!(r, Call::Ok(_)), "{r:?}");
+    // Non-positive handle: still a bad request, not a crash. `e.lib` is `db::module()`,
+    // where the handle table is off and `h > 0` is a raw `sqlite3*`, so only `h <= 0`
+    // is safe to send here.
+    let r = raw_call(&e.lib, false, &json!({"op":"facebook.accounts","h":0}))?;
+    assert_eq!(r, Call::AppError(-100), "{r:?}");
     let after = (
         e.ok(json!({"op":"facebook.scheduledPosts"}))?,
         e.ok(json!({"op":"facebook.commentAutomations"}))?,
