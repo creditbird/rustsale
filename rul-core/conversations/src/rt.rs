@@ -480,12 +480,8 @@ pub fn build(m: &mut Module, j: Json) -> R<Rt> {
             3,
             "(lead_digits, lead_e164|-1, target) -> 1/0",
         ),
-        render_tpl: m.declare(
-            "render_tpl",
-            3,
-            "(tpl S|-1, vars node|-1, seed) -> S | -1 | -2 deep | -3 long | -4 bad vars; \
-             `[key]` substitution then `{a|b}` spintax, as the v3 campaign renderer",
-        ),
+        // `tpl_get` and `tpl_spin` come first: a function may only call lower function ids
+        // (a forward call needs `CAP_DIVERGE`, which this `cap NONE` module does not have).
         tpl_get: m.declare(
             "tpl_get",
             2,
@@ -495,6 +491,12 @@ pub fn build(m: &mut Module, j: Json) -> R<Rt> {
             "tpl_spin",
             3,
             "(off, n, seed) -> n'; resolves `{a|b}` in json.out[off..off+n) in place",
+        ),
+        render_tpl: m.declare(
+            "render_tpl",
+            3,
+            "(tpl S|-1, vars node|-1, seed) -> S | -1 | -2 deep | -3 long | -4 bad vars; \
+             `[key]` substitution then `{a|b}` spintax, as the v3 campaign renderer",
         ),
     };
     define_core(m, &rt)?;
