@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
+import { MEDIA_BRIDGE_KEYS } from "./stores/mediaBridge";
 import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
 import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
 import { SCRAPER_ENGINE_FALLBACK, SCRAPER_NATIVE_FALLBACK } from "./stores/scraperWorker";
@@ -401,6 +402,19 @@ test("with the ops present the templates commands go to the worker, testSmtpConn
   for (const key of TEMPLATE_NATIVE_FALLBACK) {
     if (ENGINE_BRIDGE_KEYS.includes(key)) expect(backendFor(key)).toBe("rul");
     else expect(backendFor(key)).toBe("legacy");
+  }
+});
+
+test("the media commands are wired only when the app gives a data folder, and then go to the port", async () => {
+  await fresh();
+  const without = await connectWorker({ start: async () => fakeCore().core });
+  expect(without.keys).not.toContain("ConversationNetwork.pickAndStageAttachments");
+  expect(backendFor("ConversationNetwork.pickAndStageAttachments")).toBe("legacy");
+  await fresh();
+  const wired = await connectWorker({ start: async () => fakeCore().core, dataDir: async () => "/tmp/rs-wire-data" });
+  for (const key of MEDIA_BRIDGE_KEYS) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
   }
 });
 

@@ -4,17 +4,9 @@ import { ConversationActions, ConversationNetwork, Conversations } from "../stor
 import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
-import { coreDataDir, importDataDir, startCore, type Page } from "../stores/core";
+import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
-import {
-  attachmentMediaDataUrl,
-  discardStagedAttachment,
-  downloadAttachment,
-  pickAndStageAttachments,
-  readStagedImageDataUrl,
-  stageClipboardImageFromSystem,
-} from "../stores/mediaSpool";
 import { pager } from "../stores/paged";
 import {
   canFilterConversationChannels,
@@ -335,7 +327,7 @@ export function ConversationScreen() {
     attachments.set([]);
     for (const item of prev) {
       if (item.stagedAttachmentId !== null) {
-        void discardStagedAttachment(item.stagedAttachmentId).catch(() => {});
+        void ConversationNetwork.discardStagedAttachment(item.stagedAttachmentId).catch(() => {});
       }
     }
   };
@@ -461,7 +453,7 @@ export function ConversationScreen() {
     if (att.id <= 0) return;
     if (resolvedMedia()[att.id] || inFlightMedia.has(att.id)) return;
     inFlightMedia.add(att.id);
-    void (importDataDir().then((dir) => attachmentMediaDataUrl(att.id, dir)) as Promise<AttachmentMediaPayload | null>)
+    void (ConversationNetwork.attachmentMediaDataUrl(att.id) as Promise<AttachmentMediaPayload | null>)
       .then((res) => {
         if (res && typeof res.dataUrl === "string" && res.dataUrl !== "") {
           resolvedMedia.set({ ...resolvedMedia(), [att.id]: res });
@@ -520,7 +512,7 @@ export function ConversationScreen() {
     let localPath = knownLocalPath ?? (attachmentId ? resolvedMedia()[attachmentId]?.localPath ?? null : null);
     if (!localPath && attachmentId && attachmentId > 0) {
       try {
-        const dl = (await downloadAttachment(attachmentId)) as { localPath?: string | null } | null;
+        const dl = (await ConversationNetwork.downloadAttachment(attachmentId)) as { localPath?: string | null } | null;
         if (dl?.localPath) localPath = dl.localPath;
       } catch {
         // Fall through to clear user message below.
@@ -543,7 +535,7 @@ export function ConversationScreen() {
       return;
     }
     try {
-      const downloaded = (await downloadAttachment(attachmentId)) as DownloadedAttachment | null;
+      const downloaded = (await ConversationNetwork.downloadAttachment(attachmentId)) as DownloadedAttachment | null;
       // `downloadAttachment` không trả `localPath` (native giấu đi); lấy từ tệp đang hiển thị hoặc ảnh đã resolve.
       const knownPath = knownLocalPath ?? resolvedMedia()[attachmentId]?.localPath ?? null;
       const source: DownloadedAttachment = { ...(downloaded ?? {}), localPath: downloaded?.localPath ?? knownPath ?? undefined };
@@ -724,7 +716,7 @@ export function ConversationScreen() {
 
   const hydrateStagedThumbnail = (localId: string, staged: StagedAttachment) => {
     if (!isImageAttachment({ mediaType: staged.mediaType, mimeType: staged.mimeType })) return;
-    void (importDataDir().then((dir) => readStagedImageDataUrl(staged.stagedAttachmentId, dir)) as Promise<{ dataUrl?: string } | null>)
+    void (ConversationNetwork.readStagedImageDataUrl(staged.stagedAttachmentId) as Promise<{ dataUrl?: string } | null>)
       .then((res) => {
         if (!res?.dataUrl) return;
         attachments.set(
@@ -767,7 +759,7 @@ export function ConversationScreen() {
     if (pickingFiles()) return;
     pickingFiles.set(true);
     try {
-      const staged = (await pickAndStageAttachments(t.conversationId, await importDataDir())) as StagedAttachment[];
+      const staged = (await ConversationNetwork.pickAndStageAttachments(t.conversationId)) as StagedAttachment[];
       if (Array.isArray(staged) && staged.length > 0) {
         appendStagedAttachments(staged);
       }
@@ -787,7 +779,7 @@ export function ConversationScreen() {
     if (pickingFiles()) return;
     pickingFiles.set(true);
     try {
-      const staged = (await stageClipboardImageFromSystem(t.conversationId, await importDataDir())) as StagedAttachment | null;
+      const staged = (await ConversationNetwork.stageClipboardImageFromSystem(t.conversationId)) as StagedAttachment | null;
       if (!staged) {
         notify("Clipboard hiện không có hình ảnh.", "info");
         return;
@@ -807,7 +799,7 @@ export function ConversationScreen() {
     }
     attachments.set(attachments().map((a) => (a.localId === item.localId ? { ...a, status: "removing" } : a)));
     try {
-      await discardStagedAttachment(item.stagedAttachmentId);
+      await ConversationNetwork.discardStagedAttachment(item.stagedAttachmentId);
       attachments.set(attachments().filter((a) => a.localId !== item.localId));
     } catch (e) {
       const f = report(e, { retry: () => { void removeAttachment(item); } });

@@ -22,7 +22,7 @@ import {
 
 const dir = `/tmp/rustsale-v3-ui-facebook-hub-${Date.now()}`;
 
-type App = Awaited<ReturnType<typeof open>>;
+type App = Awaited<ReturnType<typeof openTestApp>>;
 const has = (app: App, text: string) => app.texts().some((t) => t.includes(text));
 
 interface StubState {

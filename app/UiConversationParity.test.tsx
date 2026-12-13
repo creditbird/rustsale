@@ -169,7 +169,8 @@ test("RS #124: ComposerBox follows OpenMausBot 22px shell recipe with no blue fo
 
 test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open Lightbox, stickers & files work", async () => {
   const sys = fakeSystem("linux");
-  const spool = spoolDir(await runningDataDir());
+  // The app reads and saves files under the NSH data folder (`sys.dataDir`), the one `nsh.json` grants; the core's own folder is not it.
+  const spool = spoolDir(sys.dataDir);
   const pdfPath = `${spool}/hop-dong-2026.pdf`;
   putFile(sys, pdfPath, "PDF");
   putFile(sys, `${spool}/img-501.png`, "PNG");

@@ -283,6 +283,16 @@ test("engine numeric conversation codes, protocol codes and transport failures m
   expect(code(new WorkerError(-109, "internal engine error", true))).toBe("internal");
   expect(code(new WorkerError("WORKER_DEAD", "engine is dead", false))).toBe("unavailable");
   expect(code(new WorkerError("APP_ERROR", "SMTP session not found", true))).toBe("not_found");
+  // Domain errors of the engine arrive as "<conversation error code>: <message>": the code is kept, the prefix leaves the text.
+  const domain = mapEngineError(new WorkerError("APP_ERROR", "recall_not_allowed: the message is too old to recall", true)) as CoreError;
+  expect(domain.code).toBe("recall_not_allowed");
+  expect(domain.message).toBe("the message is too old to recall");
+  expect(code(new WorkerError("APP_ERROR", "provider_rate_limited: slow down", true))).toBe("provider_rate_limited");
+  expect(code(new WorkerError("APP_ERROR", "account_disconnected: zalo is offline", true))).toBe("account_disconnected");
+  // A prefix that is not a known code stays part of the text and the mapper falls back to the message rules.
+  const unknown = mapEngineError(new WorkerError("APP_ERROR", "weird_prefix: conversation 9 not found", true)) as CoreError;
+  expect(unknown.code).toBe("not_found");
+  expect(unknown.message).toBe("weird_prefix: conversation 9 not found");
 
   // End-to-end: a failing engine call throws CoreError with the mapped code.
   useEngineCaller(async () => {

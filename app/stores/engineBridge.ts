@@ -2,7 +2,7 @@
  * RS-V4 #190a: pure-TSX bridge from the 39 domain commands of Engine Train 1 (#322) to `callEngine`
  * (`app/stores/engineOps.ts`).
  *
- * Pure TSX with zero `rustsale/native` import: every command maps its legacy positional arguments
+ * Pure TSX with zero native-module import: every command maps its legacy positional arguments
  * (matching `native/src/*`) onto the exact NDJSON op name and argument field casing verified against
  * `crates/rustsale-engine/src/` (`outbox_ops`, `zalo_ops`, `whatsapp_ops`, `scraper_ops`, `util_smtp_xlsx`).
  *
@@ -182,16 +182,31 @@ const CONVERSATION_ERROR_CODES: Readonly<Record<number, string>> = {
   [-327]: "mention_direct_conversation_unsupported",
 };
 
-/** Maps a `WorkerError` from `rustsale-engine` to a `CoreError` with the native string code. */
+/** The string codes `ConversationErrorCode::as_str()` can put before the message of an engine domain error. */
+const KNOWN_CONVERSATION_CODES: ReadonlySet<string> = new Set(Object.values(CONVERSATION_ERROR_CODES));
+
+/** `<known_snake_case_code>: <message>`, the text of an engine domain error (`zalo_ops/handlers.rs` `map_conv_error`). */
+const CODE_PREFIX = /^([a-z][a-z0-9_]*): ([\s\S]*)$/u;
+
+/**
+ * Maps a `WorkerError` from `rustsale-engine` to a `CoreError` with the native string code.
+ * Numeric codes (`-300..-327`, `-100..-109`) map by table. A domain error carries its code as a text prefix
+ * (`account_disconnected: ...`): when the prefix is a known conversation code it becomes `CoreError.code`, so the
+ * screen offers the right retry instead of a generic failure. An unknown prefix is left in the message.
+ */
 export function mapEngineError(e: unknown): unknown {
   if (e instanceof CoreError) return e;
   if (!(e instanceof WorkerError)) return e;
   if (typeof e.code === "number") {
     const convCode = CONVERSATION_ERROR_CODES[e.code];
     if (convCode !== undefined) return new CoreError(convCode, e.message);
+    if (e.code === -100) return new CoreError("invalid_request", e.message);
     if (e.code === -108) return new CoreError("unavailable", e.message);
     if (e.code === -109 || e.code === -104) return new CoreError("internal", e.message);
   }
+  const prefixed = CODE_PREFIX.exec(e.message);
+  const prefix = prefixed?.[1];
+  if (prefix !== undefined && KNOWN_CONVERSATION_CODES.has(prefix)) return new CoreError(prefix, prefixed?.[2] ?? "");
   return asCoreError(e);
 }
 
@@ -268,7 +283,7 @@ async function invoke(
 
 /**
  * All 39 engine handlers keyed by `Module.command`, matching the legacy positional signatures so
- * `workerWire.ts` can wire them directly onto `coreRoute` without any `rustsale/native` fallback.
+ * `workerWire.ts` can wire them directly onto `coreRoute` without any native fallback.
  */
 export function engineHandlers(call: EngineCall = callEngine): Record<string, EngineHandler> {
   const long = { timeoutMs: ENGINE_LONG_OP_TIMEOUT_MS };

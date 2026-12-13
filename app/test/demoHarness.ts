@@ -5,7 +5,7 @@
  * and `app/shots/ShotsApp.tsx`.
  *
  * Provides a 1-to-1 drop-in `Demo` object (`emit`, `shotsOnly`, `tempDir`, `prepare`, `seed`, `seedZaloAccount`)
- * with zero `rustsale/native` imports:
+ * with zero native-module imports:
  * - `emit` delivers directly through `emitCoreEvent` (`stores/coreEvents.ts`) so `subscribeCoreEvents` hears it.
  * - `shotsOnly` uses `shotsOnlyFrom` (`testkit/sandbox.ts`) with explicit test config (never touches `process.env`).
  * - `tempDir` / `prepare` enforce the exact sandbox safety rules of `native/src/demo.rs` (refuses `com.rustsale.crm*`,
@@ -343,7 +343,7 @@ export const prepare = (dir: string): Promise<void> => defaultHarness.prepare(di
 export const seed = (): Promise<SeedResult> => defaultHarness.seed();
 export const seedZaloAccount = (): Promise<{ accountKey: string }> => defaultHarness.seedZaloAccount();
 
-/** Drop-in pure-TSX replacement for `import { Demo } from "rustsale/native"`. */
+/** Drop-in pure-TSX replacement for the old native `Demo` module. */
 export const Demo: DemoSurface = {
   emit,
   shotsOnly,

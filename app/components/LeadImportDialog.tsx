@@ -1,7 +1,7 @@
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { importDataDir } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
-import { EngineImportLeads } from "../stores/engineBridge";
+import { ImportLeads } from "../stores/coreBridge";
 import { discardImportFile, pickImportFileNamed } from "../stores/importSpool";
 import { Button, Checkbox, Input, Modal, Select } from "../ui";
 import {
@@ -117,7 +117,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     error.set(null);
     summary.set(null);
     try {
-      const found = (await EngineImportLeads.inspectFile(file, sheet ?? undefined)) as ImportInspection;
+      const found = (await ImportLeads.inspectFile(file, sheet ?? undefined)) as ImportInspection;
       inspection.set(found);
       mapping.set(autoMap(found.headers));
     } catch (e) {
@@ -176,7 +176,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     summary.set(null);
     progress.set({ processed_rows: 0, total_rows: found.total_rows_estimate, percentage: 0 });
     try {
-      const result = (await EngineImportLeads.execute({
+      const result = (await ImportLeads.execute({
         file_path: file,
         sheet_name: found.selected_sheet,
         has_header: true,

@@ -1,6 +1,7 @@
 import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Deals, Leads, LeadsMore } from "../stores/coreBridge";
+import { Leads, LeadsMore } from "../stores/coreBridge";
+import { dealsPage, leadActivities, readPages } from "../stores/crmPages";
 import { EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Page as PageFrame, ROW } from "../ui";
 import { LeadDetail, money, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
@@ -72,15 +73,15 @@ export function ContactsScreen() {
       else editTrigger.set(0);
     });
     try {
-      const [fresh, acts, allDeals] = await Promise.all([
+      const [fresh, acts, leadDeals] = await Promise.all([
         Leads.details(lead.id),
-        LeadsMore.activities(lead.id),
-        Deals.list(),
+        leadActivities<Activity>(lead.id, 50),
+        readPages((after) => dealsPage<Deal>(lead.id, after), 5),
       ]);
       if (selected()?.id === lead.id) {
         selected.set(fresh as Lead);
-        activities.set(acts as Activity[]);
-        deals.set((allDeals as Deal[]).filter((deal) => deal.lead_id === lead.id));
+        activities.set(acts);
+        deals.set(leadDeals.items);
       }
     } catch (e) {
       report(e, { refresh: () => { closeDetail(); reload(); }, retry: () => { void open(lead, opts); } });

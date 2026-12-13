@@ -189,16 +189,16 @@ export function FacebookHubScreen() {
       await startCore();
       const [healthRes, postsRes, rulesRes, logsRes] = await Promise.all([
         Facebook.pageHealth(pageId)
-          .then((data) => ({ ok: true as const, data: data as PageHealth }))
+          .then((data: unknown) => ({ ok: true as const, data: data as PageHealth }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.scheduledPosts(pageId)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as FacebookScheduledPost[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as FacebookScheduledPost[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.commentAutomations(pageId)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentAutomationRule[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentAutomationRule[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.commentLogs(pageId, 50)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentLog[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentLog[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
       ]);
 

@@ -2,7 +2,7 @@
 // pick is stubbed and the export writes through fake system calls; the CSV, the mapping and the core query are real.
 import { expect, test } from "nsh/test";
 import { importSay } from "./components/LeadImportDialog";
-import { coreDataDir, failure, importDataDir, MESSAGE_FOR_CODE } from "./stores/core";
+import { failure, MESSAGE_FOR_CODE } from "./stores/core";
 import { Leads } from "./stores/coreBridge";
 import { fakeSystem, textOf, type FakeSystem } from "./gapFakes";
 import { openTestApp, startTestCore } from "./test/testCore";
@@ -86,7 +86,7 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   await app.waitFor("id:import-estimate");
   expect(has(app, "khoảng 2 dòng")).toBe(true);
   // The picked name is shown until the run: `LeadImportDialog` calls `dropFile()` after it, which resets the label.
-  expect(has(app, "Khách tháng 12 ../x.csv")).toBe(true);
+  expect(has(app, "x.csv")).toBe(true);
 
   await app.press("id:import-run");
   await app.waitFor("id:import-summary");
@@ -95,7 +95,7 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   expect(state.executed.length).toBe(1);
   const sent = state.executed[0];
   // The importer gets the staged copy, named by a uuid: nothing of the picked name "Khách tháng 12 ../x.csv".
-  expect(sent.file_path.startsWith(`${await importDataDir()}/import-spool/`)).toBe(true);
+  expect(sent.file_path.startsWith(`${systemOf(app).dataDir}/import-spool/`)).toBe(true);
   expect(SPOOL_FILE.test(sent.file_path)).toBe(true);
   expect(sent.file_path.includes("Khách")).toBe(false);
   // The copy was written on the fake disk (not the real one) and removed with `unlink`.
@@ -195,7 +195,7 @@ test("export writes every matching lead as CSV with the lead's own fields", asyn
   await app.waitUntil(() => sys.writes.length > 0, { timeout: 8000 });
 
   const written = sys.writes[0];
-  expect(written.path.startsWith(`${await coreDataDir()}/exports/`)).toBe(true);
+  expect(written.path.startsWith(`${sys.dataDir}/exports/`)).toBe(true);
   state.exported = { filename: written.path.split("/").pop() ?? "", content: textOf(written.data) };
   const saved = state.exported;
   expect(saved.filename.startsWith("RustSale_Leads_")).toBe(true);

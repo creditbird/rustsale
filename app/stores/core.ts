@@ -63,7 +63,7 @@ function activeDataDir(): string | undefined {
 export function startCore(): Promise<void> {
   if (started === null) {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
-    const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker());
+    const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
     const dataDir = activeDataDir();
     started = Promise.resolve()

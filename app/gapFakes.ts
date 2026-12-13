@@ -35,6 +35,8 @@ export interface FakeSpoolFs extends GapFs {
 }
 
 export interface FakeSystem {
+  /** What `process.dataDir` answers inside a headless `open` (which has none of its own). */
+  dataDir: string;
   deps: GapDeps;
   /** The same fake disk with the calls the spools use as well (`unlink`, `readdir`). */
   fs: FakeSpoolFs;
@@ -65,9 +67,13 @@ export function accessDenied(path: string): Error {
   return Object.assign(new Error(`access denied: fs ${path}`), { code: "ERR_ACCESS_DENIED", permission: "fs", resource: path });
 }
 
+/** The data folder a fake system reports: never a real path, so a stray write cannot reach a real disk. */
+export const FAKE_DATA_DIR = "/tmp/rustsale-fake-data";
+
 export function fakeSystem(platform = "linux"): FakeSystem {
   const files = new Map<string, FakeFile>();
   const sys: FakeSystem = {
+    dataDir: FAKE_DATA_DIR,
     files,
     runs: [],
     writes: [],
@@ -203,6 +209,7 @@ export function gapModules(sys: FakeSystem): GapModules {
       "default.run": async (program: string, args: string[], options: { timeoutMs: number }) =>
         sys.deps.run(program, args, options),
       "default.platform": sys.deps.platform,
+      "default.dataDir": sys.dataDir,
     },
     nsh: {
       "Notifications.requestPermission": async () => sys.deps.notifications.requestPermission(),

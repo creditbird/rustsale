@@ -1,8 +1,8 @@
 /**
  * RS-V4 #187: Pure-TSX stateful in-memory test core & `openTestApp()` helper.
  *
- * Replaces `Host.start(dir)` and `open("./App.tsx", { modules: { "rustsale/native": ... } })` across the UI test
- * suite so every test runs in headless `nsh test` with zero `rustsale/native` dependency and zero Rust build:
+ * Replaces `Host.start(dir)` and `open("./App.tsx", { modules: { ... } })` with a hand-made native module across the UI test
+ * suite so every test runs in headless `nsh test` with zero native-module dependency and zero Rust build:
  * - `startTestCore(dir)` opens or reuses a per-folder in-memory database seeded with the exact v3 default rows
  *   (`Sarah Harrington`, `Jordan Smith`, `lele`, 2 deals, 1 activity) and wires `coreBridge` (`coreRoute.ts`),
  *   `core.ts`, `engineOps.ts`, and `Demo` (`demoHarness.ts`) in the test VM to that state.
@@ -441,6 +441,15 @@ class TestCoreState {
     return this.categories.filter((c) => ids.has(c.id));
   }
 
+  /** The seeded conversation with the most messages (the long-thread scroll tests open it). */
+  private longConversation(): { longConversationId: number; longConversationMessages: number } {
+    let best: { id: number; messages: readonly unknown[] } | null = null;
+    for (const c of this.conversations) {
+      if (best === null || c.messages.length > best.messages.length) best = c;
+    }
+    return { longConversationId: best?.id ?? 0, longConversationMessages: best?.messages.length ?? 0 };
+  }
+
   demoDriver(): DemoSeedDriver {
     return {
       seed: async () => {
@@ -450,6 +459,7 @@ class TestCoreState {
             messages: this.conversations.reduce((n, c) => n + c.messages.length, 0),
             jobs: this.scraperJobs.length,
             places: this.scraperJobs.reduce((n, j) => n + j.places.length, 0),
+            ...this.longConversation(),
           };
         }
         this.demoSeeded = true;
@@ -563,6 +573,7 @@ class TestCoreState {
           messages: msgCount,
           jobs: this.scraperJobs.length,
           places: placeCount,
+          ...this.longConversation(),
         };
       },
       seedZaloAccount: async () => {
@@ -2071,7 +2082,7 @@ function resolveOverride(overrides: TestOverrides, key: string, args: unknown[])
 
 /**
  * Opens the app inside headless `nsh test` wired to the active `TestCoreState` plus optional per-command `overrides`.
- * Replaces `open("./App.tsx", { modules: { "rustsale/native": ... } })` with zero `rustsale/native` dependency.
+ * Replaces `open("./App.tsx", { modules: { ... } })` with a hand-made native module with zero native-module dependency.
  */
 export async function openTestApp(options: OpenTestAppOptions = {}): Promise<Awaited<ReturnType<typeof open>>> {
   const state = ensureActiveCore();
@@ -2084,7 +2095,7 @@ export async function openTestApp(options: OpenTestAppOptions = {}): Promise<Awa
       baseModules[mod] = { ...(members as Record<string, unknown>) };
     }
   }
-  if (extraModules !== undefined) {
+  if (extraModules !== undefined && extraModules !== null) {
     for (const [mod, members] of Object.entries(extraModules)) {
       baseModules[mod] = { ...(baseModules[mod] ?? {}), ...(members as Record<string, unknown>) };
     }

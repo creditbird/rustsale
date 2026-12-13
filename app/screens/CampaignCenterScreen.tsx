@@ -1,6 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Campaigns, Leads } from "../stores/coreBridge";
 import { Templates } from "../stores/coreBridge";
+import { categoriesPage, readPages } from "../stores/crmPages";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
@@ -377,7 +378,7 @@ export function CampaignCenterScreen() {
     categoryId.set(null);
     void loadLeads();
     try {
-      categories.set((await Leads.categories()) as { id: number; name: string }[]);
+      categories.set((await readPages((after) => categoriesPage(after), 5)).items);
     } catch (e) {
       report(e, {});
     }

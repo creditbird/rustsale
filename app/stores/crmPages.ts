@@ -9,7 +9,7 @@
  */
 import { Categories, Deals, LeadsMore } from "./coreBridge";
 import { viaPort } from "./coreRoute";
-import { MAX_BYIDS } from "./crmWorker";
+import { MAX_BYIDS, MAX_ID_PAGE } from "./crmWorker";
 import { type IdPage, PAGE, cutPage } from "./pageCut";
 
 export { PAGE, readPages, type IdPage } from "./pageCut";
@@ -63,4 +63,48 @@ export async function leadsByIds<T extends HasId>(ids: readonly number[]): Promi
     out.push(...((await viaWorker) as { items: T[] }).items);
   }
   return out;
+}
+
+/** Most pages a screen that needs the whole list (the dashboard totals, an outreach selection) follows. */
+const WHOLE_LIST_PAGES = 100;
+
+/**
+ * Follows the cursor of a worker page read to its end (at most `WHOLE_LIST_PAGES` pages). `first` is the first page
+ * already asked for; `next` asks for the page after a cursor and answers `null` when the worker stopped answering it.
+ */
+async function followWorkerPages<T>(first: Promise<unknown>, next: (cursor: number) => Promise<unknown> | null): Promise<T[]> {
+  const items: T[] = [];
+  let page = (await first) as IdPage<T>;
+  for (let i = 0; i < WHOLE_LIST_PAGES; i += 1) {
+    items.push(...page.items);
+    if (page.nextCursor === null) return items;
+    const more = next(page.nextCursor);
+    if (more === null) throw new Error("the worker stopped answering the page read");
+    page = (await more) as IdPage<T>;
+  }
+  return items;
+}
+
+/** Every lead for the dashboard totals: worker pages, or the one legacy all-rows read when the worker does not answer. */
+export async function allLeadsForDashboard<T>(): Promise<T[]> {
+  const first = viaPort("LeadsMore.listPage", [undefined, PAGE]);
+  if (first === null) return (await LeadsMore.list()) as T[];
+  return followWorkerPages<T>(first, (cursor) => viaPort("LeadsMore.listPage", [cursor, PAGE]));
+}
+
+/** Every deal for the dashboard totals (same rule as `allLeadsForDashboard`). */
+export async function allDealsForDashboard<T>(): Promise<T[]> {
+  const first = viaPort("Deals.listPage", [undefined, PAGE]);
+  if (first === null) return (await Deals.list()) as T[];
+  return followWorkerPages<T>(first, (cursor) => viaPort("Deals.listPage", [cursor, PAGE]));
+}
+
+/**
+ * The ids of every lead matching an outreach filter, minus `excluded`: the worker answers them in pages (`beforeId`
+ * cursor); the legacy core answers them in one read.
+ */
+export async function outreachLeadIds(filters: unknown, excluded: readonly number[]): Promise<number[]> {
+  const first = viaPort("LeadsMore.outreachIdsPage", [filters, excluded, undefined, MAX_ID_PAGE]);
+  if (first === null) return (await LeadsMore.outreachIds(filters, excluded)) as number[];
+  return followWorkerPages<number>(first, (cursor) => viaPort("LeadsMore.outreachIdsPage", [filters, excluded, cursor, MAX_ID_PAGE]));
 }

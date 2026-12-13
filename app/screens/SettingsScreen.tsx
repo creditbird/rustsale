@@ -5,12 +5,12 @@ import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { importDataDir, startCore } from "../stores/core";
+import { qrPngDataUrl } from "../stores/mediaSpool";
 import { facebookTokenFromInput } from "../stores/facebookToken";
 import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
-import { qrPngDataUrl, whatsappQrImage } from "../stores/mediaSpool";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -1179,19 +1179,15 @@ function WhatsAppAccounts() {
       if (p.attempt_id && p.attempt_id !== attempt) return;
       qrRaw.set(p.qr_raw ?? null);
       if (p.qr_raw) {
-        // The core sends the code's content. RS-V4 #184: the engine draws it into a PNG under `qr-spool` and TSX reads
-        // the file (no QR encoder in TSX); a core without that op still draws it natively.
+        // The core sends the code's content. RS-V4 #184: the engine draws it into a PNG under `qr-spool` and the shell
+        // reads the file (`mediaBridge.ts`; no QR encoder in TSX).
         const raw = p.qr_raw;
         void (async () => {
           let image: string | null = null;
           try {
-            image = await whatsappQrImage(raw, await importDataDir());
+            image = (await ConversationNetwork.whatsappQrImage(raw)) as string;
           } catch {
-            try {
-              image = ConversationNetwork.whatsappQrImage(raw) as string;
-            } catch {
-              image = null;
-            }
+            image = null;
           }
           // A newer code may have arrived while this one was being drawn.
           if (qrRaw() === raw) qrImage.set(image);

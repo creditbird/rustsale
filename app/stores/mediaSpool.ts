@@ -28,7 +28,8 @@ import { randomUUID } from "crypto";
 import fsPromises from "fs/promises";
 import { Buffer } from "buffer";
 import { isAbsolute, join, normalize } from "path";
-import { engineClient } from "./engine";
+import { mapEngineError } from "./engineBridge";
+import { callEngine } from "./engineOps";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -114,7 +115,18 @@ export function realMediaDeps(): MediaDeps {
       unlink: (path) => fsPromises.unlink(path) as Promise<void>,
     },
     uuid: () => randomUUID(),
-    engine: { call: (op, args) => engineClient().call(op, args) },
+    // `callEngine` starts the sidecar on first use and waits (bounded) for it to run. An engine failure is mapped to the
+    // string codes the screens know (`-312` -> `not_found`, `-304` -> `file_too_large`, `-305` -> `unsupported_media`,
+    // `-311` -> `invalid_request`), so an expired attachment is dropped from the composer instead of staying stuck there.
+    engine: {
+      call: async (op, args) => {
+        try {
+          return await callEngine(op, args);
+        } catch (e) {
+          throw mapEngineError(e);
+        }
+      },
+    },
   };
 }
 

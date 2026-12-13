@@ -11,6 +11,7 @@ import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { CoreError, asCoreError } from "./coreError";
 import { ENGINE_BRIDGE_KEYS, engineHandlers } from "./engineBridge";
 import { type EngineCall, callEngine } from "./engineOps";
+import { MEDIA_BRIDGE_KEYS, mediaHandlers } from "./mediaBridge";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
@@ -151,6 +152,8 @@ export interface WireDeps {
   start?: () => Promise<WorkerCore>;
   stop?: () => Promise<void>;
   engineCall?: EngineCall;
+  /** The folder the attachment and QR spools live under (`importDataDir()`); without it the media commands stay unwired. */
+  dataDir?: () => Promise<string>;
 }
 
 export interface Wired {
@@ -319,8 +322,9 @@ async function connect(deps: WireDeps): Promise<Wired> {
   const handlers: Record<string, RulHandler> = {
     ...workerHandlers,
     ...engineHandlers(deps.engineCall ?? callEngine),
+    ...(deps.dataDir !== undefined ? mediaHandlers(deps.dataDir) : {}),
   };
-  const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS];
+  const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS, ...(deps.dataDir !== undefined ? MEDIA_BRIDGE_KEYS : [])];
   registerRulPort(portOver(handlers));
   routeToPort(allKeys);
   return { keys: allKeys, notes };

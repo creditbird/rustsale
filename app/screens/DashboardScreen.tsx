@@ -1,5 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Deals, LeadsMore } from "../stores/coreBridge";
+import { LeadsMore } from "../stores/coreBridge";
+import { allDealsForDashboard, allLeadsForDashboard } from "../stores/crmPages";
 import { Settings } from "../stores/coreBridge";
 import { Badge, CARD, Chip, EmptyState, ErrorState, IconButton, Page as PageFrame, Skeleton } from "../ui";
 import { tone } from "../components/LeadDetail";
@@ -50,16 +51,16 @@ export function DashboardScreen() {
     try {
       await startCore();
       const [leads, deals, recent, settings] = await Promise.all([
-        LeadsMore.list(),
-        Deals.list(),
+        allLeadsForDashboard<DashboardLead>(),
+        allDealsForDashboard<DashboardDeal>(),
         LeadsMore.recentActivities(5),
         Settings.currency(),
       ]);
       if (mine !== generation) return;
       const base = settings as CurrencySettings;
       currency.set(base);
-      const leadRows = leads as DashboardLead[];
-      const dealRows = deals as DashboardDeal[];
+      const leadRows = leads;
+      const dealRows = deals;
       leadsRaw.set(leadRows);
       dealsRaw.set(dealRows);
       summary.set(summarize(
