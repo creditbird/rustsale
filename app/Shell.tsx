@@ -18,6 +18,7 @@ import {
   openLicenseModal,
   runStartupLicenseGate,
 } from "./stores/license";
+import { realShellDeps, startShellDesktop } from "./stores/shellDesktop";
 import { LeadsScreen } from "./screens/LeadsScreen";
 import { ConversationScreen } from "./screens/ConversationScreen";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -105,9 +106,13 @@ export function Shell() {
     void checkForAppUpdate({ silent: true, openOnAvailable: false });
   }, 30_000);
 
+  // The tray, the close button, a second launch and the incoming-message notifications (RS #335).
+  const stopDesktop = startShellDesktop(realShellDeps());
+
   cleanup(() => {
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
+    stopDesktop();
   });
 
   // Startup license gate (runs only when a license server is configured).

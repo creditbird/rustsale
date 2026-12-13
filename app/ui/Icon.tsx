@@ -122,9 +122,10 @@ const ICONS = {
 export type IconName = keyof typeof ICONS;
 
 /** A Lucide glyph (ISC licence), drawn bare at 16px by default and tinted from a token class (`tint-ink-secondary`). */
-export function Icon(props: { name: IconName; size?: number; class?: string }) {
+export function Icon(props: { name: IconName; size?: number; class?: string; testID?: string }) {
   return (
     <Image
+      testID={props.testID}
       importantForAccessibility="no"
       src={ICONS[props.name]}
       style={{ width: props.size ?? 16, height: props.size ?? 16 }}

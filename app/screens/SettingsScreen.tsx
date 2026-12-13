@@ -321,6 +321,15 @@ function GeneralSettings() {
   void load();
   void loadAutostart();
 
+  // #335: the tray menu's "Không làm phiền" saves through the worker and emits `tray-dnd-changed`; the switch here
+  // follows it, so the two always show the stored value (before this, the switch kept the value read at open).
+  const stopDndSync = subscribeCoreEvents((name, payload) => {
+    if (name === "tray-dnd-changed" && typeof payload === "boolean" && payload !== tray().dnd_enabled) {
+      tray.set({ ...tray(), dnd_enabled: payload });
+    }
+  });
+  cleanup(stopDndSync);
+
   return (
     <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
       <View class={`gap-3 p-4 ${CARD}`}>
