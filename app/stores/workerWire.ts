@@ -74,7 +74,7 @@ export { QUICK_KEYS };
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
 
-/** Answered by the `settings.*` ops of W5 (#179): currency, notifications, tray, language. Probed by `settings.currency`. */
+/** Answered by the `settings.*` ops of W5 (#179): currency and language (notifications/tray stay native). Probed by `settings.currency`. */
 export { SETTINGS_KEYS };
 
 /** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */

@@ -86,8 +86,6 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "zalo.accounts",
   // Settings and AI approval reads of W5 (#179).
   "settings.currency",
-  "settings.notifications",
-  "settings.tray",
   "settings.language",
   "ai.proposals",
   "ai.leadEvidenceContext",

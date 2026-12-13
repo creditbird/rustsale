@@ -4,17 +4,18 @@ Refs #179 (W5: settings and AI approval, `docs/v4/phase2-tsx-migration-plan.md` 
 
 ## What moves
 
-13 active W5 commands now go through `coreBridge` (`routed("Settings", ...)` and `routed("Ai", ...)`) and, when their respective worker probes pass, to the `settings.*` and `ai.*` worker ops:
+8 active W5 commands now go through `coreBridge` (`routed("Settings", ...)` and `routed("Ai", ...)`) and, when their respective worker probes pass, to the `settings.*` and `ai.*` worker ops:
 
 | Group | Commands |
 | --- | --- |
-| Settings (9) | `currency`, `updateCurrency`, `notifications`, `updateNotifications`, `tray`, `setCloseToTray`, `setDoNotDisturb`, `language`, `setLanguage` |
+| Settings (4) | `currency`, `updateCurrency`, `language`, `setLanguage` |
 | AI approval (4) | `proposals`, `editProposal`, `reviewProposal`, `leadEvidenceContext` |
 
 Screens updated to import `Settings` from `../stores/coreBridge` instead of `rustsale/native`: `SettingsScreen.tsx` and `DashboardScreen.tsx`. `stores/aiApproval.ts` already imports `Ai` from `./coreBridge`.
 
 ## Stays native
 
+- `Settings.notifications`, `Settings.updateNotifications`, `Settings.tray`, `Settings.setCloseToTray`, `Settings.setDoNotDisturb` (`SETTINGS_NATIVE_FALLBACK` — in v3 their authoritative state lives in memory in the desktop shell (`NotificationManager`, `TrayState`), `setDoNotDisturb` emits `tray-dnd-changed`, and native `should_hide_on_close` reads `TrayState`. Routing them to a DB-only worker op would leave the shell stale until restart; they stay native until a native sync hook exists).
 - `Settings.autostart`, `Settings.setAutostart` (`SETTINGS_NATIVE_FALLBACK` — OS autostart entry; `SettingsScreen` already uses `stores/gapShims.ts`).
 - `Ai.pendingProposals` (`AI_NATIVE_FALLBACK` — unused, scheduled for PR-A).
 
@@ -27,7 +28,7 @@ Screens updated to import `Settings` from `../stores/coreBridge` instead of `rus
 
 A `-104` (`unsupported op`) or any non-success error leaves only that group on the native core and records a note. This PR can merge independently of the W5 Rul worker ops (#179, PR #303 `feat/rsv4-179-w5-rul-settings`) and before the worker binary is rebuilt.
 
-**All-or-nothing per group:** `guarded()` translates worker failures into `CoreError` and does **not** fall back to native on `-104` at call time. Each group's single probe therefore assumes all ops in that group ship together in the worker binary (all 9 `settings.*` ops together; all 4 `ai.*` ops together — same assumption as `TEMPLATE_KEYS`).
+**All-or-nothing per group:** `guarded()` translates worker failures into `CoreError` and does **not** fall back to native on `-104` at call time. Each group's single probe therefore assumes all ops in that group ship together in the worker binary (all 4 routed `settings.*` ops together; all 4 `ai.*` ops together — same assumption as `TEMPLATE_KEYS`).
 
 ## 1 MB-safe paging (`Ai.proposals`)
 
@@ -41,11 +42,6 @@ Every op takes the open handle `h` plus the members below. Records keep the core
 | --- | --- | --- | --- | --- |
 | `settings.currency` | `read` | — | `{ base_currency, exchange_rate }` | pass through |
 | `settings.updateCurrency` | `write` | `base_currency`, `exchange_rate` | `{ base_currency, exchange_rate }` | pass through |
-| `settings.notifications` | `read` | — | `{ enabled, sound_enabled, privacy_mode, mute_groups }` | pass through |
-| `settings.updateNotifications` | `write` | `enabled`, `sound_enabled`, `privacy_mode`, `mute_groups` (all 4 booleans required) | `true` | `null` |
-| `settings.tray` | `read` | — | `{ close_to_tray, dnd_enabled }` | pass through |
-| `settings.setCloseToTray` | `write` | `enabled` | `true` | `null` |
-| `settings.setDoNotDisturb` | `write` | `enabled` | `true` | `null` |
 | `settings.language` | `read` | — | `{ language }` (or `"vi"\|"en"`) | `{ language }` |
 | `settings.setLanguage` | `write` | `language` | `{ language }` (or `"vi"\|"en"`) | `{ language }` |
 | `ai.proposals` | `read` | `status?` (absent/blank/`ALL` = all), `limit?`, `offset?` | `[AiActionProposal]` (newest id first) | joined array |
@@ -55,7 +51,7 @@ Every op takes the open handle `h` plus the members below. Records keep the core
 
 Contract notes:
 
-- **`settings.updateNotifications`:** `settingsWorker.ts` forwards only defined non-null keys via `pick()`. Callers (such as `SettingsScreen`) must supply all four boolean flags; the W5-rul (#179 / PR #303) op requires all four booleans and rejects partial payloads with `-100` rather than silently resetting omitted flags to defaults.
+- **Notifications and tray (`settings.notifications`, `settings.updateNotifications`, `settings.tray`, `settings.setCloseToTray`, `settings.setDoNotDisturb`):** intentionally left on the native core (`SETTINGS_NATIVE_FALLBACK`) and out of `READ_OPS` until a native sync hook keeps `NotificationManager` / `TrayState` and `tray-dnd-changed` in sync. When a future PR wires `settings.updateNotifications`, note that the W5-rul (#179 / PR #303) op requires all four boolean flags (`enabled`, `sound_enabled`, `privacy_mode`, `mute_groups`) and rejects partial payloads with `-100`.
 - **`ai.proposals`:** returns rows newest id first (`id DESC`), and treats an absent or blank `status` (as well as `"ALL"`) as returning all proposals.
 
 ## Error mapping
