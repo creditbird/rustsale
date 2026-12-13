@@ -292,48 +292,218 @@ fn handle_send_email_outreach(ctx: &OpCtx, args_raw: &str) -> OpResult {
     }
 
     let rt = smtp_runtime()?;
-    let mut total_sent: i32 = 0;
+    let events = ctx.events.clone();
     let total_leads = lead_ids.len();
 
-    for (idx, &lead_id) in lead_ids.iter().enumerate() {
-        let lead = match rustsale_core::commands::get_lead_details_internal(&conn, lead_id) {
-            Ok(l) => l,
-            Err(e) => {
+    // Run transport construction, batch sends, pool shutdown, and transport drop strictly inside the
+    // Tokio runtime context (`lettre::AsyncSmtpTransport<Tokio1Executor>` spawns background pool
+    // tasks in both `Pool::new` and `Pool::drop` and panics with `TryCurrentError` on sync threads).
+    // Reuse a single transport instance across the entire `lead_ids` batch.
+    let total_sent = rt.block_on(async move {
+        let mut total_sent: i32 = 0;
+        let mut transport_slot: Option<Result<AsyncSmtpTransport<Tokio1Executor>, String>> = None;
+
+        for (idx, &lead_id) in lead_ids.iter().enumerate() {
+            let lead = match rustsale_core::commands::get_lead_details_internal(&conn, lead_id) {
+                Ok(l) => l,
+                Err(e) => {
+                    emit_json(
+                        &events,
+                        EVENT_EMAIL_OUTREACH_LOG,
+                        &EmailOutreachLogPayload {
+                            message: format!("Lead ID {lead_id} not found: {e}"),
+                        },
+                    );
+                    continue;
+                }
+            };
+
+            let trimmed_email = lead.email.trim();
+            if trimmed_email.is_empty() || !trimmed_email.contains('@') {
+                let log_msg = format!(
+                    "Skipping lead '{}' (ID {}): No valid email address",
+                    lead.name, lead_id
+                );
+                let history = EmailOutreachHistory {
+                    id: None,
+                    lead_id,
+                    template_id,
+                    smtp_id,
+                    status: String::from("SKIPPED"),
+                    error_message: Some(String::from("No valid email address")),
+                    sent_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                };
+                let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
                 emit_json(
-                    &ctx.events,
+                    &events,
                     EVENT_EMAIL_OUTREACH_LOG,
-                    &EmailOutreachLogPayload {
-                        message: format!("Lead ID {lead_id} not found: {e}"),
+                    &EmailOutreachLogPayload { message: log_msg },
+                );
+                let progress_val = ((idx + 1) as f64 / total_leads as f64) * 100.0;
+                emit_json(
+                    &events,
+                    EVENT_EMAIL_OUTREACH_PROGRESS,
+                    &EmailOutreachProgressPayload {
+                        progress: progress_val,
+                        status: String::from("running"),
+                        message: format!("Processed {}/{total_leads} leads", idx + 1),
                     },
                 );
                 continue;
             }
-        };
 
-        let trimmed_email = lead.email.trim();
-        if trimmed_email.is_empty() || !trimmed_email.contains('@') {
-            let log_msg = format!(
-                "Skipping lead '{}' (ID {}): No valid email address",
-                lead.name, lead_id
-            );
-            let history = EmailOutreachHistory {
-                id: None,
-                lead_id,
-                template_id,
-                smtp_id,
-                status: String::from("SKIPPED"),
-                error_message: Some(String::from("No valid email address")),
-                sent_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            let interpolated_subject =
+                rustsale_core::commands::replace_email_template_variables(&template.subject, &lead);
+            let interpolated_body =
+                rustsale_core::commands::replace_email_template_variables(&template.content, &lead);
+
+            let from_str = if smtp_server.from_name.trim().is_empty() {
+                smtp_server.from_email.clone()
+            } else {
+                format!("{} <{}>", smtp_server.from_name, smtp_server.from_email)
             };
-            let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
-            emit_json(
-                &ctx.events,
-                EVENT_EMAIL_OUTREACH_LOG,
-                &EmailOutreachLogPayload { message: log_msg },
-            );
+            let to_str = if lead.name.trim().is_empty() {
+                trimmed_email.to_string()
+            } else {
+                format!("{} <{}>", lead.name, trimmed_email)
+            };
+
+            let from_header = match from_str.parse() {
+                Ok(h) => h,
+                Err(e) => {
+                    emit_json(
+                        &events,
+                        EVENT_EMAIL_OUTREACH_LOG,
+                        &EmailOutreachLogPayload {
+                            message: format!("Invalid from header: {e}"),
+                        },
+                    );
+                    continue;
+                }
+            };
+
+            let to_header = match to_str.parse() {
+                Ok(h) => h,
+                Err(_) => match trimmed_email.parse() {
+                    Ok(h) => h,
+                    Err(e) => {
+                        emit_json(
+                            &events,
+                            EVENT_EMAIL_OUTREACH_LOG,
+                            &EmailOutreachLogPayload {
+                                message: format!(
+                                    "Invalid recipient email address for {}: {e}",
+                                    lead.name
+                                ),
+                            },
+                        );
+                        continue;
+                    }
+                },
+            };
+
+            let email_builder = Message::builder()
+                .from(from_header)
+                .to(to_header)
+                .subject(interpolated_subject)
+                .header(ContentType::TEXT_HTML)
+                .body(interpolated_body);
+
+            let send_result = match email_builder {
+                Ok(email_msg) => {
+                    let transport_res = transport_slot.get_or_insert_with(|| {
+                        build_smtp_transport(&smtp_server, &auth, port, &redactor)
+                    });
+                    match transport_res {
+                        Ok(transport) => transport
+                            .send(email_msg)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| redactor.redact(&e.to_string())),
+                        Err(e) => Err(redactor.redact(e)),
+                    }
+                }
+                Err(e) => Err(redactor.redact(&format!("Failed to build email message: {e}"))),
+            };
+
+            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+
+            match send_result {
+                Ok(()) => {
+                    total_sent += 1;
+                    let history = EmailOutreachHistory {
+                        id: None,
+                        lead_id,
+                        template_id,
+                        smtp_id,
+                        status: String::from("SUCCESS"),
+                        error_message: None,
+                        sent_at: now.clone(),
+                    };
+                    let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
+                    let _ = conn.execute(
+                        "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        rusqlite::params![
+                            lead_id,
+                            "Email Outreach",
+                            format!("Sent email template '{}' to {}", template.name, lead.email),
+                            &now,
+                            "System"
+                        ],
+                    );
+                    let _ = conn.execute(
+                        "UPDATE leads SET last_activity = ?1 WHERE id = ?2",
+                        rusqlite::params![&now, lead_id],
+                    );
+                    emit_json(
+                        &events,
+                        EVENT_EMAIL_OUTREACH_LOG,
+                        &EmailOutreachLogPayload {
+                            message: format!(
+                                "Successfully sent email to {} ({})",
+                                lead.name, lead.email
+                            ),
+                        },
+                    );
+                }
+                Err(raw_err_msg) => {
+                    let err_msg = redactor.redact(&raw_err_msg);
+                    let history = EmailOutreachHistory {
+                        id: None,
+                        lead_id,
+                        template_id,
+                        smtp_id,
+                        status: String::from("FAILED"),
+                        error_message: Some(err_msg.clone()),
+                        sent_at: now.clone(),
+                    };
+                    let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
+                    let _ = conn.execute(
+                        "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        rusqlite::params![
+                            lead_id,
+                            "Email Outreach",
+                            format!("Failed to send email to {}: {}", lead.email, err_msg),
+                            &now,
+                            "System"
+                        ],
+                    );
+                    emit_json(
+                        &events,
+                        EVENT_EMAIL_OUTREACH_LOG,
+                        &EmailOutreachLogPayload {
+                            message: format!(
+                                "Failed sending email to {} ({}): {}",
+                                lead.name, lead.email, err_msg
+                            ),
+                        },
+                    );
+                }
+            }
+
             let progress_val = ((idx + 1) as f64 / total_leads as f64) * 100.0;
             emit_json(
-                &ctx.events,
+                &events,
                 EVENT_EMAIL_OUTREACH_PROGRESS,
                 &EmailOutreachProgressPayload {
                     progress: progress_val,
@@ -341,163 +511,15 @@ fn handle_send_email_outreach(ctx: &OpCtx, args_raw: &str) -> OpResult {
                     message: format!("Processed {}/{total_leads} leads", idx + 1),
                 },
             );
-            continue;
         }
 
-        let interpolated_subject =
-            rustsale_core::commands::replace_email_template_variables(&template.subject, &lead);
-        let interpolated_body =
-            rustsale_core::commands::replace_email_template_variables(&template.content, &lead);
-
-        let from_str = if smtp_server.from_name.trim().is_empty() {
-            smtp_server.from_email.clone()
-        } else {
-            format!("{} <{}>", smtp_server.from_name, smtp_server.from_email)
-        };
-        let to_str = if lead.name.trim().is_empty() {
-            trimmed_email.to_string()
-        } else {
-            format!("{} <{}>", lead.name, trimmed_email)
-        };
-
-        let from_header = match from_str.parse() {
-            Ok(h) => h,
-            Err(e) => {
-                emit_json(
-                    &ctx.events,
-                    EVENT_EMAIL_OUTREACH_LOG,
-                    &EmailOutreachLogPayload {
-                        message: format!("Invalid from header: {e}"),
-                    },
-                );
-                continue;
-            }
-        };
-
-        let to_header = match to_str.parse() {
-            Ok(h) => h,
-            Err(_) => match trimmed_email.parse() {
-                Ok(h) => h,
-                Err(e) => {
-                    emit_json(
-                        &ctx.events,
-                        EVENT_EMAIL_OUTREACH_LOG,
-                        &EmailOutreachLogPayload {
-                            message: format!(
-                                "Invalid recipient email address for {}: {e}",
-                                lead.name
-                            ),
-                        },
-                    );
-                    continue;
-                }
-            },
-        };
-
-        let email_builder = Message::builder()
-            .from(from_header)
-            .to(to_header)
-            .subject(interpolated_subject)
-            .header(ContentType::TEXT_HTML)
-            .body(interpolated_body);
-
-        let send_result = match email_builder {
-            Ok(email_msg) => match build_smtp_transport(&smtp_server, &auth, port, &redactor) {
-                Ok(transport) => rt
-                    .block_on(transport.send(email_msg))
-                    .map(|_| ())
-                    .map_err(|e| redactor.redact(&e.to_string())),
-                Err(e) => Err(redactor.redact(&e)),
-            },
-            Err(e) => Err(redactor.redact(&format!("Failed to build email message: {e}"))),
-        };
-
-        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-
-        match send_result {
-            Ok(()) => {
-                total_sent += 1;
-                let history = EmailOutreachHistory {
-                    id: None,
-                    lead_id,
-                    template_id,
-                    smtp_id,
-                    status: String::from("SUCCESS"),
-                    error_message: None,
-                    sent_at: now.clone(),
-                };
-                let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
-                let _ = conn.execute(
-                    "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![
-                        lead_id,
-                        "Email Outreach",
-                        format!("Sent email template '{}' to {}", template.name, lead.email),
-                        &now,
-                        "System"
-                    ],
-                );
-                let _ = conn.execute(
-                    "UPDATE leads SET last_activity = ?1 WHERE id = ?2",
-                    rusqlite::params![&now, lead_id],
-                );
-                emit_json(
-                    &ctx.events,
-                    EVENT_EMAIL_OUTREACH_LOG,
-                    &EmailOutreachLogPayload {
-                        message: format!(
-                            "Successfully sent email to {} ({})",
-                            lead.name, lead.email
-                        ),
-                    },
-                );
-            }
-            Err(raw_err_msg) => {
-                let err_msg = redactor.redact(&raw_err_msg);
-                let history = EmailOutreachHistory {
-                    id: None,
-                    lead_id,
-                    template_id,
-                    smtp_id,
-                    status: String::from("FAILED"),
-                    error_message: Some(err_msg.clone()),
-                    sent_at: now.clone(),
-                };
-                let _ = rustsale_core::db::log_email_outreach_attempt(&conn, &history);
-                let _ = conn.execute(
-                    "INSERT INTO activities (lead_id, activity_type, content, created_at, performed_by) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![
-                        lead_id,
-                        "Email Outreach",
-                        format!("Failed to send email to {}: {}", lead.email, err_msg),
-                        &now,
-                        "System"
-                    ],
-                );
-                emit_json(
-                    &ctx.events,
-                    EVENT_EMAIL_OUTREACH_LOG,
-                    &EmailOutreachLogPayload {
-                        message: format!(
-                            "Failed sending email to {} ({}): {}",
-                            lead.name, lead.email, err_msg
-                        ),
-                    },
-                );
-            }
+        if let Some(Ok(transport)) = transport_slot.take() {
+            transport.shutdown().await;
+            drop(transport);
         }
 
-        let progress_val = ((idx + 1) as f64 / total_leads as f64) * 100.0;
-        emit_json(
-            &ctx.events,
-            EVENT_EMAIL_OUTREACH_PROGRESS,
-            &EmailOutreachProgressPayload {
-                progress: progress_val,
-                status: String::from("running"),
-                message: format!("Processed {}/{total_leads} leads", idx + 1),
-            },
-        );
-    }
+        total_sent
+    });
 
     emit_json(
         &ctx.events,

@@ -7,7 +7,7 @@ use super::smtp::{
     PasswordRedactor, RedactedSmtpAuth, EVENT_EMAIL_OUTREACH_COMPLETE, EVENT_EMAIL_OUTREACH_LOG,
     EVENT_EMAIL_OUTREACH_PROGRESS, OP_SEND_EMAIL_OUTREACH, OP_TEST_SMTP_CONNECTION,
 };
-use super::{register, DB_FILENAME};
+use super::{open_engine_db, register, DB_FILENAME};
 use crate::dispatch::{Group, Registry};
 use crate::proto::ERR_INVALID_REQUEST;
 use crate::transport::{serve, Config};
@@ -19,11 +19,12 @@ use rustsale_core::lead_importer::template::{
 use rustsale_core::models::SmtpServer;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{BufRead, BufReader, Cursor, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 struct NdjsonRun {
@@ -807,17 +808,92 @@ fn smtp_send_email_outreach_handles_empty_leads_and_missing_records() {
     assert_eq!(reply_by_id(&run, 4)["err"]["code"], ERR_INVALID_REQUEST);
 }
 
+#[test]
+fn open_engine_db_sets_wal_and_busy_timeout_at_least_5000ms() {
+    let dir = TempDir::new().unwrap();
+    let conn = open_engine_db(dir.path()).unwrap();
+
+    let mode: String = conn
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+
+    let busy_ms: i64 = conn
+        .pragma_query_value(None, "busy_timeout", |r| r.get(0))
+        .unwrap();
+    assert!(
+        busy_ms >= 5_000,
+        "expected SQLite busy_timeout >= 5000ms, got {busy_ms}"
+    );
+}
+
+struct ChanReader {
+    rx: mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for ChanReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(next) => {
+                    self.buf = next;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.pos);
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
 #[derive(Clone, Default)]
 struct SharedBuf(Arc<Mutex<Vec<u8>>>);
 
 impl Write for SharedBuf {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(data);
         Ok(data.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl SharedBuf {
+    fn count_complete_replies(&self) -> usize {
+        let bytes = self.0.lock().unwrap().clone();
+        let mut count = 0usize;
+        for chunk in bytes.split_inclusive(|&b| b == b'\n') {
+            if !chunk.ends_with(b"\n") {
+                break;
+            }
+            let Ok(line) = std::str::from_utf8(chunk) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) else {
+                continue;
+            };
+            if v.get("event").is_none() {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn wait_replies(&self, expected: usize, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self.count_complete_replies() >= expected {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -826,22 +902,35 @@ fn run_engine_with_registry(
     data_dir: &std::path::Path,
     requests: &[Value],
 ) -> NdjsonRun {
-    let mut input_bytes = Vec::new();
-    for req in requests {
-        let line = serde_json::to_string(req).unwrap();
-        input_bytes.extend_from_slice(line.as_bytes());
-        input_bytes.push(b'\n');
-    }
-
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let output_buf = SharedBuf::default();
-    serve(
-        registry,
-        data_dir.to_path_buf(),
-        &Config::default(),
-        Cursor::new(input_bytes),
-        output_buf.clone(),
-    )
-    .unwrap();
+    let writer = output_buf.clone();
+    let data_dir_owned = data_dir.to_path_buf();
+
+    // Keep stdin open until each request's reply arrives; `transport::serve` closes its Outbox
+    // immediately upon stdin EOF, so feeding a pre-closed `Cursor` would drop async lane replies.
+    thread::scope(|scope| {
+        let server = scope.spawn(move || {
+            let reader = BufReader::new(ChanReader {
+                rx,
+                buf: Vec::new(),
+                pos: 0,
+            });
+            serve(registry, data_dir_owned, &Config::default(), reader, writer).unwrap();
+        });
+
+        let mut expected_replies = 0usize;
+        for req in requests {
+            let mut line = serde_json::to_string(req).unwrap();
+            line.push('\n');
+            tx.send(line.into_bytes()).unwrap();
+            expected_replies += 1;
+            output_buf.wait_replies(expected_replies, Duration::from_secs(15));
+        }
+
+        drop(tx);
+        server.join().unwrap();
+    });
 
     let output_bytes = output_buf.0.lock().unwrap().clone();
     let mut replies = Vec::new();

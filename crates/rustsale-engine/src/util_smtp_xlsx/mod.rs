@@ -18,9 +18,13 @@ use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::path::Path;
+use std::time::Duration;
 
 /// SQLite database filename under the engine's `data_dir` (matches `rustsale-core` & `workerWire.ts`).
 pub(crate) const DB_FILENAME: &str = "rustsale.db";
+
+/// Minimum SQLite busy timeout so Slice A connections coexist cleanly with `Core::start` under WAL.
+pub(crate) const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// Registers all `#182` Slice A ops on `registry` and sweeps orphan PII files from
 /// `<data_dir>/import-spool` (creating the directory with mode `0700` on Unix).
@@ -52,5 +56,9 @@ pub(crate) fn open_engine_db(data_dir: &Path) -> Result<Connection, OpError> {
     let db_str = db_path
         .to_str()
         .ok_or_else(|| OpError::Domain(String::from("data dir path is not valid UTF-8")))?;
-    rustsale_core::db::init_db(db_str).map_err(|e| OpError::Domain(format!("Database error: {e}")))
+    let conn = rustsale_core::db::init_db(db_str)
+        .map_err(|e| OpError::Domain(format!("Database error: {e}")))?;
+    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
+        .map_err(|e| OpError::Domain(format!("Database error: {e}")))?;
+    Ok(conn)
 }
