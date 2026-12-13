@@ -1,7 +1,7 @@
 # RS-V4 #230: move license auth, payment and polling out of TSX
 
-Status: **design, awaiting review on Q1–Q4** (Elsu, 13/12/2026). Nothing here is built or measured.
-Code starts after the engine sidecar crate and async stdio transport land on `v4/main` (#182, PR #281 / #292).
+Status: **design approved — Q1–Q4 locked (13/12/2026)** (Elsu; Tech Lead sign-off in PR #300 `#issuecomment-7663379478`).
+Engine sidecar lifecycle (#182, PR #281) is merged on `v4/main`; async stdio transport is in PR #292 (`crates/rustsale-engine`).
 
 References: `docs/v4/ARCHITECTURE.md` §3b (rules 1, 3, 5), `docs/v4/secret-store.md` (#229, PR #279),
 `docs/v4/net1-move-to-engine.md` (#232, PR #288), `docs/v4/build-config.md` (#169, PR #193).
@@ -128,7 +128,7 @@ Contract rules:
 Done-when grep checks:
 - `grep -rn "fetch(" app/stores/license.ts` → 0 matches (combined with #232, 0 business-data `fetch(` in `app/stores`).
 - `grep -rn "setInterval" app/stores/license.ts` → 0 matches.
-- `grep -rn "rustsale_license_session" app/` → 0 matches (except optional one-time scrub if Q4 is accepted).
+- `grep -rn "rustsale_license_session" app/` → 0 matches except the single one-time startup `Storage.removeItem("rustsale_license_session")` scrub (locked Q4).
 
 ## 5. Order of work and testing plan (GitHub Actions only)
 
@@ -159,26 +159,25 @@ Done-when grep checks:
    `*.supabase.co` capability, update `UiLicenseModal.test.tsx`, verify via `nsh-v4-app-no-rust.yml`
    (`check-capabilities.ts`, `check-env-reads.ts`, `nsh check`, `nsh test --target tui`).
 
-## 6. Open decisions (for Nakroth / Toro / Alice)
+## 6. Locked decisions (13/12)
 
-- **Q1 (Supabase config delivery):** Pass validated Supabase URL + anon key into the engine via build-time
-  config / env (`RUSTSALE_SUPABASE_URL`, `RUSTSALE_SUPABASE_ANON_KEY`) with the same fail-closed public-key
-  guard (`scripts/v4/build-config` / `sb_secret_` & non-`anon` JWT rejection) and drop TSX `Storage` overrides.
-  *Recommendation: yes — one config path for desktop and headless servers.*
-- **Q2 (VietQR bank config):** Keep `DEFAULT_VIETQR_*` defaults plus optional `RUSTSALE_VIETQR_*` env
-  overrides inside the engine, removing the three `rustsale_vietqr_*` `Storage` keys from TSX.
-  *Recommendation: yes.*
-- **Q3 (Headless periodic re-verification):** In addition to startup check and explicit
-  `license.status { refresh: true }`, run a background re-check every 6 hours when `configured && signed_in`,
-  keeping transient-error grace so brief outages never lock out a running headless server.
-  *Recommendation: yes.*
-- **Q4 (Legacy TSX `Storage` scrub):** On first boot after cut-over, have TSX call
-  `Storage.removeItem("rustsale_license_session")` once to erase any stale dev-profile token, without trying
-  to migrate plaintext tokens across the boundary.
-  *Recommendation: yes.*
+Approved by Tech Lead (Nakroth, 13/12/2026, PR #300 `#issuecomment-7663379478`):
+
+- **Q1 (Supabase config delivery) — Locked (Yes):** Deliver validated `RUSTSALE_SUPABASE_URL` +
+  `RUSTSALE_SUPABASE_ANON_KEY` to `rustsale-engine` via build-time config / env with the same fail-closed
+  public-key guard (`sb_secret_` and non-`anon` JWT rejected); drop TSX `Storage` config overrides.
+- **Q2 (VietQR bank config) — Locked (Yes):** Keep `DEFAULT_VIETQR_*` defaults plus optional
+  `RUSTSALE_VIETQR_*` env overrides inside the engine; remove the three `rustsale_vietqr_*` `Storage` keys
+  from TSX.
+- **Q3 (Headless periodic re-verification) — Locked (Yes):** Run a 6-hour background re-check in the engine
+  when `configured && signed_in`, keeping transient-error grace so brief network/server outages never lock
+  out a running headless instance.
+- **Q4 (Legacy TSX `Storage` scrub) — Locked (Yes):** Call `Storage.removeItem("rustsale_license_session")`
+  once on TSX startup after cut-over without migrating plaintext tokens across the boundary.
 
 ## 7. Not verified
 
-No code was compiled or run for this design doc. Line numbers reference `v4/main` at `d8e9087` and may shift.
-Exact engine crate module paths and CLI startup flag wiring (`--secret-store`, Supabase config) will align with
-the merged #182 engine crate skeleton (PR #281 / #292).
+No code was compiled or run for this design doc PR (engine implementation is tracked in the follow-up code PR
+stacked on PR #292). Line numbers reference `v4/main` (`8890e67`) and may shift. Exact engine crate module
+paths and CLI startup flag wiring (`--secret-store`, Supabase config) align with `crates/rustsale-engine`
+(PR #292).
