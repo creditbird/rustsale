@@ -28,49 +28,7 @@ const MSG_TIME: &str = "Invalid RFC3339 scheduled_publish_time format";
 /// ids as `i64` (`native` `whole_id`), so a fraction (`1.5`) or an exponent form is a sticky
 /// `-100` here instead of being truncated by `json::read_i64`.
 fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
-    let id = super::req_i(f, rt, obj, name)?;
-    let n = key(f, rt, obj, name)?;
-    let frac = f.vark(0)?;
-    let has = f.gek(n, 0);
-    f.if_(has, |f| {
-        // Only a JSON number has a byte span in the source (an object/array/literal node does
-        // not), so reading `off..off+len` of any other kind would run past the source buffer.
-        let k = kind(f, rt, n)?;
-        let is_num = f.eqk(k, 4);
-        f.if_(is_num, |f| {
-            let off = f.call(rt.j.off, &[n])?;
-            let len = f.call(rt.j.len, &[n])?;
-            let src = f.rlen(JSRC);
-            let end = f.add(off, len);
-            let inside = f.le(end, src);
-            f.if_(inside, |f| {
-                let z = f.c(0);
-                f.for_range(z, len, |f, i, _| {
-                    let iv = f.get(i);
-                    let p = f.add(off, iv);
-                    let b = f.ld8(JSRC, p);
-                    let dot = f.eqk(b, i64::from(b'.'));
-                    let lower = f.eqk(b, i64::from(b'e'));
-                    let upper = f.eqk(b, i64::from(b'E'));
-                    let hit = f.mor(dot, lower);
-                    let hit = f.mor(hit, upper);
-                    f.if_(hit, |f| {
-                        f.setk(frac, 1);
-                        Ok(())
-                    })
-                })
-            })
-        })
-    })?;
-    let fv = f.get(frac);
-    let bad = f.nek(fv, 0);
-    f.if_(bad, |f| {
-        let c = f.c(ERR_INVALID_REQUEST);
-        f.call(rt.err, &[c])?;
-        f.retk(0);
-        Ok(())
-    })?;
-    Ok(id)
+    super::req_whole(f, rt, obj, name)
 }
 
 /// `1` when `col` holds a JSON array of strings (what v3 `Vec<String>` deserializes), else `0`.

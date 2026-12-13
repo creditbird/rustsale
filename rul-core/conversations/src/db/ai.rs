@@ -8,7 +8,7 @@
 //! `limit`, or `0`, answers every row) so a long table can be read in pages under the 1 MB reply
 //! cap. See `docs/v4/rul-core-db.md` ("Settings and AI proposals") for the op contract.
 
-use super::crm::{bi, bopt, bt_opt, err_fmt, opt_nat, opt_str, prep_with, stream_rows};
+use super::crm::{bi, bopt, bt_opt, err_fmt, opt_str, opt_whole, prep_with, stream_rows};
 use super::tx::{begin, commit, reject, rollback, tx_exec, tx_int, Arg};
 use super::*;
 
@@ -203,8 +203,8 @@ fn define_proposals(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) 
         let db = get_db(f, &d)?;
         let z = f.c(0);
         let status = opt_str(f, &rt, z, "status")?;
-        let limit = opt_nat(f, &rt, z, "limit")?;
-        let offset = opt_nat(f, &rt, z, "offset")?;
+        let limit = opt_whole(f, &rt, z, "limit")?;
+        let offset = opt_whole(f, &rt, z, "offset")?;
         bail_on_err(f)?;
         // A read-only check outside any transaction (the rollback of a failed step is a no-op).
         let bad = tx_int(f, &d, db, &check, &[Arg::TextOpt(status)])?;
@@ -243,7 +243,7 @@ fn define_edit(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<
     m.define(o, |f| {
         let db = get_db(f, &d)?;
         let z = f.c(0);
-        let id = req_i(f, &rt, z, "proposal_id")?;
+        let id = req_whole(f, &rt, z, "proposal_id")?;
         let content = req_s(f, &rt, z, "content")?;
         bail_on_err(f)?;
         let content = f.call(rt.trim, &[content])?;
@@ -309,7 +309,7 @@ fn define_review(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> 
     m.define(o, |f| {
         let db = get_db(f, &d)?;
         let z = f.c(0);
-        let id = req_i(f, &rt, z, "proposal_id")?;
+        let id = req_whole(f, &rt, z, "proposal_id")?;
         let status = req_s(f, &rt, z, "status")?;
         let reviewer = req_s(f, &rt, z, "reviewer")?;
         bail_on_err(f)?;
@@ -388,7 +388,7 @@ fn define_evidence(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -
     m.define(o, |f| {
         let db = get_db(f, &d)?;
         let z = f.c(0);
-        let id = req_i(f, &rt, z, "lead_id")?;
+        let id = req_whole(f, &rt, z, "lead_id")?;
         bail_on_err(f)?;
         let stmt = prep_with(f, &d, d.e_db, db, &sql)?;
         bi(f, &d, stmt, 1, id)?;

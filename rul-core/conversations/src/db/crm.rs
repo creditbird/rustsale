@@ -311,6 +311,14 @@ pub(super) fn opt_nat(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     Ok(f.get(out))
 }
 
+/// [`opt_nat`] that also rejects a fraction or an exponent form (`1.5`) with a sticky `-100`.
+pub(super) fn opt_whole(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let v = opt_nat(f, rt, obj, name)?;
+    let n = key(f, rt, obj, name)?;
+    reject_fraction(f, rt, n)?;
+    Ok(v)
+}
+
 /// Optional boolean (`0` when absent); a present non-boolean is a sticky `-100`.
 pub(super) fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;

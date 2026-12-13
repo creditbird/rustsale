@@ -20,7 +20,7 @@
 //! registered on the connection (Rul modules cannot register callbacks), see
 //! `docs/v4/rul-core-db.md`.
 
-use crate::gen::{base, JOUT, OUT, ST};
+use crate::gen::{base, JOUT, JSRC, OUT, ST};
 use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, M, V};
 use crate::ops::{define_entry, define_io, Io};
 use crate::rt::{
@@ -565,6 +565,59 @@ pub(crate) fn req_i(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
         },
     )?;
     Ok(f.get(var))
+}
+
+/// Sticky `-100` (and a `0` result) when the JSON number node `n` is written as a fraction or an
+/// exponent (`1.5`, `1e2`). `json::read_i64` truncates such a number, while the v3 binding
+/// deserializes row ids and paging bounds as `i64` and rejects it. Any other kind is left to the
+/// caller: only a JSON number has a byte span in the source, so no other node is read.
+pub(crate) fn reject_fraction(f: &mut Fb<'_>, rt: &Rt, n: V) -> R<()> {
+    let frac = f.vark(0)?;
+    let has = f.gek(n, 0);
+    f.if_(has, |f| {
+        let k = kind(f, rt, n)?;
+        let is_num = f.eqk(k, 4);
+        f.if_(is_num, |f| {
+            let off = f.call(rt.j.off, &[n])?;
+            let len = f.call(rt.j.len, &[n])?;
+            let src = f.rlen(JSRC);
+            let end = f.add(off, len);
+            let inside = f.le(end, src);
+            f.if_(inside, |f| {
+                let z = f.c(0);
+                f.for_range(z, len, |f, i, _| {
+                    let iv = f.get(i);
+                    let p = f.add(off, iv);
+                    let b = f.ld8(JSRC, p);
+                    let dot = f.eqk(b, i64::from(b'.'));
+                    let lower = f.eqk(b, i64::from(b'e'));
+                    let upper = f.eqk(b, i64::from(b'E'));
+                    let hit = f.mor(dot, lower);
+                    let hit = f.mor(hit, upper);
+                    f.if_(hit, |f| {
+                        f.setk(frac, 1);
+                        Ok(())
+                    })
+                })
+            })
+        })
+    })?;
+    let fv = f.get(frac);
+    let bad = f.nek(fv, 0);
+    f.if_(bad, |f| {
+        let c = f.c(ERR_INVALID_REQUEST);
+        f.call(rt.err, &[c])?;
+        f.retk(0);
+        Ok(())
+    })
+}
+
+/// [`req_i`] that also rejects a fraction or an exponent form (`1.5`) with a sticky `-100`.
+pub(crate) fn req_whole(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let id = req_i(f, rt, obj, name)?;
+    let n = key(f, rt, obj, name)?;
+    reject_fraction(f, rt, n)?;
+    Ok(id)
 }
 
 /// Number text of a numeric member (`-1` unless the member is a JSON number).
