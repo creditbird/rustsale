@@ -347,7 +347,39 @@ fn slice_over_the_reply_cap_is_102() -> Res<()> {
     Ok(())
 }
 
-/// The worker image carries the op.
+/// RS-V4 #221 / #136 (B1): `direct_convs` must drive from participant/identity indexes into the
+/// primary key of `channel_conversations` (`cc.id IN (...)`), never scanning `channel_conversations`
+/// per row of the slice.
+#[test]
+fn direct_convs_plan_avoids_scanning_conversations() -> Res<()> {
+    let e = env("plan")?;
+    e.sql(SEED)?;
+    let sql = db::inbox_page_sql();
+    let plan: Vec<String> = e.outside(|c| {
+        let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let rows = stmt
+            .query_map([250_i64, 0_i64], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })?;
+    assert!(
+        !plan.iter().any(|d| d.starts_with("SCAN cc ")),
+        "inboxPage correlated subquery scans channel_conversations:\n{}",
+        plan.join("\n")
+    );
+    let pk_seeks = plan
+        .iter()
+        .filter(|d| d.contains("SEARCH cc USING INTEGER PRIMARY KEY"))
+        .count();
+    assert!(
+        pk_seeks >= 4,
+        "expected PK seeks on cc for targets/first_at (got {pk_seeks}):\n{}",
+        plan.join("\n")
+    );
+    Ok(())
+}
+
+/// The worker image carries both `conversations.inboxPage` and `conversations.inboxTop`.
 #[test]
 fn worker_image_contains_inbox_page() -> Res<()> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
@@ -355,6 +387,271 @@ fn worker_image_contains_inbox_page() -> Res<()> {
     assert!(
         text.contains("op_conversations_inboxPage("),
         "worker image lacks conversations.inboxPage"
+    );
+    assert!(
+        text.contains("op_conversations_inboxTop("),
+        "worker image lacks conversations.inboxTop"
+    );
+    Ok(())
+}
+
+/// Default `pageInbox` order (`app/stores/inboxPage.ts`): `(lastMessageAt ?? "") DESC, key DESC`
+/// by code-point (UTF-8 / Rust `str` order).
+fn sort_default_inbox(rows: &mut [Value]) {
+    rows.sort_by(|a, b| {
+        let a_at = a.get("lastMessageAt").and_then(Value::as_str).unwrap_or("");
+        let b_at = b.get("lastMessageAt").and_then(Value::as_str).unwrap_or("");
+        let a_key = a.get("key").and_then(Value::as_str).unwrap_or("");
+        let b_key = b.get("key").and_then(Value::as_str).unwrap_or("");
+        b_at.cmp(a_at).then_with(|| b_key.cmp(a_key))
+    });
+}
+
+/// RS-V4 #221 (PERF-1 B2): `conversations.inboxTop` must match a full `conversations.inboxPage`
+/// read sorted in `pageInbox` default order (`(lastMessageAt ?? "") DESC, key DESC`), including:
+/// - empty conversations with `last_message_at IS NULL` and `created_at` newer than real messages
+///   (they rank first in group `rk` but sort LAST in `lastMessageAt ?? ""`),
+/// - `cc.last_message_at` disagreeing with `messages` occurred timestamp,
+/// - `lastMessageAt` ties across different `key` prefixes (`lead:`, `identity:`, `conversation:`)
+///   and within the same prefix (`lead:9` > `lead:10` in code-point order).
+#[test]
+fn inbox_top_matches_full_inbox_page_default_order() -> Res<()> {
+    let e = env("top-parity")?;
+    e.sql(SEED)?;
+    e.sql(
+        "INSERT INTO leads (id, name, company, status, last_activity, owner, email, phone) VALUES
+           (9, 'Tie Nine', '', 'new', 't', '', '', ''),
+           (10, 'Tie Ten', '', 'new', 't', '', '', ''),
+           (11, 'Empty Newer Lead', '', 'new', 't', '', '', ''),
+           (12, 'Stale Conv At Lead', '', 'new', 't', '', '', '');
+         INSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at) VALUES
+           (20, 9, 'zalo', 1, 'zalo', 'u20', 'Tie Nine', NULL, 't', 't'),
+           (21, 10, 'zalo', 1, 'zalo', 'u21', 'Tie Ten', NULL, 't', 't'),
+           (22, 11, 'zalo', 1, 'zalo', 'u22', 'Empty Newer Lead', NULL, 't', 't'),
+           (23, 12, 'zalo', 1, 'zalo', 'u23', 'Stale Conv At Lead', NULL, 't', 't'),
+           (24, NULL, 'zalo', 1, 'zalo', 'u24', 'Tie Unknown', NULL, 't', 't'),
+           (25, NULL, 'zalo', 1, 'zalo', 'u25', 'Empty Newer Unknown', NULL, 't', 't');
+         INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, avatar_url, last_message_at, created_at, updated_at) VALUES
+           (30, 1, 't30', 'direct', NULL, NULL, '2026-06-01T00:00:00Z', '2026-01-01', 't'),
+           (31, 1, 't31', 'direct', NULL, NULL, '2026-06-01T00:00:00Z', '2026-01-01', 't'),
+           (32, 1, 't32', 'direct', NULL, NULL, NULL, '2026-12-31T23:59:59Z', 't'),
+           (33, 1, 't33', 'direct', NULL, NULL, '2025-01-01T00:00:00Z', '2025-01-01', 't'),
+           (34, 1, 't34', 'direct', NULL, NULL, '2026-06-01T00:00:00Z', '2026-01-01', 't'),
+           (35, 1, 't35', 'direct', NULL, NULL, NULL, '2026-12-31T23:59:59Z', 't'),
+           (36, 1, 'g36', 'group', 'Tie Group', NULL, '2026-06-01T00:00:00Z', '2026-01-01', 't'),
+           (37, 1, 'g37', 'group', 'Empty Newer Group', NULL, NULL, '2026-12-31T23:59:59Z', 't');
+         INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, left_at) VALUES
+           (30, 20, 'member', NULL),
+           (31, 21, 'member', NULL),
+           (32, 22, 'member', NULL),
+           (33, 23, 'member', NULL),
+           (34, 24, 'member', NULL),
+           (35, 25, 'member', NULL),
+           (36, 20, 'member', NULL),
+           (37, 20, 'member', NULL);
+         INSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at, status, raw_payload_json) VALUES
+           (30, 30, 20, 'inbound', 'text', 'tie9', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z', 'received', NULL),
+           (31, 31, 21, 'inbound', 'text', 'tie10', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z', 'received', NULL),
+           (32, 33, 23, 'inbound', 'text', 'newer msg than cc.last_message_at', '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z', 'received', NULL),
+           (33, 34, 24, 'inbound', 'text', 'tie unk', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z', 'received', NULL),
+           (34, 36, 20, 'inbound', 'text', 'tie grp', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z', 'received', NULL);",
+    )?;
+
+    let mut full = all_rows(&e, 250)?;
+    sort_default_inbox(&mut full);
+    let expected_total = full.len();
+    assert_eq!(expected_total, 20, "12 seed + 8 tricky rows");
+
+    // Sanity-check ordering of the tricky cases in the reference list:
+    // 1) lead:12 (msg at 2026-07-01 despite cc.last_message_at=2025-01-01) is first.
+    assert_eq!(
+        full.first()
+            .and_then(|v| v.get("key"))
+            .and_then(Value::as_str),
+        Some("lead:12")
+    );
+    // 2) Ties at 2026-06-01: lead:9 > lead:10 > identity:24 > conversation:36 (code-point DESC).
+    let tie_keys: Vec<&str> = full
+        .get(1..5)
+        .ok_or("tie slice")?
+        .iter()
+        .filter_map(|v| v.get("key").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        tie_keys,
+        vec!["lead:9", "lead:10", "identity:24", "conversation:36"]
+    );
+    // 3) Empty conversations with newer created_at (2026-12-31) sit at the very end (lastMessageAt=null).
+    let null_keys: Vec<&str> = full
+        .get(expected_total.saturating_sub(5)..)
+        .ok_or("null tail")?
+        .iter()
+        .filter_map(|v| v.get("key").and_then(Value::as_str))
+        .collect();
+    assert!(
+        null_keys.contains(&"lead:11")
+            && null_keys.contains(&"identity:25")
+            && null_keys.contains(&"conversation:37"),
+        "expected empty newer convs at end, got {null_keys:?}"
+    );
+
+    let expected_total_u64 = u64::try_from(expected_total)?;
+    for (req, want_n) in [
+        (json!({"op":"conversations.inboxTop"}), expected_total),
+        (
+            json!({"op":"conversations.inboxTop","limit":0}),
+            expected_total,
+        ),
+        (json!({"op":"conversations.inboxTop","limit":1}), 1),
+        (json!({"op":"conversations.inboxTop","limit":2}), 2),
+        (json!({"op":"conversations.inboxTop","limit":5}), 5),
+        (
+            json!({"op":"conversations.inboxTop","limit":200}),
+            expected_total,
+        ),
+        (
+            json!({"op":"conversations.inboxTop","limit":500}),
+            expected_total,
+        ),
+    ] {
+        let r = e.call(req.clone())?;
+        let ok = r.get("ok").ok_or("ok object")?;
+        assert_eq!(
+            ok.get("total").and_then(Value::as_u64),
+            Some(expected_total_u64),
+            "total mismatch for {req}"
+        );
+        let items = ok
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or("items array")?;
+        assert_eq!(items.len(), want_n, "len mismatch for {req}");
+        assert_eq!(
+            Some(items.as_slice()),
+            full.get(..want_n),
+            "items mismatch for {req}"
+        );
+    }
+    Ok(())
+}
+
+/// Verifies `conversations.inboxTop` clamping (absent/0 -> 50, > 200 -> 200) on > 200 rows,
+/// empty inbox, invalid argument rejection (`-100`), and reply-cap `-102`.
+#[test]
+fn inbox_top_clamping_empty_args_and_cap() -> Res<()> {
+    use std::fmt::Write as _;
+
+    let e = env("top-args")?;
+    assert_eq!(
+        e.call(json!({"op":"conversations.inboxTop"}))?,
+        json!({"ok":{"items":[],"total":0}})
+    );
+    for bad in [
+        json!({"op":"conversations.inboxTop","limit":-1}),
+        json!({"op":"conversations.inboxTop","limit":"5"}),
+        json!({"op":"conversations.inboxTop","limit":true}),
+    ] {
+        assert_eq!(e.raw(bad.clone())?, Call::AppError(-100), "{bad}");
+    }
+
+    // Seed 210 groups to exercise 0/absent -> 50 and 500 -> 200 clamping.
+    let mut sql = String::from(
+        "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES (1, 'zalo', 'z1', 'Z', 1, 'connected', 't', 't');\n\
+         INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES\n",
+    );
+    for i in 1..=210 {
+        let sep = if i == 210 { ";" } else { "," };
+        writeln!(
+            sql,
+            "  ({i}, 1, 'g{i}', 'group', 'Group {i}', '2026-01-01T00:{:02}:{:02}Z', '2026-01-01', 't'){sep}",
+            i / 60,
+            i % 60
+        )?;
+    }
+    e.sql(&sql)?;
+
+    let mut full = all_rows(&e, 250)?;
+    sort_default_inbox(&mut full);
+    assert_eq!(full.len(), 210);
+
+    for (req, want_n) in [
+        (json!({"op":"conversations.inboxTop"}), 50),
+        (json!({"op":"conversations.inboxTop","limit":null}), 50),
+        (json!({"op":"conversations.inboxTop","limit":0}), 50),
+        (json!({"op":"conversations.inboxTop","limit":1}), 1),
+        (json!({"op":"conversations.inboxTop","limit":200}), 200),
+        (json!({"op":"conversations.inboxTop","limit":500}), 200),
+    ] {
+        let r = e.call(req.clone())?;
+        let ok = r.get("ok").ok_or("ok object")?;
+        assert_eq!(ok.get("total").and_then(Value::as_u64), Some(210), "{req}");
+        let items = ok
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or("items array")?;
+        assert_eq!(items.len(), want_n, "{req}");
+        assert_eq!(Some(items.as_slice()), full.get(..want_n), "{req}");
+    }
+
+    // Reply-cap `-102` on oversized top page.
+    let big_env = env("top-big")?;
+    let big = "x".repeat(300_000);
+    big_env.sql(&format!(
+        "INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES (1, 'zalo', 'z1', 'Z', 1, 'connected', 't', 't');
+         INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES
+           (1, 1, 'g1', 'group', 'G1', 't', 't'), (2, 1, 'g2', 'group', 'G2', 't', 't'), (3, 1, 'g3', 'group', 'G3', 't', 't'), (4, 1, 'g4', 'group', 'G4', 't', 't');
+         INSERT INTO messages (conversation_id, direction, content_type, text_content, ingested_at, status)
+           SELECT id, 'inbound', 'text', '{big}', 't', 'received' FROM channel_conversations;"
+    ))?;
+    assert_eq!(
+        big_env.raw(json!({"op":"conversations.inboxTop","limit":4}))?,
+        Call::AppError(-102)
+    );
+    let r = big_env.call(json!({"op":"conversations.inboxTop","limit":1}))?;
+    assert_eq!(r.pointer("/ok/total").and_then(Value::as_u64), Some(4));
+    assert_eq!(
+        r.pointer("/ok/items/0/lastMessagePreview")
+            .and_then(Value::as_str)
+            .map(str::len),
+        Some(300_000)
+    );
+    Ok(())
+}
+
+/// RS-V4 #221 (PERF-1 B2): `inbox_top_sql()` must avoid scanning `channel_conversations` in
+/// correlated subqueries (same B1 invariant as `inboxPage`) and use `idx_messages_conv_occurred`
+/// when computing `shown_at`.
+#[test]
+fn inbox_top_plan_avoids_scanning_conversations() -> Res<()> {
+    let e = env("top-plan")?;
+    e.sql(SEED)?;
+    let sql = db::inbox_top_sql();
+    let plan: Vec<String> = e.outside(|c| {
+        let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let rows = stmt
+            .query_map([50_i64], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })?;
+    assert!(
+        !plan.iter().any(|d| d.starts_with("SCAN cc ")),
+        "inboxTop correlated subquery scans channel_conversations:\n{}",
+        plan.join("\n")
+    );
+    let pk_seeks = plan
+        .iter()
+        .filter(|d| d.contains("SEARCH cc USING INTEGER PRIMARY KEY"))
+        .count();
+    assert!(
+        pk_seeks >= 8,
+        "expected PK seeks on cc for shown_at + targets/first_at (got {pk_seeks}):\n{}",
+        plan.join("\n")
+    );
+    assert!(
+        plan.iter()
+            .any(|d| d.contains("idx_messages_conv_occurred")),
+        "expected covering index idx_messages_conv_occurred for shown_at:\n{}",
+        plan.join("\n")
     );
     Ok(())
 }
