@@ -580,6 +580,11 @@ fn publish_now_and_cancel_match_v3() -> Res<()> {
         e.ok(json!({"op":"facebook.publishPostNow","id":9999}))?,
         json!(false)
     );
+    // A negative id is a well-formed integer (v3 parity): it matches no row, so the answer is `false`.
+    assert_eq!(
+        e.ok(json!({"op":"facebook.publishPostNow","id":-1}))?,
+        json!(false)
+    );
     for (i, st) in STATUSES.iter().enumerate() {
         let want =
             e.outside(|c| Ok(s(cancel_facebook_scheduled_post_impl(c, (100 + i) as i64))?))?;
@@ -931,7 +936,6 @@ fn bad_requests_are_100_and_change_nothing() -> Res<()> {
         ("facebook.deleteAccount", json!({"page_id":7})),
         ("facebook.publishPostNow", json!({})),
         ("facebook.publishPostNow", json!({"id":"1"})),
-        ("facebook.publishPostNow", json!({"id":-1})),
         ("facebook.cancelScheduledPost", json!({"id":1.5})),
         ("facebook.scheduledPosts", json!({"limit":-1})),
         ("facebook.scheduledPosts", json!({"page_id":5})),
