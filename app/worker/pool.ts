@@ -93,6 +93,14 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "settings.language",
   "ai.proposals",
   "ai.leadEvidenceContext",
+  // Scraper jobs and the administrative catalog of #181 W7-rul slice 1 (rul-core-db.md "Scraper jobs ...").
+  "googleMaps.listJobs",
+  "googleMaps.getJob",
+  "googleMapsMore.countryStatus",
+  "googleMapsMore.areas",
+  "googleMapsMore.searchAreas",
+  "googleMapsMore.presetProvinces",
+  "googleMapsMore.countries",
 ]);
 
 /**

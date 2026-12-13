@@ -18,18 +18,26 @@ import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
 import { FACEBOOK_KEYS, facebookHandlers } from "./facebookWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
+import { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS, scraperHandlers } from "./scraperWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { NETWORK_KEYS, networkHandlers } from "./networkWorker";
 import { SETTINGS_KEYS, settingsHandlers } from "./settingsWorker";
 import { AI_KEYS, aiHandlers } from "./aiWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
+import type { DbRef } from "../worker/pool";
 
 /**
  * The app database, relative to the worker's data dir. The legacy core keeps `rustsale.db` in the folder of
  * `Host.start()` (`native/src/runtime.rs`), so `nsh.json` `dataDir` is that same folder and both read one file.
  */
 export const WORKER_DB_PATH = "rustsale.db";
+
+/**
+ * The administrative catalog database, relative to the worker's data dir (`rul-core-db.md` §15).
+ * Opened as a second `DbRef` on the same pool (no SQLite `ATTACH`), matching v3 `administrative-catalog/catalog.db`.
+ */
+export const CATALOG_DB_PATH = "administrative-catalog/catalog.db";
 
 /** Answered by ops that already exist in v4/main (`leads.*`, #133 A1). */
 export const LEADS_KEYS: readonly string[] = [
@@ -91,6 +99,9 @@ export { AI_KEYS };
 
 /** Answered by the `facebook.*` ops of W6-rul (#180): accounts, scheduled posts, comment automations, logs, page health. One probe for the group; the network ops (`saveAccount`, `discoverPages`) are never in it. */
 export { FACEBOOK_KEYS };
+
+/** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
+export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -190,15 +201,25 @@ export function enableWorker(on: boolean = true): void {
  * id that does not exist) also proves the op exists. Any other error counts as missing: an unsupported op, a dead
  * worker, and also `database is locked` or `no such table`, which say nothing about the op.
  */
-async function supports(core: WorkerCore, op: string, args: Record<string, unknown>, expectedError: string | null = null): Promise<string | null> {
+async function supportsOn(
+  pool: { call(op: string, args?: Record<string, unknown>): Promise<unknown> },
+  h: number,
+  op: string,
+  args: Record<string, unknown>,
+  expectedError: string | null = null,
+): Promise<string | null> {
   try {
-    await core.pool.call(op, { ...args, h: core.db.h });
+    await pool.call(op, { ...args, h });
     return null;
   } catch (e) {
     if (expectedError !== null && e instanceof WorkerError && e.code === "APP_ERROR" && e.message === expectedError) return null;
     if (e instanceof WorkerError) return e.code === UNSUPPORTED_OP ? `${op}: unsupported op` : `${op}: ${String(e.code)} ${e.message}`;
     return `${op}: ${String(e)}`;
   }
+}
+
+async function supports(core: WorkerCore, op: string, args: Record<string, unknown>, expectedError: string | null = null): Promise<string | null> {
+  return supportsOn(core.pool, core.db.h, op, args, expectedError);
 }
 
 async function connect(deps: WireDeps): Promise<Wired> {
@@ -252,6 +273,8 @@ async function connect(deps: WireDeps): Promise<Wired> {
   );
   // W6-tsx (#180): the `facebook.*` group, probed by a read of one account row (it changes nothing). `-104` leaves it native.
   convProbes.push([FACEBOOK_KEYS, "Facebook", "facebook.accounts", { limit: 1 }, null]);
+  // W7-tsx (#181): scraper job commands on `rustsale.db`, probed with a one-row read (`resultsPage`/`planGrid` stay on engine).
+  convProbes.push([SCRAPER_JOB_KEYS, "Scraper jobs", "googleMaps.listJobs", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
@@ -264,7 +287,34 @@ async function connect(deps: WireDeps): Promise<Wired> {
     (await supports(core, "zalo.accounts", {}));
   if (networkNote === null) keys.push(...NETWORK_KEYS);
   else notes.push(`Group members and managed accounts left on the native core: ${networkNote}`);
+  // W7-tsx (#181): administrative catalog lives in a second SQLite file (`administrative-catalog/catalog.db`,
+  // `rul-core-db.md` §15), never ATTACHed to `rustsale.db`. Open a second `DbRef` and probe on its handle;
+  // any open/schema/op failure leaves only `SCRAPER_CATALOG_KEYS` native and releases the handle.
+  let catalogDb: DbRef | null = null;
+  if (typeof core.pool.openDb === "function") {
+    try {
+      catalogDb = await core.pool.openDb(CATALOG_DB_PATH);
+    } catch (e) {
+      notes.push(`Scraper catalog left on the native core: open ${CATALOG_DB_PATH}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  } else {
+    notes.push(`Scraper catalog left on the native core: pool.openDb unavailable`);
+  }
+  if (catalogDb !== null) {
+    const catalogNote = await supportsOn(core.pool, catalogDb.h, "googleMapsMore.countryStatus", { country_code: "VN" });
+    if (catalogNote === null) {
+      keys.push(...SCRAPER_CATALOG_KEYS);
+    } else {
+      notes.push(`Scraper catalog left on the native core: ${catalogNote}`);
+      if (typeof core.pool.closeDb === "function") {
+        await core.pool.closeDb(catalogDb).catch(() => undefined);
+      }
+      catalogDb = null;
+    }
+  }
   const worker = dbWorker(core.pool, core.db.h);
+  const catalogWorker = catalogDb !== null ? dbWorker(core.pool, catalogDb.h) : worker;
+  const staticWorker: CrmWorker = { call: (op, args) => core.pool.call(op, args) };
   const handlers = guarded(
     {
       ...crmHandlers(worker),
@@ -276,6 +326,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
       ...settingsHandlers(worker),
       ...aiHandlers(worker),
       ...facebookHandlers(worker),
+      ...scraperHandlers(worker, catalogWorker, staticWorker),
     },
     keys,
   );

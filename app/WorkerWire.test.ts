@@ -3,17 +3,22 @@ import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
 import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
+import { SCRAPER_ENGINE_FALLBACK, SCRAPER_NATIVE_FALLBACK } from "./stores/scraperWorker";
 import { SETTINGS_NATIVE_FALLBACK } from "./stores/settingsWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   AI_KEYS,
   BATCH_KEYS,
   CAMPAIGN_KEYS,
+  CATALOG_DB_PATH,
   CONV_ACCOUNT_KEYS,
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
   QUICK_KEYS,
+  SCRAPER_CATALOG_KEYS,
+  SCRAPER_JOB_KEYS,
+  SCRAPER_KEYS,
   SETTINGS_KEYS,
   TEMPLATE_KEYS,
   CRM_KEYS,
@@ -30,25 +35,42 @@ import {
 } from "./stores/workerWire";
 import { WorkerError } from "./worker/errors";
 import type { WorkerCore } from "./worker/core";
+import type { DbRef } from "./worker/pool";
 
 type Call = { op: string; args: Record<string, unknown> | undefined };
 
-/** A started worker core whose pool records calls and answers from `reply`. */
-function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined) => unknown = () => true) {
+/** A started worker core whose pool records calls, db opens/closes, and answers from `reply`. */
+function fakeCore(
+  reply: (op: string, args: Record<string, unknown> | undefined) => unknown = () => true,
+  opts: { openDb?: (path: string) => Promise<DbRef> | DbRef } = {},
+) {
   const calls: Call[] = [];
+  const opened: string[] = [];
+  const closed: DbRef[] = [];
+  let nextH = 11;
   const core = {
     pool: {
       call: async (op: string, args?: Record<string, unknown>) => {
         calls.push({ op, args });
         return reply(op, args);
       },
+      openDb: async (path: string) => {
+        opened.push(path);
+        if (opts.openDb !== undefined) return await opts.openDb(path);
+        const h = nextH;
+        nextH += 1;
+        return { h, path };
+      },
+      closeDb: async (db: DbRef) => {
+        closed.push(db);
+      },
     },
     db: { h: 7, path: "rustsale.db" },
   } as unknown as WorkerCore;
-  return { core, calls };
+  return { core, calls, opened, closed };
 }
 
-/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates, campaigns; W5: settings, AI approval; W6: Facebook; then group members and managed accounts). */
+/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates, campaigns; W5: settings, AI approval; W6: Facebook; W7: scraper jobs; then group members/managed accounts and W7 catalog on catalog.db). */
 const W2_ALL = [
   ...CONV_ACCOUNT_KEYS,
   ...CONV_INBOX_KEYS,
@@ -60,7 +82,9 @@ const W2_ALL = [
   ...SETTINGS_KEYS,
   ...AI_KEYS,
   ...FACEBOOK_KEYS,
+  ...SCRAPER_JOB_KEYS,
   ...NETWORK_KEYS,
+  ...SCRAPER_CATALOG_KEYS,
 ];
 
 async function fresh() {
@@ -266,7 +290,9 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...SETTINGS_KEYS,
     ...AI_KEYS,
     ...FACEBOOK_KEYS,
+    ...SCRAPER_JOB_KEYS,
     ...NETWORK_KEYS,
+    ...SCRAPER_CATALOG_KEYS,
   ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
@@ -555,4 +581,103 @@ test("with the ops present the Facebook data commands go to the worker, and the 
     expect(FACEBOOK_KEYS).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
   }
+});
+
+// ---- W7 (#181): scraper data side (jobs on rustsale.db + catalog on administrative-catalog/catalog.db) ----
+
+test("the W7 scraper job probe keeps only the 3 job commands native on -104 or schema error", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_JOB_KEYS).toHaveLength(3);
+  for (const key of SCRAPER_JOB_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_CATALOG_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper jobs left on the native core: googleMaps.listJobs: unsupported op");
+  expect(calls.find((c) => c.op === "googleMaps.listJobs")?.args).toEqual({ h: 7, limit: 1 });
+
+  await fresh();
+  const missingTable = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError("APP_ERROR", "no such table: google_maps_scrape_jobs", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => missingTable.core });
+  for (const key of SCRAPER_JOB_KEYS) expect(wired2.keys).not.toContain(key);
+  expect(wired2.notes.join(" ")).toContain("no such table: google_maps_scrape_jobs");
+});
+
+test("the W7 scraper catalog opens a second DbRef for administrative-catalog/catalog.db and closes it on probe failure", async () => {
+  await fresh();
+  const { core, calls, opened, closed } = fakeCore((op) => {
+    if (op === "googleMapsMore.countryStatus") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_CATALOG_KEYS).toHaveLength(5);
+  expect(opened).toEqual([CATALOG_DB_PATH]);
+  expect(closed).toEqual([{ h: 11, path: CATALOG_DB_PATH }]);
+  for (const key of SCRAPER_CATALOG_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_JOB_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper catalog left on the native core: googleMapsMore.countryStatus: unsupported op");
+  expect(calls.find((c) => c.op === "googleMapsMore.countryStatus")?.args).toEqual({ h: 11, country_code: "VN" });
+
+  await fresh();
+  const openFails = fakeCore(() => true, {
+    openDb: async () => {
+      throw new WorkerError("APP_ERROR", "unable to open database file", true);
+    },
+  });
+  const wired2 = await connectWorker({ start: async () => openFails.core });
+  for (const key of SCRAPER_CATALOG_KEYS) {
+    expect(wired2.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_JOB_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired2.notes.join(" ")).toContain(`open ${CATALOG_DB_PATH}`);
+});
+
+test("W7 routes jobs to rustsale.db (h:7), catalog queries to catalog.db (h:11), static ops with no handle, and keeps all 13 engine/HTTP commands native", async () => {
+  await fresh();
+  const { core, calls, opened } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  expect(opened).toEqual([CATALOG_DB_PATH]);
+  expect(SCRAPER_KEYS).toHaveLength(8);
+  for (const key of SCRAPER_KEYS) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMaps.resultsPage");
+  expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMapsMore.planGrid");
+  for (const key of SCRAPER_NATIVE_FALLBACK) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+
+  const GoogleMaps = routed("GoogleMaps", () => ({}) as never) as unknown as {
+    getJob(id: string): Promise<unknown>;
+  };
+  const GoogleMapsMore = routed("GoogleMapsMore", () => ({}) as never) as unknown as {
+    countryStatus(cc: string): Promise<unknown>;
+    presetProvinces(): Promise<unknown>;
+    countries(): Promise<unknown>;
+  };
+  calls.length = 0;
+  await GoogleMaps.getJob("job-9");
+  await GoogleMapsMore.countryStatus("VN");
+  await GoogleMapsMore.presetProvinces();
+  await GoogleMapsMore.countries();
+  expect(calls).toEqual([
+    { op: "googleMaps.getJob", args: { job_id: "job-9", h: 7 } },
+    { op: "googleMapsMore.countryStatus", args: { country_code: "VN", h: 11 } },
+    { op: "googleMapsMore.presetProvinces", args: {} },
+    { op: "googleMapsMore.countries", args: {} },
+  ]);
 });
