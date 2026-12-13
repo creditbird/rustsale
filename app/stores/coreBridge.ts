@@ -11,6 +11,7 @@ import {
   ConversationNetwork as NativeConversationNetwork,
   Conversations as NativeConversations,
   Deals as NativeDeals,
+  Facebook as NativeFacebook,
   Leads as NativeLeads,
   LeadsMore as NativeLeadsMore,
   Settings as NativeSettings,
@@ -25,6 +26,7 @@ export const ConversationNetwork: typeof NativeConversationNetwork = routed("Con
 export const Leads: typeof NativeLeads = routed("Leads", () => NativeLeads);
 export const LeadsMore: typeof NativeLeadsMore = routed("LeadsMore", () => NativeLeadsMore);
 export const Deals: typeof NativeDeals = routed("Deals", () => NativeDeals);
+export const Facebook: typeof NativeFacebook = routed("Facebook", () => NativeFacebook);
 export const Zalo: typeof NativeZalo = routed("Zalo", () => NativeZalo);
 export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
 export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);

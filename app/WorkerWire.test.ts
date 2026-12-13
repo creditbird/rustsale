@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
+import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
 import { SETTINGS_NATIVE_FALLBACK } from "./stores/settingsWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
@@ -17,6 +18,7 @@ import {
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
+  FACEBOOK_KEYS,
   LEADS_KEYS,
   NETWORK_KEYS,
   SUMMARY_KEYS,
@@ -46,7 +48,7 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates, campaigns; W5: settings, AI approval; then group members and managed accounts). */
+/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates, campaigns; W5: settings, AI approval; W6: Facebook; then group members and managed accounts). */
 const W2_ALL = [
   ...CONV_ACCOUNT_KEYS,
   ...CONV_INBOX_KEYS,
@@ -57,6 +59,7 @@ const W2_ALL = [
   ...CAMPAIGN_KEYS,
   ...SETTINGS_KEYS,
   ...AI_KEYS,
+  ...FACEBOOK_KEYS,
   ...NETWORK_KEYS,
 ];
 
@@ -262,6 +265,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...CAMPAIGN_KEYS,
     ...SETTINGS_KEYS,
     ...AI_KEYS,
+    ...FACEBOOK_KEYS,
     ...NETWORK_KEYS,
   ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
@@ -519,4 +523,36 @@ test("populate and the network campaign jobs stay on the native core even when t
     "Campaigns.populateWhatsappCampaignRecipients", "Campaigns.startWhatsappCampaign",
     "Campaigns.startZaloOutreach", "Campaigns.sendEmailOutreach",
   ]) expect(backendFor(key)).toBe("legacy");
+});
+
+// ---- W6 (#180): Facebook ----
+
+test("the Facebook group has its own probe: a binary without facebook.* keeps only those 12 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "facebook.accounts") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(FACEBOOK_KEYS).toHaveLength(12);
+  for (const key of FACEBOOK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...CONV_ACCOUNT_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Facebook left on the native core");
+  // The probe reads one row: it changes nothing.
+  expect(calls.find((c) => c.op === "facebook.accounts")?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("with the ops present the Facebook data commands go to the worker, and the network commands stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of FACEBOOK_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.keys).toContain("Facebook.pageHealth");
+  for (const key of FACEBOOK_NATIVE_FALLBACK) {
+    expect(FACEBOOK_KEYS).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
 });
