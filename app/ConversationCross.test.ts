@@ -148,6 +148,8 @@ function workerOps(): Record<string, (args: Record<string, unknown>) => unknown>
   return {
     "leads.owners": () => [],
     "conversations.inboxPage": (a) => ROWS.slice(Number(a.offset ?? 0), Number(a.offset ?? 0) + Number(a.limit ?? 250)),
+    // #221 B2: the first rows of the default list (newest first, from the oracle, not from `inboxPage.ts`) and its size.
+    "conversations.inboxTop": (a) => ({ items: oracleInbox({}).slice(0, Number(a.limit)), total: ROWS.length }),
     "conversations.directChatAccounts": () => ACCOUNTS,
     "conversationActions.linkIdentity": (a) => {
       if (a.identityId === 0) throw new DomainError("identity 0 not found");
@@ -241,6 +243,7 @@ test("the inbox is the same for every filter and sort, page by page, on the work
     ["search in title and preview", { search: " ĐƠN HÀNG " }],
     ["empty search is no filter", { search: "   " }],
   ];
+  const DEFAULT_LABELS = ["default (recent)", "empty search is no filter"]; // both are the default query to `isDefaultInboxQuery`
   for (const [label, query] of queries) {
     const expected = oracleInbox(query).map((r) => r.key);
     for (const mode of ["legacy", "wired", "parity"] as const) {
@@ -250,6 +253,11 @@ test("the inbox is the same for every filter and sort, page by page, on the work
       expect({ label, mode, total: walk.total }).toEqual({ label, mode, total: expected.length });
       expect({ label, mode, keys: walk.keys }).toEqual({ label, mode, keys: expected });
       expect(new Set(walk.keys).size).toBe(walk.keys.length);
+      // #221 B2: only the default query (a blank search is none) asks `inboxTop`, once; every later page and every other query reads slices.
+      if (mode !== "legacy") {
+        const tops = got.workerOps.filter((op) => op === "conversations.inboxTop").length;
+        expect({ label, mode, tops }).toEqual({ label, mode, tops: DEFAULT_LABELS.includes(label) ? 1 : 0 });
+      }
     }
   }
 });
