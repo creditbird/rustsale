@@ -86,6 +86,8 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   await app.press("id:import-pick");
   await app.waitFor("id:import-estimate");
   expect(has(app, "khoảng 2 dòng")).toBe(true);
+  // The picked name is shown until the run: `LeadImportDialog` calls `dropFile()` after it, which resets the label.
+  expect(has(app, "Khách tháng 12 ../x.csv")).toBe(true);
 
   await app.press("id:import-run");
   await app.waitFor("id:import-summary");
@@ -97,7 +99,6 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   expect(sent.file_path.startsWith(`${await importDataDir()}/import-spool/`)).toBe(true);
   expect(SPOOL_FILE.test(sent.file_path)).toBe(true);
   expect(sent.file_path.includes("Khách")).toBe(false);
-  expect(has(app, "Khách tháng 12 ../x.csv")).toBe(true);
   // The copy was written on the fake disk (not the real one) and removed with `unlink`.
   expect(systemOf(app).writes.some((w) => w.path === sent.file_path)).toBe(true);
   await expectDeleted(app, sent.file_path);

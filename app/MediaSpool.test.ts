@@ -127,9 +127,9 @@ async function failureOf(run: Promise<unknown>): Promise<{ code: string; message
 
 // ---- names and paths ----
 
-test("the incoming copies live in attachments-spool/incoming; the real spool name is plural", () => {
+test("the incoming copies live in attachment-spool (singular, flat); the stager folder is attachments-spool (plural)", () => {
   expect(SPOOL).toBe("/data/rustsale/attachments-spool");
-  expect(INCOMING).toBe(`${SPOOL}/incoming`);
+  expect(INCOMING).toBe("/data/rustsale/attachment-spool");
   expect(QR).toBe("/data/rustsale/qr-spool");
 });
 

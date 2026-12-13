@@ -73,13 +73,14 @@
     "application": true,
     "fs": {
       "read": [
+        "${dataDir}/attachment-spool",
         "${dataDir}/attachments-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool",
         "${dataDir}/qr-spool"
       ],
       "write": [
-        "${dataDir}/attachments-spool",
+        "${dataDir}/attachment-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool"
       ]

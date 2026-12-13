@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/qr-spool"]);
-    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
   });
 
   test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
@@ -145,16 +145,25 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/qr-spool"))).toBe(true);
   });
 
-  test("(c3a) the attachment spool is writable (#184 media spool) and the QR spool is readable, both exactly", () => {
+  test("(c3x) fs.write gains the stored-media spool attachments-spool (plural), which the app only reads", () => {
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/attachments-spool");
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
+  });
+
+  test("(c3a) attachment-spool is read+write, attachments-spool and qr-spool are read-only, all exactly (#184)", () => {
     const ok = real();
-    expect(ok.capabilities.fs.write).toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/attachments-spool");
     expect(ok.capabilities.fs.read).toContain("${dataDir}/qr-spool");
     expect(problemsOf(ok)).toEqual([]);
     const m = real();
-    m.capabilities.fs.write.push("${dataDir}/attachments-spool/incoming");  // a narrower path is not on the fixed list either
+    m.capabilities.fs.write.push("${dataDir}/attachment-spool/incoming");  // a sub folder is not on the fixed list either
     m.capabilities.fs.read.push("${dataDir}/qr-spool-2");
     const problems = problemsOf(m);
-    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool/incoming"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/attachment-spool/incoming"))).toBe(true);
     expect(problems.some((x) => x.includes("`fs.read` grants ${dataDir}/qr-spool-2"))).toBe(true);
   });
 

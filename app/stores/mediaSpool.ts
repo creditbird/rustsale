@@ -6,14 +6,16 @@
  * built `data:` URLs inside `native/`. When `native/` goes away the shell does the file work and the engine
  * (`rustsale-engine`, request line capped at 512 KiB) only ever sees PATHS:
  *
- *   - pick / paste: the bytes are written to `<dataDir>/attachments-spool/incoming/<uuid>.<ext>`, then the engine op
+ *   - pick / paste: the bytes are written to `<dataDir>/attachment-spool/<uuid>.<ext>` (singular, flat; the folder the
+ *     engine's `media_spool` validates and sweeps for orphans at start), then the engine op
  *     `conversationNetwork.stageAttachmentPaths { conversationId, paths }` copies them into its own staging
- *     (`stager.root()` is `<dataDir>/attachments-spool`, `crates/rustsale-core/src/lib.rs`), and the incoming copy is
- *     removed whether the op worked or not;
+ *     (`stager.root()` is `<dataDir>/attachments-spool`, plural, `crates/rustsale-core/src/lib.rs`) and unlinks them
+ *     itself (RAII guard); the shell also removes its copy whether the op worked or not;
  *   - show: `downloadAttachment` / `stagedAttachmentInfo` answer a `localPath`; this file checks it is strictly inside
- *     `<dataDir>/attachments-spool` (no symlink, regular file), reads the bytes with `fs/promises` and builds the
+ *     `<dataDir>/attachments-spool` (read-only grant; no symlink, regular file), reads the bytes with `fs/promises` and builds the
  *     `data:<mime>;base64,...` URL here;
- *   - QR: the engine writes the PNG under `<dataDir>/qr-spool` and answers its path; this file reads it back.
+ *   - QR: `whatsappQrPngPath { qrRaw }` makes the engine write the PNG under `<dataDir>/qr-spool` and answer
+ *     `{ qrPath }`; this file reads it back (read-only grant).
  *
  * Limits: NSH 0.8 `writeFile` takes at most 8 MiB and cannot append, so a picked file or pasted image over 8 MiB is
  * refused with a sentence (the old native path took 50 MiB / 10 MiB). An image shown inline is capped at 15 MiB, as
@@ -29,8 +31,8 @@ import { isAbsolute, join, normalize } from "path";
 import { engineClient } from "./engine";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
-/** Source copies written by the shell, inside the engine's own spool folder. */
-export const INCOMING_DIRNAME = "incoming";
+/** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
+export const INCOMING_DIRNAME = "attachment-spool";
 /** The folder the engine writes QR PNGs into. The shell only reads it. */
 export const QR_SPOOL_DIRNAME = "qr-spool";
 
@@ -76,7 +78,7 @@ export interface MediaDeps {
   pickFiles(request: PickFilesRequest): Promise<PickedFileLike[]>;
   /** The clipboard's image as a URL (`data:` or an NSH URL), or `null` when it holds none. */
   readClipboardImage(): Promise<{ url: string } | null>;
-  /** The bytes behind a non-`data:` URL (`fetch(url)`). */
+  /** The bytes behind a non-`data:` URL. The real one refuses (no `fetch(` in app code); tests inject their own. */
   fetchBytes(url: string): Promise<Uint8Array>;
   fs: MediaFs;
   uuid(): string;
@@ -91,7 +93,11 @@ export function realMediaDeps(): MediaDeps {
       const image = await Clipboard.readImage();
       return image === null ? null : { url: image.url };
     },
-    fetchBytes: async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer()),
+    // No `fetch(` in app code (the engine does every request; `check-capabilities` bans it). A clipboard image that is
+    // not a `data:` URL is refused with a sentence until there is a way to read its bytes without a network call.
+    fetchBytes: async () => {
+      throw new GapError("invalid_request", "Ảnh trong bộ nhớ tạm không đọc được.");
+    },
     fs: {
       async lstat(path) {
         const raw = (await fsPromises.lstat(path)) as unknown as Record<string, unknown>;
@@ -112,9 +118,9 @@ export function realMediaDeps(): MediaDeps {
   };
 }
 
-/** `<dataDir>/attachments-spool/incoming`. */
+/** `<dataDir>/attachment-spool` (singular). */
 export function incomingDir(dataDir: string): string {
-  return join(spoolDir(dataDir), INCOMING_DIRNAME);
+  return join(dataDir, INCOMING_DIRNAME);
 }
 
 /** `<dataDir>/qr-spool`. */
@@ -250,14 +256,14 @@ export async function stageClipboardImageFromSystem(conversationId: number, data
 }
 
 /** Removes a staged attachment (the engine deletes its copy and record). */
-export function discardStagedAttachment(stagedAttachmentId: string, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
-  if (typeof stagedAttachmentId !== "string" || stagedAttachmentId.trim() === "") return Promise.reject(new GapError("invalid_request", "staged attachment id must not be empty"));
+export async function discardStagedAttachment(stagedAttachmentId: string, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+  if (typeof stagedAttachmentId !== "string" || stagedAttachmentId.trim() === "") throw new GapError("invalid_request", "staged attachment id must not be empty");
   return deps.engine.call("conversationNetwork.discardStagedAttachment", { stagedAttachmentId });
 }
 
 /** Downloads an attachment into the spool and resolves its record (with `localPath`). */
-export function downloadAttachment(attachmentId: number, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
-  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) return Promise.reject(new GapError("invalid_request", "attachment id must be a positive integer"));
+export async function downloadAttachment(attachmentId: number, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) throw new GapError("invalid_request", "attachment id must be a positive integer");
   return deps.engine.call("conversationNetwork.downloadAttachment", { attachmentId });
 }
 
