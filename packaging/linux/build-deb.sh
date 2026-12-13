@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds rustsale-v4_<version>_amd64.deb from an `nsh package --target linux` output directory.
+# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb from an `nsh package --target linux` output directory.
 # Usage: build-deb.sh <nsh-output-dir> <out-dir>
 # Uses dpkg-deb when present, otherwise assembles the archive with ar and tar (no Debian host needed).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 SRC="${1:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
 OUT="${2:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
-VERSION="${PKG_VERSION:-$(app_version)}"
+VERSION="${PKG_VERSION:-$(deb_version)}"
 MAINTAINER="${MAINTAINER:-RustSale Packagers <packaging@rustsale.invalid>}"
 ARCH=amd64
 

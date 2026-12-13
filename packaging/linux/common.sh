@@ -23,6 +23,18 @@ app_version() {
   sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO/app/nsh.json" | head -n1
 }
 
+# The Linux package revision, from packaging/linux/PKGBUILD (single source of truth for Arch pkgrel and Debian revision).
+pkg_release() {
+  local rel
+  rel="${PKG_RELEASE:-$(sed -n 's/^pkgrel=\([0-9][0-9]*\).*/\1/p' "$HERE/PKGBUILD" | head -n1)}"
+  printf '%s\n' "${rel:-1}"
+}
+
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-3) shared by .deb and Arch packages.
+deb_version() {
+  printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
+}
+
 # The runner binary inside the nsh output directory: the one ELF file named like the app.
 find_runner() {
   local dir="$1" f
