@@ -2,11 +2,14 @@
  * RS-V4 #182 (P2-8), option A (decided 12/12/2026): the app starts `rustsale-engine` as ONE child process and talks
  * NDJSON over stdio (docs/v4/WORKER_PROTOCOL.md framing). This file is only the **lifecycle**:
  *
- * - start, and readiness = first `ping` -> `pong`;
- * - health ping every `pingIntervalMs`; no `pong` within `pingTimeoutMs` -> the process is killed and restarted;
- * - restart with backoff, at most `maxRestarts` in a row without a healthy run, then `dead` (a missing or
- *   unrunnable file is dead at once: retrying cannot help);
- * - clean stop: close stdin (the engine exits 0 on EOF), then kill after `shutdownGraceMs`.
+ * - start, and readiness = first `ping` -> `pong` within `startupTimeoutMs` (default 30 s, so opening SQLite /
+ *   migrations / sessions does not trip the shorter runtime ping timeout);
+ * - health ping after `pingIntervalMs` of stdout silence; any stdout line proves liveness and resets the quiet timer;
+ *   if no `pong` or stdout arrives within `pingTimeoutMs` -> the process is killed and restarted;
+ * - restart with backoff, at most `maxRestarts` in a row without a healthy run, then `dead` (a missing/unrunnable
+ *   file or a fatal exit code such as 75 for `engine.lock` contention is `dead` at once: retrying cannot help);
+ * - clean stop: state becomes `stopping`, close stdin (the engine exits 0 on EOF), kill after `shutdownGraceMs`,
+ *   hard-cap at `2 * shutdownGraceMs` so `stop()` never hangs; `start()` during `stopping` launches once stopped.
  *
  * NOT here (Toro's transport): op dispatch, event lines, back-pressure. The boundary is `send(line)` to write one
  * line and `onLine(line)` for every line that is not the supervisor's own ping reply. Supervisor ids are the
@@ -20,12 +23,13 @@ import { EngineError, engineSpawnMessage, resolveEngineCommand } from "./locate"
 
 export type EngineSpawn = (command: string, args: string[]) => ChildLike;
 
-export type EngineState = "stopped" | "starting" | "running" | "backoff" | "dead";
+export type EngineState = "stopped" | "starting" | "running" | "backoff" | "stopping" | "dead";
 
 export type EngineEvent =
   | { type: "start"; pid: number; generation: number }
   | { type: "ready"; pid: number; ms: number }
   | { type: "stall"; pid: number }
+  | { type: "ping-write-error"; pid: number; error: string }
   | { type: "exit"; code: number | null; signal: string | null; expected: boolean }
   | { type: "restart"; attempt: number; delayMs: number }
   | { type: "dead"; reason: string }
@@ -44,19 +48,23 @@ export const realTimers: Timers = {
 };
 
 export interface EngineSupervisorOptions {
-  /** The app data dir (`process.dataDir`). Passed as `--data-dir`. Must be absolute. */
+  /** The app data dir (`process.dataDir`). Passed as `--data-dir`. Must be absolute and free of control chars. */
   dataDir: string;
   /** Absolute path of an engine (tests, dev builds); default is the packaged one. */
   command?: string;
   platform?: string;
   spawn?: EngineSpawn;
+  /** Longest wait for the first `pong` after spawn. Default 30 s. */
+  startupTimeoutMs?: number;
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   /** Restarts in a row without a healthy run before the engine is `dead`. */
   maxRestarts?: number;
   /** Delay before restart n (1-based); the last value repeats. */
   backoffMs?: number[];
-  /** A process that answered pings this long is healthy: the restart count is forgiven. */
+  /** Exit codes that transition immediately to `dead` without restarting (default `[75]`, `engine.lock` busy). */
+  fatalExitCodes?: number[];
+  /** A process that stays alive this long is healthy: the restart count is forgiven. */
   healthyMs?: number;
   shutdownGraceMs?: number;
   /** Every stdout line that is not the reply to a supervisor ping. */
@@ -65,24 +73,31 @@ export interface EngineSupervisorOptions {
   timers?: Timers;
 }
 
+export const ENGINE_LOCK_EXIT_CODE = 75;
+
 const DEFAULTS = {
+  startupTimeoutMs: 30_000,
   pingIntervalMs: 10_000,
   pingTimeoutMs: 3_000,
   maxRestarts: 5,
   backoffMs: [200, 1_000, 5_000],
+  fatalExitCodes: [ENGINE_LOCK_EXIT_CODE],
   healthyMs: 60_000,
   shutdownGraceMs: 2_000,
 };
 
 const DEFAULT_PLATFORM = "linux";
+const MAX_OUTSTANDING_PINGS = 64;
 
 export class EngineSupervisor {
   private readonly o: {
     dataDir: string;
+    startupTimeoutMs: number;
     pingIntervalMs: number;
     pingTimeoutMs: number;
     maxRestarts: number;
     backoffMs: number[];
+    fatalExitCodes: number[];
     healthyMs: number;
     shutdownGraceMs: number;
   };
@@ -99,25 +114,35 @@ export class EngineSupervisor {
   private firstPongSeen = false;
   private pingSeq = 0;
   private pendingPing: string | null = null;
+  private outstandingPings = new Set<string>();
   private pingTimer: unknown = null;
   private timeoutTimer: unknown = null;
   private restartTimer: unknown = null;
   private stopTimer: unknown = null;
+  private hardStopTimer: unknown = null;
   private stopping = false;
-  private stopWaiters: (() => void)[] = [];
+  private restartAfterStop = false;
+  private stopPromise: Promise<void> | null = null;
+  private stopResolve: (() => void) | null = null;
   private deadReason: string | null = null;
 
   constructor(opts: EngineSupervisorOptions) {
+    if (/[\x00-\x1f\x7f]/u.test(opts.dataDir)) {
+      throw new EngineError("SPAWN_FAILED", "dataDir must not contain control characters", false);
+    }
+    // Note: Windows UNC paths (`\\server\share`) are not supported yet; revisit when Windows packaging lands.
     if (!opts.dataDir.startsWith("/") && !/^[A-Za-z]:[\\/]/u.test(opts.dataDir)) {
       throw new EngineError("SPAWN_FAILED", `dataDir must be absolute, got "${opts.dataDir}"`, false);
     }
     this.opts = opts;
     this.o = {
       dataDir: opts.dataDir,
+      startupTimeoutMs: opts.startupTimeoutMs ?? DEFAULTS.startupTimeoutMs,
       pingIntervalMs: opts.pingIntervalMs ?? DEFAULTS.pingIntervalMs,
       pingTimeoutMs: opts.pingTimeoutMs ?? DEFAULTS.pingTimeoutMs,
       maxRestarts: opts.maxRestarts ?? DEFAULTS.maxRestarts,
       backoffMs: opts.backoffMs && opts.backoffMs.length > 0 ? opts.backoffMs : DEFAULTS.backoffMs,
+      fatalExitCodes: opts.fatalExitCodes ?? DEFAULTS.fatalExitCodes,
       healthyMs: opts.healthyMs ?? DEFAULTS.healthyMs,
       shutdownGraceMs: opts.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs,
     };
@@ -141,10 +166,18 @@ export class EngineSupervisor {
     return this.restartTotal;
   }
 
-  /** Starts the engine. Idempotent while it runs. A dead or stopped supervisor can be started again. */
+  /**
+   * Starts the engine. Idempotent while starting/running/backoff. If called while `stopping`, queues a relaunch
+   * as soon as the current process finishes stopping. A dead or stopped supervisor can be started again.
+   */
   start(): void {
     if (this.st === "starting" || this.st === "running" || this.st === "backoff") return;
+    if (this.st === "stopping") {
+      this.restartAfterStop = true;
+      return;
+    }
     this.stopping = false;
+    this.restartAfterStop = false;
     this.failures = 0;
     this.deadReason = null;
     this.launch();
@@ -152,42 +185,72 @@ export class EngineSupervisor {
 
   /** Writes one NDJSON line (without the newline) to the engine. Throws `EngineError` when it is not running. */
   send(line: string): void {
-    if (this.st !== "running" || this.child === null) {
-      throw new EngineError(this.st === "dead" ? "ENGINE_DEAD" : "ENGINE_NOT_RUNNING", this.deadReason ?? `engine is ${this.st}`, false);
+    if (this.st !== "running" || this.child === null || this.stopping) {
+      const code =
+        this.st === "dead"
+          ? "ENGINE_DEAD"
+          : this.st === "stopping" || this.st === "stopped"
+            ? "ENGINE_STOPPED"
+            : "ENGINE_NOT_RUNNING";
+      throw new EngineError(code, this.deadReason ?? `engine is ${this.st}`, false);
     }
     this.child.write(line + "\n");
   }
 
-  /** Closes stdin, waits `shutdownGraceMs` for exit 0, then kills. Resolves once the process is gone. */
+  /**
+   * Closes stdin, waits `shutdownGraceMs` for exit 0, kills, and hard-caps at `2 * shutdownGraceMs`.
+   * Resolves once the process is gone (or the hard cap expires). Concurrent calls share the same Promise.
+   */
   stop(): Promise<void> {
     if (this.st === "stopped" || this.st === "dead") {
+      this.restartAfterStop = false;
       this.clearAll();
       return Promise.resolve();
     }
+    if (this.st === "stopping") {
+      this.restartAfterStop = false;
+      return this.stopPromise ?? Promise.resolve();
+    }
     this.stopping = true;
+    this.restartAfterStop = false;
+    this.st = "stopping";
     this.clearAll();
     const child = this.child;
     if (child === null) {
-      this.st = "stopped";
-      this.emit({ type: "stopped", clean: true });
+      this.finishStop(true);
       return Promise.resolve();
     }
-    return new Promise<void>((resolve) => {
-      this.stopWaiters.push(resolve);
-      try {
-        child.end();
-      } catch {
-        /* already closed */
-      }
+    const p = new Promise<void>((resolve) => {
+      this.stopResolve = resolve;
+    });
+    this.stopPromise = p;
+    try {
+      child.end();
+    } catch {
+      /* already closed */
+    }
+    // child.end() may have triggered onExit() synchronously (e.g. fake child in tests).
+    if (this.child === child) {
       this.stopTimer = this.timers.set(() => {
         this.stopTimer = null;
+        if (this.child !== child) return;
         try {
           child.kill();
         } catch {
           /* already gone */
         }
       }, this.o.shutdownGraceMs);
-    });
+      this.hardStopTimer = this.timers.set(() => {
+        this.hardStopTimer = null;
+        if (this.child !== child) return;
+        this.child = null;
+        this.outstandingPings.clear();
+        this.pendingPing = null;
+        this.clearAll();
+        this.finishStop(false);
+      }, this.o.shutdownGraceMs * 2);
+    }
+    return p;
   }
 
   // ---- internals ----
@@ -204,6 +267,7 @@ export class EngineSupervisor {
     this.st = "starting";
     this.firstPongSeen = false;
     this.pendingPing = null;
+    this.outstandingPings.clear();
     let child: ChildLike;
     try {
       child = this.spawnFn(this.command, ["--data-dir", this.o.dataDir]);
@@ -218,45 +282,81 @@ export class EngineSupervisor {
     this.emit({ type: "start", pid: child.pid, generation: this.gen });
     child.on("stdout", ((line: string) => this.onLine(child, line)) as (p: never) => void);
     child.on("exit", ((info: ChildExit) => this.onExit(child, info)) as (p: never) => void);
-    this.sendPing();
+    this.sendPing(this.o.startupTimeoutMs);
   }
 
-  private sendPing(): void {
+  private scheduleNextPing(): void {
+    if (this.pingTimer !== null) {
+      this.timers.clear(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.stopping || this.st === "stopping" || this.child === null) return;
+    this.pingTimer = this.timers.set(() => {
+      this.pingTimer = null;
+      this.sendPing(this.o.pingTimeoutMs);
+    }, this.o.pingIntervalMs);
+  }
+
+  private sendPing(timeoutMs: number): void {
     const child = this.child;
-    if (child === null || this.stopping) return;
+    if (child === null || this.stopping || this.st === "stopping") return;
     const id = `sup-${++this.pingSeq}`;
+    if (this.outstandingPings.size >= MAX_OUTSTANDING_PINGS) {
+      const oldest = this.outstandingPings.values().next().value;
+      if (oldest !== undefined) this.outstandingPings.delete(oldest);
+    }
+    this.outstandingPings.add(id);
     this.pendingPing = id;
+    if (this.timeoutTimer !== null) {
+      this.timers.clear(this.timeoutTimer);
+      this.timeoutTimer = null;
+    }
     try {
       child.write(JSON.stringify({ id, op: "ping" }) + "\n");
-    } catch {
-      /* a full or closed stdin shows up as a missing pong */
+    } catch (err) {
+      /* a full or closed stdin shows up as a missing pong; emit an event so callers can tell back-pressure from a hang */
+      this.emit({ type: "ping-write-error", pid: child.pid, error: String(err) });
     }
+    if (this.child !== child || this.pendingPing !== id || this.stopping) return;
     this.timeoutTimer = this.timers.set(() => {
       this.timeoutTimer = null;
-      if (this.pendingPing !== id || this.child !== child) return;
+      if (this.pendingPing !== id || this.child !== child || this.stopping) return;
       this.emit({ type: "stall", pid: child.pid });
       try {
         child.kill();
       } catch {
         /* the exit handler still runs */
       }
-    }, this.o.pingTimeoutMs);
+    }, timeoutMs);
   }
 
   private onLine(child: ChildLike, line: string): void {
     if (child !== this.child) return;
-    if (this.pendingPing !== null && line.includes(`"${this.pendingPing}"`)) {
-      let ok = false;
+    if (this.outstandingPings.size > 0 && line.includes('"sup-')) {
+      let pongId: string | null = null;
       try {
         const v = JSON.parse(line) as { id?: unknown; ok?: unknown };
-        ok = v.id === this.pendingPing && v.ok === "pong";
+        if (typeof v.id === "string" && this.outstandingPings.has(v.id) && v.ok === "pong") {
+          pongId = v.id;
+        }
       } catch {
-        ok = false;
+        pongId = null;
       }
-      if (ok) {
-        this.onPong(child);
+      if (pongId !== null) {
+        this.outstandingPings.delete(pongId);
+        this.onPong(child, pongId);
         return;
       }
+    }
+    // Any stdout line from a running engine proves liveness: cancel any pending stall timer and reset the quiet timer.
+    if (this.firstPongSeen && !this.stopping && this.st !== "stopping") {
+      if (this.timeoutTimer !== null) {
+        this.timers.clear(this.timeoutTimer);
+        this.timeoutTimer = null;
+      }
+      this.pendingPing = null;
+      if (this.timers.now() - this.startedAt >= this.o.healthyMs) this.failures = 0;
+      this.scheduleNextPing();
     }
     try {
       this.opts.onLine?.(line);
@@ -265,11 +365,14 @@ export class EngineSupervisor {
     }
   }
 
-  private onPong(child: ChildLike): void {
-    this.pendingPing = null;
-    if (this.timeoutTimer !== null) {
-      this.timers.clear(this.timeoutTimer);
-      this.timeoutTimer = null;
+  private onPong(child: ChildLike, id: string): void {
+    if (this.stopping || this.st === "stopping" || this.child !== child) return;
+    if (this.pendingPing === id) {
+      this.pendingPing = null;
+      if (this.timeoutTimer !== null) {
+        this.timers.clear(this.timeoutTimer);
+        this.timeoutTimer = null;
+      }
     }
     const t = this.timers.now();
     if (!this.firstPongSeen) {
@@ -278,29 +381,43 @@ export class EngineSupervisor {
       this.emit({ type: "ready", pid: child.pid, ms: t - this.startedAt });
     }
     if (t - this.startedAt >= this.o.healthyMs) this.failures = 0;
-    if (this.stopping) return;
-    this.pingTimer = this.timers.set(() => {
-      this.pingTimer = null;
-      this.sendPing();
-    }, this.o.pingIntervalMs);
+    this.scheduleNextPing();
   }
 
   private onExit(child: ChildLike, info: ChildExit): void {
     if (child !== this.child) return;
     this.child = null;
+    this.pendingPing = null;
+    this.outstandingPings.clear();
     this.clearAll();
     const expected = this.stopping;
     this.emit({ type: "exit", code: info.code, signal: info.signal, expected });
     if (expected) {
-      this.st = "stopped";
-      const clean = info.code === 0;
-      this.emit({ type: "stopped", clean });
-      const waiters = this.stopWaiters;
-      this.stopWaiters = [];
-      for (const w of waiters) w();
+      this.finishStop(info.code === 0);
       return;
     }
-    this.failure(`engine exited (code ${String(info.code)}, signal ${String(info.signal)})`, false);
+    const fatal = info.code !== null && this.o.fatalExitCodes.includes(info.code);
+    const reason = fatal
+      ? `engine exited with fatal code ${String(info.code)} (e.g. data dir lock held by another instance)`
+      : `engine exited (code ${String(info.code)}, signal ${String(info.signal)})`;
+    this.failure(reason, fatal);
+  }
+
+  private finishStop(clean: boolean): void {
+    const wantRestart = this.restartAfterStop;
+    this.restartAfterStop = false;
+    this.stopping = false;
+    this.st = "stopped";
+    this.emit({ type: "stopped", clean });
+    const resolve = this.stopResolve;
+    this.stopResolve = null;
+    this.stopPromise = null;
+    resolve?.();
+    if (wantRestart && this.st === "stopped") {
+      this.failures = 0;
+      this.deadReason = null;
+      this.launch();
+    }
   }
 
   /** One failed run or failed start: back off and restart, or give up. */
@@ -324,7 +441,7 @@ export class EngineSupervisor {
   }
 
   private clearAll(): void {
-    for (const k of ["pingTimer", "timeoutTimer", "restartTimer", "stopTimer"] as const) {
+    for (const k of ["pingTimer", "timeoutTimer", "restartTimer", "stopTimer", "hardStopTimer"] as const) {
       const h = this[k];
       if (h !== null) {
         this.timers.clear(h);

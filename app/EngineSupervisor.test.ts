@@ -37,24 +37,28 @@ class FakeChild implements ChildLike {
   readonly written: string[] = [];
   ended = false;
   killed = false;
+  killCount = 0;
+  throwOnPingWrite: Error | null = null;
   private h = new Map<string, ((p: never) => void)[]>();
   constructor(
     readonly pid: number,
-    readonly mode: "ok" | "mute" | "eof-exits",
+    readonly mode: "ok" | "mute" | "eof-exits" | "manual-stop" | "zombie" | "manual-pong",
   ) {}
   write(data: string): void {
     this.written.push(data);
-    if (this.mode === "mute") return;
+    if (this.throwOnPingWrite !== null && data.includes('"ping"')) throw this.throwOnPingWrite;
+    if (this.mode === "mute" || this.mode === "manual-pong") return;
     const m = /"id":"(sup-\d+)"/u.exec(data);
     if (m !== null && data.includes('"ping"')) this.out(`{"id":"${m[1]}","ok":"pong"}`);
   }
   end(): void {
     this.ended = true;
-    if (this.mode !== "mute") this.exit({ code: 0, signal: null });
+    if (this.mode === "ok" || this.mode === "eof-exits") this.exit({ code: 0, signal: null });
   }
   kill(): void {
     this.killed = true;
-    this.exit({ code: null, signal: "SIGTERM" });
+    this.killCount++;
+    if (this.mode !== "zombie") this.exit({ code: null, signal: "SIGTERM" });
   }
   on(event: string, handler: (payload: never) => void): unknown {
     const l = this.h.get(event) ?? [];
@@ -70,7 +74,9 @@ class FakeChild implements ChildLike {
   }
 }
 
-function rig(modes: ("ok" | "mute" | "eof-exits" | "throw-enoent" | "throw-other")[], extra: Record<string, number> = {}) {
+type FakeMode = "ok" | "mute" | "eof-exits" | "manual-stop" | "zombie" | "manual-pong" | "throw-enoent" | "throw-other";
+
+function rig(modes: FakeMode[], extra: Record<string, unknown> = {}) {
   const clock = new Clock();
   const events: EngineEvent[] = [];
   const lines: string[] = [];
@@ -84,6 +90,7 @@ function rig(modes: ("ok" | "mute" | "eof-exits" | "throw-enoent" | "throw-other
     onEvent: (e) => events.push(e),
     onLine: (l) => lines.push(l),
     backoffMs: [100, 200],
+    startupTimeoutMs: 300,
     pingIntervalMs: 1000,
     pingTimeoutMs: 300,
     maxRestarts: 2,
@@ -265,12 +272,148 @@ test("command resolution: packaged path on linux, absolute only, never PATH", ()
   expect(mac).toBe("SPAWN_FAILED");
 });
 
-test("dataDir must be absolute", () => {
-  let code = "";
-  try {
-    new EngineSupervisor({ dataDir: "rel/dir", command: "/x/y" });
-  } catch (err) {
-    code = (err as EngineError).code;
+test("dataDir must be absolute and free of control characters", () => {
+  for (const bad of ["rel/dir", "/data/rs\0evil", "/data/rs\n--flag", "/data/rs\r", "/data/rs\x1b"]) {
+    let code = "";
+    try {
+      new EngineSupervisor({ dataDir: bad, command: "/x/y" });
+    } catch (err) {
+      code = (err as EngineError).code;
+    }
+    expect(code).toBe("SPAWN_FAILED");
   }
-  expect(code).toBe("SPAWN_FAILED");
+});
+
+test("B1: stop() then start() without await relaunches once the old process exits", async () => {
+  const r = rig(["manual-stop", "ok"]);
+  r.sup.start();
+  expect(r.sup.state).toBe("running");
+  const stopDone = r.sup.stop();
+  expect(r.sup.state).toBe("stopping");
+  // send() while stopping throws ENGINE_STOPPED and does not write to closed stdin.
+  const beforeWrites = r.children[0]?.written.length ?? 0;
+  let sendCode = "";
+  try {
+    r.sup.send('{"id":1,"op":"x"}');
+  } catch (err) {
+    sendCode = (err as EngineError).code;
+  }
+  expect(sendCode).toBe("ENGINE_STOPPED");
+  expect(r.children[0]?.written.length).toBe(beforeWrites);
+  // start() during stopping queues a relaunch rather than being swallowed.
+  r.sup.start();
+  expect(r.sup.state).toBe("stopping");
+  expect(r.spawned.length).toBe(1);
+  r.children[0]?.exit({ code: 0, signal: null });
+  await stopDone;
+  expect(r.spawned.length).toBe(2);
+  expect(r.sup.state).toBe("running");
+});
+
+test("B1: stop(); start(); stop() cancels the queued relaunch", async () => {
+  const r = rig(["manual-stop", "ok"]);
+  r.sup.start();
+  const p1 = r.sup.stop();
+  r.sup.start();
+  const p2 = r.sup.stop();
+  expect(p1).toBe(p2);
+  r.children[0]?.exit({ code: 0, signal: null });
+  await p1;
+  expect(r.spawned.length).toBe(1);
+  expect(r.sup.state).toBe("stopped");
+});
+
+test("B2: startupTimeoutMs allows slow first pong longer than pingTimeoutMs", () => {
+  const r = rig(["manual-pong"], { startupTimeoutMs: 5000, pingTimeoutMs: 300 });
+  r.sup.start();
+  expect(r.sup.state).toBe("starting");
+  r.clock.advance(2000); // well past pingTimeoutMs (300 ms), within startupTimeoutMs (5000 ms)
+  expect(r.children[0]?.killed).toBe(false);
+  expect(r.events.some((e) => e.type === "stall")).toBe(false);
+  r.children[0]?.out('{"id":"sup-1","ok":"pong"}');
+  expect(r.sup.state).toBe("running");
+  expect(r.events.some((e) => e.type === "ready")).toBe(true);
+});
+
+test("B2: slow op (5 s) does not stall when engine answers ping independently or emits stdout", () => {
+  const r = rig(["ok"], { pingIntervalMs: 1000, pingTimeoutMs: 300 });
+  r.sup.start();
+  r.sup.send('{"id":7,"op":"slow.op"}');
+  // 5 s pass while op 7 is running; independent pings answer on time -> no stall.
+  r.clock.advance(5000);
+  r.children[0]?.out('{"id":7,"ok":{"done":true}}');
+  expect(r.events.some((e) => e.type === "stall")).toBe(false);
+  expect(r.sup.state).toBe("running");
+  expect(r.lines.at(-1)).toBe('{"id":7,"ok":{"done":true}}');
+});
+
+test("B2: stdout activity clears pending stall timer and absorbs late pong", () => {
+  const r = rig(["manual-pong"], { startupTimeoutMs: 1000, pingIntervalMs: 1000, pingTimeoutMs: 300 });
+  r.sup.start();
+  r.children[0]?.out('{"id":"sup-1","ok":"pong"}');
+  expect(r.sup.state).toBe("running");
+  // Quiet for 1000 ms -> ping sup-2 sent.
+  r.clock.advance(1000);
+  // Before pingTimeoutMs (300 ms), an event arrives -> cancels stall timer and resets quiet timer.
+  r.clock.advance(200);
+  r.children[0]?.out('{"event":"lead-import-progress","data":{"processed_rows":10}}');
+  r.clock.advance(200); // past original 1300 ms deadline, still alive!
+  expect(r.events.some((e) => e.type === "stall")).toBe(false);
+  expect(r.children[0]?.killed).toBe(false);
+  // Late pong for sup-2 arrives later: must be absorbed, never passed to onLine.
+  r.children[0]?.out('{"id":"sup-2","ok":"pong"}');
+  expect(r.lines.length).toBe(1);
+  expect(r.lines[0]).toBe('{"event":"lead-import-progress","data":{"processed_rows":10}}');
+});
+
+test("N2: stop() hard cap resolves clean:false if kill() never emits exit, and second stop() shares Promise", async () => {
+  const r = rig(["zombie"], { shutdownGraceMs: 400 });
+  r.sup.start();
+  const p1 = r.sup.stop();
+  r.clock.advance(200);
+  const p2 = r.sup.stop(); // must not reset the grace timer
+  expect(p1).toBe(p2);
+  r.clock.advance(200); // t=400 -> kill() called
+  expect(r.children[0]?.killCount).toBe(1);
+  expect(r.sup.state).toBe("stopping");
+  r.clock.advance(400); // t=800 (2 * shutdownGraceMs) -> hard cap resolves
+  await p1;
+  expect(r.sup.state).toBe("stopped");
+  const stopped = r.events.find((e) => e.type === "stopped");
+  expect(stopped !== undefined && stopped.type === "stopped" && stopped.clean === false).toBe(true);
+});
+
+test("N4: pong arriving while stopping does not mark running or emit ready", async () => {
+  const r = rig(["manual-pong"]);
+  r.sup.start();
+  expect(r.sup.state).toBe("starting");
+  const done = r.sup.stop();
+  expect(r.sup.state).toBe("stopping");
+  r.children[0]?.out('{"id":"sup-1","ok":"pong"}');
+  expect(r.sup.state).toBe("stopping");
+  expect(r.events.some((e) => e.type === "ready")).toBe(false);
+  r.children[0]?.exit({ code: 0, signal: null });
+  await done;
+  expect(r.sup.state).toBe("stopped");
+});
+
+test("#214 N1: fatal exit code 75 (engine.lock busy) goes straight to dead without restarting", () => {
+  const r = rig(["ok"]);
+  r.sup.start();
+  r.children[0]?.exit({ code: 75, signal: null });
+  expect(r.sup.state).toBe("dead");
+  expect(r.sup.restarts).toBe(0);
+  expect(r.spawned.length).toBe(1);
+  const dead = r.events.find((e) => e.type === "dead");
+  expect(dead !== undefined && dead.type === "dead" && dead.reason.includes("75")).toBe(true);
+});
+
+test("ping write error (back-pressure) emits ping-write-error event", () => {
+  const r = rig(["manual-pong"]);
+  r.sup.start();
+  r.children[0]?.out('{"id":"sup-1","ok":"pong"}');
+  if (r.children[0]) r.children[0].throwOnPingWrite = Object.assign(new Error("stdin full"), { code: "ERR_NSH_QUOTA_EXCEEDED" });
+  r.clock.advance(1000);
+  const ev = r.events.find((e) => e.type === "ping-write-error");
+  expect(ev !== undefined && ev.type === "ping-write-error" && ev.error.includes("stdin full")).toBe(true);
 });
