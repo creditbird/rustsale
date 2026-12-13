@@ -867,6 +867,38 @@ fn analytics_counts_executions_by_status_and_step() -> Res<()> {
     Ok(())
 }
 
+#[test]
+fn analytics_counts_a_lead_with_multiple_converting_deals_once() -> Res<()> {
+    let e = env("uni-analytics-multi-deal")?;
+    let c = seed_unified(&e, "Multi deal", "ACTIVE")?;
+    let s1 = seed_step(&e, c, 1, "ZALO", false)?;
+    let s2 = seed_step(&e, c, 2, "EMAIL", false)?;
+    // Lead 1 is enrolled across two steps and has three converting deals (WON, CLOSED_WON, QUALIFIED).
+    // Lead 2 is enrolled with only a LOST deal. Lead 3 has a WON deal but is not in the campaign.
+    seed_exec(&e, c, s1, 1, "SENT")?;
+    seed_exec(&e, c, s2, 1, "REPLIED")?;
+    seed_exec(&e, c, s1, 2, "DELIVERED")?;
+    seed_lead(&e, 3, "0900000003")?;
+    e.sql(
+        "INSERT INTO deals (lead_id, title, stage, created_at) VALUES \
+         (1, 'd1', 'WON', '2026-01-01T00:00:00Z'), \
+         (1, 'd2', 'CLOSED_WON', '2026-01-02T00:00:00Z'), \
+         (1, 'd3', 'qualified', '2026-01-03T00:00:00Z'), \
+         (2, 'd4', 'LOST', '2026-01-01T00:00:00Z'), \
+         (3, 'd5', 'WON', '2026-01-01T00:00:00Z')",
+    )?;
+    let r = e.call(json!({"op":"campaigns.unifiedCampaignAnalytics","campaign_id":c}))?;
+    let a = r.get("ok").ok_or_else(|| format!("{r}"))?;
+    assert_eq!(a.get("total_enrolled"), Some(&json!(2)), "{a}");
+    assert_eq!(a.get("converted_count"), Some(&json!(1)), "{a}");
+    let rate = a
+        .get("conversion_rate")
+        .and_then(Value::as_f64)
+        .unwrap_or(-1.0);
+    assert!((rate - 50.0).abs() < 1e-9, "{a}");
+    Ok(())
+}
+
 /// A step of a save request (`id` is `null` for a new one).
 fn step_json(id: Value, order: i64, text: &str) -> Value {
     json!({

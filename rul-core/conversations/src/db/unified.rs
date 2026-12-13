@@ -439,10 +439,14 @@ const SQL_EXEC_COUNTS: &str = "SELECT COUNT(DISTINCT lead_id) AS enrolled, COUNT
     COALESCE(SUM(status = 'SKIPPED'), 0) AS skipped \
     FROM campaign_executions WHERE campaign_id = ?1";
 
-/// Customers of the campaign who have a won or qualified deal (v3 `converted_count`).
-const SQL_CONVERTED: &str = "SELECT COUNT(DISTINCT ce.lead_id) AS n FROM campaign_executions ce \
-    JOIN deals d ON ce.lead_id = d.lead_id WHERE ce.campaign_id = ?1 \
-    AND UPPER(d.stage) IN ('WON', 'CLOSED_WON', 'QUALIFIED')";
+/// Customers of the campaign who have a won or qualified deal (v3 `converted_count`). Uses
+/// `IN (SELECT ...)` so SQLite scans `deals` once (LIST SUBQUERY) and probes
+/// `idx_campaign_executions_campaign_lead` as a covering index instead of nested-loop joining
+/// `deals` per execution.
+const SQL_CONVERTED: &str = "SELECT COUNT(DISTINCT lead_id) AS n FROM campaign_executions \
+    WHERE campaign_id = ?1 \
+    AND lead_id IN (SELECT lead_id FROM deals \
+    WHERE UPPER(stage) IN ('WON', 'CLOSED_WON', 'QUALIFIED'))";
 
 /// One step's executions by status (v3 `StepAnalytics`).
 fn step_count(status: &str) -> String {
