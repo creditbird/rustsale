@@ -18,6 +18,8 @@ import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, conv
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { NETWORK_KEYS, networkHandlers } from "./networkWorker";
+import { SETTINGS_KEYS, settingsHandlers } from "./settingsWorker";
+import { AI_KEYS, aiHandlers } from "./aiWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
 
@@ -76,6 +78,12 @@ export { TEMPLATE_KEYS };
 /** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
 export { NETWORK_KEYS };
 
+/** Answered by the `settings.*` ops of W5 (#179): currency, notifications, tray, language. Probed by `settings.currency`. */
+export { SETTINGS_KEYS };
+
+/** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */
+export { AI_KEYS };
+
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
 
@@ -96,7 +104,12 @@ export class CoreError extends Error {
 export function asCoreError(e: unknown): unknown {
   if (!(e instanceof WorkerError)) return e;
   if (e.code === "APP_ERROR") {
-    return new CoreError(/\bnot found\b/iu.test(e.message) ? "not_found" : "invalid_request", e.message);
+    if (/\bnot found\b/iu.test(e.message)) return new CoreError("not_found", e.message);
+    if (/\b(invalid|required|unsupported)\b|must not be empty/iu.test(e.message)) {
+      return new CoreError("invalid_request", e.message);
+    }
+    if (/\b(already|conflict|duplicate)\b/iu.test(e.message)) return new CoreError("conflict", e.message);
+    return new CoreError("invalid_request", e.message);
   }
   if (e.code === -100 || e.code === "INVALID_CALL" || e.code === "REQUEST_TOO_LARGE") {
     return new CoreError("invalid_request", e.message);
@@ -219,6 +232,11 @@ async function connect(deps: WireDeps): Promise<Wired> {
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
+  // W5-tsx (#179): `settings.*` and `ai.*` are probed separately with read-only calls, so either slice can land independently.
+  convProbes.push(
+    [SETTINGS_KEYS, "Settings", "settings.currency", {}, null],
+    [AI_KEYS, "AI approval", "ai.proposals", { limit: 1 }, null],
+  );
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
@@ -233,7 +251,15 @@ async function connect(deps: WireDeps): Promise<Wired> {
   else notes.push(`Group members and managed accounts left on the native core: ${networkNote}`);
   const worker = dbWorker(core.pool, core.db.h);
   const handlers = guarded(
-    { ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker), ...networkHandlers(worker) },
+    {
+      ...crmHandlers(worker),
+      ...convHandlers(worker),
+      ...quickHandlers(worker),
+      ...templateHandlers(worker),
+      ...networkHandlers(worker),
+      ...settingsHandlers(worker),
+      ...aiHandlers(worker),
+    },
     keys,
   );
   registerRulPort(portOver(handlers));
