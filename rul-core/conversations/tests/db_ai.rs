@@ -180,6 +180,11 @@ impl Env {
     }
 }
 
+/// The `ok` payload of a reply (`Null` when the reply is an error), without indexing.
+fn ok_of(v: &Value) -> &Value {
+    v.get("ok").unwrap_or(&Value::Null)
+}
+
 fn err_of(v: &Value) -> &str {
     v.get("err").and_then(Value::as_str).unwrap_or("")
 }
@@ -257,7 +262,7 @@ fn proposals_list_and_filters_match_v3() -> Res<()> {
         }
         let got = e.call(req)?;
         let want = v3_list(&e, f)?.map_err(|m| format!("v3: {m}"))?;
-        assert_eq!(norm(&got["ok"]), norm(&want), "filter {f:?}");
+        assert_eq!(norm(ok_of(&got)), norm(&want), "filter {f:?}");
     }
     Ok(())
 }
@@ -314,7 +319,7 @@ fn proposals_paging_slices_the_v3_list() -> Res<()> {
         };
         let want: Vec<Value> = all.iter().skip(skip).take(take).cloned().collect();
         assert_eq!(
-            norm(&got["ok"]),
+            norm(ok_of(&got)),
             norm(&Value::Array(want)),
             "limit {limit:?} offset {offset:?}"
         );
@@ -328,7 +333,7 @@ fn proposals_paging_slices_the_v3_list() -> Res<()> {
         .take(2)
         .cloned()
         .collect();
-    assert_eq!(norm(&got["ok"]), norm(&Value::Array(want)));
+    assert_eq!(norm(ok_of(&got)), norm(&Value::Array(want)));
     Ok(())
 }
 
@@ -558,7 +563,7 @@ fn lead_evidence_context_matches_v3() -> Res<()> {
         let got = e.call(json!({"op":"ai.leadEvidenceContext","lead_id":lead}))?;
         let want = v3_context(&e, i32::try_from(lead)?)?.map_err(|m| format!("v3: {m}"))?;
         assert_eq!(
-            norm(&sort_sets(got["ok"].clone())),
+            norm(&sort_sets(ok_of(&got).clone())),
             norm(&sort_sets(want)),
             "{tag}"
         );
@@ -575,7 +580,7 @@ fn lead_evidence_context_of_a_bare_lead_and_a_missing_lead() -> Res<()> {
     )?;
     let got = e.call(json!({"op":"ai.leadEvidenceContext","lead_id":1}))?;
     let want = v3_context(&e, 1)?.map_err(|m| format!("v3: {m}"))?;
-    assert_eq!(norm(&got["ok"]), norm(&want));
+    assert_eq!(norm(ok_of(&got)), norm(&want));
     let miss = e.call(json!({"op":"ai.leadEvidenceContext","lead_id":77}))?;
     let v3 = v3_context(&e, 77)?;
     assert_eq!(v3.err().as_deref(), Some(err_of(&miss)));
