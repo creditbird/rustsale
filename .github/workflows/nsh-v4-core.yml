@@ -3,7 +3,8 @@ run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})
 
 # RS-V4 #248 + #190: nsh-v3-gates.yml is off for v4, so this workflow remains the active Rust gate for v4/main:
 # fmt + clippy + test of rustsale-core, rustsale-engine (#182 sidecar transport + package-engine.sh/verify-engine.sh),
-# and the rul-core crates (rustsale-rul-conversations: worker parity db_leads, unicode fold, data_perms; rustsale-rul-harness).
+# and the rul-core crates (rustsale-rul-conversations: worker parity db_leads, unicode fold, data_perms;
+# rustsale-rul-harness; and abi_bridge once relocated to rul-core/abi_bridge in #190).
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
 # docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
 # `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (committed rustsale_worker.rls == gen-worker output). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
@@ -43,6 +44,8 @@ on:
       - 'scripts/v4/**'
       - 'packaging/**'
       - 'app/stores/**'
+      - '.github/actions/rust-pinned/**'
+      - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
 
 permissions:
@@ -82,6 +85,17 @@ jobs:
           workspaces: '. -> target'
       - name: System deps
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: Check for relocated rul-core/abi_bridge
+        id: has_abi_bridge
+        run: |
+          if [ -d rul-core/abi_bridge ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Rul core (install rul, build librustsale_core.so for abi_bridge tests)
+        if: steps.has_abi_bridge.outputs.exists == 'true'
+        uses: ./.github/actions/rul-core
       - name: rustsale-engine (fmt, clippy, test)
         run: |
           cargo fmt -p rustsale-engine --check
@@ -108,6 +122,14 @@ jobs:
           cargo fmt -p rustsale-rul-harness --check
           cargo clippy -p rustsale-rul-harness --all-targets -- -D warnings
           cargo test -p rustsale-rul-harness -- --nocapture
+      - name: rul-core abi_bridge (fmt, clippy, test with fault-fixtures)
+        if: steps.has_abi_bridge.outputs.exists == 'true'
+        run: |
+          set -euo pipefail
+          cargo fmt -p abi_bridge --check
+          cargo clippy -p abi_bridge --all-targets -- -D warnings
+          cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
+          cargo test -p abi_bridge --features fault-fixtures -- --nocapture
 
   # Light job, moved from nsh-v3-gates `buildcfg`: the build path must fail on a secret key.
   secret-guard:

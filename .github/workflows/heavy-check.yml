@@ -36,7 +36,7 @@ on:
       package:
         description: 'flaky-loop: cargo package of the test'
         type: choice
-        options: [rustsale-core, rustsale-rul-conversations, rustsale-rul-harness, rsv4-parity-fixtures]
+        options: [rustsale-core, rustsale-engine, rustsale-rul-conversations, rustsale-rul-harness, abi_bridge, rsv4-parity-fixtures]
         default: rustsale-core
       test_filter:
         description: 'flaky-loop: cargo test name filter (letters, digits, _ and :: only), e.g. task15_test'
@@ -278,6 +278,11 @@ jobs:
           cargo fmt -p rustsale-core -p rustsale-engine -p rustsale-rul-conversations -p rustsale-rul-harness --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace -- --nocapture 2>&1 | tee "$RUNNER_TEMP/ws-test.log"
+          if [ -d rul-core/abi_bridge ]; then
+            cargo fmt -p abi_bridge --check
+            cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
+            cargo test -p abi_bridge --features fault-fixtures -- --nocapture 2>&1 | tee -a "$RUNNER_TEMP/ws-test.log"
+          fi
           cargo run --release -p rustsale-rul-harness --bin aot_bench 1000 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Result lines
         if: always()
