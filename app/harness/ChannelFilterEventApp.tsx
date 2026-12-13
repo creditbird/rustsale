@@ -7,6 +7,9 @@ import { mount, View } from "nsh";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { Button } from "../ui";
 import { Shell } from "../Shell";
+import { installTestRpcBridge } from "./testBridge";
+
+installTestRpcBridge();
 
 function ChannelFilterEventApp() {
   return (

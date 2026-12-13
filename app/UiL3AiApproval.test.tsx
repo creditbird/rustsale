@@ -1,8 +1,9 @@
 // Headless: the AI approval queue with the native module stubbed, so no provider is called and
 // nothing is sent. The queue's own exports are stand-ins; leads still come from the core.
-import { open, test } from "nsh/test";
+import { test } from "nsh/test";
 import { eventually } from "./testing";
-import { Host, Leads } from "rustsale/native";
+import { Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l3-ai-${Date.now()}`;
 
@@ -21,9 +22,9 @@ interface Proposal {
 
 const has = (app: Awaited<ReturnType<typeof openQueue>>, s: string) => app.texts().some((t) => t.includes(s));
 
-async function openQueue(options?: Parameters<typeof open>[1]) {
-  await Host.start(dir);
-  const app = await open("./App.tsx", options);
+async function openQueue(options?: OpenTestAppOptions) {
+  await startTestCore(dir);
+  const app = await openTestApp(options);
   await app.setViewport(1280, 800);
   await app.press("id:nav-ai_approval");
   await app.waitFor("id:ai-search");
@@ -57,30 +58,28 @@ function modulesFor(
     return rows.filter((p) => p.status === wanted);
   };
   return {
-    modules: {
-      "rustsale/native": {
-        "Ai.proposals": (status: unknown) => byStatus(status),
-        "Ai.editProposal": (id: number, content: string) => {
-          edited.push({ id, content });
-          const found = rows.find((p) => p.id === id);
-          if (found) found.proposed_content = content.trim();
-          return null;
-        },
-        "Ai.reviewProposal": (id: number, status: string, reviewer: string) => {
-          reviewed.push({ id, status, reviewer });
-          const found = rows.find((p) => p.id === id);
-          if (found) found.status = status;
-          return null;
-        },
-        "Ai.leadEvidenceContext": () => evidence ?? null,
+    overrides: {
+      "Ai.proposals": (status: unknown) => byStatus(status),
+      "Ai.editProposal": (id: number, content: string) => {
+        edited.push({ id, content });
+        const found = rows.find((p) => p.id === id);
+        if (found) found.proposed_content = content.trim();
+        return null;
       },
+      "Ai.reviewProposal": (id: number, status: string, reviewer: string) => {
+        reviewed.push({ id, status, reviewer });
+        const found = rows.find((p) => p.id === id);
+        if (found) found.status = status;
+        return null;
+      },
+      "Ai.leadEvidenceContext": () => evidence ?? null,
     },
   };
 }
 
 test("the queue shows proposals, filters them and opens the CRM evidence", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = (await Leads.add({ name: `Khách AI ${stamp}`, phone: "0901111111", status: "New" })) as number;
   const rows = [
     proposal(1, leadId, "zalo", `Nội dung A ${stamp}`),
@@ -134,7 +133,7 @@ test("the queue shows proposals, filters them and opens the CRM evidence", async
 
 test("approve and reject call the review export and clear the pending queue", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const rows = [
     proposal(11, null, "zalo", `Duyệt ${stamp}`),
     proposal(12, null, "email", `Từ chối ${stamp}`),
@@ -157,7 +156,7 @@ test("approve and reject call the review export and clear the pending queue", as
 
 test("an edited text is saved by the core and then approved", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const rows = [proposal(21, null, "zalo", `Sửa ${stamp}`)];
   const reviewed: { id: number; status: string; reviewer: string }[] = [];
   const edited: { id: number; content: string }[] = [];
@@ -184,7 +183,7 @@ test("an edited text is saved by the core and then approved", async () => {
 
 test("the history tabs show approved, rejected and applied proposals", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const rows = [
     proposal(31, null, "zalo", `Chờ ${stamp}`),
     proposal(32, null, "email", `Đã duyệt ${stamp}`, "APPROVED"),
@@ -219,18 +218,16 @@ test("the history tabs show approved, rejected and applied proposals", async () 
 
 test("a provider failure shows the error and retry loads the queue again", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const pending = [proposal(41, null, "zalo", `Lỗi ${stamp}`)];
   let fail = true;
   const modules = {
-    modules: {
-      "rustsale/native": {
-        "Ai.proposals": () => {
-          if (fail) throw Object.assign(new Error("provider down"), { code: "internal" });
-          return pending;
-        },
-        "Ai.reviewProposal": () => null,
+    overrides: {
+      "Ai.proposals": () => {
+        if (fail) throw Object.assign(new Error("provider down"), { code: "internal" });
+        return pending;
       },
+      "Ai.reviewProposal": () => null,
     },
   };
   const app = await openQueue(modules);

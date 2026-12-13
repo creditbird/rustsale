@@ -1,8 +1,9 @@
 // Headless: sending one Zalo message and one email from the lead detail panel, plus Zalo invalid
 // phone validation and queued/skipped result handling in LeadDetail and OutreachScreen.
 // All send exports and account/template lists are stubbed: a test never reaches a real channel.
-import { expect, open, test } from "nsh/test";
-import { Host, Leads, LeadsMore } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Leads, LeadsMore } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import {
   hasValidZaloUid,
   isValidZaloLeadTarget,
@@ -14,7 +15,7 @@ import { eventually } from "./testing";
 
 const dir = `/tmp/rustsale-v3-ui-l5c-send-${Date.now()}`;
 
-type App = Awaited<ReturnType<typeof open>>;
+type App = Awaited<ReturnType<typeof openTestApp>>;
 const has = (app: App, text: string) => app.texts().some((t) => t.includes(text));
 
 interface Calls {
@@ -55,32 +56,30 @@ async function openLead(
 ) {
   const zaloAccounts = options.zaloAccounts ?? DEFAULT_ZALO_ACCOUNTS;
   const zaloResult = options.zaloResult ?? DEFAULT_ZALO_RESULT;
-  await Host.start(dir);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "Zalo.accounts": () => zaloAccounts,
-        "Campaigns.outreachTemplates": () => [
-          { id: 7, name: "Mẫu Zalo", content: "Chào [name]" },
-        ],
-        "Campaigns.startZaloOutreach": (...args: unknown[]) => {
-          state.zalo.push(args);
-          state.onZaloEntered?.();
-          if (state.zaloGate !== undefined) {
-            return state.zaloGate.then(() => zaloResult);
-          }
-          return new Promise((resolve) => setTimeout(() => resolve(zaloResult), 300));
-        },
-        "Templates.smtpAccounts": () => [
-          { id: 3, name: "SMTP Chính", from_email: "sale@example.test" },
-        ],
-        "Templates.emailTemplates": () => [
-          { id: 9, name: "Mẫu Email", subject: "Chào", content: "Nội dung" },
-        ],
-        "Campaigns.sendEmailOutreach": (...args: unknown[]) => {
-          state.email.push(args);
-          return new Promise((resolve) => setTimeout(() => resolve({ started: 1 }), 300));
-        },
+  await startTestCore(dir);
+  const app = await openTestApp({
+    overrides: {
+      "Zalo.accounts": () => zaloAccounts,
+      "Campaigns.outreachTemplates": () => [
+        { id: 7, name: "Mẫu Zalo", content: "Chào [name]" },
+      ],
+      "Campaigns.startZaloOutreach": (...args: unknown[]) => {
+        state.zalo.push(args);
+        state.onZaloEntered?.();
+        if (state.zaloGate !== undefined) {
+          return state.zaloGate.then(() => zaloResult);
+        }
+        return new Promise((resolve) => setTimeout(() => resolve(zaloResult), 300));
+      },
+      "Templates.smtpAccounts": () => [
+        { id: 3, name: "SMTP Chính", from_email: "sale@example.test" },
+      ],
+      "Templates.emailTemplates": () => [
+        { id: 9, name: "Mẫu Email", subject: "Chào", content: "Nội dung" },
+      ],
+      "Campaigns.sendEmailOutreach": (...args: unknown[]) => {
+        state.email.push(args);
+        return new Promise((resolve) => setTimeout(() => resolve({ started: 1 }), 300));
       },
     },
   });
@@ -99,42 +98,40 @@ async function openOutreachWithStub(
   zaloResult: ZaloOutreachStartResult,
   leadIds: number[],
 ) {
-  await Host.start(dir);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "Zalo.accounts": () => [
-          {
-            account_key: "acc-out",
-            display_name: "Zalo Chiến Dịch",
-            auth_status: "logged_in",
-            runtime_status: "connected",
-            last_error: null,
-          },
-        ],
-        "Campaigns.outreachTemplates": () => [
-          { id: 11, name: "Mẫu Chiến Dịch", content: "Chào [name]", image_url: null, created_at: "" },
-        ],
-        "LeadsMore.outreachPage": () => ({
-          items: leadIds.map((id) => ({
-            id,
-            name: `Lead CD ${id}`,
-            company: null,
-            status: "New",
-            email: null,
-            phone: "0901234567",
-            has_zalo: 1,
-            zalo_status: "VERIFIED",
-            zalo_reached: 0,
-          })),
-          total: leadIds.length,
-          next_cursor: null,
-        }),
-        "LeadsMore.outreachIds": () => leadIds,
-        "Campaigns.startZaloOutreach": (...args: unknown[]) => {
-          state.zalo.push(args);
-          return Promise.resolve(zaloResult);
+  await startTestCore(dir);
+  const app = await openTestApp({
+    overrides: {
+      "Zalo.accounts": () => [
+        {
+          account_key: "acc-out",
+          display_name: "Zalo Chiến Dịch",
+          auth_status: "logged_in",
+          runtime_status: "connected",
+          last_error: null,
         },
+      ],
+      "Campaigns.outreachTemplates": () => [
+        { id: 11, name: "Mẫu Chiến Dịch", content: "Chào [name]", image_url: null, created_at: "" },
+      ],
+      "LeadsMore.outreachPage": () => ({
+        items: leadIds.map((id) => ({
+          id,
+          name: `Lead CD ${id}`,
+          company: null,
+          status: "New",
+          email: null,
+          phone: "0901234567",
+          has_zalo: 1,
+          zalo_status: "VERIFIED",
+          zalo_reached: 0,
+        })),
+        total: leadIds.length,
+        next_cursor: null,
+      }),
+      "LeadsMore.outreachIds": () => leadIds,
+      "Campaigns.startZaloOutreach": (...args: unknown[]) => {
+        state.zalo.push(args);
+        return Promise.resolve(zaloResult);
       },
     },
   });
@@ -174,7 +171,7 @@ test("zaloTarget helpers mirror core phone and UID validation rules", () => {
 });
 
 test("one Zalo message is queued with the chosen account and template, then logged", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui Zalo ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;
@@ -232,7 +229,7 @@ test("one Zalo message is queued with the chosen account and template, then logg
 });
 
 test("one email is queued with the chosen SMTP and template, then logged", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui Email ${stamp}`;
   const id = (await Leads.add({ name, email: `lead${stamp}@example.test`, status: "New" })) as number;
@@ -263,7 +260,7 @@ test("one email is queued with the chosen SMTP and template, then logged", async
 });
 
 test("a lead without an email is refused before any SMTP call", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui thieu email ${stamp}`;
   const id = (await Leads.add({ name, status: "New" })) as number;
@@ -281,7 +278,7 @@ test("a lead without an email is refused before any SMTP call", async () => {
 });
 
 test("a lead without a phone or Zalo is refused before any Zalo call", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui thieu sdt ${stamp}`;
   const id = (await Leads.add({ name, status: "New" })) as number;
@@ -299,7 +296,7 @@ test("a lead without a phone or Zalo is refused before any Zalo call", async () 
 });
 
 test("a lead with an invalid phone ('abc' or '12345') is refused before any Zalo call and logs nothing", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const cases = [
     { label: "abc", phone: "abc" },
@@ -326,7 +323,7 @@ test("a lead with an invalid phone ('abc' or '12345') is refused before any Zalo
 });
 
 test("when core skips the lead (queued = 0), LeadDetail reports error and logs no activity", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui core bo qua ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;
@@ -358,7 +355,7 @@ test("when core skips the lead (queued = 0), LeadDetail reports error and logs n
 });
 
 test("when core returns both queued and skipped, LeadDetail reports both counts and logs activity", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui xep va bo ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;
@@ -431,7 +428,7 @@ test("OutreachScreen reports queued and skipped counts when both are non-zero", 
 });
 
 test("Zalo send is disabled with an error when no account has valid auth_status", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui Zalo het han ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;
@@ -458,7 +455,7 @@ test("Zalo send is disabled with an error when no account has valid auth_status"
 });
 
 test("Zalo send preselects the valid account when an expired account comes first", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Gui Zalo hop le ${stamp}`;
   const id = (await Leads.add({ name, status: "New", phone: "0901234567" })) as number;

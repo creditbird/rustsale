@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachments-spool", "${dataDir}/exports"]);
-    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/exports"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
   });
 
   test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
@@ -139,10 +139,44 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}"))).toBe(true);
   });
 
-  test("(c3) fs.write gains the attachment spool, which the app only reads", () => {
+  test("(c3) fs.write gains the QR spool, which the app only reads", () => {
     const m = real();
-    m.capabilities.fs.write.push(ALLOWED_FS_READ[0]);
-    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants") && x.includes("attachments-spool"))).toBe(true);
+    m.capabilities.fs.write.push("${dataDir}/qr-spool");  // the engine writes the QR PNG; the app only reads it
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/qr-spool"))).toBe(true);
+  });
+
+  test("(c3x) fs.write gains the stored-media spool attachments-spool (plural), which the app only reads", () => {
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/attachments-spool");
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
+  });
+
+  test("(c3a) attachment-spool is read+write, attachments-spool and qr-spool are read-only, all exactly (#184)", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/qr-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/attachment-spool/incoming");  // a sub folder is not on the fixed list either
+    m.capabilities.fs.read.push("${dataDir}/qr-spool-2");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/attachment-spool/incoming"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants ${dataDir}/qr-spool-2"))).toBe(true);
+  });
+
+  test("(c3b) fs.write gains the import spool: green (it is on the allow-list), and a sibling folder is red", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/import-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/import-spool-2");
+    m.capabilities.fs.read.push("/tmp");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/import-spool-2"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants /tmp"))).toBe(true);
   });
 
   test("(c4) a fixed per-OS data path is red again (#235: the root is ${dataDir}, not a path that XDG_DATA_HOME can move)", () => {

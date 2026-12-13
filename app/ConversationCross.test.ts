@@ -17,8 +17,8 @@
  */
 import { expect, test } from "nsh/test";
 import { type InboxRow } from "./stores/inboxPage";
-import { W2_KEYS, CONV_NATIVE_FALLBACK } from "./stores/convWorker";
-import { onLocalEvent, emitConversationLinked } from "./stores/coreEvents";
+import { W2_KEYS } from "./stores/convWorker";
+import { onLocalEvent, emitConversationInvalidated, emitConversationLinked } from "./stores/coreEvents";
 import { backendFor, registerRulPort, resetRoute, routed, setParityForTests } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import { convHandlers } from "./stores/convWorker";
@@ -108,7 +108,11 @@ function legacyConversations() {
       return { items, total: all.length, nextCursor: next };
     },
     directChatAccounts: async () => { note("directChatAccounts"); return ACCOUNTS; },
-    markRead: async () => { note("markRead"); return null; },
+    markRead: async (key: string) => {
+      note("markRead");
+      if (key === "lead:1") emitConversationInvalidated(31, "metadata");
+      return null;
+    },
     timeline: async () => { note("timeline"); return { messages: [], nextCursor: null }; },
   };
 }
@@ -138,7 +142,13 @@ function legacyActions() {
     pinnedMessages: async () => { note("pinnedMessages"); return [PIN]; },
     contactTimeline: async () => { note("contactTimeline"); return []; },
     identityTimeline: async () => { note("identityTimeline"); return []; },
-    deleteConversation: async () => { note("deleteConversation"); return null; },
+    deleteConversation: async (r: { conversationId?: number }) => {
+      note("deleteConversation");
+      if (r.conversationId === 999) throw legacyError("conversation 999 not found", "not_found");
+      emitConversationInvalidated(31, "link");
+      emitConversationInvalidated(32, "link");
+      return null;
+    },
   };
 }
 
@@ -164,6 +174,15 @@ function workerOps(): Record<string, (args: Record<string, unknown>) => unknown>
     },
     "conversationActions.unpinMessage": () => true,
     "conversationActions.pinnedMessages": () => [PIN],
+    // B1 (#331): timelines, read marks, deletes.
+    "conversations.timeline": () => ({ messages: [], nextCursor: null }),
+    "conversationActions.contactTimeline": () => [],
+    "conversationActions.identityTimeline": () => [],
+    "conversations.markRead": (a) => (a.leadId === 1 ? { changed: 1, conversationIds: [31] } : { changed: 0, conversationIds: [] }),
+    "conversationActions.deleteConversation": (a) => {
+      if (a.conversationId === 999) throw new DomainError("conversation 999 not found");
+      return { conversationIds: [31, 32] };
+    },
   };
 }
 
@@ -329,29 +348,36 @@ test("pinning a message that does not exist fails with the same message and code
   expect(ref.error).toEqual({ message: "message 999 not found", code: "not_found" });
 });
 
-test("the commands without a worker op yet stay on the legacy core in every mode (nothing is sent to the worker)", async () => {
-  expect(CONV_NATIVE_FALLBACK).toEqual([
-    "Conversations.markRead",
-    "Conversations.timeline",
-    "ConversationActions.contactTimeline",
-    "ConversationActions.identityTimeline",
-    "ConversationActions.deleteConversation",
+test("the B1 commands (timelines, markRead, deleteConversation) answer the same on the worker as on the legacy core, events included", async () => {
+  for (const key of [
+    "Conversations.markRead", "Conversations.timeline",
+    "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation",
+  ]) expect(W2_KEYS).toContain(key);
+
+  const read = await cross(async (api) => {
+    await api.Conversations.markRead("lead:1");
+    await api.Conversations.markRead("lead:2");
+    await api.Conversations.markRead("group:1");
+  }, ["conversations.markRead", "conversations.markRead"]);
+  expect(read.error).toBeNull();
+  expect(read.events).toEqual([{ conversationId: 31, leadId: null, channel: null, reason: "metadata", messageId: null }]);
+
+  const timelines = await cross(async (api) => [
+    await api.Conversations.timeline(3, null, 50),
+    await api.ConversationActions.contactTimeline(1),
+    await api.ConversationActions.identityTimeline(1),
+  ], ["conversations.timeline", "conversationActions.contactTimeline", "conversationActions.identityTimeline"]);
+  expect(timelines.error).toBeNull();
+  expect(timelines.result).toEqual([{ messages: [], nextCursor: null }, [], []]);
+
+  const removed = await cross(async (api) => api.ConversationActions.deleteConversation({ conversationId: 3 }), ["conversationActions.deleteConversation"]);
+  expect(removed.error).toBeNull();
+  expect(removed.events).toEqual([
+    { conversationId: 31, leadId: null, channel: null, reason: "link", messageId: null },
+    { conversationId: 32, leadId: null, channel: null, reason: "link", messageId: null },
   ]);
-  for (const mode of ["wired", "parity"] as const) {
-    const got = await runIn(mode, async (api) => {
-      await api.Conversations.markRead("lead:1");
-      await api.Conversations.timeline(3, null, 50);
-      await api.ConversationActions.contactTimeline(1);
-      await api.ConversationActions.identityTimeline(1);
-      await api.ConversationActions.deleteConversation({ conversationId: 3 });
-      return legacyLog.slice();
-    });
-    expect({ mode, error: got.error }).toEqual({ mode, error: null });
-    expect({ mode, log: got.result }).toEqual({
-      mode,
-      log: ["Conversations.markRead", "Conversations.timeline", "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation"],
-    });
-    expect(got.workerOps.filter((op) => !op.startsWith("db.") && op !== "ping")).toEqual([]);
-    for (const key of CONV_NATIVE_FALLBACK) expect({ mode, key, wired: W2_KEYS.includes(key) }).toEqual({ mode, key, wired: false });
-  }
+
+  const missing = await cross(async (api) => api.ConversationActions.deleteConversation({ conversationId: 999 }), ["conversationActions.deleteConversation"]);
+  expect(missing.error).toEqual({ message: "conversation 999 not found", code: "not_found" });
+  expect(missing.events).toEqual([]);
 });

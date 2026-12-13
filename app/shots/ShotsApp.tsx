@@ -4,8 +4,10 @@ import "../assets/fonts/Inter-Regular.ttf";
 import "../assets/fonts/Inter-Medium.ttf";
 import "../assets/fonts/Inter-SemiBold.ttf";
 import { mount, Text } from "nsh";
-import { Demo, Host } from "rustsale/native";
 import { Shell } from "../Shell";
+import { startCore, switchDataDir } from "../stores/core";
+import { enableWorker } from "../stores/workerWire";
+import { Demo } from "../test/demoHarness";
 
 async function start() {
   if (Demo.shotsOnly() === null) {
@@ -14,7 +16,9 @@ async function start() {
   // Demo data may only be seeded under the system temp folder (TMPDIR), so ask the host where that is.
   const dir = `${await Demo.tempDir()}/rustsale-v3-shots-data`;
   await Demo.prepare(dir);
-  await Host.start(dir);
+  enableWorker();
+  await switchDataDir(dir);
+  await startCore();
   await Demo.seed();
 }
 

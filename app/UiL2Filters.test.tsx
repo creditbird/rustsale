@@ -1,23 +1,22 @@
 // Headless: the shared lead picker sends the category and "successful template" filters the
 // core's outreach query takes, on both the Zalo and the Email screen.
-import { open, test } from "nsh/test";
-import { Campaigns, Categories, Host, Templates } from "rustsale/native";
+import { test } from "nsh/test";
+import { Campaigns, Categories, Templates } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l2-filters-${Date.now()}`;
 
 type Filters = Record<string, unknown>;
-type App = Awaited<ReturnType<typeof open>>;
+type App = Awaited<ReturnType<typeof openTestApp>>;
 
 async function openWithCalls(route: "outreach" | "email_outreach", waitFor: string) {
-  await Host.start(dir);
+  await startTestCore(dir);
   const calls: Filters[] = [];
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "LeadsMore.outreachPage": (filters: unknown) => {
-          calls.push(filters as Filters);
-          return { items: [], total: 0, next_cursor: null };
-        },
+  const app = await openTestApp({
+    overrides: {
+      "LeadsMore.outreachPage": (filters: unknown) => {
+        calls.push(filters as Filters);
+        return { items: [], total: 0, next_cursor: null };
       },
     },
   });
@@ -38,7 +37,7 @@ test("the Zalo picker filters by category and by successful template", async () 
   const categoryName = `Cat Z ${stamp}`;
   const firstTemplate = `Tpl Z1 ${stamp}`;
   const wantedTemplate = `Tpl Z2 ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const categoryId = (await Categories.create(categoryName)) as number;
   await Campaigns.createOutreachTemplate(firstTemplate, `Nội dung ${stamp}`, null);
   const templateId = (await Campaigns.createOutreachTemplate(wantedTemplate, `Nội dung ${stamp}`, null)) as number;
@@ -62,7 +61,7 @@ test("the Email picker filters by category and by successful template", async ()
   const categoryName = `Cat E ${stamp}`;
   const firstTemplate = `Tpl E1 ${stamp}`;
   const wantedTemplate = `Tpl E2 ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const categoryId = (await Categories.create(categoryName)) as number;
   await Templates.createEmailTemplate(firstTemplate, `Tiêu đề ${stamp}`, `Nội dung ${stamp}`);
   const templateId = (await Templates.createEmailTemplate(wantedTemplate, `Tiêu đề ${stamp}`, `Nội dung ${stamp}`)) as number;

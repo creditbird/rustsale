@@ -3,8 +3,9 @@
 // 2. All 3 view modes (All, 2-channel subset Zalo+WhatsApp, single channel Zalo) + empty-guard + tooltips + chat-caption
 // 3. Pagination older() active channels, realtime delta suppression, composer target sync & activeChannelsPerKey persistence
 // 4. Single-channel & group conversations retain static ChannelBadgeRow; client-side fallback filtering for unknown items
-import { expect, open, test } from "nsh/test";
-import { Demo, Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore, type TestOverrides } from "./test/testCore";
 import type { TimelineMessage } from "./stores/format";
 import {
   canFilterConversationChannels,
@@ -31,15 +32,15 @@ const dir = `/tmp/rustsale-v3-ui-channel-filter-${Date.now()}`;
 let prepared: Promise<unknown> | undefined;
 
 async function openStubbedConversation(
-  modules: Record<string, Record<string, (...args: unknown[]) => unknown>>,
+  overrides: TestOverrides,
   entry = "./App.tsx",
 ) {
   prepared ??= (async () => {
     await Demo.prepare(dir);
-    await Host.start(dir);
+    await startTestCore(dir);
   })();
   await prepared;
-  const app = await open(entry, { platform: "linux", width: 1280, height: 800, modules });
+  const app = await openTestApp({ entry, platform: "linux", width: 1280, height: 800, overrides });
   await app.press("id:nav-conversation");
   await app.waitFor("id:inbox-list");
   return app;
@@ -238,7 +239,6 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
   ];
 
   const app = await openStubbedConversation({
-    "rustsale/native": {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: inboxItems.length, nextCursor: null }),
       "ConversationActions.contactTimeline": (leadId: unknown, channels: unknown, cursor: unknown) => {
         const chList = Array.isArray(channels) ? channels.map(String) : [];
@@ -248,7 +248,6 @@ test("RS #129: ChannelViewFilter supports All, 2-channel subset, single channel,
       },
       "ConversationActions.pinnedMessages": () => [],
       "ConversationActions.quickTemplates": () => [],
-    },
   });
 
   await app.waitFor("id:inbox-lead:200", { timeout: 8000 });
@@ -445,7 +444,6 @@ test("RS #129: older() pagination, delta suppression, composer sync, per-key mem
 
   const app = await openStubbedConversation(
     {
-      "rustsale/native": {
       "Conversations.inboxPage": () => {
         inboxReloadCount += 1;
         return { items: inboxItems, total: inboxItems.length, nextCursor: null };
@@ -521,7 +519,6 @@ test("RS #129: older() pagination, delta suppression, composer sync, per-key mem
       },
       "ConversationActions.pinnedMessages": () => [],
       "ConversationActions.quickTemplates": () => [],
-    },
   }, "./harness/ChannelFilterEventApp.tsx");
 
   // Open lead:300 — initial target is Messenger (301), which triggers the 24h Facebook banner

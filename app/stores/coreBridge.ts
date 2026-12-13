@@ -1,34 +1,28 @@
 /**
- * RS-V4 (#135): the one place the UI reaches the core for Hội thoại (Conversation), Danh bạ (Contacts) and
- * Rule AI (AI approval). Screens import these modules from here instead of `rustsale/native`; each command is
- * answered by the legacy `rustsale-core` unless it is in `RUL_PARITY` and the Rul core is loaded (see `coreRoute.ts`).
+ * RS-V4 (#135, #190b): the one place the UI reaches the core for Hội thoại (Conversation), Danh bạ (Contacts) and
+ * Rule AI (AI approval). Screens import these modules from here; each command is answered by the registered port
+ * (the Rul worker or the engine sidecar, see `coreRoute.ts`). There is no native fallback: when nothing is wired
+ * the command fails closed with `CoreError("unavailable", ...)` (`coreTypes.ts`).
  * Method names, arguments and answers are exactly the legacy ones, so no screen changes behaviour.
  */
-import {
-  Ai as NativeAi,
-  Categories as NativeCategories,
-  ConversationActions as NativeConversationActions,
-  ConversationNetwork as NativeConversationNetwork,
-  Conversations as NativeConversations,
-  Deals as NativeDeals,
-  Leads as NativeLeads,
-  LeadsMore as NativeLeadsMore,
-  Settings as NativeSettings,
-  Templates as NativeTemplates,
-  Zalo as NativeZalo,
-} from "rustsale/native";
 import { routed } from "./coreRoute";
+import { type CoreNamespace, unavailableCore } from "./coreTypes";
 
-export const Conversations: typeof NativeConversations = routed("Conversations", () => NativeConversations);
-export const ConversationActions: typeof NativeConversationActions = routed("ConversationActions", () => NativeConversationActions);
-export const ConversationNetwork: typeof NativeConversationNetwork = routed("ConversationNetwork", () => NativeConversationNetwork);
-export const Leads: typeof NativeLeads = routed("Leads", () => NativeLeads);
-export const LeadsMore: typeof NativeLeadsMore = routed("LeadsMore", () => NativeLeadsMore);
-export const Deals: typeof NativeDeals = routed("Deals", () => NativeDeals);
-export const Zalo: typeof NativeZalo = routed("Zalo", () => NativeZalo);
-export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
-export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);
-export const Templates: typeof NativeTemplates = routed("Templates", () => NativeTemplates);
-export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
+export const Conversations: CoreNamespace = routed("Conversations", () => unavailableCore("Conversations"));
+export const ConversationActions: CoreNamespace = routed("ConversationActions", () => unavailableCore("ConversationActions"));
+export const ConversationNetwork: CoreNamespace = routed("ConversationNetwork", () => unavailableCore("ConversationNetwork"));
+export const Leads: CoreNamespace = routed("Leads", () => unavailableCore("Leads"));
+export const LeadsMore: CoreNamespace = routed("LeadsMore", () => unavailableCore("LeadsMore"));
+export const Deals: CoreNamespace = routed("Deals", () => unavailableCore("Deals"));
+export const Facebook: CoreNamespace = routed("Facebook", () => unavailableCore("Facebook"));
+export const Zalo: CoreNamespace = routed("Zalo", () => unavailableCore("Zalo"));
+export const Ai: CoreNamespace = routed("Ai", () => unavailableCore("Ai"));
+export const Settings: CoreNamespace = routed("Settings", () => unavailableCore("Settings"));
+export const Templates: CoreNamespace = routed("Templates", () => unavailableCore("Templates"));
+export const Campaigns: CoreNamespace = routed("Campaigns", () => unavailableCore("Campaigns"));
+export const Categories: CoreNamespace = routed("Categories", () => unavailableCore("Categories"));
+export const GoogleMaps: CoreNamespace = routed("GoogleMaps", () => unavailableCore("GoogleMaps"));
+export const GoogleMapsMore: CoreNamespace = routed("GoogleMapsMore", () => unavailableCore("GoogleMapsMore"));
+export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailableCore("ImportLeads"));
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";

@@ -1,6 +1,6 @@
 // L5c of the scraper screen: the controls a job shows must match what the core accepts.
-import { expect, open, test } from "nsh/test";
-import { Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { openTestApp, startTestCore } from "./test/testCore";
 import { canCancel, canDelete, canResume } from "./screens/ScraperScreen";
 
 const dir = `/tmp/rustsale-v3-scraper-l5c-${Date.now()}`;
@@ -68,19 +68,17 @@ test("the core's status rules decide which job controls exist", () => {
 test("a paused or interrupted job offers resume and cancel, not delete", async () => {
   const resumed: string[] = [];
   const cancelled: string[] = [];
-  await Host.start(dir);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "GoogleMaps.listJobs": () => JOBS,
-        "GoogleMaps.resumeJob": (id: string) => {
-          resumed.push(id);
-          return { id };
-        },
-        "GoogleMaps.cancelJob": (id: string) => {
-          cancelled.push(id);
-          return { id };
-        },
+  await startTestCore(dir);
+  const app = await openTestApp({
+    overrides: {
+      "GoogleMaps.listJobs": () => JOBS,
+      "GoogleMaps.resumeJob": (id: string) => {
+        resumed.push(id);
+        return { id };
+      },
+      "GoogleMaps.cancelJob": (id: string) => {
+        cancelled.push(id);
+        return { id };
       },
     },
   });

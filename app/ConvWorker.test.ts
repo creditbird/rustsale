@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { CrmWorker } from "./stores/crmWorker";
-import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_NATIVE_FALLBACK, CONV_PIN_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
 import { emitConversationLinked, emitCoreEvent, joinCoreEventSources, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
 import { type InboxRow, pageInbox, parseInboxQuery } from "./stores/inboxPage";
@@ -27,11 +27,112 @@ function recorder() {
   return { events, linked: (id: number, lead: number | null) => { events.push([id, lead]); } };
 }
 
-test("W2 answers the eight batch A commands, the inbox, and none of the rest of batch B", () => {
-  expect(W2_KEYS).toHaveLength(9);
-  expect([...CONV_LINK_KEYS, ...CONV_PIN_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS].sort()).toEqual([...W2_KEYS]);
-  expect(CONV_NATIVE_FALLBACK).not.toContain("Conversations.inboxPage");
-  for (const key of CONV_NATIVE_FALLBACK) expect(W2_KEYS).not.toContain(key);
+test("W2 answers the batch A commands, the inbox, and the five batch B commands (B1): nothing is left on the native core", () => {
+  expect(W2_KEYS).toHaveLength(14);
+  expect([...CONV_LINK_KEYS, ...CONV_PIN_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_TIMELINE_KEYS, ...CONV_WRITE_KEYS].sort()).toEqual([...W2_KEYS]);
+  for (const key of [
+    "Conversations.markRead", "Conversations.timeline",
+    "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation",
+  ]) expect(W2_KEYS).toContain(key);
+});
+
+/** A recorder for `conversation-invalidated`: `[conversationId, reason]`. */
+function invalidations() {
+  const events: [number, string][] = [];
+  return { events, invalidated: (id: number, reason: string) => { events.push([id, reason]); } };
+}
+
+test("the three timelines send named arguments and leave out what the caller left null or undefined", async () => {
+  const { worker, calls } = fake(() => ({ items: [], nextBefore: null }));
+  const h = convHandlers(worker, recorder().linked, invalidations().invalidated);
+  const before = { occurredAt: 1700000000, messageId: 9 };
+  expect(await h["Conversations.timeline"]?.([5, before, 40])).toEqual({ items: [], nextBefore: null });
+  await h["Conversations.timeline"]?.([5, null, undefined]);
+  await h["ConversationActions.contactTimeline"]?.([8, ["zalo", "whatsapp"], before, 20]);
+  await h["ConversationActions.contactTimeline"]?.([8, undefined, null, undefined]);
+  await h["ConversationActions.identityTimeline"]?.([3, before, 10]);
+  await h["ConversationActions.identityTimeline"]?.([3, null, null]);
+  expect(calls).toEqual([
+    { op: "conversations.timeline", args: { conversationId: 5, before, limit: 40 } },
+    { op: "conversations.timeline", args: { conversationId: 5 } },
+    { op: "conversationActions.contactTimeline", args: { leadId: 8, channels: ["zalo", "whatsapp"], before, limit: 20 } },
+    { op: "conversationActions.contactTimeline", args: { leadId: 8 } },
+    { op: "conversationActions.identityTimeline", args: { identityId: 3, before, limit: 10 } },
+    { op: "conversationActions.identityTimeline", args: { identityId: 3 } },
+  ]);
+});
+
+test("markRead parses lead:, identity: and conversation: keys, and answers null without calling the worker for anything else", async () => {
+  const { worker, calls } = fake(() => ({ changed: 0, conversationIds: [] }));
+  const inv = invalidations();
+  const h = convHandlers(worker, recorder().linked, inv.invalidated);
+  for (const key of ["lead:4", "identity:5", "conversation:6"]) expect(await h["Conversations.markRead"]?.([key])).toBeNull();
+  expect(calls).toEqual([
+    { op: "conversations.markRead", args: { leadId: 4 } },
+    { op: "conversations.markRead", args: { identityId: 5 } },
+    { op: "conversations.markRead", args: { conversationId: 6 } },
+  ]);
+  for (const key of ["group:1", "lead:", "lead:0", "lead:-3", "lead:1.5", "lead:99999999999999999999", "conversation:7 ", "", 12, null, undefined]) {
+    expect(await h["Conversations.markRead"]?.([key])).toBeNull();
+  }
+  expect(calls).toHaveLength(3);
+  expect(inv.events).toEqual([]);
+});
+
+test("markRead emits one 'metadata' invalidation per conversation, only when the worker changed something", async () => {
+  const inv = invalidations();
+  let reply: unknown = { changed: 2, conversationIds: [11, 12, 0, "x", 1.5] };
+  const { worker } = fake(() => reply);
+  const h = convHandlers(worker, recorder().linked, inv.invalidated);
+  expect(await h["Conversations.markRead"]?.(["lead:4"])).toBeNull();
+  expect(inv.events).toEqual([[11, "metadata"], [12, "metadata"]]);
+  for (reply of [{ changed: 0, conversationIds: [13] }, { conversationIds: [14] }, true, null, "odd"]) {
+    expect(await h["Conversations.markRead"]?.(["lead:4"])).toBeNull();
+  }
+  expect(inv.events).toHaveLength(2);
+});
+
+test("markRead lets a worker failure through and emits nothing", async () => {
+  const inv = invalidations();
+  const { worker } = fake(() => { throw new WorkerError("APP_ERROR", "db is locked", true); });
+  const h = convHandlers(worker, recorder().linked, inv.invalidated);
+  let thrown: unknown = null;
+  try { await h["Conversations.markRead"]?.(["lead:4"]); } catch (e) { thrown = e; }
+  expect(thrown instanceof WorkerError).toBe(true);
+  expect(inv.events).toEqual([]);
+});
+
+test("deleteConversation sends only the id that was given, emits 'link' for each conversation removed, and answers null", async () => {
+  const inv = invalidations();
+  const { worker, calls } = fake(() => ({ conversationIds: [21, 22] }));
+  const h = convHandlers(worker, recorder().linked, inv.invalidated);
+  expect(await h["ConversationActions.deleteConversation"]?.([{ conversationId: 21, junk: 1 }])).toBeNull();
+  await h["ConversationActions.deleteConversation"]?.([{ identityId: 3, conversationId: null }]);
+  await h["ConversationActions.deleteConversation"]?.([{ leadId: 8 }]);
+  expect(calls).toEqual([
+    { op: "conversationActions.deleteConversation", args: { conversationId: 21 } },
+    { op: "conversationActions.deleteConversation", args: { identityId: 3 } },
+    { op: "conversationActions.deleteConversation", args: { leadId: 8 } },
+  ]);
+  expect(inv.events).toEqual([[21, "link"], [22, "link"], [21, "link"], [22, "link"], [21, "link"], [22, "link"]]);
+});
+
+test("deleteConversation emits nothing for an empty or odd answer, and nothing when the worker fails", async () => {
+  const inv = invalidations();
+  let reply: unknown = { conversationIds: [] };
+  const { worker } = fake(() => {
+    if (reply === "fail") throw new WorkerError("APP_ERROR", "conversation 9 not found", true);
+    return reply;
+  });
+  const h = convHandlers(worker, recorder().linked, inv.invalidated);
+  for (reply of [{ conversationIds: [] }, { conversationIds: [0, -1] }, {}, true, null]) {
+    expect(await h["ConversationActions.deleteConversation"]?.([{ conversationId: 9 }])).toBeNull();
+  }
+  reply = "fail";
+  let thrown: unknown = null;
+  try { await h["ConversationActions.deleteConversation"]?.([{ conversationId: 9 }]); } catch (e) { thrown = e; }
+  expect(thrown instanceof WorkerError).toBe(true);
+  expect(inv.events).toEqual([]);
 });
 
 test("a link writer sends named arguments, answers null like v3 and emits one event with the conversation id the worker returned", async () => {

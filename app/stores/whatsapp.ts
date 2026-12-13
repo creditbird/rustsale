@@ -1,5 +1,6 @@
 import { computed, signal } from "nsh";
-import { Campaigns, LeadsMore } from "rustsale/native";
+import { Campaigns } from "./coreBridge";
+import { leadsByIds } from "./crmPages";
 import { ConversationNetwork } from "./coreBridge";
 import { startCore } from "./core";
 import { useOutreachLeads, type OutreachPicker } from "./outreach";
@@ -55,7 +56,7 @@ export interface CampaignRecipient {
   last_error: string | null;
 }
 
-/** A lead row as `LeadsMore.list` returns it, for the template variables. */
+/** A lead row as `LeadsMore.list` and `Leads.byIds` return it, for the template variables. */
 interface LeadRow {
   id: number;
   name?: string | null;
@@ -297,7 +298,7 @@ export function useWhatsAppOutreach() {
     // One read of the lead list, not one `Leads.details` round trip per chosen lead.
     const byId = new Map<number, LeadRow>();
     if (ids.length > 0) {
-      for (const lead of (await LeadsMore.list()) as LeadRow[]) byId.set(lead.id, lead);
+      for (const lead of await leadsByIds<LeadRow>(ids)) byId.set(lead.id, lead);
     }
     for (const id of ids) {
       const lead = byId.get(id);

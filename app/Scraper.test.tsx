@@ -1,16 +1,18 @@
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Demo, GoogleMaps, Host } from "rustsale/native";
+import { GoogleMaps } from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 let seeded: Promise<unknown> | undefined;
 const dir = `/tmp/rustsale-v3-ui2-scraper-${Date.now()}`;
 
 async function openScraper(entry = "./App.tsx") {
   await Demo.prepare(dir);
-  await Host.start(dir);
+  await startTestCore(dir);
   seeded ??= Demo.seed();
   await seeded;
-  const app = await open(entry);
+  const app = await openTestApp({ entry });
   await app.setViewport(1280, 800);
   await app.press("id:nav-scraper");
   await app.waitFor("id:scraper-start");

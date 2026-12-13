@@ -1,16 +1,18 @@
 // Headless: the Settings screen against the real native module on a temp folder.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { fakeSystem, gapModules, type FakeSystem } from "./gapFakes";
 import { eventually } from "./testing";
-import { ConversationNetwork, Demo, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Settings, Templates, Zalo } from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l4-${Date.now()}`;
 
 async function openSettings(sys?: FakeSystem) {
   await Demo.prepare(dir);
-  await Host.start(dir);
-  const app = await open("./App.tsx", sys ? { modules: gapModules(sys) } : undefined);
+  await startTestCore(dir);
+  const app = await openTestApp(sys ? { sys } : undefined);
   await app.setViewport(1280, 800);
   await app.press("id:nav-settings");
   await app.waitFor("id:settings-tab-general");
@@ -25,7 +27,7 @@ async function findSmtp(name: string): Promise<{ id: number; name: string } | un
 }
 
 test("a notification switch is saved through the core and read back", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const before = (await Settings.notifications()) as { sound_enabled: boolean };
   const app = await openSettings();
   await app.waitFor("id:settings-notif-sound");
@@ -37,7 +39,7 @@ test("a notification switch is saved through the core and read back", async () =
 });
 
 test("the currency form refuses a bad rate and saves a good one", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const before = (await Settings.currency()) as { base_currency: string; exchange_rate: number };
   const app = await openSettings();
   await app.waitFor("id:settings-rate");
@@ -62,7 +64,7 @@ test("the currency form refuses a bad rate and saves a good one", async () => {
 test("an SMTP account is validated, saved and deleted through the core", async () => {
   const stamp = Date.now();
   const name = `SMTP L4 ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.press("id:settings-tab-email");
@@ -93,7 +95,7 @@ test("an SMTP account is validated, saved and deleted through the core", async (
 });
 
 test("each account tab reads its channel list from the core", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.waitFor("id:settings-tab-zalo");
@@ -107,7 +109,7 @@ test("each account tab reads its channel list from the core", async () => {
 });
 
 test("the language choice is saved through the core and read back", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.waitFor("id:settings-lang-vi");
   expect(((await Settings.language()) as { language: string }).language).toBe("vi");
@@ -120,7 +122,7 @@ test("the language choice is saved through the core and read back", async () => 
 
 test("the autostart switch shows what the system reports and turns it on through the shim", async () => {
   const sys = fakeSystem("linux");
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings(sys);
   await app.waitFor("id:settings-autostart");
   expect(sys.login.enabled).toBe(false);
@@ -130,7 +132,7 @@ test("the autostart switch shows what the system reports and turns it on through
 
 test("the autostart switch is replaced by a note when the system cannot do it", async () => {
   const sys = fakeSystem("freebsd");
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings(sys);
   await app.waitFor("id:settings-autostart-unsupported");
   expect(app.shows("id:settings-autostart")).toBe(false);
@@ -138,7 +140,7 @@ test("the autostart switch is replaced by a note when the system cannot do it", 
 
 test("the test notification button shows a notification through the shim", async () => {
   const sys = fakeSystem("linux");
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings(sys);
   await app.waitFor("id:settings-test-notify");
   await app.press("id:settings-test-notify");
@@ -147,7 +149,7 @@ test("the test notification button shows a notification through the shim", async
 });
 
 test("a Zalo account offers reconnect, and a missing account is refused", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   await Demo.seedZaloAccount();
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
@@ -157,7 +159,7 @@ test("a Zalo account offers reconnect, and a missing account is refused", async 
 });
 
 test("the Facebook dialog reads the token from a redirect URL before asking Meta", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.press("id:settings-tab-facebook");
@@ -170,9 +172,9 @@ test("the Facebook dialog reads the token from a redirect URL before asking Meta
   expect(has(app, "Cần nhập access token")).toBe(true);
 });
 
-test("the native module draws a WhatsApp QR code as a PNG image", async () => {
-  await Host.start(dir);
-  const url = ConversationNetwork.whatsappQrImage("2@qr-test-content") as string;
+test("the core bridge draws a WhatsApp QR code as a PNG image", async () => {
+  await startTestCore(dir);
+  const url = (await ConversationNetwork.whatsappQrImage("2@qr-test-content")) as string;
   expect(url.startsWith("data:image/png;base64,")).toBe(true);
-  expect(() => ConversationNetwork.whatsappQrImage("   ")).toThrow();
+  await expect(ConversationNetwork.whatsappQrImage("   ")).rejects.toThrow();
 });

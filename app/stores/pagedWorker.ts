@@ -49,3 +49,29 @@ export async function readAllPages(call: Call, op: string, base: Record<string, 
   }
   throw new Error(`${op}: more than ${MAX_PAGES * PAGE} rows; narrow the list with a filter`);
 }
+
+/**
+ * Up to `cap` rows of `op` (filtered by `base`) from `start`, read in pages of at most `PAGE` rows.
+ * Halves any page that hits `-102` / `REPLY_TOO_LARGE` via `readPage` and stops as soon as `cap` rows
+ * are collected or the worker returns a short page.
+ */
+export async function readBoundedPages(
+  call: Call,
+  op: string,
+  base: Record<string, unknown>,
+  cap: number,
+  start: number = 0,
+): Promise<unknown[]> {
+  const target = Math.max(1, Math.trunc(cap));
+  const rows: unknown[] = [];
+  let offset = start;
+  for (let page = 0; page < MAX_PAGES && rows.length < target; page += 1) {
+    const ask = Math.min(PAGE, target - rows.length);
+    const got = await readPage(call, op, base, offset, ask);
+    rows.push(...got);
+    offset += got.length;
+    if (got.length < ask) return rows.length > target ? rows.slice(0, target) : rows;
+  }
+  if (rows.length >= target) return rows.slice(0, target);
+  throw new Error(`${op}: more than ${MAX_PAGES * PAGE} rows; narrow the list with a filter`);
+}

@@ -1,33 +1,47 @@
 /**
- * RS-V4 P2 W1-wire (#171): connects the worker pool (#166) to the app, so the W1 commands of the CRM screens
- * (Leads, LeadsMore, Deals, Categories) are answered by `rustsale-rul-worker` instead of the native core.
+ * RS-V4 P2 W1-wire (#171) + Engine Cut-over (#190a): connects the Rul worker pool (#166) and the
+ * `rustsale-engine` sidecar bridge (`engineBridge.ts`) directly to `coreRoute.ts`.
  *
- * `startCore()` calls `connectWorker()` once, after `Host.start()`. It starts the pool, opens the app database,
- * checks which op groups the worker binary has, registers a `RulPort` over `crmHandlers` and tells `coreRoute.ts`
- * which commands the port answers. Every other command, and every command whose worker op is missing, stays on the
- * native core. A failed start leaves the app exactly as it was (never throws).
- *
- * Two kinds of command are wired: those whose worker answer has the legacy shape (writes, single reads), and the
- * cursor pages and batch reads the Khách hàng, Giao dịch and Danh mục screens call through `crmPages.ts`. The all-rows
- * v3 lists have no worker op by design (ARCHITECTURE.md §3a); those three screens no longer call them.
+ * `startCore()` calls `connectWorker()` once. It starts the pool, opens the app database, probes which
+ * Rul op groups the worker binary has, merges the 39 `ENGINE_BRIDGE_KEYS` backed by `EngineClient`, and
+ * registers a `RulPort` on `coreRoute.ts` with no `rulPort.ts` / `RulCore.load` fallback.
  */
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
+import { CoreError, asCoreError } from "./coreError";
+import { ENGINE_BRIDGE_KEYS, engineHandlers } from "./engineBridge";
+import { type EngineCall, callEngine } from "./engineOps";
+import { MEDIA_BRIDGE_KEYS, mediaHandlers } from "./mediaBridge";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
-import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
+import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, convHandlers } from "./convWorker";
+import { FACEBOOK_KEYS, facebookHandlers } from "./facebookWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
+import { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS, scraperHandlers } from "./scraperWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { NETWORK_KEYS, networkHandlers } from "./networkWorker";
-import { SETTINGS_KEYS, settingsHandlers } from "./settingsWorker";
+import {
+  SETTINGS_AUTOSTART_KEYS,
+  SETTINGS_KEYS,
+  SETTINGS_SHELL_KEYS,
+  settingsHandlers,
+  settingsShellHandlers,
+} from "./settingsWorker";
 import { AI_KEYS, aiHandlers } from "./aiWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
+import type { DbRef } from "../worker/pool";
 
 /**
- * The app database, relative to the worker's data dir. The legacy core keeps `rustsale.db` in the folder of
- * `Host.start()` (`native/src/runtime.rs`), so `nsh.json` `dataDir` is that same folder and both read one file.
+ * The app database, relative to the worker's data dir (`process.dataDir` / `nsh.json` `dataDir`).
  */
 export const WORKER_DB_PATH = "rustsale.db";
+
+/**
+ * The administrative catalog database, relative to the worker's data dir (`rul-core-db.md` §15).
+ * Opened as a second `DbRef` on the same pool (no SQLite `ATTACH`), matching v3 `administrative-catalog/catalog.db`.
+ */
+export const CATALOG_DB_PATH = "administrative-catalog/catalog.db";
 
 /** Answered by ops that already exist in v4/main (`leads.*`, #133 A1). */
 export const LEADS_KEYS: readonly string[] = [
@@ -58,6 +72,9 @@ export const CRM_KEYS: readonly string[] = [
   "Deals.listPage",
   "Categories.listPage",
   "Categories.leadsPage",
+  // The Outreach screens' pages (`outreach.ts`, `crmPages.ts`): the same binary answers `leadsMore.outreach*`.
+  "LeadsMore.outreachPage",
+  "LeadsMore.outreachIdsPage",
 ];
 
 /** Answered by the batch ops of #216 (`leads.byIds`, `deals.page`); wired only when the binary has them. */
@@ -69,57 +86,40 @@ export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
 /** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
 export { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
 
+/** Answered by batch B of W2-rul (#172): the three timelines and the read mark / delete writers, each with its own probe. */
+export { CONV_TIMELINE_KEYS, CONV_WRITE_KEYS };
+
 /** Answered by the quick-template ops of W3-rul (#174); its own group (`quickWorker.ts`), probed by the list read. */
 export { QUICK_KEYS };
 
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
 
+/** Answered by the `campaigns.*` ops of W4-rul (#176 slices 1-2): outreach templates, WhatsApp and unified campaigns. One probe for the group. */
+export { CAMPAIGN_KEYS };
+
 /** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
 export { NETWORK_KEYS };
 
-/** Answered by the `settings.*` ops of W5 (#179): currency and language (notifications/tray stay native). Probed by `settings.currency`. */
-export { SETTINGS_KEYS };
+/** Answered by the `settings.*` ops of W5 (#179): currency and language, probed by `settings.currency`. #184 adds the shell group (notifications/tray, probed by `settings.tray`) and the always-on autostart pair. */
+export { SETTINGS_AUTOSTART_KEYS, SETTINGS_KEYS, SETTINGS_SHELL_KEYS };
 
 /** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */
 export { AI_KEYS };
 
+/** Answered by the `facebook.*` ops of W6-rul (#180): accounts, scheduled posts, comment automations, logs, page health. One probe for the group; the network ops (`saveAccount`, `discoverPages`) are never in it. */
+export { FACEBOOK_KEYS };
+
+/** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
+export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
+
+/** Answered directly by `rustsale-engine` via `EngineClient` (`engineBridge.ts`, 39 ops of Engine Train 1 #322). */
+export { ENGINE_BRIDGE_KEYS };
+
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
 
-/** An error as the screens read it: `code` is one of the native codes (`failure()` in `core.ts`). */
-export class CoreError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "CoreError";
-    this.code = code;
-  }
-}
-
-/**
- * The native code for a worker failure, so `failure()` shows the same sentence as before: a missing row is
- * `not_found`, a refused request is `invalid_request`, a worker that is gone, busy or too slow is `unavailable`.
- */
-export function asCoreError(e: unknown): unknown {
-  if (!(e instanceof WorkerError)) return e;
-  if (e.code === "APP_ERROR") {
-    if (/\bnot found\b/iu.test(e.message)) return new CoreError("not_found", e.message);
-    if (/\b(invalid|required|unsupported)\b|must not be empty/iu.test(e.message)) {
-      return new CoreError("invalid_request", e.message);
-    }
-    if (/\b(not logged in|disconnected|unavailable|not running)\b/iu.test(e.message)) {
-      return new CoreError("unavailable", e.message);
-    }
-    if (/\b(already|conflict|duplicate)\b/iu.test(e.message)) return new CoreError("conflict", e.message);
-    return new CoreError("invalid_request", e.message);
-  }
-  if (e.code === -100 || e.code === "INVALID_CALL" || e.code === "REQUEST_TOO_LARGE") {
-    return new CoreError("invalid_request", e.message);
-  }
-  if (typeof e.code === "string" || e.code === -102 || e.code === -103) return new CoreError("unavailable", e.message);
-  return new CoreError("internal", e.message);
-}
+export { CoreError, asCoreError };
 
 /** The `CrmWorker` of `crmHandlers`, on one open database: it adds the logical handle `h` to every call. */
 export function dbWorker(pool: { call(op: string, args?: Record<string, unknown>): Promise<unknown> }, h: number): CrmWorker {
@@ -143,7 +143,7 @@ export function guarded(handlers: Readonly<Record<string, RulHandler>>, keys: re
   return out;
 }
 
-/** A port over `handlers`; a key without a handler throws (same rule as `portFor` in `rulPort.ts`, which imports native). */
+/** A port over `handlers`; a key without a handler throws instead of falling back silently. */
 export function portOver(handlers: Readonly<Record<string, RulHandler>>): RulPort {
   return {
     async call(module, command, args) {
@@ -157,12 +157,15 @@ export function portOver(handlers: Readonly<Record<string, RulHandler>>): RulPor
 export interface WireDeps {
   start?: () => Promise<WorkerCore>;
   stop?: () => Promise<void>;
+  engineCall?: EngineCall;
+  /** The folder the attachment and QR spools live under (`importDataDir()`); without it the media commands stay unwired. */
+  dataDir?: () => Promise<string>;
 }
 
 export interface Wired {
-  /** The commands now answered by the worker. Empty when the worker did not start. */
+  /** The commands now answered by the worker pool and `EngineClient`. Empty when the worker did not start. */
   keys: string[];
-  /** Why a group was left on the native core (for the log, never shown to the person). */
+  /** Why a worker op group was not wired (for diagnostics, never shown to the person). */
   notes: string[];
 }
 
@@ -170,11 +173,16 @@ let wired: Promise<Wired> | null = null;
 let enabled = false;
 
 /**
- * Turns the worker on for this process. Only the real entry (`App.tsx`) calls it, so tests and the screenshot rig
- * (which mount screens themselves) never spawn a worker.
+ * Turns the worker + engine runtime on for this process. Only the real entry (`App.tsx`) calls it, so tests
+ * and the screenshot rig (which mount screens themselves) never spawn a child process unless opted in.
  */
 export function enableWorker(on: boolean = true): void {
   enabled = on;
+}
+
+/** Whether the worker + engine runtime has been enabled for this process. */
+export function isWorkerEnabled(): boolean {
+  return enabled;
 }
 
 /**
@@ -182,15 +190,25 @@ export function enableWorker(on: boolean = true): void {
  * id that does not exist) also proves the op exists. Any other error counts as missing: an unsupported op, a dead
  * worker, and also `database is locked` or `no such table`, which say nothing about the op.
  */
-async function supports(core: WorkerCore, op: string, args: Record<string, unknown>, expectedError: string | null = null): Promise<string | null> {
+async function supportsOn(
+  pool: { call(op: string, args?: Record<string, unknown>): Promise<unknown> },
+  h: number,
+  op: string,
+  args: Record<string, unknown>,
+  expectedError: string | null = null,
+): Promise<string | null> {
   try {
-    await core.pool.call(op, { ...args, h: core.db.h });
+    await pool.call(op, { ...args, h });
     return null;
   } catch (e) {
     if (expectedError !== null && e instanceof WorkerError && e.code === "APP_ERROR" && e.message === expectedError) return null;
     if (e instanceof WorkerError) return e.code === UNSUPPORTED_OP ? `${op}: unsupported op` : `${op}: ${String(e.code)} ${e.message}`;
     return `${op}: ${String(e)}`;
   }
+}
+
+async function supports(core: WorkerCore, op: string, args: Record<string, unknown>, expectedError: string | null = null): Promise<string | null> {
+  return supportsOn(core.pool, core.db.h, op, args, expectedError);
 }
 
 async function connect(deps: WireDeps): Promise<Wired> {
@@ -232,14 +250,26 @@ async function connect(deps: WireDeps): Promise<Wired> {
     [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
     // W3 (#175): the list read changes nothing; `limit: 1` keeps the probe reply small.
     [QUICK_KEYS, "Quick templates", "conversationActions.quickTemplates", { limit: 1 }, null],
+    // Batch B (#172): conversation 0 has no messages, so the timeline read is an empty page; `markRead` with nothing given changes nothing.
+    [CONV_TIMELINE_KEYS, "Timelines", "conversations.timeline", { conversationId: 0, limit: 1 }, null],
+    [CONV_WRITE_KEYS, "Read marks and deletes", "conversations.markRead", {}, null],
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
+  // W4-tsx-b (#178): the `campaigns.*` group, probed by a read of one unified campaign.
+  convProbes.push([CAMPAIGN_KEYS, "Campaigns", "campaigns.unifiedCampaigns", { limit: 1 }, null]);
   // W5-tsx (#179): `settings.*` and `ai.*` are probed separately with read-only calls, so either slice can land independently.
   convProbes.push(
     [SETTINGS_KEYS, "Settings", "settings.currency", {}, null],
     [AI_KEYS, "AI approval", "ai.proposals", { limit: 1 }, null],
+    // #184 (NSH-1): the 5 shell ops of #303 are probed by the read `settings.tray`, apart from currency/language,
+    // so a binary without them keeps those 5 commands on the native core.
+    [SETTINGS_SHELL_KEYS, "Settings shell", "settings.tray", {}, null],
   );
+  // W6-tsx (#180): the `facebook.*` group, probed by a read of one account row (it changes nothing). `-104` leaves it native.
+  convProbes.push([FACEBOOK_KEYS, "Facebook", "facebook.accounts", { limit: 1 }, null]);
+  // W7-tsx (#181): scraper job commands on `rustsale.db`, probed with a one-row read (`resultsPage`/`planGrid` stay on engine).
+  convProbes.push([SCRAPER_JOB_KEYS, "Scraper jobs", "googleMaps.listJobs", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
@@ -252,22 +282,61 @@ async function connect(deps: WireDeps): Promise<Wired> {
     (await supports(core, "zalo.accounts", {}));
   if (networkNote === null) keys.push(...NETWORK_KEYS);
   else notes.push(`Group members and managed accounts left on the native core: ${networkNote}`);
+  // W7-tsx (#181): administrative catalog lives in a second SQLite file (`administrative-catalog/catalog.db`,
+  // `rul-core-db.md` §15), never ATTACHed to `rustsale.db`. Open a second `DbRef` and probe on its handle;
+  // any open/schema/op failure leaves only `SCRAPER_CATALOG_KEYS` native and releases the handle.
+  let catalogDb: DbRef | null = null;
+  if (typeof core.pool.openDb === "function") {
+    try {
+      catalogDb = await core.pool.openDb(CATALOG_DB_PATH);
+    } catch (e) {
+      notes.push(`Scraper catalog left on the native core: open ${CATALOG_DB_PATH}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  } else {
+    notes.push(`Scraper catalog left on the native core: pool.openDb unavailable`);
+  }
+  if (catalogDb !== null) {
+    const catalogNote = await supportsOn(core.pool, catalogDb.h, "googleMapsMore.countryStatus", { country_code: "VN" });
+    if (catalogNote === null) {
+      keys.push(...SCRAPER_CATALOG_KEYS);
+    } else {
+      notes.push(`Scraper catalog left on the native core: ${catalogNote}`);
+      if (typeof core.pool.closeDb === "function") {
+        await core.pool.closeDb(catalogDb).catch(() => undefined);
+      }
+      catalogDb = null;
+    }
+  }
+  // The OS login item has no worker op behind it (`gapShims.ts`): always on, nothing to probe.
+  keys.push(...SETTINGS_AUTOSTART_KEYS);
   const worker = dbWorker(core.pool, core.db.h);
-  const handlers = guarded(
+  const catalogWorker = catalogDb !== null ? dbWorker(core.pool, catalogDb.h) : worker;
+  const staticWorker: CrmWorker = { call: (op, args) => core.pool.call(op, args) };
+  const workerHandlers = guarded(
     {
       ...crmHandlers(worker),
       ...convHandlers(worker),
       ...quickHandlers(worker),
       ...templateHandlers(worker),
+      ...campaignHandlers(worker),
       ...networkHandlers(worker),
       ...settingsHandlers(worker),
+      ...settingsShellHandlers(worker),
       ...aiHandlers(worker),
+      ...facebookHandlers(worker),
+      ...scraperHandlers(worker, catalogWorker, staticWorker),
     },
     keys,
   );
+  const handlers: Record<string, RulHandler> = {
+    ...workerHandlers,
+    ...engineHandlers(deps.engineCall ?? callEngine),
+    ...(deps.dataDir !== undefined ? mediaHandlers(deps.dataDir) : {}),
+  };
+  const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS, ...(deps.dataDir !== undefined ? MEDIA_BRIDGE_KEYS : [])];
   registerRulPort(portOver(handlers));
-  routeToPort(keys);
-  return { keys, notes };
+  routeToPort(allKeys);
+  return { keys: allKeys, notes };
 }
 
 /**

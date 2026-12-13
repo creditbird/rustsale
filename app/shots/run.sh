@@ -7,7 +7,7 @@
 # How it works:
 #   * shotsRunner.ts opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
 #     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
-#   * `nsh test --target gpui` runs the test file outside the GPUI host (no `rustsale/native` or host `process.env`),
+#   * `nsh test --target gpui` runs the test file outside the GPUI host (no native module or host `process.env`),
 #     so run.sh writes a temporary `shots/_run.test.tsx` that enables the suite with `${ONLY:-}` and removes it on exit.
 #   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
 #     window never touches the desktop; without it the run uses the current DISPLAY.

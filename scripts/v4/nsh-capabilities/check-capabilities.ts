@@ -6,7 +6,7 @@
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
 //     without `schemes: ["https"]`, a wildcard that is not one of the known image-CDN patterns, a rule
 //     without `methods: ["GET"]`, or a host only the engine sidecar reaches now), or names a host nothing in the app uses;
-//   - an `fs` grant names a folder outside the fixed list (read: spool and exports; write: exports only);
+//   - an `fs` grant names a folder outside the fixed list (read: the write folders plus the stored-media spool and the QR spool; write: the picked-file spool `attachment-spool`, exports and import spool only; `attachments-spool` (stored media) and `qr-spool` are read-only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
 //
@@ -41,14 +41,18 @@ export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn
 export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.facebook.com", "download.geonames.org"];
 
 /**
- * The only folders `capabilities.fs` may name: the attachment spool and the exports folder under `${dataDir}` (the
- * data folder NSH gives the app, the same folder `startCore()` starts the core on). The app reads both and writes only
- * exports. A grant of `${homeDir}`, of `${dataDir}` itself (the database lives there), a fixed per-OS path or a write
- * into the spool is a widening, whatever else the code does.
+ * The only folders `capabilities.fs` may name, all under `${dataDir}` (the data folder NSH gives the app):
+ *   - `attachment-spool` (singular): read + write. The shell writes a picked file or pasted image here; the engine
+ *     (`conversationNetwork.stageAttachmentPaths`) copies it and unlinks it at once, and sweeps orphans at start;
+ *   - `exports`, `import-spool`: read + write;
+ *   - `attachments-spool` (plural, the stager's own folder) and `qr-spool`: read only. The engine writes them, the
+ *     shell only shows what is there.
+ * A grant of `${homeDir}`, of `${dataDir}` itself (the database lives there), a fixed per-OS path, a write into
+ * `attachments-spool` / `qr-spool`, or a sub folder is a widening, whatever else the code does.
  */
 export const DATA_ROOT = "${dataDir}";
-export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/exports`];
-export const ALLOWED_FS_READ: readonly string[] = [`${DATA_ROOT}/attachments-spool`, ...ALLOWED_FS_WRITE];
+export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachment-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`];
+export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/qr-spool`];
 
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
@@ -319,7 +323,7 @@ export function check(
         }
         for (const folder of strings(granted)) {
           if (!allowedFs[mode].includes(folder)) {
-            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under \${dataDir}${mode === "write" ? ", exports only for writing" : ""})` });
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the picked-file spool, exports and import spool under \${dataDir}${mode === "write" ? "; the stored-media spool and the QR spool are read-only" : ", plus the stored-media spool and the QR spool"})` });
           }
         }
       }

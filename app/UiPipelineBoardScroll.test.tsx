@@ -1,16 +1,17 @@
 // Headless: the Pipeline board (5 stage columns) scrolls sideways when the window is narrower than the board (#105),
 // and the Leads status pill stays on one line at the 960x600 minimum window.
-import { expect, open, test } from "nsh/test";
-import { Deals, Host, Leads } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Deals, Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-board-scroll-${Date.now()}`;
 const LAST = "Won";
 
 async function openBoard(width: number, height: number) {
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = (await Leads.add({ name: `Khách bảng ${Date.now()}`, company: "Công ty bảng", status: "New" })) as number;
   await Deals.create({ leadId, title: `Bảng ${Date.now()}`, value: 1_000_000, stage: LAST });
-  const app = await open("./App.tsx");
+  const app = await openTestApp();
   await app.setViewport(width, height);
   await app.press("id:nav-pipeline");
   await app.waitFor("id:pipe-board");
@@ -47,10 +48,10 @@ for (const [w, h] of [[1280, 800], [960, 600]] as const) {
 }
 
 test("the Leads status pill 'Đang chăm sóc' stays on one line at 960x600", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const name = `Khách chăm ${Date.now()}`;
   await Leads.add({ name, company: "Công ty chăm", status: "Đang chăm sóc" });
-  const app = await open("./App.tsx");
+  const app = await openTestApp();
   await app.setViewport(960, 600);
   await app.press("id:nav-leads");
   await app.waitFor("id:lead-list");

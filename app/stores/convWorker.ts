@@ -15,11 +15,13 @@
  * the 1 MB reply cap) like the quick templates (#267), then filters, sorts and pages them in `inboxPage.ts` as v3 `page_inbox`.
  * The default first screen (no cursor, no filter, newest first) is one `conversations.inboxTop` call instead (#221 B2).
  *
- * Not here (still native until batch B of #172 lands, see `docs/v4/phase2-tsx-migration-plan.md` §2 W2):
- * `Conversations.markRead|timeline`, `ConversationActions.contactTimeline|identityTimeline|deleteConversation`.
+ * Batch B (#172, B1 of #331): the three timelines (`CONV_TIMELINE_KEYS`), `Conversations.markRead` and
+ * `ConversationActions.deleteConversation` (`CONV_WRITE_KEYS`). The worker has no event bus, so the host emits
+ * `conversation-invalidated` from the first reply (`rul-core-db.md` §10): `metadata` after a read mark that changed
+ * something, `link` for every conversation a delete removed. Nothing is left on the native core.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
-import { emitConversationLinked } from "./coreEvents";
+import { emitConversationInvalidated, emitConversationLinked } from "./coreEvents";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
@@ -58,6 +60,16 @@ export const CONV_PIN_KEYS: readonly string[] = [
 /** The accounts of the new-chat dialog. */
 export const CONV_ACCOUNT_KEYS: readonly string[] = ["Conversations.directChatAccounts"];
 
+/** The three message timelines (`rul-core-db.md` §11), probed by one read of conversation 0. */
+export const CONV_TIMELINE_KEYS: readonly string[] = [
+  "Conversations.timeline",
+  "ConversationActions.contactTimeline",
+  "ConversationActions.identityTimeline",
+];
+
+/** Read marks and deletes (`rul-core-db.md` §10), probed by `conversations.markRead` with nothing given (0 changed). */
+export const CONV_WRITE_KEYS: readonly string[] = ["Conversations.markRead", "ConversationActions.deleteConversation"];
+
 /** The inbox list. */
 export const CONV_INBOX_KEYS: readonly string[] = ["Conversations.inboxPage"];
 
@@ -78,21 +90,36 @@ function unsupportedOp(e: unknown): boolean {
   return code === -104;
 }
 
-/**
- * Commands of W2 that have no worker op yet (batch B of #172). They stay on the native core; when an op lands, add
- * its handler and key here, and its probe in `workerWire.ts`.
- */
-export const CONV_NATIVE_FALLBACK: readonly string[] = [
-  "Conversations.markRead",
-  "Conversations.timeline",
-  "ConversationActions.contactTimeline",
-  "ConversationActions.identityTimeline",
-  "ConversationActions.deleteConversation",
-];
+/** The `Conversations.markRead` argument is an inbox key: `lead:N`, `identity:N` or `conversation:N`. */
+function markReadTarget(key: unknown): Record<string, number> | null {
+  if (typeof key !== "string") return null;
+  const m = /^(lead|identity|conversation):(\d+)$/.exec(key);
+  if (m === null) return null;
+  const id = Number(m[2]);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return { [`${m[1]}Id`]: id };
+}
+
+/** The positive conversation ids of a worker answer `{ conversationIds: [..] }`. */
+function conversationIdsOf(reply: unknown): number[] {
+  const ids = asObject(reply).conversationIds;
+  return Array.isArray(ids) ? ids.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0) : [];
+}
+
+/** The listed members that are neither `null` nor `undefined` (the worker reads both as "absent"). */
+function present(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(o)) if (o[k] !== undefined && o[k] !== null) out[k] = o[k];
+  return out;
+}
+
+/** What the host does with an invalidation; `emitConversationInvalidated` in the app, a recorder in tests. */
+export type InvalidatedEmitter = (conversationId: number, reason: "metadata" | "link") => void;
 
 export function convHandlers(
   worker: CrmWorker,
   linked: LinkedEmitter = emitConversationLinked,
+  invalidated: InvalidatedEmitter = emitConversationInvalidated,
 ): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
   /** Rows `offset..offset+size` of the inbox; a slice over the reply cap is read as two halves (down to one row). */
@@ -189,6 +216,29 @@ export function convHandlers(
     },
     // One conversation, at most 1000 rows (worker cap); the screen merges the lists of a contact's conversations.
     "ConversationActions.pinnedMessages": ([conversationId]) => call("conversationActions.pinnedMessages", { conversationId }),
+
+    // Timelines: newest page first; `before` is the `{occurredAt, messageId}` cursor of the last page (absent for the first).
+    "Conversations.timeline": ([conversationId, before, limit]) =>
+      call("conversations.timeline", present({ conversationId, before, limit })),
+    "ConversationActions.contactTimeline": ([leadId, channels, before, limit]) =>
+      call("conversationActions.contactTimeline", present({ leadId, channels, before, limit })),
+    "ConversationActions.identityTimeline": ([identityId, before, limit]) =>
+      call("conversationActions.identityTimeline", present({ identityId, before, limit })),
+
+    "Conversations.markRead": async ([key]) => {
+      const target = markReadTarget(key);
+      if (target === null) return null;
+      const reply = await call("conversations.markRead", target);
+      const changed = asObject(reply).changed;
+      if (typeof changed === "number" && changed > 0) for (const id of conversationIdsOf(reply)) invalidated(id, "metadata");
+      return null;
+    },
+    "ConversationActions.deleteConversation": async ([req]) => {
+      const { conversationId, identityId, leadId } = asObject(req);
+      const reply = await call("conversationActions.deleteConversation", present({ conversationId, identityId, leadId }));
+      for (const id of conversationIdsOf(reply)) invalidated(id, "link");
+      return null;
+    },
 
     "Conversations.directChatAccounts": () => call("conversations.directChatAccounts"),
 

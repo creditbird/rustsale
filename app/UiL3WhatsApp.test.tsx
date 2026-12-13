@@ -1,16 +1,17 @@
 // Headless: the WhatsApp Outreach screen against the real native module.
 // The create test stubs only the connected-account list, so no real WhatsApp account is touched.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Campaigns, Host, Leads, LeadsMore } from "rustsale/native";
+import { Campaigns, Leads, LeadsMore } from "./stores/coreBridge";
+import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l3-wa-${Date.now()}`;
 
 const has = (app: Awaited<ReturnType<typeof openWhatsApp>>, s: string) => app.texts().some((t) => t.includes(s));
 
-async function openWhatsApp(options?: Parameters<typeof open>[1]) {
-  await Host.start(dir);
-  const app = await open("./App.tsx", options);
+async function openWhatsApp(options?: OpenTestAppOptions) {
+  await startTestCore(dir);
+  const app = await openTestApp(options);
   await app.setViewport(1280, 800);
   await app.press("id:nav-whatsapp_outreach");
   await app.waitFor("id:wa-search");
@@ -34,14 +35,14 @@ async function createCampaign(name: string, quiet = false): Promise<number> {
 }
 
 test("an unknown outreach channel is invalid_request", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   await expect(LeadsMore.outreachPage({ channel: "sms", segmentation: "all" }, null, 1))
     .rejects.toMatchObject({ code: "invalid_request" });
 });
 
 test("campaigns, search, status filter and the recipient ledger come from the core", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const first = await createCampaign(`WA L3A ${stamp}`);
   await createCampaign(`WA L3B ${stamp}`);
   await Campaigns.populateWhatsappCampaignRecipients(first, [
@@ -73,7 +74,7 @@ test("campaigns, search, status filter and the recipient ledger come from the co
 
 test("the WhatsApp picker keeps international and landline numbers Zalo drops", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   await Leads.add({ name: `WA intl ${stamp}`, phone: "+14155552671", status: "New" });
   await Leads.add({ name: `WA land ${stamp}`, phone: "02838221234", status: "New" });
   const app = await openWhatsApp();
@@ -88,20 +89,18 @@ test("the WhatsApp picker keeps international and landline numbers Zalo drops", 
 test("the create dialog validates, previews manual phones and creates through the core", async () => {
   const stamp = Date.now();
   const name = `WA L3 create ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   await Leads.add({ name: `Lead L3 ${stamp}`, phone: "0901234567", status: "New" });
   const app = await openWhatsApp({
-    modules: {
-      "rustsale/native": {
-        "ConversationNetwork.whatsappAccounts": () => [
-          {
-            id: 1,
-            provider_account_key: "demo-account",
-            display_name: "Demo WhatsApp",
-            phone_number: "+84900000000",
-          },
-        ],
-      },
+    overrides: {
+      "ConversationNetwork.whatsappAccounts": () => [
+        {
+          id: 1,
+          provider_account_key: "demo-account",
+          display_name: "Demo WhatsApp",
+          phone_number: "+84900000000",
+        },
+      ],
     },
   });
   await app.press("id:wa-new");
@@ -130,7 +129,7 @@ test("the create dialog validates, previews manual phones and creates through th
 
 test("start, resume and cancel change the status in the core", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const first = await createCampaign(`WA L3 run ${stamp}`, true);
   const app = await openWhatsApp();
   await app.waitUntil(() => has(app, `WA L3 run ${stamp}`));
@@ -185,13 +184,11 @@ test("the pause button pauses a campaign the core reports as running", async () 
     created_at: "2026-11-23T02:00:00Z",
     updated_at: "2026-11-23T02:00:00Z",
   };
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openWhatsApp({
-    modules: {
-      "rustsale/native": {
-        "Campaigns.whatsappCampaigns": () => [running],
-        "Campaigns.pauseWhatsappCampaign": (id: number) => { paused.push(id); return null; },
-      },
+    overrides: {
+      "Campaigns.whatsappCampaigns": () => [running],
+      "Campaigns.pauseWhatsappCampaign": (id: number) => { paused.push(id); return null; },
     },
   });
   await app.waitUntil(() => has(app, `WA L3 running ${stamp}`));
@@ -201,7 +198,7 @@ test("the pause button pauses a campaign the core reports as running", async () 
 
 test("the recipient ledger pages past the first fifty", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = await createCampaign(`WA L3 page ${stamp}`);
   const rows = [];
   for (let index = 0; index < 60; index += 1) {

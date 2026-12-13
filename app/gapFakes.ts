@@ -3,6 +3,10 @@
  * `fakeSystem().deps` is for tests that call a shim directly; `gapModules(sys)` is the `modules` option of `open`,
  * which puts the same fake system in the place of the runtime modules the bundled app imports (a store's own state
  * is not shared between the test file and the app, so a setter cannot be used for this).
+ *
+ * A UI test that opens `./App.tsx` MUST pass `gapModules(sys)`: headless `open` runs as `ios` with `process.dataDir === null`,
+ * where `fs/promises` refuses every call (`ERR_ACCESS_DENIED`, which the shims report as `data_folder_denied`).
+ * Check what the app wrote or removed on `sys` (`files`, `writes`, `removed`), not on the real disk.
  */
 import type { OpenOptions } from "nsh/test";
 import type { GapDeps, GapFs, RunResult } from "./stores/gapShims";
@@ -24,14 +28,26 @@ export interface FakeFile {
   data?: Uint8Array;
 }
 
+/** What the staging spools add to `GapFs` (`importSpool.ts`, `mediaSpool.ts`). */
+export interface FakeSpoolFs extends GapFs {
+  unlink(path: string): Promise<void>;
+  readdir(path: string): Promise<string[]>;
+}
+
 export interface FakeSystem {
+  /** What `process.dataDir` answers inside a headless `open` (which has none of its own). */
+  dataDir: string;
   deps: GapDeps;
+  /** The same fake disk with the calls the spools use as well (`unlink`, `readdir`). */
+  fs: FakeSpoolFs;
   /** Files of the fake disk by absolute path. */
   files: Map<string, FakeFile>;
   /** Every `process.run`, in order. */
   runs: { program: string; args: string[]; timeoutMs: number }[];
   /** Every written file: path and data. */
   writes: { path: string; data: string | Uint8Array }[];
+  /** Every removed file (`unlink`), in order. */
+  removed: string[];
   notes: { id: string; title: string; body: string; silent: boolean }[];
   login: { enabled: boolean };
   /** What the next `process.run` answers. */
@@ -51,12 +67,17 @@ export function accessDenied(path: string): Error {
   return Object.assign(new Error(`access denied: fs ${path}`), { code: "ERR_ACCESS_DENIED", permission: "fs", resource: path });
 }
 
+/** The data folder a fake system reports: never a real path, so a stray write cannot reach a real disk. */
+export const FAKE_DATA_DIR = "/tmp/rustsale-fake-data";
+
 export function fakeSystem(platform = "linux"): FakeSystem {
   const files = new Map<string, FakeFile>();
   const sys: FakeSystem = {
+    dataDir: FAKE_DATA_DIR,
     files,
     runs: [],
     writes: [],
+    removed: [],
     notes: [],
     login: { enabled: false },
     runResult: { code: 0, signal: null, stdout: "", stderr: "" },
@@ -65,11 +86,12 @@ export function fakeSystem(platform = "linux"): FakeSystem {
     loginFails: false,
     denyUnder: null,
     deps: undefined as unknown as GapDeps,
+    fs: undefined as unknown as FakeSpoolFs,
   };
   const guard = (path: string): void => {
     if (sys.denyUnder !== null && (path === sys.denyUnder || path.startsWith(`${sys.denyUnder}/`))) throw accessDenied(path);
   };
-  const fs: GapFs = {
+  const fs: FakeSpoolFs = {
     async lstat(path) {
       guard(path);
       const f = files.get(path);
@@ -102,7 +124,24 @@ export function fakeSystem(platform = "linux"): FakeSystem {
       guard(path);
       return files.has(path);
     },
+    async unlink(path) {
+      guard(path);
+      if (!files.delete(path)) throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+      sys.removed.push(path);
+    },
+    async readdir(path) {
+      guard(path);
+      const prefix = path.endsWith("/") ? path : `${path}/`;
+      const names = new Set<string>();
+      for (const key of files.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const first = key.slice(prefix.length).split("/")[0];
+        if (first) names.add(first);
+      }
+      return [...names];
+    },
   };
+  sys.fs = fs;
   sys.deps = {
     fs,
     platform,
@@ -160,11 +199,17 @@ export function gapModules(sys: FakeSystem): GapModules {
         return null;
       },
       "default.exists": async (path: string) => sys.deps.fs.exists(path),
+      "default.unlink": async (path: string) => {
+        await sys.fs.unlink(path);
+        return null;
+      },
+      "default.readdir": async (path: string) => sys.fs.readdir(path),
     },
     process: {
       "default.run": async (program: string, args: string[], options: { timeoutMs: number }) =>
         sys.deps.run(program, args, options),
       "default.platform": sys.deps.platform,
+      "default.dataDir": sys.dataDir,
     },
     nsh: {
       "Notifications.requestPermission": async () => sys.deps.notifications.requestPermission(),

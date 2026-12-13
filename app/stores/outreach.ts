@@ -1,7 +1,7 @@
 import { computed, signal } from "nsh";
-import { LeadsMore } from "rustsale/native";
+import { LeadsMore } from "./coreBridge";
 import { startCore, type Page } from "./core";
-import { categoriesPage, readPages } from "./crmPages";
+import { categoriesPage, outreachLeadIds, readPages } from "./crmPages";
 import { pager } from "./paged";
 import { report } from "./toast";
 
@@ -162,7 +162,7 @@ export function useOutreachLeads(channel: "zalo" | "email" | "whatsapp") {
   const resolve = async (): Promise<number[]> => {
     if (!allMatch()) return picked();
     await startCore();
-    return (await LeadsMore.outreachIds(filters(), excluded())) as number[];
+    return outreachLeadIds(filters(), excluded());
   };
 
   const hasMore = computed(() => list.ready() && list.items().length < list.total());

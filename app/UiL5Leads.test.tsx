@@ -1,8 +1,9 @@
 // Headless: the Leads screen's category filter and its edit form, against the real native module.
 // Each case makes its own lead and category, so the shared demo folder does not affect the answers.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Categories, Host, Leads, LeadsMore } from "rustsale/native";
+import { Categories, Leads, LeadsMore } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l5a-leads-${Date.now()}`;
 
@@ -14,8 +15,8 @@ interface LeadRow {
 }
 
 async function openLeads() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-leads");
   await app.waitFor("id:lead-list");
@@ -34,7 +35,7 @@ async function openLead(id: number, name: string) {
 
 test("the category filter narrows the list in the core", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = (await Leads.add({ name: `Lead lọc ${stamp}`, status: "New" })) as number;
   const categoryId = (await Categories.create(`Nhóm lọc ${stamp}`)) as number;
   await Categories.addLeads([leadId], categoryId);
@@ -51,7 +52,7 @@ test("the category filter narrows the list in the core", async () => {
 test("a lead is edited in the detail panel and saved through the core", async () => {
   const stamp = Date.now();
   const original = `Lead sửa ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({ name: original, value: 12345, status: "New" })) as number;
   const app = await openLead(id, original);
   await app.press("id:lead-edit");
@@ -65,7 +66,7 @@ test("a lead is edited in the detail panel and saved through the core", async ()
 test("a bad value is refused before the core is asked", async () => {
   const stamp = Date.now();
   const original = `Lead giá ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({ name: original, value: 12345, status: "New" })) as number;
   const app = await openLead(id, original);
   await app.press("id:lead-edit");
@@ -81,7 +82,7 @@ test("a bad value is refused before the core is asked", async () => {
 test("editing a lead deleted elsewhere refreshes the list", async () => {
   const stamp = Date.now();
   const original = `Lead mất ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({ name: original, status: "New" })) as number;
   const app = await openLead(id, original);
   await app.press("id:lead-edit");
@@ -95,7 +96,7 @@ test("editing a lead deleted elsewhere refreshes the list", async () => {
 test("clicking the row pencil IconButton opens Leads directly in edit mode", async () => {
   const stamp = Date.now();
   const original = `Lead nhanh ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({ name: original, value: 4500, status: "New" })) as number;
   const app = await openLeads();
   await app.type("id:lead-search", original);

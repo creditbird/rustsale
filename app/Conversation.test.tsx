@@ -1,15 +1,17 @@
-import { expect, open, test } from "nsh/test";
-import { Conversations, Demo, Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Conversations } from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 let seeded: Promise<unknown> | undefined;
 const dir = `/tmp/rustsale-v3-ui2-conv-${Date.now()}`;
 
 async function openConversation(entry = "./App.tsx") {
   await Demo.prepare(dir);
-  await Host.start(dir);
+  await startTestCore(dir);
   seeded ??= Demo.seed();
   await seeded;
-  const app = await open(entry);
+  const app = await openTestApp({ entry });
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
   await app.waitFor("id:inbox-list");
