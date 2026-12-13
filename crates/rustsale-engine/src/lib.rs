@@ -28,11 +28,13 @@
 )]
 
 pub mod cli;
+pub mod core_host;
 pub mod dispatch;
 pub mod frame;
 pub mod license;
 pub mod lock;
 pub mod outbox;
+pub mod outbox_ops;
 pub mod proto;
 pub mod transport;
 
