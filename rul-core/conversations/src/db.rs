@@ -2511,6 +2511,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #174 (W3-rul): conversation quick templates ---------------------------------------
     let mut quick_ops = quick::define(m, d)?;
     ops.append(&mut quick_ops);
+    // ---- RS-V4 #176: templates, email templates, folders, SMTP accounts ------------------------
+    let mut tpl = templates::define(m, d)?;
+    ops.append(&mut tpl);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2531,7 +2534,9 @@ mod crm;
 mod inbox;
 mod inbox_page;
 mod quick;
+mod templates;
 mod timeline;
+mod tx;
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
