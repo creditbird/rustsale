@@ -187,6 +187,9 @@ test("worker failures reach the screens with the native codes", () => {
   const code = (e: unknown) => (asCoreError(e) as CoreError).code;
   expect(code(new WorkerError("APP_ERROR", "lead 9 not found", true))).toBe("not_found");
   expect(code(new WorkerError("APP_ERROR", "name is required", true))).toBe("invalid_request");
+  expect(code(new WorkerError("APP_ERROR", "account disconnected", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "account already disconnected", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "duplicate phone", true))).toBe("conflict");
   expect(code(new WorkerError("APP_ERROR", "AI proposal 42 is already APPROVED; only a pending proposal can be edited", true))).toBe("conflict");
   expect(code(new WorkerError(-100, "invalid request", true))).toBe("invalid_request");
   expect(code(new WorkerError("TIMEOUT", "no reply in 30000 ms", true))).toBe("unavailable");
