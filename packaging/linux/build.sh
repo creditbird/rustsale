@@ -14,6 +14,7 @@ if [[ "${RUSTSALE_DEMO:-}" == "1" ]]; then
 fi
 assert_supabase_settings
 generate_build_config
+export_supabase_env
 mkdir -p "$OUT"
 NSH_OUT="$OUT/nsh"
 rm -rf "$NSH_OUT"

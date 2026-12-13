@@ -2,7 +2,7 @@
 // RS-V4 W0-cfg: build-time Supabase config + key guard, outside `native/` (issue #169, plan section 3.1).
 //
 // Reads VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY from the environment or an uncommitted `.env`
-// (`app/.env`, `native/.env`, then repo-root `.env`; the environment wins), applies the three rules of `native/build.rs`:
+// (`app/.env`, then repo-root `.env`; the environment wins), applies the three rules of `native/build.rs`:
 //   1. only a validated anon/publishable key is ever written to the generated module;
 //   2. a key that is not public (an `sb_secret_` key, or a JWT whose role is not `anon`) stops EVERY build, release or not;
 //   3. a release build (`--release`, what packaging runs before `nsh package`) stops when there is no usable
@@ -116,7 +116,7 @@ export function writeModule(out: string, result: Plan): void {
 }
 
 function readDotenv(root: string): string {
-  return [join(root, "app", ".env"), join(root, "native", ".env"), join(root, ".env")]
+  return [join(root, "app", ".env"), join(root, ".env")]
     .map((p) => {
       try {
         return readFileSync(p, "utf8");
@@ -127,8 +127,19 @@ function readDotenv(root: string): string {
     .join("\n");
 }
 
-function main(argv: string[]): number {
-  let release = process.env["RUSTSALE_BUILD_PROFILE"] === "release";
+export interface MainDeps {
+  env?: Record<string, string | undefined>;
+  readDotenv?: (root: string) => string;
+  plan?: typeof plan;
+  writeModule?: typeof writeModule;
+}
+
+export function runMain(argv: string[], deps: MainDeps = {}): number {
+  const env = deps.env ?? process.env;
+  const loadDotenv = deps.readDotenv ?? readDotenv;
+  const runPlan = deps.plan ?? plan;
+  const runWrite = deps.writeModule ?? writeModule;
+  let release = env["RUSTSALE_BUILD_PROFILE"] === "release";
   let root = resolvePath(import.meta.dir, "..", "..", "..");
   let out: string | undefined;
   for (let i = 0; i < argv.length; i++) {
@@ -144,10 +155,16 @@ function main(argv: string[]): number {
   const target = out ?? join(root, "app", "stores", "buildConfig.generated.ts");
   let result: Plan;
   try {
-    result = plan({ env: process.env, dotenv: readDotenv(root), release });
-    writeModule(target, result);
+    result = runPlan({ env, dotenv: loadDotenv(root), release });
+    runWrite(target, result);
   } catch {
-    // Fail closed: the old module is already gone (writeModule); say nothing about the cause that could hold a value.
+    // Fail closed: remove any stale module even when the exception happened before writeModule().
+    // Never print the error message itself in case it contains a value.
+    try {
+      rmSync(target, { force: true });
+    } catch {
+      // ignore cleanup failure; still exit non-zero
+    }
     console.error("error: build stopped: could not write the generated Supabase config module");
     return 1;
   }
@@ -162,4 +179,4 @@ function main(argv: string[]): number {
   return 0;
 }
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)));
+if (import.meta.main) process.exit(runMain(process.argv.slice(2)));

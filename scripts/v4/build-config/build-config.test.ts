@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plan } from "./build-config.ts";
+import { plan, runMain } from "./build-config.ts";
 import { ANON_JWT, FAKE_PUBLISHABLE, FAKE_SECRET, GOOD_URL, SERVICE_JWT, check } from "./support.ts";
 
 const SCRIPT = join(import.meta.dir, "build-config.ts");
@@ -163,7 +163,43 @@ describe("the CLI (child bun process, temp root)", () => {
     noValueIn(r.text, "write failure output");
   });
 
-  test(".env files are read (app/.env first, then root .env); the process environment wins", () => {
+  test("R1: an exception in readDotenv or plan before writeModule still deletes the stale module", () => {
+    writeFileSync(out, "// stale from earlier valid run\n");
+    const errSpy: string[] = [];
+    const origErr = console.error;
+    console.error = (...args: unknown[]) => errSpy.push(args.map(String).join(" "));
+    try {
+      const code1 = runMain(["--release", "--root", root], {
+        env: { [URL_VAR]: GOOD_URL, [KEY_VAR]: FAKE_SECRET },
+        readDotenv: () => {
+          throw new Error(`boom ${FAKE_SECRET}`);
+        },
+      });
+      expect(code1).toBe(1);
+      expect(existsSync(out)).toBe(false);
+      noValueIn(errSpy.join("\n"), "readDotenv throw output");
+
+      writeFileSync(out, "// stale again\n");
+      const code2 = runMain(["--release", "--root", root], {
+        env: { [URL_VAR]: GOOD_URL, [KEY_VAR]: FAKE_SECRET },
+        plan: () => {
+          throw new Error(`boom ${ANON_JWT}`);
+        },
+      });
+      expect(code2).toBe(1);
+      expect(existsSync(out)).toBe(false);
+      noValueIn(errSpy.join("\n"), "plan throw output");
+    } finally {
+      console.error = origErr;
+    }
+  });
+
+  test(".env files are read (app/.env first, then root .env; native/.env is ignored); the process environment wins", () => {
+    mkdirSync(join(root, "native"), { recursive: true });
+    writeFileSync(join(root, "native", ".env"), `${URL_VAR}=https://native.supabase.co\n${KEY_VAR}=${ANON_JWT}\n`);
+    expect(run(["--release"], {}).code).toBe(1);
+    expect(existsSync(out)).toBe(false);
+
     writeFileSync(join(root, ".env"), `${URL_VAR}=https://root.supabase.co\n${KEY_VAR}="${FAKE_PUBLISHABLE}" # prod\n`);
     expect(run(["--release"], {}).code).toBe(0);
     check(readFileSync(out, "utf8").includes("https://root.supabase.co"), "root .env used");
@@ -195,5 +231,70 @@ describe("the CLI (child bun process, temp root)", () => {
 
   test("an unknown argument is a usage error (exit 2), not a silent pass", () => {
     expect(run(["--relase"], {}).code).toBe(2);
+  });
+});
+
+describe("packaging/linux/common.sh parity", () => {
+  const COMMON_SH = join(import.meta.dir, "..", "..", "..", "packaging", "linux", "common.sh");
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "bc-sh-"));
+    mkdirSync(join(root, "app"), { recursive: true });
+    mkdirSync(join(root, "native"), { recursive: true });
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const runSh = (snippet: string, env: Record<string, string> = {}) => {
+    const p = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", `source "${COMMON_SH}"; REPO="${root}"; ${snippet}`], {
+      env: { PATH: process.env["PATH"] ?? "", HOME: root, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
+  };
+
+  test("supabase_value ignores native/.env, prefers app/.env over root .env, and strips quotes + inline comments", () => {
+    writeFileSync(join(root, "native", ".env"), `${URL_VAR}=https://native.supabase.co\n${KEY_VAR}=${ANON_JWT}\n`);
+    expect(runSh('supabase_value VITE_SUPABASE_URL').stdout).toBe("");
+
+    writeFileSync(
+      join(root, ".env"),
+      `export ${URL_VAR}="https://root.supabase.co" # prod\r\n${KEY_VAR}='${FAKE_PUBLISHABLE}' # pub\r\n`,
+    );
+    expect(runSh('supabase_value VITE_SUPABASE_URL').stdout).toBe("https://root.supabase.co");
+    expect(runSh('supabase_value VITE_SUPABASE_ANON_KEY').stdout).toBe(FAKE_PUBLISHABLE);
+
+    writeFileSync(join(root, "app", ".env"), `${URL_VAR}=https://app.supabase.co # override\n`);
+    expect(runSh('supabase_value VITE_SUPABASE_URL').stdout).toBe("https://app.supabase.co");
+    expect(runSh('supabase_value VITE_SUPABASE_URL', { [URL_VAR]: GOOD_URL }).stdout).toBe(GOOD_URL);
+  });
+
+  test("export_supabase_env exports both VITE_SUPABASE_* and RUSTSALE_SUPABASE_* and scrubs stale values when empty", () => {
+    writeFileSync(join(root, ".env"), `${URL_VAR}=${GOOD_URL}\n${KEY_VAR}=${ANON_JWT}\n`);
+    const r1 = runSh('export_supabase_env; printf "%s|%s|%s|%s" "$VITE_SUPABASE_URL" "$VITE_SUPABASE_ANON_KEY" "$RUSTSALE_SUPABASE_URL" "$RUSTSALE_SUPABASE_ANON_KEY"');
+    expect(r1.code).toBe(0);
+    expect(r1.stdout).toBe(`${GOOD_URL}|${ANON_JWT}|${GOOD_URL}|${ANON_JWT}`);
+
+    rmSync(join(root, ".env"));
+    const r2 = runSh(
+      'export_supabase_env; printf "%s|%s" "${RUSTSALE_SUPABASE_URL:-unset}" "${RUSTSALE_SUPABASE_ANON_KEY:-unset}"',
+      { RUSTSALE_SUPABASE_URL: "https://stale.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: FAKE_SECRET },
+    );
+    expect(r2.code).toBe(0);
+    expect(r2.stdout).toBe("unset|unset");
+  });
+
+  test("assert_supabase_baked passes only when both URL and anon key exist in the target binary, without printing values", () => {
+    const bin = join(root, "rustsale-engine");
+    writeFileSync(bin, Buffer.from(`\x7fELF\0${GOOD_URL}\0${ANON_JWT}\0`));
+    const ok = runSh(`assert_supabase_baked "${bin}"`, { [URL_VAR]: GOOD_URL, [KEY_VAR]: ANON_JWT });
+    expect(ok.code).toBe(0);
+    noValueIn(ok.stdout + ok.stderr, "assert_supabase_baked ok");
+
+    writeFileSync(bin, Buffer.from(`\x7fELF\0${GOOD_URL}\0`));
+    const fail = runSh(`assert_supabase_baked "${bin}"`, { [URL_VAR]: GOOD_URL, [KEY_VAR]: ANON_JWT });
+    expect(fail.code).not.toBe(0);
+    check(fail.stderr.includes("VITE_SUPABASE_ANON_KEY"), "names missing var");
+    noValueIn(fail.stdout + fail.stderr, "assert_supabase_baked fail");
   });
 });

@@ -22,8 +22,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
 git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
-[[ -f "$REPO/.env" ]] && cp "$REPO/.env" "$WORK/src/.env"
 generate_build_config --out "$WORK/src/app/stores/buildConfig.generated.ts"
+export_supabase_env
 cp -a "$NSH_HOME" "$WORK/nsh"
 mkdir -p "$WORK/worker" "$WORK/engine" "$WORK/sidecar"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
@@ -42,7 +42,7 @@ VERSION="${PKG_VERSION:-$(app_version)}"
 
 "$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
   -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup -e PKG_VERSION="$VERSION" -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
-  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
     export PATH=/root/.nsh/bin:/opt/cargo/bin:$PATH
     ENGINE_BIN=""
