@@ -3,13 +3,17 @@
 //! Exit codes: 0 stdin closed, 64 bad arguments, 74 I/O failure, 75 another engine holds `engine.lock`,
 //! 78 the data dir or secret store is not usable.
 
+#![forbid(unsafe_code)]
+
 use rustsale_core::secret_store::{
     init_process_store, SecretError, SecretStore, SecretStoreConfig,
 };
 use rustsale_engine::cli;
+use rustsale_engine::core_host::CoreHost;
 use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::net1::{self, Net1Config};
+use rustsale_engine::outbox_ops;
 use rustsale_engine::{exit, serve_with_on_start, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
@@ -91,9 +95,23 @@ fn run() -> u8 {
         return exit::CONFIG;
     }
 
+    // One runtime and one core for every conversation module (outbox_ops, whatsapp_ops, zalo_ops).
+    let core_host = match CoreHost::new(args.data_dir.clone()) {
+        Ok(host) => host,
+        Err(e) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::CONFIG;
+        }
+    };
+    if let Err(e) = outbox_ops::register(&mut registry, core_host.provider()) {
+        eprintln!("rustsale-engine: cannot register outbox ops: {e:?}");
+        return exit::CONFIG;
+    }
+
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
     let startup_svc = Arc::clone(&license_service);
+    let startup_core = Arc::clone(&core_host);
     let result = serve_with_on_start(
         &registry,
         args.data_dir,
@@ -102,9 +120,11 @@ fn run() -> u8 {
         output,
         move |ctx| {
             startup_svc.attach_events(ctx.events.clone());
+            startup_core.attach_events(ctx.events.clone());
             startup_svc.start_background_tasks();
         },
     );
+    core_host.shutdown();
     license_service.shutdown();
 
     match result {
