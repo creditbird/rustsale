@@ -14,7 +14,9 @@ use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::outbox_ops;
-use rustsale_engine::{exit, scraper_ops, serve_with_on_start, whatsapp_ops, Config, Registry};
+use rustsale_engine::{
+    exit, scraper_ops, serve_with_on_start, util_smtp_xlsx, whatsapp_ops, Config, Registry,
+};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -122,6 +124,10 @@ fn run() -> u8 {
             return exit::CONFIG;
         }
     };
+    if let Err(e) = util_smtp_xlsx::register(&mut registry, &args.data_dir) {
+        eprintln!("rustsale-engine: cannot register util/smtp/xlsx ops: {e:?}");
+        return exit::CONFIG;
+    }
 
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());

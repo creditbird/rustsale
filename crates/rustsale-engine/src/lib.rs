@@ -39,6 +39,7 @@ pub mod outbox_ops;
 pub mod proto;
 pub mod scraper_ops;
 pub mod transport;
+pub mod util_smtp_xlsx;
 pub mod whatsapp_ops;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
