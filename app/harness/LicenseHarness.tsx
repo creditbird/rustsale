@@ -1,0 +1,102 @@
+// A test-only entry for the license modal (RS-V4 #230): the real `LicenseModal` and the real `license.ts` facade, wired
+// to a scripted fake of the `rustsale-engine` license ops. No native module, no network: the same wire shapes as
+// `docs/v4/license-move-to-engine.md`. The log line `ops` lists the ops the screens sent, in order, so a test can
+// assert that nothing but engine ops ran (no `fetch`, no stored session).
+import { mount, signal, Text, View } from "nsh";
+import { LicenseModal } from "../components/LicenseModal";
+import { useEngineCaller } from "../stores/engineOps";
+import { openLicenseModal, runStartupLicenseGate } from "../stores/license";
+import { Button } from "../ui";
+
+const HW = { hardware_id: "HWID-AAAA-BBBB-CCCC-DDDD", hostname: "workstation-01", os_info: "linux (x86_64)" };
+const PLANS = [
+  { id: "pro", name: "PRO Plan", price: 199000, duration_days: 30, max_devices: 3, description: "3 thiết bị", is_active: true, sort_order: 1 },
+  { id: "enterprise", name: "ENTERPRISE Plan", price: 499000, duration_days: 30, max_devices: 10, description: "10 thiết bị", is_active: true, sort_order: 2 },
+];
+const device = (id: string, name: string, hardware: string) => ({
+  id,
+  user_id: "user-1",
+  hardware_id: hardware,
+  device_name: name,
+  os_info: "linux",
+  status: "active",
+  last_active: "2026-12-13T08:00:00Z",
+  created_at: "2026-12-01T08:00:00Z",
+});
+
+const log = signal<string[]>([]);
+let signedIn = false;
+let devices = [device("dev-current", HW.hostname, HW.hardware_id), device("dev-old", "Laptop cũ", "HWID-OLD-DEVICE-9999")];
+let tx: Record<string, unknown> | null = null;
+let polling = false;
+
+const snapshot = () => ({
+  configured: true,
+  verified: signedIn,
+  hardware: HW,
+  user: signedIn ? { id: "user-1", email: "demo@rustsale.test" } : null,
+  verification: signedIn
+    ? { allowed: true, reason: "existing_device", plan_id: "pro", expires_at: "2027-01-15T00:00:00Z", max_devices: 3 }
+    : { allowed: false, reason: "unauthenticated" },
+  devices: signedIn ? devices : [],
+  active_payment: tx,
+  polling,
+});
+
+useEngineCaller(async (op, args) => {
+  log.set([...log(), op]);
+  switch (op) {
+    case "license.status":
+    case "license.refresh":
+      return snapshot();
+    case "license.plans":
+      return { plans: PLANS, fallback: false };
+    case "license.signIn":
+      signedIn = args?.password === "secret123";
+      if (!signedIn) throw Object.assign(new Error("invalid login"), { code: -120 });
+      return snapshot();
+    case "license.signOut":
+      signedIn = false;
+      return snapshot();
+    case "license.register":
+      return { ok: true };
+    case "license.revokeDevice":
+      devices = devices.filter((d) => d.id !== args?.device_id);
+      return snapshot();
+    case "license.createPayment":
+      polling = true;
+      tx = {
+        id: "tx-1",
+        order_code: 123456789,
+        user_id: "user-1",
+        amount: 199000,
+        provider: "sepay",
+        plan_id: String(args?.plan_id ?? "pro"),
+        duration_days: 30,
+        status: "pending",
+        qr_code_url: "https://img.vietqr.io/image/ICB-101874355801-compact2.png",
+        created_at: "2026-12-13T08:30:00Z",
+      };
+      return { transaction: tx, polling };
+    case "license.paymentStatus":
+      return { transaction: tx, polling };
+    case "license.stopPaymentPolling":
+      polling = false;
+      if (args?.cancel_order === true) tx = null;
+      return { stopped: true };
+    default:
+      throw new Error(`unexpected op ${op}`);
+  }
+});
+void runStartupLicenseGate();
+
+function Harness() {
+  return (
+    <View class="flex-1 bg-app p-6">
+      <Button testID="open-license" label="Bản quyền" onPress={openLicenseModal} />
+      <Text testID="ops">{`ops: ${log().join(" ")}`}</Text>
+      <LicenseModal />
+    </View>
+  );
+}
+mount(Harness);

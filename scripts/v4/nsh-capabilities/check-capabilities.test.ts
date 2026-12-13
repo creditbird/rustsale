@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, BUILD_CONFIG_HOST, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -13,9 +13,9 @@ describe("app/nsh.json grants (Ishar B1)", () => {
     expect(problems.map((p) => `${p.where}: ${p.rule}`)).toEqual([]);
   });
 
-  test("the real app uses the APIs the review named (so the check above is not vacuous)", () => {
+  test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
     const needs = new Set(usages(REAL_APP).map((u) => u.need));
-    for (const need of ["clipboard", "notifications", "application", "network", "fs", "process"]) {
+    for (const need of ["clipboard", "notifications", "application", "fs", "process"]) {
       expect(needs.has(need)).toBe(true);
     }
   });
@@ -73,41 +73,57 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/exports"]);
   });
 
-  test("(a1) graph.facebook.com widened to *.facebook.com", () => {
+  test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
     const m = real();
-    ruleOf(m, "graph.facebook.com").host = "*.facebook.com";
+    ruleOf(m, "img.vietqr.io").host = "*.vietqr.io";
     const problems = problemsOf(m);
-    expect(problems.some((x) => x.includes("*.facebook.com") && x.includes("wildcard wider"))).toBe(true);
+    expect(problems.some((x) => x.includes("*.vietqr.io") && x.includes("wildcard wider"))).toBe(true);
   });
 
-  test("(a2) *.supabase.co widened to *.co", () => {
+  test("(a2) *.zdn.vn widened to *.vn", () => {
     const m = real();
-    ruleOf(m, BUILD_CONFIG_HOST).host = "*.co";
+    ruleOf(m, "*.zdn.vn").host = "*.vn";
     const problems = problemsOf(m);
-    expect(problems.some((x) => x.includes("*.co") && x.includes("wildcard wider"))).toBe(true);
+    expect(problems.some((x) => x.includes("*.vn") && x.includes("wildcard wider"))).toBe(true);
   });
 
-  test("(a3) a literal host is still green, and so is each known wildcard", () => {
+  test("(a3) every known image host is green, and no engine-only host is granted (#230, #232)", () => {
     const m = real();
     const hosts = http(m).map((r) => r.host);
-    expect(hosts).toContain("graph.facebook.com");
-    for (const wildcard of [BUILD_CONFIG_HOST, "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(wildcard);
+    for (const host of ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(host);
+    for (const host of ENGINE_ONLY_HOSTS) expect(hosts).not.toContain(host);
     expect(problemsOf(m)).toEqual([]);
   });
 
-  test("(b1) graph.facebook.com without its GET-only limit", () => {
-    const m = real();
-    delete ruleOf(m, "graph.facebook.com").methods;
-    expect(problemsOf(m).some((x) => x.includes("graph.facebook.com") && x.includes('methods: ["GET"]'))).toBe(true);
+  test("(a4) a grant for the license server, Meta Graph or GeoNames comes back as a regression", () => {
+    for (const host of ENGINE_ONLY_HOSTS) {
+      const m = real();
+      http(m).push({ host, schemes: ["https"], methods: ["GET"] });
+      expect(problemsOf(m).some((x) => x.includes(host) && x.includes("only the rustsale-engine sidecar"))).toBe(true);
+    }
   });
 
-  test("(b2) a method list that adds POST is refused too, while the license host may have any method", () => {
+  test("(a5) the app code has no fetch( call: the engine does every request (Q3 of net1-move-to-engine)", () => {
+    const files = new Set(usages(REAL_APP).filter((x) => x.need === "network" && x.host === undefined).map((x) => x.file));
+    const calls: string[] = [];
+    for (const file of files) {
+      readFileSync(join(REAL_APP, file), "utf8").split("\n").forEach((text, i) => {
+        if (/(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b/u.test(text)) calls.push(`${file}:${i + 1}`);
+      });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("(b1) img.vietqr.io without its GET-only limit", () => {
     const m = real();
-    ruleOf(m, "img.vietqr.io").methods = ["GET", "POST"];
+    delete ruleOf(m, "img.vietqr.io").methods;
     expect(problemsOf(m).some((x) => x.includes("img.vietqr.io") && x.includes('methods: ["GET"]'))).toBe(true);
-    const license = real();
-    expect(ruleOf(license, BUILD_CONFIG_HOST).methods).toBeUndefined();
-    expect(problemsOf(license)).toEqual([]);
+  });
+
+  test("(b2) a method list that adds POST is refused too", () => {
+    const m = real();
+    ruleOf(m, "*.zdn.vn").methods = ["GET", "POST"];
+    expect(problemsOf(m).some((x) => x.includes("*.zdn.vn") && x.includes('methods: ["GET"]'))).toBe(true);
   });
 
   test("(c1) fs.write widened to the home directory", () => {

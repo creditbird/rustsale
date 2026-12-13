@@ -1,7 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { GoogleMapsMore } from "rustsale/native";
-import { loadCountryStatus } from "../stores/netDefaults";
+import { type CountryProgress, loadCountryStatus, onCountryProgress, progressText, sayFor } from "../stores/netEngine";
 import { Button, EmptyState, IconButton, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
@@ -55,6 +55,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
   const country = signal<Country | null>(null);
   const status = signal<CountryStatus | null>(null);
   const loading = signal(false);
+  const progress = signal<CountryProgress | null>(null);
   const areas = signal<Area[]>([]);
   const trail = signal<Crumb[]>([]);
   const areaQuery = signal("");
@@ -120,14 +121,19 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
     const c = country();
     if (!c || loading()) return;
     loading.set(true);
+    progress.set(null);
+    // The engine reports the download as `catalog-progress` events while the call is open.
+    const stop = onCountryProgress((p) => { if (p.code === c.code) progress.set(p); });
     try {
       const s = (await loadCountryStatus(c.code, false)) as CountryStatus;
       if (country()?.code !== c.code) return;
       status.set(s);
       if (s.state === "ready") await readAreas();
     } catch (e) {
-      report(e, { retry: () => { void loadCountry(); } });
+      report(e, { retry: () => { void loadCountry(); }, say: sayFor(e) });
     } finally {
+      stop();
+      progress.set(null);
       loading.set(false);
     }
   };
@@ -222,6 +228,9 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                           : "Chưa có dữ liệu hành chính của nước này trên máy. Cần tải từ GeoNames (cần mạng, có thể mất vài phút)."}
                       </Text>
                       <Button testID="area-load" variant="primary" label={loading() ? "Đang tải…" : "Tải dữ liệu"} disabled={loading()} onPress={() => { void loadCountry(); }} />
+                      <If when={progress() !== null}>
+                        <Text testID="area-progress" class="text-xs text-ink-secondary">{progressText(progress())}</Text>
+                      </If>
                     </View>
                   </If>
 

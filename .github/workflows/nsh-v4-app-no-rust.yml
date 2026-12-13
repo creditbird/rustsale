@@ -18,7 +18,7 @@ run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_nam
 #   app-tsx  Needs only nsh + bun (no cargo, no native/, no apt-get). While `app/nsh.json` still has "rust"
 #            (before #190), stages a Rust-free copy of `app/` with a fail-loud `rustsale/native` alias stub
 #            and runs every non-native `app/**/*.test.ts(x)` file (GapShims, WorkerWire, CrmWorker, ConvWorker,
-#            QuickWorker, NetGuard, FacebookNet, Testkit, Toast harness, etc.) in seconds on every v4 PR.
+#            QuickWorker, NetEngine, LicenseEngine, UiLicenseModal, Testkit, Toast harness, etc.) in seconds on every v4 PR.
 #            Becomes a no-op once "rust" leaves `app/nsh.json` (the full `app` job then covers all tests).
 #   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
 #            runs rul-core/worker/conformance/test.sh --lifecycle (protocol, limits, the #161 B1-B4

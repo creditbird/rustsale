@@ -181,3 +181,14 @@ No code was compiled or run for this design doc PR (engine implementation is tra
 stacked on PR #292). Line numbers reference `v4/main` (`8890e67`) and may shift. Exact engine crate module
 paths and CLI startup flag wiring (`--secret-store`, Supabase config) align with `crates/rustsale-engine`
 (PR #292).
+
+## 8. App cut-over (done in `feat/rsv4-230-232-cutover`)
+
+`app/stores/license.ts` is now a thin facade: `createLicenseEngineStore` (`licenseEngine.ts`) wired to
+`callEngine` / `onEngineEvent` (`app/stores/engineOps.ts`). It keeps the names `Shell.tsx` and `LicenseModal.tsx`
+import. Removed from the TSX bundle: `fetch`, `setInterval` (polling is the engine's), `Util.hardwareId`,
+`Util.supabaseConfig`, the stored session, and the `*.supabase.co` network grant. `copyLicenseHwid` and
+`copyPaymentMemo` use NSH `Clipboard` (2 s "copied" flash is the only timer left). The legacy
+`rustsale_license_session` key is scrubbed once at startup (Q4). `app/UiLicenseModal.test.tsx` now drives the real
+`LicenseModal` on `app/harness/LicenseHarness.tsx` with a fake engine. `scripts/v4/build-config` and the
+`buildConfig.generated.ts` CI step are no longer read by the app; removing that pipeline is a separate follow-up.
