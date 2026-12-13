@@ -29,7 +29,7 @@ pub struct ConversationAttachmentStager {
 
 impl ConversationAttachmentStager {
     pub fn new(root: PathBuf, repository: Arc<ConversationRepository>) -> Self {
-        if let Err(e) = fs::create_dir_all(&root) {
+        if let Err(e) = crate::data_perms::create_private_subdir(&root) {
             eprintln!("Failed to create staging root directory {:?}: {}", root, e);
         }
         Self { root, repository }

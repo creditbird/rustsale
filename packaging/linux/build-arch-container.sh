@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rustsale-v4-<version>-1-x86_64.pkg.tar.zst (Arch/CachyOS) inside an archlinux container with makepkg, so the
+# Builds rustsale-v4-<version>-<pkgrel>-x86_64.pkg.tar.zst (Arch/CachyOS) inside an archlinux container with makepkg, so the
 # runner links Arch's own glibc/OpenSSL/GTK4/WebKitGTK and pacman gets matching dependencies.
 # Usage: build-arch-container.sh [out-dir]      (default out-dir: <repo>/dist/linux-archlinux)
 # Same inputs as build-deb-container.sh: a host `nsh` (NSH_HOME), VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, optional RUSTSALE_WORKER.

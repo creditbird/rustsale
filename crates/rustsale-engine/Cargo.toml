@@ -47,3 +47,7 @@ tempfile = "3"
 zip = { version = "9.0.5", default-features = false }
 # Turns `test-support` on for this crate's own tests (the NET-1 loopback endpoints).
 rustsale-engine = { path = ".", features = ["test-support"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# Sets the process umask in the permission tests (safe API, no `unsafe` in the tests).
+rustix = { version = "1", default-features = false, features = ["fs", "process"] }

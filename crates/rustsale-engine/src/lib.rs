@@ -44,6 +44,10 @@ pub mod util_smtp_xlsx;
 pub mod whatsapp_ops;
 pub mod zalo_ops;
 
+/// Test helpers for the owner-only permission tests (process umask, mode of a path).
+#[cfg(all(test, unix))]
+pub(crate) mod test_perms;
+
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
 pub use transport::{serve, serve_with_on_start, Config};
 

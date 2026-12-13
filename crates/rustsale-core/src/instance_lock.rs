@@ -8,7 +8,7 @@
 //! any UI shell, so the NSH host and the Tauri dev host get it alike.
 
 use fs2::FileExt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 const LOCK_FILE_NAME: &str = "rustsale.instance.lock";
@@ -40,12 +40,8 @@ impl InstanceLock {
             path: path.clone(),
             source,
         };
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(io)?;
+        // Owner-only whatever the umask, and a lock file an earlier build left `0644` is tightened.
+        let file = crate::data_perms::open_private_file(&path, false, true).map_err(io)?;
         match file.try_lock_exclusive() {
             Ok(()) => Ok(Self { _file: file }),
             Err(error)
@@ -85,5 +81,22 @@ mod tests {
         let two = tempfile::tempdir().unwrap();
         let _first = InstanceLock::acquire(one.path()).unwrap();
         InstanceLock::acquire(two.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_file_is_0600_under_umask_022_and_an_old_0644_one_is_tightened() {
+        use crate::data_perms::tests::{mode_of, Umask022};
+        use std::os::unix::fs::PermissionsExt;
+        let _umask = Umask022::set();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOCK_FILE_NAME);
+
+        drop(InstanceLock::acquire(dir.path()).unwrap());
+        assert_eq!(mode_of(&path), 0o600);
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _lock = InstanceLock::acquire(dir.path()).unwrap();
+        assert_eq!(mode_of(&path), 0o600);
     }
 }

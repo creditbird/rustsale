@@ -167,7 +167,7 @@ jobs:
             test -x /usr/bin/rustsale-v4
             test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
             grep -qx "StartupWMClass=com.rustsale.crm.v4" /usr/share/applications/com.rustsale.crm.v4.desktop
-            grep -qx "Exec=rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             test -f /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
             ! dpkg-query -W -f="\${Description}" rustsale-v4 | grep -i webkit
             for f in $(dpkg -L rustsale-v4 | grep -E "/bin/[^/]+$"); do
@@ -296,6 +296,7 @@ jobs:
             pacman -U --noconfirm /tmp/rustsale-v4.pkg.tar.zst
             pacman -Qi rustsale-v4
             test -x /usr/bin/rustsale-v4
+            grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"

@@ -120,8 +120,11 @@ impl GoogleMapsJobService {
         let units = plan_initial_units(&job_id, &request, &now)?;
         let job_dir = self.profile_root.join(&job_id);
         let profile_dir = job_dir.join("profile");
-        std::fs::create_dir_all(&profile_dir)
-            .with_context(|| format!("failed to create profile directory for {job_id}"))?;
+        // Browser profiles hold cookies: the root, the job folder and the profile are owner-only.
+        for dir in [&self.profile_root, &job_dir, &profile_dir] {
+            crate::data_perms::create_private_subdir(dir)
+                .with_context(|| format!("failed to create profile directory for {job_id}"))?;
+        }
         let job = ScrapeJob {
             id: job_id,
             mode: request.mode,
@@ -261,7 +264,7 @@ impl GoogleMapsJobService {
                 self.repository.list_retention_profile_dirs(now, 7)
             })
             .await?;
-        std::fs::create_dir_all(&self.profile_root).with_context(|| {
+        crate::data_perms::create_private_subdir(&self.profile_root).with_context(|| {
             format!(
                 "failed to create Google Maps profile root {}",
                 self.profile_root.display()

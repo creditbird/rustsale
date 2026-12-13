@@ -69,3 +69,7 @@ tokio = { version = "1", features = ["test-util"] }
 [lints.clippy]
 too_many_arguments = "allow"
 type_complexity = "allow"
+
+[target.'cfg(unix)'.dev-dependencies]
+# Sets the process umask in the permission tests (safe API, no `unsafe` in the tests).
+rustix = { version = "1", default-features = false, features = ["fs", "process"] }

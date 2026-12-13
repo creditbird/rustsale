@@ -10,7 +10,7 @@ use super::handlers::{
 };
 use super::qr::{
     complete_authenticated_qr_login, dispatch_login_qr_event, write_qr_png_to_spool,
-    AuthenticatedQrSession, QrSpoolGuard, EVENT_ZALO_QR_CODE, EVENT_ZALO_QR_DECLINED,
+    AuthenticatedQrSession, QrSpoolGuard, SpoolScope, EVENT_ZALO_QR_CODE, EVENT_ZALO_QR_DECLINED,
     EVENT_ZALO_QR_ERROR, EVENT_ZALO_QR_EXPIRED, EVENT_ZALO_QR_SCANNED, MAX_QR_IMAGE_BYTES,
     QR_FILE_PREFIX, QR_FILE_SUFFIX, QR_SPOOL_DIR,
 };
@@ -539,4 +539,94 @@ fn run_on_core_runtime_unblocks_promptly_when_runtime_shuts_down() {
             ..
         })
     ));
+}
+
+/// N2 (#332): a QR PNG written by a login that ends, is cancelled or is dropped never stays in
+/// `qr-spool` until the next start.
+fn spool_png(dir: &Path) -> std::path::PathBuf {
+    write_qr_png_to_spool(dir, &BASE64_STANDARD.encode(SAMPLE_PNG)).unwrap()
+}
+
+#[test]
+fn dropping_the_login_scope_deletes_the_spooled_qr_even_while_the_callback_still_holds_the_guard() {
+    let dir = TempDir::new().unwrap();
+    let guard = Arc::new(QrSpoolGuard::default());
+    let callback_handle = Arc::clone(&guard);
+    let scope = SpoolScope::new(Arc::clone(&guard));
+
+    let first = spool_png(dir.path());
+    callback_handle.record_and_replace(first.clone());
+    assert!(first.exists());
+
+    // The login future is dropped (stdin EOF, cancelled op) but the callback handle lives on.
+    drop(scope);
+    assert!(!first.exists(), "the spooled QR is deleted with the scope");
+
+    // A late QR callback must not leave a new file behind.
+    let late = spool_png(dir.path());
+    callback_handle.record_and_replace(late.clone());
+    assert!(
+        !late.exists(),
+        "a late QR after the close is deleted at once"
+    );
+}
+
+#[test]
+fn an_expired_qr_drops_the_stale_png_but_the_next_qr_of_the_same_login_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let outbox = Arc::new(Outbox::default());
+    let sink = EventSink::new(Arc::clone(&outbox));
+    let guard = QrSpoolGuard::default();
+    let generated = |code: &str| LoginQREvent::QRCodeGenerated {
+        code: code.to_string(),
+        image_base64: BASE64_STANDARD.encode(SAMPLE_PNG),
+        token: String::new(),
+    };
+
+    dispatch_login_qr_event(generated("first"), &sink, dir.path(), &guard);
+    let spool = dir.path().join(QR_SPOOL_DIR);
+    assert_eq!(fs::read_dir(&spool).unwrap().count(), 1);
+
+    dispatch_login_qr_event(LoginQREvent::QRCodeExpired, &sink, dir.path(), &guard);
+    assert_eq!(
+        fs::read_dir(&spool).unwrap().count(),
+        0,
+        "stale PNG removed"
+    );
+
+    dispatch_login_qr_event(generated("second"), &sink, dir.path(), &guard);
+    assert_eq!(
+        fs::read_dir(&spool).unwrap().count(),
+        1,
+        "the guard stays open after an expiry"
+    );
+
+    drop(guard);
+    assert_eq!(fs::read_dir(&spool).unwrap().count(), 0, "Drop removes it");
+}
+
+#[test]
+fn a_closed_outbox_cancels_the_login_and_the_scope_leaves_the_spool_empty() {
+    let dir = TempDir::new().unwrap();
+    let outbox = Arc::new(Outbox::default());
+    let sink = EventSink::new(Arc::clone(&outbox));
+    outbox.close();
+    let guard = Arc::new(QrSpoolGuard::default());
+    let scope = SpoolScope::new(Arc::clone(&guard));
+
+    let res = dispatch_login_qr_event(
+        LoginQREvent::QRCodeGenerated {
+            code: String::from("zalo-qr-after-eof"),
+            image_base64: BASE64_STANDARD.encode(SAMPLE_PNG),
+            token: String::new(),
+        },
+        &sink,
+        dir.path(),
+        &guard,
+    );
+    assert_eq!(res, QRCallbackResult::Cancel);
+    drop(scope);
+
+    let spool = dir.path().join(QR_SPOOL_DIR);
+    assert_eq!(fs::read_dir(&spool).unwrap().count(), 0);
 }
