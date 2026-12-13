@@ -88,6 +88,11 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "zalo.accounts",
   // The spool queue of #261 (rul-core-db.md §10); `spool.done` deletes rows, so it is a write.
   "spool.pending",
+  // Settings and AI approval reads of W5 (#179).
+  "settings.currency",
+  "settings.language",
+  "ai.proposals",
+  "ai.leadEvidenceContext",
 ]);
 
 /**

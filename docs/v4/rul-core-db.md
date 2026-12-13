@@ -454,6 +454,37 @@ Differences from v3 (accepted, tested where noted):
 4. A preview or title with broken UTF-8 (or a BLOB) is passed as SQLite reads it; v3 repairs it with
    `String::from_utf8_lossy`.
 5. A JSON parse failure of a cursor is `invalid_cursor` with the host's own message (v3 quotes serde's).
+
+### `conversations.inboxTop`: the default first page in one call (issue #221, B2 of PERF-1)
+
+**Why.** QA (Alice, #221 comment 2.2) measured that the host reads the whole list (7 calls, ~950 KB, one `inboxPage`
+statement per slice) to show 50 rows. Even with the SQL of B1 fixed that is 7 × the CTE cost plus ~950 KB to parse, over
+`p99 < 50 ms` and against `ARCHITECTURE.md` §3a (one worker call per screen load). The default screen needs one call of
+about 25 KB.
+
+| Op | Request | Reply |
+|---|---|---|
+| `conversations.inboxTop` (read) | `limit` (1..=200; the host sends the page size after v3 clamping: 0 is 50, over 200 is 200) | `{"ok":{"items":[InboxItem],"total":N}}` |
+
+* `items` are the **first `limit` rows of the whole inbox list in the order `pageInbox` gives for the default query**
+  (`sort` recent, no `search`/`kind`/`channel`/`unreadOnly`, not reversed): `lastMessageAt` descending (a missing one is
+  `""`), then the row `key` descending (code-point order, which is SQLite's BINARY order). Each row is the same
+  `InboxItem` that `inboxPage` answers.
+* `total` is the size of the whole list (at most 1,500: 500 per group), as `pageInbox` reports it for the default query.
+* Suggested plan: take the first `limit` keys of each of `L`, `U`, `G` by their rank (at most 3 × `limit` candidates),
+  build only those rows, sort them as above and cut `limit`; `total` is `min(500, n)` per group. A candidate beyond
+  the first `limit` of its own group cannot be in the first `limit` of the list, provided the rank key and the shown
+  `lastMessageAt` agree; if they can differ (the group rank uses `COALESCE(last_message_at, created_at)`, the row shows the
+  last message time), rank the candidates by the shown value, or take a safety margin and say so here.
+* Parity test (same as `inboxPage`): on the same database `inboxTop(limit)` equals the first `limit` rows and the size
+  of the host's full read, for several `limit` values and for ties of `lastMessageAt`.
+
+**Host** (`app/stores/convWorker.ts`, `inboxPage.ts`): `Conversations.inboxPage` calls `inboxTop` only when it has no
+cursor and the query is the default one; the page it returns is `{items, total, nextCursor}` with the cursor `pageInbox`
+would write for the last row, so the second page, a filter, a search and any other sort keep reading the slices of
+`inboxPage` (they need the whole list). A `-104` (a binary without the op) is remembered for the life of the handlers and
+the slices are read; a `-102` falls back for that call only; any other error reaches the screen.
+
 ## 13. Quick templates: `conversationActions.*QuickTemplate*` (issue #174, W3-rul, first slice)
 
 Source: `rul-core/conversations/src/db/quick.rs`; tests: `rul-core/conversations/tests/db_quick.rs` (every op, every

@@ -1,18 +1,23 @@
 import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
+import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
+import { SETTINGS_NATIVE_FALLBACK } from "./stores/settingsWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
+  AI_KEYS,
   BATCH_KEYS,
   CONV_ACCOUNT_KEYS,
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
   QUICK_KEYS,
+  SETTINGS_KEYS,
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
   LEADS_KEYS,
+  NETWORK_KEYS,
   SUMMARY_KEYS,
   asCoreError,
   connectWorker,
@@ -40,8 +45,18 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The conversation/template groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS];
+/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates; W5: settings, AI approval; then group members and managed accounts). */
+const W2_ALL = [
+  ...CONV_ACCOUNT_KEYS,
+  ...CONV_INBOX_KEYS,
+  ...CONV_PIN_KEYS,
+  ...CONV_LINK_KEYS,
+  ...QUICK_KEYS,
+  ...TEMPLATE_KEYS,
+  ...SETTINGS_KEYS,
+  ...AI_KEYS,
+  ...NETWORK_KEYS,
+];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -174,6 +189,10 @@ test("worker failures reach the screens with the native codes", () => {
   const code = (e: unknown) => (asCoreError(e) as CoreError).code;
   expect(code(new WorkerError("APP_ERROR", "lead 9 not found", true))).toBe("not_found");
   expect(code(new WorkerError("APP_ERROR", "name is required", true))).toBe("invalid_request");
+  expect(code(new WorkerError("APP_ERROR", "account disconnected", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "account already disconnected", true))).toBe("unavailable");
+  expect(code(new WorkerError("APP_ERROR", "duplicate phone", true))).toBe("conflict");
+  expect(code(new WorkerError("APP_ERROR", "AI proposal 42 is already APPROVED; only a pending proposal can be edited", true))).toBe("conflict");
   expect(code(new WorkerError(-100, "invalid request", true))).toBe("invalid_request");
   expect(code(new WorkerError("TIMEOUT", "no reply in 30000 ms", true))).toBe("unavailable");
   expect(code(new WorkerError("WORKER_DEAD", "gave up", false))).toBe("unavailable");
@@ -228,7 +247,20 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]);
+  expect(wired.keys).toEqual([
+    ...LEADS_KEYS,
+    ...CRM_KEYS,
+    ...BATCH_KEYS,
+    ...SUMMARY_KEYS,
+    ...CONV_ACCOUNT_KEYS,
+    ...CONV_INBOX_KEYS,
+    ...CONV_LINK_KEYS,
+    ...QUICK_KEYS,
+    ...TEMPLATE_KEYS,
+    ...SETTINGS_KEYS,
+    ...AI_KEYS,
+    ...NETWORK_KEYS,
+  ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -357,4 +389,100 @@ test("the inbox is probed with a one-row read; a binary without the op keeps onl
   expect(wired.notes.join(" ")).toContain("Inbox left on the native core: conversations.inboxPage: unsupported op");
   expect(backendFor("Conversations.inboxPage")).toBe("legacy");
   expect(backendFor("Conversations.directChatAccounts")).toBe("rul");
+});
+
+// ---- #175 slice 2: group members and managed accounts ----
+
+test("the three network reads are probed together; one missing op keeps all three on the native core", async () => {
+  await fresh();
+  const has = fakeCore();
+  const ok = await connectWorker({ start: async () => has.core });
+  for (const key of NETWORK_KEYS) {
+    expect(ok.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  expect(has.calls.some((c) => c.op === "conversationNetwork.groupMembers" && c.args?.conversationId === 0)).toBe(true);
+  expect(has.calls.some((c) => c.op === "conversationNetwork.whatsappAccounts")).toBe(true);
+  expect(has.calls.some((c) => c.op === "zalo.accounts")).toBe(true);
+  // The write and engine commands of the same modules are not on the worker.
+  for (const key of ["Zalo.verifySession", "Zalo.startQrLogin", "ConversationNetwork.forwardMessage", "ConversationNetwork.startWhatsappQr"]) {
+    expect(backendFor(key)).toBe("legacy");
+  }
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "zalo.accounts") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core });
+  for (const key of NETWORK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  expect(wired.notes.join(" ")).toContain("Group members and managed accounts left on the native core: zalo.accounts: unsupported op");
+  expect(backendFor("Conversations.inboxPage")).toBe("rul");
+});
+
+// ---- W5 (#179): Settings and AI approval ----
+
+test("the settings group has its own read-only probe: -104 leaves only those 4 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "settings.currency") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SETTINGS_KEYS).toHaveLength(4);
+  for (const key of SETTINGS_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of AI_KEYS) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Settings left on the native core: settings.currency: unsupported op");
+  expect(calls.find((c) => c.op === "settings.currency")?.args).toEqual({ h: 7 });
+});
+
+test("the AI approval group has its own read-only probe: -104 leaves only those 4 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "ai.proposals") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(AI_KEYS).toHaveLength(4);
+  for (const key of AI_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SETTINGS_KEYS) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("AI approval left on the native core: ai.proposals: unsupported op");
+  expect(calls.find((c) => c.op === "ai.proposals")?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("a W5 probe error other than -104 (such as database locked) also keeps that group native", async () => {
+  await fresh();
+  const { core } = fakeCore((op) => {
+    if (op === "settings.currency" || op === "ai.proposals") {
+      throw new WorkerError("APP_ERROR", "database is locked", true);
+    }
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of [...SETTINGS_KEYS, ...AI_KEYS]) expect(wired.keys).not.toContain(key);
+  expect(wired.notes.join(" ")).toContain("Settings left on the native core: settings.currency: APP_ERROR database is locked");
+  expect(wired.notes.join(" ")).toContain("AI approval left on the native core: ai.proposals: APP_ERROR database is locked");
+});
+
+test("with W5 ops present Settings (currency/language) and Ai route to the worker, while notifications/tray/autostart and pendingProposals stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of [...SETTINGS_KEYS, ...AI_KEYS]) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  for (const key of [...SETTINGS_NATIVE_FALLBACK, ...AI_NATIVE_FALLBACK]) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
 });
