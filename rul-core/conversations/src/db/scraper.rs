@@ -156,6 +156,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     let mut ops: Vec<(&'static str, Fid)> = Vec::new();
     define_jobs(m, d, &mut ops)?;
     define_catalog(m, d, &mut ops)?;
+    define_static(m, d, &mut ops)?;
     Ok(ops)
 }
 
@@ -322,6 +323,41 @@ fn define_catalog(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) ->
         bi(f, &d, stmt, 3, lim)?;
         bopt(f, &d, stmt, 4, offset)?;
         stream_rows(f, &d, stmt)?;
+        Ok(f.c(0))
+    })
+}
+
+/// The two ops that need no database: v3 answers them from compiled-in data
+/// (`get_preset_provinces`, the bundled GeoNames country list), so the worker does the same.
+fn define_static(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<()> {
+    let rt = d.rt;
+    let o = declare(
+        m,
+        ops,
+        "googleMapsMore.presetProvinces",
+        "{} -> {ok:{<province name>:{minLat,maxLat,minLng,maxLng}}}; the 63 Vietnamese province boxes",
+    );
+    m.define(o, |f| {
+        lit(
+            f,
+            &rt,
+            &format!("{{\"ok\":{}}}", super::scraper_data::PRESET_PROVINCES),
+        )?;
+        Ok(f.c(0))
+    })?;
+
+    let o = declare(
+        m,
+        ops,
+        "googleMapsMore.countries",
+        "{} -> {ok:[AdministrativeCountry]}; the bundled GeoNames countries, sorted by name then code",
+    );
+    m.define(o, |f| {
+        lit(
+            f,
+            &rt,
+            &format!("{{\"ok\":{}}}", super::scraper_data::COUNTRIES),
+        )?;
         Ok(f.c(0))
     })
 }

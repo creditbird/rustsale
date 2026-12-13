@@ -90,6 +90,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "googleMapsMore.countryStatus",
   "googleMapsMore.areas",
   "googleMapsMore.searchAreas",
+  "googleMapsMore.presetProvinces",
+  "googleMapsMore.countries",
 ]);
 
 export function laneOf(op: string): Lane {

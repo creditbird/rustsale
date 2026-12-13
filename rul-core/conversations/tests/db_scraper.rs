@@ -333,11 +333,11 @@ fn catalog_status_areas_and_search_match_v3() -> Res<()> {
     let roots = e.rows("googleMapsMore.areas", json!({"country_code":"vn"}))?;
     assert_eq!(roots.len(), 1);
     let root = roots.first().ok_or("root")?;
-    assert_eq!(at(root, "geoname_id"), json!(1));
-    assert_eq!(at(root, "parent_id"), Value::Null);
-    assert_eq!(at(root, "kind"), json!("administrative"));
-    assert_eq!(at(root, "has_children"), json!(true));
-    assert_eq!(at(root, "administrative_level"), json!(1));
+    assert_eq!(*at(root, "geoname_id"), json!(1));
+    assert_eq!(*at(root, "parent_id"), Value::Null);
+    assert_eq!(*at(root, "kind"), json!("administrative"));
+    assert_eq!(*at(root, "has_children"), json!(true));
+    assert_eq!(*at(root, "administrative_level"), json!(1));
     // Children: administrative first, then the populated place.
     let kids = e.rows(
         "googleMapsMore.areas",
@@ -348,7 +348,10 @@ fn catalog_status_areas_and_search_match_v3() -> Res<()> {
         .filter_map(|k| at(k, "geoname_id").as_i64())
         .collect();
     assert_eq!(kid_ids, [2, 3]);
-    assert_eq!(at(kids.first().ok_or("kid")?, "has_children"), json!(false));
+    assert_eq!(
+        *at(kids.first().ok_or("kid")?, "has_children"),
+        json!(false)
+    );
     assert_eq!(
         e.rows(
             "googleMapsMore.areas",
@@ -392,5 +395,53 @@ fn catalog_status_areas_and_search_match_v3() -> Res<()> {
         err_of(&r),
         "administrative catalog query exceeds 200 characters"
     );
+    Ok(())
+}
+
+#[test]
+fn preset_provinces_and_countries_serve_the_v3_static_data() -> Res<()> {
+    let e = env("static")?;
+    let p = e.call(json!({"op":"googleMapsMore.presetProvinces"}))?;
+    let map = p
+        .get("ok")
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("provinces: {p}"))?;
+    assert_eq!(map.len(), 63);
+    let hn = map.get("Thành phố Hà Nội").ok_or("Hà Nội")?;
+    assert_eq!(
+        hn,
+        &json!({"minLat":20.58,"maxLat":21.36,"minLng":105.28,"maxLng":106.03})
+    );
+    // An integer bound stays an integer, as in the v3 `json!` literal.
+    let vt = map.get("Tỉnh Bà Rịa - Vũng Tàu").ok_or("Vũng Tàu")?;
+    assert_eq!(*at(vt, "minLng"), json!(107));
+
+    let c = e.rows("googleMapsMore.countries", json!({}))?;
+    assert!(c.len() >= 249, "got {} countries", c.len());
+    let first = c.first().ok_or("first")?;
+    assert_eq!(*at(first, "code"), json!("AF"));
+    assert_eq!(*at(first, "iso3"), json!("AFG"));
+    assert_eq!(*at(first, "name"), json!("Afghanistan"));
+    assert_eq!(*at(first, "capital"), json!("Kabul"));
+    assert_eq!(*at(first, "continent_code"), json!("AS"));
+    assert_eq!(*at(first, "geoname_id"), json!(1_149_361));
+    assert_eq!(
+        *at(first, "languages"),
+        json!(["fa-AF", "ps", "uz-AF", "tk"])
+    );
+    let names: Vec<&str> = c
+        .iter()
+        .filter_map(|r| r.get("name").and_then(Value::as_str))
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted);
+    for code in ["VN", "KR", "US", "AQ"] {
+        assert!(
+            c.iter()
+                .any(|r| r.get("code").and_then(Value::as_str) == Some(code)),
+            "{code} missing"
+        );
+    }
     Ok(())
 }

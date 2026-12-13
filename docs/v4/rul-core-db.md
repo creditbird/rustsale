@@ -506,12 +506,14 @@ Differences from v3 (accepted, tested where noted):
    id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
 3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
 
-## 15. Scraper jobs and administrative catalog (issue #181, W7-rul, slice 1)
+## 15. Scraper jobs and administrative catalog (issue #181, W7-rul)
 
-Slice 1 of the 10 ops in `docs/v4/w7-tsx-scraper.md` (PR #302). Records keep the v3 snake_case names and
-error text (`google_maps_jobs::repository`, `administrative_catalog::repository`). **The TSX probes are
-all-or-nothing per group, so this slice must not reach `v4/main` before the rest of its two groups
-(`googleMaps.resultsPage`; `googleMapsMore.planGrid`, `presetProvinces`, `countries`) do.**
+Eight of the 10 ops in `docs/v4/w7-tsx-scraper.md` (PR #302); `googleMaps.resultsPage` and
+`googleMapsMore.planGrid` (float trigonometry, Unicode folding and the 25-column keyset cursor) are
+served by `rustsale-engine` (#182 slice C), so the worker's two keys go back to `SCRAPER_ENGINE_FALLBACK`.
+Records keep the v3 snake_case names and error text (`google_maps_jobs::repository`,
+`administrative_catalog::repository`). The TSX probes are all-or-nothing per group, so this PR stays
+behind the engine slice for the same two groups.
 
 **Two database files.** `google_maps_scrape_*` lives in `rustsale.db`; `administrative_catalog_*` lives in
 `administrative-catalog/catalog.db` (as in v3). The ops do not `ATTACH`: the caller opens each file with
@@ -525,11 +527,14 @@ all-or-nothing per group, so this slice must not reach `v4/main` before the rest
 | `googleMaps.deleteJob` (effect) | `job_id` | `true`; one `BEGIN IMMEDIATE` transaction; missing: `scrape job <id> was not found`; status not in `partial, completed, failed, cancelled`: `only terminal jobs can be deleted` |
 | `googleMapsMore.countryStatus` (read) | `country_code` | `AdministrativeCountryStatus`; no row is `state:"not_loaded"`; bad code: `country code must be a two-letter ISO code` |
 | `googleMapsMore.areas` (read) | `country_code`, `parent_id?`, `limit?`, `offset?` | `[AdministrativeAreaSummary]` children of `parent_id` (the roots when absent), v3 order; `limit` absent or `0` is 500, above 500: `administrative catalog result limit must be between 1 and 500` |
+| `googleMapsMore.presetProvinces` (read) | none (no handle) | `{<name>:{minLat,maxLat,minLng,maxLng}}` of the 63 provinces, the v3 `get_preset_provinces` literal (keys in `serde_json` order) |
+| `googleMapsMore.countries` (read) | none (no handle) | `[AdministrativeCountry]` of the bundled GeoNames list (`bundled_countries`: ~250 rows, name then code, in one reply of about 36 KB) |
 | `googleMapsMore.searchAreas` (read) | `country_code`, `query`, `limit?`, `offset?` | `[AdministrativeAreaSummary]`; empty query `[]`; over 200 characters: `administrative catalog query exceeds 200 characters` |
 
 Differences from v3: `lower()` of SQLite folds ASCII only, v3 folds all Unicode, so a query with an upper-case
 non-ASCII letter can miss until it is lower-cased by the caller; the terminal status list follows v3
 (`partial`), not the `partial_completed` wording of the TSX doc.
 
-Not in this slice (still open on #181): `googleMaps.resultsPage`, `googleMapsMore.planGrid`,
-`googleMapsMore.presetProvinces`, `googleMapsMore.countries`.
+Not here (engine, #182 slice C): `googleMaps.resultsPage`, `googleMapsMore.planGrid`, `resolveBounds`,
+`geocodeBbox`. The two static ops embed their data in `src/db/scraper_data.rs` (copied from
+`commands::get_preset_provinces` and `resources/geonames-country-info.txt`); update both together.
