@@ -1,5 +1,5 @@
 import { Scroll, Text, View, signal } from "nsh";
-import { Templates } from "rustsale/native";
+import { Templates } from "../stores/coreBridge";
 import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Select } from "../ui";
 import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
