@@ -79,26 +79,27 @@ The release reads two values when it is built, never at run time:
 | `VITE_SUPABASE_URL` | Supabase project URL (`https://<ref>.supabase.co`) |
 | `VITE_SUPABASE_ANON_KEY` | the project's public anon key |
 
-Set them in the shell that runs the build, or put them in a `.env` at the repo root (git-ignored, mode 0600; start
-from `.env.example`). The environment wins over `.env` unless its value is blank or the placeholder; `native/.env`, if
-present, is read before the repo-root `.env` (the packaging scripts read both the same way as `build.rs`). `native/build.rs` hands them to the crate, and
-`nsh_app_rustsale::config::supabase()` returns them, or `None` when either is missing, empty, `http://`, or still the
-placeholder from `.env.example`.
+Set them in the shell that runs the build, or put them in a `.env` at `app/.env` or the repo root (git-ignored, mode 0600; start
+from `.env.example`). The environment wins over `.env` unless its value is blank or a placeholder; `app/.env`, if
+present, is read before the repo-root `.env` (both `scripts/v4/build-config/build-config.ts` and `packaging/linux/common.sh`
+use the same search order). Neither `.env` file is copied into build containers; the host packaging scripts run
+`generate_build_config` (`build-config.ts --release`) to validate and block secret keys (`sb_secret_*` or non-`anon` JWTs),
+then `export_supabase_env` exports validated `VITE_SUPABASE_*` and `RUSTSALE_SUPABASE_*` by env-var name only.
+`crates/rustsale-engine/src/license/config.rs` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` at compile
+time via `option_env!`.
 
 A release package must be able to log in (issue #88, after the v2 deploy of PR #84 shipped without `.env`), so a
 build without usable values stops instead of producing a package:
 
 | Where | Check | Without the values |
 |---|---|---|
-| `native/build.rs`, release profile (every `nsh package`, also when run by hand) | URL is `https://`, key not empty, no line break | the build fails with the names of the missing settings |
-| `build.sh`, `build-deb-container.sh` (before the long build) | the same, read the same way | `refusing to package: the Supabase settings are not usable` |
-| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (after it) | the runner contains the exact URL and anon key it was given | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
+| `build-config.ts --release` (`generate_build_config`, run by `build.sh`, `build-deb-container.sh`, `build-arch-container.sh`) | URL is `https://`, key is non-empty, not a secret key (`sb_secret_*` / non-`anon` JWT), no line break; deletes stale `buildConfig.generated.ts` on error | build stops with missing/rejected variable names |
+| `build.sh`, `build-deb-container.sh`, `build-arch-container.sh` (`assert_supabase_settings`, before container build) | URL is `https://`, key not empty or placeholder | `refusing to package: the Supabase settings are not usable` |
+| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rustsale-engine` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
 
-On success they print only `supabase settings: baked into RustSale (url + anon key found, values not shown)`; no
-value is ever printed. `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated, so CI
-without secrets stays green. Any other release-profile build of `native/` (`cargo build --release`, `cargo clippy
---release`, `cargo test --release` run by hand) is gated too and needs the settings or `RUSTSALE_DEV_BUILD=1`. A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check
-then only warns, and the package cannot log in.
+On success they print only `supabase settings: baked into rustsale-engine (url + anon key found, values not shown)`; no
+value is ever printed. `nsh check`, `nsh test`, and `cargo test` run without release secrets, so CI stays green.
+A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
 
 ## Check an installed package

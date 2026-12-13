@@ -2,8 +2,8 @@
 """Compute a content hash of Rust build inputs and preserve their mtimes across CI runs.
 
 GitHub's `actions/checkout` gives every checked-out file a fresh mtime, which causes Cargo
-to invalidate its `.fingerprint` and recompile `rustsale-core` / `nsh-app-rustsale` even
-when only TSX files changed. By recording `(sha256, mtime_ns)` in the cached target dir
+to invalidate its `.fingerprint` and recompile workspace crates even
+when only non-Rust files changed. By recording `(sha256, mtime_ns)` in the cached target dir
 and restoring mtimes only for files whose SHA-256 matches byte-for-byte, unchanged Rust
 crates remain 100% fresh while any 1-byte Rust change keeps its fresh mtime and rebuilds.
 
@@ -23,24 +23,20 @@ import sys
 import tempfile
 from pathlib import Path
 
-# Single source of truth for all inputs that affect building `nsh-app-rustsale`
-# (and its describe/test runners). Kept in sync with `native/Cargo.toml`,
-# `native/build.rs`, `native/src/runtime.rs` (`include_str!`), and `.cargo/config.toml`.
+# Single source of truth for workspace Rust inputs tracked for CI mtime restoration
+# (post-#190: `native/` removed; covers `rustsale-core`, `rustsale-engine`, `rul-core/abi_bridge`, `zca-rs`, `vendor`).
 INPUT_DIRS = (
     "crates/rustsale-core",
+    "crates/rustsale-engine",
     "crates/zca-rs",
-    "native/src",
-    "native/abi_bridge",
+    "rul-core/abi_bridge",
     "vendor",
 )
 
 INPUT_FILES = (
     ".cargo/config.toml",
-    "native/Cargo.toml",
-    "native/Cargo.lock",
-    "native/build.rs",
-    "native/build_env.rs",
-    "native/nsh.json",
+    "Cargo.toml",
+    "Cargo.lock",
     "app/nsh.json",
 )
 
@@ -134,9 +130,9 @@ def restore_manifest(root: Path, manifest_path: Path) -> tuple[int, int]:
 def self_test() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "native/src").mkdir(parents=True)
-        a = root / "native/src/a.rs"
-        b = root / "native/src/b.rs"
+        (root / "crates/rustsale-engine/src").mkdir(parents=True)
+        a = root / "crates/rustsale-engine/src/a.rs"
+        b = root / "crates/rustsale-engine/src/b.rs"
         a.write_text("pub fn a() {}\n", encoding="utf-8")
         b.write_text("pub fn b() {}\n", encoding="utf-8")
         old_ns = 1_700_000_000_000_000_000

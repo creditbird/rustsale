@@ -18,7 +18,6 @@ on:
     paths:
       - 'crates/**'
       - 'rul-core/**'
-      - 'native/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
@@ -37,7 +36,7 @@ on:
       package:
         description: 'flaky-loop: cargo package of the test'
         type: choice
-        options: [rustsale-core, rustsale-rul-conversations, rustsale-rul-harness, rsv4-parity-fixtures]
+        options: [rustsale-core, rustsale-engine, rustsale-rul-conversations, rustsale-rul-harness, abi_bridge, rsv4-parity-fixtures]
         default: rustsale-core
       test_filter:
         description: 'flaky-loop: cargo test name filter (letters, digits, _ and :: only), e.g. task15_test'
@@ -239,7 +238,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- qa-full: every Rust gate of v4 in one run (fmt, clippy -D warnings, all tests of the workspace + native) ----
+  # ---- qa-full: every Rust gate of v4 in one run (fmt, clippy -D warnings, all workspace tests) ----
   qa-full:
     name: qa-full
     needs: [plan]
@@ -269,45 +268,37 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: heavy-v4-qa-lld
-          workspaces: |
-            . -> target
-            native -> target
+          workspaces: '. -> target'
       - name: System deps
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
       - uses: ./.ci/.github/actions/rul-core
       - name: workspace fmt + clippy + tests
         run: |
           set -euo pipefail
-          cargo fmt -p rustsale-core -p rustsale-rul-conversations -p rustsale-rul-harness --check
+          cargo fmt -p rustsale-core -p rustsale-engine -p rustsale-rul-conversations -p rustsale-rul-harness --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace -- --nocapture 2>&1 | tee "$RUNNER_TEMP/ws-test.log"
+          if [ -d rul-core/abi_bridge ]; then
+            cargo fmt -p abi_bridge --check
+            cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
+            cargo test -p abi_bridge --features fault-fixtures -- --nocapture 2>&1 | tee -a "$RUNNER_TEMP/ws-test.log"
+          fi
           cargo run --release -p rustsale-rul-harness --bin aot_bench 1000 | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: native fmt + clippy + tests (abi_bridge with real Rul calls)
-        working-directory: native
-        run: |
-          set -euo pipefail
-          cargo fmt -p abi_bridge --check
-          cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
-          cargo test -p abi_bridge --features fault-fixtures -- --nocapture
-          cargo test 2>&1 | tee "$RUNNER_TEMP/native-test.log"
       - name: Result lines
         if: always()
         run: |
           {
             echo '### qa-full: workspace tests'; echo '```'; grep -E '^test result|FAILED|panicked' "$RUNNER_TEMP/ws-test.log" 2>/dev/null | tail -n 40 || echo "no log"; echo '```'
-            echo '### qa-full: native tests'; echo '```'; grep -E '^test result|FAILED|panicked' "$RUNNER_TEMP/native-test.log" 2>/dev/null | tail -n 20 || echo "no log"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: qa-full-logs
-          path: |
-            ${{ runner.temp }}/ws-test.log
-            ${{ runner.temp }}/native-test.log
+          path: ${{ runner.temp }}/ws-test.log
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- nsh-package: `nsh package --target <platform>` of app/ (the runner build of native/ is included) ----
+  # ---- nsh-package: `nsh package --target <platform>` of app/ (Rust-free post-#190) ----
   nsh-package:
     name: nsh-package (${{ inputs.platform }})
     needs: [plan]
@@ -340,7 +331,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             .nsh-target
-          key: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-${{ hashFiles('native/Cargo.lock', 'Cargo.lock') }}
+          key: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-
       - name: System deps (linux)
         if: inputs.platform == 'linux'
@@ -381,19 +372,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # ---- app-nsh: lightweight `nsh test` + `nsh check` for app/ only (no core/native/sidecar/conformance) ----
-  # While app/nsh.json still has "rust": "../native" (until #190), nsh-v4-app-no-rust.yml runs gate=false and
-  # skips app/ TSX tests. Dispatching this task instead of the full nsh-v3-gates.yml runs only app/ checks
-  # on a single runner and reuses the shared v4/main .nsh-target + mtime cache.
+  # ---- app-nsh: Rust-free `nsh check` + headless `nsh test -j 1` for app/ only (no Cargo, no native/) ----
   app-nsh:
-    name: app-nsh (nsh test + nsh check)
+    name: app-nsh (Rust-free nsh check + nsh test)
     needs: [plan]
     if: inputs.task == 'app-nsh'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -401,28 +386,11 @@ jobs:
           persist-credentials: false
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Workflow's own helper actions (so the tested ref does not need them)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          path: .ci
-          sparse-checkout: .github/actions
-          persist-credentials: false
-      - uses: ./.ci/.github/actions/rust-pinned
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - name: Compute Rust input hash
-        id: rust-hash
+      - name: Verify app/ is Rust-free (no "rust" in app/nsh.json)
         run: |
           set -euo pipefail
-          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
-            python3 -I scripts/v4/ci-rust-mtimes.py self-test
-            h="$(python3 -I scripts/v4/ci-rust-mtimes.py hash)"
-          else
-            h="no-mtimes-script"
-          fi
-          echo "hash=$h" >> "$GITHUB_OUTPUT"
-          echo "Rust input hash: $h"
+          python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)' \
+            || { echo '::error::app/nsh.json still declares "rust"; app-nsh is Rust-free post-#190'; exit 1; }
       - name: nsh cache (binary, TypeScript 7, components, fonts)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -431,35 +399,6 @@ jobs:
             ~/.local/bin/nsh
             ~/.cache/nsh
           key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
-      - name: Cargo registry cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('native/Cargo.lock', 'Cargo.lock') }}
-          restore-keys: |
-            nsh-cargo-reg-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-
-      - name: NSH Rust build cache (.nsh-target + .nsh/rust workspaces)
-        id: nsh-build-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            .nsh-target
-            app/.nsh/rust
-            native/.nsh/rust
-          key: nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-${{ steps.rust-hash.outputs.hash }}
-          restore-keys: |
-            nsh-build-v1-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.NSH_VERSION }}-
-      - name: Restore mtimes for unchanged Rust inputs
-        run: |
-          set -euo pipefail
-          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
-            python3 -I scripts/v4/ci-rust-mtimes.py restore .nsh-target/.ci-rust-mtimes.json
-          fi
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
       - name: Install nsh (sha256 pinned)
         run: |
           set -euo pipefail
@@ -480,62 +419,32 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
-      - name: Generate build-time config (dev profile; license.ts imports it statically)
+      - name: Generate build-time config (dev profile)
         run: |
           set -euo pipefail
           if [ -f scripts/v4/build-config/build-config.ts ]; then
             bun scripts/v4/build-config/build-config.ts
           fi
-      - name: nsh test (app, RUSTSALE_DEMO=1)
-        run: |
-          set -euo pipefail
-          if [ -f native/.nsh/rust/Cargo.lock ]; then
-            mkdir -p app/.nsh/rust
-            if [ ! -f app/.nsh/rust/Cargo.lock ] || ! cmp -s native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock; then
-              cp -p native/.nsh/rust/Cargo.lock app/.nsh/rust/Cargo.lock
-            fi
-          fi
-          cd app
-          RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/app-nsh-test.log"
-      - name: nsh check (app, RUSTSALE_DEMO=1)
-        run: |
-          set -euo pipefail
-          # nsh check resets app/.nsh/rust/hack/Cargo.toml to an empty key, which would force
-          # nsh test to re-unify and relink on the next cached run. Preserve and restore it.
-          hack_backup=""
-          if [ -f app/.nsh/rust/hack/Cargo.toml ]; then
-            hack_backup="$RUNNER_TEMP/app-hack-Cargo.toml"
-            cp -p app/.nsh/rust/hack/Cargo.toml "$hack_backup"
-          fi
-          (
-            cd app
-            RUSTSALE_DEMO=1 env -u RUSTSALE_RUL_CORE_LIB nsh check 2>&1 | tee "$RUNNER_TEMP/app-nsh-check.log"
-          )
-          if [ -n "$hack_backup" ] && [ -f "$hack_backup" ]; then
-            cp -p "$hack_backup" app/.nsh/rust/hack/Cargo.toml
-          fi
-      - name: Save Rust mtimes and report cache footprint
-        run: |
-          set -euo pipefail
-          rm -rf .nsh-target/debug/incremental
-          if [ -f scripts/v4/ci-rust-mtimes.py ]; then
-            python3 -I scripts/v4/ci-rust-mtimes.py save .nsh-target/.ci-rust-mtimes.json
-          fi
-          du -sh .nsh-target app/.nsh/rust native/.nsh/rust ~/.nsh ~/.cache/nsh 2>/dev/null || true
+      - name: nsh check (app)
+        working-directory: app
+        shell: bash
+        run: nsh check 2>&1 | tee "$RUNNER_TEMP/app-nsh-check.log"
+      - name: nsh test (app, headless -j 1)
+        working-directory: app
+        shell: bash
+        run: nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/app-nsh-test.log"
       - name: Result lines
         if: always()
-        env:
-          BUILD_CACHE_HIT: ${{ steps.nsh-build-cache.outputs.cache-hit }}
         run: |
           {
-            printf '### app-nsh (`nsh-build-cache` hit: `%s`)\n' "${BUILD_CACHE_HIT:-false}"
-            echo "#### nsh test"
-            echo '```'
-            tail -n 20 "$RUNNER_TEMP/app-nsh-test.log" 2>/dev/null || echo "no log (the step did not run)"
-            echo '```'
+            echo "### app-nsh (Rust-free)"
             echo "#### nsh check"
             echo '```'
             tail -n 20 "$RUNNER_TEMP/app-nsh-check.log" 2>/dev/null || echo "no log (the step did not run)"
+            echo '```'
+            echo "#### nsh test"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/app-nsh-test.log" 2>/dev/null || echo "no log (the step did not run)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -543,7 +452,7 @@ jobs:
         with:
           name: app-nsh-logs
           path: |
-            ${{ runner.temp }}/app-nsh-test.log
             ${{ runner.temp }}/app-nsh-check.log
+            ${{ runner.temp }}/app-nsh-test.log
           if-no-files-found: ignore
           retention-days: 7

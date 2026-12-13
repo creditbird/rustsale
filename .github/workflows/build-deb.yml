@@ -97,7 +97,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/deb-cache/${{ steps.tag.outputs.tag }}
-          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'native/Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
+          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
           restore-keys: |
             deb-cache-${{ steps.tag.outputs.tag }}-
       - name: Cache volume for the build container
@@ -186,7 +186,16 @@ jobs:
             if [ "${ENGINE_KIND:-stub}" = "real" ]; then
               coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
               printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              read -r -t 10 info_reply <&"${ENG[0]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
               echo "engine info: $info_reply"
               case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
               rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
@@ -213,7 +222,7 @@ jobs:
   arch:
     name: Arch/CachyOS package
     needs: plan
-    if: ${{ inputs.arch }}
+    if: ${{ inputs.arch != false && inputs.arch != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -240,7 +249,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/deb-cache/archlinux
-          key: arch-cache-${{ hashFiles('Cargo.lock', 'native/Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
+          key: arch-cache-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
           restore-keys: |
             arch-cache-
       - name: Rul (install pinned release, fetch stdlib)
@@ -299,7 +308,16 @@ jobs:
             if [ "${ENGINE_KIND:-stub}" = "real" ]; then
               coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
               printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              read -r -t 10 info_reply <&"${ENG[0]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
               echo "engine info: $info_reply"
               case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
               rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?

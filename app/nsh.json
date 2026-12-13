@@ -4,7 +4,6 @@
   "dataDir": "${homeDir}/.local/share/rustsale-v4",
   "version": "0.1.0",
   "build": 1,
-  "rust": "../native",
   "theme": "theme.json",
   "window": {
     "title": "RustSale",
