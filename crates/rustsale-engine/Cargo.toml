@@ -21,7 +21,9 @@ test-support = []
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 fs2 = "0.4"
+lettre = { version = "0.11", features = ["tokio1-native-tls", "builder", "smtp-transport"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rusqlite = { version = "0.42.0", features = ["bundled", "functions"] }
 rustsale-core = { path = "../rustsale-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -32,6 +34,10 @@ rand = "0.8"
 sha2 = "0.10"
 url = "2.5"
 urlencoding = "2.1"
+zca-rs = { path = "../zca-rs" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

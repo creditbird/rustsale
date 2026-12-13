@@ -28,14 +28,20 @@
 )]
 
 pub mod cli;
+pub mod core_host;
 pub mod dispatch;
 pub mod frame;
 pub mod license;
 pub mod lock;
 pub mod net1;
 pub mod outbox;
+pub mod outbox_ops;
 pub mod proto;
+pub mod scraper_ops;
 pub mod transport;
+pub mod util_smtp_xlsx;
+pub mod whatsapp_ops;
+pub mod zalo_ops;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
 pub use transport::{serve, serve_with_on_start, Config};
