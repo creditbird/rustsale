@@ -216,6 +216,39 @@ suite("Khu 2 · real worker + engine (RS #335)", () => {
     await s.call("GoogleMaps.cancelJob", j.id);
   });
 
+  test("Results table: search, import_status and has_phone filters reach the core (nested snake_case query), email and import_status come back per place", async () => {
+    const j = asRow(await s.call("GoogleMaps.createJob", { mode: "keyword", keyword: "res-b", headless: true }));
+    const db = new Database(s.dbPath);
+    try {
+      db.exec("PRAGMA foreign_keys=OFF");
+      const ins = db.prepare(
+        `INSERT INTO google_maps_scrape_results (id, job_id, source_unit_id, dedup_key, name, phone, email, address,
+           detail_status, enrichment_status, import_status, first_seen_at, last_seen_at)
+         VALUES (?, ?, 'u1', ?, ?, ?, ?, ?, 'done', 'done', ?, '2026-12-13T00:00:00Z', '2026-12-13T00:00:00Z')`,
+      );
+      ins.run("r1", j.id, "k1", "Bún bò Huế", "0901", "hue@bun.vn", "1 Lê Lợi", "imported");
+      ins.run("r2", j.id, "k2", "Bún riêu", null, null, "2 Hai Bà Trưng", "duplicate");
+      ins.run("r3", j.id, "k3", "Bún mọc", "0903", null, "3 Nguyễn Huệ", "pending");
+    } finally {
+      db.close();
+    }
+    const names = async (query: unknown) => {
+      const page = asRow(await s.call("GoogleMaps.resultsPage", j.id, query, null, 40));
+      return { total: page.total as number, names: rows(page.items).map((r) => String(r.name)).sort() };
+    };
+    expect(await names(null)).toEqual({ total: 3, names: ["Bún bò Huế", "Bún mọc", "Bún riêu"] });
+    expect(await names({ import_status: "imported" })).toEqual({ total: 1, names: ["Bún bò Huế"] });
+    expect(await names({ has_phone: true })).toEqual({ total: 2, names: ["Bún bò Huế", "Bún mọc"] });
+    expect(await names({ import_status: "pending", has_phone: true })).toEqual({ total: 1, names: ["Bún mọc"] });
+    expect(await names({ search: "hue@bun" })).toEqual({ total: 1, names: ["Bún bò Huế"] });
+    expect((await names({ search: "bun rieu" })).names).toEqual(["Bún riêu"]); // diacritics folded
+    expect(await names({ search: "khong co" })).toEqual({ total: 0, names: [] });
+    const first = rows(asRow(await s.call("GoogleMaps.resultsPage", j.id, { import_status: "imported" }, null, 40)).items)[0];
+    expect(first?.email).toBe("hue@bun.vn");
+    expect(first?.import_status).toBe("imported");
+    await s.call("GoogleMaps.cancelJob", j.id);
+  });
+
   test("runtimeStatus: reports the pinned browser build, platform and path; prepareRuntime is not run here (it downloads ~800 MB)", async () => {
     const r = asRow(await s.call("GoogleMaps.runtimeStatus"));
     expect(r.version).toBe(r.bundledVersion);

@@ -24,8 +24,10 @@ set `CLOAKBROWSER_CACHE_DIR=<existing browser cache>` to also run the real job l
 | retry units / retry email | `retryFailedUnits` `retryEmailEnrichment` | M2-18, M2-21 | – | PASS |
 | `scrape-job` event -> `progressLine` | event `google-maps-scrape-job-event` | M2-U2, M2-23 | – | PASS |
 | results panel (`results-close`, paging) | `resultsPage` | M2-25, M2-27 | resultsPage clamp (limit 40) | PASS |
-| import results into Leads button | – | – | – | **GAP**: no such control (v2 parity) |
-| `import_status` per result, results filter | – | – | – | **GAP**: not shown / no filter UI |
+| `results-search`, `results-filter-all/imported/phone` (filter by search, `import_status`, `has_phone`) | `resultsPage` `query` | M2-28, M2-U4 | filters test | PASS |
+| `result-import-<id>` badge (Đã lưu KH / Trùng KH / Chờ lưu / Bỏ qua), `result-email-<id>`, `results-empty` | `import_status`, `email` | M2-28, M2-U4 | filters test | PASS |
+| job line "N đã lưu KH" (`leads_created`) | `listJobs` | M2-U2, M2-28 | – | PASS |
+| `results-open-leads` ("Xem Khách hàng") | `route.set("leads")` | M2-28 | – | PASS |
 
 Notes: `nsh test` cannot spawn processes, so the in-flight install state cannot be held there. A browser resume without a
 cached browser downloads ~800 MB (no error surfaced for a long time).

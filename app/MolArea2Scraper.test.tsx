@@ -3,7 +3,7 @@
 // The core is a set of recording overrides, so this file runs in headless `nsh test` with no binary. The same
 // commands run against the real worker and engine in `test/real/MolArea2Real.spec.ts` (bun, sandboxed data dir).
 import { expect, test } from "nsh/test";
-import { actionHint, canCancel, canDelete, canResume, progressLine, validate } from "./screens/ScraperScreen";
+import { actionHint, canCancel, canDelete, canResume, importBadge, progressLine, resultsQuery, validate } from "./screens/ScraperScreen";
 import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v4-mol-area2-${Date.now()}`;
@@ -32,6 +32,7 @@ interface Job {
   processed_units: number;
   failed_units: number;
   businesses_discovered: number;
+  leads_created?: number;
   last_error_message: string | null;
   action_required: string | null;
 }
@@ -92,7 +93,7 @@ interface Rig {
   planFor: (bbox: number[], step: number) => ReturnType<typeof plan>;
   geocodeAnswer: number[] | null;
   failWith: Record<string, string>;
-  places: Array<{ id: string; name: string; address: string | null; phone: string | null; import_status: string }>;
+  places: Array<{ id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }>;
 }
 
 async function openScraper(rig: Rig, entry = "./harness/TestApp.tsx"): Promise<App> {
@@ -117,7 +118,14 @@ async function openScraper(rig: Rig, entry = "./harness/TestApp.tsx"): Promise<A
       "GoogleMaps.deleteJob": (id: string) => { fail("deleteJob"); rig.del.push(id); return null; },
       "GoogleMaps.resultsPage": (id: string, query: unknown, cursor: unknown, limit: number) => {
         rig.resultsCalls.push([id, query, cursor, limit]);
-        return { items: rig.places, total: rig.places.length, nextCursor: null };
+        // the core's filter: text in name/phone/email/address, exact import_status, has_phone
+        const q = (query ?? {}) as { search?: string; import_status?: string; has_phone?: boolean };
+        const text = (q.search ?? "").toLowerCase();
+        const items = rig.places.filter((p) =>
+          (text === "" || [p.name, p.phone, p.email, p.address].some((v) => (v ?? "").toLowerCase().includes(text)))
+          && (q.import_status === undefined || p.import_status === q.import_status)
+          && (q.has_phone !== true || p.phone !== null));
+        return { items, total: items.length, nextCursor: null };
       },
       "GoogleMapsMore.retryFailedUnits": (id: string) => { fail("retryFailedUnits"); rig.retryUnits.push(id); return { id }; },
       "GoogleMapsMore.retryEmailEnrichment": (id: string) => { rig.retryEmail.push(id); return { id }; },
@@ -193,6 +201,23 @@ test("M2-U2: progressLine counts cells, failures, places and names the stage onl
   expect(progressLine({ ...base, status: "paused" })).toBe("3/10 ô · 14 địa điểm");
   expect(progressLine({ ...base, stage: "email_enrichment" })).toContain("tìm email");
   expect(progressLine({ ...base, stage: "mystery" })).toBe("3/10 ô · 14 địa điểm");
+  expect(progressLine({ ...base, leads_created: 0 })).toBe("3/10 ô · 14 địa điểm · đang quét");
+  expect(progressLine({ ...base, status: "completed", leads_created: 9 })).toBe("3/10 ô · 14 địa điểm · 9 đã lưu KH");
+});
+
+test("M2-U4: resultsQuery builds the page filter and importBadge names every import status", () => {
+  const none = { imported: false, phone: false };
+  expect(resultsQuery("", none)).toBeNull();
+  expect(resultsQuery("   ", none)).toBeNull();
+  expect(resultsQuery(" bún ", none)).toEqual({ search: "bún" });
+  expect(resultsQuery("", { imported: true, phone: false })).toEqual({ import_status: "imported" });
+  expect(resultsQuery("a", { imported: true, phone: true })).toEqual({ search: "a", import_status: "imported", has_phone: true });
+  expect(importBadge("imported")).toEqual({ label: "Đã lưu KH", tone: "success" });
+  expect(importBadge("duplicate")).toEqual({ label: "Trùng KH", tone: "neutral" });
+  expect(importBadge("pending")).toEqual({ label: "Chờ lưu", tone: "warning" });
+  expect(importBadge("skipped_no_contact")).toEqual({ label: "Bỏ qua", tone: "neutral" });
+  expect(importBadge("skipped").label).toBe("Bỏ qua");
+  expect(importBadge("weird")).toEqual({ label: "weird", tone: "neutral" });
 });
 
 test("M2-U3: validate and actionHint", () => {
@@ -861,6 +886,68 @@ test("M2-25: the results panel opens from a job card, lists places, and closes",
   expect(rig.resultsCalls[0]).toEqual(["r", null, null, 50]);
   await app.press("id:results-close");
   await app.waitUntil(() => !app.shows("id:results-panel"));
+});
+
+test("M2-28: results show the lead status and email per place, filter by search and chips, and open Khách hàng", async () => {
+  const rig = newRig({
+    jobs: [job("r", "completed", { keyword: "quán bún", leads_created: 2 })],
+    places: [
+      { id: "p1", name: "Bún bò Huế", address: "1 Lê Lợi", phone: "0901", email: "hue@bun.vn", import_status: "imported" },
+      { id: "p2", name: "Bún riêu", address: "2 Hai Bà Trưng", phone: null, import_status: "duplicate" },
+      { id: "p3", name: "Bún mọc", address: "3 Nguyễn Huệ", phone: "0903", import_status: "pending" },
+      { id: "p4", name: "Bún đậu", address: null, phone: null, import_status: "skipped_no_contact" },
+    ],
+  });
+  const app = await openScraper(rig);
+  await app.waitFor("id:job-r");
+  expect(has(app, "· 2 đã lưu KH")).toBe(true);
+  await app.press("id:job-r");
+  await app.waitUntil(() => has(app, "quán bún · 4 địa điểm"));
+  for (const id of ["results-search", "results-filter-all", "results-filter-imported", "results-filter-phone", "results-open-leads"]) {
+    expect(app.shows(`id:${id}`)).toBe(true);
+  }
+  for (const id of ["p1", "p2", "p3", "p4"]) expect(app.shows(`id:result-import-${id}`)).toBe(true);
+  for (const label of ["Đã lưu KH", "Trùng KH", "Chờ lưu", "Bỏ qua"]) expect(has(app, label)).toBe(true);
+  expect(app.shows("id:result-email-p1")).toBe(true);
+  expect(app.shows("id:result-email-p2")).toBe(false);
+  expect(has(app, "hue@bun.vn")).toBe(true);
+  expect(rig.resultsCalls[0]).toEqual(["r", null, null, 50]);
+
+  // "Đã lưu KH" chip -> import_status
+  await app.press("id:results-filter-imported");
+  await app.waitUntil(() => has(app, "quán bún · 1 địa điểm"));
+  expect(rig.resultsCalls[rig.resultsCalls.length - 1]).toEqual(["r", { import_status: "imported" }, null, 50]);
+  expect(app.shows("id:result-import-p2")).toBe(false);
+
+  // + "Có SĐT" chip -> both filters
+  await app.press("id:results-filter-phone");
+  await app.waitUntil(() => rig.resultsCalls.length === 3);
+  expect(rig.resultsCalls[2]).toEqual(["r", { import_status: "imported", has_phone: true }, null, 50]);
+
+  // "Tất cả" resets both
+  await app.press("id:results-filter-all");
+  await app.waitUntil(() => has(app, "quán bún · 4 địa điểm"));
+  expect(rig.resultsCalls[3]).toEqual(["r", null, null, 50]);
+
+  // search is sent to the core (debounced) and an empty answer says so
+  await setText(app, "id:results-search", "hue");
+  await app.waitUntil(() => has(app, "quán bún · 1 địa điểm"));
+  expect(rig.resultsCalls[rig.resultsCalls.length - 1]).toEqual(["r", { search: "hue" }, null, 50]);
+  await setText(app, "id:results-search", "không có đâu");
+  await app.waitFor("id:results-empty");
+  expect(has(app, "Không có địa điểm nào khớp bộ lọc.")).toBe(true);
+
+  // a second job opens with the filters cleared
+  await app.press("id:results-close");
+  await app.waitUntil(() => !app.shows("id:results-panel"));
+  await app.press("id:job-r");
+  await app.waitUntil(() => has(app, "quán bún · 4 địa điểm"));
+  expect(rig.resultsCalls[rig.resultsCalls.length - 1]).toEqual(["r", null, null, 50]);
+
+  // "Xem Khách hàng" leaves the scraper for the Leads screen
+  await app.press("id:results-open-leads");
+  await app.waitFor("id:lead-search");
+  expect(app.shows("id:results-panel")).toBe(false);
 });
 
 test("M2-26: deleting the job whose results are open closes the panel", async () => {
