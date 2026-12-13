@@ -165,11 +165,11 @@ export async function hardening(w: RulWorker, strays: string[]): Promise<Report>
 
   // B1: only handles this process issued and has not closed.
   const h = await openDb(w);
-  out.hBelow2e42 = Number.isSafeInteger(h) && h > 0 && h < 2 ** 42;
+  out.hSafeInt = Number.isSafeInteger(h) && h > 0 && h <= Number.MAX_SAFE_INTEGER;
   out.validPage = await page(h);
   out.bogus = await page(12345);
   out.bogusBig = await page(2 ** 41 + 7);
-  // Handles go up to 2^42, so no JS `^` here: it works on 32 bits and can turn h negative.
+  // Handles go up to 2^53 - 1, so no JS `^` here: it works on 32 bits and can turn h negative.
   out.otherGen = await page(flipBit(h, 4));
   out.otherSlot = await page(flipBit(h, 0));
   await w.call("db.close", { h });

@@ -13,7 +13,7 @@
 //! normalizer (dispatch on `args.channel`); `db.*` goes to the `db` entry and every other op to the
 //! `crm` entry (`leads.page`, `leads.get`, `util.lower`, ...), with `op` spliced into `args`.
 
-use crate::db::{declare_db, define_db, HT, HT_WORDS};
+use crate::db::{declare_db, define_db, HT, HT_GEN, HT_WORDS, MAX_HANDLES};
 use crate::gen::{base_with, IN, JSRC, OUT};
 use crate::ir::{Elem, Fb, Fid, IrError, Module, Region, V};
 use crate::ops::{define_io, define_normalize, helpers};
@@ -144,6 +144,17 @@ fn define_copy(m: &mut Module, fid: Fid, src: u8, dst: u8) -> R<()> {
 /// # Errors
 /// Builder errors.
 pub fn module() -> R<Module> {
+    module_with_initial_gen(0)
+}
+
+/// Builds the worker module with every handle-table slot pre-seeded to `initial_gen`
+/// (`0..=HANDLE_GEN_MASK`). Production uses `0` via [`module`] (emitting no extra instructions);
+/// tests use a value near [`crate::db::HANDLE_GEN_MASK`] to exercise slot retirement without
+/// half a billion real opens.
+///
+/// # Errors
+/// Builder errors.
+pub fn module_with_initial_gen(initial_gen: i64) -> R<Module> {
     let mut m = Module::new();
     m.cap("STDIO|DIVERGE|FFI");
     m.reserve_proof_one();
@@ -212,7 +223,7 @@ pub fn module() -> R<Module> {
     define_w_err(&mut m, &w)?;
     define_flush(&mut m, w.flush)?;
     define_handle(&mut m, &w)?;
-    define_main(&mut m, &w)?;
+    define_main(&mut m, &w, initial_gen)?;
     Ok(m)
 }
 
@@ -600,7 +611,7 @@ fn define_handle(m: &mut Module, w: &W) -> R<()> {
     })
 }
 
-fn define_main(m: &mut Module, w: &W) -> R<()> {
+fn define_main(m: &mut Module, w: &W, initial_gen: i64) -> R<()> {
     let w = *w;
     m.define(w.main, |f| {
         let c = f.c(LB_CAP);
@@ -613,6 +624,12 @@ fn define_main(m: &mut Module, w: &W) -> R<()> {
         f.rnew(WS, Elem::I64, c);
         let c = f.c(HT_WORDS);
         f.rnew(HT, Elem::I64, c);
+        if initial_gen > 0 {
+            let g = f.c(initial_gen);
+            for slot in 0..MAX_HANDLES {
+                f.st64k(HT, HT_GEN + slot, g);
+            }
+        }
         f.forever(|f, _lp| {
             // Compact: move the unfinished line to the front.
             let start = f.ld64k(WS, S_START);

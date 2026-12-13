@@ -77,12 +77,16 @@ const OPEN_RO: i64 = 0x1 | 0x8000;
 /// `SQLITE_OPEN_NOFOLLOW` (SQLite 3.31+): the database file itself must not be a symlink.
 const OPEN_NOFOLLOW: i64 = 0x0100_0000;
 
-// ---- stdio worker handle table (RS #161 B1/N1) -------------------------------------------------
+// ---- stdio worker handle table (RS #161 B1/N1, #228) --------------------------------------------
 // In the stdio worker (`Db::with_handle_table`) `h` is not the raw `sqlite3*` any more: it names a
-// slot of a small table that lives for the whole process. `h = salt << 20 | gen << 4 | slot`:
-// `slot` 0..15, `gen` (16 bits) bumps on every open of the slot, so a closed handle stays invalid,
-// and `salt` (22 random bits per process, from `sqlite3_randomness`) makes a handle from another
-// worker or from before a restart invalid. `h` stays below 2^42, so it is exact in a JS number.
+// slot of a small table that lives for the whole process.
+// `h = salt << HANDLE_SALT_SHIFT | gen << HANDLE_GEN_SHIFT | slot`:
+// `slot` 0..15 (4 bits), `gen` (29 bits, 1..=0x1fff_ffff) bumps on every open of the slot, and
+// `salt` (20 random non-zero bits per process, from `sqlite3_randomness`) rejects handles from
+// another worker or from before a restart. Total width is 53 bits (`h <= 2^53 - 1`,
+// `Number.MAX_SAFE_INTEGER`), so every handle stays exact in a JS number. Once a slot reaches
+// `HANDLE_GEN_MASK` (536,870,911 opens), `h_slot` retires it for the life of the process rather
+// than wrapping, making handle ABA impossible.
 // The C-ABI library (`db.rls`) keeps the raw pointer: its host is trusted native code.
 
 /// Region slot of the handle table (`I64`, declared by the worker module).
@@ -96,10 +100,31 @@ const HT_SALT: i64 = 0;
 /// `HT[HT_PTR + slot]`: the `sqlite3*` of the slot, 0 when free.
 const HT_PTR: i64 = 8;
 /// `HT[HT_GEN + slot]`: generation of the slot.
-const HT_GEN: i64 = 24;
-const SALT_MASK: i64 = 0x3f_ffff;
-const GEN_MASK: i64 = 0xffff;
-const SLOT_MASK: i64 = 0xf;
+pub(crate) const HT_GEN: i64 = 24;
+/// Bitmask for the 4-bit slot index (`0..16`).
+pub const HANDLE_SLOT_MASK: i64 = 0xf;
+/// Bit offset of the 29-bit generation field inside a worker handle.
+pub const HANDLE_GEN_SHIFT: i64 = 4;
+/// Bitmask and maximum generation of one slot (`2^29 - 1 = 536_870_911`).
+pub const HANDLE_GEN_MASK: i64 = 0x1fff_ffff;
+/// Bit offset of the 20-bit per-process salt inside a worker handle.
+pub const HANDLE_SALT_SHIFT: i64 = 33;
+/// Bitmask for the 20-bit per-process salt (`1..=0xf_ffff`).
+pub const HANDLE_SALT_MASK: i64 = 0xf_ffff;
+/// `Number.MAX_SAFE_INTEGER` (`2^53 - 1`): upper bound for exact JS integer handles.
+pub const HANDLE_MAX_SAFE: i64 = (1_i64 << 53) - 1;
+
+const _: () = assert!(
+    ((HANDLE_SALT_MASK << HANDLE_SALT_SHIFT)
+        | (HANDLE_GEN_MASK << HANDLE_GEN_SHIFT)
+        | HANDLE_SLOT_MASK)
+        == HANDLE_MAX_SAFE
+);
+const _: () = assert!(
+    ((HANDLE_SALT_MASK << HANDLE_SALT_SHIFT) & (HANDLE_GEN_MASK << HANDLE_GEN_SHIFT)) == 0
+        && ((HANDLE_SALT_MASK << HANDLE_SALT_SHIFT) & HANDLE_SLOT_MASK) == 0
+        && ((HANDLE_GEN_MASK << HANDLE_GEN_SHIFT) & HANDLE_SLOT_MASK) == 0
+);
 
 /// App error for an `h` this worker did not issue or already closed.
 pub const MSG_BAD_HANDLE: &str =
@@ -1310,7 +1335,9 @@ impl Db {
     fn define_handles(&self, m: &mut Module) -> R<()> {
         let d = *self;
 
-        // h_slot(): first free slot, or -1.
+        // h_slot(): first free, non-retired slot, or -1.
+        // A slot retires once its generation reaches `HANDLE_GEN_MASK` so it can never wrap back
+        // to an earlier handle (ABA is impossible for the life of the worker process).
         m.define(d.h_slot, |f| {
             let z = f.c(0);
             let n = f.c(MAX_HANDLES);
@@ -1319,12 +1346,18 @@ impl Db {
                 let pi = f.addk(iv, HT_PTR);
                 let p = f.ld64(HT, pi);
                 let free = f.eqk(p, 0);
-                f.ret_v_if(free, iv)
+                let gi = f.addk(iv, HT_GEN);
+                let g = f.ld64(HT, gi);
+                let live = f.ltk(g, HANDLE_GEN_MASK);
+                let avail = f.mand(free, live);
+                f.ret_v_if(avail, iv)
             })?;
             Ok(f.c(-1))
         })?;
 
-        // h_put(slot, db) -> h = salt << 20 | gen << 4 | slot.
+        // h_put(slot, db) -> h = salt << HANDLE_SALT_SHIFT | gen << HANDLE_GEN_SHIFT | slot.
+        // Caller (`db.open`) already picked `slot` via `h_slot`, which guarantees
+        // `HT[HT_GEN + slot] < HANDLE_GEN_MASK`, so `g = g0 + 1` stays in `1..=HANDLE_GEN_MASK`.
         m.define(d.h_put, |f| {
             let slot = arg(f, 0);
             let db = arg(f, 1);
@@ -1339,7 +1372,7 @@ impl Db {
                 let buf = f.ffi_buf(HT, Ptr::Mut, o, one);
                 f.ffi_call(d.f_rand, &[n, buf])?;
                 let r = f.ld64k(HT, HT_SALT);
-                let salt = f.andk(r, SALT_MASK);
+                let salt = f.andk(r, HANDLE_SALT_MASK);
                 let sv = f.var(salt)?;
                 let zero = f.eqk(salt, 0);
                 f.if_(zero, |f| {
@@ -1353,20 +1386,12 @@ impl Db {
             let salt = f.ld64k(HT, HT_SALT);
             let gi = f.addk(slot, HT_GEN);
             let g0 = f.ld64(HT, gi);
-            let g1 = f.addk(g0, 1);
-            let g = f.andk(g1, GEN_MASK);
-            let gv = f.var(g)?;
-            let wrapped = f.eqk(g, 0);
-            f.if_(wrapped, |f| {
-                f.setk(gv, 1);
-                Ok(())
-            })?;
-            let g = f.get(gv);
+            let g = f.addk(g0, 1);
             f.st64(HT, gi, g);
             let pi = f.addk(slot, HT_PTR);
             f.st64(HT, pi, db);
-            let hs = f.shlk(salt, 20);
-            let hg = f.shlk(g, 4);
+            let hs = f.shlk(salt, HANDLE_SALT_SHIFT);
+            let hg = f.shlk(g, HANDLE_GEN_SHIFT);
             let h = f.or(hs, hg);
             Ok(f.or(h, slot))
         })?;
@@ -1379,16 +1404,16 @@ impl Db {
             let salt = f.ld64k(HT, HT_SALT);
             let none = f.eqk(salt, 0);
             f.ret_if(none, 0)?;
-            let hs = f.shrk(h, 20);
+            let hs = f.shrk(h, HANDLE_SALT_SHIFT);
             let other = f.ne(hs, salt);
             f.ret_if(other, 0)?;
-            let slot = f.andk(h, SLOT_MASK);
+            let slot = f.andk(h, HANDLE_SLOT_MASK);
             let pi = f.addk(slot, HT_PTR);
             let p = f.ld64(HT, pi);
             let free = f.eqk(p, 0);
             f.ret_if(free, 0)?;
-            let g = f.shrk(h, 4);
-            let g = f.andk(g, GEN_MASK);
+            let g = f.shrk(h, HANDLE_GEN_SHIFT);
+            let g = f.andk(g, HANDLE_GEN_MASK);
             let gi = f.addk(slot, HT_GEN);
             let cur = f.ld64(HT, gi);
             let stale = f.ne(g, cur);
@@ -1762,7 +1787,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         f.ffi_call(d.f_close, &[db])?;
         if d.handles {
             // Free the slot; its generation stays, so this `h` is stale from now on.
-            let slot = f.andk(h, SLOT_MASK);
+            let slot = f.andk(h, HANDLE_SLOT_MASK);
             let i = f.addk(slot, HT_PTR);
             let z = f.c(0);
             f.st64(HT, i, z);
