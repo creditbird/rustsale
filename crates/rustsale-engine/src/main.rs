@@ -9,7 +9,7 @@ use rustsale_core::secret_store::{
 use rustsale_engine::cli;
 use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
-use rustsale_engine::{exit, serve_with_on_start, Config, Registry};
+use rustsale_engine::{exit, scraper_ops, serve_with_on_start, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -85,6 +85,13 @@ fn run() -> u8 {
         eprintln!("rustsale-engine: cannot register license ops: {e:?}");
         return exit::CONFIG;
     }
+    let scraper = match scraper_ops::register(&mut registry) {
+        Ok(handle) => handle,
+        Err(e) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::CONFIG;
+        }
+    };
 
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
@@ -100,6 +107,7 @@ fn run() -> u8 {
             startup_svc.start_background_tasks();
         },
     );
+    scraper.shutdown();
     license_service.shutdown();
 
     match result {

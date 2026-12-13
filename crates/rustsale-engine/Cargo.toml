@@ -30,4 +30,5 @@ url = "2.5"
 urlencoding = "2.1"
 
 [dev-dependencies]
+async-trait = "0.1"
 tempfile = "3"

@@ -34,6 +34,7 @@ pub mod license;
 pub mod lock;
 pub mod outbox;
 pub mod proto;
+pub mod scraper_ops;
 pub mod transport;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
