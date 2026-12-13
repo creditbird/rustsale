@@ -2691,6 +2691,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #180 (W6-rul): facebook.* ---------------------------------------------------------
     let mut fb_ops = facebook::define(m, d)?;
     ops.append(&mut fb_ops);
+    // ---- RS-V4 #181 (W7-rul), slice 1: scraper jobs and the administrative catalog --------------
+    let mut scraper_ops = scraper::define(m, d)?;
+    ops.append(&mut scraper_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2716,6 +2719,8 @@ mod inbox;
 mod inbox_page;
 mod network;
 mod quick;
+mod scraper;
+mod scraper_data;
 mod settings;
 mod spool;
 mod templates;
