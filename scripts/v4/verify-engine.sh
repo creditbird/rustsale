@@ -4,6 +4,9 @@
 # 1. `sha256sum -c SHA256SUMS`, and every manifest.json entry matches its file.
 # 2. Smoke on a matching host: spawn with `--data-dir`, send `ping` -> "pong", an unknown op -> code -104,
 #    close stdin and expect exit 0 (EOF is the clean shutdown).
+#    - stub: checks `--stub-slow` concurrency, prompt EOF exit, and `--stub-exit 75`.
+#    - real: checks `ping` -> "pong", `engine.info` -> ok, `engine.lock` contention -> exit 75,
+#            clean EOF lock release, and missing/relative/non-existent `--data-dir` -> exit 64/78.
 set -euo pipefail
 dir="${1:?usage: verify-engine.sh ENGINE_DIR}"
 dir="$(cd "$dir" && pwd)"
@@ -47,4 +50,118 @@ if [ "$kind" = "stub" ]; then
   set -e
   [ "$ec" -eq 75 ] || { echo "expected exit 75 from --stub-exit 75, got $ec" >&2; exit 1; }
   echo "stub hooks ok (concurrent ping, EOF during slow op, exit 75)" >&2
+fi
+if [ "$kind" = "real" ]; then
+  ENGINE_BIN="$bin" ENGINE_DATA="$data" timeout 20 python3 -I - <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+bin_path = os.environ["ENGINE_BIN"]
+data_dir = os.environ["ENGINE_DATA"]
+
+
+def send_and_read(proc, payload):
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    assert line, f"unexpected EOF waiting for reply to {payload!r}"
+    return json.loads(line)
+
+
+# Keep stdin open while checking fast-lane ops and lock contention (EOF exits immediately).
+p1 = subprocess.Popen(
+    [bin_path, "--data-dir", data_dir],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+)
+try:
+    pong = send_and_read(p1, {"id": "real-ping", "op": "ping"})
+    assert pong == {"id": "real-ping", "ok": "pong"}, f"bad ping reply: {pong!r}"
+
+    info = send_and_read(p1, {"id": "real-info", "op": "engine.info"})
+    assert info.get("id") == "real-info", f"bad engine.info id: {info!r}"
+    ok = info.get("ok")
+    assert isinstance(ok, dict), f"bad engine.info ok payload: {info!r}"
+    assert ok.get("name") == "rustsale-engine", f"bad engine.info name: {ok!r}"
+    assert ok.get("protocol") == 1, f"bad engine.info protocol: {ok!r}"
+    assert isinstance(ok.get("version"), str) and ok["version"], f"bad engine.info version: {ok!r}"
+
+    # Second engine on the same --data-dir must exit 75 (LOCK_BUSY) while engine #1 holds engine.lock.
+    p2 = subprocess.run(
+        [bin_path, "--data-dir", data_dir],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=5,
+    )
+    assert p2.returncode == 75, f"expected lock contention exit 75, got {p2.returncode} (stderr={p2.stderr!r})"
+
+    assert p1.stdin is not None
+    p1.stdin.close()
+    rc1 = p1.wait(timeout=5)
+    assert rc1 == 0, f"expected clean EOF exit 0, got {rc1}"
+finally:
+    if p1.poll() is None:
+        p1.kill()
+        p1.wait(timeout=5)
+
+# Lock must be released after engine #1 exited cleanly on EOF.
+p3 = subprocess.run(
+    [bin_path, "--data-dir", data_dir],
+    input='{"id":"after-eof","op":"ping"}\n',
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    timeout=5,
+)
+assert p3.returncode == 0, f"expected post-EOF re-acquire exit 0, got {p3.returncode} (stderr={p3.stderr!r})"
+assert '"id":"after-eof","ok":"pong"' in p3.stdout, f"bad post-EOF ping reply: {p3.stdout!r}"
+
+# CLI / data-dir validation exit codes: 64 (missing or relative --data-dir), 78 (non-existent dir).
+clean_env = {k: v for k, v in os.environ.items() if k != "RUSTSALE_DATA_DIR"}
+
+p_missing = subprocess.run(
+    [bin_path],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    env=clean_env,
+    timeout=5,
+)
+assert p_missing.returncode == 64, f"expected exit 64 for missing --data-dir, got {p_missing.returncode}"
+
+p_rel = subprocess.run(
+    [bin_path, "--data-dir", "relative/dir"],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    env=clean_env,
+    timeout=5,
+)
+assert p_rel.returncode == 64, f"expected exit 64 for relative --data-dir, got {p_rel.returncode}"
+
+p_nodir = subprocess.run(
+    [bin_path, "--data-dir", os.path.join(data_dir, "does-not-exist")],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    env=clean_env,
+    timeout=5,
+)
+assert p_nodir.returncode == 78, f"expected exit 78 for non-existent --data-dir, got {p_nodir.returncode}"
+
+print(
+    "real engine ok (ping, engine.info, lock contention exit 75, EOF lock release, --data-dir exit 64/78)",
+    file=sys.stderr,
+)
+PY
 fi

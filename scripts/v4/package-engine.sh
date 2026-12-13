@@ -35,7 +35,7 @@ mkdir -p "$out/linux-x86_64"
 install -m 0755 "$bin" "$out/linux-x86_64/rustsale-engine"
 sum="$(sha256sum "$out/linux-x86_64/rustsale-engine" | cut -d' ' -f1)"
 size="$(stat -c %s "$out/linux-x86_64/rustsale-engine")"
-commit="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+commit="${RUSTSALE_GIT_COMMIT:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)}"
 echo "linux-x86_64  kind=$kind  $size B  sha256=$sum" >&2
 ( cd "$out" && find . -type f -path './*/*' ! -name manifest.json | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS )
 cat > "$out/manifest.json" <<JSON
