@@ -112,7 +112,7 @@ export const READ_OPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The writes that take an idempotency key (#168, WORKER_PROTOCOL.md §8). Keep equal to `KEYED_OPS` in
+ * The writes that take an idempotency key (#168, WORKER_PROTOCOL.md §9). Keep equal to `KEYED_OPS` in
  * `rul-core/conversations/src/db/idem.rs` (its test `db_idem.rs` compares both lists).
  */
 export const KEYED_OPS: ReadonlySet<string> = new Set([
@@ -154,6 +154,26 @@ export const KEYED_OPS: ReadonlySet<string> = new Set([
   "templates.deleteEmailTemplate",
   "templates.saveSmtpServer",
   "templates.deleteSmtpServer",
+  "campaigns.createOutreachTemplate",
+  "campaigns.updateOutreachTemplate",
+  "campaigns.deleteOutreachTemplate",
+  "campaigns.createWhatsappCampaign",
+  "campaigns.populateWhatsappCampaignRecipients",
+  "campaigns.pauseWhatsappCampaign",
+  "campaigns.resumeWhatsappCampaign",
+  "campaigns.cancelWhatsappCampaign",
+  "campaigns.startUnifiedCampaign",
+  "campaigns.pauseUnifiedCampaign",
+  "campaigns.deleteUnifiedCampaign",
+  "campaigns.enrollLeadsIntoCampaign",
+  "campaigns.saveUnifiedCampaign",
+  "settings.updateCurrency",
+  "settings.updateNotifications",
+  "settings.setCloseToTray",
+  "settings.setDoNotDisturb",
+  "settings.setLanguage",
+  "ai.editProposal",
+  "ai.reviewProposal",
 ]);
 
 /** The args member that carries the key. */

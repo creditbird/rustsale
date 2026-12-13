@@ -3,7 +3,7 @@
 //! A write in `db::KEYED_OPS` with `idempotencyKey` runs once: the same key again answers the
 //! stored reply and changes nothing, even for a write whose second run would fail or add a row.
 //! An `{"err":..}` reply is not stored, a key of another op is refused, and a write without a key
-//! behaves as before. See `src/db/idem.rs` and `docs/v4/WORKER_PROTOCOL.md` §8.
+//! behaves as before. See `src/db/idem.rs` and `docs/v4/WORKER_PROTOCOL.md` §9.
 
 use rustsale_rul_conversations::db;
 use rustsale_rul_conversations::plugin::{compile_db, Call, Image, Loaded};
@@ -336,6 +336,10 @@ struct Seed {
     msg_template: i64,
     email_template: i64,
     smtp_server: i64,
+    outreach_template: i64,
+    wa_campaign: i64,
+    unified_campaign: i64,
+    ai_proposal: i64,
 }
 
 fn zalo_text(provider_message_id: &str) -> Value {
@@ -422,6 +426,43 @@ fn seed(e: &Env) -> Res<Seed> {
         "/ok",
         "saveSmtpServer",
     )?;
+    let outreach_template = ok_i64(
+        &e.call(json!({"op":"campaigns.createOutreachTemplate",
+                        "name":"Chào","content":"Xin chào"}))?,
+        "/ok",
+        "createOutreachTemplate",
+    )?;
+    let wa_campaign = ok_i64(
+        &e.call(json!({"op":"campaigns.createWhatsappCampaign",
+                        "name":"Seed WA","assigned_account_ids":[1]}))?,
+        "/ok",
+        "createWhatsappCampaign",
+    )?;
+    let unified_campaign = ok_i64(
+        &e.call(json!({
+            "op":"campaigns.saveUnifiedCampaign",
+            "campaign":{
+                "id":null,"name":"Seed Unified","description":null,
+                "channel_type":"omnichannel","status":"DRAFT",
+                "audience_filter_json":null,"schedule_config_json":null
+            },
+            "steps":[{
+                "id":null,"step_order":1,"channel":"zalo","delay_minutes":5,
+                "condition_type":"ALWAYS","template_content":"Xin chào",
+                "ai_prompt_override":null,"template_id":null
+            }]
+        }))?,
+        "/ok",
+        "saveUnifiedCampaign",
+    )?;
+    let ai_proposal = e.outside(|c| {
+        c.execute(
+            "INSERT INTO ai_action_proposals (lead_id, conversation_id, platform, proposed_content, reasoning, status, created_at) \
+             VALUES (?1, NULL, 'zalo', 'Draft reply', 'because', 'PENDING', '2026-01-01T00:00:00Z')",
+            [a],
+        )?;
+        Ok(c.last_insert_rowid())
+    })?;
     Ok(Seed {
         a,
         b,
@@ -435,6 +476,10 @@ fn seed(e: &Env) -> Res<Seed> {
         msg_template,
         email_template,
         smtp_server,
+        outreach_template,
+        wa_campaign,
+        unified_campaign,
+        ai_proposal,
     })
 }
 
@@ -540,6 +585,69 @@ fn case(op: &str, s: &Seed) -> Option<(Vec<Value>, Value)> {
             json!({"name":"Backup SMTP","host":"smtp2.example.com","port":465,"from_email":"b@b.vn"}),
         ),
         "templates.deleteSmtpServer" => (vec![], json!({"id":s.smtp_server})),
+        "campaigns.createOutreachTemplate" => {
+            (vec![], json!({"name":"Báo giá","content":"Giá tốt"}))
+        }
+        "campaigns.updateOutreachTemplate" => (
+            vec![],
+            json!({"id":s.outreach_template,"name":"Chào 2","content":"Xin chào 2"}),
+        ),
+        "campaigns.deleteOutreachTemplate" => (vec![], json!({"id":s.outreach_template})),
+        "campaigns.createWhatsappCampaign" => {
+            (vec![], json!({"name":"Tết","assigned_account_ids":[1]}))
+        }
+        "campaigns.populateWhatsappCampaignRecipients" => (
+            vec![],
+            json!({
+                "campaign_id":s.wa_campaign,
+                "recipients":[{"lead_id":s.a,"recipient_phone_raw":"0900000011"}],
+                "template":"Xin chào"
+            }),
+        ),
+        "campaigns.pauseWhatsappCampaign" => (vec![], json!({"id":s.wa_campaign})),
+        "campaigns.resumeWhatsappCampaign" => (vec![], json!({"id":s.wa_campaign})),
+        "campaigns.cancelWhatsappCampaign" => (vec![], json!({"id":s.wa_campaign})),
+        "campaigns.startUnifiedCampaign" => (vec![], json!({"id":s.unified_campaign})),
+        "campaigns.pauseUnifiedCampaign" => (vec![], json!({"id":s.unified_campaign})),
+        "campaigns.deleteUnifiedCampaign" => (vec![], json!({"id":s.unified_campaign})),
+        "campaigns.enrollLeadsIntoCampaign" => (
+            vec![],
+            json!({"campaign_id":s.unified_campaign,"lead_ids":[s.a]}),
+        ),
+        "campaigns.saveUnifiedCampaign" => (
+            vec![],
+            json!({
+                "campaign":{
+                    "id":null,"name":"New Unified","description":null,
+                    "channel_type":"omnichannel","status":"DRAFT",
+                    "audience_filter_json":null,"schedule_config_json":null
+                },
+                "steps":[{
+                    "id":null,"step_order":1,"channel":"zalo","delay_minutes":10,
+                    "condition_type":"ALWAYS","template_content":"Hi",
+                    "ai_prompt_override":null,"template_id":null
+                }]
+            }),
+        ),
+        "settings.updateCurrency" => (
+            vec![],
+            json!({"base_currency":"USD","exchange_rate":25000.0}),
+        ),
+        "settings.updateNotifications" => (
+            vec![],
+            json!({"enabled":true,"sound_enabled":false,"privacy_mode":true,"mute_groups":false}),
+        ),
+        "settings.setCloseToTray" => (vec![], json!({"enabled":false})),
+        "settings.setDoNotDisturb" => (vec![], json!({"enabled":true})),
+        "settings.setLanguage" => (vec![], json!({"language":"en"})),
+        "ai.editProposal" => (
+            vec![],
+            json!({"proposal_id":s.ai_proposal,"content":"Edited reply"}),
+        ),
+        "ai.reviewProposal" => (
+            vec![],
+            json!({"proposal_id":s.ai_proposal,"status":"APPROVED","reviewer":"An"}),
+        ),
         _ => return None,
     };
     let mut req = args;

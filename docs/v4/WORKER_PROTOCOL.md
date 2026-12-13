@@ -348,10 +348,16 @@ first reply back.
 keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
 `deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
 `conv.apply`, the quick-template writes (`conversationActions.createQuickTemplate`,
-`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), and the W4 `templates.*`
+`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), the W4 `templates.*`
 writes (`createTemplate`, `updateTemplate`, `deleteTemplate`, `incrementUsage`, `createFolder`,
 `deleteFolder`, `createEmailTemplate`, `updateEmailTemplate`, `deleteEmailTemplate`,
-`saveSmtpServer`, `deleteSmtpServer`). Other ops ignore the
+`saveSmtpServer`, `deleteSmtpServer`), the W4 `campaigns.*` writes (`createOutreachTemplate`,
+`updateOutreachTemplate`, `deleteOutreachTemplate`, `createWhatsappCampaign`,
+`populateWhatsappCampaignRecipients`, `pauseWhatsappCampaign`, `resumeWhatsappCampaign`,
+`cancelWhatsappCampaign`, `startUnifiedCampaign`, `pauseUnifiedCampaign`, `deleteUnifiedCampaign`,
+`enrollLeadsIntoCampaign`, `saveUnifiedCampaign`), and the W5 `settings.*` / `ai.*` writes
+(`updateCurrency`, `updateNotifications`, `setCloseToTray`, `setDoNotDisturb`, `setLanguage`,
+`ai.editProposal`, `ai.reviewProposal`). Other ops ignore the
 member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
 list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
 
