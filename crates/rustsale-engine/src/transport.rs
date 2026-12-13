@@ -121,29 +121,52 @@ where
     R: BufRead,
     W: Write + Send + 'static,
 {
+    serve_with_on_start(registry, data_dir, config, input, output, |_| {})
+}
+
+/// Serves the protocol until `input` reaches EOF, calling `on_start` once the writer thread is live so
+/// background services (such as license verification/polling) can attach the [`EventSink`].
+///
+/// # Errors
+/// An I/O error reading `input` or writing `output` (for example a closed pipe), or a thread that could not start.
+pub fn serve_with_on_start<R, W, F>(
+    registry: &Registry,
+    data_dir: PathBuf,
+    config: &Config,
+    input: R,
+    output: W,
+    on_start: F,
+) -> io::Result<()>
+where
+    R: BufRead,
+    W: Write + Send + 'static,
+    F: FnOnce(&OpCtx),
+{
     let outbox = Arc::new(Outbox::default());
     let ctx = OpCtx {
         data_dir,
         events: EventSink::new(Arc::clone(&outbox)),
     };
 
-    let result = serve_inner(registry, config, input, output, &outbox, &ctx);
+    let result = serve_inner(registry, config, input, output, &outbox, &ctx, on_start);
     outbox.close();
     outbox.wait_writer_done(FLUSH_WAIT);
     result
 }
 
-fn serve_inner<R, W>(
+fn serve_inner<R, W, F>(
     registry: &Registry,
     config: &Config,
     input: R,
     output: W,
     outbox: &Arc<Outbox>,
     ctx: &OpCtx,
+    on_start: F,
 ) -> io::Result<()>
 where
     R: BufRead,
     W: Write + Send + 'static,
+    F: FnOnce(&OpCtx),
 {
     {
         let outbox = Arc::clone(outbox);
@@ -160,6 +183,7 @@ where
     }
     let fast = spawn_lane("fast", config.fast_threads, config.fast_queue, ctx, outbox)?;
     let slow = spawn_lane("slow", config.slow_threads, config.slow_queue, ctx, outbox)?;
+    on_start(ctx);
 
     let mut frames = FrameReader::new(input);
     loop {

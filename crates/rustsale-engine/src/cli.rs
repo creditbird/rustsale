@@ -7,6 +7,24 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     pub data_dir: PathBuf,
+    pub secret_store: Option<String>,
+    pub secrets_dir: Option<PathBuf>,
+}
+
+impl Args {
+    /// Arguments formatted for [`rustsale_core::secret_store::SecretStoreConfig::resolve`].
+    pub fn secret_store_argv(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(backend) = &self.secret_store {
+            out.push(String::from("--secret-store"));
+            out.push(backend.clone());
+        }
+        if let Some(dir) = &self.secrets_dir {
+            out.push(String::from("--secrets-dir"));
+            out.push(dir.to_string_lossy().into_owned());
+        }
+        out
+    }
 }
 
 /// Why the arguments are unusable (exit code 64).
@@ -41,6 +59,8 @@ where
     I: IntoIterator<Item = OsString>,
 {
     let mut data_dir: Option<PathBuf> = None;
+    let mut secret_store: Option<String> = None;
+    let mut secrets_dir: Option<PathBuf> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let text = arg.to_string_lossy().into_owned();
@@ -49,6 +69,33 @@ where
             data_dir = Some(PathBuf::from(value));
         } else if let Some(value) = text.strip_prefix("--data-dir=") {
             data_dir = Some(PathBuf::from(value));
+        } else if text == "--secret-store" {
+            let value = iter
+                .next()
+                .ok_or(UsageError::MissingValue("--secret-store"))?;
+            let value = value.to_string_lossy().into_owned();
+            if value.is_empty() || value.starts_with("--") {
+                return Err(UsageError::MissingValue("--secret-store"));
+            }
+            secret_store = Some(value);
+        } else if let Some(value) = text.strip_prefix("--secret-store=") {
+            if value.is_empty() {
+                return Err(UsageError::MissingValue("--secret-store"));
+            }
+            secret_store = Some(value.to_string());
+        } else if text == "--secrets-dir" {
+            let value = iter
+                .next()
+                .ok_or(UsageError::MissingValue("--secrets-dir"))?;
+            if value.is_empty() || value.to_string_lossy().starts_with("--") {
+                return Err(UsageError::MissingValue("--secrets-dir"));
+            }
+            secrets_dir = Some(PathBuf::from(value));
+        } else if let Some(value) = text.strip_prefix("--secrets-dir=") {
+            if value.is_empty() {
+                return Err(UsageError::MissingValue("--secrets-dir"));
+            }
+            secrets_dir = Some(PathBuf::from(value));
         } else {
             return Err(UsageError::UnknownArgument(text));
         }
@@ -59,7 +106,11 @@ where
     if !data_dir.is_absolute() {
         return Err(UsageError::RelativeDataDir);
     }
-    Ok(Args { data_dir })
+    Ok(Args {
+        data_dir,
+        secret_store,
+        secrets_dir,
+    })
 }
 
 #[cfg(test)]
@@ -104,6 +155,35 @@ mod tests {
         assert_eq!(
             parse(os(&["--nope"]), None),
             Err(UsageError::UnknownArgument(String::from("--nope")))
+        );
+        assert_eq!(
+            parse(os(&["--data-dir", "/tmp/x", "--secret-store"]), None),
+            Err(UsageError::MissingValue("--secret-store"))
+        );
+        assert_eq!(
+            parse(os(&["--data-dir", "/tmp/x", "--secrets-dir="]), None),
+            Err(UsageError::MissingValue("--secrets-dir"))
+        );
+    }
+
+    #[test]
+    fn parses_secret_store_flags() {
+        let a = parse(
+            os(&[
+                "--data-dir",
+                "/tmp/x",
+                "--secret-store",
+                "file",
+                "--secrets-dir=/tmp/x/sec",
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(a.secret_store.as_deref(), Some("file"));
+        assert_eq!(a.secrets_dir, Some(PathBuf::from("/tmp/x/sec")));
+        assert_eq!(
+            a.secret_store_argv(),
+            vec!["--secret-store", "file", "--secrets-dir", "/tmp/x/sec"]
         );
     }
 }

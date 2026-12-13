@@ -30,13 +30,14 @@
 pub mod cli;
 pub mod dispatch;
 pub mod frame;
+pub mod license;
 pub mod lock;
 pub mod outbox;
 pub mod proto;
 pub mod transport;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
-pub use transport::{serve, Config};
+pub use transport::{serve, serve_with_on_start, Config};
 
 /// Process exit codes (BSD `sysexits.h` where one fits).
 pub mod exit {
