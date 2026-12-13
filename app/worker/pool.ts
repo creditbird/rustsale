@@ -102,6 +102,13 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "campaigns.unifiedCampaignSteps",
   "campaigns.unifiedCampaignSaveImpact",
   "campaigns.unifiedCampaignAnalytics",
+  // Settings and AI proposals of #179 (WORKER_PROTOCOL.md §3, group `read`).
+  "settings.currency",
+  "settings.notifications",
+  "settings.tray",
+  "settings.language",
+  "ai.proposals",
+  "ai.leadEvidenceContext",
 ]);
 
 /**

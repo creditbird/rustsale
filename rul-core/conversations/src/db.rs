@@ -2683,6 +2683,11 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     ops.append(&mut camp);
     let mut uni = unified::define(m, d)?;
     ops.append(&mut uni);
+    // ---- RS-V4 #179 (W5-rul): settings and AI proposals ----------------------------------------
+    let mut settings_ops = settings::define(m, d)?;
+    ops.append(&mut settings_ops);
+    let mut ai_ops = ai::define(m, d)?;
+    ops.append(&mut ai_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2698,6 +2703,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     Ok(ops)
 }
 
+mod ai;
 mod campaigns;
 mod conv;
 mod crm;
@@ -2706,6 +2712,7 @@ mod inbox;
 mod inbox_page;
 mod network;
 mod quick;
+mod settings;
 mod spool;
 mod templates;
 mod timeline;
