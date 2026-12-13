@@ -172,9 +172,13 @@ export function EmailOutreachScreen() {
       }
       campaign.begin();
       await Campaigns.sendEmailOutreach(smtpId, template, ids);
-      status.set(`Đang gửi tới ${ids.length} lead…`);
-      campaign.appendLog(`Bắt đầu gửi email tới ${ids.length} lead.`);
-      notify(`Đã bắt đầu gửi tới ${ids.length} lead`, "success");
+      if (starting()) {
+        status.set(`Đang gửi tới ${ids.length} lead…`);
+        campaign.appendLog(`Bắt đầu gửi email tới ${ids.length} lead.`);
+        notify(`Đã bắt đầu gửi tới ${ids.length} lead`, "success");
+      } else {
+        notify(status() || `Đã gửi email tới ${ids.length} lead`, "success");
+      }
     } catch (e) {
       const f = report(e, { retry: () => { void run(); } });
       if (f.action === "fix") runError.set(f.message);

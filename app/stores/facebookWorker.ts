@@ -79,11 +79,40 @@ function pageFilter(pageId: unknown): Record<string, unknown> {
   return typeof pageId === "string" && pageId !== "" ? { page_id: pageId } : {};
 }
 
+/**
+ * Normalizes a `facebook.accounts` row from the Rul worker's `snake_case` columns to the
+ * `camelCase` `ManagedFacebookAccount` shape (`FacebookHubScreen.tsx` & `SettingsScreen.tsx`).
+ * Rows that already use `camelCase` or carry no account fields (e.g. unit-test pagination stubs)
+ * pass through unchanged.
+ */
+function normalizeFacebookAccount(raw: unknown): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const r = raw as Record<string, unknown>;
+  if (r.pageId !== undefined && r.channelAccountId !== undefined) return raw;
+  if (r.page_id === undefined && r.channel_account_id === undefined) return raw;
+  return {
+    channelAccountId: r.channelAccountId ?? r.channel_account_id,
+    pageId: r.pageId ?? r.page_id,
+    pageName: r.pageName !== undefined ? r.pageName : (r.page_name ?? null),
+    avatarUrl: r.avatarUrl !== undefined ? r.avatarUrl : (r.avatar_url ?? null),
+    tokenStatus: r.tokenStatus ?? r.token_status ?? "invalid",
+    grantedScopes: Array.isArray(r.grantedScopes)
+      ? r.grantedScopes
+      : Array.isArray(r.granted_scopes)
+        ? r.granted_scopes
+        : [],
+    runtimeStatus: r.runtimeStatus ?? r.runtime_status ?? "disconnected",
+    lastConnectedAt: r.lastConnectedAt !== undefined ? r.lastConnectedAt : (r.last_connected_at ?? null),
+    lastError: r.lastError !== undefined ? r.lastError : (r.last_error ?? null),
+    updatedAt: r.updatedAt ?? r.updated_at ?? "",
+  };
+}
+
 export function facebookHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args);
   const read = (op: string, base: Record<string, unknown> = {}) => readAllPages(call, op, base);
   return {
-    "Facebook.accounts": () => read("facebook.accounts"),
+    "Facebook.accounts": async () => (await read("facebook.accounts")).map(normalizeFacebookAccount),
     "Facebook.deleteAccount": async ([pageId]) => {
       await call("facebook.deleteAccount", { page_id: pageId });
       return null;

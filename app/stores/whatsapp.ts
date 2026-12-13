@@ -391,6 +391,12 @@ export function useWhatsAppOutreach() {
       else await Campaigns.cancelWhatsappCampaign(c.id);
     } catch (e) {
       report(e, {
+        say: {
+          account_disconnected: "Tài khoản WhatsApp chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",
+          provider_auth: "Phiên đăng nhập WhatsApp đã hết hạn. Vào Cài đặt để đăng nhập lại.",
+          provider_rate_limited: "WhatsApp tạm giới hạn tần suất. Thử lại sau ít phút.",
+          invalid_request: "Chiến dịch chưa đủ điều kiện chạy (cần ít nhất một tài khoản WhatsApp hợp lệ).",
+        },
         refresh: () => { void loadCampaigns(); },
         retry: () => { void control(c, action); },
       });
