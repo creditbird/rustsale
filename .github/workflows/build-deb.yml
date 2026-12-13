@@ -119,13 +119,8 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
-      - name: Build the engine sidecar (stub until crates/rustsale-engine exists), RS-V4 #182
-        run: |
-          set -euo pipefail
-          dir="$(scripts/v4/package-engine.sh "$RUNNER_TEMP/engine" 2>"$RUNNER_TEMP/engine-build.log")"
-          cat "$RUNNER_TEMP/engine-build.log" | tail -n 3 | tee -a "$GITHUB_STEP_SUMMARY"
-          scripts/v4/verify-engine.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "RUSTSALE_ENGINE=$dir/linux-x86_64/rustsale-engine" >> "$GITHUB_ENV"
+      # The engine sidecar (RS-V4 #182) is built and verified inside the ${{ matrix.base }} container by
+      # build-deb-container.sh (using Containerfile.deb's pinned Rust 1.98.1 and the target distro's own glibc/libs).
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -150,13 +145,15 @@ jobs:
       - name: Hand the cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Smoke check rustsale-v4 (install, ldd, worker ping, xvfb start, purge) in a clean ${{ matrix.base }}
+      - name: Smoke check rustsale-v4 (install, ldd, worker/engine smoke, xvfb start, purge) in a clean ${{ matrix.base }}
         env:
           BASE: ${{ matrix.base }}
         run: |
           deb="$(ls "$RUNNER_TEMP"/out/*.deb | head -n1)"
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run --rm -v "$deb":/tmp/rustsale-v4.deb:ro -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro "$BASE" bash -euxc '
+          engine_kind=stub
+          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          docker run --rm -e ENGINE_KIND="$engine_kind" -v "$deb":/tmp/rustsale-v4.deb:ro -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro "$BASE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq xvfb xauth x11-utils binutils file
@@ -182,8 +179,25 @@ jobs:
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
             test -x /opt/rustsale-v4/rustsale-engine
+            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
+            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
             reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
             echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
+              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
+              read -r -t 10 info_reply <&"${ENG[0]}"
+              echo "engine info: $info_reply"
+              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
+              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+              eng_in="${ENG[1]}"; exec {eng_in}>&-
+              wait "$ENG_PID"
+              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
+              [ "$rc_missing" = 64 ]
+              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+              [ "$rc_nodir" = 78 ]
+            fi
             cd /
             start /usr/bin/rustsale-v4
             xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
@@ -262,18 +276,42 @@ jobs:
       - name: Hand the cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Smoke check (install with pacman, ldd, worker ping, xvfb start, remove) in a clean archlinux
+      - name: Smoke check (install with pacman, ldd, worker/engine smoke, xvfb start, remove) in a clean archlinux
         run: |
           pkg="$(ls "$RUNNER_TEMP"/out-arch/*.pkg.tar.zst | head -n1)"
           sha256sum "$pkg" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run --rm -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro archlinux:latest bash -euxc '
+          engine_kind=stub
+          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          docker run --rm -e ENGINE_KIND="$engine_kind" -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro archlinux:latest bash -euxc '
             pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth binutils
             pacman -U --noconfirm /tmp/rustsale-v4.pkg.tar.zst
             pacman -Qi rustsale-v4
             test -x /usr/bin/rustsale-v4
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            test -x /opt/rustsale-v4/rustsale-engine
+            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
+            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
+            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
+              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
+              read -r -t 10 info_reply <&"${ENG[0]}"
+              echo "engine info: $info_reply"
+              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
+              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+              eng_in="${ENG[1]}"; exec {eng_in}>&-
+              wait "$ENG_PID"
+              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
+              [ "$rc_missing" = 64 ]
+              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+              [ "$rc_nodir" = 78 ]
+            fi
+            cd /
             rc=0; (cd / && timeout 12 xvfb-run -a /usr/bin/rustsale-v4) || rc=$?
             echo "xvfb-run rc=$rc (124 = still running = started)"; [ "$rc" = 124 ]
             pacman -R --noconfirm rustsale-v4

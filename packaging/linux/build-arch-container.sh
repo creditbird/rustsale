@@ -25,25 +25,43 @@ git -C "$REPO" archive HEAD | tar -C "$WORK/src" -xf -
 [[ -f "$REPO/.env" ]] && cp "$REPO/.env" "$WORK/src/.env"
 generate_build_config --out "$WORK/src/app/stores/buildConfig.generated.ts"
 cp -a "$NSH_HOME" "$WORK/nsh"
-mkdir -p "$WORK/worker" "$WORK/sidecar"
+mkdir -p "$WORK/worker" "$WORK/engine" "$WORK/sidecar"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
   install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
 fi
+if [[ -n "${RUSTSALE_ENGINE:-}" ]]; then
+  [[ -x "$RUSTSALE_ENGINE" ]] || { echo "RUSTSALE_ENGINE=$RUSTSALE_ENGINE is not an executable file" >&2; exit 1; }
+  install -m 0755 "$RUSTSALE_ENGINE" "$WORK/engine/rustsale-engine"
+fi
+RUSTSALE_GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 "$HERE/build-sidecar.sh" "$WORK/sidecar"
 VOL="${ARCH_CACHE_VOLUME:-rustsale-arch-cache}"
 "$CTR" volume exists "$VOL" 2>/dev/null || "$CTR" volume create "$VOL" >/dev/null
 VERSION="${PKG_VERSION:-$(app_version)}"
 
-"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
-  -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup -e PKG_VERSION="$VERSION" \
+"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
+  -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup -e PKG_VERSION="$VERSION" -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
   -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
     export PATH=/root/.nsh/bin:/opt/cargo/bin:$PATH
+    ENGINE_BIN=""
+    if [ -f /engine/rustsale-engine ]; then
+      ENGINE_BIN=/engine/rustsale-engine
+    elif [ -x scripts/v4/package-engine.sh ]; then
+      ENGINE_DIR="$(CARGO_TARGET_DIR=/cache/engine-target scripts/v4/package-engine.sh /tmp/engine-pkg)"
+      if command -v python3 >/dev/null 2>&1; then
+        scripts/v4/verify-engine.sh "$ENGINE_DIR"
+      else
+        (cd "$ENGINE_DIR" && sha256sum -c SHA256SUMS >&2)
+      fi
+      ENGINE_BIN="$ENGINE_DIR/linux-x86_64/rustsale-engine"
+    fi
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
+    if [ -n "$ENGINE_BIN" ]; then install -m 0755 "$ENGINE_BIN" "$APP_DIR/rustsale-engine"; fi
     mkdir -p /home/builder/pkg
     packaging/linux/build-tarball.sh "$APP_DIR" /home/builder/pkg
     cp packaging/linux/PKGBUILD /home/builder/pkg/PKGBUILD

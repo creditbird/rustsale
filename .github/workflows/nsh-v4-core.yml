@@ -87,6 +87,11 @@ jobs:
           cargo fmt -p rustsale-engine --check
           cargo clippy -p rustsale-engine --all-targets -- -D warnings
           cargo test -p rustsale-engine
+      - name: rustsale-engine package + verify (kind=real)
+        run: |
+          set -euo pipefail
+          dir="$(env -u RUSTFLAGS CARGO_TARGET_DIR="$PWD/target" scripts/v4/package-engine.sh "$RUNNER_TEMP/engine")"
+          scripts/v4/verify-engine.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
