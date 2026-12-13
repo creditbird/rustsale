@@ -1,4 +1,5 @@
 name: NSH v4 app gates (no Rust)
+run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
 # RS-V4 #189 (P2-5) + RS-V4 CI cut. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
 # Default gate of PRs into v4/main (and the stacked spike|feat|fix/rsv4-* branches) that never compiles Rust:
@@ -34,6 +35,10 @@ on:
         description: 'Branch, tag or sha to test'
         required: false
         default: ''
+      status_sha:
+        description: 'Exact 40-hex commit SHA to check out and report commit status to (optional)'
+        required: false
+        default: ''
   push:
     branches: ['feat/rsv4-188*']
   pull_request:
@@ -67,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Is the worker in this tree?
         id: has
         run: |
@@ -105,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Is the app Rust-free?
         id: mode
         run: |
@@ -199,7 +204,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: nsh cache
@@ -248,7 +253,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -270,7 +275,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Is the app still Rust-backed?
@@ -332,3 +337,69 @@ jobs:
             tail -n 10 "$RUNNER_TEMP/app-tsx-light.log" 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
+  # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,
+  # interpolates zero `${{ }}` values inside `run:`, and only requests `statuses: write` (plus read-only
+  # `contents: read` solely to resolve an optional branch-name `inputs.ref` via the GitHub API when `status_sha` is omitted).
+  report-dispatch-status:
+    name: report commit status (workflow_dispatch)
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: [worker, app, conformance, buildcfg, app-tsx]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STATUS_CONTEXT: 'rls-regen / nsh-v4-app-no-rust'
+      STATUS_SHA: ${{ inputs.status_sha }}
+      INPUT_REF: ${{ inputs.ref }}
+      ALL_OK: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+      NEEDS_RESULTS: ${{ toJSON(needs.*.result) }}
+    steps:
+      - name: Update PR commit status for this workflow_dispatch run
+        run: |
+          set -euo pipefail
+          sha=""
+          if [ -n "$STATUS_SHA" ]; then
+            if ! printf '%s' "$STATUS_SHA" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+              echo "::error::invalid status_sha (expected 40-hex commit SHA)"
+              exit 1
+            fi
+            sha="$STATUS_SHA"
+          elif [ -n "$INPUT_REF" ]; then
+            if printf '%s' "$INPUT_REF" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+              sha="$INPUT_REF"
+            else
+              case "$INPUT_REF" in
+                refs/*|*..*|*//*|*.lock) echo "::error::invalid ref input"; exit 1 ;;
+              esac
+              if ! printf '%s' "$INPUT_REF" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$'; then
+                echo "::error::invalid ref input"
+                exit 1
+              fi
+              sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${INPUT_REF}" --jq '.sha')"
+            fi
+          else
+            sha="$GITHUB_SHA"
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+            echo "::error::resolved target sha is not a 40-hex commit SHA"
+            exit 1
+          fi
+          if [ "$ALL_OK" = "true" ]; then
+            state="success"
+            desc="all gates passed"
+          else
+            state="failure"
+            desc="one or more gates failed or were cancelled"
+          fi
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${sha}" \
+            -f state="$state" \
+            -f context="$STATUS_CONTEXT" \
+            -f description="$desc" \
+            -f target_url="$run_url" >/dev/null
+          echo "Reported ${STATUS_CONTEXT} = ${state} on ${sha} (${run_url}; needs=${NEEDS_RESULTS})" | tee -a "$GITHUB_STEP_SUMMARY"
