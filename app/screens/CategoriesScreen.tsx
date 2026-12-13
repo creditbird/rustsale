@@ -119,8 +119,15 @@ export function CategoriesScreen() {
       notify("Đã tạo danh mục", "success");
       await loadCategories();
     } catch (e) {
-      const f = report(e, { retry: () => { void submitCreate(); } });
-      if (f.action === "fix") formError.set(f.message);
+      const msg = e instanceof Error ? e.message : String(e);
+      const isDuplicate = /UNIQUE constraint|already exists|duplicate/iu.test(msg);
+      const f = report(e, {
+        retry: () => { void submitCreate(); },
+        say: isDuplicate
+          ? { invalid_request: "Tên danh mục đã tồn tại.", conflict: "Tên danh mục đã tồn tại." }
+          : undefined,
+      });
+      if (f.action === "fix" || isDuplicate) formError.set(f.message);
     } finally {
       saving.set(false);
     }
