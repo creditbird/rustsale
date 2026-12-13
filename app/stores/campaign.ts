@@ -1,5 +1,5 @@
 import { signal } from "nsh";
-import { Host } from "rustsale/native";
+import { subscribeCoreEvents } from "./coreEventSource";
 import { vietnameseCampaignLog } from "./campaignLog";
 
 export interface LogLine {
@@ -39,7 +39,7 @@ function createCampaign(prefix: string, unit: string) {
   const listen = () => {
     if (listening) return;
     listening = true;
-    Host.onEvent((name, payload) => {
+    subscribeCoreEvents((name, payload) => {
       if (name === `${prefix}-progress`) {
         const event = payload as ProgressEvent;
         if (typeof event.progress === "number") progress.set(event.progress);

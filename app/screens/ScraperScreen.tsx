@@ -1,6 +1,7 @@
 import { List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { GoogleMaps, GoogleMapsMore, Host } from "rustsale/native";
+import { GoogleMaps, GoogleMapsMore } from "rustsale/native";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
@@ -321,7 +322,7 @@ export function ScraperScreen() {
   const show = (job: Job) => { selected.set(job); void places.reload(); };
 
   // Progress arrives as core events; re-read the list instead of guessing the payload.
-  const stop = Host.onEvent((name) => { if (name === "google-maps-scrape-job-event") void refresh(); });
+  const stop = subscribeCoreEvents((name) => { if (name === "google-maps-scrape-job-event") void refresh(); });
   cleanup(stop);
 
   void refresh();

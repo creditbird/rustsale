@@ -1,12 +1,11 @@
 import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Host } from "rustsale/native";
 import { ConversationActions, ConversationNetwork, Conversations } from "../stores/coreBridge";
 import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { coreDataDir, startCore, type Page } from "../stores/core";
-import { onLocalEvent } from "../stores/coreEvents";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import { pager } from "../stores/paged";
 import {
@@ -943,12 +942,10 @@ export function ConversationScreen() {
       void refreshTimeline(c);
     }
   };
-  const stopNativeEvents = Host.onEvent(onCoreEvent);
-  const stopLocalEvents = onLocalEvent(onCoreEvent);
+  const stopCoreEvents = subscribeCoreEvents(onCoreEvent);
   const fbClock = setInterval(() => fbNow.set(Date.now()), 30_000);
   cleanup(() => {
-    stopNativeEvents();
-    stopLocalEvents();
+    stopCoreEvents();
     clearInterval(fbClock);
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);

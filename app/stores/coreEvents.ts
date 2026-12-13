@@ -7,7 +7,8 @@
  * so a screen cannot tell which core did the write.
  *
  * Pure TSX on purpose (no native import): `workerWire.ts` and its tests reach this file and must stay buildable
- * without a Rust core. A screen listens with `Host.onEvent` AND `onLocalEvent` and stops both.
+ * without a Rust core. A screen subscribes with `subscribeCoreEvents` (`coreEventSource.ts`), which joins
+ * `Host.onEvent` and `onLocalEvent` behind one unsubscribe; `joinCoreEventSources` below is its pure part.
  */
 export type CoreEventListener = (name: string, payload: unknown) => void;
 
@@ -24,7 +25,7 @@ export function emitCoreEvent(name: string, payload: unknown): void {
   }
 }
 
-/** Listens to the events the host emits itself; the returned function stops listening. Pair it with `Host.onEvent`. */
+/** Listens to the events the host emits itself; the returned function stops listening. Screens use `subscribeCoreEvents` instead. */
 export function onLocalEvent(listener: CoreEventListener): () => void {
   local.add(listener);
   return () => {
@@ -38,4 +39,29 @@ export function onLocalEvent(listener: CoreEventListener): () => void {
  */
 export function emitConversationLinked(conversationId: number, leadId: number | null): void {
   emitCoreEvent("conversation-invalidated", { conversationId, leadId, channel: "zalo", reason: "link", messageId: null });
+}
+
+/**
+ * One subscription over the native source and the host's own: `listener` hears both, and the returned function
+ * stops both. Takes the native `subscribe` as a parameter so this file keeps no native import.
+ */
+export function joinCoreEventSources(
+  nativeSubscribe: (listener: CoreEventListener) => () => void,
+  listener: CoreEventListener,
+): () => void {
+  const stopLocal = onLocalEvent(listener);
+  let stopNative: () => void;
+  try {
+    stopNative = nativeSubscribe(listener);
+  } catch (error) {
+    stopLocal();
+    throw error;
+  }
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    stopNative();
+    stopLocal();
+  };
 }
