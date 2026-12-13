@@ -79,6 +79,9 @@ test("a payment order is created by the engine, the memo is copied, and cancelli
   await app.press("id:license-auth-submit");
   await app.waitFor("id:license-close");
 
+  await app.press("id:license-tab-upgrade");
+  await app.waitFor("id:license-plan-enterprise");
+  await app.press("id:license-plan-enterprise");
   await app.waitFor("id:license-create-payment");
   await app.press("id:license-create-payment");
   await app.waitFor("id:license-payment-panel");
