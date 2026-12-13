@@ -158,3 +158,10 @@ mod tests {
         assert_eq!(value["message"], "Attachment staging token expired");
     }
 }
+
+/// Error from an atomic multi-batch enqueue, identifying which batch failed before rollback.
+#[derive(Debug, Clone)]
+pub struct BatchEnqueueError {
+    pub failed_batch_index: usize,
+    pub error: ConversationError,
+}

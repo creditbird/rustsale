@@ -201,6 +201,24 @@ impl ConversationAttachmentStager {
         })?
     }
 
+    /// Stages bytes the caller already read and validated (local API `send_image`). The caller
+    /// owns the size and type checks; this only writes the spool file and registers it.
+    pub async fn stage_bytes(
+        &self,
+        conversation_id: i64,
+        file_name: String,
+        data: Vec<u8>,
+    ) -> ConversationResult<StagedAttachmentResponse> {
+        let stager = self.clone();
+        tokio::task::spawn_blocking(move || {
+            stager.stage_clipboard_image_sync(conversation_id, &file_name, data)
+        })
+        .await
+        .map_err(|e| {
+            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
+        })?
+    }
+
     fn stage_clipboard_image_sync(
         &self,
         conversation_id: i64,

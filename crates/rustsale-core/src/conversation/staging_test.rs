@@ -204,6 +204,41 @@ async fn staging_enforces_one_gib_spool_quota() {
 }
 
 #[tokio::test]
+async fn claimed_attachments_do_not_count_toward_spool_quota() {
+    let (stager, dir) = setup_test_stager();
+    let db_path = dir.path().join("test.db");
+    let repo = ConversationRepository::new(db_path.to_str().unwrap().to_string());
+
+    let rec = StagedAttachmentRecord {
+        id: "rec-claimed".to_string(),
+        conversation_id: 1,
+        staged_attachment_id: "stage-claimed".to_string(),
+        media_type: "file".to_string(),
+        mime_type: "application/octet-stream".to_string(),
+        file_name: "claimed.bin".to_string(),
+        file_size_bytes: MAX_SPOOL_BYTES,
+        local_path: "/tmp/claimed.bin".to_string(),
+        thumbnail_path: None,
+        width: None,
+        height: None,
+        duration_seconds: None,
+        status: "claimed".to_string(),
+        expires_at: "2099-01-01T00:00:00.000Z".to_string(),
+        created_at: "2026-08-01T00:00:00.000Z".to_string(),
+        claimed_at: Some("2026-08-01T00:00:01.000Z".to_string()),
+    };
+    repo.insert_staged_attachment(&rec).unwrap();
+    assert_eq!(repo.active_spool_bytes().unwrap(), 0);
+
+    let source_file = dir.path().join("new.txt");
+    fs::write(&source_file, b"fits").unwrap();
+    stager
+        .stage_paths(1, vec![source_file.to_str().unwrap().to_string()])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn staging_rejects_batch_over_100_mib_without_partial_files() {
     let (stager, dir) = setup_test_stager();
     let first = dir.path().join("first.bin");
