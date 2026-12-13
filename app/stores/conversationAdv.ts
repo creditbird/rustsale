@@ -630,9 +630,20 @@ export function resolveIdentityId(item: InboxItem): number | null {
   return typeof first === "number" && first > 0 ? first : null;
 }
 
+const PHONE_RE = /^\+?[0-9][0-9\s.-]{6,19}$/;
+
+/**
+ * Phone to pre-fill when creating a lead from a conversation. A `kind: "unknown"` conversation has no
+ * participants, so its title (or subtitle) is the number the sender wrote from when it looks like a phone.
+ */
 export function resolveInitialPhone(item: InboxItem): string {
   const ext = item.participants?.[0]?.externalId?.trim() ?? "";
-  return /^[+0-9][0-9\s-]{6,18}$/.test(ext) ? ext : "";
+  if (/^[+0-9][0-9\s-]{6,18}$/.test(ext)) return ext;
+  for (const raw of [item.title, (item as { subtitle?: unknown }).subtitle]) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (PHONE_RE.test(text)) return text;
+  }
+  return "";
 }
 
 export function validateNewLeadForm(name: string): string | null {

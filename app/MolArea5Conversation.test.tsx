@@ -611,7 +611,9 @@ async function handleEngineOp(rig: Area5Rig, op: string, args: Record<string, un
       const convId = Number(args.conversationId ?? 701);
       const parts = (args.parts as Array<Record<string, unknown>> | undefined) ?? [];
       const firstText = parts.find((p) => (p.content as { kind?: string } | undefined)?.kind === "text");
-      const textVal = (firstText?.content as { text?: string } | undefined)?.text ?? "[Đính kèm/Sticker]";
+      const typedText = parts.find((p) => p.type === "text");
+      const textVal =
+        (firstText?.content as { text?: string } | undefined)?.text ?? (typedText?.text as string | undefined) ?? "[Đính kèm/Sticker]";
       const created = {
         id: 8500 + rig.engineCalls.length,
         conversationId: convId,
@@ -619,6 +621,11 @@ async function handleEngineOp(rig: Area5Rig, op: string, args: Record<string, un
         direction: "outbound",
         contentType: "text",
         textContent: textVal,
+        // The core echoes the stored mention ranges back on the message (`ConversationMessage.mentions`).
+        mentions: (typedText?.mentions as unknown[] | undefined)?.map((m) => ({
+          ...(m as Record<string, unknown>),
+          displayName: textVal.slice(Number((m as { pos: number }).pos) + 1, Number((m as { pos: number }).pos) + Number((m as { len: number }).len)),
+        })),
         occurredAt: "2026-12-13T12:02:00Z",
         status: "sent",
         replyTo: args.replyToMessageId
@@ -936,9 +943,35 @@ test("Area 5 wire contract (routeAll = false): wires 166 keys with 0 notes, reje
     ) as CoreError;
     expect(prefixed.code).toBe("forward_target_account_mismatch");
 
-    // Document Bug A5-3: `failure()` in `core.ts` currently maps `account_disconnected` & `forward_*` to the generic fallback
+    // Regression A5-3: every code -300..-327 has its own Vietnamese sentence (cause + what to do), never the
+    // generic fallback or the engine's English text, and an action that matches what the person can do.
+    const generic = failure(new CoreError("internal", "x")).message;
+    const noRetry = new Set([
+      "capability_denied", "account_disconnected", "file_too_large", "unsupported_media", "provider_auth",
+      "delivery_unknown", "recall_not_allowed", "invalid_request", "reaction_not_supported",
+      "reaction_delivery_unknown", "forward_not_supported", "forward_source_missing_provider_ids",
+      "forward_target_account_mismatch", "forward_target_limit_exceeded", "forward_delivery_unknown",
+      "template_limit_exceeded", "template_shortcut_conflict", "invalid_mention_range",
+      "mention_participant_not_found", "mention_direct_conversation_unsupported",
+    ]);
+    const refreshes = new Set(["not_found", "stage_expired", "stage_already_claimed"]);
+    const seen = new Set<string>();
+    for (const [, strCode] of expectedErrorTable) {
+      const f = failure(new CoreError(strCode, "english engine text"));
+      expect(f.code).toBe(strCode);
+      expect(f.message).not.toContain("english engine text");
+      if (strCode !== "internal") expect(f.message).not.toBe(generic);
+      expect(f.message).toMatch(/[ăâêôơưđáàảãạéèẻẽẹíìỉĩịóòỏõọúùủũụýỳỷỹỵ]/);
+      expect(f.action).toBe(noRetry.has(strCode) ? "fix" : refreshes.has(strCode) ? "refresh" : "retry");
+      seen.add(f.message);
+    }
+    // 28 codes, 28 distinct sentences.
+    expect(seen.size).toBe(expectedErrorTable.length);
     expect(failure(new CoreError("account_disconnected", "disconnected")).code).toBe("account_disconnected");
     expect(failure(new CoreError("invalid_request", "bad input")).message).toContain("Dữ liệu chưa hợp lệ");
+    // A double send/forward would reach the person twice: those two must not offer Thử lại.
+    expect(failure(new CoreError("delivery_unknown", "x")).action).toBe("fix");
+    expect(failure(new CoreError("forward_delivery_unknown", "x")).action).toBe("fix");
 
     // Verify `pickAndStageAttachments` writes `<dataDir>/attachment-spool/<uuid>.png`, calls engine `stageAttachmentPaths`, and cleans incoming copy
     const customDeps: MediaDeps = {
@@ -1167,19 +1200,24 @@ test("Area 5 · Inbox tabs, single & multi-channel filters, search, cursor pagin
 });
 
 test("Area 5 · NewChatDialog: empty accounts, offline warning, validation, -301/-311 engine errors & startDirect (routeAll = false)", async () => {
-  // 1) Empty-account state (`newchat-no-account`):
-  // Note Bug A5-8: when `ConversationScreen` mounts before `connectWorker()` finishes (`routeAll = false`),
-  // `NewChatDialog.tsx:46` fires `Conversations.directChatAccounts()` without `await startCore()`, landing in ErrorState
-  // until the user presses "Thử lại". We verify both the startup race ErrorState and recovery on "Thử lại"!
+  // 1) Empty-account state (`newchat-no-account`).
+  // Regression A5-4: with `routeAll = false` the screen mounts before `connectWorker()` is done. The dialog now waits
+  // for the core (`await startCore()`) and only reads the accounts once it opens, so there is no false
+  // "Chưa tải được…" ErrorState and no "Thử lại" workaround.
   const emptyRig = createArea5Rig(`/tmp/rs-mol-alice-newchat-empty-${Date.now()}`);
   emptyRig.directAccounts = [];
   const emptyApp = await openMolArea5(emptyRig);
   await emptyApp.waitFor("id:new-chat", { timeout: 8000 });
+  // Only the wire probe has called the op so far; opening the dialog reads the accounts itself.
+  const probeCalls = emptyRig.workerCalls.filter((c) => c.op === "conversations.directChatAccounts").length;
   await emptyApp.press("id:new-chat");
-  if (!emptyApp.shows("id:newchat-no-account") && has(emptyApp, "Chưa tải được danh sách tài khoản nhắn tin.")) {
-    await emptyApp.press("Thử lại >> nth=0");
-  }
+  await emptyApp.waitFor("id:new-chat-modal", { timeout: 4000 });
+  await emptyApp.waitUntil(
+    () => emptyRig.workerCalls.filter((c) => c.op === "conversations.directChatAccounts").length > probeCalls,
+    { timeout: 4000 },
+  );
   await emptyApp.waitFor("id:newchat-no-account", { timeout: 4000 });
+  expect(has(emptyApp, "Chưa tải được danh sách tài khoản nhắn tin.")).toBe(false);
   await emptyApp.press("id:newchat-cancel");
   await emptyApp.waitFor("id:newchat-no-account", { state: "gone", timeout: 4000 });
 
@@ -1188,10 +1226,8 @@ test("Area 5 · NewChatDialog: empty accounts, offline warning, validation, -301
   const app = await openMolArea5(rig);
   await app.waitFor("id:new-chat", { timeout: 8000 });
   await app.press("id:new-chat");
-  if (!app.shows("id:newchat-account-1") && has(app, "Chưa tải được danh sách tài khoản nhắn tin.")) {
-    await app.press("Thử lại >> nth=0");
-  }
   await app.waitFor("id:newchat-account-1", { timeout: 4000 });
+  expect(has(app, "Chưa tải được danh sách tài khoản nhắn tin.")).toBe(false);
   expect(app.shows("id:newchat-account-2")).toBe(true);
 
   // Selecting disconnected WhatsApp account (`id: 2`) shows `newchat-offline`
@@ -2169,3 +2205,217 @@ test("Area 5 · Edge molecules: FB inside-24h & >7d expired banners, sticker fal
   await app.waitFor("id:link-lead-cancel", { state: "gone", timeout: 4000 });
 });
 
+
+test("Area 5 · A5-5 @mention in groups: suggestions, sendBatch mentions (camelCase, UTF-16) and highlight (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-mention-${Date.now()}`);
+  rig.inboxRows = [
+    {
+      key: "group:801",
+      kind: "group",
+      conversationId: 801,
+      title: "Nhóm Mention",
+      lastMessagePreview: "Chào",
+      lastMessageAt: "2026-12-13T10:10:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 2, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 801, channelAccountId: 1, channel: "zalo", conversationKind: "group" }],
+    },
+    {
+      key: "lead:10",
+      kind: "customer",
+      leadId: 10,
+      title: "Khách Chat Riêng",
+      lastMessagePreview: "Xin chào",
+      lastMessageAt: "2026-12-13T10:00:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 701, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+    },
+  ];
+  const name = "Lê Thành Viên Mới";
+  rig.groupMembersByConv[801] = [
+    { identity_id: 501, external_id: "zuid_501", display_name: name, avatar_url: null, participant_role: "admin", lead_id: null, lead_name: null, categories: [] },
+    { identity_id: 502, external_id: "zuid_502", display_name: "Lê Văn Khác", avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] },
+    // No identity yet: the core cannot target it, so it is not offered.
+    { identity_id: null, external_id: "zuid_9", display_name: "Lê Chưa Có Danh Tính", avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] },
+  ];
+  rig.timelinesByConv[801] = [
+    {
+      id: 6101,
+      conversationId: 801,
+      channel: "zalo",
+      direction: "inbound",
+      senderDisplayName: "Trưởng nhóm",
+      contentType: "text",
+      textContent: `Chào @${name}, xem hàng`,
+      mentions: [{ pos: 5, len: name.length + 1, targetIdentityId: 501, targetExternalId: "zuid_501", displayName: name, isAll: false }],
+      occurredAt: "2026-12-13T10:10:00Z",
+      status: "received",
+    },
+    {
+      // A range that does not fit the text is ignored: the message still renders as plain text.
+      id: 6102,
+      conversationId: 801,
+      channel: "zalo",
+      direction: "inbound",
+      contentType: "text",
+      textContent: "Tin lệch vị trí",
+      mentions: [{ pos: 40, len: 5, targetIdentityId: 501, displayName: "x", isAll: false }],
+      occurredAt: "2026-12-13T10:11:00Z",
+      status: "received",
+    },
+  ];
+
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-group:801", { timeout: 8000 });
+  await app.press("id:inbox-group:801");
+  await app.waitFor("id:msg-bubble-6101", { timeout: 8000 });
+
+  // Highlight: the mentioned name is its own node; a bad range falls back to the plain text.
+  await app.waitFor("id:msg-mention-6101", { timeout: 4000 });
+  expect(has(app, `@${name}`)).toBe(true);
+  expect(app.shows("id:msg-mention-6102")).toBe(false);
+  expect(has(app, "Tin lệch vị trí")).toBe(true);
+
+  // Suggestions appear on `@`, filter by the typed name and skip members without an identity.
+  expect(app.shows("id:composer-mention-list")).toBe(false);
+  await setText(app, "id:composer", "Chào @Lê");
+  await app.waitFor("id:composer-mention-501", { timeout: 4000 });
+  expect(app.shows("id:composer-mention-502")).toBe(true);
+  // One members read for the group (the wire probe asks for conversation 0), however many keys are typed.
+  expect(
+    rig.workerCalls.filter((c) => c.op === "conversationNetwork.groupMembers" && c.args.conversationId === 801).length,
+  ).toBe(1);
+  expect(has(app, "Lê Chưa Có Danh Tính")).toBe(false);
+  await setText(app, "id:composer", "Chào @Lê Th");
+  await app.waitUntil(() => !app.shows("id:composer-mention-502"), { timeout: 4000 });
+  expect(app.shows("id:composer-mention-501")).toBe(true);
+
+  // Picking replaces the token with `@Name `; the rest is typed after it and goes out as a batch with the range.
+  await app.press("id:composer-mention-501");
+  await app.waitUntil(() => !app.shows("id:composer-mention-list"), { timeout: 4000 });
+  await app.type("id:composer", "nhé");
+  await app.press("id:send");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendBatch"), { timeout: 4000 });
+  const sent = rig.engineCalls.find((c) => c.op === "conversationActions.sendBatch");
+  const parts = sent?.args.parts as Array<Record<string, unknown>>;
+  expect(sent?.args.conversationId).toBe(801);
+  expect(parts.length).toBe(1);
+  expect(parts[0]).toMatchObject({ type: "text", text: `Chào @${name} nhé` });
+  expect(parts[0]?.mentions).toEqual([{ pos: 5, len: name.length + 1, targetIdentityId: 501, isAll: false }]);
+  expect(rig.engineCalls.some((c) => c.op === "conversationActions.sendMessage")).toBe(false);
+
+  // The sent message comes back with its ranges and is highlighted too.
+  const sentId = Number((rig.timelinesByConv[801] ?? []).at(-1)?.id);
+  await app.waitFor(`id:msg-mention-${sentId}`, { timeout: 8000 });
+
+  // A group message without a pick still uses the plain send, and a direct chat never offers suggestions.
+  await setText(app, "id:composer", "Không nhắc ai");
+  await app.press("id:send");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendMessage"), { timeout: 4000 });
+  await app.press("id:inbox-lead:10");
+  await app.waitFor("id:msg-bubble-3001", { timeout: 8000 }).catch(() => undefined);
+  await setText(app, "id:composer", "Chào @Lê");
+  expect(app.shows("id:composer-mention-list")).toBe(false);
+});
+
+test("Area 5 · A5-7 Create Lead pre-fills the phone of an unknown conversation from its title (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-phone-${Date.now()}`);
+  rig.inboxRows = [
+    {
+      key: "identity:55",
+      kind: "unknown",
+      identityId: 55,
+      title: "0909 888 777",
+      lastMessagePreview: "Cho hỏi giá sỉ",
+      lastMessageAt: "2026-12-13T10:20:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 755, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+    },
+    {
+      key: "identity:56",
+      kind: "unknown",
+      identityId: 56,
+      title: "Khách Không Có Số",
+      lastMessagePreview: "Hỏi",
+      lastMessageAt: "2026-12-13T10:19:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 756, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+    },
+  ];
+  const text = (id: number, conv: number) => [
+    { id, conversationId: conv, channel: "zalo", direction: "inbound", contentType: "text", textContent: `Tin ${id}`, occurredAt: "2026-12-13T10:00:00Z", status: "received" },
+  ];
+  rig.timelinesByIdentity[55] = text(6501, 755);
+  rig.timelinesByIdentity[56] = text(6601, 756);
+
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-identity:55", { timeout: 8000 });
+  await app.press("id:inbox-identity:55");
+  await app.waitFor("id:msg-bubble-6501", { timeout: 8000 });
+  await app.press("id:conv-create-lead-btn");
+  await app.waitFor("id:create-lead-phone", { timeout: 4000 });
+  await app.press("id:create-lead-submit");
+  await app.waitUntil(() => rig.workerCalls.some((c) => c.op === "leads.add"), { timeout: 4000 });
+  expect(rig.workerCalls.find((c) => c.op === "leads.add")?.args.phone).toBe("0909 888 777");
+
+  // A title that is a name gives no phone.
+  await app.press("id:inbox-identity:56");
+  await app.waitFor("id:msg-bubble-6601", { timeout: 8000 });
+  await app.press("id:conv-create-lead-btn");
+  await app.waitFor("id:create-lead-phone", { timeout: 4000 });
+  await app.press("id:create-lead-submit");
+  await app.waitUntil(() => rig.workerCalls.filter((c) => c.op === "leads.add").length === 2, { timeout: 4000 });
+  const second = rig.workerCalls.filter((c) => c.op === "leads.add")[1];
+  expect(second?.args.phone === undefined || second?.args.phone === null || second?.args.phone === "").toBe(true);
+});
+
+test("Area 5 · A5-8 realtime events accept conversationId and conversation_id (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-events-${Date.now()}`);
+  rig.inboxRows = [
+    {
+      key: "lead:10",
+      kind: "customer",
+      leadId: 10,
+      title: "Nguyễn Sự Kiện",
+      lastMessagePreview: "Tin đầu",
+      lastMessageAt: "2026-12-13T10:00:00Z",
+      unreadCount: 0,
+      channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+      replyTargets: [{ conversationId: 701, channelAccountId: 1, channel: "zalo", conversationKind: "direct" }],
+    },
+  ];
+  rig.timelinesByLead[10] = [
+    { id: 9001, conversationId: 701, channel: "zalo", direction: "inbound", contentType: "text", textContent: "Tin đầu", occurredAt: "2026-12-13T10:00:00Z", status: "received" },
+  ];
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-lead:10", { timeout: 8000 });
+  await app.press("id:inbox-lead:10");
+  await app.waitFor("id:msg-bubble-9001", { timeout: 8000 });
+
+  const delta = (key: "conversationId" | "conversation_id", id: number, textContent: string) => ({
+    name: "conversation-message-delta",
+    payload: {
+      [key]: 701,
+      message: { id, conversationId: 701, channel: "zalo", direction: "inbound", contentType: "text", textContent, occurredAt: "2026-12-13T12:30:00Z", status: "received" },
+    },
+  });
+  rig.queuedEvents.push(delta("conversationId", 9101, "Delta camelCase"));
+  await app.press("id:mol5-emit-events");
+  await app.waitFor("id:msg-bubble-9101", { timeout: 4000 });
+
+  // snake_case (native shell events, like `shellDesktop.ts`) reaches the open conversation too.
+  rig.queuedEvents.push(delta("conversation_id", 9102, "Delta snake_case"));
+  await app.press("id:mol5-emit-events");
+  await app.waitFor("id:msg-bubble-9102", { timeout: 4000 });
+
+  const before = rig.workerCalls.filter((c) => c.op === "conversationActions.contactTimeline").length;
+  rig.queuedEvents.push({ name: "conversation-invalidated", payload: { conversation_id: 701, reason: "outbox" } });
+  await app.press("id:mol5-emit-events");
+  await app.waitUntil(
+    () => rig.workerCalls.filter((c) => c.op === "conversationActions.contactTimeline").length > before,
+    { timeout: 4000 },
+  );
+});

@@ -23,6 +23,7 @@ import {
   type AttachmentMediaPayload,
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
+import { mentionSegments } from "../../stores/mentions";
 import { ChannelBadge } from "./ChannelBadge";
 
 export interface MessageBubbleProps {
@@ -274,6 +275,19 @@ export function MessageBubble(props: MessageBubbleProps) {
       : (r().attachments ?? []).filter((a) => !isImageAttachment(a) && !isStickerAttachment(a));
   const hasRenderedMedia = () => sticker() || imageAtts().length > 0 || fileAtts().length > 0;
   const trimmedText = () => r().textContent?.trim() ?? "";
+  // Text split around the `@mention` ranges (plain parts word by word so the line still wraps); null when none apply.
+  const mentionParts = (): { key: string; text: string; mention: boolean }[] | null => {
+    const text = r().textContent ?? "";
+    if (!r().mentions || r().mentions?.length === 0 || trimmedText() === "") return null;
+    const segs = mentionSegments(text, r().mentions);
+    if (!segs.some((x) => x.mention)) return null;
+    const out: { key: string; text: string; mention: boolean }[] = [];
+    for (const seg of segs) {
+      const pieces = seg.mention ? [seg.text] : seg.text.match(/\S+\s*|\s+/g) ?? [];
+      for (const piece of pieces) out.push({ key: String(out.length), text: piece, mention: seg.mention });
+    }
+    return out;
+  };
   const channel = () => r().channel || props.fallbackChannel();
   const reactions = () => r().reactions ?? [];
 
@@ -363,9 +377,30 @@ export function MessageBubble(props: MessageBubbleProps) {
 
         {/* Text body (or fallback label when no media was rendered) */}
         <If when={!recalled() && (trimmedText() !== "" || !hasRenderedMedia())}>
-          <Text class={`${hasRenderedMedia() ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
-            {trimmedText() !== "" ? (r().textContent ?? "") : bodyOf(r())}
-          </Text>
+          <If when={mentionParts() === null}>
+            <Text class={`${hasRenderedMedia() ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+              {trimmedText() !== "" ? (r().textContent ?? "") : bodyOf(r())}
+            </Text>
+          </If>
+          {/* A group message with @mentions: the mentioned names are highlighted. */}
+          <If when={mentionParts() !== null}>
+            <View testID={`msg-mentions-${r().id}`} class={`${hasRenderedMedia() ? "mt-1.5" : ""} flex-row flex-wrap`}>
+              <Each of={mentionParts() ?? []} key={(p) => p.key}>
+                {(p) => (
+                  <Text
+                    testID={p().mention ? `msg-mention-${r().id}` : undefined}
+                    class={
+                      p().mention
+                        ? `text-[13px] leading-[1.45] font-semibold ${out() ? "text-bubble-user-ink underline" : "text-accent"}`
+                        : `text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`
+                    }
+                  >
+                    {p().text}
+                  </Text>
+                )}
+              </Each>
+            </View>
+          </If>
         </If>
 
         {/* Flag only messages whose stored text had invalid UTF-8 bytes */}
