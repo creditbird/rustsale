@@ -14,6 +14,9 @@
  * the parity-run set of plan §2 W1 "Done when" (b).
  */
 
+import { WorkerError } from "../worker/errors";
+import { CoreError } from "./coreError";
+
 /** The worker side as this file needs it: `WorkerPool.call` of #166 has this shape. */
 export interface CrmWorker {
   call(op: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -170,7 +173,16 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
   return {
     // Leads
     "Leads.page": async ([query, cursor, limit]) => (await readPage(worker, "leads.page", { query: asObject(query), cursor }, limitArg(limit))).reply,
-    "Leads.details": ([id]) => call("leads.details", { id }),
+    "Leads.details": async ([id]) => {
+      try {
+        return await call("leads.details", { id });
+      } catch (e) {
+        if (e instanceof WorkerError && e.code === "APP_ERROR" && /Query returned no rows/iu.test(e.message)) {
+          throw new CoreError("not_found", `lead ${String(id)} not found`);
+        }
+        throw e;
+      }
+    },
     "Leads.add": ([lead]) => call("leads.add", asObject(lead)),
     "Leads.updateStatus": ([id, status]) => call("leads.updateStatus", { id, status }),
     "Leads.owners": () => call("leads.owners"),
@@ -189,7 +201,16 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
       }),
     // One page too: the worker has no cap of its own for this op, so the 1..200 clamp (50 when absent) lives here.
     "LeadsMore.recentActivities": async ([limit]) => (await readPage(worker, "leadsMore.recentActivities", {}, pageSize(limit))).reply,
-    "LeadsMore.addActivity": ([activity]) => call("leadsMore.addActivity", asObject(activity)),
+    "LeadsMore.addActivity": async ([activity]) => {
+      try {
+        return await call("leadsMore.addActivity", asObject(activity));
+      } catch (e) {
+        if (e instanceof WorkerError && e.code === "APP_ERROR" && /FOREIGN KEY constraint failed/iu.test(e.message)) {
+          throw new CoreError("not_found", e.message);
+        }
+        throw e;
+      }
+    },
     "LeadsMore.update": ([lead]) => call("leadsMore.update", asObject(lead)),
     "LeadsMore.delete": ([id]) => call("leadsMore.delete", { id }),
 
@@ -209,7 +230,16 @@ export function crmHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandl
     "Categories.forLead": ([leadId]) => call("categories.forLead", { leadId }),
     "Categories.create": ([name]) => call("categories.create", { name }),
     "Categories.delete": ([id]) => call("categories.delete", { id }),
-    "Categories.addLeads": ([leadIds, categoryId]) => call("categories.addLeads", { leadIds, categoryId }),
+    "Categories.addLeads": async ([leadIds, categoryId]) => {
+      try {
+        return await call("categories.addLeads", { leadIds, categoryId });
+      } catch (e) {
+        if (e instanceof WorkerError && e.code === "APP_ERROR" && /FOREIGN KEY constraint failed/iu.test(e.message)) {
+          throw new CoreError("not_found", e.message);
+        }
+        throw e;
+      }
+    },
     "Categories.removeLeads": ([leadIds, categoryId]) => call("categories.removeLeads", { leadIds, categoryId }),
     "Categories.leadsPage": ([categoryId, afterId, limit]) => page("categories.leads", { categoryId }, afterId, limit),
   };

@@ -454,8 +454,8 @@ export function LeadDetail(props: LeadDetailProps) {
         <If when={!editing()}>
           <View class="gap-4">
             <View class="gap-1 rounded-[8px] bg-inset p-3">
-              <Text class="text-[13px] font-medium text-ink">{props.lead().company ?? "—"}</Text>
-              <Text class="text-xs text-ink-secondary">{`${props.lead().email ?? "—"} · ${props.lead().phone ?? "—"}`}</Text>
+              <Text class="text-[13px] font-medium text-ink">{props.lead().company?.trim() || "—"}</Text>
+              <Text class="text-xs text-ink-secondary">{`${props.lead().email?.trim() || "—"} · ${props.lead().phone?.trim() || "—"}`}</Text>
               <If when={(props.lead().about ?? "").trim() !== ""}>
                 <Text class="pt-1 text-xs text-ink-secondary">{props.lead().about ?? ""}</Text>
               </If>

@@ -137,9 +137,14 @@ export function LeadsScreen() {
   const pickZalo = (key: string) => { zalo.set(key); reload(); };
   const pickOutreach = (key: string) => { outreach.set(key); reload(); };
   const clearFilters = () => {
-    search.set(""); status.set(""); owner.set(""); valueKey.set("");
+    search.set(""); status.set(""); categoryId.set(null); owner.set(""); valueKey.set("");
     zalo.set(""); outreach.set("");
     reload();
+  };
+  const refreshAll = () => {
+    reload();
+    void loadCategories();
+    void loadOwners();
   };
   const loadOwners = async () => {
     try {
@@ -231,6 +236,7 @@ export function LeadsScreen() {
       if (selected()?.id === lead.id) selected.set(fresh);
       notify("Đã lưu khách", "success");
       reload();
+      void loadOwners();
       return true;
     } catch (e) {
       const f = report(e, {
@@ -289,7 +295,7 @@ export function LeadsScreen() {
           <View class="flex-row items-center gap-1.5">
             <IconButton testID="lead-import-open" icon="upload" label="Nhập tệp" tooltip="Nhập tệp" onPress={() => importOpen.set(true)} />
             <IconButton testID="lead-export" icon="download" label="Xuất CSV" tooltip="Xuất CSV" disabled={exporting()} onPress={() => { void exportCsv(); }} />
-            <IconButton testID="lead-refresh" icon="refresh-cw" label="Làm mới" tooltip="Làm mới" onPress={reload} />
+            <IconButton testID="lead-refresh" icon="refresh-cw" label="Làm mới" tooltip="Làm mới" onPress={refreshAll} />
             <Button testID="lead-add" label="Thêm khách" icon="plus" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
           </View>
         }
@@ -424,7 +430,7 @@ export function LeadsScreen() {
           </View>
         </View>
       </Modal>
-      <LeadImportDialog open={importOpen()} onClose={() => importOpen.set(false)} onImported={reload} />
+      <LeadImportDialog open={importOpen()} onClose={() => importOpen.set(false)} onImported={refreshAll} />
     </View>
   );
 }
