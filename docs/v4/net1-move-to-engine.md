@@ -1,7 +1,7 @@
 # RS-V4 #232: move NET-1 (Facebook + country fetch) out of TSX
 
-Status: **design, decisions Q1-Q4 recorded** (Toro 12/12/2026; Nakroth decided §5 on 13/12/2026, see
-https://github.com/creditbird/rustsale/pull/288#issuecomment-7662701208). Nothing here is built or measured.
+Status: **cut-over done in the stacked PR `feat/rsv4-230-232-cutover` (app side; needs #310 for the engine ops). Original status: design, decisions Q1-Q4 recorded** (Toro 12/12/2026; Nakroth decided §5 on 13/12/2026, see
+https://github.com/creditbird/rustsale/pull/288#issuecomment-7662701208). The TSX side is built in the cut-over PR: `app/stores/netEngine.ts` (the three ops, `NetError` mapping, `catalog-progress` parsing) over `app/stores/engineOps.ts` (`callEngine`: starts the sidecar on first use, waits up to 15 s for `running`). Nothing is measured on a real engine yet.
 Code starts after the engine crate has a transport (#182, `docs/v4/engine-sidecar-packaging.md`).
 
 ## 1. Where the work lands: engine sidecar, not the Rul worker
@@ -129,3 +129,17 @@ first thing to read when the engine crate exists, and any gap is fixed in core, 
   `catalog-progress` as `failed` when the status says so (it used to emit `done`).
 - The one core change is additive: `AdministrativeCatalogService::with_size_limits(repo, downloader, max_compressed,
   max_extracted)`.
+
+## 7. Cut-over notes (app side)
+
+- **Manual form (Page ID + Page token).** The engine's `facebook.saveAccount` takes only a `pageRef`, never a raw token
+  (Q2). The manual form therefore sends the token through `facebook.discoverPages` (it also accepts a Page token),
+  picks the entry whose `id` is the typed Page ID, and saves its `pageRef`. A token that does not grant that Page is
+  refused in TSX before any save.
+- **A `pageRef` is spent by a save** (and expires after 15 minutes, `ERR_PAGE_REF_EXPIRED` -110). The Settings screen
+  drops each saved Page from its list, so a retry after a partial failure cannot reuse a spent ref.
+- **Errors.** Engine codes are numbers; `failure()`/`report()` read a string `code`. `NetError` carries the string code
+  (`invalid_request` | `unavailable` | `internal`) and the Vietnamese sentence.
+- **Grants.** `app/nsh.json` keeps only the image hosts (`img.vietqr.io` for the payment QR, `*.zdn.vn`, `*.zadn.vn`,
+  `*.fbcdn.net`, `*.fbsbx.com`), all GET. `scripts/v4/nsh-capabilities` fails when `*.supabase.co`,
+  `graph.facebook.com` or `download.geonames.org` come back, and when any app code calls `fetch(`.

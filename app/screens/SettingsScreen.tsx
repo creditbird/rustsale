@@ -7,8 +7,7 @@ import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton
 import type { BadgeTone } from "../ui/Badge";
 import { startCore } from "../stores/core";
 import { facebookTokenFromInput } from "../stores/facebookToken";
-import { discoverPagesChecked, saveAccountChecked } from "../stores/netDefaults";
-import { sayFor } from "../stores/netGuard";
+import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
@@ -71,15 +70,6 @@ interface WhatsAppAccount {
   provider_account_key: string;
   display_name: string | null;
   phone_number: string | null;
-}
-
-interface DiscoveredFacebookPage {
-  id: string;
-  name: string;
-  category: string | null;
-  avatarUrl: string | null;
-  accessToken: string;
-  permissions: string[];
 }
 
 const SECURITY = ["STARTTLS", "TLS", "NONE"] as const;
@@ -873,7 +863,7 @@ function FacebookAccounts() {
   const removing = signal<FacebookAccount | null>(null);
   const discoverToken = signal("");
   const discovering = signal(false);
-  const discovered = signal<DiscoveredFacebookPage[]>([]);
+  const discovered = signal<DiscoveredPage[]>([]);
   const selectedPages = signal<Set<string>>(new Set());
   const savingPages = signal(false);
 
@@ -907,7 +897,7 @@ function FacebookAccounts() {
     formError.set(null);
     saving.set(true);
     try {
-      await saveAccountChecked({
+      await saveManualAccount({
         pageId: pageId().trim(),
         pageName: pageName().trim() || pageId().trim(),
         accessToken: token().trim(),
@@ -961,13 +951,12 @@ function FacebookAccounts() {
     savingPages.set(true);
     try {
       for (const page of chosen) {
-        await saveAccountChecked({
-          pageId: page.id,
-          pageName: page.name,
-          avatarUrl: page.avatarUrl,
-          accessToken: page.accessToken,
-          grantedScopes: page.permissions,
-        });
+        await saveDiscoveredPage(page);
+        // A save spends the page's `pageRef`: drop it from the list so a retry after a later failure skips it.
+        discovered.set(discovered().filter((p) => p.id !== page.id));
+        const left = new Set(selectedPages());
+        left.delete(page.id);
+        selectedPages.set(left);
       }
       formOpen.set(false);
       notify("Đã lưu trang Facebook", "success");

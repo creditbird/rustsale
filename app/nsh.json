@@ -21,30 +21,6 @@
     "network": {
       "http": [
         {
-          "host": "*.supabase.co",
-          "schemes": [
-            "https"
-          ]
-        },
-        {
-          "host": "graph.facebook.com",
-          "schemes": [
-            "https"
-          ],
-          "methods": [
-            "GET"
-          ]
-        },
-        {
-          "host": "download.geonames.org",
-          "schemes": [
-            "https"
-          ],
-          "methods": [
-            "GET"
-          ]
-        },
-        {
           "host": "img.vietqr.io",
           "schemes": [
             "https"

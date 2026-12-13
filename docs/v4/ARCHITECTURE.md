@@ -88,8 +88,8 @@ Long-term goal (owner, 11/12): RustSale runs headless in a container on a server
 
 | Rule | Where | Tracked in |
 | --- | --- | --- |
-| 1 | `app/stores/license.ts`: Supabase auth, payment order and payment polling (`setInterval`) run in TSX | #230 |
-| 1 | NET-1 (#186, merged via #213) ships Facebook account/pages checks and the country loader via TSX `fetch` (`facebookNet.ts`, `netDefaults.ts`, `countryDownload.ts`, through `netGuard.ts`) | #232 |
+| 1 | ~~`app/stores/license.ts`: Supabase auth, payment order and payment polling (`setInterval`) run in TSX~~ cut over to the engine's `license.*` ops (`licenseEngine.ts` behind `EngineClient`); no `fetch`, no `setInterval`, no `*.supabase.co` grant | #230 |
+| 1 | ~~NET-1 (#186, merged via #213) ships Facebook account/pages checks and the country loader via TSX `fetch`~~ cut over to the engine's `facebook.discoverPages`, `facebook.saveAccount` and `catalog.loadCountry` (`app/stores/netEngine.ts`); `netGuard.ts`, `facebookNet.ts`, `countryDownload.ts`, `netDefaults.ts` and the Facebook/GeoNames grants are deleted | #232 |
 | 1 | Background services (Zalo/WhatsApp listeners, schedulers, local API) start inside the app process via `Host.start` → `rustsale-core` | #182, #183 (engine sidecar) |
 | 2 | 25 non-test `.ts`/`.tsx` files under `app/` (16 of them `.tsx`) still import `"rustsale/native"` | #190 grep guard, waves W1–W7 |
 | 3 | ~~Facebook token vault keeps its master key only in the OS keyring~~ done in #229: the key goes through `SecretStore` (keyring/env/file). License session still sits in TSX `Storage` | #230 |

@@ -20,13 +20,13 @@ export function cutPage<T extends { id: number }>(rows: readonly T[], after: num
 
 /** Follows the cursor up to `maxPages` pages (for a short list such as categories) and says whether more was left. */
 export async function readPages<T>(
-  fetch: (after: number | null) => Promise<IdPage<T>>,
+  load: (after: number | null) => Promise<IdPage<T>>,
   maxPages: number,
 ): Promise<{ items: T[]; more: boolean }> {
   const items: T[] = [];
   let after: number | null = null;
   for (let i = 0; i < maxPages; i += 1) {
-    const page = await fetch(after);
+    const page = await load(after);
     items.push(...page.items);
     if (page.nextCursor === null) return { items, more: false };
     after = page.nextCursor;

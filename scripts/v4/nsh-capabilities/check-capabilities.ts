@@ -4,8 +4,8 @@
 // the app's source and fails when:
 //   - the code uses an API (Clipboard, Notifications, Application, fetch, fs/promises, process, ...) with no grant;
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
-//     without `schemes: ["https"]`, a wildcard that is not one of the known CDN / build-config patterns, a rule
-//     without `methods: ["GET"]` for any host but the build-config one), or names a host nothing in the app uses;
+//     without `schemes: ["https"]`, a wildcard that is not one of the known image-CDN patterns, a rule
+//     without `methods: ["GET"]`, or a host only the engine sidecar reaches now), or names a host nothing in the app uses;
 //   - an `fs` grant names a folder outside the fixed list (read: spool and exports; write: exports only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
@@ -32,10 +32,13 @@ export interface Usage {
 }
 
 /** Remote images the core hands to `<Image>` (thumbnail, remote url, Zalo sticker): no literal names them in code. */
-export const REMOTE_IMAGE_HOSTS: readonly string[] = ["*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"];
+export const REMOTE_IMAGE_HOSTS: readonly string[] = ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"];
 
-/** The host of the license client comes from the build-time config (`https://<ref>.supabase.co`), not from a literal. */
-export const BUILD_CONFIG_HOST = "*.supabase.co";
+/**
+ * Hosts the app must never reach from TSX any more (#230, #232): the license server, Meta's Graph API and GeoNames are
+ * reached by the `rustsale-engine` sidecar, so a grant or a literal for them in the app is a regression.
+ */
+export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.facebook.com", "download.geonames.org"];
 
 /**
  * The only folders `capabilities.fs` may name: the attachment spool and the exports folder under `${dataDir}` (the
@@ -88,6 +91,8 @@ const RULES: Rule[] = [
   { need: "audio", re: /\bAudioPlayer\b|\bSound\s*\./u },
   { need: "host", re: /(^|[^.\w])host\s*\.\s*(call|post|on|available)\s*\(/u },
   { need: "network", re: /(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b|\bnet\s*\.\s*connect\b/u },
+  // An image whose `src` is an expression can be a remote URL (the engine hands out thumbnails, stickers, the payment QR).
+  { need: "network", re: /\bsrc=\{/u },
   { need: "fs", re: /from\s+["'](node:)?fs(\/promises)?["']/u },
   { need: "process", re: /from\s+["'](node:)?process["']/u },
 ];
@@ -129,7 +134,6 @@ export function usages(appDir: string): Usage[] {
       for (const re of PROGRAM_LITERALS) {
         for (const m of text.matchAll(re)) found.push({ need: "process", file, line, program: m[1] });
       }
-      if (/\.\/buildConfig\.generated/u.test(text)) found.push({ need: "network", file, line, host: BUILD_CONFIG_HOST });
     });
   }
   return found;
@@ -211,7 +215,7 @@ export function check(
   const network = (caps.network ?? {}) as { hosts?: unknown; http?: unknown; sockets?: unknown };
   const rules = (Array.isArray(network.http) ? network.http : []) as HttpRule[];
   const patterns: string[] = [];
-  const wildcards = [...remoteImageHosts, BUILD_CONFIG_HOST].map((h) => h.toLowerCase());
+  const wildcards = remoteImageHosts.map((h) => h.toLowerCase());
   if (strings(network.hosts).length > 0) {
     problems.push({ where: "nsh.json", rule: "`network.hosts` allows any scheme and method; list hosts in `network.http` with `schemes: [\"https\"]`" });
   }
@@ -236,12 +240,15 @@ export function check(
         rule: `\`network.http\` rule ${host} is a wildcard wider than the hosts the app reaches (allowed wildcards: ${wildcards.join(", ")})`,
       });
     }
-    // Every host but the license server is read-only: a rule without `methods: ["GET"]` allows POST, PUT and DELETE.
-    if (host.toLowerCase() !== BUILD_CONFIG_HOST) {
+    // Every host is read-only: a rule without `methods: ["GET"]` allows POST, PUT and DELETE.
+    {
       const methods = strings(r.methods);
       if (methods.length !== 1 || methods[0] !== "GET") {
-        problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`methods: ["GET"]\` (only ${BUILD_CONFIG_HOST} needs more)` });
+        problems.push({ where: "nsh.json", rule: `\`network.http\` rule for ${host} must have \`methods: ["GET"]\`` });
       }
+    }
+    if (ENGINE_ONLY_HOSTS.some((h) => h.toLowerCase() === host.toLowerCase())) {
+      problems.push({ where: "nsh.json", rule: `\`network.http\` grants ${host}, which only the rustsale-engine sidecar reaches now (#230, #232)` });
     }
   }
   const hostUses = used.filter((u) => u.need === "network" && u.host !== undefined);

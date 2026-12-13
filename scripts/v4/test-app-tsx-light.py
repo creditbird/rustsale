@@ -14,7 +14,7 @@ native crate. This script stages a temporary copy of `app/` with:
      runtime excluded (those remain covered by `nsh-v3-gates` until #190).
 
 All remaining `app/` tests (GapShims, WorkerWire, CrmWorker, ConvWorker,
-QuickWorker, NetGuard, FacebookNet, Testkit, Toast harness, etc., plus any new
+QuickWorker, NetEngine, LicenseEngine, UiLicenseModal, Testkit, Toast harness, etc., plus any new
 pure-TSX tests added by v4 PRs) then run via `nsh test -j 1` in ~1-2 seconds.
 """
 
