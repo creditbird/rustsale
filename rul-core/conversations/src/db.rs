@@ -190,6 +190,12 @@ pub fn inbox_page_sql() -> String {
     inbox_page::sql_inbox_page()
 }
 
+/// The statement behind `conversations.inboxTop`. Parameter `?1` (limit).
+/// Exposed so a test can verify its SQLite query plan.
+pub fn inbox_top_sql() -> String {
+    inbox_page::sql_inbox_top()
+}
+
 const PRAGMAS: &str = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;";
 
 const SQL_HAS_LEADS: &str =

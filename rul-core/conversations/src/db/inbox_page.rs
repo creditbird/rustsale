@@ -1,17 +1,22 @@
-//! RS-V4 #173 (W2-tsx), PR 3: `conversations.inboxPage` — the raw inbox rows of v3
-//! `ConversationRepository::list_inbox`, a slice at a time.
+//! RS-V4 #173 (W2-tsx), PR 3 & #221 (PERF-1 B2): `conversations.inboxPage` and
+//! `conversations.inboxTop` — the raw inbox rows of v3 `ConversationRepository::list_inbox`.
 //!
 //! v3 builds the inbox from three groups and then filters, sorts and pages the whole list in Rust
-//! (`paging::inbox::page_inbox`). The worker answers one JSON array per call and a reply is capped
-//! at 1 MB, so this op only hands out the rows: `{h, offset?, limit?}` -> `{ok:[InboxItem]}`, in a
-//! fixed order (customers, then unknown identities, then groups; inside a group by the v3 group
-//! order). The TSX host reads the slices until a short one, then filters, sorts and pages them
-//! with the port of `page_inbox` (`app/stores/inboxPage.ts`). A slice that does not fit in one
-//! reply is `-102`; the host halves it and asks again.
+//! (`paging::inbox::page_inbox`). The worker answers one JSON value per call and a reply is capped
+//! at 1 MB:
+//!
+//! * `conversations.inboxPage`: `{h, offset?, limit?}` -> `{ok:[InboxItem]}`, in a fixed order
+//!   (customers, then unknown identities, then groups; inside a group by the v3 group order). The
+//!   TSX host reads the slices until a short one, then filters, sorts and pages them with the port
+//!   of `page_inbox` (`app/stores/inboxPage.ts`). A slice that does not fit in one reply is `-102`;
+//!   the host halves it and asks again.
+//! * `conversations.inboxTop`: `{h, limit?}` -> `{ok:{items:[InboxItem], total:N}}`, the default
+//!   first page (`sort: "recent", reverse: false`, no filter/search) in one round-trip. Computes
+//!   the same 500-per-group universe `K` (so `total` is `0..=1500`), ranks `K` by the exact shown
+//!   `lastMessageAt` (`COALESCE(shown_at, '') DESC, key DESC`), and builds full `InboxItem` JSON
+//!   only for the winning `<= limit` rows (`0`/absent -> 50, clamped to `1..=200`).
 //!
 //! Each group is limited to 500 rows like v3 (`LIMIT 500`), so the list has at most 1,500 rows.
-//! The rows of a slice are built only for the keys of that slice (one statement, one JSON text).
-//!
 //! Field by field this is the v3 SQL; the differences are listed in `docs/v4/rul-core-db.md` §12
 //! (Unicode `trim()` is the [`WS`] set, a non-text `dName` is skipped instead of failing the whole
 //! list, broken UTF-8 previews are not repaired, ties inside a group are broken by id).
@@ -105,15 +110,8 @@ const PERSON_JSON: &str = "'lastMessagePreview', CASE WHEN t.lm IS NULL THEN NUL
  'unreadCount', (SELECT COALESCE(SUM(json_extract(value, '$.unreadCount')), 0) FROM json_each(t.badges)), \
  'channels', json(t.badges), 'replyTargets', json(t.targets), 'participantCount', 0, 'participants', json('[]')";
 
-/// The whole statement: the keys of the three groups (v3 order, 500 each), the slice `?1`/`?2`
-/// of them, and one JSON array of the slice's `InboxItem`s.
-pub(super) fn sql_inbox_page() -> String {
-    let lead_cols = person_cols("ci.lead_id = s.id");
-    let unknown_cols = person_cols("cp.identity_id = s.id");
-    let target = reply_target();
-    let ch = chan("ca.channel");
-    format!(
-        "WITH \
+/// The three 500-row group CTEs (`L`, `U`, `G`) defining the v3 `list_inbox` universe.
+const GROUP_CTES: &str = "\
          L AS (SELECT ci.lead_id AS id, ROW_NUMBER() OVER (ORDER BY MAX(COALESCE(cc.last_message_at, cc.created_at)) DESC, ci.lead_id) AS rk \
                FROM channel_conversations cc JOIN conversation_participants cp ON cp.conversation_id = cc.id \
                JOIN channel_identities ci ON ci.id = cp.identity_id \
@@ -124,18 +122,43 @@ pub(super) fn sql_inbox_page() -> String {
                JOIN channel_identities ci ON ci.id = cp.identity_id \
                WHERE ci.lead_id IS NULL AND cc.kind IN ('direct', 'email_thread') \
                GROUP BY ci.id ORDER BY rk LIMIT 500), \
-         G AS (SELECT g.id, g.rk FROM (SELECT id, channel_account_id, ROW_NUMBER() OVER (ORDER BY COALESCE(last_message_at, created_at) DESC, id) AS rk \
+         G AS (SELECT g.id, g.rk, g.last_message_at FROM (SELECT id, channel_account_id, last_message_at, ROW_NUMBER() OVER (ORDER BY COALESCE(last_message_at, created_at) DESC, id) AS rk \
                FROM channel_conversations WHERE kind = 'group' ORDER BY rk LIMIT 500) g \
-               WHERE EXISTS (SELECT 1 FROM channel_accounts ca WHERE ca.id = g.channel_account_id)), \
-         K AS (SELECT 0 AS grp, id, rk FROM L UNION ALL SELECT 1, id, rk FROM U UNION ALL SELECT 2, id, rk FROM G), \
-         S AS MATERIALIZED (SELECT grp, id, rk FROM K ORDER BY grp, rk LIMIT max(1, min(1500, COALESCE(?1, {DEFAULT_SLICE}))) OFFSET COALESCE(?2, 0)), \
-         C AS MATERIALIZED (SELECT s.grp, s.rk, s.id, \
+               WHERE EXISTS (SELECT 1 FROM channel_accounts ca WHERE ca.id = g.channel_account_id))";
+
+/// Lightweight `lastMessageAt` expression matching [`PERSON_JSON`] for a lead (`L`) or unknown
+/// identity (`U`), evaluated only on the <= 500 keys of that group. Uses `idx_messages_conv_occurred`
+/// per conversation and PK seeks on `channel_conversations` (no full scans); `COALESCE` skips the
+/// `first_at` fallback whenever any message exists.
+fn shown_at_person(conv_ids: &str) -> String {
+    format!(
+        "COALESCE(\
+           (SELECT MAX((SELECT COALESCE(m.provider_timestamp, m.ingested_at) FROM messages m \
+                        WHERE m.conversation_id = cc.id \
+                        ORDER BY COALESCE(m.provider_timestamp, m.ingested_at) DESC, m.id DESC LIMIT 1)) \
+            FROM channel_conversations cc \
+            WHERE cc.kind IN ('direct', 'email_thread') AND cc.id IN ({conv_ids})), \
+           (SELECT MAX(cc.last_message_at) \
+            FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id \
+            WHERE cc.kind IN ('direct', 'email_thread') AND cc.id IN ({conv_ids})))"
+    )
+}
+
+/// Shared `C`, `N`, `N2` CTEs and final `InboxItem` JSON array `SELECT`, parameterized over the
+/// materialized slice `S(grp, id, o1, o2)` and its `ORDER BY` clause.
+fn items_ctes_and_select(order_by: &str) -> (String, String) {
+    let lead_cols = person_cols("ci.lead_id = s.id");
+    let unknown_cols = person_cols("cp.identity_id = s.id");
+    let target = reply_target();
+    let ch = chan("ca.channel");
+    let ctes = format!(
+        "C AS MATERIALIZED (SELECT s.o1, s.o2, s.id, \
                (SELECT name FROM leads WHERE id = s.id) AS ln, \
                (SELECT display_name FROM channel_identities WHERE lead_id = s.id AND display_name IS NOT NULL AND TRIM(display_name, {WS}) != '' ORDER BY id LIMIT 1) AS iname, \
                (SELECT avatar_url FROM channel_identities WHERE lead_id = s.id AND avatar_url IS NOT NULL ORDER BY id LIMIT 1) AS av, \
                {lead_cols} \
              FROM S s WHERE s.grp = 0), \
-         N AS MATERIALIZED (SELECT s.grp, s.rk, s.id, ci.display_name AS dn, ci.avatar_url AS av, ci.external_id AS ext, \
+         N AS MATERIALIZED (SELECT s.o1, s.o2, s.id, ci.display_name AS dn, ci.avatar_url AS av, ci.external_id AS ext, \
                EXISTS (SELECT 1 FROM conversation_participants cp3 JOIN channel_conversations cc3 ON cc3.id = cp3.conversation_id \
                        JOIN channel_accounts ca3 ON ca3.id = cc3.channel_account_id \
                        WHERE cp3.identity_id = ci.id AND ci.display_name IS NOT NULL AND TRIM(ci.display_name) = TRIM(ca3.display_name)) AS acc, \
@@ -148,9 +171,11 @@ pub(super) fn sql_inbox_page() -> String {
                   JOIN messages m ON m.conversation_id = cp.conversation_id AND m.sender_identity_id = cp.identity_id \
                   WHERE cp.identity_id = n.id AND m.direction = 'inbound') \
                 WHERE typeof(x) = 'text' AND NULLIF(TRIM(x), '') IS NOT NULL ORDER BY occ DESC, mid DESC LIMIT 1) END AS raw_name \
-             FROM N n) \
-         SELECT COALESCE(json_group_array(json(item)), '[]') FROM ( \
-           SELECT t.grp, t.rk, json_object('key', 'lead:' || t.id, 'kind', 'customer', 'leadId', t.id, 'conversationId', NULL, 'identityId', NULL, \
+             FROM N n)"
+    );
+    let select = format!(
+        "SELECT COALESCE(json_group_array(json(item)), '[]') FROM ( \
+           SELECT t.o1, t.o2, json_object('key', 'lead:' || t.id, 'kind', 'customer', 'leadId', t.id, 'conversationId', NULL, 'identityId', NULL, \
                'title', CASE \
                   WHEN t.ln IS NOT NULL AND (t.ln = 'Hello World' OR substr(t.ln, 1, 5) = 'Lead ') AND t.iname IS NOT NULL THEN t.iname \
                   WHEN t.ln IS NOT NULL AND TRIM(t.ln, {WS}) != '' THEN t.ln \
@@ -158,14 +183,14 @@ pub(super) fn sql_inbox_page() -> String {
                   ELSE 'Lead ' || t.id END, \
                'avatarUrl', t.av, {PERSON_JSON}) AS item FROM C t \
            UNION ALL \
-           SELECT t.grp, t.rk, json_object('key', 'identity:' || t.id, 'kind', 'unknown', 'leadId', NULL, 'conversationId', NULL, 'identityId', t.id, \
+           SELECT t.o1, t.o2, json_object('key', 'identity:' || t.id, 'kind', 'unknown', 'leadId', NULL, 'conversationId', NULL, 'identityId', t.id, \
                'title', CASE \
                   WHEN t.raw_name IS NOT NULL AND TRIM(t.raw_name, {WS}) != '' THEN t.raw_name \
                   WHEN NOT t.acc AND t.dn IS NOT NULL AND TRIM(t.dn, {WS}) != '' THEN t.dn \
                   ELSE 'Unknown (' || t.ext || ')' END, \
                'avatarUrl', t.av, {PERSON_JSON}) AS item FROM N2 t \
            UNION ALL \
-           SELECT s.grp, s.rk, json_object('key', 'conversation:' || cc.id, 'kind', 'group', 'leadId', NULL, 'conversationId', cc.id, 'identityId', NULL, \
+           SELECT s.o1, s.o2, json_object('key', 'conversation:' || cc.id, 'kind', 'group', 'leadId', NULL, 'conversationId', cc.id, 'identityId', NULL, \
                'title', CASE WHEN cc.title IS NOT NULL AND TRIM(cc.title, {WS}) != '' THEN cc.title ELSE 'Group Conversation' END, \
                'avatarUrl', cc.avatar_url, \
                'lastMessagePreview', (SELECT m.text_content FROM messages m WHERE m.conversation_id = cc.id ORDER BY COALESCE(m.provider_timestamp, m.ingested_at) DESC, m.id DESC LIMIT 1), \
@@ -183,33 +208,101 @@ pub(super) fn sql_inbox_page() -> String {
                  WHERE cp.conversation_id = cc.id AND cp.left_at IS NULL \
                  ORDER BY CASE WHEN cp.participant_role IN ('admin', 'owner') THEN 0 ELSE 1 END, ci.display_name ASC, cp.identity_id LIMIT 5)))) AS item \
              FROM S s JOIN channel_conversations cc ON cc.id = s.id JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE s.grp = 2 \
-           ORDER BY 1, 2)"
+           ORDER BY {order_by})"
+    );
+    (ctes, select)
+}
+
+/// The whole statement: the keys of the three groups (v3 order, 500 each), the slice `?1`/`?2`
+/// of them, and one JSON array of the slice's `InboxItem`s.
+pub(super) fn sql_inbox_page() -> String {
+    let (item_ctes, item_select) = items_ctes_and_select("1, 2");
+    format!(
+        "WITH \
+         {GROUP_CTES}, \
+         K AS (SELECT 0 AS grp, id, rk FROM L UNION ALL SELECT 1, id, rk FROM U UNION ALL SELECT 2, id, rk FROM G), \
+         S AS MATERIALIZED (SELECT grp, id, grp AS o1, rk AS o2 FROM K ORDER BY grp, rk LIMIT max(1, min(1500, COALESCE(?1, {DEFAULT_SLICE}))) OFFSET COALESCE(?2, 0)), \
+         {item_ctes} \
+         {item_select}"
+    )
+}
+
+/// RS-V4 #221 (PERF-1 B2): default first page (`sort: "recent", reverse: false`, unfiltered) in one
+/// statement. `?1` is `limit` (NULL or `<= 0` -> [`DEFAULT_PAGE`] = 50; `> 200` -> [`MAX_PAGE`] = 200).
+///
+/// Keeps the exact v3 universe `K` (top 500 of each of `L`, `U`, `G` by `COALESCE(last_message_at,
+/// created_at)`), computes each key's lightweight `shown_at` (= displayed `lastMessageAt`), cuts the
+/// top `limit` rows by `COALESCE(shown_at, '') DESC, key DESC` (SQLite `BINARY` = code-point order,
+/// matching `app/stores/inboxPage.ts`), and builds full `InboxItem` JSON only for those winners.
+pub(super) fn sql_inbox_top() -> String {
+    let lead_shown = shown_at_person(
+        "SELECT cp.conversation_id FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE ci.lead_id = L.id",
+    );
+    let unknown_shown = shown_at_person(
+        "SELECT cp.conversation_id FROM conversation_participants cp WHERE cp.identity_id = U.id",
+    );
+    let (item_ctes, item_select) = items_ctes_and_select("1 DESC, 2 DESC");
+    format!(
+        "WITH \
+         {GROUP_CTES}, \
+         K AS MATERIALIZED (\
+           SELECT 0 AS grp, L.id AS id, {lead_shown} AS shown_at, 'lead:' || L.id AS item_key FROM L \
+           UNION ALL \
+           SELECT 1, U.id, {unknown_shown}, 'identity:' || U.id FROM U \
+           UNION ALL \
+           SELECT 2, G.id, \
+             COALESCE((SELECT COALESCE(m.provider_timestamp, m.ingested_at) FROM messages m WHERE m.conversation_id = G.id ORDER BY COALESCE(m.provider_timestamp, m.ingested_at) DESC, m.id DESC LIMIT 1), G.last_message_at), \
+             'conversation:' || G.id FROM G), \
+         S AS MATERIALIZED (\
+           SELECT grp, id, COALESCE(shown_at, '') AS o1, item_key AS o2 \
+           FROM K \
+           ORDER BY COALESCE(shown_at, '') DESC, item_key DESC \
+           LIMIT CASE WHEN ?1 IS NULL OR ?1 <= 0 THEN {DEFAULT_PAGE} ELSE min({MAX_PAGE}, ?1) END), \
+         {item_ctes} \
+         SELECT json_object('items', json(({item_select})), 'total', (SELECT COUNT(*) FROM K))"
     )
 }
 
 pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
-    let name = "conversations.inboxPage";
-    let fid = m.declare(
+    let page_name = "conversations.inboxPage";
+    let page_fid = m.declare(
         "op_conversations_inboxPage",
         0,
         "{h,offset?,limit?} -> {ok:[InboxItem]} raw v3 list_inbox rows (customers, unknown identities, groups; 500 each), a slice of at most 1500 (default 250); -102 when the slice does not fit in one reply",
     );
+    let top_name = "conversations.inboxTop";
+    let top_fid = m.declare(
+        "op_conversations_inboxTop",
+        0,
+        "{h,limit?} -> {ok:{items:[InboxItem],total:N}} default first inbox page in one call (sort recent desc, key desc; limit absent/0 -> 50, max 200); -102 when the page does not fit in one reply",
+    );
     let d = *d;
     let rt = d.rt;
-    let sql = sql_inbox_page();
-    m.define(fid, |f| {
+    let page_sql = sql_inbox_page();
+    m.define(page_fid, |f| {
         let db = get_db(f, &d)?;
         let z = f.c(0);
         let limit = opt_nat(f, &rt, z, "limit")?;
         let offset = opt_nat(f, &rt, z, "offset")?;
         bail_on_err(f)?;
-        let stmt = prep_with(f, &d, d.e_db, db, &sql)?;
+        let stmt = prep_with(f, &d, d.e_db, db, &page_sql)?;
         bopt(f, &d, stmt, 1, limit)?;
         bopt(f, &d, stmt, 2, offset)?;
         one_json_row(f, &d, db, stmt)?;
         Ok(f.c(0))
     })?;
-    Ok(vec![(name, fid)])
+    let top_sql = sql_inbox_top();
+    m.define(top_fid, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let limit = opt_nat(f, &rt, z, "limit")?;
+        bail_on_err(f)?;
+        let stmt = prep_with(f, &d, d.e_db, db, &top_sql)?;
+        bopt(f, &d, stmt, 1, limit)?;
+        one_json_row(f, &d, db, stmt)?;
+        Ok(f.c(0))
+    })?;
+    Ok(vec![(page_name, page_fid), (top_name, top_fid)])
 }
 
 #[cfg(test)]
@@ -222,6 +315,15 @@ mod tests {
         let sql = sql_inbox_page();
         for n in 1..=9 {
             assert_eq!(sql.contains(&format!("?{n}")), n <= 2, "?{n}");
+        }
+    }
+
+    /// `conversations.inboxTop` only uses `?1` (`limit`).
+    #[test]
+    fn top_params_are_bound() {
+        let sql = sql_inbox_top();
+        for n in 1..=9 {
+            assert_eq!(sql.contains(&format!("?{n}")), n <= 1, "?{n}");
         }
     }
 }

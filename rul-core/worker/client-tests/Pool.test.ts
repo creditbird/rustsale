@@ -79,6 +79,7 @@ describe("routing", () => {
       "conversationActions.identityTimeline",
       "conversationActions.contactTimeline",
       "conversations.inboxPage",
+      "conversations.inboxTop",
     ];
     const effects = [
       "conversationActions.linkIdentity",
