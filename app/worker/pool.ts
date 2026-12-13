@@ -88,15 +88,40 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "zalo.accounts",
   // The spool queue of #261 (rul-core-db.md §10); `spool.done` deletes rows, so it is a write.
   "spool.pending",
-  // Settings and AI approval reads of W5 (#179).
+  // Campaigns reads of #176 slice 2 (WORKER_PROTOCOL.md §3, group `read`).
+  "campaigns.outreachTemplates",
+  "campaigns.whatsappCampaign",
+  "campaigns.whatsappCampaigns",
+  "campaigns.whatsappCampaignRecipients",
+  "campaigns.unifiedCampaigns",
+  "campaigns.unifiedCampaignSteps",
+  "campaigns.unifiedCampaignSaveImpact",
+  "campaigns.unifiedCampaignAnalytics",
+  // Settings and AI proposals of #179 (WORKER_PROTOCOL.md §3, group `read`).
   "settings.currency",
+  "settings.notifications",
+  "settings.tray",
   "settings.language",
   "ai.proposals",
   "ai.leadEvidenceContext",
+  // Facebook reads of #180 W6-rul (WORKER_PROTOCOL.md §3, group `read`; rul-core-db.md §15).
+  "facebook.accounts",
+  "facebook.scheduledPosts",
+  "facebook.commentAutomations",
+  "facebook.commentLogs",
+  "facebook.pageHealth",
+  // Scraper jobs and the administrative catalog of #181 W7-rul slice 1 (rul-core-db.md "Scraper jobs ...").
+  "googleMaps.listJobs",
+  "googleMaps.getJob",
+  "googleMapsMore.countryStatus",
+  "googleMapsMore.areas",
+  "googleMapsMore.searchAreas",
+  "googleMapsMore.presetProvinces",
+  "googleMapsMore.countries",
 ]);
 
 /**
- * The writes that take an idempotency key (#168, WORKER_PROTOCOL.md §8). Keep equal to `KEYED_OPS` in
+ * The writes that take an idempotency key (#168, WORKER_PROTOCOL.md §9). Keep equal to `KEYED_OPS` in
  * `rul-core/conversations/src/db/idem.rs` (its test `db_idem.rs` compares both lists).
  */
 export const KEYED_OPS: ReadonlySet<string> = new Set([
@@ -138,6 +163,34 @@ export const KEYED_OPS: ReadonlySet<string> = new Set([
   "templates.deleteEmailTemplate",
   "templates.saveSmtpServer",
   "templates.deleteSmtpServer",
+  "campaigns.createOutreachTemplate",
+  "campaigns.updateOutreachTemplate",
+  "campaigns.deleteOutreachTemplate",
+  "campaigns.createWhatsappCampaign",
+  "campaigns.populateWhatsappCampaignRecipients",
+  "campaigns.pauseWhatsappCampaign",
+  "campaigns.resumeWhatsappCampaign",
+  "campaigns.cancelWhatsappCampaign",
+  "campaigns.startUnifiedCampaign",
+  "campaigns.pauseUnifiedCampaign",
+  "campaigns.deleteUnifiedCampaign",
+  "campaigns.enrollLeadsIntoCampaign",
+  "campaigns.saveUnifiedCampaign",
+  "settings.updateCurrency",
+  "settings.updateNotifications",
+  "settings.setCloseToTray",
+  "settings.setDoNotDisturb",
+  "settings.setLanguage",
+  "ai.editProposal",
+  "ai.reviewProposal",
+  "facebook.deleteAccount",
+  "facebook.schedulePost",
+  "facebook.publishPostNow",
+  "facebook.cancelScheduledPost",
+  "facebook.createCommentAutomation",
+  "facebook.updateCommentAutomation",
+  "facebook.deleteCommentAutomation",
+  "googleMaps.deleteJob",
 ]);
 
 /** The args member that carries the key. */

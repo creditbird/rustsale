@@ -601,3 +601,197 @@ Differences from v3 (accepted, tested where noted):
 2. Members that tie on role and name are ordered by external id; the categories of a lead are ordered by category
    id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
 3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
+
+## Campaigns: `campaigns.*` (issue #176, W4-rul, second slice, stacked on #264)
+
+Batch 1: Zalo outreach templates (`outreach_templates`), built from the same generic helpers as
+`templates.*` (`db/campaigns.rs` reuses `define_list` / `define_create` / `define_update` /
+`define_by_id`). Records keep the v3 names; the v3 text is `outreach template N not found`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.outreachTemplates` (read) | `limit?`, `offset?` | `[{id, name, content, image_url, created_at}]` by `id` |
+| `campaigns.createOutreachTemplate` | `name`, `content`, `image_url?` | new id |
+| `campaigns.updateOutreachTemplate` | `id`, `name`, `content`, `image_url?` | `true`; missing: `outreach template N not found` |
+| `campaigns.deleteOutreachTemplate` | `id` | `true`; missing: same text |
+
+The v3 list has no `ORDER BY`; Rul orders by `id` so pages are stable.
+
+Batch 2: WhatsApp campaign reads and state changes (`whatsapp_outreach_campaigns`,
+`whatsapp_campaign_recipients`), from v3 `conversation::whatsapp::campaign`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.whatsappCampaign` (read) | `id` | the campaign; missing: `Database query error: Query returned no rows` (the `leads.get` text) |
+| `campaigns.whatsappCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first |
+| `campaigns.whatsappCampaignRecipients` (read) | `campaign_id`, `limit?`, `offset?` | recipients by `id` (default 100, at most 1000) |
+| `campaigns.createWhatsappCampaign` | `name`, `assigned_account_ids`, optional delays / burst / quiet hours / `timezone` / `template_id` | the new id (`draft`); errors are the v3 ones: `Invalid campaign: name must not be empty`, `Invalid campaign: at least one WhatsApp account is required; ...`, `Invalid rate limit delays: ...`. A negative account id, burst limit or pause is a bad request (`-100`) here; v3 stored it |
+| `campaigns.populateWhatsappCampaignRecipients` | `campaign_id`, `recipients:[{lead_id?, recipient_phone_raw, template?, lead_vars?:{k:string}}]`, `template?` | rows inserted (`INSERT OR IGNORE`, one `BEGIN IMMEDIATE` transaction) and campaign counters refreshed (a `running`/`queued` campaign with no active recipient left and previous `total_recipients > 0` transitions to `completed`). Each recipient is normalized to E.164 (default country `84`) + direct JID, checked against `contact_suppression_list` (`channel = 'whatsapp'`), and rendered in-worker by `rt::render_tpl` (`[key]` case-insensitive trimmed substitution, then nested `{a|b}` spintax using a deterministic LCG seeded from `(campaign_id, lead_id ?? index)` so retries produce the same message). Coded errors (all roll back): `template_too_deep` (> 8 nested `{..}` after substitution) and `template_too_long` (> 8192 bytes); non-string `lead_vars` values or malformed entries answer `-100` |
+| `campaigns.pauseWhatsappCampaign` | `id` | `true`; only `running`/`queued`/`draft` change, a missing id is still `true` (as v3) |
+| `campaigns.resumeWhatsappCampaign` | `id` | `true`; missing: `Database query error: Query returned no rows` (the `leads.get` text); no valid account: `Invalid campaign: at least one valid WhatsApp account is required to start the campaign`; only `paused`/`draft` become `queued` |
+| `campaigns.cancelWhatsappCampaign` | `id` | `true`; status `cancelled`, `pending` recipients `skipped` (`campaign_cancelled`), counters refreshed |
+
+`assigned_account_ids` is a JSON array (v3 reads a malformed list as `[]`), `quiet_hours_enabled` a
+boolean. Timestamps written by these ops are `YYYY-MM-DDTHH:MM:SS.mmm+00:00` (v3 `chrono` RFC 3339
+has nanoseconds). `start_whatsapp_campaign` starts the network worker and stays out of Rul.
+
+Batch 3: unified (multi-step) campaigns (`campaigns`, `campaign_steps`, `campaign_executions`),
+from v3 `campaign::commands`; source `db/unified.rs`. Timestamps are the v3 `YYYY-MM-DDTHH:MM:SSZ`.
+
+| Op | Request | Reply |
+|----|---------|-------|
+| `campaigns.unifiedCampaigns` (read) | `limit?`, `offset?` | campaigns, newest first (v3 has no paging) |
+| `campaigns.unifiedCampaignSteps` (read) | `campaign_id` | live (not retired) steps by `step_order`, then `id`; unknown campaign: `Campaign N not found`, never an empty list |
+| `campaigns.startUnifiedCampaign` | `id` | `true`, status `ACTIVE`; missing: `Campaign N not found` |
+| `campaigns.pauseUnifiedCampaign` | `id` | `true`, status `PAUSED`; missing: `Campaign N not found` |
+| `campaigns.deleteUnifiedCampaign` | `id` | `true`; steps and executions cascade (`ON DELETE CASCADE`); missing: `campaign N not found` (lower case, as v3 `db_write_error`) |
+| `campaigns.enrollLeadsIntoCampaign` | `campaign_id`, `lead_ids` | number of leads enrolled: one `PENDING` execution per lead at the first live step (due after its `delay_minutes`, `target_phone` from the lead), journey stage `ENROLLED`; empty list: `0`; no live step: `Campaign N has no steps defined. Cannot enroll leads.`. Deviation from v3: one transaction, so an unknown lead rolls everything back (v3 keeps the earlier leads) |
+| `campaigns.unifiedCampaignSaveImpact` (read) | `campaign_id`, `steps` | live steps the submitted list drops that still have `PENDING` customers: `[{step_id, step_order, channel, pending_leads}]`; plan errors as v3 (`Invalid step id N: it is not a step of campaign C`, `Invalid steps: step id N appears twice`); unknown campaign: `Campaign N not found` |
+| `campaigns.unifiedCampaignAnalytics` (read) | `campaign_id` | v3 `CampaignAnalytics` in one query: `total_enrolled` (distinct leads), `total_steps` (live), `total_executions`, `pending/sent/delivered/replied/failed/skipped_count`, `converted_count` (leads with a deal at WON, CLOSED_WON or QUALIFIED), `response_rate` (replied over sent+delivered+replied, percent), `conversion_rate` (converted over enrolled, percent), `step_breakdown`; unknown campaign: `Campaign N not found`. Deviation: rates are printed by SQLite with 15 significant digits (v3 prints 17) |
+| `campaigns.saveUnifiedCampaign` | `campaign`, `steps`, `confirm_remove_pending?` | the campaign id. One transaction (v3 `save_unified_campaign_internal`): campaign insert/update (`updated_at` now), removed live steps: `PENDING` executions `CANCELLED` with `Step removed while editing the campaign`, step kept as retired when it has executions, deleted otherwise; submitted steps with an id of the campaign are updated, the others inserted. Errors: `Campaign N not found`, the two plan errors of `unifiedCampaignSaveImpact`, `Confirmation required: ...` (v3 text). Deviation: a step update is scoped to the campaign (v3 updates by step id only), and a new campaign ignores submitted step ids as in v3 |
+
+## Settings and AI proposals: `settings.*`, `ai.*` (issue #179, W5-rul)
+
+Source: `rul-core/conversations/src/db/settings.rs` and `db/ai.rs` (ops), `db/tx.rs` (transaction
+helpers); tests: `rul-core/conversations/tests/db_settings.rs` and `db_ai.rs` (every op, wrong-type
+requests, a rusqlite second connection for the stored data, and comparisons with the v3 functions of
+`rustsale-core`). All ops are `crm` entry ops. Replies are `{"ok":…}` or `{"err":"<v3 message>"}`;
+wrong types are `-100`. Records keep the v3 snake_case field names. Every write runs in one
+`BEGIN IMMEDIATE` transaction; a rejected write changes nothing.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `settings.currency` (read) | none | `{base_currency, exchange_rate}`; `VND` and `25400` when nothing valid is stored |
+| `settings.updateCurrency` | `base_currency`, `exchange_rate` (JSON number) | the new `{base_currency, exchange_rate}`; `Invalid currency '<x>': RustSale CRM currently only supports 'VND' and 'USD'`, `Exchange rate must be a positive number` |
+| `settings.notifications` (read) | none | `{enabled, sound_enabled, privacy_mode, mute_groups}`; `true,true,false,false` when nothing valid is stored |
+| `settings.updateNotifications` | `enabled`, `sound_enabled`, `privacy_mode`, `mute_groups` (all booleans, all required) | `true` |
+| `settings.tray` (read) | none | `{close_to_tray, dnd_enabled}`; `true,false` when nothing valid is stored |
+| `settings.setCloseToTray` / `settings.setDoNotDisturb` | `enabled` | `true`; keeps the other stored flag |
+| `settings.language` (read) | none | `{language}`: `en` or `vi` (a missing or unknown stored value reads `vi`) |
+| `settings.setLanguage` | `language` (trimmed; `''`, `vi`, `en` in any case) | the new `{language}`; `Invalid language '<x>': RustSale CRM supports 'vi' and 'en'` |
+| `ai.proposals` (read) | `status?` (`ALL`, blank, or one of `APPROVED`/`REJECTED`/`APPLIED`/`PENDING`, any case), `limit?`, `offset?` | `[AiActionProposal]`, newest id first; `Invalid status '<x>'. Must be ALL or one of: ["APPROVED", "REJECTED", "APPLIED", "PENDING"]` |
+| `ai.editProposal` | `proposal_id`, `content` (trimmed, 1..=8000 characters) | `true`; only a `PENDING` proposal: `AI proposal N not found`, `AI proposal N is already <S>; only a pending proposal can be edited` |
+| `ai.reviewProposal` | `proposal_id`, `status`, `reviewer` (trimmed) | `true`; sets `status`, `reviewed_by`, `reviewed_at`; v3 flow `PENDING→APPROVED|REJECTED`, `APPROVED→APPLIED|REJECTED|PENDING`, `REJECTED→PENDING`, `APPLIED` final, else `AI proposal N is already <S>; its status cannot change to <T>[ (allowed: …)]` |
+| `ai.leadEvidenceContext` (read) | `lead_id` | the v3 `LeadEvidenceContext` (lead, latest deal, journey, last 15 non-empty messages oldest first, `known_products`, `categories`, `verified_channels`); missing lead: `Lead with ID N not found` |
+
+`AiActionProposal` is `{id, lead_id, conversation_id, platform, proposed_content, reasoning, status,
+reviewed_by, reviewed_at, created_at}`. `ai.proposals` takes `limit` / `offset` (a v4 extra: v3 has
+no paging) so a long table is read in pages under the 1 MB reply cap (no `limit`, or `0`, answers
+every row).
+
+Deviations (flagged in the PR):
+
+1. **The tray and notification settings of v3 live in memory** (`TrayState`, `NotificationManager`),
+   loaded from `app_metadata` keys `tray_config` / `notification_settings` at startup; the native
+   shell reads them from there (close-to-tray, do-not-disturb, notification sounds). These ops only
+   read and write the stored rows, so a shell that keeps its own copy sees a change after a restart
+   or a refresh only. v3 also emits the `tray-dnd-changed` event, which a worker cannot. Route the
+   five tray / notification ops to the worker only together with a native sync hook.
+2. `settings.updateCurrency` stores the rate as the number text of the request (`25400.0` stays
+   `25400.0`; v3 stores `25400`); a stored rate of more than 15 digits is read back exactly, not
+   rounded. A stored rate is read like v3 reads any `f64` text (zero and negative values included),
+   except text that is not a JSON number (`+3`, `.5`, `5.`, `inf`) or not finite, which reads as the
+   default `25400` here (v3 parses the first three).
+3. `ai.reviewProposal` and `ai.editProposal` answer `AI proposal N has an unknown status; …` when the
+   stored status is none of the four (v3 echoes the stored text).
+4. `ai.leadEvidenceContext` lists `categories` by category id and `verified_channels` by name
+   (v3 has no `ORDER BY`; its plans give the same order). Text trimming of message text and
+   `content` is ASCII-whitespace for the SQL parts and `rt.trim` for the request strings.
+5. `autostart`, `setAutostart` and `Ai.pendingProposals` stay native.
+
+## 15. Facebook: `facebook.*` (issue #180, W6-rul)
+
+Source: `rul-core/conversations/src/db/facebook.rs`; tests: `tests/db_facebook.rs` (compares every answer with the
+v3 functions of `rustsale-core` on the same database). The contract is the one of `docs/v4/w6-tsx-facebook.md`
+(PR #297): twelve ops, every one takes `h`, members are snake_case, a member that is `null` is not sent. The page
+access token (`access_token_encrypted`) is never selected, so no answer can carry it.
+
+| Op | Group | Request | Answer | v3 |
+| --- | --- | --- | --- | --- |
+| `facebook.accounts` | read | `{h, limit?, offset?}` | `[{channel_account_id, page_id, page_name, avatar_url, token_status, granted_scopes, runtime_status, last_connected_at, last_error, updated_at}]` by `lower(page_name)`, `page_id`; the TSX probe is `{limit: 1}` | `commands::get_managed_facebook_accounts_internal` (camelCase there) |
+| `facebook.deleteAccount` | effect | `{h, page_id}` | `true` | `commands::delete_facebook_account_internal` |
+| `facebook.schedulePost` | effect | `{h, draft_group_id?, channel_account_id, page_id, post_type, message, link_url?, media_paths?, scheduled_publish_time?}` | new id | `schedule_facebook_post_impl` |
+| `facebook.publishPostNow` | effect | `{h, id}` | `bool` (a row changed) | `publish_facebook_post_now_impl` |
+| `facebook.scheduledPosts` | read | `{h, page_id?, limit?, offset?}` | `[{id, draft_group_id, channel_account_id, page_id, post_type, message, link_url, media_paths, scheduling_mode, scheduled_publish_time, remote_post_id, status, error_code, error_message, created_at, updated_at}]`, newest first | `list_facebook_scheduled_posts_impl` |
+| `facebook.cancelScheduledPost` | effect | `{h, id}` | `bool` | `cancel_facebook_scheduled_post_impl` |
+| `facebook.createCommentAutomation` | effect | `{h, channel_account_id, page_id, rule_name, post_ids?, keywords?, match_mode?, auto_like?, public_reply_template?, private_reply_template?, is_enabled?}` | new id | `create_comment_automation_impl` |
+| `facebook.commentAutomations` | read | `{h, page_id?, limit?, offset?}` | `[{id, channel_account_id, page_id, rule_name, post_ids, keywords, match_mode, auto_like, public_reply_template, private_reply_template, is_enabled, created_at, updated_at}]`, newest id first | `list_comment_automations_impl` |
+| `facebook.updateCommentAutomation` | effect | `{h, id, rule_name, post_ids?, keywords?, match_mode?, auto_like?, public_reply_template?, private_reply_template?, is_enabled?}` | `bool` (`false` is not an error) | `update_comment_automation_impl` |
+| `facebook.deleteCommentAutomation` | effect | `{h, id}` | `bool` | `delete_comment_automation_impl` |
+| `facebook.commentLogs` | read | `{h, page_id?, limit?, offset?}` | `[{id, comment_id, page_id, post_id, sender_psid, sender_name, comment_text, automation_id, like_status, public_reply_status, private_reply_status, skip_reason, error_message, created_at, updated_at}]`, newest id first | `list_comment_logs_impl` |
+| `facebook.pageHealth` | read | `{h, page_id}` | `{page_id, token_status, granted_scopes, active_scheduled_count, active_automations_count, updated_at}`; unknown page: `{err:"Page token not found: Query returned no rows"}` | `get_facebook_page_health_impl` |
+
+**Not Rul worker ops (#288).** `saveAccount` (Graph API token exchange and encryption), `discoverPages` (Graph API),
+`syncConversations` (network sync) and `ingestWebhookEvents` (the webhook path, not an app call) need the network
+or the engine and stay native. They are not defined here; a request for one is `-104`.
+
+**Rules kept from v3.**
+
+- `schedulePost`: the draft group and the idempotency key are new UUID v4 values unless a draft group is given;
+  `media_paths` is stored as compact JSON. With a time, the seconds from now (truncated) decide the mode and status:
+  more than 30 days is `local_queued` / `queued`, 10 minutes up to 30 days is `meta` / `queued`, less than 10
+  minutes ahead is `local_queued` / `queued`, in the past is `local_queued` / `overdue_prompt`; no time is `meta` /
+  `draft`. The time is checked before the channel account (the v3 order). The account is the requested one when it is
+  a `messenger` / `facebook` account of the page, else the page's account; none is
+  `No linked Facebook channel account found for page_id '<id>'. Please connect your Fanpage in Settings first.`
+  A failed call writes nothing.
+- `publishPostNow` moves a `draft`, `failed`, `queued` or `overdue_prompt` post to `queued` for Meta now (clears the
+  time, owner, claim and retry); `cancelScheduledPost` deletes a `draft`, `queued` or `overdue_prompt` post.
+- `scheduledPosts` reads the newest 100 posts (v3 `LIMIT 100`) and a page is cut from them, so the cap holds across
+  pages. A `media_paths_json` that is not a JSON array of strings is `[]`.
+- Automations: `post_ids` and `keywords` default to `[]`, `match_mode` to `contains`, `auto_like` and `is_enabled`
+  to `true`. An update changes only the rule members (not the page or the channel account).
+  A stored `post_ids_json` / `keywords_json` that is not an array of strings is `[]`.
+- `commentLogs`: `limit` defaults to 50 and is clamped to 1..200.
+- `accounts`: `granted_scopes_json` that is not a JSON array of strings is `["invalid_scope_metadata"]`;
+  `page_name` is the channel account's display name, else the page id.
+- `deleteAccount` runs the six v3 statements in one transaction: it drops the token row, marks the channel account
+  `disconnected`, fails the open upload sessions and the open scheduled posts (with the v3 messages for
+  `scheduled_on_meta` and `delivery_unknown`).
+
+**Differences from v3** (accepted):
+
+1. A database CHECK failure (an unknown `post_type` or `match_mode`) answers `{err}` with the Rul database text, not
+   the rusqlite text.
+2. `scheduled_publish_time` must be an RFC 3339 date-time with a `T`, a `Z` or `±HH:MM` offset and a value SQLite
+   can read; that is a little stricter than chrono (which also accepts a space or lower-case `t`).
+3. Ties on `created_at` in `scheduledPosts` are broken by id (newest first); v3 leaves them in SQLite's order.
+4. A negative `limit` or `offset` is `-100` (v3 clamps `commentLogs`); `page_id: ""` means every page (v3 would
+   match nothing).
+5. `scheduledPosts`, `commentAutomations`, `commentLogs` and `accounts` take `offset` (paging under the 1 MB reply
+   cap, `-102`); v3 returns one list.
+6. The host falls back to the native Facebook path on `-104` (an image without these ops), so the TSX probe
+   `facebook.accounts {limit:1}` decides per app start whether Facebook runs on the Rul worker.
+
+## 16. Scraper jobs and administrative catalog (issue #181, W7-rul)
+
+Eight of the 10 ops in `docs/v4/w7-tsx-scraper.md` (PR #302); `googleMaps.resultsPage` and
+`googleMapsMore.planGrid` (float trigonometry, Unicode folding and the 25-column keyset cursor) are
+served by `rustsale-engine` (#182 slice C), so the worker's two keys go back to `SCRAPER_ENGINE_FALLBACK`.
+Records keep the v3 snake_case names and error text (`google_maps_jobs::repository`,
+`administrative_catalog::repository`). The TSX probes are all-or-nothing per group, so this PR stays
+behind the engine slice for the same two groups.
+
+**Two database files.** `google_maps_scrape_*` lives in `rustsale.db`; `administrative_catalog_*` lives in
+`administrative-catalog/catalog.db` (as in v3). The ops do not `ATTACH`: the caller opens each file with
+`db.open` and passes the matching handle as `h` (`googleMaps.*` the `rustsale.db` handle,
+`googleMapsMore.*` the `catalog.db` handle). `workerWire.ts` needs a second `DbRef` for the catalog.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `googleMaps.listJobs` (read) | `limit?`, `offset?` | `[ScrapeJob]`, `created_at` desc then id desc; no `limit`, or `0`, answers every row |
+| `googleMaps.getJob` (read) | `job_id` | `ScrapeJob` (`bbox` the stored array, `headless` and `coverage_truncated` booleans); missing: `scrape job <id> was not found` |
+| `googleMaps.deleteJob` (effect) | `job_id` | `true`; one `BEGIN IMMEDIATE` transaction; missing: `scrape job <id> was not found`; status not in `partial, completed, failed, cancelled`: `only terminal jobs can be deleted` |
+| `googleMapsMore.countryStatus` (read) | `country_code` | `AdministrativeCountryStatus`; no row is `state:"not_loaded"`; bad code: `country code must be a two-letter ISO code` |
+| `googleMapsMore.areas` (read) | `country_code`, `parent_id?`, `limit?`, `offset?` | `[AdministrativeAreaSummary]` children of `parent_id` (the roots when absent), v3 order; `limit` absent or `0` is 500, above 500: `administrative catalog result limit must be between 1 and 500` |
+| `googleMapsMore.presetProvinces` (read) | none (no handle) | `{<name>:{minLat,maxLat,minLng,maxLng}}` of the 63 provinces, the v3 `get_preset_provinces` literal (keys in `serde_json` order) |
+| `googleMapsMore.countries` (read) | none (no handle) | `[AdministrativeCountry]` of the bundled GeoNames list (`bundled_countries`: ~250 rows, name then code, in one reply of about 36 KB) |
+| `googleMapsMore.searchAreas` (read) | `country_code`, `query`, `limit?`, `offset?` | `[AdministrativeAreaSummary]`; empty query `[]`; over 200 characters: `administrative catalog query exceeds 200 characters` |
+
+Differences from v3: `lower()` of SQLite folds ASCII only, v3 folds all Unicode, so a query with an upper-case
+non-ASCII letter can miss until it is lower-cased by the caller; the terminal status list follows v3
+(`partial`), not the `partial_completed` wording of the TSX doc.
+
+Not here (engine, #182 slice C): `googleMaps.resultsPage`, `googleMapsMore.planGrid`, `resolveBounds`,
+`geocodeBbox`. The two static ops embed their data in `src/db/scraper_data.rs` (copied from
+`commands::get_preset_provinces` and `resources/geonames-country-info.txt`); update both together.

@@ -311,6 +311,14 @@ pub(super) fn opt_nat(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     Ok(f.get(out))
 }
 
+/// [`opt_nat`] that also rejects a fraction or an exponent form (`1.5`) with a sticky `-100`.
+pub(super) fn opt_whole(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+    let v = opt_nat(f, rt, obj, name)?;
+    let n = key(f, rt, obj, name)?;
+    reject_fraction(f, rt, n)?;
+    Ok(v)
+}
+
 /// Optional boolean (`0` when absent); a present non-boolean is a sticky `-100`.
 pub(super) fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
@@ -330,7 +338,7 @@ pub(super) fn opt_bool(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// Required JSON array member (sticky `-100` otherwise); returns its node.
-fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
+pub(super) fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
     let n = key(f, rt, obj, name)?;
     let good = f.vark(0)?;
     let has = f.gek(n, 0);
@@ -349,7 +357,7 @@ fn req_arr(f: &mut Fb<'_>, rt: &Rt, obj: V, name: &str) -> R<V> {
 }
 
 /// `[1,2,3]` text of an array of non-negative integers (sticky `-100` for anything else).
-fn id_array(f: &mut Fb<'_>, rt: &Rt, arr: V) -> R<V> {
+pub(super) fn id_array(f: &mut Fb<'_>, rt: &Rt, arr: V) -> R<V> {
     let st = sb_open(f)?;
     sb_lit(f, rt, "[")?;
     for_each(f, rt, arr, |f, i, e| {

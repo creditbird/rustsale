@@ -114,6 +114,90 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the campaigns (#176) and settings/ai (#179) ops follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "campaigns.outreachTemplates",
+      "campaigns.whatsappCampaign",
+      "campaigns.whatsappCampaigns",
+      "campaigns.whatsappCampaignRecipients",
+      "campaigns.unifiedCampaigns",
+      "campaigns.unifiedCampaignSteps",
+      "campaigns.unifiedCampaignSaveImpact",
+      "campaigns.unifiedCampaignAnalytics",
+      "settings.currency",
+      "settings.notifications",
+      "settings.tray",
+      "settings.language",
+      "ai.proposals",
+      "ai.leadEvidenceContext",
+    ];
+    const effects = [
+      "campaigns.createOutreachTemplate",
+      "campaigns.updateOutreachTemplate",
+      "campaigns.deleteOutreachTemplate",
+      "campaigns.createWhatsappCampaign",
+      "campaigns.populateWhatsappCampaignRecipients",
+      "campaigns.pauseWhatsappCampaign",
+      "campaigns.resumeWhatsappCampaign",
+      "campaigns.cancelWhatsappCampaign",
+      "campaigns.startUnifiedCampaign",
+      "campaigns.pauseUnifiedCampaign",
+      "campaigns.deleteUnifiedCampaign",
+      "campaigns.enrollLeadsIntoCampaign",
+      "campaigns.saveUnifiedCampaign",
+      "settings.updateCurrency",
+      "settings.updateNotifications",
+      "settings.setCloseToTray",
+      "settings.setDoNotDisturb",
+      "settings.setLanguage",
+      "ai.editProposal",
+      "ai.reviewProposal",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
+  test("laneOf: the facebook ops of #180 follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "facebook.accounts",
+      "facebook.scheduledPosts",
+      "facebook.commentAutomations",
+      "facebook.commentLogs",
+      "facebook.pageHealth",
+    ];
+    const effects = [
+      "facebook.deleteAccount",
+      "facebook.schedulePost",
+      "facebook.publishPostNow",
+      "facebook.cancelScheduledPost",
+      "facebook.createCommentAutomation",
+      "facebook.updateCommentAutomation",
+      "facebook.deleteCommentAutomation",
+      // Network or engine work; not Rul worker ops (#288), always a write if it is ever asked.
+      "facebook.saveAccount",
+      "facebook.discoverPages",
+      "facebook.syncConversations",
+      "facebook.ingestWebhookEvents",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
+  test("laneOf: the scraper ops of #181 follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "googleMaps.listJobs",
+      "googleMaps.getJob",
+      "googleMapsMore.countryStatus",
+      "googleMapsMore.areas",
+      "googleMapsMore.searchAreas",
+      "googleMapsMore.presetProvinces",
+      "googleMapsMore.countries",
+    ];
+    const effects = ["googleMaps.deleteJob"];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("a CRM read goes to a reader, a CRM write to the writer", async () => {
     const { p, spawner } = pool();
     await p.ready();

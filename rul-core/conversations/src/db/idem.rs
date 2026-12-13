@@ -16,7 +16,7 @@
 //!    like an unkeyed call and a retry runs it again.
 //!
 //! Without the key (or with `null`) the operation runs exactly as before. Keys older than
-//! [`IDEM_TTL_S`] seconds are pruned on every stored write. See `docs/v4/WORKER_PROTOCOL.md` §8.
+//! [`IDEM_TTL_S`] seconds are pruned on every stored write. See `docs/v4/WORKER_PROTOCOL.md` §9.
 
 use super::*;
 use crate::rt::str_of;
@@ -62,6 +62,34 @@ pub const KEYED_OPS: &[&str] = &[
     "templates.deleteEmailTemplate",
     "templates.saveSmtpServer",
     "templates.deleteSmtpServer",
+    "campaigns.createOutreachTemplate",
+    "campaigns.updateOutreachTemplate",
+    "campaigns.deleteOutreachTemplate",
+    "campaigns.createWhatsappCampaign",
+    "campaigns.populateWhatsappCampaignRecipients",
+    "campaigns.pauseWhatsappCampaign",
+    "campaigns.resumeWhatsappCampaign",
+    "campaigns.cancelWhatsappCampaign",
+    "campaigns.startUnifiedCampaign",
+    "campaigns.pauseUnifiedCampaign",
+    "campaigns.deleteUnifiedCampaign",
+    "campaigns.enrollLeadsIntoCampaign",
+    "campaigns.saveUnifiedCampaign",
+    "settings.updateCurrency",
+    "settings.updateNotifications",
+    "settings.setCloseToTray",
+    "settings.setDoNotDisturb",
+    "settings.setLanguage",
+    "ai.editProposal",
+    "ai.reviewProposal",
+    "facebook.deleteAccount",
+    "facebook.schedulePost",
+    "facebook.publishPostNow",
+    "facebook.cancelScheduledPost",
+    "facebook.createCommentAutomation",
+    "facebook.updateCommentAutomation",
+    "facebook.deleteCommentAutomation",
+    "googleMaps.deleteJob",
 ];
 
 /// The args member that carries the key.
