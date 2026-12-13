@@ -64,6 +64,15 @@ export function canDelete(status: string): boolean {
   return DELETABLE.includes(status);
 }
 
+/**
+ * What a job waiting on the person needs from them (captcha or consent). The core relaunches the browser with a
+ * window for this step; without a desktop session no window can open and the "Tiếp tục" press reports why.
+ */
+export function actionHint(actionRequired: string | null): string {
+  const what = actionRequired !== null && actionRequired.trim() !== "" ? `${actionRequired.trim()}. ` : "";
+  return `${what}Mở cửa sổ trình duyệt vừa hiện ra, xử lý bước xác minh của Google rồi bấm “Tiếp tục”. Không thấy cửa sổ? Hãy mở RustSale trong phiên màn hình desktop.`;
+}
+
 /** "3/10 ô · 2 ô lỗi · 14 địa điểm · đang quét": what the job has done, and which step it is on while it runs. */
 export function progressLine(j: Pick<Job, "status" | "stage" | "processed_units" | "total_units" | "failed_units" | "businesses_discovered">): string {
   const parts = [`${j.processed_units}/${j.total_units} ô`];
@@ -440,6 +449,9 @@ export function ScraperScreen() {
                 <If when={j().last_error_message}>
                   {(m) => <Text testID={`job-error-${j().id}`} class="text-xs text-danger">{m()}</Text>}
                 </If>
+                <If when={j().status === "paused_requires_action"}>
+                  <Text testID={`job-action-${j().id}`} class="text-xs text-warning">{actionHint(j().action_required)}</Text>
+                </If>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <If when={active(j().status)}>
                     <Button testID={`pause-${j().id}`} size="sm" label="Tạm dừng" disabled={controlling() !== null} onPress={() => { void control(j(), "pause"); }} />
@@ -474,7 +486,7 @@ export function ScraperScreen() {
                 <Text class="text-[15px] font-semibold text-ink">Kết quả</Text>
                 <Text testID="results-caption" class="truncate text-xs text-ink-secondary">{`${job().keyword} · ${places.total()} địa điểm`}</Text>
               </View>
-              <IconButton icon="x" label="Đóng bảng kết quả" onPress={() => selected.set(null)} />
+              <IconButton testID="results-close" icon="x" label="Đóng bảng kết quả" onPress={() => selected.set(null)} />
             </View>
             <List testID="results-list" each={places.items()} keyExtractor={(p) => p.id} estimatedItemSize={52}
               onLoadMore={() => { void places.more(); }} class="flex-1">

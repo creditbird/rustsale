@@ -28,7 +28,7 @@ interface RpcErr {
 
 type RpcReply = RpcOk | RpcErr;
 
-async function rpcCall(key: string, args: unknown[]): Promise<unknown> {
+export async function rpcCall(key: string, args: unknown[]): Promise<unknown> {
   const payload = JSON.stringify({ key, args });
   const result = await process.run(TEST_RPC_PROGRAM, [payload]);
   if (result.stdout === "") {
