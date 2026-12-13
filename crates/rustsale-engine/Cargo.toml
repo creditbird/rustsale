@@ -1,0 +1,21 @@
+[package]
+name = "rustsale-engine"
+version = "0.1.0"
+description = "RustSale v4 engine sidecar: NDJSON over stdio (docs/v4/WORKER_PROTOCOL.md section 8), ops and events"
+edition = "2021"
+publish = false
+
+[lib]
+name = "rustsale_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustsale-engine"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["raw_value"] }
+fs2 = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

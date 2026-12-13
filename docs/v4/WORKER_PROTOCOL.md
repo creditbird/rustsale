@@ -296,3 +296,33 @@ op reads a spool file yet; the first is the CSV import (D4, `ENG-IMPORT`).
 
 Tests: `rul-core/worker/client-tests/Large.test.ts` (fake worker, headless) and the `Large`
 scenario of `Real.test.ts` (real worker, `--target tui`).
+
+## 8. Engine transport (`rustsale-engine`, #182)
+
+The Rust sidecar `crates/rustsale-engine` speaks the same NDJSON framing as the worker (sections 1, 2 and 4),
+with these differences. The app side is `app/engine/supervisor.ts`.
+
+- **Replies are out of order.** The reader thread never runs an op: it parses the line, answers `ping` and
+  every protocol error itself, and hands the op to a lane. Match replies by `id`, never by position.
+- **Two lanes.** A `Fast` lane (4 threads, queue 64) for short ops (answer in well under 50 ms) and a `Slow`
+  lane (4 threads, queue 16) for downloads, scraping and imports (`catalog.loadCountry`, ...). A slow op cannot
+  delay `ping` or a fast op. A lane with no free slot answers `-108` at once; nothing queues without bound.
+- **`ping`** is answered by the reader, `{"id":<id>,"ok":"pong"}`, in under 50 ms whatever the ops are doing.
+  It is a reserved name; ops cannot register it.
+- **Events** are unsolicited lines `{"event":"<kebab-name>","data":{...}}` (`a-z`, digits, single dashes, 64
+  bytes at most), sent by ops through the event sink. They never block an op. At most 1024 events wait for the
+  writer; when more arrive the oldest is dropped and the engine sends `{"event":"engine-lag","data":{"dropped":N}}`
+  so the UI re-reads SQLite. Replies are never dropped and go out before queued events. A reply or event
+  line is at most 1,000,000 bytes (large data goes through files).
+- **Op output must be one single-line JSON value.** A result that is not valid JSON or contains a line break
+  would corrupt the stream, so the engine replaces it with `-109`. A result over 1,000,000 bytes becomes `-102`.
+- **Error shapes:** protocol and engine errors are `"err":{"code":N,"message":"..."}`; an application error is
+  `"err":"text"` (legacy) or, for a stable app code, `"err":{"code":N,"message":"..."}`. New codes: `-108`
+  engine busy, `-109` internal engine error.
+- **Shutdown:** stdin EOF ends the engine at once with exit 0, even while a slow op runs; lines already
+  queued are flushed first (200 ms at most). Release builds use `panic = "abort"`, so a bug in an op kills the
+  process and the supervisor restarts it; `ping` timeouts catch a wedged process.
+- **Exit codes:** 0 stdin closed, 64 bad arguments, 74 I/O failure, 75 `engine.lock` is held by another engine
+  (the supervisor does not restart on 75), 78 the data dir is not a directory. `--data-dir` (or
+  `RUSTSALE_DATA_DIR`) must be absolute.
+- **Built-in op:** `engine.info` returns `{"name":"rustsale-engine","version":"...","protocol":1}`.
