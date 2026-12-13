@@ -3,15 +3,17 @@ use super::runtime::{ScraperConfig, SCRAPE_JOB_EVENT_NAME};
 use super::{register, register_with_config, ScraperEngineError, ScraperHandle};
 use crate::dispatch::{Group, Lane, RegisterError, Registry};
 use crate::proto::ERR_INVALID_REQUEST;
-use crate::transport::{serve, Config};
+use crate::transport::{serve_with_on_start, Config};
 use async_trait::async_trait;
 use rustsale_core::administrative_catalog::repository::AdministrativeCatalogRepository;
 use rustsale_core::administrative_catalog::types::{
     AdministrativeArea, AdministrativeAreaKind, ParsedCountryData,
 };
+use rustsale_core::google_maps_jobs::repository::ScrapeJobRepository;
 use rustsale_core::google_maps_jobs::runner::{ScrapeUnitProcessor, UnitExecution};
 use rustsale_core::google_maps_jobs::types::{
-    ScrapeErrorKind, ScrapeJob, ScrapeJobError, ScrapeUnit,
+    ScrapeErrorKind, ScrapeJob, ScrapeJobError, ScrapeJobStatus, ScrapeMode, ScrapeResult,
+    ScrapeStage, ScrapeUnit,
 };
 use rustsale_core::scrapers::browser::{
     BrowserAutomation, GoogleMapsPageHealth, GoogleMapsPageState, LaunchRequest, RuntimeStatus,
@@ -125,8 +127,8 @@ struct EngineHarness {
     tx: Option<mpsc::Sender<Vec<u8>>>,
     out: SharedOutput,
     thread: Option<thread::JoinHandle<io::Result<()>>>,
-    scraper: ScraperHandle,
-    _dir: tempfile::TempDir,
+    scraper: Arc<ScraperHandle>,
+    dir: Option<tempfile::TempDir>,
 }
 
 impl EngineHarness {
@@ -137,7 +139,8 @@ impl EngineHarness {
 
     fn start_in_dir(dir: tempfile::TempDir, config: ScraperConfig) -> Self {
         let mut registry = Registry::with_builtin();
-        let scraper = register_with_config(&mut registry, config).unwrap();
+        let scraper = Arc::new(register_with_config(&mut registry, config).unwrap());
+        let startup_scraper = Arc::clone(&scraper);
         let (tx, rx) = mpsc::channel();
         let out = SharedOutput::default();
         let writer = out.clone();
@@ -148,14 +151,21 @@ impl EngineHarness {
                 buf: Vec::new(),
                 pos: 0,
             });
-            serve(&registry, data_dir, &Config::default(), reader, writer)
+            serve_with_on_start(
+                &registry,
+                data_dir,
+                &Config::default(),
+                reader,
+                writer,
+                move |ctx| startup_scraper.start(ctx),
+            )
         });
         Self {
             tx: Some(tx),
             out,
             thread: Some(thread),
             scraper,
-            _dir: dir,
+            dir: Some(dir),
         }
     }
 
@@ -167,11 +177,23 @@ impl EngineHarness {
             .unwrap();
     }
 
+    fn data_dir(&self) -> &Path {
+        self.dir.as_ref().unwrap().path()
+    }
+
     fn close_stdin_and_shutdown(mut self) -> io::Result<()> {
         self.tx.take();
         let result = self.thread.take().unwrap().join().unwrap();
         self.scraper.shutdown();
         result
+    }
+
+    fn close_stdin_and_take_dir(mut self) -> (io::Result<()>, tempfile::TempDir) {
+        self.tx.take();
+        let result = self.thread.take().unwrap().join().unwrap();
+        self.scraper.shutdown();
+        let dir = self.dir.take().unwrap();
+        (result, dir)
     }
 }
 
@@ -279,6 +301,9 @@ impl ScrapeUnitProcessor for BlockingProcessor {
     ) -> Result<UnitExecution, ScrapeJobError> {
         self.started.store(true, Ordering::SeqCst);
         self.release.notified().await;
+        if self.shutdown_called.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(UnitExecution::default())
     }
 
@@ -450,7 +475,7 @@ fn http_response(status: &str, body: &str) -> String {
 }
 
 #[test]
-fn registers_all_ten_ops_with_expected_groups_and_lanes() {
+fn registers_all_twelve_ops_with_expected_groups_and_lanes() {
     let mut registry = Registry::with_builtin();
     let handle = register(&mut registry).unwrap();
 
@@ -460,6 +485,7 @@ fn registers_all_ten_ops_with_expected_groups_and_lanes() {
         ("googleMaps.pauseJob", Group::Effect, Lane::Slow),
         ("googleMaps.resumeJob", Group::Effect, Lane::Slow),
         ("googleMaps.cancelJob", Group::Effect, Lane::Slow),
+        ("googleMaps.resultsPage", Group::Read, Lane::Slow),
         ("googleMapsMore.prepareRuntime", Group::Effect, Lane::Slow),
         ("googleMapsMore.retryFailedUnits", Group::Effect, Lane::Slow),
         (
@@ -469,6 +495,7 @@ fn registers_all_ten_ops_with_expected_groups_and_lanes() {
         ),
         ("googleMapsMore.resolveBounds", Group::Effect, Lane::Slow),
         ("googleMapsMore.geocodeBbox", Group::Read, Lane::Slow),
+        ("googleMapsMore.planGrid", Group::Read, Lane::Fast),
     ];
 
     for (name, group, lane) in expected {
@@ -478,8 +505,8 @@ fn registers_all_ten_ops_with_expected_groups_and_lanes() {
         assert_eq!(entry.group, group, "wrong group for {name}");
         assert_eq!(entry.lane, lane, "wrong lane for {name}");
     }
-    // 1 built-in (`engine.info`) + 10 scraper ops = 11 ops total.
-    assert_eq!(registry.names().len(), 11);
+    // 1 built-in (`engine.info`) + 12 scraper ops = 13 ops total.
+    assert_eq!(registry.names().len(), 13);
 
     // Duplicate registration fails cleanly.
     let dup = register(&mut registry);
@@ -491,7 +518,7 @@ fn registers_all_ten_ops_with_expected_groups_and_lanes() {
 }
 
 #[test]
-fn invalid_args_return_minus_100_for_all_ten_ops() {
+fn invalid_args_return_minus_100_for_all_twelve_ops() {
     let h = EngineHarness::start(ScraperConfig::production());
     let long_query = format!(
         r#"{{"id":19,"op":"googleMapsMore.geocodeBbox","args":{{"query":"{}"}}}}"#,
@@ -570,6 +597,40 @@ fn invalid_args_return_minus_100_for_all_ten_ops() {
         (
             22,
             r#"{"id":22,"op":"googleMapsMore.geocodeBbox","args":{"query":"HCMC","country_code":"123!"}}"#,
+        ),
+        (23, r#"{"id":23,"op":"googleMapsMore.planGrid","args":{}}"#),
+        (
+            24,
+            r#"{"id":24,"op":"googleMapsMore.planGrid","args":{"bbox":[10.0,11.0,106.0],"step_km":1.0}}"#,
+        ),
+        (
+            25,
+            r#"{"id":25,"op":"googleMapsMore.planGrid","args":{"bbox":[11.0,10.0,106.0,107.0],"step_km":1.0}}"#,
+        ),
+        (
+            26,
+            r#"{"id":26,"op":"googleMapsMore.planGrid","args":{"bbox":[10.0,11.0,106.0,107.0],"step_km":0.0}}"#,
+        ),
+        (
+            27,
+            r#"{"id":27,"op":"googleMapsMore.planGrid","args":{"bbox":[-95.0,11.0,106.0,107.0],"step_km":1.0}}"#,
+        ),
+        (28, r#"{"id":28,"op":"googleMaps.resultsPage","args":{}}"#),
+        (
+            29,
+            r#"{"id":29,"op":"googleMaps.resultsPage","args":{"job_id":"   "}}"#,
+        ),
+        (
+            30,
+            r#"{"id":30,"op":"googleMaps.resultsPage","args":{"job_id":"j1","limit":-5}}"#,
+        ),
+        (
+            31,
+            r#"{"id":31,"op":"googleMaps.resultsPage","args":{"job_id":"j1","query":{"search":"a"},"search":"b"}}"#,
+        ),
+        (
+            32,
+            r#"{"id":32,"op":"googleMaps.resultsPage","args":{"job_id":"j1","unknown":1}}"#,
         ),
     ];
 
@@ -897,11 +958,14 @@ fn resolve_bounds_and_geocode_bbox_use_mock_http_loopback() {
 }
 
 #[test]
-fn stdin_eof_stops_active_scrape_job_and_exits_cleanly() {
+fn stdin_eof_stops_active_scrape_job_and_leaves_startup_recovery_for_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("rustsale.db").to_string_lossy().to_string();
+
     let processor = Arc::new(BlockingProcessor::new());
     let mut cfg = ScraperConfig::production();
     cfg.processor_override = Some(processor.clone());
-    let h = EngineHarness::start(cfg);
+    let h = EngineHarness::start_in_dir(dir, cfg);
 
     h.send(
         r#"{"id":1,"op":"googleMaps.createJob","args":{"mode":"keyword","keyword":"spa","location":"Da Nang","headless":true}}"#,
@@ -918,16 +982,322 @@ fn stdin_eof_stops_active_scrape_job_and_exits_cleanly() {
 
     // Close stdin EOF while the scrape job is actively blocked inside `execute()`.
     let start = Instant::now();
-    let result = h.close_stdin_and_shutdown();
+    let (result, kept_dir) = h.close_stdin_and_take_dir();
     let elapsed = start.elapsed();
-
     assert!(result.is_ok(), "EOF must exit cleanly: {result:?}");
     assert!(
         processor.shutdown_called.load(Ordering::SeqCst),
-        "EOF shutdown must cancel the active scrape job and shut down the processor"
+        "EOF shutdown must shut down the browser processor"
     );
     assert!(
         elapsed < Duration::from_secs(3),
         "EOF shutdown took too long: {elapsed:?}"
     );
+
+    // Verify v3 parity: EOF does not mutate the running job into `paused`.
+    let check_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let repo = ScrapeJobRepository::new(db_path.clone()).unwrap();
+    let after_eof = check_rt.block_on(repo.get_job(&job_id)).unwrap().unwrap();
+    assert_eq!(
+        after_eof.status,
+        ScrapeJobStatus::Running,
+        "EOF must leave active job for startup recovery instead of pausing it"
+    );
+    drop(check_rt);
+
+    // Next engine launch recovers the stale `running` job to `interrupted` eagerly in `on_start`
+    // before any scraper op is sent.
+    let h2 = EngineHarness::start_in_dir(kept_dir, ScraperConfig::production());
+    h2.send(r#"{"id":1,"op":"ping"}"#);
+    let pong = h2.out.wait_for_reply(1, Duration::from_secs(5));
+    assert_eq!(pong["ok"], "pong");
+
+    let check_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let repo = ScrapeJobRepository::new(db_path).unwrap();
+    let recovered = check_rt.block_on(repo.get_job(&job_id)).unwrap().unwrap();
+    assert_eq!(
+        recovered.status,
+        ScrapeJobStatus::Interrupted,
+        "eager on_start recovery must mark stale running jobs as interrupted before any scraper op"
+    );
+    drop(check_rt);
+
+    assert!(h2.close_stdin_and_shutdown().is_ok());
+}
+
+#[test]
+fn plan_grid_matches_v3_grid_planner_and_rejects_bad_params_with_minus_100() {
+    let h = EngineHarness::start(ScraperConfig::production());
+
+    // 1. District 1 HCM with 1.0 km step matches `rustsale_core::commands::plan_grid_crawl` 1-to-1.
+    let hcm_bbox = [10.754, 10.798, 106.680, 106.714];
+    let expected_small = rustsale_core::commands::plan_grid_crawl(hcm_bbox, 1.0).unwrap();
+    h.send(
+        r#"{"id":1,"op":"googleMapsMore.planGrid","args":{"bbox":[10.754,10.798,106.68,106.714],"step_km":1.0}}"#,
+    );
+    let reply1 = h.out.wait_for_reply(1, Duration::from_secs(5));
+    assert_eq!(reply1["ok"], serde_json::to_value(&expected_small).unwrap());
+
+    // 2. Huge bbox triggers bisection recommended_step_km and accepts camelCase `stepKm`.
+    let vn_bbox = [8.0, 23.0, 102.0, 110.0];
+    let expected_huge = rustsale_core::commands::plan_grid_crawl(vn_bbox, 0.5).unwrap();
+    h.send(
+        r#"{"id":2,"op":"googleMapsMore.planGrid","args":{"bbox":[8.0,23.0,102.0,110.0],"stepKm":0.5}}"#,
+    );
+    let reply2 = h.out.wait_for_reply(2, Duration::from_secs(5));
+    assert_eq!(reply2["ok"], serde_json::to_value(&expected_huge).unwrap());
+    assert_eq!(reply2["ok"]["exceeds_limit"], Value::Bool(true));
+    assert!(reply2["ok"]["recommended_step_km"].as_f64().is_some());
+
+    // 3. Step clamping (below min and above max) matches v3.
+    let expected_clamped = rustsale_core::commands::plan_grid_crawl(vn_bbox, 150.0).unwrap();
+    h.send(
+        r#"{"id":3,"op":"googleMapsMore.planGrid","args":{"bbox":[8.0,23.0,102.0,110.0],"step_km":150.0}}"#,
+    );
+    let reply3 = h.out.wait_for_reply(3, Duration::from_secs(5));
+    assert_eq!(
+        reply3["ok"],
+        serde_json::to_value(&expected_clamped).unwrap()
+    );
+    assert_eq!(reply3["ok"]["effective_step_km"], serde_json::json!(50.0));
+
+    assert!(h.close_stdin_and_shutdown().is_ok());
+}
+
+fn sample_result(
+    job_id: &str,
+    index: usize,
+    name: &str,
+    phone: Option<&str>,
+    import_status: &str,
+) -> ScrapeResult {
+    let ts = format!("2026-12-13T00:{:02}:{:02}Z", index / 60, index % 60);
+    ScrapeResult {
+        id: format!("{job_id}-res-{index:04}"),
+        job_id: job_id.to_string(),
+        source_unit_id: format!("{job_id}-unit-00000"),
+        place_id: Some(format!("place-{index:04}")),
+        canonical_url: Some(format!("https://maps.google.com/?cid={index}")),
+        dedup_key: format!("dedup-{index:04}"),
+        name: name.to_string(),
+        phone: phone.map(str::to_string),
+        normalized_phone: phone.map(str::to_string),
+        email: Some(format!("biz{index}@example.com")),
+        normalized_email: Some(format!("biz{index}@example.com")),
+        address: Some(format!("{index} Lê Lợi, Quận 1")),
+        website: Some(format!("https://biz{index}.example.com")),
+        facebook: None,
+        zalo: None,
+        latitude: Some(10.7769),
+        longitude: Some(106.7009),
+        inside_requested_area: Some(true),
+        detail_status: "fetched".to_string(),
+        enrichment_status: "done".to_string(),
+        import_status: import_status.to_string(),
+        last_error_kind: None,
+        last_error_message: None,
+        first_seen_at: ts.clone(),
+        last_seen_at: ts,
+    }
+}
+
+#[test]
+fn results_page_supports_vietnamese_unicode_fold_keyset_cursor_and_clamps_limit_to_40() {
+    let h = EngineHarness::start(ScraperConfig::production());
+
+    // Create a job so FK constraints are satisfied.
+    h.send(
+        r#"{"id":1,"op":"googleMaps.createJob","args":{"mode":"keyword","keyword":"cafe","location":"HCM","headless":true}}"#,
+    );
+    let created = h.out.wait_for_reply(1, Duration::from_secs(10));
+    let job_id = created["ok"]["id"].as_str().unwrap().to_string();
+
+    // Seed 55 scrape results including Vietnamese diacritics and mixed phone/import statuses.
+    let db_path = h
+        .data_dir()
+        .join("rustsale.db")
+        .to_string_lossy()
+        .to_string();
+    let seed_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let repo = ScrapeJobRepository::new(db_path).unwrap();
+    let mut rows = Vec::with_capacity(55);
+    for i in 0..55 {
+        let name = if i == 3 {
+            "Cà Phê Sài Gòn Đặc Biệt".to_string()
+        } else if i == 12 {
+            "Tiệm Cà Phê Đá".to_string()
+        } else {
+            format!("Bistro Place {i:02}")
+        };
+        let phone = if i % 2 == 0 { Some("0901234567") } else { None };
+        let status = if i % 3 == 0 { "imported" } else { "pending" };
+        rows.push(sample_result(&job_id, i, &name, phone, status));
+    }
+    seed_rt
+        .block_on(repo.upsert_results(&job_id, rows))
+        .unwrap();
+    drop(seed_rt);
+
+    // 1. Requesting limit=100 is clamped to 40, returning `{ items, total, nextCursor }`.
+    h.send(&format!(
+        r#"{{"id":2,"op":"googleMaps.resultsPage","args":{{"job_id":"{job_id}","limit":100}}}}"#
+    ));
+    let p1 = h.out.wait_for_reply(2, Duration::from_secs(10));
+    assert_eq!(p1["ok"]["total"], 55);
+    assert_eq!(p1["ok"]["items"].as_array().unwrap().len(), 40);
+    let cursor1 = p1["ok"]["nextCursor"]
+        .as_str()
+        .expect("page 1 must return nextCursor")
+        .to_string();
+
+    // 2. Follow keyset cursor to page 2 -> remaining 15 rows, nextCursor == null, zero overlap.
+    h.send(&format!(
+        r#"{{"id":3,"op":"googleMaps.resultsPage","args":{{"job_id":"{job_id}","cursor":{},"limit":50}}}}"#,
+        serde_json::to_string(&cursor1).unwrap()
+    ));
+    let p2 = h.out.wait_for_reply(3, Duration::from_secs(10));
+    assert_eq!(p2["ok"]["total"], 55);
+    assert_eq!(p2["ok"]["items"].as_array().unwrap().len(), 15);
+    assert_eq!(p2["ok"]["nextCursor"], Value::Null);
+    let ids1: Vec<&str> = p1["ok"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    let ids2: Vec<&str> = p2["ok"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    for id in &ids2 {
+        assert!(!ids1.contains(id), "cursor pages must not overlap: {id}");
+    }
+
+    // 3. Vietnamese diacritic-insensitive `unicode_fold` search (flat args) matches both cafes.
+    h.send(&format!(
+        r#"{{"id":4,"op":"googleMaps.resultsPage","args":{{"job_id":"{job_id}","search":"ca phe","sort":"name","descending":false}}}}"#
+    ));
+    let vn_search = h.out.wait_for_reply(4, Duration::from_secs(10));
+    assert_eq!(vn_search["ok"]["total"], 2);
+    let matched_names: Vec<&str> = vn_search["ok"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        matched_names,
+        vec!["Cà Phê Sài Gòn Đặc Biệt", "Tiệm Cà Phê Đá"]
+    );
+
+    // 4. Nested `query` object with camelCase `hasPhone` and `importStatus` works too.
+    h.send(&format!(
+        r#"{{"id":5,"op":"googleMaps.resultsPage","args":{{"jobId":"{job_id}","query":{{"search":"ca phe","hasPhone":true,"importStatus":"imported"}}}}}}"#
+    ));
+    let nested = h.out.wait_for_reply(5, Duration::from_secs(10));
+    assert_eq!(nested["ok"]["total"], 1);
+    assert_eq!(nested["ok"]["items"][0]["name"], "Tiệm Cà Phê Đá");
+
+    // 5. Invalid cursor returns domain error string (`invalid cursor: ...`).
+    h.send(&format!(
+        r#"{{"id":6,"op":"googleMaps.resultsPage","args":{{"job_id":"{job_id}","cursor":"not-a-valid-cursor"}}}}"#
+    ));
+    let bad_cursor = h.out.wait_for_reply(6, Duration::from_secs(10));
+    assert!(
+        bad_cursor["err"]
+            .as_str()
+            .is_some_and(|m| m.contains("invalid cursor")),
+        "expected invalid cursor domain error, got {bad_cursor}"
+    );
+
+    assert!(h.close_stdin_and_shutdown().is_ok());
+}
+
+#[test]
+fn eager_on_start_recovers_stale_running_job_and_creates_catalog_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("rustsale.db").to_string_lossy().to_string();
+
+    // Pre-seed a stale `running` job as if a previous engine crashed.
+    let seed_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let repo = ScrapeJobRepository::new(db_path.clone()).unwrap();
+    let stale_job = ScrapeJob {
+        id: "gmaps-crashed-1".to_string(),
+        mode: ScrapeMode::Keyword,
+        keyword: "pho".to_string(),
+        location: Some("Hanoi".to_string()),
+        bbox: None,
+        step_km: None,
+        headless: true,
+        profile_dir: dir
+            .path()
+            .join("google-maps-profiles/gmaps-crashed-1/profile")
+            .to_string_lossy()
+            .to_string(),
+        blocked_url: None,
+        status: ScrapeJobStatus::Running,
+        stage: ScrapeStage::Scraping,
+        total_units: 1,
+        processed_units: 0,
+        failed_units: 0,
+        businesses_discovered: 0,
+        businesses_qualified: 0,
+        leads_created: 0,
+        last_error_kind: None,
+        last_error_message: None,
+        action_required: None,
+        event_sequence: 2,
+        version: 1,
+        run_generation: 1,
+        created_at: "2026-12-13T00:00:00Z".to_string(),
+        started_at: Some("2026-12-13T00:00:01Z".to_string()),
+        updated_at: "2026-12-13T00:00:01Z".to_string(),
+        completed_at: None,
+        coverage_truncated: false,
+    };
+    seed_rt.block_on(repo.create_job(stale_job)).unwrap();
+    drop(seed_rt);
+
+    // Start the engine and send only `ping` (no scraper op called yet).
+    let h = EngineHarness::start_in_dir(dir, ScraperConfig::production());
+    h.send(r#"{"id":1,"op":"ping"}"#);
+    let pong = h.out.wait_for_reply(1, Duration::from_secs(5));
+    assert_eq!(pong["ok"], "pong");
+
+    let check_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let repo = ScrapeJobRepository::new(db_path).unwrap();
+    let job = check_rt
+        .block_on(repo.get_job("gmaps-crashed-1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.status, ScrapeJobStatus::Interrupted);
+    drop(check_rt);
+
+    // `catalog.db` schema is also initialized eagerly at startup.
+    assert!(
+        h.data_dir()
+            .join("administrative-catalog")
+            .join("catalog.db")
+            .is_file(),
+        "catalog.db should be initialized on engine startup"
+    );
+
+    assert!(h.close_stdin_and_shutdown().is_ok());
 }

@@ -1,18 +1,20 @@
 //! Runtime state, event forwarding, and clean EOF shutdown for scraper ops.
 
 use super::args::{
-    parse_create_job, parse_empty, parse_geocode_bbox, parse_job_id, parse_resolve_bounds,
+    parse_create_job, parse_empty, parse_geocode_bbox, parse_job_id, parse_plan_grid,
+    parse_resolve_bounds, parse_results_page,
 };
 use super::bounds::{BoundsRuntime, NominatimConfig};
 use crate::dispatch::{EventSink, OpCtx, OpError, OpResult, RegisterError};
 use crate::outbox::EventError;
-use crate::proto::ERR_INTERNAL;
+use crate::proto::{ERR_INTERNAL, ERR_INVALID_REQUEST};
 use rustsale_core::data_perms::{create_private_dir, secure_database};
 use rustsale_core::google_maps_jobs::commands::GoogleMapsJobService;
 use rustsale_core::google_maps_jobs::events::ScrapeEventPublisher;
 use rustsale_core::google_maps_jobs::processor::GoogleMapsUnitProcessor;
 use rustsale_core::google_maps_jobs::repository::ScrapeJobRepository;
 use rustsale_core::google_maps_jobs::runner::{RetryPolicy, ScrapeJobRunner, ScrapeUnitProcessor};
+use rustsale_core::paging::PageError;
 #[cfg(test)]
 use rustsale_core::scrapers::browser::BrowserAutomation;
 use rustsale_core::scrapers::browser::BrowserManager;
@@ -28,7 +30,6 @@ use tokio::task::JoinHandle;
 /// Kebab-case stdout NDJSON event emitted for scraper job progress and status changes.
 pub(crate) const SCRAPE_JOB_EVENT_NAME: &str = "google-maps-scrape-job-event";
 
-const ACTIVE_JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 const PROCESSOR_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -74,7 +75,6 @@ impl ScraperConfig {
 
 struct JobState {
     service: Arc<GoogleMapsJobService>,
-    runner: Arc<ScrapeJobRunner>,
     processor: Arc<dyn ScrapeUnitProcessor>,
     _events: Arc<ScrapeEventPublisher>,
     forwarder: StdMutex<Option<JoinHandle<()>>>,
@@ -136,6 +136,30 @@ impl ScraperEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         *slot = Some(sink.clone());
+    }
+
+    /// Runs eager startup initialization (`rustsale.db` schema migration +
+    /// `recover_startup_exclusive()`, plus `administrative-catalog/catalog.db` schema creation)
+    /// and attaches the live [`EventSink`]. Intended to be called from `serve_with_on_start`.
+    pub(crate) fn start(&self, ctx: &OpCtx) {
+        self.attach_events(&ctx.events);
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        if Handle::try_current().is_ok() {
+            return;
+        }
+        let data_dir = ctx.data_dir.clone();
+        self.rt_handle.block_on(async {
+            if let Err(err) = self.ensure_jobs(&data_dir).await {
+                eprintln!("rustsale-engine: scraper startup initialization failed: {err:?}");
+            }
+            if let Err(err) = self.bounds.ensure_repo(&data_dir).await {
+                eprintln!(
+                    "rustsale-engine: administrative catalog startup initialization failed: {err:?}"
+                );
+            }
+        });
     }
 
     fn run_cancellable<F, T>(&self, fut: F) -> Result<T, OpError>
@@ -236,7 +260,6 @@ impl ScraperEngine {
 
                 Ok(Arc::new(JobState {
                     service,
-                    runner,
                     processor,
                     _events: events,
                     forwarder: StdMutex::new(Some(forwarder)),
@@ -245,8 +268,12 @@ impl ScraperEngine {
             .await
     }
 
-    /// Cancels active scraper work, stops the event forwarder, and shuts down the
+    /// Stops the browser processor, aborts the event forwarder, and shuts down the
     /// private Tokio runtime cleanly so stdin EOF never hangs the process.
+    ///
+    /// Matches v3 app-exit behavior: an active `running` job is intentionally left
+    /// un-paused in SQLite so the next engine startup's `recover_startup_exclusive()`
+    /// transitions it to `interrupted` and restores interrupted unit attempt counts.
     pub(crate) fn shutdown(&self) {
         if self.shutting_down.swap(true, Ordering::SeqCst) {
             return;
@@ -257,13 +284,6 @@ impl ScraperEngine {
         if !inside_tokio {
             self.rt_handle.block_on(async {
                 if let Some(jobs) = self.jobs.get() {
-                    if let Some(active_id) = jobs.runner.active_job_id().await {
-                        let _ = tokio::time::timeout(
-                            ACTIVE_JOB_SHUTDOWN_TIMEOUT,
-                            jobs.runner.pause(&active_id),
-                        )
-                        .await;
-                    }
                     let _ =
                         tokio::time::timeout(PROCESSOR_SHUTDOWN_TIMEOUT, jobs.processor.shutdown())
                             .await;
@@ -426,6 +446,30 @@ impl ScraperEngine {
         })?;
         to_json(&bbox)
     }
+
+    pub(crate) fn op_plan_grid(&self, _ctx: &OpCtx, args: &str) -> OpResult {
+        let input = parse_plan_grid(args)?;
+        let plan = rustsale_core::commands::plan_grid_crawl(input.bbox, input.step_km).map_err(
+            |message| OpError::Coded {
+                code: ERR_INVALID_REQUEST,
+                message,
+            },
+        )?;
+        to_json(&plan)
+    }
+
+    pub(crate) fn op_results_page(&self, ctx: &OpCtx, args: &str) -> OpResult {
+        let input = parse_results_page(args)?;
+        self.attach_events(&ctx.events);
+        let page = self.run_cancellable(async {
+            let jobs = self.ensure_jobs(&ctx.data_dir).await?;
+            jobs.service
+                .list_results_page(&input.job_id, input.query, input.cursor, input.limit)
+                .await
+                .map_err(map_page_error)
+        })?;
+        to_json(&page)
+    }
 }
 
 impl Drop for ScraperEngine {
@@ -484,6 +528,20 @@ fn spawn_event_forwarder(
             }
         }
     })
+}
+
+fn map_page_error(err: PageError) -> OpError {
+    match err {
+        PageError::InvalidRequest(message) => OpError::Coded {
+            code: ERR_INVALID_REQUEST,
+            message,
+        },
+        PageError::InvalidCursor(_) | PageError::Database(_) => OpError::Domain(err.to_string()),
+        PageError::Internal(message) => OpError::Coded {
+            code: ERR_INTERNAL,
+            message,
+        },
+    }
 }
 
 fn to_json<T: serde::Serialize>(value: &T) -> OpResult {

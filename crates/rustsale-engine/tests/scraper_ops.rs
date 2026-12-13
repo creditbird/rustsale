@@ -1,4 +1,4 @@
-//! End-to-end tests of the 10 scraper engine ops against the real `rustsale-engine` binary.
+//! End-to-end tests of the 12 scraper engine ops against the real `rustsale-engine` binary.
 
 #![allow(
     clippy::unwrap_used,
@@ -25,6 +25,9 @@ impl Engine {
         let mut child = Command::new(BIN)
             .arg("--data-dir")
             .arg(data_dir)
+            .args(["--secret-store", "file"])
+            .env_remove("RUSTSALE_SUPABASE_URL")
+            .env_remove("RUSTSALE_SUPABASE_ANON_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -59,11 +62,23 @@ impl Engine {
 }
 
 #[test]
-fn binary_registers_all_ten_scraper_ops_runs_sqlite_lifecycle_and_exits_0_on_eof() {
+fn binary_registers_all_twelve_scraper_ops_runs_sqlite_lifecycle_and_exits_0_on_eof() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = Engine::start(dir.path());
 
-    // Every one of the 10 ops must be registered (invalid args -> -100, never -104).
+    // Wait for startup (`ping`) and confirm eager schema creation on a fresh data dir.
+    engine.send(br#"{"id":0,"op":"ping"}"#);
+    let pong = engine.read_json();
+    assert_eq!(pong["id"], 0);
+    assert_eq!(pong["ok"], "pong");
+    assert!(dir.path().join("rustsale.db").is_file());
+    assert!(dir
+        .path()
+        .join("administrative-catalog")
+        .join("catalog.db")
+        .is_file());
+
+    // Every one of the 12 ops must be registered (invalid args -> -100, never -104).
     let invalid_requests = [
         (
             1,
@@ -92,6 +107,14 @@ fn binary_registers_all_ten_scraper_ops_runs_sqlite_lifecycle_and_exits_0_on_eof
         (
             10,
             r#"{"id":10,"op":"googleMapsMore.geocodeBbox","args":{"query":""}}"#,
+        ),
+        (
+            11,
+            r#"{"id":11,"op":"googleMapsMore.planGrid","args":{"bbox":[11.0,10.0,106.0,107.0],"step_km":1.0}}"#,
+        ),
+        (
+            12,
+            r#"{"id":12,"op":"googleMaps.resultsPage","args":{"job_id":""}}"#,
         ),
     ];
     for (id, req) in invalid_requests {
@@ -150,6 +173,30 @@ fn binary_registers_all_ten_scraper_ops_runs_sqlite_lifecycle_and_exits_0_on_eof
             .is_some_and(|m| m.contains("administrative area not found: 99999999")),
         "unexpected resolveBounds reply: {missing}"
     );
+
+    // planGrid computes v3 grid geometry cleanly on Fast lane.
+    engine.send(
+        br#"{"id":24,"op":"googleMapsMore.planGrid","args":{"bbox":[10.754,10.798,106.68,106.714],"step_km":1.0}}"#,
+    );
+    let grid = engine.read_json();
+    assert_eq!(grid["id"], 24);
+    assert!(grid["ok"]["estimated_cells"]
+        .as_u64()
+        .is_some_and(|n| n > 0));
+    assert_eq!(grid["ok"]["exceeds_limit"], false);
+
+    // resultsPage returns empty keyset page `{ items: [], total: 0, nextCursor: null }`.
+    engine.send(
+        format!(
+            r#"{{"id":25,"op":"googleMaps.resultsPage","args":{{"job_id":"{job_id}","limit":50}}}}"#
+        )
+        .as_bytes(),
+    );
+    let page = engine.read_json();
+    assert_eq!(page["id"], 25);
+    assert_eq!(page["ok"]["items"], serde_json::json!([]));
+    assert_eq!(page["ok"]["total"], 0);
+    assert_eq!(page["ok"]["nextCursor"], Value::Null);
 
     // Closing stdin exits cleanly with code 0.
     engine.close_stdin();

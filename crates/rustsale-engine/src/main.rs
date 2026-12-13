@@ -86,7 +86,7 @@ fn run() -> u8 {
         return exit::CONFIG;
     }
     let scraper = match scraper_ops::register(&mut registry) {
-        Ok(handle) => handle,
+        Ok(handle) => Arc::new(handle),
         Err(e) => {
             eprintln!("rustsale-engine: {e}");
             return exit::CONFIG;
@@ -96,6 +96,7 @@ fn run() -> u8 {
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
     let startup_svc = Arc::clone(&license_service);
+    let startup_scraper = Arc::clone(&scraper);
     let result = serve_with_on_start(
         &registry,
         args.data_dir,
@@ -105,6 +106,7 @@ fn run() -> u8 {
         move |ctx| {
             startup_svc.attach_events(ctx.events.clone());
             startup_svc.start_background_tasks();
+            startup_scraper.start(ctx);
         },
     );
     scraper.shutdown();

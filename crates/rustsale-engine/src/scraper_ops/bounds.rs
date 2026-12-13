@@ -4,7 +4,7 @@
 //! Delegates to [`rustsale_core::administrative_catalog::bounds::GeoBoundsResolver`]
 //! with a guarded HTTP client (no redirects, bounded connect & request timeouts)
 //! and an HTTPS-only base URL check (loopback `http://127.0.0.1:<port>` is
-//! compiled only under `#[cfg(test)]`).
+//! compiled only under `#[cfg(any(test, feature = "test-support"))]`).
 
 use crate::dispatch::OpError;
 use crate::proto::ERR_INTERNAL;
@@ -97,7 +97,8 @@ pub(crate) struct NominatimConfig {
 
 impl NominatimConfig {
     /// Production config: reads `RUSTSALE_NOMINATIM_BASE_URL` (defaulting to
-    /// [`DEFAULT_NOMINATIM_BASE_URL`]) and enforces HTTPS.
+    /// [`DEFAULT_NOMINATIM_BASE_URL`]) and enforces HTTPS (loopback HTTP is enabled
+    /// only when compiled with the `test-support` feature).
     pub(crate) fn production() -> Self {
         let raw = std::env::var(NOMINATIM_BASE_URL_ENV)
             .ok()
@@ -105,7 +106,7 @@ impl NominatimConfig {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| DEFAULT_NOMINATIM_BASE_URL.to_string());
         Self {
-            base_url: validate_nominatim_base_url(&raw, false),
+            base_url: validate_nominatim_base_url(&raw, cfg!(feature = "test-support")),
             connect_timeout: NOMINATIM_CONNECT_TIMEOUT,
             request_timeout: NOMINATIM_REQUEST_TIMEOUT,
         }
@@ -167,7 +168,7 @@ impl BoundsRuntime {
             .map_err(|err| OpError::Domain(format!("invalid Nominatim configuration: {err}")))
     }
 
-    async fn ensure_repo(
+    pub(crate) async fn ensure_repo(
         &self,
         data_dir: &Path,
     ) -> Result<&AdministrativeCatalogRepository, OpError> {
