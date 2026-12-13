@@ -14,7 +14,7 @@ use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::outbox_ops;
-use rustsale_engine::{exit, serve_with_on_start, Config, Registry};
+use rustsale_engine::{exit, scraper_ops, serve_with_on_start, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -107,11 +107,19 @@ fn run() -> u8 {
         eprintln!("rustsale-engine: cannot register outbox ops: {e:?}");
         return exit::CONFIG;
     }
+    let scraper = match scraper_ops::register(&mut registry) {
+        Ok(handle) => Arc::new(handle),
+        Err(e) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::CONFIG;
+        }
+    };
 
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
     let startup_svc = Arc::clone(&license_service);
     let startup_core = Arc::clone(&core_host);
+    let startup_scraper = Arc::clone(&scraper);
     let result = serve_with_on_start(
         &registry,
         args.data_dir,
@@ -122,8 +130,10 @@ fn run() -> u8 {
             startup_svc.attach_events(ctx.events.clone());
             startup_core.attach_events(ctx.events.clone());
             startup_svc.start_background_tasks();
+            startup_scraper.start(ctx);
         },
     );
+    scraper.shutdown();
     core_host.shutdown();
     license_service.shutdown();
 

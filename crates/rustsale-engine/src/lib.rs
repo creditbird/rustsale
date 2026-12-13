@@ -37,6 +37,7 @@ pub mod net1;
 pub mod outbox;
 pub mod outbox_ops;
 pub mod proto;
+pub mod scraper_ops;
 pub mod transport;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
