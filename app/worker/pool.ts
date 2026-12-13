@@ -109,6 +109,12 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "settings.language",
   "ai.proposals",
   "ai.leadEvidenceContext",
+  // Facebook reads of #180 W6-rul (WORKER_PROTOCOL.md §3, group `read`; rul-core-db.md §15).
+  "facebook.accounts",
+  "facebook.scheduledPosts",
+  "facebook.commentAutomations",
+  "facebook.commentLogs",
+  "facebook.pageHealth",
 ]);
 
 /**

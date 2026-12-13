@@ -157,6 +157,32 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the facebook ops of #180 follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "facebook.accounts",
+      "facebook.scheduledPosts",
+      "facebook.commentAutomations",
+      "facebook.commentLogs",
+      "facebook.pageHealth",
+    ];
+    const effects = [
+      "facebook.deleteAccount",
+      "facebook.schedulePost",
+      "facebook.publishPostNow",
+      "facebook.cancelScheduledPost",
+      "facebook.createCommentAutomation",
+      "facebook.updateCommentAutomation",
+      "facebook.deleteCommentAutomation",
+      // Network or engine work; not Rul worker ops (#288), always a write if it is ever asked.
+      "facebook.saveAccount",
+      "facebook.discoverPages",
+      "facebook.syncConversations",
+      "facebook.ingestWebhookEvents",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("a CRM read goes to a reader, a CRM write to the writer", async () => {
     const { p, spawner } = pool();
     await p.ready();

@@ -2688,6 +2688,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     ops.append(&mut settings_ops);
     let mut ai_ops = ai::define(m, d)?;
     ops.append(&mut ai_ops);
+    // ---- RS-V4 #180 (W6-rul): facebook.* ---------------------------------------------------------
+    let mut fb_ops = facebook::define(m, d)?;
+    ops.append(&mut fb_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2707,6 +2710,7 @@ mod ai;
 mod campaigns;
 mod conv;
 mod crm;
+mod facebook;
 mod idem;
 mod inbox;
 mod inbox_page;
