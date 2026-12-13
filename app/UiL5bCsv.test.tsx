@@ -85,7 +85,8 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   await app.press("id:import-pick");
   await app.waitFor("id:import-estimate");
   expect(has(app, "khoảng 2 dòng")).toBe(true);
-  expect(has(app, "x.csv")).toBe(true);
+  // The picked name is shown until the run: `LeadImportDialog` calls `dropFile()` after it, which resets the label.
+  expect(has(app, "Khách tháng 12 ../x.csv")).toBe(true);
 
   await app.press("id:import-run");
   await app.waitFor("id:import-summary");
