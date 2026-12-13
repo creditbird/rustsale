@@ -73,6 +73,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationActions.contactTimeline",
   // The raw inbox rows of #173 PR 3 (rul-core-db.md §12); `convWorker.ts` pages them.
   "conversations.inboxPage",
+  // The default first page of the inbox in one call (#221 B2, rul-core-db.md §12 "inboxTop"); `convWorker.ts` falls back to `inboxPage` on -104.
+  "conversations.inboxTop",
   // Quick templates of #174 (WORKER_PROTOCOL.md §3, group `read`).
   "conversationActions.quickTemplates",
   // Templates, folders, email templates and SMTP accounts of #176 (WORKER_PROTOCOL.md §3, group `read`).

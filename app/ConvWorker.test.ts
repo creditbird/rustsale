@@ -3,6 +3,7 @@ import type { CrmWorker } from "./stores/crmWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_NATIVE_FALLBACK, CONV_PIN_KEYS, INBOX_SLICE, W2_KEYS, convHandlers } from "./stores/convWorker";
 import { emitConversationLinked, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, routed } from "./stores/coreRoute";
+import { type InboxRow, pageInbox, parseInboxQuery } from "./stores/inboxPage";
 import { connectWorker, disconnectWorker, enableWorker } from "./stores/workerWire";
 import { WorkerError } from "./worker/errors";
 import type { WorkerCore } from "./worker/core";
@@ -156,10 +157,20 @@ function row(i: number) {
   };
 }
 
-/** A worker holding `n` inbox rows that answers `-102` for any slice longer than `cap` rows. */
-function inboxWorker(n: number, cap = Infinity) {
+/**
+ * A worker holding `n` inbox rows that answers `-102` for any slice longer than `cap` rows. `top` is what it does for
+ * `conversations.inboxTop`: `false` is a binary without the op (`-104`), `true` answers the first rows of the whole
+ * list in `pageInbox` order and its size, `"too-large"` answers `-102`.
+ */
+function inboxWorker(n: number, cap = Infinity, top: boolean | "too-large" = false) {
   const rows = Array.from({ length: n }, (_, i) => row(i));
   return fake((op, args) => {
+    if (op === "conversations.inboxTop") {
+      if (top === false) throw new WorkerError(-104, "unsupported op", true);
+      if (top === "too-large") throw new WorkerError(-102, "reply too large", true);
+      const sorted = pageInbox(rows as InboxRow[], parseInboxQuery(null), null, 200).items;
+      return { items: sorted.slice(0, Number(args?.limit)), total: n };
+    }
     if (op !== "conversations.inboxPage") throw new Error(`unexpected ${op}`);
     const offset = Number(args?.offset ?? 0);
     const limit = Number(args?.limit ?? 250);
@@ -175,7 +186,7 @@ test("inboxPage reads the rows in slices of INBOX_SLICE and pages them like v3 (
   expect(page.total).toBe(600);
   expect(page.items).toHaveLength(50);
   expect(typeof page.nextCursor).toBe("string");
-  expect(calls.map((c) => c.args)).toEqual([
+  expect(calls.filter((c) => c.op === "conversations.inboxPage").map((c) => c.args)).toEqual([
     { offset: 0, limit: INBOX_SLICE }, { offset: INBOX_SLICE, limit: INBOX_SLICE }, { offset: 2 * INBOX_SLICE, limit: INBOX_SLICE },
   ]);
   // Walk every page: each row once.
@@ -236,4 +247,92 @@ test("inboxPage checks the query before it reads and the cursor after, with v3 c
   }
   expect((thrown as { code?: unknown } | null)?.code).toBe("invalid_cursor");
   expect(calls).toHaveLength(1);
+});
+
+// ---- #221 B2: the first screen in one call ----
+
+type Page = { items: { key: string }[]; total: number; nextCursor: string | null };
+const inboxCalls = (calls: Call[]) => calls.map((c) => [c.op, c.args]);
+
+test("the default first page is ONE inboxTop call (limit = page size) and equals the page of the full read", async () => {
+  const full = inboxWorker(1500);
+  const want = (await convHandlers(full.worker, recorder().linked)["Conversations.inboxPage"]?.([{ sort: "recent" }, null, 50])) as Page;
+  expect(full.calls.filter((c) => c.op === "conversations.inboxPage")).toHaveLength(7); // the 7 calls of the QA diagnosis: 6 full slices and the empty one that ends the read
+
+  const { worker, calls } = inboxWorker(1500, Infinity, true);
+  const h = convHandlers(worker, recorder().linked);
+  const got = (await h["Conversations.inboxPage"]?.([{ sort: "recent" }, null, 50])) as Page;
+  expect(inboxCalls(calls)).toEqual([["conversations.inboxTop", { limit: 50 }]]);
+  expect(got).toEqual(want);
+  expect(got.items).toHaveLength(50);
+  expect(got.total).toBe(1500);
+
+  // The cursor of the one-call page continues on the slice path and gives the same second page as the full read.
+  const next = (await h["Conversations.inboxPage"]?.([{ sort: "recent" }, got.nextCursor, 50])) as Page;
+  const wantNext = (await convHandlers(inboxWorker(1500).worker, recorder().linked)["Conversations.inboxPage"]?.([{ sort: "recent" }, want.nextCursor, 50])) as Page;
+  expect(next).toEqual(wantNext);
+});
+
+test("no query, a blank search and a page size of 0 or over 200 are still the default page; the size is clamped as v3", async () => {
+  for (const [query, limit, sent] of [[undefined, 0, 50], [null, 500, 200], [{ search: "  \u00a0 " }, 20, 20], [{ sort: "recent", unreadOnly: false }, 1.9, 1]] as const) {
+    const { worker, calls } = inboxWorker(300, Infinity, true);
+    const got = (await convHandlers(worker, recorder().linked)["Conversations.inboxPage"]?.([query, undefined, limit])) as Page;
+    expect(inboxCalls(calls)).toEqual([["conversations.inboxTop", { limit: sent }]]);
+    expect(got.items).toHaveLength(sent);
+    expect(got.total).toBe(300);
+  }
+});
+
+test("the whole list in one page has no cursor", async () => {
+  const { worker } = inboxWorker(7, Infinity, true);
+  const got = (await convHandlers(worker, recorder().linked)["Conversations.inboxPage"]?.([null, null, 50])) as Page;
+  expect(got.items).toHaveLength(7);
+  expect(got.total).toBe(7);
+  expect(got.nextCursor).toBeNull();
+});
+
+test("a filter, a search, another sort, a reverse or a cursor never asks inboxTop", async () => {
+  const { worker, calls } = inboxWorker(60, Infinity, true);
+  const h = convHandlers(worker, recorder().linked);
+  const first = (await h["Conversations.inboxPage"]?.([null, null, 10])) as Page;
+  expect(calls.map((c) => c.op)).toEqual(["conversations.inboxTop"]);
+  calls.length = 0;
+  for (const [query, cursor] of [
+    [{ search: "contact 1" }, null], [{ kind: "customer" }, null], [{ channel: "zalo" }, null], [{ unreadOnly: true }, null],
+    [{ sort: "unread" }, null], [{ sort: "title" }, null], [{ reverse: true }, null], [null, first.nextCursor],
+  ] as const) await h["Conversations.inboxPage"]?.([query, cursor, 10]);
+  expect(calls.every((c) => c.op === "conversations.inboxPage")).toBe(true);
+  expect(calls.length).toBeGreaterThan(0);
+});
+
+test("a binary without inboxTop (-104) reads the slices and is asked only once", async () => {
+  const { worker, calls } = inboxWorker(300);
+  const h = convHandlers(worker, recorder().linked);
+  const a = (await h["Conversations.inboxPage"]?.([null, null, 50])) as Page;
+  const b = (await h["Conversations.inboxPage"]?.([null, null, 50])) as Page;
+  expect(a).toEqual(b);
+  expect(a.total).toBe(300);
+  expect(calls.filter((c) => c.op === "conversations.inboxTop")).toHaveLength(1);
+  expect(calls.filter((c) => c.op === "conversations.inboxPage")).toHaveLength(4);
+});
+
+test("an inboxTop reply over the cap (-102) falls back to the slices but is asked again next time", async () => {
+  const { worker, calls } = inboxWorker(300, Infinity, "too-large");
+  const h = convHandlers(worker, recorder().linked);
+  await h["Conversations.inboxPage"]?.([null, null, 50]);
+  await h["Conversations.inboxPage"]?.([null, null, 50]);
+  expect(calls.filter((c) => c.op === "conversations.inboxTop")).toHaveLength(2);
+});
+
+test("any other inboxTop error, and a reply of the wrong shape, reach the screen", async () => {
+  for (const reply of [() => { throw new WorkerError("APP_ERROR", "database is locked", true); }, () => [1, 2], () => ({ items: [], total: "3" }), () => ({ items: {}, total: 3 })]) {
+    const h = convHandlers(fake((op) => (op === "conversations.inboxTop" ? reply() : []) ).worker, recorder().linked);
+    let thrown: unknown = null;
+    try {
+      await h["Conversations.inboxPage"]?.([null, null, 10]);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown instanceof Error).toBe(true);
+  }
 });
