@@ -22,6 +22,8 @@
  * within `MAX_PAGES` throws instead of coming back truncated.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
+import { CoreError } from "./coreError";
+import { WorkerError } from "../worker/errors";
 
 /** Rows per page when the handler reads the whole list: 40 rows of 4,000 four-byte characters stay under the 1 MB reply cap. */
 export const QUICK_PAGE = 40;
@@ -66,8 +68,27 @@ function replyTooLarge(e: unknown): boolean {
   return code === -102 || code === "REPLY_TOO_LARGE";
 }
 
+/** Maps quick-template worker `APP_ERROR` texts to stable v3 domain codes (`-324` / `-323`). */
+function mapQuickTemplateError(e: unknown): unknown {
+  if (e instanceof WorkerError && e.code === "APP_ERROR") {
+    if (/shortcut already (?:exists|in use)/iu.test(e.message)) {
+      return new CoreError("template_shortcut_conflict", e.message);
+    }
+    if (/template limit\b/iu.test(e.message)) {
+      return new CoreError("template_limit_exceeded", e.message);
+    }
+  }
+  return e;
+}
+
 export function quickHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandler>> {
-  const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args === undefined ? undefined : compact(args));
+  const call = async (op: string, args?: Record<string, unknown>) => {
+    try {
+      return await worker.call(op, args === undefined ? undefined : compact(args));
+    } catch (e) {
+      throw mapQuickTemplateError(e);
+    }
+  };
   return {
     "ConversationActions.quickTemplates": async ([req]) => {
       const { includeInactive, category, searchQuery, limit, offset } = asObject(req);
