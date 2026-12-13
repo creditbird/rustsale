@@ -213,7 +213,7 @@ jobs:
   arch:
     name: Arch/CachyOS package
     needs: plan
-    if: ${{ inputs.arch }}
+    if: ${{ inputs.arch != false && inputs.arch != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:

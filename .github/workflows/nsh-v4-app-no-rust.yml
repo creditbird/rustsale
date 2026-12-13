@@ -123,16 +123,9 @@ jobs:
             echo "gate=true" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo 'app/nsh.json has no "rust" and native/ is removed: real gate (nsh check + headless nsh test -j 1 in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
-          # CUTOVER-190-APP-FALLBACK-START
-          elif [ -d rul-core/worker/conformance ]; then
-            echo "dir=rul-core/worker/conformance" >> "$GITHUB_OUTPUT"
-            echo "gate=false" >> "$GITHUB_OUTPUT"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo 'Pre-#190 cutover: app/nsh.json still has "rust"; running conformance spike shape check until final #190 cutover commit.' | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "::error::app/nsh.json still has \"rust\" and no conformance spike exists"
+            echo '::error::app/nsh.json must not declare "rust" (#190)'
             exit 1
-          # CUTOVER-190-APP-FALLBACK-END
           fi
       - name: nsh cache
         if: steps.mode.outputs.run == 'true'
@@ -285,12 +278,6 @@ jobs:
       - name: No native/ crate or rustsale/native imports (RS-V4 #190 §3.2 #1/#8)
         run: |
           set -euo pipefail
-          # CUTOVER-190-BUILDCFG-GUARD-START
-          if python3 -I -c 'import json,sys; sys.exit(0 if "rust" in json.load(open("app/nsh.json")) else 1)'; then
-            echo 'Pre-#190 cutover: app/nsh.json still has "rust"; native-removal guard activates when finalize-190-cutover.sh runs.' | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # CUTOVER-190-BUILDCFG-GUARD-END
           python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)' \
             || { echo '::error::app/nsh.json must not declare "rust" (#190)'; exit 1; }
           test ! -d native || { echo '::error::native/ directory must be removed (#190)'; exit 1; }
