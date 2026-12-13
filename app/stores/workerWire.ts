@@ -78,7 +78,7 @@ export { TEMPLATE_KEYS };
 /** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
 export { NETWORK_KEYS };
 
-/** Answered by the `settings.*` ops of W5 (#179): currency, notifications, tray, language. Probed by `settings.currency`. */
+/** Answered by the `settings.*` ops of W5 (#179): currency and language (notifications/tray stay native). Probed by `settings.currency`. */
 export { SETTINGS_KEYS };
 
 /** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */

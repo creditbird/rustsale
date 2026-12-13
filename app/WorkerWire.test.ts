@@ -425,14 +425,14 @@ test("the three network reads are probed together; one missing op keeps all thre
 
 // ---- W5 (#179): Settings and AI approval ----
 
-test("the settings group has its own read-only probe: -104 leaves only those 9 on the native core", async () => {
+test("the settings group has its own read-only probe: -104 leaves only those 4 on the native core", async () => {
   await fresh();
   const { core, calls } = fakeCore((op) => {
     if (op === "settings.currency") throw new WorkerError(-104, "unsupported op", true);
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(SETTINGS_KEYS).toHaveLength(9);
+  expect(SETTINGS_KEYS).toHaveLength(4);
   for (const key of SETTINGS_KEYS) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
@@ -473,7 +473,7 @@ test("a W5 probe error other than -104 (such as database locked) also keeps that
   expect(wired.notes.join(" ")).toContain("AI approval left on the native core: ai.proposals: APP_ERROR database is locked");
 });
 
-test("with W5 ops present Settings and Ai route to the worker, while autostart and pendingProposals stay native", async () => {
+test("with W5 ops present Settings (currency/language) and Ai route to the worker, while notifications/tray/autostart and pendingProposals stay native", async () => {
   await fresh();
   const { core } = fakeCore();
   const wired = await connectWorker({ start: async () => core });

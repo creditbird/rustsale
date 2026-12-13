@@ -17,11 +17,23 @@ function fake(reply: (op: string, args: Record<string, unknown> | undefined) => 
   return { worker, calls };
 }
 
-test("the slice answers 9 Settings commands; autostart and setAutostart stay native", () => {
+test("the slice answers 4 Settings commands; notifications, tray and autostart stay native", () => {
   const h = settingsHandlers(fake(() => true).worker);
   expect([...SETTINGS_KEYS].sort()).toEqual(Object.keys(h).sort());
-  expect(SETTINGS_KEYS).toHaveLength(9);
-  for (const key of SETTINGS_NATIVE_FALLBACK) expect(SETTINGS_KEYS).not.toContain(key);
+  expect(SETTINGS_KEYS).toHaveLength(4);
+  expect(SETTINGS_NATIVE_FALLBACK).toEqual([
+    "Settings.notifications",
+    "Settings.updateNotifications",
+    "Settings.tray",
+    "Settings.setCloseToTray",
+    "Settings.setDoNotDisturb",
+    "Settings.autostart",
+    "Settings.setAutostart",
+  ]);
+  for (const key of SETTINGS_NATIVE_FALLBACK) {
+    expect(SETTINGS_KEYS).not.toContain(key);
+    expect(h[key]).toBeUndefined();
+  }
 });
 
 test("currency reads and updates pass snake_case members and return the saved record", async () => {
@@ -36,32 +48,6 @@ test("currency reads and updates pass snake_case members and return the saved re
   expect(calls).toEqual([
     { op: "settings.currency", args: undefined },
     { op: "settings.updateCurrency", args: { base_currency: "USD", exchange_rate: 26000 } },
-  ]);
-});
-
-test("notifications picks the four boolean flags (keeping false, dropping junk) and returns null on write", async () => {
-  const saved = { enabled: true, sound_enabled: false, privacy_mode: true, mute_groups: false };
-  const { worker, calls } = fake((op) => (op === "settings.notifications" ? saved : true));
-  const h = settingsHandlers(worker);
-  expect(await h["Settings.notifications"]?.([])).toEqual(saved);
-  expect(await h["Settings.updateNotifications"]?.([{ ...saved, junk: 1, extra: null }])).toBeNull();
-  expect(calls).toEqual([
-    { op: "settings.notifications", args: undefined },
-    { op: "settings.updateNotifications", args: saved },
-  ]);
-});
-
-test("tray reads and toggles pass enabled and answer null like v3", async () => {
-  const state = { close_to_tray: true, dnd_enabled: false };
-  const { worker, calls } = fake((op) => (op === "settings.tray" ? state : true));
-  const h = settingsHandlers(worker);
-  expect(await h["Settings.tray"]?.([])).toEqual(state);
-  expect(await h["Settings.setCloseToTray"]?.([false])).toBeNull();
-  expect(await h["Settings.setDoNotDisturb"]?.([true])).toBeNull();
-  expect(calls).toEqual([
-    { op: "settings.tray", args: undefined },
-    { op: "settings.setCloseToTray", args: { enabled: false } },
-    { op: "settings.setDoNotDisturb", args: { enabled: true } },
   ]);
 });
 
@@ -94,17 +80,11 @@ test("worker errors reach the caller unchanged and are not retried", async () =>
   expect(calls).toHaveLength(1);
 });
 
-test("laneOf sends settings reads to readers and settings writes to the writer", () => {
-  for (const op of ["settings.currency", "settings.notifications", "settings.tray", "settings.language"]) {
+test("laneOf sends routed settings reads to readers and writes to the writer", () => {
+  for (const op of ["settings.currency", "settings.language"]) {
     expect(laneOf(op)).toBe("read");
   }
-  for (const op of [
-    "settings.updateCurrency",
-    "settings.updateNotifications",
-    "settings.setCloseToTray",
-    "settings.setDoNotDisturb",
-    "settings.setLanguage",
-  ]) {
+  for (const op of ["settings.updateCurrency", "settings.setLanguage"]) {
     expect(laneOf(op)).toBe("write");
   }
 });
