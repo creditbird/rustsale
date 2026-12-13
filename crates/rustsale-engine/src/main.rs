@@ -3,6 +3,8 @@
 //! Exit codes: 0 stdin closed, 64 bad arguments, 74 I/O failure, 75 another engine holds `engine.lock`,
 //! 78 the data dir or secret store is not usable.
 
+#![forbid(unsafe_code)]
+
 use rustsale_core::secret_store::{
     init_process_store, SecretError, SecretStore, SecretStoreConfig,
 };
@@ -83,6 +85,10 @@ fn run() -> u8 {
     let mut registry = Registry::with_builtin();
     if let Err(e) = license_service.register_ops(&mut registry) {
         eprintln!("rustsale-engine: cannot register license ops: {e:?}");
+        return exit::CONFIG;
+    }
+    if let Err(e) = rustsale_engine::util_smtp_xlsx::register(&mut registry, &args.data_dir) {
+        eprintln!("rustsale-engine: cannot register util/smtp/xlsx ops: {e:?}");
         return exit::CONFIG;
     }
 
