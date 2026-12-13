@@ -1,6 +1,7 @@
 // RS-V4 #230: pure-TSX tests for the `rustsale-engine` license adapter (`app/stores/licenseEngine.ts`).
 // Runs in the Rust-free `app TSX tests (no Rust)` job (`nsh test`, zero native imports, zero network).
 import { expect, test } from "nsh/test";
+import { WorkerError } from "./worker/errors";
 import {
   DEFAULT_LICENSE_PLANS,
   LEGACY_LICENSE_SESSION_KEY,
@@ -280,6 +281,36 @@ test("scrubLegacyLicenseSession tolerates storage failures without throwing", as
     },
   };
   expect(await scrubLegacyLicenseSession(failingStorage)).toBe(false);
+});
+
+test("scrubLegacyLicenseSession reports false when removeItem returns false", async () => {
+  const refusing: LicenseStorage = {
+    async removeItem() {
+      return false;
+    },
+  };
+  expect(await scrubLegacyLicenseSession(refusing)).toBe(false);
+});
+
+test("a failed scrub is retried on the next activate() and stops once it succeeds", async () => {
+  const outcomes: boolean[] = [false, true];
+  let attempts = 0;
+  const flaky: LicenseStorage = {
+    async removeItem() {
+      attempts += 1;
+      return outcomes.shift() ?? true;
+    },
+  };
+  const store = createLicenseEngineStore({
+    call: async () => makeSnapshot(),
+    storage: flaky,
+  });
+  await store.activate();
+  expect(attempts).toBe(1);
+  await store.activate(); // first scrub failed: retried
+  expect(attempts).toBe(2);
+  await store.activate(); // second scrub succeeded: not retried again
+  expect(attempts).toBe(2);
 });
 
 // ---- 3. Auth lifecycle: signIn, register, signOut, revokeDevice ----
@@ -774,6 +805,13 @@ test("maps every stable engine error code to localized Vietnamese copy", () => {
     [new Error("LICENSE_PAYMENT_FAILED"), "LICENSE_PAYMENT_FAILED"],
     [{ code: "ENGINE_NOT_RUNNING", message: "engine is starting" }, "ENGINE_NOT_RUNNING"],
     [{ code: "ENGINE_DEAD", message: "engine exited 75" }, "ENGINE_DEAD"],
+    // Transport `WorkerError` codes from EngineClient (class instances and plain records).
+    [new WorkerError("WORKER_DEAD", "engine is dead", false), "ENGINE_DEAD"],
+    [new WorkerError("WORKER_CLOSED", "the engine was stopped", true), "ENGINE_STOPPED"],
+    [new WorkerError("WORKER_EXITED", "engine is stopped", true), "ENGINE_NOT_RUNNING"],
+    [new WorkerError("TIMEOUT", "no reply", true), "ENGINE_NOT_RUNNING"],
+    [new WorkerError("STDIN_FULL", "stdin quota full", false), "ENGINE_NOT_RUNNING"],
+    [{ code: "WORKER_DEAD", message: "engine is dead" }, "ENGINE_DEAD"],
   ];
 
   for (const [input, expected] of cases) {

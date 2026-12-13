@@ -67,7 +67,7 @@ export type EngineEventSubscribe = (handler: EngineEventHandler) => () => void;
 
 /** Minimal storage surface required for Q4 legacy session scrub. */
 export interface LicenseStorage {
-  removeItem(key: string): Promise<void>;
+  removeItem(key: string): Promise<boolean | void>;
 }
 
 /** Structural type matching an NSH `signal<T>` cell. */
@@ -294,6 +294,15 @@ const NUMERIC_TO_ERROR_CODE: Record<number, LicenseErrorCode> = {
 
 const STRING_ERROR_CODES = new Set<string>(Object.keys(LICENSE_ERROR_MESSAGES));
 
+/** Transport-level `WorkerError` codes (EngineClient) mapped to the stable engine error codes. */
+const WORKER_ERROR_TO_ERROR_CODE: Record<string, LicenseErrorCode> = {
+  WORKER_DEAD: "ENGINE_DEAD",
+  WORKER_CLOSED: "ENGINE_STOPPED",
+  WORKER_EXITED: "ENGINE_NOT_RUNNING",
+  TIMEOUT: "ENGINE_NOT_RUNNING",
+  STDIN_FULL: "ENGINE_NOT_RUNNING",
+};
+
 const STABLE_LICENSE_CODE_RE =
   /\b(LICENSE_UNCONFIGURED|LICENSE_UNAUTHENTICATED|LICENSE_INVALID_CREDENTIALS|LICENSE_NETWORK_ERROR|LICENSE_DEVICE_NOT_FOUND|LICENSE_PAYMENT_FAILED|LICENSE_SECRET_STORE_ERROR)\b/u;
 
@@ -510,6 +519,10 @@ function extractCodeFromNode(node: unknown): LicenseErrorCode | null {
   if (typeof rawCode === "string" && STRING_ERROR_CODES.has(rawCode)) {
     return rawCode as LicenseErrorCode;
   }
+  if (typeof rawCode === "string") {
+    const worker = WORKER_ERROR_TO_ERROR_CODE[rawCode];
+    if (worker !== undefined) return worker;
+  }
   const rawMsg = node instanceof Error ? node.message : obj.message;
   if (typeof rawMsg === "string") {
     if (STRING_ERROR_CODES.has(rawMsg)) return rawMsg as LicenseErrorCode;
@@ -548,8 +561,8 @@ export async function scrubLegacyLicenseSession(
   storage: LicenseStorage = Storage,
 ): Promise<boolean> {
   try {
-    await storage.removeItem(LEGACY_LICENSE_SESSION_KEY);
-    return true;
+    const removed = await storage.removeItem(LEGACY_LICENSE_SESSION_KEY);
+    return removed !== false;
   } catch {
     return false;
   }
@@ -906,8 +919,10 @@ export function createLicenseEngineStore(options: LicenseEngineStoreOptions): Li
     }
     if (scrubbed) return;
     if (scrubPromise === null) {
-      scrubPromise = scrubLegacyLicenseSession(storage).then(() => {
-        scrubbed = true;
+      scrubPromise = scrubLegacyLicenseSession(storage).then((ok) => {
+        scrubbed = ok;
+        // A failed scrub (removeItem returned false or threw) must be retried on the next activate().
+        if (!ok) scrubPromise = null;
       });
     }
     await scrubPromise;
