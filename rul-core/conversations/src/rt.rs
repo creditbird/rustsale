@@ -40,6 +40,17 @@ pub const ERR_OUT_TOO_SMALL: i64 = -102;
 /// Request needs more scratch memory than the module may use.
 pub const ERR_UNSUPPORTED: i64 = -104;
 
+/// `render_tpl` result: spintax nested deeper than [`TPL_MAX_DEPTH`].
+pub const TPL_DEEP: i64 = -2;
+/// `render_tpl` result: template or rendered text longer than [`TPL_MAX_LEN`] bytes.
+pub const TPL_LONG: i64 = -3;
+/// `render_tpl` result: the variables are not an object of strings.
+pub const TPL_BADVARS: i64 = -4;
+/// Longest template / rendered text `render_tpl` handles, in bytes.
+pub const TPL_MAX_LEN: i64 = 8192;
+/// Deepest `{..}` nesting `render_tpl` accepts.
+pub const TPL_MAX_DEPTH: i64 = 8;
+
 /// Ids of the runtime functions.
 #[derive(Debug, Clone, Copy)]
 #[allow(missing_docs)]
@@ -107,6 +118,9 @@ pub struct Rt {
     pub utf16_slice: Fid,
     pub lookup_digits: Fid,
     pub lead_match: Fid,
+    pub render_tpl: Fid,
+    pub tpl_get: Fid,
+    pub tpl_spin: Fid,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -466,11 +480,28 @@ pub fn build(m: &mut Module, j: Json) -> R<Rt> {
             3,
             "(lead_digits, lead_e164|-1, target) -> 1/0",
         ),
+        render_tpl: m.declare(
+            "render_tpl",
+            3,
+            "(tpl S|-1, vars node|-1, seed) -> S | -1 | -2 deep | -3 long | -4 bad vars; \
+             `[key]` substitution then `{a|b}` spintax, as the v3 campaign renderer",
+        ),
+        tpl_get: m.declare(
+            "tpl_get",
+            2,
+            "(vars node|-1, token S) -> value node or -1; last case-insensitive key match",
+        ),
+        tpl_spin: m.declare(
+            "tpl_spin",
+            3,
+            "(off, n, seed) -> n'; resolves `{a|b}` in json.out[off..off+n) in place",
+        ),
     };
     define_core(m, &rt)?;
     define_strings(m, &rt)?;
     define_time(m, &rt)?;
     define_phone(m, &rt)?;
+    define_tpl(m, &rt)?;
     Ok(rt)
 }
 
@@ -2569,6 +2600,366 @@ fn define_phone(m: &mut Module, rt: &Rt) -> R<()> {
             f.ret_if(h, 1)?;
         }
         Ok(f.c(0))
+    })?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Campaign template rendering (v3 `render_template` + `parse_spintax`).
+// ---------------------------------------------------------------------------------------------
+
+/// Appends byte `b` to the render buffer `t0[..n]`; past [`TPL_MAX_LEN`] ends the function with
+/// [`TPL_LONG`].
+fn tpl_put(f: &mut Fb<'_>, t0: V, n: crate::ir::Var, b: V) -> R<()> {
+    let nv = f.get(n);
+    let full = f.gek(nv, TPL_MAX_LEN);
+    f.ret_if(full, TPL_LONG)?;
+    let p = f.add(t0, nv);
+    f.st8(JOUT, p, b);
+    f.inc(n, 1);
+    Ok(())
+}
+
+fn define_tpl(m: &mut Module, rt: &Rt) -> R<()> {
+    // Last member of the object `vars` whose trimmed key equals `token` (ASCII case-insensitive):
+    // the node of its value, `-1` when absent. Members are `key, value` node pairs after the
+    // object node; allocations made while comparing are released.
+    m.define(rt.tpl_get, |f| {
+        let vars = arg(f, 0);
+        let tok = arg(f, 1);
+        let none = f.ltk(vars, 0);
+        f.ret_if(none, -1)?;
+        let end = f.call(rt.j.next, &[vars])?;
+        let mark = f.ld64k(ST, W_BUMP);
+        let first = f.addk(vars, 1);
+        let p = f.var(first)?;
+        let hit = f.vark(-1)?;
+        f.loop_(LOOP_MAX, |f, lp| {
+            let pv = f.get(p);
+            let done = f.ge(pv, end);
+            f.break_if(lp, done)?;
+            let val = f.call(rt.j.next, &[pv])?;
+            let ks = str_of(f, rt, pv)?;
+            let ok = f.gek(ks, 0);
+            f.if_(ok, |f| {
+                let kt = f.call(rt.trim, &[ks])?;
+                let same = f.call(rt.eq_ci, &[tok, kt])?;
+                let same = f.truthy(same);
+                f.if_(same, |f| {
+                    f.set(hit, val);
+                    Ok(())
+                })
+            })?;
+            f.st64k(ST, W_BUMP, mark);
+            let nx = f.call(rt.j.next, &[val])?;
+            f.set(p, nx);
+            Ok(())
+        })?;
+        Ok(f.get(hit))
+    })?;
+
+    // Spintax, in place on `json.out[off..off+n)`: the first `}` from `start`, the last `{`
+    // before it, one `|` piece chosen by an LCG over `seed`, and the scan restarts at the `{`.
+    // An unmatched brace stays as written.
+    m.define(rt.tpl_spin, |f| {
+        let off = arg(f, 0);
+        let n0 = arg(f, 1);
+        let seed = arg(f, 2);
+        let n = f.var(n0)?;
+        let start = f.vark(0)?;
+        let s0 = f.andk(seed, 0x7fff_ffff);
+        let sd = f.var(s0)?;
+        f.loop_(TPL_MAX_LEN + 2, |f, lp| {
+            let nv = f.get(n);
+            // First `}` at or after `start`.
+            let c = f.vark(-1)?;
+            let sv = f.get(start);
+            let q = f.var(sv)?;
+            f.loop_(TPL_MAX_LEN + 2, |f, lp2| {
+                let qv = f.get(q);
+                let end = f.ge(qv, nv);
+                f.break_if(lp2, end)?;
+                let at = f.add(off, qv);
+                let b = f.ld8(JOUT, at);
+                let hit = f.eqk(b, i64::from(b'}'));
+                f.if_(hit, |f| {
+                    f.set(c, qv);
+                    f.break_(lp2)
+                })?;
+                f.inc(q, 1);
+                Ok(())
+            })?;
+            let cv = f.get(c);
+            let nocl = f.ltk(cv, 0);
+            f.break_if(lp, nocl)?;
+            // Last `{` before it.
+            let o = f.vark(-1)?;
+            let r = f.var(cv)?;
+            f.loop_(TPL_MAX_LEN + 2, |f, lp2| {
+                let rv = f.get(r);
+                let end = f.lek(rv, 0);
+                f.break_if(lp2, end)?;
+                f.inc(r, -1);
+                let rv = f.get(r);
+                let at = f.add(off, rv);
+                let b = f.ld8(JOUT, at);
+                let hit = f.eqk(b, i64::from(b'{'));
+                f.if_(hit, |f| {
+                    f.set(o, rv);
+                    f.break_(lp2)
+                })?;
+                Ok(())
+            })?;
+            let ov = f.get(o);
+            let noop = f.ltk(ov, 0);
+            f.if_(noop, |f| {
+                let cv = f.get(c);
+                let nx = f.addk(cv, 1);
+                f.set(start, nx);
+                f.continue_(lp)
+            })?;
+            // Number of pieces.
+            let k = f.vark(1)?;
+            let w = f.addk(ov, 1);
+            let wv = f.var(w)?;
+            f.loop_(TPL_MAX_LEN + 2, |f, lp2| {
+                let a = f.get(wv);
+                let end = f.ge(a, cv);
+                f.break_if(lp2, end)?;
+                let at = f.add(off, a);
+                let b = f.ld8(JOUT, at);
+                let bar = f.eqk(b, i64::from(b'|'));
+                f.if_(bar, |f| {
+                    f.inc(k, 1);
+                    Ok(())
+                })?;
+                f.inc(wv, 1);
+                Ok(())
+            })?;
+            // Next pseudo-random pick.
+            let s1 = f.get(sd);
+            let m1 = f.mulk(s1, 1_103_515_245);
+            let a1 = f.addk(m1, 12_345);
+            let s2 = f.andk(a1, 0x7fff_ffff);
+            f.set(sd, s2);
+            let hi = f.shrk(s2, 16);
+            let kv = f.get(k);
+            let quo = f.div(hi, kv);
+            let back = f.mul(quo, kv);
+            let pick = f.sub(hi, back);
+            // Bounds of the picked piece.
+            let ps = f.var(w)?;
+            let pe = f.var(cv)?;
+            let pi = f.vark(0)?;
+            let z = f.var(w)?;
+            f.loop_(TPL_MAX_LEN + 2, |f, lp2| {
+                let a = f.get(z);
+                let end = f.ge(a, cv);
+                f.break_if(lp2, end)?;
+                let at = f.add(off, a);
+                let b = f.ld8(JOUT, at);
+                let bar = f.eqk(b, i64::from(b'|'));
+                f.if_(bar, |f| {
+                    let cur = f.get(pi);
+                    let mine = f.eq(cur, pick);
+                    f.if_else(
+                        mine,
+                        |f| {
+                            f.set(pe, a);
+                            f.break_(lp2)
+                        },
+                        |f| {
+                            f.inc(pi, 1);
+                            let nx = f.addk(a, 1);
+                            f.set(ps, nx);
+                            Ok(())
+                        },
+                    )
+                })?;
+                f.inc(z, 1);
+                Ok(())
+            })?;
+            let psv = f.get(ps);
+            let pev = f.get(pe);
+            let plen = f.sub(pev, psv);
+            // Copy the piece over `{`, then pull the tail left.
+            let zero = f.c(0);
+            let src0 = f.add(off, psv);
+            let dst0 = f.add(off, ov);
+            f.for_range(zero, plen, |f, i, _| {
+                let iv = f.get(i);
+                let sa = f.add(src0, iv);
+                let b = f.ld8(JOUT, sa);
+                let da = f.add(dst0, iv);
+                f.st8(JOUT, da, b);
+                Ok(())
+            })?;
+            let c1 = f.addk(cv, 1);
+            let tail = f.sub(nv, c1);
+            let tsrc = f.add(off, c1);
+            let dd = f.add(ov, plen);
+            let tdst = f.add(off, dd);
+            f.for_range(zero, tail, |f, i, _| {
+                let iv = f.get(i);
+                let sa = f.add(tsrc, iv);
+                let b = f.ld8(JOUT, sa);
+                let da = f.add(tdst, iv);
+                f.st8(JOUT, da, b);
+                Ok(())
+            })?;
+            let nn = f.add(dd, tail);
+            f.set(n, nn);
+            f.set(start, ov);
+            Ok(())
+        })?;
+        Ok(f.get(n))
+    })?;
+    m.define(rt.render_tpl, |f| {
+        let tpl = arg(f, 0);
+        let vars = arg(f, 1);
+        let seed = arg(f, 2);
+        let none = f.ltk(tpl, 0);
+        f.ret_if(none, -1)?;
+        let len = slen(f, tpl);
+        let toff = soff(f, tpl);
+        let long = f.gtk(len, TPL_MAX_LEN);
+        f.ret_if(long, TPL_LONG)?;
+        // `vars` must be absent or an object of strings.
+        let hasv = f.gek(vars, 0);
+        f.if_(hasv, |f| {
+            let k = kind(f, rt, vars)?;
+            let bad = f.nek(k, 7);
+            f.ret_if(bad, TPL_BADVARS)?;
+            let end = f.call(rt.j.next, &[vars])?;
+            let first = f.addk(vars, 1);
+            let p = f.var(first)?;
+            f.loop_(LOOP_MAX, |f, lp| {
+                let pv = f.get(p);
+                let done = f.ge(pv, end);
+                f.break_if(lp, done)?;
+                let val = f.call(rt.j.next, &[pv])?;
+                let vk = kind(f, rt, val)?;
+                let nstr = f.nek(vk, 5);
+                f.ret_if(nstr, TPL_BADVARS)?;
+                let nx = f.call(rt.j.next, &[val])?;
+                f.set(p, nx);
+                Ok(())
+            })
+        })?;
+        // Substitution into a fixed buffer.
+        let cap = f.c(TPL_MAX_LEN);
+        let t0 = f.call(rt.bump, &[cap])?;
+        let i = f.vark(0)?;
+        let n = f.vark(0)?;
+        f.loop_(TPL_MAX_LEN + 2, |f, lp| {
+            let iv = f.get(i);
+            let done = f.ge(iv, len);
+            f.break_if(lp, done)?;
+            let pa = f.add(toff, iv);
+            let b = f.ld8(JOUT, pa);
+            let open = f.eqk(b, i64::from(b'['));
+            let handled = f.vark(0)?;
+            f.if_(open, |f| {
+                // `[token]`: a `[` or a newline before the `]` breaks the token.
+                let j = f.var(iv)?;
+                let close = f.vark(-1)?;
+                f.loop_(TPL_MAX_LEN + 2, |f, lp2| {
+                    f.inc(j, 1);
+                    let jv = f.get(j);
+                    let end = f.ge(jv, len);
+                    f.break_if(lp2, end)?;
+                    let at = f.add(toff, jv);
+                    let c = f.ld8(JOUT, at);
+                    let stop = byte_in(f, c, b"[\n]");
+                    f.if_(stop, |f| {
+                        let isr = f.eqk(c, i64::from(b']'));
+                        f.if_(isr, |f| {
+                            f.set(close, jv);
+                            Ok(())
+                        })?;
+                        f.break_(lp2)
+                    })
+                })?;
+                let cv = f.get(close);
+                let found = f.gek(cv, 0);
+                f.if_(found, |f| {
+                    let a = f.addk(iv, 1);
+                    let tl = f.sub(cv, a);
+                    let tstart = f.add(toff, a);
+                    let raw = spack(f, tstart, tl);
+                    let tok = f.call(rt.trim, &[raw])?;
+                    let node = f.call(rt.tpl_get, &[vars, tok])?;
+                    let hit = f.gek(node, 0);
+                    f.if_(hit, |f| {
+                        let mark = f.ld64k(ST, W_BUMP);
+                        let vs = str_of(f, rt, node)?;
+                        let vl = slen(f, vs);
+                        let vo = soff(f, vs);
+                        let z = f.c(0);
+                        f.for_range(z, vl, |f, q, _| {
+                            let qv = f.get(q);
+                            let sa = f.add(vo, qv);
+                            let bb = f.ld8(JOUT, sa);
+                            tpl_put(f, t0, n, bb)
+                        })?;
+                        f.st64k(ST, W_BUMP, mark);
+                        let nx = f.addk(cv, 1);
+                        f.set(i, nx);
+                        f.setk(handled, 1);
+                        Ok(())
+                    })
+                })
+            })?;
+            let hv = f.get(handled);
+            let plain = f.eqk(hv, 0);
+            f.if_(plain, |f| {
+                tpl_put(f, t0, n, b)?;
+                f.inc(i, 1);
+                Ok(())
+            })
+        })?;
+        // Brace depth after substitution (so braces introduced by `vars` are bounded too).
+        let nv = f.get(n);
+        let d = f.vark(0)?;
+        let mx = f.vark(0)?;
+        let z = f.c(0);
+        f.for_range(z, nv, |f, q, _| {
+            let qv = f.get(q);
+            let at = f.add(t0, qv);
+            let b = f.ld8(JOUT, at);
+            let open = f.eqk(b, i64::from(b'{'));
+            f.if_(open, |f| {
+                f.inc(d, 1);
+                let dv = f.get(d);
+                let m0 = f.get(mx);
+                let up = f.gt(dv, m0);
+                f.if_(up, |f| {
+                    f.set(mx, dv);
+                    Ok(())
+                })
+            })?;
+            let close = f.eqk(b, i64::from(b'}'));
+            f.if_(close, |f| {
+                let dv = f.get(d);
+                let pos = f.gtk(dv, 0);
+                f.if_(pos, |f| {
+                    f.inc(d, -1);
+                    Ok(())
+                })
+            })
+        })?;
+        let mxv = f.get(mx);
+        let deep = f.gtk(mxv, TPL_MAX_DEPTH);
+        f.if_(deep, |f| {
+            f.st64k(ST, W_BUMP, t0);
+            f.retk(TPL_DEEP);
+            Ok(())
+        })?;
+        // The rendered text is the last allocation: give back the unused tail of the buffer.
+        let n2 = f.call(rt.tpl_spin, &[t0, nv, seed])?;
+        let end = f.add(t0, n2);
+        f.st64k(ST, W_BUMP, end);
+        Ok(spack(f, t0, n2))
     })?;
     Ok(())
 }

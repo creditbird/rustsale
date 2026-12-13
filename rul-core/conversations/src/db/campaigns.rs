@@ -7,8 +7,9 @@ use super::crm::{bi, bopt, id_array, opt_nat, opt_str, prep_with, req_arr, strea
 use super::templates::{
     declare, define_by_id, define_create, define_list, define_update, sql_paged, Fld, NOW,
 };
-use super::tx::{begin, commit, opt_signed, opt_tri, reject, tx_exec, tx_int, Arg};
+use super::tx::{begin, commit, opt_signed, opt_tri, reject, rollback, tx_exec, tx_int, Arg};
 use super::*;
+use crate::rt::{for_each, mval, TPL_BADVARS, TPL_DEEP, TPL_LONG};
 
 /// `now` as v3 writes it (`chrono` RFC 3339, UTC); SQLite gives milliseconds.
 const NOW_RFC: &str = "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')";
@@ -88,6 +89,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     define_wa_reads(m, d, &mut ops)?;
     define_wa_state(m, d, &mut ops)?;
     define_wa_create(m, d, &mut ops)?;
+    define_populate(m, d, &mut ops)?;
     Ok(ops)
 }
 
@@ -439,6 +441,193 @@ fn define_wa_create(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) 
         commit(f, &d, db)?;
         lit(f, &rt, "{\"ok\":")?;
         oi64(f, &rt, id)?;
+        lit(f, &rt, "}")?;
+        Ok(f.c(0))
+    })
+}
+
+/// v3 `populate_recipients` insert for one recipient. `?1` campaign, `?2` lead, `?3` raw phone,
+/// `?4` E.164 (`invalid_<raw>` when invalid), `?5` JID, `?6` 1 when the phone is valid, `?7`
+/// rendered text, `?8` the trimmed raw phone. A suppressed or invalid phone is stored `skipped`
+/// with its reason and no text; an existing row (unique key) is left alone.
+fn sql_insert_recipient() -> String {
+    format!(
+        "INSERT OR IGNORE INTO whatsapp_campaign_recipients (campaign_id, lead_id, \
+         recipient_phone_raw, recipient_phone_e164, recipient_jid, status, skip_reason, \
+         rendered_text, created_at, updated_at) \
+         SELECT ?1, ?2, ?3, ?4, ?5, \
+         CASE WHEN sup.r IS NOT NULL OR ?6 = 0 THEN 'skipped' ELSE 'pending' END, \
+         CASE WHEN ?6 = 0 THEN 'invalid_phone_number' WHEN sup.r IS NULL THEN NULL \
+              WHEN instr(sup.r, 'suppressed') > 0 THEN sup.r ELSE sup.r || '_suppressed' END, \
+         CASE WHEN ?6 = 1 AND sup.r IS NULL THEN ?7 ELSE NULL END, {NOW_RFC}, {NOW_RFC} \
+         FROM (SELECT (SELECT reason FROM contact_suppression_list WHERE ?6 = 1 \
+               AND channel = 'whatsapp' AND phone_or_email IN (?4, '+' || ?4, ?8) LIMIT 1) AS r) AS sup"
+    )
+}
+
+/// v3 `refresh_campaign_counters` after a populate: counters from the recipient rows, and a
+/// running / queued campaign with no active recipient left (and a non-zero previous total)
+/// completes.
+fn sql_refresh_all() -> String {
+    let n = |cond: &str| {
+        format!("(SELECT COUNT(*) FROM whatsapp_campaign_recipients WHERE campaign_id = ?1{cond})")
+    };
+    let done = format!(
+        "{active} = 0 AND total_recipients > 0 AND status IN ('running', 'queued')",
+        active = n(" AND status IN ('pending', 'running')")
+    );
+    format!(
+        "UPDATE whatsapp_outreach_campaigns SET total_recipients = {total}, sent_count = {sent}, \
+         delivered_count = {delivered}, read_count = {read}, failed_count = {failed}, \
+         skipped_count = {skipped}, \
+         status = CASE WHEN {done} THEN 'completed' ELSE status END, \
+         completed_at = CASE WHEN {done} THEN COALESCE(completed_at, {NOW_RFC}) ELSE completed_at END, \
+         updated_at = {NOW_RFC} WHERE id = ?1",
+        total = n(""),
+        sent = n(" AND status IN ('sent', 'delivered', 'read')"),
+        delivered = n(" AND status IN ('delivered', 'read')"),
+        read = n(" AND status = 'read'"),
+        failed = n(" AND status IN ('failed', 'blocked', 'delivery_unknown')"),
+        skipped = n(" AND status = 'skipped'"),
+    )
+}
+
+/// `campaigns.populateWhatsappCampaignRecipients` (v3 `populate_recipients`): every recipient is
+/// validated, checked against the suppression list, rendered (`render_tpl`, seeded from the
+/// campaign and the lead) and inserted in one `BEGIN IMMEDIATE`; then the counters are refreshed.
+fn define_populate(m: &mut Module, d: &Db, ops: &mut Vec<(&'static str, Fid)>) -> R<()> {
+    let o = declare(
+        m,
+        ops,
+        "campaigns.populateWhatsappCampaignRecipients",
+        "{h,campaign_id,recipients:[{lead_id?,recipient_phone_raw,template?,lead_vars?:{k:string}}],template?} \
+         -> {ok:rows inserted} | {err:\"template_too_deep\"} | {err:\"template_too_long\"}",
+    );
+    let (d, insert, counters) = (*d, sql_insert_recipient(), sql_refresh_all());
+    let rt = d.rt;
+    m.define(o, |f| {
+        let db = get_db(f, &d)?;
+        let z = f.c(0);
+        let cid = req_i(f, &rt, z, "campaign_id")?;
+        let arr = req_arr(f, &rt, z, "recipients")?;
+        let over = opt_str(f, &rt, z, "template")?;
+        bail_on_err(f)?;
+        // Every recipient is checked before anything is written.
+        for_each(f, &rt, arr, |f, _, e| {
+            let k = kind(f, &rt, e)?;
+            let is_obj = f.eqk(k, 7);
+            require(f, &rt, is_obj)?;
+            req_s(f, &rt, e, "recipient_phone_raw")?;
+            opt_nat(f, &rt, e, "lead_id")?;
+            opt_str(f, &rt, e, "template")?;
+            let lv = key(f, &rt, e, "lead_vars")?;
+            let has = f.gek(lv, 0);
+            f.if_(has, |f| {
+                let k = kind(f, &rt, lv)?;
+                let ok = f.eqk(k, 7);
+                require(f, &rt, ok)
+            })
+        })?;
+        bail_on_err(f)?;
+        let empty = s_lit(f, &rt, "")?;
+        let tpl_def = f.var(empty)?;
+        let has_over = f.gek(over, 0);
+        f.if_(has_over, |f| {
+            f.set(tpl_def, over);
+            Ok(())
+        })?;
+        let country = s_lit(f, &rt, "84")?;
+        let pre = s_lit(f, &rt, "invalid_")?;
+        let mark = f.ld64k(ST, W_BUMP);
+        let count = f.vark(0)?;
+        begin(f, &d, db)?;
+        for_each(f, &rt, arr, |f, idx, e| {
+            // Each recipient reuses the same scratch space.
+            f.st64k(ST, W_BUMP, mark);
+            let raw = req_s(f, &rt, e, "recipient_phone_raw")?;
+            let lead = opt_nat(f, &rt, e, "lead_id")?;
+            let own = opt_str(f, &rt, e, "template")?;
+            let vars = key(f, &rt, e, "lead_vars")?;
+            let dv = f.get(tpl_def);
+            let tpl = f.var(dv)?;
+            let has_own = f.gek(own, 0);
+            f.if_(has_own, |f| {
+                f.set(tpl, own);
+                Ok(())
+            })?;
+            let e164 = f.call(rt.e164, &[raw, country])?;
+            let valid = f.gek(e164, 0);
+            let text = f.var(e164)?;
+            let bad = f.not(valid);
+            f.if_(bad, |f| {
+                let t = f.call(rt.cat, &[pre, raw])?;
+                f.set(text, t);
+                Ok(())
+            })?;
+            let e164_v = f.get(text);
+            let jid = f.call(rt.phone_to_jid, &[e164_v])?;
+            let rendered = f.vark(-1)?;
+            f.if_(valid, |f| {
+                // Seed: campaign and lead (or the position), so a retry renders the same text.
+                let cm = f.andk(cid, 0x7fff_ffff);
+                let a = f.mulk(cm, 40_503);
+                let who = f.var(idx)?;
+                let has_lead = f.gek(lead, 0);
+                f.if_(has_lead, |f| {
+                    f.set(who, lead);
+                    Ok(())
+                })?;
+                let wv = f.get(who);
+                let wm = f.andk(wv, 0x7fff_ffff);
+                let sum = f.add(a, wm);
+                let seed = f.andk(sum, 0x7fff_ffff);
+                let tpl_v = f.get(tpl);
+                let r = f.call(rt.render_tpl, &[tpl_v, vars, seed])?;
+                reject(
+                    f,
+                    &d,
+                    db,
+                    r,
+                    &[
+                        (TPL_DEEP, "template_too_deep"),
+                        (TPL_LONG, "template_too_long"),
+                    ],
+                )?;
+                let badvars = f.eqk(r, TPL_BADVARS);
+                f.if_(badvars, |f| {
+                    rollback(f, &d, db)?;
+                    let c = f.c(ERR_INVALID_REQUEST);
+                    f.call(rt.err, &[c])?;
+                    f.retk(0);
+                    Ok(())
+                })?;
+                f.set(rendered, r);
+                Ok(())
+            })?;
+            let trimmed = f.call(rt.trim, &[raw])?;
+            let v01 = mval(f, valid)?;
+            let rv = f.get(rendered);
+            let args = [
+                Arg::Int(cid),
+                Arg::IntOpt(lead),
+                Arg::Text(raw),
+                Arg::Text(e164_v),
+                Arg::Text(jid),
+                Arg::Int(v01),
+                Arg::TextOpt(rv),
+                Arg::Text(trimmed),
+            ];
+            let n = tx_exec(f, &d, db, &insert, &args)?;
+            let c0 = f.get(count);
+            let c1 = f.add(c0, n);
+            f.set(count, c1);
+            Ok(())
+        })?;
+        tx_exec(f, &d, db, &counters, &[Arg::Int(cid)])?;
+        commit(f, &d, db)?;
+        lit(f, &rt, "{\"ok\":")?;
+        let total = f.get(count);
+        oi64(f, &rt, total)?;
         lit(f, &rt, "}")?;
         Ok(f.c(0))
     })

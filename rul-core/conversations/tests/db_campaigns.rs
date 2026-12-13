@@ -1237,3 +1237,278 @@ fn create_whatsapp_campaign_refuses_what_v3_refuses_and_writes_nothing() -> Res<
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// campaigns.populateWhatsappCampaignRecipients (RS-V4 #176 slice 3).
+// ---------------------------------------------------------------------------------------------
+
+/// Populates campaign `cid` with `recipients` (and the optional campaign-wide `template`).
+fn populate(e: &Env, cid: i64, recipients: &Value, template: Option<&str>) -> Res<Value> {
+    e.call(json!({
+        "op": "campaigns.populateWhatsappCampaignRecipients",
+        "campaign_id": cid,
+        "recipients": recipients,
+        "template": template,
+    }))
+}
+
+/// The rendered text stored for the recipient typed as `raw`.
+fn rendered(e: &Env, cid: i64, raw: &str) -> Res<String> {
+    text_of(
+        e,
+        &format!(
+            "SELECT COALESCE(rendered_text, '<null>') FROM whatsapp_campaign_recipients \
+             WHERE campaign_id = {cid} AND recipient_phone_raw = '{raw}'"
+        ),
+    )
+}
+
+/// v3 `render_template` + `parse_spintax` parity: `[token]` substitution (keys and tokens trimmed
+/// and compared without case), unknown tokens kept, `{a|b|c}` nested to three levels, broken
+/// braces and brackets kept as written.
+#[test]
+fn populate_renders_like_v3() -> Res<()> {
+    let e = env("pop-render")?;
+    let cid = seed_campaign(&e, "P", "draft", "[1]", 0)?;
+    let vars = json!({"Name": "An", " City ": "Hue", "x": "{p|q}"});
+    // (template, every text the renderer may produce)
+    let cases: Vec<(&str, Vec<&str>)> = vec![
+        ("Chào [ name ]!", vec!["Chào An!"]),
+        ("[CITY] [unknown] [name", vec!["Hue [unknown] [name"]),
+        ("[na\nme] [name]", vec!["[na\nme] An"]),
+        ("{Hi|Hello} [name]", vec!["Hi An", "Hello An"]),
+        ("{a|{b|{c|d}}}", vec!["a", "b", "c", "d"]),
+        (
+            "x {1|{2|{3|4}|5}|6} y",
+            vec!["x 1 y", "x 2 y", "x 3 y", "x 4 y", "x 5 y", "x 6 y"],
+        ),
+        ("Hello {world", vec!["Hello {world"]),
+        ("}{", vec!["}{"]),
+        ("{A|{B|C}", vec!["{A|B", "{A|C"]),
+        ("{|}", vec![""]),
+        ("{}", vec![""]),
+        ("[x]", vec!["p", "q"]),
+        ("", vec![""]),
+    ];
+    let mut rows = Vec::new();
+    for (i, (tpl, _)) in cases.iter().enumerate() {
+        rows.push(json!({
+            "lead_id": null,
+            "recipient_phone_raw": format!("09012345{i:02}"),
+            "template": tpl,
+            "lead_vars": vars,
+        }));
+    }
+    let r = populate(&e, cid, &json!(rows), None)?;
+    assert_eq!(ok_of(&r)?, &json!(cases.len()), "{r}");
+    for (i, (tpl, allowed)) in cases.iter().enumerate() {
+        let got = rendered(&e, cid, &format!("09012345{i:02}"))?;
+        assert!(
+            allowed.contains(&got.as_str()),
+            "{tpl:?} -> {got:?}, want one of {allowed:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The same campaign and recipient render the same text: no random source, so a retry (after the
+/// rows are gone) gives the same message.
+#[test]
+fn populate_is_deterministic() -> Res<()> {
+    let e = env("pop-det")?;
+    let cid = seed_campaign(&e, "P", "draft", "[1]", 0)?;
+    let tpl =
+        "{a|b|c|d|e|f|g|h}{a|b|c|d|e|f|g|h}{a|b|c|d|e|f|g|h}{a|b|c|d|e|f|g|h}{a|b|c|d|e|f|g|h}";
+    let rows: Vec<Value> = (0..6)
+        .map(|i| json!({"recipient_phone_raw": format!("09012346{i:02}"), "template": tpl}))
+        .collect();
+    let read = |e: &Env| -> Res<Vec<String>> {
+        (0..6)
+            .map(|i| rendered(e, cid, &format!("09012346{i:02}")))
+            .collect()
+    };
+    populate(&e, cid, &json!(rows), None)?;
+    let first = read(&e)?;
+    e.sql("DELETE FROM whatsapp_campaign_recipients")?;
+    populate(&e, cid, &json!(rows), None)?;
+    assert_eq!(read(&e)?, first);
+    // the choice varies between recipients and between campaigns
+    assert!(
+        first
+            .first()
+            .is_some_and(|head| first.iter().any(|t| t != head)),
+        "{first:?}"
+    );
+    let other = seed_campaign(&e, "Q", "draft", "[1]", 0)?;
+    populate(&e, other, &json!(rows), None)?;
+    let second: Vec<String> = (0..6)
+        .map(|i| rendered(&e, other, &format!("09012346{i:02}")))
+        .collect::<Res<_>>()?;
+    assert_ne!(second, first);
+    Ok(())
+}
+
+/// Phones, suppression, the campaign-wide template, duplicates and the counters.
+#[test]
+fn populate_checks_phones_suppression_and_refreshes_counters() -> Res<()> {
+    let e = env("pop-rows")?;
+    let cid = seed_campaign(&e, "P", "queued", "[1]", 0)?;
+    seed_lead(&e, 7, "0900000007")?;
+    e.sql(
+        "INSERT INTO contact_suppression_list (channel, phone_or_email, reason, source, created_at) VALUES \
+         ('whatsapp', '+84901111111', 'opt_out', 't', '2026-01-01T00:00:00Z'), \
+         ('whatsapp', '+84902222222', 'user_suppressed', 't', '2026-01-01T00:00:00Z'), \
+         ('zalo', '+84903333333', 'other_channel', 't', '2026-01-01T00:00:00Z')",
+    )?;
+    let rows = json!([
+        {"lead_id": 7, "recipient_phone_raw": "0900000007"},
+        {"recipient_phone_raw": "abc"},
+        {"recipient_phone_raw": " 0901111111 ", "template": "own"},
+        {"recipient_phone_raw": "0902222222"},
+        {"recipient_phone_raw": "0903333333", "lead_vars": null},
+        // the same phone again: the unique key ignores it
+        {"recipient_phone_raw": "0900000007"},
+    ]);
+    let r = populate(&e, cid, &json!([]), None)?;
+    assert_eq!(ok_of(&r)?, &json!(0), "{r}");
+    let r = populate(&e, cid, &rows, Some("Xin chào"))?;
+    assert_eq!(ok_of(&r)?, &json!(5), "{r}");
+
+    let q = |sql: &str| text_of(&e, &format!("{sql} AND campaign_id = {cid}"));
+    assert_eq!(
+        q("SELECT status || '/' || COALESCE(skip_reason,'-') || '/' || COALESCE(rendered_text,'-') \
+           FROM whatsapp_campaign_recipients WHERE recipient_phone_raw = '0900000007'")?,
+        "pending/-/Xin chào"
+    );
+    assert_eq!(
+        q(
+            "SELECT status || '/' || skip_reason || '/' || recipient_phone_e164 || '/' || \
+           COALESCE(rendered_text,'-') || '/' || recipient_jid \
+           FROM whatsapp_campaign_recipients WHERE recipient_phone_raw = 'abc'"
+        )?,
+        "skipped/invalid_phone_number/invalid_abc/-/@s.whatsapp.net"
+    );
+    assert_eq!(
+        q(
+            "SELECT status || '/' || skip_reason || '/' || COALESCE(rendered_text,'-') \
+           FROM whatsapp_campaign_recipients WHERE recipient_phone_raw = ' 0901111111 '"
+        )?,
+        "skipped/opt_out_suppressed/-"
+    );
+    assert_eq!(
+        q("SELECT status || '/' || skip_reason \
+           FROM whatsapp_campaign_recipients WHERE recipient_phone_raw = '0902222222'")?,
+        "skipped/user_suppressed"
+    );
+    // another channel's suppression does not count
+    assert_eq!(
+        q("SELECT status FROM whatsapp_campaign_recipients WHERE recipient_phone_raw = '0903333333'")?,
+        "pending"
+    );
+    let c = e.call(json!({"op":"campaigns.whatsappCampaign","id":cid}))?;
+    let c = ok_of(&c)?;
+    assert_eq!(c["total_recipients"], json!(5));
+    assert_eq!(c["skipped_count"], json!(3));
+    // pending recipients remain, so a queued campaign stays queued
+    assert_eq!(c["status"], json!("queued"));
+    assert_eq!(c["completed_at"], Value::Null);
+    Ok(())
+}
+
+/// A running campaign whose last active recipient is skipped completes, as in v3.
+#[test]
+fn populate_completes_a_running_campaign_without_active_recipients() -> Res<()> {
+    let e = env("pop-done")?;
+    let cid = seed_campaign(&e, "P", "running", "[1]", 0)?;
+    seed_recipient(&e, cid, "84900000001", "sent")?;
+    e.sql(&format!(
+        "UPDATE whatsapp_outreach_campaigns SET total_recipients = 1 WHERE id = {cid}"
+    ))?;
+    let r = populate(&e, cid, &json!([{"recipient_phone_raw": "abc"}]), None)?;
+    assert_eq!(ok_of(&r)?, &json!(1), "{r}");
+    let c = e.call(json!({"op":"campaigns.whatsappCampaign","id":cid}))?;
+    let c = ok_of(&c)?;
+    assert_eq!(c["status"], json!("completed"));
+    assert_eq!(c["total_recipients"], json!(2));
+    assert_eq!(c["sent_count"], json!(1));
+    assert_eq!(c["skipped_count"], json!(1));
+    assert!(c["completed_at"].is_string(), "{c}");
+    Ok(())
+}
+
+/// Depth and length limits answer a coded error, and nothing of the request is written.
+#[test]
+fn populate_limits_are_coded_errors_and_roll_back() -> Res<()> {
+    let e = env("pop-limits")?;
+    let cid = seed_campaign(&e, "P", "draft", "[1]", 0)?;
+    let ok_row = json!({"recipient_phone_raw": "0901234500", "template": "ok"});
+    let big = "x".repeat(8193);
+    let fat = "y".repeat(5000);
+    let cases = [
+        ("{{{{{{{{{a}}}}}}}}}", json!(null), "template_too_deep"),
+        (
+            "[a]",
+            json!({"a": "{{{{{{{{{x}}}}}}}}}"}),
+            "template_too_deep",
+        ),
+        (big.as_str(), json!(null), "template_too_long"),
+        ("[a][a]", json!({"a": fat}), "template_too_long"),
+    ];
+    for (tpl, vars, want) in cases {
+        let rows = json!([ok_row, {"recipient_phone_raw": "0901234501", "template": tpl, "lead_vars": vars}]);
+        let r = populate(&e, cid, &rows, None)?;
+        assert_eq!(err_of(&r), want, "{tpl:.20}");
+        assert_eq!(
+            e.scalar("SELECT COUNT(*) FROM whatsapp_campaign_recipients")?,
+            0,
+            "{want}"
+        );
+    }
+    // eight levels still render
+    let r = populate(
+        &e,
+        cid,
+        &json!([{"recipient_phone_raw": "0901234502", "template": "{{{{{{{{a}}}}}}}}"}]),
+        None,
+    )?;
+    assert_eq!(ok_of(&r)?, &json!(1), "{r}");
+    assert_eq!(rendered(&e, cid, "0901234502")?, "a");
+    Ok(())
+}
+
+/// A wrong-typed request is a `-100` before any write.
+#[test]
+fn populate_rejects_wrong_types() -> Res<()> {
+    let e = env("pop-types")?;
+    let cid = seed_campaign(&e, "P", "draft", "[1]", 0)?;
+    let good = json!({"recipient_phone_raw": "0901234500"});
+    let op = "campaigns.populateWhatsappCampaignRecipients";
+    let cases = [
+        json!({"op":op,"recipients":[good]}),
+        json!({"op":op,"campaign_id":cid}),
+        json!({"op":op,"campaign_id":cid,"recipients":"x"}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good, 5]}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good, {"lead_id":1}]}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good, {"recipient_phone_raw":1}]}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good, {"recipient_phone_raw":"0901234501","template":3}]}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good, {"recipient_phone_raw":"0901234501","lead_vars":[]}]}),
+        // a non-string variable is found while rendering: rolled back
+        json!({"op":op,"campaign_id":cid,"recipients":[good, {"recipient_phone_raw":"0901234501","lead_vars":{"a":1}}]}),
+        json!({"op":op,"campaign_id":cid,"recipients":[good],"template":5}),
+    ];
+    for req in cases {
+        assert!(
+            matches!(
+                e.raw(req.clone())?,
+                Call::Status(-100) | Call::AppError(-100)
+            ),
+            "{req}"
+        );
+        assert_eq!(
+            e.scalar("SELECT COUNT(*) FROM whatsapp_campaign_recipients")?,
+            0,
+            "{req}"
+        );
+    }
+    Ok(())
+}
