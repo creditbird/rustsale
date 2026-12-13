@@ -332,6 +332,10 @@ struct Seed {
     category: i64,
     deal: i64,
     template: i64,
+    folder: i64,
+    msg_template: i64,
+    email_template: i64,
+    smtp_server: i64,
 }
 
 fn zalo_text(provider_message_id: &str) -> Value {
@@ -395,6 +399,29 @@ fn seed(e: &Env) -> Res<Seed> {
         "/ok/id",
         "createQuickTemplate",
     )?;
+    let folder = ok_i64(
+        &e.call(json!({"op":"templates.createFolder","name":"Sales","color":"#112233"}))?,
+        "/ok",
+        "createFolder",
+    )?;
+    let msg_template = ok_i64(
+        &e.call(json!({"op":"templates.createTemplate","folder_id":folder,
+                        "name":"Greeting","channel":"zalo","content":"Hello"}))?,
+        "/ok",
+        "createTemplate",
+    )?;
+    let email_template = ok_i64(
+        &e.call(json!({"op":"templates.createEmailTemplate",
+                        "name":"Welcome","subject":"Hi","content":"Body"}))?,
+        "/ok",
+        "createEmailTemplate",
+    )?;
+    let smtp_server = ok_i64(
+        &e.call(json!({"op":"templates.saveSmtpServer","name":"Main SMTP",
+                        "host":"smtp.example.com","port":587,"from_email":"a@b.vn"}))?,
+        "/ok",
+        "saveSmtpServer",
+    )?;
     Ok(Seed {
         a,
         b,
@@ -404,6 +431,10 @@ fn seed(e: &Env) -> Res<Seed> {
         category,
         deal,
         template,
+        folder,
+        msg_template,
+        email_template,
+        smtp_server,
     })
 }
 
@@ -482,6 +513,33 @@ fn case(op: &str, s: &Seed) -> Option<(Vec<Value>, Value)> {
             }
             m
         }),
+        "templates.createTemplate" => (
+            vec![],
+            json!({"folder_id":s.folder,"name":"Follow-up","channel":"zalo","content":"Ping"}),
+        ),
+        "templates.updateTemplate" => (
+            vec![],
+            json!({"id":s.msg_template,"folder_id":s.folder,"name":"Greeting 2",
+                   "channel":"email","subject":"Subj","content":"Hello 2"}),
+        ),
+        "templates.deleteTemplate" => (vec![], json!({"id":s.msg_template})),
+        "templates.incrementUsage" => (vec![], json!({"id":s.msg_template})),
+        "templates.createFolder" => (vec![], json!({"name":"VIP Folder","color":"#ff0000"})),
+        "templates.deleteFolder" => (vec![], json!({"id":s.folder})),
+        "templates.createEmailTemplate" => (
+            vec![],
+            json!({"name":"Follow-up","subject":"Check in","content":"Hi again"}),
+        ),
+        "templates.updateEmailTemplate" => (
+            vec![],
+            json!({"id":s.email_template,"name":"Welcome 2","subject":"Hi 2","content":"Body 2"}),
+        ),
+        "templates.deleteEmailTemplate" => (vec![], json!({"id":s.email_template})),
+        "templates.saveSmtpServer" => (
+            vec![],
+            json!({"name":"Backup SMTP","host":"smtp2.example.com","port":465,"from_email":"b@b.vn"}),
+        ),
+        "templates.deleteSmtpServer" => (vec![], json!({"id":s.smtp_server})),
         _ => return None,
     };
     let mut req = args;

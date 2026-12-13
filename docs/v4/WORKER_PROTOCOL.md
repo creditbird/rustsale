@@ -310,8 +310,11 @@ first reply back.
 `app/worker/pool.ts` (the Rust test `db_idem.rs` checks that both lists are equal and that no
 keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
 `deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
-`conv.apply`, and the quick-template writes (`conversationActions.createQuickTemplate`,
-`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`). Other ops ignore the
+`conv.apply`, the quick-template writes (`conversationActions.createQuickTemplate`,
+`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), and the W4 `templates.*`
+writes (`createTemplate`, `updateTemplate`, `deleteTemplate`, `incrementUsage`, `createFolder`,
+`deleteFolder`, `createEmailTemplate`, `updateEmailTemplate`, `deleteEmailTemplate`,
+`saveSmtpServer`, `deleteSmtpServer`). Other ops ignore the
 member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
 list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
 

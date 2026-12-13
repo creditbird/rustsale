@@ -51,6 +51,17 @@ pub const KEYED_OPS: &[&str] = &[
     "conversationActions.markQuickTemplateUsed",
     "conversations.markRead",
     "conv.apply",
+    "templates.createTemplate",
+    "templates.updateTemplate",
+    "templates.deleteTemplate",
+    "templates.incrementUsage",
+    "templates.createFolder",
+    "templates.deleteFolder",
+    "templates.createEmailTemplate",
+    "templates.updateEmailTemplate",
+    "templates.deleteEmailTemplate",
+    "templates.saveSmtpServer",
+    "templates.deleteSmtpServer",
 ];
 
 /// The args member that carries the key.
