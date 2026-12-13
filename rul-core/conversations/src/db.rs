@@ -2542,6 +2542,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #174 (W3-rul), slice 2: groupMembers, whatsappAccounts, zalo.accounts -------------
     let mut network_ops = network::define(m, d)?;
     ops.append(&mut network_ops);
+    // ---- RS-V4 #181 (W7-rul), slice 1: scraper jobs and the administrative catalog --------------
+    let mut scraper_ops = scraper::define(m, d)?;
+    ops.append(&mut scraper_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2563,6 +2566,7 @@ mod inbox;
 mod inbox_page;
 mod network;
 mod quick;
+mod scraper;
 mod templates;
 mod timeline;
 mod tx;

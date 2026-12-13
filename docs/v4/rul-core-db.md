@@ -505,3 +505,31 @@ Differences from v3 (accepted, tested where noted):
 2. Members that tie on role and name are ordered by external id; the categories of a lead are ordered by category
    id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
 3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
+
+## 15. Scraper jobs and administrative catalog (issue #181, W7-rul, slice 1)
+
+Slice 1 of the 10 ops in `docs/v4/w7-tsx-scraper.md` (PR #302). Records keep the v3 snake_case names and
+error text (`google_maps_jobs::repository`, `administrative_catalog::repository`). **The TSX probes are
+all-or-nothing per group, so this slice must not reach `v4/main` before the rest of its two groups
+(`googleMaps.resultsPage`; `googleMapsMore.planGrid`, `presetProvinces`, `countries`) do.**
+
+**Two database files.** `google_maps_scrape_*` lives in `rustsale.db`; `administrative_catalog_*` lives in
+`administrative-catalog/catalog.db` (as in v3). The ops do not `ATTACH`: the caller opens each file with
+`db.open` and passes the matching handle as `h` (`googleMaps.*` the `rustsale.db` handle,
+`googleMapsMore.*` the `catalog.db` handle). `workerWire.ts` needs a second `DbRef` for the catalog.
+
+| Op | Request (besides `h`) | `ok` |
+|---|---|---|
+| `googleMaps.listJobs` (read) | `limit?`, `offset?` | `[ScrapeJob]`, `created_at` desc then id desc; no `limit`, or `0`, answers every row |
+| `googleMaps.getJob` (read) | `job_id` | `ScrapeJob` (`bbox` the stored array, `headless` and `coverage_truncated` booleans); missing: `scrape job <id> was not found` |
+| `googleMaps.deleteJob` (effect) | `job_id` | `true`; one `BEGIN IMMEDIATE` transaction; missing: `scrape job <id> was not found`; status not in `partial, completed, failed, cancelled`: `only terminal jobs can be deleted` |
+| `googleMapsMore.countryStatus` (read) | `country_code` | `AdministrativeCountryStatus`; no row is `state:"not_loaded"`; bad code: `country code must be a two-letter ISO code` |
+| `googleMapsMore.areas` (read) | `country_code`, `parent_id?`, `limit?`, `offset?` | `[AdministrativeAreaSummary]` children of `parent_id` (the roots when absent), v3 order; `limit` absent or `0` is 500, above 500: `administrative catalog result limit must be between 1 and 500` |
+| `googleMapsMore.searchAreas` (read) | `country_code`, `query`, `limit?`, `offset?` | `[AdministrativeAreaSummary]`; empty query `[]`; over 200 characters: `administrative catalog query exceeds 200 characters` |
+
+Differences from v3: `lower()` of SQLite folds ASCII only, v3 folds all Unicode, so a query with an upper-case
+non-ASCII letter can miss until it is lower-cased by the caller; the terminal status list follows v3
+(`partial`), not the `partial_completed` wording of the TSX doc.
+
+Not in this slice (still open on #181): `googleMaps.resultsPage`, `googleMapsMore.planGrid`,
+`googleMapsMore.presetProvinces`, `googleMapsMore.countries`.
