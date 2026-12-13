@@ -88,7 +88,7 @@ access without effect access:
 does not accept it from a request. A new op must add its row here with a group in the same PR; review
 rejects an op without one. The worker pool's read/write lane (`READ_OPS` in `app/worker/pool.ts`, #166)
 must list exactly the `read` ops of this table (the pool handles `db.open` and `db.close` itself), and nothing else.
-`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest) and the conversation reads of #172, and
+`READ_OPS` lists the `read` crm ops of #170 (`leadsMore.list` and the rest), the conversation reads of #172 and `spool.pending` (#261), and
 `Pool.test.ts` pins both lists (reads on a reader, effects on the writer).
 
 | `op` | `group` | Routed to | `args` | `ok` |
@@ -102,7 +102,7 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | crm writes: `leads.create`, `leads.update`, `leads.updateStatus`, `leads.add`, `leadsMore.update`, `leadsMore.delete`, `leadsMore.addActivity`, `deals.create`, `deals.updateStage`, `deals.delete`, `categories.create`, `categories.delete`, `categories.addLeads`, `categories.removeLeads` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §1 | as in `rul-core-db.md` |
 | `leads.listAll` | `read` | `crm` entry | as in `rul-core-db.md` | as in `rul-core-db.md` |
 | conversation reads (#172): `conversationActions.pinnedMessages`, `conversations.directChatAccounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
-| message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page over the 1 MB reply cap is `-102` (#261) |
+| message timelines (#172): `conversations.timeline`, `conversationActions.identityTimeline`, `conversationActions.contactTimeline` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §11 | as in `rul-core-db.md` §11; a page stops at `PAGE_BYTE_BUDGET` (700,000 bytes of items) with a `nextCursor`; only one message over the 1 MB reply cap on its own is `-102` (#261) |
 | inbox rows (#173, #221 B2): `conversations.inboxPage`, `conversations.inboxTop` | `read` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §12 | as in `rul-core-db.md` §12; a reply over the 1 MB cap is `-102` (host halves `inboxPage` slices or falls back from `inboxTop`) |
 | group members and managed accounts (#174): `conversationNetwork.groupMembers`, `conversationNetwork.whatsappAccounts`, `zalo.accounts` | `read` | `crm` entry (`rustsale_crm_exec` body) | `{h, conversationId}` for `groupMembers`, `{h}` for the other two (`rul-core-db.md` §14) | `[GroupMemberDetail]` (snake_case keys), `[{id, provider_account_key, display_name, phone_number}]`, `[ManagedZaloAccount]` (camelCase keys) |
 | conversation writes (#172): `conversationActions.linkIdentity`, `conversationActions.unlinkIdentity`, `conversationActions.unlinkLead`, `conversationActions.relinkLead`, `conversationActions.pinMessage`, `conversationActions.unpinMessage` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §9 | as in `rul-core-db.md` §9 |
@@ -110,7 +110,9 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
-| other conversation writes: `conversationActions.deleteConversation`, `conversations.markRead`, `conv.apply` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` | as in `rul-core-db.md` |
+| mark read, delete, and apply (#172): `conversations.markRead`, `conversationActions.deleteConversation`, `conv.apply` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` §10 | as in `rul-core-db.md` §10 |
+| spool queue (#261): `spool.pending` | `read` | `crm` entry (`rustsale_crm_exec` body) | `{limit?}` (`rul-core-db.md` §10) | `{paths, shared, total}` |
+| spool queue (#261): `spool.done` | `effect` | `crm` entry (`rustsale_crm_exec` body) | `{paths}` (at most 200) | `{removed}` |
 
 Notes on the table:
 

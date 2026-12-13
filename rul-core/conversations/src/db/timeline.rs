@@ -104,12 +104,18 @@ const MENTIONS: &str = "json((SELECT json_group_array(json(x)) FROM (SELECT json
 ) AS x FROM message_mentions mm LEFT JOIN channel_identities mci ON mci.id = mm.identity_id \
  WHERE mm.message_id = r.id ORDER BY mm.start_utf16, mm.length_utf16)))";
 
-/// One page: `filter` selects the messages (`?1` is the subject id; `?2` / `?3` the cursor,
-/// `?4` the limit), `snapshot` is the `snapshotSequence` expression.
-fn sql_page(filter: &str, snapshot: &str) -> String {
-    let att = attachments();
+/// Bytes of message JSON one page may carry. A worker reply is capped at 1 MB (`WORKER_PROTOCOL.md`)
+/// and a message has no size limit (e-mail bodies, `content_json`), so 100 large messages would not
+/// fit: the page stops once the items reach this budget (the newest row is always kept) and
+/// `nextCursor` points at the oldest row it kept, so the next page carries on from there. The rest of
+/// the 1 MB is left for the reply envelope and JSON escaping. One message larger than the cap on its
+/// own is still `-102` (#261).
+pub const PAGE_BYTE_BUDGET: i64 = 700_000;
+
+/// The columns of a page row, read from `m` (messages), `cc`, `ca` and `ci` (sender identity).
+fn row_columns() -> String {
     format!(
-        "WITH r AS MATERIALIZED (SELECT m.id AS id, m.conversation_id AS conv, cc.channel_account_id AS acc, \
+        "m.id AS id, m.conversation_id AS conv, cc.channel_account_id AS acc, \
  ca.channel AS channel, ca.display_name AS acc_name, m.sender_identity_id AS sid, {SENDER_NAME} AS sname, \
  m.direction AS dir, m.content_type AS ctype, m.text_content AS body, m.content_json AS cjson, {OCC} AS occ, \
  m.status AS status, m.removed_at AS removed, m.error_message AS emsg, m.reply_to_message_id AS reply_to, \
@@ -117,9 +123,56 @@ fn sql_page(filter: &str, snapshot: &str) -> String {
  FROM messages m \
  JOIN channel_conversations cc ON cc.id = m.conversation_id \
  JOIN channel_accounts ca ON ca.id = cc.channel_account_id \
- LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id \
- WHERE {filter} AND (?2 IS NULL OR {OCC} < ?2 OR ({OCC} = ?2 AND m.id < ?3)) \
- ORDER BY occ DESC, m.id DESC LIMIT {LIM}), \
+ LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id"
+    )
+}
+
+/// The keyset condition of the `before` cursor (`?2` / `?3`) on the messages alias `a`.
+fn before(a: &str) -> String {
+    let occ = format!("COALESCE({a}.provider_timestamp, {a}.ingested_at)");
+    format!("(?2 IS NULL OR {occ} < ?2 OR ({occ} = ?2 AND {a}.id < ?3))")
+}
+
+/// Which messages a page reads.
+enum Source<'a> {
+    /// One conversation (`?1`): `idx_messages_conv_occurred` walks it newest first.
+    Conversation,
+    /// The conversations a condition on `cc` / `ca` selects (`?1` is the identity or the lead).
+    ///
+    /// Read in three steps (#261): `c`, the conversations; `k`, for each of them its newest `limit`
+    /// message ids after the cursor (`idx_messages_conv_occurred`, covering, so at most `limit` index
+    /// entries per conversation), then the newest `limit` of those; `r`, the full rows of `k` only.
+    /// The global newest `limit` are always among the per-conversation newest `limit`, so the page is
+    /// the one a filter over all messages gives. The single-statement filter it replaces made SQLite
+    /// walk every message of the database (or of every conversation) and test the condition per row:
+    /// 200-325 ms p99 on 2,000 conversations / 200k messages (QA of #172).
+    Conversations(&'a str),
+}
+
+/// One page of `source` (`?2` / `?3` the cursor, `?4` the limit); `snapshot` is the
+/// `snapshotSequence` expression.
+fn sql_page(source: &Source<'_>, snapshot: &str) -> String {
+    let att = attachments();
+    let cols = row_columns();
+    let rows = match source {
+        Source::Conversation => format!(
+            "r AS MATERIALIZED (SELECT {cols} WHERE m.conversation_id = ?1 AND {} \
+ ORDER BY occ DESC, m.id DESC LIMIT {LIM})",
+            before("m")
+        ),
+        Source::Conversations(cond) => format!(
+            "c AS MATERIALIZED (SELECT cc.id AS cid FROM channel_conversations cc \
+ JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE {cond}), \
+k AS MATERIALIZED (SELECT m3.id AS id FROM c CROSS JOIN messages m3 WHERE m3.id IN (\
+SELECT m2.id FROM messages m2 WHERE m2.conversation_id = c.cid AND {} \
+ ORDER BY COALESCE(m2.provider_timestamp, m2.ingested_at) DESC, m2.id DESC LIMIT {LIM}) \
+ ORDER BY COALESCE(m3.provider_timestamp, m3.ingested_at) DESC, m3.id DESC LIMIT {LIM}), \
+r AS MATERIALIZED (SELECT {cols} WHERE m.id IN (SELECT id FROM k) ORDER BY occ DESC, m.id DESC)",
+            before("m2")
+        ),
+    };
+    format!(
+        "WITH {rows}, \
 p AS (SELECT r.id AS id, r.occ AS occ, ({READABLE}) AS ok, json_object(\
 'id', r.id, 'conversationId', r.conv, 'channelAccountId', r.acc, 'channel', r.channel, \
 'accountDisplayName', r.acc_name, 'senderIdentityId', r.sid, 'senderExternalId', r.sext, \
@@ -129,27 +182,33 @@ p AS (SELECT r.id AS id, r.occ AS occ, ({READABLE}) AS ok, json_object(\
 'textContent', r.body, 'content', json(CASE WHEN json_valid(r.cjson) THEN r.cjson ELSE '{{}}' END), \
 'occurredAt', r.occ, 'status', r.status, 'removedAt', r.removed, 'errorMessage', r.emsg, \
 'replyToMessageId', r.reply_to, 'attachments', {att}, 'replyTarget', {REPLY_TARGET}, \
-'batchIndex', r.bidx, 'sendBatch', {SEND_BATCH}, 'mentions', {MENTIONS}) AS msg FROM r) \
+'batchIndex', r.bidx, 'sendBatch', {SEND_BATCH}, 'mentions', {MENTIONS}) AS msg FROM r), \
+q AS MATERIALIZED (SELECT id, occ, ok, msg, row_number() OVER w AS rn, \
+ sum(CASE WHEN ok THEN length(CAST(msg AS BLOB)) + 1 ELSE 0 END) OVER w AS bytes FROM p \
+ WINDOW w AS (ORDER BY occ DESC, id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)), \
+b AS (SELECT id, occ, ok, msg FROM q WHERE rn = 1 OR bytes <= {PAGE_BYTE_BUDGET}) \
 SELECT json_object(\
-'items', json((SELECT json_group_array(json(msg)) FROM (SELECT msg FROM p WHERE ok ORDER BY occ, id))), \
-'nextCursor', json(CASE WHEN (SELECT count(*) FROM r) = {LIM} THEN \
- (SELECT json_object('occurredAt', occ, 'messageId', id) FROM r ORDER BY occ, id LIMIT 1) END), \
+'items', json((SELECT json_group_array(json(msg)) FROM (SELECT msg FROM b WHERE ok ORDER BY occ, id))), \
+'nextCursor', json(CASE WHEN (SELECT count(*) FROM r) = {LIM} OR (SELECT count(*) FROM b) < (SELECT count(*) FROM r) THEN \
+ (SELECT json_object('occurredAt', occ, 'messageId', id) FROM b ORDER BY occ, id LIMIT 1) END), \
 'snapshotSequence', {snapshot})"
     )
 }
 
 /// v3 `get_conversation_timeline`.
 fn sql_conversation() -> String {
-    sql_page("m.conversation_id = ?1", SNAPSHOT)
+    sql_page(&Source::Conversation, SNAPSHOT)
 }
 
 /// v3 `get_contact_timeline`: `?5..?8` flag the requested channels (see [`CHANNELS`]); no
 /// channel at all is the empty page with `snapshotSequence` `0`.
 fn sql_contact() -> String {
     sql_page(
-        "EXISTS (SELECT 1 FROM conversation_participants cp JOIN channel_identities participant ON participant.id = cp.identity_id WHERE cp.conversation_id = cc.id AND participant.lead_id = ?1) \
+        &Source::Conversations(
+            "cc.id IN (SELECT cp.conversation_id FROM conversation_participants cp JOIN channel_identities participant ON participant.id = cp.identity_id WHERE participant.lead_id = ?1) \
  AND cc.kind IN ('direct', 'email_thread') \
  AND ca.channel IN (CASE WHEN ?5 THEN 'zalo' END, CASE WHEN ?6 THEN 'whatsapp' END, CASE WHEN ?7 THEN 'messenger' END, CASE WHEN ?8 THEN 'email' END)",
+        ),
         &format!("CASE WHEN ?5 + ?6 + ?7 + ?8 = 0 THEN 0 ELSE {SNAPSHOT} END"),
     )
 }
@@ -157,10 +216,23 @@ fn sql_contact() -> String {
 /// v3 `get_identity_timeline`.
 fn sql_identity() -> String {
     sql_page(
-        "EXISTS (SELECT 1 FROM conversation_participants cp WHERE cp.conversation_id = cc.id AND cp.identity_id = ?1) \
+        &Source::Conversations(
+            "cc.id IN (SELECT cp.conversation_id FROM conversation_participants cp WHERE cp.identity_id = ?1) \
  AND cc.kind IN ('direct', 'email_thread')",
+        ),
         SNAPSHOT,
     )
+}
+
+/// The statement of a timeline op (`conversations.timeline`, `conversationActions.identityTimeline`,
+/// `conversationActions.contactTimeline`), for a test to ask SQLite for its plan; `None` otherwise.
+pub fn timeline_sql(op: &str) -> Option<String> {
+    match op {
+        "conversations.timeline" => Some(sql_conversation()),
+        "conversationActions.identityTimeline" => Some(sql_identity()),
+        "conversationActions.contactTimeline" => Some(sql_contact()),
+        _ => None,
+    }
 }
 
 /// Optional `before` cursor `{occurredAt, messageId}` (absent or `null`: `(-1, -1)`); anything

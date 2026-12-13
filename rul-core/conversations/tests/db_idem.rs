@@ -628,8 +628,11 @@ fn every_keyed_op_replays_once() -> Res<()> {
     Ok(())
 }
 
-/// Writes that are `effect` but deliberately not keyed, each with the reason. Empty today.
-const NOT_KEYED: &[(&str, &str)] = &[];
+/// Writes that are `effect` but deliberately not keyed, each with the reason.
+const NOT_KEYED: &[(&str, &str)] = &[(
+    "spool.done",
+    "each delete is an auto-commit no-op on replay (#261)",
+)];
 
 /// The op names of the `effect` rows of WORKER_PROTOCOL.md §3 (rows whose group is exactly `effect`).
 fn effect_ops_in_protocol() -> Res<Vec<String>> {

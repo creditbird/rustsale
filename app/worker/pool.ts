@@ -86,6 +86,8 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationNetwork.groupMembers",
   "conversationNetwork.whatsappAccounts",
   "zalo.accounts",
+  // The spool queue of #261 (rul-core-db.md §10); `spool.done` deletes rows, so it is a write.
+  "spool.pending",
 ]);
 
 /**
