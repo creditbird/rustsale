@@ -1,7 +1,8 @@
 // Headless: the Tổng quan tab against the real native module on the shared demo folder.
 // The numbers are computed from the core here, never assumed (other screens add leads and deals).
-import { expect, open, test } from "nsh/test";
-import { Deals, Host, LeadsMore, Settings } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Deals, LeadsMore, Settings } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import { displayMoney } from "./stores/dashboard";
 
 const dir = `/tmp/rustsale-v3-ui-l5a-dashboard-${Date.now()}`;
@@ -26,8 +27,8 @@ interface LeadRow {
 }
 
 async function openDashboard() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-dashboard");
   await app.waitFor("id:dash-kpi-revenue");
@@ -96,7 +97,7 @@ test("refresh picks up a deal created elsewhere", async () => {
 
 test("the caption counts every open deal, not just the five listed", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const lead = ((await LeadsMore.list()) as LeadRow[])[0];
   for (let i = 0; i < 7; i += 1) {
     await Deals.create({ leadId: lead.id, title: `Mở ${stamp} ${i}`, value: 1000 + i, stage: "Proposal", currency: "VND" });

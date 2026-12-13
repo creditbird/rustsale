@@ -1,17 +1,17 @@
 // Headless UI-45 tests: sidebar update badge, UpdateModal download/install/relaunch flow,
 // Settings updater card sync, and pure byte/progress helpers.
 // All updater operations are stubbed via `options.modules["nsh/updater"]` — no real network/binary writes.
-import { expect, open, test } from "nsh/test";
-import { Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
 import { computeUpdateProgress, formatBytes } from "./stores/updaterFormat";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-update-${Date.now()}`;
 
 async function openWithUpdater(
   updaterModule: Record<string, {} | null | ((...args: any[]) => unknown)>,
 ) {
-  await Host.start(dir);
-  return open("./App.tsx", {
+  await startTestCore(dir);
+  return openTestApp({
     width: 1280,
     height: 800,
     clock: {},

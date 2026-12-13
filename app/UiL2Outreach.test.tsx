@@ -1,14 +1,15 @@
 // Headless: the Zalo Outreach screen against the real native module.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Campaigns, Host, Leads } from "rustsale/native";
+import { Campaigns, Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l2-outreach-${Date.now()}`;
 
 async function openOutreach() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-outreach");
   await app.waitFor("id:zalo-search");
@@ -18,7 +19,7 @@ const has = (app: Awaited<ReturnType<typeof openOutreach>>, s: string) => app.te
 
 test("the lead list filters and pages in the core", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   for (let index = 0; index < 55; index += 1) {
     await Leads.add({ name: `Lead L2A ${stamp} ${index}`, phone: "0901234567", status: "New" });
   }
@@ -34,7 +35,7 @@ test("the lead list filters and pages in the core", async () => {
 
 test("selecting every match then excluding leads changes the count", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const ids: number[] = [];
   for (let index = 0; index < 3; index += 1) {
     const id = (await Leads.add({
@@ -63,7 +64,7 @@ test("selecting every match then excluding leads changes the count", async () =>
 
 test("running without a Zalo account shows the error and sends nothing", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const templateId = (await Campaigns.createOutreachTemplate(
     `Mẫu L2 ${stamp}`,
     `Nội dung ${stamp}`,
@@ -83,8 +84,8 @@ test("running without a Zalo account shows the error and sends nothing", async (
 });
 
 test("a campaign's progress outlives the screen and a failed run frees the button", async () => {
-  await Host.start(dir);
-  const app = await open("./harness/EventApp.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp({ entry: "./harness/EventApp.tsx" });
   await app.setViewport(1280, 800);
   await app.press("id:nav-outreach");
   await app.waitFor("id:zalo-search");

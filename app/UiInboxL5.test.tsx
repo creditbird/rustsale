@@ -1,5 +1,7 @@
-import { expect, open, test } from "nsh/test";
-import { ConversationNetwork, Conversations, Demo, Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { ConversationNetwork, Conversations } from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore } from "./test/testCore";
 import { inboxQuery, isFiltered, parseDirectChat, accountLabel } from "./stores/inboxFilter";
 import type { DirectChatAccount } from "./stores/inboxFilter";
 
@@ -8,10 +10,10 @@ const dir = `/tmp/rustsale-v3-ui-inbox-l5-${Date.now()}`;
 
 async function openInbox() {
   await Demo.prepare(dir);
-  await Host.start(dir);
+  await startTestCore(dir);
   seeded ??= Demo.seed();
   await seeded;
-  const app = await open("./App.tsx");
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
   await app.waitFor("id:inbox-list");
