@@ -4,7 +4,7 @@ import { crmHandlers } from "./stores/crmWorker";
 import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
 import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
 import { SCRAPER_ENGINE_FALLBACK, SCRAPER_NATIVE_FALLBACK } from "./stores/scraperWorker";
-import { SETTINGS_NATIVE_FALLBACK } from "./stores/settingsWorker";
+import { SETTINGS_AUTOSTART_KEYS, SETTINGS_NATIVE_FALLBACK, SETTINGS_SHELL_KEYS } from "./stores/settingsWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   AI_KEYS,
@@ -82,10 +82,12 @@ const W2_ALL = [
   ...CAMPAIGN_KEYS,
   ...SETTINGS_KEYS,
   ...AI_KEYS,
+  ...SETTINGS_SHELL_KEYS,
   ...FACEBOOK_KEYS,
   ...SCRAPER_JOB_KEYS,
   ...NETWORK_KEYS,
   ...SCRAPER_CATALOG_KEYS,
+  ...SETTINGS_AUTOSTART_KEYS,
   ...ENGINE_BRIDGE_KEYS,
 ];
 
@@ -291,10 +293,12 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...CAMPAIGN_KEYS,
     ...SETTINGS_KEYS,
     ...AI_KEYS,
+    ...SETTINGS_SHELL_KEYS,
     ...FACEBOOK_KEYS,
     ...SCRAPER_JOB_KEYS,
     ...NETWORK_KEYS,
     ...SCRAPER_CATALOG_KEYS,
+    ...SETTINGS_AUTOSTART_KEYS,
     ...ENGINE_BRIDGE_KEYS,
   ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
@@ -513,15 +517,15 @@ test("a W5 probe error other than -104 (such as database locked) also keeps that
   expect(wired.notes.join(" ")).toContain("AI approval left on the native core: ai.proposals: APP_ERROR database is locked");
 });
 
-test("with W5 ops present Settings (currency/language) and Ai route to the worker, while notifications/tray/autostart and pendingProposals stay native", async () => {
+test("with W5 ops present Settings (currency/language, shell) and Ai route to the worker, autostart is always on, and only pendingProposals stays native", async () => {
   await fresh();
   const { core } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  for (const key of [...SETTINGS_KEYS, ...AI_KEYS]) {
+  for (const key of [...SETTINGS_KEYS, ...SETTINGS_SHELL_KEYS, ...SETTINGS_AUTOSTART_KEYS, ...AI_KEYS]) {
     expect(wired.keys).toContain(key);
     expect(backendFor(key)).toBe("rul");
   }
-  for (const key of [...SETTINGS_NATIVE_FALLBACK, ...AI_NATIVE_FALLBACK]) {
+  for (const key of AI_NATIVE_FALLBACK) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
   }
@@ -720,4 +724,20 @@ test("W7 routes jobs to rustsale.db (h:7), catalog queries to catalog.db (h:11),
     { op: "conversationNetwork.importGroupMembers", args: { conversation_id: 5, members: [], category_ids: [], group_title: "G" } },
     { op: "zalo.verifySession", args: { imei: "imei-7" } },
   ]);
+});
+
+test("a binary without the #303 shell ops keeps the 5 notification/tray commands native, while currency, language and autostart stay on the worker", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "settings.tray") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of SETTINGS_NATIVE_FALLBACK) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...SETTINGS_KEYS, ...SETTINGS_AUTOSTART_KEYS]) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Settings shell left on the native core");
+  expect(calls.some((c) => c.op === "settings.tray")).toBe(true);
 });

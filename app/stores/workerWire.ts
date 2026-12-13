@@ -19,7 +19,13 @@ import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS, scraperHandlers } from "./scraperWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { NETWORK_KEYS, networkHandlers } from "./networkWorker";
-import { SETTINGS_KEYS, settingsHandlers } from "./settingsWorker";
+import {
+  SETTINGS_AUTOSTART_KEYS,
+  SETTINGS_KEYS,
+  SETTINGS_SHELL_KEYS,
+  settingsHandlers,
+  settingsShellHandlers,
+} from "./settingsWorker";
 import { AI_KEYS, aiHandlers } from "./aiWorker";
 import { WorkerError } from "../worker/errors";
 import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core";
@@ -88,8 +94,8 @@ export { CAMPAIGN_KEYS };
 /** Answered by the group members and managed accounts ops of W3-rul slice 2 (#174); its own group (`networkWorker.ts`), probed by all three reads (none changes anything). */
 export { NETWORK_KEYS };
 
-/** Answered by the `settings.*` ops of W5 (#179): currency and language (notifications/tray stay native). Probed by `settings.currency`. */
-export { SETTINGS_KEYS };
+/** Answered by the `settings.*` ops of W5 (#179): currency and language, probed by `settings.currency`. #184 adds the shell group (notifications/tray, probed by `settings.tray`) and the always-on autostart pair. */
+export { SETTINGS_AUTOSTART_KEYS, SETTINGS_KEYS, SETTINGS_SHELL_KEYS };
 
 /** Answered by the `ai.*` ops of W5 (#179): proposals, edit/review, lead evidence context. Probed by `ai.proposals`. */
 export { AI_KEYS };
@@ -244,6 +250,9 @@ async function connect(deps: WireDeps): Promise<Wired> {
   convProbes.push(
     [SETTINGS_KEYS, "Settings", "settings.currency", {}, null],
     [AI_KEYS, "AI approval", "ai.proposals", { limit: 1 }, null],
+    // #184 (NSH-1): the 5 shell ops of #303 are probed by the read `settings.tray`, apart from currency/language,
+    // so a binary without them keeps those 5 commands on the native core.
+    [SETTINGS_SHELL_KEYS, "Settings shell", "settings.tray", {}, null],
   );
   // W6-tsx (#180): the `facebook.*` group, probed by a read of one account row (it changes nothing). `-104` leaves it native.
   convProbes.push([FACEBOOK_KEYS, "Facebook", "facebook.accounts", { limit: 1 }, null]);
@@ -286,6 +295,8 @@ async function connect(deps: WireDeps): Promise<Wired> {
       catalogDb = null;
     }
   }
+  // The OS login item has no worker op behind it (`gapShims.ts`): always on, nothing to probe.
+  keys.push(...SETTINGS_AUTOSTART_KEYS);
   const worker = dbWorker(core.pool, core.db.h);
   const catalogWorker = catalogDb !== null ? dbWorker(core.pool, catalogDb.h) : worker;
   const staticWorker: CrmWorker = { call: (op, args) => core.pool.call(op, args) };
@@ -298,6 +309,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
       ...campaignHandlers(worker),
       ...networkHandlers(worker),
       ...settingsHandlers(worker),
+      ...settingsShellHandlers(worker),
       ...aiHandlers(worker),
       ...facebookHandlers(worker),
       ...scraperHandlers(worker, catalogWorker, staticWorker),

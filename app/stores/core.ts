@@ -100,7 +100,7 @@ export async function coreDataDir(): Promise<string> {
  * `process.dataDir`, so that comes first; `coreDataDir()` is the fallback.
  */
 export async function importDataDir(): Promise<string> {
-  return activeDataDir() ?? coreDataDir();
+  return nshDataDir() ?? coreDataDir();
 }
 
 /**

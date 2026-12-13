@@ -4,12 +4,13 @@ import { ConversationNetwork, Facebook, Settings, Templates, Zalo } from "../sto
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
-import { startCore } from "../stores/core";
+import { importDataDir, startCore } from "../stores/core";
 import { facebookTokenFromInput } from "../stores/facebookToken";
 import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { qrPngDataUrl, whatsappQrImage } from "../stores/mediaSpool";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -520,10 +521,24 @@ function ZaloAccounts() {
 
   const stop = subscribeCoreEvents((name, payload) => {
     if (name === "zalo-qr-code" && qrOpen()) {
-      const p = payload as { image_base64?: string };
-      if (p.image_base64) {
+      const p = payload as { image_base64?: string; qr_path?: string };
+      const inline = () => {
+        if (!p.image_base64) return;
         qrImage.set(p.image_base64.startsWith("data:") ? p.image_base64 : `data:image/png;base64,${p.image_base64}`);
         qrStatus.set("Quét mã bằng ứng dụng Zalo trên điện thoại.");
+      };
+      if (typeof p.qr_path === "string" && p.qr_path !== "") {
+        // RS-V4 #184: the engine writes the PNG under `<dataDir>/qr-spool`; TSX reads it and builds the data URL (no base64 over NDJSON).
+        void (async () => {
+          try {
+            qrImage.set(await qrPngDataUrl(p.qr_path as string, await importDataDir()));
+            qrStatus.set("Quét mã bằng ứng dụng Zalo trên điện thoại.");
+          } catch {
+            inline();
+          }
+        })();
+      } else {
+        inline();
       }
     } else if (name === "zalo-qr-scanned" && qrOpen()) {
       const p = payload as { display_name?: string };
@@ -1164,12 +1179,23 @@ function WhatsAppAccounts() {
       if (p.attempt_id && p.attempt_id !== attempt) return;
       qrRaw.set(p.qr_raw ?? null);
       if (p.qr_raw) {
-        // The core sends the code's content; the native module draws it so TSX carries no QR encoder.
-        try {
-          qrImage.set(ConversationNetwork.whatsappQrImage(p.qr_raw) as string);
-        } catch {
-          qrImage.set(null);
-        }
+        // The core sends the code's content. RS-V4 #184: the engine draws it into a PNG under `qr-spool` and TSX reads
+        // the file (no QR encoder in TSX); a core without that op still draws it natively.
+        const raw = p.qr_raw;
+        void (async () => {
+          let image: string | null = null;
+          try {
+            image = await whatsappQrImage(raw, await importDataDir());
+          } catch {
+            try {
+              image = ConversationNetwork.whatsappQrImage(raw) as string;
+            } catch {
+              image = null;
+            }
+          }
+          // A newer code may have arrived while this one was being drawn.
+          if (qrRaw() === raw) qrImage.set(image);
+        })();
       } else {
         qrImage.set(null);
       }
