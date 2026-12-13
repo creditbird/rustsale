@@ -1,6 +1,6 @@
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { ImportLeads } from "rustsale/native";
-import { coreDataDir } from "../stores/core";
+import { importDataDir } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { discardImportFile, pickImportFileNamed } from "../stores/importSpool";
 import { Button, Checkbox, Input, Modal, Select } from "../ui";
@@ -71,7 +71,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
   const discard = async (file: string | null) => {
     if (file === null) return;
     try {
-      await discardImportFile(file, await coreDataDir());
+      await discardImportFile(file, await importDataDir());
     } catch {
       // The data folder could not be resolved; the engine/start-up sweep removes what is left.
     }
@@ -133,7 +133,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     picking.set(true);
     const mine = epoch;
     try {
-      const chosen = await pickImportFileNamed(await coreDataDir());
+      const chosen = await pickImportFileNamed(await importDataDir());
       if (chosen !== null) {
         if (mine !== epoch) {
           // The dialog was closed while the file was being staged.
