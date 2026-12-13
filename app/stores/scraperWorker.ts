@@ -5,15 +5,17 @@
  * `docs/v4/w7-tsx-scraper.md`).
  *
  * `ScraperScreen` and `ScraperAreaPicker` call `GoogleMaps.*` and `GoogleMapsMore.*` through
- * `coreBridge.ts`. This file answers the 12 data-side commands with the legacy positional arguments
- * and answers (same pattern as `templatesWorker.ts` #272 and `settingsWorker.ts`/`aiWorker.ts` #298),
- * so the screens do not change.
+ * `coreBridge.ts`. This file answers the 10 pure database/data-side commands with the legacy
+ * positional arguments and answers (same pattern as `templatesWorker.ts` #272 and
+ * `settingsWorker.ts`/`aiWorker.ts` #298), so the screens do not change.
  *
  * Boundary (#182 / #232 / #288):
  * - The 8 scraper engine/browser execution commands stay on the native core / `rustsale-engine`
  *   sidecar (`SCRAPER_ENGINE_FALLBACK`) and are never routed to the Rul worker.
- * - `GoogleMapsMore.loadCountry` (`catalog.loadCountry`, #232/#288) downloads and unzips GeoNames
- *   archives in `rustsale-engine` (`SCRAPER_NET_FALLBACK`) and is never routed to the Rul worker.
+ * - The 3 HTTP/network catalog commands (`GoogleMapsMore.loadCountry` GeoNames ZIP download,
+ *   plus `GoogleMapsMore.resolveBounds` and `GoogleMapsMore.geocodeBbox` which call Nominatim
+ *   over HTTP in v3 `bounds.rs`) stay on the native core / `rustsale-engine` sidecar
+ *   (`SCRAPER_NET_FALLBACK`) and are never routed to the offline SQLite Rul worker.
  *
  * 1 MB reply cap (`WORKER_PROTOCOL.md` §4):
  * - `GoogleMaps.listJobs` and `GoogleMapsMore.countries` read 40-row pages via `readAllPages`
@@ -35,7 +37,7 @@ export const SCRAPER_JOB_KEYS: readonly string[] = [
   "GoogleMaps.resultsPage",
 ];
 
-/** The 8 `GoogleMapsMore.*` data-side commands answered by the worker once its probe passes. */
+/** The 6 `GoogleMapsMore.*` local SQLite/grid commands answered by the worker once its probe passes. */
 export const SCRAPER_CATALOG_KEYS: readonly string[] = [
   "GoogleMapsMore.planGrid",
   "GoogleMapsMore.presetProvinces",
@@ -43,11 +45,9 @@ export const SCRAPER_CATALOG_KEYS: readonly string[] = [
   "GoogleMapsMore.countryStatus",
   "GoogleMapsMore.areas",
   "GoogleMapsMore.searchAreas",
-  "GoogleMapsMore.resolveBounds",
-  "GoogleMapsMore.geocodeBbox",
 ];
 
-/** All 12 W7 data-side commands answered by the worker. */
+/** All 10 W7 data-side commands answered by the worker. */
 export const SCRAPER_KEYS: readonly string[] = [...SCRAPER_JOB_KEYS, ...SCRAPER_CATALOG_KEYS];
 
 /** The 8 scraper engine commands belonging to `rustsale-engine` sidecar (#182); never wired to Rul. */
@@ -62,10 +62,14 @@ export const SCRAPER_ENGINE_FALLBACK: readonly string[] = [
   "GoogleMapsMore.retryEmailEnrichment",
 ];
 
-/** The country archive downloader belonging to `rustsale-engine` sidecar (`catalog.loadCountry`, #232/#288). */
-export const SCRAPER_NET_FALLBACK: readonly string[] = ["GoogleMapsMore.loadCountry"];
+/** The 3 HTTP/network catalog commands (GeoNames ZIP download + Nominatim geocoding/bounds) kept on native / `rustsale-engine` (#182/#232/#288). */
+export const SCRAPER_NET_FALLBACK: readonly string[] = [
+  "GoogleMapsMore.loadCountry",
+  "GoogleMapsMore.resolveBounds",
+  "GoogleMapsMore.geocodeBbox",
+];
 
-/** All 9 scraper commands kept on the native core / engine sidecar. */
+/** All 11 scraper commands kept on the native core / engine sidecar. */
 export const SCRAPER_NATIVE_FALLBACK: readonly string[] = [...SCRAPER_ENGINE_FALLBACK, ...SCRAPER_NET_FALLBACK];
 
 type Call = (op: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -139,7 +143,7 @@ export function scraperHandlers(worker: CrmWorker): Readonly<Record<string, CrmH
     "GoogleMaps.deleteJob": ([jobId]) => call("googleMaps.deleteJob", { job_id: jobId }),
     "GoogleMaps.resultsPage": ([jobId, query, cursor, limit]) => readResultsPage(call, jobId, query, cursor, limit),
 
-    // GoogleMapsMore (8 data-side commands)
+    // GoogleMapsMore (6 local SQLite / grid commands)
     "GoogleMapsMore.planGrid": ([bbox, stepKm]) => call("googleMapsMore.planGrid", { bbox, step_km: stepKm }),
     "GoogleMapsMore.presetProvinces": () => call("googleMapsMore.presetProvinces", {}),
     "GoogleMapsMore.countries": () => readAllPages(call, "googleMapsMore.countries", {}),
@@ -155,11 +159,5 @@ export function scraperHandlers(worker: CrmWorker): Readonly<Record<string, CrmH
       ),
     "GoogleMapsMore.searchAreas": ([countryCode, query, limit]) =>
       readList("googleMapsMore.searchAreas", { country_code: countryCode, query }, limit),
-    "GoogleMapsMore.resolveBounds": ([geonameId]) => call("googleMapsMore.resolveBounds", { geoname_id: geonameId }),
-    "GoogleMapsMore.geocodeBbox": ([query, countryCode]) =>
-      call("googleMapsMore.geocodeBbox", {
-        query,
-        ...(typeof countryCode === "string" && countryCode.trim() !== "" ? { country_code: countryCode } : {}),
-      }),
   };
 }

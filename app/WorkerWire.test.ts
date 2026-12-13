@@ -412,14 +412,14 @@ test("the W7 scraper job probe keeps only the 4 job commands native on -104 or s
   expect(wired2.notes.join(" ")).toContain("no such table: google_maps_scrape_jobs");
 });
 
-test("the W7 scraper catalog probe keeps only the 8 catalog/grid commands native on -104 or schema error", async () => {
+test("the W7 scraper catalog probe keeps only the 6 catalog/grid commands native on -104 or schema error", async () => {
   await fresh();
   const { core, calls } = fakeCore((op) => {
     if (op === "googleMapsMore.countryStatus") throw new WorkerError(-104, "unsupported op", true);
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(SCRAPER_CATALOG_KEYS).toHaveLength(8);
+  expect(SCRAPER_CATALOG_KEYS).toHaveLength(6);
   for (const key of SCRAPER_CATALOG_KEYS) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
@@ -438,16 +438,16 @@ test("the W7 scraper catalog probe keeps only the 8 catalog/grid commands native
   expect(wired2.notes.join(" ")).toContain("no such table: administrative_catalog_countries");
 });
 
-test("with W7 ops present the 12 scraper data commands route to the worker while the 8 engine commands and loadCountry stay native", async () => {
+test("with W7 ops present the 10 scraper data commands route to the worker while the 8 engine commands and 3 HTTP catalog commands stay native", async () => {
   await fresh();
   const { core } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  expect(SCRAPER_KEYS).toHaveLength(12);
+  expect(SCRAPER_KEYS).toHaveLength(10);
   for (const key of SCRAPER_KEYS) {
     expect(wired.keys).toContain(key);
     expect(backendFor(key)).toBe("rul");
   }
-  expect(SCRAPER_NATIVE_FALLBACK).toHaveLength(9);
+  expect(SCRAPER_NATIVE_FALLBACK).toHaveLength(11);
   for (const key of SCRAPER_NATIVE_FALLBACK) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");

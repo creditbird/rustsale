@@ -39,19 +39,26 @@ function pager(n: number) {
 
 const rows = (v: unknown) => (Array.isArray(v) ? v.length : -1);
 
-test("the slice answers 12 W7 data-side commands; the 8 engine commands and loadCountry stay native/engine", () => {
+test("the slice answers 10 W7 data-side commands; the 8 engine commands and 3 HTTP catalog commands stay native/engine", () => {
   const h = scraperHandlers(fake(() => true).worker);
   expect([...SCRAPER_KEYS].sort()).toEqual(Object.keys(h).sort());
   expect(SCRAPER_JOB_KEYS).toHaveLength(4);
-  expect(SCRAPER_CATALOG_KEYS).toHaveLength(8);
-  expect(SCRAPER_KEYS).toHaveLength(12);
+  expect(SCRAPER_CATALOG_KEYS).toHaveLength(6);
+  expect(SCRAPER_KEYS).toHaveLength(10);
   expect(SCRAPER_ENGINE_FALLBACK).toHaveLength(8);
-  expect(SCRAPER_NET_FALLBACK).toEqual(["GoogleMapsMore.loadCountry"]);
-  expect(SCRAPER_NATIVE_FALLBACK).toHaveLength(9);
-  for (const key of SCRAPER_NATIVE_FALLBACK) expect(SCRAPER_KEYS).not.toContain(key);
+  expect(SCRAPER_NET_FALLBACK).toEqual([
+    "GoogleMapsMore.loadCountry",
+    "GoogleMapsMore.resolveBounds",
+    "GoogleMapsMore.geocodeBbox",
+  ]);
+  expect(SCRAPER_NATIVE_FALLBACK).toHaveLength(11);
+  for (const key of SCRAPER_NATIVE_FALLBACK) {
+    expect(SCRAPER_KEYS).not.toContain(key);
+    expect(h[key]).toBeUndefined();
+  }
 });
 
-test("laneOf puts the 11 W7 read ops on the reader lane and deleteJob on the writer lane", () => {
+test("laneOf puts the 9 W7 read ops on the reader lane and deleteJob on the writer lane", () => {
   for (const op of [
     "googleMaps.listJobs",
     "googleMaps.getJob",
@@ -62,12 +69,13 @@ test("laneOf puts the 11 W7 read ops on the reader lane and deleteJob on the wri
     "googleMapsMore.countryStatus",
     "googleMapsMore.areas",
     "googleMapsMore.searchAreas",
-    "googleMapsMore.resolveBounds",
-    "googleMapsMore.geocodeBbox",
   ]) {
     expect(laneOf(op)).toBe("read");
   }
   expect(laneOf("googleMaps.deleteJob")).toBe("write");
+  // HTTP/Nominatim commands stay native and are not registered in READ_OPS.
+  expect(laneOf("googleMapsMore.resolveBounds")).toBe("write");
+  expect(laneOf("googleMapsMore.geocodeBbox")).toBe("write");
 });
 
 test("listJobs and countries read in pages of 40 and join them, never as one unbounded call", async () => {
@@ -250,35 +258,24 @@ test("areas and searchAreas page in 40-row chunks via pagedWorker, respect posit
   expect(message).toContain("more than");
 });
 
-test("planGrid, presetProvinces, countryStatus, resolveBounds and geocodeBbox send snake_case args and keep v3 answers", async () => {
+test("planGrid, presetProvinces and countryStatus send snake_case args and keep v3 answers", async () => {
   const plan = { bbox: [10.37, 11.16, 106.36, 107.03], area_km2: 6400, estimated_cells: 1600, exceeds_limit: false };
   const presets = { "Thành phố Hồ Chí Minh": { minLat: 10.37, maxLat: 11.16, minLng: 106.36, maxLng: 107.03 } };
   const status = { country_code: "VN", state: "ready", record_count: 11000, last_error: null };
-  const bounds = { geoname_id: 1566083, country_code: "VN", min_lat: 10.37, max_lat: 11.16, min_lng: 106.36, max_lng: 107.03, source: "centroid_radius", updated_at: "2026-12-13T00:00:00Z" };
-  const { worker, calls } = fake((op, args) => {
+  const { worker, calls } = fake((op) => {
     if (op === "googleMapsMore.planGrid") return plan;
     if (op === "googleMapsMore.presetProvinces") return presets;
     if (op === "googleMapsMore.countryStatus") return status;
-    if (op === "googleMapsMore.resolveBounds") return bounds;
-    if (op === "googleMapsMore.geocodeBbox") return args?.country_code ? [10.76, 10.79, 106.68, 106.71] : null;
     return null;
   });
   const h = scraperHandlers(worker);
   expect(await h["GoogleMapsMore.planGrid"]?.([[10.37, 11.16, 106.36, 107.03], 2])).toEqual(plan);
   expect(await h["GoogleMapsMore.presetProvinces"]?.([])).toEqual(presets);
   expect(await h["GoogleMapsMore.countryStatus"]?.(["VN"])).toEqual(status);
-  expect(await h["GoogleMapsMore.resolveBounds"]?.([1566083])).toEqual(bounds);
-  expect(await h["GoogleMapsMore.geocodeBbox"]?.(["Quận 1", null])).toBeNull();
-  expect(await h["GoogleMapsMore.geocodeBbox"]?.(["Quận 1", "   "])).toBeNull();
-  expect(await h["GoogleMapsMore.geocodeBbox"]?.(["Quận 1", "VN"])).toEqual([10.76, 10.79, 106.68, 106.71]);
   expect(calls).toEqual([
     { op: "googleMapsMore.planGrid", args: { bbox: [10.37, 11.16, 106.36, 107.03], step_km: 2 } },
     { op: "googleMapsMore.presetProvinces", args: {} },
     { op: "googleMapsMore.countryStatus", args: { country_code: "VN" } },
-    { op: "googleMapsMore.resolveBounds", args: { geoname_id: 1566083 } },
-    { op: "googleMapsMore.geocodeBbox", args: { query: "Quận 1" } },
-    { op: "googleMapsMore.geocodeBbox", args: { query: "Quận 1" } },
-    { op: "googleMapsMore.geocodeBbox", args: { query: "Quận 1", country_code: "VN" } },
   ]);
 });
 
