@@ -5,13 +5,14 @@
 # Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600") and ONLY (comma list of screen ids, e.g. "dashboard,leads":
 # only those screens, no dialogs or focus shots).
 # How it works:
-#   * shotsRunner.ts opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
+#   * shotsRunner.ts opens ShotsApp with `openTestApp({ entry, width, height, colorScheme })` (the `open` options), which is what sets the GPUI
 #     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
 #   * `nsh test --target gpui` runs the test file outside the GPUI host (no native module or host `process.env`),
 #     so run.sh writes a temporary `shots/_run.test.tsx` that enables the suite with `${ONLY:-}` and removes it on exit.
 #   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
 #     window never touches the desktop; without it the run uses the current DISPLAY.
-#   * The demo data folder is seeded under TMPDIR (ShotsApp asks the host for it), and every `nsh test` is wrapped in `timeout`.
+#   * The demo data is seeded by the test driver (`startTestCore` + `Demo`, in memory) and ShotsApp reaches it over the test RPC
+#     bridge, so no env switch, `fs` grant or native module is needed; every `nsh test` is wrapped in `timeout`.
 set -uo pipefail
 # Resolve output and script paths before changing directory so relative paths work from repo root too.
 out_arg="${1:-/tmp/rustsale-shots}"
@@ -25,7 +26,7 @@ sizes="${SIZES:-1280x800 960x600}"
 schemes="${SCHEMES:-light dark}"
 : "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
 : "${TMPDIR:=/tmp}"
-export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+export TMPDIR
 # license.ts imports the generated build config statically (W0-cfg #169); a dev-profile run writes a null config without Supabase settings.
 bun "$(dirname "$self")/../../scripts/v4/build-config/build-config.ts" || exit 1
 ln -sfn "$out" shots/out # the test file writes to shots/out

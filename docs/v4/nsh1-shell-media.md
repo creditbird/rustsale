@@ -31,7 +31,7 @@ Limits (NSH 0.8 `writeFile` takes at most 8 MiB and cannot append): picked file 
 ## 3. QR images
 
 - Zalo `zalo-qr-code` with `qr_path`: `qrPngDataUrl(path)`; an event that still carries `image_base64` keeps working as the fallback.
-- WhatsApp: `conversationNetwork.whatsappQrPngPath { qrRaw }` -> `{ qrPath }`; `whatsappQrImage(qrRaw)` reads it. If the op is missing, the screen falls back to the native `ConversationNetwork.whatsappQrImage`.
+- WhatsApp: `conversationNetwork.whatsappQrPngPath { qrRaw }` -> `{ qrPath }`; `whatsappQrImage(qrRaw)` reads it. If the op fails, the dialog shows the raw code text (`settings-wa-qr-raw`) instead of an image; there is no native fallback and no base64 over NDJSON.
 - The PNG must be directly in `<dataDir>/qr-spool`, name `[A-Za-z0-9._-]{1,128}.png`, not a symlink, within 1 MiB, with the PNG signature.
 
 ## 4. Capabilities (`app/nsh.json`, `check-capabilities.ts`)
