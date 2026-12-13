@@ -16,12 +16,18 @@ export class CoreError extends Error {
   }
 }
 
+/** SQLite reports another connection holds the lock: it clears by itself, so the user can retry. */
+export function isTransientLock(message: string): boolean {
+  return /database (table )?is (locked|busy)|sqlite_(busy|locked)/iu.test(message);
+}
+
 /**
  * The native code for a worker failure, so `failure()` shows the same sentence as before: a missing row is
  * `not_found`, a refused request is `invalid_request`, a worker that is gone, busy or too slow is `unavailable`.
  */
 export function asCoreError(e: unknown): unknown {
   if (!(e instanceof WorkerError)) return e;
+  if (isTransientLock(e.message)) return new CoreError("unavailable", e.message);
   if (e.code === "APP_ERROR") {
     if (/\bnot found\b/iu.test(e.message)) return new CoreError("not_found", e.message);
     if (/\b(invalid|required|unsupported)\b|must not be empty/iu.test(e.message)) {

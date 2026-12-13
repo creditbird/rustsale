@@ -13,6 +13,69 @@ pub const MAX_ATTACHMENTS_PER_BATCH: usize = 10;
 pub const MAX_SPOOL_BYTES: u64 = 1024 * 1024 * 1024;
 pub const STAGED_TTL_HOURS: i64 = 24;
 
+/// The longest display name kept, in characters.
+const MAX_DISPLAY_NAME_CHARS: usize = 200;
+
+/// A user-facing file name made safe to store and show: only the last path segment, no control or bidi
+/// characters, no trailing dots or spaces, no Windows device name. `None` when nothing usable is left or the
+/// extension differs from `source_name` (the staged bytes keep the type they were picked with).
+pub fn sanitize_display_name(raw: &str, source_name: &str) -> Option<String> {
+    let segment = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = segment
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    *c,
+                    '\u{200E}'
+                        | '\u{200F}'
+                        | '\u{061C}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return None;
+    }
+    let ext_of = |name: &str| {
+        Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase()
+    };
+    if ext_of(&cleaned) != ext_of(source_name) {
+        return None;
+    }
+    let stem = Path::new(&cleaned)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0'));
+    let cleaned = if device {
+        format!("_{cleaned}")
+    } else {
+        cleaned
+    };
+    if cleaned.chars().count() <= MAX_DISPLAY_NAME_CHARS {
+        return Some(cleaned);
+    }
+    let ext = ext_of(&cleaned);
+    let keep = MAX_DISPLAY_NAME_CHARS.saturating_sub(ext.chars().count() + 1);
+    let stem: String = cleaned.chars().take(keep).collect();
+    Some(if ext.is_empty() {
+        stem
+    } else {
+        format!("{stem}.{ext}")
+    })
+}
+
 pub type ConversationResult<T> = Result<T, ConversationError>;
 
 #[derive(Debug, Clone)]
@@ -44,6 +107,19 @@ impl ConversationAttachmentStager {
         conversation_id: i64,
         paths: Vec<String>,
     ) -> ConversationResult<Vec<StagedAttachmentResponse>> {
+        self.stage_paths_named(conversation_id, paths, Vec::new())
+            .await
+    }
+
+    /// Like [`Self::stage_paths`], but `display_names[i]` (when present and safe) replaces the name taken from
+    /// `paths[i]`. The picker copies a file into a spool under a random name; this keeps the name the user chose.
+    /// A name that is empty, unsafe, or has another extension than its source is ignored.
+    pub async fn stage_paths_named(
+        &self,
+        conversation_id: i64,
+        paths: Vec<String>,
+        display_names: Vec<String>,
+    ) -> ConversationResult<Vec<StagedAttachmentResponse>> {
         if paths.len() > MAX_ATTACHMENTS_PER_BATCH {
             return Err(ConversationError::new(
                 ConversationErrorCode::InvalidRequest,
@@ -55,22 +131,25 @@ impl ConversationAttachmentStager {
         }
 
         let stager = self.clone();
-        tokio::task::spawn_blocking(move || stager.stage_paths_sync(conversation_id, paths))
-            .await
-            .map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?
+        tokio::task::spawn_blocking(move || {
+            stager.stage_paths_sync(conversation_id, paths, &display_names)
+        })
+        .await
+        .map_err(|e| {
+            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
+        })?
     }
 
     fn stage_paths_sync(
         &self,
         conversation_id: i64,
         paths: Vec<String>,
+        display_names: &[String],
     ) -> ConversationResult<Vec<StagedAttachmentResponse>> {
         let mut sources = Vec::with_capacity(paths.len());
         let mut batch_bytes = 0_u64;
 
-        for source_path_str in paths {
+        for (index, source_path_str) in paths.into_iter().enumerate() {
             let source_path = PathBuf::from(&source_path_str);
             let metadata = fs::symlink_metadata(&source_path).map_err(|_| {
                 ConversationError::new(
@@ -107,11 +186,15 @@ impl ConversationAttachmentStager {
                 ));
             }
 
-            let file_name = source_path
+            let source_name = source_path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("attachment")
                 .to_string();
+            let file_name = display_names
+                .get(index)
+                .and_then(|name| sanitize_display_name(name, &source_name))
+                .unwrap_or(source_name);
             sources.push((source_path, file_name, file_size));
         }
 

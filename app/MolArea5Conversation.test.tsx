@@ -639,7 +639,8 @@ async function handleEngineOp(rig: Area5Rig, op: string, args: Record<string, un
         const data = await rig.sys.fs.readFile(incomingPath);
         const hex = String(stageCounter++).padStart(32, "0");
         const stageId = `stage-${hex}`;
-        const fileName = incomingPath.slice(incomingPath.lastIndexOf("/") + 1);
+        const picked = (args.fileNames as string[] | undefined)?.[paths.indexOf(incomingPath)];
+        const fileName = picked ?? incomingPath.slice(incomingPath.lastIndexOf("/") + 1);
         const destPath = `${spoolDir(rig.sys.dataDir)}/${stageId}-${fileName}`;
         await rig.sys.fs.mkdir(spoolDir(rig.sys.dataDir), { recursive: true });
         await rig.sys.fs.writeFile(destPath, data);
@@ -968,8 +969,8 @@ test("Area 5 wire contract (routeAll = false): wires 166 keys with 0 notes, reje
     expect(
       await rig.sys.fs.exists(`${rig.sys.dataDir}/attachment-spool/11111111-2222-4333-8444-555555555555.png`),
     ).toBe(false);
-    // Document Bug A5-2: original filename `"bao-gia-2026.png"` was replaced by the incoming UUID filename
-    expect(staged[0]?.fileName).toBe("11111111-2222-4333-8444-555555555555.png");
+    // A5-2 fixed: the picked name `"bao-gia-2026.png"` reaches the engine as `fileNames`, not the incoming UUID name
+    expect(staged[0]?.fileName).toBe("bao-gia-2026.png");
     void Unwired;
   } finally {
     await disconnectWorker({ stop: async () => undefined });

@@ -22,6 +22,7 @@
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationInvalidated, emitConversationLinked } from "./coreEvents";
+import { callEngine } from "./engineOps";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
@@ -35,6 +36,42 @@ function compact(o: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(o)) if (o[k] !== undefined) out[k] = o[k];
   return out;
+}
+
+/** The most message ids one `conversationActions.messageReactions` call takes (the engine refuses more). */
+const REACTION_IDS_PER_CALL = 500;
+
+/**
+ * The Rul timeline ops do not read `message_reactions`, so a reopened or refreshed timeline would wipe the
+ * reactions the screen shows (A5-1). The engine answers them for a page of messages; they are put back as
+ * `reactions` on each message. Best effort: when the engine is not there or fails, the page is returned as the
+ * worker gave it.
+ */
+async function withReactions(page: unknown): Promise<unknown> {
+  const o = asObject(page);
+  const items = o.items;
+  if (!Array.isArray(items) || items.length === 0) return page;
+  const ids: number[] = [];
+  for (const m of items) {
+    const id = asObject(m).id;
+    if (typeof id === "number" && Number.isInteger(id) && id >= 0) ids.push(id);
+  }
+  if (ids.length === 0) return page;
+  const groups: Record<string, unknown> = {};
+  try {
+    for (let i = 0; i < ids.length; i += REACTION_IDS_PER_CALL) {
+      Object.assign(groups, asObject(await callEngine("conversationActions.messageReactions", { messageIds: ids.slice(i, i + REACTION_IDS_PER_CALL) })));
+    }
+  } catch {
+    return page;
+  }
+  return {
+    ...o,
+    items: items.map((m) => {
+      const found = groups[String(asObject(m).id)];
+      return Array.isArray(found) && found.length > 0 ? { ...asObject(m), reactions: found } : m;
+    }),
+  };
 }
 
 /** The conversation id a link writer answered, or 0 when it touched none (or answered something else). */
@@ -218,12 +255,12 @@ export function convHandlers(
     "ConversationActions.pinnedMessages": ([conversationId]) => call("conversationActions.pinnedMessages", { conversationId }),
 
     // Timelines: newest page first; `before` is the `{occurredAt, messageId}` cursor of the last page (absent for the first).
-    "Conversations.timeline": ([conversationId, before, limit]) =>
-      call("conversations.timeline", present({ conversationId, before, limit })),
-    "ConversationActions.contactTimeline": ([leadId, channels, before, limit]) =>
-      call("conversationActions.contactTimeline", present({ leadId, channels, before, limit })),
-    "ConversationActions.identityTimeline": ([identityId, before, limit]) =>
-      call("conversationActions.identityTimeline", present({ identityId, before, limit })),
+    "Conversations.timeline": async ([conversationId, before, limit]) =>
+      withReactions(await call("conversations.timeline", present({ conversationId, before, limit }))),
+    "ConversationActions.contactTimeline": async ([leadId, channels, before, limit]) =>
+      withReactions(await call("conversationActions.contactTimeline", present({ leadId, channels, before, limit }))),
+    "ConversationActions.identityTimeline": async ([identityId, before, limit]) =>
+      withReactions(await call("conversationActions.identityTimeline", present({ identityId, before, limit }))),
 
     "Conversations.markRead": async ([key]) => {
       const target = markReadTarget(key);

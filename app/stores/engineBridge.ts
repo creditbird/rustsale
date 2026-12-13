@@ -10,7 +10,7 @@
  * `WorkerError` transport failures are normalized to `CoreError` with the exact string codes screens expect.
  */
 import { WorkerError } from "../worker/errors";
-import { CoreError, asCoreError } from "./coreError";
+import { CoreError, asCoreError, isTransientLock } from "./coreError";
 import { type EngineCall, callEngine } from "./engineOps";
 
 /** One bridged handler: legacy positional arguments in, engine reply out. */
@@ -197,6 +197,7 @@ const CODE_PREFIX = /^([a-z][a-z0-9_]*): ([\s\S]*)$/u;
 export function mapEngineError(e: unknown): unknown {
   if (e instanceof CoreError) return e;
   if (!(e instanceof WorkerError)) return e;
+  if (isTransientLock(e.message)) return new CoreError("unavailable", e.message);
   if (typeof e.code === "number") {
     const convCode = CONVERSATION_ERROR_CODES[e.code];
     if (convCode !== undefined) return new CoreError(convCode, e.message);

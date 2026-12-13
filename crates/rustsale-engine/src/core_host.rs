@@ -168,6 +168,9 @@ impl CoreHost {
                 started.runtime.handle().clone(),
             ));
         }
+        if self.closed.load(Ordering::Acquire) {
+            return Err("the engine is shutting down".to_owned());
+        }
         check_webhook_off(std::env::var(WEBHOOK_ENV).ok().as_deref())?;
         rustsale_core::install_rustls_crypto_provider();
         let runtime = Builder::new_multi_thread()

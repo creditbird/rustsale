@@ -391,3 +391,63 @@ fn a_staged_copy_is_0600_under_umask_022_even_when_the_source_is_0644() {
     assert_eq!(mode_of(stager.root()), 0o700);
     assert_eq!(mode_of(&source_file), 0o644);
 }
+
+#[test]
+fn display_names_are_sanitized_and_keep_the_source_extension() {
+    use crate::conversation::staging::sanitize_display_name as clean;
+    assert_eq!(
+        clean("bao-gia-khach.png", "1f3a.png").as_deref(),
+        Some("bao-gia-khach.png")
+    );
+    assert_eq!(
+        clean("Báo giá.PNG", "x.png").as_deref(),
+        Some("Báo giá.PNG")
+    );
+    // Path traversal keeps the last segment only.
+    assert_eq!(clean("../../etc/a.png", "x.png").as_deref(), Some("a.png"));
+    assert_eq!(clean("C:\\tmp\\a.png", "x.png").as_deref(), Some("a.png"));
+    // Control and bidi characters are dropped.
+    assert_eq!(
+        clean("a\u{202E}gnp.\u{0007}png", "x.png").as_deref(),
+        Some("agnp.png")
+    );
+    // Windows device names are prefixed.
+    assert_eq!(clean("NUL.txt", "x.txt").as_deref(), Some("_NUL.txt"));
+    assert_eq!(clean("com1.txt", "x.txt").as_deref(), Some("_com1.txt"));
+    // Nothing usable, or another extension: fall back to the source name.
+    assert_eq!(clean("", "x.png"), None);
+    assert_eq!(clean("..", "x.png"), None);
+    assert_eq!(clean("a.exe", "x.png"), None);
+    // Long names keep the extension.
+    let long = format!("{}.png", "a".repeat(400));
+    let cut = clean(&long, "x.png").unwrap();
+    assert_eq!(cut.chars().count(), 200);
+    assert!(cut.ends_with(".png"));
+}
+
+#[tokio::test]
+async fn stage_paths_named_keeps_the_picked_name_and_falls_back_without_one() {
+    let (stager, dir) = setup_test_stager();
+    let source_dir = dir.path().join("source");
+    fs::create_dir_all(&source_dir).unwrap();
+    let first = source_dir.join("0a1b2c.txt");
+    let second = source_dir.join("3d4e5f.txt");
+    fs::write(&first, b"one").unwrap();
+    fs::write(&second, b"two").unwrap();
+
+    let res = stager
+        .stage_paths_named(
+            1,
+            vec![
+                first.to_str().unwrap().to_string(),
+                second.to_str().unwrap().to_string(),
+            ],
+            vec!["bao-gia-khach.txt".to_string()],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(res[0].file_name, "bao-gia-khach.txt");
+    // No name for the second path: the spool name stays (backward compatible).
+    assert_eq!(res[1].file_name, "3d4e5f.txt");
+}

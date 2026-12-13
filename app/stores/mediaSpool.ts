@@ -196,10 +196,15 @@ export async function discardIncoming(path: string, dataDir: string, deps: Media
   }
 }
 
-/** Hands the incoming paths to the engine and always removes the incoming copies afterwards. */
-async function stageAndClean(conversationId: number, paths: string[], dataDir: string, deps: MediaDeps): Promise<unknown> {
+/**
+ * Hands the incoming paths to the engine and always removes the incoming copies afterwards. `fileNames[i]` is the name
+ * the person picked for `paths[i]` (the copy itself is `<uuid>.<ext>`): the engine keeps it as the attachment name
+ * after its own checks. Left out when there are none, so the call is the one older engines know.
+ */
+async function stageAndClean(conversationId: number, paths: string[], dataDir: string, deps: MediaDeps, fileNames: readonly string[] = []): Promise<unknown> {
   try {
-    return await deps.engine.call("conversationNetwork.stageAttachmentPaths", { conversationId, paths });
+    const args = fileNames.length === paths.length && fileNames.length > 0 ? { conversationId, paths, fileNames: [...fileNames] } : { conversationId, paths };
+    return await deps.engine.call("conversationNetwork.stageAttachmentPaths", args);
   } finally {
     for (const p of paths) await discardIncoming(p, dataDir, deps);
   }
@@ -216,6 +221,7 @@ export async function pickAndStageAttachments(conversationId: number, dataDir: s
   if (picked.length === 0) return [];
   if (picked.length > MAX_FILES_PER_PICK) throw new GapError("invalid_request", `Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
   const written: string[] = [];
+  const names: string[] = [];
   try {
     for (const item of picked) {
       if (item.status !== "read" || item.file === null || item.size > MAX_STAGE_BYTES) throw new GapError("invalid_request", TOO_BIG);
@@ -224,12 +230,13 @@ export async function pickAndStageAttachments(conversationId: number, dataDir: s
       if (bytes.length > MAX_STAGE_BYTES) throw new GapError("invalid_request", TOO_BIG);
       if (bytes.length === 0) throw new GapError("invalid_request", "Tệp trống.");
       written.push(await writeIncoming(dataDir, bytes, incomingExtensionOf(item.name), deps));
+      names.push(item.name);
     }
   } catch (e) {
     for (const p of written) await discardIncoming(p, dataDir, deps);
     throw e;
   }
-  return stageAndClean(conversation, written, dataDir, deps);
+  return stageAndClean(conversation, written, dataDir, deps, names);
 }
 
 /** Splits `data:<mime>;base64,<payload>` into its mime and bytes, or `null` when `url` is not one. */

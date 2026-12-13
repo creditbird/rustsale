@@ -255,6 +255,21 @@ pub async fn stage_conversation_attachment_paths(
         .map_err(|error| error.command_error())
 }
 
+/// [`stage_conversation_attachment_paths`] that keeps the picked names: `display_names[i]` names `paths[i]`.
+pub async fn stage_conversation_attachment_paths_named(
+    state: State<'_, ConversationState>,
+    conversation_id: i64,
+    paths: Vec<String>,
+    display_names: Vec<String>,
+) -> Result<Vec<StagedAttachmentResponse>, ConversationCommandError> {
+    state
+        .service
+        .stager
+        .stage_paths_named(conversation_id, paths, display_names)
+        .await
+        .map_err(|error| error.command_error())
+}
+
 pub async fn stage_conversation_clipboard_image(
     state: State<'_, ConversationState>,
     request: StageConversationClipboardImageRequest,

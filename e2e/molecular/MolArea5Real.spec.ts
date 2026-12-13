@@ -417,8 +417,8 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
     );
     expect(["recall_not_allowed", "account_disconnected", "provider_failure"]).toContain(recallErr.code);
 
-    // Pin Bug A5-1: even when `message_reactions` holds a persisted reaction row in SQLite,
-    // real `rustsale-rul-worker` `conversations.timeline` omits `reactions` from the returned message item!
+    // A5-1 fixed: the Rul worker timeline has no `reactions`, so `convWorker.ts` asks the engine
+    // (`conversationActions.messageReactions`) and puts them back. A reopen or refresh keeps the pill.
     withSql((db) => {
       db.run(
         `INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at)
@@ -431,7 +431,24 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
     };
     const msgWithReaction = rawTl.items.find((m) => m.id === rootMsgId);
     expect(msgWithReaction).toBeDefined();
-    expect(msgWithReaction?.reactions).toBeUndefined();
+    // The installed engine may predate the op (`-104`): then the page stays as the Rul worker gave it.
+    const engineHasOp = await s.engine
+      .call("conversationActions.messageReactions", { messageIds: [] })
+      .then(() => true, (e: unknown) => (e as { code?: unknown })?.code !== -104);
+    if (!engineHasOp) {
+      expect(msgWithReaction?.reactions).toBeUndefined();
+      void waConvId;
+      return;
+    }
+    const reactions = msgWithReaction?.reactions as Array<{ reactionIcon: string; count: number }> | undefined;
+    expect(reactions).toHaveLength(1);
+    expect(reactions?.[0]?.reactionIcon).toBe("❤️");
+    expect(reactions?.[0]?.count).toBe(1);
+    // The other timelines of the same conversation answer the same groups.
+    const again = (await s.callFacade("Conversations", "timeline", zaloConvId, null, 20)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(again.items.find((m) => m.id === rootMsgId)?.reactions).toEqual(reactions);
     void waConvId;
   });
 

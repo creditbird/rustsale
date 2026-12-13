@@ -484,6 +484,19 @@ fn core_text_is_sorted_and_schema_faults_are_hidden() {
         code_of(&Err(from_core_text("account is disconnected".into()))),
         -301
     );
+    // A5-6: a transient SQLite lock is the retryable busy code, never a refused request.
+    for text in [
+        "database is locked",
+        "error returned from database: (code: 5) database table is locked",
+        "SQLITE_BUSY: cannot start a transaction",
+    ] {
+        assert_eq!(code_of(&Err(from_core_text(text.into()))), -108, "{text}");
+    }
+    let locked = ConversationCommandError {
+        code: ConversationErrorCode::ProviderFailure,
+        message: "database is locked".into(),
+    };
+    assert_eq!(code_of(&Err(from_command_error(&locked))), -108);
     match from_core_text("something odd".into()) {
         OpError::Domain(text) => assert_eq!(text, "something odd"),
         other => panic!("unexpected {other:?}"),

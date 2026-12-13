@@ -55,6 +55,9 @@ struct StageAttachmentPathsArgs {
     #[serde(alias = "conversationId")]
     conversation_id: i64,
     paths: Vec<String>,
+    /// The names the user picked, one per path. Optional: without it the spool file name is used.
+    #[serde(default, alias = "fileNames")]
+    file_names: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,10 +260,11 @@ fn handle_stage_attachment_paths(provider: &CoreProvider, ctx: &OpCtx, args_raw:
     let (app, runtime) = resolve_core(provider)?;
     let state = conversation_state(&app)?;
     let staged = runtime
-        .block_on(commands::stage_conversation_attachment_paths(
+        .block_on(commands::stage_conversation_attachment_paths_named(
             state,
             args.conversation_id,
             validated_paths,
+            args.file_names,
         ))
         .map_err(|e| from_command_error(&e))?;
 

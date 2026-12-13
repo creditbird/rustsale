@@ -309,6 +309,24 @@ impl ConversationService {
         Ok(self.repository.list_inbox()?)
     }
 
+    /// Reaction groups of each message in `message_ids`, read straight from `message_reactions`.
+    /// Messages without a live reaction are absent from the map. Used by timeline pages whose
+    /// worker op does not project reactions.
+    pub fn message_reaction_groups(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, Vec<super::types::ConversationReactionGroup>>> {
+        let conn = crate::db::open_db_connection(self.repository.db_path())?;
+        let mut out = std::collections::HashMap::new();
+        for id in message_ids {
+            let groups = super::projection::load_message_reaction_groups(&conn, *id)?;
+            if !groups.is_empty() {
+                out.insert(*id, groups);
+            }
+        }
+        Ok(out)
+    }
+
     /// Marks the inbound messages behind `key` read and tells every screen: one
     /// `conversation-invalidated` event (reason `metadata`) per conversation whose unread count
     /// changed. Nothing is published when no row changed.
