@@ -10,7 +10,9 @@ use rustsale_core::administrative_catalog::repository::AdministrativeCatalogRepo
 use rustsale_core::administrative_catalog::service::{
     AdministrativeCatalogDownloader, AdministrativeCatalogService,
 };
-use rustsale_core::administrative_catalog::types::AdministrativeCountryStatus;
+use rustsale_core::administrative_catalog::types::{
+    AdministrativeCatalogState, AdministrativeCountryStatus,
+};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,6 +20,12 @@ use std::time::{Duration, Instant};
 
 /// A whole archive download may take this long (the cap is 128 MiB).
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// A downloaded archive is held in memory (no temp file, so no `/tmp` TOCTOU race), so it is capped.
+const MAX_COMPRESSED_BYTES: usize = 128 * 1024 * 1024;
+/// One extracted entry may not exceed this many bytes. Entries are read through a bounded streaming reader and are
+/// only ever opened by their fixed names (`<CC>.txt`, `adminCode5.txt`), never written to disk, so a zip bomb or a
+/// zip-slip entry name cannot grow RAM past this cap or reach the file system.
+const MAX_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
 /// Progress events are at most this often (the last one of a download always goes out).
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -102,10 +110,20 @@ impl CatalogNet {
             code: code.clone(),
             last_emit: Mutex::new(None),
         });
-        let service = AdministrativeCatalogService::with_default_limits(repo, downloader)
-            .map_err(|e| LoadError::Failed(e.to_string()))?;
+        let service = AdministrativeCatalogService::with_size_limits(
+            repo,
+            downloader,
+            MAX_COMPRESSED_BYTES,
+            MAX_UNCOMPRESSED_BYTES,
+        )
+        .map_err(|e| LoadError::Failed(e.to_string()))?;
         let result = service.load_country(&code, force_refresh).await;
         let (phase, out) = match result {
+            // A failed download or parse is recorded by the core service as `state: failed` and returned as `Ok`, so the
+            // closing event has to follow the recorded state, not the `Result`.
+            Ok(status) if status.state == AdministrativeCatalogState::Failed => {
+                ("failed", Ok(status))
+            }
             Ok(status) => ("done", Ok(status)),
             Err(e) => {
                 let text = e.to_string();

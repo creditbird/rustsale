@@ -745,6 +745,61 @@ fn load_country_records_a_404_a_redirect_and_a_non_zip_as_failed_with_a_clean_me
     }
 }
 
+/// A one-entry GeoNames-style archive (stored, so the test needs no compression feature).
+fn geonames_zip(entry: &str, contents: &str) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .start_file(
+            entry,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+    writer.write_all(contents.as_bytes()).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn load_country_imports_a_valid_geonames_archive_from_the_mock() {
+    const VN_DUMP: &str = concat!(
+        "100\tAlpha Province\tAlpha Province\tProvince Alpha\t10\t20\tA\tADM1\tVN\t\t01\t\t\t\t0\t\t0\tAsia/Ho_Chi_Minh\t2026-08-01\n",
+        "200\tBeta District\tBeta District\tDistrict Beta\t11\t21\tA\tADM2\tVN\t\t01\t02\t\t\t0\t\t0\tAsia/Ho_Chi_Minh\t2026-08-02\n",
+    );
+    let country = geonames_zip("VN.txt", VN_DUMP);
+    let admin5 = geonames_zip("adminCode5.txt", "");
+    let mock = Mock::start(move |req| match req.target.as_str() {
+        "/export/dump/VN.zip" => Resp::bytes(200, &country),
+        "/export/dump/adminCode5.zip" => Resp::bytes(200, &admin5),
+        _ => Resp::bytes(404, b"gone"),
+    });
+    let mut e = Engine::start(Net1Config::loopback(&mock.base, no_creds()));
+    let r = load(&mut e, "vn");
+    assert_eq!(r["ok"]["country_code"], "VN", "{r}");
+    assert_eq!(r["ok"]["state"], "ready", "{r}");
+    assert_eq!(r["ok"]["record_count"], 2, "{r}");
+    assert!(r["ok"]["last_error"].is_null(), "{r}");
+
+    let targets: Vec<String> = mock.requests().iter().map(|q| q.target.clone()).collect();
+    assert_eq!(
+        targets,
+        ["/export/dump/VN.zip", "/export/dump/adminCode5.zip"]
+    );
+    wait_until("the done event", || {
+        phases(&e).last().map(String::as_str) == Some("done")
+    });
+    let seen = phases(&e);
+    for phase in ["download-country", "download-admin5", "importing"] {
+        assert!(seen.iter().any(|p| p == phase), "{phase} in {seen:?}");
+    }
+    assert!(!seen.iter().any(|p| p == "failed"), "{seen:?}");
+
+    // The import was stored: a second, non-forced load is answered from the data dir without the network.
+    let again = e.call("catalog.loadCountry", r#"{"code":"VN"}"#);
+    assert_eq!(again["ok"]["state"], "ready", "{again}");
+    assert_eq!(mock.requests().len(), 2);
+}
+
 #[test]
 fn load_country_rejects_unknown_codes_and_never_touches_the_network() {
     let mock = graph_mock();

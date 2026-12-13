@@ -35,5 +35,7 @@ urlencoding = "2.1"
 
 [dev-dependencies]
 tempfile = "3"
+# Builds the small GeoNames archives the happy-path load test serves (stored entries, no compression feature).
+zip = { version = "9.0.5", default-features = false }
 # Turns `test-support` on for this crate's own tests (the NET-1 loopback endpoints).
 rustsale-engine = { path = ".", features = ["test-support"] }
