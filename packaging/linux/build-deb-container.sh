@@ -21,7 +21,7 @@ assert_supabase_settings
 IMG="rustsale-deb-build:$TAG"
 "$CTR" build -q --build-arg "BASE=$BASE" -t "$IMG" -f "$HERE/container/Containerfile.deb" "$HERE/container"
 
-# A clean copy of the committed files (HEAD; the container writes native/.nsh and target/ into it), a copy of nsh's home,
+# A clean copy of the committed files (HEAD; the container builds rustsale-engine and runs nsh package), a copy of nsh's home,
 # and a cache volume for cargo's registry and the build output (one per distro, never shared between distros).
 WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT

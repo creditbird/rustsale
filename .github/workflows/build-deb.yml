@@ -97,7 +97,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/deb-cache/${{ steps.tag.outputs.tag }}
-          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'native/Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
+          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
           restore-keys: |
             deb-cache-${{ steps.tag.outputs.tag }}-
       - name: Cache volume for the build container
@@ -240,7 +240,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/deb-cache/archlinux
-          key: arch-cache-${{ hashFiles('Cargo.lock', 'native/Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
+          key: arch-cache-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
           restore-keys: |
             arch-cache-
       - name: Rul (install pinned release, fetch stdlib)

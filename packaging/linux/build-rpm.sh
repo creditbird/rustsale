@@ -13,7 +13,12 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/root" "$WORK/rpmbuild/SOURCES" "$OUT"
 stage_tree "$SRC" "$WORK/root"
 assert_no_demo "$(find_runner "$SRC")"
-assert_supabase_baked "$(find_runner "$SRC")"
+# Post-#318 (#230): license auth and Supabase config live in rustsale-engine; check the engine binary when staged.
+if [[ -x "$SRC/rustsale-engine" ]]; then
+  assert_supabase_baked "$SRC/rustsale-engine"
+else
+  assert_supabase_baked "$(find_runner "$SRC")"
+fi
 tar --owner=0 --group=0 --numeric-owner -czf "$WORK/rpmbuild/SOURCES/rustsale-v4-root.tar.gz" -C "$WORK/root" .
 rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" "$HERE/rustsale.spec" >/dev/null
 cp "$WORK"/rpmbuild/RPMS/*/*.rpm "$OUT/"

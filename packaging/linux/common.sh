@@ -192,7 +192,7 @@ assert_supabase_baked() {
 }
 
 # Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
-# - VITE_SUPABASE_* for legacy native/build.rs (until #190) and assert_supabase_baked inside build-deb.sh/build-tarball.sh;
+# - VITE_SUPABASE_* for assert_supabase_baked inside build-deb.sh/build-tarball.sh/build-rpm.sh;
 # - RUSTSALE_SUPABASE_* for rustsale-engine's compile-time option_env! (post-#318/#230 license ownership).
 # Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
 export_supabase_env() {

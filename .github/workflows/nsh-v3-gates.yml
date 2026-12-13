@@ -18,7 +18,7 @@ on:
         required: false
         default: ''
       only_nsh:
-        description: 'Run only the nsh job (app/ + native/ TSX tests). Used by nsh-v4-main-push.yml for pushes to v4/main'
+        description: 'Run only the nsh job (legacy v3 app/ + native/ TSX tests)'
         type: boolean
         default: false
   push:
@@ -251,36 +251,54 @@ jobs:
           ref: ${{ inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check if native/ exists in this tree
+        id: has_native
+        run: |
+          if [ -d native ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo 'native/ directory does not exist in this tree (removed in RS-V4 #190): skipping legacy native job.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: ./.github/actions/rust-pinned
+        if: steps.has_native.outputs.exists == 'true'
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.has_native.outputs.exists == 'true'
         with:
           prefix-key: nsh-v4-native-lld
           workspaces: 'native -> target'
       - name: System deps
+        if: steps.has_native.outputs.exists == 'true'
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: nsh-core / nsh-base are pinned to the NSH version of this workflow
+        if: steps.has_native.outputs.exists == 'true'
         run: |
           grep -q 'nsh-core = "=0.8.1"' native/Cargo.toml
           grep -q 'nsh-base = "=0.8.1"' native/Cargo.toml
       # v4 (#132): the tests that call the real Rul core (and force traps 70..76) need librustsale_core.so;
       # the step builds it with the pinned rul release and exports RUSTSALE_RUL_CORE_LIB. No test is #[ignore]d.
       - name: Rul core (install rul, build librustsale_core.so)
+        if: steps.has_native.outputs.exists == 'true'
         uses: ./.github/actions/rul-core
       - name: cargo fmt (abi_bridge)
+        if: steps.has_native.outputs.exists == 'true'
         working-directory: native
         run: cargo fmt -p abi_bridge --check
       - name: cargo clippy (native + abi_bridge)
+        if: steps.has_native.outputs.exists == 'true'
         working-directory: native
         run: |
           cargo clippy -p abi_bridge -p nsh-app-rustsale --all-targets -- -D warnings
           cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
       - name: "cargo test (abi_bridge - real Rul calls, traps 70..76 from the probe lib, AI rule plugin loader, compile_fail doctests)"
+        if: steps.has_native.outputs.exists == 'true'
         working-directory: native
         run: cargo test -p abi_bridge --features fault-fixtures -- --nocapture
       - name: cargo test (native)
+        if: steps.has_native.outputs.exists == 'true'
         working-directory: native
         run: cargo test
 
@@ -377,6 +395,10 @@ jobs:
       - name: nsh test (native, real module without RUSTSALE_DEMO)
         run: |
           set -euo pipefail
+          if [ ! -d native ]; then
+            echo 'native/ removed (#190): skipping native nsh test.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ ! -f native/.nsh/rust/Cargo.lock ] && [ -f app/.nsh/rust/Cargo.lock ]; then
             mkdir -p native/.nsh/rust
             cp -p app/.nsh/rust/Cargo.lock native/.nsh/rust/Cargo.lock

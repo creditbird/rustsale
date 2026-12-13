@@ -1,9 +1,9 @@
 name: NSH v4 core (Rust crates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #248 follow-up: nsh-v3-gates.yml is off for v4, so this keeps the v4-relevant part of its `core` job:
-# fmt + clippy + test of rustsale-core, rustsale-engine (#182 sidecar transport), and the rul-core crates (rustsale-rul-conversations: worker parity db_leads,
-# unicode fold, data_perms; rustsale-rul-harness). Needed while app/nsh.json still has "rust": "../native" (until #190).
+# RS-V4 #248 + #190: nsh-v3-gates.yml is off for v4, so this workflow remains the active Rust gate for v4/main:
+# fmt + clippy + test of rustsale-core, rustsale-engine (#182 sidecar transport + package-engine.sh/verify-engine.sh),
+# and the rul-core crates (rustsale-rul-conversations: worker parity db_leads, unicode fold, data_perms; rustsale-rul-harness).
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
 # docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
 # `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (committed rustsale_worker.rls == gen-worker output). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)

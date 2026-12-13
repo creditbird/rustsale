@@ -1,33 +1,23 @@
 name: NSH v4 app gates (no Rust)
 run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #189 (P2-5) + RS-V4 CI cut. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
-# Default gate of PRs into v4/main (and the stacked spike|feat|fix/rsv4-* branches) that never compiles Rust:
-# no cargo, no rustc, no native/, no rustsale-core. The Rust gates (core, native, nsh) of nsh-v3-gates.yml only
-# run when a PR touches Rust inputs (see its `changes` job, output `rust`).
-# Works on v4/main both before and after the Rul worker (#157/#161) lands: steps that need
-# scripts/v4/*rul-worker*.sh or rul-core/worker/ are skipped while those files do not exist.
+# RS-V4 #189 (P2-5) + #190 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
+# Default gate of PRs into v4/main (and pushes to v4/main) that never compiles Rust:
+# no cargo, no rustc, no native/, no rustsale-core. Rust crates (rustsale-core, rustsale-engine,
+# rul-core) stay gated by nsh-v4-core.yml.
 #
 # Jobs:
-#   worker   Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
-#            (#188), verifies SHA256SUMS + manifest + a ping smoke, uploads the package.
-#   app      Needs only rul + nsh (no cargo, no native/, no rustsale-core). Real gate only when
-#            `app/nsh.json` has no "rust" field (the cutover of docs/v4/phase2-tsx-migration-plan.md §3.2).
-#            Until then it runs the pure-TSX spike app (rul-core/worker/conformance) as a proof of shape,
-#            so the job is exercised on every run but gates nothing.
-#   app-tsx  Needs only nsh + bun (no cargo, no native/, no apt-get). While `app/nsh.json` still has "rust"
-#            (before #190), stages a Rust-free copy of `app/` with a fail-loud `rustsale/native` alias stub
-#            and runs every non-native `app/**/*.test.ts(x)` file (GapShims, WorkerWire, CrmWorker, ConvWorker,
-#            QuickWorker, NetEngine, LicenseEngine, UiLicenseModal, Testkit, Toast harness, etc.) in seconds on every v4 PR.
-#            Becomes a no-op once "rust" leaves `app/nsh.json` (the full `app` job then covers all tests).
+#   worker       Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
+#                (#188), verifies SHA256SUMS + manifest + a ping smoke, uploads the package.
+#   app          Needs only rul + nsh + bun (no cargo, no native/, no rustsale-core). Runs `nsh check`
+#                and headless `nsh test -j 1` in `app/` (no `--target tui`, no `xvfb-run`), enforcing
+#                the §3.2 #1/#8 guards (no `"rust"` in `app/nsh.json`, no `native/`, zero `rustsale/native`
+#                imports in `app/`).
 #   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
-#            runs rul-core/worker/conformance/test.sh --lifecycle (protocol, limits, the #161 B1-B4
-#            hardening cases, child lifecycle). Generator drift is checked by `worker` in nsh-v3-gates.yml
-#            (needs cargo, so it only runs when Rust inputs change); this job never uses cargo.
-#   buildcfg Bun only, no gate condition (runs on every trigger of this workflow). The three checks of the v3
-#            `buildcfg` job that v4 PRs lost (#248 B1): build-config tests, capabilities tests + check, and the
-#            TSX env-read security guard. The secret-key build guard lives in nsh-v4-core `secret-guard`.
-#   The engine sidecar (D1) stays in its own cached job (see `sidecar` in nsh-v3-gates.yml; P2-8 extends it).
+#                runs rul-core/worker/conformance/test.sh --lifecycle (`nsh test --target tui` for real
+#                `process.spawn` worker tests, protocol, limits, #161 B1-B4, child lifecycle).
+#   buildcfg     Bun only (no cargo, no nsh). Runs build-config tests, capabilities tests + check,
+#                TSX env-read security guard, `ci-fail-on-secret.sh`, and §3.2 #1/#8 native-removal guard.
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +30,15 @@ on:
         required: false
         default: ''
   push:
-    branches: ['feat/rsv4-188*']
+    branches: ['v4/main']
+    paths:
+      - '.github/workflows/nsh-v4-app-no-rust.yml'
+      - '.github/actions/rul-core/**'
+      - 'scripts/v4/**'
+      - 'rul-core/src/**'
+      - 'rul-core/worker/**'
+      - 'docs/v4/WORKER_PROTOCOL.md'
+      - 'app/**'
   pull_request:
     branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
@@ -116,19 +114,25 @@ jobs:
         run: |
           set -euo pipefail
           if python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)'; then
+            test ! -d native || { echo '::error::native/ directory must not exist once "rust" is removed from app/nsh.json (#190)'; exit 1; }
+            if git grep -n "rustsale/native" -- app/; then
+              echo '::error::app/ still contains rustsale/native references (#190 §3.2 #1)'
+              exit 1
+            fi
             echo "dir=app" >> "$GITHUB_OUTPUT"
             echo "gate=true" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo 'app/nsh.json has no "rust": real gate (nsh check + nsh test --target tui in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'app/nsh.json has no "rust" and native/ is removed: real gate (nsh check + headless nsh test -j 1 in app/)' | tee -a "$GITHUB_STEP_SUMMARY"
+          # CUTOVER-190-APP-FALLBACK-START
           elif [ -d rul-core/worker/conformance ]; then
             echo "dir=rul-core/worker/conformance" >> "$GITHUB_OUTPUT"
             echo "gate=false" >> "$GITHUB_OUTPUT"
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo 'app/nsh.json still has "rust": proof of shape on the pure-TSX spike app; nsh-v3-gates `nsh` remains the gate' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'Pre-#190 cutover: app/nsh.json still has "rust"; running conformance spike shape check until final #190 cutover commit.' | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "gate=false" >> "$GITHUB_OUTPUT"
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo 'app/nsh.json still has "rust" and there is no pure-TSX app in this tree: nothing to run here without cargo. The TSX tests of app/ run in nsh-v3-gates `nsh` when a PR touches Rust inputs, and on a push to v4/main that touches app/, rul-core/ or native/ (nsh-v4-main-push.yml); they become a Rust-free gate of this workflow when "rust" leaves app/nsh.json (#190)' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::error::app/nsh.json still has \"rust\" and no conformance spike exists"
+            exit 1
+          # CUTOVER-190-APP-FALLBACK-END
           fi
       - name: nsh cache
         if: steps.mode.outputs.run == 'true'
@@ -180,20 +184,29 @@ jobs:
         working-directory: ${{ steps.mode.outputs.dir }}
         shell: bash   # explicit: runs `bash --noprofile --norc -eo pipefail {0}`, so a failing `nsh check` fails the step through `| tee`
         run: nsh check 2>&1 | tee "$RUNNER_TEMP/nsh-check.log"
-      - name: nsh test --target tui   # headless nsh has no `process`, worker-backed tests need the TUI target
+      - name: nsh test (headless -j 1 for app/; --target tui for pre-cutover conformance fallback)
         if: steps.mode.outputs.run == 'true'
         working-directory: ${{ steps.mode.outputs.dir }}
+        shell: bash
+        env:
+          GATE_MODE: ${{ steps.mode.outputs.gate }}
         run: |
           set -euo pipefail
-          # needs a display for the TUI host; xvfb is not required for the pure-TSX tests of the spike app
-          nsh test --target tui 2>&1 | tee "$RUNNER_TEMP/nsh-test.log"
+          if [ "$GATE_MODE" = "true" ]; then
+            # Empirical #190 check: app/ UI tests use app.setViewport() and open(..., { modules }),
+            # both of which run headless (`nsh test -j 1`, no `--target tui`, no `xvfb-run`).
+            # Real `process.spawn` worker tests live outside app/ in the `conformance` job (`--target tui`).
+            nsh test -j 1 2>&1 | tee "$RUNNER_TEMP/nsh-test.log"
+          else
+            nsh test --target tui 2>&1 | tee "$RUNNER_TEMP/nsh-test.log"
+          fi
       - name: Result lines
         if: always() && steps.mode.outputs.run == 'true'
         run: |
           {
             echo "### app nsh check (gate=${{ steps.mode.outputs.gate }})"; echo '```'
             tail -n 10 "$RUNNER_TEMP/nsh-check.log" 2>/dev/null || echo "no log"; echo '```'
-            echo "### app nsh test --target tui"; echo '```'
+            echo "### app nsh test (gate=${{ steps.mode.outputs.gate }})"; echo '```'
             tail -n 15 "$RUNNER_TEMP/nsh-test.log" 2>/dev/null || echo "no log"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -247,7 +260,7 @@ jobs:
           { echo "### worker conformance (no Rust)"; echo '```'; tail -n 60 "$RUNNER_TEMP/worker-conformance.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   buildcfg:
-    name: build config (bun tests, capabilities, env-read guard)
+    name: build config (bun tests, capabilities, secret/env/native guards)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -267,76 +280,25 @@ jobs:
           bun scripts/v4/nsh-capabilities/check-capabilities.ts
       - name: TSX never reads VITE_SUPABASE_* from the environment
         run: bun scripts/v4/build-config/check-env-reads.ts
-
-  app-tsx:
-    name: app TSX tests (no Rust)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.status_sha || inputs.ref }}
-      - name: Tested commit
-        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Is the app still Rust-backed?
-        id: mode
+      - name: Build fails on a secret key (ci-fail-on-secret.sh)
+        run: scripts/v4/build-config/ci-fail-on-secret.sh
+      - name: No native/ crate or rustsale/native imports (RS-V4 #190 §3.2 #1/#8)
         run: |
           set -euo pipefail
+          # CUTOVER-190-BUILDCFG-GUARD-START
           if python3 -I -c 'import json,sys; sys.exit(0 if "rust" in json.load(open("app/nsh.json")) else 1)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo 'app/nsh.json has no "rust" field: the full `app` job already runs all app/ TSX tests.' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'Pre-#190 cutover: app/nsh.json still has "rust"; native-removal guard activates when finalize-190-cutover.sh runs.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-      - name: nsh cache
-        if: steps.mode.outputs.run == 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.nsh
-            ~/.local/bin/nsh
-            ~/.cache/nsh
-          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
-      - name: Install nsh
-        if: steps.mode.outputs.run == 'true'
-        run: |
-          if [ ! -x "$HOME/.local/bin/nsh" ]; then
-            tmp="$(mktemp -d)"
-            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
-            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
-            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
-            test -x "$tmp/nsh/bin/nsh"
-            rm -rf "$HOME/.nsh"; mkdir -p "$HOME/.local/bin"
-            mv "$tmp/nsh" "$HOME/.nsh"; ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
-            rm -rf "$tmp"
+          # CUTOVER-190-BUILDCFG-GUARD-END
+          python3 -I -c 'import json,sys; sys.exit(1 if "rust" in json.load(open("app/nsh.json")) else 0)' \
+            || { echo '::error::app/nsh.json must not declare "rust" (#190)'; exit 1; }
+          test ! -d native || { echo '::error::native/ directory must be removed (#190)'; exit 1; }
+          if git grep -n "rustsale/native" -- app/; then
+            echo '::error::app/ must not reference rustsale/native (#190 §3.2 #1)'
+            exit 1
           fi
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/nsh" --version
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: steps.mode.outputs.run == 'true'
-        with:
-          bun-version: 1.3.11
-      - name: Generate the build-time config (dev profile; license.ts imports it statically)
-        if: steps.mode.outputs.run == 'true'
-        run: bun scripts/v4/build-config/build-config.ts
-      - name: Run Rust-free app/ TSX tests (nsh test)
-        if: steps.mode.outputs.run == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -I scripts/v4/test-app-tsx-light.py --self-test
-          python3 -I scripts/v4/test-app-tsx-light.py --skip-when-rust-free 2>&1 | tee "$RUNNER_TEMP/app-tsx-light.log"
-      - name: Result lines
-        if: always() && steps.mode.outputs.run == 'true'
-        run: |
-          {
-            echo "### app TSX tests (no Rust)"
-            echo '```'
-            head -n 25 "$RUNNER_TEMP/app-tsx-light.log" 2>/dev/null || echo "no log"
-            echo "..."
-            tail -n 10 "$RUNNER_TEMP/app-tsx-light.log" 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo 'Rust-free static guard passed: no "rust" in app/nsh.json, no native/ dir, 0 rustsale/native refs in app/.' | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,
@@ -345,7 +307,7 @@ jobs:
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [worker, app, conformance, buildcfg, app-tsx]
+    needs: [worker, app, conformance, buildcfg]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
