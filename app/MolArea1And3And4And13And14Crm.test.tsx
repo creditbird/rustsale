@@ -25,13 +25,15 @@ import {
   CRM_KEYS,
   ENGINE_BRIDGE_KEYS,
   LEADS_KEYS,
+  NETWORK_KEYS,
   SETTINGS_KEYS,
   SUMMARY_KEYS,
   connectWorker,
   disconnectWorker,
   enableWorker,
 } from "./stores/workerWire";
-import { Categories, Deals, ImportLeads, Leads, LeadsMore, Settings } from "./stores/coreBridge";
+import { Campaigns, Categories, Deals, ImportLeads, Leads, LeadsMore, Settings, Zalo } from "./stores/coreBridge";
+import { isValidZaloAuthStatus, normalizeZaloAccount } from "./components/LeadDetail";
 import { autoMap, buildLeadsCsv, csvField } from "./stores/leadCsv";
 import { displayMoney, stageBreakdown, summarize, type CurrencySettings, type DashboardDeal, type DashboardLead } from "./stores/dashboard";
 import { boardTotals, columnHeader, parseAmount, showsWholeBoard, totalFrom, valueAfterCurrencyChange } from "./stores/pipeline";
@@ -293,6 +295,13 @@ test("contract(routeAll=false): all CRM, Settings, Summary and ImportLeads keys 
           };
         }
         if (op === "settings.currency") return { base_currency: "VND", exchange_rate: 25400 };
+        if (op === "zalo.accounts") {
+          return [
+            { accountKey: "imei-expired", displayName: "Zalo Expired", avatar: null, authStatus: "expired", runtimeStatus: "disconnected", lastError: null },
+            { accountKey: "imei-valid", displayName: "Zalo Valid", avatar: null, authStatus: "valid", runtimeStatus: "connected", lastError: null },
+            { accountKey: "imei-ok", displayName: null, avatar: null, authStatus: "ok", runtimeStatus: "connected", lastError: null },
+          ];
+        }
         if (op === "leads.owners") return ["An", "Lan"];
         if (op === "leads.page") return { items: [], total: 0, nextCursor: null };
         if (op === "deals.page") return { items: [], nextCursor: null };
@@ -322,11 +331,44 @@ test("contract(routeAll=false): all CRM, Settings, Summary and ImportLeads keys 
       },
     });
 
-    for (const k of [...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...SETTINGS_KEYS, "ImportLeads.inspectFile", "ImportLeads.execute", "ImportLeads.discardFile"]) {
+    for (const k of [...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...SETTINGS_KEYS, ...NETWORK_KEYS, "Campaigns.startZaloOutreach", "ImportLeads.inspectFile", "ImportLeads.execute", "ImportLeads.discardFile"]) {
       expect(wired.keys).toContain(k);
       expect(backendFor(k)).toBe("rul");
     }
     expect(ENGINE_BRIDGE_KEYS).toContain("ImportLeads.inspectFile");
+    expect(ENGINE_BRIDGE_KEYS).toContain("Campaigns.startZaloOutreach");
+
+    // BUG-6 wire contract: real worker `zalo.accounts` returns camelCase (`accountKey`, `displayName`, `authStatus`)
+    const rawZalo = (await Zalo.accounts()) as unknown[];
+    const normZalo = rawZalo.map(normalizeZaloAccount).filter((a) => a !== null);
+    expect(normZalo).toEqual([
+      { account_key: "imei-expired", display_name: "Zalo Expired", auth_status: "expired" },
+      { account_key: "imei-valid", display_name: "Zalo Valid", auth_status: "valid" },
+      { account_key: "imei-ok", display_name: null, auth_status: "ok" },
+    ]);
+    expect(normZalo.filter((a) => isValidZaloAuthStatus(a!.auth_status)).map((a) => a!.account_key)).toEqual([
+      "imei-valid",
+      "imei-ok",
+    ]);
+    // Legacy snake_case fixtures remain supported; invalid/empty objects return null
+    expect(normalizeZaloAccount({ account_key: "acc-legacy", display_name: "Legacy", auth_status: "valid" })).toEqual({
+      account_key: "acc-legacy",
+      display_name: "Legacy",
+      auth_status: "valid",
+    });
+    expect(normalizeZaloAccount({ accountKey: "   ", authStatus: "valid" })).toBeNull();
+    expect(normalizeZaloAccount(null)).toBeNull();
+    expect(isValidZaloAuthStatus("valid")).toBe(true);
+    expect(isValidZaloAuthStatus("ok")).toBe(true);
+    expect(isValidZaloAuthStatus("OK")).toBe(true);
+    expect(isValidZaloAuthStatus("expired")).toBe(false);
+    expect(isValidZaloAuthStatus("unknown")).toBe(false);
+    await Campaigns.startZaloOutreach(["imei-ok"], 7, [1]);
+    expect(engineCalls[engineCalls.length - 1]).toEqual({
+      op: "campaigns.startZaloOutreach",
+      args: { imeis: ["imei-ok"], templateId: 7, leadIds: [1] },
+    });
+    engineCalls.length = 0;
 
     // Verify unwired key fails closed when routeAll=false.
     expect(backendFor("Leads.nonExistentCommand")).toBe("legacy");
@@ -699,6 +741,140 @@ test("headless molecular Area 3 (LeadImportDialog): CSV + 2-sheet XLSX + sheet s
   await app.waitFor("id:import-estimate");
   await app.press("id:import-close");
   await app.waitUntil(() => sys.removed.length > beforeRemoved);
+});
+
+test("headless regression BUG-6 (LeadDetail): lead-send-zalo reads camelCase Zalo.accounts() from real worker and sends Campaigns.startZaloOutreach", async () => {
+  const dir = `/tmp/rs-mol-lubo-bug6-${Date.now()}`;
+  await startTestCore(dir);
+  const sentCalls: unknown[][] = [];
+  const activityCalls: unknown[] = [];
+
+  let app: App;
+  try {
+    app = await openTestApp({
+      overrides: {
+        "Leads.page": () => ({
+          items: [
+            {
+              id: 88,
+              name: "Khách Zalo CamelCase",
+              company: "Zalo Corp",
+              status: "New",
+              owner: "An",
+              value: 10_000_000,
+              currency: "VND",
+              email: "zalo@corp.vn",
+              phone: "0901234567",
+              about: null,
+              address: null,
+              last_activity: null,
+              zalo_uid: null,
+            },
+          ],
+          total: 1,
+          nextCursor: null,
+        }),
+        "Leads.details": () => ({
+          id: 88,
+          name: "Khách Zalo CamelCase",
+          company: "Zalo Corp",
+          status: "New",
+          owner: "An",
+          value: 10_000_000,
+          currency: "VND",
+          email: "zalo@corp.vn",
+          phone: "0901234567",
+          about: null,
+          address: null,
+          last_activity: null,
+          zalo_uid: null,
+        }),
+        // Exact pure-camelCase payload returned by real `/opt/rustsale-v4/rustsale-rul-worker` `zalo.accounts`
+        // (zero snake_case `account_key` / `display_name` / `auth_status` keys).
+        "Zalo.accounts": () => [
+          {
+            accountKey: "imei-expired",
+            displayName: "Zalo Hết Hạn",
+            avatar: null,
+            authStatus: "expired",
+            authCheckedAt: null,
+            authError: "session expired",
+            runtimeStatus: "disconnected",
+            lastConnectedAt: null,
+            lastError: null,
+          },
+          {
+            accountKey: "imei-real-valid",
+            displayName: "Zalo Thật Valid",
+            avatar: null,
+            authStatus: "valid",
+            authCheckedAt: null,
+            authError: null,
+            runtimeStatus: "connected",
+            lastConnectedAt: null,
+            lastError: null,
+          },
+          {
+            accountKey: "imei-real-ok",
+            displayName: "Zalo Thật OK",
+            avatar: null,
+            authStatus: "ok",
+            authCheckedAt: null,
+            authError: null,
+            runtimeStatus: "connected",
+            lastConnectedAt: null,
+            lastError: null,
+          },
+        ],
+        "Campaigns.outreachTemplates": () => [
+          { id: 7, name: "Mẫu Zalo Thật", content: "Xin chào" },
+        ],
+        "Campaigns.startZaloOutreach": (...args: unknown[]) => {
+          sentCalls.push(args);
+          return { queued: 1, skipped: 0, skipped_leads: [] };
+        },
+        "LeadsMore.addActivity": (activity: unknown) => {
+          activityCalls.push(activity);
+          return true;
+        },
+      },
+    });
+  } catch (e) {
+    if (isUnsupportedTarget(e)) {
+      console.log("SKIP headless BUG-6 test on live target");
+      return;
+    }
+    throw e;
+  }
+
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-leads");
+  await app.waitFor("id:lead-row-88");
+  await app.press("id:lead-row-88");
+  await app.waitFor("id:lead-send-zalo");
+
+  await app.press("id:lead-send-zalo");
+  await app.waitFor("id:send-zalo-account-trigger");
+  await app.waitUntil(() => has(app, "Zalo Thật Valid"));
+  expect(has(app, "Zalo Hết Hạn")).toBe(false);
+  expect(app.shows("id:send-zalo-error")).toBe(false);
+
+  // Switch to the `"ok"` authStatus account and verify it sends `["imei-real-ok"]`
+  await app.press("id:send-zalo-account-trigger");
+  await app.press("id:send-zalo-account-item-imei-real-ok");
+  await app.press("id:send-zalo-confirm");
+  await app.waitFor("id:send-zalo-confirm", { state: "gone" });
+  await app.waitUntil(() => has(app, "Đã xếp hàng gửi Zalo cho Khách Zalo CamelCase"));
+
+  expect(sentCalls).toEqual([[["imei-real-ok"], 7, [88]]]);
+  expect(activityCalls).toEqual([
+    {
+      leadId: 88,
+      activityType: "Zalo",
+      content: "Đã xếp hàng gửi Zalo: Mẫu Zalo Thật",
+      performedBy: "Self",
+    },
+  ]);
 });
 
 // ===========================================================================

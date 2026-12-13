@@ -104,10 +104,33 @@ export interface LeadDetailProps {
   editTrigger?: () => number;
 }
 
-interface ZaloAccount {
+export interface ZaloAccount {
   account_key: string;
   display_name: string | null;
   auth_status: string;
+}
+
+const VALID_ZALO_AUTH_STATUSES = new Set(["valid", "ok"]);
+
+/** Whether a Zalo account auth status represents a valid authenticated session (`"valid"` or `"ok"`). */
+export function isValidZaloAuthStatus(status: string | null | undefined): boolean {
+  return typeof status === "string" && VALID_ZALO_AUTH_STATUSES.has(status.trim().toLowerCase());
+}
+
+/**
+ * Normalizes a `Zalo.accounts()` item from either the real `rustsale-rul-worker` `camelCase` shape
+ * (`accountKey`, `displayName`, `authStatus`) or legacy `snake_case` fixtures (`account_key`, `display_name`, `auth_status`).
+ */
+export function normalizeZaloAccount(raw: unknown): ZaloAccount | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const rawKey = typeof r.accountKey === "string" ? r.accountKey : typeof r.account_key === "string" ? r.account_key : "";
+  const account_key = rawKey.trim();
+  if (account_key === "") return null;
+  const rawName = typeof r.displayName === "string" ? r.displayName : typeof r.display_name === "string" ? r.display_name : null;
+  const display_name = rawName !== null && rawName.trim() !== "" ? rawName : null;
+  const rawStatus = typeof r.authStatus === "string" ? r.authStatus : typeof r.auth_status === "string" ? r.auth_status : "";
+  return { account_key, display_name, auth_status: rawStatus.trim().toLowerCase() };
 }
 
 interface ZaloTemplate {
@@ -159,7 +182,7 @@ export function LeadDetail(props: LeadDetailProps) {
 
   const zaloLabel = (account: ZaloAccount) => account.display_name || account.account_key;
   const hasValidZaloAccount = () =>
-    zaloAccounts().some((account) => account.auth_status === "valid");
+    zaloAccounts().some((account) => isValidZaloAuthStatus(account.auth_status));
   const zaloTemplateName = () =>
     zaloTemplates().find((template) => template.id === zaloTemplate())?.name ?? "mẫu Zalo";
   const emailTemplateName = () =>
@@ -190,9 +213,10 @@ export function LeadDetail(props: LeadDetailProps) {
         Zalo.accounts(),
         Campaigns.outreachTemplates(),
       ]);
-      const validAccounts = (accounts as ZaloAccount[]).filter(
-        (account) => account.auth_status === "valid",
-      );
+      const normalized = Array.isArray(accounts)
+        ? accounts.map(normalizeZaloAccount).filter((account): account is ZaloAccount => account !== null)
+        : [];
+      const validAccounts = normalized.filter((account) => isValidZaloAuthStatus(account.auth_status));
       const templateRows = templates as ZaloTemplate[];
       zaloAccounts.set(validAccounts);
       zaloTemplates.set(templateRows);
@@ -211,7 +235,7 @@ export function LeadDetail(props: LeadDetailProps) {
   const sendZalo = async () => {
     if (zaloBusy()) return;
     const selected = zaloAccounts().find(
-      (account) => account.account_key === zaloAccount() && account.auth_status === "valid",
+      (account) => account.account_key === zaloAccount() && isValidZaloAuthStatus(account.auth_status),
     );
     if (!selected) {
       zaloError.set(NO_VALID_ZALO_ACCOUNT);
