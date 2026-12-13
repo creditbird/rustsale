@@ -15,7 +15,8 @@ use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::outbox_ops;
 use rustsale_engine::{
-    exit, scraper_ops, serve_with_on_start, util_smtp_xlsx, whatsapp_ops, Config, Registry,
+    exit, scraper_ops, serve_with_on_start, util_smtp_xlsx, whatsapp_ops, zalo_ops, Config,
+    Registry,
 };
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
@@ -126,6 +127,10 @@ fn run() -> u8 {
     };
     if let Err(e) = util_smtp_xlsx::register(&mut registry, &args.data_dir) {
         eprintln!("rustsale-engine: cannot register util/smtp/xlsx ops: {e:?}");
+        return exit::CONFIG;
+    }
+    if let Err(e) = zalo_ops::register(&mut registry, core_host.provider(), &args.data_dir) {
+        eprintln!("rustsale-engine: cannot register zalo ops: {e:?}");
         return exit::CONFIG;
     }
 

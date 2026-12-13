@@ -41,6 +41,7 @@ pub mod scraper_ops;
 pub mod transport;
 pub mod util_smtp_xlsx;
 pub mod whatsapp_ops;
+pub mod zalo_ops;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
 pub use transport::{serve, serve_with_on_start, Config};
