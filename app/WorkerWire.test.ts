@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
+import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   BATCH_KEYS,
@@ -12,6 +13,7 @@ import {
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
+  FACEBOOK_KEYS,
   LEADS_KEYS,
   SUMMARY_KEYS,
   asCoreError,
@@ -41,7 +43,7 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
 }
 
 /** The conversation/template groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS];
+const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS, ...FACEBOOK_KEYS];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -228,7 +230,7 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]);
+  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS, ...FACEBOOK_KEYS]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -326,6 +328,36 @@ test("with the ops present the templates commands go to the worker, and testSmtp
   for (const key of TEMPLATE_KEYS) expect(backendFor(key)).toBe("rul");
   expect(wired.keys).toContain("Templates.smtpAccounts");
   for (const key of TEMPLATE_NATIVE_FALLBACK) expect(backendFor(key)).toBe("legacy");
+});
+
+test("the Facebook group has its own probe: a binary without facebook.* keeps only those 12 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "facebook.accounts") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(FACEBOOK_KEYS).toHaveLength(12);
+  for (const key of FACEBOOK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...CONV_ACCOUNT_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Facebook left on the native core");
+  // The probe reads one row: it changes nothing.
+  expect(calls.find((c) => c.op === "facebook.accounts")?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("with the ops present the Facebook data commands go to the worker, and the network commands stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of FACEBOOK_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.keys).toContain("Facebook.pageHealth");
+  for (const key of FACEBOOK_NATIVE_FALLBACK) {
+    expect(FACEBOOK_KEYS).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
 });
 
 test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {

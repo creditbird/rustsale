@@ -15,6 +15,7 @@ import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
+import { FACEBOOK_KEYS, facebookHandlers } from "./facebookWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { TEMPLATE_KEYS, templateHandlers } from "./templatesWorker";
 import { WorkerError } from "../worker/errors";
@@ -71,6 +72,9 @@ export { QUICK_KEYS };
 
 /** Answered by the `templates.*` ops of W4-rul (#176 slice 1): templates, folders, email templates, SMTP accounts. One probe for the group. */
 export { TEMPLATE_KEYS };
+
+/** Answered by the `facebook.*` ops of W6-rul (#180): accounts, scheduled posts, comment automations, logs, page health. One probe for the group; the network ops (`saveAccount`, `discoverPages`) are never in it. */
+export { FACEBOOK_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -215,13 +219,15 @@ async function connect(deps: WireDeps): Promise<Wired> {
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
+  // W6-tsx (#180): the `facebook.*` group, probed by a read of one account row (it changes nothing). `-104` leaves it native.
+  convProbes.push([FACEBOOK_KEYS, "Facebook", "facebook.accounts", { limit: 1 }, null]);
   for (const [group, label, op, args, expectedError] of convProbes) {
     const note = await supports(core, op, args, expectedError);
     if (note === null) keys.push(...group);
     else notes.push(`${label} left on the native core: ${note}`);
   }
   const worker = dbWorker(core.pool, core.db.h);
-  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker) }, keys);
+  const handlers = guarded({ ...crmHandlers(worker), ...convHandlers(worker), ...quickHandlers(worker), ...templateHandlers(worker), ...facebookHandlers(worker) }, keys);
   registerRulPort(portOver(handlers));
   routeToPort(keys);
   return { keys, notes };
