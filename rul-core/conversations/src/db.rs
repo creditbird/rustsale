@@ -21,7 +21,7 @@
 //! `docs/v4/rul-core-db.md`.
 
 use crate::gen::{base, JOUT, OUT, ST};
-use crate::ir::{Fb, Ffi, Fid, IrError, Module, Ptr, M, V};
+use crate::ir::{Elem, Fb, Ffi, Fid, IrError, Module, Ptr, Region, M, V};
 use crate::ops::{define_entry, define_io, Io};
 use crate::rt::{
     arg, build, eq_lit, key, kind, lit, oi64, ojs, s_lit, sb_close, sb_lit, sb_open, sb_s, sget,
@@ -77,12 +77,18 @@ const OPEN_RO: i64 = 0x1 | 0x8000;
 /// `SQLITE_OPEN_NOFOLLOW` (SQLite 3.31+): the database file itself must not be a symlink.
 const OPEN_NOFOLLOW: i64 = 0x0100_0000;
 
-// ---- stdio worker handle table (RS #161 B1/N1) -------------------------------------------------
+// ---- stdio worker handle table (RS #161 B1/N1, RS #228) ----------------------------------------
 // In the stdio worker (`Db::with_handle_table`) `h` is not the raw `sqlite3*` any more: it names a
-// slot of a small table that lives for the whole process. `h = salt << 20 | gen << 4 | slot`:
-// `slot` 0..15, `gen` (16 bits) bumps on every open of the slot, so a closed handle stays invalid,
-// and `salt` (22 random bits per process, from `sqlite3_randomness`) makes a handle from another
-// worker or from before a restart invalid. `h` stays below 2^42, so it is exact in a JS number.
+// slot of a small table that lives for the whole process.
+// `h = (salt << 36) | (gen << 4) | slot`:
+// - `slot`: 4 bits (`0..=15`, `MAX_HANDLES = 16`);
+// - `gen`: 32 bits (`1..=0xffff_ffff`), bumps on every open of the slot; once a slot reaches
+//   `GEN_MASK` (`0xffff_ffff`), it is retired for the life of the process (never reused), so
+//   generations never wrap and handle ABA is impossible;
+// - `salt`: 17 random bits per process (`1..=0x1_ffff`, from `sqlite3_randomness`), so a handle
+//   from another worker or from before a restart is invalid.
+// Total width is 17 + 32 + 4 = 53 bits, so `1 <= h <= 2^53 - 1` (`Number.MAX_SAFE_INTEGER`) and
+// every handle is exact in a JS number.
 // The C-ABI library (`db.rls`) keeps the raw pointer: its host is trusted native code.
 
 /// Region slot of the handle table (`I64`, declared by the worker module).
@@ -95,11 +101,18 @@ pub const MAX_HANDLES: i64 = 16;
 const HT_SALT: i64 = 0;
 /// `HT[HT_PTR + slot]`: the `sqlite3*` of the slot, 0 when free.
 const HT_PTR: i64 = 8;
-/// `HT[HT_GEN + slot]`: generation of the slot.
+/// `HT[HT_GEN + slot]`: generation of the slot (`0..=GEN_MASK`; `GEN_MASK` retires the slot).
 const HT_GEN: i64 = 24;
-const SALT_MASK: i64 = 0x3f_ffff;
-const GEN_MASK: i64 = 0xffff;
-const SLOT_MASK: i64 = 0xf;
+/// Mask for the 17-bit per-process handle salt (`1..=0x1_ffff`).
+pub const SALT_MASK: i64 = 0x1_ffff;
+/// Mask and maximum generation for the 32-bit per-slot handle generation (`1..=0xffff_ffff`).
+pub const GEN_MASK: i64 = 0xffff_ffff;
+/// Mask for the 4-bit handle slot index (`0..=15`).
+pub const SLOT_MASK: i64 = 0xf;
+/// Bit shift of the generation field in a handle.
+pub const GEN_SHIFT: i64 = 4;
+/// Bit shift of the per-process salt field in a handle.
+pub const SALT_SHIFT: i64 = 36;
 
 /// App error for an `h` this worker did not issue or already closed.
 pub const MSG_BAD_HANDLE: &str =
@@ -1310,7 +1323,9 @@ impl Db {
     fn define_handles(&self, m: &mut Module) -> R<()> {
         let d = *self;
 
-        // h_slot(): first free slot, or -1.
+        // h_slot(): first free, non-retired slot, or -1.
+        // Once a slot reaches `GEN_MASK` it is retired for the life of the process so generations
+        // never wrap and stale handles can never alias a reopened database (RS #228).
         m.define(d.h_slot, |f| {
             let z = f.c(0);
             let n = f.c(MAX_HANDLES);
@@ -1319,12 +1334,17 @@ impl Db {
                 let pi = f.addk(iv, HT_PTR);
                 let p = f.ld64(HT, pi);
                 let free = f.eqk(p, 0);
-                f.ret_v_if(free, iv)
+                let gi = f.addk(iv, HT_GEN);
+                let g = f.ld64(HT, gi);
+                let usable = f.ltk(g, GEN_MASK);
+                let ok = f.mand(free, usable);
+                f.ret_v_if(ok, iv)
             })?;
             Ok(f.c(-1))
         })?;
 
-        // h_put(slot, db) -> h = salt << 20 | gen << 4 | slot.
+        // h_put(slot, db) -> h = (salt << SALT_SHIFT) | (gen << GEN_SHIFT) | slot.
+        // Caller obtained `slot` from `h_slot()`, which guarantees `HT[HT_GEN + slot] < GEN_MASK`.
         m.define(d.h_put, |f| {
             let slot = arg(f, 0);
             let db = arg(f, 1);
@@ -1353,20 +1373,12 @@ impl Db {
             let salt = f.ld64k(HT, HT_SALT);
             let gi = f.addk(slot, HT_GEN);
             let g0 = f.ld64(HT, gi);
-            let g1 = f.addk(g0, 1);
-            let g = f.andk(g1, GEN_MASK);
-            let gv = f.var(g)?;
-            let wrapped = f.eqk(g, 0);
-            f.if_(wrapped, |f| {
-                f.setk(gv, 1);
-                Ok(())
-            })?;
-            let g = f.get(gv);
+            let g = f.addk(g0, 1);
             f.st64(HT, gi, g);
             let pi = f.addk(slot, HT_PTR);
             f.st64(HT, pi, db);
-            let hs = f.shlk(salt, 20);
-            let hg = f.shlk(g, 4);
+            let hs = f.shlk(salt, SALT_SHIFT);
+            let hg = f.shlk(g, GEN_SHIFT);
             let h = f.or(hs, hg);
             Ok(f.or(h, slot))
         })?;
@@ -1379,7 +1391,7 @@ impl Db {
             let salt = f.ld64k(HT, HT_SALT);
             let none = f.eqk(salt, 0);
             f.ret_if(none, 0)?;
-            let hs = f.shrk(h, 20);
+            let hs = f.shrk(h, SALT_SHIFT);
             let other = f.ne(hs, salt);
             f.ret_if(other, 0)?;
             let slot = f.andk(h, SLOT_MASK);
@@ -1387,7 +1399,7 @@ impl Db {
             let p = f.ld64(HT, pi);
             let free = f.eqk(p, 0);
             f.ret_if(free, 0)?;
-            let g = f.shrk(h, 4);
+            let g = f.shrk(h, GEN_SHIFT);
             let g = f.andk(g, GEN_MASK);
             let gi = f.addk(slot, HT_GEN);
             let cur = f.ld64(HT, gi);
@@ -2601,4 +2613,169 @@ pub(crate) fn define_db(m: &mut Module, d: &Db, io: Io, export: bool) -> R<(Fid,
         &crm_ops,
     )?;
     Ok((db, crm))
+}
+
+/// Test-only C-ABI module exercising the exact production [`Db::define_handles`] (`h_slot`,
+/// `h_put`, `h_get`) through a single `test.handleWrap` op that forces slot 0's generation to
+/// `GEN_MASK - 1` and verifies slot retirement, stale-handle rejection, forged-handle rejection
+/// and full-table exhaustion. Never emitted into `db.rls` or `rustsale_worker.rls` (RS #228).
+///
+/// # Errors
+/// Builder errors.
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)]
+pub fn handle_table_probe_module() -> R<Module> {
+    let mut m = Module::new();
+    m.cap("FFI");
+    m.reserve_proof_one();
+    m.header("RS-V4 #228 test-only handle table wrap/retirement probe (never committed).");
+    let j = base(&mut m);
+    for slot in 7..HT {
+        m.region(Region {
+            slot,
+            lo: 0,
+            hi: 1,
+            elem: Elem::I64,
+            import: None,
+            leased: false,
+        });
+    }
+    m.region(Region {
+        slot: HT,
+        lo: 0,
+        hi: HT_WORDS,
+        elem: Elem::I64,
+        import: None,
+        leased: false,
+    });
+    let rt = build(&mut m, j)?;
+    let d = declare_db(&mut m, rt).with_handle_table(&mut m);
+    let io = define_io(&mut m, &rt)?;
+    d.define_lib(&mut m)?;
+
+    let probe = m.declare(
+        "op_test_handle_wrap",
+        0,
+        "() -> {ok:{...}}; exercises h_slot/h_put/h_get across GEN_MASK retirement",
+    );
+    m.define(probe, |f| {
+        let ht_n = f.c(HT_WORDS);
+        f.rnew(HT, Elem::I64, ht_n);
+
+        // 1. Open slot 0 (gen = 1), verify live, close, verify rejected.
+        let s0 = f.call(d.h_slot, &[])?;
+        let p1 = f.c(1001);
+        let h1 = f.call(d.h_put, &[s0, p1])?;
+        let g_h1_live = f.call(d.h_get, &[h1])?;
+        let pi0 = f.addk(s0, HT_PTR);
+        let z0 = f.c(0);
+        f.st64(HT, pi0, z0);
+        let g_h1_closed = f.call(d.h_get, &[h1])?;
+
+        // 2. Force slot 0 generation to GEN_MASK - 1 and reopen (final generation GEN_MASK).
+        let gi0 = f.addk(s0, HT_GEN);
+        let near = f.c(GEN_MASK - 1);
+        f.st64(HT, gi0, near);
+        let s_max = f.call(d.h_slot, &[])?;
+        let p2 = f.c(2002);
+        let h_max = f.call(d.h_put, &[s_max, p2])?;
+        let g_hmax_live = f.call(d.h_get, &[h_max])?;
+        let g_h1_at_max = f.call(d.h_get, &[h1])?;
+
+        // 3. Close h_max: slot 0 is now at GEN_MASK and must be retired (next open uses slot 1).
+        let pi0 = f.addk(s0, HT_PTR);
+        let z0 = f.c(0);
+        f.st64(HT, pi0, z0);
+        let g_hmax_closed = f.call(d.h_get, &[h_max])?;
+        let s_after = f.call(d.h_slot, &[])?;
+        let p3 = f.c(3003);
+        let h_after = f.call(d.h_put, &[s_after, p3])?;
+        let g_hafter_live = f.call(d.h_get, &[h_after])?;
+        let g_h1_after = f.call(d.h_get, &[h1])?;
+        let g_hmax_after = f.call(d.h_get, &[h_max])?;
+
+        // 4. Forged handles while slot 1 is live.
+        let salt = f.ld64k(HT, HT_SALT);
+        let v0 = f.c(0);
+        let g_forged_0 = f.call(d.h_get, &[v0])?;
+        let vneg = f.c(-1);
+        let g_forged_neg = f.call(d.h_get, &[vneg])?;
+        let vbig = f.c(1_i64 << 62);
+        let g_forged_big = f.call(d.h_get, &[vbig])?;
+        let hs = f.shlk(salt, SALT_SHIFT);
+        let gen0_h = f.or(hs, s_after);
+        let g_forged_gen0 = f.call(d.h_get, &[gen0_h])?;
+        let g2 = f.c(2_i64 << GEN_SHIFT);
+        let wg_h = f.or(hs, g2);
+        let wg_h = f.or(wg_h, s_after);
+        let g_forged_wgen = f.call(d.h_get, &[wg_h])?;
+        let bad_salt = f.addk(salt, 1);
+        let bhs = f.shlk(bad_salt, SALT_SHIFT);
+        let g1 = f.c(1_i64 << GEN_SHIFT);
+        let ws_h = f.or(bhs, g1);
+        let ws_h = f.or(ws_h, s_after);
+        let g_forged_wsalt = f.call(d.h_get, &[ws_h])?;
+
+        // 5. Close slot 1 and retire every slot (HT_GEN = GEN_MASK): h_slot() must return -1.
+        let pi1 = f.addk(s_after, HT_PTR);
+        let z0 = f.c(0);
+        f.st64(HT, pi1, z0);
+        let z0 = f.c(0);
+        let n16 = f.c(MAX_HANDLES);
+        f.for_range(z0, n16, |f, i, _| {
+            let iv = f.get(i);
+            let gi = f.addk(iv, HT_GEN);
+            let mx = f.c(GEN_MASK);
+            f.st64(HT, gi, mx);
+            Ok(())
+        })?;
+        let s_full = f.call(d.h_slot, &[])?;
+
+        let fields: [(&str, V); 22] = [
+            ("salt", salt),
+            ("s0", s0),
+            ("h1", h1),
+            ("gH1Live", g_h1_live),
+            ("gH1Closed", g_h1_closed),
+            ("sMax", s_max),
+            ("hMax", h_max),
+            ("gHmaxLive", g_hmax_live),
+            ("gH1AtMax", g_h1_at_max),
+            ("gHmaxClosed", g_hmax_closed),
+            ("sAfter", s_after),
+            ("hAfter", h_after),
+            ("gHafterLive", g_hafter_live),
+            ("gH1After", g_h1_after),
+            ("gHmaxAfter", g_hmax_after),
+            ("gForged0", g_forged_0),
+            ("gForgedNeg", g_forged_neg),
+            ("gForgedBig", g_forged_big),
+            ("gForgedGen0", g_forged_gen0),
+            ("gForgedWgen", g_forged_wgen),
+            ("gForgedWsalt", g_forged_wsalt),
+            ("sFull", s_full),
+        ];
+        lit(f, &rt, "{\"ok\":{")?;
+        for (idx, (name, val)) in fields.into_iter().enumerate() {
+            if idx > 0 {
+                lit(f, &rt, ",")?;
+            }
+            lit(f, &rt, &format!("\"{name}\":"))?;
+            oi64(f, &rt, val)?;
+        }
+        lit(f, &rt, "}}")?;
+        Ok(f.c(0))
+    })?;
+
+    define_entry(
+        &mut m,
+        &rt,
+        io,
+        "db_entry",
+        Some(SYM_DB),
+        "op",
+        &[("test.handleWrap", probe)],
+    )?;
+    define_entry(&mut m, &rt, io, "crm_entry", Some(SYM_CRM), "op", &[])?;
+    Ok(m)
 }

@@ -81,7 +81,7 @@ const BAD_PATH =
 test("bad handles, paths, NUL bytes and long lines get errors, the worker stays up", async () => {
   const { r } = await runScenario("Hardening", 60000);
   expect(r).toMatchObject({
-    hBelow2e42: true,
+    hSafeInt: true,
     validPage: "ok",
     bogus: BAD_HANDLE,
     bogusBig: BAD_HANDLE,

@@ -126,13 +126,19 @@ exports themselves are not built into the worker. Phase 2 adds ops by adding ent
 `worker.rs`, not by changing the framing.
 
 Database handles (`h`) are **opaque tokens** that belong to one worker process, not pointers. Treat
-them as integers to pass back, nothing more (they are below 2^42, exact in a JS number). A worker
+them as integers to pass back, nothing more (53-bit tokens in `1..=2^53 - 1`, exact in a JS number). A worker
 keeps at most **16** databases open at once. An `h` that this process did not issue, already
 closed, or issued before a restart gets an app error and the worker stays up; closing twice is
 the same error, not a crash. Handles are lost when the worker restarts, so a client must reopen
 after a restart (§5).
 
-**Handle table (RS #215).** `h = salt << 20 | generation << 4 | slot` (slot 0-15, generation bumps on every open of the slot, salt is random per process). What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
+**Handle table (RS #215, #228).** `h = (salt << 36) | (generation << 4) | slot`:
+- `slot` (4 bits, `0..=15`): index into the 16-slot per-process table.
+- `generation` (32 bits, `1..=0xffff_ffff`): increments on every open of the slot. Once a slot reaches `0xffff_ffff` (4,294,967,295 opens), closing it **retires** the slot for the life of the worker process instead of wrapping back to `1`, making handle ABA impossible; if all 16 slots are open or retired, `db.open` returns `Too many open databases …` until the worker restarts with a fresh salt.
+- `salt` (17 bits, `1..=0x1_ffff`): random per process from `sqlite3_randomness`.
+- Total width: `17 + 32 + 4 = 53` bits (`1 <= h <= Number.MAX_SAFE_INTEGER`).
+
+What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
 
 | `h` sent | Reply |
 |---|---|
