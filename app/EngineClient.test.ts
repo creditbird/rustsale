@@ -250,9 +250,14 @@ test("startEngine never throws: a missing file shows as a problem", () => {
 test("the Settings card knows `stopping`: a label of its own, no Start and no Stop while the process goes", async () => {
   const clock = new Clock();
   const kids: FakeChild[] = [];
+  // A real engine exits some time after its stdin closes. The plain FakeChild exits inside `end()`, so the whole stop
+  // would finish before the card could show `stopping`: this child holds its exit until the test lets it go.
+  class SlowExitChild extends FakeChild {
+    end(): void {}
+  }
   useEngineFactory((o) => new EngineClient({
     ...o, command: "/opt/x/e", timers: clock, shutdownGraceMs: 100,
-    spawn: () => { const c = new FakeChild(400 + kids.length); kids.push(c); return c; },
+    spawn: () => { const c = new SlowExitChild(400 + kids.length); kids.push(c); return c; },
   }));
   startEngine({ dataDir: "/data/rs" });
   expect(engineState()).toBe("running");
@@ -263,6 +268,7 @@ test("the Settings card knows `stopping`: a label of its own, no Start and no St
   expect(engineStateLabel("stopping")).toBe("Đang dừng…");
   expect(engineCanStart("stopping")).toBe(false);
   expect(engineCanStop("stopping")).toBe(false);
+  kids[0]?.exit({ code: 0, signal: null });
   await done;
   expect(engineState()).toBe("stopped");
   expect(engineCanStart("stopped")).toBe(true);
