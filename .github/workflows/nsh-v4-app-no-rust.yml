@@ -14,6 +14,11 @@ name: NSH v4 app gates (no Rust)
 #            `app/nsh.json` has no "rust" field (the cutover of docs/v4/phase2-tsx-migration-plan.md §3.2).
 #            Until then it runs the pure-TSX spike app (rul-core/worker/conformance) as a proof of shape,
 #            so the job is exercised on every run but gates nothing.
+#   app-tsx  Needs only nsh + bun (no cargo, no native/, no apt-get). While `app/nsh.json` still has "rust"
+#            (before #190), stages a Rust-free copy of `app/` with a fail-loud `rustsale/native` alias stub
+#            and runs every non-native `app/**/*.test.ts(x)` file (GapShims, WorkerWire, CrmWorker, ConvWorker,
+#            QuickWorker, NetGuard, FacebookNet, Testkit, Toast harness, etc.) in seconds on every v4 PR.
+#            Becomes a no-op once "rust" leaves `app/nsh.json` (the full `app` job then covers all tests).
 #   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
 #            runs rul-core/worker/conformance/test.sh --lifecycle (protocol, limits, the #161 B1-B4
 #            hardening cases, child lifecycle). Generator drift is checked by `worker` in nsh-v3-gates.yml
@@ -257,3 +262,73 @@ jobs:
           bun scripts/v4/nsh-capabilities/check-capabilities.ts
       - name: TSX never reads VITE_SUPABASE_* from the environment
         run: bun scripts/v4/build-config/check-env-reads.ts
+
+  app-tsx:
+    name: app TSX tests (no Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Is the app still Rust-backed?
+        id: mode
+        run: |
+          set -euo pipefail
+          if python3 -I -c 'import json,sys; sys.exit(0 if "rust" in json.load(open("app/nsh.json")) else 1)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo 'app/nsh.json has no "rust" field: the full `app` job already runs all app/ TSX tests.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: nsh cache
+        if: steps.mode.outputs.run == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.nsh
+            ~/.local/bin/nsh
+            ~/.cache/nsh
+          key: nsh-${{ runner.os }}-${{ env.NSH_VERSION }}
+      - name: Install nsh
+        if: steps.mode.outputs.run == 'true'
+        run: |
+          if [ ! -x "$HOME/.local/bin/nsh" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+            echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+            tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+            test -x "$tmp/nsh/bin/nsh"
+            rm -rf "$HOME/.nsh"; mkdir -p "$HOME/.local/bin"
+            mv "$tmp/nsh" "$HOME/.nsh"; ln -sf "$HOME/.nsh/bin/nsh" "$HOME/.local/bin/nsh"
+            rm -rf "$tmp"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.mode.outputs.run == 'true'
+        with:
+          bun-version: 1.3.11
+      - name: Generate the build-time config (dev profile; license.ts imports it statically)
+        if: steps.mode.outputs.run == 'true'
+        run: bun scripts/v4/build-config/build-config.ts
+      - name: Run Rust-free app/ TSX tests (nsh test)
+        if: steps.mode.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/v4/test-app-tsx-light.py --self-test
+          python3 -I scripts/v4/test-app-tsx-light.py --skip-when-rust-free 2>&1 | tee "$RUNNER_TEMP/app-tsx-light.log"
+      - name: Result lines
+        if: always() && steps.mode.outputs.run == 'true'
+        run: |
+          {
+            echo "### app TSX tests (no Rust)"
+            echo '```'
+            head -n 25 "$RUNNER_TEMP/app-tsx-light.log" 2>/dev/null || echo "no log"
+            echo "..."
+            tail -n 10 "$RUNNER_TEMP/app-tsx-light.log" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
