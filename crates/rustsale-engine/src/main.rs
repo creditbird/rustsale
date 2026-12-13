@@ -12,6 +12,7 @@ use rustsale_engine::cli;
 use rustsale_engine::core_host::CoreHost;
 use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
+use rustsale_engine::media_spool;
 use rustsale_engine::net1::{self, Net1Config};
 use rustsale_engine::outbox_ops;
 use rustsale_engine::{
@@ -98,7 +99,7 @@ fn run() -> u8 {
         return exit::CONFIG;
     }
 
-    // One runtime and one core for every conversation module (outbox_ops, whatsapp_ops, zalo_ops).
+    // One runtime and one core for every conversation module (outbox_ops, media_spool, whatsapp_ops, zalo_ops).
     let core_host = match CoreHost::new(args.data_dir.clone()) {
         Ok(host) => host,
         Err(e) => {
@@ -131,6 +132,10 @@ fn run() -> u8 {
     }
     if let Err(e) = zalo_ops::register(&mut registry, core_host.provider(), &args.data_dir) {
         eprintln!("rustsale-engine: cannot register zalo ops: {e:?}");
+        return exit::CONFIG;
+    }
+    if let Err(e) = media_spool::register(&mut registry, core_host.provider(), &args.data_dir) {
+        eprintln!("rustsale-engine: cannot register media spool ops: {e:?}");
         return exit::CONFIG;
     }
 
