@@ -1,18 +1,16 @@
 /**
- * RS-V4 P2 W1-wire (#171): connects the worker pool (#166) to the app, so the W1 commands of the CRM screens
- * (Leads, LeadsMore, Deals, Categories) are answered by `rustsale-rul-worker` instead of the native core.
+ * RS-V4 P2 W1-wire (#171) + Engine Cut-over (#190a): connects the Rul worker pool (#166) and the
+ * `rustsale-engine` sidecar bridge (`engineBridge.ts`) directly to `coreRoute.ts`.
  *
- * `startCore()` calls `connectWorker()` once, after `Host.start()`. It starts the pool, opens the app database,
- * checks which op groups the worker binary has, registers a `RulPort` over `crmHandlers` and tells `coreRoute.ts`
- * which commands the port answers. Every other command, and every command whose worker op is missing, stays on the
- * native core. A failed start leaves the app exactly as it was (never throws).
- *
- * Two kinds of command are wired: those whose worker answer has the legacy shape (writes, single reads), and the
- * cursor pages and batch reads the Khách hàng, Giao dịch and Danh mục screens call through `crmPages.ts`. The all-rows
- * v3 lists have no worker op by design (ARCHITECTURE.md §3a); those three screens no longer call them.
+ * `startCore()` calls `connectWorker()` once. It starts the pool, opens the app database, probes which
+ * Rul op groups the worker binary has, merges the 39 `ENGINE_BRIDGE_KEYS` backed by `EngineClient`, and
+ * registers a `RulPort` on `coreRoute.ts` with no `rulPort.ts` / `RulCore.load` fallback.
  */
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
+import { CoreError, asCoreError } from "./coreError";
+import { ENGINE_BRIDGE_KEYS, engineHandlers } from "./engineBridge";
+import { type EngineCall, callEngine } from "./engineOps";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
@@ -28,8 +26,7 @@ import { type WorkerCore, startWorkerCore, stopWorkerCore } from "../worker/core
 import type { DbRef } from "../worker/pool";
 
 /**
- * The app database, relative to the worker's data dir. The legacy core keeps `rustsale.db` in the folder of
- * `Host.start()` (`native/src/runtime.rs`), so `nsh.json` `dataDir` is that same folder and both read one file.
+ * The app database, relative to the worker's data dir (`process.dataDir` / `nsh.json` `dataDir`).
  */
 export const WORKER_DB_PATH = "rustsale.db";
 
@@ -103,42 +100,13 @@ export { FACEBOOK_KEYS };
 /** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
 export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
 
+/** Answered directly by `rustsale-engine` via `EngineClient` (`engineBridge.ts`, 39 ops of Engine Train 1 #322). */
+export { ENGINE_BRIDGE_KEYS };
+
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
 
-/** An error as the screens read it: `code` is one of the native codes (`failure()` in `core.ts`). */
-export class CoreError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "CoreError";
-    this.code = code;
-  }
-}
-
-/**
- * The native code for a worker failure, so `failure()` shows the same sentence as before: a missing row is
- * `not_found`, a refused request is `invalid_request`, a worker that is gone, busy or too slow is `unavailable`.
- */
-export function asCoreError(e: unknown): unknown {
-  if (!(e instanceof WorkerError)) return e;
-  if (e.code === "APP_ERROR") {
-    if (/\bnot found\b/iu.test(e.message)) return new CoreError("not_found", e.message);
-    if (/\b(invalid|required|unsupported)\b|must not be empty/iu.test(e.message)) {
-      return new CoreError("invalid_request", e.message);
-    }
-    if (/\b(not logged in|disconnected|unavailable|not running)\b/iu.test(e.message)) {
-      return new CoreError("unavailable", e.message);
-    }
-    if (/\b(already|conflict|duplicate)\b/iu.test(e.message)) return new CoreError("conflict", e.message);
-    return new CoreError("invalid_request", e.message);
-  }
-  if (e.code === -100 || e.code === "INVALID_CALL" || e.code === "REQUEST_TOO_LARGE") {
-    return new CoreError("invalid_request", e.message);
-  }
-  if (typeof e.code === "string" || e.code === -102 || e.code === -103) return new CoreError("unavailable", e.message);
-  return new CoreError("internal", e.message);
-}
+export { CoreError, asCoreError };
 
 /** The `CrmWorker` of `crmHandlers`, on one open database: it adds the logical handle `h` to every call. */
 export function dbWorker(pool: { call(op: string, args?: Record<string, unknown>): Promise<unknown> }, h: number): CrmWorker {
@@ -162,7 +130,7 @@ export function guarded(handlers: Readonly<Record<string, RulHandler>>, keys: re
   return out;
 }
 
-/** A port over `handlers`; a key without a handler throws (same rule as `portFor` in `rulPort.ts`, which imports native). */
+/** A port over `handlers`; a key without a handler throws instead of falling back silently. */
 export function portOver(handlers: Readonly<Record<string, RulHandler>>): RulPort {
   return {
     async call(module, command, args) {
@@ -176,12 +144,13 @@ export function portOver(handlers: Readonly<Record<string, RulHandler>>): RulPor
 export interface WireDeps {
   start?: () => Promise<WorkerCore>;
   stop?: () => Promise<void>;
+  engineCall?: EngineCall;
 }
 
 export interface Wired {
-  /** The commands now answered by the worker. Empty when the worker did not start. */
+  /** The commands now answered by the worker pool and `EngineClient`. Empty when the worker did not start. */
   keys: string[];
-  /** Why a group was left on the native core (for the log, never shown to the person). */
+  /** Why a worker op group was not wired (for diagnostics, never shown to the person). */
   notes: string[];
 }
 
@@ -189,11 +158,16 @@ let wired: Promise<Wired> | null = null;
 let enabled = false;
 
 /**
- * Turns the worker on for this process. Only the real entry (`App.tsx`) calls it, so tests and the screenshot rig
- * (which mount screens themselves) never spawn a worker.
+ * Turns the worker + engine runtime on for this process. Only the real entry (`App.tsx`) calls it, so tests
+ * and the screenshot rig (which mount screens themselves) never spawn a child process unless opted in.
  */
 export function enableWorker(on: boolean = true): void {
   enabled = on;
+}
+
+/** Whether the worker + engine runtime has been enabled for this process. */
+export function isWorkerEnabled(): boolean {
+  return enabled;
 }
 
 /**
@@ -315,7 +289,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
   const worker = dbWorker(core.pool, core.db.h);
   const catalogWorker = catalogDb !== null ? dbWorker(core.pool, catalogDb.h) : worker;
   const staticWorker: CrmWorker = { call: (op, args) => core.pool.call(op, args) };
-  const handlers = guarded(
+  const workerHandlers = guarded(
     {
       ...crmHandlers(worker),
       ...convHandlers(worker),
@@ -330,9 +304,14 @@ async function connect(deps: WireDeps): Promise<Wired> {
     },
     keys,
   );
+  const handlers: Record<string, RulHandler> = {
+    ...workerHandlers,
+    ...engineHandlers(deps.engineCall ?? callEngine),
+  };
+  const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS];
   registerRulPort(portOver(handlers));
-  routeToPort(keys);
-  return { keys, notes };
+  routeToPort(allKeys);
+  return { keys: allKeys, notes };
 }
 
 /**
