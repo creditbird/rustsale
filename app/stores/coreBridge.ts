@@ -12,6 +12,8 @@ import {
   Conversations as NativeConversations,
   Deals as NativeDeals,
   Facebook as NativeFacebook,
+  GoogleMaps as NativeGoogleMaps,
+  GoogleMapsMore as NativeGoogleMapsMore,
   Leads as NativeLeads,
   LeadsMore as NativeLeadsMore,
   Settings as NativeSettings,
@@ -32,5 +34,7 @@ export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
 export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);
 export const Templates: typeof NativeTemplates = routed("Templates", () => NativeTemplates);
 export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
+export const GoogleMaps: typeof NativeGoogleMaps = routed("GoogleMaps", () => NativeGoogleMaps);
+export const GoogleMapsMore: typeof NativeGoogleMapsMore = routed("GoogleMapsMore", () => NativeGoogleMapsMore);
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
