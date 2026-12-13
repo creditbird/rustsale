@@ -626,8 +626,7 @@ fn lead_in(f: &mut Fb<'_>, rt: &Rt, status_default: &str) -> R<LeadIn> {
 fn tx_delete(f: &mut Fb<'_>, d: &Db, db: V, sql: &str, id: V) -> R<V> {
     let rt = d.rt;
     let rollback = |f: &mut Fb<'_>| -> R<()> {
-        let r = sql_s(f, &rt, "ROLLBACK")?;
-        f.call(d.d_exec, &[db, r])?;
+        f.call(d.tx_rollback, &[db])?;
         Ok(())
     };
     let s = sql_s(f, &rt, sql)?;
@@ -1072,8 +1071,14 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let content = req_s(f, &rt, z, "content")?;
         let by = str_or(f, &rt, z, "performedBy", "")?;
         bail_on_err(f)?;
-        let begin = sql_s(f, &rt, "BEGIN")?;
-        let rc = f.call(d.d_exec, &[db, begin])?;
+        // `BEGIN IMMEDIATE` (#261): the op reads (the lead exists) before it writes, so a deferred
+        // transaction would fail the read-to-write upgrade with `SQLITE_BUSY_SNAPSHOT` when another
+        // connection wrote in between, and SQLite does not retry an upgrade in the busy handler. Taking
+        // the write lock up front makes a second writer wait in the busy handler instead.
+        // Uses `d.tx_begin` (#168) so a keyed write runs as `SAVEPOINT rs_op` inside the outer
+        // `BEGIN IMMEDIATE`.
+        let imm = f.c(1);
+        let rc = f.call(d.tx_begin, &[db, imm])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;
@@ -1081,8 +1086,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             Ok(())
         })?;
         let rollback = |f: &mut Fb<'_>| -> R<()> {
-            let r = sql_s(f, &rt, "ROLLBACK")?;
-            f.call(d.d_exec, &[db, r])?;
+            f.call(d.tx_rollback, &[db])?;
             Ok(())
         };
         let ins = sql_s(f, &rt, SQL_ACT_INSERT)?;
@@ -1130,8 +1134,7 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
             Ok(())
         })?;
         f.ffi_call(d.f_fin, &[stmt])?;
-        let commit = sql_s(f, &rt, "COMMIT")?;
-        let rc = f.call(d.d_exec, &[db, commit])?;
+        let rc = f.call(d.tx_commit, &[db])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;
@@ -1153,8 +1156,14 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let z = f.c(0);
         let id = req_i(f, &rt, z, "id")?;
         bail_on_err(f)?;
-        let begin = sql_s(f, &rt, "BEGIN")?;
-        let rc = f.call(d.d_exec, &[db, begin])?;
+        // `BEGIN IMMEDIATE` (#261): the op reads (the lead exists) before it writes, so a deferred
+        // transaction would fail the read-to-write upgrade with `SQLITE_BUSY_SNAPSHOT` when another
+        // connection wrote in between, and SQLite does not retry an upgrade in the busy handler. Taking
+        // the write lock up front makes a second writer wait in the busy handler instead.
+        // Uses `d.tx_begin` (#168) so a keyed write runs as `SAVEPOINT rs_op` inside the outer
+        // `BEGIN IMMEDIATE`.
+        let imm = f.c(1);
+        let rc = f.call(d.tx_begin, &[db, imm])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;
@@ -1166,19 +1175,16 @@ pub(super) fn define(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
         let n = tx_delete(f, &d, db, "DELETE FROM leads WHERE id = ?1", id)?;
         let none = f.eqk(n, 0);
         f.if_(none, |f| {
-            let r = sql_s(f, &rt, "ROLLBACK")?;
-            f.call(d.d_exec, &[db, r])?;
+            f.call(d.tx_rollback, &[db])?;
             lead_not_found(f, &rt, id)?;
             f.retk(0);
             Ok(())
         })?;
-        let commit = sql_s(f, &rt, "COMMIT")?;
-        let rc = f.call(d.d_exec, &[db, commit])?;
+        let rc = f.call(d.tx_commit, &[db])?;
         let bad = f.nek(rc, 0);
         f.if_(bad, |f| {
             f.call(d.e_db, &[db])?;
-            let r = sql_s(f, &rt, "ROLLBACK")?;
-            f.call(d.d_exec, &[db, r])?;
+            f.call(d.tx_rollback, &[db])?;
             f.retk(0);
             Ok(())
         })?;

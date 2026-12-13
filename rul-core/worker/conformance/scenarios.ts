@@ -260,10 +260,12 @@ export async function timeout(): Promise<Report> {
 }
 
 /**
- * QA B1 of PR #247: a timeline page whose reply does not fit in the worker's 1,000,000-byte reply
- * buffer is `-102` (reply too large). Before the fix the worker trapped (exit 70) and every call
- * in flight on it failed. 60 messages of 20,000 bytes in one conversation are about 2.4 MB of
- * page JSON (text and content); a page of 5 still answers on the same process.
+ * QA B1 of PR #247, then #261: 60 messages of 20,000 bytes in one conversation are about 2.4 MB of
+ * page JSON (text and content), more than the worker's 1,000,000-byte reply buffer. Under #247 a
+ * page of 100 was `-102` (before that the worker trapped, exit 70). Since #261 a page stops at
+ * `PAGE_BYTE_BUDGET` (700,000 bytes of items) with a `nextCursor`, so a page of 100 answers fewer
+ * items and walking the cursors answers all 60 exactly once, on the same process. Only one message
+ * over the cap on its own is still `-102` (`tests/db_timeline.rs`; a request cannot carry one).
  */
 export async function bigPage(w: RulWorker): Promise<Report> {
   const { h } = await w.call<{ h: number }>("db.open", { path: "bigpage.db", mode: "rw" });
@@ -298,11 +300,35 @@ export async function bigPage(w: RulWorker): Promise<Report> {
       (r) => r.items.length,
       (e) => errCode(e),
     );
+  // Every page of `op` from the newest; `-1` pages when a page failed, the error code in `err`.
+  const walk = async (op: string, args: Record<string, unknown>) => {
+    const seen = new Set<number>();
+    let pages = 0;
+    let before: unknown = null;
+    for (;;) {
+      let r: { items: { id: number }[]; nextCursor: unknown };
+      try {
+        r = await w.call<{ items: { id: number }[]; nextCursor: unknown }>(op, { h, ...args, before });
+      } catch (e) {
+        return { pages: -1, distinct: seen.size, err: errCode(e) };
+      }
+      pages += 1;
+      for (const it of r.items) seen.add(it.id);
+      if (r.nextCursor === null || r.nextCursor === undefined || pages >= 20) break;
+      before = r.nextCursor;
+    }
+    return { pages, distinct: seen.size, err: null };
+  };
   const conv = { conversationId: ids.conversationId };
   const ident = { identityId: ids.identityId };
+  const t100 = await page("conversations.timeline", { ...conv, limit: 100 });
+  const i100 = await page("conversationActions.identityTimeline", { ...ident, limit: 100 });
   return {
-    timeline100: await page("conversations.timeline", { ...conv, limit: 100 }),
-    identity100: await page("conversationActions.identityTimeline", { ...ident, limit: 100 }),
+    // A number between 1 and 59: the page stopped at the byte budget.
+    timeline100Partial: typeof t100 === "number" && t100 > 0 && t100 < 60,
+    identity100Partial: typeof i100 === "number" && i100 > 0 && i100 < 60,
+    timelineWalk: await walk("conversations.timeline", { ...conv, limit: 100 }),
+    identityWalk: await walk("conversationActions.identityTimeline", { ...ident, limit: 100 }),
     timeline5: await page("conversations.timeline", { ...conv, limit: 5 }),
     identity5: await page("conversationActions.identityTimeline", { ...ident, limit: 5 }),
     pong: await w.call("ping"),

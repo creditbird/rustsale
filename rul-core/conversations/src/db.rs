@@ -47,6 +47,9 @@ const LIBC: &str = "libc.so.6";
 /// `ST` words used by this module (words 0..=5 belong to the runtime).
 const W_FFI_OUT: i64 = 40;
 const W_RC: i64 = 41;
+/// `ST[W_TX_KEYED]`: 1 while a keyed write runs its operation inside the outer transaction
+/// (#168); `tx_*` then use the savepoint `rs_op`. `begin` clears `ST` for every request.
+const W_TX_KEYED: i64 = 42;
 const W_K_NAME: i64 = 44;
 const W_K_COMPANY: i64 = 45;
 const W_K_STATUS: i64 = 46;
@@ -90,6 +93,8 @@ const OPEN_NOFOLLOW: i64 = 0x0100_0000;
 // The C-ABI library (`db.rls`) keeps the raw pointer: its host is trusted native code.
 
 /// Region slot of the handle table (`I64`, declared by the worker module).
+pub use idem::{IDEM_FIELD, IDEM_KEY_MAX, IDEM_TTL_S, KEYED_OPS, MSG_KEY_REUSED};
+
 pub(crate) const HT: u8 = 10;
 /// Words of the handle table.
 pub(crate) const HT_WORDS: i64 = 40;
@@ -189,12 +194,50 @@ pub const SORT_INDEXES: [(&str, &str); 6] = [
     ),
 ];
 
+/// RS-V4 #261: indexes on the child columns of the foreign keys to `messages(id)` that the legacy
+/// schema leaves unindexed. Deleting a message makes SQLite look up every child table by that column
+/// (`ON DELETE SET NULL` / `CASCADE`); without an index each deleted message scans the whole child
+/// table, so `deleteConversation` cost 2.0-3.2 s per 100 messages on a 200k-message database (QA of
+/// #172) and about 1 ms with them. `message_attachments` only has partial unique indexes
+/// (`WHERE remote_url / provider_attachment_id IS NOT NULL`), which a `message_id = ?` lookup cannot
+/// use. Nullable columns get a partial index (`= ?` implies `IS NOT NULL`, so the lookup uses it).
+/// Same rules as [`SORT_INDEXES`]: `IF NOT EXISTS` on every read-write open, Rul-only (the parity
+/// schema cases drop the `idx_rs4_` prefix), the v3 schema is unchanged.
+pub const FK_INDEXES: [(&str, &str); 5] = [
+    (
+        "idx_rs4_messages_reply_to",
+        "messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
+    ),
+    (
+        "idx_rs4_message_attachments_message",
+        "message_attachments(message_id)",
+    ),
+    (
+        "idx_rs4_pinned_messages_message",
+        "conversation_pinned_messages(message_id)",
+    ),
+    (
+        "idx_rs4_send_batches_reply_to",
+        "message_send_batches(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL",
+    ),
+    (
+        "idx_rs4_wa_campaign_recipients_message",
+        "whatsapp_campaign_recipients(message_id) WHERE message_id IS NOT NULL",
+    ),
+];
+
+/// Prefix of every Rul-only index of [`FK_INDEXES`].
+pub const RS4_INDEX_PREFIX: &str = "idx_rs4_";
+
 fn sort_indexes_script() -> String {
     let mut s = String::from("BEGIN;\n");
     for (name, expr) in SORT_INDEXES {
         s.push_str(&format!(
             "CREATE INDEX IF NOT EXISTS {name} ON leads({expr}, id);\n"
         ));
+    }
+    for (name, on) in FK_INDEXES {
+        s.push_str(&format!("CREATE INDEX IF NOT EXISTS {name} ON {on};\n"));
     }
     s.push_str("COMMIT;");
     s
@@ -207,6 +250,18 @@ pub fn leads_page_sql(sort: &str, desc: bool) -> Option<String> {
         .iter()
         .find(|(n, _, _)| *n == sort)
         .map(|(n, key, kind)| sql_page(n, key, kind, desc))
+}
+
+/// The statement behind `conversations.inboxPage`. Parameters `?1` (limit) and `?2` (offset).
+/// Exposed so a test can verify its SQLite query plan.
+pub fn inbox_page_sql() -> String {
+    inbox_page::sql_inbox_page()
+}
+
+/// The statement behind `conversations.inboxTop`. Parameter `?1` (limit).
+/// Exposed so a test can verify its SQLite query plan.
+pub fn inbox_top_sql() -> String {
+    inbox_page::sql_inbox_top()
 }
 
 const PRAGMAS: &str = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;";
@@ -415,6 +470,7 @@ pub(crate) struct Db {
     pub(crate) f_busy: Ffi,
     pub(crate) f_strlen: Ffi,
     pub(crate) f_memcpy: Ffi,
+    pub(crate) f_autocommit: Ffi,
     // Functions.
     pub(crate) lcp: Fid,
     pub(crate) put_cp: Fid,
@@ -434,6 +490,9 @@ pub(crate) struct Db {
     pub(crate) vcur: Fid,
     pub(crate) keys: Fid,
     pub(crate) bind_filter: Fid,
+    pub(crate) tx_begin: Fid,
+    pub(crate) tx_commit: Fid,
+    pub(crate) tx_rollback: Fid,
     // Stdio worker only (see `with_handle_table` / `with_path_confinement`); unused
     // (`Fid(0)` / `Ffi(0)`) when off.
     pub(crate) handles: bool,
@@ -599,6 +658,7 @@ impl Db {
             f_busy: m.ffi(LIBSQLITE, "sqlite3_busy_timeout", "i64,i64"),
             f_strlen: m.ffi(LIBC, "strlen", "i64"),
             f_memcpy: m.ffi(LIBC, "memcpy", "ptr_mut,i64,i64"),
+            f_autocommit: m.ffi(LIBSQLITE, "sqlite3_get_autocommit", "i64"),
             lcp: z,
             put_cp: z,
             ulow: z,
@@ -617,6 +677,9 @@ impl Db {
             vcur: z,
             keys: z,
             bind_filter: z,
+            tx_begin: z,
+            tx_commit: z,
+            tx_rollback: z,
             handles: false,
             confine: false,
             f_rand: Ffi(0),
@@ -716,6 +779,21 @@ impl Db {
             "bind_filter",
             1,
             "(stmt) -> 0; binds ?1..?8 of the leads filter",
+        );
+        self.tx_begin = m.declare(
+            "tx_begin",
+            2,
+            "(db, immediate 0/1) -> rc; BEGIN [IMMEDIATE], a SAVEPOINT inside a keyed write (#168)",
+        );
+        self.tx_commit = m.declare(
+            "tx_commit",
+            1,
+            "(db) -> rc; COMMIT, RELEASE of the savepoint inside a keyed write",
+        );
+        self.tx_rollback = m.declare(
+            "tx_rollback",
+            1,
+            "(db) -> rc; ROLLBACK, ROLLBACK TO + RELEASE inside a keyed write",
         );
     }
 
@@ -1035,6 +1113,60 @@ impl Db {
             })?;
             f.st64k(ST, W_RC, rc);
             Ok(f.ld64k(ST, W_FFI_OUT))
+        })?;
+
+        // ---- transactions (#168) ----------------------------------------------------------
+        // A keyed write (`define_keyed`) runs the operation inside its own `BEGIN IMMEDIATE`,
+        // so the key row commits with the operation's rows. There the operation's own
+        // transaction becomes the savepoint `rs_op`; without a key it is a real transaction.
+        m.define(d.tx_begin, |f| {
+            let db = arg(f, 0);
+            let imm = arg(f, 1);
+            let keyed = f.ld64k(ST, W_TX_KEYED);
+            let nested = f.nek(keyed, 0);
+            f.if_(nested, |f| {
+                let s = sql_s(f, &rt, "SAVEPOINT rs_op")?;
+                let rc = f.call(d.d_exec, &[db, s])?;
+                f.ret(rc);
+                Ok(())
+            })?;
+            let immediate = f.nek(imm, 0);
+            f.if_(immediate, |f| {
+                let s = sql_s(f, &rt, "BEGIN IMMEDIATE")?;
+                let rc = f.call(d.d_exec, &[db, s])?;
+                f.ret(rc);
+                Ok(())
+            })?;
+            let s = sql_s(f, &rt, "BEGIN")?;
+            f.call(d.d_exec, &[db, s])
+        })?;
+
+        m.define(d.tx_commit, |f| {
+            let db = arg(f, 0);
+            let keyed = f.ld64k(ST, W_TX_KEYED);
+            let nested = f.nek(keyed, 0);
+            f.if_(nested, |f| {
+                let s = sql_s(f, &rt, "RELEASE rs_op")?;
+                let rc = f.call(d.d_exec, &[db, s])?;
+                f.ret(rc);
+                Ok(())
+            })?;
+            let s = sql_s(f, &rt, "COMMIT")?;
+            f.call(d.d_exec, &[db, s])
+        })?;
+
+        m.define(d.tx_rollback, |f| {
+            let db = arg(f, 0);
+            let keyed = f.ld64k(ST, W_TX_KEYED);
+            let nested = f.nek(keyed, 0);
+            f.if_(nested, |f| {
+                let s = sql_s(f, &rt, "ROLLBACK TO rs_op;RELEASE rs_op")?;
+                let rc = f.call(d.d_exec, &[db, s])?;
+                f.ret(rc);
+                Ok(())
+            })?;
+            let s = sql_s(f, &rt, "ROLLBACK")?;
+            f.call(d.d_exec, &[db, s])
         })?;
 
         m.define(d.d_scalar, |f| {
@@ -1678,7 +1810,8 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
                 Ok(())
             })
         })?;
-        // Sort indexes (F1): `IF NOT EXISTS`, so also for databases opened by an earlier build.
+        // Sort indexes (F1) and foreign-key child indexes (#261): `IF NOT EXISTS`, so also for databases
+        // opened by an earlier build.
         let s = sql_s(f, &rt, &sort_indexes_script())?;
         let rc = f.call(d.d_exec, &[db, s])?;
         let bad = f.nek(rc, 0);
@@ -2542,6 +2675,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #174 (W3-rul), slice 2: groupMembers, whatsappAccounts, zalo.accounts -------------
     let mut network_ops = network::define(m, d)?;
     ops.append(&mut network_ops);
+    // ---- RS-V4 #261: spool sweeper (spool.pending, spool.done) ----------------------------------
+    let mut spool_ops = spool::define(m, d)?;
+    ops.append(&mut spool_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2559,13 +2695,18 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 
 mod conv;
 mod crm;
+mod idem;
 mod inbox;
 mod inbox_page;
 mod network;
 mod quick;
+mod spool;
 mod templates;
 mod timeline;
 mod tx;
+
+pub use spool::SPOOL_BATCH;
+pub use timeline::{timeline_sql, PAGE_BYTE_BUDGET};
 
 /// Sticky `-100` (and a `0` result) when `m` holds.
 fn require_not(f: &mut Fb<'_>, rt: &Rt, bad: crate::ir::M) -> R<()> {
@@ -2616,6 +2757,8 @@ pub(crate) fn define_db(m: &mut Module, d: &Db, io: Io, export: bool) -> R<(Fid,
     ops.extend(crate::db_conv::define_conv_ops(m, d)?);
     let (db_ops, crm_ops): (Vec<_>, Vec<_>) =
         ops.into_iter().partition(|(n, _)| n.starts_with("db."));
+    // #168: the writes take an optional idempotency key.
+    let crm_ops = idem::wrap(m, d, crm_ops)?;
     let db = define_entry(
         m,
         &rt,

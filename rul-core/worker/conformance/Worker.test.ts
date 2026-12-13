@@ -49,11 +49,13 @@ test("a crash rejects pending calls and the client restarts the worker", async (
   expect(r.pong).toBe("pong");
 });
 
-test("a page over the 1 MB reply buffer is -102 and the worker stays up (QA B1 of #247)", async () => {
+test("pages over the 1 MB reply buffer stop at the byte budget and the worker stays up (QA B1 of #247, #261)", async () => {
   const { r } = await runScenario("BigPage", 60000);
   expect(r).toEqual({
-    timeline100: -102,
-    identity100: -102,
+    timeline100Partial: true,
+    identity100Partial: true,
+    timelineWalk: { pages: 4, distinct: 60, err: null },
+    identityWalk: { pages: 4, distinct: 60, err: null },
     timeline5: 5,
     identity5: 5,
     pong: "pong",
