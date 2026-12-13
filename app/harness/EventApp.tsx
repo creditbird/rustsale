@@ -8,6 +8,9 @@ import { mount, View } from "nsh";
 import { emitCoreEvent } from "../stores/coreEvents";
 import { Button } from "../ui";
 import { Shell } from "../Shell";
+import { installTestRpcBridge } from "./testBridge";
+
+installTestRpcBridge();
 
 const message = (id: number, text: string) => ({
   id, direction: "inbound", contentType: "text", textContent: text, occurredAt: "2026-07-20T12:00:00.000Z", status: "received",
