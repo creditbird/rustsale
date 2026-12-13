@@ -1,7 +1,8 @@
 # RS-V4 #232: move NET-1 (Facebook + country fetch) out of TSX
 
-Status: **draft design** (Toro, 12/12/2026). Nothing here is built or measured. Code starts after the
-decisions in §5 and after the engine crate has a transport (#182, `docs/v4/engine-sidecar-packaging.md`).
+Status: **design, decisions Q1-Q4 recorded** (Toro 12/12/2026; Nakroth decided §5 on 13/12/2026, see
+https://github.com/creditbird/rustsale/pull/288#issuecomment-7662701208). Nothing here is built or measured.
+Code starts after the engine crate has a transport (#182, `docs/v4/engine-sidecar-packaging.md`).
 
 ## 1. Where the work lands: engine sidecar, not the Rul worker
 
@@ -21,16 +22,30 @@ from TSX): TSX no longer downloads at all, so there is no path to hand over.
 | Op | Args | Reply | Kind |
 |---|---|---|---|
 | `facebook.discoverPages` | `{ token }` | `{ pages: [{id,name,category,avatarUrl,permissions}], notice }` | read-only (§3b rule 5) |
-| `facebook.saveAccount` | `{ pageId, token, pageName?, avatarUrl? }` | `{ ok: true }` (the engine verifies the token with Meta, derives scopes, stores the token in the vault, writes the row; TSX does not check anything) | write |
-| `catalog.loadCountry` | `{ code, forceRefresh }` | the country status object (same shape as `GoogleMapsMore.loadCountry` today) | write, long (minutes) |
+| `facebook.saveAccount` | `{ pageRef, pageName?, avatarUrl? }` | `{ ok: true }` (the engine resolves `pageRef` to the Page token, verifies it with Meta, derives scopes, stores the token in the vault, writes the row; TSX does not check anything) | write |
+| `catalog.loadCountry` | `{ code, forceRefresh }` | the country status object (same shape as `GoogleMapsMore.loadCountry` today) | write, long (minutes), runs asynchronously (see below) |
 
-- Page access tokens are **not** returned by `discoverPages` to TSX any more than v3 returned them; the
-  reply carries a `pageRef` the later `saveAccount` can use, so the Page token never sits in the UI.
-  (Open question Q2.)
+- Page access tokens **never cross the NDJSON line to TSX** (decision Q2). `discoverPages` keeps each Page
+  token in engine RAM and replies with an opaque `pageRef` per page; `saveAccount` takes `pageRef`
+  (not a Page token). Rules for the handle table in the engine:
+  - TTL 15 minutes from creation (sliding is not allowed: a `discoverPages` run is the unit), at most 256
+    live handles, oldest evicted first; handles are never written to disk or to logs.
+  - `pageRef` is random (128 bits, from the OS CSPRNG) and bound to the user token that produced it; an
+    unknown, expired or evicted `pageRef` answers a stable code (`PAGE_REF_EXPIRED`) and TSX re-runs
+    `discoverPages`.
+  - Dropped on engine exit; a restart (supervisor) simply expires all handles.
 - `catalog.loadCountry` writes both archives to a temp file under the data dir (0600), unzips from disk,
   deletes the temp files on success and on error, and replies with the status only. No archive byte
-  crosses the NDJSON line (§3a rule 1, P2-3). Progress is an `{"event":"catalog.progress",...}` line
-  (events are notifications only, S1 of #214).
+  crosses the NDJSON line (§3a rule 1, P2-3). Progress is a `{"event":"catalog-progress","data":{...}}` line
+  (kebab-case like the other engine events, `engine-sidecar-packaging.md`; events are notifications only,
+  S1 of #214; payload keys snake_case: `code`, `phase`, `bytes_done`, `bytes_total`).
+- **`catalog.loadCountry` runs over the engine's single stdio line (decision Q4), on one condition:** the engine
+  dispatches every op asynchronously by `id` and never blocks the stdin reader on an op. `ping` and short
+  ops (including `facebook.*`) must reply in < 50 ms while a load runs; the reply to the long op arrives
+  later, out of order, matched by `id`. The stdin reader also keeps exiting 0 on EOF (no orphaned download).
+  At most one `catalog.loadCountry` per country code at a time (a second call answers a stable `BUSY`
+  error code, defined with the other op codes in the engine crate). An engine test must prove the 50 ms bound while a slow load is in flight (the stub already has
+  `--stub-slow` for the transport side).
 - Allowlist kept inside the engine: https only, `graph.facebook.com` and `download.geonames.org` only,
   no redirects, 128 MiB cap per archive counted as bytes arrive, timeout per call, secrets redacted from
   every error and log line. The same cases that `netGuard.test.ts` asserts become engine tests.
@@ -40,7 +55,12 @@ from TSX): TSX no longer downloads at all, so there is no path to hand over.
 Keeps: the screens, the `routed()` call, the Vietnamese `userMessage` mapping (engine errors carry a
 stable `code`; the sentence stays in TSX).
 
-Deleted once the cut-over test is green: `app/stores/netGuard.ts`, `facebookNet.ts`, `countryDownload.ts`,
+**No `fetch` fallback in TSX after the cut-over (decision Q3).** One path only: the engine. If the engine
+is `dead` or not packaged for a platform, the screens show the engine error; they do not fall back to
+`fetch`. Until the cut-over commit lands, the current TSX path stays as it is (no half state: the cut-over PR
+switches the screens and deletes the old code together).
+
+Deleted in that same cut-over PR, once its test is green: `app/stores/netGuard.ts`, `facebookNet.ts`, `countryDownload.ts`,
 `netFetch`/`nativeAccountStore`/`saveAccountChecked`/`discoverPagesChecked`/`loadCountryStatus` in
 `netDefaults.ts`, their tests, the `NET-1` hosts in `app/nsh.json` capabilities (if any were added for
 `fetch`), and the NET-1 rows of the ARCHITECTURE gap table. `docs/v4/net1-fetch.md` becomes a pointer.
@@ -58,16 +78,21 @@ Done-when from #232: `grep -rn "fetch(" app/stores` shows no business-data call.
 4. Parity: v3 oracle fixtures for `/me` replies (personal profile rejected, Page accepted) recorded as JSON
    served by the test server.
 
-## 5. Decisions needed (Nakroth)
+## 5. Decisions (Nakroth, 13/12/2026)
 
-- **Q1.** Engine sidecar (recommended) vs Rul worker for these three ops. The worker route needs TLS plus
-  streaming zip in Rul and is not measured.
-- **Q2.** `discoverPages` returns `pageRef` handles (engine keeps the Page tokens in memory for N minutes)
-  vs returning Page tokens to TSX as v3 does. The first is safer and a little more code.
-- **Q3.** Do we keep a TSX `fetch` fallback until the engine ships on all three desktop platforms? Recommended
-  no: one path, deleted at cut-over (the engine builds on linux-x86_64 on every PR, the others on dispatch).
-- **Q4.** `catalog.loadCountry` runs for minutes: allowed over the engine's single stdio line? It needs
-  the engine to answer `ping` independent of ops (#281 review B2); otherwise the supervisor kills it.
+Recorded at https://github.com/creditbird/rustsale/pull/288#issuecomment-7662701208.
+
+- **Q1: engine sidecar (`rustsale-engine`), not the Rul worker.** Reuse the v3-parity Rust logic in
+  `rustsale-core` and the SecretStore (#229) instead of porting TLS and a 128 MiB streaming zip inflate to Rul.
+- **Q2: `pageRef` handles.** The engine keeps the Page tokens in RAM with a TTL (~10-15 min; this doc fixes
+  15 min, §2). Page access tokens never cross NDJSON to TSX.
+- **Q3: no TSX `fetch` fallback after cut-over.** Delete `netGuard.ts`, `facebookNet.ts` and
+  `countryDownload.ts` at cut-over (§3).
+- **Q4: `catalog.loadCountry` over engine stdio**, provided the engine dispatches ops asynchronously by `id`
+  without blocking the stdin reader, so `ping` and quick ops always reply in < 50 ms. Progress event is
+  kebab-case `catalog-progress` (§2), per #214.
+
+Consequence for order of work (§4): the engine transport must have async dispatch by `id` before step 2.
 
 ## 6. Not verified
 
