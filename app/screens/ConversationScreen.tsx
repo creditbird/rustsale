@@ -459,10 +459,15 @@ export function ConversationScreen() {
       fbSelectedTag.set(null);
       const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
+      // The members and the picked @mentions belong to the group that was open, never to this one.
+      mentionMembers.set([]);
+      pickedMentions.set([]);
+      mentionMembersFor = null;
     } else {
       syncComposerTarget(c, nextChannels);
     }
     current.set(c);
+    if (prevKey !== c.key && isGroupConversation(c) && activeMentionQuery(draft()) !== null) void loadMentionMembers();
     void loadTimeline(c, nextChannels);
     void loadPins(c);
   };
@@ -652,6 +657,7 @@ export function ConversationScreen() {
           : "Lịch sử nhóm Zalo đã ở trạng thái mới nhất.",
         "success",
       );
+      refreshMentionMembers();
       await refreshTimeline(c);
     } catch (e) {
       report(e, { retry: () => { void syncZaloGroupHistory(); } });
@@ -699,21 +705,27 @@ export function ConversationScreen() {
 
   // ---- Composer handlers (OS picker, clipboard, quick templates, emoji/sticker, send) ----
 
-  const loadMentionMembers = async () => {
+  const loadMentionMembers = async (keepPicked = false) => {
     const t = activeTarget();
     if (!t || mentionMembersFor === t.conversationId) return;
     const convId = t.conversationId;
     mentionMembersFor = convId;
     mentionMembers.set([]);
-    pickedMentions.set([]);
+    if (!keepPicked) pickedMentions.set([]);
     try {
       const rows = (await ConversationNetwork.groupMembers(convId)) as GroupMemberDetail[];
       if (mentionMembersFor === convId) mentionMembers.set(Array.isArray(rows) ? rows : []);
     } catch (e) {
       // Suggestions are optional: the message can still be typed and sent without them.
       if (mentionMembersFor === convId) mentionMembersFor = null;
-      report(e, { retry: () => { void loadMentionMembers(); } });
+      report(e, { retry: () => { void loadMentionMembers(keepPicked); } });
     }
+  };
+
+  /** The group's members may have changed (sync, import, a member list opened): read them again, keep the picks. */
+  const refreshMentionMembers = () => {
+    mentionMembersFor = null;
+    if (isActiveGroup() && activeMentionQuery(draft()) !== null) void loadMentionMembers(true);
   };
 
   const pickMention = (member: GroupMemberDetail) => {
@@ -915,7 +927,7 @@ export function ConversationScreen() {
     try {
       const replyId = replyingTo()?.id ?? null;
       // The plain send has no mention field, so a draft with `@mentions` goes out as a batch with a text part.
-      const mentions = isActiveGroup() ? mentionsFor(text, pickedMentions()) : [];
+      const mentions = isActiveGroup() ? mentionsFor(text, pickedMentions(), { allowAll: isZaloGroup() }) : [];
       if (readyAttachments.length > 0 || replyId !== null || mentions.length > 0 || (t.channel === "messenger" && fbSelectedTag() !== null)) {
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const parts: Record<string, unknown>[] = [];
@@ -1284,6 +1296,7 @@ export function ConversationScreen() {
                 onDraftChange={handleDraftChange}
                 mentionMembers={() => (isActiveGroup() ? mentionMembers() : [])}
                 onPickMention={pickMention}
+                mentionAll={isZaloGroup}
                 onSend={() => { void send(); }}
                 onCancelReply={() => replyingTo.set(null)}
                 onPickAttachments={() => { void pickAttachments(); }}
@@ -1351,8 +1364,8 @@ export function ConversationScreen() {
         open={groupMembersOpen}
         conversationId={() => activeTarget()?.conversationId ?? current()?.conversationId ?? null}
         groupTitle={() => current()?.title ?? ""}
-        onClose={() => groupMembersOpen.set(false)}
-        onImported={() => { void inbox.reload(); }}
+        onClose={() => { groupMembersOpen.set(false); refreshMentionMembers(); }}
+        onImported={() => { void inbox.reload(); refreshMentionMembers(); }}
       />
       <DeleteConversationModal
         open={deleteConvOpen}

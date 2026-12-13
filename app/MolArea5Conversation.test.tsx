@@ -2419,3 +2419,191 @@ test("Area 5 · A5-8 realtime events accept conversationId and conversation_id (
     { timeout: 4000 },
   );
 });
+
+test("Area 5 · B1 Create Lead pre-fills the phone from the core's `Unknown (...)` and WhatsApp JID titles (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-unknown-${Date.now()}`);
+  // The titles the real core gives `kind: "unknown"` conversations (no participants, no subtitle).
+  const cases: Array<[string, string | null]> = [
+    ["Unknown (+84 909.888.777)", "+84 909.888.777"],
+    ["Unknown (0912345678)", "0912345678"],
+    ["Unknown (84987654321@s.whatsapp.net)", "84987654321"],
+    ["84987654322@s.whatsapp.net", "84987654322"],
+    ["Unknown (Khách ABC)", null],
+  ];
+  rig.inboxRows = cases.map(([title], i) => ({
+    key: `identity:${70 + i}`,
+    kind: "unknown",
+    identityId: 70 + i,
+    title,
+    lastMessagePreview: "Hỏi",
+    lastMessageAt: `2026-12-13T10:${20 - i}:00Z`,
+    unreadCount: 0,
+    channels: [{ channel: "whatsapp", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [{ conversationId: 770 + i, channelAccountId: 2, channel: "whatsapp", conversationKind: "direct" }],
+  }));
+  cases.forEach((_, i) => {
+    rig.timelinesByIdentity[70 + i] = [
+      { id: 7000 + i, conversationId: 770 + i, channel: "whatsapp", direction: "inbound", contentType: "text", textContent: `Tin ${i}`, occurredAt: "2026-12-13T10:00:00Z", status: "received" },
+    ];
+  });
+
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-identity:70", { timeout: 8000 });
+  for (let i = 0; i < cases.length; i += 1) {
+    await app.press(`id:inbox-identity:${70 + i}`);
+    await app.waitFor(`id:msg-bubble-${7000 + i}`, { timeout: 8000 });
+    await app.press("id:conv-create-lead-btn");
+    await app.waitFor("id:create-lead-phone", { timeout: 4000 });
+    await app.press("id:create-lead-submit");
+    await app.waitUntil(() => rig.workerCalls.filter((c) => c.op === "leads.add").length === i + 1, { timeout: 4000 });
+    const phone = rig.workerCalls.filter((c) => c.op === "leads.add")[i]?.args.phone;
+    const expected = cases[i]?.[1];
+    if (expected === null) expect(phone === undefined || phone === null || phone === "").toBe(true);
+    else expect(phone).toBe(expected);
+  }
+});
+
+function mentionGroupRows(): Array<Record<string, unknown>> {
+  const row = (id: number, title: string, channel: string, accountId: number) => ({
+    key: `group:${id}`,
+    kind: "group",
+    conversationId: id,
+    title,
+    lastMessagePreview: "Chào",
+    lastMessageAt: `2026-12-13T10:${10 + (id % 10)}:00Z`,
+    unreadCount: 0,
+    channels: [{ channel, messageCount: 1, unreadCount: 0 }],
+    replyTargets: [{ conversationId: id, channelAccountId: accountId, channel, conversationKind: "group" }],
+  });
+  return [row(801, "Nhóm Zalo A", "zalo", 1), row(802, "Nhóm Zalo B", "zalo", 1), row(803, "Nhóm WhatsApp C", "whatsapp", 2)];
+}
+
+function member(identityId: number, name: string): Record<string, unknown> {
+  return { identity_id: identityId, external_id: `ext_${identityId}`, display_name: name, avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] };
+}
+
+function seedMentionGroups(rig: Area5Rig): void {
+  rig.inboxRows = mentionGroupRows();
+  for (const [conv, ident] of [[801, 1], [802, 2], [803, 3]] as const) {
+    rig.timelinesByConv[conv] = [
+      { id: 8100 + ident, conversationId: conv, channel: conv === 803 ? "whatsapp" : "zalo", direction: "inbound", contentType: "text", textContent: `Tin nhóm ${conv}`, occurredAt: "2026-12-13T10:10:00Z", status: "received" },
+    ];
+  }
+}
+
+test("Area 5 · B2a @All is offered in Zalo groups only and is sent as isAll with a null target (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-all-${Date.now()}`);
+  seedMentionGroups(rig);
+  rig.groupMembersByConv[801] = [member(501, "Lê Thành Viên Mới")];
+  rig.groupMembersByConv[803] = [member(701, "Lê Bên WhatsApp")];
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-group:801", { timeout: 8000 });
+
+  // Zalo group: `@All` first, filtered by prefix, gone when the text is not a prefix of "all".
+  await app.press("id:inbox-group:801");
+  await app.waitFor("id:msg-bubble-8101", { timeout: 8000 });
+  await setText(app, "id:composer", "@");
+  await app.waitFor("id:composer-mention-all", { timeout: 4000 });
+  expect(app.shows("id:composer-mention-501")).toBe(true);
+  await setText(app, "id:composer", "@Al");
+  await app.waitUntil(() => !app.shows("id:composer-mention-501"), { timeout: 4000 });
+  expect(app.shows("id:composer-mention-all")).toBe(true);
+  await setText(app, "id:composer", "@Lê");
+  await app.waitUntil(() => app.shows("id:composer-mention-501"), { timeout: 4000 });
+  expect(app.shows("id:composer-mention-all")).toBe(false);
+
+  await setText(app, "id:composer", "@Al");
+  await app.waitFor("id:composer-mention-all", { timeout: 4000 });
+  await app.press("id:composer-mention-all");
+  await app.waitUntil(() => !app.shows("id:composer-mention-list"), { timeout: 4000 });
+  await app.type("id:composer", "họp lúc 9h");
+  await app.press("id:send");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendBatch"), { timeout: 4000 });
+  const sent = rig.engineCalls.find((c) => c.op === "conversationActions.sendBatch");
+  const part = (sent?.args.parts as Array<Record<string, unknown>>)[0];
+  expect(part).toMatchObject({ type: "text", text: "@All họp lúc 9h" });
+  expect(part?.mentions).toEqual([{ pos: 0, len: 4, targetIdentityId: null, isAll: true }]);
+
+  // The echoed message (`targetExternalId: "all"`, `isAll`) is highlighted like any mention.
+  const sentId = Number((rig.timelinesByConv[801] ?? []).at(-1)?.id);
+  await app.waitFor(`id:msg-mention-${sentId}`, { timeout: 8000 });
+
+  // WhatsApp group: members are offered, `@All` is not (the core only supports it for Zalo).
+  await app.press("id:inbox-group:803");
+  await app.waitFor("id:msg-bubble-8103", { timeout: 8000 });
+  await setText(app, "id:composer", "@");
+  await app.waitFor("id:composer-mention-701", { timeout: 4000 });
+  expect(app.shows("id:composer-mention-all")).toBe(false);
+  await setText(app, "id:composer", "@Al");
+  expect(app.shows("id:composer-mention-all")).toBe(false);
+});
+
+test("Area 5 · B2b mention state never leaks to another group and members are re-read after a sync (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-switch-${Date.now()}`);
+  seedMentionGroups(rig);
+  rig.groupMembersByConv[801] = [member(501, "Lê Thành Viên Mới")];
+  rig.groupMembersByConv[802] = [member(601, "Lê Người Nhóm B")];
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-group:801", { timeout: 8000 });
+  const reads = (conv: number) =>
+    rig.workerCalls.filter((c) => c.op === "conversationNetwork.groupMembers" && c.args.conversationId === conv).length;
+
+  // Group A: pick a member, then open group B with the same draft.
+  await app.press("id:inbox-group:801");
+  await app.waitFor("id:msg-bubble-8101", { timeout: 8000 });
+  await setText(app, "id:composer", "@Lê");
+  await app.waitFor("id:composer-mention-501", { timeout: 4000 });
+  await app.press("id:composer-mention-501");
+  await app.waitUntil(() => !app.shows("id:composer-mention-list"), { timeout: 4000 });
+  await app.press("id:inbox-group:802");
+  await app.waitFor("id:msg-bubble-8102", { timeout: 8000 });
+  expect(app.shows("id:composer-mention-501")).toBe(false);
+
+  // Group B suggests its own members only, and a send there carries no mention picked in group A.
+  await setText(app, "id:composer", "@Lê");
+  await app.waitFor("id:composer-mention-601", { timeout: 4000 });
+  expect(app.shows("id:composer-mention-501")).toBe(false);
+  await setText(app, "id:composer", "@Lê Thành Viên Mới xin chào");
+  await app.press("id:send");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendMessage"), { timeout: 4000 });
+  expect(rig.engineCalls.some((c) => c.op === "conversationActions.sendBatch")).toBe(false);
+
+  // Back in group A: a member who joined before the sync shows up as soon as `@` is typed again.
+  await app.press("id:inbox-group:801");
+  await app.waitFor("id:msg-bubble-8101", { timeout: 8000 });
+  await setText(app, "id:composer", "@Lê");
+  await app.waitFor("id:composer-mention-501", { timeout: 4000 });
+  const readsBeforeSync = reads(801);
+  rig.groupMembersByConv[801] = [member(501, "Lê Thành Viên Mới"), member(503, "Lê Mới Vào")];
+  await app.press("id:conv-sync-group-btn");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationNetwork.syncZaloGroupHistory"), { timeout: 4000 });
+  await app.waitFor("id:composer-mention-503", { timeout: 4000 });
+  expect(reads(801)).toBeGreaterThan(readsBeforeSync);
+});
+
+test("Area 5 · B2c the longer member name wins when two picked names share a prefix (routeAll = false)", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-ishar-prefix-${Date.now()}`);
+  seedMentionGroups(rig);
+  rig.groupMembersByConv[801] = [member(511, "Lê An"), member(512, "Lê An Bình")];
+  const app = await openMolArea5(rig);
+  await app.waitFor("id:inbox-group:801", { timeout: 8000 });
+  await app.press("id:inbox-group:801");
+  await app.waitFor("id:msg-bubble-8101", { timeout: 8000 });
+
+  // Pick the short name first, then the long one for the same text, so both are in the picked list.
+  await setText(app, "id:composer", "@Lê An");
+  await app.waitFor("id:composer-mention-511", { timeout: 4000 });
+  expect(app.shows("id:composer-mention-512")).toBe(true);
+  await app.press("id:composer-mention-511");
+  await app.waitUntil(() => !app.shows("id:composer-mention-list"), { timeout: 4000 });
+  await setText(app, "id:composer", "@Lê An B");
+  await app.waitFor("id:composer-mention-512", { timeout: 4000 });
+  await app.press("id:composer-mention-512");
+  await app.waitUntil(() => !app.shows("id:composer-mention-list"), { timeout: 4000 });
+  await app.type("id:composer", "ơi");
+  await app.press("id:send");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendBatch"), { timeout: 4000 });
+  const part = (rig.engineCalls.find((c) => c.op === "conversationActions.sendBatch")?.args.parts as Array<Record<string, unknown>>)[0];
+  expect(part).toMatchObject({ text: "@Lê An Bình ơi" });
+  expect(part?.mentions).toEqual([{ pos: 0, len: "@Lê An Bình".length, targetIdentityId: 512, isAll: false }]);
+});

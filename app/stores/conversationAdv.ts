@@ -641,7 +641,12 @@ export function resolveInitialPhone(item: InboxItem): string {
   if (/^[+0-9][0-9\s-]{6,18}$/.test(ext)) return ext;
   for (const raw of [item.title, (item as { subtitle?: unknown }).subtitle]) {
     const text = typeof raw === "string" ? raw.trim() : "";
-    if (PHONE_RE.test(text)) return text;
+    // The core names an unknown contact "Unknown (<number>)", and a WhatsApp one by its JID ("<number>@s.whatsapp.net").
+    const candidate = text
+      .replace(/^Unknown\s*\((.+)\)$/i, "$1")
+      .replace(/@s\.whatsapp\.net$/i, "")
+      .trim();
+    if (PHONE_RE.test(candidate)) return candidate;
   }
   return "";
 }

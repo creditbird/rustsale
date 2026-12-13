@@ -9,7 +9,8 @@ import type { GroupMemberDetail } from "./conversationAdv";
 export interface MentionInput {
   pos: number;
   len: number;
-  targetIdentityId: number;
+  /** `null` for `@All` (`isAll: true`). */
+  targetIdentityId: number | null;
   isAll: boolean;
 }
 
@@ -28,6 +29,23 @@ export interface MentionQuery {
   query: string;
 }
 
+/**
+ * The `@All` entry of the suggestion list (Zalo groups only). It is not a member: `participant_role: "all"`
+ * marks it, and it goes on the wire as `{ targetIdentityId: null, isAll: true }`.
+ */
+export const ALL_MEMBER: GroupMemberDetail = {
+  identity_id: null,
+  external_id: "all",
+  display_name: "All",
+  avatar_url: null,
+  participant_role: "all",
+  lead_id: null,
+  lead_name: null,
+  categories: [],
+};
+
+export const isAllMember = (m: GroupMemberDetail): boolean => m.participant_role === "all" && m.identity_id === null;
+
 /** The core accepts at most 20 mentions per text part. */
 export const MAX_MENTIONS = 20;
 
@@ -42,8 +60,11 @@ export function activeMentionQuery(draft: string): MentionQuery | null {
   return { start: at, query };
 }
 
-/** Members that can be mentioned (they need an identity id) and match the query, best matches first. */
-export function suggestMembers(members: GroupMemberDetail[], query: string, limit = 6): GroupMemberDetail[] {
+/**
+ * Members that can be mentioned (they need an identity id) and match the query, best matches first.
+ * `allowAll` (Zalo groups) puts `@All` first while the typed text is a prefix of "all".
+ */
+export function suggestMembers(members: GroupMemberDetail[], query: string, limit = 6, allowAll = false): GroupMemberDetail[] {
   const q = query.trim().toLowerCase();
   const out: GroupMemberDetail[] = [];
   const seen = new Set<number>();
@@ -56,7 +77,8 @@ export function suggestMembers(members: GroupMemberDetail[], query: string, limi
     out.push(m);
   }
   out.sort((a, b) => Number(b.display_name.toLowerCase().startsWith(q)) - Number(a.display_name.toLowerCase().startsWith(q)));
-  return out.slice(0, limit);
+  const list = allowAll && "all".startsWith(q) ? [ALL_MEMBER, ...out] : out;
+  return list.slice(0, limit);
 }
 
 /** Replace the `@query` token with `@Name ` so the draft carries the visible mention. */
@@ -68,10 +90,12 @@ export function applyMention(draft: string, token: MentionQuery, member: GroupMe
  * The mention ranges to send for `text`: every `@Name` of a picked member that is still in the text.
  * Sorted, non overlapping and capped, as the core requires; a name edited after picking is simply not sent.
  */
-export function mentionsFor(text: string, picked: GroupMemberDetail[]): MentionInput[] {
+export function mentionsFor(text: string, picked: GroupMemberDetail[], opts: { allowAll?: boolean } = {}): MentionInput[] {
   const found: MentionInput[] = [];
   for (const m of picked) {
-    if (m.identity_id === null) continue;
+    const all = isAllMember(m);
+    if (all && opts.allowAll !== true) continue;
+    if (!all && m.identity_id === null) continue;
     const needle = `@${m.display_name.trim()}`;
     if (needle.length < 2) continue;
     let from = 0;
@@ -81,12 +105,13 @@ export function mentionsFor(text: string, picked: GroupMemberDetail[]): MentionI
       const end = pos + needle.length;
       const after = text[end];
       if ((pos === 0 || /\s/.test(text[pos - 1])) && (after === undefined || !/[\p{L}\p{N}_]/u.test(after))) {
-        found.push({ pos, len: needle.length, targetIdentityId: m.identity_id, isAll: false });
+        found.push({ pos, len: needle.length, targetIdentityId: all ? null : m.identity_id, isAll: all });
       }
       from = end;
     }
   }
-  found.sort((a, b) => a.pos - b.pos);
+  // At the same position the longer name wins ("@Lê An Bình" over "@Lê An").
+  found.sort((a, b) => a.pos - b.pos || b.len - a.len);
   const out: MentionInput[] = [];
   let last = 0;
   for (const f of found) {

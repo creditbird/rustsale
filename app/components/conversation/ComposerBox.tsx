@@ -34,6 +34,8 @@ export interface ComposerBoxProps {
   /** Group members that can be `@mentioned`; omit (or return `[]`) outside groups. */
   mentionMembers?: () => GroupMemberDetail[];
   onPickMention?: (member: GroupMemberDetail) => void;
+  /** `@All` is offered (Zalo groups only). */
+  mentionAll?: () => boolean;
 }
 
 /**
@@ -48,9 +50,10 @@ export function ComposerBox(props: ComposerBoxProps) {
 
   const mentionOptions = (): GroupMemberDetail[] => {
     const members = props.mentionMembers?.() ?? [];
-    if (members.length === 0) return [];
+    const allowAll = props.mentionAll?.() ?? false;
+    if (members.length === 0 && !allowAll) return [];
     const token = activeMentionQuery(props.draft());
-    return token === null ? [] : suggestMembers(members, token.query);
+    return token === null ? [] : suggestMembers(members, token.query, 6, allowAll);
   };
 
   const isEmpty = () =>
@@ -144,10 +147,10 @@ export function ComposerBox(props: ComposerBoxProps) {
         {/* Layer 1b: @mention suggestions (groups only) */}
         <If when={mentionOptions().length > 0}>
           <View testID="composer-mention-list" class="mb-1.5 gap-0.5 rounded-[10px] border border-edge bg-inset p-1">
-            <Each of={mentionOptions()} key={(m) => String(m.identity_id)}>
+            <Each of={mentionOptions()} key={(m) => (m.identity_id === null ? "all" : String(m.identity_id))}>
               {(m) => (
                 <Base
-                  testID={`composer-mention-${m().identity_id}`}
+                  testID={`composer-mention-${m().identity_id === null ? "all" : m().identity_id}`}
                   accessibilityLabel={`Nhắc ${m().display_name}`}
                   onPress={() => props.onPickMention?.(m())}
                   class="flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer hover:bg-ink/6"
