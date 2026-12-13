@@ -2517,6 +2517,9 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
     // ---- RS-V4 #174 (W3-rul), slice 2: groupMembers, whatsappAccounts, zalo.accounts -------------
     let mut network_ops = network::define(m, d)?;
     ops.append(&mut network_ops);
+    // ---- RS-V4 #180 (W6-rul): facebook.* ---------------------------------------------------------
+    let mut fb_ops = facebook::define(m, d)?;
+    ops.append(&mut fb_ops);
     // Plan names that are the same operation as an existing one.
     for (alias, target) in [
         ("leads.details", "leads.get"),
@@ -2534,6 +2537,7 @@ fn define_ops(m: &mut Module, d: &Db) -> R<Vec<(&'static str, Fid)>> {
 
 mod conv;
 mod crm;
+mod facebook;
 mod inbox;
 mod inbox_page;
 mod network;

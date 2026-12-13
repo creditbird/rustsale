@@ -95,6 +95,32 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the facebook ops of #180 follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "facebook.accounts",
+      "facebook.scheduledPosts",
+      "facebook.commentAutomations",
+      "facebook.commentLogs",
+      "facebook.pageHealth",
+    ];
+    const effects = [
+      "facebook.deleteAccount",
+      "facebook.schedulePost",
+      "facebook.publishPostNow",
+      "facebook.cancelScheduledPost",
+      "facebook.createCommentAutomation",
+      "facebook.updateCommentAutomation",
+      "facebook.deleteCommentAutomation",
+      // Network or engine work; not Rul worker ops (#288), always a write if it is ever asked.
+      "facebook.saveAccount",
+      "facebook.discoverPages",
+      "facebook.syncConversations",
+      "facebook.ingestWebhookEvents",
+    ];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("laneOf: the quick-template ops of #174 follow their WORKER_PROTOCOL group (the list on a reader, the writes on the writer)", () => {
     expect(laneOf("conversationActions.quickTemplates")).toBe("read");
     const effects = [

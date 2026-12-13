@@ -505,3 +505,67 @@ Differences from v3 (accepted, tested where noted):
 2. Members that tie on role and name are ordered by external id; the categories of a lead are ordered by category
    id. v3 leaves both in SQLite's order (the primary key order of `lead_categories`, which is the same).
 3. A UID stored as a non-text value is compared as stored; v3 fails the whole call when it cannot read a UID as text.
+
+## 15. Facebook: `facebook.*` (issue #180, W6-rul)
+
+Source: `rul-core/conversations/src/db/facebook.rs`; tests: `tests/db_facebook.rs` (compares every answer with the
+v3 functions of `rustsale-core` on the same database). The contract is the one of `docs/v4/w6-tsx-facebook.md`
+(PR #297): twelve ops, every one takes `h`, members are snake_case, a member that is `null` is not sent. The page
+access token (`access_token_encrypted`) is never selected, so no answer can carry it.
+
+| Op | Group | Request | Answer | v3 |
+| --- | --- | --- | --- | --- |
+| `facebook.accounts` | read | `{h, limit?, offset?}` | `[{channel_account_id, page_id, page_name, avatar_url, token_status, granted_scopes, runtime_status, last_connected_at, last_error, updated_at}]` by `lower(page_name)`, `page_id`; the TSX probe is `{limit: 1}` | `commands::get_managed_facebook_accounts_internal` (camelCase there) |
+| `facebook.deleteAccount` | effect | `{h, page_id}` | `true` | `commands::delete_facebook_account_internal` |
+| `facebook.schedulePost` | effect | `{h, draft_group_id?, channel_account_id, page_id, post_type, message, link_url?, media_paths?, scheduled_publish_time?}` | new id | `schedule_facebook_post_impl` |
+| `facebook.publishPostNow` | effect | `{h, id}` | `bool` (a row changed) | `publish_facebook_post_now_impl` |
+| `facebook.scheduledPosts` | read | `{h, page_id?, limit?, offset?}` | `[{id, draft_group_id, channel_account_id, page_id, post_type, message, link_url, media_paths, scheduling_mode, scheduled_publish_time, remote_post_id, status, error_code, error_message, created_at, updated_at}]`, newest first | `list_facebook_scheduled_posts_impl` |
+| `facebook.cancelScheduledPost` | effect | `{h, id}` | `bool` | `cancel_facebook_scheduled_post_impl` |
+| `facebook.createCommentAutomation` | effect | `{h, channel_account_id, page_id, rule_name, post_ids?, keywords?, match_mode?, auto_like?, public_reply_template?, private_reply_template?, is_enabled?}` | new id | `create_comment_automation_impl` |
+| `facebook.commentAutomations` | read | `{h, page_id?, limit?, offset?}` | `[{id, channel_account_id, page_id, rule_name, post_ids, keywords, match_mode, auto_like, public_reply_template, private_reply_template, is_enabled, created_at, updated_at}]`, newest id first | `list_comment_automations_impl` |
+| `facebook.updateCommentAutomation` | effect | `{h, id, rule_name, post_ids?, keywords?, match_mode?, auto_like?, public_reply_template?, private_reply_template?, is_enabled?}` | `bool` (`false` is not an error) | `update_comment_automation_impl` |
+| `facebook.deleteCommentAutomation` | effect | `{h, id}` | `bool` | `delete_comment_automation_impl` |
+| `facebook.commentLogs` | read | `{h, page_id?, limit?, offset?}` | `[{id, comment_id, page_id, post_id, sender_psid, sender_name, comment_text, automation_id, like_status, public_reply_status, private_reply_status, skip_reason, error_message, created_at, updated_at}]`, newest id first | `list_comment_logs_impl` |
+| `facebook.pageHealth` | read | `{h, page_id}` | `{page_id, token_status, granted_scopes, active_scheduled_count, active_automations_count, updated_at}`; unknown page: `{err:"Page token not found: Query returned no rows"}` | `get_facebook_page_health_impl` |
+
+**Not Rul worker ops (#288).** `saveAccount` (Graph API token exchange and encryption), `discoverPages` (Graph API),
+`syncConversations` (network sync) and `ingestWebhookEvents` (the webhook path, not an app call) need the network
+or the engine and stay native. They are not defined here; a request for one is `-104`.
+
+**Rules kept from v3.**
+
+- `schedulePost`: the draft group and the idempotency key are new UUID v4 values unless a draft group is given;
+  `media_paths` is stored as compact JSON. With a time, the seconds from now (truncated) decide the mode and status:
+  more than 30 days is `local_queued` / `queued`, 10 minutes up to 30 days is `meta` / `queued`, less than 10
+  minutes ahead is `local_queued` / `queued`, in the past is `local_queued` / `overdue_prompt`; no time is `meta` /
+  `draft`. The time is checked before the channel account (the v3 order). The account is the requested one when it is
+  a `messenger` / `facebook` account of the page, else the page's account; none is
+  `No linked Facebook channel account found for page_id '<id>'. Please connect your Fanpage in Settings first.`
+  A failed call writes nothing.
+- `publishPostNow` moves a `draft`, `failed`, `queued` or `overdue_prompt` post to `queued` for Meta now (clears the
+  time, owner, claim and retry); `cancelScheduledPost` deletes a `draft`, `queued` or `overdue_prompt` post.
+- `scheduledPosts` reads the newest 100 posts (v3 `LIMIT 100`) and a page is cut from them, so the cap holds across
+  pages. A `media_paths_json` that is not a JSON array of strings is `[]`.
+- Automations: `post_ids` and `keywords` default to `[]`, `match_mode` to `contains`, `auto_like` and `is_enabled`
+  to `true`. An update changes only the rule members (not the page or the channel account).
+  A stored `post_ids_json` / `keywords_json` that is not an array of strings is `[]`.
+- `commentLogs`: `limit` defaults to 50 and is clamped to 1..200.
+- `accounts`: `granted_scopes_json` that is not a JSON array of strings is `["invalid_scope_metadata"]`;
+  `page_name` is the channel account's display name, else the page id.
+- `deleteAccount` runs the six v3 statements in one transaction: it drops the token row, marks the channel account
+  `disconnected`, fails the open upload sessions and the open scheduled posts (with the v3 messages for
+  `scheduled_on_meta` and `delivery_unknown`).
+
+**Differences from v3** (accepted):
+
+1. A database CHECK failure (an unknown `post_type` or `match_mode`) answers `{err}` with the Rul database text, not
+   the rusqlite text.
+2. `scheduled_publish_time` must be an RFC 3339 date-time with a `T`, a `Z` or `±HH:MM` offset and a value SQLite
+   can read; that is a little stricter than chrono (which also accepts a space or lower-case `t`).
+3. Ties on `created_at` in `scheduledPosts` are broken by id (newest first); v3 leaves them in SQLite's order.
+4. A negative `limit` or `offset` is `-100` (v3 clamps `commentLogs`); `page_id: ""` means every page (v3 would
+   match nothing).
+5. `scheduledPosts`, `commentAutomations`, `commentLogs` and `accounts` take `offset` (paging under the 1 MB reply
+   cap, `-102`); v3 returns one list.
+6. The host falls back to the native Facebook path on `-104` (an image without these ops), so the TSX probe
+   `facebook.accounts {limit:1}` decides per app start whether Facebook runs on the Rul worker.
