@@ -347,6 +347,38 @@ fn slice_over_the_reply_cap_is_102() -> Res<()> {
     Ok(())
 }
 
+/// RS-V4 #221 / #136 (B1): `direct_convs` must drive from participant/identity indexes into the
+/// primary key of `channel_conversations` (`cc.id IN (...)`), never scanning `channel_conversations`
+/// per row of the slice.
+#[test]
+fn direct_convs_plan_avoids_scanning_conversations() -> Res<()> {
+    let e = env("plan")?;
+    e.sql(SEED)?;
+    let sql = db::inbox_page_sql();
+    let plan: Vec<String> = e.outside(|c| {
+        let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let rows = stmt
+            .query_map([250_i64, 0_i64], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })?;
+    assert!(
+        !plan.iter().any(|d| d.starts_with("SCAN cc ")),
+        "inboxPage correlated subquery scans channel_conversations:\n{}",
+        plan.join("\n")
+    );
+    let pk_seeks = plan
+        .iter()
+        .filter(|d| d.contains("SEARCH cc USING INTEGER PRIMARY KEY"))
+        .count();
+    assert!(
+        pk_seeks >= 4,
+        "expected PK seeks on cc for targets/first_at (got {pk_seeks}):\n{}",
+        plan.join("\n")
+    );
+    Ok(())
+}
+
 /// The worker image carries the op.
 #[test]
 fn worker_image_contains_inbox_page() -> Res<()> {

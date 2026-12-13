@@ -56,10 +56,15 @@ fn reply_target() -> String {
 
 /// The direct / e-mail conversations of a row (`who` is the participant condition on `ci`, for
 /// example `ci.lead_id = s.id`), once each (v3 `SELECT DISTINCT`).
+///
+/// Uses `cc.id IN (...)` rather than `EXISTS (... WHERE cp.conversation_id = cc.id AND {who})` so
+/// SQLite drives from `idx_channel_identities_lead` / `idx_participants_identity` into the PK of
+/// `channel_conversations` instead of scanning `channel_conversations` per row of the slice
+/// (RS-V4 #221 / #136 B1).
 fn direct_convs(who: &str) -> String {
     format!(
-        "SELECT cc.* FROM channel_conversations cc WHERE cc.kind IN ('direct', 'email_thread') AND EXISTS \
-         (SELECT 1 FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE cp.conversation_id = cc.id AND {who})"
+        "SELECT cc.* FROM channel_conversations cc WHERE cc.kind IN ('direct', 'email_thread') AND cc.id IN \
+         (SELECT cp.conversation_id FROM conversation_participants cp JOIN channel_identities ci ON ci.id = cp.identity_id WHERE {who})"
     )
 }
 
@@ -102,7 +107,7 @@ const PERSON_JSON: &str = "'lastMessagePreview', CASE WHEN t.lm IS NULL THEN NUL
 
 /// The whole statement: the keys of the three groups (v3 order, 500 each), the slice `?1`/`?2`
 /// of them, and one JSON array of the slice's `InboxItem`s.
-fn sql_inbox_page() -> String {
+pub(super) fn sql_inbox_page() -> String {
     let lead_cols = person_cols("ci.lead_id = s.id");
     let unknown_cols = person_cols("cp.identity_id = s.id");
     let target = reply_target();

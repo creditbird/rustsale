@@ -184,6 +184,12 @@ pub fn leads_page_sql(sort: &str, desc: bool) -> Option<String> {
         .map(|(n, key, kind)| sql_page(n, key, kind, desc))
 }
 
+/// The statement behind `conversations.inboxPage`. Parameters `?1` (limit) and `?2` (offset).
+/// Exposed so a test can verify its SQLite query plan.
+pub fn inbox_page_sql() -> String {
+    inbox_page::sql_inbox_page()
+}
+
 const PRAGMAS: &str = "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA foreign_keys=ON;";
 
 const SQL_HAS_LEADS: &str =
