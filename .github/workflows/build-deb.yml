@@ -186,7 +186,16 @@ jobs:
             if [ "${ENGINE_KIND:-stub}" = "real" ]; then
               coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
               printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              read -r -t 10 info_reply <&"${ENG[0]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
               echo "engine info: $info_reply"
               case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
               rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
@@ -299,7 +308,16 @@ jobs:
             if [ "${ENGINE_KIND:-stub}" = "real" ]; then
               coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
               printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              read -r -t 10 info_reply <&"${ENG[0]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
               echo "engine info: $info_reply"
               case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
               rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?

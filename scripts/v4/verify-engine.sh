@@ -66,9 +66,16 @@ def send_and_read(proc, payload):
     assert proc.stdin is not None and proc.stdout is not None
     proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
     proc.stdin.flush()
-    line = proc.stdout.readline()
-    assert line, f"unexpected EOF waiting for reply to {payload!r}"
-    return json.loads(line)
+    for _ in range(32):
+        line = proc.stdout.readline()
+        assert line, f"unexpected EOF waiting for reply to {payload!r}"
+        msg = json.loads(line)
+        if isinstance(msg, dict) and "event" in msg and "id" not in msg:
+            continue
+        return msg
+    raise AssertionError(
+        f"too many unsolicited event frames waiting for reply to {payload!r}"
+    )
 
 
 # Keep stdin open while checking fast-lane ops and lock contention (EOF exits immediately).

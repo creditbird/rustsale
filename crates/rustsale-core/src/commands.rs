@@ -9161,8 +9161,13 @@ mod security_audit_tests {
             .and_then(Path::parent)
             .expect("rustsale-core manifest should live under <repo>/crates/rustsale-core");
 
+        assert!(
+            !repo_root.join("native").exists(),
+            "native/ crate was removed in #190"
+        );
+
         let mut rs_files = Vec::new();
-        for subdir in ["crates", "native", "src-tauri"] {
+        for subdir in ["crates", "rul-core", "src-tauri"] {
             let scan_root = repo_root.join(subdir);
             assert!(
                 scan_root.is_dir(),
@@ -9193,7 +9198,7 @@ mod security_audit_tests {
 
         assert!(
             violations.is_empty(),
-            "compile-time env!/option_env! must not embed sensitive values in crates/, native/, or src-tauri/:\n{}",
+            "compile-time env!/option_env! must not embed sensitive values in crates/, rul-core/, or src-tauri/:\n{}",
             violations.join("\n")
         );
     }
