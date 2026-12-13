@@ -127,6 +127,25 @@ impl AdministrativeCatalogService {
         )
     }
 
+    /// Builds the service around a caller-supplied downloader with explicit size limits: the compressed archive
+    /// (held in memory) and each extracted entry (streamed, never buffered whole). The engine uses it to route the
+    /// GeoNames downloads through its guarded client with tighter caps than the native defaults (RS-V4 #232).
+    pub fn with_size_limits(
+        repository: AdministrativeCatalogRepository,
+        downloader: Arc<dyn AdministrativeCatalogDownloader>,
+        max_compressed_bytes: usize,
+        max_extracted_bytes: u64,
+    ) -> Result<Self> {
+        Self::build(
+            repository,
+            downloader,
+            AdministrativeCatalogLimits {
+                max_compressed_bytes,
+                max_extracted_bytes,
+            },
+        )
+    }
+
     #[cfg(test)]
     fn with_downloader(
         repository: AdministrativeCatalogRepository,

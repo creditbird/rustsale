@@ -99,3 +99,33 @@ Consequence for order of work (§4): the engine transport must have async dispat
 No code was run. Line numbers are `v4/main` at b2faa42 and move. Not checked: whether core's current
 `load_country` already refuses redirects and counts bytes while streaming (the TSX port does); that is the
 first thing to read when the engine crate exists, and any gap is fixed in core, not in the op.
+
+## Status: engine side (RS-V4 #232)
+
+`crates/rustsale-engine/src/net1/` implements `facebook.discoverPages`, `facebook.saveAccount` and
+`catalog.loadCountry` (all Slow lane). The TSX files listed above are **not** deleted here: that is the cut-over PR.
+
+- Error codes: `-110 PAGE_REF_EXPIRED`, `-111 NET_UNAVAILABLE` (retry), `-112 NET_REJECTED` (wrong token, blocked
+  URL, redirect, oversize, not an archive), plus the protocol's `-100` (bad args) and `-108` (same country already
+  loading). Messages never contain a token or the App Secret.
+- `catalog.loadCountry` replies with the core's `AdministrativeCountryStatus` (snake_case). A failed download is
+  `state: "failed"` with `last_error`, as the native command did. Events: `catalog-progress`
+  `{code, phase, bytes_done, bytes_total}` with phases `download-country`, `download-admin5`, `importing`, `done`
+  or `failed`, at most every 100 ms.
+- App credentials: `facebook_app_secret` in the process secret store, then the same environment variables the core
+  reads (`APP_SECRET`, `FACEBOOK_APP_SECRET`, ...); the App ID comes from the `appId` arg or the environment.
+- Deviation from the text above, **approved by the Tech Lead (13/12/2026)**: the core service keeps each GeoNames
+  archive in RAM (a `Vec<u8>` capped at `MAX_COMPRESSED_BYTES` = 128 MiB, counted as bytes arrive) instead of a
+  0600 temp file. The engine therefore writes no temp file (no `/tmp` TOCTOU race); the cost is up to ~256 MiB
+  resident during one load (country + adminCode5), one load per country at a time. Approval is conditional on:
+  - **Zip-bomb cap:** each entry is read through the core's `BoundedReader`, capped by `MAX_UNCOMPRESSED_BYTES`
+    = 512 MiB (the native default was 1 GiB). The declared size is checked first and the stream is checked again,
+    and the entry is parsed as a stream, never inflated into one buffer.
+  - **Zip-slip:** entries are opened only by their fixed names (`<CC>.txt`, `adminCode5.txt`) and never written to
+    disk, so an entry name such as `../x` has nowhere to go (N2 of the QA on #288).
+  - **Happy path:** `load_country_imports_a_valid_geonames_archive_from_the_mock` loads a small valid archive
+    through the 127.0.0.1 mock and checks `state: ready`, the record count, the events and the cached second load.
+- Closing event: the core records a failed load as `Ok(status{state: failed})`, so the engine emits the closing
+  `catalog-progress` as `failed` when the status says so (it used to emit `done`).
+- The one core change is additive: `AdministrativeCatalogService::with_size_limits(repo, downloader, max_compressed,
+  max_extracted)`.
