@@ -210,24 +210,48 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Tracks QR spool files created during one login attempt and deletes them on completion or Drop.
+///
+/// Once [`Self::clear_now`] has run the guard is closed: a late QR callback (`zca-rs` may still call
+/// back after the login future has been dropped or cancelled, for example on `stdin` EOF) removes
+/// the file it just wrote at once, so no `zalo-qr-*.png` is left in `qr-spool` for the next start.
 #[derive(Default)]
 pub(crate) struct QrSpoolGuard {
-    paths: Mutex<Vec<PathBuf>>,
+    state: Mutex<SpoolState>,
+}
+
+#[derive(Default)]
+struct SpoolState {
+    paths: Vec<PathBuf>,
+    closed: bool,
 }
 
 impl QrSpoolGuard {
     pub(crate) fn record_and_replace(&self, next: PathBuf) {
-        let mut guard = self.paths.lock().unwrap_or_else(PoisonError::into_inner);
-        for old in guard.drain(..) {
-            let _ = fs::remove_file(old);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        for old in state.paths.drain(..) {
+            remove_spooled(&old);
         }
-        guard.push(next);
+        if state.closed {
+            remove_spooled(&next);
+        } else {
+            state.paths.push(next);
+        }
     }
 
+    /// Deletes every tracked file and closes the guard.
     pub(crate) fn clear_now(&self) {
-        let mut guard = self.paths.lock().unwrap_or_else(PoisonError::into_inner);
-        for old in guard.drain(..) {
-            let _ = fs::remove_file(old);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closed = true;
+        for old in state.paths.drain(..) {
+            remove_spooled(&old);
+        }
+    }
+
+    /// Deletes every tracked file but stays open: the next QR image of the same login is kept.
+    pub(crate) fn clear_files(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        for old in state.paths.drain(..) {
+            remove_spooled(&old);
         }
     }
 }
@@ -235,6 +259,34 @@ impl QrSpoolGuard {
 impl Drop for QrSpoolGuard {
     fn drop(&mut self) {
         self.clear_now();
+    }
+}
+
+/// Removes one spooled QR PNG; a file that is already gone is fine, any other failure is logged.
+fn remove_spooled(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "rustsale-engine: zalo_ops failed to remove spooled QR {}: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Closes the login's [`QrSpoolGuard`] when `run_zalo_qr_login` ends in any way: normal return,
+/// early `?`, or the future being dropped (cancelled op, `stdin` EOF, runtime shutdown).
+pub(crate) struct SpoolScope(Arc<QrSpoolGuard>);
+
+impl SpoolScope {
+    pub(crate) fn new(guard: Arc<QrSpoolGuard>) -> Self {
+        Self(guard)
+    }
+}
+
+impl Drop for SpoolScope {
+    fn drop(&mut self) {
+        self.0.clear_now();
     }
 }
 
@@ -337,7 +389,8 @@ pub(crate) fn dispatch_login_qr_event(
             }
         }
         LoginQREvent::QRCodeExpired => {
-            spool_guard.clear_now();
+            // The login goes on with a fresh QR: drop the stale PNG but keep the guard open.
+            spool_guard.clear_files();
             match events.emit(EVENT_ZALO_QR_EXPIRED, "null") {
                 Ok(()) => QRCallbackResult::Continue,
                 Err(EventError::Closed) => QRCallbackResult::Cancel,
@@ -374,6 +427,9 @@ pub(crate) async fn run_zalo_qr_login(
     data_dir: PathBuf,
 ) -> Result<(), String> {
     let spool_guard = Arc::new(QrSpoolGuard::default());
+    // The login callback below keeps its own handle to the guard, which may outlive this future:
+    // the scope closes the guard (and deletes the PNG) as soon as this future ends or is dropped.
+    let _spool_scope = SpoolScope::new(Arc::clone(&spool_guard));
     let cb_events = events.clone();
     let cb_data_dir = data_dir.clone();
     let cb_guard = Arc::clone(&spool_guard);

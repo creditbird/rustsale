@@ -363,3 +363,31 @@ async fn staging_blocks_executable_file_extensions() {
     );
     assert!(err.message.contains("Executable files are not supported"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_staged_copy_is_0600_under_umask_022_even_when_the_source_is_0644() {
+    use crate::data_perms::tests::{mode_of, Umask022};
+    use std::os::unix::fs::PermissionsExt;
+
+    let _umask = Umask022::set();
+    let (stager, dir) = setup_test_stager();
+    let source_file = dir.path().join("source.txt");
+    fs::write(&source_file, b"hello world").unwrap();
+    fs::set_permissions(&source_file, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let staged = runtime
+        .block_on(stager.stage_paths(1, vec![source_file.to_str().unwrap().to_string()]))
+        .unwrap();
+
+    let spool_file = stager
+        .root()
+        .join(format!("{}.dat", staged[0].staged_attachment_id));
+    assert_eq!(mode_of(&spool_file), 0o600);
+    assert_eq!(mode_of(stager.root()), 0o700);
+    assert_eq!(mode_of(&source_file), 0o644);
+}

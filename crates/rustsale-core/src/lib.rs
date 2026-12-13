@@ -129,10 +129,23 @@ impl Core {
                 other => CoreError::InstanceLock(other.to_string()),
             })?;
         handle.manage(instance_lock);
-        let diagnostics = google_maps_jobs::diagnostics::init_structured_logging_or_inherit(
-            &app_data_dir.join("logs"),
-        )
-        .map_err(|source| CoreError::Logging(source.to_string()))?;
+        // The folders below hold logs, browser profiles, attachments and WhatsApp sessions:
+        // owner-only (`0700`) whatever the umask, and tightened when an earlier build made them `0755`.
+        let private_subdir = |name: &str| -> Result<PathBuf, CoreError> {
+            let path = app_data_dir.join(name);
+            data_perms::create_private_subdir(&path).map_err(|source| CoreError::DataDir {
+                path: path.clone(),
+                source,
+            })?;
+            Ok(path)
+        };
+        let logs_dir = private_subdir("logs")?;
+        let google_maps_profiles_dir = private_subdir("google-maps-profiles")?;
+        let attachments_spool_dir = private_subdir("attachments-spool")?;
+        let whatsapp_sessions_dir = private_subdir("whatsapp-sessions")?;
+        let diagnostics =
+            google_maps_jobs::diagnostics::init_structured_logging_or_inherit(&logs_dir)
+                .map_err(|source| CoreError::Logging(source.to_string()))?;
         handle.manage(diagnostics);
         let db_path = app_data_dir.join("rustsale.db");
         // Owner-only before SQLite creates the file (its `-wal`/`-shm` take the same mode), and
@@ -208,7 +221,7 @@ impl Core {
         let service = std::sync::Arc::new(google_maps_jobs::commands::GoogleMapsJobService::new(
             repository,
             runner,
-            app_data_dir.join("google-maps-profiles"),
+            google_maps_profiles_dir,
         ));
         let runtime = std::sync::Arc::new(scrapers::browser::BrowserManager::new(1));
         handle.manage(google_maps_jobs::commands::GoogleMapsJobState {
@@ -289,7 +302,7 @@ impl Core {
             std::sync::Arc::new(conversation::service::ConversationService::new(
                 conversation_repository.clone(),
                 conversation_events.clone(),
-                app_data_dir.join("attachments-spool"),
+                attachments_spool_dir,
             ));
         let zalo_supervisor =
             std::sync::Arc::new(conversation::zalo::supervisor::ZaloSessionSupervisor::new(
@@ -306,7 +319,6 @@ impl Core {
                 facebook_graph_client,
             ),
         );
-        let whatsapp_sessions_dir = app_data_dir.join("whatsapp-sessions");
         let whatsapp_supervisor =
             std::sync::Arc::new(conversation::whatsapp::supervisor::WhatsAppSupervisor::new(
                 db_path_str.to_string(),

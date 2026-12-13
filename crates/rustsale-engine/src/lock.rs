@@ -1,7 +1,7 @@
 //! `engine.lock`: one engine per data directory (`engine-sidecar-packaging.md`, exit code 75).
 
 use fs2::FileExt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -29,13 +29,10 @@ impl EngineLock {
     /// # Errors
     /// [`LockError::Busy`] when another process holds it; [`LockError::Io`] for any other failure.
     pub fn acquire(data_dir: &Path) -> Result<Self, LockError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(data_dir.join(LOCK_FILE))
-            .map_err(LockError::Io)?;
+        // Owner-only whatever the umask, and a lock file an earlier build left `0644` is tightened.
+        let file =
+            rustsale_core::data_perms::open_private_file(&data_dir.join(LOCK_FILE), true, true)
+                .map_err(LockError::Io)?;
         match file.try_lock_exclusive() {
             Ok(()) => Ok(Self { _file: file }),
             Err(e) if e.kind() == fs2::lock_contended_error().kind() => Err(LockError::Busy),
@@ -68,5 +65,22 @@ mod tests {
             EngineLock::acquire(&missing),
             Err(LockError::Io(_))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn engine_lock_is_0600_under_umask_022_and_an_old_0644_one_is_tightened() {
+        use crate::test_perms::{mode_of, Umask022};
+        use std::os::unix::fs::PermissionsExt;
+        let _umask = Umask022::set();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOCK_FILE);
+
+        drop(EngineLock::acquire(dir.path()).unwrap());
+        assert_eq!(mode_of(&path), 0o600);
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _lock = EngineLock::acquire(dir.path()).unwrap();
+        assert_eq!(mode_of(&path), 0o600);
     }
 }

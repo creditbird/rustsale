@@ -1,3 +1,4 @@
+use crate::data_perms;
 use crate::host::AppHandle;
 use chrono::Utc;
 use rusqlite::{params, Connection, Result as SqlResult};
@@ -195,6 +196,9 @@ impl WhatsAppLoginManager {
         let store = whatsapp_rust::prelude::SqliteStore::new(&temp_db_path.to_string_lossy())
             .await
             .map_err(|e| format!("Failed to open temp session store: {}", e))?;
+        // The store has just opened the file in WAL mode: make sure it and its sidecars are `0600`.
+        data_perms::secure_database(&temp_db_path)
+            .map_err(|e| format!("Failed to secure temp session store: {}", e))?;
 
         let self_for_qr = self.clone();
         let attempt_for_qr = attempt_id.to_string();
@@ -328,17 +332,16 @@ impl WhatsAppLoginManager {
             let _ = self.cancel_qr_login(attempt_id);
         }
 
-        // Ensure session directory exists
-        fs::create_dir_all(&self.sessions_dir)
+        // The sessions folder is owner-only (`0700`) even when it already existed as `0755`.
+        data_perms::create_private_subdir(&self.sessions_dir)
             .map_err(|e| format!("Failed to create sessions dir: {}", e))?;
 
         let temp_db_path = self.get_temp_db_path(attempt_id);
 
-        // Touch the temp db file to ensure it exists
-        if !temp_db_path.exists() {
-            fs::File::create(&temp_db_path)
-                .map_err(|e| format!("Failed to create temp session DB file: {}", e))?;
-        }
+        // Create the temp db file empty and owner-only (`0600`) if it is missing, or tighten it:
+        // SQLite gives the `-wal` / `-shm` files the mode of the database file.
+        data_perms::secure_database(&temp_db_path)
+            .map_err(|e| format!("Failed to create temp session DB file: {}", e))?;
 
         let cancel_token = CancellationToken::new();
         let state = LoginAttemptState {
@@ -573,13 +576,13 @@ impl WhatsAppLoginManager {
     /// Safely moves a SQLite database file and any accompanying WAL / SHM sidecar files,
     /// and checkpoints WAL to ensure no uncommitted pages are lost.
     pub fn move_sqlite_db_with_sidecars(src: &Path, dst: &Path) -> Result<(), String> {
+        let secure = |path: &Path| {
+            data_perms::secure_database(path)
+                .map_err(|e| format!("Failed to secure session DB {:?}: {}", path, e))
+        };
         if !src.exists() {
-            if !dst.exists() {
-                fs::File::create(dst).map_err(|e| {
-                    format!("Failed to create destination session DB {:?}: {}", dst, e)
-                })?;
-            }
-            return Ok(());
+            // Creates the destination empty with `0600` when it is missing.
+            return secure(dst);
         }
 
         // 1. Clean destination and its sidecars if destination already exists
@@ -625,7 +628,9 @@ impl WhatsAppLoginManager {
             let _ = temp_conn.pragma_update(None, "wal_checkpoint", "TRUNCATE");
         }
 
-        Ok(())
+        // The renamed files keep their modes; tighten them (and the sidecars) for databases an
+        // earlier build created `0644`.
+        secure(dst)
     }
 
     /// Helper to remove a db file and any SQLite WAL/SHM sidecars.

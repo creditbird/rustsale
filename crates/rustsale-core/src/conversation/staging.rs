@@ -29,7 +29,7 @@ pub struct ConversationAttachmentStager {
 
 impl ConversationAttachmentStager {
     pub fn new(root: PathBuf, repository: Arc<ConversationRepository>) -> Self {
-        if let Err(e) = fs::create_dir_all(&root) {
+        if let Err(e) = crate::data_perms::create_private_subdir(&root) {
             eprintln!("Failed to create staging root directory {:?}: {}", root, e);
         }
         Self { root, repository }
@@ -135,7 +135,11 @@ impl ConversationAttachmentStager {
             let spool_filename = format!("{}.dat", staged_id);
             let target_path = self.root.join(&spool_filename);
 
-            if let Err(error) = fs::copy(&source_path, &target_path) {
+            // `fs::copy` keeps the source's modes (often `0644`): make the staged copy owner-only.
+            let copied = fs::copy(&source_path, &target_path)
+                .and_then(|_| crate::data_perms::secure_file(&target_path));
+            if let Err(error) = copied {
+                let _ = fs::remove_file(&target_path);
                 for staged in &results {
                     let _ = self.discard_sync(&staged.staged_attachment_id);
                 }
@@ -245,7 +249,10 @@ impl ConversationAttachmentStager {
         let spool_filename = format!("{}.dat", staged_id);
         let target_path = self.root.join(&spool_filename);
 
-        fs::write(&target_path, &data).map_err(|e| {
+        let written = fs::write(&target_path, &data)
+            .and_then(|()| crate::data_perms::secure_file(&target_path));
+        written.map_err(|e| {
+            let _ = fs::remove_file(&target_path);
             ConversationError::new(
                 ConversationErrorCode::ProviderFailure,
                 format!("Failed to write clipboard image: {}", e),

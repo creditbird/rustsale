@@ -1,6 +1,7 @@
+use crate::data_perms;
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::filter::filter_fn;
@@ -26,18 +27,86 @@ fn is_scraper_target(target: &str) -> bool {
             .is_some_and(|rest| rest.starts_with("::"))
 }
 
-fn daily_appender(log_dir: &Path, file_name: &str) -> Result<RollingFileAppender> {
-    RollingFileAppender::builder()
-        .rotation(Rotation::DAILY)
-        .filename_prefix(file_name)
-        .max_log_files(LOG_RETENTION_DAYS)
-        .build(log_dir)
-        .with_context(|| {
-            format!(
-                "failed to open log file {file_name} in {}",
-                log_dir.display()
-            )
-        })
+/// A daily rolling log file that stays owner-only (`0600`).
+///
+/// `tracing-appender` creates its files with the default modes (`0644` under the usual `0022`
+/// umask) and offers no way to choose them. This wrapper tightens the file of the current day as
+/// soon as the first write has created it, and the files an earlier build left behind when it is
+/// opened. The `logs` folder is `0700` as well, so the file is never reachable by others in between.
+struct PrivateDailyAppender {
+    inner: RollingFileAppender,
+    log_dir: PathBuf,
+    file_name: String,
+    /// The day (UTC, as `tracing-appender` names its files) whose file was last tightened.
+    secured_day: Option<String>,
+}
+
+impl PrivateDailyAppender {
+    fn open(log_dir: &Path, file_name: &str) -> Result<Self> {
+        let inner = RollingFileAppender::builder()
+            .rotation(Rotation::DAILY)
+            .filename_prefix(file_name)
+            .max_log_files(LOG_RETENTION_DAYS)
+            .build(log_dir)
+            .with_context(|| {
+                format!(
+                    "failed to open log file {file_name} in {}",
+                    log_dir.display()
+                )
+            })?;
+        let appender = Self {
+            inner,
+            log_dir: log_dir.to_path_buf(),
+            file_name: file_name.to_string(),
+            secured_day: None,
+        };
+        appender.secure_existing_files();
+        Ok(appender)
+    }
+
+    /// Tightens every `<file_name>.<day>` file already in the log folder (best effort: a log file
+    /// that cannot be tightened must not stop the application from starting).
+    fn secure_existing_files(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.log_dir) else {
+            return;
+        };
+        let prefix = format!("{}.", self.file_name);
+        for entry in entries.flatten() {
+            let is_log = entry.file_name().to_string_lossy().starts_with(&prefix);
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            if is_log && is_file {
+                let _ = data_perms::secure_file(&entry.path());
+            }
+        }
+    }
+
+    /// Tightens today's file once it exists; called after every write until it has.
+    fn secure_today(&mut self) {
+        let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        if self.secured_day.as_deref() == Some(day.as_str()) {
+            return;
+        }
+        let path = self.log_dir.join(format!("{}.{day}", self.file_name));
+        if path.is_file() && data_perms::secure_file(&path).is_ok() {
+            self.secured_day = Some(day);
+        }
+    }
+}
+
+impl std::io::Write for PrivateDailyAppender {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = std::io::Write::write(&mut self.inner, buf)?;
+        self.secure_today();
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::Write::flush(&mut self.inner)
+    }
+}
+
+fn daily_appender(log_dir: &Path, file_name: &str) -> Result<PrivateDailyAppender> {
+    PrivateDailyAppender::open(log_dir, file_name)
 }
 
 fn json_layer<S>(
@@ -65,7 +134,7 @@ fn build_subscriber(
     log_dir: &Path,
     env_filter: EnvFilter,
 ) -> Result<(impl tracing::Subscriber + Send + Sync, Vec<WorkerGuard>)> {
-    std::fs::create_dir_all(log_dir)
+    data_perms::create_private_subdir(log_dir)
         .with_context(|| format!("failed to create log directory {}", log_dir.display()))?;
     let (scraper_writer, scraper_worker) =
         tracing_appender::non_blocking(daily_appender(log_dir, SCRAPER_LOG_FILE)?);
@@ -219,5 +288,47 @@ mod tests {
         assert!(app.contains("unrelated crate"), "app log: {app}");
         assert!(!app.contains("job_started"), "app log: {app}");
         assert!(!app.contains("nested_target"), "app log: {app}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_folder_is_0700_and_every_log_file_is_0600_under_umask_022() {
+        use crate::data_perms::tests::{mode_of, Umask022};
+        use std::os::unix::fs::PermissionsExt;
+        let _umask = Umask022::set();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("logs");
+
+        // An earlier build left the folder `0755` and an older daily file `0644`.
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let old_day = dir.join(format!("{APP_LOG_FILE}.2020-01-01"));
+        std::fs::write(&old_day, b"{}\n").unwrap();
+        std::fs::set_permissions(&old_day, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let (subscriber, workers) = build_subscriber(&dir, EnvFilter::new("info")).unwrap();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "rustsale_crm_lib::facebook", "an app event");
+            log_scrape_event(
+                "job_started",
+                Some("job-1"),
+                None,
+                None,
+                None,
+                None,
+                Value::Null,
+            );
+        });
+        drop(workers);
+
+        assert_eq!(mode_of(&dir), 0o700);
+        assert_eq!(mode_of(&old_day), 0o600);
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            assert_eq!(mode_of(&entry.path()), 0o600, "{:?}", entry.file_name());
+            seen += 1;
+        }
+        // The old file plus today's app file and today's scraper file.
+        assert!(seen >= 3, "log files seen: {seen}");
     }
 }

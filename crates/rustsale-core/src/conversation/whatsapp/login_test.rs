@@ -346,3 +346,113 @@ async fn test_finalize_login_preserves_wal_sidecars() {
         .unwrap();
     assert_eq!(pn, "84988888888");
 }
+
+/// B2 (#332): under the usual `umask 0022` the sessions folder is `0700` and every session
+/// database file is `0600`, including what an earlier build left behind as `0755` / `0644`.
+#[cfg(unix)]
+mod private_modes {
+    use super::*;
+    use crate::data_perms::tests::{mode_of, Umask022};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn chmod(path: &std::path::Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn a_new_login_attempt_creates_a_0700_folder_and_0600_database_files() {
+        let _umask = Umask022::set();
+        let root = tempdir().unwrap();
+        let sessions = root.path().join("whatsapp-sessions");
+        let manager = WhatsAppLoginManager::new(":memory:".to_string(), sessions.clone(), None);
+
+        block_on(manager.start_qr_login("fresh-attempt")).unwrap();
+
+        assert_eq!(mode_of(&sessions), 0o700);
+        let temp_db = manager.get_temp_db_path("fresh-attempt");
+        for suffix in ["", "-wal", "-shm"] {
+            let path = std::path::PathBuf::from(format!("{}{suffix}", temp_db.display()));
+            if suffix.is_empty() {
+                assert!(path.exists(), "the temp session db exists");
+            }
+            if path.exists() {
+                assert_eq!(mode_of(&path), 0o600, "temp_*.db{suffix}");
+            }
+        }
+        manager.cancel_qr_login("fresh-attempt").unwrap();
+    }
+
+    #[test]
+    fn a_folder_and_files_left_wide_by_an_earlier_build_are_tightened() {
+        let _umask = Umask022::set();
+        let root = tempdir().unwrap();
+        let sessions = root.path().join("whatsapp-sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        chmod(&sessions, 0o755);
+        let manager = WhatsAppLoginManager::new(":memory:".to_string(), sessions.clone(), None);
+        let temp_db = manager.get_temp_db_path("old-attempt");
+        for suffix in ["", "-wal", "-shm"] {
+            let path = std::path::PathBuf::from(format!("{}{suffix}", temp_db.display()));
+            std::fs::write(&path, b"").unwrap();
+            chmod(&path, 0o644);
+        }
+
+        block_on(manager.start_qr_login("old-attempt")).unwrap();
+
+        assert_eq!(mode_of(&sessions), 0o700);
+        for suffix in ["", "-wal", "-shm"] {
+            let path = std::path::PathBuf::from(format!("{}{suffix}", temp_db.display()));
+            if path.exists() {
+                assert_eq!(mode_of(&path), 0o600, "temp_*.db{suffix}");
+            }
+        }
+        manager.cancel_qr_login("old-attempt").unwrap();
+    }
+
+    #[test]
+    fn moving_the_temp_database_to_its_final_name_leaves_it_and_its_sidecars_0600() {
+        let _umask = Umask022::set();
+        let root = tempdir().unwrap();
+        let src = root.path().join("temp_a.db");
+        let dst = root.path().join("session_wa_1.db");
+        for suffix in ["", "-wal", "-shm"] {
+            let path = std::path::PathBuf::from(format!("{}{suffix}", src.display()));
+            std::fs::write(&path, b"").unwrap();
+            chmod(&path, 0o644);
+        }
+
+        WhatsAppLoginManager::move_sqlite_db_with_sidecars(&src, &dst).unwrap();
+
+        assert!(!src.exists());
+        assert_eq!(mode_of(&dst), 0o600);
+        for suffix in ["-wal", "-shm"] {
+            let path = std::path::PathBuf::from(format!("{}{suffix}", dst.display()));
+            if path.exists() {
+                assert_eq!(mode_of(&path), 0o600, "session_*.db{suffix}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_temp_database_still_gives_a_0600_destination() {
+        let _umask = Umask022::set();
+        let root = tempdir().unwrap();
+        let dst = root.path().join("session_wa_2.db");
+
+        WhatsAppLoginManager::move_sqlite_db_with_sidecars(
+            &root.path().join("temp_missing.db"),
+            &dst,
+        )
+        .unwrap();
+
+        assert_eq!(mode_of(&dst), 0o600);
+    }
+}
