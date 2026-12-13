@@ -1,5 +1,6 @@
 import { Text } from "nsh";
 import { Checkbox as Base } from "nsh/base";
+import { Icon } from "./Icon";
 import { FOCUS } from "./recipes";
 
 export interface CheckboxProps {
@@ -10,7 +11,11 @@ export interface CheckboxProps {
   disabled?: boolean;
 }
 
-/** A checkbox with the theme's box; the label is part of the press target. */
+/**
+ * A checkbox with the theme's box; the label is part of the press target. NSH 0.8 draws no mark of its own (the app's
+ * `indicator` is the mark), so the check is an `Icon` shown while `checked`: without it a ticked box was a plain black
+ * square that looked the same as a pressed-but-empty one (RS #335).
+ */
 export function Checkbox(props: CheckboxProps) {
   return (
     <Base
@@ -20,6 +25,7 @@ export function Checkbox(props: CheckboxProps) {
       onChange={(e) => props.onChange(e.checked)}
       class={`flex-row items-center gap-2 rounded-[6px] cursor-pointer disabled:cursor-default disabled:opacity-40 ${FOCUS}`}
       indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app checked:border-ink checked:bg-ink"
+      indicator={props.checked ? <Icon name="check" size={12} class="tint-app" /> : undefined}
     >
       {props.label ? <Text class="text-[13px] text-ink">{props.label}</Text> : null}
     </Base>

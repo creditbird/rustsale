@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALLOWED_FS_READ, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
 
 const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
 
@@ -275,6 +275,30 @@ describe("check()", () => {
     expect(check({ capabilities: caps(["xdg-open"]) }, used, [], fsOk)).toEqual([]);
     expect(check({ capabilities: caps([]) }, used, [], fsOk).some((x) => x.rule.includes("xdg-open"))).toBe(true);
     expect(check({ capabilities: caps(["xdg-open", "open"]) }, used, [], fsOk).some((x) => x.rule.includes("lists open"))).toBe(true);
+  });
+
+  test("process.env may list only the desktop-session variables; a stray one and process.exit are refused (#335)", () => {
+    const used = [u("process", { program: "xdg-open" })];
+    const caps = (env: string[], exit?: boolean) => ({ process: { execute: ["xdg-open"], env, ...(exit === undefined ? {} : { exit }) } });
+    expect(check({ capabilities: caps([...ALLOWED_PROCESS_ENV]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["DISPLAY"]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["DISPLAY", "HOME_SECRET"]) }, used).map((x) => x.rule)).toEqual([
+      "`process.env` lists HOME_SECRET, which is not a desktop-session variable of ALLOWED_PROCESS_ENV",
+    ]);
+    expect(check({ capabilities: caps(["OPENAI_API_KEY"]) }, used)).toHaveLength(1);
+    expect(check({ capabilities: caps([], true) }, used).map((x) => x.rule)).toEqual([
+      "`process.exit` is granted; the app never exits the host through it",
+    ]);
+  });
+
+  test("the real manifest hands the desktop session to its children and runs once (#335)", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    expect([...manifest.capabilities.process.env].sort()).toEqual([...ALLOWED_PROCESS_ENV].sort());
+    for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+      expect(manifest.capabilities.process.env).toContain(name);
+    }
+    expect(manifest.capabilities.process.exit).toBeUndefined();
+    expect(manifest.singleInstance).toBe(true);
   });
 
   test("a manifest without `capabilities` is reported (NSH would allow everything)", () => {

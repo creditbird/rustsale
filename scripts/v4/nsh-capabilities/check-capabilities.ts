@@ -54,6 +54,23 @@ export const DATA_ROOT = "${dataDir}";
 export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachment-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`];
 export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/qr-spool`];
 
+/**
+ * The only variable names `capabilities.process.env` may list (NSH 0.8 `modules/standard-modules#processes`: a child
+ * of `process.spawn` / `process.run` gets only `PATH`, `HOME`, `TEMP`..., `LANG`, `LC_*` plus the names listed here).
+ * They are the Linux desktop session: without them the engine's CloakBrowser window (captcha), the Secret Service
+ * (`keyring`, D-Bus) and `xdg-open` have no display or bus (RS #335). No secret, token or path of the person is here.
+ * The TSX never reads `process.env` itself (`check-env-reads.ts` keeps that); the names are only passed to children.
+ */
+export const ALLOWED_PROCESS_ENV: readonly string[] = [
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XAUTHORITY",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "XDG_CURRENT_DESKTOP",
+  "XDG_SESSION_TYPE",
+];
+
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
 /** Tests, the generated module, and the test helpers that stand in for the runtime. */
@@ -299,8 +316,14 @@ export function check(
   for (const p of new Set(bareWorkers)) {
     problems.push({ where: "nsh.json", rule: `the worker is named \`${p}\`, which resolves through PATH; use its absolute install path (#241)` });
   }
-  if (strings(proc.env).length > 0 || proc.exit === true) {
-    problems.push({ where: "nsh.json", rule: "`process.env` / `process.exit` are granted; the app needs neither" });
+  if (proc.exit === true) {
+    problems.push({ where: "nsh.json", rule: "`process.exit` is granted; the app never exits the host through it" });
+  }
+  const envGrant = strings(proc.env);
+  for (const name of envGrant) {
+    if (!ALLOWED_PROCESS_ENV.includes(name)) {
+      problems.push({ where: "nsh.json", rule: `\`process.env\` lists ${name}, which is not a desktop-session variable of ALLOWED_PROCESS_ENV` });
+    }
   }
 
   // 3b. Files: only the folders of `allowedFs`, nothing broader and nothing writable that is only read.

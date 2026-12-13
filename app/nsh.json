@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "build": 1,
   "theme": "theme.json",
+  "singleInstance": true,
   "window": {
     "title": "RustSale",
     "defaultSize": {
@@ -91,6 +92,15 @@
         "explorer.exe",
         "/opt/rustsale-v4/rustsale-rul-worker",
         "/opt/rustsale-v4/rustsale-engine"
+      ],
+      "env": [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE"
       ]
     }
   }
