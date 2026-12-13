@@ -360,9 +360,12 @@ writes (`createTemplate`, `updateTemplate`, `deleteTemplate`, `incrementUsage`, 
 `updateOutreachTemplate`, `deleteOutreachTemplate`, `createWhatsappCampaign`,
 `populateWhatsappCampaignRecipients`, `pauseWhatsappCampaign`, `resumeWhatsappCampaign`,
 `cancelWhatsappCampaign`, `startUnifiedCampaign`, `pauseUnifiedCampaign`, `deleteUnifiedCampaign`,
-`enrollLeadsIntoCampaign`, `saveUnifiedCampaign`), and the W5 `settings.*` / `ai.*` writes
+`enrollLeadsIntoCampaign`, `saveUnifiedCampaign`), the W5 `settings.*` / `ai.*` writes
 (`updateCurrency`, `updateNotifications`, `setCloseToTray`, `setDoNotDisturb`, `setLanguage`,
-`ai.editProposal`, `ai.reviewProposal`). Other ops ignore the
+`ai.editProposal`, `ai.reviewProposal`), the W6 `facebook.*` writes (`deleteAccount`,
+`schedulePost`, `publishPostNow`, `cancelScheduledPost`, `createCommentAutomation`,
+`updateCommentAutomation`, `deleteCommentAutomation`), and the W7 `googleMaps.deleteJob` write.
+Other ops ignore the
 member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
 list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
 

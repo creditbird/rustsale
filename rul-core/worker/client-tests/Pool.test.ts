@@ -183,6 +183,21 @@ describe("routing", () => {
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });
 
+  test("laneOf: the scraper ops of #181 follow their WORKER_PROTOCOL group", () => {
+    const reads = [
+      "googleMaps.listJobs",
+      "googleMaps.getJob",
+      "googleMapsMore.countryStatus",
+      "googleMapsMore.areas",
+      "googleMapsMore.searchAreas",
+      "googleMapsMore.presetProvinces",
+      "googleMapsMore.countries",
+    ];
+    const effects = ["googleMaps.deleteJob"];
+    for (const op of reads) expect(laneOf(op)).toBe("read");
+    for (const op of effects) expect(laneOf(op)).toBe("write");
+  });
+
   test("a CRM read goes to a reader, a CRM write to the writer", async () => {
     const { p, spawner } = pool();
     await p.ready();

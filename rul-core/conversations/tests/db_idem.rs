@@ -340,6 +340,9 @@ struct Seed {
     wa_campaign: i64,
     unified_campaign: i64,
     ai_proposal: i64,
+    fb_account: i64,
+    fb_post: i64,
+    fb_automation: i64,
 }
 
 fn zalo_text(provider_message_id: &str) -> Value {
@@ -455,14 +458,54 @@ fn seed(e: &Env) -> Res<Seed> {
         "/ok",
         "saveUnifiedCampaign",
     )?;
-    let ai_proposal = e.outside(|c| {
+    let (ai_proposal, fb_account) = e.outside(|c| {
         c.execute(
             "INSERT INTO ai_action_proposals (lead_id, conversation_id, platform, proposed_content, reasoning, status, created_at) \
              VALUES (?1, NULL, 'zalo', 'Draft reply', 'because', 'PENDING', '2026-01-01T00:00:00Z')",
             [a],
         )?;
-        Ok(c.last_insert_rowid())
+        let proposal = c.last_insert_rowid();
+        c.execute(
+            "INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) \
+             VALUES ('messenger', 'fb-page-1', 'Shop FB', 1, 'connected', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )?;
+        let fb_acc = c.last_insert_rowid();
+        c.execute(
+            "INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, granted_scopes_json, created_at, updated_at) \
+             VALUES (?1, 'fb-page-1', 'DUMMY-TOKEN', 'valid', '[\"pages_show_list\"]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [fb_acc],
+        )?;
+        c.execute(
+            "INSERT INTO google_maps_scrape_jobs (id, mode, keyword, location, bbox_json, step_km, headless, \
+             status, stage, total_units, created_at, updated_at, coverage_truncated) \
+             VALUES ('job-seed-1', 'area', 'cafe', 'Hà Nội', '[1.5,2.5,3.5,4.5]', 2.5, 1, 'completed', 'discovery', 7, \
+             '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 0)",
+            [],
+        )?;
+        Ok((proposal, fb_acc))
     })?;
+    let fb_post = ok_i64(
+        &e.call(json!({
+            "op":"facebook.schedulePost",
+            "channel_account_id":fb_account,
+            "page_id":"fb-page-1",
+            "post_type":"status",
+            "message":"Seed post"
+        }))?,
+        "/ok",
+        "facebook.schedulePost",
+    )?;
+    let fb_automation = ok_i64(
+        &e.call(json!({
+            "op":"facebook.createCommentAutomation",
+            "channel_account_id":fb_account,
+            "page_id":"fb-page-1",
+            "rule_name":"Seed rule"
+        }))?,
+        "/ok",
+        "facebook.createCommentAutomation",
+    )?;
     Ok(Seed {
         a,
         b,
@@ -480,6 +523,9 @@ fn seed(e: &Env) -> Res<Seed> {
         wa_campaign,
         unified_campaign,
         ai_proposal,
+        fb_account,
+        fb_post,
+        fb_automation,
     })
 }
 
@@ -648,6 +694,32 @@ fn case(op: &str, s: &Seed) -> Option<(Vec<Value>, Value)> {
             vec![],
             json!({"proposal_id":s.ai_proposal,"status":"APPROVED","reviewer":"An"}),
         ),
+        "facebook.deleteAccount" => (vec![], json!({"page_id":"fb-page-1"})),
+        "facebook.schedulePost" => (
+            vec![],
+            json!({
+                "channel_account_id":s.fb_account,
+                "page_id":"fb-page-1",
+                "post_type":"status",
+                "message":"Keyed post"
+            }),
+        ),
+        "facebook.publishPostNow" => (vec![], json!({"id":s.fb_post})),
+        "facebook.cancelScheduledPost" => (vec![], json!({"id":s.fb_post})),
+        "facebook.createCommentAutomation" => (
+            vec![],
+            json!({
+                "channel_account_id":s.fb_account,
+                "page_id":"fb-page-1",
+                "rule_name":"Keyed rule"
+            }),
+        ),
+        "facebook.updateCommentAutomation" => (
+            vec![],
+            json!({"id":s.fb_automation,"rule_name":"Updated rule"}),
+        ),
+        "facebook.deleteCommentAutomation" => (vec![], json!({"id":s.fb_automation})),
+        "googleMaps.deleteJob" => (vec![], json!({"job_id":"job-seed-1"})),
         _ => return None,
     };
     let mut req = args;

@@ -82,6 +82,14 @@ pub const KEYED_OPS: &[&str] = &[
     "settings.setLanguage",
     "ai.editProposal",
     "ai.reviewProposal",
+    "facebook.deleteAccount",
+    "facebook.schedulePost",
+    "facebook.publishPostNow",
+    "facebook.cancelScheduledPost",
+    "facebook.createCommentAutomation",
+    "facebook.updateCommentAutomation",
+    "facebook.deleteCommentAutomation",
+    "googleMaps.deleteJob",
 ];
 
 /// The args member that carries the key.
