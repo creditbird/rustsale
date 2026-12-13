@@ -1,5 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Deals, LeadsMore, Settings } from "rustsale/native";
+import { Deals, LeadsMore } from "rustsale/native";
+import { Settings } from "../stores/coreBridge";
 import { Badge, CARD, Chip, EmptyState, ErrorState, IconButton, Page as PageFrame, Skeleton } from "../ui";
 import { tone } from "../components/LeadDetail";
 import { hhmm } from "../stores/format";

@@ -13,6 +13,7 @@ import {
   Deals as NativeDeals,
   Leads as NativeLeads,
   LeadsMore as NativeLeadsMore,
+  Settings as NativeSettings,
   Templates as NativeTemplates,
 } from "rustsale/native";
 import { routed } from "./coreRoute";
@@ -24,6 +25,7 @@ export const Leads: typeof NativeLeads = routed("Leads", () => NativeLeads);
 export const LeadsMore: typeof NativeLeadsMore = routed("LeadsMore", () => NativeLeadsMore);
 export const Deals: typeof NativeDeals = routed("Deals", () => NativeDeals);
 export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
+export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);
 export const Templates: typeof NativeTemplates = routed("Templates", () => NativeTemplates);
 export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
 

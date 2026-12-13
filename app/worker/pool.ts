@@ -84,6 +84,13 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationNetwork.groupMembers",
   "conversationNetwork.whatsappAccounts",
   "zalo.accounts",
+  // Settings and AI approval reads of W5 (#179).
+  "settings.currency",
+  "settings.notifications",
+  "settings.tray",
+  "settings.language",
+  "ai.proposals",
+  "ai.leadEvidenceContext",
 ]);
 
 export function laneOf(op: string): Lane {
