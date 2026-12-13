@@ -3632,6 +3632,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustsale-engine"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rustsale-rul-conversations"
 version = "0.1.0"
 dependencies = [

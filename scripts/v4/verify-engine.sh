@@ -29,7 +29,8 @@ data="$(mktemp -d)"
 trap 'rm -rf "$data"' EXIT
 reply="$(printf '{"id":"sup-1","op":"ping"}\n{"id":2,"op":"nope"}\n' | (cd "$data" && timeout 10 "$bin" --data-dir "$data"))" || { echo "engine exited non-zero on EOF" >&2; exit 1; }
 case "$reply" in *'"id":"sup-1","ok":"pong"'*) ;; *) echo "bad ping reply: $reply" >&2; exit 1 ;; esac
-case "$reply" in *'"id":2,"code":-104'*) ;; *) echo "bad unknown-op reply: $reply" >&2; exit 1 ;; esac
+# The stub answers with a flat {"id":2,"code":-104,...}; the real engine with {"id":2,"err":{"code":-104,...}}.
+case "$reply" in *'"id":2,'*'"code":-104'*) ;; *) echo "bad unknown-op reply: $reply" >&2; exit 1 ;; esac
 echo "smoke ok: $reply" >&2
 if [ "$kind" = "stub" ]; then
   # B2: ping must be answered on the reader thread without waiting for a slow op.

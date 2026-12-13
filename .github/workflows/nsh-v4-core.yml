@@ -2,7 +2,7 @@ name: NSH v4 core (Rust crates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
 # RS-V4 #248 follow-up: nsh-v3-gates.yml is off for v4, so this keeps the v4-relevant part of its `core` job:
-# fmt + clippy + test of rustsale-core, and the rul-core crates (rustsale-rul-conversations: worker parity db_leads,
+# fmt + clippy + test of rustsale-core, rustsale-engine (#182 sidecar transport), and the rul-core crates (rustsale-rul-conversations: worker parity db_leads,
 # unicode fold, data_perms; rustsale-rul-harness). Needed while app/nsh.json still has "rust": "../native" (until #190).
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
 # docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
@@ -82,6 +82,11 @@ jobs:
           workspaces: '. -> target'
       - name: System deps
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: rustsale-engine (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-engine --check
+          cargo clippy -p rustsale-engine --all-targets -- -D warnings
+          cargo test -p rustsale-engine
       - name: cargo fmt
         run: cargo fmt -p rustsale-core --check
       - name: cargo clippy
