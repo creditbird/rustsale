@@ -4,7 +4,7 @@ import "../assets/fonts/Inter-Regular.ttf";
 import "../assets/fonts/Inter-Medium.ttf";
 import "../assets/fonts/Inter-SemiBold.ttf";
 import { mount, View } from "nsh";
-import { Demo } from "rustsale/native";
+import { emitCoreEvent } from "../stores/coreEvents";
 import { Button } from "../ui";
 import { Shell } from "../Shell";
 
@@ -18,7 +18,7 @@ function ChannelFilterEventApp() {
           size="sm"
           label="delta-fb"
           onPress={() =>
-            Demo.emit("conversation-message-delta", {
+            emitCoreEvent("conversation-message-delta", {
               conversationId: 301,
               message: {
                 id: 88001,
@@ -38,7 +38,7 @@ function ChannelFilterEventApp() {
           size="sm"
           label="delta-zalo"
           onPress={() =>
-            Demo.emit("conversation-message-delta", {
+            emitCoreEvent("conversation-message-delta", {
               conversationId: 302,
               message: {
                 id: 88002,
