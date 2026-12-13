@@ -1,8 +1,8 @@
 /**
  * RS-V4 (#190b): the pure-TSX shape of the core namespaces `coreBridge.ts` exports.
  *
- * The legacy `rustsale/native` module used to supply both the types and the last-resort implementation of every
- * command. With it gone, a command is answered by the registered port (worker or engine, `coreRoute.ts`), and the
+ * The legacy native core module (removed with #190) used to supply both the types and the last-resort implementation
+ * of every command. With it gone, a command is answered by the registered port (worker or engine, `coreRoute.ts`), and the
  * legacy side of `routed()` is `unavailableCore(name)`: it fails closed with a `CoreError("unavailable", ...)`
  * instead of touching anything, so a command that nothing wires can never succeed silently.
  */

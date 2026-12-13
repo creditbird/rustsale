@@ -16,6 +16,8 @@ import {
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
+  CONV_TIMELINE_KEYS,
+  CONV_WRITE_KEYS,
   QUICK_KEYS,
   SCRAPER_CATALOG_KEYS,
   SCRAPER_JOB_KEYS,
@@ -35,6 +37,7 @@ import {
   disconnectWorker,
   enableWorker,
 } from "./stores/workerWire";
+import { CORE_CALL_SITES } from "./test/coreCallSites.generated";
 import { WorkerError } from "./worker/errors";
 import type { WorkerCore } from "./worker/core";
 import type { DbRef } from "./worker/pool";
@@ -79,6 +82,8 @@ const W2_ALL = [
   ...CONV_PIN_KEYS,
   ...CONV_LINK_KEYS,
   ...QUICK_KEYS,
+  ...CONV_TIMELINE_KEYS,
+  ...CONV_WRITE_KEYS,
   ...TEMPLATE_KEYS,
   ...CAMPAIGN_KEYS,
   ...SETTINGS_KEYS,
@@ -256,9 +261,10 @@ test("every wired key has a CRM handler and none is an all-rows list", () => {
   for (const gone of ["LeadsMore.list", "LeadsMore.activities", "Deals.list", "Categories.list", "Categories.leads", "Leads.categories"]) {
     expect(all).not.toContain(gone);
   }
-  // outreachPage (and outreachIds) belong to the Outreach screens, outside W1: they stay on the native core.
-  expect(all).not.toContain("LeadsMore.outreachPage");
-  expect(all).not.toContain("LeadsMore.outreachIdsPage");
+  // B1 (#331): the two outreach pages are wired with the CRM group; the all-rows outreachIds stays out.
+  expect(CRM_KEYS).toContain("LeadsMore.outreachPage");
+  expect(CRM_KEYS).toContain("LeadsMore.outreachIdsPage");
+  expect(all).not.toContain("LeadsMore.outreachIds");
   expect(new Set(all).size).toBe(all.length);
 });
 
@@ -290,6 +296,8 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...CONV_INBOX_KEYS,
     ...CONV_LINK_KEYS,
     ...QUICK_KEYS,
+    ...CONV_TIMELINE_KEYS,
+    ...CONV_WRITE_KEYS,
     ...TEMPLATE_KEYS,
     ...CAMPAIGN_KEYS,
     ...SETTINGS_KEYS,
@@ -418,14 +426,36 @@ test("the media commands are wired only when the app gives a data folder, and th
   }
 });
 
-test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
+test("the B1 commands (timelines, markRead, deleteConversation) ride the worker, each group probed on its own", async () => {
   await fresh();
-  const { core } = fakeCore();
-  await connectWorker({ start: async () => core });
-  for (const key of [
-    "Conversations.markRead", "Conversations.timeline",
-    "ConversationActions.contactTimeline", "ConversationActions.identityTimeline", "ConversationActions.deleteConversation",
-  ]) expect(backendFor(key)).toBe("legacy");
+  const has = fakeCore();
+  await connectWorker({ start: async () => has.core });
+  for (const key of [...CONV_TIMELINE_KEYS, ...CONV_WRITE_KEYS]) expect(backendFor(key)).toBe("rul");
+  expect(CONV_TIMELINE_KEYS).toHaveLength(3);
+  expect(CONV_WRITE_KEYS).toHaveLength(2);
+  // The timeline probe is a one-row read of conversation 0; the write probe is a markRead with no id (changed: 0).
+  expect(has.calls.some((c) => c.op === "conversations.timeline" && c.args?.conversationId === 0 && c.args?.limit === 1)).toBe(true);
+  expect(has.calls.some((c) => c.op === "conversations.markRead" && Object.keys(c.args ?? {}).every((k) => k === "h"))).toBe(true);
+
+  await fresh();
+  const noTimeline = fakeCore((op) => {
+    if (op === "conversations.timeline") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => noTimeline.core });
+  for (const key of CONV_TIMELINE_KEYS) expect(backendFor(key)).toBe("legacy");
+  for (const key of CONV_WRITE_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Timelines left on the native core");
+
+  await fresh();
+  const noWrite = fakeCore((op) => {
+    if (op === "conversations.markRead") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => noWrite.core });
+  for (const key of CONV_WRITE_KEYS) expect(backendFor(key)).toBe("legacy");
+  for (const key of CONV_TIMELINE_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired2.notes.join(" ")).toContain("Read marks and deletes left on the native core");
 });
 
 // ---- #173 PR 3: the inbox ----
@@ -566,11 +596,12 @@ test("the campaigns group is probed with a one-row read; a binary without it kee
   expect(backendFor("Conversations.inboxPage")).toBe("rul");
 });
 
-test("network campaign jobs route through EngineClient while populate stays unrouted", async () => {
+test("network campaign jobs route through EngineClient and populate rides the Campaigns worker group", async () => {
   await fresh();
   const { core } = fakeCore();
   await connectWorker({ start: async () => core });
-  expect(backendFor("Campaigns.populateWhatsappCampaignRecipients")).toBe("legacy");
+  expect(CAMPAIGN_KEYS).toContain("Campaigns.populateWhatsappCampaignRecipients");
+  expect(backendFor("Campaigns.populateWhatsappCampaignRecipients")).toBe("rul");
   for (const key of [
     "Campaigns.startWhatsappCampaign",
     "Campaigns.startZaloOutreach",
@@ -754,4 +785,27 @@ test("a binary without the #303 shell ops keeps the 5 notification/tray commands
   for (const key of [...SETTINGS_KEYS, ...SETTINGS_AUTOSTART_KEYS]) expect(backendFor(key)).toBe("rul");
   expect(wired.notes.join(" ")).toContain("Settings shell left on the native core");
   expect(calls.some((c) => c.op === "settings.tray")).toBe(true);
+});
+
+// ---- #331 root-cause guard: every command the production app calls is wired ----
+
+test("every Namespace.command and viaPort key the production app calls is wired when the worker connects for real", async () => {
+  await fresh();
+  // A real connect: no setRouteAllForTests, with the data dir (so the media keys are wired too), a worker that has every op.
+  const wired = await connectWorker({ start: async () => fakeCore().core, dataDir: async () => "/tmp/rs-wire-guard" });
+  // CORE_CALL_SITES comes from scripts/v4/nsh-capabilities/call-sites.ts (a scan of app/**, minus the six crmPages fallbacks).
+  expect(CORE_CALL_SITES.length).toBeGreaterThan(100);
+  const unwired = CORE_CALL_SITES.filter((key) => !wired.keys.includes(key));
+  expect(unwired).toEqual([]);
+  expect(CORE_CALL_SITES.filter((key) => backendFor(key) !== "rul")).toEqual([]);
+});
+
+test("the guard would have caught the B1 gap: an old binary that lacks a group shows up as unwired, never as a silent legacy call", async () => {
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "conversations.timeline") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core, dataDir: async () => "/tmp/rs-wire-guard" });
+  expect(CORE_CALL_SITES.filter((key) => !wired.keys.includes(key))).toEqual([...CONV_TIMELINE_KEYS].sort());
 });

@@ -42,6 +42,15 @@ export function emitConversationLinked(conversationId: number, leadId: number | 
 }
 
 /**
+ * The event v3 publishes after a read mark or a delete (`reason` `metadata` / `link`): same name and camelCase payload as
+ * `emitConversationLinked`; the worker names only the conversation, so lead, channel and message are `null`
+ * (`ConversationScreen` reads `conversationId` alone).
+ */
+export function emitConversationInvalidated(conversationId: number, reason: "metadata" | "link"): void {
+  emitCoreEvent("conversation-invalidated", { conversationId, leadId: null, channel: null, reason, messageId: null });
+}
+
+/**
  * One subscription over the native source and the host's own: `listener` hears both, and the returned function
  * stops both. Takes the native `subscribe` as a parameter so this file keeps no native import.
  */

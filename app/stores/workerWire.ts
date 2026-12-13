@@ -14,7 +14,7 @@ import { type EngineCall, callEngine } from "./engineOps";
 import { MEDIA_BRIDGE_KEYS, mediaHandlers } from "./mediaBridge";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
-import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, convHandlers } from "./convWorker";
+import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, convHandlers } from "./convWorker";
 import { FACEBOOK_KEYS, facebookHandlers } from "./facebookWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
 import { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS, scraperHandlers } from "./scraperWorker";
@@ -72,6 +72,9 @@ export const CRM_KEYS: readonly string[] = [
   "Deals.listPage",
   "Categories.listPage",
   "Categories.leadsPage",
+  // The Outreach screens' pages (`outreach.ts`, `crmPages.ts`): the same binary answers `leadsMore.outreach*`.
+  "LeadsMore.outreachPage",
+  "LeadsMore.outreachIdsPage",
 ];
 
 /** Answered by the batch ops of #216 (`leads.byIds`, `deals.page`); wired only when the binary has them. */
@@ -82,6 +85,9 @@ export const SUMMARY_KEYS: readonly string[] = ["Dashboard.summary"];
 
 /** Answered by the batch A ops of W2-rul (#172): link writers, pins, direct-chat accounts. Each group has its own probe, so a binary with only some of them still serves those. */
 export { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
+
+/** Answered by batch B of W2-rul (#172): the three timelines and the read mark / delete writers, each with its own probe. */
+export { CONV_TIMELINE_KEYS, CONV_WRITE_KEYS };
 
 /** Answered by the quick-template ops of W3-rul (#174); its own group (`quickWorker.ts`), probed by the list read. */
 export { QUICK_KEYS };
@@ -244,6 +250,9 @@ async function connect(deps: WireDeps): Promise<Wired> {
     [CONV_LINK_KEYS, "Conversation links", "conversationActions.linkIdentity", { identityId: 0, leadId: 0 }, "identity 0 not found"],
     // W3 (#175): the list read changes nothing; `limit: 1` keeps the probe reply small.
     [QUICK_KEYS, "Quick templates", "conversationActions.quickTemplates", { limit: 1 }, null],
+    // Batch B (#172): conversation 0 has no messages, so the timeline read is an empty page; `markRead` with nothing given changes nothing.
+    [CONV_TIMELINE_KEYS, "Timelines", "conversations.timeline", { conversationId: 0, limit: 1 }, null],
+    [CONV_WRITE_KEYS, "Read marks and deletes", "conversations.markRead", {}, null],
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);

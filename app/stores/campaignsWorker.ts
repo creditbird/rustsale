@@ -3,20 +3,20 @@
  * ops of W4-rul (#176 slices 1-2, `docs/v4/rul-core-db.md` "Campaigns").
  *
  * `CampaignCenterScreen`, `OutreachScreen` and `stores/whatsapp.ts` call `Campaigns.*` through `coreBridge.ts`. This
- * file answers 20 of its commands with the legacy positional arguments and answers (same pattern as
+ * file answers 21 of its commands with the legacy positional arguments and answers (same pattern as
  * `templatesWorker.ts`), so the screens do not change. Records keep the core's snake_case names.
  *
  * Answers as v3: creates and `saveUnifiedCampaign` answer the new id, `enrollLeadsIntoCampaign` the number enrolled;
  * updates, deletes, pauses, resumes, cancels and starts answer `null` (v3 returns `()`; the worker answers `true`).
  * The three lists are read in pages (`pagedWorker.ts`), never as one unbounded call.
  *
- * Not here (they stay on the native core): `Campaigns.populateWhatsappCampaignRecipients` (its worker op is slice 3 of
- * #176), `startWhatsappCampaign`, `startZaloOutreach` and `sendEmailOutreach` (network jobs, plan §3).
+ * `populateWhatsappCampaignRecipients` answers the number of rows inserted (op of slice 3 of #176). Not here (they stay
+ * on the native core): `startWhatsappCampaign`, `startZaloOutreach` and `sendEmailOutreach` (network jobs, plan §3).
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { readAllPages } from "./pagedWorker";
 
-/** The 20 commands the worker answers once its probe passes. */
+/** The 21 commands the worker answers once its probe passes. */
 export const CAMPAIGN_KEYS: readonly string[] = [
   "Campaigns.outreachTemplates",
   "Campaigns.createOutreachTemplate",
@@ -38,11 +38,11 @@ export const CAMPAIGN_KEYS: readonly string[] = [
   "Campaigns.unifiedCampaigns",
   "Campaigns.saveUnifiedCampaign",
   "Campaigns.deleteUnifiedCampaign",
+  "Campaigns.populateWhatsappCampaignRecipients",
 ];
 
 /** Commands of the module that stay on the native core. */
 export const CAMPAIGN_NATIVE_FALLBACK: readonly string[] = [
-  "Campaigns.populateWhatsappCampaignRecipients",
   "Campaigns.startWhatsappCampaign",
   "Campaigns.startZaloOutreach",
   "Campaigns.sendEmailOutreach",
@@ -120,5 +120,11 @@ export function campaignHandlers(worker: CrmWorker): Readonly<Record<string, Crm
         ...(typeof confirmRemovePending === "boolean" ? { confirm_remove_pending: confirmRemovePending } : {}),
       }),
     "Campaigns.deleteUnifiedCampaign": ([id]) => done("campaigns.deleteUnifiedCampaign", { id }),
+    "Campaigns.populateWhatsappCampaignRecipients": ([id, recipients, template]) =>
+      call("campaigns.populateWhatsappCampaignRecipients", {
+        campaign_id: id,
+        recipients,
+        ...(typeof template === "string" ? { template } : {}),
+      }),
   };
 }

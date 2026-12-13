@@ -30,11 +30,12 @@ function pager(n: number) {
 
 const rows = (v: unknown) => (Array.isArray(v) ? v.length : -1);
 
-test("the slice answers 20 Campaigns commands; populate and the network jobs stay native", () => {
+test("the slice answers 21 Campaigns commands (populate since B1); the network jobs stay native", () => {
   const h = campaignHandlers(fake(() => true).worker);
   expect([...CAMPAIGN_KEYS].sort()).toEqual(Object.keys(h).sort());
-  expect(CAMPAIGN_KEYS).toHaveLength(20);
-  expect(CAMPAIGN_NATIVE_FALLBACK).toContain("Campaigns.populateWhatsappCampaignRecipients");
+  expect(CAMPAIGN_KEYS).toHaveLength(21);
+  expect(CAMPAIGN_KEYS).toContain("Campaigns.populateWhatsappCampaignRecipients");
+  expect(CAMPAIGN_NATIVE_FALLBACK).not.toContain("Campaigns.populateWhatsappCampaignRecipients");
   for (const key of CAMPAIGN_NATIVE_FALLBACK) expect(CAMPAIGN_KEYS).not.toContain(key);
 });
 
@@ -140,4 +141,20 @@ test("a worker error reaches the screen unchanged", async () => {
     caught = e;
   }
   expect(caught instanceof WorkerError).toBe(true);
+});
+
+test("populateWhatsappCampaignRecipients sends the campaign id, the recipients and a string template; any other template is left out", async () => {
+  const { worker, calls } = fake(() => ({ added: 2 }));
+  const h = campaignHandlers(worker);
+  const recipients = [{ leadId: 1 }, { leadId: 2 }];
+  expect(await h["Campaigns.populateWhatsappCampaignRecipients"]?.([7, recipients, "Xin chào {name}"])).toEqual({ added: 2 });
+  await h["Campaigns.populateWhatsappCampaignRecipients"]?.([7, recipients]);
+  await h["Campaigns.populateWhatsappCampaignRecipients"]?.([7, recipients, null]);
+  await h["Campaigns.populateWhatsappCampaignRecipients"]?.([7, recipients, 5]);
+  expect(calls).toEqual([
+    { op: "campaigns.populateWhatsappCampaignRecipients", args: { campaign_id: 7, recipients, template: "Xin chào {name}" } },
+    { op: "campaigns.populateWhatsappCampaignRecipients", args: { campaign_id: 7, recipients } },
+    { op: "campaigns.populateWhatsappCampaignRecipients", args: { campaign_id: 7, recipients } },
+    { op: "campaigns.populateWhatsappCampaignRecipients", args: { campaign_id: 7, recipients } },
+  ]);
 });
