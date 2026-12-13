@@ -35,6 +35,7 @@ pub mod lock;
 pub mod outbox;
 pub mod proto;
 pub mod transport;
+pub mod zalo_ops;
 
 pub use dispatch::{EventSink, Group, Lane, OpCtx, OpError, OpResult, Registry};
 pub use transport::{serve, serve_with_on_start, Config};
