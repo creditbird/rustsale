@@ -1,17 +1,22 @@
 //! `rustsale-engine --data-dir <absolute path>`: NDJSON over stdin/stdout (see the crate docs).
 //!
 //! Exit codes: 0 stdin closed, 64 bad arguments, 74 I/O failure, 75 another engine holds `engine.lock`,
-//! 78 the data dir is not usable.
+//! 78 the data dir or secret store is not usable.
 
-#![forbid(unsafe_code)]
-
+use rustsale_core::secret_store::{
+    init_process_store, SecretError, SecretStore, SecretStoreConfig,
+};
 use rustsale_engine::cli;
+use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
-use rustsale_engine::{exit, serve, Config, Registry};
+use rustsale_engine::{exit, serve_with_on_start, Config, Registry};
 use std::io::{self, BufReader, BufWriter};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 fn run() -> u8 {
+    rustsale_core::install_rustls_crypto_provider();
+
     let args = match cli::parse(
         std::env::args_os().skip(1),
         std::env::var_os("RUSTSALE_DATA_DIR"),
@@ -29,6 +34,32 @@ fn run() -> u8 {
         );
         return exit::CONFIG;
     }
+
+    let secret_argv = args.secret_store_argv();
+    let secret_cfg = match SecretStoreConfig::resolve(
+        &secret_argv,
+        &|k| std::env::var(k).ok(),
+        Some(args.data_dir.as_path()),
+    ) {
+        Ok(cfg) => cfg,
+        Err(e @ (SecretError::UnknownBackend(_) | SecretError::MissingArgValue(_))) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::USAGE;
+        }
+        Err(e) => {
+            eprintln!("rustsale-engine: {e}");
+            return exit::CONFIG;
+        }
+    };
+    let secret_store: Arc<dyn SecretStore> = match secret_cfg.build() {
+        Ok(store) => Arc::from(store),
+        Err(e) => {
+            eprintln!("rustsale-engine: cannot initialize secret store: {e}");
+            return exit::CONFIG;
+        }
+    };
+    let _ = init_process_store(Arc::clone(&secret_store));
+
     let _lock = match EngineLock::acquire(&args.data_dir) {
         Ok(lock) => lock,
         Err(LockError::Busy) => {
@@ -41,10 +72,37 @@ fn run() -> u8 {
         }
     };
 
-    let registry = Registry::with_builtin();
+    let license_service = match LicenseService::from_process_env(secret_store) {
+        Ok(svc) => Arc::new(svc),
+        Err(e) => {
+            eprintln!("rustsale-engine: cannot initialize license service: {e}");
+            return exit::CONFIG;
+        }
+    };
+
+    let mut registry = Registry::with_builtin();
+    if let Err(e) = license_service.register_ops(&mut registry) {
+        eprintln!("rustsale-engine: cannot register license ops: {e:?}");
+        return exit::CONFIG;
+    }
+
     let input = BufReader::with_capacity(64 * 1024, io::stdin());
     let output = BufWriter::with_capacity(64 * 1024, io::stdout());
-    match serve(&registry, args.data_dir, &Config::default(), input, output) {
+    let startup_svc = Arc::clone(&license_service);
+    let result = serve_with_on_start(
+        &registry,
+        args.data_dir,
+        &Config::default(),
+        input,
+        output,
+        move |ctx| {
+            startup_svc.attach_events(ctx.events.clone());
+            startup_svc.start_background_tasks();
+        },
+    );
+    license_service.shutdown();
+
+    match result {
         Ok(()) => exit::OK,
         Err(e) => {
             eprintln!("rustsale-engine: {e}");
