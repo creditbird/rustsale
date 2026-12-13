@@ -110,6 +110,7 @@ must list exactly the `read` ops of this table (the pool handles `db.open` and `
 | `conversationActions.createQuickTemplate`, `conversationActions.updateQuickTemplate`, `conversationActions.deleteQuickTemplate`, `conversationActions.markQuickTemplateUsed` | `effect` | `crm` entry | as in `rul-core-db.md` "Quick templates" | `QuickTemplate` / `QuickTemplate` / `true` / `true` |
 | `templates.list`, `templates.folders`, `templates.emailTemplates`, `templates.smtpAccounts` | `read` | `crm` entry | `{h, limit?, offset?}`; `templates.list` also `channel?`, `folder_id?`, `unfiled?`, `stage?`, `search_query?`, `tag?` (`rul-core-db.md` "Templates, folders, email templates, SMTP accounts") | `[Template]` / `[TemplateFolder]` / `[EmailTemplate]` / `[SmtpAccount]` (no password) |
 | `templates.createTemplate`, `templates.updateTemplate`, `templates.deleteTemplate`, `templates.incrementUsage`, `templates.createFolder`, `templates.deleteFolder`, `templates.createEmailTemplate`, `templates.updateEmailTemplate`, `templates.deleteEmailTemplate`, `templates.saveSmtpServer`, `templates.deleteSmtpServer` | `effect` | `crm` entry | as in `rul-core-db.md` "Templates, folders, email templates, SMTP accounts" | new id (create, `saveSmtpServer`) or `true` |
+| other conversation writes: `conversationActions.deleteConversation`, `conversations.markRead`, `conv.apply` | `effect` | `crm` entry (`rustsale_crm_exec` body) | as in `rul-core-db.md` | as in `rul-core-db.md` |
 
 Notes on the table:
 
@@ -215,8 +216,9 @@ to `STDIN_FULL`. Anything bigger (media, AI context, imports) must be **passed b
 - **Temporary files:** SQLite puts its temp files (large sorts, `VACUUM`) in its default temp
   directory (`SQLITE_TMPDIR`, then `TMPDIR`, then `/var/tmp`, `/usr/tmp`, `/tmp`), not in the data
   dir. Set `TMPDIR` in the worker's environment to keep them inside the data dir.
-- **Idempotency:** a call rejected with `WORKER_EXITED` may or may not have run. Writes that must
-  not run twice need an app-level idempotency key (Phase 2 issue).
+- **Idempotency:** a call rejected with `WORKER_EXITED` may or may not have run. A write in
+  `KEYED_OPS` carries an idempotency key and is retried safely (§9); any other write is never
+  sent again.
 
 ## 6. Concurrency model
 
@@ -327,3 +329,65 @@ with these differences. The app side is `app/engine/supervisor.ts`.
   (the supervisor does not restart on 75), 78 the data dir is not a directory. `--data-dir` (or
   `RUSTSALE_DATA_DIR`) must be absolute.
 - **Built-in op:** `engine.info` returns `{"name":"rustsale-engine","version":"...","protocol":1}`.
+
+## 9. Idempotency keys (#168, P2-6)
+
+A write the pool sent to a worker that then crashed (`WORKER_EXITED`, `maybeRan: true`) may or
+may not have committed. Sending it again blindly could create a second lead. Idempotency keys
+make that retry safe: a keyed write runs at most once, and a repeat of the same key gets the
+first reply back.
+
+**Which ops.** The writes in `KEYED_OPS`: `rul-core/conversations/src/db/idem.rs`, mirrored in
+`app/worker/pool.ts` (the Rust test `db_idem.rs` checks that both lists are equal and that no
+keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
+`deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
+`conv.apply`, the quick-template writes (`conversationActions.createQuickTemplate`,
+`updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), and the W4 `templates.*`
+writes (`createTemplate`, `updateTemplate`, `deleteTemplate`, `incrementUsage`, `createFolder`,
+`deleteFolder`, `createEmailTemplate`, `updateEmailTemplate`, `deleteEmailTemplate`,
+`saveSmtpServer`, `deleteSmtpServer`). Other ops ignore the
+member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
+list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
+
+**Request.** The key is an args member:
+
+```json
+{"id":7,"op":"leads.create","args":{"h":1,"name":"An","idempotencyKey":"0b8c…"}}
+```
+
+- A string of 1 to 128 bytes. Anything else (empty, longer, a number, an object) is `-100`.
+  `null` or no member means "no key": the op runs as before.
+- The worker keeps keys for 24 hours, so a key only has to be unique within that time.
+- The worker compares only the key and the op name, not the other args. The same key with
+  different args gets the first reply and the new args are ignored, so a client must make a new
+  key for every new write (the pool does, per `call()`).
+
+**Worker.** For a keyed op on handle `h` the worker:
+
+1. Opens `BEGIN IMMEDIATE` and creates `rs_idempotency(key PRIMARY KEY, op, reply,
+   created_at)` if it is missing (in the same database file as the data).
+2. Looks the key up. If the key is already stored for **the same op**, the worker answers the stored
+   reply byte for byte and runs nothing. If the key is stored for **another op**, the answer is
+   `{"err":"Idempotency key was already used by another operation"}`, and nothing runs.
+3. Otherwise it runs the op inside that transaction. The op's own `BEGIN`/`COMMIT` becomes
+   `SAVEPOINT rs_op` / `RELEASE rs_op`, so the stored key and the op's rows commit together or
+   not at all.
+4. An `{"ok":…}` reply is stored with the key, and rows older than 24 h are pruned. An `{"err":…}`
+   reply is **not** stored, so a retry runs the op again. The op's effects commit as they would
+   without a key.
+5. Stored replies are at most 65,536 bytes. A keyed write whose reply is longer fails with `-102`
+   and is rolled back. No write op today comes close to that.
+
+**Client (`WorkerPool.call`).**
+
+- For a write in `KEYED_OPS` (lane chosen by `laneOf`, not forced) the pool makes a new key per
+  `call()` (`newIdempotencyKey()`: `crypto.randomUUID()` where the runtime has it, otherwise time
+  plus 80 random bits plus a counter). It sends the same key on every attempt of that call.
+- So a keyed write that hits `WORKER_EXITED` after it was sent **is retried**, like a read. Two
+  crashes on one call stop it (the same limit as reads), so one bad write cannot crash-loop the
+  writer.
+- The caller may pass its own key in `args.idempotencyKey` or `opts.idempotencyKey`. A bad key is
+  `INVALID_CALL` and nothing is sent.
+- Every `WorkerError` from a keyed write carries `idempotencyKey`. To retry it after `TIMEOUT` or
+  `CANCELLED` (`maybeRan: true`), call again with `{ idempotencyKey: err.idempotencyKey }`.
+- Unkeyed writes keep the old rule: never sent again once they may have run.

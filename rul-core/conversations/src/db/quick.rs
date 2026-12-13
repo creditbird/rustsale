@@ -108,10 +108,9 @@ fn bind_all(f: &mut Fb<'_>, d: &Db, stmt: V, args: &[Arg]) -> R<()> {
     Ok(())
 }
 
-/// Ends the open transaction with a rollback.
+/// Ends the open transaction with a rollback (`ROLLBACK TO rs_op` inside a keyed write, #168).
 fn rollback(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let r = sql_s(f, &d.rt, "ROLLBACK")?;
-    f.call(d.d_exec, &[db, r])?;
+    f.call(d.tx_rollback, &[db])?;
     Ok(())
 }
 
@@ -127,10 +126,10 @@ fn abort(f: &mut Fb<'_>, d: &Db, db: V, stmt: Option<V>) -> R<()> {
     Ok(())
 }
 
-/// `BEGIN IMMEDIATE`.
+/// `BEGIN IMMEDIATE` (the savepoint `rs_op` inside a keyed write, #168).
 fn begin(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let s = sql_s(f, &d.rt, "BEGIN IMMEDIATE")?;
-    let rc = f.call(d.d_exec, &[db, s])?;
+    let imm = f.c(1);
+    let rc = f.call(d.tx_begin, &[db, imm])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| {
         f.call(d.e_db, &[db])?;
@@ -139,10 +138,10 @@ fn begin(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
     })
 }
 
-/// `COMMIT`; a failure rolls back and ends the operation.
+/// `COMMIT` (`RELEASE rs_op` inside a keyed write, #168); a failure rolls back and ends the
+/// operation.
 fn commit(f: &mut Fb<'_>, d: &Db, db: V) -> R<()> {
-    let s = sql_s(f, &d.rt, "COMMIT")?;
-    let rc = f.call(d.d_exec, &[db, s])?;
+    let rc = f.call(d.tx_commit, &[db])?;
     let bad = f.nek(rc, 0);
     f.if_(bad, |f| abort(f, d, db, None))
 }
