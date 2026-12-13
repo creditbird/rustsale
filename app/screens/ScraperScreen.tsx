@@ -1,6 +1,7 @@
 import { List, cleanup, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { GoogleMaps, GoogleMapsMore, Host } from "rustsale/native";
+import { Host } from "rustsale/native";
+import { GoogleMaps, GoogleMapsMore } from "../stores/coreBridge";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Page as PageFrame, ROW, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";

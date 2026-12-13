@@ -84,6 +84,18 @@ export const READ_OPS: ReadonlySet<string> = new Set([
   "conversationNetwork.groupMembers",
   "conversationNetwork.whatsappAccounts",
   "zalo.accounts",
+  // Scraper data-side reads of W7 (#181): jobs/results and local administrative catalog/grid.
+  "googleMaps.listJobs",
+  "googleMaps.getJob",
+  "googleMaps.resultsPage",
+  "googleMapsMore.planGrid",
+  "googleMapsMore.presetProvinces",
+  "googleMapsMore.countries",
+  "googleMapsMore.countryStatus",
+  "googleMapsMore.areas",
+  "googleMapsMore.searchAreas",
+  "googleMapsMore.resolveBounds",
+  "googleMapsMore.geocodeBbox",
 ]);
 
 export function laneOf(op: string): Lane {

@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
+import { SCRAPER_NATIVE_FALLBACK } from "./stores/scraperWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   BATCH_KEYS,
@@ -9,6 +10,9 @@ import {
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
   QUICK_KEYS,
+  SCRAPER_CATALOG_KEYS,
+  SCRAPER_JOB_KEYS,
+  SCRAPER_KEYS,
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
@@ -40,8 +44,17 @@ function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined)
   return { core, calls };
 }
 
-/** The conversation/template groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates). */
-const W2_ALL = [...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_PIN_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS];
+/** The conversation/template/scraper groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates; W7: scraper jobs & catalog). */
+const W2_ALL = [
+  ...CONV_ACCOUNT_KEYS,
+  ...CONV_INBOX_KEYS,
+  ...CONV_PIN_KEYS,
+  ...CONV_LINK_KEYS,
+  ...QUICK_KEYS,
+  ...TEMPLATE_KEYS,
+  ...SCRAPER_JOB_KEYS,
+  ...SCRAPER_CATALOG_KEYS,
+];
 
 async function fresh() {
   await disconnectWorker({ stop: async () => undefined });
@@ -228,7 +241,19 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(wired.keys).toEqual([...LEADS_KEYS, ...CRM_KEYS, ...BATCH_KEYS, ...SUMMARY_KEYS, ...CONV_ACCOUNT_KEYS, ...CONV_INBOX_KEYS, ...CONV_LINK_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]);
+  expect(wired.keys).toEqual([
+    ...LEADS_KEYS,
+    ...CRM_KEYS,
+    ...BATCH_KEYS,
+    ...SUMMARY_KEYS,
+    ...CONV_ACCOUNT_KEYS,
+    ...CONV_INBOX_KEYS,
+    ...CONV_LINK_KEYS,
+    ...QUICK_KEYS,
+    ...TEMPLATE_KEYS,
+    ...SCRAPER_JOB_KEYS,
+    ...SCRAPER_CATALOG_KEYS,
+  ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
   expect(backendFor("ConversationActions.linkIdentity")).toBe("rul");
@@ -357,4 +382,74 @@ test("the inbox is probed with a one-row read; a binary without the op keeps onl
   expect(wired.notes.join(" ")).toContain("Inbox left on the native core: conversations.inboxPage: unsupported op");
   expect(backendFor("Conversations.inboxPage")).toBe("legacy");
   expect(backendFor("Conversations.directChatAccounts")).toBe("rul");
+});
+
+// ---- W7 (#181): scraper data side (jobs/results + local SQLite administrative catalog) ----
+
+test("the W7 scraper job probe keeps only the 4 job commands native on -104 or schema error", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_JOB_KEYS).toHaveLength(4);
+  for (const key of SCRAPER_JOB_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_CATALOG_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper jobs left on the native core: googleMaps.listJobs: unsupported op");
+  expect(calls.find((c) => c.op === "googleMaps.listJobs")?.args).toEqual({ h: 7, limit: 1 });
+
+  await fresh();
+  const missingTable = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError("APP_ERROR", "no such table: google_maps_scrape_jobs", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => missingTable.core });
+  for (const key of SCRAPER_JOB_KEYS) expect(wired2.keys).not.toContain(key);
+  expect(wired2.notes.join(" ")).toContain("no such table: google_maps_scrape_jobs");
+});
+
+test("the W7 scraper catalog probe keeps only the 8 catalog/grid commands native on -104 or schema error", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "googleMapsMore.countryStatus") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_CATALOG_KEYS).toHaveLength(8);
+  for (const key of SCRAPER_CATALOG_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_JOB_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper catalog left on the native core: googleMapsMore.countryStatus: unsupported op");
+  expect(calls.find((c) => c.op === "googleMapsMore.countryStatus")?.args).toEqual({ h: 7, country_code: "VN" });
+
+  await fresh();
+  const missingTable = fakeCore((op) => {
+    if (op === "googleMapsMore.countryStatus") throw new WorkerError("APP_ERROR", "no such table: administrative_catalog_countries", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => missingTable.core });
+  for (const key of SCRAPER_CATALOG_KEYS) expect(wired2.keys).not.toContain(key);
+  expect(wired2.notes.join(" ")).toContain("no such table: administrative_catalog_countries");
+});
+
+test("with W7 ops present the 12 scraper data commands route to the worker while the 8 engine commands and loadCountry stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_KEYS).toHaveLength(12);
+  for (const key of SCRAPER_KEYS) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  expect(SCRAPER_NATIVE_FALLBACK).toHaveLength(9);
+  for (const key of SCRAPER_NATIVE_FALLBACK) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
 });

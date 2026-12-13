@@ -1,6 +1,6 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { GoogleMapsMore } from "rustsale/native";
+import { GoogleMapsMore } from "../stores/coreBridge";
 import { loadCountryStatus } from "../stores/netDefaults";
 import { Button, EmptyState, IconButton, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
