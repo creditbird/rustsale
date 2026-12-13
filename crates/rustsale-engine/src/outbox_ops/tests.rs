@@ -537,13 +537,15 @@ fn core_host_start_is_single_and_shut_down_cleanly() {
     let (app_a, _) = provider().unwrap();
     let (app_b, _) = provider().unwrap();
     assert!(host.is_started());
-    let first = app_a.state::<ConversationState>().unwrap();
-    let second = app_b.state::<ConversationState>().unwrap();
-    assert!(
-        Arc::ptr_eq(&first.service, &second.service),
-        "both handles must see the one ConversationState"
-    );
-    drop((first, second, app_a, app_b));
+    {
+        let first = app_a.state::<ConversationState>().unwrap();
+        let second = app_b.state::<ConversationState>().unwrap();
+        assert!(
+            Arc::ptr_eq(&first.service, &second.service),
+            "both handles must see the one ConversationState"
+        );
+    }
+    drop((app_a, app_b));
     host.shutdown();
     assert!(!host.is_started());
 }
