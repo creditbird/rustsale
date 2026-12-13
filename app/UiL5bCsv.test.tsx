@@ -4,7 +4,7 @@ import { expect, open, test } from "nsh/test";
 import fsPromises from "fs/promises";
 import { Host, Leads } from "rustsale/native";
 import { importSay } from "./components/LeadImportDialog";
-import { coreDataDir, failure, MESSAGE_FOR_CODE } from "./stores/core";
+import { coreDataDir, failure, importDataDir, MESSAGE_FOR_CODE } from "./stores/core";
 import { fakeSystem, gapModules, textOf, type FakeSystem } from "./gapFakes";
 
 const dir = `/tmp/rustsale-v3-ui-l5b-csv-${Date.now()}`;
@@ -84,7 +84,7 @@ test("a picked file is inspected, auto-mapped and imported through the core", as
   expect(state.executed.length).toBe(1);
   const sent = state.executed[0];
   // The importer gets the staged copy, named by a uuid: nothing of the picked name "Khách tháng 12 ../x.csv".
-  expect(sent.file_path.startsWith(`${await coreDataDir()}/import-spool/`)).toBe(true);
+  expect(sent.file_path.startsWith(`${await importDataDir()}/import-spool/`)).toBe(true);
   expect(SPOOL_FILE.test(sent.file_path)).toBe(true);
   expect(sent.file_path.includes("Khách")).toBe(false);
   expect(has(app, "Khách tháng 12 ../x.csv")).toBe(true);

@@ -61,6 +61,15 @@ export async function coreDataDir(): Promise<string> {
   return ((await Host.start(nshDataDir())) as { dataDir: string }).dataDir;
 }
 
+/**
+ * The folder the import spool lives under (#184). NSH's `fs/promises` grant `${dataDir}/import-spool` is always rooted at
+ * `process.dataDir`, so that comes first; `coreDataDir()` is only the fallback for a host with no `process.dataDir`
+ * (in a multi-file `nsh test` the native core may be pinned to another folder by an earlier `Host.start`).
+ */
+export async function importDataDir(): Promise<string> {
+  return nshDataDir() ?? coreDataDir();
+}
+
 /** The code of anything thrown: `e.code` for native errors, `internal` for the rest. */
 export function codeOf(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
