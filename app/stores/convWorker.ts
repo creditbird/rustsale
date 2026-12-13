@@ -13,13 +13,14 @@
  * Inbox (#173 PR 3): `Conversations.inboxPage` reads the raw v3 `list_inbox` rows from the worker
  * (`conversations.inboxPage`, at most 1,500 rows) in slices of `INBOX_SLICE`, halving a slice that answers `-102` (over
  * the 1 MB reply cap) like the quick templates (#267), then filters, sorts and pages them in `inboxPage.ts` as v3 `page_inbox`.
+ * The default first screen (no cursor, no filter, newest first) is one `conversations.inboxTop` call instead (#221 B2).
  *
  * Not here (still native until batch B of #172 lands, see `docs/v4/phase2-tsx-migration-plan.md` §2 W2):
  * `Conversations.markRead|timeline`, `ConversationActions.contactTimeline|identityTimeline|deleteConversation`.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationLinked } from "./coreEvents";
-import { type InboxRow, pageInbox, parseInboxQuery } from "./inboxPage";
+import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
 export type LinkedEmitter = (conversationId: number, leadId: number | null) => void;
@@ -71,6 +72,12 @@ function replyTooLarge(e: unknown): boolean {
   return code === -102 || code === "REPLY_TOO_LARGE";
 }
 
+/** A worker answer of `-104`: the binary has no such op (`WORKER_PROTOCOL.md` §6). */
+function unsupportedOp(e: unknown): boolean {
+  const code = e !== null && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
+  return code === -104;
+}
+
 /**
  * Commands of W2 that have no worker op yet (batch B of #172). They stay on the native core; when an op lands, add
  * its handler and key here, and its probe in `workerWire.ts`.
@@ -116,6 +123,29 @@ export function convHandlers(
       if (got.length < INBOX_SLICE) return rows;
     }
     throw new Error(`inboxPage: the worker answered more than ${INBOX_MAX_SLICES * INBOX_SLICE} inbox rows`);
+  };
+  /**
+   * The default first screen in ONE worker call (#221 B2, `rul-core-db.md` §12 "inboxTop"): the first `limit` rows of the
+   * whole list in `pageInbox` order, plus the size of the list, about 25 KB instead of 1,500 rows (~950 KB, 7 calls).
+   * `null` means "read the slices": the binary has no such op (`-104`, remembered, so it is asked once), or one reply
+   * did not fit (`-102`).
+   */
+  let topUnsupported = false;
+  const readTop = async (q: InboxPageQuery, limit: unknown): Promise<InboxPage | null> => {
+    if (topUnsupported) return null;
+    let reply: unknown;
+    try {
+      reply = await call("conversations.inboxTop", { limit: inboxPageSize(limit) });
+    } catch (e) {
+      if (unsupportedOp(e)) topUnsupported = true;
+      if (unsupportedOp(e) || replyTooLarge(e)) return null;
+      throw e;
+    }
+    const o = asObject(reply);
+    if (!Array.isArray(o.items) || typeof o.total !== "number" || !Number.isInteger(o.total) || o.total < 0) {
+      throw new Error("conversations.inboxTop: expected {items: [InboxItem], total: integer}");
+    }
+    return firstInboxPage(o.items as InboxRow[], o.total, q, limit);
   };
   return {
     "ConversationActions.linkIdentity": async ([req]) => {
@@ -165,6 +195,11 @@ export function convHandlers(
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).
     "Conversations.inboxPage": async ([query, cursor, limit]) => {
       const q = parseInboxQuery(query);
+      // The first screen (no cursor, no filter, newest first) is one call; every other query reads the slices.
+      if ((cursor === undefined || cursor === null) && isDefaultInboxQuery(q)) {
+        const top = await readTop(q, limit);
+        if (top !== null) return top;
+      }
       const rows = await readInbox();
       return pageInbox(rows, q, typeof cursor === "string" ? cursor : null, limit);
     },

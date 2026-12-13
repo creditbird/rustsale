@@ -203,6 +203,29 @@ function encodeCursor(tag: string, key: KeyValue, id: string): string {
   return JSON.stringify({ tag, key, id: { Text: id } });
 }
 
+/** True for the query of the first screen: no filter, no search, newest first. Only this query has a one-call page (`inboxTop`). */
+export function isDefaultInboxQuery(q: InboxPageQuery): boolean {
+  const text = q.search === undefined ? "" : rustTrim(q.search);
+  return text === "" && q.kind === undefined && q.channel === undefined && !q.unreadOnly && q.sort === "recent" && !q.reverse;
+}
+
+/**
+ * The first page of the default query from rows the worker already sorted and cut (`conversations.inboxTop`): the same
+ * `{items, total, nextCursor}` as `pageInbox` gives for the same inbox, without reading the other rows.
+ * `rows` are the first rows of the whole list in `pageInbox` order, `total` the size of the whole list.
+ */
+export function firstInboxPage<T extends InboxRow>(rows: readonly T[], total: number, query: InboxPageQuery, limit: unknown): InboxPage<T> {
+  const size = inboxPageSize(limit);
+  const items = rows.slice(0, size);
+  const last = items[items.length - 1];
+  const all = Math.max(total, items.length);
+  return {
+    items,
+    total: all,
+    nextCursor: all > items.length && last !== undefined ? encodeCursor(tagOf(query), sortKey(last, query.sort), last.key) : null,
+  };
+}
+
 /** One page of `items` matching `query`, after `cursor`: v3 `page_inbox`. */
 export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxPageQuery, cursor: string | null | undefined, limit: unknown): InboxPage<T> {
   const size = inboxPageSize(limit);
