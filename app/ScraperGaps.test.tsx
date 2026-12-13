@@ -1,8 +1,8 @@
 // RS #110: the three v2 behaviours the v3 scraper screen lost: districts[] deep scan (G1), browser install (G2),
 // and the headless switch (G3). The core is replaced by recording mocks, so no browser or network is touched.
-import { expect, open, test } from "nsh/test";
-import { Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
 import { DISTRICT_LIMIT, isInstalled, jobRequest, toggleArea, validateAreas, type PickedArea } from "./stores/scraperRuntime";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-scraper-gaps-${Date.now()}`;
 
@@ -63,36 +63,34 @@ interface Calls { create: Array<Record<string, unknown>>; resume: string[]; prep
 /** The scraper screen on mocks: the browser starts as `installed`, and `prepareResult` is what the install answers. */
 async function openScraper(installed: boolean, prepareResult: () => unknown = () => ({ installed: true })) {
   const calls: Calls = { create: [], resume: [], prepare: 0 };
-  await Host.start(dir);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "GoogleMaps.listJobs": () => [],
-        "GoogleMaps.runtimeStatus": () => ({ installed }),
-        "GoogleMaps.createJob": (req: Record<string, unknown>) => {
-          calls.create.push(req);
-          return { id: "new" };
-        },
-        "GoogleMaps.resumeJob": (id: string) => {
-          calls.resume.push(id);
-          return { id };
-        },
-        "GoogleMapsMore.planGrid": () => ({
-          area_km2: 100, width_km: 10, height_km: 10, requested_step_km: 2, effective_step_km: 2, estimated_cells: 25,
-          recommended_step_km: null, exceeds_limit: false, estimated_chunks: 1,
-        }),
-        "GoogleMapsMore.prepareRuntime": () => {
-          calls.prepare += 1;
-          return prepareResult();
-        },
-        "GoogleMapsMore.presetProvinces": () => ({}),
-        "GoogleMapsMore.countries": () => [{ code: "VN", name: "Vietnam" }],
-        "GoogleMapsMore.countryStatus": () => ({ country_code: "VN", state: "ready", record_count: 3, last_error: null }),
-        "GoogleMapsMore.areas": () => [
-          { geoname_id: 1, name: "Quận 1", canonical_path: Q1.canonical_path, has_children: false },
-          { geoname_id: 3, name: "Quận 3", canonical_path: Q3.canonical_path, has_children: false },
-        ],
+  await startTestCore(dir);
+  const app = await openTestApp({
+    overrides: {
+      "GoogleMaps.listJobs": () => [],
+      "GoogleMaps.runtimeStatus": () => ({ installed }),
+      "GoogleMaps.createJob": (req: Record<string, unknown>) => {
+        calls.create.push(req);
+        return { id: "new" };
       },
+      "GoogleMaps.resumeJob": (id: string) => {
+        calls.resume.push(id);
+        return { id };
+      },
+      "GoogleMapsMore.planGrid": () => ({
+        area_km2: 100, width_km: 10, height_km: 10, requested_step_km: 2, effective_step_km: 2, estimated_cells: 25,
+        recommended_step_km: null, exceeds_limit: false, estimated_chunks: 1,
+      }),
+      "GoogleMapsMore.prepareRuntime": () => {
+        calls.prepare += 1;
+        return prepareResult();
+      },
+      "GoogleMapsMore.presetProvinces": () => ({}),
+      "GoogleMapsMore.countries": () => [{ code: "VN", name: "Vietnam" }],
+      "GoogleMapsMore.countryStatus": () => ({ country_code: "VN", state: "ready", record_count: 3, last_error: null }),
+      "GoogleMapsMore.areas": () => [
+        { geoname_id: 1, name: "Quận 1", canonical_path: Q1.canonical_path, has_children: false },
+        { geoname_id: 3, name: "Quận 3", canonical_path: Q3.canonical_path, has_children: false },
+      ],
     },
   });
   await app.setViewport(1280, 800);

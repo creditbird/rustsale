@@ -1,6 +1,7 @@
 // Headless: template folders in the Thư viện Mẫu screen — create, filter templates by folder, delete.
-import { expect, open, test } from "nsh/test";
-import { Host, Templates } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Templates } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import { eventually } from "./testing";
 
 const dir = `/tmp/rustsale-v3-ui-l5b-templates-${Date.now()}`;
@@ -15,8 +16,8 @@ interface TemplateRow {
 }
 
 async function openTemplates() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-template_center");
   await app.waitFor("id:tpl-add");

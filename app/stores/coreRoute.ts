@@ -28,6 +28,8 @@ const forced = new Map<string, Backend>();
 let parity: ReadonlySet<string> = RUL_PARITY;
 /** Commands the worker wiring (`workerWire.ts`) sends to the port. Kept apart from `RUL_PARITY`, which stays the parity-run set. */
 const wired = new Set<string>();
+/** Tests only: route every `routed()` command through `port` while keeping `viaPort()` on explicit `wired` keys. */
+let routeAll = false;
 
 /** Registers the Rul side (the native glue of #132 does this once it can load `librustsale_core`). */
 export function registerRulPort(next: RulPort | null): void {
@@ -59,6 +61,11 @@ export function clearWired(): void {
   wired.clear();
 }
 
+/** Tests only: route every `routed()` command through the registered port (does not alter `viaPort()`). */
+export function setRouteAllForTests(enabled: boolean): void {
+  routeAll = enabled;
+}
+
 /** Puts every switch back to its default: legacy answers everything. */
 export function resetRoute(): void {
   port = null;
@@ -66,6 +73,7 @@ export function resetRoute(): void {
   forced.clear();
   wired.clear();
   parity = RUL_PARITY;
+  routeAll = false;
 }
 
 /** The port, or null when the Rul core is not loaded. */
@@ -103,10 +111,10 @@ export function routed<M extends object>(name: string, legacy: () => M): M {
     get(_t, prop) {
       if (typeof prop !== "string") return undefined;
       return (...args: unknown[]) => {
-        const target = legacy() as Record<string, unknown>;
         const key = `${name}.${prop}`;
         const p = port;
-        if (p !== null && backendFor(key) === "rul") return p.call(name, prop, args);
+        if (p !== null && (routeAll || backendFor(key) === "rul")) return p.call(name, prop, args);
+        const target = legacy() as Record<string, unknown>;
         const fn = target[prop];
         if (typeof fn !== "function") throw new Error(`${key} is not a native command`);
         return (fn as (...a: unknown[]) => unknown).apply(target, args);

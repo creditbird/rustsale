@@ -6,7 +6,7 @@
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
 //     without `schemes: ["https"]`, a wildcard that is not one of the known image-CDN patterns, a rule
 //     without `methods: ["GET"]`, or a host only the engine sidecar reaches now), or names a host nothing in the app uses;
-//   - an `fs` grant names a folder outside the fixed list (read: spool and exports; write: exports only);
+//   - an `fs` grant names a folder outside the fixed list (read: attachment spool, exports, import spool and QR spool; write: attachment spool, exports and import spool; the QR spool is read-only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
 //
@@ -47,8 +47,8 @@ export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.fac
  * into the spool is a widening, whatever else the code does.
  */
 export const DATA_ROOT = "${dataDir}";
-export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/exports`];
-export const ALLOWED_FS_READ: readonly string[] = [`${DATA_ROOT}/attachments-spool`, ...ALLOWED_FS_WRITE];
+export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`];
+export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/qr-spool`];
 
 const SKIP_DIRS = new Set(["node_modules", ".nsh", ".git", "build", "dist", "harness", "shots"]);
 const SOURCE = /\.(ts|tsx)$/u;
@@ -319,7 +319,7 @@ export function check(
         }
         for (const folder of strings(granted)) {
           if (!allowedFs[mode].includes(folder)) {
-            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the spool and exports under \${dataDir}${mode === "write" ? ", exports only for writing" : ""})` });
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the attachment spool, exports and import spool under \${dataDir}${mode === "write" ? "; the QR spool is read-only" : ", plus the QR spool"})` });
           }
         }
       }

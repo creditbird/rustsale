@@ -2,20 +2,29 @@ import { expect, test } from "nsh/test";
 import { backendFor, resetRoute, routed, viaPort } from "./stores/coreRoute";
 import { crmHandlers } from "./stores/crmWorker";
 import { AI_NATIVE_FALLBACK } from "./stores/aiWorker";
-import { SETTINGS_NATIVE_FALLBACK } from "./stores/settingsWorker";
+import { FACEBOOK_NATIVE_FALLBACK } from "./stores/facebookWorker";
+import { SCRAPER_ENGINE_FALLBACK, SCRAPER_NATIVE_FALLBACK } from "./stores/scraperWorker";
+import { SETTINGS_AUTOSTART_KEYS, SETTINGS_NATIVE_FALLBACK, SETTINGS_SHELL_KEYS } from "./stores/settingsWorker";
 import { TEMPLATE_NATIVE_FALLBACK } from "./stores/templatesWorker";
 import {
   AI_KEYS,
   BATCH_KEYS,
+  CAMPAIGN_KEYS,
+  CATALOG_DB_PATH,
   CONV_ACCOUNT_KEYS,
   CONV_INBOX_KEYS,
   CONV_LINK_KEYS,
   CONV_PIN_KEYS,
   QUICK_KEYS,
+  SCRAPER_CATALOG_KEYS,
+  SCRAPER_JOB_KEYS,
+  SCRAPER_KEYS,
   SETTINGS_KEYS,
   TEMPLATE_KEYS,
   CRM_KEYS,
   CoreError,
+  ENGINE_BRIDGE_KEYS,
+  FACEBOOK_KEYS,
   LEADS_KEYS,
   NETWORK_KEYS,
   SUMMARY_KEYS,
@@ -27,25 +36,42 @@ import {
 } from "./stores/workerWire";
 import { WorkerError } from "./worker/errors";
 import type { WorkerCore } from "./worker/core";
+import type { DbRef } from "./worker/pool";
 
 type Call = { op: string; args: Record<string, unknown> | undefined };
 
-/** A started worker core whose pool records calls and answers from `reply`. */
-function fakeCore(reply: (op: string, args: Record<string, unknown> | undefined) => unknown = () => true) {
+/** A started worker core whose pool records calls, db opens/closes, and answers from `reply`. */
+function fakeCore(
+  reply: (op: string, args: Record<string, unknown> | undefined) => unknown = () => true,
+  opts: { openDb?: (path: string) => Promise<DbRef> | DbRef } = {},
+) {
   const calls: Call[] = [];
+  const opened: string[] = [];
+  const closed: DbRef[] = [];
+  let nextH = 11;
   const core = {
     pool: {
       call: async (op: string, args?: Record<string, unknown>) => {
         calls.push({ op, args });
         return reply(op, args);
       },
+      openDb: async (path: string) => {
+        opened.push(path);
+        if (opts.openDb !== undefined) return await opts.openDb(path);
+        const h = nextH;
+        nextH += 1;
+        return { h, path };
+      },
+      closeDb: async (db: DbRef) => {
+        closed.push(db);
+      },
     },
     db: { h: 7, path: "rustsale.db" },
   } as unknown as WorkerCore;
-  return { core, calls };
+  return { core, calls, opened, closed };
 }
 
-/** The probed groups in the order `connectWorker` wires them (W2: accounts, inbox, pins, links; W3: quick templates; W4: templates; W5: settings, AI approval; then group members and managed accounts). */
+/** The probed worker groups plus the 39 engine-bridged commands wired on connect. */
 const W2_ALL = [
   ...CONV_ACCOUNT_KEYS,
   ...CONV_INBOX_KEYS,
@@ -53,9 +79,16 @@ const W2_ALL = [
   ...CONV_LINK_KEYS,
   ...QUICK_KEYS,
   ...TEMPLATE_KEYS,
+  ...CAMPAIGN_KEYS,
   ...SETTINGS_KEYS,
   ...AI_KEYS,
+  ...SETTINGS_SHELL_KEYS,
+  ...FACEBOOK_KEYS,
+  ...SCRAPER_JOB_KEYS,
   ...NETWORK_KEYS,
+  ...SCRAPER_CATALOG_KEYS,
+  ...SETTINGS_AUTOSTART_KEYS,
+  ...ENGINE_BRIDGE_KEYS,
 ];
 
 async function fresh() {
@@ -257,9 +290,16 @@ test("the W2 groups are probed one by one: a binary without the pin op keeps onl
     ...CONV_LINK_KEYS,
     ...QUICK_KEYS,
     ...TEMPLATE_KEYS,
+    ...CAMPAIGN_KEYS,
     ...SETTINGS_KEYS,
     ...AI_KEYS,
+    ...SETTINGS_SHELL_KEYS,
+    ...FACEBOOK_KEYS,
+    ...SCRAPER_JOB_KEYS,
     ...NETWORK_KEYS,
+    ...SCRAPER_CATALOG_KEYS,
+    ...SETTINGS_AUTOSTART_KEYS,
+    ...ENGINE_BRIDGE_KEYS,
   ]);
   expect(wired.notes.join(" ")).toContain("Message pins left on the native core");
   expect(backendFor("ConversationActions.pinnedMessages")).toBe("legacy");
@@ -351,13 +391,17 @@ test("the templates group has its own probe: a binary without templates.* keeps 
   expect(calls.find((c) => c.op === "templates.folders")?.args).toEqual({ h: 7, limit: 1 });
 });
 
-test("with the ops present the templates commands go to the worker, and testSmtpConnection / template stay native", async () => {
+test("with the ops present the templates commands go to the worker, testSmtpConnection goes to the engine, and template stays legacy", async () => {
   await fresh();
   const { core } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
   for (const key of TEMPLATE_KEYS) expect(backendFor(key)).toBe("rul");
   expect(wired.keys).toContain("Templates.smtpAccounts");
-  for (const key of TEMPLATE_NATIVE_FALLBACK) expect(backendFor(key)).toBe("legacy");
+  expect(backendFor("Templates.testSmtpConnection")).toBe("rul");
+  for (const key of TEMPLATE_NATIVE_FALLBACK) {
+    if (ENGINE_BRIDGE_KEYS.includes(key)) expect(backendFor(key)).toBe("rul");
+    else expect(backendFor(key)).toBe("legacy");
+  }
 });
 
 test("the commands of batch B (no worker op yet) stay on the native core even when the worker has batch A", async () => {
@@ -404,9 +448,9 @@ test("the three network reads are probed together; one missing op keeps all thre
   expect(has.calls.some((c) => c.op === "conversationNetwork.groupMembers" && c.args?.conversationId === 0)).toBe(true);
   expect(has.calls.some((c) => c.op === "conversationNetwork.whatsappAccounts")).toBe(true);
   expect(has.calls.some((c) => c.op === "zalo.accounts")).toBe(true);
-  // The write and engine commands of the same modules are not on the worker.
+  // The engine-backed Zalo/WhatsApp/outbox commands are routed through EngineClient (never legacy).
   for (const key of ["Zalo.verifySession", "Zalo.startQrLogin", "ConversationNetwork.forwardMessage", "ConversationNetwork.startWhatsappQr"]) {
-    expect(backendFor(key)).toBe("legacy");
+    expect(backendFor(key)).toBe("rul");
   }
 
   await fresh();
@@ -473,16 +517,227 @@ test("a W5 probe error other than -104 (such as database locked) also keeps that
   expect(wired.notes.join(" ")).toContain("AI approval left on the native core: ai.proposals: APP_ERROR database is locked");
 });
 
-test("with W5 ops present Settings (currency/language) and Ai route to the worker, while notifications/tray/autostart and pendingProposals stay native", async () => {
+test("with W5 ops present Settings (currency/language, shell) and Ai route to the worker, autostart is always on, and only pendingProposals stays native", async () => {
   await fresh();
   const { core } = fakeCore();
   const wired = await connectWorker({ start: async () => core });
-  for (const key of [...SETTINGS_KEYS, ...AI_KEYS]) {
+  for (const key of [...SETTINGS_KEYS, ...SETTINGS_SHELL_KEYS, ...SETTINGS_AUTOSTART_KEYS, ...AI_KEYS]) {
     expect(wired.keys).toContain(key);
     expect(backendFor(key)).toBe("rul");
   }
-  for (const key of [...SETTINGS_NATIVE_FALLBACK, ...AI_NATIVE_FALLBACK]) {
+  for (const key of AI_NATIVE_FALLBACK) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
   }
+});
+
+// ---- #178: campaigns ----
+
+test("the campaigns group is probed with a one-row read; a binary without it keeps only the campaigns on the native core", async () => {
+  await fresh();
+  const has = fakeCore();
+  await connectWorker({ start: async () => has.core });
+  expect(backendFor("Campaigns.unifiedCampaigns")).toBe("rul");
+  expect(has.calls.some((c) => c.op === "campaigns.unifiedCampaigns" && c.args?.limit === 1)).toBe(true);
+
+  await fresh();
+  const lacks = fakeCore((op) => {
+    if (op === "campaigns.unifiedCampaigns") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => lacks.core });
+  for (const key of CAMPAIGN_KEYS) expect(wired.keys).not.toContain(key);
+  expect(wired.notes.join(" ")).toContain("Campaigns left on the native core: campaigns.unifiedCampaigns: unsupported op");
+  expect(backendFor("Campaigns.saveUnifiedCampaign")).toBe("legacy");
+  expect(backendFor("Conversations.inboxPage")).toBe("rul");
+});
+
+test("network campaign jobs route through EngineClient while populate stays unrouted", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  await connectWorker({ start: async () => core });
+  expect(backendFor("Campaigns.populateWhatsappCampaignRecipients")).toBe("legacy");
+  for (const key of [
+    "Campaigns.startWhatsappCampaign",
+    "Campaigns.startZaloOutreach",
+    "Campaigns.sendEmailOutreach",
+  ]) expect(backendFor(key)).toBe("rul");
+});
+
+// ---- W6 (#180): Facebook ----
+
+test("the Facebook group has its own probe: a binary without facebook.* keeps only those 12 on the native core", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "facebook.accounts") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(FACEBOOK_KEYS).toHaveLength(12);
+  for (const key of FACEBOOK_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...CONV_ACCOUNT_KEYS, ...QUICK_KEYS, ...TEMPLATE_KEYS]) expect(wired.keys).toContain(key);
+  expect(wired.notes.join(" ")).toContain("Facebook left on the native core");
+  // The probe reads one row: it changes nothing.
+  expect(calls.find((c) => c.op === "facebook.accounts")?.args).toEqual({ h: 7, limit: 1 });
+});
+
+test("with the ops present the Facebook data commands go to the worker, and the network commands stay native", async () => {
+  await fresh();
+  const { core } = fakeCore();
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of FACEBOOK_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.keys).toContain("Facebook.pageHealth");
+  for (const key of FACEBOOK_NATIVE_FALLBACK) {
+    expect(FACEBOOK_KEYS).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+});
+
+// ---- W7 (#181): scraper data side (jobs on rustsale.db + catalog on administrative-catalog/catalog.db) ----
+
+test("the W7 scraper job probe keeps only the 3 job commands native on -104 or schema error", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_JOB_KEYS).toHaveLength(3);
+  for (const key of SCRAPER_JOB_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_CATALOG_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper jobs left on the native core: googleMaps.listJobs: unsupported op");
+  expect(calls.find((c) => c.op === "googleMaps.listJobs")?.args).toEqual({ h: 7, limit: 1 });
+
+  await fresh();
+  const missingTable = fakeCore((op) => {
+    if (op === "googleMaps.listJobs") throw new WorkerError("APP_ERROR", "no such table: google_maps_scrape_jobs", true);
+    return true;
+  });
+  const wired2 = await connectWorker({ start: async () => missingTable.core });
+  for (const key of SCRAPER_JOB_KEYS) expect(wired2.keys).not.toContain(key);
+  expect(wired2.notes.join(" ")).toContain("no such table: google_maps_scrape_jobs");
+});
+
+test("the W7 scraper catalog opens a second DbRef for administrative-catalog/catalog.db and closes it on probe failure", async () => {
+  await fresh();
+  const { core, calls, opened, closed } = fakeCore((op) => {
+    if (op === "googleMapsMore.countryStatus") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  expect(SCRAPER_CATALOG_KEYS).toHaveLength(5);
+  expect(opened).toEqual([CATALOG_DB_PATH]);
+  expect(closed).toEqual([{ h: 11, path: CATALOG_DB_PATH }]);
+  for (const key of SCRAPER_CATALOG_KEYS) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_JOB_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Scraper catalog left on the native core: googleMapsMore.countryStatus: unsupported op");
+  expect(calls.find((c) => c.op === "googleMapsMore.countryStatus")?.args).toEqual({ h: 11, country_code: "VN" });
+
+  await fresh();
+  const openFails = fakeCore(() => true, {
+    openDb: async () => {
+      throw new WorkerError("APP_ERROR", "unable to open database file", true);
+    },
+  });
+  const wired2 = await connectWorker({ start: async () => openFails.core });
+  for (const key of SCRAPER_CATALOG_KEYS) {
+    expect(wired2.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of SCRAPER_JOB_KEYS) expect(backendFor(key)).toBe("rul");
+  expect(wired2.notes.join(" ")).toContain(`open ${CATALOG_DB_PATH}`);
+});
+
+test("W7 routes jobs to rustsale.db (h:7), catalog queries to catalog.db (h:11), static ops with no handle, and engine scraper ops to EngineClient", async () => {
+  await fresh();
+  const engineCalls: Array<{ op: string; args: Record<string, unknown> | undefined }> = [];
+  const { core, calls, opened } = fakeCore();
+  const wired = await connectWorker({
+    start: async () => core,
+    engineCall: async (op, args) => {
+      engineCalls.push({ op, args });
+      return { ok: true };
+    },
+  });
+  expect(opened).toEqual([CATALOG_DB_PATH]);
+  expect(SCRAPER_KEYS).toHaveLength(8);
+  for (const key of SCRAPER_KEYS) {
+    expect(wired.keys).toContain(key);
+    expect(backendFor(key)).toBe("rul");
+  }
+  expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMaps.resultsPage");
+  expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMapsMore.planGrid");
+  for (const key of SCRAPER_NATIVE_FALLBACK) {
+    if (ENGINE_BRIDGE_KEYS.includes(key)) {
+      expect(wired.keys).toContain(key);
+      expect(backendFor(key)).toBe("rul");
+    } else {
+      // `GoogleMapsMore.loadCountry` is served directly via `netEngine.ts` (`catalog.loadCountry`).
+      expect(wired.keys).not.toContain(key);
+      expect(backendFor(key)).toBe("legacy");
+    }
+  }
+
+  const GoogleMaps = routed("GoogleMaps", () => ({}) as never) as unknown as {
+    getJob(id: string): Promise<unknown>;
+    pauseJob(id: string): Promise<unknown>;
+  };
+  const GoogleMapsMore = routed("GoogleMapsMore", () => ({}) as never) as unknown as {
+    countryStatus(cc: string): Promise<unknown>;
+    presetProvinces(): Promise<unknown>;
+    countries(): Promise<unknown>;
+    planGrid(bbox: number[], stepKm: number): Promise<unknown>;
+  };
+  const ConversationNetwork = routed("ConversationNetwork", () => ({}) as never) as unknown as {
+    importGroupMembers(req: Record<string, unknown>): Promise<unknown>;
+  };
+  const Zalo = routed("Zalo", () => ({}) as never) as unknown as {
+    verifySession(imei: string): Promise<unknown>;
+  };
+  calls.length = 0;
+  await GoogleMaps.getJob("job-9");
+  await GoogleMapsMore.countryStatus("VN");
+  await GoogleMapsMore.presetProvinces();
+  await GoogleMapsMore.countries();
+  await GoogleMaps.pauseJob("job-9");
+  await GoogleMapsMore.planGrid([10, 11, 106, 107], 2);
+  await ConversationNetwork.importGroupMembers({ conversation_id: 5, members: [], category_ids: [], group_title: "G" });
+  await Zalo.verifySession("imei-7");
+  expect(calls).toEqual([
+    { op: "googleMaps.getJob", args: { job_id: "job-9", h: 7 } },
+    { op: "googleMapsMore.countryStatus", args: { country_code: "VN", h: 11 } },
+    { op: "googleMapsMore.presetProvinces", args: {} },
+    { op: "googleMapsMore.countries", args: {} },
+  ]);
+  expect(engineCalls).toEqual([
+    { op: "googleMaps.pauseJob", args: { job_id: "job-9" } },
+    { op: "googleMapsMore.planGrid", args: { bbox: [10, 11, 106, 107], step_km: 2 } },
+    { op: "conversationNetwork.importGroupMembers", args: { conversation_id: 5, members: [], category_ids: [], group_title: "G" } },
+    { op: "zalo.verifySession", args: { imei: "imei-7" } },
+  ]);
+});
+
+test("a binary without the #303 shell ops keeps the 5 notification/tray commands native, while currency, language and autostart stay on the worker", async () => {
+  await fresh();
+  const { core, calls } = fakeCore((op) => {
+    if (op === "settings.tray") throw new WorkerError(-104, "unsupported op", true);
+    return true;
+  });
+  const wired = await connectWorker({ start: async () => core });
+  for (const key of SETTINGS_NATIVE_FALLBACK) {
+    expect(wired.keys).not.toContain(key);
+    expect(backendFor(key)).toBe("legacy");
+  }
+  for (const key of [...SETTINGS_KEYS, ...SETTINGS_AUTOSTART_KEYS]) expect(backendFor(key)).toBe("rul");
+  expect(wired.notes.join(" ")).toContain("Settings shell left on the native core");
+  expect(calls.some((c) => c.op === "settings.tray")).toBe(true);
 });

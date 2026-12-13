@@ -1,11 +1,13 @@
-import { Host } from "rustsale/native";
-import { type CoreEventListener, joinCoreEventSources } from "./coreEvents";
+import { type CoreEventListener, emitCoreEvent, onLocalEvent } from "./coreEvents";
 
 /**
- * The one way a screen or store listens to core events (#184): the native core's events (`Host.onEvent`) and the
- * ones the host emits after a worker write (`emitCoreEvent`) reach the same `listener`, and the returned function
- * stops both. When the core's events move to the engine sidecar (P2-8, #182) only this file changes.
+ * The one way a screen or store listens to core events (#184, #190a):
+ * `EngineClient` routes every unsolicited `{"event":...}` frame from `rustsale-engine` into `emitCoreEvent`,
+ * and worker-side writes plus test harnesses emit through `emitCoreEvent` as well. Subscribing to `onLocalEvent`
+ * receives both with zero `rustsale/native` (`Host.onEvent`) dependency.
  */
 export function subscribeCoreEvents(listener: CoreEventListener): () => void {
-  return joinCoreEventSources((l) => Host.onEvent(l), listener);
+  return onLocalEvent(listener);
 }
+
+export { emitCoreEvent, type CoreEventListener };

@@ -3,16 +3,16 @@
 // Quick reply templates CRUD + picker, Facebook 24h policy banner, Staged attachment queue).
 // Shared-DB safe: never assumes empty lists, narrows lists by unique stamp before waitFor,
 // and deletes all created records in try/finally.
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import {
   ConversationActions,
   ConversationNetwork,
   Conversations,
-  Demo,
-  Host,
   Leads,
   LeadsMore,
-} from "rustsale/native";
+} from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore, type TestOverrides } from "./test/testCore";
 import { eventually } from "./testing";
 import {
   attachmentTypeLabel,
@@ -38,14 +38,14 @@ const dir = `/tmp/rustsale-v3-ui-conv-adv-${Date.now()}`;
 
 async function ensureCore() {
   await Demo.prepare(dir);
-  await Host.start(dir);
+  await startTestCore(dir);
   seeded ??= Demo.seed();
   await seeded;
 }
 
-async function openConversation(modules?: Record<string, Record<string, (...args: unknown[]) => unknown>>) {
+async function openConversation(overrides?: TestOverrides) {
   await ensureCore();
-  const app = await open("./App.tsx", modules ? { modules } : undefined);
+  const app = await openTestApp(overrides ? { overrides } : undefined);
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
   await app.waitFor("id:inbox-list");
@@ -393,7 +393,6 @@ test("UI-48: OS attachment picker stages a file into the composer preview queue 
   const discarded: string[] = [];
   let pickedConvId: number | null = null;
   const app = await openConversation({
-    "rustsale/native": {
       "ConversationNetwork.pickAndStageAttachments": (convId: unknown) => {
         pickedConvId = Number(convId);
         return [
@@ -411,7 +410,6 @@ test("UI-48: OS attachment picker stages a file into the composer preview queue 
         discarded.push(String(id));
         return true;
       },
-    },
   });
 
   await app.press("id:inbox-lead:1");
@@ -499,7 +497,6 @@ test("UI-48: Facebook 24h policy banner renders free, HUMAN_AGENT and expired wi
   ];
 
   const app = await openConversation({
-    "rustsale/native": {
       "Conversations.inboxPage": () => ({ items: fbItems, total: fbItems.length, nextCursor: null }),
       "ConversationActions.identityTimeline": (id: unknown) => ({
         items: [{
@@ -520,7 +517,6 @@ test("UI-48: Facebook 24h policy banner renders free, HUMAN_AGENT and expired wi
         sentBatches.push(req as Record<string, unknown>);
         return { batchId: "ok", messages: [] };
       },
-    },
   });
 
   // Inside 24h -> free window countdown

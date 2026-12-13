@@ -1,32 +1,32 @@
 // Headless: the Zalo screen refuses to start when the core's resolved lead list is empty,
 // so the core's missing completion event for an empty partition cannot leave the UI running.
-import { open, test } from "nsh/test";
-import { Campaigns, Host } from "rustsale/native";
+import { test } from "nsh/test";
+import { Campaigns } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l3-empty-${Date.now()}`;
 
 test("no resolved leads shows an error and never calls start", async () => {
   const stamp = Date.now();
   const templateName = `Tpl empty ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   await Campaigns.createOutreachTemplate(templateName, `Nội dung ${stamp}`, null);
 
   const started: { imeis: string[]; templateId: number; leadIds: number[] }[] = [];
-  await Host.start(dir);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "Zalo.accounts": () => [
-          {
-            account_key: "acc-empty",
-            display_name: "Demo Zalo",
-            auth_status: "logged_in",
-            runtime_status: "connected",
-            last_error: null,
-          },
-        ],
-        "LeadsMore.outreachPage": () => ({
-          items: [
+  await startTestCore(dir);
+  const app = await openTestApp({
+    overrides: {
+      "Zalo.accounts": () => [
+        {
+          account_key: "acc-empty",
+          display_name: "Demo Zalo",
+          auth_status: "logged_in",
+          runtime_status: "connected",
+          last_error: null,
+        },
+      ],
+      "LeadsMore.outreachPage": () => ({
+        items: [
             {
               id: 1,
               name: `Lead empty ${stamp}`,
@@ -51,7 +51,6 @@ test("no resolved leads shows an error and never calls start", async () => {
           started.push({ imeis, templateId, leadIds });
           return null;
         },
-      },
     },
   });
   await app.setViewport(1280, 800);

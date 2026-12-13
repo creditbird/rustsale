@@ -6,11 +6,15 @@
  */
 import {
   Ai as NativeAi,
+  Campaigns as NativeCampaigns,
   Categories as NativeCategories,
   ConversationActions as NativeConversationActions,
   ConversationNetwork as NativeConversationNetwork,
   Conversations as NativeConversations,
   Deals as NativeDeals,
+  Facebook as NativeFacebook,
+  GoogleMaps as NativeGoogleMaps,
+  GoogleMapsMore as NativeGoogleMapsMore,
   Leads as NativeLeads,
   LeadsMore as NativeLeadsMore,
   Settings as NativeSettings,
@@ -25,10 +29,14 @@ export const ConversationNetwork: typeof NativeConversationNetwork = routed("Con
 export const Leads: typeof NativeLeads = routed("Leads", () => NativeLeads);
 export const LeadsMore: typeof NativeLeadsMore = routed("LeadsMore", () => NativeLeadsMore);
 export const Deals: typeof NativeDeals = routed("Deals", () => NativeDeals);
+export const Facebook: typeof NativeFacebook = routed("Facebook", () => NativeFacebook);
 export const Zalo: typeof NativeZalo = routed("Zalo", () => NativeZalo);
 export const Ai: typeof NativeAi = routed("Ai", () => NativeAi);
 export const Settings: typeof NativeSettings = routed("Settings", () => NativeSettings);
 export const Templates: typeof NativeTemplates = routed("Templates", () => NativeTemplates);
+export const Campaigns: typeof NativeCampaigns = routed("Campaigns", () => NativeCampaigns);
 export const Categories: typeof NativeCategories = routed("Categories", () => NativeCategories);
+export const GoogleMaps: typeof NativeGoogleMaps = routed("GoogleMaps", () => NativeGoogleMaps);
+export const GoogleMapsMore: typeof NativeGoogleMapsMore = routed("GoogleMapsMore", () => NativeGoogleMapsMore);
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";

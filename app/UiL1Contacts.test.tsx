@@ -1,8 +1,9 @@
 // Headless: the Contacts screen (converted leads) against the real native module.
 // Covers listing, search, shared LeadDetail parity (deals, edit/save, 1-click row edit, status leave).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Deals, Host, Leads } from "rustsale/native";
+import { Deals, Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l1-contacts-${Date.now()}`;
 
@@ -17,8 +18,8 @@ interface LeadRow {
 }
 
 async function openContacts() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-contacts");
   await app.waitFor("id:contact-search");
@@ -30,7 +31,7 @@ test("only converted leads are listed, and the search filters them", async () =>
   const stamp = Date.now();
   const contactName = `Liên hệ ${stamp}`;
   const leadName = `Khách thường ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const before = ((await Leads.page({ status: "Converted" }, null, 200)) as { total: number }).total;
   await Leads.add({ name: contactName, status: "Converted" });
   await Leads.add({ name: leadName, status: "New" });
@@ -49,7 +50,7 @@ test("only converted leads are listed, and the search filters them", async () =>
 test("opening a contact shows the shared detail panel with deals and edit button", async () => {
   const stamp = Date.now();
   const name = `Liên hệ chi tiết ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({
     name,
     status: "Converted",
@@ -78,7 +79,7 @@ test("opening a contact shows the shared detail panel with deals and edit button
 test("a contact is edited via detail panel and saved through the core", async () => {
   const stamp = Date.now();
   const original = `Liên hệ sửa ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({
     name: original,
     company: "Công ty Cũ",
@@ -108,7 +109,7 @@ test("a contact is edited via detail panel and saved through the core", async ()
 test("clicking the row pencil IconButton opens Contacts directly in edit mode", async () => {
   const stamp = Date.now();
   const original = `Liên hệ nhanh ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({
     name: original,
     company: "Beta Co",
@@ -129,7 +130,7 @@ test("clicking the row pencil IconButton opens Contacts directly in edit mode", 
 test("Contacts rejects invalid value client-side and closes panel when status leaves Converted", async () => {
   const stamp = Date.now();
   const original = `Liên hệ trạng thái ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({
     name: original,
     value: 9000,
@@ -156,7 +157,7 @@ test("Contacts rejects invalid value client-side and closes panel when status le
 
 test("a long name does not push the close IconButton out of the detail panel", async () => {
   const name = `Phòng Khám Vật Lý Trị Liệu Tân Phú Therapy ${Date.now()} Chi Nhánh Số Một`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Leads.add({ name, status: "Converted" })) as number;
   const app = await openContacts();
   await app.type("id:contact-search", name);

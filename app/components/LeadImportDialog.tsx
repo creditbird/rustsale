@@ -1,6 +1,8 @@
 import { cleanup, Scroll, signal, Text, View } from "nsh";
-import { ImportLeads } from "rustsale/native";
+import { importDataDir } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
+import { EngineImportLeads } from "../stores/engineBridge";
+import { discardImportFile, pickImportFileNamed } from "../stores/importSpool";
 import { Button, Checkbox, Input, Modal, Select } from "../ui";
 import {
   MAPPING_FIELDS,
@@ -36,7 +38,13 @@ export function importSay(e: unknown): Partial<Record<string, string>> {
 
 /** Choose a CSV/Excel file, map its columns, run the core's importer and show the summary. */
 export function LeadImportDialog(props: LeadImportDialogProps) {
+  // The staged copy of the picked file (`<dataDir>/import-spool/<uuid>.<ext>`): the file holds customers' personal
+  // data, so this dialog deletes it as soon as it is not needed (a failed inspect, the end of an import, a new pick,
+  // closing the dialog). `fileName` is the name the person picked, shown on screen only.
   const path = signal<string | null>(null);
+  const fileName = signal<string | null>(null);
+  // Bumped whenever the dialog is reset, so a pick that finishes afterwards knows it is stale and discards its copy.
+  let epoch = 0;
   const inspection = signal<ImportInspection | null>(null);
   const mapping = signal<ColumnMapping>(emptyMapping());
   const conflict = signal("skip");
@@ -58,10 +66,40 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
       percentage: p.percentage,
     });
   });
-  cleanup(() => stop());
+  /** Deletes a staged copy. Best effort and never throws: a copy that is already gone counts as deleted. */
+  const discard = async (file: string | null) => {
+    if (file === null) return;
+    try {
+      await discardImportFile(file, await importDataDir());
+    } catch {
+      // The data folder could not be resolved; the engine/start-up sweep removes what is left.
+    }
+  };
+  /**
+   * Forgets the staged file and deletes its copy. With `only`, a screen that has since moved on to another file keeps
+   * it: just the copy named by `only` is deleted.
+   */
+  const dropFile = (only?: string) => {
+    if (only !== undefined && path() !== only) {
+      void discard(only);
+      return;
+    }
+    const file = path();
+    path.set(null);
+    fileName.set(null);
+    inspection.set(null);
+    mapping.set(emptyMapping());
+    void discard(file);
+  };
+  cleanup(() => {
+    stop();
+    epoch += 1;
+    void discard(path());
+  });
 
   const reset = () => {
-    path.set(null);
+    epoch += 1;
+    dropFile();
     inspection.set(null);
     mapping.set(emptyMapping());
     progress.set(null);
@@ -79,25 +117,34 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     error.set(null);
     summary.set(null);
     try {
-      const found = (await ImportLeads.inspectFile(file, sheet ?? undefined)) as ImportInspection;
+      const found = (await EngineImportLeads.inspectFile(file, sheet ?? undefined)) as ImportInspection;
       inspection.set(found);
       mapping.set(autoMap(found.headers));
     } catch (e) {
-      // A failed inspect must not leave the previous file's headers and mapping importable.
-      inspection.set(null);
-      mapping.set(emptyMapping());
-      const f = report(e, { retry: () => { void inspect(file, sheet); }, say: importSay(e) });
+      // A failed inspect must not leave the previous file's headers and mapping importable, nor its copy on disk.
+      dropFile(file);
+      const f = report(e, { retry: () => { void pick(); }, say: importSay(e) });
       if (f.action === "fix") error.set(f.message);
     }
   };
   const pick = async () => {
     if (picking()) return;
     picking.set(true);
+    const mine = epoch;
     try {
-      const chosen = (await ImportLeads.pickFile()) as string | null;
+      const chosen = await pickImportFileNamed(await importDataDir());
       if (chosen !== null) {
-        path.set(chosen);
-        await inspect(chosen, null);
+        if (mine !== epoch) {
+          // The dialog was closed while the file was being staged.
+          void discard(chosen.path);
+          return;
+        }
+        // Choosing another file replaces (and deletes) the previous copy.
+        const previous = path();
+        path.set(chosen.path);
+        fileName.set(chosen.name);
+        if (previous !== null) void discard(previous);
+        await inspect(chosen.path, null);
       }
     } catch (e) {
       const f = report(e, { retry: () => { void pick(); } });
@@ -129,7 +176,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
     summary.set(null);
     progress.set({ processed_rows: 0, total_rows: found.total_rows_estimate, percentage: 0 });
     try {
-      const result = (await ImportLeads.execute({
+      const result = (await EngineImportLeads.execute({
         file_path: file,
         sheet_name: found.selected_sheet,
         has_header: true,
@@ -147,10 +194,12 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
       props.onImported();
     } catch (e) {
       progress.set(null);
-      const f = report(e, { retry: () => { void run(); }, say: importSay(e) });
+      const f = report(e, { retry: () => { void pick(); }, say: importSay(e) });
       if (f.action === "fix") error.set(f.message);
     } finally {
       running.set(false);
+      // The import is over, whatever the result: the copy of the customer list goes now.
+      dropFile(file);
     }
   };
 
@@ -180,7 +229,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
                 onPress={() => { void pick(); }}
               />
               <Text testID="import-file" class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">
-                {path() ?? "Chưa chọn tệp"}
+                {fileName() ?? "Chưa chọn tệp"}
               </Text>
             </View>
 
@@ -271,7 +320,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
         </Scroll>
 
         <View class="flex-row justify-end gap-2 border-t-[0.5px] border-edge pt-3">
-          <Button label="Đóng" onPress={close} />
+          <Button testID="import-close" label="Đóng" onPress={close} />
           <Button
             testID="import-run"
             label="Nhập"

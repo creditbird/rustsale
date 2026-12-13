@@ -15,8 +15,8 @@ Screens updated to import `Settings` from `../stores/coreBridge` instead of `rus
 
 ## Stays native
 
-- `Settings.notifications`, `Settings.updateNotifications`, `Settings.tray`, `Settings.setCloseToTray`, `Settings.setDoNotDisturb` (`SETTINGS_NATIVE_FALLBACK` — in v3 their authoritative state lives in memory in the desktop shell (`NotificationManager`, `TrayState`), `setDoNotDisturb` emits `tray-dnd-changed`, and native `should_hide_on_close` reads `TrayState`. Routing them to a DB-only worker op would leave the shell stale until restart; they stay native until a native sync hook exists).
-- `Settings.autostart`, `Settings.setAutostart` (`SETTINGS_NATIVE_FALLBACK` — OS autostart entry; `SettingsScreen` already uses `stores/gapShims.ts`).
+- `Settings.notifications`, `Settings.updateNotifications`, `Settings.tray`, `Settings.setCloseToTray`, `Settings.setDoNotDisturb` stay native **only while the worker lacks the #303 ops** (`SETTINGS_NATIVE_FALLBACK`). With the ops they are answered by `SETTINGS_SHELL_KEYS` (probe: `settings.tray`) and keep the shell state in TSX signals (`stores/shellSettings.ts`), which replaces the RAM state of `NotificationManager`/`TrayState` that disappears with `native/` (#184). See `docs/v4/nsh1-shell-media.md`.
+- `Settings.autostart`, `Settings.setAutostart` are answered by `SETTINGS_AUTOSTART_KEYS` through `stores/gapShims.ts` (always on, no worker op).
 - `Ai.pendingProposals` (`AI_NATIVE_FALLBACK` — unused, scheduled for PR-A).
 
 ## Independent probes (`-104` fallback)

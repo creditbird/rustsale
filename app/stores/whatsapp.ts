@@ -1,5 +1,5 @@
 import { computed, signal } from "nsh";
-import { Campaigns, LeadsMore } from "rustsale/native";
+import { Campaigns, LeadsMore } from "./coreBridge";
 import { ConversationNetwork } from "./coreBridge";
 import { startCore } from "./core";
 import { useOutreachLeads, type OutreachPicker } from "./outreach";

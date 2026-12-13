@@ -1,5 +1,5 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { Facebook } from "rustsale/native";
+import { Facebook } from "../stores/coreBridge";
 import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Select, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, startCore } from "../stores/core";
