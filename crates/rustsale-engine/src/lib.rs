@@ -29,6 +29,7 @@
 
 pub mod cli;
 pub mod core_host;
+pub mod data_harden;
 pub mod dispatch;
 pub mod frame;
 pub mod license;

@@ -1,7 +1,6 @@
 use crate::data_perms;
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -96,13 +95,13 @@ impl PrivateDailyAppender {
 
 impl std::io::Write for PrivateDailyAppender {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.inner.write(buf)?;
+        let written = std::io::Write::write(&mut self.inner, buf)?;
         self.secure_today();
         Ok(written)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+        std::io::Write::flush(&mut self.inner)
     }
 }
 

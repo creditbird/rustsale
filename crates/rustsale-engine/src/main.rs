@@ -10,6 +10,7 @@ use rustsale_core::secret_store::{
 };
 use rustsale_engine::cli;
 use rustsale_engine::core_host::CoreHost;
+use rustsale_engine::data_harden;
 use rustsale_engine::license::LicenseService;
 use rustsale_engine::lock::{EngineLock, LockError};
 use rustsale_engine::media_spool;
@@ -80,6 +81,20 @@ fn run() -> u8 {
             return exit::IO;
         }
     };
+
+    // The runner has already created `logs/`, `logs/app.log` and `storage.json` with the default modes,
+    // and `CoreHost` starts the core lazily: tighten the data folder before the first op runs.
+    match data_harden::harden_data_dir(&args.data_dir) {
+        Ok(problems) => {
+            for problem in problems {
+                eprintln!("rustsale-engine: could not make private: {problem}");
+            }
+        }
+        Err(e) => {
+            eprintln!("rustsale-engine: cannot make the data dir private: {e}");
+            return exit::CONFIG;
+        }
+    }
 
     let license_service = match LicenseService::from_process_env(secret_store) {
         Ok(svc) => Arc::new(svc),
