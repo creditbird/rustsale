@@ -11,6 +11,8 @@ pub(crate) const REDACTED: &str = "[REDACTED]";
 pub(crate) const REDACTED_IMAGE: &str = "[REDACTED_IMAGE]";
 
 /// Lowercase key needles whose following value must never cross NDJSON or logs.
+/// Order matters: `bearer` runs before `authorization` so `Authorization: Bearer <token>` redacts
+/// both the scheme and token cleanly.
 const SENSITIVE_KEYS: &[&str] = &[
     "zpw_sek",
     "zpw_sekm",
@@ -23,8 +25,8 @@ const SENSITIVE_KEYS: &[&str] = &[
     "secretkey",
     "session_key",
     "sessionkey",
-    "authorization",
     "bearer",
+    "authorization",
     "image_base64",
     "imagebase64",
 ];
@@ -46,11 +48,7 @@ fn scrub_data_image_urls(input: &str) -> String {
         let Some(after) = rest.get(pos..) else {
             return out;
         };
-        let end = after
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ')' | '}' | ']' | ';')
-            })
-            .unwrap_or(after.len());
+        let end = find_data_image_url_end(after);
         match after.get(end..) {
             Some(tail) => rest = tail,
             None => return out,
@@ -58,6 +56,34 @@ fn scrub_data_image_urls(input: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+fn find_data_image_url_end(after: &str) -> usize {
+    // A `data:image/...` URI consists of a header ending at the first `,` (which legitimately
+    // contains `;` parameters such as `;charset=utf-8;base64,`), followed by the base64/encoded
+    // payload up to the next whitespace or delimiter.
+    let mut header_end = 0usize;
+    let mut saw_comma = false;
+    for (byte_idx, ch) in after.char_indices() {
+        if ch == ',' {
+            header_end = byte_idx.saturating_add(ch.len_utf8());
+            saw_comma = true;
+            break;
+        }
+        if ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | '}' | ']') {
+            return byte_idx;
+        }
+        header_end = byte_idx.saturating_add(ch.len_utf8());
+    }
+    if !saw_comma {
+        return header_end;
+    }
+
+    let payload = after.get(header_end..).unwrap_or("");
+    let payload_len = payload
+        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ')' | '}' | ']' | ';'))
+        .unwrap_or(payload.len());
+    header_end.saturating_add(payload_len)
 }
 
 fn scrub_sensitive_keys(input: &str) -> String {
@@ -97,22 +123,23 @@ fn scrub_single_key(input: &str, key_lower: &str) -> String {
         }
 
         // Look for separator after optional closing quote and whitespace: `=`, `:`, or whitespace (for `Bearer <tok>`).
-        let (sep_prefix, value_tail) = match split_key_value_separator(after_key, key_lower) {
-            Some(parts) => parts,
-            None => {
-                out.push_str(before);
-                out.push_str(matched_key);
-                rest = after_key;
-                continue;
-            }
-        };
+        let (sep_prefix, value_tail, opening_quote) =
+            match split_key_value_separator(after_key, key_lower) {
+                Some(parts) => parts,
+                None => {
+                    out.push_str(before);
+                    out.push_str(matched_key);
+                    rest = after_key;
+                    continue;
+                }
+            };
 
         out.push_str(before);
         out.push_str(matched_key);
         out.push_str(sep_prefix);
         out.push_str(REDACTED);
 
-        let value_end = find_value_end(value_tail);
+        let value_end = find_value_end(value_tail, key_lower, opening_quote);
         match value_tail.get(value_end..) {
             Some(tail) => rest = tail,
             None => return out,
@@ -126,25 +153,36 @@ fn scrub_single_key(input: &str, key_lower: &str) -> String {
 fn split_key_value_separator<'a>(
     after_key: &'a str,
     key_lower: &str,
-) -> Option<(&'a str, &'a str)> {
+) -> Option<(&'a str, &'a str, Option<char>)> {
     let mut idx = 0usize;
     let bytes = after_key.as_bytes();
 
     // Optional closing quote right after key name (JSON `"zpw_sek": "..."`).
-    if matches!(bytes.get(idx), Some(b'"' | b'\'')) {
+    let had_closing_quote = matches!(bytes.get(idx), Some(b'"' | b'\''));
+    if had_closing_quote {
         idx = idx.saturating_add(1);
     }
 
     // Optional spaces before separator.
+    let space_start = idx;
     while matches!(bytes.get(idx), Some(b' ' | b'\t')) {
         idx = idx.saturating_add(1);
     }
+    let had_space = idx > space_start;
 
-    if key_lower == "bearer" {
-        if idx == 0 {
-            return None;
-        }
-        return Some((after_key.get(..idx)?, after_key.get(idx..)?));
+    if key_lower == "bearer"
+        && !had_closing_quote
+        && had_space
+        && !matches!(bytes.get(idx), Some(b'=' | b':'))
+    {
+        let opening_quote = match bytes.get(idx).copied() {
+            Some(q @ (b'"' | b'\'')) => {
+                idx = idx.saturating_add(1);
+                Some(char::from(q))
+            }
+            _ => None,
+        };
+        return Some((after_key.get(..idx)?, after_key.get(idx..)?, opening_quote));
     }
 
     let sep = bytes.get(idx).copied()?;
@@ -159,14 +197,36 @@ fn split_key_value_separator<'a>(
     }
 
     // Keep opening quote if the value is quoted so JSON structure stays readable.
-    if matches!(bytes.get(idx), Some(b'"' | b'\'')) {
-        idx = idx.saturating_add(1);
-    }
+    let opening_quote = match bytes.get(idx).copied() {
+        Some(q @ (b'"' | b'\'')) => {
+            idx = idx.saturating_add(1);
+            Some(char::from(q))
+        }
+        _ => None,
+    };
 
-    Some((after_key.get(..idx)?, after_key.get(idx..)?))
+    Some((after_key.get(..idx)?, after_key.get(idx..)?, opening_quote))
 }
 
-fn find_value_end(value_tail: &str) -> usize {
+fn find_value_end(value_tail: &str, key_lower: &str, opening_quote: Option<char>) -> usize {
+    if let Some(quote) = opening_quote {
+        let mut escaped = false;
+        for (byte_idx, ch) in value_tail.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == quote || ch == '\r' || ch == '\n' {
+                return byte_idx;
+            }
+        }
+        return value_tail.len();
+    }
+
     // Handle JSON array/object values like `cookies_json: [{...}]` by consuming balanced brackets.
     if value_tail.starts_with('[') || value_tail.starts_with('{') {
         let mut depth: usize = 0;
@@ -198,14 +258,62 @@ fn find_value_end(value_tail: &str) -> usize {
         return value_tail.len();
     }
 
-    value_tail
-        .find(|c: char| {
-            matches!(
-                c,
-                '"' | '\'' | ';' | ',' | '}' | ']' | '\r' | '\n' | ' ' | '\t'
-            )
-        })
-        .unwrap_or(value_tail.len())
+    let first_end = consume_unquoted_token(value_tail);
+
+    // HTTP `Authorization` headers carry `<scheme> <credentials>` (e.g. `Bearer <jwt>`, `Basic <b64>`).
+    if key_lower == "authorization" {
+        let first_token = value_tail.get(..first_end).unwrap_or("");
+        if is_auth_scheme(first_token) {
+            let mut idx = first_end;
+            let bytes = value_tail.as_bytes();
+            let space_start = idx;
+            while matches!(bytes.get(idx), Some(b' ' | b'\t')) {
+                idx = idx.saturating_add(1);
+            }
+            if idx > space_start {
+                let cred_tail = value_tail.get(idx..).unwrap_or("");
+                let cred_len = consume_unquoted_token(cred_tail);
+                if cred_len > 0 {
+                    return idx.saturating_add(cred_len);
+                }
+            }
+        }
+    }
+
+    first_end
+}
+
+fn consume_unquoted_token(input: &str) -> usize {
+    let mut idx = 0usize;
+    while idx < input.len() {
+        let rest = input.get(idx..).unwrap_or("");
+        if rest.starts_with(REDACTED_IMAGE) {
+            idx = idx.saturating_add(REDACTED_IMAGE.len());
+            continue;
+        }
+        if rest.starts_with(REDACTED) {
+            idx = idx.saturating_add(REDACTED.len());
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        if matches!(
+            ch,
+            '"' | '\'' | ';' | ',' | '}' | ']' | '\r' | '\n' | ' ' | '\t'
+        ) {
+            break;
+        }
+        idx = idx.saturating_add(ch.len_utf8());
+    }
+    idx
+}
+
+fn is_auth_scheme(token: &str) -> bool {
+    matches!(
+        token.to_ascii_lowercase().as_str(),
+        "bearer" | "basic" | "token" | "digest" | "apikey" | "oauth" | "mac"
+    )
 }
 
 fn find_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {

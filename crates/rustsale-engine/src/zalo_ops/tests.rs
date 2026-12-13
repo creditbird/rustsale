@@ -272,7 +272,7 @@ fn arg_parsers_accept_camel_and_snake_case_and_reject_invalid_values() {
 
 #[test]
 fn redactor_removes_cookies_session_keys_and_base64_images() {
-    let raw = r#"Zalo error: Cookie: zpsid=SECRET_ZPSID_123; zpw_sek=SECRET_SEK_456; secret_key="SECRET_KEY_789"; cookies_json: [{"name":"zpw_sek","value":"NESTED_SECRET"}]; Authorization: Bearer SUPER_JWT_TOKEN; preview=data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==; image_base64:"RAWB64BLOB""#;
+    let raw = r#"Zalo error: Cookie: zpsid=SECRET_ZPSID_123; zpw_sek=SECRET_SEK_456; secret_key="SECRET_KEY_789"; cookies_json: [{"name":"zpw_sek","value":"NESTED_SECRET"}]; Authorization: Bearer SUPER_JWT_TOKEN; Authorization: Basic BASIC_SECRET_B64; Authorization: "Bearer QUOTED_JWT_TOKEN"; standalone Bearer STANDALONE_JWT; preview=data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==; svg=data:image/svg+xml;charset=utf-8;base64,PHN2Zz4=; image_base64:"RAWB64BLOB""#;
     let scrubbed = redact_secrets(raw);
 
     for secret in [
@@ -281,7 +281,11 @@ fn redactor_removes_cookies_session_keys_and_base64_images() {
         "SECRET_KEY_789",
         "NESTED_SECRET",
         "SUPER_JWT_TOKEN",
+        "BASIC_SECRET_B64",
+        "QUOTED_JWT_TOKEN",
+        "STANDALONE_JWT",
         "iVBORw0KGgoAAAANSUhEUg==",
+        "PHN2Zz4=",
         "RAWB64BLOB",
     ] {
         assert!(
@@ -289,6 +293,14 @@ fn redactor_removes_cookies_session_keys_and_base64_images() {
             "secret `{secret}` leaked in redacted output: {scrubbed}"
         );
     }
+    assert!(
+        !scrubbed.contains(";base64,"),
+        "data URL header leaked in redacted output: {scrubbed}"
+    );
+    assert!(
+        !scrubbed.contains("[REDACTED]]"),
+        "stray closing bracket left after nested redaction: {scrubbed}"
+    );
     assert!(scrubbed.contains(REDACTED));
     assert!(scrubbed.contains(REDACTED_IMAGE));
 }
