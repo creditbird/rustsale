@@ -3,9 +3,10 @@
 // 2. Inline image/sticker/file rendering + ImageGalleryModal lightbox navigation/save/open/close
 // 3. OpenMausBot 22px floating composer (no FOCUS ring, no AttachmentStageBar, OS picker, clipboard image, emoji/sticker)
 // 4. Full v2 message & thread interactions (reply, react, copy, forward, recall, group members, Zalo sync, delete)
-import { expect, open, test } from "nsh/test";
-import { Demo, Host } from "rustsale/native";
-import { fakeSystem, gapModules, putFile, textOf, type GapModules } from "./gapFakes";
+import { expect, test } from "nsh/test";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
+import { fakeSystem, putFile, textOf } from "./gapFakes";
 import { spoolDir } from "./stores/gapShims";
 import { bodyOf, isRecalledMessage, type TimelineMessage } from "./stores/format";
 import {
@@ -39,15 +40,15 @@ let prepared: Promise<unknown> | undefined;
 async function runningDataDir(): Promise<string> {
   prepared ??= (async () => {
     await Demo.prepare(dir);
-    await Host.start(dir);
+    await startTestCore(dir);
   })();
   await prepared;
-  return ((await Host.start(dir)) as { dataDir: string }).dataDir;
+  return (await startTestCore(dir)).dataDir;
 }
 
-async function openStubbedConversation(modules: GapModules) {
+async function openStubbedConversation(options: OpenTestAppOptions) {
   await runningDataDir();
-  const app = await open("./App.tsx", { modules });
+  const app = await openTestApp(options);
   await app.setViewport(1280, 800);
   await app.press("id:nav-conversation");
   await app.waitFor("id:inbox-list");
@@ -256,8 +257,8 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   ];
 
   const app = await openStubbedConversation({
-    ...gapModules(sys),
-    "rustsale/native": {
+    sys,
+    overrides: {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: inboxItems.length, nextCursor: null }),
       "ConversationActions.contactTimeline": () => ({ items: timelineMessages, nextCursor: null }),
       "ConversationActions.pinnedMessages": () => [],
@@ -414,7 +415,7 @@ test("RS #124: reply, reaction, copy, forward, recall, clipboard paste, emoji/st
   ];
 
   const app = await openStubbedConversation({
-    "rustsale/native": {
+    overrides: {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: inboxItems.length, nextCursor: null }),
       "Conversations.timeline": () => ({ items: messages, nextCursor: null }),
       "ConversationActions.pinnedMessages": () => [],
@@ -663,7 +664,7 @@ test("RS-V4 #151: a flagged invalid_utf8 message does not block opening the thre
   ];
 
   const app = await openStubbedConversation({
-    "rustsale/native": {
+    overrides: {
       "Conversations.inboxPage": () => ({ items: inboxItems, total: 1, nextCursor: null }),
       "Conversations.timeline": () => ({ items: messages, nextCursor: null }),
       "ConversationActions.pinnedMessages": () => [],

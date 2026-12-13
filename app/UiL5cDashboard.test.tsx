@@ -1,6 +1,7 @@
 // Headless: the dashboard period switch and the pipeline stage distribution.
-import { expect, open, test } from "nsh/test";
-import { Host, Settings } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Settings } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import {
   dealInPeriod,
   leadInPeriod,
@@ -101,14 +102,12 @@ test("the dashboard switch narrows the KPIs (deals and leads) and the stage rows
     lead("Contacted", veryOld.toISOString()),
     lead("Lost", now.toISOString()),
   ];
-  await Host.start(dir);
+  await startTestCore(dir);
   await Settings.updateCurrency("VND", 25_400);
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "Deals.list": () => deals,
-        "LeadsMore.list": () => leads,
-      },
+  const app = await openTestApp({
+    overrides: {
+      "Deals.list": () => deals,
+      "LeadsMore.list": () => leads,
     },
   });
   await app.setViewport(1280, 800);
