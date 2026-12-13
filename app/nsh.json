@@ -75,9 +75,11 @@
       "read": [
         "${dataDir}/attachments-spool",
         "${dataDir}/exports",
-        "${dataDir}/import-spool"
+        "${dataDir}/import-spool",
+        "${dataDir}/qr-spool"
       ],
       "write": [
+        "${dataDir}/attachments-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool"
       ]
