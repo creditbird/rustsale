@@ -11,6 +11,19 @@
  * stays on the native core until the engine sidecar (#182) takes it.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
+import { rememberAccountChannel } from "./engineBridge";
+
+function recordManagedAccounts(rows: unknown, channel: string): void {
+  if (!Array.isArray(rows)) return;
+  for (const raw of rows) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const id = r.id ?? r.channelAccountId ?? r.channel_account_id;
+    if (typeof id === "number" && Number.isInteger(id) && id > 0) {
+      rememberAccountChannel(id, channel);
+    }
+  }
+}
 
 /** Group members of one conversation, WhatsApp accounts that are connected, managed Zalo accounts. */
 export const NETWORK_KEYS: readonly string[] = [
@@ -24,7 +37,15 @@ export function networkHandlers(worker: CrmWorker): Readonly<Record<string, CrmH
     // v3 `get_group_members(conversationId)`: one positional id. The worker answers `[]` for a conversation without
     // members or one that does not exist, and `-100` for a negative id (an error the screen already shows).
     "ConversationNetwork.groupMembers": ([conversationId]) => worker.call("conversationNetwork.groupMembers", { conversationId }),
-    "ConversationNetwork.whatsappAccounts": () => worker.call("conversationNetwork.whatsappAccounts"),
-    "Zalo.accounts": () => worker.call("zalo.accounts"),
+    "ConversationNetwork.whatsappAccounts": async () => {
+      const rows = await worker.call("conversationNetwork.whatsappAccounts");
+      recordManagedAccounts(rows, "whatsapp");
+      return rows;
+    },
+    "Zalo.accounts": async () => {
+      const rows = await worker.call("zalo.accounts");
+      recordManagedAccounts(rows, "zalo");
+      return rows;
+    },
   };
 }

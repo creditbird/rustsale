@@ -15,7 +15,9 @@
 import process from "process";
 import { signal } from "nsh";
 import { emitCoreEvent } from "./coreEventSource";
-import { callEngine, type EngineCall } from "./engineOps";
+import { callEngine, hasEngineCallerOverride, type EngineCall } from "./engineOps";
+import { callZaloWorker, hasZaloWorkerCallerOverride, type ZaloWorkerCall } from "./zaloOps";
+import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
 
 export const UNIFIED_CAMPAIGN_UPDATED_EVENT = "unified-campaign-updated";
 export const CAMPAIGN_SCHEDULER_INTERVAL_MS = 10_000;
@@ -77,6 +79,7 @@ export interface SchedulerRunOutput {
 export interface UnifiedCampaignSchedulerDeps {
   run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<SchedulerRunOutput>;
   callEngine: EngineCall;
+  callZaloWorker?: ZaloWorkerCall;
   dataDir: () => string | null;
   emit: (name: string, payload: unknown) => void;
   command?: string;
@@ -316,7 +319,15 @@ export async function tickUnifiedCampaignsOnce(
         let outcome: "SENT" | "FAILED" | "RETRY" = "SENT";
         let errMsg = "";
         try {
-          await deps.callEngine(item.dispatch_op, item.dispatch_args, {
+          const isZalo = item.channel.trim().toLowerCase() === "zalo";
+          const hasCustomEngineDep = overrideDeps?.callEngine !== undefined || opts.deps?.callEngine !== undefined;
+          const useZalo =
+            isZalo &&
+            (deps.callZaloWorker !== undefined ||
+              (!hasCustomEngineDep &&
+                (hasZaloWorkerCallerOverride() || hasZaloWorkerFactoryOverride() || !hasEngineCallerOverride())));
+          const dispatchFn = useZalo ? (deps.callZaloWorker ?? callZaloWorker) : deps.callEngine;
+          await dispatchFn(item.dispatch_op, item.dispatch_args, {
             timeoutMs: deps.engineTimeoutMs ?? DEFAULT_ENGINE_TIMEOUT_MS,
           });
         } catch (err) {
