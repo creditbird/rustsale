@@ -4,6 +4,7 @@ import {
   type ConversationAttachment,
   type TimelineMessage,
 } from "./format";
+import { formatEmoticons } from "./emoticons";
 
 export interface ChannelBadgeSummary {
   channel: string;
@@ -484,8 +485,8 @@ export function collectGalleryImages(
       const src =
         cached?.dataUrl ??
         safeMediaUrl(att.thumbnailUrl) ??
-        safeMediaUrl(att.remoteUrl);
-      if (!src) continue;
+        safeMediaUrl(att.remoteUrl) ??
+        "";
       items.push({
         key: `${m.id}-${att.id}`,
         attachmentId: att.id,
@@ -500,6 +501,146 @@ export function collectGalleryImages(
     }
   }
   return items;
+}
+
+// ---- Multi-image collage grouping & jump-index helpers (RS-V4 #362) ----
+
+export const COLLAGE_MAX_GAP_MS = 90_000;
+
+export type TimelineMessageWithSender = TimelineMessage & {
+  senderIdentityId?: number | null;
+  senderExternalId?: string | null;
+  senderAvatarUrl?: string | null;
+};
+
+export interface CollageImageEntry {
+  messageId: number;
+  att: ConversationAttachment;
+  occurredAt: string;
+}
+
+export interface TimelineDisplayRow {
+  /** Stable key for virtualized `<List>` cells (`String(firstMessage.id)`). */
+  key: string;
+  /** Primary message rendered by `MessageBubble`. */
+  message: TimelineMessage;
+  /** All messages represented by this display row (`length >= 2` when consecutive image-only messages coalesce). */
+  messages: TimelineMessage[];
+  /** Ordered image attachments across `messages` (each paired with its owning `messageId`). */
+  collageImages: CollageImageEntry[];
+  /** Display timestamp for the bubble footer (newest `occurredAt` in a coalesced album). */
+  occurredAt: string;
+  /** True when >= 2 consecutive image-only messages were coalesced into a single album bubble. */
+  isCoalescedAlbum: boolean;
+}
+
+export type CollageLayoutKind = "none" | "single" | "two_col" | "one_plus_two" | "grid_2x2" | "grid_2x2_more";
+
+export function collageLayoutKind(count: number): CollageLayoutKind {
+  if (count <= 0) return "none";
+  if (count === 1) return "single";
+  if (count === 2) return "two_col";
+  if (count === 3) return "one_plus_two";
+  if (count === 4) return "grid_2x2";
+  return "grid_2x2_more";
+}
+
+function messageImageAttachments(m: TimelineMessage): ConversationAttachment[] {
+  if (isRecalledMessage(m) || isStickerMessage(m)) return [];
+  return (m.attachments ?? []).filter((a) => isImageAttachment(a));
+}
+
+function isCoalesceableImageOnlyMessage(m: TimelineMessage): boolean {
+  if (isRecalledMessage(m) || isStickerMessage(m)) return false;
+  if ((m.textContent?.trim() ?? "") !== "") return false;
+  if ((m.replyTarget ?? m.replyTo) != null) return false;
+  const atts = m.attachments ?? [];
+  const imgs = atts.filter((a) => isImageAttachment(a));
+  if (imgs.length === 0) return false;
+  const files = atts.filter((a) => !isImageAttachment(a) && !isStickerAttachment(a));
+  return files.length === 0;
+}
+
+function collageSenderKey(m: TimelineMessage): string {
+  const raw = m as TimelineMessageWithSender;
+  if (typeof raw.senderIdentityId === "number" && Number.isFinite(raw.senderIdentityId)) {
+    return `id:${raw.senderIdentityId}`;
+  }
+  return `name:${(m.senderDisplayName ?? "").trim().toLowerCase()}`;
+}
+
+function canCoalesceImageMessages(
+  prev: TimelineMessage,
+  next: TimelineMessage,
+  fallbackChannel: string,
+  maxGapMs: number,
+): boolean {
+  if (!isCoalesceableImageOnlyMessage(prev) || !isCoalesceableImageOnlyMessage(next)) return false;
+  if ((prev.direction ?? "").toLowerCase() !== (next.direction ?? "").toLowerCase()) return false;
+  const prevCh = normalizeChannelKey(prev.channel || fallbackChannel);
+  const nextCh = normalizeChannelKey(next.channel || fallbackChannel);
+  if (prevCh !== nextCh) return false;
+  if (collageSenderKey(prev) !== collageSenderKey(next)) return false;
+  const prevMs = Date.parse(prev.occurredAt);
+  const nextMs = Date.parse(next.occurredAt);
+  if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) return false;
+  return Math.abs(nextMs - prevMs) <= maxGapMs;
+}
+
+/**
+ * Groups timeline messages into display rows for Zalo, WhatsApp, Messenger and Email:
+ * - Single messages with `>= 2` images keep their own row with `collageImages.length >= 2`.
+ * - Consecutive image-only messages (no text, no files, no reply quote, not recalled/sticker)
+ *   from the same sender, direction and channel within `maxGapMs` (default 90s) coalesce into
+ *   one album row.
+ */
+export function groupTimelineDisplayRows(
+  messages: readonly TimelineMessage[],
+  opts?: { fallbackChannel?: string; maxGapMs?: number },
+): TimelineDisplayRow[] {
+  const fallbackChannel = opts?.fallbackChannel ?? "";
+  const maxGapMs = opts?.maxGapMs ?? COLLAGE_MAX_GAP_MS;
+  const rows: TimelineDisplayRow[] = [];
+
+  for (const m of messages) {
+    const imgs = messageImageAttachments(m).map((att) => ({
+      messageId: m.id,
+      att,
+      occurredAt: m.occurredAt,
+    }));
+    const prevRow = rows[rows.length - 1];
+    const prevLastMsg = prevRow ? prevRow.messages[prevRow.messages.length - 1] : null;
+    if (prevRow && prevLastMsg && canCoalesceImageMessages(prevLastMsg, m, fallbackChannel, maxGapMs)) {
+      prevRow.messages.push(m);
+      prevRow.collageImages.push(...imgs);
+      prevRow.occurredAt = m.occurredAt;
+      prevRow.isCoalescedAlbum = true;
+    } else {
+      rows.push({
+        key: String(m.id),
+        message: m,
+        messages: [m],
+        collageImages: imgs,
+        occurredAt: m.occurredAt,
+        isCoalescedAlbum: false,
+      });
+    }
+  }
+  return rows;
+}
+
+/** Resolves the virtualized `<List>` index containing `targetMessageId` (including messages coalesced inside a collage). */
+export function findDisplayRowIndexForMessageId(
+  rows: readonly TimelineDisplayRow[],
+  targetMessageId: number,
+): number {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row.message.id === targetMessageId || row.messages.some((m) => m.id === targetMessageId)) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 // ---- Reaction helpers (RS #124) ----
@@ -684,7 +825,8 @@ export function findThreadMatches(messages: TimelineMessage[], query: string): n
   for (const m of messages) {
     const body = bodyOf(m).toLowerCase();
     const raw = (m.textContent ?? "").toLowerCase();
-    if (body.includes(needle) || raw.includes(needle)) matches.push(m.id);
+    const formatted = formatEmoticons(m.textContent).toLowerCase();
+    if (body.includes(needle) || raw.includes(needle) || formatted.includes(needle)) matches.push(m.id);
   }
   return matches;
 }

@@ -6,6 +6,7 @@ import {
   formatRemainingHm,
   type PinnedMessage,
 } from "../../stores/conversationAdv";
+import { formatEmoticons } from "../../stores/emoticons";
 
 // ---- 1. Pinned Message Banner ----
 
@@ -39,7 +40,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
               : "Tin đã ghim"}
           </Text>
           <Text testID="pinned-message-text" class="truncate text-xs text-ink-secondary">
-            {`${activePin()?.senderName ? `${activePin()?.senderName}: ` : ""}${activePin()?.messageText || "[Tệp đính kèm]"}`}
+            {`${activePin()?.senderName ? `${activePin()?.senderName}: ` : ""}${activePin()?.messageText ? formatEmoticons(activePin()!.messageText) : "[Tệp đính kèm]"}`}
           </Text>
         </View>
         <View class="shrink-0 flex-row items-center gap-0.5">
@@ -149,7 +150,7 @@ export function InThreadSearchBar(props: InThreadSearchBarProps) {
               {hhmm(props.activeMatch()?.occurredAt ?? "")}
             </Text>
             <Text class="min-w-0 flex-1 truncate text-xs text-ink">
-              {props.activeMatch() ? bodyOf(props.activeMatch()!) : ""}
+              {props.activeMatch() ? formatEmoticons(bodyOf(props.activeMatch()!)) : ""}
             </Text>
           </View>
         </If>

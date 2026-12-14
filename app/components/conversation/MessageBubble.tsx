@@ -11,6 +11,7 @@ import {
   type TimelineMessage,
 } from "../../stores/format";
 import {
+  collageLayoutKind,
   extractStickerInfo,
   formatBytes,
   isImageAttachment,
@@ -21,10 +22,14 @@ import {
   reactionIconToCode,
   safeMediaUrl,
   type AttachmentMediaPayload,
+  type CollageImageEntry,
+  type TimelineMessageWithSender,
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
-import { mentionSegments } from "../../stores/mentions";
+import { formatEmoticons } from "../../stores/emoticons";
+import { mentionSegments, type MentionSegment } from "../../stores/mentions";
 import { ChannelBadge } from "./ChannelBadge";
+import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
 
 export interface MessageBubbleProps {
   row: () => TimelineMessage;
@@ -45,6 +50,14 @@ export interface MessageBubbleProps {
   onForward: (m: TimelineMessage) => void;
   onRecall: (m: TimelineMessage) => void;
   onCopy: (m: TimelineMessage) => void;
+  /** Optional grouped collage images across 1 or more coalesced image-only messages. */
+  collageImages?: () => CollageImageEntry[];
+  /** Optional footer timestamp override (newest message in a coalesced album). */
+  displayTimestamp?: () => string;
+  /** Click handler for group sender headers and inline `@mention` tokens. */
+  onOpenMemberProfile?: (member: GroupMemberProfileTarget) => void;
+  /** Click handler for quoted replies (`msg-reply-quote-*`) to scroll & highlight the original message. */
+  onJumpToMessage?: (targetMessageId: number) => void;
 }
 
 function InlineImageAttachment(props: {
@@ -56,38 +69,55 @@ function InlineImageAttachment(props: {
   ensureAttachmentMedia: (att: ConversationAttachment) => void;
   onRetry: (att: ConversationAttachment) => void;
   onOpen: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
+  width?: number;
+  height?: number;
+  roundedClass?: string;
+  compact?: boolean;
+  moreCount?: () => number;
+  moreTestID?: () => string;
 }) {
   const imgDecodeError = signal(false);
+  let lastAttId = props.att().id;
 
   effect(() => {
     const a = props.att();
+    if (a.id !== lastAttId) {
+      lastAttId = a.id;
+      imgDecodeError.set(false);
+    }
     if (a.id > 0 && !props.resolvedMedia()[a.id] && !props.mediaFailedIds().has(a.id)) {
       props.ensureAttachmentMedia(a);
     }
   });
 
+  const width = props.width ?? 220;
+  const height = props.height ?? 165;
+  const radius = props.roundedClass ?? "rounded-[12px]";
   const cached = () => props.resolvedMedia()[props.att().id] ?? null;
   const fallbackUrl = () => safeMediaUrl(props.att().thumbnailUrl) ?? safeMediaUrl(props.att().remoteUrl);
   const src = () => cached()?.dataUrl ?? fallbackUrl();
   const failed = () => imgDecodeError() || (!src() && props.mediaFailedIds().has(props.att().id));
   const loading = () => !src() && !failed();
+  const extraCount = () => props.moreCount?.() ?? 0;
+
+  const openTile = () => {
+    const url = src() ?? "";
+    props.onOpen(props.messageId(), props.att(), url, cached()?.localPath ?? props.att().localPath ?? null);
+  };
 
   return (
-    <View class="mt-1">
+    <View class={props.compact ? "relative" : "relative mt-1"}>
       <If when={src() !== null && !imgDecodeError()}>
         <Base
           testID={`msg-img-${props.att().id}`}
           accessibilityLabel={props.att().fileName || "Xem ảnh lớn"}
-          onPress={() => {
-            const url = src();
-            if (url) props.onOpen(props.messageId(), props.att(), url, cached()?.localPath ?? props.att().localPath ?? null);
-          }}
-          class={`overflow-hidden rounded-[12px] cursor-pointer disabled:cursor-default ${FOCUS}`}
+          onPress={openTile}
+          class={`overflow-hidden ${radius} cursor-pointer disabled:cursor-default ${FOCUS}`}
         >
           <Image
             src={src() ?? ""}
-            style={{ width: 220, height: 165, objectFit: "cover" }}
-            class="rounded-[12px] cursor-pointer"
+            style={{ width, height, objectFit: "cover" }}
+            class={`${radius} cursor-pointer`}
             onError={() => imgDecodeError.set(true)}
           />
         </Base>
@@ -96,7 +126,8 @@ function InlineImageAttachment(props: {
       <If when={loading()}>
         <View
           testID={`msg-img-loading-${props.att().id}`}
-          class={`h-[120px] w-[200px] items-center justify-center gap-1.5 rounded-[12px] ${props.out() ? "bg-bubble-user-ink/10" : "bg-inset"}`}
+          style={{ width, height: props.compact ? height : 120 }}
+          class={`items-center justify-center gap-1.5 ${radius} ${props.out() ? "bg-bubble-user-ink/10" : "bg-inset"}`}
         >
           <Icon name="image" size={18} class={props.out() ? "tint-bubble-user-ink/70" : "tint-ink-tertiary"} />
           <Text class={`text-xs ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>Đang tải ảnh…</Text>
@@ -106,6 +137,7 @@ function InlineImageAttachment(props: {
       <If when={failed()}>
         <View
           testID={`msg-img-error-${props.att().id}`}
+          style={props.compact ? { width, minHeight: height } : undefined}
           class={`flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
         >
           <Icon name="image" size={16} class={props.out() ? "tint-bubble-user-ink/70" : "tint-ink-secondary"} />
@@ -128,6 +160,100 @@ function InlineImageAttachment(props: {
           >
             <Text class={`text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
           </Base>
+        </View>
+      </If>
+
+      <If when={extraCount() > 0}>
+        <Base
+          testID={props.moreTestID?.()}
+          accessibilityLabel={`Xem thêm ${extraCount()} ảnh`}
+          onPress={openTile}
+          style={{ backgroundColor: "rgba(12, 18, 15, 0.58)" }}
+          class={`absolute inset-0 items-center justify-center ${radius} cursor-pointer ${FOCUS}`}
+        >
+          <Text class="text-[18px] font-semibold text-accent-ink tabular-nums">
+            {`+${extraCount()}`}
+          </Text>
+        </Base>
+      </If>
+    </View>
+  );
+}
+
+function ImageCollageGrid(props: {
+  bubbleId: () => number;
+  entries: () => CollageImageEntry[];
+  out: () => boolean;
+  resolvedMedia: () => Record<number, AttachmentMediaPayload>;
+  mediaFailedIds: () => Set<number>;
+  ensureAttachmentMedia: (att: ConversationAttachment) => void;
+  onRetry: (att: ConversationAttachment) => void;
+  onOpen: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
+}) {
+  const layout = () => collageLayoutKind(props.entries().length);
+  const entryAt = (idx: number): CollageImageEntry => props.entries()[idx] ?? props.entries()[0];
+
+  const renderTile = (idx: number, width: number, height: number, showMore = false) => (
+    <InlineImageAttachment
+      messageId={() => entryAt(idx).messageId}
+      att={() => entryAt(idx).att}
+      out={props.out}
+      resolvedMedia={props.resolvedMedia}
+      mediaFailedIds={props.mediaFailedIds}
+      ensureAttachmentMedia={props.ensureAttachmentMedia}
+      onRetry={props.onRetry}
+      onOpen={props.onOpen}
+      width={width}
+      height={height}
+      roundedClass="rounded-[10px]"
+      compact
+      moreCount={showMore ? () => Math.max(0, props.entries().length - 4) : undefined}
+      moreTestID={showMore ? () => `msg-collage-more-${props.bubbleId()}` : undefined}
+    />
+  );
+
+  return (
+    <View>
+      <If when={layout() === "single"}>
+        <InlineImageAttachment
+          messageId={() => entryAt(0).messageId}
+          att={() => entryAt(0).att}
+          out={props.out}
+          resolvedMedia={props.resolvedMedia}
+          mediaFailedIds={props.mediaFailedIds}
+          ensureAttachmentMedia={props.ensureAttachmentMedia}
+          onRetry={props.onRetry}
+          onOpen={props.onOpen}
+        />
+      </If>
+
+      <If when={layout() === "two_col"}>
+        <View testID={`msg-collage-${props.bubbleId()}`} class="mt-1 flex-row gap-1">
+          {renderTile(0, 132, 132)}
+          {renderTile(1, 132, 132)}
+        </View>
+      </If>
+
+      <If when={layout() === "one_plus_two"}>
+        <View testID={`msg-collage-${props.bubbleId()}`} class="mt-1 gap-1">
+          {renderTile(0, 268, 140)}
+          <View class="flex-row gap-1">
+            {renderTile(1, 132, 116)}
+            {renderTile(2, 132, 116)}
+          </View>
+        </View>
+      </If>
+
+      <If when={layout() === "grid_2x2" || layout() === "grid_2x2_more"}>
+        <View testID={`msg-collage-${props.bubbleId()}`} class="mt-1 gap-1">
+          <View class="flex-row gap-1">
+            {renderTile(0, 132, 116)}
+            {renderTile(1, 132, 116)}
+          </View>
+          <View class="flex-row gap-1">
+            {renderTile(2, 132, 116)}
+            {renderTile(3, 132, 116, true)}
+          </View>
         </View>
       </If>
     </View>
@@ -246,7 +372,7 @@ function FileAttachmentCard(props: {
 
 function replySnippet(target: ConversationReplyTarget): string {
   const txt = target.textContent?.trim();
-  if (txt) return txt;
+  if (txt) return formatEmoticons(txt);
   const ct = (target.mediaType || target.contentType || "").toLowerCase();
   if (ct.includes("image") || ct.includes("photo")) return "[Ảnh]";
   if (ct.includes("sticker")) return "[Sticker]";
@@ -255,9 +381,21 @@ function replySnippet(target: ConversationReplyTarget): string {
   return "[Tin nhắn]";
 }
 
+interface RenderMentionPart {
+  key: string;
+  text: string;
+  mention: boolean;
+  mentionIndex: number;
+  identityId: number | null;
+  externalId: string | null;
+  displayName: string;
+  isAll: boolean;
+}
+
 /**
- * A single timeline message bubble with channel badge, reply quote, inline image/sticker/file rendering,
- * recalled state, reaction summary pills, inline reaction picker and Lucide IconButton actions.
+ * A single timeline message bubble (or coalesced multi-image collage album) with Atelier/WhatsApp theme tokens,
+ * emoticon rendering across channels, clickable `@mention`/sender profile triggers, clickable reply-quote jump,
+ * inline media/sticker/file rendering, recalled state, reactions and Lucide IconButton actions.
  */
 export function MessageBubble(props: MessageBubbleProps) {
   const reactOpen = signal(false);
@@ -266,49 +404,129 @@ export function MessageBubble(props: MessageBubbleProps) {
   const out = () => r().direction === "outbound";
   const recalled = () => isRecalledMessage(r());
   const replyObj = (): ConversationReplyTarget | null => r().replyTarget ?? r().replyTo ?? null;
+  const replyTargetId = (): number | null => {
+    const id = replyObj()?.messageId ?? r().replyToMessageId ?? null;
+    return typeof id === "number" && Number.isFinite(id) && id > 0 ? id : null;
+  };
   const sticker = () => !recalled() && isStickerMessage(r());
-  const imageAtts = () =>
-    recalled() || sticker() ? [] : (r().attachments ?? []).filter((a) => isImageAttachment(a));
+  const imageEntries = (): CollageImageEntry[] => {
+    if (recalled() || sticker()) return [];
+    if (props.collageImages) return props.collageImages();
+    return (r().attachments ?? [])
+      .filter((a) => isImageAttachment(a))
+      .map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }));
+  };
   const fileAtts = () =>
     recalled() || sticker()
       ? []
       : (r().attachments ?? []).filter((a) => !isImageAttachment(a) && !isStickerAttachment(a));
-  const hasRenderedMedia = () => sticker() || imageAtts().length > 0 || fileAtts().length > 0;
+  const hasRenderedMedia = () => sticker() || imageEntries().length > 0 || fileAtts().length > 0;
   const trimmedText = () => r().textContent?.trim() ?? "";
-  // Text split around the `@mention` ranges (plain parts word by word so the line still wraps); null when none apply.
-  const mentionParts = (): { key: string; text: string; mention: boolean }[] | null => {
+  // Text split around the `@mention` ranges (plain parts formatted for emoticons and split word-by-word to wrap); null when none apply.
+  const mentionParts = (): RenderMentionPart[] | null => {
     const text = r().textContent ?? "";
     if (!r().mentions || r().mentions?.length === 0 || trimmedText() === "") return null;
-    const segs = mentionSegments(text, r().mentions);
+    const segs = mentionSegments(text, r().mentions) as MentionSegment[];
     if (!segs.some((x) => x.mention)) return null;
-    const out: { key: string; text: string; mention: boolean }[] = [];
+    const parts: RenderMentionPart[] = [];
+    let mentionIdx = 0;
     for (const seg of segs) {
-      const pieces = seg.mention ? [seg.text] : seg.text.match(/\S+\s*|\s+/g) ?? [];
-      for (const piece of pieces) out.push({ key: String(out.length), text: piece, mention: seg.mention });
+      if (seg.mention) {
+        const displayName = (seg.displayName ?? seg.text.replace(/^@/, "")).trim();
+        parts.push({
+          key: String(parts.length),
+          text: seg.text,
+          mention: true,
+          mentionIndex: mentionIdx,
+          identityId: typeof seg.identityId === "number" ? seg.identityId : null,
+          externalId: typeof seg.externalId === "string" && seg.externalId.trim() !== "" ? seg.externalId : null,
+          displayName,
+          isAll: Boolean(seg.isAll),
+        });
+        mentionIdx += 1;
+      } else {
+        const formatted = formatEmoticons(seg.text);
+        const pieces = formatted.match(/\S+\s*|\s+/g) ?? [];
+        for (const piece of pieces) {
+          parts.push({
+            key: String(parts.length),
+            text: piece,
+            mention: false,
+            mentionIndex: -1,
+            identityId: null,
+            externalId: null,
+            displayName: "",
+            isAll: false,
+          });
+        }
+      }
     }
-    return out;
+    return parts;
   };
   const channel = () => r().channel || props.fallbackChannel();
   const reactions = () => r().reactions ?? [];
+  const footerTime = () => hhmm(props.displayTimestamp?.() ?? r().occurredAt);
+
+  const openSenderProfile = () => {
+    const row = r() as TimelineMessageWithSender;
+    const name = (row.senderDisplayName ?? "").trim();
+    if (name === "") return;
+    props.onOpenMemberProfile?.({
+      conversationId: row.conversationId ?? 0,
+      channel: channel(),
+      accountId: row.channelAccountId ?? null,
+      identityId: typeof row.senderIdentityId === "number" ? row.senderIdentityId : null,
+      externalId: typeof row.senderExternalId === "string" && row.senderExternalId.trim() !== "" ? row.senderExternalId : null,
+      displayName: name,
+      avatarUrl: row.senderAvatarUrl ?? null,
+    });
+  };
+
+  const openMentionProfile = (part: RenderMentionPart) => {
+    if (part.isAll) return;
+    const row = r() as TimelineMessageWithSender;
+    props.onOpenMemberProfile?.({
+      conversationId: row.conversationId ?? 0,
+      channel: channel(),
+      accountId: row.channelAccountId ?? null,
+      identityId: part.identityId,
+      externalId: part.externalId,
+      displayName: part.displayName || part.text.replace(/^@/, "").trim(),
+      avatarUrl: null,
+    });
+  };
 
   return (
     <View class={`px-4 py-1 ${out() ? "items-end" : "items-start"}`}>
-      {/* Sender name for group chats or inbound messages */}
+      {/* Clickable sender name for group chats (Zalo, WhatsApp, Messenger) */}
       <If when={!out() && props.isGroup() && (r().senderDisplayName ?? "").trim() !== ""}>
-        <Text class="mb-0.5 px-1 text-[11px] font-medium text-ink-secondary">
-          {r().senderDisplayName ?? ""}
-        </Text>
+        <Base
+          testID={`msg-sender-${r().id}`}
+          accessibilityLabel={`Xem thông tin ${r().senderDisplayName ?? ""}`}
+          onPress={openSenderProfile}
+          class={`mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer hover:bg-ink/6 ${FOCUS}`}
+        >
+          <Text class="text-[11px] font-medium text-ink-secondary">
+            {r().senderDisplayName ?? ""}
+          </Text>
+        </Base>
       </If>
 
       <View
         testID={`msg-bubble-${r().id}`}
-        class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : ""}`}
+        class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
       >
-        {/* Reply quote block */}
+        {/* Clickable reply quote block -> scroll & highlight original message */}
         <If when={!recalled() && replyObj() !== null}>
-          <View
+          <Base
             testID={`msg-reply-quote-${r().id}`}
-            class={`mb-1.5 rounded-[8px] border-l-2 px-2.5 py-1 ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10" : "border-accent bg-inset"}`}
+            accessibilityLabel={`Đi tới tin nhắn gốc của ${replyObj()?.senderDisplayName || "tin nhắn"}`}
+            disabled={replyTargetId() === null}
+            onPress={() => {
+              const targetId = replyTargetId();
+              if (targetId !== null) props.onJumpToMessage?.(targetId);
+            }}
+            class={`mb-1.5 w-full items-start rounded-[8px] border-l-2 px-2.5 py-1 cursor-pointer disabled:cursor-default ${FOCUS} ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10 hover:bg-bubble-user-ink/15" : "border-accent bg-inset hover:bg-ink/8"}`}
           >
             <Text class={`truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
               {replyObj()?.senderDisplayName || "Trả lời tin nhắn"}
@@ -316,14 +534,14 @@ export function MessageBubble(props: MessageBubbleProps) {
             <Text class={`truncate text-xs ${out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>
               {replyObj() ? replySnippet(replyObj()!) : ""}
             </Text>
-          </View>
+          </Base>
         </If>
 
         {/* Recalled notice */}
         <If when={recalled()}>
           <Text
             testID={`msg-recalled-${r().id}`}
-            class={`text-[13px] italic ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}
+            class={`text-[13px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
           >
             Tin nhắn đã được thu hồi
           </Text>
@@ -339,24 +557,18 @@ export function MessageBubble(props: MessageBubbleProps) {
           />
         </If>
 
-        {/* Inline images */}
-        <If when={imageAtts().length > 0}>
-          <View class="gap-1.5">
-            <Each of={imageAtts()} key={(a) => String(a.id)}>
-              {(att) => (
-                <InlineImageAttachment
-                  messageId={() => r().id}
-                  att={att}
-                  out={out}
-                  resolvedMedia={props.resolvedMedia}
-                  mediaFailedIds={props.mediaFailedIds}
-                  ensureAttachmentMedia={props.ensureAttachmentMedia}
-                  onRetry={props.onRetryAttachmentMedia}
-                  onOpen={props.onOpenGallery}
-                />
-              )}
-            </Each>
-          </View>
+        {/* Inline single image or multi-image collage grid (1, 2-col, 1+2, 2x2, 2x2 +N) */}
+        <If when={imageEntries().length > 0}>
+          <ImageCollageGrid
+            bubbleId={() => r().id}
+            entries={imageEntries}
+            out={out}
+            resolvedMedia={props.resolvedMedia}
+            mediaFailedIds={props.mediaFailedIds}
+            ensureAttachmentMedia={props.ensureAttachmentMedia}
+            onRetry={props.onRetryAttachmentMedia}
+            onOpen={props.onOpenGallery}
+          />
         </If>
 
         {/* File cards */}
@@ -379,25 +591,46 @@ export function MessageBubble(props: MessageBubbleProps) {
         <If when={!recalled() && (trimmedText() !== "" || !hasRenderedMedia())}>
           <If when={mentionParts() === null}>
             <Text class={`${hasRenderedMedia() ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
-              {trimmedText() !== "" ? (r().textContent ?? "") : bodyOf(r())}
+              {trimmedText() !== "" ? formatEmoticons(r().textContent ?? "") : bodyOf(r())}
             </Text>
           </If>
-          {/* A group message with @mentions: the mentioned names are highlighted. */}
+          {/* A group message with @mentions: individual member mentions are clickable buttons; @All stays highlighted text. */}
           <If when={mentionParts() !== null}>
-            <View testID={`msg-mentions-${r().id}`} class={`${hasRenderedMedia() ? "mt-1.5" : ""} flex-row flex-wrap`}>
+            <View testID={`msg-mentions-${r().id}`} class={`${hasRenderedMedia() ? "mt-1.5" : ""} flex-row flex-wrap items-baseline`}>
               <Each of={mentionParts() ?? []} key={(p) => p.key}>
-                {(p) => (
-                  <Text
-                    testID={p().mention ? `msg-mention-${r().id}` : undefined}
-                    class={
-                      p().mention
-                        ? `text-[13px] leading-[1.45] font-semibold ${out() ? "text-bubble-user-ink underline" : "text-accent"}`
-                        : `text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`
-                    }
-                  >
-                    {p().text}
-                  </Text>
-                )}
+                {(p) => {
+                  const mentionTestID = () =>
+                    p().mentionIndex === 0 ? `msg-mention-${r().id}` : `msg-mention-${r().id}-${p().mentionIndex}`;
+                  return (
+                    <View class="flex-row">
+                      <If when={p().mention && !p().isAll}>
+                        <Base
+                          testID={mentionTestID()}
+                          accessibilityLabel={`Xem thông tin ${p().displayName || p().text.replace(/^@/, "")}`}
+                          onPress={() => openMentionProfile(p())}
+                          class={`rounded-[4px] px-0.5 cursor-pointer hover:bg-ink/8 ${FOCUS}`}
+                        >
+                          <Text class="text-[13px] leading-[1.45] font-semibold text-accent-text underline">
+                            {p().text}
+                          </Text>
+                        </Base>
+                      </If>
+                      <If when={p().mention && p().isAll}>
+                        <Text
+                          testID={mentionTestID()}
+                          class="text-[13px] leading-[1.45] font-semibold text-accent-text"
+                        >
+                          {p().text}
+                        </Text>
+                      </If>
+                      <If when={!p().mention}>
+                        <Text class={`text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+                          {p().text}
+                        </Text>
+                      </If>
+                    </View>
+                  );
+                }}
               </Each>
             </View>
           </If>
@@ -431,8 +664,8 @@ export function MessageBubble(props: MessageBubbleProps) {
               Đã ghim
             </Text>
           </If>
-          <Text class={`text-[11px] tabular-nums ${out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>
-            {hhmm(r().occurredAt)}
+          <Text class={`text-[11px] tabular-nums ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
+            {footerTime()}
           </Text>
         </View>
       </View>
