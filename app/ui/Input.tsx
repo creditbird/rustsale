@@ -1,7 +1,7 @@
 import { View, type InputRef } from "nsh";
 import { Button as BaseButton, Input as BaseInput } from "nsh/base";
 import { Icon } from "./Icon";
-import { FIELD, FOCUS, PRESS } from "./recipes";
+import { FIELD, PRESS } from "./recipes";
 import { Tooltip } from "./Tooltip";
 
 export interface InputProps {
@@ -81,7 +81,7 @@ export function Input(props: InputProps) {
                 props.onValue("");
                 inputRef?.focus();
               }}
-              class={`h-5 w-5 shrink-0 items-center justify-center rounded-[5px] cursor-pointer transition-opacity duration-150 ease-out ${PRESS} ${FOCUS}`}
+              class={`h-5 w-5 shrink-0 items-center justify-center rounded-[5px] cursor-pointer disabled:cursor-default transition-opacity duration-150 ease-out ${PRESS}`}
             >
               <Icon name="x" size={13} class="tint-ink-tertiary" />
             </BaseButton>
