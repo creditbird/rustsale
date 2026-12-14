@@ -1,6 +1,6 @@
 name: Build .deb (manual)
 
-# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb (with rustsale-rul-worker, RS-V4 #188) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
+# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb (with rustsale-rul-worker #188 and Phase 3 Rul daemon/mcp/cli #348) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
 # queues `heavy-job` on the shared dev machine (issue #108). Manual only: Actions > "Build .deb (manual)" > Run workflow,
 # or `gh workflow run build-deb.yml --ref v4/main -f distro=ubuntu:24.04`.
 # It reuses packaging/linux/build-deb-container.sh unchanged (same Containerfile.deb, same assertions), so the package
@@ -119,6 +119,34 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
+      - name: Build Phase 3 Rul binaries (daemon, mcp, cli) for linux-x86_64 if scripts exist
+        run: |
+          set -euo pipefail
+          p3_out="$RUNNER_TEMP/p3-bins"
+          mkdir -p "$p3_out"
+          for spec in \
+            "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+            IFS=':' read -r env_var script bin_name <<< "$spec"
+            if [ -x "$script" ]; then
+              sub="$p3_out/$bin_name"
+              mkdir -p "$sub"
+              built="$(RUL_TARGET=x86_64 "$script" "$sub" | tail -n 1)"
+              if [ -n "$built" ] && [ -x "$built" ]; then
+                bin="$built"
+              elif [ -x "$sub/$bin_name" ]; then
+                bin="$sub/$bin_name"
+              else
+                echo "error: $script did not produce executable $bin_name" >&2
+                exit 1
+              fi
+              sha256sum "$bin" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "$env_var=$bin" >> "$GITHUB_ENV"
+            else
+              echo "skip $bin_name ($script not present on this ref yet)"
+            fi
+          done
       # The engine sidecar (RS-V4 #182) is built and verified inside the ${{ matrix.base }} container by
       # build-deb-container.sh (using Containerfile.deb's pinned Rust 1.98.1 and the target distro's own glibc/libs).
       - name: Install nsh (sha256 pinned)
@@ -155,7 +183,11 @@ jobs:
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
           engine_kind=stub
           [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
+          has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
+          has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+            -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -v "$deb":/tmp/rustsale-v4.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -182,6 +214,19 @@ jobs:
             done
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             test -x /usr/bin/rustsale-rul-worker
+            if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-daemon
+              test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
+            fi
+            if [ "${HAS_P3_MCP:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
+            fi
+            if [ "${HAS_P3_CLI:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+            fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
@@ -219,7 +264,9 @@ jobs:
             xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             apt-get purge -y rustsale-v4
-            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4'
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-deb-${{ steps.tag.outputs.tag }}
@@ -271,6 +318,34 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
+      - name: Build Phase 3 Rul binaries (daemon, mcp, cli) for linux-x86_64 if scripts exist
+        run: |
+          set -euo pipefail
+          p3_out="$RUNNER_TEMP/p3-bins"
+          mkdir -p "$p3_out"
+          for spec in \
+            "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+            IFS=':' read -r env_var script bin_name <<< "$spec"
+            if [ -x "$script" ]; then
+              sub="$p3_out/$bin_name"
+              mkdir -p "$sub"
+              built="$(RUL_TARGET=x86_64 "$script" "$sub" | tail -n 1)"
+              if [ -n "$built" ] && [ -x "$built" ]; then
+                bin="$built"
+              elif [ -x "$sub/$bin_name" ]; then
+                bin="$sub/$bin_name"
+              else
+                echo "error: $script did not produce executable $bin_name" >&2
+                exit 1
+              fi
+              sha256sum "$bin" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "$env_var=$bin" >> "$GITHUB_ENV"
+            else
+              echo "skip $bin_name ($script not present on this ref yet)"
+            fi
+          done
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -301,7 +376,11 @@ jobs:
           sha256sum "$pkg" | tee -a "$GITHUB_STEP_SUMMARY"
           engine_kind=stub
           [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
+          has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
+          has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+            -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -310,6 +389,23 @@ jobs:
             pacman -Qi rustsale-v4
             test "$(pacman -Q rustsale-v4)" = "rustsale-v4 $EXPECTED_VER"
             test -x /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-daemon
+              test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
+              if ldd /opt/rustsale-v4/rustsale-daemon | grep "not found"; then echo "daemon has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_MCP:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
+              if ldd /opt/rustsale-v4/rustsale-mcp | grep "not found"; then echo "mcp has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_CLI:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+              if ldd /opt/rustsale-v4/rustsale-cli | grep "not found"; then echo "cli has missing libs"; exit 1; fi
+            fi
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             d="$(mktemp -d)"; cd "$d"
@@ -349,7 +445,9 @@ jobs:
             echo "xvfb-run rc=$rc (124 = still running = started)"; [ "$rc" = 124 ]
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             pacman -R --noconfirm rustsale-v4
-            test ! -e /opt/rustsale-v4'
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-pkg-archlinux

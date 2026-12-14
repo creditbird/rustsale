@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        1%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:4}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -19,6 +19,7 @@ Requires:       gtk4 >= 4.14
 Requires:       glibc >= 2.44
 Requires:       libssl.so.4()(64bit)
 Requires:       libcrypto.so.4()(64bit)
+Requires:       sqlite-libs
 Source0:        rustsale-v4-root.tar.gz
 
 %description
@@ -35,11 +36,14 @@ cp -a . %{buildroot}/
 
 %files
 /opt/rustsale-v4
-/usr/bin/rustsale-v4
+/usr/bin/rustsale*
 /usr/share/applications/com.rustsale.crm.v4.desktop
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-4
+- Bundle Phase 3 Rul binaries (rustsale-daemon, rustsale-mcp, rustsale-cli) with /usr/bin symlinks alongside GUI runner
+
 * Mon Nov 23 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-1
 - First Linux package: GTK 4 runner plus its declared dependencies
 - Require glibc >= 2.44 and the OpenSSL 4 sonames, so dnf refuses the install on Fedora 44 and older

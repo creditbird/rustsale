@@ -20,6 +20,6 @@ else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi
 tar --owner=0 --group=0 --numeric-owner -czf "$WORK/rpmbuild/SOURCES/rustsale-v4-root.tar.gz" -C "$WORK/root" .
-rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" "$HERE/rustsale.spec" >/dev/null
+rpmbuild -bb --define "_topdir $WORK/rpmbuild" --define "pkg_version $VERSION" --define "pkg_release $(pkg_release)" "$HERE/rustsale.spec" >/dev/null
 cp "$WORK"/rpmbuild/RPMS/*/*.rpm "$OUT/"
 ls "$OUT"/*.rpm

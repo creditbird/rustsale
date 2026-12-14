@@ -1,0 +1,52 @@
+# RustSale v4 Phase 3 — Rootless Podman systemd Quadlet unit (RS-V4 #348)
+# Install on VPS as a non-root user:
+#   mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
+#   cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
+#   # Optional: put RUSTSALE_SECRET_STORE=env secrets in ~/.config/rustsale-headless/env (chmod 0600)
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now rustsale-headless.service
+
+[Unit]
+Description=RustSale v4 Headless Server (daemon + Rul worker + engine + MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/rustsale-headless:0.1.0-4
+ContainerName=rustsale-headless
+# Rootless UID mapping: host UID maps to container UID 1000 so /data ownership stays clean (0700).
+UserNS=keep-id
+# Bind loopback ONLY on VPS: never expose 8787 directly to public interfaces.
+PublishPort=127.0.0.1:8787:8787
+# Dedicated headless data dir (never share with desktop ~/.local/share/rustsale-v4).
+Volume=%h/.local/share/rustsale-headless:/data:Z
+# Read-only root filesystem with bounded writable /tmp for Chromium/SQLite scratch.
+ReadOnly=true
+Tmpfs=/tmp:rw,nosuid,nodev,size=256m
+ShmSize=512m
+# Hardening
+NoNewPrivileges=true
+DropCapability=ALL
+# Runtime configuration (override to RUSTSALE_SECRET_STORE=file to store encrypted secrets under /data/secrets).
+Environment=RUSTSALE_DATA_DIR=/data
+Environment=RUSTSALE_SECRET_STORE=env
+Environment=RUSTSALE_LOCAL_API_PORT=8787
+# 0600 secrets/config file on host (create with: install -m 0600 /dev/null ~/.config/rustsale-headless/env).
+EnvironmentFile=%h/.config/rustsale-headless/env
+# Native Podman health check hitting /healthz inside container loopback.
+HealthCmd=curl -fsS http://127.0.0.1:8787/healthz
+HealthInterval=15s
+HealthTimeout=5s
+HealthStartPeriod=15s
+HealthRetries=3
+HealthOnFailure=restart
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=90
+MemoryHigh=1536M
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

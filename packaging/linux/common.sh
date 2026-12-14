@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-3) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-4) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
@@ -80,6 +80,21 @@ stage_tree() {
   if [[ -f "$src/rustsale-engine" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rustsale-engine"
   fi
+  # RS-V4 #348 (Phase 3): pure-Rul CLI, daemon, and MCP binaries sit next to the GUI runner in /opt/rustsale-v4/
+  # without colliding with /opt/rustsale-v4/RustSale or /usr/bin/rustsale-v4 (find_runner()).
+  if [[ -f "$src/rustsale-cli" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-cli"
+    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale"
+    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale-cli"
+  fi
+  if [[ -f "$src/rustsale-daemon" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-daemon"
+    ln -s "$INSTALL_DIR/rustsale-daemon" "$root/usr/bin/rustsale-daemon"
+  fi
+  if [[ -f "$src/rustsale-mcp" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-mcp"
+    ln -s "$INSTALL_DIR/rustsale-mcp" "$root/usr/bin/rustsale-mcp"
+  fi
   install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -113,8 +128,10 @@ warn_needed() {
 shlibs_depends() {
   local runner="$1" work="$2" out extra=() f
   shift 2
-  # Further executables shipped in the package (the Rul worker links libsqlite3 dynamically); their libs join Depends.
-  for f in "$@"; do [[ -x "$f" ]] && extra+=("-e$f"); done
+  # Further executables shipped in the package (Rul worker/daemon/mcp/cli link libsqlite3 dynamically); their libs join Depends.
+  for f in "$@"; do
+    if [[ -f "$f" && -x "$f" ]]; then extra+=("-e$f"); fi
+  done
   mkdir -p "$work/shlibdeps/debian"
   printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$PKG_NAME" "$PKG_NAME" > "$work/shlibdeps/debian/control"
   out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" "${extra[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
@@ -228,4 +245,44 @@ export_supabase_env() {
 generate_build_config() {
   command -v bun >/dev/null 2>&1 || { echo "bun is needed to generate the build-time config (scripts/v4/build-config)" >&2; return 1; }
   bun "$REPO/scripts/v4/build-config/build-config.ts" --release --root "$REPO" "$@"
+}
+
+# RS-V4 #348 (Phase 3): stages rustsale-daemon, rustsale-mcp, and rustsale-cli into $1.
+# For each binary:
+#   1. If RUSTSALE_{DAEMON,MCP,CLI} env var is set, validates it is executable and installs it.
+#   2. Otherwise, if scripts/v4/build-rul-{daemon,mcp,cli}.sh exists and `rul` is available, compiles it
+#      outside the repo with RUL_TARGET=${RUL_TARGET:-x86_64} and installs it.
+#   3. Otherwise skips cleanly (keeps packaging green before all Phase 3 scripts land on v4/main).
+stage_p3_rul_binaries() {
+  local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var script_rel bin_name prebuilt script tmp_out built src_bin
+  mkdir -p "$dest"
+  for spec in \
+    "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+    "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+    IFS=':' read -r env_var script_rel bin_name <<< "$spec"
+    prebuilt="${!env_var:-}"
+    if [[ -n "$prebuilt" ]]; then
+      [[ -f "$prebuilt" && -x "$prebuilt" ]] || { echo "$env_var=$prebuilt is not an executable file" >&2; return 1; }
+      install -m 0755 "$prebuilt" "$dest/$bin_name"
+      continue
+    fi
+    script="$REPO/$script_rel"
+    if [[ -x "$script" ]]; then
+      command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run $script_rel; set RUL_BIN or $env_var)" >&2; return 1; }
+      tmp_out="$(mktemp -d)"
+      built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$script" "$tmp_out" | tail -n 1)"
+      if [[ -n "$built" && -f "$built" && -x "$built" ]]; then
+        src_bin="$built"
+      elif [[ -f "$tmp_out/$bin_name" && -x "$tmp_out/$bin_name" ]]; then
+        src_bin="$tmp_out/$bin_name"
+      else
+        rm -rf "$tmp_out"
+        echo "error: $script_rel did not produce executable $bin_name in $tmp_out" >&2
+        return 1
+      fi
+      install -m 0755 "$src_bin" "$dest/$bin_name"
+      rm -rf "$tmp_out"
+    fi
+  done
 }

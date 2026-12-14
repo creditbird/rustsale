@@ -1,0 +1,219 @@
+# RustSale v4 Phase 3 — Headless Server Container Image (RS-V4 #348)
+# Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
+# Bundles the 6 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
+#
+# Build (pass a staging directory containing the 6 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
+#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-4 <staged-bin-dir>
+# Or from repo root with a subdirectory:
+#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-4 .
+
+ARG BASE=debian:13-slim
+FROM ${BASE}
+
+ARG BIN_DIR=.
+ARG APP_VERSION=0.1.0-4
+
+LABEL org.opencontainers.image.title="RustSale v4 Headless Server" \
+      org.opencontainers.image.description="Headless RustSale v4 daemon, CLI, MCP server, Rul worker, engine, and Chromium scraper runtime (0 GTK4/WebKitGTK/X11)" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.source="https://github.com/creditbird/rustsale"
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install minimal headless runtime dependencies only:
+# - chromium: native Debian Chromium for cloak-runtime headless Google Maps scraping (no snap)
+# - libsqlite3-0: required by Rul binaries (rustsale-rul-worker, rustsale-daemon, etc.)
+# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rustsale-engine
+# - ca-certificates: TLS root certificates
+# - curl: lightweight HTTP probe for HEALTHCHECK (/healthz)
+# - socat: lightweight container-interface -> 127.0.0.1 loopback bridge for rootless Podman -p forwarding
+# - tini: PID 1 zombie reaper for Chromium and supervised daemon children
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      chromium \
+      libsqlite3-0 \
+      libssl3 \
+      ca-certificates \
+      curl \
+      socat \
+      tini; \
+    rm -rf /var/lib/apt/lists/*; \
+    # Build-time gate (RS-V4 #348): strictly ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor packages.
+    bad="$(dpkg-query -W -f='${Package}\n' | grep -iE '^(libgtk-4|gtk-4|libwebkit|webkit2?gtk|xserver-xorg|xvfb|xwayland|weston|sway|kwin|mutter|gnome-shell)' || true)"; \
+    if [ -n "$bad" ]; then \
+      echo "ERROR: forbidden GUI/display-server packages detected in headless image:" >&2; \
+      echo "$bad" >&2; \
+      exit 1; \
+    fi; \
+    if dpkg -l | grep -iE 'libgtk-4|webkitgtk'; then \
+      echo "ERROR: libgtk-4 or webkitgtk detected in dpkg -l" >&2; \
+      exit 1; \
+    fi
+
+# Prepare rootless UID/GID 1000 user and /data with strict 0700 permissions.
+RUN set -eu; \
+    if ! getent group 1000 >/dev/null 2>&1; then \
+      groupadd --gid 1000 rustsale; \
+    fi; \
+    if ! getent passwd 1000 >/dev/null 2>&1; then \
+      useradd --uid 1000 --gid 1000 --home-dir /home/rustsale --create-home --shell /usr/sbin/nologin rustsale; \
+    else \
+      mkdir -p /home/rustsale; \
+      chown 1000:1000 /home/rustsale; \
+    fi; \
+    chmod 0750 /home/rustsale; \
+    install -d -m 0755 /opt/rustsale-v4; \
+    install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool
+
+# Copy the 6 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
+COPY --chmod=0755 \
+  ${BIN_DIR}/rustsale-daemon \
+  ${BIN_DIR}/rustsale-mcp \
+  ${BIN_DIR}/rustsale-cli \
+  ${BIN_DIR}/rustsale-rul-worker \
+  ${BIN_DIR}/rustsale-engine \
+  ${BIN_DIR}/cloak-runtime \
+  /opt/rustsale-v4/
+
+# Expose canonical CLI/daemon/MCP/worker commands in /usr/bin without colliding with desktop runner names.
+RUN set -eu; \
+    ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale; \
+    ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale-cli; \
+    ln -sf /opt/rustsale-v4/rustsale-daemon     /usr/bin/rustsale-daemon; \
+    ln -sf /opt/rustsale-v4/rustsale-mcp        /usr/bin/rustsale-mcp; \
+    ln -sf /opt/rustsale-v4/rustsale-rul-worker /usr/bin/rustsale-rul-worker; \
+    # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
+    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-rul-worker rustsale-engine cloak-runtime; do \
+      path="/opt/rustsale-v4/$bin"; \
+      test -x "$path"; \
+      magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \
+      if [ "$magic" != "7f454c46" ]; then \
+        echo "ERROR: $path is not a valid ELF binary (magic=$magic)" >&2; \
+        exit 1; \
+      fi; \
+      ldd_out="$(ldd "$path" 2>&1 || true)"; \
+      if printf '%s\n' "$ldd_out" | grep -q 'not found'; then \
+        echo "ERROR: $path has unresolved shared library dependencies:" >&2; \
+        printf '%s\n' "$ldd_out" >&2; \
+        exit 1; \
+      fi; \
+      if printf '%s\n' "$ldd_out" | grep -iE 'libgtk-4|libwebkit|libX11'; then \
+        echo "ERROR: $path unexpectedly links GUI/X11 libraries:" >&2; \
+        printf '%s\n' "$ldd_out" >&2; \
+        exit 1; \
+      fi; \
+    done
+
+# Self-contained rootless entrypoint: enforces umask 0077 & /data 0700 and forwards env/CLI flags to rustsale-daemon.
+RUN cat <<'EOF' > /opt/rustsale-v4/entrypoint.sh && chmod 0755 /opt/rustsale-v4/entrypoint.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+# New DB, secret, client registry, and audit files default to 0600 (directories 0700).
+umask 0077
+
+DATA_DIR="${RUSTSALE_DATA_DIR:-/data}"
+SECRET_STORE="${RUSTSALE_SECRET_STORE:-env}"
+PORT="${RUSTSALE_LOCAL_API_PORT:-8787}"
+WORKER_BIN="${RUSTSALE_WORKER_BIN:-/opt/rustsale-v4/rustsale-rul-worker}"
+ENGINE_BIN="${RUSTSALE_ENGINE_BIN:-/opt/rustsale-v4/rustsale-engine}"
+
+# Allow passing an explicit command (e.g. `rustsale ...`, `rustsale-mcp --stdio`, `bash`, `chromium --version`).
+if [[ "$#" -gt 0 && "$1" != -* ]]; then
+  exec "$@"
+fi
+
+# Parse explicit daemon flag overrides from CMD args so we never emit duplicate flags.
+has_data_dir=0
+has_secret_store=0
+has_secrets_dir=0
+has_port=0
+has_worker_bin=0
+has_engine_bin=0
+prev=""
+for arg in "$@"; do
+  if [[ "$prev" == "--data-dir" ]]; then
+    DATA_DIR="$arg"
+    prev=""
+    continue
+  fi
+  if [[ "$prev" == "--port" ]]; then
+    PORT="$arg"
+    prev=""
+    continue
+  fi
+  case "$arg" in
+    --data-dir)                      has_data_dir=1; prev="--data-dir" ;;
+    --data-dir=*)                    has_data_dir=1; DATA_DIR="${arg#--data-dir=}" ;;
+    --secret-store|--secret-store=*) has_secret_store=1 ;;
+    --secrets-dir|--secrets-dir=*)   has_secrets_dir=1 ;;
+    --port)                          has_port=1; prev="--port" ;;
+    --port=*)                        has_port=1; PORT="${arg#--port=}" ;;
+    --worker-bin|--worker-bin=*)     has_worker_bin=1 ;;
+    --engine-bin|--engine-bin=*)     has_engine_bin=1 ;;
+    *)                               prev="" ;;
+  esac
+done
+
+# Enforce strict 0700 permissions on DATA_DIR and 0600 on sensitive state files when writable.
+mkdir -p "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool"
+chmod 0700 "$DATA_DIR" "$DATA_DIR/allowed-images" "$DATA_DIR/attachment-spool" 2>/dev/null || true
+for f in "$DATA_DIR/rustsale.db" "$DATA_DIR/local-api-clients.json" "$DATA_DIR/audit.jsonl"; do
+  if [[ -f "$f" ]]; then
+    chmod 0600 "$f" 2>/dev/null || true
+  fi
+done
+if [[ -d "$DATA_DIR/secrets" ]]; then
+  chmod 0700 "$DATA_DIR/secrets" 2>/dev/null || true
+fi
+
+daemon_args=()
+if [[ "$has_data_dir" -eq 0 ]]; then daemon_args+=(--data-dir "$DATA_DIR"); fi
+if [[ "$has_secret_store" -eq 0 ]]; then daemon_args+=(--secret-store "$SECRET_STORE"); fi
+if [[ "$has_secrets_dir" -eq 0 && -n "${RUSTSALE_SECRETS_DIR:-}" ]]; then
+  daemon_args+=(--secrets-dir "$RUSTSALE_SECRETS_DIR")
+fi
+if [[ "$has_port" -eq 0 ]]; then daemon_args+=(--port "$PORT"); fi
+if [[ "$has_worker_bin" -eq 0 ]]; then daemon_args+=(--worker-bin "$WORKER_BIN"); fi
+if [[ "$has_engine_bin" -eq 0 ]]; then daemon_args+=(--engine-bin "$ENGINE_BIN"); fi
+
+# Rootless Podman (`pasta`/`slirp4netns`) delivers `-p 127.0.0.1:<host>:<port>` traffic to the
+# container's non-loopback IPv4 interface, while `rustsale-daemon` binds strictly to `127.0.0.1:<port>`.
+# Bridge each non-loopback container IPv4 -> 127.0.0.1:<port> so host loopback publishing works
+# out of the box without changing the daemon's loopback-only security posture (host still binds 127.0.0.1 only).
+if [[ "${RUSTSALE_CONTAINER_BIND_BRIDGE:-1}" != "0" && "$PORT" != "0" ]] && command -v socat >/dev/null 2>&1; then
+  for ip in $(hostname -I 2>/dev/null || true); do
+    if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$ip" != 127.* ]]; then
+      socat "TCP-LISTEN:${PORT},bind=${ip},reuseaddr,fork" "TCP:127.0.0.1:${PORT}" >/dev/null 2>&1 &
+    fi
+  done
+fi
+
+exec /opt/rustsale-v4/rustsale-daemon "${daemon_args[@]}" "$@"
+EOF
+
+ENV CHROME_BIN=/usr/bin/chromium \
+    CHROMIUM_FLAGS="--headless --no-sandbox --disable-dev-shm-usage --disable-gpu --ozone-platform=headless" \
+    RUSTSALE_DATA_DIR=/data \
+    RUSTSALE_SECRET_STORE=env \
+    RUSTSALE_LOCAL_API_PORT=8787 \
+    RUSTSALE_WORKER_BIN=/opt/rustsale-v4/rustsale-rul-worker \
+    RUSTSALE_ENGINE_BIN=/opt/rustsale-v4/rustsale-engine \
+    RUSTSALE_SIDECAR_PATH=/opt/rustsale-v4/cloak-runtime \
+    HOME=/home/rustsale \
+    XDG_DATA_HOME=/data \
+    XDG_CONFIG_HOME=/data/.config \
+    XDG_CACHE_HOME=/data/.cache \
+    XDG_STATE_HOME=/data/.state
+
+USER 1000:1000
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 8787
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["/bin/sh", "-ec", "curl -fsS \"http://127.0.0.1:${RUSTSALE_LOCAL_API_PORT:-8787}/healthz\" >/dev/null"]
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/opt/rustsale-v4/entrypoint.sh"]
+CMD []

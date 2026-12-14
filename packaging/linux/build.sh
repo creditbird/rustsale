@@ -39,10 +39,12 @@ APP_DIR="$(find "$NSH_OUT" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 # The sidecar goes next to the runner, where default_sidecar_path() looks (issue #111); stage_tree refuses a tree without it.
 "$HERE/build-sidecar.sh" "$APP_DIR"
 
-# Stage the Rul worker (#188) and engine sidecar (#182) next to the runner, matching build-deb-container.sh / build-arch-container.sh.
+# Stage the Rul worker (#188), Phase 3 Rul binaries (#348), and engine sidecar (#182) next to the runner,
+# matching build-deb-container.sh / build-arch-container.sh.
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   install -m 0755 "$RUSTSALE_WORKER" "$APP_DIR/rustsale-rul-worker"
 fi
+stage_p3_rul_binaries "$APP_DIR"
 if [[ -n "${RUSTSALE_ENGINE:-}" ]]; then
   install -m 0755 "$RUSTSALE_ENGINE" "$APP_DIR/rustsale-engine"
 elif [[ -x "$REPO/scripts/v4/package-engine.sh" ]]; then
