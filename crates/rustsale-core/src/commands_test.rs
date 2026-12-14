@@ -878,23 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn test_require_zalo_uid_rejects_missing_identity_and_normalizes_valid_uid() {
-        let missing_error = commands::require_zalo_uid(None).unwrap_err();
-        assert!(missing_error.contains("account UID could not be determined"));
-
-        let blank_error = commands::require_zalo_uid(Some("   ".to_string())).unwrap_err();
-        assert_eq!(blank_error, missing_error);
-
-        assert!(commands::require_zalo_uid(Some("0".to_string())).is_err());
-        assert!(commands::require_zalo_uid(Some("-1".to_string())).is_err());
-        assert!(commands::require_zalo_uid(Some("null".to_string())).is_err());
-        assert!(commands::require_zalo_uid(Some("undefined".to_string())).is_err());
-
-        assert_eq!(
-            commands::require_zalo_uid(Some(" 1503088233761505331 ".to_string())).unwrap(),
-            "1503088233761505331"
-        );
-
+    fn test_sanitize_valid_zalo_uid_normalizes_and_rejects_placeholders() {
         assert_eq!(commands::sanitize_valid_zalo_uid(None), None);
         assert_eq!(commands::sanitize_valid_zalo_uid(Some("   ")), None);
         assert_eq!(commands::sanitize_valid_zalo_uid(Some("0")), None);
@@ -904,81 +888,6 @@ mod tests {
         assert_eq!(
             commands::sanitize_valid_zalo_uid(Some(" 9876543210 ")),
             Some("9876543210".to_string())
-        );
-    }
-
-    #[test]
-    fn test_zalo_qr_persistence_rollback_restores_existing_session_or_removes_new_one() {
-        let conn = db::init_db(":memory:").unwrap();
-        conn.execute(
-            "INSERT INTO channel_accounts
-             (id, channel, provider_account_key, self_external_id, display_name, connection_status, capabilities_json, created_at, updated_at)
-             VALUES (55, 'zalo', 'uid-55', 'uid-55', 'Old Account', 'connected', '{}', '2026-08-09T00:00:00Z', '2026-08-09T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO zalo_sessions
-             (imei, user_agent, cookies_json, language, display_name, avatar, auth_status, auth_checked_at, auth_error, zalo_uid, channel_account_id)
-             VALUES ('imei-existing', 'old-agent', '[{\"old\":true}]', 'vi', 'Old Account', 'old.png', 'valid', '2026-08-09T00:00:00Z', NULL, 'uid-55', 55)",
-            [],
-        )
-        .unwrap();
-
-        let existing_snapshot =
-            commands::capture_zalo_session_snapshot(&conn, "imei-existing").unwrap();
-        db::save_zalo_session(
-            &conn,
-            "imei-existing",
-            "new-agent",
-            "[{\"new\":true}]",
-            "vi",
-        )
-        .unwrap();
-        db::update_zalo_session_profile(&conn, "imei-existing", Some("New Account"), None).unwrap();
-        commands::rollback_zalo_session_persistence(&conn, "imei-existing", existing_snapshot)
-            .unwrap();
-
-        let restored: (String, String, Option<String>, Option<String>, Option<String>, Option<i64>) =
-            conn.query_row(
-                "SELECT user_agent, cookies_json, display_name, avatar, zalo_uid, channel_account_id
-                 FROM zalo_sessions WHERE imei = 'imei-existing'",
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            restored,
-            (
-                "old-agent".to_string(),
-                "[{\"old\":true}]".to_string(),
-                Some("Old Account".to_string()),
-                Some("old.png".to_string()),
-                Some("uid-55".to_string()),
-                Some(55),
-            )
-        );
-
-        let new_snapshot = commands::capture_zalo_session_snapshot(&conn, "imei-new").unwrap();
-        db::save_zalo_session(&conn, "imei-new", "new-agent", "[]", "vi").unwrap();
-        commands::rollback_zalo_session_persistence(&conn, "imei-new", new_snapshot).unwrap();
-        assert_eq!(
-            conn.query_row(
-                "SELECT COUNT(*) FROM zalo_sessions WHERE imei = 'imei-new'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-            0
         );
     }
 

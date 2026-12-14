@@ -105,15 +105,6 @@ pub struct ReactionMutationRepository {
     db_path: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PartialReactionFailure<'a> {
-    pub occurred_at: &'a str,
-    pub successful_count: u32,
-    pub code: &'a str,
-    pub message: &'a str,
-    pub unknown: bool,
-}
-
 impl ReactionMutationRepository {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         Self {
@@ -373,84 +364,6 @@ impl ReactionMutationRepository {
         let read_conn = open_db_connection(self.db_path_str())?;
         let groups = load_message_reaction_groups(&read_conn, message_id)?;
         Ok(groups)
-    }
-
-    pub(crate) fn fail_after_partial_success(
-        &self,
-        client_id: &str,
-        self_external_id: &str,
-        failure: PartialReactionFailure<'_>,
-    ) -> ConversationResult<Vec<ConversationReactionGroup>> {
-        let PartialReactionFailure {
-            occurred_at,
-            successful_count,
-            code,
-            message,
-            unknown,
-        } = failure;
-        let mut conn = open_db_connection(self.db_path_str())?;
-        let tx = conn.transaction()?;
-        let row: Option<(i64, String, bool, u32, String)> = tx
-            .query_row(
-                "SELECT message_id, reaction_code, active, COALESCE(count, 1), status
-                 FROM reaction_mutations WHERE client_mutation_id = ?1",
-                params![client_id],
-                |row| {
-                    let active: i32 = row.get(2)?;
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        active != 0,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let (message_id, reaction_code, active, requested_count, status) =
-            row.ok_or_else(|| {
-                ConversationError::new(
-                    ConversationErrorCode::InvalidRequest,
-                    format!("Mutation client_id '{}' not found", client_id),
-                )
-            })?;
-
-        if !active || successful_count == 0 || successful_count > requested_count {
-            return Err(ConversationError::new(
-                ConversationErrorCode::InvalidRequest,
-                format!(
-                    "Invalid partial reaction count for client_mutation_id '{}'",
-                    client_id
-                ),
-            ));
-        }
-
-        if status == "running" {
-            apply_reaction_increment(
-                &tx,
-                message_id,
-                self_external_id,
-                &reaction_code,
-                successful_count,
-                occurred_at,
-            )?;
-        }
-
-        let new_status = if unknown {
-            "delivery_unknown"
-        } else {
-            "failed"
-        };
-        tx.execute(
-            "UPDATE reaction_mutations
-             SET status = ?1, error_code = ?2, error_message = ?3, updated_at = ?4
-             WHERE client_mutation_id = ?5",
-            params![new_status, code, message, utc_now(), client_id],
-        )?;
-        tx.commit()?;
-
-        let read_conn = open_db_connection(self.db_path_str())?;
-        Ok(load_message_reaction_groups(&read_conn, message_id)?)
     }
 
     pub fn fail(
