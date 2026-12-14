@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# RS-V4 #370 (Epic #366): builds `rustsale-zalo-worker`, the standalone pure-Rul Zalo worker.
-# Needs only the `rul` CLI and Rul stdlib (io.rls, json_tape.rls, tls.rls) — zero Rust, zero Cargo,
-# zero GTK4/WebKit/X11. Links only libc.so.6, libsqlite3.so.0, libssl.so.3, libcrypto.so.3, libz.so.1.
+# RS-V4 #370 (Epic #366): builds `rustsale-zalo-worker`, the 100% pure-Rul Zalo worker (0 stubs, 0 Rust).
+# Needs only the `rul` CLI and Rul stdlib (base64, json_tape, tls, http_client, ws_frame, sqlite_stmt).
+# Zero GTK4/WebKit/X11; links only libc.so.6, libsqlite3.so.0, libssl.so.3, libcrypto.so.3, libz.so.1.
 # Output stays outside the repo.
 #
 #   scripts/v4/build-rul-zalo-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/zalo-worker)
@@ -11,15 +11,33 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/zalo-worker}"
 rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
-stdlib="${RUL_STDLIB_DIR:-/home/arch/Project/rul/stdlib}"
+stdlib="${RUL_STDLIB_DIR:-}"
+if [ -z "$stdlib" ]; then
+  for cand in "$HOME/Project/rul/stdlib" "$root/../rul/stdlib" "$root/../../rul/stdlib" "/usr/local/share/rul/stdlib"; do
+    if [ -d "$cand" ]; then
+      stdlib="$cand"
+      break
+    fi
+  done
+fi
 target="${RUL_TARGET:-}"
 
 case "$out" in
   "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
 esac
 [ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
-for mod in io.rls json_tape.rls tls.rls; do
-  [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
+[ -n "$stdlib" ] && [ -d "$stdlib" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
+
+stdlib_mods=(
+  "$stdlib/base64.rls"
+  "$stdlib/json_tape.rls"
+  "$stdlib/tls.rls"
+  "$stdlib/http_client.rls"
+  "$stdlib/ws_frame.rls"
+  "$stdlib/sqlite_stmt.rls"
+)
+for mod in "${stdlib_mods[@]}"; do
+  [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
 exe=rustsale-zalo-worker
@@ -29,32 +47,32 @@ target_args=()
 
 mkdir -p "$out"
 
-# Discover and verify each pure-Rul module in rul-core/zalo/ independently before linking.
 zalo_dir="$root/rul-core/zalo"
-[ -f "$zalo_dir/zalo_worker_main.rls" ] || { echo "missing $zalo_dir/zalo_worker_main.rls" >&2; exit 2; }
-
-zalo_mods=()
-for f in "$zalo_dir"/*.rls; do
-  [ -f "$f" ] || continue
-  [ "$(basename "$f")" = "zalo_worker_main.rls" ] && continue
-  zalo_mods+=("$f")
-done
-zalo_mods+=("$zalo_dir/zalo_worker_main.rls")
+zalo_mods=(
+  "$zalo_dir/vendor/zca_crypto.rls"
+  "$zalo_dir/vendor/zca_context.rls"
+  "$zalo_dir/vendor/zca_http.rls"
+  "$zalo_dir/vendor/zca_auth.rls"
+  "$zalo_dir/vendor/zca_ws.rls"
+  "$zalo_dir/vendor/zca_apis.rls"
+  "$zalo_dir/zalo_db_vault.rls"
+  "$zalo_dir/zalo_domain_ops.rls"
+  "$zalo_dir/zalo_worker_main.rls"
+)
 
 for m in "${zalo_mods[@]}"; do
+  [ -f "$m" ] || { echo "missing Zalo pure-Rul module: $m" >&2; exit 2; }
   "$rul_bin" check --module "$m" >&2
 done
 
-# Link stdlib + Zalo worker modules and compile to a standalone native binary.
-"$rul_bin" link \
-  "$stdlib/io.rls" \
-  "$stdlib/json_tape.rls" \
-  "$stdlib/tls.rls" \
+# Link stdlib + vendored zca-rl + Zalo DB/domain/supervisor modules -> AOT native ELF64 binary.
+"$rul_bin" link -O \
+  "${stdlib_mods[@]}" \
   "${zalo_mods[@]}" \
   --entry zalo_worker::main \
-  -o "$out/rustsale-zalo-worker.rul" >&2
+  -o "$out/rustsale-zalo-worker.rlb" >&2
 
-"$rul_bin" build "$out/rustsale-zalo-worker.rul" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-zalo-worker.rul"
+"$rul_bin" build -O "$out/rustsale-zalo-worker.rlb" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rustsale-zalo-worker.rlb"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

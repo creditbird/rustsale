@@ -90,10 +90,11 @@ import func zdb::delete_session_by_imei 32
 import func zdb::ingest_ws_event 33
 import func zdb::update_auth_status 34
 import func zdb::set_conn_status 35
-import func zdom::init 36
-import func zdom::dispatch_op 37
+import func zcaapi::init 36
+import func zdom::init 37
+import func zdom::dispatch_op 38
 
-export func zalo_worker::main 65
+export func zalo_worker::main 66
 
 ffi 0 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -154,8 +155,8 @@ proof auto rule=region_decl target=39 lo=0 hi=65536 witness=u8:plain
 proof auto rule=region_decl target=40 lo=0 hi=262144 witness=u8:plain
 proof auto rule=region_decl target=41 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=42 lo=0 hi=128 witness=i64:plain
-proof auto rule=region_decl target=43 lo=0 hi=1048576 witness=u8:plain
-proof auto rule=region_decl target=44 lo=0 hi=4194304 witness=u8:plain
+proof auto rule=region_decl target=43 lo=0 hi=8388608 witness=u8:plain
+proof auto rule=region_decl target=44 lo=0 hi=8388608 witness=u8:plain
 proof auto rule=region_decl target=45 lo=0 hi=64 witness=i64:plain
 proof auto rule=region_decl target=46 lo=0 hi=2097152 witness=u8:plain
 proof auto rule=region_decl target=47 lo=0 hi=4194304 witness=u8:plain
@@ -197,35 +198,36 @@ proof auto rule=func_sig target=zdb::delete_session_by_imei lo=1 hi=i64 witness=
 proof auto rule=func_sig target=zdb::ingest_ws_event lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::update_auth_status lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::set_conn_status lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=zcaapi::init lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=38 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=39 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=40 lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=39 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=40 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=41 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=42 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=43 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=44 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=45 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=46 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=44 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=45 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=46 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=47 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=48 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=49 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof auto rule=func_sig target=50 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=51 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof auto rule=func_sig target=52 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=53 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=54 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=55 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=50 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=51 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=52 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=53 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=54 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=55 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=56 lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=57 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=58 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=57 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=58 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=59 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=60 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=61 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=62 lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=63 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=64 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=63 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=64 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=65 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zalo_worker::main lo=0 hi=0 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
@@ -264,44 +266,45 @@ func_region_effect func=zdb::delete_session_by_imei slots=19..=22,39,40 pre=owne
 func_region_effect func=zdb::ingest_ws_event slots=2..=5,19..=22,27,28,39..=42 pre=owned post=owned
 func_region_effect func=zdb::update_auth_status slots=19..=22,39,40 pre=owned post=owned
 func_region_effect func=zdb::set_conn_status slots=19..=22,39,40 pre=owned post=owned
-func_region_effect func=zdom::init slots=36..=38,43..=45 pre=owned post=owned
+func_region_effect func=zcaapi::init slots=36..=38 pre=owned post=owned
+func_region_effect func=zdom::init slots=43..=45 pre=owned post=owned
 func_region_effect func=zdom::dispatch_op slots=2..=14,19..=31,36..=45 pre=owned post=owned
-func_region_effect func=38 slots=none pre=owned post=owned
 func_region_effect func=39 slots=none pre=owned post=owned
-func_region_effect func=40 slots=48 pre=owned post=owned
-func_region_effect func=41 slots=47 pre=owned post=owned
+func_region_effect func=40 slots=none pre=owned post=owned
+func_region_effect func=41 slots=48 pre=owned post=owned
 func_region_effect func=42 slots=47 pre=owned post=owned
 func_region_effect func=43 slots=47 pre=owned post=owned
 func_region_effect func=44 slots=47 pre=owned post=owned
-func_region_effect func=45 slots=46,47 pre=owned post=owned
+func_region_effect func=45 slots=47 pre=owned post=owned
 func_region_effect func=46 slots=46,47 pre=owned post=owned
-func_region_effect func=47 slots=39,47 pre=owned post=owned
-func_region_effect func=48 slots=46 pre=owned post=owned
+func_region_effect func=47 slots=46,47 pre=owned post=owned
+func_region_effect func=48 slots=39,47 pre=owned post=owned
 func_region_effect func=49 slots=46 pre=owned post=owned
-func_region_effect func=50 slots=2,3,5 pre=owned post=owned
-func_region_effect func=51 slots=2,3,5,46 pre=owned post=owned
-func_region_effect func=52 slots=46,47,48 pre=owned post=owned
+func_region_effect func=50 slots=46 pre=owned post=owned
+func_region_effect func=51 slots=2,3,5 pre=owned post=owned
+func_region_effect func=52 slots=2,3,5,46 pre=owned post=owned
 func_region_effect func=53 slots=46,47,48 pre=owned post=owned
-func_region_effect func=54 slots=46,48 pre=owned post=owned
-func_region_effect func=55 slots=27,28,46,48 pre=owned post=owned
-func_region_effect func=56 slots=46,48 pre=owned post=owned
-func_region_effect func=57 slots=0,1,32,46,47,48 pre=owned post=owned
-func_region_effect func=58 slots=46,48 pre=owned post=owned
-func_region_effect func=59 slots=0..=35,39..=42,46..=48 pre=owned post=owned
-func_region_effect func=60 slots=2..=14,19..=33,39..=42,46..=48 pre=owned post=owned
-func_region_effect func=61 slots=0..=35,39..=42,46..=48 pre=owned post=owned
-func_region_effect func=62 slots=6..=8,16..=22,25..=28,34,35,39,40,46..=48 pre=owned post=owned
-func_region_effect func=63 slots=0..=48 pre=owned post=owned
-func_region_effect func=64 slots=0..=35,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=54 slots=46,47,48 pre=owned post=owned
+func_region_effect func=55 slots=46,48 pre=owned post=owned
+func_region_effect func=56 slots=27,28,46,48 pre=owned post=owned
+func_region_effect func=57 slots=46,48 pre=owned post=owned
+func_region_effect func=58 slots=0,1,32,46,47,48 pre=owned post=owned
+func_region_effect func=59 slots=46,48 pre=owned post=owned
+func_region_effect func=60 slots=0..=35,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=61 slots=2..=14,19..=33,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=62 slots=0..=35,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=63 slots=6..=8,16..=22,25..=28,34,35,39,40,46..=48 pre=owned post=owned
+func_region_effect func=64 slots=0..=48 pre=owned post=owned
+func_region_effect func=65 slots=0..=35,39..=42,46..=48 pre=owned post=owned
 func_region_effect func=zalo_worker::main slots=0..=48 pre=owned post=owned
 
-Func 38
+Func 39
 local %v = 0
 $s38_a = Shl %v 32
 $s38_b = ShrS $s38_a 32
 End $s38_b
 
-Func 39
+Func 40
 local %off = 0
 local %len = 1
 $p39_h = Shl %off 32
@@ -309,7 +312,7 @@ $p39_l = BitAnd %len 4294967295
 $p39_r = BitOr $p39_h $p39_l
 End $p39_r
 
-Func 40
+Func 41
 $t40_clk = ConstI64 1
 $t40_ptr = FfiBuf 48 ptr_mut 20 2
 _ = FfiCall 9 $t40_clk $t40_ptr none
@@ -320,7 +323,7 @@ $t40_ms = Div $t40_ns 1000000
 $t40_tot = Add $t40_s1000 $t40_ms
 End $t40_tot
 
-Func 41
+Func 42
 local %off = 0
 local %len = 1
 local %sent = 2
@@ -345,7 +348,7 @@ Block
 End
 End %sent
 
-Func 42
+Func 43
 local %soff = 0
 local %slen = 1
 local %i = 2
@@ -362,10 +365,10 @@ Block
     Br 0
   End
 End
-$w42_r = Call 41(0, %slen)
+$w42_r = Call 42(0, %slen)
 End $w42_r
 
-Func 43
+Func 44
 local %soff = 0
 local %slen = 1
 local %doff = 2
@@ -387,7 +390,7 @@ End
 $e43_end = Add %doff %slen
 End $e43_end
 
-Func 44
+Func 45
 local %val = 0
 local %doff = 1
 local %pos = 2
@@ -446,7 +449,7 @@ Block
 End
 End %pos
 
-Func 45
+Func 46
 local %soff = 0
 local %slen = 1
 local %doff = 2
@@ -468,7 +471,7 @@ End
 $c45_end = Add %doff %slen
 End $c45_end
 
-Func 46
+Func 47
 local %soff = 0
 local %slen = 1
 local %doff = 2
@@ -479,7 +482,7 @@ $c46_emp = CmpLt %slen 1
 $c46_ne = CmpEq %ne 1
 $c46_b = MaskAnd $c46_emp $c46_ne
 If $c46_b
-  $c46_n = Call 43(1068, 4, %doff)
+  $c46_n = Call 44(1068, 4, %doff)
   Return $c46_n
 End
 %p = %doff
@@ -526,7 +529,7 @@ RegionStore u8x1 47 %p $c46_q2
 %p = Add %p 1
 End %p
 
-Func 47
+Func 48
 local %soff = 0
 local %slen = 1
 local %doff = 2
@@ -537,7 +540,7 @@ $c47_emp = CmpLt %slen 1
 $c47_ne = CmpEq %ne 1
 $c47_b = MaskAnd $c47_emp $c47_ne
 If $c47_b
-  $c47_n = Call 43(1068, 4, %doff)
+  $c47_n = Call 44(1068, 4, %doff)
   Return $c47_n
 End
 %p = %doff
@@ -584,7 +587,7 @@ RegionStore u8x1 47 %p $c47_q2
 %p = Add %p 1
 End %p
 
-Func 48
+Func 49
 local %off = 0
 local %len = 1
 local %soff = 2
@@ -618,7 +621,7 @@ Block
 End
 End 1
 
-Func 49
+Func 50
 local %off = 0
 local %len = 1
 local %soff = 2
@@ -651,7 +654,7 @@ Block
 End
 End 1
 
-Func 50
+Func 51
 local %obj = 0
 local %soff = 1
 local %slen = 2
@@ -676,14 +679,14 @@ End
 $j50_r = Call json::obj_find_key(%obj, 0, %slen)
 End $j50_r
 
-Func 51
+Func 52
 local %obj = 0
 local %soff = 1
 local %slen = 2
 local %doff = 3
 local %len = 4
 local %i = 5
-$j51_nd = Call 50(%obj, %soff, %slen)
+$j51_nd = Call 51(%obj, %soff, %slen)
 $j51_nf = CmpLt $j51_nd 0
 If $j51_nf
   Return -1
@@ -720,85 +723,85 @@ Block
 End
 End %len
 
-Func 52
+Func 53
 local %soff = 0
 local %slen = 1
 local %p = 2
-%p = Call 43(1062, 6, 0)
+%p = Call 44(1062, 6, 0)
 $s52_idl = RegionLoad i64x1 48 5
 $s52_hid = CmpGt $s52_idl 0
 If $s52_hid
-  %p = Call 45(1069056, $s52_idl, %p)
+  %p = Call 46(1069056, $s52_idl, %p)
 Else
 # _consumed_else
-  %p = Call 43(1068, 4, %p)
+  %p = Call 44(1068, 4, %p)
 End
-%p = Call 43(%soff, %slen, %p)
-_ = Call 41(0, %p)
+%p = Call 44(%soff, %slen, %p)
+_ = Call 42(0, %p)
 End 0
 
-Func 53
+Func 54
 local %code = 0
 local %msoff = 1
 local %mslen = 2
 local %p = 3
-%p = Call 43(1062, 6, 0)
+%p = Call 44(1062, 6, 0)
 $s53_idl = RegionLoad i64x1 48 5
 $s53_hid = CmpGt $s53_idl 0
 If $s53_hid
-  %p = Call 45(1069056, $s53_idl, %p)
+  %p = Call 46(1069056, $s53_idl, %p)
 Else
 # _consumed_else
-  %p = Call 43(1068, 4, %p)
+  %p = Call 44(1068, 4, %p)
 End
-%p = Call 43(1178, 15, %p)
-%p = Call 44(%code, %p)
-%p = Call 43(1193, 12, %p)
-%p = Call 43(%msoff, %mslen, %p)
-%p = Call 43(1205, 4, %p)
-_ = Call 41(0, %p)
+%p = Call 44(1178, 15, %p)
+%p = Call 45(%code, %p)
+%p = Call 44(1193, 12, %p)
+%p = Call 44(%msoff, %mslen, %p)
+%p = Call 44(1205, 4, %p)
+_ = Call 42(0, %p)
 End 0
 
-Func 54
+Func 55
 local %ulen = 0
-$l54_0 = Call 49(1056768, %ulen, 370, 17)
+$l54_0 = Call 50(1056768, %ulen, 370, 17)
 $l54_t0 = CmpEq $l54_0 1
 If $l54_t0
   Return 1
 End
-$l54_1 = Call 49(1056768, %ulen, 387, 18)
+$l54_1 = Call 50(1056768, %ulen, 387, 18)
 $l54_t1 = CmpEq $l54_1 1
 If $l54_t1
   Return 1
 End
-$l54_2 = Call 49(1056768, %ulen, 405, 17)
+$l54_2 = Call 50(1056768, %ulen, 405, 17)
 $l54_t2 = CmpEq $l54_2 1
 If $l54_t2
   Return 1
 End
-$l54_3 = Call 49(1056768, %ulen, 422, 18)
+$l54_3 = Call 50(1056768, %ulen, 422, 18)
 $l54_t3 = CmpEq $l54_3 1
 If $l54_t3
   Return 1
 End
-$l54_4 = Call 49(1056768, %ulen, 440, 13)
+$l54_4 = Call 50(1056768, %ulen, 440, 13)
 $l54_t4 = CmpEq $l54_4 1
 If $l54_t4
   Return 1
 End
-$l54_5 = Call 49(1056768, %ulen, 453, 14)
+$l54_5 = Call 50(1056768, %ulen, 453, 14)
 $l54_t5 = CmpEq $l54_5 1
 If $l54_t5
   Return 1
 End
 End 0
 
-Func 55
+Func 56
 local %i = 0
 $a55_ul = RegionLoad i64x1 48 3
 $a55_has = CmpGt $a55_ul 0
 If $a55_has
-  $a55_lb = Call 54($a55_ul)
+  $a55_lb = Call 55($a55_ul)
   $a55_islb = CmpEq $a55_lb 1
   If $a55_islb
     %i = 0
@@ -825,7 +828,7 @@ RegionStore i64x1 28 6 0
 RegionStore i64x1 48 15 0
 End 0
 
-Func 56
+Func 57
 $u56_pl = RegionLoad i64x1 48 4
 $u56_has = CmpGt $u56_pl 0
 If $u56_has
@@ -841,7 +844,7 @@ If $u56_has
 End
 End 0
 
-Func 57
+Func 58
 local %b64len = 0
 local %dst = 1
 local %i = 2
@@ -998,7 +1001,7 @@ $q57_dfl = ConstI64 196608
 $q57_dm0 = ConstI64 0
 $q57_dfdr = FfiCall 4 $q57_dirbuf $q57_dfl $q57_dm0
 RegionEndLease u8x1 46
-$q57_dfd = Call 38($q57_dfdr)
+$q57_dfd = Call 39($q57_dfdr)
 $q57_dbad = CmpLt $q57_dfd 0
 If $q57_dbad
   Return 0
@@ -1011,14 +1014,14 @@ $q57_seq0 = RegionLoad i64x1 48 13
 $q57_seq = Add $q57_seq0 1
 RegionStore i64x1 48 13 $q57_seq
 %fp = 2097152
-%fp = Call 45(1081344, %sp, %fp)
-%fp = Call 43(488, 9, %fp)
-%fp = Call 44($q57_pid, %fp)
+%fp = Call 46(1081344, %sp, %fp)
+%fp = Call 44(488, 9, %fp)
+%fp = Call 45($q57_pid, %fp)
 $q57_dash = Cast u8x1 45
 RegionStore u8x1 47 %fp $q57_dash
 %fp = Add %fp 1
-%fp = Call 44($q57_seq, %fp)
-%fp = Call 43(497, 4, %fp)
+%fp = Call 45($q57_seq, %fp)
+%fp = Call 44(497, 4, %fp)
 %plen = Sub %fp 2097152
 %fi = 0
 Block
@@ -1043,7 +1046,7 @@ $q57_ffl = ConstI64 131265
 $q57_m600 = ConstI64 384
 $q57_ffdr = FfiCall 4 $q57_fbuf $q57_ffl $q57_m600
 RegionEndLease u8x1 46
-$q57_ffd = Call 38($q57_ffdr)
+$q57_ffd = Call 39($q57_ffdr)
 $q57_fbad = CmpLt $q57_ffd 0
 If $q57_fbad
   Return 0
@@ -1071,71 +1074,71 @@ _ = FfiCall 6 $q57_ffd none none
 RegionStore i64x1 48 4 %plen
 End %plen
 
-Func 58
+Func 59
 $d58_len = RegionLoad i64x1 48 6
-$d58_m0 = Call 48(1073152, $d58_len, 658, 31)
+$d58_m0 = Call 49(1073152, $d58_len, 658, 31)
 $d58_t0 = CmpEq $d58_m0 1
 If $d58_t0
   Return 1
 End
-$d58_m1 = Call 48(1073152, $d58_len, 689, 29)
+$d58_m1 = Call 49(1073152, $d58_len, 689, 29)
 $d58_t1 = CmpEq $d58_m1 1
 If $d58_t1
   Return 1
 End
-$d58_m2 = Call 48(1073152, $d58_len, 718, 31)
+$d58_m2 = Call 49(1073152, $d58_len, 718, 31)
 $d58_t2 = CmpEq $d58_m2 1
 If $d58_t2
   Return 1
 End
-$d58_m3 = Call 48(1073152, $d58_len, 749, 34)
+$d58_m3 = Call 49(1073152, $d58_len, 749, 34)
 $d58_t3 = CmpEq $d58_m3 1
 If $d58_t3
   Return 1
 End
-$d58_m4 = Call 48(1073152, $d58_len, 783, 27)
+$d58_m4 = Call 49(1073152, $d58_len, 783, 27)
 $d58_t4 = CmpEq $d58_m4 1
 If $d58_t4
   Return 1
 End
-$d58_m5 = Call 48(1073152, $d58_len, 810, 34)
+$d58_m5 = Call 49(1073152, $d58_len, 810, 34)
 $d58_t5 = CmpEq $d58_m5 1
 If $d58_t5
   Return 1
 End
-$d58_m6 = Call 48(1073152, $d58_len, 844, 33)
+$d58_m6 = Call 49(1073152, $d58_len, 844, 33)
 $d58_t6 = CmpEq $d58_m6 1
 If $d58_t6
   Return 1
 End
-$d58_m7 = Call 48(1073152, $d58_len, 877, 33)
+$d58_m7 = Call 49(1073152, $d58_len, 877, 33)
 $d58_t7 = CmpEq $d58_m7 1
 If $d58_t7
   Return 1
 End
-$d58_m8 = Call 48(1073152, $d58_len, 910, 31)
+$d58_m8 = Call 49(1073152, $d58_len, 910, 31)
 $d58_t8 = CmpEq $d58_m8 1
 If $d58_t8
   Return 1
 End
-$d58_m9 = Call 48(1073152, $d58_len, 941, 40)
+$d58_m9 = Call 49(1073152, $d58_len, 941, 40)
 $d58_t9 = CmpEq $d58_m9 1
 If $d58_t9
   Return 1
 End
-$d58_m10 = Call 48(1073152, $d58_len, 981, 40)
+$d58_m10 = Call 49(1073152, $d58_len, 981, 40)
 $d58_t10 = CmpEq $d58_m10 1
 If $d58_t10
   Return 1
 End
-$d58_m11 = Call 48(1073152, $d58_len, 1021, 41)
+$d58_m11 = Call 49(1073152, $d58_len, 1021, 41)
 $d58_t11 = CmpEq $d58_m11 1
 If $d58_t11
   Return 1
 End
 End 0
 
-Func 59
+Func 60
 local %ep = 0
 local %ci = 1
 local %code_len = 2
@@ -1154,21 +1157,21 @@ local %ep2 = 14
 $q59_act = RegionLoad i64x1 48 10
 $q59_busy = CmpEq $q59_act 1
 If $q59_busy
-  _ = Call 53(-109, 1317, 38)
+  _ = Call 54(-109, 1317, 38)
   Return 0
 End
 RegionStore i64x1 48 10 1
 _ = Call zcactx::reset()
-_ = Call 55()
+_ = Call 56()
 $q59_st = Call zcaa::qr_start(1048576)
 $q59_sbad = CmpLt $q59_st 0
 If $q59_sbad
   RegionStore i64x1 48 10 0
-  %ep = Call 43(1920, 44, 0)
-  %ep = Call 43(1355, 41, %ep)
-  %ep = Call 43(1205, 4, %ep)
-  _ = Call 41(0, %ep)
-  _ = Call 53(-310, 1355, 41)
+  %ep = Call 44(1920, 44, 0)
+  %ep = Call 44(1355, 41, %ep)
+  %ep = Call 44(1205, 4, %ep)
+  _ = Call 42(0, %ep)
+  _ = Call 54(-310, 1355, 41)
   Return 0
 End
 %ci = 0
@@ -1185,24 +1188,24 @@ Block
   End
 End
 _ = Call json::parse($q59_st)
-%code_len = Call 51(0, 534, 4, 1064960)
+%code_len = Call 52(0, 534, 4, 1064960)
 $q59_cneg = CmpLt %code_len 0
 If $q59_cneg
   %code_len = 0
 End
 $q59_b64l = RegionLoad i64x1 33 1
-$q59_plen = Call 57($q59_b64l)
-%p = Call 43(1678, 41, 0)
-%p = Call 46(1064960, %code_len, %p, 0)
+$q59_plen = Call 58($q59_b64l)
+%p = Call 44(1678, 41, 0)
+%p = Call 47(1064960, %code_len, %p, 0)
 $q59_hasp = CmpGt $q59_plen 0
 If $q59_hasp
-  %p = Call 43(1719, 11, %p)
-  %p = Call 46(1060864, $q59_plen, %p, 0)
+  %p = Call 44(1719, 11, %p)
+  %p = Call 47(1060864, $q59_plen, %p, 0)
 End
-%p = Call 43(1730, 8, %p)
-%p = Call 46(1064960, %code_len, %p, 0)
-%p = Call 43(1738, 3, %p)
-_ = Call 41(0, %p)
+%p = Call 44(1730, 8, %p)
+%p = Call 47(1064960, %code_len, %p, 0)
+%p = Call 44(1738, 3, %p)
+_ = Call 42(0, %p)
 %scanned_sent = 0
 %iters = 0
 Block
@@ -1210,10 +1213,10 @@ Block
     $q59_max = CmpGt %iters 600
     If $q59_max
       _ = Call zcaa::qr_abort()
-      _ = Call 56()
-      _ = Call 42(1843, 38)
+      _ = Call 57()
+      _ = Call 43(1843, 38)
       RegionStore i64x1 48 10 0
-      _ = Call 53(-311, 1396, 20)
+      _ = Call 54(-311, 1396, 20)
       Return 0
     End
     %iters = Add %iters 1
@@ -1238,28 +1241,28 @@ Block
           End
         End
         _ = Call json::parse($q59_il3)
-        %av_len = Call 51(0, 538, 6, 1064960)
+        %av_len = Call 52(0, 538, 6, 1064960)
         $q59_avn = CmpLt %av_len 0
         If $q59_avn
           %av_len = 0
         End
-        %dn_len = Call 51(0, 544, 12, 1067008)
+        %dn_len = Call 52(0, 544, 12, 1067008)
         $q59_dnn = CmpLt %dn_len 0
         If $q59_dnn
           %dn_len = 0
         End
-        %sp3 = Call 43(1741, 44, 0)
-        %sp3 = Call 46(1064960, %av_len, %sp3, 0)
-        %sp3 = Call 43(1785, 16, %sp3)
-        %sp3 = Call 46(1067008, %dn_len, %sp3, 0)
-        %sp3 = Call 43(1738, 3, %sp3)
-        _ = Call 41(0, %sp3)
+        %sp3 = Call 44(1741, 44, 0)
+        %sp3 = Call 47(1064960, %av_len, %sp3, 0)
+        %sp3 = Call 44(1785, 16, %sp3)
+        %sp3 = Call 47(1067008, %dn_len, %sp3, 0)
+        %sp3 = Call 44(1738, 3, %sp3)
+        _ = Call 42(0, %sp3)
       End
       Br 1
     End
     $q59_is4 = CmpEq $q59_rc 4
     If $q59_is4
-      _ = Call 56()
+      _ = Call 57()
       $q59_il4 = RegionLoad i64x1 33 3
       %si4 = 0
       Block
@@ -1274,7 +1277,7 @@ Block
           Br 0
         End
       End
-      $q59_isp = Call 39(0, $q59_il4)
+      $q59_isp = Call 40(0, $q59_il4)
       $q59_aid = Call zdb::save_qr_session($q59_isp)
       $q59_aidok = CmpGt $q59_aid 0
       If $q59_aidok
@@ -1307,56 +1310,56 @@ Block
           Br 0
         End
       End
-      %sp4 = Call 43(1801, 42, 0)
-      %sp4 = Call 46(1064960, %im_len, %sp4, 0)
-      %sp4 = Call 43(1738, 3, %sp4)
-      _ = Call 41(0, %sp4)
+      %sp4 = Call 44(1801, 42, 0)
+      %sp4 = Call 47(1064960, %im_len, %sp4, 0)
+      %sp4 = Call 44(1738, 3, %sp4)
+      _ = Call 42(0, %sp4)
       RegionStore i64x1 48 10 0
-      _ = Call 52(1086, 12)
+      _ = Call 53(1086, 12)
       Return 0
     End
     $q59_ise = CmpEq $q59_rc -11
     If $q59_ise
-      _ = Call 56()
-      _ = Call 42(1843, 38)
+      _ = Call 57()
+      _ = Call 43(1843, 38)
       RegionStore i64x1 48 10 0
-      _ = Call 53(-311, 1396, 20)
+      _ = Call 54(-311, 1396, 20)
       Return 0
     End
     $q59_isd = CmpEq $q59_rc -12
     If $q59_isd
-      _ = Call 56()
-      _ = Call 42(1881, 39)
+      _ = Call 57()
+      _ = Call 43(1881, 39)
       RegionStore i64x1 48 10 0
-      _ = Call 52(1086, 12)
+      _ = Call 53(1086, 12)
       Return 0
     End
     $q59_isa = CmpEq $q59_rc -13
     If $q59_isa
-      _ = Call 56()
+      _ = Call 57()
       RegionStore i64x1 48 10 0
-      _ = Call 52(1086, 12)
+      _ = Call 53(1086, 12)
       Return 0
     End
     $q59_iserr = CmpLt $q59_rc 0
     If $q59_iserr
-      _ = Call 56()
-      %ep2 = Call 43(1920, 44, 0)
-      %ep2 = Call 43(1355, 41, %ep2)
-      %ep2 = Call 43(1205, 4, %ep2)
-      _ = Call 41(0, %ep2)
+      _ = Call 57()
+      %ep2 = Call 44(1920, 44, 0)
+      %ep2 = Call 44(1355, 41, %ep2)
+      %ep2 = Call 44(1205, 4, %ep2)
+      _ = Call 42(0, %ep2)
       RegionStore i64x1 48 10 0
-      _ = Call 53(-310, 1355, 41)
+      _ = Call 54(-310, 1355, 41)
       Return 0
     End
     Br 0
   End
 End
 RegionStore i64x1 48 10 0
-_ = Call 52(1086, 12)
+_ = Call 53(1086, 12)
 End 0
 
-Func 60
+Func 61
 local %i = 0
 local %p = 1
 local %ei = 2
@@ -1364,7 +1367,7 @@ local %p2 = 3
 $v60_kl = RegionLoad i64x1 48 7
 $v60_k0 = CmpLt $v60_kl 1
 If $v60_k0
-  _ = Call 53(-102, 1269, 26)
+  _ = Call 54(-102, 1269, 26)
   Return 0
 End
 %i = 0
@@ -1381,12 +1384,12 @@ Block
   End
 End
 _ = Call zcactx::reset()
-_ = Call 55()
-$v60_ksp = Call 39(0, $v60_kl)
+_ = Call 56()
+$v60_ksp = Call 40(0, $v60_kl)
 $v60_aid = Call zdb::load_imei_into_zcactx($v60_ksp)
 $v60_nf = CmpLt $v60_aid 0
 If $v60_nf
-  _ = Call 53(-301, 1295, 22)
+  _ = Call 54(-301, 1295, 22)
   Return 0
 End
 $v60_lr = Call zcaa::login_cookie(1048576)
@@ -1396,23 +1399,23 @@ $v60_dnl = RegionLoad i64x1 42 7
 $v60_avl = RegionLoad i64x1 42 8
 If $v60_valid
   _ = Call zdb::update_auth_status($v60_ksp, 1, 0, 0)
-  %p = Call 43(1062, 6, 0)
+  %p = Call 44(1062, 6, 0)
   $v60_idl = RegionLoad i64x1 48 5
   $v60_hid = CmpGt $v60_idl 0
   If $v60_hid
-    %p = Call 45(1069056, $v60_idl, %p)
+    %p = Call 46(1069056, $v60_idl, %p)
   Else
 # _consumed_else
-    %p = Call 43(1068, 4, %p)
+    %p = Call 44(1068, 4, %p)
   End
-  %p = Call 43(1517, 14, %p)
-  %p = Call 47(57344, $v60_iml, %p, 0)
-  %p = Call 43(1531, 32, %p)
-  %p = Call 47(57856, $v60_dnl, %p, 1)
-  %p = Call 43(1596, 10, %p)
-  %p = Call 47(58368, $v60_avl, %p, 1)
-  %p = Call 43(1606, 24, %p)
-  _ = Call 41(0, %p)
+  %p = Call 44(1517, 14, %p)
+  %p = Call 48(57344, $v60_iml, %p, 0)
+  %p = Call 44(1531, 32, %p)
+  %p = Call 48(57856, $v60_dnl, %p, 1)
+  %p = Call 44(1596, 10, %p)
+  %p = Call 48(58368, $v60_avl, %p, 1)
+  %p = Call 44(1606, 24, %p)
+  _ = Call 42(0, %p)
 Else
 # _consumed_else
   %ei = 0
@@ -1429,29 +1432,29 @@ Else
       Br 0
     End
   End
-  $v60_esp = Call 39(2048, 26)
+  $v60_esp = Call 40(2048, 26)
   _ = Call zdb::update_auth_status($v60_ksp, 0, 0, $v60_esp)
-  %p2 = Call 43(1062, 6, 0)
+  %p2 = Call 44(1062, 6, 0)
   $v60_idl2 = RegionLoad i64x1 48 5
   $v60_hid2 = CmpGt $v60_idl2 0
   If $v60_hid2
-    %p2 = Call 45(1069056, $v60_idl2, %p2)
+    %p2 = Call 46(1069056, $v60_idl2, %p2)
   Else
 # _consumed_else
-    %p2 = Call 43(1068, 4, %p2)
+    %p2 = Call 44(1068, 4, %p2)
   End
-  %p2 = Call 43(1517, 14, %p2)
-  %p2 = Call 47(57344, $v60_iml, %p2, 0)
-  %p2 = Call 43(1563, 33, %p2)
-  %p2 = Call 47(57856, $v60_dnl, %p2, 1)
-  %p2 = Call 43(1596, 10, %p2)
-  %p2 = Call 47(58368, $v60_avl, %p2, 1)
-  %p2 = Call 43(1630, 48, %p2)
-  _ = Call 41(0, %p2)
+  %p2 = Call 44(1517, 14, %p2)
+  %p2 = Call 48(57344, $v60_iml, %p2, 0)
+  %p2 = Call 44(1563, 33, %p2)
+  %p2 = Call 48(57856, $v60_dnl, %p2, 1)
+  %p2 = Call 44(1596, 10, %p2)
+  %p2 = Call 48(58368, $v60_avl, %p2, 1)
+  %p2 = Call 44(1630, 48, %p2)
+  _ = Call 42(0, %p2)
 End
 End 0
 
-Func 61
+Func 62
 local %aid = 0
 local %i = 1
 $r61_fd = Call zcaws::get_fd()
@@ -1460,7 +1463,7 @@ If $r61_isop
   _ = Call zcaws::disconnect(1000)
 End
 _ = Call zcactx::reset()
-_ = Call 55()
+_ = Call 56()
 $r61_kl = RegionLoad i64x1 48 7
 %aid = -1
 $r61_hk = CmpGt $r61_kl 0
@@ -1478,7 +1481,7 @@ If $r61_hk
       Br 0
     End
   End
-  $r61_ksp = Call 39(0, $r61_kl)
+  $r61_ksp = Call 40(0, $r61_kl)
   %aid = Call zdb::load_imei_into_zcactx($r61_ksp)
 Else
 # _consumed_else
@@ -1486,34 +1489,34 @@ Else
 End
 $r61_nf = CmpLt %aid 0
 If $r61_nf
-  _ = Call 53(-301, 1295, 22)
+  _ = Call 54(-301, 1295, 22)
   Return 0
 End
 $r61_lr = Call zcaa::login_cookie(1048576)
 $r61_lbad = CmpLt $r61_lr 0
 If $r61_lbad
-  _ = Call 53(-310, 1442, 32)
+  _ = Call 54(-310, 1442, 32)
   Return 0
 End
 $r61_wsc = Call zcaws::connect()
 $r61_wbad = CmpLt $r61_wsc 0
 If $r61_wbad
-  _ = Call 53(-310, 1442, 32)
+  _ = Call 54(-310, 1442, 32)
   Return 0
 End
 RegionStore i64x1 48 8 %aid
 RegionStore i64x1 48 9 1
 RegionStore i64x1 48 12 100
 _ = Call zdb::set_conn_status(%aid, 1, 0)
-_ = Call 52(1086, 12)
+_ = Call 53(1086, 12)
 End 0
 
-Func 62
+Func 63
 local %i = 0
 $d62_kl = RegionLoad i64x1 48 7
 $d62_k0 = CmpLt $d62_kl 1
 If $d62_k0
-  _ = Call 53(-102, 1269, 26)
+  _ = Call 54(-102, 1269, 26)
   Return 0
 End
 $d62_fd = Call zcaws::get_fd()
@@ -1525,7 +1528,7 @@ RegionStore i64x1 48 9 0
 RegionStore i64x1 48 8 0
 _ = Call zcac::zero_keys()
 _ = Call zcactx::reset()
-_ = Call 55()
+_ = Call 56()
 %i = 0
 Block
   Loop
@@ -1539,12 +1542,12 @@ Block
     Br 0
   End
 End
-$d62_ksp = Call 39(0, $d62_kl)
+$d62_ksp = Call 40(0, $d62_kl)
 _ = Call zdb::delete_session_by_imei($d62_ksp)
-_ = Call 52(1086, 12)
+_ = Call 53(1086, 12)
 End 0
 
-Func 63
+Func 64
 local %llen = 0
 local %len = 1
 local %i = 2
@@ -1555,11 +1558,10 @@ local %kl = 6
 local %oi = 7
 local %alen = 8
 local %ai = 9
-local %ei = 10
-local %dp = 11
-local %di = 12
-local %ep = 13
-local %emi = 14
+local %dp = 10
+local %di = 11
+local %ep = 12
+local %emi = 13
 %len = %llen
 Block
   Loop
@@ -1598,17 +1600,17 @@ End
 $h63_pr = Call json::parse(%len)
 $h63_pbad = CmpLt $h63_pr 1
 If $h63_pbad
-  _ = Call 53(-100, 1209, 22)
+  _ = Call 54(-100, 1209, 22)
   Return 0
 End
 $h63_rk = Call json::node_kind(0)
 $h63_iso = CmpEq $h63_rk 7
 $h63_no = MaskNot $h63_iso
 If $h63_no
-  _ = Call 53(-100, 1209, 22)
+  _ = Call 54(-100, 1209, 22)
   Return 0
 End
-$h63_idnd = Call 50(0, 501, 2)
+$h63_idnd = Call 51(0, 501, 2)
 $h63_idh = CmpGt $h63_idnd -1
 If $h63_idh
   $h63_idk = Call json::node_kind($h63_idnd)
@@ -1642,69 +1644,69 @@ If $h63_idh
     RegionStore i64x1 48 5 %src_len
   End
 End
-$h63_opl = Call 51(0, 503, 2, 1073152)
+$h63_opl = Call 52(0, 503, 2, 1073152)
 $h63_opbad = CmpLt $h63_opl 1
 If $h63_opbad
-  _ = Call 53(-102, 1209, 22)
+  _ = Call 54(-102, 1209, 22)
   Return 0
 End
 RegionStore i64x1 48 6 $h63_opl
-$h63_isping = Call 48(1073152, $h63_opl, 567, 4)
+$h63_isping = Call 49(1073152, $h63_opl, 567, 4)
 $h63_isping1 = CmpEq $h63_isping 1
 If $h63_isping1
-  _ = Call 52(1072, 14)
+  _ = Call 53(1072, 14)
   Return 0
 End
-$h63_isi1 = Call 48(1073152, $h63_opl, 571, 9)
-$h63_isi2 = Call 48(1073152, $h63_opl, 580, 11)
+$h63_isi1 = Call 49(1073152, $h63_opl, 571, 9)
+$h63_isi2 = Call 49(1073152, $h63_opl, 580, 11)
 $h63_isi = BitOr $h63_isi1 $h63_isi2
 $h63_isi1t = CmpGt $h63_isi 0
 If $h63_isi1t
-  _ = Call 52(1104, 72)
+  _ = Call 53(1104, 72)
   Return 0
 End
-$h63_and = Call 50(0, 505, 4)
+$h63_and = Call 51(0, 505, 4)
 $h63_hasa = CmpGt $h63_and -1
 If $h63_hasa
-  %kl = Call 51($h63_and, 509, 4, 1077248)
+  %kl = Call 52($h63_and, 509, 4, 1077248)
   $h63_k1 = CmpLt %kl 1
   If $h63_k1
-    %kl = Call 51($h63_and, 513, 10, 1077248)
+    %kl = Call 52($h63_and, 513, 10, 1077248)
   End
   $h63_k2 = CmpLt %kl 1
   If $h63_k2
-    %kl = Call 51($h63_and, 523, 11, 1077248)
+    %kl = Call 52($h63_and, 523, 11, 1077248)
   End
   $h63_kp = CmpGt %kl 0
   If $h63_kp
     RegionStore i64x1 48 7 %kl
   End
 End
-$h63_isqr = Call 48(1073152, $h63_opl, 591, 17)
+$h63_isqr = Call 49(1073152, $h63_opl, 591, 17)
 $h63_isqr1 = CmpEq $h63_isqr 1
 If $h63_isqr1
-  _ = Call 59()
-  Return 0
-End
-$h63_isvs = Call 48(1073152, $h63_opl, 608, 18)
-$h63_isvs1 = CmpEq $h63_isvs 1
-If $h63_isvs1
   _ = Call 60()
   Return 0
 End
-$h63_isrc = Call 48(1073152, $h63_opl, 626, 14)
-$h63_isrc1 = CmpEq $h63_isrc 1
-If $h63_isrc1
+$h63_isvs = Call 49(1073152, $h63_opl, 608, 18)
+$h63_isvs1 = CmpEq $h63_isvs 1
+If $h63_isvs1
   _ = Call 61()
   Return 0
 End
-$h63_isdl = Call 48(1073152, $h63_opl, 640, 18)
-$h63_isdl1 = CmpEq $h63_isdl 1
-If $h63_isdl1
+$h63_isrc = Call 49(1073152, $h63_opl, 626, 14)
+$h63_isrc1 = CmpEq $h63_isrc 1
+If $h63_isrc1
   _ = Call 62()
   Return 0
 End
-$h63_isdom = Call 58()
+$h63_isdl = Call 49(1073152, $h63_opl, 640, 18)
+$h63_isdl1 = CmpEq $h63_isdl 1
+If $h63_isdl1
+  _ = Call 63()
+  Return 0
+End
+$h63_isdom = Call 59()
 $h63_isdom1 = CmpEq $h63_isdom 1
 If $h63_isdom1
   %oi = 0
@@ -1752,42 +1754,34 @@ If $h63_isdom1
   End
   RegionStore i64x1 45 0 0
   RegionStore i64x1 45 1 0
-  $h63_opsp = Call 39(0, $h63_opl)
-  $h63_argsp = Call 39(256, %alen)
-  $h63_drc = Call zdom::dispatch_op($h63_opsp, $h63_argsp, 0)
-  $h63_evl = RegionLoad i64x1 45 1
-  $h63_hev = CmpGt $h63_evl 0
-  If $h63_hev
-    %ei = 0
-    Block
-      Loop
-        $h63_elt = CmpLt %ei $h63_evl
-        $h63_enot = MaskNot $h63_elt
-        BrIf $h63_enot 1
-        $h63_es = Add 2097152 %ei
-        $h63_eb = RegionLoad u8x1 44 $h63_es
-        RegionStore u8x1 47 %ei $h63_eb
-        %ei = Add %ei 1
-        Br 0
-      End
+  RegionStore i64x1 45 4 0
+  $h63_li = RegionLoad i64x1 28 2
+  $h63_nli = CmpEq $h63_li 0
+  If $h63_nli
+    $h63_laid = Call zdb::load_account_into_zcactx(-1)
+    $h63_lpos = CmpGt $h63_laid 0
+    If $h63_lpos
+      _ = Call zcaa::login_cookie(1048576)
     End
-    _ = Call 41(0, $h63_evl)
   End
+  $h63_opsp = Call 40(0, $h63_opl)
+  $h63_argsp = Call 40(256, %alen)
+  $h63_drc = Call zdom::dispatch_op($h63_opsp, $h63_argsp, 0)
   $h63_dok = CmpGt $h63_drc -1
   If $h63_dok
-    %dp = Call 43(1062, 6, 0)
+    %dp = Call 44(1062, 6, 0)
     $h63_idl2 = RegionLoad i64x1 48 5
     $h63_hid2 = CmpGt $h63_idl2 0
     If $h63_hid2
-      %dp = Call 45(1069056, $h63_idl2, %dp)
+      %dp = Call 46(1069056, $h63_idl2, %dp)
     Else
 # _consumed_else
-      %dp = Call 43(1068, 4, %dp)
+      %dp = Call 44(1068, 4, %dp)
     End
-    %dp = Call 43(1098, 6, %dp)
+    %dp = Call 44(1098, 6, %dp)
     $h63_demp = CmpEq $h63_drc 0
     If $h63_demp
-      %dp = Call 43(1068, 4, %dp)
+      %dp = Call 44(1068, 4, %dp)
     Else
 # _consumed_else
       %di = 0
@@ -1805,25 +1799,25 @@ If $h63_isdom1
       End
       %dp = Add %dp $h63_drc
     End
-    %dp = Call 43(1176, 2, %dp)
-    _ = Call 41(0, %dp)
+    %dp = Call 44(1176, 2, %dp)
+    _ = Call 42(0, %dp)
   Else
 # _consumed_else
-    $h63_eml = RegionLoad i64x1 45 0
+    $h63_eml = RegionLoad i64x1 45 1
     $h63_hem = CmpGt $h63_eml 0
     If $h63_hem
-      %ep = Call 43(1062, 6, 0)
+      %ep = Call 44(1062, 6, 0)
       $h63_idl3 = RegionLoad i64x1 48 5
       $h63_hid3 = CmpGt $h63_idl3 0
       If $h63_hid3
-        %ep = Call 45(1069056, $h63_idl3, %ep)
+        %ep = Call 46(1069056, $h63_idl3, %ep)
       Else
 # _consumed_else
-        %ep = Call 43(1068, 4, %ep)
+        %ep = Call 44(1068, 4, %ep)
       End
-      %ep = Call 43(1178, 15, %ep)
-      %ep = Call 44($h63_drc, %ep)
-      %ep = Call 43(1193, 12, %ep)
+      %ep = Call 44(1178, 15, %ep)
+      %ep = Call 45($h63_drc, %ep)
+      %ep = Call 44(1193, 12, %ep)
       %emi = 0
       Block
         Loop
@@ -1838,19 +1832,19 @@ If $h63_isdom1
         End
       End
       %ep = Add %ep $h63_eml
-      %ep = Call 43(1205, 4, %ep)
-      _ = Call 41(0, %ep)
+      %ep = Call 44(1205, 4, %ep)
+      _ = Call 42(0, %ep)
     Else
 # _consumed_else
-      _ = Call 53($h63_drc, 1494, 23)
+      _ = Call 54($h63_drc, 1494, 23)
     End
   End
   Return 0
 End
-_ = Call 53(-104, 1231, 14)
+_ = Call 54(-104, 1231, 14)
 End 0
 
-Func 64
+Func 65
 local %n = 0
 local %aid = 1
 local %clen = 2
@@ -1897,7 +1891,7 @@ If $w64_live
               Br 0
             End
           End
-          $w64_esp = Call 39(0, %clen)
+          $w64_esp = Call 40(0, %clen)
           $w64_outl = Call zdb::ingest_ws_event(%aid, $w64_esp, 0)
           $w64_haso = CmpGt $w64_outl 0
           If $w64_haso
@@ -1913,7 +1907,7 @@ If $w64_live
                 Br 0
               End
             End
-            _ = Call 41(0, $w64_outl)
+            _ = Call 42(0, $w64_outl)
           End
         End
         %n = Add %n 1
@@ -1939,9 +1933,9 @@ If $w64_live
               Br 0
             End
           End
-          $w64_dsp = Call 39(0, 20)
+          $w64_dsp = Call 40(0, 20)
           _ = Call zdb::set_conn_status(%aid2, 0, $w64_dsp)
-          _ = Call 42(1964, 139)
+          _ = Call 43(1964, 139)
         Else
 # _consumed_else
           $w64_is1000 = CmpEq $w64_cc 1000
@@ -1950,7 +1944,7 @@ If $w64_live
           Else
 # _consumed_else
             RegionStore i64x1 48 9 1
-            $w64_now = Call 40()
+            $w64_now = Call 41()
             $w64_bo = RegionLoad i64x1 48 12
             $w64_bo0 = CmpLt $w64_bo 50
             %bo = $w64_bo
@@ -1976,7 +1970,7 @@ End
 $w64_want = RegionLoad i64x1 48 9
 $w64_w1 = CmpEq $w64_want 1
 If $w64_w1
-  $w64_now2 = Call 40()
+  $w64_now2 = Call 41()
   $w64_due = RegionLoad i64x1 48 11
   $w64_rdy = CmpLt $w64_now2 $w64_due
   $w64_go = MaskNot $w64_rdy
@@ -2039,9 +2033,10 @@ _ = Call base64::init()
 _ = Call json::init()
 _ = Call zcac::init()
 _ = Call zcactx::init()
+_ = Call zcaws::init()
 _ = Call zcah::init()
 _ = Call zcaa::init()
-_ = Call zcaws::init()
+_ = Call zcaapi::init()
 _ = Call zdb::init()
 _ = Call zdom::init()
 $m65_argc = SysArgc
@@ -2052,25 +2047,25 @@ Block
     $m65_anot = MaskNot $m65_alt
     BrIf $m65_anot 1
     $m65_al = SysArgv %argi 46 1064960 4000
-    $m65_v1 = Call 48(1064960, $m65_al, 255, 9)
-    $m65_v2 = Call 48(1064960, $m65_al, 264, 2)
+    $m65_v1 = Call 49(1064960, $m65_al, 255, 9)
+    $m65_v2 = Call 49(1064960, $m65_al, 264, 2)
     $m65_v = BitOr $m65_v1 $m65_v2
     $m65_isv = CmpGt $m65_v 0
     If $m65_isv
-      _ = Call 42(0, 27)
+      _ = Call 43(0, 27)
       SysExit 0
       Return 0
     End
-    $m65_h1 = Call 48(1064960, $m65_al, 266, 6)
-    $m65_h2 = Call 48(1064960, $m65_al, 272, 2)
+    $m65_h1 = Call 49(1064960, $m65_al, 266, 6)
+    $m65_h2 = Call 49(1064960, $m65_al, 272, 2)
     $m65_h = BitOr $m65_h1 $m65_h2
     $m65_ish = CmpGt $m65_h 0
     If $m65_ish
-      _ = Call 42(27, 228)
+      _ = Call 43(27, 228)
       SysExit 0
       Return 0
     End
-    $m65_dd = Call 48(1064960, $m65_al, 281, 10)
+    $m65_dd = Call 49(1064960, $m65_al, 281, 10)
     $m65_isdd = CmpEq $m65_dd 1
     If $m65_isdd
       %argi = Add %argi 1
@@ -2080,26 +2075,26 @@ Block
         RegionStore i64x1 48 1 $m65_dl
       End
     End
-    $m65_ss = Call 48(1064960, $m65_al, 291, 14)
+    $m65_ss = Call 49(1064960, $m65_al, 291, 14)
     $m65_isss = CmpEq $m65_ss 1
     If $m65_isss
       %argi = Add %argi 1
       $m65_hasn2 = CmpLt %argi $m65_argc
       If $m65_hasn2
         $m65_sl = SysArgv %argi 46 1064960 64
-        $m65_ssf = Call 48(1064960, $m65_sl, 359, 4)
+        $m65_ssf = Call 49(1064960, $m65_sl, 359, 4)
         $m65_issf = CmpEq $m65_ssf 1
         If $m65_issf
           RegionStore i64x1 48 14 1
         End
-        $m65_ssk = Call 48(1064960, $m65_sl, 363, 7)
+        $m65_ssk = Call 49(1064960, $m65_sl, 363, 7)
         $m65_issk = CmpEq $m65_ssk 1
         If $m65_issk
           RegionStore i64x1 48 14 2
         End
       End
     End
-    $m65_sd = Call 48(1064960, $m65_al, 305, 13)
+    $m65_sd = Call 49(1064960, $m65_al, 305, 13)
     $m65_issd = CmpEq $m65_sd 1
     If $m65_issd
       %argi = Add %argi 1
@@ -2109,7 +2104,7 @@ Block
         RegionStore i64x1 48 2 $m65_sdl
       End
     End
-    $m65_bu = Call 48(1064960, $m65_al, 318, 15)
+    $m65_bu = Call 49(1064960, $m65_al, 318, 15)
     $m65_isbu = CmpEq $m65_bu 1
     If $m65_isbu
       %argi = Add %argi 1
@@ -2160,7 +2155,7 @@ If $m65_nobu
     End
   End
 End
-_ = Call 55()
+_ = Call 56()
 $m65_ddl = RegionLoad i64x1 48 1
 $m65_hasdd = CmpGt $m65_ddl 0
 If $m65_hasdd
@@ -2192,7 +2187,7 @@ If $m65_hasdd
     End
   End
   $m65_dbl = Add $m65_ddl 12
-  $m65_dbsp = Call 39(0, $m65_dbl)
+  $m65_dbsp = Call 40(0, $m65_dbl)
   $m65_dbrc = Call zdb::open_db($m65_dbsp)
   $m65_dbok = CmpEq $m65_dbrc 0
   If $m65_dbok
@@ -2211,7 +2206,7 @@ If $m65_hasdd
         Else
 # _consumed_else
           RegionStore i64x1 48 9 1
-          $m65_n0 = Call 40()
+          $m65_n0 = Call 41()
           $m65_d0 = Add $m65_n0 200
           RegionStore i64x1 48 11 $m65_d0
           RegionStore i64x1 48 12 200
@@ -2245,7 +2240,7 @@ Block
     $m65_nf_s = Add %nfds 0
     $m65_tm_s = Add %tms 0
     $m65_prc_raw = FfiCall 2 $m65_pfptr $m65_nf_s $m65_tm_s
-    $m65_prc = Call 38($m65_prc_raw)
+    $m65_prc = Call 39($m65_prc_raw)
     $m65_pgt = CmpGt $m65_prc 0
     If $m65_pgt
       $m65_pf0 = RegionLoad i64x1 48 16
@@ -2294,7 +2289,7 @@ Block
                 End
                 $m65_nonl = CmpLt %nlpos 0
                 BrIf $m65_nonl 1
-                _ = Call 63(%nlpos)
+                _ = Call 64(%nlpos)
                 $m65_next = Add %nlpos 1
                 $m65_bl2 = RegionLoad i64x1 48 0
                 $m65_rem = Sub $m65_bl2 $m65_next
@@ -2322,7 +2317,7 @@ Block
         End
       End
     End
-    _ = Call 64()
+    _ = Call 65()
     Br 0
   End
 End
@@ -2331,7 +2326,7 @@ $m65_wl2 = CmpGt $m65_wfd2 -1
 If $m65_wl2
   _ = Call zcaws::disconnect(1000)
 End
-_ = Call 56()
+_ = Call 57()
 _ = Call zcac::zero_keys()
 _ = Call zcactx::reset()
 _ = Call zdb::close_db()

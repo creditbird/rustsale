@@ -64,6 +64,23 @@ import region zcah.meta 15
 import region zcaapi.in 16
 import region zcaapi.out 17
 import region zcaapi.meta 18
+import region tls.slots 19
+import region tls.cipher 20
+import region tls.plain 21
+import region tls.str 22
+import region httpc.tx 23
+import region httpc.rx 24
+import region httpc.body 25
+import region httpc.scratch 26
+import region httpc.meta 27
+import region sqlitx.handles 28
+import region sqlitx.sql 29
+import region sqlitx.buf 30
+import region sqlitx.null 31
+import region zdb.sql 32
+import region zdb.buf 33
+import region zdb.out 34
+import region zdb.meta 35
 
 import func json::init 0
 import func json::parse 1
@@ -83,16 +100,16 @@ import func zcaapi::dispatch 14
 export func zdom::init 105
 export func zdom::dispatch_op 106
 
-ffi 0 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,i64 ret=i64
-ffi 1 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64
-ffi 2 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64
-ffi 3 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64
-ffi 4 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64
-ffi 5 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64
-ffi 6 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64
-ffi 7 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-ffi 8 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64
-ffi 9 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
+ffi 0 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
+ffi 1 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
+ffi 2 lib="libsqlite3.so.0" sym="sqlite3_bind_int64" params=i64,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libsqlite3.so.0" sym="sqlite3_step" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libsqlite3.so.0" sym="sqlite3_column_int64" params=i64,i64 ret=i64 worker_safe=true
+ffi 5 lib="libsqlite3.so.0" sym="sqlite3_column_text" params=i64,i64 ret=i64 worker_safe=true
+ffi 6 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64 worker_safe=true
+ffi 7 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_safe=true
+ffi 8 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 
 proof 1 rule=region_decl target=0 lo=0 hi=8388608 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=8388608 witness=u8:plain
@@ -113,6 +130,23 @@ proof 16 rule=region_decl target=15 lo=0 hi=128 witness=i64:plain
 proof 17 rule=region_decl target=16 lo=0 hi=16777216 witness=u8:plain
 proof 18 rule=region_decl target=17 lo=0 hi=16777216 witness=u8:plain
 proof 19 rule=region_decl target=18 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=19 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=20 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=21 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=22 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=23 lo=0 hi=68157440 witness=u8:plain
+proof auto rule=region_decl target=24 lo=0 hi=68157440 witness=u8:plain
+proof auto rule=region_decl target=25 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=26 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=27 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=28 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=29 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=30 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=31 lo=0 hi=16 witness=u8:plain
+proof auto rule=region_decl target=32 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=33 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=34 lo=0 hi=524288 witness=u8:plain
+proof auto rule=region_decl target=35 lo=0 hi=128 witness=i64:plain
 proof 20 rule=func_sig target=json::init lo=0 hi=0 witness=i64
 proof 21 rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
 proof 22 rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
@@ -236,10 +270,10 @@ func_region_effect func=json::obj_find_key slots=3,4,6 pre=owned post=owned
 func_region_effect func=json::arr_get slots=4 pre=owned post=owned
 func_region_effect func=json::read_i64 slots=3,4 pre=owned post=owned
 func_region_effect func=json::unescape_str slots=3,4,6 pre=owned post=owned
-func_region_effect func=zdb::get_handle slots=11,12 pre=owned post=owned
-func_region_effect func=zdb::load_account_into_zcactx slots=11,12 pre=owned post=owned
-func_region_effect func=zdb::load_imei_into_zcactx slots=11,12 pre=owned post=owned
-func_region_effect func=zcaapi::dispatch slots=3..=18 pre=owned post=owned
+func_region_effect func=zdb::get_handle slots=28 pre=owned post=owned
+func_region_effect func=zdb::load_account_into_zcactx slots=11,12,28..=32,35 pre=owned post=owned
+func_region_effect func=zdb::load_imei_into_zcactx slots=11,12,28..=33,35 pre=owned post=owned
+func_region_effect func=zcaapi::dispatch slots=3..=27 pre=owned post=owned
 func_region_effect func=16 slots=1,2 pre=owned post=owned
 func_region_effect func=17 slots=0,3 pre=owned post=owned
 func_region_effect func=18 slots=17,3 pre=owned post=owned
@@ -302,31 +336,31 @@ func_region_effect func=74 slots=3,4,6,2 pre=owned post=owned
 func_region_effect func=75 slots=0,3,4,6 pre=owned post=owned
 func_region_effect func=76 slots=3,4,6 pre=owned post=owned
 func_region_effect func=77 slots=3,4 pre=owned post=owned
-func_region_effect func=78 slots=0,2 pre=owned post=owned
+func_region_effect func=78 slots=0,2,31 pre=owned post=owned
 func_region_effect func=80 slots=0 pre=owned post=owned
 func_region_effect func=84 slots=0 pre=owned post=owned
 func_region_effect func=85 slots=2 pre=owned post=owned
-func_region_effect func=86 slots=0..=18 pre=owned post=owned
-func_region_effect func=87 slots=1,2,11,12 pre=owned post=owned
-func_region_effect func=88 slots=0,1,2 pre=owned post=owned
-func_region_effect func=89 slots=0,2 pre=owned post=owned
+func_region_effect func=86 slots=0..=27 pre=owned post=owned
+func_region_effect func=87 slots=1,2,11,12,28..=32,35 pre=owned post=owned
+func_region_effect func=88 slots=0,1,2,31 pre=owned post=owned
+func_region_effect func=89 slots=0,2,31 pre=owned post=owned
 func_region_effect func=90 slots=0,1,2 pre=owned post=owned
 func_region_effect func=91 slots=0,2,3..=6,17 pre=owned post=owned
-func_region_effect func=92 slots=0..=18 pre=owned post=owned
-func_region_effect func=93 slots=0..=18 pre=owned post=owned
-func_region_effect func=94 slots=0..=18 pre=owned post=owned
-func_region_effect func=95 slots=0..=18 pre=owned post=owned
-func_region_effect func=96 slots=0..=18 pre=owned post=owned
-func_region_effect func=97 slots=0..=18 pre=owned post=owned
-func_region_effect func=98 slots=0..=18 pre=owned post=owned
-func_region_effect func=99 slots=0..=18 pre=owned post=owned
-func_region_effect func=100 slots=0..=18 pre=owned post=owned
-func_region_effect func=101 slots=0..=18 pre=owned post=owned
-func_region_effect func=102 slots=0..=18 pre=owned post=owned
-func_region_effect func=103 slots=0..=18 pre=owned post=owned
-func_region_effect func=104 slots=0..=18 pre=owned post=owned
+func_region_effect func=92 slots=0..=35 pre=owned post=owned
+func_region_effect func=93 slots=0..=35 pre=owned post=owned
+func_region_effect func=94 slots=0..=35 pre=owned post=owned
+func_region_effect func=95 slots=0..=35 pre=owned post=owned
+func_region_effect func=96 slots=0..=35 pre=owned post=owned
+func_region_effect func=97 slots=0..=35 pre=owned post=owned
+func_region_effect func=98 slots=0..=35 pre=owned post=owned
+func_region_effect func=99 slots=0..=35 pre=owned post=owned
+func_region_effect func=100 slots=0..=35 pre=owned post=owned
+func_region_effect func=101 slots=0..=35 pre=owned post=owned
+func_region_effect func=102 slots=0..=35 pre=owned post=owned
+func_region_effect func=103 slots=0..=35 pre=owned post=owned
+func_region_effect func=104 slots=0..=35 pre=owned post=owned
 func_region_effect func=zdom::init slots=0,1,2 pre=owned post=owned
-func_region_effect func=zdom::dispatch_op slots=0..=18 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slots=0..=35 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -552,6 +586,11 @@ data seg 0 {
   S_219 = "conversationNetwork.deepScanGroupMembers"
   S_220 = "conversationNetwork.syncZaloGroupHistory"
   S_221 = "campaigns.startZaloOutreach"
+  S_222 = "userId"
+  S_223 = "user_id"
+  S_224 = "accountId"
+  S_225 = "account_id"
+  S_226 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,''), m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1 ORDER BY m.id DESC LIMIT 1"
 }
 
 # func 15: pack_span
@@ -2060,10 +2099,12 @@ $f78_sl_v = Add %sl 0
 $f78_st_o = ConstI64 7
 $f78_st_l = ConstI64 1
 $f78_z0 = ConstI64 0
+$f78_n1 = ConstI64 -1
 RegionLease u8x1 0
 $f78_p_sql = FfiBuf i64x1 a=0 b=ptr_ro c=$f78_sql_o d=$f78_sql_l
 $f78_p_out = FfiBuf i64x1 a=2 b=ptr_mut c=$f78_st_o d=$f78_st_l
-$f78_ca = CallArg i64x1 proof=1 a=$f78_p_out b=$f78_z0 c=none
+$f78_p_nul = FfiBuf i64x1 a=31 b=ptr_mut c=$f78_n1 d=$f78_z0
+$f78_ca = CallArg i64x1 proof=1 a=$f78_p_out b=$f78_p_nul c=none
 $f78_rc = FfiCall i64x1 a=0 b=$f78_db c=$f78_p_sql d=$f78_sl_v
 RegionEndLease u8x1 0
 $f78_ok = CmpEq $f78_rc 0
@@ -2351,9 +2392,14 @@ local %uid_l = 2
 local %msg_l = 3
 $f92_ui = Call 74(S_36.off, S_36.len, S_37.off, S_37.len)
 %uid_l = Call 75($f92_ui, COL_C)
+$f92_ub0 = CmpLt %uid_l 1
+If $f92_ub0
+  $f92_ui2 = Call 74(S_222.off, S_222.len, S_223.off, S_223.len)
+  %uid_l = Call 75($f92_ui2, COL_C)
+End
 $f92_ub = CmpLt %uid_l 1
 If $f92_ub
-  $f92_er = Call 16(ERR_REACTION_NOT_SUPPORTED, S_44.off, S_44.len)
+  $f92_er = Call 16(ERR_INVALID_REQUEST, S_44.off, S_44.len)
   Return $f92_er
 End
 $f92_mi = Call 74(S_38.off, S_38.len, S_39.off, S_39.len)
@@ -2364,6 +2410,11 @@ If $f92_ml_neg
 End
 $f92_ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
 %acc_id = Call 76($f92_ai, 0)
+$f92_ai0 = CmpEq %acc_id 0
+If $f92_ai0
+  $f92_ai2 = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
+  %acc_id = Call 76($f92_ai2, 0)
+End
 $f92_need_conv = CmpEq %acc_id 0
 If $f92_need_conv
   $f92_ci = Call 74(S_11.off, S_11.len, S_35.off, S_35.len)
@@ -3283,14 +3334,34 @@ local %tid_l = 6
 local %pm_l = 7
 local %cm_l = 8
 local %stmt = 9
+local %mid_str_l = 10
+local %f98_found = 11
+local %f98_kl_v = 12
+%acc_id = 0
+%tid_l = 0
+%pm_l = 0
+%cm_l = 0
+%f98_kl_v = 0
+%mid_str_l = 0
+%f98_found = 0
 $f98_mi = Call 74(S_112.off, S_112.len, S_126.off, S_126.len)
 %mid = Call 76($f98_mi, 0)
-$f98_mb = CmpLt %mid 1
+$f98_mi_ok = CmpGt $f98_mi -1
+If $f98_mi_ok
+  $f98_msl = Call 75($f98_mi, BIND_SCR)
+  $f98_mslp = CmpGt $f98_msl 0
+  If $f98_mslp
+    %mid_str_l = $f98_msl
+  End
+End
+$f98_mb1 = CmpLt %mid 1
+$f98_mb2 = CmpLt %mid_str_l 1
+$f98_mb = MaskAnd $f98_mb1 $f98_mb2
 If $f98_mb
   $f98_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f98_e
 End
-$f98_ri = Call 73(S_127.off, S_127.len)
+$f98_ri = Call 74(S_127.off, S_127.len, S_131.off, S_131.len)
 %rl = Call 75($f98_ri, COL_D)
 $f98_rb = CmpLt %rl 1
 If $f98_rb
@@ -3306,28 +3377,52 @@ $f98_mn = CmpLt %mut_l 0
 If $f98_mn
   %mut_l = 0
 End
-%stmt = Call 78(S_137.off, S_137.len)
-_ = Call 79(%stmt, 1, %mid)
-$f98_sr = Call 81(%stmt)
-$f98_sf = CmpEq $f98_sr SQLITE_ROW
-$f98_sm = MaskNot $f98_sf
-If $f98_sm
+$f98_try_id = CmpGt %mid 0
+If $f98_try_id
+  %stmt = Call 78(S_137.off, S_137.len)
+  _ = Call 79(%stmt, 1, %mid)
+  $f98_sr = Call 81(%stmt)
+  $f98_sf = CmpEq $f98_sr SQLITE_ROW
+  If $f98_sf
+    %acc_id = Call 83(%stmt, 0)
+    %tid_l = Call 84(%stmt, 1, COL_A, 4096)
+    %f98_kl_v = Call 84(%stmt, 2, BIND_SCR, 64)
+    %pm_l = Call 84(%stmt, 3, COL_B, 256)
+    %cm_l = Call 84(%stmt, 4, COL_C, 256)
+    %f98_found = 1
+  End
   _ = Call 82(%stmt)
+End
+$f98_nf1 = CmpEq %f98_found 0
+$f98_hs = CmpGt %mid_str_l 0
+$f98_trys = MaskAnd $f98_nf1 $f98_hs
+If $f98_trys
+  %stmt = Call 78(S_226.off, S_226.len)
+  _ = Call 80(%stmt, 1, BIND_SCR, %mid_str_l)
+  $f98_sr2 = Call 81(%stmt)
+  $f98_sf2 = CmpEq $f98_sr2 SQLITE_ROW
+  If $f98_sf2
+    %acc_id = Call 83(%stmt, 0)
+    %tid_l = Call 84(%stmt, 1, COL_A, 4096)
+    %f98_kl_v = Call 84(%stmt, 2, BIND_SCR, 64)
+    %pm_l = Call 84(%stmt, 3, COL_B, 256)
+    %cm_l = Call 84(%stmt, 4, COL_C, 256)
+    %mid = Call 83(%stmt, 9)
+    %f98_found = 1
+  End
+  _ = Call 82(%stmt)
+End
+$f98_sm = CmpEq %f98_found 0
+If $f98_sm
   $f98_enf = Call 16(ERR_NOT_FOUND, S_4.off, S_4.len)
   Return $f98_enf
 End
-%acc_id = Call 83(%stmt, 0)
-%tid_l = Call 84(%stmt, 1, COL_A, 4096)
-$f98_kl = Call 84(%stmt, 2, BIND_SCR, 64)
-%pm_l = Call 84(%stmt, 3, COL_B, 256)
-%cm_l = Call 84(%stmt, 4, COL_C, 256)
-_ = Call 82(%stmt)
 $f98_pmb = CmpLt %pm_l 1
 If $f98_pmb
   $f98_ep = Call 16(ERR_REACTION_NOT_SUPPORTED, S_136.off, S_136.len)
   Return $f98_ep
 End
-%is_grp = Call 29(BIND_SCR, $f98_kl, S_7.off, S_7.len)
+%is_grp = Call 29(BIND_SCR, %f98_kl_v, S_7.off, S_7.len)
 $f98_la = Call 87(%acc_id)
 $f98_lab = CmpLt $f98_la 0
 If $f98_lab
@@ -4152,6 +4247,7 @@ local %ph_l = 9
 local %uid_l = 10
 local %stmt = 11
 local %ok_flag = 12
+local %f104_ci = 13
 $f104_ti = Call 74(S_189.off, S_189.len, S_190.off, S_190.len)
 %tpl_id = Call 76($f104_ti, 0)
 $f104_imi = Call 73(S_188.off, S_188.len)
@@ -4247,8 +4343,20 @@ Block
     $f104_io1 = ShrU $f104_isp 32
     $f104_io2 = BitAnd $f104_io1 0xFFFFFFFF
     $f104_il2 = BitAnd $f104_isp 0xFFFFFFFF
-    _ = Call 23($f104_io2, CTX_SCRATCH, $f104_il2)
-    $f104_ctx_sp = Call 15(CTX_SCRATCH, $f104_il2)
+    %f104_ci = 0
+    Block
+      Loop
+        $f104_clt = CmpLt %f104_ci $f104_il2
+        $f104_cdn = MaskNot $f104_clt
+        BrIf $f104_cdn 1
+        $f104_cs = Add $f104_io2 %f104_ci
+        $f104_cb = RegionLoad u8x1 0 $f104_cs
+        RegionStore u8x1 33 %f104_ci $f104_cb
+        %f104_ci = Add %f104_ci 1
+        Br 0
+      End
+    End
+    $f104_ctx_sp = Call 15(0, $f104_il2)
     $f104_acc_r = Call zdb::load_imei_into_zcactx($f104_ctx_sp)
     $f104_acc_ok = CmpGt $f104_acc_r 0
     If $f104_acc_ok
