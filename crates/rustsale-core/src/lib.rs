@@ -29,7 +29,6 @@ mod int7_core_test;
 #[cfg(test)]
 mod int8_core_test;
 pub mod lead_importer;
-pub mod local_api;
 pub mod models;
 pub mod notification;
 pub mod paging;
@@ -77,9 +76,6 @@ pub enum CoreError {
 pub struct CoreConfig {
     /// Application data directory (database, logs, sessions, spool).
     pub data_dir: PathBuf,
-    /// Port of the local HTTP API; `None` keeps the environment/default
-    /// (`RUSTSALE_LOCAL_API_PORT`, else 8787).
-    pub local_api_port: Option<u16>,
 }
 
 /// A started core: owns the [`AppHandle`] with every managed state.
@@ -345,10 +341,6 @@ impl Core {
             whatsapp_supervisor: whatsapp_supervisor.clone(),
             whatsapp_login_manager: whatsapp_login_manager.clone(),
         };
-        local_api::server::spawn(
-            std::sync::Arc::new(conversation_state.clone()),
-            config.local_api_port,
-        );
         handle.manage(conversation_state);
         conversation_events
             .clone()

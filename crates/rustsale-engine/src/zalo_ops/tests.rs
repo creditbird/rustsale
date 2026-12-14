@@ -66,7 +66,6 @@ fn start_test_core(data_dir: &Path) -> (Core, tokio::runtime::Runtime) {
     let core = Core::start(
         CoreConfig {
             data_dir: data_dir.to_path_buf(),
-            local_api_port: None,
         },
         Ports::noop(),
         rt.handle(),

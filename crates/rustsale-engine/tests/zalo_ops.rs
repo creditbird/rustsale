@@ -197,7 +197,6 @@ fn start_shared_core(
     let core = Core::start(
         CoreConfig {
             data_dir: data_dir.to_path_buf(),
-            local_api_port: None,
         },
         ports,
         rt.handle(),
