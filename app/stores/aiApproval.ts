@@ -172,7 +172,7 @@ export function useAiApproval() {
       await load();
       return true;
     } catch (e) {
-      const f = report(e, { retry: () => { void review(proposal, status, reviewer); } });
+      const f = report(e, { refresh: () => { void load(); }, retry: () => { void review(proposal, status, reviewer); } });
       error.set(f.message);
       return false;
     } finally {
@@ -221,6 +221,8 @@ export function useAiApproval() {
       await load();
     } catch (e) {
       const f = report(e, { retry: () => { void saveAndApprove(); } });
+      // The proposal is gone or already decided: retrying the same edit cannot succeed, so close the dialog.
+      if (f.code === "conflict" || f.code === "not_found") editOpen.set(false);
       await load();
       error.set(f.message);
       editError.set(f.message);

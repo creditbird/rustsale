@@ -39,6 +39,10 @@ const CONFLICT_PHRASES: readonly string[] = [
   "cannot pause",
   "invalid transition",
   "requires action confirmation",
+  "retry requires a partial",
+  "has no failed email enrichment",
+  "changed while ",
+  "lost a ",
 ];
 
 /** Generic conflict words; checked after "unavailable" so "account already disconnected" stays `unavailable`. */

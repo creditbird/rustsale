@@ -182,7 +182,8 @@ suite("Khu 2 · real worker + engine (RS #335)", () => {
 
   test("Job lifecycle · pause is only for the active job; retry buttons refuse while another job is active", async () => {
     const a = asRow(await s.call("GoogleMaps.createJob", { mode: "keyword", keyword: "life-b", headless: true }));
-    expect((await fails(s.call("GoogleMaps.pauseJob", a.id))).code).toBe("invalid_request");
+    // #354: the harness now maps worker/engine failures through `asCoreError` like `workerWire.guarded`, so a pause on a job that is not active is the conflict the screen refreshes on.
+    expect((await fails(s.call("GoogleMaps.pauseJob", a.id))).code).toBe("conflict");
     await s.call("GoogleMaps.cancelJob", a.id);
   });
 

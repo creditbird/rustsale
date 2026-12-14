@@ -517,7 +517,8 @@ function ZaloAccounts() {
   };
 
   const startLogin = async () => {
-    if (starting()) return;
+    // A second press while a login is starting just reopens the dialog the person closed.
+    if (starting()) { qrOpen.set(true); return; }
     qrOpen.set(true);
     qrImage.set(null);
     qrError.set(null);
@@ -542,6 +543,7 @@ function ZaloAccounts() {
   const stop = subscribeCoreEvents((name, payload) => {
     if (name === "zalo-qr-code" && qrOpen()) {
       const p = payload as { image_base64?: string; qr_path?: string };
+      qrError.set(null);
       const inline = () => {
         if (!p.image_base64) return;
         qrImage.set(p.image_base64.startsWith("data:") ? p.image_base64 : `data:image/png;base64,${p.image_base64}`);
@@ -572,9 +574,9 @@ function ZaloAccounts() {
       qrStatus.set("");
     } else if (name === "zalo-qr-expired" && qrOpen()) {
       // The core ends the login on expiry; without this the dialog would keep a dead code on screen.
+      // The core issues a fresh code right after: show a waiting state, not a dead error.
       qrImage.set(null);
-      qrError.set("Mã QR đã hết hạn. Đóng hộp thoại rồi thêm lại.");
-      qrStatus.set("");
+      qrStatus.set("Mã QR cũ đã hết hạn, đang tạo mã mới…");
     } else if (name === "zalo-qr-declined" && qrOpen()) {
       qrImage.set(null);
       qrError.set("Bạn đã từ chối đăng nhập trên điện thoại.");
@@ -1163,6 +1165,7 @@ function WhatsAppAccounts() {
       await ConversationNetwork.startWhatsappQr(attempt);
     } catch (e) {
       qrError.set("Không tạo được mã QR WhatsApp. Thử lại.");
+      qrStatus.set("");
       report(e, { retry: () => { void startLogin(); } });
     } finally {
       qrStarting.set(false);

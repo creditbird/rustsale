@@ -22,7 +22,7 @@ import { SCRAPER_JOB_KEYS, scraperHandlers } from "./stores/scraperWorker";
 import type { CrmWorker } from "./stores/crmWorker";
 import { WorkerError } from "./worker/errors";
 
-const j = (id: string, status: string, created_at?: string | null): QueueJob => ({ id, status, created_at });
+const j = (id: string, status: string, created_at?: string | null, started_at?: string | null): QueueJob => ({ id, status, created_at, started_at });
 
 interface Rig {
   jobs: QueueJob[];
@@ -105,6 +105,8 @@ test("Q-4: a completed/partial/failed/cancelled event pulls the OLDEST queued jo
   for (const status of ["completed", "partial", "failed", "cancelled"]) {
     const r = rig([j("j1", status, "1"), j("j3", "queued", "3"), j("j2", "queued", "2")]);
     const stop = startScraperQueue(r.deps);
+    // Job1 ran first: its running event is how the coordinator knows a cancel frees the engine.
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "running" });
     r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", sequence: 5, status });
     await settle();
     expect(r.resumed).toEqual(["j2"]);
@@ -124,7 +126,7 @@ test("Q-5: a paused/interrupted/requires-action/limit/running/queued event never
   r.fire("some-other-event", { job_id: "j1", status: "completed" });
   await settle();
   expect(r.resumed).toEqual([]);
-  expect(r.listCalls).toBe(0);
+  expect(r.listCalls).toBe(1); // only the start-up seed; no event drained
   expect(r.emitted).toEqual([]);
   stop();
   expect(r.stopped).toBe(true);
@@ -203,6 +205,7 @@ test("Q-9: single flight: a burst of ended events resumes the queued job exactly
 test("Q-10: an ended job whose row still reads running is waited for, then the queue moves", async () => {
   const r = rig([]);
   r.snapshots = [
+    [j("j1", "running", "1"), j("j2", "queued", "2")], // the start-up seed
     [j("j1", "running", "1"), j("j2", "queued", "2")],
     [j("j1", "running", "1"), j("j2", "queued", "2")],
     [j("j1", "completed", "1"), j("j2", "queued", "2")],
@@ -224,6 +227,94 @@ test("Q-11: drainScraperQueue starts the oldest queued job once, or none", async
   expect(none.resumed).toEqual([]);
 });
 
+// ── cancel of a waiting job must not pull the queue (Nakroth review of #354) ──────────────────────────────────
+
+test("Q-16: cancelling the RUNNING job pulls the next queued one (running event seen, or running at app open)", async () => {
+  // (a) the running event was seen
+  const seen = rig([j("j1", "cancelled", "1", "t"), j("j2", "queued", "2")]);
+  const stopA = startScraperQueue(seen.deps);
+  seen.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "running" });
+  seen.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "cancelled" });
+  await settle();
+  expect(seen.resumed).toEqual(["j2"]);
+  stopA();
+  // (b) the job was already running when the app opened: the seed from listJobs knows it
+  const seeded = rig([j("j1", "running", "1", "t"), j("j2", "queued", "2")]);
+  const stopB = startScraperQueue(seeded.deps);
+  await settle();
+  seeded.jobs = [j("j1", "cancelled", "1", "t"), j("j2", "queued", "2")];
+  seeded.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "cancelled" });
+  await settle();
+  expect(seeded.resumed).toEqual(["j2"]);
+  stopB();
+});
+
+test("Q-17: Job1 paused, Huỷ on queued Job2 -> Job3 stays queued (a cancelled queued job never frees the engine)", async () => {
+  const r = rig([j("j1", "running", "1", "t"), j("j2", "queued", "2"), j("j3", "queued", "3")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs = [j("j1", "paused", "1", "t"), j("j2", "queued", "2"), j("j3", "queued", "3")];
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "paused" });
+  r.jobs = [j("j1", "paused", "1", "t"), j("j2", "cancelled", "2"), j("j3", "queued", "3")];
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j2", status: "queued" });
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j2", status: "cancelled" });
+  await settle();
+  expect(r.resumed).toEqual([]);
+  expect(r.emitted).toEqual([]);
+  stop();
+});
+
+test("Q-18: Huỷ on the PAUSED Job1 -> Job2 stays queued too; a job seen paused or queued at app open behaves the same", async () => {
+  const r = rig([j("j1", "paused", "1", "t"), j("j2", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  await settle();
+  r.jobs = [j("j1", "cancelled", "1", "t"), j("j2", "queued", "2")];
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "cancelled" });
+  // the event the pause itself produced, then the cancel of that paused job
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j3", status: "paused" });
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j3", status: "cancelled" });
+  await settle();
+  expect(r.resumed).toEqual([]);
+  stop();
+});
+
+test("Q-19: a cancelled event of a job with no history needs started_at and no paused job; completed/failed always drain", async () => {
+  // a job that never started (queued, cancelled on its own) frees nothing
+  const never = rig([j("j1", "cancelled", "1", null), j("j2", "queued", "2")]);
+  never.deps.listJobs = async () => never.jobs.map((x) => ({ ...x }));
+  const stopA = startScraperQueue({ ...never.deps, listJobs: async () => { throw new Error("seed unavailable"); } , subscribe: never.deps.subscribe });
+  never.deps.listJobs = async () => never.jobs.map((x) => ({ ...x }));
+  never.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "cancelled" });
+  await settle();
+  expect(never.resumed).toEqual([]);
+  stopA();
+  // started + nothing paused -> the engine is free
+  const started = rig([j("j1", "cancelled", "1", "t"), j("j2", "queued", "2")]);
+  const stopB = startScraperQueue(started.deps);
+  started.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "cancelled" });
+  await settle();
+  expect(started.resumed).toEqual(["j2"]);
+  stopB();
+  // started but another job sits paused -> the person is mid-decision
+  const held = rig([j("j1", "cancelled", "1", "t"), j("jp", "paused", "0", "t"), j("j2", "queued", "2")]);
+  const stopC = startScraperQueue(held.deps);
+  held.fire(SCRAPE_JOB_EVENT, { job_id: "j9", status: "cancelled" });
+  held.jobs = [j("j9", "cancelled", "1", "t"), j("jp", "paused", "0", "t"), j("j2", "queued", "2")];
+  held.fire(SCRAPE_JOB_EVENT, { job_id: "j9", status: "cancelled" });
+  await settle();
+  expect(held.resumed).toEqual([]);
+  stopC();
+  // completed / partial / failed never need history
+  for (const status of ["completed", "partial", "failed"]) {
+    const r = rig([j("j1", status, "1"), j("j2", "queued", "2")]);
+    const stop = startScraperQueue(r.deps);
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status });
+    await settle();
+    expect(r.resumed).toEqual(["j2"]);
+    stop();
+  }
+});
+
 // ── conflict classification ───────────────────────────────────────────────────────────────────────────────────
 
 const CONFLICT_TEXTS = [
@@ -238,6 +329,10 @@ const CONFLICT_TEXTS = [
   "scrape job cannot pause from paused",
   "invalid transition from running to paused",
   "scrape job requires action confirmation",
+  "retry requires a partial scrape job",
+  "scrape job has no failed email enrichment",
+  "scrape job changed while enriching",
+  "worker lost a lease on the job",
 ];
 
 test("Q-12: every state-machine refusal is CoreError(conflict), asks for a refresh and says the new sentence", () => {

@@ -103,6 +103,11 @@ export async function checkForAppUpdate(
   const { silent = false, openOnAvailable = false } = options;
   const current = updaterState().status;
   if (current === "checking" || current === "downloading") return null;
+  // A downloaded update is waiting for the restart: a re-check must not knock it back to "checking" and hide the install button.
+  if (current === "downloaded") {
+    if (!silent) openUpdateModal();
+    return null;
+  }
 
   updaterState.update((s) => ({
     ...s,
@@ -211,7 +216,10 @@ export async function downloadAndInstallUpdate(): Promise<void> {
 }
 
 /** Replaces the installed app with the downloaded update and restarts it. */
+let relaunching = false;
 export async function relaunchToInstallUpdate(): Promise<void> {
+  if (relaunching) return;
+  relaunching = true;
   try {
     await installAndRestart();
   } catch (err) {
@@ -222,5 +230,7 @@ export async function relaunchToInstallUpdate(): Promise<void> {
       errorMessage: message,
     }));
     notify("Không thể khởi động lại để cài đặt.", "danger");
+  } finally {
+    relaunching = false;
   }
 }

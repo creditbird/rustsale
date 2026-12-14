@@ -41,6 +41,9 @@ import {
   type UpdateCommentAutomationPayload,
 } from "../stores/facebookHub";
 
+/** Shown instead of a green toast when the core reports `false`: the item already moved to a terminal state. */
+const STALE_ITEM = "Trạng thái mục này vừa thay đổi. Đã cập nhật lại danh sách.";
+
 const PILL_BG: Record<BadgeTone, string> = {
   neutral: "bg-ink/8",
   accent: "bg-accent/15",
@@ -405,11 +408,13 @@ export function FacebookHubScreen() {
     actingPostId.set(postId);
     try {
       await startCore();
-      await Facebook.publishPostNow(postId);
-      notify("Đã chuyển bài viết sang đăng ngay", "success");
+      const res = (await Facebook.publishPostNow(postId)) as unknown;
+      // `false` = the post is no longer in a state this press applies to (already published or cancelled): no green toast.
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã chuyển bài viết sang đăng ngay", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
-      report(e, { retry: () => { void publishNow(postId); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { void publishNow(postId); } });
     } finally {
       actingPostId.set(null);
     }
@@ -421,13 +426,14 @@ export function FacebookHubScreen() {
     actingPostId.set(target.id);
     try {
       await startCore();
-      await Facebook.cancelScheduledPost(target.id);
+      const res = (await Facebook.cancelScheduledPost(target.id)) as unknown;
       confirmingCancelPost.set(null);
-      notify("Đã huỷ bài viết đã lên lịch", "success");
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã huỷ bài viết đã lên lịch", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
       confirmingCancelPost.set(null);
-      report(e, { retry: () => { confirmingCancelPost.set(target); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { confirmingCancelPost.set(target); } });
     } finally {
       actingPostId.set(null);
     }
@@ -501,8 +507,9 @@ export function FacebookHubScreen() {
           private_reply_template: privateTpl,
           is_enabled: ruleIsEnabled(),
         };
-        await Facebook.updateCommentAutomation(req);
-        notify("Đã cập nhật quy tắc bình luận", "success");
+        const res = (await Facebook.updateCommentAutomation(req)) as unknown;
+        if (res === false) notify(STALE_ITEM, "warning");
+        else notify("Đã cập nhật quy tắc bình luận", "success");
       } else {
         const req: CreateCommentAutomationPayload = {
           channel_account_id: acc.channelAccountId,
@@ -548,11 +555,12 @@ export function FacebookHubScreen() {
         private_reply_template: rule.private_reply_template,
         is_enabled: !rule.is_enabled,
       };
-      await Facebook.updateCommentAutomation(req);
-      notify(!rule.is_enabled ? "Đã bật quy tắc" : "Đã tắt quy tắc", "success");
+      const res = (await Facebook.updateCommentAutomation(req)) as unknown;
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify(!rule.is_enabled ? "Đã bật quy tắc" : "Đã tắt quy tắc", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
-      report(e, { retry: () => { void toggleRule(rule); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { void toggleRule(rule); } });
     } finally {
       togglingRuleId.set(null);
     }
@@ -564,13 +572,14 @@ export function FacebookHubScreen() {
     deletingRuleId.set(target.id);
     try {
       await startCore();
-      await Facebook.deleteCommentAutomation(target.id);
+      const res = (await Facebook.deleteCommentAutomation(target.id)) as unknown;
       confirmingDeleteRule.set(null);
-      notify("Đã xoá quy tắc bình luận", "success");
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã xoá quy tắc bình luận", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
       confirmingDeleteRule.set(null);
-      report(e, { retry: () => { confirmingDeleteRule.set(target); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { confirmingDeleteRule.set(target); } });
     } finally {
       deletingRuleId.set(null);
     }

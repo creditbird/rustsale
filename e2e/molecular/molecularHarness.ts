@@ -12,6 +12,10 @@
 import { mock } from "bun:test";
 import { EngineClient } from "../../app/engine/client";
 import { ENGINE_PROGRAM } from "../../app/engine/locate";
+import { aiHandlers } from "../../app/stores/aiWorker";
+import { campaignHandlers } from "../../app/stores/campaignsWorker";
+import { asCoreError } from "../../app/stores/coreError";
+import { facebookHandlers } from "../../app/stores/facebookWorker";
 import { scraperHandlers } from "../../app/stores/scraperWorker";
 import { type ChildLike, type SpawnFn } from "../../app/worker/client";
 import { WORKER_PROGRAM } from "../../app/worker/locate";
@@ -117,7 +121,7 @@ export interface RealStack {
 }
 
 /** Starts the real worker pool (+ `rustsale.db`) and the real engine in `dir`. */
-export async function startRealStack(dir: string, opts: { catalog?: boolean; env?: Record<string, string> } = {}): Promise<RealStack> {
+export async function startRealStack(dir: string, opts: { catalog?: boolean; env?: Record<string, string>; workerCommand?: string } = {}): Promise<RealStack> {
   assertSandbox(dir);
   installNshShim();
   const { engineHandlers } = await import("../../app/stores/engineBridge");
@@ -138,15 +142,24 @@ export async function startRealStack(dir: string, opts: { catalog?: boolean; env
     await new Promise((r) => setTimeout(r, 50));
   }
   if (engine.state !== "running") throw new Error(`the real engine did not become ready (${engine.state})`);
-  const pool = new WorkerPool({ spawn, command: WORKER_PROGRAM, platform: "linux" });
+  const pool = new WorkerPool({ spawn, command: opts.workerCommand ?? process.env.RUSTSALE_WORKER_BIN ?? WORKER_PROGRAM, platform: "linux" });
   await pool.ready();
   const db = await pool.openDb("rustsale.db");
   const catalog = opts.catalog === false ? null : await pool.openDb("administrative-catalog/catalog.db").catch(() => null);
   const worker = { call: (op: string, args?: Record<string, unknown>) => pool.call(op, { ...(args ?? {}), h: db.h }) };
   const catalogWorker = catalog === null ? worker : { call: (op: string, args?: Record<string, unknown>) => pool.call(op, { ...(args ?? {}), h: catalog.h }) };
   const staticWorker = { call: (op: string, args?: Record<string, unknown>) => pool.call(op, args) };
+  // Tier 4 (#354): the campaign / Facebook / AI state machines run in the worker; failures surface as the app's
+  // CoreError exactly as `workerWire.guarded` does, so a refused transition is `CoreError("conflict")` here too.
+  const guard = (h: Record<string, (args: unknown[]) => Promise<unknown>>): Record<string, (args: unknown[]) => Promise<unknown>> =>
+    Object.fromEntries(Object.entries(h).map(([k, fn]) => [k, async (args: unknown[]) => {
+      try { return await fn(args); } catch (e) { throw asCoreError(e); }
+    }]));
   const handlers = {
-    ...scraperHandlers(worker, catalogWorker, staticWorker),
+    ...guard(scraperHandlers(worker, catalogWorker, staticWorker) as Record<string, (args: unknown[]) => Promise<unknown>>),
+    ...guard(campaignHandlers(worker) as Record<string, (args: unknown[]) => Promise<unknown>>),
+    ...guard(facebookHandlers(worker) as Record<string, (args: unknown[]) => Promise<unknown>>),
+    ...guard(aiHandlers(worker) as Record<string, (args: unknown[]) => Promise<unknown>>),
     ...engineHandlers((op, args) => engine.call(op, args as Record<string, unknown> | undefined)),
   } as Record<string, (args: unknown[]) => Promise<unknown>>;
   return {

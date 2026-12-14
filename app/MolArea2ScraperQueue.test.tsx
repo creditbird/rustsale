@@ -12,12 +12,12 @@ type App = Awaited<ReturnType<typeof openTestApp>>;
 const has = (app: App, s: string) => app.texts().some((t) => t.includes(s));
 
 interface Job {
-  id: string; keyword: string; location: string | null; status: string; stage: string; created_at: string;
+  id: string; keyword: string; location: string | null; status: string; stage: string; created_at: string; started_at: string | null;
   total_units: number; processed_units: number; failed_units: number; businesses_discovered: number;
   last_error_message: string | null; action_required: string | null;
 }
 const job = (id: string, status: string, created: number, extra: Partial<Job> = {}): Job => ({
-  id, keyword: `kw-${id}`, location: "Quận 1", status, stage: status === "running" ? "scraping" : "queued", created_at: `2026-12-14T10:00:0${created}Z`,
+  id, keyword: `kw-${id}`, location: "Quận 1", status, stage: status === "running" ? "scraping" : "queued", created_at: `2026-12-14T10:00:0${created}Z`, started_at: status === "queued" ? null : `2026-12-14T10:00:0${created}Z`,
   total_units: 10, processed_units: 3, failed_units: 0, businesses_discovered: 14, last_error_message: null, action_required: null, ...extra,
 });
 
@@ -321,4 +321,28 @@ test("MQ-15: the scraper screen follows the coordinator: Job1 completes on the s
   expect(app.shows("id:pause-j2")).toBe(true);
   expect(app.shows("id:delete-j1")).toBe(true);
   expect(has(app, "đang chờ tới lượt")).toBe(false);
+});
+
+test("MQ-16: Job1 PAUSED, Huỷ on queued Job2 -> Job3 stays queued; Huỷ on the paused Job1 -> still nothing starts by itself", async () => {
+  const rig = newRig([job("j1", "running", 1), job("j2", "queued", 2), job("j3", "queued", 3)]);
+  const app = await onLeads(rig);
+  // the person pauses Job1 (the engine's pause event), then cancels the waiting Job2 on the scraper screen
+  rig.jobs[0].status = "paused";
+  await app.press("id:emit-job-paused");
+  await app.press("id:nav-scraper");
+  await app.waitFor("id:cancel-j2");
+  await app.press("id:cancel-j2");
+  await app.waitUntil(() => rig.calls.includes("cancel:j2"));
+  await app.press("id:emit-scrape");
+  await app.waitFor("id:delete-j2");
+  expect(statusOf(rig, "j2")).toBe("cancelled");
+  expect(statusOf(rig, "j3")).toBe("queued");
+  expect(rig.calls).toEqual(["cancel:j2"]);
+  // then cancel the paused Job1
+  await app.press("id:cancel-j1");
+  await app.waitUntil(() => rig.calls.includes("cancel:j1"));
+  await app.press("id:emit-job-cancelled");
+  await app.press("id:emit-scrape");
+  expect(rig.calls).toEqual(["cancel:j2", "cancel:j1"]);
+  expect(statusOf(rig, "j3")).toBe("queued");
 });

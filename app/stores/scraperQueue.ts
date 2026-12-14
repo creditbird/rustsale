@@ -12,6 +12,7 @@
  * State machine (`S x E -> S'`, matches `is_valid_transition` in the engine):
  * - running  + done event(completed|partial|failed|cancelled) -> oldest queued becomes running
  * - running  + pause/interrupt/requires-action/limit event    -> nothing moves
+ * - queued|paused + cancelled event (Huỷ on a waiting job)    -> nothing moves (only a cancelled RUNNING job frees the engine)
  * - queued   + resumeJob while another job runs               -> conflict ("is already active"), swallowed, list refreshed
  */
 import { GoogleMaps } from "./coreBridge";
@@ -29,7 +30,11 @@ export interface QueueJob {
   id: string;
   status: string;
   created_at?: string | null;
+  started_at?: string | null;
 }
+
+/** The statuses of a job the person (or a limit) stopped: it is not running and is never an "ended" job that frees the engine. */
+const STOPPED_STATUSES: readonly string[] = ["paused", "paused_requires_action", "paused_limit_reached", "interrupted"];
 
 export interface ScraperQueueDeps {
   listJobs: () => Promise<unknown>;
@@ -100,7 +105,12 @@ function isConflict(e: unknown): boolean {
 export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps()): () => void {
   let draining = false;
   let again = false;
-  const drain = async (endedJobId: string | null): Promise<void> => {
+  /**
+   * The last status seen per job (seeded from `listJobs`, then kept by events). A `cancelled` event only frees the engine when
+   * the cancelled job was `running`: cancelling a `queued` or `paused` job (Job1 paused, Job2 queued -> Huỷ) must not pull Job3.
+   */
+  const lastStatus = new Map<string, string>();
+  const drain = async (endedJobId: string | null, requireStarted: boolean): Promise<void> => {
     // Single flight: an event that arrives mid-drain asks for one more pass instead of racing the first one.
     if (draining) { again = true; return; }
     draining = true;
@@ -112,6 +122,12 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
         for (let i = 0; i < SETTLE_TRIES && endedJobId !== null && jobs.some((j) => j.id === endedJobId && j.status === "running"); i += 1) {
           await (deps.sleep ?? (() => Promise.resolve()))(SETTLE_MS);
           jobs = (await deps.listJobs()) as QueueJob[];
+        }
+        if (requireStarted) {
+          // A `cancelled` event of a job whose history is unknown: only a job that really started (`started_at`) while no job sits paused
+          // frees the engine; a queued job cancelled on its own never started, and a paused one is the person's decision.
+          const ended = jobs.find((j) => j.id === endedJobId);
+          if (ended === undefined || ended.started_at === null || ended.started_at === undefined || jobs.some((j) => STOPPED_STATUSES.includes(j.status))) continue;
         }
         const next = nextQueued(jobs);
         if (next === null) continue;
@@ -130,8 +146,24 @@ export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps(
       draining = false;
     }
   };
+  // Seed what each job was doing when the app opened, so the first `cancelled` event already has a history. Events win over the seed.
+  void (async () => {
+    try {
+      for (const j of (await deps.listJobs()) as QueueJob[]) if (!lastStatus.has(j.id)) lastStatus.set(j.id, j.status);
+    } catch { /* the fallback in `drain` covers an unseeded job */ }
+  })();
   return deps.subscribe((name, payload) => {
-    if (name === SCRAPE_JOB_EVENT && shouldDrain(payload)) void drain(eventJobId(payload));
+    if (name !== SCRAPE_JOB_EVENT) return;
+    const status = eventStatus(payload);
+    const jobId = eventJobId(payload);
+    if (status === null) return;
+    const before = jobId === null ? undefined : lastStatus.get(jobId);
+    if (jobId !== null) lastStatus.set(jobId, status);
+    if (!shouldDrain(payload)) return;
+    // Only a job that ran can end as completed/partial/failed; `cancelled` also comes from queued/paused jobs.
+    if (status !== "cancelled") { void drain(jobId, false); return; }
+    if (before === "running") void drain(jobId, false);
+    else if (before === undefined) void drain(jobId, true);
   });
 }
 

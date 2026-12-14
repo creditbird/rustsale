@@ -36,12 +36,12 @@ async function open(rig: Rig): Promise<App> {
   return app;
 }
 
-test("MW-1: each status offers exactly its buttons: draft Bắt đầu; queued/running Tạm dừng + Huỷ; paused Tiếp tục + Huỷ; ended none", async () => {
+test("MW-1: each status offers exactly its buttons: draft Bắt đầu + Huỷ; queued/running Tạm dừng + Huỷ; paused Tiếp tục + Huỷ; ended none", async () => {
   const rig: Rig = { rows: [campaign(1, "draft"), campaign(2, "queued"), campaign(3, "running"), campaign(4, "paused"), campaign(5, "completed"), campaign(6, "cancelled")], calls: [] };
   const app = await open(rig);
   await app.waitUntil(() => has(app, "WA SM 6"));
   const shown = (id: number) => (["start", "pause", "resume", "cancel"] as const).filter((k) => app.shows(`id:wa-${k}-${id}`));
-  expect(shown(1)).toEqual(["start"]);
+  expect(shown(1)).toEqual(["start", "cancel"]);
   expect(shown(2)).toEqual(["pause", "cancel"]);
   expect(shown(3)).toEqual(["pause", "cancel"]);
   expect(shown(4)).toEqual(["resume", "cancel"]);
@@ -97,6 +97,17 @@ test("MW-5: Huỷ on a queued and on a paused campaign -> cancelWhatsappCampaign
   await app.waitUntil(() => !app.shows("id:wa-cancel-4"));
   expect(rig.calls).toEqual(["cancel:2", "cancel:4"]);
   expect(has(app, "cancelled")).toBe(true);
+});
+
+test("MW-5b [WA-3]: a draft can be cancelled (Huỷ) without ever being started", async () => {
+  const rig: Rig = { rows: [campaign(1, "draft")], calls: [] };
+  const app = await open(rig);
+  await app.waitFor("id:wa-cancel-1");
+  await app.press("id:wa-cancel-1");
+  await app.waitUntil(() => rig.calls.includes("cancel:1"));
+  await app.waitUntil(() => !app.shows("id:wa-cancel-1"));
+  expect(rig.calls).toEqual(["cancel:1"]);
+  expect(app.shows("id:wa-start-1")).toBe(false);
 });
 
 test("MW-6: a refused resume (campaign already moved) refreshes the list and offers no stale Bắt đầu", async () => {

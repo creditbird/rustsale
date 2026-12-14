@@ -23,7 +23,7 @@ function campaignTone(status: string): BadgeTone {
 function recipientTone(status: string): BadgeTone {
   const s = status.toLowerCase();
   if (s === "delivered" || s === "read" || s === "sent") return "success";
-  if (s === "running") return "warning";
+  if (s === "running" || s === "delivery_unknown") return "warning";
   if (s === "failed" || s === "blocked") return "danger";
   return "neutral";
 }
@@ -125,6 +125,8 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
           <If when={status() === "draft"}>
             <Button testID={`wa-start-${c().id}`} size="sm" label="Bắt đầu" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "start"); }} />
+            <Button testID={`wa-cancel-${c().id}`} size="sm" variant="ghost" label="Huỷ" disabled={wa.controllingId() === c().id}
+              onPress={() => { void wa.control(c(), "cancel"); }} />
           </If>
           <If when={status() === "queued" || status() === "running"}>
             <Button testID={`wa-pause-${c().id}`} size="sm" label="Tạm dừng" disabled={wa.controllingId() === c().id}
