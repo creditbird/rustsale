@@ -2,9 +2,6 @@
 mod tests {
     use super::super::commands;
     use super::super::db;
-    use crate::host::AppHandle;
-
-    const NO_APP_HANDLE: Option<&AppHandle> = None;
 
     #[test]
     fn test_crm_commands() {

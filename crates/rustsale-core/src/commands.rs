@@ -2482,10 +2482,6 @@ pub fn filter_outreachable_zalo_lead_ids(
     Ok((valid_ids, invalid_ids))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "preserve the existing Tauri Zalo outreach IPC argument contract"
-)]
 fn emit_outreach_complete(app_handle: &AppHandle, total_sent: usize, message: &str) {
     let _ = app_handle.emit(
         "outreach-complete",
@@ -3442,23 +3438,23 @@ fn collect_group_member_local_evidence(
 ) -> Result<CollectedGroupMemberEvidence, String> {
     let mut statement = conn
         .prepare(
-            "SELECT source, external_id
+            "SELECT external_id
              FROM (
-                 SELECT 'participant' AS source, ci.external_id AS external_id
+                 SELECT ci.external_id AS external_id
                  FROM conversation_participants cp
                  JOIN channel_identities ci ON ci.id = cp.identity_id
                  WHERE cp.conversation_id = ?1 AND cp.left_at IS NULL
 
                  UNION ALL
 
-                 SELECT 'sender', ci.external_id
+                 SELECT ci.external_id
                  FROM messages m
                  JOIN channel_identities ci ON ci.id = m.sender_identity_id
                  WHERE m.conversation_id = ?1 AND m.sender_identity_id IS NOT NULL
 
                  UNION ALL
 
-                 SELECT 'mention', COALESCE(ci.external_id, mm.external_id)
+                 SELECT COALESCE(ci.external_id, mm.external_id)
                  FROM message_mentions mm
                  JOIN messages m ON m.id = mm.message_id
                  LEFT JOIN channel_identities ci ON ci.id = mm.identity_id
@@ -3466,14 +3462,14 @@ fn collect_group_member_local_evidence(
 
                  UNION ALL
 
-                 SELECT 'reaction', mr.actor_external_id
+                 SELECT mr.actor_external_id
                  FROM message_reactions mr
                  JOIN messages m ON m.id = mr.message_id
                  WHERE m.conversation_id = ?1 AND mr.removed_at IS NULL
 
                  UNION ALL
 
-                 SELECT 'quote_owner', ci.external_id
+                 SELECT ci.external_id
                  FROM messages m
                  JOIN channel_identities ci ON ci.id = m.reply_sender_identity_id
                  WHERE m.conversation_id = ?1 AND m.reply_sender_identity_id IS NOT NULL
@@ -3482,72 +3478,21 @@ fn collect_group_member_local_evidence(
         )
         .map_err(|error| format!("Database prepare error: {error}"))?;
     let rows = statement
-        .query_map([conversation_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
+        .query_map([conversation_id], |row| row.get::<_, String>(0))
         .map_err(|error| format!("Database query error: {error}"))?;
 
-    let mut participants = HashSet::new();
-    let mut senders = HashSet::new();
-    let mut mentions = HashSet::new();
-    let mut reactions = HashSet::new();
-    let mut quote_owners = HashSet::new();
     let mut all = HashSet::new();
-    let mut rejected_uid_count = 0;
-
     for row in rows {
-        let (source, external_id) = row.map_err(|error| format!("Row parse error: {error}"))?;
-        let Some(external_id) = normalized_group_member_uid(&external_id) else {
-            rejected_uid_count += 1;
-            continue;
-        };
-        match source.as_str() {
-            "participant" => {
-                participants.insert(external_id.clone());
-            }
-            "sender" => {
-                senders.insert(external_id.clone());
-            }
-            "mention" => {
-                mentions.insert(external_id.clone());
-            }
-            "reaction" => {
-                reactions.insert(external_id.clone());
-            }
-            "quote_owner" => {
-                quote_owners.insert(external_id.clone());
-            }
-            _ => {}
+        let external_id = row.map_err(|error| format!("Row parse error: {error}"))?;
+        if let Some(external_id) = normalized_group_member_uid(&external_id) {
+            all.insert(external_id);
         }
-        all.insert(external_id);
     }
 
-    let messages_scanned = conn
-        .query_row(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
-            [conversation_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .map_err(|error| format!("Failed to count local group messages: {error}"))?
-        .try_into()
-        .map_err(|_| "Local message count exceeds platform limits".to_string())?;
     let mut external_ids = all.into_iter().collect::<Vec<_>>();
     external_ids.sort();
 
-    Ok(CollectedGroupMemberEvidence {
-        diagnostics: GroupMemberLocalEvidenceDiagnostics {
-            messages_scanned,
-            participant_uid_count: participants.len(),
-            sender_uid_count: senders.len(),
-            mention_uid_count: mentions.len(),
-            reaction_uid_count: reactions.len(),
-            quote_owner_uid_count: quote_owners.len(),
-            total_uid_count: external_ids.len(),
-            committed_uid_count: 0,
-            rejected_uid_count,
-        },
-        external_ids,
-    })
+    Ok(CollectedGroupMemberEvidence { external_ids })
 }
 
 fn collect_group_member_external_ids(
