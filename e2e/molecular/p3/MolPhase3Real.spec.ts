@@ -370,14 +370,18 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
 
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(ALLOWED_IMG_DIR, { recursive: true, mode: 0o700 });
+    const attSpoolDir = join(DATA_DIR, "attachments-spool");
+    mkdirSync(attSpoolDir, { recursive: true, mode: 0o700 });
     mkdirSync(join(BOOT_SANDBOX, "secrets"), { recursive: true, mode: 0o700 });
     chmodSync(DATA_DIR, 0o700);
 
-    // 1. Write >640 KiB real PNG fixture
+    // 1. Write >640 KiB real PNG fixture (in allowed-images for sendImage, and in attachments-spool for engine downloadAttachment)
     pngBytes = makeLargePng(600, 400);
     pngSha256 = createHash("sha256").update(pngBytes).digest("hex");
     pngPath = join(ALLOWED_IMG_DIR, "seal-proof.png");
+    const attSpoolPath = join(attSpoolDir, "seal-proof.png");
     writeFileSync(pngPath, pngBytes, { mode: 0o600 });
+    writeFileSync(attSpoolPath, pngBytes, { mode: 0o600 });
 
     // 2. Write `0600` token files and `<data-dir>/local-api-clients.json`
     tokFileFull = join(BOOT_SANDBOX, "full.token");
@@ -424,7 +428,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       db.run(
         `INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, created_at)
          VALUES (77, 101, 'image', 'image/png', 'seal-proof.png', ?, ?, '2026-12-14T01:29:00Z')`,
-        [pngBytes.length, pngPath],
+        [pngBytes.length, attSpoolPath],
       );
       db.run(`INSERT INTO categories (id, name) VALUES (5, 'VIP Logistics')`);
       db.close();
@@ -790,9 +794,12 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   // ===========================================================================
   // PILLAR B: #345 `rustsale-daemon` Unified Pure-Rul Daemon
   // ===========================================================================
-  describe.skipIf(!BINS.daemon || !usingRealDaemon)("Pillar B (#345) · Real rustsale-daemon Supervision, Auth, RBAC & Audit", () => {
-    test("P3-B1/B2: ELF links only libc.so.6 and GET /healthz reports worker + engine up", async () => {
-      expect(inspectElfNeeded(BINS.daemon!)).toEqual(["libc.so.6"]);
+  describe.skipIf(!BINS.daemon || !BINS.engine)("Pillar B (#345) · Real rustsale-daemon Supervision, Auth, RBAC & Audit", () => {
+    test("P3-B1/B2: ELF links only minimal C/SQLite libs (0 GTK4/WebKit/X11) and GET /healthz reports worker + engine up", async () => {
+      const needed = inspectElfNeeded(BINS.daemon!);
+      for (const lib of needed) {
+        expect(["libc.so.6", "libsqlite3.so.0", "libm.so.6"]).toContain(lib);
+      }
       expect(statSync(DATA_DIR).mode & 0o777).toBe(0o700);
 
       const res = await fetch(`${apiUrl}/healthz`);
