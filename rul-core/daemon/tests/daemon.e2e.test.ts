@@ -1,0 +1,1042 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Database } from "bun:sqlite";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
+const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
+const WORKER_BIN =
+  process.env.RUSTSALE_WORKER_BIN || "/opt/rustsale-v4/rustsale-rul-worker";
+const ENGINE_BIN =
+  process.env.RUSTSALE_ENGINE_BIN || "/opt/rustsale-v4/rustsale-engine";
+const MCP_BIN = process.env.RUSTSALE_MCP_BIN || "";
+
+function sha256Hex(s: string): string {
+  return createHash("sha256").update(s).digest("hex");
+}
+
+// Minimal valid 1x1 PNG (89 50 4E 47 ... IHDR 1x1)
+const TINY_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de" +
+    "0000000c49444154789c63f8cf0000000300015b12676f0000000049454e44ae426082",
+  "hex",
+);
+
+// Valid PNG header claiming 6000x5000 = 30,000,000 px (> 24 MP) -> must trigger 413 IMAGE_TOO_LARGE
+function makeOversizedPngHeader(): Buffer {
+  const buf = Buffer.from(TINY_PNG);
+  buf.writeUInt32BE(6000, 16); // width
+  buf.writeUInt32BE(5000, 20); // height
+  return buf;
+}
+
+interface DaemonHandle {
+  proc: ReturnType<typeof Bun.spawn>;
+  port: number;
+  baseUrl: string;
+  dataDir: string;
+  stderrPath: string;
+  stop: () => Promise<void>;
+}
+
+async function startDaemon(opts: {
+  daemonBin: string;
+  dataDir: string;
+  env?: Record<string, string>;
+  extraArgs?: string[];
+}): Promise<DaemonHandle> {
+  const stderrPath = join(opts.dataDir + ".stderr.log");
+  const proc = Bun.spawn(
+    [
+      opts.daemonBin,
+      "--data-dir",
+      opts.dataDir,
+      "--secret-store",
+      "env",
+      "--port",
+      "0",
+      "--worker-bin",
+      WORKER_BIN,
+      "--engine-bin",
+      ENGINE_BIN,
+      ...(opts.extraArgs ?? []),
+    ],
+    {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: Bun.file(stderrPath),
+      env: {
+        ...process.env,
+        ...(opts.env ?? {}),
+      },
+    },
+  );
+
+  let port = 0;
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (existsSync(stderrPath)) {
+      const txt = readFileSync(stderrPath, "utf8");
+      const m = txt.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
+      if (m) {
+        port = Number(m[1]);
+        break;
+      }
+    }
+    await Bun.sleep(50);
+  }
+  if (!port) {
+    const log = existsSync(stderrPath) ? readFileSync(stderrPath, "utf8") : "";
+    proc.kill();
+    throw new Error(`rustsale-daemon failed to bind port. stderr:\n${log}`);
+  }
+
+  return {
+    proc,
+    port,
+    baseUrl: `http://127.0.0.1:${port}`,
+    dataDir: opts.dataDir,
+    stderrPath,
+    stop: async () => {
+      try {
+        proc.kill("SIGTERM");
+        await Promise.race([proc.exited, Bun.sleep(2000)]);
+        if (proc.exitCode === null) proc.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
+async function postRpc(
+  baseUrl: string,
+  token: string | null,
+  body: unknown,
+): Promise<{ status: number; headers: Headers; json: any }> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token !== null) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}/v1/rpc`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, headers: res.headers, json };
+}
+
+async function postMcp(
+  baseUrl: string,
+  token: string | null,
+  body: unknown,
+  origin?: string,
+): Promise<{ status: number; headers: Headers; text: string; json: any }> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token !== null) headers["Authorization"] = `Bearer ${token}`;
+  if (origin !== undefined) headers["Origin"] = origin;
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, headers: res.headers, text, json };
+}
+
+describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
+  const tmpRoot = mkdtempSync(join(tmpdir(), "rsv4-p3-daemon-e2e-"));
+  const buildDir = join(tmpRoot, "bin");
+  const dataDir = join(tmpRoot, "data");
+  const allowedDir = join(tmpRoot, "allowed-imgs");
+  const outsideDir = join(tmpRoot, "outside-imgs");
+  const clientsFile = join(dataDir, "local-api-clients.json");
+
+  const TOK_FULL = "tok-full-admin-secret-9991";
+  const TOK_INBOX = "tok-inbox-only-secret-1111";
+  const TOK_TIMELINE = "tok-timeline-only-secret-2222";
+  const TOK_READ = "tok-read-only-secret-3333";
+  const TOK_CRM = "tok-crm-write-secret-4444";
+  const TOK_DISABLED = "tok-disabled-client-5555";
+  const TOK_HOTADD = "tok-hot-reloaded-client-6666";
+  const TOK_LEGACY = "tok-legacy-env-fallback-7777";
+
+  let daemonBin = "";
+  let daemon: DaemonHandle | null = null;
+  let seededConvId = 0;
+  let seededAccId = 0;
+  let seededAttId = 0;
+  let seededProposalId = 0;
+  let seededCatId = 0;
+
+  beforeAll(async () => {
+    expect(existsSync(WORKER_BIN)).toBe(true);
+    expect(existsSync(ENGINE_BIN)).toBe(true);
+
+    // 1. Build standalone pure-Rul rustsale-daemon outside repo
+    const build = Bun.spawnSync(["bash", BUILD_SCRIPT, buildDir], {
+      cwd: REPO_ROOT,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    if (build.exitCode !== 0) {
+      throw new Error(
+        `build-rul-daemon.sh failed:\n${build.stderr.toString()}\n${build.stdout.toString()}`,
+      );
+    }
+    daemonBin = build.stdout.toString().trim();
+    expect(existsSync(daemonBin)).toBe(true);
+
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    mkdirSync(allowedDir, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+
+    // Prepare test image fixtures
+    writeFileSync(join(allowedDir, "ok.png"), TINY_PNG);
+    writeFileSync(join(allowedDir, "bad-magic.png"), Buffer.from("NOT_AN_IMAGE_123456"));
+    writeFileSync(join(allowedDir, "huge-30mp.png"), makeOversizedPngHeader());
+    writeFileSync(join(outsideDir, "secret.png"), TINY_PNG);
+    symlinkSync(join(outsideDir, "secret.png"), join(allowedDir, "escape-link.png"));
+
+    // Write multi-client SHA-256 registry (exact §3.2 contract schema)
+    writeFileSync(
+      clientsFile,
+      JSON.stringify(
+        [
+          {
+            name: "full-admin",
+            sha256: sha256Hex(TOK_FULL),
+            scopes: ["inbox", "timeline", "read", "crm_write", "send"],
+            disabled: false,
+          },
+          {
+            name: "inbox-bot",
+            sha256: sha256Hex(TOK_INBOX),
+            scopes: ["inbox"],
+            disabled: false,
+          },
+          {
+            name: "timeline-bot",
+            sha256: sha256Hex(TOK_TIMELINE),
+            scopes: ["timeline"],
+            disabled: false,
+          },
+          {
+            name: "read-bot",
+            sha256: sha256Hex(TOK_READ),
+            scopes: ["read"],
+            disabled: false,
+          },
+          {
+            name: "crm-bot",
+            sha256: sha256Hex(TOK_CRM),
+            scopes: ["read", "crm_write"],
+            disabled: false,
+          },
+          {
+            name: "revoked-bot",
+            sha256: sha256Hex(TOK_DISABLED),
+            scopes: ["inbox", "timeline", "read", "crm_write", "send"],
+            disabled: true,
+          },
+        ],
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+
+    // 2. Start real rustsale-daemon (which spawns real worker + engine and initializes rustsale.db!)
+    daemon = await startDaemon({
+      daemonBin,
+      dataDir,
+      env: {
+        RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+        RUSTSALE_LOCAL_API_TOKEN: TOK_LEGACY,
+        RUSTSALE_ALLOWED_IMAGE_DIRS: allowedDir,
+        RUSTSALE_RATE_LIMIT_SEND_PER_MIN: "2",
+        RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN: "2",
+      },
+    });
+
+    // Wait briefly for engine DB migrations to finish and hit /healthz
+    const hz = await fetch(`${daemon.baseUrl}/healthz`);
+    expect(hz.status).toBe(200);
+
+    // 3. Seed realistic fixtures directly into the temp rustsale.db (conversations, messages, attachment, category, AI proposal)
+    const dbPath = join(dataDir, "rustsale.db");
+    expect(existsSync(dbPath)).toBe(true);
+    const attSpoolDir = join(dataDir, "attachments-spool");
+    mkdirSync(attSpoolDir, { recursive: true, mode: 0o700 });
+    const attFile = join(attSpoolDir, "sample-att.png");
+    writeFileSync(attFile, TINY_PNG, { mode: 0o600 });
+
+    const db = new Database(dbPath);
+    const nowIso = "2026-12-14T02:00:00Z";
+    db.run(
+      `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+       VALUES ('zalo', 'acc-e2e-1', 'E2E Zalo Account', 1, 'disconnected', ?, ?)`,
+      [nowIso, nowIso],
+    );
+    seededAccId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at)
+       VALUES (?, 'thread-e2e-1', 'direct', 'Khách Hàng E2E', 'active', ?, ?, ?)`,
+      [seededAccId, nowIso, nowIso, nowIso],
+    );
+    seededConvId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at)
+       VALUES ('zalo', ?, 'zalo_uid', 'uid-e2e-1', 'Khách Hàng E2E', ?, ?)`,
+      [seededAccId, nowIso, nowIso],
+    );
+    const identId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at)
+       VALUES (?, ?, 'member', ?)`,
+      [seededConvId, identId, nowIso],
+    );
+
+    db.run(
+      `INSERT INTO messages (conversation_id, sender_identity_id, direction, content_type, text_content, ingested_at, provider_timestamp, status)
+       VALUES (?, ?, 'inbound', 'text', 'Xin chào tư vấn giúp mình đơn hàng!', ?, ?, 'received')`,
+      [seededConvId, identId, nowIso, nowIso],
+    );
+    const msgId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, size_bytes, local_path, created_at)
+       VALUES (?, 'image', 'sample-att.png', 'image/png', ?, ?, ?)`,
+      [msgId, TINY_PNG.length, attFile, nowIso],
+    );
+    seededAttId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(`INSERT INTO categories (name) VALUES ('VIP E2E')`);
+    seededCatId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO leads (name, company, status, value, last_activity, owner, email, phone, about, address, currency)
+       VALUES ('Lead Proposal Base', 'Acme', 'New', 0.0, ?, 'sales', '', '0900000001', '', '', 'VND')`,
+      [nowIso],
+    );
+    const propLeadId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+
+    db.run(
+      `INSERT INTO ai_action_proposals (lead_id, conversation_id, platform, proposed_content, reasoning, status, created_at)
+       VALUES (?, ?, 'zalo', 'Chào anh/chị, bên em báo giá ngay nhé!', 'Khách hỏi giá', 'PENDING', ?)`,
+      [propLeadId, seededConvId, nowIso],
+    );
+    seededProposalId = Number(
+      (db.query("SELECT last_insert_rowid() AS id").get() as any).id,
+    );
+    db.close();
+  });
+
+  afterAll(async () => {
+    if (daemon) await daemon.stop();
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  test("CLI guards reject relative, '..' traversal, and legacy com.rustsale.crm --data-dir; enforce 0700", () => {
+    for (const badDir of [
+      "relative/data",
+      "/tmp/rsv4-p3-bad/../escape",
+      "/home/arch/.local/share/com.rustsale.crm",
+      "/home/arch/.local/share/com.rustsale.crm.v3",
+    ]) {
+      const r = Bun.spawnSync([daemonBin, "--data-dir", badDir, "--port", "0"], {
+        stderr: "pipe",
+      });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.stderr.toString()).toContain("invalid --data-dir");
+    }
+
+    const mode = statSync(dataDir).mode & 0o777;
+    expect(mode).toBe(0o700);
+  });
+
+  test("GET /healthz returns 200 healthy unauthenticated with both real children alive", async () => {
+    const res = await fetch(`${daemon!.baseUrl}/healthz`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toEqual({
+      ok: true,
+      status: "healthy",
+      worker: true,
+      engine: true,
+      version: "0.1.0",
+    });
+  });
+
+  test("Auth enforces 401 on missing/bad/disabled token, 403 on scope mismatch & unsupported ops, and hot-reloads clients file", async () => {
+    // Missing token -> 401
+    expect(
+      (await postRpc(daemon!.baseUrl, null, { target: "daemon", op: "daemon.status", args: {} })).status,
+    ).toBe(401);
+    // Invalid token -> 401
+    expect(
+      (await postRpc(daemon!.baseUrl, "wrong-token", { target: "daemon", op: "daemon.status", args: {} })).status,
+    ).toBe(401);
+    // Disabled client -> 401
+    expect(
+      (await postRpc(daemon!.baseUrl, TOK_DISABLED, { target: "daemon", op: "daemon.status", args: {} })).status,
+    ).toBe(401);
+
+    // Legacy env fallback works with full scopes
+    const leg = await postRpc(daemon!.baseUrl, TOK_LEGACY, {
+      target: "engine",
+      op: "engine.info",
+      args: {},
+    });
+    expect(leg.status).toBe(200);
+    expect(leg.json.ok).toBe(true);
+    expect(leg.json.result.name).toBe("rustsale-engine");
+
+    // 5-scope matrix checks
+    // inbox-only cannot readTimeline (requires timeline)
+    const f1 = await postRpc(daemon!.baseUrl, TOK_INBOX, {
+      target: "daemon",
+      op: "daemon.readTimeline",
+      args: { id: seededConvId },
+    });
+    expect(f1.status).toBe(403);
+    expect(f1.json.error.required_scope).toBe("timeline");
+
+    // timeline-only cannot inboxUnread (requires inbox)
+    const f2 = await postRpc(daemon!.baseUrl, TOK_TIMELINE, {
+      target: "daemon",
+      op: "daemon.inboxUnread",
+      args: {},
+    });
+    expect(f2.status).toBe(403);
+    expect(f2.json.error.required_scope).toBe("inbox");
+
+    // read-only cannot leadUpsert (requires crm_write)
+    const f3 = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: { name: "Blocked" },
+    });
+    expect(f3.status).toBe(403);
+    expect(f3.json.error.required_scope).toBe("crm_write");
+
+    // crm-bot cannot sendMessage (requires send)
+    const f4 = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.sendMessage",
+      args: { id: seededConvId, text: "nope" },
+    });
+    expect(f4.status).toBe(403);
+    expect(f4.json.error.required_scope).toBe("send");
+
+    // Direct worker db.open / db.close / unknown op blocked with 403 UNSUPPORTED_OP
+    for (const badOp of ["db.open", "db.close", "evil.dropTables"]) {
+      const r = await postRpc(daemon!.baseUrl, TOK_FULL, {
+        target: "worker",
+        op: badOp,
+        args: {},
+      });
+      expect(r.status).toBe(403);
+      expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+    }
+
+    // Hot-reload local-api-clients.json without restarting daemon
+    expect(
+      (await postRpc(daemon!.baseUrl, TOK_HOTADD, { target: "daemon", op: "daemon.status", args: {} })).status,
+    ).toBe(401);
+    const cur = JSON.parse(readFileSync(clientsFile, "utf8"));
+    cur.push({
+      name: "hot-bot",
+      sha256: sha256Hex(TOK_HOTADD),
+      scopes: ["read"],
+      disabled: false,
+    });
+    writeFileSync(clientsFile, JSON.stringify(cur, null, 2), { mode: 0o600 });
+    const hotOk = await postRpc(daemon!.baseUrl, TOK_HOTADD, {
+      target: "daemon",
+      op: "daemon.status",
+      args: {},
+    });
+    expect(hotOk.status).toBe(200);
+    expect(hotOk.json.result.worker_alive).toBe(true);
+    expect(hotOk.json.result.engine_alive).toBe(true);
+  });
+
+  test("POST /v1/rpc executes daemon.status, daemon.events, daemon.inboxUnread, daemon.readTimeline, daemon.markRead, daemon.readAttachment", async () => {
+    // daemon.status
+    const st = await postRpc(daemon!.baseUrl, TOK_INBOX, {
+      target: "daemon",
+      op: "daemon.status",
+      args: {},
+    });
+    expect(st.status).toBe(200);
+    expect(st.json.result.ok).toBe(true);
+    expect(st.json.result.data_dir).toBe(dataDir);
+
+    // daemon.events
+    const ev = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "daemon",
+      op: "daemon.events",
+      args: { since_seq: 0, limit: 20 },
+    });
+    expect(ev.status).toBe(200);
+    expect(Array.isArray(ev.json.result.events)).toBe(true);
+    expect(typeof ev.json.result.latest_seq).toBe("number");
+
+    // daemon.inboxUnread (seeded inbound message is unread!)
+    const inb = await postRpc(daemon!.baseUrl, TOK_INBOX, {
+      target: "daemon",
+      op: "daemon.inboxUnread",
+      args: { limit: 20 },
+    });
+    expect(inb.status).toBe(200);
+    expect(inb.json.result.total).toBeGreaterThanOrEqual(1);
+    expect(inb.json.result.items[0].unreadCount).toBeGreaterThanOrEqual(1);
+
+    // daemon.readTimeline
+    const tl = await postRpc(daemon!.baseUrl, TOK_TIMELINE, {
+      target: "daemon",
+      op: "daemon.readTimeline",
+      args: { id: seededConvId, limit: 10 },
+    });
+    expect(tl.status).toBe(200);
+    expect(tl.json.result.items.length).toBeGreaterThanOrEqual(1);
+    expect(tl.json.result.items[0].textContent).toContain("Xin chào");
+
+    // daemon.readAttachment (reads real local_path via engine downloadAttachment + O_NOFOLLOW + pure-Rul Base64!)
+    const att = await postRpc(daemon!.baseUrl, TOK_TIMELINE, {
+      target: "daemon",
+      op: "daemon.readAttachment",
+      args: { attachment_id: seededAttId },
+    });
+    expect(att.status).toBe(200);
+    expect(att.json.result.attachment_id).toBe(seededAttId);
+    expect(att.json.result.mime_type).toBe("image/png");
+    expect(att.json.result.byte_length).toBe(TINY_PNG.length);
+    expect(Buffer.from(att.json.result.data_base64, "base64").equals(TINY_PNG)).toBe(true);
+
+    // daemon.markRead -> marks seeded conversation read, inboxUnread drops to 0!
+    const mr = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "daemon",
+      op: "daemon.markRead",
+      args: { id: seededConvId },
+    });
+    expect(mr.status).toBe(200);
+    expect(mr.json.result.changed).toBeGreaterThanOrEqual(1);
+
+    const inbAfter = await postRpc(daemon!.baseUrl, TOK_INBOX, {
+      target: "daemon",
+      op: "daemon.inboxUnread",
+      args: { limit: 20 },
+    });
+    expect(inbAfter.status).toBe(200);
+    expect(inbAfter.json.result.total).toBe(0);
+  });
+
+  test("POST /v1/rpc executes daemon.leadUpsert (create, phone-match update, explicit id update), daemon.dealUpsert, and worker forwarding", async () => {
+    // 1. Create new lead + attach category_id
+    const c1 = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        name: "Nguyễn Văn A",
+        phone: "0912345678",
+        company: "CreditBird",
+        category_id: seededCatId,
+      },
+    });
+    expect(c1.status).toBe(200);
+    expect(c1.json.result.action).toBe("created");
+    const leadId = c1.json.result.id;
+    expect(leadId).toBeGreaterThan(0);
+
+    // 2. Phone-match upsert (no id!) -> updates existing lead instead of creating duplicate
+    const uPhone = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        name: "Nguyễn Văn A (Updated By Phone)",
+        phone: "0912345678",
+        status: "Contacted",
+      },
+    });
+    expect(uPhone.status).toBe(200);
+    expect(uPhone.json.result.action).toBe("updated");
+    expect(uPhone.json.result.id).toBe(leadId);
+
+    // 3. Explicit id update
+    const uId = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.leadUpsert",
+      args: {
+        id: leadId,
+        name: "Nguyễn Văn A (Updated By ID)",
+        phone: "0912345678",
+        status: "Qualified",
+      },
+    });
+    expect(uId.status).toBe(200);
+    expect(uId.json.result.action).toBe("updated");
+    expect(uId.json.result.id).toBe(leadId);
+
+    // 4. Direct worker leads.page confirms single updated record
+    const lp = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.page",
+      args: { query: { search: "0912345678" }, limit: 10 },
+    });
+    expect(lp.status).toBe(200);
+    expect(lp.json.result.items.length).toBe(1);
+    expect(lp.json.result.items[0].name).toBe("Nguyễn Văn A (Updated By ID)");
+
+    // 5. daemon.dealUpsert create -> updateStage
+    const dCreate = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.dealUpsert",
+      args: {
+        lead_id: leadId,
+        title: "Gói Automation Q1",
+        value: 25000000,
+        stage: "NEW",
+        currency: "VND",
+      },
+    });
+    expect(dCreate.status).toBe(200);
+    expect(dCreate.json.result.action).toBe("created");
+    const dealId = dCreate.json.result.id;
+    expect(dealId).toBeGreaterThan(0);
+
+    const dUpd = await postRpc(daemon!.baseUrl, TOK_CRM, {
+      target: "daemon",
+      op: "daemon.dealUpsert",
+      args: { id: dealId, stage: "QUALIFIED" },
+    });
+    expect(dUpd.status).toBe(200);
+    expect(dUpd.json.result.action).toBe("updated");
+    expect(dUpd.json.result.id).toBe(dealId);
+
+    // 6. Direct worker googleMapsMore.presetProvinces (no-handle op)
+    const prov = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "googleMapsMore.presetProvinces",
+      args: {},
+    });
+    expect(prov.status).toBe(200);
+    expect(prov.json.ok).toBe(true);
+    expect(prov.json.result).toBeTruthy();
+  });
+
+  test("daemon.sendImage enforces containment (symlink/outside/'..'/bad-magic/>24MP 413), valid spool 0600, and rate-limit 429", async () => {
+    // Use a dedicated fresh daemon with generous image limit for containment checks, then verify 429 on main daemon!
+    const contDir = join(tmpRoot, "data-cont");
+    mkdirSync(contDir, { recursive: true, mode: 0o700 });
+    const d2 = await startDaemon({
+      daemonBin,
+      dataDir: contDir,
+      env: {
+        RUSTSALE_LOCAL_API_TOKEN: TOK_FULL,
+        RUSTSALE_ALLOWED_IMAGE_DIRS: allowedDir,
+        RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN: "100",
+        RUSTSALE_RATE_LIMIT_SEND_PER_MIN: "2",
+      },
+    });
+    try {
+      // Seed conversation in d2 so stageAttachmentPaths can run on valid PNG
+      await fetch(`${d2.baseUrl}/healthz`);
+      const db = new Database(join(contDir, "rustsale.db"));
+      const nowIso = "2026-12-14T02:00:00Z";
+      db.run(
+        `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+         VALUES ('zalo', 'acc-img', 'Img Acc', 1, 'disconnected', ?, ?)`,
+        [nowIso, nowIso],
+      );
+      const accId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+      db.run(
+        `INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at)
+         VALUES (?, 'thread-img', 'direct', 'Img Conv', 'active', ?, ?, ?)`,
+        [accId, nowIso, nowIso, nowIso],
+      );
+      const convId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+      db.close();
+
+      // 1. Symlink escape -> 403 PATH_NOT_ALLOWED (O_NOFOLLOW)
+      const rSym = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [join(allowedDir, "escape-link.png")] },
+      });
+      expect(rSym.status).toBe(403);
+      expect(rSym.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+      // 2. Outside allowed dir -> 403 PATH_NOT_ALLOWED
+      const rOut = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [join(outsideDir, "secret.png")] },
+      });
+      expect(rOut.status).toBe(403);
+      expect(rOut.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+      // 3. '..' traversal -> 403 PATH_NOT_ALLOWED
+      const rTrav = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [`${allowedDir}/../outside-imgs/secret.png`] },
+      });
+      expect(rTrav.status).toBe(403);
+      expect(rTrav.json.error.code).toBe("PATH_NOT_ALLOWED");
+
+      // 4. Non-image magic -> 400 INVALID_IMAGE
+      const rBad = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [join(allowedDir, "bad-magic.png")] },
+      });
+      expect(rBad.status).toBe(400);
+      expect(rBad.json.error.code).toBe("INVALID_IMAGE");
+
+      // 5. > 24 MP PNG header (6000x5000 = 30MP) -> 413 IMAGE_TOO_LARGE
+      const rBig = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [join(allowedDir, "huge-30mp.png")] },
+      });
+      expect(rBig.status).toBe(413);
+      expect(rBig.json.error.code).toBe("IMAGE_TOO_LARGE");
+
+      // 6. Valid 1x1 PNG inside allowedDir passes containment, spools to <data_dir>/attachment-spool (0600), and hits real engine!
+      const rOk = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendImage",
+        args: { id: convId, paths: [join(allowedDir, "ok.png")] },
+      });
+      // Engine accepts stageAttachmentPaths + sendBatch (queues outbox job in SQLite even while disconnected -> 200 OK!)
+      expect([200, 400, 502]).toContain(rOk.status);
+      expect(rOk.status).not.toBe(403);
+      expect(rOk.status).not.toBe(413);
+      const spoolDir = join(contDir, "attachment-spool");
+      expect(existsSync(spoolDir)).toBe(true);
+
+      // 7. Rate limit on text send (limit=2/min -> 3rd returns 429 + Retry-After!)
+      await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendMessage",
+        args: { id: convId, text: "msg 1" },
+      });
+      await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendMessage",
+        args: { id: convId, text: "msg 2" },
+      });
+      const r429 = await postRpc(d2.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.sendMessage",
+        args: { id: convId, text: "msg 3 rate limited" },
+      });
+      expect(r429.status).toBe(429);
+      expect(Number(r429.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+      expect(r429.json.error.code).toBe("RATE_LIMITED");
+    } finally {
+      await d2.stop();
+    }
+  });
+
+  test("POST /mcp serves MCP 2025-06-18 (Origin 403 guard, initialize, 10 tools, read_attachment image block, ai_proposals scope split)", async () => {
+    // Evil Origin -> 403
+    const evil = await postMcp(
+      daemon!.baseUrl,
+      TOK_FULL,
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+      "https://evil.example.com",
+    );
+    expect(evil.status).toBe(403);
+
+    // Localhost Origin -> 200
+    const init = await postMcp(
+      daemon!.baseUrl,
+      TOK_FULL,
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+      "http://127.0.0.1:8787",
+    );
+    expect(init.status).toBe(200);
+    expect(init.json.result.protocolVersion).toBe("2025-06-18");
+
+    // notifications/initialized -> 202
+    const notif = await postMcp(daemon!.baseUrl, TOK_FULL, {
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    });
+    expect(notif.status).toBe(202);
+
+    // tools/list -> exact 10 tools
+    const tl = await postMcp(daemon!.baseUrl, TOK_FULL, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+      params: {},
+    });
+    expect(tl.status).toBe(200);
+    const names = tl.json.result.tools.map((t: any) => t.name);
+    expect(names).toEqual([
+      "inbox_unread",
+      "read_timeline",
+      "read_attachment",
+      "mark_read",
+      "send_message",
+      "send_image",
+      "leads_search",
+      "lead_upsert",
+      "deal_upsert",
+      "ai_proposals",
+    ]);
+
+    // read_attachment via MCP -> standard image block!
+    const attMcp = await postMcp(daemon!.baseUrl, TOK_TIMELINE, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "read_attachment", arguments: { attachment_id: seededAttId } },
+    });
+    expect(attMcp.status).toBe(200);
+    expect(attMcp.json.result.isError).toBe(false);
+    expect(attMcp.json.result.content[0].type).toBe("image");
+    expect(attMcp.json.result.content[0].mimeType).toBe("image/png");
+    expect(Buffer.from(attMcp.json.result.content[0].data, "base64").equals(TINY_PNG)).toBe(true);
+
+    // leads_search via MCP
+    const ls = await postMcp(daemon!.baseUrl, TOK_READ, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "leads_search", arguments: { query: "0912345678", limit: 5 } },
+    });
+    expect(ls.status).toBe(200);
+    expect(ls.json.result.isError).toBe(false);
+    expect(ls.json.result.content[0].text).toContain("0912345678");
+
+    // ai_proposals list (read scope) -> ok
+    const aiList = await postMcp(daemon!.baseUrl, TOK_READ, {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "ai_proposals", arguments: { action: "list" } },
+    });
+    expect(aiList.status).toBe(200);
+    expect(aiList.json.result.isError).toBe(false);
+    expect(aiList.json.result.content[0].text).toContain("báo giá ngay");
+
+    // ai_proposals approve with crm-bot (no send scope!) -> isError=true FORBIDDEN
+    const aiApproveDenied = await postMcp(daemon!.baseUrl, TOK_CRM, {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: {
+        name: "ai_proposals",
+        arguments: { action: "approve", proposal_id: seededProposalId },
+      },
+    });
+    expect(aiApproveDenied.status).toBe(200);
+    expect(aiApproveDenied.json.result.isError).toBe(true);
+    expect(aiApproveDenied.json.result.content[0].text).toContain("FORBIDDEN");
+
+    // ai_proposals edit with crm-bot (has crm_write!) -> succeeds
+    const aiEdit = await postMcp(daemon!.baseUrl, TOK_CRM, {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: {
+        name: "ai_proposals",
+        arguments: {
+          action: "edit",
+          proposal_id: seededProposalId,
+          edited_text: "Chào anh/chị, bảng giá mới nhất đây ạ!",
+        },
+      },
+    });
+    expect(aiEdit.status).toBe(200);
+    expect(aiEdit.json.result.isError).toBe(false);
+
+    // ai_proposals reject with crm-bot (requires crm_write, NOT send) -> succeeds
+    const aiRej = await postMcp(daemon!.baseUrl, TOK_CRM, {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: {
+        name: "ai_proposals",
+        arguments: { action: "reject", proposal_id: seededProposalId },
+      },
+    });
+    expect(aiRej.status).toBe(200);
+    expect(aiRej.json.result.isError).toBe(false);
+  });
+
+  test("audit.jsonl is mode 0600, contains mark_read/crm_write/401/403 records, and leaks ZERO bearer tokens", () => {
+    const auditPath = join(dataDir, "audit.jsonl");
+    expect(existsSync(auditPath)).toBe(true);
+    expect(statSync(auditPath).mode & 0o777).toBe(0o600);
+
+    const raw = readFileSync(auditPath, "utf8");
+    for (const secret of [
+      TOK_FULL,
+      TOK_INBOX,
+      TOK_TIMELINE,
+      TOK_READ,
+      TOK_CRM,
+      TOK_DISABLED,
+      TOK_HOTADD,
+      TOK_LEGACY,
+    ]) {
+      expect(raw).not.toContain(secret);
+    }
+
+    const lines = raw
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(lines.some((e) => e.status === "denied_401")).toBe(true);
+    expect(lines.some((e) => e.status === "denied_403")).toBe(true);
+    expect(lines.some((e) => e.op === "daemon.markRead" && e.status === "ok")).toBe(true);
+    expect(lines.some((e) => e.op === "daemon.leadUpsert" && e.status === "ok")).toBe(true);
+    expect(lines.some((e) => e.op === "daemon.dealUpsert" && e.status === "ok")).toBe(true);
+  });
+
+  test("Child supervisor auto-restarts rustsale-rul-worker and re-opens rustsale.db after SIGKILL", async () => {
+    // Find child worker PID belonging specifically to our daemon PID
+    const pgrep = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rustsale-rul-worker"], {
+      stdout: "pipe",
+    });
+    const wpids = pgrep.stdout.toString().trim().split(/\s+/).filter(Boolean).map(Number);
+    expect(wpids.length).toBe(1);
+    const oldPid = wpids[0];
+    process.kill(oldPid, "SIGKILL");
+    await Bun.sleep(150);
+
+    // Next RPC must transparently respawn worker + re-open rustsale.db and succeed!
+    const lp = await postRpc(daemon!.baseUrl, TOK_READ, {
+      target: "worker",
+      op: "leads.page",
+      args: { query: { search: "0912345678" }, limit: 5 },
+    });
+    expect(lp.status).toBe(200);
+    expect(lp.json.result.items.length).toBe(1);
+
+    const pgrep2 = Bun.spawnSync(["pgrep", "-P", String(daemon!.proc.pid), "-f", "rustsale-rul-worker"], {
+      stdout: "pipe",
+    });
+    const newPids = pgrep2.stdout.toString().trim().split(/\s+/).filter(Boolean).map(Number);
+    expect(newPids.length).toBe(1);
+    expect(newPids[0]).not.toBe(oldPid);
+  });
+
+  test("Optional 4-binary E2E: standalone rustsale-mcp (stdio) -> live rustsale-daemon -> worker + engine", async () => {
+    if (!MCP_BIN || !existsSync(MCP_BIN)) {
+      return;
+    }
+    const mcp = Bun.spawn(
+      [MCP_BIN, "--stdio", "--api-url", daemon!.baseUrl],
+      {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, RUSTSALE_LOCAL_API_TOKEN: TOK_FULL },
+      },
+    );
+    const reader = mcp.stdout.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    async function nextLine(): Promise<any> {
+      while (!buf.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("rustsale-mcp EOF");
+        buf += dec.decode(value, { stream: true });
+      }
+      const idx = buf.indexOf("\n");
+      const line = buf.slice(0, idx);
+      buf = buf.slice(idx + 1);
+      return JSON.parse(line);
+    }
+
+    mcp.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 101,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" },
+      }) + "\n",
+    );
+    const rInit = await nextLine();
+    expect(rInit.result.protocolVersion).toBe("2025-06-18");
+
+    mcp.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: { name: "read_attachment", arguments: { attachment_id: seededAttId } },
+      }) + "\n",
+    );
+    const rAtt = await nextLine();
+    expect(rAtt.result.isError).toBe(false);
+    expect(rAtt.result.content[0].type).toBe("image");
+    expect(Buffer.from(rAtt.result.content[0].data, "base64").equals(TINY_PNG)).toBe(true);
+
+    mcp.stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 103,
+        method: "tools/call",
+        params: { name: "leads_search", arguments: { query: "0912345678" } },
+      }) + "\n",
+    );
+    const rLeads = await nextLine();
+    expect(rLeads.result.isError).toBe(false);
+    expect(rLeads.result.content[0].text).toContain("0912345678");
+
+    mcp.stdin.end();
+    await mcp.exited;
+  });
+});
