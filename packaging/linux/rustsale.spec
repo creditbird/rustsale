@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:6}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:7}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -41,6 +41,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Tue Dec 15 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-7
+- Desktop UI/UX upgrades: drag-pan lightbox, selectable chat text, multi-platform link cards & pinned dropdown (RS-V4 #371), global search quick-clear X, UI-thread transitions & Markdown Template Studio (RS-V4 #372)
+
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-6
 - Bundle pure-Rul rustsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rustsale-fb-poller (RS-V4 #356)
 
