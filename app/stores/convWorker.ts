@@ -24,6 +24,7 @@ import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationInvalidated, emitConversationLinked } from "./coreEvents";
 import { callEngine } from "./engineOps";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
+import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
 /** What the host does with an event; `emitCoreEvent` in the app, a recorder in tests. */
 export type LinkedEmitter = (conversationId: number, leadId: number | null) => void;
@@ -209,6 +210,7 @@ export function convHandlers(
     if (!Array.isArray(o.items) || typeof o.total !== "number" || !Number.isInteger(o.total) || o.total < 0) {
       throw new Error("conversations.inboxTop: expected {items: [InboxItem], total: integer}");
     }
+    rememberInboxRows(o.items as InboxRow[]);
     return firstInboxPage(o.items as InboxRow[], o.total, q, limit);
   };
   return {
@@ -255,19 +257,44 @@ export function convHandlers(
     "ConversationActions.pinnedMessages": ([conversationId]) => call("conversationActions.pinnedMessages", { conversationId }),
 
     // Timelines: newest page first; `before` is the `{occurredAt, messageId}` cursor of the last page (absent for the first).
-    "Conversations.timeline": async ([conversationId, before, limit]) =>
-      withReactions(await call("conversations.timeline", present({ conversationId, before, limit }))),
-    "ConversationActions.contactTimeline": async ([leadId, channels, before, limit]) =>
-      withReactions(await call("conversationActions.contactTimeline", present({ leadId, channels, before, limit }))),
-    "ConversationActions.identityTimeline": async ([identityId, before, limit]) =>
-      withReactions(await call("conversationActions.identityTimeline", present({ identityId, before, limit }))),
+    "Conversations.timeline": async ([conversationId, before, limit]) => {
+      if (typeof conversationId === "number" && Number.isInteger(conversationId) && conversationId > 0) {
+        setActiveConversationId(conversationId);
+      }
+      return withReactions(await call("conversations.timeline", present({ conversationId, before, limit })));
+    },
+    "ConversationActions.contactTimeline": async ([leadId, channels, before, limit]) => {
+      const page = await withReactions(await call("conversationActions.contactTimeline", present({ leadId, channels, before, limit })));
+      const items = asObject(page).items;
+      if (Array.isArray(items) && items.length > 0) {
+        const cid = asObject(items[0]).conversationId;
+        if (typeof cid === "number" && Number.isInteger(cid) && cid > 0) setActiveConversationId(cid);
+      }
+      return page;
+    },
+    "ConversationActions.identityTimeline": async ([identityId, before, limit]) => {
+      const page = await withReactions(await call("conversationActions.identityTimeline", present({ identityId, before, limit })));
+      const items = asObject(page).items;
+      if (Array.isArray(items) && items.length > 0) {
+        const cid = asObject(items[0]).conversationId;
+        if (typeof cid === "number" && Number.isInteger(cid) && cid > 0) setActiveConversationId(cid);
+      }
+      return page;
+    },
 
     "Conversations.markRead": async ([key]) => {
       const target = markReadTarget(key);
       if (target === null) return null;
+      if (typeof target.conversationId === "number" && target.conversationId > 0) {
+        setActiveConversationId(target.conversationId);
+      }
       const reply = await call("conversations.markRead", target);
+      const ids = conversationIdsOf(reply);
+      if (target.conversationId === undefined && ids.length === 1) {
+        setActiveConversationId(ids[0]);
+      }
       const changed = asObject(reply).changed;
-      if (typeof changed === "number" && changed > 0) for (const id of conversationIdsOf(reply)) invalidated(id, "metadata");
+      if (typeof changed === "number" && changed > 0) for (const id of ids) invalidated(id, "metadata");
       return null;
     },
     "ConversationActions.deleteConversation": async ([req]) => {
@@ -288,6 +315,7 @@ export function convHandlers(
         if (top !== null) return top;
       }
       const rows = await readInbox();
+      rememberInboxRows(rows);
       return pageInbox(rows, q, typeof cursor === "string" ? cursor : null, limit);
     },
   };

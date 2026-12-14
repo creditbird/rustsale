@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screenshot rig (nsh 0.8.1, GPUI): all 15 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
+# Screenshot rig (nsh 0.8.1, GPUI): all 14 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
 # 1280x800 and 960x600, demo data only.
 #   cd app && heavy-job <bot> "<ticket>" -- timeout 2400 shots/run.sh /path/to/out
 # Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600") and ONLY (comma list of screen ids, e.g. "dashboard,leads":
@@ -59,7 +59,7 @@ wanted = list(dict.fromkeys(x for x in only_raw.split(",") if x))
 
 nav_ids = [
     "dashboard", "scraper", "leads", "categories", "conversation", "campaign_center", "template_center",
-    "ai_approval", "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
+    "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
 ]
 dialogs = ["dialog-new-chat", "dialog-license", "dialog-lead-import"]
 focus_screens = ["leads", "contacts", "conversation", "scraper"]

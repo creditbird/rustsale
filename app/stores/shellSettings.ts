@@ -23,6 +23,12 @@ export interface ShellTray {
   dnd_enabled: boolean;
 }
 
+/** Cached metadata of a conversation used by desktop notifications when delta payloads omit `isGroup`/`groupName`. */
+export interface ConversationNotifyMeta {
+  isGroup: boolean;
+  groupName: string | null;
+}
+
 /** The defaults the worker ops answer on a fresh database (`docs/v4/rul-core-db.md`). */
 export const DEFAULT_NOTIFICATIONS: ShellNotifications = {
   enabled: true,
@@ -35,9 +41,102 @@ export const DEFAULT_TRAY: ShellTray = { close_to_tray: true, dnd_enabled: false
 const notifications = signal<ShellNotifications>({ ...DEFAULT_NOTIFICATIONS });
 const tray = signal<ShellTray>({ ...DEFAULT_TRAY });
 
+/** The conversation currently open on screen, updated by `convWorker.ts` when timelines load or are marked read. */
+export const activeConversationId = signal<number | null>(null);
+
+/** Whether the main desktop window is currently visible (not hidden to the tray). */
+export const windowVisible = signal<boolean>(true);
+
+const MAX_CONVERSATION_META = 2048;
+const conversationMetaCache = new Map<number, ConversationNotifyMeta>();
+
 /** The shell reads these; a read of the signal inside an effect re-runs it when the setting changes. */
 export const shellNotifications = notifications;
 export const shellTray = tray;
+
+/** Records the conversation currently viewed by the user so active-thread notifications can be suppressed. */
+export function setActiveConversationId(conversationId: number | null): void {
+  activeConversationId.set(
+    typeof conversationId === "number" && Number.isInteger(conversationId) && conversationId > 0
+      ? conversationId
+      : null,
+  );
+}
+
+/** Updates whether the desktop window is currently shown (true) or hidden to the tray (false). */
+export function setWindowVisible(visible: boolean): void {
+  windowVisible.set(visible);
+}
+
+/** Stores `conversationId -> { isGroup, groupName }` metadata with a bounded LRU-like cap. */
+export function rememberConversationMeta(conversationId: number, meta: ConversationNotifyMeta): void {
+  if (!Number.isInteger(conversationId) || conversationId <= 0) return;
+  if (conversationMetaCache.has(conversationId)) {
+    conversationMetaCache.delete(conversationId);
+  } else if (conversationMetaCache.size >= MAX_CONVERSATION_META) {
+    const oldest = conversationMetaCache.keys().next().value;
+    if (oldest !== undefined) conversationMetaCache.delete(oldest);
+  }
+  const cleanName = typeof meta.groupName === "string" && meta.groupName.trim() !== "" ? meta.groupName.trim() : null;
+  conversationMetaCache.set(conversationId, {
+    isGroup: meta.isGroup === true,
+    groupName: meta.isGroup === true ? cleanName : null,
+  });
+}
+
+/** Reads cached metadata for `conversationId`, or `null` on a cache miss. */
+export function getConversationMeta(conversationId: number): ConversationNotifyMeta | null {
+  return conversationMetaCache.get(conversationId) ?? null;
+}
+
+/** Clears cached conversation metadata (tests and worker disconnect). */
+export function clearConversationMeta(): void {
+  conversationMetaCache.clear();
+}
+
+function positiveInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+}
+
+/** Extracts `conversationId -> { isGroup, groupName }` from `InboxRow` / `InboxItem` rows returned by `inboxPage`. */
+export function rememberInboxRows(rows: readonly unknown[]): void {
+  for (const raw of rows) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const r = raw as Record<string, unknown>;
+    const rowKind = typeof r.kind === "string" ? r.kind : "";
+    const rowIsGroup = rowKind === "group";
+    const rowTitle = typeof r.title === "string" && r.title.trim() !== "" ? r.title.trim() : null;
+
+    const directId = positiveInt(r.conversationId) ?? positiveInt(r.conversation_id);
+    if (directId !== null) {
+      rememberConversationMeta(directId, { isGroup: rowIsGroup, groupName: rowIsGroup ? rowTitle : null });
+    }
+    if (typeof r.key === "string") {
+      const m = /^conversation:(\d+)$/.exec(r.key);
+      if (m !== null) {
+        const keyId = Number(m[1]);
+        if (Number.isSafeInteger(keyId) && keyId > 0) {
+          rememberConversationMeta(keyId, { isGroup: rowIsGroup, groupName: rowIsGroup ? rowTitle : null });
+        }
+      }
+    }
+
+    const targets = Array.isArray(r.replyTargets)
+      ? r.replyTargets
+      : (Array.isArray(r.reply_targets) ? r.reply_targets : []);
+    for (const target of targets) {
+      if (typeof target !== "object" || target === null) continue;
+      const t = target as Record<string, unknown>;
+      const tid = positiveInt(t.conversationId) ?? positiveInt(t.conversation_id);
+      if (tid === null) continue;
+      const tKind = typeof t.conversationKind === "string"
+        ? t.conversationKind
+        : (typeof t.conversation_kind === "string" ? t.conversation_kind : "");
+      const targetIsGroup = rowIsGroup || tKind === "group";
+      rememberConversationMeta(tid, { isGroup: targetIsGroup, groupName: targetIsGroup ? rowTitle : null });
+    }
+  }
+}
 
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback;
@@ -79,4 +178,7 @@ export function shouldHideOnClose(): boolean {
 export function resetShellSettings(): void {
   notifications.set({ ...DEFAULT_NOTIFICATIONS });
   tray.set({ ...DEFAULT_TRAY });
+  activeConversationId.set(null);
+  windowVisible.set(true);
+  conversationMetaCache.clear();
 }

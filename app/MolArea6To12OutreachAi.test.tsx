@@ -742,6 +742,7 @@ test("Area 8 (Duyệt AI): molecular queue, search, 5 status filters, CRM eviden
   const reviews: Array<{ id: number; status: string; reviewer: string }> = [];
 
   const app = await openTestApp({
+    entry: "./harness/AiApprovalTestApp.tsx",
     overrides: {
       "Ai.proposals": () => rows.map((r) => ({ ...r })),
       "Ai.editProposal": (id: number, content: string) => {
@@ -781,7 +782,6 @@ test("Area 8 (Duyệt AI): molecular queue, search, 5 status filters, CRM eviden
     },
   });
   await app.setViewport(1280, 900);
-  await app.press("id:nav-ai_approval");
   await app.waitFor("id:ai-search");
   await app.waitUntil(() => has(app, "2 tin chờ duyệt"));
 

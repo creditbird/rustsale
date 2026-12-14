@@ -4,6 +4,7 @@ import { Icon, ROW, Toast, Tooltip, type IconName } from "./ui";
 import { UpdateModal } from "./components/UpdateModal";
 import { LicenseModal } from "./components/LicenseModal";
 import { NAV, route, type RouteId } from "./stores/nav";
+import { navLabel, t } from "./stores/i18n";
 import {
   checkForAppUpdate,
   openUpdateModal,
@@ -31,7 +32,6 @@ import { ContactsScreen } from "./screens/ContactsScreen";
 import { OutreachScreen } from "./screens/OutreachScreen";
 import { EmailOutreachScreen } from "./screens/EmailOutreachScreen";
 import { WhatsAppOutreachScreen } from "./screens/WhatsAppOutreachScreen";
-import { AiApprovalScreen } from "./screens/AiApprovalScreen";
 import { PipelineScreen } from "./screens/PipelineScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { DashboardScreen } from "./screens/DashboardScreen";
@@ -65,7 +65,6 @@ function pick(r: RouteId) {
     case "outreach": return <OutreachScreen />;
     case "email_outreach": return <EmailOutreachScreen />;
     case "whatsapp_outreach": return <WhatsAppOutreachScreen />;
-    case "ai_approval": return <AiApprovalScreen />;
     case "pipeline": return <PipelineScreen />;
     case "settings": return <SettingsScreen />;
     case "campaign_center": return <CampaignCenterScreen />;
@@ -83,7 +82,7 @@ function hasUpdateBadge(): boolean {
 
 function updateBadgeLabel(): string {
   const s = updaterState();
-  if (s.status === "downloaded") return "Cài lại";
+  if (s.status === "downloaded") return t("shell.updateRestart");
   if (s.status === "downloading") return `${s.progress.percentage}%`;
   return `v${s.availableVersion ?? ""}`;
 }
@@ -93,13 +92,13 @@ function licenseStatusSubtitle(): string {
   const verification = licenseVerification();
   if (user && licenseVerified()) {
     return verification?.plan_id
-      ? `${verification.plan_id.toUpperCase()} • Đã kích hoạt`
-      : "Đã kích hoạt";
+      ? `${verification.plan_id.toUpperCase()} • ${t("shell.licenseActive")}`
+      : t("shell.licenseActive");
   }
   if (licenseConfigured() && !licenseVerified()) {
-    return "Cần kích hoạt";
+    return t("shell.licenseNeedActivation");
   }
-  return "HWID & Bản quyền";
+  return t("shell.licenseHwid");
 }
 
 /** The app frame: sidebar on the left, the routed screen on the right. */
@@ -146,7 +145,7 @@ export function Shell() {
         <Scroll class="min-h-0 flex-1">
           <View class="gap-0.5">
             <Each of={NAV} key={(n) => n.id}>
-              {(n) => <SidebarItem id={n().id} label={n().label} icon={n().icon} />}
+              {(n) => <SidebarItem id={n().id} label={navLabel(n().id)} icon={n().icon} />}
             </Each>
           </View>
         </Scroll>
@@ -155,26 +154,26 @@ export function Shell() {
           <If when={hasUpdateBadge()}>
             <Base
               testID="sidebar-update-badge"
-              accessibilityLabel="Có bản cập nhật mới"
-              tooltip={<Tooltip text="Xem thông tin cập nhật" placement="right" />}
+              accessibilityLabel={t("shell.updateA11y")}
+              tooltip={<Tooltip text={t("shell.updateTooltip")} placement="right" />}
               onPress={openUpdateModal}
               class={`h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default ${ROW}`}
             >
               <Icon name="refresh-cw" class="tint-accent-text" />
-              <Text class="min-w-0 flex-1 truncate text-[13px] text-accent-text">{`Cập nhật ${updateBadgeLabel()}`}</Text>
+              <Text class="min-w-0 flex-1 truncate text-[13px] text-accent-text">{`${t("shell.updatePrefix")} ${updateBadgeLabel()}`}</Text>
             </Base>
           </If>
           <Base
             testID="sidebar-license-btn"
-            accessibilityLabel="Bản quyền & HWID"
-            tooltip={<Tooltip text="Quản lý bản quyền & HWID" placement="right" />}
+            accessibilityLabel={t("shell.licenseA11y")}
+            tooltip={<Tooltip text={t("shell.licenseTooltip")} placement="right" />}
             onPress={openLicenseModal}
             class={`flex-row items-center gap-2.5 px-2.5 py-1.5 cursor-pointer disabled:cursor-default ${ROW}`}
           >
             <Icon name={licenseVerified() ? "shield-check" : "key-round"} class={licenseVerified() ? "tint-success" : "tint-ink-secondary"} />
             <View class="min-w-0 flex-1">
               <Text class="truncate text-[13px] font-medium text-ink">
-                {licenseUser()?.email ?? "Bản quyền"}
+                {licenseUser()?.email ?? t("shell.license")}
               </Text>
               <Text testID="sidebar-license-status" class="truncate text-xs text-ink-secondary">
                 {licenseStatusSubtitle()}

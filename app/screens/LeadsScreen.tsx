@@ -1,11 +1,13 @@
 import { batch, List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Leads, LeadsMore } from "../stores/coreBridge";
+import { Leads, LeadsMore, Settings } from "../stores/coreBridge";
 import { Badge, Button, Chip, EmptyState, ErrorState, FOCUS, Icon, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Select as UiSelect } from "../ui";
-import { LeadDetail, STATUSES, money, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
+import { LeadDetail, STATUSES, tone, validateLeadEdit, type Activity, type Deal, type Lead, type LeadEditDraft } from "../components/LeadDetail";
 import { LeadImportDialog } from "../components/LeadImportDialog";
 import { startCore, type Page } from "../stores/core";
 import { PAGE, categoriesPage, dealsPage, leadActivities, readPages } from "../stores/crmPages";
+import { applyCurrency, formatDisplayAmount } from "../stores/currency";
+import { t } from "../stores/i18n";
 import { fetchAllLeads, saveLeadsCsv } from "../stores/leadCsv";
 import { pager } from "../stores/paged";
 import { notify, report } from "../stores/toast";
@@ -284,28 +286,29 @@ export function LeadsScreen() {
   reload();
   loadCategories();
   loadOwners();
+  void startCore().then(() => Settings.currency()).then(applyCurrency).catch(() => undefined);
 
   return (
     <View class="flex-1 flex-row">
       <PageFrame
-        title="Khách hàng"
+        title={t("leads.title")}
         subtitle={list.ready() ? `${list.items().length} / ${list.total()} khách` : (failed() ? "Chưa tải được" : "Đang mở dữ liệu…")}
         subtitleTestID="lead-caption"
         actions={
           <View class="flex-row items-center gap-1.5">
-            <IconButton testID="lead-import-open" icon="upload" label="Nhập tệp" tooltip="Nhập tệp" onPress={() => importOpen.set(true)} />
-            <IconButton testID="lead-export" icon="download" label="Xuất CSV" tooltip="Xuất CSV" disabled={exporting()} onPress={() => { void exportCsv(); }} />
-            <IconButton testID="lead-refresh" icon="refresh-cw" label="Làm mới" tooltip="Làm mới" onPress={refreshAll} />
-            <Button testID="lead-add" label="Thêm khách" icon="plus" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
+            <IconButton testID="lead-import-open" icon="upload" label={t("leads.import")} tooltip={t("leads.import")} onPress={() => importOpen.set(true)} />
+            <IconButton testID="lead-export" icon="download" label={t("leads.export")} tooltip={t("leads.export")} disabled={exporting()} onPress={() => { void exportCsv(); }} />
+            <IconButton testID="lead-refresh" icon="refresh-cw" label={t("leads.refresh")} tooltip={t("leads.refresh")} onPress={refreshAll} />
+            <Button testID="lead-add" label={t("leads.addLead")} icon="plus" variant="primary" size="sm" onPress={() => { formError.set(null); adding.set(true); }} />
           </View>
         }
       >
         <View class="min-h-0 flex-1 gap-3 px-6 pb-6">
           <View class="flex-row flex-wrap items-center gap-2">
             <View class="w-72">
-              <Input testID="lead-search" variant="search" value={search()} placeholder="Tìm tên, công ty, SĐT…" onValue={onSearch} />
+              <Input testID="lead-search" variant="search" value={search()} placeholder={t("leads.searchPlaceholder")} onValue={onSearch} />
             </View>
-            <Chip testID="status-all" label="Tất cả" selected={status() === ""}
+            <Chip testID="status-all" label={t("leads.all")} selected={status() === ""}
               onPress={() => { status.set(""); reload(); }} />
             <Each of={STATUSES} key={(s) => s}>
               {(s) => (
@@ -315,8 +318,8 @@ export function LeadsScreen() {
             </Each>
           </View>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="text-xs text-ink-secondary">Danh mục</Text>
-            <Chip testID="lead-cat-all" label="Tất cả" selected={categoryId() === null}
+            <Text class="text-xs text-ink-secondary">{t("leads.categoryLabel")}</Text>
+            <Chip testID="lead-cat-all" label={t("leads.all")} selected={categoryId() === null}
               onPress={() => pickCategory(null)} />
             <Each of={categories()} key={(c) => String(c.id)}>
               {(c) => (
@@ -348,7 +351,7 @@ export function LeadsScreen() {
               value={outreach()}
               items={OUTREACH_FILTERS.map((r) => ({ value: r.key, title: r.label }))}
               onChange={pickOutreach} />
-            <Button testID="lead-filter-clear" label="Bỏ lọc" size="sm" variant="ghost"
+            <Button testID="lead-filter-clear" label={t("leads.clearFilters")} size="sm" variant="ghost"
               onPress={clearFilters} />
           </View>
           <View class="min-h-0 flex-1">
@@ -356,7 +359,7 @@ export function LeadsScreen() {
               <Each of={SORTS} key={(c) => c.key}>
                 {(c) => (
                   <Base testID={`sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
-                    class={`${c().w} min-w-0 flex-row items-center gap-1 ${ROW}`}
+                    class={`${c().w} min-w-0 flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
                     onPress={() => setSort(c().key)}>
                     <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
                     <If when={sort() === c().key}>
@@ -386,7 +389,7 @@ export function LeadsScreen() {
                     <Text class="min-w-0 flex-[2] truncate text-[13px] text-ink-secondary">{row().company ?? ""}</Text>
                     <View class={`min-w-0 ${STATUS_COL}`}><Badge label={row().status} tone={tone(row().status)} /></View>
                     <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary">{row().owner ?? ""}</Text>
-                    <Text class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{money(row().value, row().currency)}</Text>
+                    <Text testID={`lead-value-${row().id}`} class="min-w-0 flex-1 truncate text-[13px] text-ink tabular-nums">{formatDisplayAmount(row().value, row().currency)}</Text>
                   </Base>
                   <View class="w-8 shrink-0 items-center justify-center">
                     <IconButton

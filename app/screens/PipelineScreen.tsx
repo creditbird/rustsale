@@ -1,11 +1,13 @@
-import { computed, List, Scroll, signal, Text, View } from "nsh";
-import { Deals, Leads } from "../stores/coreBridge";
+import { batch, computed, List, Scroll, signal, Text, View } from "nsh";
+import { Deals, Leads, Settings } from "../stores/coreBridge";
 import { Button as Base } from "nsh/base";
 import { Button, CARD, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame } from "../ui";
-import { money, type Lead } from "../components/LeadDetail";
+import { type Lead } from "../components/LeadDetail";
 import { startCore, type Page } from "../stores/core";
 import { PAGE, dealsPage, leadsByIds } from "../stores/crmPages";
 import { dealBoardTotals } from "../stores/boardTotals";
+import { applyCurrency, currencySettings, formatColumnSums, formatDisplayAmount } from "../stores/currency";
+import { t } from "../stores/i18n";
 import { notify, report } from "../stores/toast";
 import { DEFAULT_DEAL_VALUE, group, neighbour, OTHER, parseAmount, valueAfterCurrencyChange, STAGES, columnHeader, showsWholeBoard, type BoardTotals, type Deal } from "../stores/pipeline";
 
@@ -46,7 +48,21 @@ export function PipelineScreen() {
   const wholeBoard = () => showsWholeBoard(next() !== null, board(), search());
   const header = (key: string) => columnHeader(key, columns()[key] ?? [], board(), wholeBoard());
   const countOf = (key: string): number => header(key).count;
-  const totalText = (key: string): string => header(key).total;
+  const totalText = (key: string): string => {
+    const cur = currencySettings();
+    if (wholeBoard() && board() !== null) {
+      const col = board()!.columns[key];
+      return formatColumnSums(col?.sums ?? new Map(), cur);
+    }
+    const sums = new Map<string, number>();
+    for (const d of columns()[key] ?? []) {
+      const c = d.currency ?? "VND";
+      sums.set(c, (sums.get(c) ?? 0) + (d.value ?? 0));
+    }
+    return formatColumnSums(sums, cur);
+  };
+
+  let loadGeneration = 0;
 
   /** The leads of these deals that the board does not know yet: one batch call per page, not one per card. */
   const knownLeads = async (rows: Deal[], have: Map<number, Lead> = leads()): Promise<Map<number, Lead>> => {
@@ -56,19 +72,30 @@ export function PipelineScreen() {
     return new Map([...have, ...found.map((x): [number, Lead] => [x.id, x])]);
   };
 
-  /** Reads the first page of deals (and their leads); the next pages come from "Tải thêm". */
+  /** Reads the first page of deals (and their leads) using SWR: keeps existing cards visible until the new page arrives. */
   const load = async () => {
+    loadGeneration += 1;
+    const mine = loadGeneration;
     try {
       await startCore();
-      const [page, totals] = await Promise.all([dealsPage<Deal>(null, null, PAGE), dealBoardTotals()]);
+      const [page, totals, currencyResp] = await Promise.all([
+        dealsPage<Deal>(null, null, PAGE),
+        dealBoardTotals(),
+        Settings.currency().catch(() => null),
+      ]);
       const known = await knownLeads(page.items, new Map());
-      deals.set(page.items);
-      board.set(totals);
-      leads.set(known);
-      next.set(page.nextCursor);
-      failed.set(false);
-      ready.set(true);
+      if (mine !== loadGeneration) return;
+      batch(() => {
+        if (currencyResp !== null) applyCurrency(currencyResp);
+        deals.set(page.items);
+        board.set(totals);
+        leads.set(known);
+        next.set(page.nextCursor);
+        failed.set(false);
+        ready.set(true);
+      });
     } catch (e) {
+      if (mine !== loadGeneration) return;
       failed.set(true);
       report(e, { retry: () => { void load(); } });
     }
@@ -139,12 +166,13 @@ export function PipelineScreen() {
   };
 
   const openCreate = (at: string) => {
+    const base = currencySettings().base_currency;
     leadQuery.set("");
     leadRows.set([]);
     picked.set(null);
     title.set("");
-    value.set(DEFAULT_DEAL_VALUE.VND);
-    currency.set("VND");
+    value.set(DEFAULT_DEAL_VALUE[base] ?? DEFAULT_DEAL_VALUE.VND);
+    currency.set(base);
     stage.set(at === OTHER ? STAGES[0].key : at);
     formError.set(null);
     creating.set(true);
@@ -176,13 +204,13 @@ export function PipelineScreen() {
 
   return (
     <PageFrame
-      title="Pipeline"
+      title={t("pipeline.title")}
       subtitle={ready() ? (wholeBoard() ? `${board()?.total ?? deals().length} deal` : `${deals().length}${next() !== null ? "+" : ""} deal`) : (failed() ? "Chưa tải được" : "Đang mở…")}
       subtitleTestID="pipe-caption"
       actions={
         <View class="flex-row items-center gap-2">
-          <View class="w-64"><Input testID="pipe-search" value={search()} placeholder="Tìm deal, khách, công ty…" onValue={(v) => search.set(v)} /></View>
-          <Button testID="pipe-create" label="Tạo deal" icon="plus" variant="primary" size="sm" onPress={() => openCreate(STAGES[0].key)} />
+          <View class="w-64"><Input testID="pipe-search" value={search()} placeholder={t("pipeline.searchPlaceholder")} onValue={(v) => search.set(v)} /></View>
+          <Button testID="pipe-create" label={t("pipeline.createDeal")} icon="plus" variant="primary" size="sm" onPress={() => openCreate(STAGES[0].key)} />
         </View>
       }
     >
@@ -239,7 +267,7 @@ export function PipelineScreen() {
                             <Text class="truncate text-xs text-ink-secondary">
                               {`${leads().get(row().lead_id)?.name ?? "Khách đã xoá"}${leads().get(row().lead_id)?.company ? ` · ${leads().get(row().lead_id)?.company}` : ""}`}
                             </Text>
-                            <Text class="truncate text-[13px] font-medium text-ink">{money(row().value, row().currency)}</Text>
+                            <Text testID={`deal-value-${row().id}`} class="truncate text-[13px] font-medium text-ink">{formatDisplayAmount(row().value, row().currency)}</Text>
                             <View class="flex-row items-center justify-between pt-1">
                               <View class="flex-row gap-1">
                                 <IconButton testID={`deal-prev-${row().id}`} label="Chuyển về giai đoạn trước" icon="chevron-left" disabled={neighbour(row().stage, -1) === null}
@@ -261,7 +289,7 @@ export function PipelineScreen() {
         </Scroll>
         <If when={next() !== null}>
           <View class="items-center pb-4">
-            <Button testID="pipe-more" label="Tải thêm deal" variant="secondary" size="sm" disabled={moreBusy()} onPress={() => { void loadMore(); }} />
+            <Button testID="pipe-more" label={t("pipeline.loadMore")} variant="secondary" size="sm" disabled={moreBusy()} onPress={() => { void loadMore(); }} />
           </View>
         </If>
       </If>

@@ -11,6 +11,8 @@ import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, 
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
 import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { applyCurrency } from "../stores/currency";
+import { appLanguage, applyLanguage, t } from "../stores/i18n";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -180,9 +182,11 @@ function GeneralSettings() {
       notifications.set(n as NotificationSettings);
       tray.set(t as TraySettings);
       const currency = c as CurrencySettings;
+      applyCurrency(currency);
       base.set(currency.base_currency);
       rate.set(String(currency.exchange_rate));
-      language.set((lang as { language: string }).language);
+      const appliedLang = applyLanguage(lang);
+      language.set(appliedLang);
       ready.set(true);
       failed.set(false);
     } catch (e) {
@@ -240,6 +244,7 @@ function GeneralSettings() {
     busy.set(true);
     try {
       const saved = (await Settings.updateCurrency(base(), Number(rate().replace(/,/g, "").trim()))) as CurrencySettings;
+      applyCurrency(saved);
       base.set(saved.base_currency);
       rate.set(String(saved.exchange_rate));
       notify("Đã lưu tiền tệ", "success");
@@ -291,10 +296,12 @@ function GeneralSettings() {
     savingLanguage.set(true);
     try {
       const saved = (await Settings.setLanguage(next)) as { language: string };
-      language.set(saved.language);
+      const appliedLang = applyLanguage(saved);
+      language.set(appliedLang);
       notify("Đã lưu ngôn ngữ", "success");
     } catch (e) {
       language.set(before);
+      applyLanguage(before);
       report(e, { retry: () => { void chooseLanguage(next); } });
     } finally {
       savingLanguage.set(false);
@@ -333,41 +340,41 @@ function GeneralSettings() {
   return (
     <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Thông báo</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.notif.heading")}</Text>
         <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
         <If when={!ready() && failed()}><ErrorState message="Chưa tải được dữ liệu. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
         <If when={ready()}>
           <Checkbox testID="settings-notif-enabled" checked={notifications().enabled}
-            label="Thông báo trên máy tính"
+            label={t("settings.notif.enabled")}
             onChange={(v) => { void saveSettings({ ...notifications(), enabled: v }); }} />
           <Checkbox testID="settings-notif-sound" checked={notifications().sound_enabled}
-            label="Âm thanh"
+            label={t("settings.notif.sound")}
             onChange={(v) => { void saveSettings({ ...notifications(), sound_enabled: v }); }} />
           <Checkbox testID="settings-notif-privacy" checked={notifications().privacy_mode}
-            label="Chế độ riêng tư (ẩn nội dung tin nhắn)"
+            label={t("settings.notif.privacy")}
             onChange={(v) => { void saveSettings({ ...notifications(), privacy_mode: v }); }} />
           <Checkbox testID="settings-notif-mute" checked={notifications().mute_groups}
-            label="Tắt thông báo nhóm"
+            label={t("settings.notif.muteGroups")}
             onChange={(v) => { void saveSettings({ ...notifications(), mute_groups: v }); }} />
           <View class="my-1 border-t-[0.5px] border-edge" />
           <Checkbox testID="settings-tray-close" checked={tray().close_to_tray}
-            label="Đóng cửa sổ thì thu về khay"
+            label={t("settings.tray.closeToTray")}
             onChange={(v) => { void setTray({ ...tray(), close_to_tray: v }, () => Settings.setCloseToTray(v)); }} />
           <Checkbox testID="settings-tray-dnd" checked={tray().dnd_enabled}
-            label="Không làm phiền"
+            label={t("settings.tray.dnd")}
             onChange={(v) => { void setTray({ ...tray(), dnd_enabled: v }, () => Settings.setDoNotDisturb(v)); }} />
           <View class="flex-row items-center gap-2 pt-1">
-            <Button testID="settings-test-notify" label="Gửi thử" disabled={testing() || !notifications().enabled}
+            <Button testID="settings-test-notify" label={t("settings.notif.test")} disabled={testing() || !notifications().enabled}
               onPress={() => { void testNotification(); }} />
             <If when={tray().dnd_enabled}>
-              <Text class="text-[13px] text-warning">Đang bật Không làm phiền.</Text>
+              <Text class="text-[13px] text-warning">{t("settings.tray.dndBanner")}</Text>
             </If>
           </View>
         </If>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Tiền tệ</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.currency.heading")}</Text>
         <View class="flex-row gap-2">
           <Each of={["VND", "USD"]} key={(c) => c}>
             {(c) => (
@@ -375,61 +382,61 @@ function GeneralSettings() {
             )}
           </Each>
         </View>
-        <Input testID="settings-rate" value={rate()} placeholder="Tỷ giá USD → VND"
+        <Input testID="settings-rate" value={rate()} placeholder={t("settings.currency.ratePlaceholder")}
           onValue={(v) => rate.set(v)} onSubmit={() => { void saveCurrency(); }} />
         <If when={formError() !== null}>
           <Text testID="settings-currency-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
         </If>
         <View class="flex-row justify-end">
-          <Button testID="settings-currency-save" variant="primary" label="Lưu" disabled={busy()}
+          <Button testID="settings-currency-save" variant="primary" label={t("settings.currency.save")} disabled={busy()}
             onPress={() => { void saveCurrency(); }} />
         </View>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Ngôn ngữ</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.language.heading")}</Text>
         <View class="flex-row gap-2">
           <Each of={LANGUAGES} key={(l) => l.id}>
             {(l) => (
-              <Chip testID={`settings-lang-${l().id}`} label={l().label} selected={language() === l().id} onPress={() => { void chooseLanguage(l().id); }} />
+              <Chip testID={`settings-lang-${l().id}`} label={l().label} selected={(ready() ? language() : appLanguage()) === l().id} onPress={() => { void chooseLanguage(l().id); }} />
             )}
           </Each>
         </View>
-        <Text class="text-xs text-ink-secondary">Lựa chọn được lưu trên máy này.</Text>
+        <Text class="text-xs text-ink-secondary">{t("settings.language.hint")}</Text>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Khởi động cùng máy</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.autostart.heading")}</Text>
         <If when={autostartSupported()}>
           <Checkbox testID="settings-autostart" checked={autostart()}
-            label="Mở RustSale khi đăng nhập máy tính"
+            label={t("settings.autostart.label")}
             onChange={(v) => { void saveAutostart(v); }} />
         </If>
         <If when={!autostartSupported()}>
           <Text testID="settings-autostart-unsupported" class="text-[13px] text-ink-secondary">
-            Chưa hỗ trợ trên hệ điều hành này.
+            {t("settings.autostart.unsupported")}
           </Text>
         </If>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Cập nhật</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.update.heading")}</Text>
         <Text testID="settings-update-status" class="text-[13px] text-ink-secondary">{updateStatusText()}</Text>
         <If when={updaterState().availableVersion !== null}>
           <Text class="text-[13px] text-ink">{`Phiên bản v${updaterState().availableVersion ?? ""}: ${updaterState().releaseNotes ?? ""}`}</Text>
           <View class="flex-row justify-end">
-            <Button testID="settings-update-install" label="Tải và cài"
+            <Button testID="settings-update-install" label={t("settings.update.install")}
               disabled={updateBusy()} onPress={openUpdateModal} />
           </View>
         </If>
         <View class="flex-row justify-end">
-          <Button testID="settings-update-check" label="Kiểm tra cập nhật" disabled={updateBusy()}
+          <Button testID="settings-update-check" label={t("settings.update.check")} disabled={updateBusy()}
             onPress={() => { void checkUpdates(); }} />
         </View>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Engine kênh</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.engine.heading")}</Text>
         <Text testID="settings-engine-status" class="text-[13px] text-ink-secondary">{engineStateLabel(engineState())}</Text>
         <If when={engineRestarts() > 0}>
           <Text testID="settings-engine-restarts" class="text-[13px] text-ink-secondary">{`Đã tự khởi động lại ${engineRestarts()} lần.`}</Text>
@@ -438,9 +445,9 @@ function GeneralSettings() {
           <Text testID="settings-engine-problem" class="text-[13px] text-danger">{engineProblem() ?? ""}</Text>
         </If>
         <View class="flex-row justify-end gap-2">
-          <Button testID="settings-engine-stop" label="Dừng"
+          <Button testID="settings-engine-stop" label={t("settings.engine.stop")}
             disabled={!engineCanStop(engineState())} onPress={() => { void stopEngine(); }} />
-          <Button testID="settings-engine-start" label={engineState() === "dead" ? "Thử lại" : "Khởi động"}
+          <Button testID="settings-engine-start" label={engineState() === "dead" ? t("settings.engine.retry") : t("settings.engine.start")}
             disabled={!engineCanStart(engineState())}
             onPress={() => startEngine()} />
         </View>
@@ -1357,12 +1364,12 @@ function AccountsSettings() {
 export function SettingsScreen() {
   const tab = signal<"general" | "accounts">("general");
   return (
-    <PageFrame title="Cài đặt">
+    <PageFrame title={t("settings.title")}>
       <View class="px-6">
-        <Tabs label="Nhóm cài đặt" value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
+        <Tabs label={t("settings.tabGroup")} value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
           items={[
-            { id: "general", label: "Chung", testID: "settings-tab-general" },
-            { id: "accounts", label: "Tài khoản kênh", testID: "settings-tab-accounts" },
+            { id: "general", label: t("settings.tabGeneral"), testID: "settings-tab-general" },
+            { id: "accounts", label: t("settings.tabAccounts"), testID: "settings-tab-accounts" },
           ]} />
       </View>
       <Scroll class="min-h-0 flex-1">
