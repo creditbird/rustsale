@@ -9,21 +9,6 @@ pub struct ZaloProviderReceipt {
 }
 
 impl ZaloProviderReceipt {
-    pub fn from_response(response: zca_rs::models::SendMessageResponse) -> Self {
-        let text_message_id = response.message.map(|message| message.msg_id.to_string());
-        let attachment_message_ids = response
-            .attachment
-            .into_iter()
-            .map(|message| message.msg_id.to_string())
-            .collect::<Vec<_>>();
-        let primary_message_id =
-            text_message_id.or_else(|| attachment_message_ids.first().cloned());
-        Self {
-            primary_message_id,
-            attachment_message_ids,
-        }
-    }
-
     pub fn mock(local_request_id: &str) -> Self {
         Self {
             primary_message_id: Some(format!("mock-{local_request_id}")),

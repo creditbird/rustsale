@@ -141,6 +141,7 @@ let SCHED_BIN = "";
 let DAEMON_BIN = "";
 let WORKER_BIN = "";
 let ENGINE_BIN = "";
+let ZALO_WORKER_BIN = "";
 let smtp: MockSmtpServer;
 let prodMtimeBefore: number | null = null;
 
@@ -219,6 +220,7 @@ function startDaemon(opts: {
         RUSTSALE_SECRET_STORE: "file",
         RUSTSALE_SECRETS_DIR: opts.secretsDir,
         RUSTSALE_CAMPAIGN_TICK_MS: String(opts.tickMs),
+        ...(ZALO_WORKER_BIN ? { RUSTSALE_ZALO_WORKER_BIN: ZALO_WORKER_BIN } : {}),
       },
     },
   );
@@ -247,6 +249,14 @@ beforeAll(async () => {
   DAEMON_BIN = resolveBin("rustsale-daemon", "scripts/v4/build-rul-daemon.sh", null);
   WORKER_BIN = resolveBin("rustsale-rul-worker", null, "/opt/rustsale-v4/rustsale-rul-worker");
   ENGINE_BIN = resolveBin("rustsale-engine", null, "/opt/rustsale-v4/rustsale-engine");
+  const envZaloBin = (process.env.RUSTSALE_ZALO_WORKER_BIN ?? "").trim();
+  if (envZaloBin && existsSync(envZaloBin)) {
+    ZALO_WORKER_BIN = envZaloBin;
+  } else if (existsSync(join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh"))) {
+    ZALO_WORKER_BIN = resolveBin("rustsale-zalo-worker", "scripts/v4/build-rul-zalo-worker.sh", "/opt/rustsale-v4/rustsale-zalo-worker");
+  } else if (existsSync("/opt/rustsale-v4/rustsale-zalo-worker")) {
+    ZALO_WORKER_BIN = "/opt/rustsale-v4/rustsale-zalo-worker";
+  }
   smtp = new MockSmtpServer();
   await smtp.start();
 });

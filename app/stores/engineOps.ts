@@ -29,6 +29,11 @@ export function useEngineCaller(fake: EngineCall | null, sleep?: (ms: number) =>
   sleepFn = sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 }
 
+/** True while a test has installed a custom caller via `useEngineCaller`. */
+export function hasEngineCallerOverride(): boolean {
+  return caller !== null;
+}
+
 async function readyClient(): Promise<ReturnType<typeof engineClient>> {
   let waited = 0;
   for (;;) {

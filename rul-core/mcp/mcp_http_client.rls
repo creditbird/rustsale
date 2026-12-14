@@ -22,9 +22,9 @@ export func mcp_client::init 11
 export func mcp_client::post_v1_rpc 12
 data seg 0 hex "2f76312f727063436f6e74656e742d547970656170706c69636174696f6e2f6a736f6e416363657074417574686f72697a6174696f6e426561726572203132372e302e302e313a38373837636f6e74656e742d6c656e6774683a7472616e736665722d656e636f64696e673a72657472792d61667465723a6368756e6b6564"
 
-proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
-proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=u8:plain
-proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
+proof 2 rule=region_decl target=0 lo=0 hi=68157440 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=68157440 witness=u8:plain
+proof 4 rule=region_decl target=2 lo=0 hi=67108864 witness=u8:plain
 proof 5 rule=region_decl target=3 lo=0 hi=65536 witness=u8:plain
 proof 6 rule=region_decl target=4 lo=0 hi=64 witness=i64:plain
 proof 7 rule=region_decl target=5 lo=0 hi=8192 witness=u8:plain

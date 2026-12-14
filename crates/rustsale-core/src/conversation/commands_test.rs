@@ -64,7 +64,6 @@ impl ServiceHarness {
     pub fn create_conv_state(
         &self,
         service: Arc<ConversationService>,
-        zalo_supervisor: Arc<crate::conversation::zalo::supervisor::ZaloSessionSupervisor>,
     ) -> super::commands::ConversationState {
         let facebook_supervisor = Arc::new(
             super::facebook::supervisor::FacebookMessengerSupervisor::new(
@@ -92,7 +91,6 @@ impl ServiceHarness {
         );
         super::commands::ConversationState {
             service,
-            zalo_supervisor,
             facebook_supervisor,
             whatsapp_supervisor,
             whatsapp_login_manager,
@@ -279,12 +277,9 @@ fn unlink_identity_publishes_link_invalidation() {
 #[tokio::test]
 async fn test_conversation_state_commands_integration() {
     use super::commands::{
-        get_conversation_runtime_status, restart_conversation_account, send_conversation_message,
-        ConversationState,
+        get_conversation_runtime_status, send_conversation_message, ConversationState,
     };
     use crate::conversation::types::SendConversationMessageRequest;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -294,13 +289,7 @@ async fn test_conversation_state_commands_integration() {
         harness.path.parent().unwrap().join("spool-cmd1"),
     ));
 
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-
-    let conv_state = harness.create_conv_state(conversation_service, zalo_supervisor);
+    let conv_state = harness.create_conv_state(conversation_service);
 
     let app = MockApp::new().manage(conv_state);
 
@@ -311,10 +300,6 @@ async fn test_conversation_state_commands_integration() {
         .await
         .unwrap();
     assert!(status.accounts.is_empty());
-
-    // 2. restart_conversation_account
-    let res = restart_conversation_account(state.clone(), "non-existent-account".to_string()).await;
-    assert!(res.is_err());
 
     // 3. send_conversation_message
     let req = SendConversationMessageRequest {
@@ -330,8 +315,6 @@ async fn test_conversation_state_commands_integration() {
 async fn test_unlink_conversation_lead_command() {
     use super::commands::{unlink_conversation_lead, ConversationState};
     use super::types::UnlinkLeadRequest;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -349,13 +332,7 @@ async fn test_unlink_conversation_lead_command() {
         harness.path.parent().unwrap().join("spool-cmd2"),
     ));
 
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-
-    let conv_state = harness.create_conv_state(conversation_service, zalo_supervisor);
+    let conv_state = harness.create_conv_state(conversation_service);
 
     let app = MockApp::new().manage(conv_state);
 
@@ -374,8 +351,6 @@ async fn test_unlink_conversation_lead_command() {
 async fn test_unlink_conversation_identity_command() {
     use super::commands::{unlink_conversation_identity, ConversationState};
     use super::types::UnlinkIdentityRequest;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -392,13 +367,7 @@ async fn test_unlink_conversation_identity_command() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-cmd3"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     unlink_conversation_identity(state, UnlinkIdentityRequest { identity_id }).unwrap();
@@ -418,8 +387,6 @@ async fn test_unlink_conversation_identity_command() {
 async fn test_relink_conversation_lead_command() {
     use super::commands::{relink_conversation_lead, ConversationState};
     use super::types::RelinkLeadRequest;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -437,13 +404,7 @@ async fn test_relink_conversation_lead_command() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-cmd4"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
     let mut receiver = harness.events.subscribe();
 
@@ -479,8 +440,6 @@ async fn quick_template_command_list_active_and_all() {
         CreateConversationQuickTemplateRequest, DeleteConversationQuickTemplateRequest,
         ListConversationQuickTemplatesRequest,
     };
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -489,13 +448,7 @@ async fn quick_template_command_list_active_and_all() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-qt1"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let t1 = create_conversation_quick_template(
@@ -570,8 +523,6 @@ async fn quick_template_command_create_success_and_conflict() {
     use super::commands::{create_conversation_quick_template, ConversationState};
     use super::types::CreateConversationQuickTemplateRequest;
     use crate::conversation::error::ConversationErrorCode;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -580,13 +531,7 @@ async fn quick_template_command_create_success_and_conflict() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-qt2"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let req = CreateConversationQuickTemplateRequest {
@@ -620,8 +565,6 @@ async fn quick_template_command_update_validation() {
         CreateConversationQuickTemplateRequest, UpdateConversationQuickTemplateRequest,
     };
     use crate::conversation::error::ConversationErrorCode;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -630,13 +573,7 @@ async fn quick_template_command_update_validation() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-qt3"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let created = create_conversation_quick_template(
@@ -705,8 +642,6 @@ async fn quick_template_command_delete_success() {
         ListConversationQuickTemplatesRequest,
     };
     use crate::conversation::error::ConversationErrorCode;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -715,13 +650,7 @@ async fn quick_template_command_delete_success() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-qt4"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let created = create_conversation_quick_template(
@@ -771,8 +700,6 @@ async fn quick_template_command_mark_used_updates_usage() {
         MarkConversationQuickTemplateUsedRequest,
     };
     use crate::conversation::error::ConversationErrorCode;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -781,13 +708,7 @@ async fn quick_template_command_mark_used_updates_usage() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-qt5"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let created = create_conversation_quick_template(
@@ -845,8 +766,6 @@ async fn phase2a_command_registration() {
         MarkConversationQuickTemplateUsedRequest, RetryConversationForwardTargetRequest,
         SetConversationReactionRequest, UpdateConversationQuickTemplateRequest,
     };
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -855,13 +774,7 @@ async fn phase2a_command_registration() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-p2a-reg"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     // 1. list_conversation_quick_templates
@@ -983,8 +896,6 @@ async fn phase2a_command_registration() {
 async fn mention_candidates_query_matching_and_all() {
     use super::commands::{list_conversation_mention_candidates, ConversationState};
     use super::types::ListConversationMentionCandidatesRequest;
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -1041,13 +952,7 @@ async fn mention_candidates_query_matching_and_all() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-mc1"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     // Test 1: Empty query returns @all + all active participants
@@ -1859,7 +1764,7 @@ async fn test_delete_group_conversation_tombstone_covers_group_snapshot() {
     harness.service.delete_conversation(&del_req).unwrap();
 
     // Historical group snapshot (occurred_at <= deletion_time) is suppressed
-    let old_snapshot = crate::conversation::zalo::normalizer::NormalizedGroupSnapshot {
+    let old_snapshot = crate::conversation::types::NormalizedGroupSnapshot {
         provider_account_key: "acc1".to_string(),
         external_thread_id: "group-80".to_string(),
         title: "Stale Group".to_string(),
@@ -1875,7 +1780,7 @@ async fn test_delete_group_conversation_tombstone_covers_group_snapshot() {
     assert_eq!(res_old, 0);
 
     // Background snapshots never prove new activity and must not reopen a deleted group.
-    let new_snapshot = crate::conversation::zalo::normalizer::NormalizedGroupSnapshot {
+    let new_snapshot = crate::conversation::types::NormalizedGroupSnapshot {
         provider_account_key: "acc1".to_string(),
         external_thread_id: "group-80".to_string(),
         title: "Reopened Group".to_string(),
@@ -2010,8 +1915,6 @@ async fn test_delete_conversation_request_validation() {
 #[tokio::test]
 async fn test_sync_facebook_conversations_command() {
     use super::commands::{sync_facebook_conversations, ConversationState};
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -2020,13 +1923,7 @@ async fn test_sync_facebook_conversations_command() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-fb-cmd"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     // With no connected Facebook accounts, sync returns 0 new messages
@@ -2043,8 +1940,6 @@ async fn test_sync_facebook_conversations_command() {
 #[tokio::test]
 async fn test_whatsapp_commands_lifecycle() {
     use super::commands::{cancel_whatsapp_qr_login, start_whatsapp_qr_login, ConversationState};
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -2053,13 +1948,7 @@ async fn test_whatsapp_commands_lifecycle() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-wa-cmd1"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let attempt_id = "wa-attempt-unit-1".to_string();
@@ -2075,8 +1964,6 @@ async fn test_get_managed_whatsapp_accounts() {
     use super::commands::{
         disconnect_whatsapp_account, get_managed_whatsapp_accounts, ConversationState,
     };
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -2085,13 +1972,7 @@ async fn test_get_managed_whatsapp_accounts() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-wa-cmd2"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     // Initial state: no accounts
@@ -2148,8 +2029,6 @@ async fn test_create_and_manage_whatsapp_campaign() {
         ConversationState,
     };
     use crate::conversation::whatsapp::campaign::{CampaignRecipientInput, CreateCampaignRequest};
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -2158,13 +2037,7 @@ async fn test_create_and_manage_whatsapp_campaign() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-wa-cmd3"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     // 1. Create campaign
@@ -2257,8 +2130,6 @@ async fn test_create_and_manage_whatsapp_campaign() {
 #[tokio::test]
 async fn download_conversation_attachment_command_flow() {
     use super::commands::{download_conversation_attachment, ConversationState};
-    use crate::conversation::zalo::client::RealZaloClientFactory;
-    use crate::conversation::zalo::supervisor::ZaloSessionSupervisor;
     use crate::host::mock::MockApp;
 
     let harness = ServiceHarness::new();
@@ -2267,13 +2138,7 @@ async fn download_conversation_attachment_command_flow() {
         harness.events.clone(),
         harness.path.parent().unwrap().join("spool-wa-dl-cmd"),
     ));
-    let zalo_supervisor = Arc::new(ZaloSessionSupervisor::new(
-        harness.path.to_str().unwrap().to_string(),
-        conversation_service.clone(),
-        Arc::new(RealZaloClientFactory),
-    ));
-    let app =
-        MockApp::new().manage(harness.create_conv_state(conversation_service, zalo_supervisor));
+    let app = MockApp::new().manage(harness.create_conv_state(conversation_service));
     let state = app.state::<ConversationState>();
 
     let conn = open_db_connection(harness.path.to_str().unwrap()).unwrap();

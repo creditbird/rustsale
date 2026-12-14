@@ -34,14 +34,16 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-mcp" \
     "$SRC/rustsale-cli" \
     "$SRC/rustsale-fb-poller" \
-    "$SRC/rustsale-campaign-scheduler")"
-  # The Rul AOT worker has no section headers, so dpkg-shlibdeps skips it silently: declare libsqlite3 by hand.
+    "$SRC/rustsale-campaign-scheduler" \
+    "$SRC/rustsale-zalo-worker")"
+  # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0 and zlib1g by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
+  case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 

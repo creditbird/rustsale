@@ -9,8 +9,19 @@
 import type { RulPort } from "./coreRoute";
 import { clearWired, registerRulPort, routeToPort } from "./coreRoute";
 import { CoreError, asCoreError } from "./coreError";
-import { ENGINE_BRIDGE_KEYS, engineHandlers } from "./engineBridge";
+import {
+  ENGINE_BRIDGE_KEYS,
+  ZALO_WORKER_KEYS,
+  cachedChannelForOutbox,
+  clearChannelRoutingCache,
+  engineHandlers,
+  rememberDirectChatAccounts,
+  rememberInboxChannels,
+  rememberTimelineMessages,
+  type OutboxChannelResolver,
+} from "./engineBridge";
 import { type EngineCall, callEngine } from "./engineOps";
+import type { ZaloWorkerCall } from "./zaloOps";
 import { MEDIA_BRIDGE_KEYS, mediaHandlers } from "./mediaBridge";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
@@ -113,8 +124,8 @@ export { FACEBOOK_KEYS };
 /** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
 export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
 
-/** Answered directly by `rustsale-engine` via `EngineClient` (`engineBridge.ts`, 39 ops of Engine Train 1 #322). */
-export { ENGINE_BRIDGE_KEYS };
+/** Answered directly by `rustsale-engine` and `rustsale-zalo-worker` (`engineBridge.ts`, 40 ops). */
+export { ENGINE_BRIDGE_KEYS, ZALO_WORKER_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */
 const UNSUPPORTED_OP = -104;
@@ -158,6 +169,7 @@ export interface WireDeps {
   start?: () => Promise<WorkerCore>;
   stop?: () => Promise<void>;
   engineCall?: EngineCall;
+  zaloCall?: ZaloWorkerCall;
   /** The folder the attachment and QR spools live under (`importDataDir()`); without it the media commands stay unwired. */
   dataDir?: () => Promise<string>;
 }
@@ -328,9 +340,41 @@ async function connect(deps: WireDeps): Promise<Wired> {
     },
     keys,
   );
+  const resolveOutboxChannel: OutboxChannelResolver = async (lookup) => {
+    if (typeof lookup.channelAccountId === "number" && lookup.channelAccountId > 0) {
+      const accounts = await worker.call("conversations.directChatAccounts", {}).catch(() => null);
+      if (Array.isArray(accounts)) {
+        rememberDirectChatAccounts(accounts);
+        const hit = cachedChannelForOutbox(lookup);
+        if (hit !== null) return hit;
+      }
+    }
+    const targetConvId =
+      (typeof lookup.conversationId === "number" && lookup.conversationId > 0 ? lookup.conversationId : null) ??
+      (lookup.targetConversationIds?.find((id) => id > 0) ?? null);
+    if (targetConvId !== null) {
+      const top = await worker.call("conversations.inboxTop", { limit: 200 }).catch(() => null);
+      const topItems = top !== null && typeof top === "object" ? (top as { items?: unknown }).items : null;
+      if (Array.isArray(topItems)) {
+        rememberInboxChannels(topItems);
+        const hit = cachedChannelForOutbox(lookup);
+        if (hit !== null) return hit;
+      }
+      const tl = await worker.call("conversations.timeline", { conversationId: targetConvId, limit: 1 }).catch(() => null);
+      if (tl !== null) {
+        rememberTimelineMessages(tl);
+        const hit = cachedChannelForOutbox(lookup);
+        if (hit !== null) return hit;
+      }
+    }
+    return null;
+  };
   const handlers: Record<string, RulHandler> = {
     ...workerHandlers,
-    ...engineHandlers(deps.engineCall ?? callEngine),
+    ...engineHandlers(deps.engineCall ?? callEngine, {
+      zaloCall: deps.zaloCall,
+      resolveOutboxChannel,
+    }),
     ...(deps.dataDir !== undefined ? mediaHandlers(deps.dataDir) : {}),
   };
   const allKeys = [...keys, ...ENGINE_BRIDGE_KEYS, ...(deps.dataDir !== undefined ? MEDIA_BRIDGE_KEYS : [])];
@@ -354,6 +398,7 @@ export async function disconnectWorker(deps: WireDeps = {}): Promise<void> {
   const was = wired;
   wired = null;
   clearWired();
+  clearChannelRoutingCache();
   registerRulPort(null);
   if (was !== null) await was.catch(() => undefined);
   await (deps.stop ?? stopWorkerCore)().catch(() => undefined);

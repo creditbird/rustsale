@@ -23,6 +23,11 @@
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationInvalidated, emitConversationLinked } from "./coreEvents";
 import { callEngine } from "./engineOps";
+import {
+  rememberDirectChatAccounts,
+  rememberInboxChannels,
+  rememberTimelineMessages,
+} from "./engineBridge";
 import { type InboxPage, type InboxPageQuery, type InboxRow, firstInboxPage, inboxPageSize, isDefaultInboxQuery, pageInbox, parseInboxQuery } from "./inboxPage";
 import { rememberInboxRows, setActiveConversationId } from "./shellSettings";
 
@@ -211,6 +216,7 @@ export function convHandlers(
       throw new Error("conversations.inboxTop: expected {items: [InboxItem], total: integer}");
     }
     rememberInboxRows(o.items as InboxRow[]);
+    rememberInboxChannels(o.items as InboxRow[]);
     return firstInboxPage(o.items as InboxRow[], o.total, q, limit);
   };
   return {
@@ -261,10 +267,13 @@ export function convHandlers(
       if (typeof conversationId === "number" && Number.isInteger(conversationId) && conversationId > 0) {
         setActiveConversationId(conversationId);
       }
-      return withReactions(await call("conversations.timeline", present({ conversationId, before, limit })));
+      const page = await withReactions(await call("conversations.timeline", present({ conversationId, before, limit })));
+      rememberTimelineMessages(page);
+      return page;
     },
     "ConversationActions.contactTimeline": async ([leadId, channels, before, limit]) => {
       const page = await withReactions(await call("conversationActions.contactTimeline", present({ leadId, channels, before, limit })));
+      rememberTimelineMessages(page);
       const items = asObject(page).items;
       if (Array.isArray(items) && items.length > 0) {
         const cid = asObject(items[0]).conversationId;
@@ -274,6 +283,7 @@ export function convHandlers(
     },
     "ConversationActions.identityTimeline": async ([identityId, before, limit]) => {
       const page = await withReactions(await call("conversationActions.identityTimeline", present({ identityId, before, limit })));
+      rememberTimelineMessages(page);
       const items = asObject(page).items;
       if (Array.isArray(items) && items.length > 0) {
         const cid = asObject(items[0]).conversationId;
@@ -304,7 +314,11 @@ export function convHandlers(
       return null;
     },
 
-    "Conversations.directChatAccounts": () => call("conversations.directChatAccounts"),
+    "Conversations.directChatAccounts": async () => {
+      const rows = await call("conversations.directChatAccounts");
+      if (Array.isArray(rows)) rememberDirectChatAccounts(rows);
+      return rows;
+    },
 
     // v3 order: the query is checked before the read, the cursor after it (`list_conversation_inbox_page`).
     "Conversations.inboxPage": async ([query, cursor, limit]) => {
@@ -316,6 +330,7 @@ export function convHandlers(
       }
       const rows = await readInbox();
       rememberInboxRows(rows);
+      rememberInboxChannels(rows);
       return pageInbox(rows, q, typeof cursor === "string" ? cursor : null, limit);
     },
   };

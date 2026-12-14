@@ -37,7 +37,6 @@ keyring = "2.3"
 urlencoding = "2.1"
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
-zca-rs = { path = "../zca-rs" }
 anyhow = "1.0"
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt", "io", "codec"] }

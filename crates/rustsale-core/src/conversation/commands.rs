@@ -21,13 +21,11 @@ use crate::host::State;
 use super::facebook::supervisor::FacebookMessengerSupervisor;
 use super::whatsapp::login::WhatsAppLoginManager;
 use super::whatsapp::supervisor::WhatsAppSupervisor;
-use super::zalo::supervisor::ZaloSessionSupervisor;
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct ConversationState {
     pub service: Arc<ConversationService>,
-    pub zalo_supervisor: Arc<ZaloSessionSupervisor>,
     pub facebook_supervisor: Arc<FacebookMessengerSupervisor>,
     pub whatsapp_supervisor: Arc<WhatsAppSupervisor>,
     pub whatsapp_login_manager: Arc<WhatsAppLoginManager>,
@@ -148,7 +146,6 @@ pub fn send_conversation_message(
         .service
         .enqueue_message(&request)
         .map_err(|error| error.to_string())?;
-    state.zalo_supervisor.notify_outbox();
     state.whatsapp_supervisor.notify_outbox();
     Ok(msg)
 }
@@ -159,17 +156,6 @@ pub async fn get_conversation_runtime_status(
     state
         .service
         .runtime_status()
-        .map_err(|error| error.to_string())
-}
-
-pub async fn restart_conversation_account(
-    state: State<'_, ConversationState>,
-    provider_account_key: String,
-) -> Result<(), String> {
-    state
-        .zalo_supervisor
-        .restart_account(&provider_account_key)
-        .await
         .map_err(|error| error.to_string())
 }
 
@@ -210,7 +196,6 @@ pub fn start_direct_conversation(
         .service
         .start_direct_conversation(&request)
         .map_err(|error| error.to_string())?;
-    state.zalo_supervisor.notify_outbox();
     state.whatsapp_supervisor.notify_outbox();
     state.facebook_supervisor.notify_outbox();
     Ok(msg)
@@ -236,7 +221,6 @@ pub fn send_conversation_batch(
         .service
         .enqueue_batch(&request)
         .map_err(|error| error.command_error())?;
-    state.zalo_supervisor.notify_outbox();
     state.whatsapp_supervisor.notify_outbox();
     state.facebook_supervisor.notify_outbox();
     Ok(result)
@@ -292,119 +276,6 @@ pub async fn discard_conversation_staged_attachment(
         .discard(&staged_attachment_id)
         .await
         .map_err(|error| error.command_error())
-}
-
-pub async fn search_zalo_stickers(
-    state: State<'_, ConversationState>,
-    conversation_id: i64,
-    query: String,
-    limit: u32,
-) -> Result<Vec<crate::conversation::zalo::client::ZaloStickerReference>, ConversationCommandError>
-{
-    use crate::conversation::error::{ConversationError, ConversationErrorCode};
-
-    let account_key = state
-        .service
-        .repository
-        .get_conversation_account_key(conversation_id)
-        .map_err(|e| ConversationError::from(e).command_error())?
-        .ok_or_else(|| {
-            ConversationError::new(
-                ConversationErrorCode::InvalidRequest,
-                format!("conversation {conversation_id} has no channel account"),
-            )
-            .command_error()
-        })?;
-
-    state
-        .zalo_supervisor
-        .search_stickers(&account_key, &query, limit)
-        .await
-        .map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                .command_error()
-        })
-}
-
-pub async fn get_zalo_sticker_detail(
-    state: State<'_, ConversationState>,
-    conversation_id: i64,
-    sticker_id: u32,
-) -> Result<Option<crate::conversation::zalo::client::ZaloStickerReference>, ConversationCommandError>
-{
-    use crate::conversation::error::{ConversationError, ConversationErrorCode};
-
-    let account_key = state
-        .service
-        .repository
-        .get_conversation_account_key(conversation_id)
-        .map_err(|e| ConversationError::from(e).command_error())?
-        .ok_or_else(|| {
-            ConversationError::new(
-                ConversationErrorCode::InvalidRequest,
-                format!("conversation {conversation_id} has no channel account"),
-            )
-            .command_error()
-        })?;
-
-    state
-        .zalo_supervisor
-        .get_sticker_detail(&account_key, sticker_id)
-        .await
-        .map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                .command_error()
-        })
-}
-
-pub async fn recall_conversation_message(
-    state: State<'_, ConversationState>,
-    request: crate::conversation::types::RecallMessageRequest,
-) -> Result<ConversationMessage, ConversationCommandError> {
-    use crate::conversation::error::{ConversationError, ConversationErrorCode};
-
-    let prepared = state
-        .service
-        .prepare_recall(request.message_id)
-        .map_err(|e| ConversationError::from(e).command_error())?;
-
-    let client = state
-        .zalo_supervisor
-        .connected_client(&prepared.provider_account_key)
-        .await
-        .ok_or_else(|| {
-            ConversationError::new(
-                ConversationErrorCode::ProviderAuth,
-                format!(
-                    "Zalo account {} is disconnected",
-                    prepared.provider_account_key
-                ),
-            )
-            .command_error()
-        })?;
-
-    let thread_type = if prepared.is_group {
-        zca_rs::models::ThreadType::Group
-    } else {
-        zca_rs::models::ThreadType::User
-    };
-
-    let recall_req = crate::conversation::zalo::client::ProviderRecallRequest {
-        external_thread_id: prepared.external_thread_id,
-        thread_type,
-        provider_message_id: prepared.provider_message_id,
-        provider_client_message_id: prepared.provider_client_message_id,
-    };
-
-    client.recall(recall_req).await.map_err(|e| {
-        ConversationError::new(ConversationErrorCode::ProviderFailure, e.message).command_error()
-    })?;
-
-    let now = crate::conversation::types::utc_now();
-    state
-        .service
-        .complete_recall(prepared.message_id, &now)
-        .map_err(|e| ConversationError::from(e).command_error())
 }
 
 pub fn list_conversation_quick_templates(
@@ -477,31 +348,6 @@ pub async fn set_conversation_reaction(
         })?;
 
     match msg.channel {
-        Channel::Zalo => {
-            let (provider_account_key, ..) = state
-                .service
-                .repository
-                .lookup_message_thread_info(request.message_id)
-                .map_err(|e| ConversationError::from(e).command_error())?;
-
-            let client = state
-                .zalo_supervisor
-                .connected_client(&provider_account_key)
-                .await
-                .ok_or_else(|| {
-                    ConversationError::new(
-                        ConversationErrorCode::AccountDisconnected,
-                        format!("Zalo account {provider_account_key} is disconnected"),
-                    )
-                    .command_error()
-                })?;
-
-            state
-                .service
-                .set_conversation_reaction(&request, client.as_ref())
-                .await
-                .map_err(|e| e.command_error())
-        }
         Channel::WhatsApp => {
             let client = state
                 .whatsapp_supervisor
@@ -796,17 +642,6 @@ pub fn get_whatsapp_campaign_recipients(
         offset,
     )
     .map_err(|e| e.to_string())
-}
-
-pub async fn sync_zalo_group_chat_history(
-    state: State<'_, ConversationState>,
-    conversation_id: i64,
-) -> Result<usize, String> {
-    state
-        .zalo_supervisor
-        .sync_group_chat_history(conversation_id)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 pub async fn sync_whatsapp_conversations(

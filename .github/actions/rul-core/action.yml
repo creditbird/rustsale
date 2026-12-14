@@ -6,10 +6,16 @@ description: >
 
 inputs:
   rul-version:
-    description: Rul release tag (must match rul-linux-x86_64-sha256)
-    default: 'v1.2.0'
+    description: Rul release tag for standalone Rul binaries and stdlib (must match rul-linux-x86_64-sha256)
+    default: 'v1.3.0'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
+    default: '8dcc3bad6e31503c70d023e3ba788477881ae58087641da932b0a1901eb47286'
+  core-rul-version:
+    description: Rul release tag for ET_DYN librustsale_core.so (matches abi_bridge ALLOWED_DT & rul-core/harness v1.2.0)
+    default: 'v1.2.0'
+  core-rul-linux-x86_64-sha256:
+    description: sha256 of rul-linux-x86_64.tar.gz for core-rul-version
     default: 'be4e97a52fcd3d593f4278dff936ae8a2e420f1c6e9b101a9f635091eb44465e'
 
   build-core:
@@ -34,7 +40,7 @@ runs:
         rm -rf "$tmp"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$HOME/.local/bin/rul" --version
-    - name: Fetch the Rul stdlib ${{ inputs.rul-version }} (json_tape is linked into the core)
+    - name: Fetch the Rul stdlib ${{ inputs.rul-version }}
       shell: bash
       env:
         RUL_VERSION: ${{ inputs.rul-version }}
@@ -47,10 +53,20 @@ runs:
     - name: Build librustsale_core.so and librustsale_probe.so
       if: inputs.build-core != 'false'
       shell: bash
+      env:
+        CORE_RUL_VERSION: ${{ inputs.core-rul-version }}
+        CORE_RUL_SHA256: ${{ inputs.core-rul-linux-x86_64-sha256 }}
       run: |
         set -euo pipefail
+        tmp_core="$(mktemp -d)"
+        curl -fsSL "https://github.com/rul-lang/rul/releases/download/${CORE_RUL_VERSION}/rul-linux-x86_64.tar.gz" -o "$tmp_core/rul.tar.gz"
+        echo "${CORE_RUL_SHA256}  $tmp_core/rul.tar.gz" | sha256sum -c -
+        tar -xzf "$tmp_core/rul.tar.gz" -C "$tmp_core" rul
+        git clone --quiet --depth 1 --branch "$CORE_RUL_VERSION" https://github.com/rul-lang/rul "$tmp_core/rul-src"
+        test -f "$tmp_core/rul-src/stdlib/json_tape.rls"
         out="$RUNNER_TEMP/rustsale-v4-rul-core"
-        lib="$(scripts/v4/build-rul-core.sh "$out" | tail -n 1)"
+        lib="$(RUL_BIN="$tmp_core/rul" RUL_STDLIB_DIR="$tmp_core/rul-src/stdlib" scripts/v4/build-rul-core.sh "$out" | tail -n 1)"
+        rm -rf "$tmp_core"
         test -f "$lib"
         echo "RUSTSALE_RUL_CORE_LIB=$lib" >> "$GITHUB_ENV"
-        echo "Built $lib" | tee -a "$GITHUB_STEP_SUMMARY"
+        echo "Built $lib (with rul ${CORE_RUL_VERSION})" | tee -a "$GITHUB_STEP_SUMMARY"

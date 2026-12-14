@@ -300,12 +300,6 @@ impl Core {
                 conversation_events.clone(),
                 attachments_spool_dir,
             ));
-        let zalo_supervisor =
-            std::sync::Arc::new(conversation::zalo::supervisor::ZaloSessionSupervisor::new(
-                db_path_str.to_string(),
-                conversation_service.clone(),
-                std::sync::Arc::new(conversation::zalo::client::RealZaloClientFactory),
-            ));
         let facebook_graph_client =
             std::sync::Arc::new(conversation::facebook::client::RealFacebookGraphClient::new());
         let facebook_supervisor = std::sync::Arc::new(
@@ -336,7 +330,6 @@ impl Core {
         });
         let conversation_state = conversation::commands::ConversationState {
             service: conversation_service.clone(),
-            zalo_supervisor: zalo_supervisor.clone(),
             facebook_supervisor: facebook_supervisor.clone(),
             whatsapp_supervisor: whatsapp_supervisor.clone(),
             whatsapp_login_manager: whatsapp_login_manager.clone(),
@@ -443,9 +436,6 @@ impl Core {
         tokio::spawn(async move {
             if let Err(error) = startup_service.recover_outbox_startup() {
                 tracing::error!(target: "conversation", %error, "outbox recovery failed");
-            }
-            if let Err(error) = zalo_supervisor.start_all().await {
-                tracing::error!(target: "conversation", %error, "Zalo supervisor startup failed");
             }
             if let Err(error) = startup_fb_supervisor.sync_all().await {
                 tracing::error!(target: "conversation", %error, "Facebook Messenger initial sync failed");

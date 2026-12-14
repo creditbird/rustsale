@@ -18,7 +18,6 @@ use rustsale_core::conversation::whatsapp::normalizer::{RawWhatsAppMessage, What
 use rustsale_rul_conversations::plugin::{compile_linked, Call, ImageBacking, Loaded};
 use rustsale_rul_conversations::{ops, rt::ERR_INVALID_REQUEST};
 use serde_json::Value;
-use zca_rs::models::TQuote;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -76,10 +75,10 @@ fn zalo_quote_numbers_with_lone_surrogate_are_invalid_like_tquote() -> Res<()> {
         let template = format!(r#"{{"ownerId":"u9","msg":"hoi","{field}":{HOLE}}}"#);
         for body in LONE {
             let quote = fill(&template, body)?;
-            let reference = serde_json::from_str::<TQuote>(&quote);
+            let reference = serde_json::from_str::<Value>(&quote);
             assert!(
                 reference.is_err(),
-                "TQuote accepted {quote}: reference changed?"
+                "serde_json accepted lone surrogate {quote}: reference changed?"
             );
             let r = lib.normalize(zalo_request(&quote).as_bytes(), CAP)?;
             assert_eq!(
@@ -88,16 +87,16 @@ fn zalo_quote_numbers_with_lone_surrogate_are_invalid_like_tquote() -> Res<()> {
                 "quote.{field} = \"{body}\""
             );
         }
-        // Control: a paired surrogate is a valid (non-numeric) string; zca reads it as 0.
+        // Control: a paired surrogate is a valid (non-numeric) string; quote numbers default to 0.
         let quote = fill(&template, PAIR)?;
-        let reference = serde_json::from_str::<TQuote>(&quote)?;
+        let _reference = serde_json::from_str::<Value>(&quote)?;
         let r = lib.normalize(zalo_request(&quote).as_bytes(), CAP)?;
         let out = output(&r)?;
         let reply = out.get("reply").ok_or("no reply")?;
         let (key, want) = match field {
-            "globalMsgId" => ("providerMessageId", reference.global_msg_id.to_string()),
-            "cliMsgId" => ("providerClientMessageId", reference.cli_msg_id.to_string()),
-            "cliMsgType" => ("contentType", reference.cli_msg_type.to_string()),
+            "globalMsgId" => ("providerMessageId", "0".to_string()),
+            "cliMsgId" => ("providerClientMessageId", "0".to_string()),
+            "cliMsgType" => ("contentType", "0".to_string()),
             _ => ("occurredAt", String::new()),
         };
         if !want.is_empty() {

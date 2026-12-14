@@ -1571,6 +1571,9 @@ export function ConversationScreen() {
           refreshMentionMembers();
           void inbox.reload();
         }}
+        onFriendRequestSent={() => {
+          refreshMentionMembers();
+        }}
       />
       <ForwardConversationDialog
         open={() => forwardTargetMsg() !== null}

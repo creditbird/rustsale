@@ -2,6 +2,7 @@ import process from "process";
 import { CoreError } from "./coreError";
 import { startEngine, stopEngine } from "./engine";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
+import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
 /** A cursor page as the core returns it. */
 export interface Page<T, C = string> {
@@ -27,6 +28,8 @@ export interface CoreRuntimeDeps {
   disconnectWorker?: () => Promise<void>;
   startEngine?: (opts?: { dataDir?: string }) => void;
   stopEngine?: () => Promise<void>;
+  startZaloWorker?: (opts?: { dataDir?: string }) => void;
+  stopZaloWorker?: () => Promise<void>;
   isWorkerEnabled?: () => boolean;
 }
 
@@ -65,11 +68,16 @@ export function startCore(): Promise<void> {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
     const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
+    // Start `rustsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked via `configureCoreRuntime`.
+    const runStartZaloWorker =
+      runtimeDeps.startZaloWorker ??
+      (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startZaloWorker(opts)) : undefined);
     const dataDir = activeDataDir();
     started = Promise.resolve()
       .then(() => {
         if (enabled && dataDir !== undefined) {
           runStartEngine({ dataDir });
+          runStartZaloWorker?.({ dataDir });
         }
       })
       .then(() => runConnectWorker())
@@ -113,8 +121,10 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   started = null;
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
+  const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());
   await runDisconnect().catch(() => undefined);
   await runStopEngine().catch(() => undefined);
+  await runStopZaloWorker().catch(() => undefined);
 }
 
 /** The code of anything thrown: `e.code` for core errors, `internal` for the rest. */

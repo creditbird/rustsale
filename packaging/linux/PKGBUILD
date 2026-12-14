@@ -10,8 +10,8 @@ url='https://github.com/creditbird/rustsale'
 license=('custom:proprietary')
 # The runner links gtk4 and the OpenSSL and glibc of the machine it was built on; the CI build
 # (build-arch-container.sh) runs on current Arch, so the unversioned names below match that build.
-# sqlite: the Rul worker and Phase 3 Rul binaries link libsqlite3 dynamically. No webkitgtk: the binary does not link libwebkit.
-depends=('gtk4' 'openssl' 'glibc' 'sqlite')
+# sqlite/zlib: the Rul worker and Phase 3/4 Rul binaries link libsqlite3 and libz dynamically. No webkitgtk: the binary does not link libwebkit.
+depends=('gtk4' 'openssl' 'glibc' 'sqlite' 'zlib')
 options=('!strip' '!debug')
 source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
 sha256sums=('SKIP')

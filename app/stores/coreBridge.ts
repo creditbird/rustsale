@@ -26,3 +26,4 @@ export const GoogleMapsMore: CoreNamespace = routed("GoogleMapsMore", () => unav
 export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailableCore("ImportLeads"));
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
+export type { SendZaloFriendRequest, SendZaloFriendRequestResult } from "./engineBridge";
