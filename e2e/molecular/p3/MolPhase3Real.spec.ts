@@ -1563,9 +1563,10 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         };
 
         try {
-          const fdBefore = readdirSync(`/proc/${proc.pid}/fd`).length;
           const pong = await callOp("sup-1", "ping");
           expect(pong.ok).toBe("pong");
+          // Measure FD baseline after initial ping so SQLite WAL (db/db-wal/db-shm) is already open
+          const fdBefore = readdirSync(`/proc/${proc.pid}/fd`).length;
 
           // Validation guard: empty targetUid must return a structured error (never crash the worker)
           const emptyUid = await callOp(1, "conversationNetwork.sendZaloFriendRequest", {
@@ -1589,7 +1590,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           const pong2 = await callOp("sup-2", "ping");
           expect(pong2.ok).toBe("pong");
           const fdAfter = readdirSync(`/proc/${proc.pid}/fd`).length;
-          expect(fdAfter).toBeLessThanOrEqual(fdBefore + 2);
+          expect(fdAfter).toBe(fdBefore);
         } finally {
           try {
             proc.stdin.end();

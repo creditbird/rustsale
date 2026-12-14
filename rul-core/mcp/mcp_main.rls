@@ -43,9 +43,9 @@ proof 7 rule=region_decl target=5 lo=0 hi=64 witness=i64:plain
 proof 8 rule=region_decl target=6 lo=0 hi=262144 witness=u8:plain
 proof 9 rule=region_decl target=7 lo=0 hi=16777216 witness=u8:plain
 proof 10 rule=region_decl target=8 lo=0 hi=16809984 witness=u8:plain
-proof 11 rule=region_decl target=9 lo=0 hi=4194304 witness=u8:plain
-proof 12 rule=region_decl target=10 lo=0 hi=4194304 witness=u8:plain
-proof 13 rule=region_decl target=11 lo=0 hi=4194304 witness=u8:plain
+proof 11 rule=region_decl target=9 lo=0 hi=68157440 witness=u8:plain
+proof 12 rule=region_decl target=10 lo=0 hi=68157440 witness=u8:plain
+proof 13 rule=region_decl target=11 lo=0 hi=67108864 witness=u8:plain
 proof 14 rule=region_decl target=12 lo=0 hi=65536 witness=u8:plain
 proof 15 rule=region_decl target=13 lo=0 hi=64 witness=i64:plain
 proof 16 rule=region_decl target=14 lo=0 hi=4194304 witness=u8:plain

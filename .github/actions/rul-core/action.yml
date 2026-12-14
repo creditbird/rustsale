@@ -7,10 +7,10 @@ description: >
 inputs:
   rul-version:
     description: Rul release tag (must match rul-linux-x86_64-sha256)
-    default: 'v1.2.0'
+    default: 'v1.3.0'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
-    default: 'be4e97a52fcd3d593f4278dff936ae8a2e420f1c6e9b101a9f635091eb44465e'
+    default: '8dcc3bad6e31503c70d023e3ba788477881ae58087641da932b0a1901eb47286'
 
   build-core:
     description: "'false' installs rul and the stdlib only (worker/app jobs that do not need librustsale_core.so)"
