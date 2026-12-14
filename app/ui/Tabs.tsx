@@ -34,9 +34,9 @@ export function Tabs(props: TabsProps) {
             testID={t().testID}
             selected={props.value === t().id}
             onPress={() => props.onValue(t().id)}
-            class={`group cursor-pointer disabled:cursor-default ${pill ? "rounded-[6px] px-3 py-1" : "px-1 py-2"} ${FOCUS}`}
+            class={`group cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${pill ? "rounded-[6px] px-3 py-1" : "px-1 py-2"} ${FOCUS}`}
           >
-            <Text class="text-[13px] font-medium text-ink-secondary group-selected:text-ink">{t().label}</Text>
+            <Text class="text-[13px] font-medium text-ink-secondary transition-colors duration-150 ease-out group-selected:text-ink">{t().label}</Text>
           </Tab>
         )}
       </Each>

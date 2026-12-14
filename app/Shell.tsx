@@ -45,10 +45,10 @@ function SidebarItem(props: { id: (typeof NAV)[number]["id"]; label: string; ico
       selected={route() === props.id}
       accessibilityLabel={props.label}
       onPress={() => route.set(props.id)}
-      class={`group h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default ${ROW}`}
+      class={`group h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${ROW}`}
     >
       <Icon name={props.icon} class="tint-ink-secondary group-selected:tint-ink" />
-      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary group-selected:font-medium group-selected:text-ink">{props.label}</Text>
+      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary transition-colors duration-150 ease-out group-selected:font-medium group-selected:text-ink">{props.label}</Text>
     </Base>
   );
 }
