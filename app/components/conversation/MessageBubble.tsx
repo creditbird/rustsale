@@ -27,7 +27,16 @@ import {
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
 import { formatEmoticons } from "../../stores/emoticons";
-import { mentionSegments, type MentionSegment } from "../../stores/mentions";
+import {
+  extractMessageLinkCard,
+  extractZaloCallInfo,
+  openExternalUrl,
+  shortenDisplayUrl,
+  tokenizeTextWithLinksAndMentions,
+  type ExtractedCallInfo,
+  type ExtractedLinkCard,
+  type InlineMessageToken,
+} from "../../stores/linkParser";
 import { ChannelBadge } from "./ChannelBadge";
 import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
 
@@ -127,10 +136,10 @@ function InlineImageAttachment(props: {
         <View
           testID={`msg-img-loading-${props.att().id}`}
           style={{ width, height: props.compact ? height : 120 }}
-          class={`items-center justify-center gap-1.5 ${radius} ${props.out() ? "bg-bubble-user-ink/10" : "bg-inset"}`}
+          class={`select-none items-center justify-center gap-1.5 ${radius} ${props.out() ? "bg-bubble-user-ink/10" : "bg-inset"}`}
         >
           <Icon name="image" size={18} class={props.out() ? "tint-bubble-user-ink/70" : "tint-ink-tertiary"} />
-          <Text class={`text-xs ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>Đang tải ảnh…</Text>
+          <Text class={`select-none text-xs ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>Đang tải ảnh…</Text>
         </View>
       </If>
 
@@ -138,14 +147,14 @@ function InlineImageAttachment(props: {
         <View
           testID={`msg-img-error-${props.att().id}`}
           style={props.compact ? { width, minHeight: height } : undefined}
-          class={`flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
+          class={`select-none flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
         >
           <Icon name="image" size={16} class={props.out() ? "tint-bubble-user-ink/70" : "tint-ink-secondary"} />
           <View class="min-w-0 flex-1">
-            <Text class={`truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
+            <Text class={`select-none truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
               {props.att().fileName || "[Ảnh]"}
             </Text>
-            <Text class={`text-[11px] ${props.out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>
+            <Text class={`select-none text-[11px] ${props.out() ? "text-bubble-user-ink/70" : "text-ink-secondary"}`}>
               Không tải được ảnh
             </Text>
           </View>
@@ -158,7 +167,7 @@ function InlineImageAttachment(props: {
             }}
             class={`rounded-[6px] px-2 py-1 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
           >
-            <Text class={`text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
+            <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-accent-text"}`}>Thử lại</Text>
           </Base>
         </View>
       </If>
@@ -171,7 +180,7 @@ function InlineImageAttachment(props: {
           style={{ backgroundColor: "rgba(12, 18, 15, 0.58)" }}
           class={`absolute inset-0 items-center justify-center ${radius} cursor-pointer ${FOCUS}`}
         >
-          <Text class="text-[18px] font-semibold text-accent-ink tabular-nums">
+          <Text class="select-none text-[18px] font-semibold text-accent-ink tabular-nums">
             {`+${extraCount()}`}
           </Text>
         </Base>
@@ -313,9 +322,9 @@ function StickerContent(props: {
       <If when={resolvedSrc() === null || decodeError()}>
         <View
           testID={`msg-sticker-fallback-${props.message().id}`}
-          class={`self-start rounded-[8px] px-2.5 py-1 ${props.out() ? "bg-bubble-user-ink/15" : "bg-inset"}`}
+          class={`select-none self-start rounded-[8px] px-2.5 py-1 ${props.out() ? "bg-bubble-user-ink/15" : "bg-inset"}`}
         >
-          <Text class={`text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink-secondary"}`}>[Sticker]</Text>
+          <Text class={`select-none text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink-secondary"}`}>[Sticker]</Text>
         </View>
       </If>
     </View>
@@ -331,15 +340,15 @@ function FileAttachmentCard(props: {
   return (
     <View
       testID={`msg-file-${props.att().id}`}
-      class={`mt-1 flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
+      class={`select-none mt-1 flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
     >
       <Icon name="file-text" size={16} class={props.out() ? "tint-bubble-user-ink" : "tint-ink-secondary"} />
       <View class="min-w-0 flex-1">
-        <Text class={`truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
+        <Text class={`select-none truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
           {props.att().fileName || "Tệp đính kèm"}
         </Text>
         <If when={typeof props.att().sizeBytes === "number" && (props.att().sizeBytes ?? 0) > 0}>
-          <Text class={`text-[11px] tabular-nums ${props.out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
+          <Text class={`select-none text-[11px] tabular-nums ${props.out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
             {formatBytes(props.att().sizeBytes ?? 0)}
           </Text>
         </If>
@@ -370,6 +379,118 @@ function FileAttachmentCard(props: {
   );
 }
 
+function LinkPreviewCard(props: {
+  messageId: () => number;
+  card: () => ExtractedLinkCard;
+  out: () => boolean;
+}) {
+  const thumbError = signal(false);
+  let lastThumb: string | null = props.card().thumbnailUrl;
+
+  effect(() => {
+    const next = props.card().thumbnailUrl;
+    if (next !== lastThumb) {
+      lastThumb = next;
+      thumbError.set(false);
+    }
+  });
+
+  return (
+    <Base
+      testID={`msg-link-card-${props.messageId()}`}
+      accessibilityLabel={`Mở liên kết ${props.card().title}`}
+      onPress={() => {
+        void openExternalUrl(props.card().url);
+      }}
+      class={`mt-1.5 w-full flex-row items-start gap-2.5 rounded-[10px] border px-3 py-2.5 cursor-pointer transition-colors duration-150 ease-out ${FOCUS} ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10 hover:bg-bubble-user-ink/15" : "border-edge bg-inset hover:bg-ink/6"}`}
+    >
+      <If when={props.card().thumbnailUrl !== null && !thumbError()}>
+        <Image
+          testID={`msg-link-card-thumb-${props.messageId()}`}
+          src={props.card().thumbnailUrl ?? ""}
+          style={{ width: 60, height: 60, objectFit: "cover" }}
+          class="shrink-0 rounded-[8px]"
+          onError={() => thumbError.set(true)}
+        />
+      </If>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <View class="flex-row items-center justify-between gap-1.5">
+          <View class="min-w-0 flex-1 flex-row items-center gap-1">
+            <Icon
+              name="globe"
+              size={11}
+              class={props.out() ? "shrink-0 tint-bubble-user-ink/75" : "shrink-0 tint-ink-tertiary"}
+            />
+            <Text
+              class={`select-none truncate text-[11px] font-medium ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}
+            >
+              {props.card().domain || "Liên kết"}
+            </Text>
+          </View>
+          <Icon
+            name="external-link"
+            size={12}
+            class={props.out() ? "shrink-0 tint-bubble-user-ink/80" : "shrink-0 tint-accent-text"}
+          />
+        </View>
+        <Text
+          class={`line-clamp-2 text-xs font-semibold leading-[1.35] ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}
+        >
+          {props.card().title}
+        </Text>
+        <If when={props.card().description !== null}>
+          <Text
+            class={`line-clamp-2 text-[11px] leading-[1.35] ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}
+          >
+            {props.card().description ?? ""}
+          </Text>
+        </If>
+        <Text
+          class={`truncate text-[11px] underline ${props.out() ? "text-accent-text" : "text-accent-text"}`}
+        >
+          {shortenDisplayUrl(props.card().url)}
+        </Text>
+      </View>
+    </Base>
+  );
+}
+
+function ZaloCallCard(props: {
+  messageId: () => number;
+  call: () => ExtractedCallInfo;
+  out: () => boolean;
+}) {
+  const missed = () => props.call().kind === "missed";
+  return (
+    <View
+      testID={`msg-call-card-${props.messageId()}`}
+      class={`select-none mt-1 flex-row items-center gap-2.5 rounded-[10px] border px-3 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
+    >
+      <View
+        class={`h-8 w-8 shrink-0 items-center justify-center rounded-full ${missed() ? "bg-danger/15" : props.out() ? "bg-bubble-user-ink/15" : "bg-accent/15"}`}
+      >
+        <Icon
+          name="phone"
+          size={15}
+          class={missed() ? "tint-danger" : props.out() ? "tint-bubble-user-ink" : "tint-accent-text"}
+        />
+      </View>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text
+          class={`select-none truncate text-xs font-semibold ${missed() ? "text-danger" : props.out() ? "text-bubble-user-ink" : "text-ink"}`}
+        >
+          {props.call().title}
+        </Text>
+        <Text
+          class={`select-none truncate text-[11px] tabular-nums ${props.out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}
+        >
+          {props.call().subtitle}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 function replySnippet(target: ConversationReplyTarget): string {
   const txt = target.textContent?.trim();
   if (txt) return formatEmoticons(txt);
@@ -383,8 +504,10 @@ function replySnippet(target: ConversationReplyTarget): string {
 
 interface RenderMentionPart {
   key: string;
+  kind: "text" | "mention" | "link";
   text: string;
-  mention: boolean;
+  href: string;
+  linkIndex: number;
   mentionIndex: number;
   identityId: number | null;
   externalId: string | null;
@@ -394,6 +517,7 @@ interface RenderMentionPart {
 
 /**
  * A single timeline message bubble (or coalesced multi-image collage album) with Atelier/WhatsApp theme tokens,
+ * native selectable text, multi-platform Link Preview Cards & inline clickable URLs, Zalo call cards,
  * emoticon rendering across channels, clickable `@mention`/sender profile triggers, clickable reply-quote jump,
  * inline media/sticker/file rendering, recalled state, reactions and Lucide IconButton actions.
  */
@@ -409,6 +533,8 @@ export function MessageBubble(props: MessageBubbleProps) {
     return typeof id === "number" && Number.isFinite(id) && id > 0 ? id : null;
   };
   const sticker = () => !recalled() && isStickerMessage(r());
+  const callInfo = (): ExtractedCallInfo | null => (recalled() ? null : extractZaloCallInfo(r()));
+  const linkCard = (): ExtractedLinkCard | null => (recalled() ? null : extractMessageLinkCard(r()));
   const imageEntries = (): CollageImageEntry[] => {
     if (recalled() || sticker()) return [];
     if (props.collageImages) return props.collageImages();
@@ -420,38 +546,57 @@ export function MessageBubble(props: MessageBubbleProps) {
     recalled() || sticker()
       ? []
       : (r().attachments ?? []).filter((a) => !isImageAttachment(a) && !isStickerAttachment(a));
-  const hasRenderedMedia = () => sticker() || imageEntries().length > 0 || fileAtts().length > 0;
+  const hasRenderedMedia = () =>
+    sticker() || imageEntries().length > 0 || fileAtts().length > 0 || callInfo() !== null || linkCard() !== null;
   const trimmedText = () => r().textContent?.trim() ?? "";
-  // Text split around the `@mention` ranges (plain parts formatted for emoticons and split word-by-word to wrap); null when none apply.
-  const mentionParts = (): RenderMentionPart[] | null => {
+
+  const parsedBody = (): { tokens: InlineMessageToken[]; hasMention: boolean; hasLink: boolean } => {
     const text = r().textContent ?? "";
-    if (!r().mentions || r().mentions?.length === 0 || trimmedText() === "") return null;
-    const segs = mentionSegments(text, r().mentions) as MentionSegment[];
-    if (!segs.some((x) => x.mention)) return null;
+    if (trimmedText() === "") return { tokens: [], hasMention: false, hasLink: false };
+    return tokenizeTextWithLinksAndMentions(text, r().mentions);
+  };
+
+  // Text split around `@mention` & inline URL ranges (plain parts word-split for flex-wrap); null when no `@mentions`.
+  const mentionParts = (): RenderMentionPart[] | null => {
+    const parsed = parsedBody();
+    if (!parsed.hasMention) return null;
     const parts: RenderMentionPart[] = [];
-    let mentionIdx = 0;
-    for (const seg of segs) {
-      if (seg.mention) {
-        const displayName = (seg.displayName ?? seg.text.replace(/^@/, "")).trim();
+    for (const tok of parsed.tokens) {
+      if (tok.kind === "mention") {
         parts.push({
           key: String(parts.length),
-          text: seg.text,
-          mention: true,
-          mentionIndex: mentionIdx,
-          identityId: typeof seg.identityId === "number" ? seg.identityId : null,
-          externalId: typeof seg.externalId === "string" && seg.externalId.trim() !== "" ? seg.externalId : null,
-          displayName,
-          isAll: Boolean(seg.isAll),
+          kind: "mention",
+          text: tok.text,
+          href: "",
+          linkIndex: -1,
+          mentionIndex: tok.mentionIndex,
+          identityId: tok.identityId,
+          externalId: tok.externalId,
+          displayName: tok.displayName,
+          isAll: tok.isAll,
         });
-        mentionIdx += 1;
+      } else if (tok.kind === "link") {
+        parts.push({
+          key: String(parts.length),
+          kind: "link",
+          text: tok.display,
+          href: tok.href,
+          linkIndex: tok.linkIndex,
+          mentionIndex: -1,
+          identityId: null,
+          externalId: null,
+          displayName: "",
+          isAll: false,
+        });
       } else {
-        const formatted = formatEmoticons(seg.text);
-        const pieces = formatted.match(/\S+\s*|\s+/g) ?? [];
+        const pieces = tok.text.match(/\S+\s*|\s+/g) ?? [];
         for (const piece of pieces) {
           parts.push({
             key: String(parts.length),
+            kind: "text",
             text: piece,
-            mention: false,
+            href: "",
+            linkIndex: -1,
             mentionIndex: -1,
             identityId: null,
             externalId: null,
@@ -504,9 +649,9 @@ export function MessageBubble(props: MessageBubbleProps) {
           testID={`msg-sender-${r().id}`}
           accessibilityLabel={`Xem thông tin ${r().senderDisplayName ?? ""}`}
           onPress={openSenderProfile}
-          class={`mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer hover:bg-ink/6 ${FOCUS}`}
+          class={`select-none mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer hover:bg-ink/6 ${FOCUS}`}
         >
-          <Text class="text-[11px] font-medium text-ink-secondary">
+          <Text class="select-none text-[11px] font-medium text-ink-secondary">
             {r().senderDisplayName ?? ""}
           </Text>
         </Base>
@@ -526,12 +671,12 @@ export function MessageBubble(props: MessageBubbleProps) {
               const targetId = replyTargetId();
               if (targetId !== null) props.onJumpToMessage?.(targetId);
             }}
-            class={`mb-1.5 w-full items-start rounded-[8px] border-l-2 px-2.5 py-1 cursor-pointer disabled:cursor-default ${FOCUS} ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10 hover:bg-bubble-user-ink/15" : "border-accent bg-inset hover:bg-ink/8"}`}
+            class={`select-none mb-1.5 w-full items-start rounded-[8px] border-l-2 px-2.5 py-1 cursor-pointer disabled:cursor-default ${FOCUS} ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10 hover:bg-bubble-user-ink/15" : "border-accent bg-inset hover:bg-ink/8"}`}
           >
-            <Text class={`truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+            <Text class={`select-none truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
               {replyObj()?.senderDisplayName || "Trả lời tin nhắn"}
             </Text>
-            <Text class={`truncate text-xs ${out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>
+            <Text class={`select-none truncate text-xs ${out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>
               {replyObj() ? replySnippet(replyObj()!) : ""}
             </Text>
           </Base>
@@ -541,7 +686,7 @@ export function MessageBubble(props: MessageBubbleProps) {
         <If when={recalled()}>
           <Text
             testID={`msg-recalled-${r().id}`}
-            class={`text-[13px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
+            class={`select-none text-[13px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
           >
             Tin nhắn đã được thu hồi
           </Text>
@@ -587,67 +732,139 @@ export function MessageBubble(props: MessageBubbleProps) {
           </View>
         </If>
 
-        {/* Text body (or fallback label when no media was rendered) */}
+        {/* Zalo call card (`recommened.calltime` / `recommened.misscall`) */}
+        <If when={callInfo() !== null}>
+          <ZaloCallCard messageId={() => r().id} call={() => callInfo()!} out={out} />
+        </If>
+
+        {/* Native selectable text body (plain text, clickable inline URLs, and clickable `@mentions`) */}
         <If when={!recalled() && (trimmedText() !== "" || !hasRenderedMedia())}>
-          <If when={mentionParts() === null}>
-            <Text class={`${hasRenderedMedia() ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
-              {trimmedText() !== "" ? formatEmoticons(r().textContent ?? "") : bodyOf(r())}
-            </Text>
-          </If>
-          {/* A group message with @mentions: individual member mentions are clickable buttons; @All stays highlighted text. */}
-          <If when={mentionParts() !== null}>
-            <View testID={`msg-mentions-${r().id}`} class={`${hasRenderedMedia() ? "mt-1.5" : ""} flex-row flex-wrap items-baseline`}>
-              <Each of={mentionParts() ?? []} key={(p) => p.key}>
-                {(p) => {
-                  const mentionTestID = () =>
-                    p().mentionIndex === 0 ? `msg-mention-${r().id}` : `msg-mention-${r().id}-${p().mentionIndex}`;
-                  return (
-                    <View class="flex-row">
-                      <If when={p().mention && !p().isAll}>
-                        <Base
-                          testID={mentionTestID()}
-                          accessibilityLabel={`Xem thông tin ${p().displayName || p().text.replace(/^@/, "")}`}
-                          onPress={() => openMentionProfile(p())}
-                          class={`rounded-[4px] px-0.5 cursor-pointer hover:bg-ink/8 ${FOCUS}`}
-                        >
-                          <Text class="text-[13px] leading-[1.45] font-semibold text-accent-text underline">
+          <View selectable testID={`msg-selectable-${r().id}`}>
+            <If when={mentionParts() === null && !parsedBody().hasLink}>
+              <Text
+                testID={`msg-body-${r().id}`}
+                class={`${hasRenderedMedia() && linkCard() === null ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}
+              >
+                {trimmedText() !== "" ? formatEmoticons(r().textContent ?? "") : bodyOf(r())}
+              </Text>
+            </If>
+
+            {/* Plain message with clickable inline HTTP(S)/www URLs (wrapping natively & selectable as one paragraph) */}
+            <If when={mentionParts() === null && parsedBody().hasLink}>
+              <Text
+                testID={`msg-body-${r().id}`}
+                class={`${hasRenderedMedia() && linkCard() === null ? "mt-1.5" : ""} text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}
+              >
+                <Each of={parsedBody().tokens} key={(t) => t.key}>
+                  {(tok) => {
+                    const isLink = () => tok().kind === "link";
+                    return (
+                      <Text
+                        testID={
+                          isLink()
+                            ? `msg-link-${r().id}-${(tok() as Extract<InlineMessageToken, { kind: "link" }>).linkIndex}`
+                            : undefined
+                        }
+                        onPress={
+                          isLink()
+                            ? () => {
+                                const cur = tok();
+                                if (cur.kind === "link") void openExternalUrl(cur.href);
+                              }
+                            : undefined
+                        }
+                        class={
+                          isLink()
+                            ? "text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150"
+                            : undefined
+                        }
+                      >
+                        {isLink()
+                          ? (tok() as Extract<InlineMessageToken, { kind: "link" }>).display
+                          : tok().kind === "text"
+                            ? (tok() as Extract<InlineMessageToken, { kind: "text" }>).text
+                            : ""}
+                      </Text>
+                    );
+                  }}
+                </Each>
+              </Text>
+            </If>
+
+            {/* A group message with @mentions (and optional inline URLs): member mentions open profile, URLs open safely. */}
+            <If when={mentionParts() !== null}>
+              <View
+                testID={`msg-mentions-${r().id}`}
+                class={`${hasRenderedMedia() && linkCard() === null ? "mt-1.5" : ""} flex-row flex-wrap items-baseline`}
+              >
+                <Each of={mentionParts() ?? []} key={(p) => p.key}>
+                  {(p) => {
+                    const mentionTestID = () =>
+                      p().mentionIndex === 0 ? `msg-mention-${r().id}` : `msg-mention-${r().id}-${p().mentionIndex}`;
+                    return (
+                      <View class="flex-row">
+                        <If when={p().kind === "mention" && !p().isAll}>
+                          <Base
+                            testID={mentionTestID()}
+                            accessibilityLabel={`Xem thông tin ${p().displayName || p().text.replace(/^@/, "")}`}
+                            onPress={() => openMentionProfile(p())}
+                            class={`rounded-[4px] px-0.5 cursor-pointer hover:bg-ink/8 ${FOCUS}`}
+                          >
+                            <Text class="text-[13px] leading-[1.45] font-semibold text-accent-text underline">
+                              {p().text}
+                            </Text>
+                          </Base>
+                        </If>
+                        <If when={p().kind === "mention" && p().isAll}>
+                          <Text
+                            testID={mentionTestID()}
+                            class="text-[13px] leading-[1.45] font-semibold text-accent-text"
+                          >
                             {p().text}
                           </Text>
-                        </Base>
-                      </If>
-                      <If when={p().mention && p().isAll}>
-                        <Text
-                          testID={mentionTestID()}
-                          class="text-[13px] leading-[1.45] font-semibold text-accent-text"
-                        >
-                          {p().text}
-                        </Text>
-                      </If>
-                      <If when={!p().mention}>
-                        <Text class={`text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
-                          {p().text}
-                        </Text>
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
+                        </If>
+                        <If when={p().kind === "link"}>
+                          <Text
+                            testID={`msg-link-${r().id}-${p().linkIndex}`}
+                            onPress={() => {
+                              void openExternalUrl(p().href);
+                            }}
+                            class="text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150"
+                          >
+                            {p().text}
+                          </Text>
+                        </If>
+                        <If when={p().kind === "text"}>
+                          <Text class={`text-[13px] leading-[1.45] ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+                            {p().text}
+                          </Text>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </If>
+
+        {/* Multi-platform Link Preview Card (Zalo, Facebook Messenger, WhatsApp, Email) */}
+        <If when={linkCard() !== null}>
+          <LinkPreviewCard messageId={() => r().id} card={() => linkCard()!} out={out} />
         </If>
 
         {/* Flag only messages whose stored text had invalid UTF-8 bytes */}
         <If when={!recalled() && r().errorMessage === "invalid_utf8"}>
           <Text
             testID={`msg-invalid-utf8-${r().id}`}
-            class={`mt-1 text-[11px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
+            class={`select-none mt-1 text-[11px] italic ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}
           >
             Tin nhắn có ký tự lỗi mã hóa
           </Text>
         </If>
 
-        {/* Footer: channel badge, pinned indicator, time */}
-        <View class="mt-1 flex-row items-center justify-end gap-1.5">
+        {/* Footer: channel badge, pinned indicator, time (excluded from text selection) */}
+        <View class="select-none mt-1 flex-row items-center justify-end gap-1.5">
           <If when={channel() !== ""}>
             <ChannelBadge
               channel={channel()}
@@ -659,12 +876,12 @@ export function MessageBubble(props: MessageBubbleProps) {
           <If when={props.isPinned()}>
             <Text
               testID={`msg-pinned-tag-${r().id}`}
-              class={`text-[11px] font-medium ${out() ? "text-bubble-user-ink" : "text-ink"}`}
+              class={`select-none text-[11px] font-medium ${out() ? "text-bubble-user-ink" : "text-ink"}`}
             >
               Đã ghim
             </Text>
           </If>
-          <Text class={`text-[11px] tabular-nums ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
+          <Text class={`select-none text-[11px] tabular-nums ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
             {footerTime()}
           </Text>
         </View>
@@ -674,7 +891,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       <If when={!recalled() && reactions().length > 0}>
         <View
           testID={`msg-reactions-${r().id}`}
-          class={`mt-1 flex-row flex-wrap items-center gap-1 ${out() ? "justify-end" : "justify-start"}`}
+          class={`select-none mt-1 flex-row flex-wrap items-center gap-1 ${out() ? "justify-end" : "justify-start"}`}
         >
           <Each of={reactions()} key={(g, idx) => `${g.reactionIcon}-${idx}`}>
             {(g, idx) => (
@@ -684,8 +901,8 @@ export function MessageBubble(props: MessageBubbleProps) {
                 onPress={() => props.onToggleReaction(r(), reactionIconToCode(g().reactionIcon), !g().includesMe)}
                 class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${g().includesMe ? "border-accent bg-accent/15" : "border-edge bg-card hover:bg-ink/6"}`}
               >
-                <Text class="text-xs">{normalizeReactionEmoji(g().reactionIcon)}</Text>
-                <Text class={`text-[11px] font-medium tabular-nums ${g().includesMe ? "text-accent-text" : "text-ink-secondary"}`}>
+                <Text class="select-none text-xs">{normalizeReactionEmoji(g().reactionIcon)}</Text>
+                <Text class={`select-none text-[11px] font-medium tabular-nums ${g().includesMe ? "text-accent-text" : "text-ink-secondary"}`}>
                   {String(g().count)}
                 </Text>
               </Base>
@@ -698,7 +915,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       <If when={reactOpen() && !recalled()}>
         <View
           testID={`msg-reaction-picker-${r().id}`}
-          class="mt-1 flex-row items-center gap-0.5 rounded-full border border-edge bg-menu px-1.5 py-0.5 shadow-md"
+          class="select-none mt-1 flex-row items-center gap-0.5 rounded-full border border-edge bg-menu px-1.5 py-0.5 shadow-md"
         >
           <Each of={QUICK_REACTIONS} key={(opt) => opt.code}>
             {(opt) => (
@@ -714,7 +931,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                 }}
                 class={`h-7 w-7 items-center justify-center rounded-full cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
               >
-                <Text class="text-[14px]">{opt().emoji}</Text>
+                <Text class="select-none text-[14px]">{opt().emoji}</Text>
               </Base>
             )}
           </Each>
@@ -723,7 +940,7 @@ export function MessageBubble(props: MessageBubbleProps) {
 
       {/* Compact Lucide IconButton actions row */}
       <If when={!recalled()}>
-        <View class={`mt-0.5 flex-row items-center gap-0.5 ${out() ? "justify-end" : "justify-start"}`}>
+        <View class={`select-none mt-0.5 flex-row items-center gap-0.5 ${out() ? "justify-end" : "justify-start"}`}>
           <IconButton
             testID={`msg-reply-${r().id}`}
             icon="reply"
