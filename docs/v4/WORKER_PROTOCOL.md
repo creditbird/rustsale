@@ -169,34 +169,6 @@ In every row the worker keeps its pid and answers the next line. The C-ABI libra
 | `Too many open databases in this worker (max 16): close one first` | `db.open` with 16 handles open. |
 | `Database path must be relative to the data dir: no '..' segment, no leading slash or drive letter, no 'file:' prefix` | `db.open` path outside the data dir (§1). A NUL byte in the path is `-100` instead. |
 
-### Ops added after the generator was retired (#354)
-
-Not in the table above on purpose: `tests/db_idem.rs` requires every `effect` row of that table to be in `KEYED_OPS`
-or `NOT_KEYED`, and the Rust lists cannot be edited under the zero-new-Rust rule. They are `effect` ops (the pool
-sends them to the writer: `laneOf` defaults unknown ops to the write lane) and, like every op outside `KEYED_OPS`,
-they ignore an `idempotencyKey` member.
-
-| Op | Class | Entry | Request | Reply |
-|---|---|---|---|---|
-| `googleMaps.pauseQueuedJob` | `effect` | `crm` entry (pure Rul) | `{h, job_id, idempotencyKey?}`; `job_id` is 1 to 128 bytes | `{id, status:"paused"}` |
-
-`googleMaps.pauseQueuedJob` is the queue's "pause" button (a queued job that has not started). One
-`BEGIN IMMEDIATE` transaction reads the status first and then updates with the guard `AND status='queued'`:
-
-| Stored status | Reply | Row |
-|---|---|---|
-| no row | `{"err":"scrape job was not found"}` | none |
-| `running` | `{"err":"scrape job is already active"}` | untouched |
-| any other except `queued` (`paused`, `completed`, `cancelled`, `failed`, `partial`, `interrupted`, ...) | `{"err":"only a queued scrape job can be paused"}` | untouched |
-| `queued` | `{"ok":{"id":"<job_id>","status":"paused"}}` | `status='paused'`, `action_required=NULL`, `updated_at` = now (UTC, `%Y-%m-%dT%H:%M:%SZ`), `event_sequence+1`, `version+1` |
-
-A missing or mistyped `h`, a missing or non-string `job_id`, an empty one or one over 128 bytes is `-100`; a handle
-that is not open is the standard "Database handle is not open…" error. Pausing twice is not idempotent by design:
-the second call finds `paused` and is refused. In the app, `asCoreError` maps "not found" to `not_found` and
-"already active" to `conflict`; "only a queued scrape job can be paused" has no keyword, so it becomes
-`invalid_request` until the TSX store maps it. Tests: `rul-core/worker/conformance/pausejob.ts` (seeds rows with the
-`sqlite3` CLI, since no worker op creates a scrape job).
-
 ## 4. Errors and limits
 
 | `err.code` | Message | When |
@@ -442,3 +414,29 @@ list with a reason (`db_idem.rs`); a new write op fails that test until it is pl
 - Every `WorkerError` from a keyed write carries `idempotencyKey`. To retry it after `TIMEOUT` or
   `CANCELLED` (`maybeRan: true`), call again with `{ idempotencyKey: err.idempotencyKey }`.
 - Unkeyed writes keep the old rule: never sent again once they may have run.
+
+## 10. Ops added after the generator was retired (#354)
+
+Not in the §3 table on purpose: `tests/db_idem.rs` requires every `effect` row of §3 to be in `KEYED_OPS`
+or `NOT_KEYED`, and the Rust lists cannot be edited under the zero-new-Rust rule. They are write ops (the pool
+sends them to the writer: `laneOf` defaults unknown ops to the write lane) and, like every op outside `KEYED_OPS`,
+they ignore an `idempotencyKey` member.
+
+| Op | Group | Entry | Request | Reply |
+|---|---|---|---|---|
+| `googleMaps.pauseQueuedJob` | effect (unkeyed) | `crm` entry (pure Rul) | `{h, job_id, idempotencyKey?}`; `job_id` is 1 to 128 bytes | `{id, status:"paused"}` |
+
+`googleMaps.pauseQueuedJob` is the queue's "pause" button (a queued job that has not started). One
+`BEGIN IMMEDIATE` transaction reads the status first and then updates with the guard `AND status='queued'`:
+
+| Stored status | Reply | Row |
+|---|---|---|
+| no row | `{"err":"scrape job was not found"}` | none |
+| `running` | `{"err":"scrape job is already active"}` | untouched |
+| any other except `queued` (`paused`, `completed`, `cancelled`, `failed`, `partial`, `interrupted`, ...) | `{"err":"only a queued scrape job can be paused"}` | untouched |
+| `queued` | `{"ok":{"id":"<job_id>","status":"paused"}}` | `status='paused'`, `action_required=NULL`, `updated_at` = now (UTC, `%Y-%m-%dT%H:%M:%SZ`), `event_sequence+1`, `version+1` |
+
+A missing or mistyped `h`, a missing or non-string `job_id`, an empty one or one over 128 bytes is `-100`; a handle
+that is not open is the standard "Database handle is not open…" error. Pausing twice is not idempotent by design:
+the second call finds `paused` and is refused. In the app, `asCoreError` (`app/stores/coreError.ts`) maps "scrape job was not found" to `not_found`, "scrape job is already active" to `conflict`, and, since #354, "only a queued scrape job can be paused" to `conflict` as well. Tests: `rul-core/worker/conformance/pausejob.ts` (seeds rows with the
+`sqlite3` CLI, since no worker op creates a scrape job).
