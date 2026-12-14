@@ -43,7 +43,6 @@ pub mod scraper_ops;
 pub mod transport;
 pub mod util_smtp_xlsx;
 pub mod whatsapp_ops;
-pub mod zalo_ops;
 
 /// Test helpers for the owner-only permission tests (process umask, mode of a path).
 #[cfg(all(test, unix))]

@@ -24,8 +24,6 @@ use rustsale_core::conversation::types::{
 };
 use rustsale_core::conversation::whatsapp::login::WhatsAppLoginManager;
 use rustsale_core::conversation::whatsapp::supervisor::WhatsAppSupervisor;
-use rustsale_core::conversation::zalo::client::RealZaloClientFactory;
-use rustsale_core::conversation::zalo::supervisor::ZaloSessionSupervisor;
 use rustsale_core::host::Ports;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -63,12 +61,7 @@ impl Fixture {
             dir.path().join("spool"),
         ));
         let state = ConversationState {
-            service: service.clone(),
-            zalo_supervisor: Arc::new(ZaloSessionSupervisor::new(
-                db_path.clone(),
-                service,
-                Arc::new(RealZaloClientFactory),
-            )),
+            service,
             facebook_supervisor: Arc::new(FacebookMessengerSupervisor::new(
                 db_path.clone(),
                 events.clone(),

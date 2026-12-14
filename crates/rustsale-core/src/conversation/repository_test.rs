@@ -3624,7 +3624,7 @@ fn profile_enrichment_queries_and_updates_work() {
         .repository
         .mark_identities_profile_synced(
             &[1001],
-            &[crate::conversation::zalo::client::NormalizedProfile {
+            &[crate::conversation::types::NormalizedProfile {
                 external_id: "uid-1001".to_string(),
                 display_name: Some("Nguyen Van A".to_string()),
                 avatar_url: Some("https://example.com/avt.jpg".to_string()),
@@ -3681,7 +3681,7 @@ fn profile_enrichment_no_avatar_user_prevents_infinite_requery_loop() {
         .repository
         .mark_identities_profile_synced(
             &[1002],
-            &[crate::conversation::zalo::client::NormalizedProfile {
+            &[crate::conversation::types::NormalizedProfile {
                 external_id: "uid-no-avt".to_string(),
                 display_name: Some("User Without Avatar".to_string()),
                 avatar_url: None,

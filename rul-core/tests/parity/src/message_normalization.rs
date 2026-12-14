@@ -18,45 +18,12 @@ use rustsale_core::conversation::whatsapp::phone::{
     extract_lid_user, is_direct_jid, is_group_jid, is_lid_jid, jid_to_phone, normalize_e164,
     phone_to_direct_jid,
 };
-use rustsale_core::conversation::zalo::normalizer::normalize_message as normalize_zalo_message;
 use serde_json::{json, Value};
-use zca_rs::models::{GroupMessage, Message, TGroupMessage, TMention, TMessage, UserMessage};
 
 const SUITE: &str = "message_normalization";
 
-fn build_zalo_tmessage(
-    msg_type: &str,
-    uid_from: &str,
-    id_to: &str,
-    d_name: &str,
-    msg_id: &str,
-    ts_millis: &str,
-    content: Value,
-) -> Result<TMessage, FixtureError> {
-    let raw = json!({
-        "actionId": "act-1",
-        "msgId": msg_id,
-        "cliMsgId": format!("cli-{msg_id}"),
-        "msgType": msg_type,
-        "uidFrom": uid_from,
-        "idTo": id_to,
-        "dName": d_name,
-        "ts": ts_millis,
-        "status": 1,
-        "content": content,
-        "notify": "",
-        "ttl": 0,
-        "userId": "",
-        "uin": "",
-        "propertyExt": null,
-        "paramsExt": {"countUnread": 1, "containType": 0, "platformType": 1},
-        "cmd": 501,
-        "st": 0,
-        "at": 0,
-        "realMsgId": format!("real-{msg_id}"),
-        "quote": null
-    });
-    Ok(serde_json::from_value(raw)?)
+fn load_frozen_zalo_fixture(raw_json: &str) -> Result<FixtureCase, FixtureError> {
+    Ok(serde_json::from_str(raw_json)?)
 }
 
 fn normalized_message_snapshot(msg: &NormalizedMessage) -> Value {
@@ -317,235 +284,17 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
         });
     }
 
-    // 05: Zalo inbound direct text message with Vietnamese Unicode
-    {
-        let raw = build_zalo_tmessage(
-            "webchat",
-            "zuid-khach-01",
-            "0",
-            "Nguyễn Văn Đạt",
-            "z-in-01",
-            "1788256800000",
-            json!("Chào anh, em gửi báo giá 15.000.000đ cho gói doanh nghiệp nhé!"),
-        )?;
-        let msg = Message::User(UserMessage::new("self-uid-01", raw));
-        let normalized = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_05_zalo_inbound_direct_vietnamese".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Inbound Zalo direct message with Vietnamese diacritics and millisecond provider timestamp."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "accountDisplayName": "Sale 01",
-                "selfUid": "self-uid-01",
-                "uidFrom": "zuid-khach-01",
-                "idTo": "0",
-                "dName": "Nguyễn Văn Đạt",
-                "msgType": "webchat",
-                "ts": "1788256800000",
-                "content": "Chào anh, em gửi báo giá 15.000.000đ cho gói doanh nghiệp nhé!",
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
-    }
-
-    // 06: Zalo outbound direct message (self echo must not set peer display_name)
-    {
-        let raw = build_zalo_tmessage(
-            "webchat",
-            "0",
-            "zuid-khach-01",
-            "Sale 01",
-            "z-out-01",
-            "1788256860000",
-            json!("Dạ cảm ơn anh Đạt, em đã nhận thông tin ạ."),
-        )?;
-        let msg = Message::User(UserMessage::new("self-uid-01", raw));
-        let normalized = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_06_zalo_outbound_direct".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Outbound Zalo direct message sets direction=outbound, status=sent, senderIsParticipant=false, and omits own account display name from peer identity."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "accountDisplayName": "Sale 01",
-                "selfUid": "self-uid-01",
-                "uidFrom": "0",
-                "idTo": "zuid-khach-01",
-                "dName": "Sale 01",
-                "msgType": "webchat",
-                "ts": "1788256860000",
-                "content": "Dạ cảm ơn anh Đạt, em đã nhận thông tin ạ.",
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
-    }
-
-    // 07: Zalo RTF formatted text (webchat action=rtf keeps title even when description is empty)
-    {
-        let rtf_content = json!({
-            "action": "rtf",
-            "title": "Báo giá đặc biệt tháng 9 — Giảm 10% đơn hàng đầu tiên",
-            "description": ""
-        });
-        let raw = build_zalo_tmessage(
-            "webchat",
-            "zuid-khach-02",
-            "0",
-            "Lê Thu Thảo",
-            "z-rtf-01",
-            "1788256920000",
-            rtf_content.clone(),
-        )?;
-        let msg = Message::User(UserMessage::new("self-uid-01", raw));
-        let normalized = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_07_zalo_rtf_formatted_text".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Zalo webchat RTF object normalizes to content_type=text extracting title when description is blank."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "msgType": "webchat",
-                "ts": "1788256920000",
-                "content": rtf_content,
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
-    }
-
-    // 08: Zalo photo message with Vietnamese caption and thumbnail
-    {
-        let photo_content = json!({
-            "title": "Ảnh sản phẩm thực tế",
-            "description": "Chụp tại kho Quận 7",
-            "href": "https://cdn.example.test/zalo/photo-1.jpg",
-            "thumbUrl": "https://cdn.example.test/zalo/photo-1-thumb.jpg"
-        });
-        let raw = build_zalo_tmessage(
-            "chat.photo",
-            "zuid-khach-02",
-            "0",
-            "Lê Thu Thảo",
-            "z-photo-01",
-            "1788256980000",
-            photo_content.clone(),
-        )?;
-        let msg = Message::User(UserMessage::new("self-uid-01", raw));
-        let normalized = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_08_zalo_photo_attachment".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Zalo chat.photo normalizes into content_type=image with JPEG MIME attachment and extracted description text."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "msgType": "chat.photo",
-                "ts": "1788256980000",
-                "content": photo_content,
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
-    }
-
-    // 09: Zalo group message with Vietnamese text and mention
-    {
-        let group_text = "Nhờ @Lan Anh xác nhận giúp đơn hàng nhé!";
-        let base = build_zalo_tmessage(
-            "webchat",
-            "zuid-member-07",
-            "group-khach-vip",
-            "Phạm Quốc Khánh",
-            "z-grp-01",
-            "1788257040000",
-            json!(group_text),
-        )?;
-        let raw_group = TGroupMessage {
-            base,
-            mentions: Some(vec![TMention {
-                uid: "zuid-lan-anh".to_string(),
-                pos: 4,
-                len: 8,
-                r#type: 0,
-            }]),
-        };
-        let msg = Message::Group(GroupMessage::new("self-uid-01", raw_group));
-        let normalized = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_09_zalo_group_message_with_mention".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Inbound Zalo group message sets conversation_kind=group, sender participant, and extracts UTF-16 mention offsets."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "groupId": "group-khach-vip",
-                "uidFrom": "zuid-member-07",
-                "dName": "Phạm Quốc Khánh",
-                "text": group_text,
-                "mentions": [{ "uid": "zuid-lan-anh", "pos": 4, "len": 8, "type": 0 }],
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
-    }
-
-    // 10: Zalo unsupported message type with empty JSON object
-    {
-        let raw = build_zalo_tmessage(
-            "chat.unknown_custom_card",
-            "zuid-khach-03",
-            "0",
-            "",
-            "z-unk-01",
-            "1788257100000",
-            json!({}),
-        )?;
-        let msg = Message::User(UserMessage::new("self-uid-01", raw));
-        let normalized = normalize_zalo_message("zalo-imei-01", None, msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
-        cases.push(FixtureCase {
-            schema_version: FIXTURE_SCHEMA_VERSION,
-            id: "message_norm_10_zalo_unsupported_empty_content".to_string(),
-            suite: SUITE.to_string(),
-            target_functions: vec![
-                "rustsale_core::conversation::zalo::normalizer::normalize_message".to_string(),
-            ],
-            description: "Unrecognized Zalo msgType with empty payload and empty dName degrades cleanly to content_type=unsupported and text_content=None."
-                .to_string(),
-            input: json!({
-                "providerAccountKey": "zalo-imei-01",
-                "msgType": "chat.unknown_custom_card",
-                "dName": "",
-                "content": {},
-            }),
-            expected: normalized_message_snapshot(&normalized),
-        });
+    // 05..10: Frozen Zalo golden fixtures (legacy Rust zca-rs normalizer retired in RS-V4 #370;
+    // Rul conversations.rls continues verifying against these committed golden fixtures).
+    for raw in [
+        include_str!("../../fixtures/message_norm_05_zalo_inbound_direct_vietnamese.json"),
+        include_str!("../../fixtures/message_norm_06_zalo_outbound_direct.json"),
+        include_str!("../../fixtures/message_norm_07_zalo_rtf_formatted_text.json"),
+        include_str!("../../fixtures/message_norm_08_zalo_photo_attachment.json"),
+        include_str!("../../fixtures/message_norm_09_zalo_group_message_with_mention.json"),
+        include_str!("../../fixtures/message_norm_10_zalo_unsupported_empty_content.json"),
+    ] {
+        cases.push(load_frozen_zalo_fixture(raw)?);
     }
 
     // 11: WhatsApp inbound direct Vietnamese text with +07:00 timezone offset
@@ -1252,26 +1001,18 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
         });
     }
 
-    // 22: Attachment-only messages (empty text body) for Zalo and WhatsApp
+    // 22: Attachment-only messages (empty text body) for Zalo (frozen golden) and WhatsApp (live)
     {
+        let frozen_22 = load_frozen_zalo_fixture(include_str!(
+            "../../fixtures/message_norm_22_attachment_only_zalo_and_whatsapp.json"
+        ))?;
         let zalo_photo_content = json!({
             "title": "",
             "description": "",
             "href": "https://cdn.example.test/zalo-photo-only.jpg",
             "thumbUrl": "https://cdn.example.test/zalo-photo-only-thumb.jpg"
         });
-        let zalo_raw = build_zalo_tmessage(
-            "chat.photo",
-            "zuid-khach-att",
-            "0",
-            "Nguyễn Minh Anh",
-            "z-att-only-01",
-            "1788260400000",
-            zalo_photo_content.clone(),
-        )?;
-        let zalo_msg = Message::User(UserMessage::new("self-uid-01", zalo_raw));
-        let zalo_norm = normalize_zalo_message("zalo-imei-01", Some("Sale 01"), zalo_msg)
-            .map_err(|e| FixtureError::Core(e.to_string()))?;
+        let zalo_expected = frozen_22.expected["zaloPhotoNoCaption"].clone();
 
         let wa_img_only = RawWhatsAppMessage {
             id: "wa-att-only-img".to_string(),
@@ -1354,7 +1095,7 @@ pub fn generate() -> Result<Vec<FixtureCase>, FixtureError> {
                 "whatsappDocumentEmptyText": serde_json::to_value(&wa_doc_empty_str)?,
             }),
             expected: json!({
-                "zaloPhotoNoCaption": normalized_message_snapshot(&zalo_norm),
+                "zaloPhotoNoCaption": zalo_expected,
                 "whatsappImageNoneText": normalized_message_snapshot(&wa_img_norm),
                 "whatsappDocumentEmptyText": normalized_message_snapshot(&wa_doc_norm),
             }),

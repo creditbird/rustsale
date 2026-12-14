@@ -37,6 +37,7 @@ on:
       - 'scripts/v4/**'
       - 'rul-core/src/**'
       - 'rul-core/worker/**'
+      - 'rul-core/zalo/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
   pull_request:
@@ -47,6 +48,7 @@ on:
       - 'scripts/v4/**'
       - 'rul-core/src/**'
       - 'rul-core/worker/**'
+      - 'rul-core/zalo/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
 
@@ -93,6 +95,19 @@ jobs:
           grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
+      - name: Build and verify rustsale-zalo-worker (linux x86_64, 0 GUI libs)
+        if: steps.has.outputs.worker == 'true'
+        run: |
+          set -euo pipefail
+          if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
+            zw="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
+            test -x "$zw"
+            if ldd "$zw" | grep "not found"; then echo "rustsale-zalo-worker has missing libs" >&2; exit 1; fi
+            if ldd "$zw" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-zalo-worker links GUI libs" >&2; exit 1; fi
+            "$zw" --version | tee -a "$GITHUB_STEP_SUMMARY"
+            reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$zw" --stdio)"
+            case "$reply" in *pong*) ;; *) echo "unexpected zalo-worker ping reply: $reply" >&2; exit 1 ;; esac
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'
         with:

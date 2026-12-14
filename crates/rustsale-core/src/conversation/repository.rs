@@ -9,9 +9,9 @@ use crate::conversation::types::{
     ConversationSendPartContent, InboxItem, InboxItemKind, MessageDirection, MessageStatus,
     SendConversationBatchRequest, SendConversationBatchResult, TimelineCursor, TimelinePage,
 };
-pub use crate::conversation::zalo::normalizer::{
-    NormalizedGroupParticipant, NormalizedGroupSnapshot, NormalizedReaction, NormalizedReceipt,
-    NormalizedUndo, ReceiptKind,
+pub use crate::conversation::types::{
+    NormalizedGroupParticipant, NormalizedGroupSnapshot, NormalizedProfile, NormalizedReaction,
+    NormalizedReceipt, NormalizedUndo, ProviderMention, ProviderQuoteContext, ReceiptKind,
 };
 use crate::db::open_db_connection;
 use chrono::Utc;
@@ -293,7 +293,7 @@ pub struct ClaimedOutboxJob {
     pub content_json: serde_json::Value,
     pub provider_client_message_id: String,
     pub attachment: Option<ClaimedAttachment>,
-    pub quote: Option<crate::conversation::zalo::client::ProviderQuoteContext>,
+    pub quote: Option<ProviderQuoteContext>,
     pub send_batch_id: Option<String>,
     pub batch_index: Option<u32>,
     pub attempt_count: u32,
@@ -5320,11 +5320,7 @@ impl ConversationRepository {
             )
             .optional()?;
 
-        let quote: Option<crate::conversation::zalo::client::ProviderQuoteContext> = if let Some(
-            reply_id,
-        ) =
-            reply_to_id
-        {
+        let quote: Option<ProviderQuoteContext> = if let Some(reply_id) = reply_to_id {
             tx.query_row(
                 "SELECT m.provider_message_id, m.provider_client_message_id, ci.external_id, m.text_content, m.content_type, m.provider_timestamp
                  FROM messages m
@@ -5350,7 +5346,7 @@ impl ConversationRepository {
                             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                             .map(|dt| dt.timestamp_millis() as u64)
                             .unwrap_or(0);
-                        Ok(Some(crate::conversation::zalo::client::ProviderQuoteContext {
+                        Ok(Some(ProviderQuoteContext {
                             provider_message_id,
                             provider_client_message_id,
                             sender_external_id,
@@ -5629,7 +5625,7 @@ impl ConversationRepository {
     pub fn mark_identities_profile_synced(
         &self,
         requested_ids: &[i64],
-        profiles: &[crate::conversation::zalo::client::NormalizedProfile],
+        profiles: &[NormalizedProfile],
     ) -> Result<usize> {
         if requested_ids.is_empty() {
             return Ok(0);
@@ -5724,7 +5720,7 @@ impl ConversationRepository {
     pub fn get_message_mentions_for_provider(
         &self,
         message_id: i64,
-    ) -> Result<Vec<crate::conversation::zalo::client::ProviderMention>, ConversationError> {
+    ) -> Result<Vec<ProviderMention>, ConversationError> {
         let conn = open_db_connection(&self.db_path).map_err(|e| {
             ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
         })?;
@@ -5754,7 +5750,7 @@ impl ConversationRepository {
 
                 let final_external_id = if is_all { None } else { target_external_id };
 
-                Ok(crate::conversation::zalo::client::ProviderMention {
+                Ok(ProviderMention {
                     pos: pos as usize,
                     len: len as usize,
                     target_external_id: final_external_id,

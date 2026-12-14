@@ -23,7 +23,6 @@ pub mod staging;
 pub mod types;
 pub mod unsupported_text;
 pub mod whatsapp;
-pub mod zalo;
 
 #[cfg(test)]
 pub mod commands_test;

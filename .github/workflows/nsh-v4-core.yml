@@ -176,6 +176,18 @@ jobs:
           set -euo pipefail
           scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
           scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+      - name: Verify pure-Rul Zalo worker build, ldd (0 GUI libs), and --version/--stdio ping
+        run: |
+          set -euo pipefail
+          if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
+            zw="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
+            test -x "$zw"
+            if ldd "$zw" | grep "not found"; then echo "rustsale-zalo-worker has missing libs" >&2; exit 1; fi
+            if ldd "$zw" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-zalo-worker links GUI libs" >&2; exit 1; fi
+            "$zw" --version | tee -a "$GITHUB_STEP_SUMMARY"
+            reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$zw" --stdio)"
+            case "$reply" in *pong*) ;; *) echo "unexpected zalo-worker ping reply: $reply" >&2; exit 1 ;; esac
+          fi
 
   # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,

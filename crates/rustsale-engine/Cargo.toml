@@ -36,7 +36,6 @@ rand = "0.8"
 sha2 = "0.10"
 url = "2.5"
 urlencoding = "2.1"
-zca-rs = { path = "../zca-rs" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

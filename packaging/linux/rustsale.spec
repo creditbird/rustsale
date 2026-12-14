@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:6}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:7}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -20,6 +20,7 @@ Requires:       glibc >= 2.44
 Requires:       libssl.so.4()(64bit)
 Requires:       libcrypto.so.4()(64bit)
 Requires:       sqlite-libs
+Requires:       zlib
 Source0:        rustsale-v4-root.tar.gz
 
 %description
@@ -41,6 +42,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Tue Dec 15 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-7
+- Bundle pure-Rul rustsale-zalo-worker (9th binary) and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
+
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-6
 - Bundle pure-Rul rustsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rustsale-fb-poller (RS-V4 #356)
 
