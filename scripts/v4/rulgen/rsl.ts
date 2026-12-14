@@ -352,6 +352,7 @@ class Gen {
     m.ffis.forEach((f, i) => this.ffiIds.set(f.name, i));
     // 3b. hidden globals region: every module that has globals exports `__ginit`; the entry's `main` runs all of them first
     if (this.hasGlobals) m.funcs.unshift({ name: "__ginit", params: [], exported: true, line: 0, body: [{ k: "expr", e: { k: "call", name: "new", args: [{ reg: "__g" }, { e: { k: "num", v: 16n } }], line: 0 } }] });
+    if (!m.funcs.some((f) => f.name === "main")) m.funcs.push({ name: "__libmain", params: [], exported: false, line: 0, body: [] });
     const mainDef = m.funcs.find((f) => f.name === "main");
     if (mainDef) {
       const inits: Stmt[] = [];
@@ -401,7 +402,7 @@ class Gen {
       }
     }
     // final function order: everything in creation order, the entry (`main`, else last plain func) last
-    const entryI = this.order.find((i) => i.def.name === "main" && i.regs.size === 0) ?? this.order.filter((i) => i.regs.size === 0 && !i.def.name.startsWith("__")).pop()!;
+    const entryI = (this.order.find((i) => i.def.name === "main" && i.regs.size === 0) ?? this.order.find((i) => i.def.name === "__libmain"))!;
     const finalOrder = [...this.order.filter((i) => i !== entryI), entryI];
     const nImp = this.imports.length;
     const fin = new Map<number, number>();
@@ -725,21 +726,31 @@ class FuncGen {
   }
 
   ffiCall(f: FfiDef, id: number, A: Arg[]): string {
-    const ops: string[] = []; const leased: number[] = []; let ai = 0;
+    // pass 1: evaluate every argument expression (offsets/lengths/ints) before any region lease starts
+    type P = { kind: string; v?: string; r?: { slot: number; lane: string }; off?: string; ln?: string };
+    const ps: P[] = []; let ai = 0;
     for (const kind of f.params) {
-      if (kind === "i64") { if (!A[ai]?.e) this.fail(`${f.name}(): integer expected`); ops.push(this.val(A[ai++].e!)); }
+      if (kind === "i64") { if (!A[ai]?.e) this.fail(`${f.name}(): integer expected`); ps.push({ kind, v: this.val(A[ai++].e!) }); }
       else {
         const ra = A[ai++], oa = A[ai++], la = A[ai++];
         if (!ra?.reg || !oa?.e || !la?.e) this.fail(`${f.name}(): '@region, off, len' expected`);
-        const r = this.region(ra.reg!); const off = this.val(oa.e!), ln = this.val(la.e!);
-        if (kind !== "mut") { this.n("RegionLease", r.lane === "u8" ? "u8x1" : "i64x1", `a=${r.slot} b=0`); leased.push(r.slot); }
-        ops.push(this.n("FfiBuf", "i64x1", `a=${r.slot} b=ptr_${kind === "nul" ? "nul" : kind === "ro" ? "ro" : "mut"} c=$${off} d=$${ln}`));
+        const r = this.region(ra.reg!); ps.push({ kind, r, off: this.val(oa.e!), ln: this.val(la.e!) });
       }
     }
     if (ai !== A.length) this.fail(`${f.name}(): too many arguments`);
+    // lease each distinct region once (read lease) for ro/nul; `mut` regions are not leased
+    const leased: { slot: number; lane: string }[] = [];
+    for (const p of ps) if ((p.kind === "ro" || p.kind === "nul") && !leased.some((l) => l.slot === p.r!.slot)) {
+      this.n("RegionLease", p.r!.lane === "u8" ? "u8x1" : "i64x1", `a=${p.r!.slot} b=0`); leased.push(p.r!);
+    }
+    const ops: string[] = [];
+    for (const p of ps) {
+      if (p.kind === "i64") ops.push(p.v!);
+      else ops.push(this.n("FfiBuf", "i64x1", `a=${p.r!.slot} b=ptr_${p.kind} c=$${p.off} d=$${p.ln}`));
+    }
     if (ops.length > 3) this.n("CallArg", "i64x1", `proof=1 a=$${ops[3]} b=${ops[4] ? "$" + ops[4] : "none"} c=${ops[5] ? "$" + ops[5] : "none"}`);
     const r = this.n("FfiCall", "i64x1", `a=${id} b=${ops[0] ? "$" + ops[0] : "none"} c=${ops[1] ? "$" + ops[1] : "none"} d=${ops[2] ? "$" + ops[2] : "none"}`);
-    for (const s of leased.reverse()) this.n("RegionEndLease", "u8x1", `a=${s} b=0`);
+    for (const l of leased.reverse()) this.n("RegionEndLease", l.lane === "u8" ? "u8x1" : "i64x1", `a=${l.slot} b=0`);
     return r;
   }
 }
