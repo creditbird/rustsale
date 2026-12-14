@@ -1,0 +1,209 @@
+# RustSale v4 Phase 3 (#347): Pure-Rul Integration Test Harness
+#
+# Links cleanly with EITHER cli_mock_http.rls (standalone tests) OR real cli_http.rls:
+#   rul link rul-core/cli/cli_mock_http.rls rul-core/cli/cli_help.rls \
+#       rul-core/cli/cli_commands.rls rul-core/cli/cli_test_harness.rls \
+#       -o /tmp/cli_harness.rl --entry harness::main
+#   rul build /tmp/cli_harness.rl -o /tmp/cli_harness
+
+cap STDIO
+
+import region cli.help_buf 0
+import region cli.help_in 1
+import region cli_http.key 2
+import region cli_http.val 3
+import region cli_http.req 4
+import region cli_http.resp 5
+import region cli_http.out 6
+import region cli_http.argb 7
+import region cli_http.argo 8
+import region cli_http.env 9
+import region cli_http.hdr 10
+import region cli_http.sa 11
+import region cli_http.url 12
+import region cli_http.tok 13
+import region cli_http.cfg 14
+import region cli_http.__g 15
+
+import func cli_help::resolve_group 0
+import func cli_help::print_top 1
+import func cli_help::print_group 2
+import func cli_http::init 3
+import func cli_http::group_ix 4
+import func cli_http::arg 5
+import func cli_http::flag 6
+import func cli_commands::run 7
+
+export func harness::main 8
+
+proof 1 rule=loop_bound target=0 lo=0 hi=4096 witness=0
+proof 2 rule=region_decl target=0 lo=0 hi=4096 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=256 witness=u8:plain
+proof 4 rule=region_decl target=2 lo=0 hi=64 witness=u8:plain
+proof 5 rule=region_decl target=3 lo=0 hi=4096 witness=u8:plain
+proof 6 rule=region_decl target=4 lo=0 hi=65536 witness=u8:plain
+proof 7 rule=region_decl target=5 lo=0 hi=1048576 witness=u8:plain
+proof 8 rule=region_decl target=6 lo=0 hi=65536 witness=u8:plain
+proof 9 rule=region_decl target=7 lo=0 hi=16384 witness=u8:plain
+proof 10 rule=region_decl target=8 lo=0 hi=136 witness=i64:plain
+proof 11 rule=region_decl target=9 lo=0 hi=65536 witness=u8:plain
+proof 12 rule=region_decl target=10 lo=0 hi=2048 witness=u8:plain
+proof 13 rule=region_decl target=11 lo=0 hi=16 witness=u8:plain
+proof 14 rule=region_decl target=12 lo=0 hi=512 witness=u8:plain
+proof 15 rule=region_decl target=13 lo=0 hi=512 witness=u8:plain
+proof 16 rule=region_decl target=14 lo=0 hi=16 witness=i64:plain
+proof 17 rule=region_decl target=15 lo=0 hi=16 witness=i64:plain
+
+proof 18 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 19 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 20 rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
+proof 21 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 22 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 23 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 24 rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof 25 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 26 rule=func_sig target=8 lo=0 hi=0 witness=i64
+
+proof 27 rule=func_region_effect func=0 slot=1 pre=owned post=owned
+proof 28 rule=func_region_effect func=1 slot=0 pre=owned post=owned
+proof 29 rule=func_region_effect func=2 slot=0 pre=owned post=owned
+proof 30 rule=func_region_effect func=3 slot=2 pre=owned post=owned
+proof 31 rule=func_region_effect func=3 slot=3 pre=owned post=owned
+proof 32 rule=func_region_effect func=3 slot=4 pre=owned post=owned
+proof 33 rule=func_region_effect func=3 slot=5 pre=owned post=owned
+proof 34 rule=func_region_effect func=3 slot=6 pre=owned post=owned
+proof 35 rule=func_region_effect func=3 slot=7 pre=owned post=owned
+proof 36 rule=func_region_effect func=3 slot=8 pre=owned post=owned
+proof 37 rule=func_region_effect func=3 slot=9 pre=owned post=owned
+proof 38 rule=func_region_effect func=3 slot=10 pre=owned post=owned
+proof 39 rule=func_region_effect func=3 slot=11 pre=owned post=owned
+proof 40 rule=func_region_effect func=3 slot=12 pre=owned post=owned
+proof 41 rule=func_region_effect func=3 slot=13 pre=owned post=owned
+proof 42 rule=func_region_effect func=3 slot=14 pre=owned post=owned
+proof 43 rule=func_region_effect func=3 slot=15 pre=owned post=owned
+proof 44 rule=func_region_effect func=4 slot=15 pre=owned post=owned
+proof 45 rule=func_region_effect func=5 slot=15 pre=owned post=owned
+proof 46 rule=func_region_effect func=5 slot=7 pre=owned post=owned
+proof 47 rule=func_region_effect func=5 slot=8 pre=owned post=owned
+proof 48 rule=func_region_effect func=5 slot=3 pre=owned post=owned
+proof 49 rule=func_region_effect func=6 slot=15 pre=owned post=owned
+proof 50 rule=func_region_effect func=6 slot=7 pre=owned post=owned
+proof 51 rule=func_region_effect func=6 slot=8 pre=owned post=owned
+proof 52 rule=func_region_effect func=6 slot=2 pre=owned post=owned
+proof 53 rule=func_region_effect func=6 slot=3 pre=owned post=owned
+proof 54 rule=func_region_effect func=7 slot=15 pre=owned post=owned
+proof 55 rule=func_region_effect func=7 slot=7 pre=owned post=owned
+proof 56 rule=func_region_effect func=7 slot=8 pre=owned post=owned
+proof 57 rule=func_region_effect func=7 slot=14 pre=owned post=owned
+proof 58 rule=func_region_effect func=7 slot=9 pre=owned post=owned
+proof 59 rule=func_region_effect func=7 slot=10 pre=owned post=owned
+proof 60 rule=func_region_effect func=7 slot=2 pre=owned post=owned
+proof 61 rule=func_region_effect func=7 slot=6 pre=owned post=owned
+proof 62 rule=func_region_effect func=7 slot=4 pre=owned post=owned
+proof 63 rule=func_region_effect func=7 slot=5 pre=owned post=owned
+proof 64 rule=func_region_effect func=7 slot=11 pre=owned post=owned
+proof 65 rule=func_region_effect func=7 slot=13 pre=owned post=owned
+proof 66 rule=func_region_effect func=7 slot=12 pre=owned post=owned
+proof 67 rule=func_region_effect func=7 slot=3 pre=owned post=owned
+proof 68 rule=func_region_effect func=8 slot=0 pre=owned post=owned
+proof 69 rule=func_region_effect func=8 slot=1 pre=owned post=owned
+proof 70 rule=func_region_effect func=8 slot=2 pre=owned post=owned
+proof 71 rule=func_region_effect func=8 slot=3 pre=owned post=owned
+proof 72 rule=func_region_effect func=8 slot=4 pre=owned post=owned
+proof 73 rule=func_region_effect func=8 slot=5 pre=owned post=owned
+proof 74 rule=func_region_effect func=8 slot=6 pre=owned post=owned
+proof 75 rule=func_region_effect func=8 slot=7 pre=owned post=owned
+proof 76 rule=func_region_effect func=8 slot=8 pre=owned post=owned
+proof 77 rule=func_region_effect func=8 slot=9 pre=owned post=owned
+proof 78 rule=func_region_effect func=8 slot=10 pre=owned post=owned
+proof 79 rule=func_region_effect func=8 slot=11 pre=owned post=owned
+proof 80 rule=func_region_effect func=8 slot=12 pre=owned post=owned
+proof 81 rule=func_region_effect func=8 slot=13 pre=owned post=owned
+proof 82 rule=func_region_effect func=8 slot=14 pre=owned post=owned
+proof 83 rule=func_region_effect func=8 slot=15 pre=owned post=owned
+
+data seg 0 "--help-h{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group\"}}\n"
+
+# ---------------------------------------------------------------------------
+# func 8: harness::main() -> i64
+# ---------------------------------------------------------------------------
+node $f8 = Func i64x1 a=8 b=0
+node $f8_z = ConstI64 i64x1 const_i64=0
+node $f8_one = ConstI64 i64x1 const_i64=1
+node $f8_two = ConstI64 i64x1 const_i64=2
+node $f8_c6 = ConstI64 i64x1 const_i64=6
+node $f8_c8 = ConstI64 i64x1 const_i64=8
+node $f8_c78 = ConstI64 i64x1 const_i64=78
+node $f8_c256 = ConstI64 i64x1 const_i64=256
+node $f8_n = Call i64x1 a=3 b=none c=none
+node $f8_gix = Call i64x1 a=4 b=none c=none
+# check if --help or -h flag is present anywhere
+node $f8_sk1 = LocalSet i64x1 a=0 b=$f8_z
+node $f8_blk1 = Block i64x1 a=0 b=0
+node $f8_lp1 = Loop i64x1 proof=1 a=0 b=0
+node $f8_i1 = LocalGet i64x1 a=0 b=0
+node $f8_lt1 = CmpLt maskx1 a=$f8_i1 b=$f8_c6
+node $f8_dn1 = MaskNot maskx1 a=$f8_lt1 b=0
+node $f8_ex1 = BrIf i64x1 a=$f8_dn1 b=1
+node $f8_b1 = ConstDataLoad u8x1 a=0 b=$f8_i1
+node $f8_st1 = RegionStore u8x1 a=2 b=$f8_i1 c=$f8_b1
+node $f8_i1n = Add i64x1 a=$f8_i1 b=$f8_one
+node $f8_sk1n = LocalSet i64x1 a=0 b=$f8_i1n
+node $f8_br1 = Br i64x1 a=0 b=0
+node $f8_elp1 = End i64x1 a=0 b=0
+node $f8_eblk1 = End i64x1 a=0 b=0
+node $f8_fh1 = Call i64x1 a=6 b=$f8_c6 c=none
+node $f8_b20 = ConstDataLoad u8x1 a=0 b=$f8_c6
+node $f8_c7 = ConstI64 i64x1 const_i64=7
+node $f8_b21 = ConstDataLoad u8x1 a=0 b=$f8_c7
+node $f8_st20 = RegionStore u8x1 a=2 b=$f8_z c=$f8_b20
+node $f8_st21 = RegionStore u8x1 a=2 b=$f8_one c=$f8_b21
+node $f8_fh2 = Call i64x1 a=6 b=$f8_two c=none
+node $f8_h1 = CmpLt maskx1 a=$f8_fh1 b=$f8_z
+node $f8_ish1 = MaskNot maskx1 a=$f8_h1 b=0
+node $f8_h2 = CmpLt maskx1 a=$f8_fh2 b=$f8_z
+node $f8_ish2 = MaskNot maskx1 a=$f8_h2 b=0
+node $f8_want_h = MaskOr maskx1 a=$f8_ish1 b=$f8_ish2
+
+# if no group token -> print top help & exit 0
+node $f8_nog = CmpLt maskx1 a=$f8_gix b=$f8_z
+node $f8_ifnog = If i64x1 a=$f8_nog b=0
+node $f8_pt0 = Call i64x1 a=1 b=$f8_one c=none
+node $f8_ex0 = SysExit i64x1 a=$f8_z b=0
+node $f8_enog = End i64x1 a=0 b=0
+
+# copy group token from cli_http::arg(gix) (in cli_http.val) into cli.help_in (slot 1)
+node $f8_glen = Call i64x1 a=5 b=$f8_gix c=none
+node $f8_rn1 = RegionNew u8x1 a=1 b=$f8_c256
+node $f8_sg = LocalSet i64x1 a=0 b=$f8_z
+node $f8_blk2 = Block i64x1 a=0 b=0
+node $f8_lp2 = Loop i64x1 proof=1 a=0 b=0
+node $f8_i2 = LocalGet i64x1 a=0 b=0
+node $f8_lt2 = CmpLt maskx1 a=$f8_i2 b=$f8_glen
+node $f8_dn2 = MaskNot maskx1 a=$f8_lt2 b=0
+node $f8_ex2 = BrIf i64x1 a=$f8_dn2 b=1
+node $f8_gb = RegionLoad u8x1 a=3 b=$f8_i2
+node $f8_gst = RegionStore u8x1 a=1 b=$f8_i2 c=$f8_gb
+node $f8_i2n = Add i64x1 a=$f8_i2 b=$f8_one
+node $f8_sg2 = LocalSet i64x1 a=0 b=$f8_i2n
+node $f8_br2 = Br i64x1 a=0 b=0
+node $f8_elp2 = End i64x1 a=0 b=0
+node $f8_eblk2 = End i64x1 a=0 b=0
+node $f8_gid = Call i64x1 a=0 b=$f8_z c=$f8_glen
+
+# if --help/-h requested: print group help (or exit 2 if unknown group)
+node $f8_ifwh = If i64x1 a=$f8_want_h b=0
+node $f8_pg = Call i64x1 a=2 b=$f8_one c=$f8_gid
+node $f8_pgn = CmpLt maskx1 a=$f8_pg b=$f8_z
+node $f8_ifpgn = If i64x1 a=$f8_pgn b=0
+node $f8_ex2_h = SysExit i64x1 a=$f8_two b=0
+node $f8_epgn = End i64x1 a=0 b=0
+node $f8_ex0_h = SysExit i64x1 a=$f8_z b=0
+node $f8_ewh = End i64x1 a=0 b=0
+
+# dispatch to cli_commands::run(gid)
+node $f8_rc = Call i64x1 a=7 b=$f8_gid c=none
+node $f8_ex = SysExit i64x1 a=$f8_rc b=0
+node $f8_end = End i64x1 a=$f8_z b=1
+
+output $f8
