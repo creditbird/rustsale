@@ -49,6 +49,7 @@ import {
   type ZaloStickerRef,
 } from "../stores/conversationAdv";
 import { formatEmoticons } from "../stores/emoticons";
+import { extractMessageLinkCard } from "../stores/linkParser";
 import { LeadLinkActions, type LeadLinkChange } from "../components/conversation/LeadLinkDialogs";
 import {
   Facebook24hPolicyBanner,
@@ -803,7 +804,9 @@ export function ConversationScreen() {
   };
 
   const copyMessage = async (m: Message) => {
-    const text = isRecalledMessage(m) ? "" : (m.textContent?.trim() || bodyOf(m));
+    const text = isRecalledMessage(m)
+      ? ""
+      : (m.textContent?.trim() || extractMessageLinkCard(m)?.url || bodyOf(m));
     if (text === "") {
       notify("Tin nhắn này không có nội dung văn bản để sao chép.", "info");
       return;
@@ -1394,52 +1397,54 @@ export function ConversationScreen() {
                 <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
               </If>
 
-              {/* Virtualized timeline list (collage-grouped display rows + ListRef jump-to-message) */}
+              {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
               <If when={timelineReady() && displayRows().length > 0}>
-                <List
-                  ref={(el) => { chatListRef = el; }}
-                  testID="chat-list"
-                  each={displayRows()}
-                  keyExtractor={(r) => r.key}
-                  estimatedItemSize={76}
-                  initialScrollAtEnd
-                  onLoadMoreAtStart={() => { void older(); }}
-                  class="min-h-0 flex-1"
-                >
-                  {(displayRow) => (
-                    <MessageBubble
-                      row={() => displayRow().message}
-                      collageImages={() => displayRow().collageImages}
-                      displayTimestamp={() => displayRow().occurredAt}
-                      fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
-                      isGroup={isActiveGroup}
-                      isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
-                      isHighlighted={() =>
-                        displayRow().messages.some(
-                          (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
-                        )
-                      }
-                      resolvedMedia={resolvedMedia}
-                      mediaFailedIds={mediaFailedIds}
-                      ensureAttachmentMedia={ensureAttachmentMedia}
-                      onRetryAttachmentMedia={retryAttachmentMedia}
-                      onOpenGallery={openGallery}
-                      onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
-                      onSaveAttachment={(att) => { void saveAttachmentById(att.id, att.localPath); }}
-                      onReply={(m) => {
-                        replyingTo.set(m);
-                        emojiPickerOpen.set(false);
-                      }}
-                      onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
-                      onTogglePin={(m) => { void togglePin(m); }}
-                      onForward={(m) => forwardTargetMsg.set(m)}
-                      onRecall={(m) => recallTargetMsg.set(m)}
-                      onCopy={(m) => { void copyMessage(m); }}
-                      onOpenMemberProfile={openMemberProfile}
-                      onJumpToMessage={(targetId) => { void jumpToMessage(targetId); }}
-                    />
-                  )}
-                </List>
+                <View selectable testID="chat-timeline-selectable" class="min-h-0 flex-1">
+                  <List
+                    ref={(el) => { chatListRef = el; }}
+                    testID="chat-list"
+                    each={displayRows()}
+                    keyExtractor={(r) => r.key}
+                    estimatedItemSize={76}
+                    initialScrollAtEnd
+                    onLoadMoreAtStart={() => { void older(); }}
+                    class="min-h-0 flex-1"
+                  >
+                    {(displayRow) => (
+                      <MessageBubble
+                        row={() => displayRow().message}
+                        collageImages={() => displayRow().collageImages}
+                        displayTimestamp={() => displayRow().occurredAt}
+                        fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
+                        isGroup={isActiveGroup}
+                        isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
+                        isHighlighted={() =>
+                          displayRow().messages.some(
+                            (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
+                          )
+                        }
+                        resolvedMedia={resolvedMedia}
+                        mediaFailedIds={mediaFailedIds}
+                        ensureAttachmentMedia={ensureAttachmentMedia}
+                        onRetryAttachmentMedia={retryAttachmentMedia}
+                        onOpenGallery={openGallery}
+                        onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
+                        onSaveAttachment={(att) => { void saveAttachmentById(att.id, att.localPath); }}
+                        onReply={(m) => {
+                          replyingTo.set(m);
+                          emojiPickerOpen.set(false);
+                        }}
+                        onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
+                        onTogglePin={(m) => { void togglePin(m); }}
+                        onForward={(m) => forwardTargetMsg.set(m)}
+                        onRecall={(m) => recallTargetMsg.set(m)}
+                        onCopy={(m) => { void copyMessage(m); }}
+                        onOpenMemberProfile={openMemberProfile}
+                        onJumpToMessage={(targetId) => { void jumpToMessage(targetId); }}
+                      />
+                    )}
+                  </List>
+                </View>
               </If>
 
               {/* Facebook 24h Policy Banner */}

@@ -118,7 +118,7 @@ export function channelFilterPillClass(
   channel: string | null,
   active: boolean,
 ): string {
-  const base = `h-6 flex-row items-center rounded-full border px-2.5 cursor-pointer disabled:cursor-default ${FOCUS}`;
+  const base = `h-6 flex-row items-center rounded-full border px-2.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${FOCUS}`;
   if (kind === "all") {
     return `${base} gap-1 ${active ? CHANNEL_FILTER_ALL_ACTIVE_PILL : CHANNEL_FILTER_OFF_PILL}`;
   }
@@ -149,7 +149,7 @@ export function ChannelBadge(props: ChannelBadgeProps) {
     <View
       testID={props.testID}
       accessibilityLabel={`Kênh ${label()}`}
-      class={`self-start flex-row items-center rounded-full ${compact() ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-0.5"} ${pillClass()}`}
+      class={`select-none self-start flex-row items-center rounded-full ${compact() ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-0.5"} ${pillClass()}`}
     >
       <Icon
         name={visual().icon}
@@ -157,7 +157,7 @@ export function ChannelBadge(props: ChannelBadgeProps) {
         class={iconTint()}
       />
       <Text
-        class={`${compact() ? "text-[11px]" : "text-xs"} font-medium leading-none ${textTone()}`}
+        class={`select-none ${compact() ? "text-[11px]" : "text-xs"} font-medium leading-none ${textTone()}`}
       >
         {label()}
       </Text>
@@ -236,7 +236,7 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
           class={channelFilterPillClass("all", null, isAll())}
         >
           <Text
-            class={`text-[11px] leading-none ${isAll() ? "font-semibold text-app" : "font-medium text-ink-tertiary"}`}
+            class={`select-none text-[11px] leading-none ${isAll() ? "font-semibold text-app" : "font-medium text-ink-tertiary"}`}
           >
             Tất cả
           </Text>
@@ -277,7 +277,7 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                   class={active() ? visual().activeTint : "tint-ink-tertiary"}
                 />
                 <Text
-                  class={`text-[11px] leading-none ${active() ? `font-semibold ${visual().activeText}` : "font-medium text-ink-tertiary"}`}
+                  class={`select-none text-[11px] leading-none ${active() ? `font-semibold ${visual().activeText}` : "font-medium text-ink-tertiary"}`}
                 >
                   {opt().label}
                 </Text>
@@ -287,7 +287,7 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                     class={`rounded-full px-1.5 py-0.5 ${active() ? visual().activeCountBg : "bg-ink/8"}`}
                   >
                     <Text
-                      class={`text-[10px] font-semibold leading-none tabular-nums ${active() ? visual().activeCountText : "text-ink-tertiary"}`}
+                      class={`select-none text-[10px] font-semibold leading-none tabular-nums ${active() ? visual().activeCountText : "text-ink-tertiary"}`}
                     >
                       {String(opt().messageCount)}
                     </Text>
