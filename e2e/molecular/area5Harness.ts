@@ -19,6 +19,8 @@ import { ENGINE_PROGRAM } from "../../app/engine/locate";
 import { type ChildLike, type SpawnFn } from "../../app/worker/client";
 import { WORKER_PROGRAM } from "../../app/worker/locate";
 import { WorkerPool } from "../../app/worker/pool";
+import { ZaloWorkerClient } from "../../app/zalo/client";
+import { ZALO_WORKER_PROGRAM } from "../../app/zalo/locate";
 
 export const AREA5_SANDBOX_PREFIX = "/tmp/rs-mol-alice-";
 
@@ -49,6 +51,13 @@ export function assertArea5Sandbox(dir: string): void {
 
 export async function area5BinariesExist(): Promise<boolean> {
   return (await Bun.file(WORKER_PROGRAM).exists()) && (await Bun.file(ENGINE_PROGRAM).exists());
+}
+
+export async function resolveArea5ZaloWorkerBin(): Promise<string | null> {
+  const fromEnv = (process.env.RUSTSALE_ZALO_WORKER_BIN ?? "").trim();
+  if (fromEnv && (await Bun.file(fromEnv).exists())) return fromEnv;
+  if (await Bun.file(ZALO_WORKER_PROGRAM).exists()) return ZALO_WORKER_PROGRAM;
+  return null;
 }
 
 function installNshRuntimeShim(ctrl: NshStubControl): void {
@@ -177,6 +186,7 @@ export interface Area5RealStack {
   events: Array<{ name: string; payload: unknown }>;
   nshCtrl: NshStubControl;
   engine: EngineClient;
+  zaloWorker: ZaloWorkerClient | null;
   pool: WorkerPool;
   callFacade(namespace: string, command: string, ...args: unknown[]): Promise<unknown>;
   backendFor(key: string): "rul" | "legacy";
@@ -203,6 +213,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
   const { emitCoreEvent, onLocalEvent } = await import("../../app/stores/coreEvents");
   const { useEngineCaller } = await import("../../app/stores/engineOps");
   const { connectWorker, disconnectWorker, enableWorker } = await import("../../app/stores/workerWire");
+  const { useZaloWorkerCaller } = await import("../../app/stores/zaloOps");
 
   const spawn = bunArea5Spawn(dir);
   const events: Array<{ name: string; payload: unknown }> = [];
@@ -252,11 +263,41 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
   await pool.ready();
   const mainDb = await pool.openDb("rustsale.db");
 
+  // RS-V4 #370: start real `rustsale-zalo-worker` when installed (9th binary) so Zalo ops & Zalo outbox route to it.
+  let zaloWorker: ZaloWorkerClient | null = null;
+  const zaloWorkerBin = await resolveArea5ZaloWorkerBin();
+  if (zaloWorkerBin !== null) {
+    zaloWorker = new ZaloWorkerClient({
+      dataDir: dir,
+      spawn,
+      command: zaloWorkerBin,
+      platform: "linux",
+      onCoreEvent: (name, payload) => {
+        emitCoreEvent(name, payload);
+      },
+      timeoutMs: 30_000,
+    } as ConstructorParameters<typeof ZaloWorkerClient>[0]);
+    zaloWorker.start();
+    for (let i = 0; i < 400 && zaloWorker.state !== "running"; i += 1) {
+      if (zaloWorker.state === "dead") throw new Error("rustsale-zalo-worker died during Area 5 startup");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    if (zaloWorker.state !== "running") {
+      throw new Error(`rustsale-zalo-worker failed to enter running state (${zaloWorker.state})`);
+    }
+  }
+
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
   setRouteAllForTests(false);
   enableWorker(true);
   useEngineCaller((op, args, opts) => engine.call(op, args as Record<string, unknown> | undefined, opts));
+  if (zaloWorker !== null) {
+    const zw = zaloWorker;
+    useZaloWorkerCaller((op, args, opts) => zw.call(op, args as Record<string, unknown> | undefined, opts));
+  } else {
+    useZaloWorkerCaller(null);
+  }
 
   const wired = await connectWorker({
     start: async () => ({ pool, db: mainDb }) as never,
@@ -271,6 +312,7 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
     events,
     nshCtrl,
     engine,
+    zaloWorker,
     pool,
     backendFor,
     callFacade: async (namespace, command, ...args) => {
@@ -283,8 +325,11 @@ export async function startArea5RealStack(dir: string): Promise<Area5RealStack> 
     },
     stop: async () => {
       unsubEvents();
+      useZaloWorkerCaller(null);
+      useEngineCaller(null);
       await disconnectWorker({ stop: async () => undefined }).catch(() => undefined);
       resetRoute();
+      await zaloWorker?.stop().catch(() => undefined);
       await engine.stop().catch(() => undefined);
       await pool.close().catch(() => undefined);
       rmSync(dir, { recursive: true, force: true });

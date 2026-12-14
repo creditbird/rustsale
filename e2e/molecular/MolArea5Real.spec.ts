@@ -73,12 +73,12 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
     }
   });
 
-  test("1. Sandbox & keyring isolation + 166-key wiring with routeAll = false", async () => {
+  test("1. Sandbox & keyring isolation + 168-key wiring with routeAll = false", async () => {
     expect(() => assertArea5Sandbox("/home/arch/.local/share/rustsale-v4")).toThrow();
     expect(() => assertArea5Sandbox("/tmp/rs-mol-alice-x/../escape")).toThrow();
 
     expect(s.wiredNotes).toEqual([]);
-    expect(s.wiredKeys.length).toBe(166);
+    expect(s.wiredKeys.length).toBe(168);
     for (const key of [
       "Conversations.directChatAccounts",
       "Conversations.inboxPage",
@@ -110,6 +110,7 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
       "ConversationNetwork.groupMembers",
       "ConversationNetwork.deepScanGroupMembers",
       "ConversationNetwork.syncZaloGroupHistory",
+      "ConversationNetwork.sendZaloFriendRequest",
       "ConversationNetwork.importGroupMembers",
       "ConversationNetwork.pickAndStageAttachments",
       "ConversationNetwork.stageClipboardImageFromSystem",
@@ -416,6 +417,18 @@ suite("Area 5 (Hội thoại) · Real rustsale-rul-worker + rustsale-engine (rou
       }),
     );
     expect(["recall_not_allowed", "account_disconnected", "provider_failure"]).toContain(recallErr.code);
+
+    if (s.zaloWorker !== null) {
+      const friendErr = await expectError(
+        s.callFacade("ConversationNetwork", "sendZaloFriendRequest", {
+          channelAccountId: 101,
+          conversationId: zaloConvId,
+          targetUid: "0912345678",
+          message: "Xin chào anh trên Zalo!",
+        }),
+      );
+      expect(["account_disconnected", "not_found", "provider_failure", "invalid_request"]).toContain(friendErr.code);
+    }
 
     // A5-1 fixed: the Rul worker timeline has no `reactions`, so `convWorker.ts` asks the engine
     // (`conversationActions.messageReactions`) and puts them back. A reopen or refresh keeps the pill.

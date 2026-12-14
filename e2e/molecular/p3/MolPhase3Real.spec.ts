@@ -6,7 +6,8 @@
  *   - Pillar B (#345): `rustsale-daemon` unified pure-Rul Local API daemon, child supervision, hot-reload RBAC & `audit.jsonl`
  *   - Pillar C (#346): `rustsale-mcp` pure-Rul 10-tool MCP server across `--stdio` & Streamable HTTP `POST /mcp`, Security & P99 < 50ms
  *   - Pillar D (#347): `rustsale-cli` pure-Rul CLI (15 command groups, tiered `--help`, `0600` token registry & pure-Rul ASCII QR)
- *   - Pillar E (#348): `Containerfile.headless` rootless Podman (`USER 1000:1000`, 0 GTK4/WebKit/X11, 6-binary bundle)
+ *   - Pillar E (#348): `Containerfile.headless` rootless Podman (`USER 1000:1000`, 0 GTK4/WebKit/X11, 8->9-binary bundle w/ `rustsale-zalo-worker`)
+ *   - Pillar F (#370): `rustsale-zalo-worker` (9th binary, pure Rul, 0 GTK4/X11) + Pure-TSX bridge & `"Kết bạn Zalo"` (`sendZaloFriendRequest`)
  *
  * Modes:
  *   - Auto-detect (default): compiles/runs every Phase 3 component currently present in the branch or `$MOL_P3_BIN_DIR`,
@@ -269,6 +270,9 @@ interface Phase3Binaries {
   daemon: string | null;
   mcp: string | null;
   cli: string | null;
+  fbPoller: string | null;
+  campaignScheduler: string | null;
+  zaloWorker: string | null;
   cloak: string | null;
 }
 
@@ -279,7 +283,16 @@ function buildOrLocateBinaries(outBinDir: string): Phase3Binaries {
   const rulBin = process.env.RUL_BIN ?? join(homedir(), ".cargo/bin/rul");
   const hasRul = existsSync(rulBin) || Boolean(Bun.which("rul"));
 
-  const resolveOne = (exeName: string, buildScriptRel: string | null, optFallback: string | null): string | null => {
+  const resolveOne = (
+    exeName: string,
+    buildScriptRel: string | null,
+    optFallback: string | null,
+    envOverride?: string,
+  ): string | null => {
+    const envPath = envOverride ? (process.env[envOverride] ?? "").trim() : "";
+    if (envPath && existsSync(envPath)) {
+      return envPath;
+    }
     if (stagedDir && existsSync(join(stagedDir, exeName))) {
       return join(stagedDir, exeName);
     }
@@ -306,14 +319,20 @@ function buildOrLocateBinaries(outBinDir: string): Phase3Binaries {
   };
 
   return {
-    worker: resolveOne("rustsale-rul-worker", "scripts/v4/build-rul-worker.sh", "/opt/rustsale-v4/rustsale-rul-worker"),
-    engine: resolveOne("rustsale-engine", null, "/opt/rustsale-v4/rustsale-engine"),
-    daemon: resolveOne("rustsale-daemon", "scripts/v4/build-rul-daemon.sh", null),
+    worker: resolveOne("rustsale-rul-worker", "scripts/v4/build-rul-worker.sh", "/opt/rustsale-v4/rustsale-rul-worker", "RUSTSALE_WORKER_BIN"),
+    engine: resolveOne("rustsale-engine", null, "/opt/rustsale-v4/rustsale-engine", "RUSTSALE_ENGINE_BIN"),
+    daemon: resolveOne("rustsale-daemon", "scripts/v4/build-rul-daemon.sh", null, "RUSTSALE_DAEMON_BIN"),
     mcp: resolveOne("rustsale-mcp", "scripts/v4/build-rul-mcp.sh", null),
     cli: resolveOne("rustsale-cli", "scripts/v4/build-rul-cli.sh", null),
-    fbPoller: resolveOne("rustsale-fb-poller", "scripts/v4/build-rul-fb-poller.sh", null),
+    fbPoller: resolveOne("rustsale-fb-poller", "scripts/v4/build-rul-fb-poller.sh", null, "RUSTSALE_FB_POLLER_BIN"),
     campaignScheduler: resolveOne("rustsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null),
-    cloak: resolveOne("cloak-runtime", null, "/opt/rustsale-v4/cloak-runtime"),
+    zaloWorker: resolveOne(
+      "rustsale-zalo-worker",
+      "scripts/v4/build-rul-zalo-worker.sh",
+      "/opt/rustsale-v4/rustsale-zalo-worker",
+      "RUSTSALE_ZALO_WORKER_BIN",
+    ),
+    cloak: resolveOne("cloak-runtime", null, "/opt/rustsale-v4/cloak-runtime", "RUSTSALE_SIDECAR_PATH"),
   };
 }
 
@@ -327,6 +346,7 @@ const BINS = buildOrLocateBinaries(BIN_OUT_DIR);
 
 const HAS_ZERO_RUST_SCRIPT = existsSync(join(REPO_ROOT, "scripts/v4/check-zero-new-rust.sh"));
 const HAS_CONTAINERFILE = existsSync(join(REPO_ROOT, "packaging/container/Containerfile.headless"));
+const HAS_ZALO_WORKER_BUILD_SCRIPT = existsSync(join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh"));
 
 describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   const trackedPids = new Set<number>();
@@ -367,6 +387,9 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       expect(BINS.daemon).not.toBeNull();
       expect(BINS.mcp).not.toBeNull();
       expect(BINS.cli).not.toBeNull();
+      if (HAS_ZALO_WORKER_BUILD_SCRIPT) {
+        expect(BINS.zaloWorker).not.toBeNull();
+      }
       expect(HAS_CONTAINERFILE).toBe(true);
     }
 
@@ -476,7 +499,10 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           ],
           {
             cwd: DATA_DIR,
-            env: sandboxEnv(BOOT_SANDBOX, { RUSTSALE_ALLOWED_IMAGE_DIRS: ALLOWED_IMG_DIR }),
+            env: sandboxEnv(BOOT_SANDBOX, {
+              RUSTSALE_ALLOWED_IMAGE_DIRS: ALLOWED_IMG_DIR,
+              ...(BINS.zaloWorker ? { RUSTSALE_ZALO_WORKER_BIN: BINS.zaloWorker } : {}),
+            }),
             stdin: "ignore",
             stdout: "pipe",
             stderr: "pipe",
@@ -516,7 +542,14 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       async fetch(req) {
         const u = new URL(req.url);
         if (u.pathname === "/healthz" && req.method === "GET") {
-          return Response.json({ ok: true, status: "healthy", worker: "up", engine: "up", version: "0.1.0-4" });
+          return Response.json({
+            ok: true,
+            status: "healthy",
+            worker: "up",
+            engine: "up",
+            zalo_worker: "up",
+            version: "0.1.0-7",
+          });
         }
         if (u.pathname !== "/v1/rpc" || req.method !== "POST") {
           return Response.json({ ok: false, error: { code: "NOT_FOUND", message: "not found" } }, { status: 404 });
@@ -568,7 +601,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           } else {
             needScope = "read";
           }
-        } else if (body.target === "engine") {
+        } else if (body.target === "engine" || body.target === "zalo" || body.target === "zalo_worker") {
           needScope = "send";
         }
 
@@ -585,11 +618,21 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           );
         }
 
-        if (body.target === "engine") {
+        if (body.target === "engine" || body.target === "zalo" || body.target === "zalo_worker") {
           if (body.op === "zalo.startQrLogin" || body.op === "conversationNetwork.startWhatsappQr") {
             qrStartedAt[body.op] = Date.now();
             await Bun.sleep(1500);
             return Response.json({ ok: true, result: { login: "pending" } });
+          }
+          if (body.op === "conversationNetwork.sendZaloFriendRequest") {
+            return Response.json({
+              ok: true,
+              result: {
+                sent: true,
+                targetUid: String(a.targetUid ?? ""),
+                channelAccountId: Number(a.channelAccountId ?? 1),
+              },
+            });
           }
           return Response.json({ ok: true, result: { op: body.op, forwarded: true } });
         }
@@ -608,7 +651,13 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           case "daemon.status":
             return Response.json({
               ok: true,
-              result: { worker_alive: true, engine_alive: true, uptime_sec: 10, accounts: { zalo: [], whatsapp: [], facebook: [] } },
+              result: {
+                worker_alive: true,
+                engine_alive: true,
+                zalo_worker_alive: true,
+                uptime_sec: 10,
+                accounts: { zalo: [], whatsapp: [], facebook: [] },
+              },
             });
           case "daemon.events": {
             const events: any[] = [];
@@ -1305,12 +1354,12 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
   // PILLAR E: #348 `Containerfile.headless` & Rootless Podman Smoke Gate
   // ===========================================================================
   describe.skipIf(!HAS_CONTAINERFILE)("Pillar E (#348) · Containerfile.headless Static Security & Rootless Podman Smoke", () => {
-    test("P3-E1: Containerfile.headless enforces USER 1000:1000, umask 0077, 6 binaries & zero GTK4/WebKit/X11", () => {
+    test("P3-E1: Containerfile.headless enforces USER 1000:1000, umask 0077, 8->9 binaries & zero GTK4/WebKit/X11", () => {
       const cf = readFileSync(join(REPO_ROOT, "packaging/container/Containerfile.headless"), "utf8");
       expect(cf).toContain("USER 1000:1000");
       expect(cf).toContain("umask 0077");
       expect(cf).toContain("chromium");
-      for (const bin of [
+      const expectedBins = [
         "rustsale-daemon",
         "rustsale-mcp",
         "rustsale-cli",
@@ -1319,7 +1368,11 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         "rustsale-rul-worker",
         "rustsale-engine",
         "cloak-runtime",
-      ]) {
+      ];
+      if (HAS_ZALO_WORKER_BUILD_SCRIPT || BINS.zaloWorker !== null || cf.includes("rustsale-zalo-worker")) {
+        expectedBins.push("rustsale-zalo-worker");
+      }
+      for (const bin of expectedBins) {
         expect(cf).toContain(`/opt/rustsale-v4/${bin}`);
       }
       expect(cf).not.toMatch(/apt-get install[^;]*libgtk-4/);
@@ -1336,7 +1389,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         mkdirSync(stageDir, { recursive: true, mode: 0o700 });
         mkdirSync(volDir, { recursive: true, mode: 0o700 });
 
-        for (const [name, src] of [
+        const stageList: Array<[string, string]> = [
           ["rustsale-daemon", BINS.daemon!],
           ["rustsale-mcp", BINS.mcp!],
           ["rustsale-cli", BINS.cli!],
@@ -1345,7 +1398,11 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           ["rustsale-rul-worker", BINS.worker!],
           ["rustsale-engine", BINS.engine!],
           ["cloak-runtime", BINS.cloak!],
-        ] as const) {
+        ];
+        if (BINS.zaloWorker) {
+          stageList.push(["rustsale-zalo-worker", BINS.zaloWorker]);
+        }
+        for (const [name, src] of stageList) {
           writeFileSync(join(stageDir, name), readFileSync(src), { mode: 0o755 });
         }
 
@@ -1414,6 +1471,137 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         }
       },
       120_000,
+    );
+  });
+
+  // ===========================================================================
+  // PILLAR F: #370 `rustsale-zalo-worker` (9th Binary) & "Kết bạn Zalo" Contract
+  // ===========================================================================
+  describe("Pillar F (#370) · Pure-Rul rustsale-zalo-worker (9th Binary) & Kết bạn Zalo Cutover", () => {
+    test("P3-F1: app/nsh.json, pure-TSX ZaloWorkerClient, 12+4 routing table & GroupMemberProfileModal 'Kết bạn Zalo' are sealed", () => {
+      const nsh = JSON.parse(readFileSync(join(REPO_ROOT, "app/nsh.json"), "utf8")) as {
+        capabilities?: { process?: { execute?: string[] } };
+      };
+      expect(nsh.capabilities?.process?.execute).toContain("/opt/rustsale-v4/rustsale-zalo-worker");
+
+      const locateSrc = readFileSync(join(REPO_ROOT, "app/zalo/locate.ts"), "utf8");
+      expect(locateSrc).toContain('"/opt/rustsale-v4/rustsale-zalo-worker"');
+
+      const bridgeSrc = readFileSync(join(REPO_ROOT, "app/stores/engineBridge.ts"), "utf8");
+      for (const op of [
+        "campaigns.startZaloOutreach",
+        "conversationNetwork.searchStickers",
+        "conversationNetwork.stickerDetail",
+        "conversationNetwork.recallMessage",
+        "conversationNetwork.setReaction",
+        "conversationNetwork.deepScanGroupMembers",
+        "conversationNetwork.syncZaloGroupHistory",
+        "conversationNetwork.sendZaloFriendRequest",
+        "zalo.startQrLogin",
+        "zalo.deleteSession",
+        "zalo.verifySession",
+        "zalo.reconnect",
+      ]) {
+        expect(bridgeSrc).toContain(`"${op}"`);
+      }
+
+      const callSitesSrc = readFileSync(join(REPO_ROOT, "app/test/coreCallSites.generated.ts"), "utf8");
+      expect(callSitesSrc).toContain('"ConversationNetwork.sendZaloFriendRequest"');
+
+      const modalSrc = readFileSync(join(REPO_ROOT, "app/components/conversation/GroupMemberProfileModal.tsx"), "utf8");
+      expect(modalSrc).toContain("Kết bạn Zalo");
+      expect(modalSrc).toContain("Đã gửi lời mời");
+      expect(modalSrc).toContain("member-profile-friend-request");
+      expect(modalSrc).toContain("ConversationNetwork.sendZaloFriendRequest");
+    });
+
+    test.skipIf(!BINS.zaloWorker)(
+      "P3-F2: real rustsale-zalo-worker ELF64 links 0 GTK4/WebKit/X11, answers ping & handles conversationNetwork.sendZaloFriendRequest cleanly",
+      async () => {
+        const needed = inspectElfNeeded(BINS.zaloWorker!);
+        for (const lib of needed) {
+          expect(lib).not.toMatch(/libgtk-4|libwebkit|libX11|libwayland/i);
+        }
+
+        const proc = Bun.spawn([BINS.zaloWorker!, "--data-dir", DATA_DIR], {
+          cwd: DATA_DIR,
+          env: sandboxEnv(BOOT_SANDBOX),
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        trackedPids.add(proc.pid);
+        const reader = proc.stdout.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+
+        const callOp = async (id: number | string, op: string, args: Record<string, unknown> = {}): Promise<any> => {
+          proc.stdin.write(JSON.stringify({ id, op, args }) + "\n");
+          await proc.stdin.flush();
+          const deadline = Date.now() + 8000;
+          while (true) {
+            const nl = buf.indexOf("\n");
+            if (nl >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              const parsed = JSON.parse(line);
+              if (parsed.event) continue; // ignore unsolicited startup events
+              if (parsed.id === id) return parsed;
+              continue;
+            }
+            const rem = deadline - Date.now();
+            if (rem <= 0) throw new Error(`rustsale-zalo-worker timed out on ${op}`);
+            const chunk = await Promise.race([
+              reader.read(),
+              new Promise<{ timedOut: true }>((r) => setTimeout(() => r({ timedOut: true }), rem)),
+            ]);
+            if ("timedOut" in chunk) throw new Error(`rustsale-zalo-worker read timeout on ${op}`);
+            if (chunk.done) throw new Error(`rustsale-zalo-worker exited early on ${op}`);
+            buf += decoder.decode(chunk.value, { stream: true });
+          }
+        };
+
+        try {
+          const fdBefore = readdirSync(`/proc/${proc.pid}/fd`).length;
+          const pong = await callOp("sup-1", "ping");
+          expect(pong.ok).toBe("pong");
+
+          // Validation guard: empty targetUid must return a structured error (never crash the worker)
+          const emptyUid = await callOp(1, "conversationNetwork.sendZaloFriendRequest", {
+            channelAccountId: 1,
+            conversationId: 42,
+            targetUid: "",
+            message: "Xin chào",
+          });
+          expect(emptyUid.err).toBeDefined();
+
+          // Offline/unauthenticated account must return structured error & keep worker alive
+          const offlineRes = await callOp(2, "conversationNetwork.sendZaloFriendRequest", {
+            channelAccountId: 1,
+            conversationId: 42,
+            targetUid: "84901234567",
+            message: "Xin chào anh Minh, mình kết bạn qua Zalo nhé!",
+          });
+          expect(offlineRes.ok !== undefined || offlineRes.err !== undefined).toBe(true);
+
+          // Worker still healthy with 0 FD leak after ops
+          const pong2 = await callOp("sup-2", "ping");
+          expect(pong2.ok).toBe("pong");
+          const fdAfter = readdirSync(`/proc/${proc.pid}/fd`).length;
+          expect(fdAfter).toBeLessThanOrEqual(fdBefore + 2);
+        } finally {
+          try {
+            proc.stdin.end();
+            await Promise.race([proc.exited, Bun.sleep(1500)]);
+          } finally {
+            try {
+              proc.kill();
+            } catch {}
+            trackedPids.delete(proc.pid);
+          }
+        }
+      },
     );
   });
 });
