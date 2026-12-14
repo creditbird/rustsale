@@ -144,8 +144,11 @@ test("start, resume and cancel change the status in the core", async () => {
   }
   await app.waitFor(`id:wa-resume-${first}`, { timeout: 10000 });
   await app.press(`id:wa-resume-${first}`);
-  await app.waitFor(`id:wa-start-${first}`);
-  await app.waitUntil(() => has(app, "queued"));
+  // #354: resume = worker paused -> queued, then the engine start wakes the send loop (queued -> running). A queued or
+  // running campaign offers Tạm dừng + Huỷ, never "Bắt đầu" again.
+  await app.waitFor(`id:wa-pause-${first}`);
+  expect(app.shows(`id:wa-start-${first}`)).toBe(false);
+  await app.waitUntil(() => has(app, "running"));
 
   const second = await createCampaign(`WA L3 cancel ${stamp}`, true);
   await Campaigns.pauseWhatsappCampaign(second);

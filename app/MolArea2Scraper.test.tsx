@@ -804,12 +804,12 @@ test("M2-20: pause, resume, cancel, delete and the retries call the core with th
   await app.waitUntil(() => !app.shows("id:job-x"));
 });
 
-test("M2-21: a conflict from the core is shown as 'đã làm mới' and the list is read again", async () => {
+test("M2-21: a conflict from the core is shown as 'Đã cập nhật lại danh sách' and the list is read again", async () => {
   const rig = newRig({ jobs: [job("cf", "partial", { failed_units: 2 })], failWith: { retryFailedUnits: "conflict" } });
   const app = await openScraper(rig);
   await app.waitFor("id:retry-units-cf");
   await app.press("id:retry-units-cf");
-  await app.waitUntil(() => has(app, "đã làm mới"));
+  await app.waitUntil(() => has(app, "Đã cập nhật lại danh sách"));
   expect(rig.retryUnits.length).toBe(0);
   // the buttons are free again for another try
   rig.failWith = {};

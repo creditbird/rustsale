@@ -643,14 +643,14 @@ test("with the ops present the Facebook data commands go to the worker, and the 
 
 // ---- W7 (#181): scraper data side (jobs on rustsale.db + catalog on administrative-catalog/catalog.db) ----
 
-test("the W7 scraper job probe keeps only the 3 job commands native on -104 or schema error", async () => {
+test("the W7 scraper job probe keeps only the 4 job commands native on -104 or schema error", async () => {
   await fresh();
   const { core, calls } = fakeCore((op) => {
     if (op === "googleMaps.listJobs") throw new WorkerError(-104, "unsupported op", true);
     return true;
   });
   const wired = await connectWorker({ start: async () => core });
-  expect(SCRAPER_JOB_KEYS).toHaveLength(3);
+  expect(SCRAPER_JOB_KEYS).toHaveLength(4);
   for (const key of SCRAPER_JOB_KEYS) {
     expect(wired.keys).not.toContain(key);
     expect(backendFor(key)).toBe("legacy");
@@ -714,7 +714,7 @@ test("W7 routes jobs to rustsale.db (h:7), catalog queries to catalog.db (h:11),
     },
   });
   expect(opened).toEqual([CATALOG_DB_PATH]);
-  expect(SCRAPER_KEYS).toHaveLength(8);
+  expect(SCRAPER_KEYS).toHaveLength(9);
   for (const key of SCRAPER_KEYS) {
     expect(wired.keys).toContain(key);
     expect(backendFor(key)).toBe("rul");

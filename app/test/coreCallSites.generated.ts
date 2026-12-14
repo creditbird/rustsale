@@ -101,6 +101,7 @@ export const CORE_CALL_SITES: readonly string[] = [
   "GoogleMaps.deleteJob",
   "GoogleMaps.listJobs",
   "GoogleMaps.pauseJob",
+  "GoogleMaps.pauseQueuedJob",
   "GoogleMaps.resultsPage",
   "GoogleMaps.resumeJob",
   "GoogleMaps.runtimeStatus",

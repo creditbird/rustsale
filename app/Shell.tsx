@@ -19,6 +19,7 @@ import {
   runStartupLicenseGate,
 } from "./stores/license";
 import { realShellDeps, startShellDesktop } from "./stores/shellDesktop";
+import { startScraperQueue } from "./stores/scraperQueue";
 import { LeadsScreen } from "./screens/LeadsScreen";
 import { ConversationScreen } from "./screens/ConversationScreen";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -109,10 +110,14 @@ export function Shell() {
   // The tray, the close button, a second launch and the incoming-message notifications (RS #335).
   const stopDesktop = startShellDesktop(realShellDeps());
 
+  // The scraper queue (RS #354): a finished job pulls the oldest queued one, whichever screen is open.
+  const stopScraperQueue = startScraperQueue();
+
   cleanup(() => {
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
     stopDesktop();
+    stopScraperQueue();
   });
 
   // Startup license gate (runs only when a license server is configured).

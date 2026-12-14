@@ -382,14 +382,24 @@ export function useWhatsAppOutreach() {
     }
   };
 
+  /** The campaign a control press is in flight for: a second press on it waits (a repeat would fail in the core). */
+  const controllingId = signal<number | null>(null);
+
   const control = async (c: WhatsAppCampaign, action: "start" | "pause" | "resume" | "cancel") => {
+    if (controllingId() !== null) return;
+    controllingId.set(c.id);
     try {
       await startCore();
       if (action === "start") await Campaigns.startWhatsappCampaign(c.id);
       else if (action === "pause") await Campaigns.pauseWhatsappCampaign(c.id);
-      else if (action === "resume") await Campaigns.resumeWhatsappCampaign(c.id);
-      else await Campaigns.cancelWhatsappCampaign(c.id);
+      else if (action === "resume") {
+        // The worker only moves the row paused -> queued; the engine must wake the send loop (queued -> running),
+        // otherwise the campaign sits "queued" and nothing is sent (#354, hollow-feature rule).
+        await Campaigns.resumeWhatsappCampaign(c.id);
+        await Campaigns.startWhatsappCampaign(c.id);
+      } else await Campaigns.cancelWhatsappCampaign(c.id);
     } catch (e) {
+      controllingId.set(null);
       report(e, {
         say: {
           account_disconnected: "Tài khoản WhatsApp chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",
@@ -402,6 +412,7 @@ export function useWhatsAppOutreach() {
       });
       return;
     }
+    controllingId.set(null);
     await loadCampaigns();
   };
 
@@ -452,7 +463,7 @@ export function useWhatsAppOutreach() {
     burstLimit, burstPause, quietEnabled, quietStart, quietEnd, timezone,
     recipientMode, manualPhones, parsedManual, recipientCount, renderedPreview,
     openCreate, closeCreate, toggleAccount, setTemplate: (v: string) => template.set(v),
-    insertTag, shufflePreview, create, loadCampaigns, control,
+    insertTag, shufflePreview, create, loadCampaigns, control, controllingId,
     detailsOpen, selected, recipients, recipientsLoading, recipientsDone,
     openDetails, closeDetails, moreRecipients,
   };

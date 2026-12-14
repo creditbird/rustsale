@@ -10,7 +10,7 @@
  * `WorkerError` transport failures are normalized to `CoreError` with the exact string codes screens expect.
  */
 import { WorkerError } from "../worker/errors";
-import { CoreError, asCoreError, isTransientLock } from "./coreError";
+import { CoreError, asCoreError, isStateConflict, isTransientLock } from "./coreError";
 import { type EngineCall, callEngine } from "./engineOps";
 
 /** One bridged handler: legacy positional arguments in, engine reply out. */
@@ -201,7 +201,8 @@ export function mapEngineError(e: unknown): unknown {
   if (typeof e.code === "number") {
     const convCode = CONVERSATION_ERROR_CODES[e.code];
     if (convCode !== undefined) return new CoreError(convCode, e.message);
-    if (e.code === -100) return new CoreError("invalid_request", e.message);
+    // #354: a state-machine refusal ("invalid transition from ...") is a conflict even under -100, never "Dữ liệu chưa hợp lệ".
+    if (e.code === -100) return new CoreError(isStateConflict(e.message) ? "conflict" : "invalid_request", e.message);
     if (e.code === -108) return new CoreError("unavailable", e.message);
     if (e.code === -109 || e.code === -104) return new CoreError("internal", e.message);
   }

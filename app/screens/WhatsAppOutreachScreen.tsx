@@ -122,20 +122,20 @@ function CampaignCard(props: { wa: WhatsAppState; campaign: WhatsAppCampaign }) 
         <Button testID={`wa-detail-${c().id}`} size="sm" variant="ghost" label="Xem chi tiết"
           onPress={() => wa.openDetails(c())} />
         <View class="flex-row items-center gap-1">
-          <If when={status() === "draft" || status() === "queued"}>
-            <Button testID={`wa-start-${c().id}`} size="sm" label="Bắt đầu"
+          <If when={status() === "draft"}>
+            <Button testID={`wa-start-${c().id}`} size="sm" label="Bắt đầu" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "start"); }} />
           </If>
-          <If when={status() === "running"}>
-            <Button testID={`wa-pause-${c().id}`} size="sm" label="Tạm dừng"
+          <If when={status() === "queued" || status() === "running"}>
+            <Button testID={`wa-pause-${c().id}`} size="sm" label="Tạm dừng" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "pause"); }} />
-            <Button testID={`wa-cancel-${c().id}`} size="sm" variant="ghost" label="Huỷ"
+            <Button testID={`wa-cancel-${c().id}`} size="sm" variant="ghost" label="Huỷ" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "cancel"); }} />
           </If>
           <If when={status() === "paused"}>
-            <Button testID={`wa-resume-${c().id}`} size="sm" label="Tiếp tục"
+            <Button testID={`wa-resume-${c().id}`} size="sm" label="Tiếp tục" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "resume"); }} />
-            <Button testID={`wa-cancel-${c().id}`} size="sm" variant="ghost" label="Huỷ"
+            <Button testID={`wa-cancel-${c().id}`} size="sm" variant="ghost" label="Huỷ" disabled={wa.controllingId() === c().id}
               onPress={() => { void wa.control(c(), "cancel"); }} />
           </If>
         </View>
