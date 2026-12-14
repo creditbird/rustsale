@@ -1,0 +1,300 @@
+// qr_ascii.rsl — pure Rul QR Code encoder (ISO/IEC 18004: byte mode, versions 1-10, EC level L, mask 0)
+// + Unicode half-block renderer (RS-V4 #347). 0 Rust, 0 library. Regenerate .rls with rul-core/cli/regen.sh.
+//
+// API (module `qr_ascii`):
+//   regions  qr_ascii.in  u8[512]   text to encode (UTF-8 bytes)
+//            qr_ascii.out u8[8192]  rendered QR (UTF-8, '\n' terminated rows) and, after matrix(), nothing else
+//            qr_ascii.mat u8[3249]  module matrix (row-major, 1 = dark) of the last encode, side = size()
+//   init()             -> 0       once, before use
+//   encode(len)        -> side (21..57) | -1 if text exceeds the 271-byte capacity of v10-L
+//   render()           -> bytes written to qr_ascii.out (needs a prior encode); light modules are full blocks, 4-module quiet zone
+//   size()             -> side of the last encode
+cap NONE|DIVERGE;
+const MAXSZ = 57;
+region in: u8[512];
+region out: u8[8192];
+region mat: u8[3249];
+region fnm: u8[3249];
+region dat: u8[300];
+region cw: u8[400];
+region ecb: u8[160];
+region gen: i64[32];
+region gexp: i64[512];
+region glog: i64[256];
+global sz, ver, bitpos, nbits;
+data TOT = "\x00\x1a\x00\x2c\x00\x46\x00\x64\x00\x86\x00\xac\x00\xc4\x00\xf2\x01\x24\x01\x5a";
+data ECW = "\x07\x0a\x0f\x14\x1a\x12\x14\x18\x1e\x12";
+data NBK = "\x01\x01\x01\x01\x01\x02\x02\x02\x02\x04";
+data APOS = "\x06\x12\x00\x06\x16\x00\x06\x1a\x00\x06\x1e\x00\x06\x22\x00\x06\x16\x26\x06\x18\x2a\x06\x1a\x2e\x06\x1c\x32";
+data VINF = "\x00\x7c\x94\x00\x85\xbc\x00\x9a\x99\x00\xa4\xd3";
+
+func gmul(a, b) {
+  if (a == 0 || b == 0) { return 0; }
+  return gexp[glog[a] + glog[b]];
+}
+
+export func init() {
+  new(@in, 512); new(@out, 8192); new(@mat, 3249); new(@fnm, 3249); new(@dat, 300); new(@cw, 400);
+  new(@ecb, 160); new(@gen, 32); new(@gexp, 512); new(@glog, 256);
+  let x = 1; let i = 0;
+  while (i < 255) {
+    gexp[i] = x; glog[x] = i;
+    x = x << 1;
+    if (x >= 256) { x = x ^ 0x11d; }
+    i += 1;
+  }
+  while (i < 512) { gexp[i] = gexp[i - 255]; i += 1; }
+  return 0;
+}
+
+func tot(v) { return (dbyte(TOT, (v - 1) * 2) << 8) | dbyte(TOT, (v - 1) * 2 + 1); }
+func datacw(v) { return tot(v) - dbyte(ECW, v - 1) * dbyte(NBK, v - 1); }
+
+func putbits(val, n) {
+  let k = n - 1;
+  while (k >= 0) {
+    if ((val >> k) & 1) { dat[bitpos >> 3] |= 128 >> (bitpos & 7); }
+    bitpos += 1;
+    k -= 1;
+  }
+  return 0;
+}
+
+// Reed-Solomon: ec of dat[start..start+len) into ecb[eo..eo+n)
+func rs(start, len, eo, n) {
+  let i = 0; let j = 0;
+  // generator polynomial (highest degree first, leading 1 omitted)
+  i = 0; while (i < n) { gen[i] = 0; i += 1; }
+  gen[n - 1] = 1;
+  let root = 1;
+  i = 0;
+  while (i < n) {
+    j = 0;
+    while (j < n) {
+      gen[j] = gmul(gen[j], root);
+      if (j + 1 < n) { gen[j] = gen[j] ^ gen[j + 1]; }
+      j += 1;
+    }
+    root = gmul(root, 2);
+    i += 1;
+  }
+  i = 0; while (i < n) { ecb[eo + i] = 0; i += 1; }
+  i = 0;
+  while (i < len) {
+    let factor = dat[start + i] ^ ecb[eo];
+    j = 0;
+    while (j < n - 1) { ecb[eo + j] = ecb[eo + j + 1]; j += 1; }
+    ecb[eo + n - 1] = 0;
+    j = 0;
+    while (j < n) { ecb[eo + j] = ecb[eo + j] ^ gmul(gen[j], factor); j += 1; }
+    i += 1;
+  }
+  return 0;
+}
+
+func setf(x, y, v) { mat[y * sz + x] = v; fnm[y * sz + x] = 1; return 0; }
+func absd(a) { if (a < 0) { return 0 - a; } return a; }
+func maxd(a, b) { if (a > b) { return a; } return b; }
+
+func finder(cx, cy) {
+  let dy = 0 - 4;
+  while (dy <= 4) {
+    let dx = 0 - 4;
+    while (dx <= 4) {
+      let xx = cx + dx; let yy = cy + dy;
+      if (xx >= 0 && xx < sz && yy >= 0 && yy < sz) {
+        let d = maxd(absd(dx), absd(dy));
+        setf(xx, yy, (d != 2 && d != 4));
+      }
+      dx += 1;
+    }
+    dy += 1;
+  }
+  return 0;
+}
+
+func align(cx, cy) {
+  let dy = 0 - 2;
+  while (dy <= 2) {
+    let dx = 0 - 2;
+    while (dx <= 2) { setf(cx + dx, cy + dy, maxd(absd(dx), absd(dy)) != 1); dx += 1; }
+    dy += 1;
+  }
+  return 0;
+}
+
+func formatbits(mask) {
+  let data = (1 << 3) | mask;
+  let rem = data;
+  let i = 0;
+  while (i < 10) { rem = (rem << 1) ^ ((rem >> 9) * 0x537); i += 1; }
+  return ((data << 10) | rem) ^ 0x5412;
+}
+
+func drawformat(mask) {
+  let b = formatbits(mask);
+  let i = 0;
+  while (i <= 5) { setf(8, i, (b >> i) & 1); i += 1; }
+  setf(8, 7, (b >> 6) & 1); setf(8, 8, (b >> 7) & 1); setf(7, 8, (b >> 8) & 1);
+  i = 9; while (i < 15) { setf(14 - i, 8, (b >> i) & 1); i += 1; }
+  i = 0; while (i < 8) { setf(sz - 1 - i, 8, (b >> i) & 1); i += 1; }
+  i = 8; while (i < 15) { setf(8, sz - 15 + i, (b >> i) & 1); i += 1; }
+  setf(8, sz - 8, 1);
+  return 0;
+}
+
+func drawversion() {
+  if (ver < 7) { return 0; }
+  let o = (ver - 7) * 3;
+  let bits = (dbyte(VINF, o) << 16) | (dbyte(VINF, o + 1) << 8) | dbyte(VINF, o + 2);
+  let i = 0;
+  while (i < 18) {
+    let a = sz - 11 + (i % 3); let b = i / 3;
+    setf(a, b, (bits >> i) & 1); setf(b, a, (bits >> i) & 1);
+    i += 1;
+  }
+  return 0;
+}
+
+func drawfunc() {
+  let i = 0;
+  while (i < sz * sz) { mat[i] = 0; fnm[i] = 0; i += 1; }
+  i = 0; while (i < sz) { setf(6, i, (i % 2) == 0); setf(i, 6, (i % 2) == 0); i += 1; }
+  finder(3, 3); finder(sz - 4, 3); finder(3, sz - 4);
+  if (ver >= 2) {
+    let n = 2; if (ver >= 7) { n = 3; }
+    let a = 0;
+    while (a < n) {
+      let b = 0;
+      while (b < n) {
+        let skip = (a == 0 && b == 0) || (a == 0 && b == n - 1) || (a == n - 1 && b == 0);
+        if (!skip) { align(dbyte(APOS, (ver - 2) * 3 + a), dbyte(APOS, (ver - 2) * 3 + b)); }
+        b += 1;
+      }
+      a += 1;
+    }
+  }
+  drawformat(0);
+  drawversion();
+  return 0;
+}
+
+func placecw(total) {
+  let i = 0;
+  let right = sz - 1;
+  while (right >= 1) {
+    if (right == 6) { right = 5; }
+    let vert = 0;
+    while (vert < sz) {
+      let j = 0;
+      while (j < 2) {
+        let x = right - j;
+        let upward = ((right + 1) & 2) == 0;
+        let y = vert;
+        if (upward) { y = sz - 1 - vert; }
+        if (!fnm[y * sz + x] && i < total * 8) {
+          mat[y * sz + x] = (cw[i >> 3] >> (7 - (i & 7))) & 1;
+          i += 1;
+        }
+        j += 1;
+      }
+      vert += 1;
+    }
+    right -= 2;
+  }
+  return 0;
+}
+
+func applymask() {
+  let y = 0;
+  while (y < sz) {
+    let x = 0;
+    while (x < sz) {
+      if (!fnm[y * sz + x] && ((x + y) % 2) == 0) { mat[y * sz + x] = mat[y * sz + x] ^ 1; }
+      x += 1;
+    }
+    y += 1;
+  }
+  return 0;
+}
+
+export func size() { return sz; }
+
+export func encode(len) {
+  let v = 1;
+  while (v <= 10) {
+    let capb = datacw(v) - 2;
+    if (v == 10) { capb = datacw(v) - 3; }
+    if (len <= capb) { break; }
+    v += 1;
+  }
+  if (v > 10) { return 0 - 1; }
+  ver = v; sz = 17 + 4 * v;
+  let dcw = datacw(v);
+  let i = 0;
+  while (i < 300) { dat[i] = 0; i += 1; }
+  bitpos = 0;
+  putbits(4, 4);
+  if (v <= 9) { putbits(len, 8); } else { putbits(len, 16); }
+  i = 0; while (i < len) { putbits(in[i], 8); i += 1; }
+  let room = dcw * 8 - bitpos;
+  let term = 4; if (room < 4) { term = room; }
+  putbits(0, term);
+  while ((bitpos & 7) != 0) { putbits(0, 1); }
+  let pad = 0xec;
+  while (bitpos < dcw * 8) { putbits(pad, 8); if (pad == 0xec) { pad = 0x11; } else { pad = 0xec; } }
+  // blocks + interleave
+  let nb = dbyte(NBK, v - 1); let ecn = dbyte(ECW, v - 1);
+  let shortn = dcw / nb; let nlong = dcw % nb;
+  let start = 0; let b = 0;
+  while (b < nb) {
+    let bl = shortn; if (b >= nb - nlong) { bl = shortn + 1; }
+    rs(start, bl, b * ecn, ecn);
+    start += bl; b += 1;
+  }
+  let o = 0; i = 0;
+  while (i < shortn + 1) {
+    b = 0; start = 0;
+    while (b < nb) {
+      let bl = shortn; if (b >= nb - nlong) { bl = shortn + 1; }
+      if (i < bl) { cw[o] = dat[start + i]; o += 1; }
+      start += bl; b += 1;
+    }
+    i += 1;
+  }
+  i = 0;
+  while (i < ecn) {
+    b = 0;
+    while (b < nb) { cw[o] = ecb[b * ecn + i]; o += 1; b += 1; }
+    i += 1;
+  }
+  drawfunc();
+  placecw(o);
+  applymask();
+  drawformat(0);
+  return sz;
+}
+
+func px(x, y) {
+  if (x < 0 || y < 0 || x >= sz || y >= sz) { return 0; }
+  return mat[y * sz + x];
+}
+
+func put3(o, a, b, c) { out[o] = a; out[o + 1] = b; out[o + 2] = c; return o + 3; }
+
+export func render() {
+  let o = 0;
+  let y = 0 - 4;
+  while (y < sz + 4) {
+    let x = 0 - 4;
+    while (x < sz + 4) {
+      let t = px(x, y); let u = px(x, y + 1);
+      if (t && u) { out[o] = 32; o += 1; }
+      else { if (t) { o = put3(o, 0xe2, 0x96, 0x84); } else { if (u) { o = put3(o, 0xe2, 0x96, 0x80); } else { o = put3(o, 0xe2, 0x96, 0x88); } } }
+      x += 1;
+    }
+    out[o] = 10; o += 1;
+    y += 2;
+  }
+  return o;
+}
