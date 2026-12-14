@@ -36,11 +36,13 @@ cp -a "$NSH_HOME" "$WORK/nsh"
 # the runner inside the container: default_sidecar_path() looks for <runner dir>/cloak-runtime (issue #111).
 # The Rul worker (RS-V4 #188), when RUSTSALE_WORKER points at a built rustsale-rul-worker: it is copied next to the
 # runner and linked as /usr/bin/rustsale-rul-worker (a bare command name resolves through PATH; see docs/v4/WORKER_PROTOCOL.md).
-mkdir -p "$WORK/worker"
+mkdir -p "$WORK/worker" "$WORK/p3"
 if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
   install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
 fi
+# Phase 3 Rul binaries (RS-V4 #348): rustsale-daemon, rustsale-mcp, rustsale-cli (prebuilt via env or built with rul).
+stage_p3_rul_binaries "$WORK/p3"
 # The engine sidecar (RS-V4 #182): when RUSTSALE_ENGINE is pre-supplied, copy it in; otherwise build and verify
 # it inside the $BASE container so it uses Containerfile.deb's pinned Rust toolchain (1.98.1) and links strictly
 # against $BASE's own glibc and system libraries (never inheriting host glibc symbols).
@@ -55,7 +57,7 @@ mkdir -p "$WORK/sidecar"
 VOL="rustsale-deb-cache-$TAG"
 "$CTR" volume exists "$VOL" 2>/dev/null || "$CTR" volume create "$VOL" >/dev/null
 
-"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
+"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/p3:/p3:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
   -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
   -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -w /src "$IMG" bash -euo pipefail -c '
@@ -72,6 +74,9 @@ VOL="rustsale-deb-cache-$TAG"
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
+    for p3bin in rustsale-daemon rustsale-mcp rustsale-cli; do
+      if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
+    done
     if [ -n "$ENGINE_BIN" ]; then install -m 0755 "$ENGINE_BIN" "$APP_DIR/rustsale-engine"; fi
     packaging/linux/build-deb.sh "$APP_DIR" /out
     chmod -R a+rX /out'
