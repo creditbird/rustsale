@@ -14,12 +14,20 @@ export interface MentionInput {
   isAll: boolean;
 }
 
-/** A received `ConversationMention` (only the fields the bubble needs). */
+/** A received `ConversationMention` (supports both camelCase and snake_case wire shapes). */
 export interface MessageMention {
   pos: number;
   len: number;
+  identityId?: number | null;
+  targetIdentityId?: number | null;
+  identity_id?: number | null;
+  externalId?: string | null;
+  external_id?: string | null;
+  uid?: string | null;
   displayName?: string | null;
+  display_name?: string | null;
   isAll?: boolean;
+  is_all?: boolean;
 }
 
 export interface MentionQuery {
@@ -125,6 +133,22 @@ export function mentionsFor(text: string, picked: GroupMemberDetail[], opts: { a
 export interface MentionSegment {
   text: string;
   mention: boolean;
+  identityId?: number | null;
+  externalId?: string | null;
+  displayName?: string | null;
+  isAll?: boolean;
+}
+
+function normalizeIdentityId(m: MessageMention): number | null {
+  const raw = m.identityId ?? m.targetIdentityId ?? m.identity_id;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+}
+
+function normalizeOptionalString(...values: Array<string | null | undefined>): string | null {
+  for (const v of values) {
+    if (typeof v === "string" && v.trim() !== "") return v.trim();
+  }
+  return null;
 }
 
 /** Split `text` into plain and mention parts; ranges outside the text or overlapping are ignored. */
@@ -132,13 +156,20 @@ export function mentionSegments(text: string, mentions: MessageMention[] | null 
   if (!mentions || mentions.length === 0) return [{ text, mention: false }];
   const sorted = [...mentions]
     .filter((m) => Number.isInteger(m.pos) && Number.isInteger(m.len) && m.pos >= 0 && m.len > 0 && m.pos + m.len <= text.length)
-    .sort((a, b) => a.pos - b.pos);
+    .sort((a, b) => a.pos - b.pos || b.len - a.len);
   const out: MentionSegment[] = [];
   let at = 0;
   for (const m of sorted) {
     if (m.pos < at) continue;
     if (m.pos > at) out.push({ text: text.slice(at, m.pos), mention: false });
-    out.push({ text: text.slice(m.pos, m.pos + m.len), mention: true });
+    out.push({
+      text: text.slice(m.pos, m.pos + m.len),
+      mention: true,
+      identityId: normalizeIdentityId(m),
+      externalId: normalizeOptionalString(m.externalId, m.external_id, m.uid),
+      displayName: normalizeOptionalString(m.displayName, m.display_name),
+      isAll: Boolean(m.isAll ?? m.is_all ?? false),
+    });
     at = m.pos + m.len;
   }
   if (at < text.length) out.push({ text: text.slice(at), mention: false });
