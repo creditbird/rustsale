@@ -1073,4 +1073,169 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
       rmSync(miniDir, { recursive: true, force: true });
     }
   });
+
+  test("14. GB-B3: supports --flag=<val> CLI syntax (daemon execve) AND RUSTSALE_* env fallbacks", async () => {
+    // 14a: --data-dir=<path>, --secret-store=file, --secrets-dir=<path>, --zalo-base-url=<url>
+    const eqDir = mkdtempSync(join(tmpdir(), "rsv4-gbb3-eq-"));
+    const eqSec = join(eqDir, "secrets");
+    const eqProc = Bun.spawn({
+      cmd: [
+        binPath,
+        "--stdio",
+        `--data-dir=${eqDir}`,
+        "--secret-store=file",
+        `--secrets-dir=${eqSec}`,
+        `--zalo-base-url=${baseUrl}`,
+      ],
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    try {
+      const stdin = eqProc.stdin as import("bun").FileSink;
+      stdin.write(JSON.stringify({ id: "eq-1", op: "ping", args: {} }) + "\n");
+      stdin.write(JSON.stringify({ id: "eq-2", op: "conversationActions.sendMessage", args: { conversationId: 99999, text: "hi" } }) + "\n");
+      stdin.end();
+      const out = await new Response(eqProc.stdout).text();
+      await eqProc.exited;
+      const lines = out.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines[0]).toEqual({ id: "eq-1", ok: "pong" });
+      // -312 not_found proves SQLite DB was opened cleanly (NOT -314 sqlite database handle unavailable!)
+      expect(lines[1].err?.code).toBe(-312);
+      expect(existsSync(join(eqDir, "rustsale.db"))).toBe(true);
+    } finally {
+      rmSync(eqDir, { recursive: true, force: true });
+    }
+
+    // 14b: RUSTSALE_DATA_DIR + RUSTSALE_SECRET_STORE + RUSTSALE_SECRETS_DIR env fallbacks (no CLI flags)
+    const envDir = mkdtempSync(join(tmpdir(), "rsv4-gbb3-env-"));
+    const envProc = Bun.spawn({
+      cmd: [binPath, "--stdio"],
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        RUSTSALE_DATA_DIR: envDir,
+        RUSTSALE_SECRET_STORE: "file",
+        RUSTSALE_SECRETS_DIR: join(envDir, "secrets"),
+        RUSTSALE_ZALO_BASE_URL: baseUrl,
+      },
+    });
+    try {
+      const stdin = envProc.stdin as import("bun").FileSink;
+      stdin.write(JSON.stringify({ id: "env-1", op: "ping", args: {} }) + "\n");
+      stdin.write(JSON.stringify({ id: "env-2", op: "conversationActions.sendMessage", args: { conversationId: 99999, text: "hi" } }) + "\n");
+      stdin.end();
+      const out = await new Response(envProc.stdout).text();
+      await envProc.exited;
+      const lines = out.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines[0]).toEqual({ id: "env-1", ok: "pong" });
+      expect(lines[1].err?.code).toBe(-312);
+      expect(existsSync(join(envDir, "rustsale.db"))).toBe(true);
+    } finally {
+      rmSync(envDir, { recursive: true, force: true });
+    }
+  });
+
+  test("15. GB-B4: offline/seeded outbox queueing when enabled=1 & connected, strict -301 when disabled or disconnected", async () => {
+    const qDir = mkdtempSync(join(tmpdir(), "rsv4-gbb4-queue-"));
+    const qDb = new Database(join(qDir, "rustsale.db"));
+    qDb.exec(readFileSync(CONV_SCHEMA_SQL, "utf8"));
+    const now = "2026-12-15T00:00:00Z";
+    const imgPath = join(qDir, "seal.png");
+    writeFileSync(
+      imgPath,
+      Buffer.from(
+        "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f80f00000101000518d44e0000000049454e44ae426082",
+        "hex",
+      ),
+    );
+    qDb.exec(`
+      INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+      VALUES
+        (1, 'zalo', 'seeded-conn', 'Seeded Connected', 1, 'connected', '${now}', '${now}'),
+        (2, 'zalo', 'seeded-dis',  'Seeded Disabled',  0, 'connected', '${now}', '${now}'),
+        (3, 'zalo', 'seeded-off',  'Seeded Offline',   1, 'disconnected', '${now}', '${now}');
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at)
+      VALUES
+        (42, 1, 'z_c42', 'direct', 'Seeded Customer', '${now}', '${now}'),
+        (43, 2, 'z_c43', 'direct', 'Disabled Acc Conv', '${now}', '${now}'),
+        (44, 3, 'z_c44', 'direct', 'Disconnected Acc Conv', '${now}', '${now}');
+      INSERT INTO messages (id, conversation_id, direction, provider_message_id, content_type, text_content, ingested_at, status)
+      VALUES (101, 42, 'inbound', 'ext_101', 'text', 'Xin chao', '${now}', 'received');
+    `);
+    qDb
+      .prepare(
+        `INSERT INTO conversation_staged_attachments
+         (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
+         VALUES ('st-q1', 42, 'stage-q-img', 'image', 'image/png', 'seal.png', 67, ?, 'staged', '2099-01-01T00:00:00Z', ?)`,
+      )
+      .run(imgPath, now);
+    qDb.close();
+
+    // No zalo_sessions rows at all (pure headless/seeded DB mode)!
+    const qWorker = new WorkerClient(binPath, qDir, baseUrl);
+    try {
+      // 1. enabled=1 & connected -> queues text message (status='queued', deliveryStatus='queued')
+      const rText = await qWorker.rpc("conversationActions.sendMessage", {
+        conversationId: 42,
+        text: "Queued offline reply",
+        replyToMessageId: 101,
+      });
+      expect(rText.reply.ok.status).toBe("queued");
+      expect(rText.reply.ok.deliveryStatus).toBe("queued");
+      expect(rText.reply.ok.textContent).toBe("Queued offline reply");
+      expect(rText.reply.ok.replyToMessageId).toBe(101);
+
+      // 2. enabled=1 & connected -> queues sendBatch with staged image + caption
+      const rBatch = await qWorker.rpc("conversationActions.sendBatch", {
+        conversationId: 42,
+        clientBatchId: "batch-q-1",
+        parts: [
+          { kind: "attachment", stagedAttachmentId: "stage-q-img" },
+          { kind: "text", text: "Seal PNG" },
+        ],
+      });
+      expect(rBatch.reply.ok.status).toBe("queued");
+      expect(rBatch.reply.ok.deliveryStatus).toBe("queued");
+      expect(rBatch.reply.ok.messages).toHaveLength(2);
+      expect(rBatch.reply.ok.messages[0].status).toBe("queued");
+      expect(rBatch.reply.ok.messages[1].status).toBe("queued");
+
+      // 3. enabled=0 -> MUST still reject with -301 account_disconnected!
+      const rDisabled = await qWorker.rpc("conversationActions.sendMessage", {
+        conversationId: 43,
+        text: "Should reject disabled",
+      });
+      expect(rDisabled.reply.err?.code).toBe(-301);
+
+      // 4. connection_status='disconnected' -> MUST still reject with -301 account_disconnected!
+      const rDisc = await qWorker.rpc("conversationActions.sendMessage", {
+        conversationId: 44,
+        text: "Should reject disconnected",
+      });
+      expect(rDisc.reply.err?.code).toBe(-301);
+
+      // Verify SQLite persisted rows + message_attachments + claimed stage
+      const vDb = new Database(join(qDir, "rustsale.db"), { readonly: true });
+      const queuedMsgs = vDb
+        .prepare("SELECT direction, content_type, text_content, status, sent_at FROM messages WHERE conversation_id=42 AND direction='outbound' ORDER BY id")
+        .all() as any[];
+      expect(queuedMsgs).toHaveLength(3);
+      for (const m of queuedMsgs) {
+        expect(m.status).toBe("queued");
+        expect(m.sent_at).toBeNull();
+      }
+      const att = vDb.prepare("SELECT file_name, local_path FROM message_attachments WHERE message_id=?").get(rBatch.reply.ok.messages[0].id) as any;
+      expect(att?.file_name).toBe("seal.png");
+      expect(att?.local_path).toBe(imgPath);
+      const batch = vDb.prepare("SELECT status FROM message_send_batches WHERE client_batch_id='batch-q-1'").get() as any;
+      expect(batch?.status).toBe("queued");
+      vDb.close();
+    } finally {
+      await qWorker.close();
+      rmSync(qDir, { recursive: true, force: true });
+    }
+  });
 });
