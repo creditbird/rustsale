@@ -82,7 +82,9 @@ podman healthcheck run rustsale-headless
 journalctl --user -u rustsale-headless.service -n 50 --no-pager
 ```
 
-> Lưu ý vận hành: trên VPS có thể bật `loginctl enable-linger "$USER"` để service rootless tự chạy sau reboot mà không cần đăng nhập phiên interactive.
+> Lưu ý vận hành:
+> - Trên VPS có thể bật `loginctl enable-linger "$USER"` để service rootless tự chạy sau reboot mà không cần đăng nhập phiên interactive.
+> - `rustsale-daemon` chỉ bind `127.0.0.1:8787` trong container; `entrypoint.sh` tự mở cầu nối `socat` nội bộ từ IP interface của container (`pasta`/`slirp4netns`) vào `127.0.0.1:8787` để `-p 127.0.0.1:8787:8787` từ host hoạt động an toàn (vẫn chỉ lộ loopback trên host; đặt `RUSTSALE_CONTAINER_BIND_BRIDGE=0` nếu muốn tắt).
 
 ## 4. Khởi tạo token CLI & chạy MCP từ container
 

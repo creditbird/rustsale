@@ -1311,8 +1311,8 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
       ]) {
         expect(cf).toContain(`/opt/rustsale-v4/${bin}`);
       }
-      expect(cf).not.toMatch(/apt-get install[\s\S]*libgtk-4/);
-      expect(cf).not.toMatch(/apt-get install[\s\S]*webkit2gtk/);
+      expect(cf).not.toMatch(/apt-get install[^;]*libgtk-4/);
+      expect(cf).not.toMatch(/apt-get install[^;]*webkit2?gtk/);
     });
 
     test.skipIf(
