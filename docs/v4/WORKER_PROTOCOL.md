@@ -1,8 +1,11 @@
 # RustSale v4 — `rustsale-rul-worker` stdio protocol (v1, #157)
 
 Status: **v1** from the #157 spike (PR #161), the Phase 2 boundary between the pure-TSX NSH app and the
-Rul core. Generator: [`rul-core/conversations/src/worker.rs`](../../rul-core/conversations/src/worker.rs) →
-`rul-core/src/rustsale_worker.rls` → `scripts/v4/build-rul-worker.sh`. Reference client:
+Rul core. Source: `rul-core/src/rustsale_worker.rls` → `scripts/v4/build-rul-worker.sh`. The module began as
+output of the Rust generator `rul-core/conversations/src/worker.rs`; since RS-V4 #354 the generator is retired and
+the `.rls` is **hand-maintained pure Rul** (no `gen-worker` sync check; CI builds and verifies it for all four
+targets with `package-rul-worker.sh` + `verify-rul-worker.sh`). New ops are added to the `.rls` directly (a new
+function must be inserted *before* `w_main`, which stays the last function, i.e. the entry point). Reference client:
 [`rul-core/worker/conformance/worker.ts`](../../rul-core/worker/conformance/worker.ts) (conformance tests in the same
 folder; the app's pooled client is P2-1, #166). Measurements:
 [`spike-157-results.md`](spike-157-results.md).
@@ -165,6 +168,34 @@ In every row the worker keeps its pid and answers the next line. The C-ABI libra
 | `Database handle is not open in this worker (closed, from another worker, or from before a restart)` | Unknown, closed or foreign `h` on any `db.*` / crm op. |
 | `Too many open databases in this worker (max 16): close one first` | `db.open` with 16 handles open. |
 | `Database path must be relative to the data dir: no '..' segment, no leading slash or drive letter, no 'file:' prefix` | `db.open` path outside the data dir (§1). A NUL byte in the path is `-100` instead. |
+
+### Ops added after the generator was retired (#354)
+
+Not in the table above on purpose: `tests/db_idem.rs` requires every `effect` row of that table to be in `KEYED_OPS`
+or `NOT_KEYED`, and the Rust lists cannot be edited under the zero-new-Rust rule. They are `effect` ops (the pool
+sends them to the writer: `laneOf` defaults unknown ops to the write lane) and, like every op outside `KEYED_OPS`,
+they ignore an `idempotencyKey` member.
+
+| Op | Class | Entry | Request | Reply |
+|---|---|---|---|---|
+| `googleMaps.pauseQueuedJob` | `effect` | `crm` entry (pure Rul) | `{h, job_id, idempotencyKey?}`; `job_id` is 1 to 128 bytes | `{id, status:"paused"}` |
+
+`googleMaps.pauseQueuedJob` is the queue's "pause" button (a queued job that has not started). One
+`BEGIN IMMEDIATE` transaction reads the status first and then updates with the guard `AND status='queued'`:
+
+| Stored status | Reply | Row |
+|---|---|---|
+| no row | `{"err":"scrape job was not found"}` | none |
+| `running` | `{"err":"scrape job is already active"}` | untouched |
+| any other except `queued` (`paused`, `completed`, `cancelled`, `failed`, `partial`, `interrupted`, ...) | `{"err":"only a queued scrape job can be paused"}` | untouched |
+| `queued` | `{"ok":{"id":"<job_id>","status":"paused"}}` | `status='paused'`, `action_required=NULL`, `updated_at` = now (UTC, `%Y-%m-%dT%H:%M:%SZ`), `event_sequence+1`, `version+1` |
+
+A missing or mistyped `h`, a missing or non-string `job_id`, an empty one or one over 128 bytes is `-100`; a handle
+that is not open is the standard "Database handle is not open…" error. Pausing twice is not idempotent by design:
+the second call finds `paused` and is refused. In the app, `asCoreError` maps "not found" to `not_found` and
+"already active" to `conflict`; "only a queued scrape job can be paused" has no keyword, so it becomes
+`invalid_request` until the TSX store maps it. Tests: `rul-core/worker/conformance/pausejob.ts` (seeds rows with the
+`sqlite3` CLI, since no worker op creates a scrape job).
 
 ## 4. Errors and limits
 

@@ -123,3 +123,47 @@ test("a call past callTimeoutMs rejects with TIMEOUT and the worker is restarted
   const { r } = await runScenario("Timeout");
   expect(r).toMatchObject({ code: "TIMEOUT", restarted: true, inFlight: 0 });
 });
+
+// RS-V4 #354: the state machine of the queue's pause button, on the real worker and a real SQLite file.
+test("googleMaps.pauseQueuedJob: only a queued job is paused; every other state, bad argument and handle is refused", async () => {
+  const { r } = await runScenario("PauseJob", 60000);
+  const REFUSED = "APP_ERROR: only a queued scrape job can be paused";
+  expect(r.seedExit).toBe(0);
+  expect(r.keyedSeedExit).toBe(0);
+  const before = r.before as Record<string, unknown>;
+  const after = r.after as Record<string, unknown>;
+  expect(before).toMatchObject({ status: "queued", action_required: "blocked", event_sequence: 5, version: 7 });
+  expect(r.queued).toEqual({ id: "j-queued", status: "paused" });
+  expect(after).toMatchObject({ status: "paused", action_required: null, event_sequence: 6, version: 8 });
+  expect(after.updated_at).not.toBe(before.updated_at);
+  expect(r.refused).toEqual({
+    running: "APP_ERROR: scrape job is already active",
+    paused: REFUSED,
+    completed: REFUSED,
+    cancelled: REFUSED,
+    failed: REFUSED,
+    partial: REFUSED,
+    interrupted: REFUSED,
+  });
+  expect(Object.values(r.untouched as Record<string, boolean>).every((v) => v)).toBe(true);
+  expect(r.again).toBe(REFUSED);
+  expect(r.afterAgain).toEqual(after);
+  expect(r.keyed).toEqual({ id: "j-keyed", status: "paused" });
+  expect(r.missing).toBe("APP_ERROR: scrape job was not found");
+  expect(r.max128).toBe("APP_ERROR: scrape job was not found");
+  const INVALID = "-100: invalid request";
+  expect(r.bad).toEqual({
+    noJobId: INVALID,
+    emptyJobId: INVALID,
+    longJobId: INVALID,
+    numberJobId: INVALID,
+    noHandle: INVALID,
+    stringHandle: INVALID,
+    zeroHandle: INVALID,
+    floatHandle: INVALID,
+    forgedHandle: BAD_HANDLE,
+  });
+  expect(r.pong).toBe("pong");
+  expect(r.samePid).toBe(true);
+  expect(r.noStrays).toBe(true);
+});

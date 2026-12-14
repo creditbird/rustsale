@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:4}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:5}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -41,6 +41,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-5
+- rustsale-rul-worker: add googleMaps.pauseQueuedJob so a queued Google Maps scrape job can be paused (RS-V4 #354)
+
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-4
 - Bundle Phase 3 Rul binaries (rustsale-daemon, rustsale-mcp, rustsale-cli) with /usr/bin symlinks alongside GUI runner
 

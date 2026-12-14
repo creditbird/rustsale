@@ -2,6 +2,7 @@
 // over NDJSON stdio. Each button runs one scenario and shows its JSON report.
 import { mount, signal, Text, View } from "nsh";
 import { handles } from "./handles";
+import { pauseJob } from "./pausejob";
 import { bigPage, concurrent, crash, hardening, limits, malformed, smoke, timeout } from "./scenarios";
 import { RulWorker } from "./worker";
 
@@ -35,6 +36,7 @@ function App() {
     ["Timeout", () => timeout()],
     ["Handles", () => handles(w, strays)],
     ["BigPage", () => bigPage(w)],
+    ["PauseJob", () => pauseJob(w, strays)],
   ];
 
   return (

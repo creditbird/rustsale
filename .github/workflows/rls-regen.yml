@@ -1,7 +1,7 @@
 name: Regenerate .rls (manual)
 run-name: "Regenerate .rls (${{ inputs.branch }})"
 
-# Regenerates the committed generated Rul modules (rul-core/src/{conversations,db,rustsale_worker}.rls) and the golden parity
+# Regenerates the committed generated Rul modules (rul-core/src/{conversations,db}.rls; rustsale_worker.rls is hand-maintained pure Rul since #354) and the golden parity
 # fixtures (rul-core/tests/fixtures, from rustsale-core) on a branch,
 # commits them if they differ and pushes the branch, then marks both v4 gate commit statuses pending and dispatches
 # nsh-v4-core.yml + nsh-v4-app-no-rust.yml without waiting (a push made with GITHUB_TOKEN does not trigger workflows;
@@ -72,10 +72,10 @@ jobs:
       - name: Run the generators (the ones tests/rls_sync.rs checks)
         run: |
           set -euo pipefail
-          for g in gen-conversations gen-db gen-worker; do
+          for g in gen-conversations gen-db; do
             cargo run --locked -q -p rustsale-rul-conversations --bin "$g"
           done
-          for f in conversations db rustsale_worker; do test -s "rul-core/src/$f.rls"; done
+          for f in conversations db; do test -s "rul-core/src/$f.rls"; done
       - name: Regenerate the parity fixtures from rustsale-core (RS-V4 #265; a no-op when they are current)
         run: |
           set -euo pipefail
@@ -86,14 +86,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls rul-core/tests/fixtures; then
+          if git diff --quiet -- rul-core/src/conversations.rls rul-core/src/db.rls rul-core/tests/fixtures; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             echo "The committed .rls files already match the generators." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/src/rustsale_worker.rls rul-core/tests/fixtures
+          git add rul-core/src/conversations.rls rul-core/src/db.rls rul-core/tests/fixtures
           git commit -m "chore(rul): regenerate .rls and parity fixtures from the generators (rls-regen workflow)"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           git -c "http.extraheader=AUTHORIZATION: basic $auth" push "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"

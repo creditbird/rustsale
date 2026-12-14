@@ -13,7 +13,7 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, gói `chromium` Debian thuần không cần Snap). Vì vậy `rustsale-engine` đưa vào build context phải được biên dịch trên Debian 13 (hoặc tách từ gói `rustsale-v4_0.1.0-4_amd64.deb` build cho `debian:13`). Các binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-rul-worker`) và `cloak-runtime` tương thích trực tiếp với Debian 13.
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, gói `chromium` Debian thuần không cần Snap). Vì vậy `rustsale-engine` đưa vào build context phải được biên dịch trên Debian 13 (hoặc tách từ gói `rustsale-v4_0.1.0-5_amd64.deb` build cho `debian:13`). Các binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-rul-worker`) và `cloak-runtime` tương thích trực tiếp với Debian 13.
 
 ```bash
 # Ví dụ gom 6 binary vào một thư mục tạm ngoài repo:
@@ -25,7 +25,7 @@ STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-4 \
+  -t localhost/rustsale-headless:0.1.0-5 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -50,7 +50,7 @@ podman run -d --name rustsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rustsale-headless:0.1.0-4
+  localhost/rustsale-headless:0.1.0-5
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -60,7 +60,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-4 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-5 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 

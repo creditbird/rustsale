@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # RS-V4 #157: builds `rustsale-rul-worker`, the stdio executable a pure-TSX NSH app spawns
 # (protocol: docs/v4/WORKER_PROTOCOL.md). Needs only the `rul` CLI: the module is the committed,
-# generated rul-core/src/rustsale_worker.rls (`cargo run -p rustsale-rul-conversations --bin
-# gen-worker` regenerates it). Output stays outside the repository.
+# rul-core/src/rustsale_worker.rls. It began as gen-worker output and is hand-maintained pure Rul since
+# RS-V4 #354 (gen-worker is retired). Output stays outside the repository.
 #
 #   scripts/v4/build-rul-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/worker)
 #   RUL_TARGET=aarch64-macos|x86_64-windows|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
