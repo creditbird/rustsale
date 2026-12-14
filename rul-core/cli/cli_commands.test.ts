@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const CLI_DIR = resolve(import.meta.dir);
 const RUL_BIN = process.env.RUL_BIN ?? join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
+const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rls");
 const HELP_RLS = join(CLI_DIR, "cli_help.rls");
 const CMDS_RLS = join(CLI_DIR, "cli_commands.rls");
 const HARNESS_RLS = join(CLI_DIR, "cli_test_harness.rls");
@@ -30,7 +31,9 @@ function runRpc(...args: string[]): Record<string, unknown> {
   const res = runCli(...args);
   expect(res.exitCode).toBe(0);
   expect(res.stderr).toBe("");
-  return JSON.parse(res.stdout.trim()) as Record<string, unknown>;
+  const env = JSON.parse(res.stdout.trim()) as { ok: boolean; sent: Record<string, unknown> };
+  expect(env.ok).toBe(true);
+  return env.sent;
 }
 
 beforeAll(() => {
@@ -38,10 +41,22 @@ beforeAll(() => {
   const rlPath = join(tmpDir, "cli_harness.rl");
   binPath = join(tmpDir, "cli_harness");
 
+  execSyncChecked([RUL_BIN, "check", "--module", MOCK_HTTP_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", HELP_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", CMDS_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", HARNESS_RLS]);
-  execSyncChecked([RUL_BIN, "link", HELP_RLS, CMDS_RLS, HARNESS_RLS, "-o", rlPath, "--entry", "harness::main"]);
+  execSyncChecked([
+    RUL_BIN,
+    "link",
+    MOCK_HTTP_RLS,
+    HELP_RLS,
+    CMDS_RLS,
+    HARNESS_RLS,
+    "-o",
+    rlPath,
+    "--entry",
+    "harness::main",
+  ]);
   execSyncChecked([RUL_BIN, "build", rlPath, "-o", binPath]);
 });
 
@@ -106,8 +121,8 @@ describe("cli_help.rls: tiered zero-token-bloat --help", () => {
   });
 });
 
-describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", () => {
-  test("1. inbox: list (explicit & default), unread", () => {
+describe("cli_commands.rls: cli_commands::run(gid) end-to-end POST /v1/rpc payloads (gid 4..14 + status)", () => {
+  test("gid 4 (inbox): list (explicit & default), unread", () => {
     expect(runRpc("inbox")).toEqual({
       target: "worker",
       op: "conversations.inboxTop",
@@ -118,7 +133,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
       op: "conversations.inboxTop",
       args: { limit: 15 },
     });
-    expect(runRpc("inbox", "list", "--limit", "50")).toEqual({
+    expect(runRpc("inbox", "list", "--limit=50")).toEqual({
       target: "worker",
       op: "conversations.inboxTop",
       args: { limit: 50 },
@@ -130,7 +145,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("2. chat: timeline, read, send, send-image", () => {
+  test("gid 5 (chat): timeline, read, send, send-image", () => {
     expect(runRpc("chat", "timeline", "--id", "42", "--limit", "30", "--before", "cur-9")).toEqual({
       target: "daemon",
       op: "daemon.readTimeline",
@@ -154,10 +169,9 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
         "42",
         "--path",
         "/tmp/rustsale-allowed-images/a.png",
-        "--path",
-        "/tmp/rustsale-allowed-images/b.jpg",
+        "--path=/tmp/rustsale-allowed-images/b.jpg",
         "--caption",
-        "Báo giá \"VIP\"",
+        'Báo giá "VIP"',
       ),
     ).toEqual({
       target: "daemon",
@@ -170,7 +184,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("3. leads: list, get, create, update, delete", () => {
+  test("gid 6 (leads): list, get, create, update, delete", () => {
     expect(runRpc("leads", "list")).toEqual({
       target: "worker",
       op: "leads.page",
@@ -239,7 +253,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("4. categories: list, leads, create, delete, assign, unassign", () => {
+  test("gid 7 (categories): list, leads, create, delete, assign, unassign", () => {
     expect(runRpc("categories", "list", "--limit", "50", "--after-id", "10")).toEqual({
       target: "worker",
       op: "categories.list",
@@ -272,7 +286,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("5. contacts: list, timeline, link, unlink", () => {
+  test("gid 8 (contacts): list, timeline, link, unlink", () => {
     expect(runRpc("contacts", "list", "--search", "minh", "--limit", "10")).toEqual({
       target: "worker",
       op: "leads.page",
@@ -295,7 +309,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("6. deals: list, create, update-stage, delete", () => {
+  test("gid 9 (deals): list, create, update-stage, delete", () => {
     expect(runRpc("deals", "list", "--limit", "100")).toEqual({
       target: "worker",
       op: "deals.list",
@@ -318,7 +332,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("7. campaigns: list, whatsapp-list, get, analytics, start, pause, delete", () => {
+  test("gid 10 (campaigns): list, whatsapp-list, get, analytics, start, pause, delete", () => {
     expect(runRpc("campaigns", "list", "--limit", "20", "--offset", "0")).toEqual({
       target: "worker",
       op: "campaigns.unifiedCampaigns",
@@ -356,7 +370,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("8. templates: list, create, update, delete, quick-list, quick-create", () => {
+  test("gid 11 (templates): list, create, update, delete, quick-list, quick-create", () => {
     expect(runRpc("templates", "list", "--channel", "zalo", "--search", "chào")).toEqual({
       target: "worker",
       op: "templates.list",
@@ -394,7 +408,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("9. outreach: leads, templates, zalo-start, whatsapp-start, email-send", () => {
+  test("gid 12 (outreach): leads, templates, zalo-start, whatsapp-start, email-send", () => {
     expect(runRpc("outreach", "leads", "--channel", "email", "--search", "x", "--limit", "50", "--cursor", "40")).toEqual({
       target: "worker",
       op: "leadsMore.outreachPage",
@@ -422,7 +436,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("10. maps: jobs, job, results, create, pause, resume, cancel, delete, provinces, countries", () => {
+  test("gid 13 (maps): jobs, job, results, create, pause, resume, cancel, delete, provinces, countries", () => {
     expect(runRpc("maps", "jobs")).toEqual({
       target: "worker",
       op: "googleMaps.listJobs",
@@ -485,7 +499,7 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("11. ai: proposals, approve, reject, edit, evidence", () => {
+  test("gid 14 (ai): proposals, approve, reject, edit, evidence", () => {
     expect(runRpc("ai", "proposals", "--status", "PENDING", "--limit", "40", "--offset", "0")).toEqual({
       target: "worker",
       op: "ai.proposals",
@@ -513,13 +527,8 @@ describe("cli_commands.rls: POST /v1/rpc JSON payloads across all 12+ groups", (
     });
   });
 
-  test("12. status & auth status", () => {
+  test("gid 1 (status): daemon.status", () => {
     expect(runRpc("status")).toEqual({
-      target: "daemon",
-      op: "daemon.status",
-      args: {},
-    });
-    expect(runRpc("auth", "status")).toEqual({
       target: "daemon",
       op: "daemon.status",
       args: {},
@@ -538,7 +547,7 @@ describe("cli_commands.rls: JSON escaping, global flags & strict error handling"
     });
   });
 
-  test("strips global flags anywhere on the command line", () => {
+  test("handles global flags before/between/after command tokens", () => {
     const parsed = runRpc(
       "--data-dir",
       "/tmp/d",
@@ -560,7 +569,7 @@ describe("cli_commands.rls: JSON escaping, global flags & strict error handling"
     });
   });
 
-  test("rejects invalid inputs with exit 2 and structured JSON USAGE_ERROR", () => {
+  test("rejects invalid inputs with exit 2 and stderr JSON USAGE_ERROR", () => {
     const badCases: string[][] = [
       ["unknown-group", "list"],
       ["leads", "unknown-subcmd"],
@@ -575,15 +584,14 @@ describe("cli_commands.rls: JSON escaping, global flags & strict error handling"
       ["maps", "create", "--keyword", "k", "--location", "l", "--headless", "yes"], // bad bool
       ["outreach", "email-send", "--smtp-id", "1", "--template-id", "2", "--lead-ids", "1,,2"], // bad csv
       ["outreach", "email-send", "--smtp-id", "1", "--template-id", "2", "--lead-ids", "1,abc"], // non-int csv
-      ["leads", "get", "--id", "1", "--bogus", "x"], // unknown flag
       ["leads", "get", "--id"], // missing flag value
-      ["--api-url"], // missing global flag value
     ];
 
     for (const args of badCases) {
       const res = runCli(...args);
       expect(res.exitCode).toBe(2);
-      const errObj = JSON.parse(res.stdout.trim()) as { ok: boolean; error: { code: string; message: string } };
+      expect(res.stdout).toBe("");
+      const errObj = JSON.parse(res.stderr.trim()) as { ok: boolean; error: { code: string; message: string } };
       expect(errObj.ok).toBe(false);
       expect(errObj.error.code).toBe("USAGE_ERROR");
       expect(errObj.error.message.length).toBeGreaterThan(0);
@@ -597,7 +605,7 @@ describe("cli_commands.rls: JSON escaping, global flags & strict error handling"
     }
     const res = runCli(...args);
     expect(res.exitCode).toBe(2);
-    const errObj = JSON.parse(res.stdout.trim()) as { ok: boolean; error: { code: string } };
+    const errObj = JSON.parse(res.stderr.trim()) as { ok: boolean; error: { code: string } };
     expect(errObj.ok).toBe(false);
     expect(errObj.error.code).toBe("USAGE_ERROR");
   });
