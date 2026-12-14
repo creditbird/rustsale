@@ -1,0 +1,237 @@
+/**
+ * RS-V4 #360 (1C): reactive UI language state (`vi` | `en`) hydrated from `Settings.language()` on boot
+ * and updated immediately when `Settings.setLanguage` succeeds, so switching Vietnamese <-> English
+ * repaints the sidebar and screens without a restart.
+ *
+ * Vietnamese strings match the original UI verbatim so existing assertions stay green.
+ */
+import { signal } from "nsh";
+import type { RouteId } from "./nav";
+
+export type AppLanguage = "vi" | "en";
+
+export const DEFAULT_LANGUAGE: AppLanguage = "vi";
+
+export const appLanguage = signal<AppLanguage>(DEFAULT_LANGUAGE);
+
+/** Extracts `"vi"` or `"en"` from a bare string or `{ language }` record; defaults to `"vi"`. */
+export function normalizeLanguage(v: unknown): AppLanguage {
+  if (v === "en" || v === "vi") return v;
+  if (typeof v === "object" && v !== null) {
+    const raw = (v as Record<string, unknown>).language;
+    if (raw === "en" || raw === "vi") return raw;
+  }
+  return DEFAULT_LANGUAGE;
+}
+
+/** Applies a worker or Settings screen language value into the reactive `appLanguage` signal. */
+export function applyLanguage(v: unknown): AppLanguage {
+  const next = normalizeLanguage(v);
+  if (appLanguage() !== next) appLanguage.set(next);
+  return next;
+}
+
+/** Resets language to `"vi"` (tests and disconnect). */
+export function resetLanguage(): void {
+  appLanguage.set(DEFAULT_LANGUAGE);
+}
+
+const NAV_LABELS: Record<AppLanguage, Record<RouteId, string>> = {
+  vi: {
+    dashboard: "Tổng quan",
+    scraper: "Thu thập Maps",
+    leads: "Khách hàng",
+    categories: "Danh mục",
+    conversation: "Hội thoại",
+    campaign_center: "Chiến dịch",
+    template_center: "Thư viện Mẫu",
+    facebook_hub: "Facebook",
+    outreach: "Zalo Outreach",
+    whatsapp_outreach: "WhatsApp",
+    email_outreach: "Email",
+    pipeline: "Pipeline",
+    contacts: "Danh bạ",
+    settings: "Cài đặt",
+  },
+  en: {
+    dashboard: "Dashboard",
+    scraper: "Maps Scraper",
+    leads: "Leads",
+    categories: "Categories",
+    conversation: "Conversations",
+    campaign_center: "Campaigns",
+    template_center: "Templates",
+    facebook_hub: "Facebook",
+    outreach: "Zalo Outreach",
+    whatsapp_outreach: "WhatsApp",
+    email_outreach: "Email",
+    pipeline: "Pipeline",
+    contacts: "Contacts",
+    settings: "Settings",
+  },
+};
+
+/** Sidebar label for a navigation route in the active language. */
+export function navLabel(id: RouteId, lang: AppLanguage = appLanguage()): string {
+  return NAV_LABELS[lang][id] ?? NAV_LABELS.vi[id];
+}
+
+const DICT = {
+  vi: {
+    // Shell sidebar
+    "shell.updatePrefix": "Cập nhật",
+    "shell.updateRestart": "Cài lại",
+    "shell.updateTooltip": "Xem thông tin cập nhật",
+    "shell.updateA11y": "Có bản cập nhật mới",
+    "shell.license": "Bản quyền",
+    "shell.licenseA11y": "Bản quyền & HWID",
+    "shell.licenseTooltip": "Quản lý bản quyền & HWID",
+    "shell.licenseActive": "Đã kích hoạt",
+    "shell.licenseNeedActivation": "Cần kích hoạt",
+    "shell.licenseHwid": "HWID & Bản quyền",
+    "tray.open": "Mở RustSale",
+    "tray.dnd": "Không làm phiền (DND)",
+    "tray.quit": "Thoát RustSale",
+    // Settings screen
+    "settings.title": "Cài đặt",
+    "settings.tabGroup": "Nhóm cài đặt",
+    "settings.tabGeneral": "Chung",
+    "settings.tabAccounts": "Tài khoản kênh",
+    "settings.notif.heading": "Thông báo",
+    "settings.notif.enabled": "Thông báo trên máy tính",
+    "settings.notif.sound": "Âm thanh",
+    "settings.notif.privacy": "Chế độ riêng tư (ẩn nội dung tin nhắn)",
+    "settings.notif.muteGroups": "Tắt thông báo nhóm",
+    "settings.tray.closeToTray": "Đóng cửa sổ thì thu về khay",
+    "settings.tray.dnd": "Không làm phiền",
+    "settings.notif.test": "Gửi thử",
+    "settings.tray.dndBanner": "Đang bật Không làm phiền.",
+    "settings.currency.heading": "Tiền tệ",
+    "settings.currency.ratePlaceholder": "Tỷ giá USD → VND",
+    "settings.currency.save": "Lưu",
+    "settings.language.heading": "Ngôn ngữ",
+    "settings.language.hint": "Lựa chọn được lưu trên máy này.",
+    "settings.autostart.heading": "Khởi động cùng máy",
+    "settings.autostart.label": "Mở RustSale khi đăng nhập máy tính",
+    "settings.autostart.unsupported": "Chưa hỗ trợ trên hệ điều hành này.",
+    "settings.update.heading": "Cập nhật",
+    "settings.update.install": "Tải và cài",
+    "settings.update.check": "Kiểm tra cập nhật",
+    "settings.engine.heading": "Engine kênh",
+    "settings.engine.stop": "Dừng",
+    "settings.engine.retry": "Thử lại",
+    "settings.engine.start": "Khởi động",
+    // Dashboard screen
+    "dashboard.title": "Tổng quan",
+    "dashboard.refresh": "Làm mới",
+    "dashboard.loading": "Đang tải…",
+    "dashboard.kpiRevenue": "Doanh thu đã chốt",
+    "dashboard.kpiWon": "Deal đã thắng",
+    "dashboard.kpiLeads": "Lead đang mở",
+    "dashboard.kpiPipeline": "Giá trị pipeline",
+    "dashboard.stageDistribution": "Phân bố theo giai đoạn",
+    "dashboard.openDeals": "Deal đang mở",
+    "dashboard.recentActivity": "Hoạt động gần đây",
+    "dashboard.periodAll": "Tất cả",
+    "dashboard.period30": "30 ngày",
+    "dashboard.period90": "90 ngày",
+    "dashboard.periodYear": "Năm nay",
+    // Pipeline screen
+    "pipeline.title": "Pipeline",
+    "pipeline.createDeal": "Tạo deal",
+    "pipeline.searchPlaceholder": "Tìm deal, khách, công ty…",
+    "pipeline.loadMore": "Tải thêm deal",
+    // Leads screen
+    "leads.title": "Khách hàng",
+    "leads.addLead": "Thêm khách",
+    "leads.searchPlaceholder": "Tìm tên, công ty, SĐT…",
+    "leads.categoryLabel": "Danh mục",
+    "leads.all": "Tất cả",
+    "leads.clearFilters": "Bỏ lọc",
+    "leads.import": "Nhập tệp",
+    "leads.export": "Xuất CSV",
+    "leads.refresh": "Làm mới",
+  },
+  en: {
+    // Shell sidebar
+    "shell.updatePrefix": "Update",
+    "shell.updateRestart": "Restart",
+    "shell.updateTooltip": "View update details",
+    "shell.updateA11y": "Update available",
+    "shell.license": "License",
+    "shell.licenseA11y": "License & HWID",
+    "shell.licenseTooltip": "Manage license & HWID",
+    "shell.licenseActive": "Active",
+    "shell.licenseNeedActivation": "Activation needed",
+    "shell.licenseHwid": "HWID & License",
+    "tray.open": "Open RustSale",
+    "tray.dnd": "Do Not Disturb (DND)",
+    "tray.quit": "Quit RustSale",
+    // Settings screen
+    "settings.title": "Settings",
+    "settings.tabGroup": "Settings sections",
+    "settings.tabGeneral": "General",
+    "settings.tabAccounts": "Channel Accounts",
+    "settings.notif.heading": "Notifications",
+    "settings.notif.enabled": "Desktop notifications",
+    "settings.notif.sound": "Sound",
+    "settings.notif.privacy": "Privacy mode (hide message preview & sender)",
+    "settings.notif.muteGroups": "Mute group chats",
+    "settings.tray.closeToTray": "Minimize to tray on close",
+    "settings.tray.dnd": "Do Not Disturb",
+    "settings.notif.test": "Send test",
+    "settings.tray.dndBanner": "Do Not Disturb is on.",
+    "settings.currency.heading": "Currency",
+    "settings.currency.ratePlaceholder": "USD → VND exchange rate",
+    "settings.currency.save": "Save",
+    "settings.language.heading": "Language",
+    "settings.language.hint": "Preference saved on this device.",
+    "settings.autostart.heading": "Launch at Login",
+    "settings.autostart.label": "Open RustSale when signing in",
+    "settings.autostart.unsupported": "Not supported on this operating system.",
+    "settings.update.heading": "Updates",
+    "settings.update.install": "Download & install",
+    "settings.update.check": "Check for updates",
+    "settings.engine.heading": "Channel Engine",
+    "settings.engine.stop": "Stop",
+    "settings.engine.retry": "Retry",
+    "settings.engine.start": "Start",
+    // Dashboard screen
+    "dashboard.title": "Dashboard",
+    "dashboard.refresh": "Refresh",
+    "dashboard.loading": "Loading…",
+    "dashboard.kpiRevenue": "Closed Revenue",
+    "dashboard.kpiWon": "Won Deals",
+    "dashboard.kpiLeads": "Open Leads",
+    "dashboard.kpiPipeline": "Pipeline Value",
+    "dashboard.stageDistribution": "Stage Distribution",
+    "dashboard.openDeals": "Open Deals",
+    "dashboard.recentActivity": "Recent Activity",
+    "dashboard.periodAll": "All time",
+    "dashboard.period30": "30 days",
+    "dashboard.period90": "90 days",
+    "dashboard.periodYear": "This year",
+    // Pipeline screen
+    "pipeline.title": "Pipeline",
+    "pipeline.createDeal": "New deal",
+    "pipeline.searchPlaceholder": "Search deals, leads, companies…",
+    "pipeline.loadMore": "Load more deals",
+    // Leads screen
+    "leads.title": "Leads",
+    "leads.addLead": "Add lead",
+    "leads.searchPlaceholder": "Search name, company, phone…",
+    "leads.categoryLabel": "Category",
+    "leads.all": "All",
+    "leads.clearFilters": "Clear filters",
+    "leads.import": "Import",
+    "leads.export": "Export CSV",
+    "leads.refresh": "Refresh",
+  },
+} as const;
+
+export type I18nKey = keyof typeof DICT.vi;
+
+/** Returns the localized string for `key` in the active language. */
+export function t(key: I18nKey, lang: AppLanguage = appLanguage()): string {
+  return DICT[lang][key] ?? DICT.vi[key];
+}

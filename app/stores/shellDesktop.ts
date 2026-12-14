@@ -16,10 +16,26 @@
 import { effect, Notifications, signal } from "nsh";
 import { Application, currentWindow, isAvailable, Tray } from "nsh/desktop";
 import trayIcon from "../assets/tray-icon.svg";
-import { Settings } from "./coreBridge";
+import { Conversations, Settings } from "./coreBridge";
 import { startCore } from "./core";
 import { subscribeCoreEvents } from "./coreEventSource";
-import { shellNotifications, shellTray, shouldHideOnClose, applyNotifications, applyTray } from "./shellSettings";
+import { applyCurrency } from "./currency";
+import { applyLanguage } from "./i18n";
+import { route, type RouteId } from "./nav";
+import {
+  activeConversationId,
+  applyNotifications,
+  applyTray,
+  getConversationMeta,
+  rememberConversationMeta,
+  rememberInboxRows,
+  setWindowVisible,
+  shellNotifications,
+  shellTray,
+  shouldHideOnClose,
+  windowVisible,
+  type ConversationNotifyMeta,
+} from "./shellSettings";
 
 /** The part of a window the shell drives. */
 export interface ShellWindow {
@@ -63,7 +79,15 @@ export interface ShellDesktopDeps {
     tray(): Promise<unknown>;
     notifications(): Promise<unknown>;
     setDoNotDisturb(enabled: boolean): Promise<unknown>;
+    language?(): Promise<unknown>;
+    currency?(): Promise<unknown>;
   };
+  /** Optional fallback lookup when a `conversation-message-delta` omits `isGroup`/`groupName` and the cache misses. */
+  lookupConversation?: (conversationId: number) => Promise<ConversationNotifyMeta | null>;
+  /** Optional window focus/visibility probe; defaults to `windowVisible()`. */
+  isWindowFocused?: () => boolean;
+  /** Optional current route probe; defaults to `route()`. */
+  currentRoute?: () => RouteId;
   subscribe(listener: (name: string, payload: unknown) => void): () => void;
   /** Resolves when the worker and engine are up (`startCore()`); the saved switches are read only after it. */
   ready(): Promise<void>;
@@ -73,9 +97,10 @@ export interface ShellDesktopDeps {
 
 /** Real system calls. Call it inside a component: `currentWindow()` needs the window the component renders in. */
 export function realShellDeps(): ShellDesktopDeps {
+  const win = isAvailable ? (currentWindow() as unknown as ShellWindow & { isFocused?: () => boolean }) : null;
   return {
     desktopAvailable: isAvailable,
-    win: isAvailable ? (currentWindow() as unknown as ShellWindow) : null,
+    win,
     tray: { set: (options) => Tray.set(options as never) },
     app: {
       quit: () => Application.quit(),
@@ -91,7 +116,24 @@ export function realShellDeps(): ShellDesktopDeps {
       tray: () => Settings.tray() as Promise<unknown>,
       notifications: () => Settings.notifications() as Promise<unknown>,
       setDoNotDisturb: (enabled) => Settings.setDoNotDisturb(enabled) as Promise<unknown>,
+      language: () => Settings.language() as Promise<unknown>,
+      currency: () => Settings.currency() as Promise<unknown>,
     },
+    lookupConversation: async (conversationId) => {
+      const cached = getConversationMeta(conversationId);
+      if (cached !== null) return cached;
+      const page = (await Conversations.inboxPage({}, null, 200)) as { items?: unknown[] } | null;
+      if (page && Array.isArray(page.items)) rememberInboxRows(page.items);
+      return getConversationMeta(conversationId);
+    },
+    isWindowFocused: () => {
+      if (!windowVisible()) return false;
+      if (win && typeof win.isFocused === "function") {
+        try { return Boolean(win.isFocused()); } catch { /* fallback to windowVisible */ }
+      }
+      return true;
+    },
+    currentRoute: () => route(),
     subscribe: subscribeCoreEvents,
     ready: () => startCore(),
     now: () => Date.now(),
@@ -104,10 +146,17 @@ export const trayReady = signal(false);
 /** One notification per conversation per this many ms, like v3's `RATE_LIMIT_WINDOW`. */
 export const NOTIFY_RATE_LIMIT_MS = 3_000;
 
-/** Same words as v3's `format_notification_title`. */
-export function notificationTitle(channel: string, sender: string, isGroup: boolean, groupName: string | null): string {
+/** Same words as v3's `format_notification_title`, hiding sender & group names when `privacyMode` is enabled. */
+export function notificationTitle(
+  channel: string,
+  sender: string,
+  isGroup: boolean,
+  groupName: string | null,
+  privacyMode = false,
+): string {
   const tag =
     channel === "zalo" ? "[Zalo]" : channel === "messenger" || channel === "facebook" ? "[Facebook]" : channel === "whatsapp" ? "[WhatsApp]" : channel === "email" ? "[Email]" : `[${channel}]`;
+  if (privacyMode) return `${tag} Tin nhắn mới`;
   if (isGroup) return groupName ? `${tag} ${groupName} (${sender})` : `${tag} Nhóm (${sender})`;
   return `${tag} ${sender}`;
 }
@@ -167,6 +216,16 @@ export function inboundOf(payload: unknown): InboundMessage | null {
   };
 }
 
+/** True when the raw delta payload explicitly carried a group/kind flag rather than omitting it. */
+function hasExplicitGroupInfo(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const p = payload as Record<string, unknown>;
+  const m = (typeof p.message === "object" && p.message !== null ? p.message : null) as Record<string, unknown> | null;
+  if (typeof p.isGroup === "boolean" || typeof p.is_group === "boolean" || str(p.kind) !== null) return true;
+  if (m !== null && (typeof m.isGroup === "boolean" || typeof m.is_group === "boolean" || str(m.conversationKind) !== null || str(m.conversation_kind) !== null)) return true;
+  return false;
+}
+
 /**
  * Starts the shell. Returns the function that stops it (also run on quit). Every step is fail-safe: a missing tray means
  * the X button quits, a failed notification is dropped, a failed settings read keeps the defaults.
@@ -177,12 +236,18 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
   const lastNotified = new Map<number, number>();
 
   const showWindow = () => {
+    setWindowVisible(true);
     deps.win?.show();
     deps.win?.focus();
   };
   const toggleDnd = () => {
     const next = !shellTray().dnd_enabled;
     void deps.settings.setDoNotDisturb(next).catch(() => undefined);
+  };
+  const isViewingConversation = (conversationId: number): boolean => {
+    const focused = deps.isWindowFocused ? deps.isWindowFocused() : windowVisible();
+    const activeRoute = deps.currentRoute ? deps.currentRoute() : route();
+    return focused && activeRoute === "conversation" && activeConversationId() === conversationId;
   };
 
   // 1. The real switches from the database, before the person opens Settings.
@@ -191,6 +256,12 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
     if (stopped) return;
     try { applyTray(await deps.settings.tray()); } catch { /* keeps DEFAULT_TRAY */ }
     try { applyNotifications(await deps.settings.notifications()); } catch { /* keeps DEFAULT_NOTIFICATIONS */ }
+    if (deps.settings.language) {
+      try { applyLanguage(await deps.settings.language()); } catch { /* keeps DEFAULT_LANGUAGE */ }
+    }
+    if (deps.settings.currency) {
+      try { applyCurrency(await deps.settings.currency()); } catch { /* keeps DEFAULT_CURRENCY */ }
+    }
   })();
 
   if (deps.desktopAvailable) {
@@ -201,8 +272,12 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
       stops.push(
         deps.win.on("closePress", () => {
           // Fail-safe: hide only when the person chose it AND the tray icon exists to bring the window back.
-          if (shouldHideOnClose() && trayReady()) deps.win?.hide();
-          else deps.app.quit();
+          if (shouldHideOnClose() && trayReady()) {
+            setWindowVisible(false);
+            deps.win?.hide();
+          } else {
+            deps.app.quit();
+          }
         }),
       );
     }
@@ -239,21 +314,51 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
       if (name !== "conversation-message-delta") return;
       const msg = inboundOf(payload);
       if (msg === null) return;
+      const explicitGroup = hasExplicitGroupInfo(payload);
+      if (explicitGroup) {
+        rememberConversationMeta(msg.conversationId, { isGroup: msg.isGroup, groupName: msg.groupName });
+      }
       const prefs = shellNotifications();
       if (!prefs.enabled || shellTray().dnd_enabled) return;
-      if (prefs.mute_groups && msg.isGroup) return;
-      const now = deps.now();
-      const last = lastNotified.get(msg.conversationId);
-      if (last !== undefined && now - last < NOTIFY_RATE_LIMIT_MS) return;
-      lastNotified.set(msg.conversationId, now);
+      if (isViewingConversation(msg.conversationId)) return;
+
       void (async () => {
         try {
+          let isGroup = msg.isGroup;
+          let groupName = msg.groupName;
+          if (!explicitGroup || (isGroup && groupName === null)) {
+            const cached = getConversationMeta(msg.conversationId);
+            if (cached !== null) {
+              if (!explicitGroup) isGroup = cached.isGroup;
+              if (groupName === null) groupName = cached.groupName;
+            } else if (deps.lookupConversation) {
+              try {
+                const looked = await deps.lookupConversation(msg.conversationId);
+                if (looked !== null) {
+                  rememberConversationMeta(msg.conversationId, looked);
+                  if (!explicitGroup) isGroup = looked.isGroup;
+                  if (groupName === null) groupName = looked.groupName;
+                }
+              } catch { /* fail-safe: keep payload defaults when lookup is unavailable */ }
+            }
+          }
+          if (stopped) return;
+          const latestPrefs = shellNotifications();
+          if (!latestPrefs.enabled || shellTray().dnd_enabled) return;
+          if (latestPrefs.mute_groups && isGroup) return;
+          if (isViewingConversation(msg.conversationId)) return;
+
+          const now = deps.now();
+          const last = lastNotified.get(msg.conversationId);
+          if (last !== undefined && now - last < NOTIFY_RATE_LIMIT_MS) return;
+          lastNotified.set(msg.conversationId, now);
+
           if ((await deps.notifications.requestPermission()) !== "granted") return;
           await deps.notifications.show({
             id: `rustsale-conv-${msg.conversationId}`,
-            title: notificationTitle(msg.channel, msg.sender, msg.isGroup, msg.groupName),
-            body: notificationBody(msg.text, msg.contentType, prefs.privacy_mode),
-            silent: !prefs.sound_enabled,
+            title: notificationTitle(msg.channel, msg.sender, isGroup, groupName, latestPrefs.privacy_mode),
+            body: notificationBody(msg.text, msg.contentType, latestPrefs.privacy_mode),
+            silent: !latestPrefs.sound_enabled,
           });
         } catch { /* a refused notification is dropped, never an error dialog */ }
       })();

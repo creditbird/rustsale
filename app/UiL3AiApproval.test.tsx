@@ -24,9 +24,8 @@ const has = (app: Awaited<ReturnType<typeof openQueue>>, s: string) => app.texts
 
 async function openQueue(options?: OpenTestAppOptions) {
   await startTestCore(dir);
-  const app = await openTestApp(options);
+  const app = await openTestApp({ ...options, entry: "./harness/AiApprovalTestApp.tsx" });
   await app.setViewport(1280, 800);
-  await app.press("id:nav-ai_approval");
   await app.waitFor("id:ai-search");
   return app;
 }

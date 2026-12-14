@@ -16,7 +16,9 @@
  *   `gapShims.ts` (`autostartState`, `setAutostart`) with no worker op and no probe.
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
+import { applyCurrency } from "./currency";
 import { autostartState, setAutostart } from "./gapShims";
+import { applyLanguage } from "./i18n";
 import { applyNotifications, applyTray } from "./shellSettings";
 
 /** The 4 commands the worker answers once its `settings.currency` probe passes. */
@@ -50,11 +52,26 @@ function asLanguageRecord(v: unknown): unknown {
 export function settingsHandlers(worker: CrmWorker): Readonly<Record<string, CrmHandler>> {
   const call = (op: string, args?: Record<string, unknown>) => worker.call(op, args);
   return {
-    "Settings.currency": () => call("settings.currency"),
-    "Settings.updateCurrency": ([base_currency, exchange_rate]) =>
-      call("settings.updateCurrency", { base_currency, exchange_rate }),
-    "Settings.language": async () => asLanguageRecord(await call("settings.language")),
-    "Settings.setLanguage": async ([language]) => asLanguageRecord(await call("settings.setLanguage", { language })),
+    "Settings.currency": async () => {
+      const saved = await call("settings.currency");
+      applyCurrency(saved);
+      return saved;
+    },
+    "Settings.updateCurrency": async ([base_currency, exchange_rate]) => {
+      const saved = await call("settings.updateCurrency", { base_currency, exchange_rate });
+      applyCurrency(saved);
+      return saved;
+    },
+    "Settings.language": async () => {
+      const saved = asLanguageRecord(await call("settings.language"));
+      applyLanguage(saved);
+      return saved;
+    },
+    "Settings.setLanguage": async ([language]) => {
+      const saved = asLanguageRecord(await call("settings.setLanguage", { language }));
+      applyLanguage(saved);
+      return saved;
+    },
   };
 }
 

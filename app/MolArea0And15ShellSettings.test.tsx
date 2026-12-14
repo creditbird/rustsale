@@ -485,11 +485,12 @@ async function dump(app: App): Promise<{ n: SettingsDb["notifications"]; t: Sett
   return JSON.parse(raw);
 }
 
-test("B1 the shell is wired by the worker (routeAll=false), the sidebar has 15 menu buttons, version, license and update entries", async () => {
+test("B1 the shell is wired by the worker (routeAll=false), the sidebar has 14 menu buttons (ai_approval removed), version, license and update entries", async () => {
   const { app } = await shell();
   expect(has(app, "wired ")).toBe(true);
   expect(has(app, "wired 0 keys")).toBe(false);
-  expect(NAV).toHaveLength(15);
+  expect(NAV).toHaveLength(14);
+  expect(app.shows("id:nav-ai_approval")).toBe(false);
   for (const n of NAV) {
     expect(app.shows(`id:nav-${n.id}`)).toBe(true);
     expect(has(app, n.label)).toBe(true);

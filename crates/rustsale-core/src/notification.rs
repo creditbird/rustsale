@@ -268,80 +268,12 @@ pub fn show_native_notification(app: &AppHandle, title: &str, body: &str) -> Res
         .map_err(|err| format!("Desktop notification delivery failed: {err}"))
 }
 
-#[cfg(target_os = "linux")]
-pub fn execute_linux_notify_send(title: &str, body: &str) -> Result<(), String> {
-    let mut child = std::process::Command::new("notify-send")
-        .arg(title)
-        .arg(body)
-        .arg("-a")
-        .arg("RustSale CRM")
-        .arg("-i")
-        .arg("rustsale-crm")
-        .arg("-e")
-        .arg("-u")
-        .arg("normal")
-        .arg("-t")
-        .arg("3500")
-        .arg("-h")
-        .arg("string:category:im.received")
-        .arg("-h")
-        .arg("int:transient:1")
-        .arg("-h")
-        .arg("string:desktop-entry:rustsale-crm")
-        .spawn()
-        .map_err(|e| format!("notify-send spawn failed: {e}"))?;
-
-    // Offload child waiting and bounded timeout cleanup to background worker thread
-    std::thread::spawn(move || {
-        let start = std::time::Instant::now();
-        let timeout = std::time::Duration::from_millis(1500);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    if !status.success() {
-                        tracing::warn!(target: "notification", %status, "notify-send background process exited non-zero");
-                    }
-                    break;
-                }
-                Ok(None) => {
-                    if start.elapsed() >= timeout {
-                        tracing::warn!(target: "notification", "notify-send background process timed out after 1.5s; killing");
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(err) => {
-                    tracing::warn!(target: "notification", %err, "notify-send background try_wait error");
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-            }
-        }
-    });
-
-    Ok(())
-}
-
 pub fn dispatch_desktop_notification(
     app: &AppHandle,
     title: &str,
     body: &str,
 ) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        dispatch_notification_strategy(
-            || execute_linux_notify_send(title, body),
-            || show_native_notification(app, title, body),
-        )
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        show_native_notification(app, title, body)
-    }
+    show_native_notification(app, title, body)
 }
 
 pub fn dispatch_notification_strategy<FPrimary, FFallback>(

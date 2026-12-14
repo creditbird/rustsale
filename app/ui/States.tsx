@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { Button } from "./Button";
 import { Icon, type IconName } from "./Icon";
 
@@ -7,13 +7,33 @@ export function Skeleton(props: { class?: string }) {
   return <View class={`rounded-[6px] bg-ink/8 ${props.class ?? "h-4 w-full"}`} />;
 }
 
-/** A column of skeleton rows: the loading state of a list. */
-export function LoadingState(props: { rows?: number }) {
+/**
+ * A column of skeleton rows: the loading state of a list.
+ *
+ * RS-V4 #360 (Item 8): delays painting the gray skeleton bars by `delayMs` (default 200 ms) so
+ * fast local queries (< 200 ms) never flicker while still preserving the flex layout container.
+ * Pass `delayMs={0}` to show the skeleton bars immediately.
+ */
+export function LoadingState(props: { rows?: number; delayMs?: number }) {
+  const delay = props.delayMs ?? 200;
+  const showSkeleton = signal(delay <= 0);
+
+  if (delay > 0) {
+    const timer = setTimeout(() => {
+      showSkeleton.set(true);
+    }, delay);
+    cleanup(() => clearTimeout(timer));
+  }
+
   return (
-    <View testID="loading-state" class="flex-1 gap-3 p-4">
-      <Each of={Array.from({ length: props.rows ?? 6 }, (_, i) => i)} key={(i) => i}>
-        {() => <Skeleton class="h-9 w-full" />}
-      </Each>
+    <View testID="loading-state" class={showSkeleton() ? "flex-1 gap-3 p-4" : "flex-1 p-4"}>
+      <If when={showSkeleton()}>
+        <View testID="loading-state-skeletons" class="gap-3">
+          <Each of={Array.from({ length: props.rows ?? 6 }, (_, i) => i)} key={(i) => i}>
+            {() => <Skeleton class="h-9 w-full" />}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }

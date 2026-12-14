@@ -8,7 +8,7 @@ import { open, test } from "nsh/test";
 const OUT = "shots/out";
 const NAV_IDS = [
   "dashboard", "scraper", "leads", "categories", "conversation", "campaign_center", "template_center",
-  "ai_approval", "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
+  "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
 ];
 // Dialogs: [shot name, screen to open first, the control that opens it].
 const DIALOGS = [
