@@ -1,0 +1,290 @@
+// RS-V4 #354: unit tests of the global FIFO coordinator (`stores/scraperQueue.ts`) with fake dependencies, and of the
+// conflict classification of a refused state transition. They lock the `S x E -> S'` matrix of the scrape queue:
+// only a job that ENDED (completed/partial/failed/cancelled) pulls the next queued one; a pause never does.
+import { expect, test } from "nsh/test";
+import { failure } from "./stores/core";
+import { CoreError, asCoreError, isConflictMessage, isStateConflict } from "./stores/coreError";
+import { mapEngineError } from "./stores/engineBridge";
+import {
+  DRAIN_STATUSES,
+  SCRAPE_JOB_EVENT,
+  drainScraperQueue,
+  eventJobId,
+  eventStatus,
+  fifoOrder,
+  nextQueued,
+  shouldDrain,
+  startScraperQueue,
+  type QueueJob,
+  type ScraperQueueDeps,
+} from "./stores/scraperQueue";
+import { SCRAPER_JOB_KEYS, scraperHandlers } from "./stores/scraperWorker";
+import type { CrmWorker } from "./stores/crmWorker";
+import { WorkerError } from "./worker/errors";
+
+const j = (id: string, status: string, created_at?: string | null): QueueJob => ({ id, status, created_at });
+
+interface Rig {
+  jobs: QueueJob[];
+  /** each `listJobs` call returns the next snapshot (the last one repeats) when set. */
+  snapshots: QueueJob[][] | null;
+  resumed: string[];
+  emitted: Array<{ name: string; payload: unknown }>;
+  listCalls: number;
+  resumeError: Error | null;
+  sleeps: number[];
+  fire: (name: string, payload: unknown) => void;
+  stopped: boolean;
+  deps: ScraperQueueDeps;
+}
+function rig(jobs: QueueJob[]): Rig {
+  const r: Rig = {
+    jobs, snapshots: null, resumed: [], emitted: [], listCalls: 0, resumeError: null, sleeps: [], stopped: false,
+    fire: () => undefined,
+    deps: undefined as unknown as ScraperQueueDeps,
+  };
+  let listener: ((name: string, payload: unknown) => void) | null = null;
+  r.deps = {
+    listJobs: async () => {
+      r.listCalls += 1;
+      if (r.snapshots !== null) return r.snapshots[Math.min(r.listCalls - 1, r.snapshots.length - 1)];
+      return r.jobs.map((x) => ({ ...x }));
+    },
+    resumeJob: async (id) => {
+      if (r.resumeError !== null) throw r.resumeError;
+      r.resumed.push(id);
+      return { id };
+    },
+    emit: (name, payload) => { r.emitted.push({ name, payload }); },
+    subscribe: (l) => { listener = l; return () => { r.stopped = true; listener = null; }; },
+    sleep: async (ms) => { r.sleeps.push(ms); },
+  };
+  r.fire = (name, payload) => { listener?.(name, payload); };
+  return r;
+}
+/** Lets the coordinator's async drain run to its end. */
+const settle = async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); await new Promise<void>((resolve) => { setTimeout(resolve, 5); }); };
+
+// ── pure helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+
+test("Q-1: only ended statuses drain the queue; pause/interrupt/requires-action/limit/running/queued never do", () => {
+  expect([...DRAIN_STATUSES].sort()).toEqual(["cancelled", "completed", "failed", "partial"]);
+  for (const s of ["completed", "partial", "failed", "cancelled"]) expect(shouldDrain({ job_id: "a", status: s })).toBe(true);
+  for (const s of ["paused", "paused_requires_action", "paused_limit_reached", "interrupted", "running", "queued", "weird", ""]) {
+    expect(shouldDrain({ job_id: "a", status: s })).toBe(false);
+  }
+  expect(shouldDrain(null)).toBe(false);
+  expect(shouldDrain(undefined)).toBe(false);
+  expect(shouldDrain({})).toBe(false);
+  expect(shouldDrain({ status: 3 })).toBe(false);
+  expect(shouldDrain("completed")).toBe(false);
+  expect(eventStatus({ status: "failed" })).toBe("failed");
+  expect(eventStatus({ status: 1 })).toBeNull();
+  expect(eventJobId({ job_id: "x" })).toBe("x");
+  expect(eventJobId({ job_id: 4 })).toBeNull();
+  expect(eventJobId(null)).toBeNull();
+});
+
+test("Q-2: FIFO is created_at ASC, ties and missing created_at fall back to id ASC", () => {
+  const sorted = (jobs: QueueJob[]) => [...jobs].sort(fifoOrder).map((x) => x.id);
+  expect(sorted([j("c", "queued", "2026-01-03"), j("a", "queued", "2026-01-01"), j("b", "queued", "2026-01-02")])).toEqual(["a", "b", "c"]);
+  expect(sorted([j("b", "queued", "2026-01-01"), j("a", "queued", "2026-01-01")])).toEqual(["a", "b"]);
+  expect(sorted([j("b", "queued"), j("a", "queued", null), j("c", "queued", "")])).toEqual(["a", "b", "c"]);
+});
+
+test("Q-3: nextQueued is the oldest queued job, and null while any job runs or none is queued", () => {
+  expect(nextQueued([j("r", "running", "1"), j("q", "queued", "2")])).toBeNull();
+  expect(nextQueued([j("p", "paused", "1"), j("q2", "queued", "3"), j("q1", "queued", "2")])?.id).toBe("q1");
+  expect(nextQueued([j("p", "paused", "1"), j("i", "interrupted", "2"), j("d", "completed", "3")])).toBeNull();
+  expect(nextQueued([])).toBeNull();
+});
+
+// ── the coordinator ───────────────────────────────────────────────────────────────────────────────────────────
+
+test("Q-4: a completed/partial/failed/cancelled event pulls the OLDEST queued job to running (resumeJob) and refreshes the screen", async () => {
+  for (const status of ["completed", "partial", "failed", "cancelled"]) {
+    const r = rig([j("j1", status, "1"), j("j3", "queued", "3"), j("j2", "queued", "2")]);
+    const stop = startScraperQueue(r.deps);
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", sequence: 5, status });
+    await settle();
+    expect(r.resumed).toEqual(["j2"]);
+    expect(r.emitted).toEqual([{ name: SCRAPE_JOB_EVENT, payload: { job_id: "j2", status: "running" } }]);
+    stop();
+  }
+});
+
+test("Q-5: a paused/interrupted/requires-action/limit/running/queued event never starts a queued job", async () => {
+  const r = rig([j("j1", "paused", "1"), j("j2", "queued", "2")]);
+  const stop = startScraperQueue(r.deps);
+  for (const status of ["paused", "paused_requires_action", "paused_limit_reached", "interrupted", "running", "queued"]) {
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status });
+  }
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1" });
+  r.fire(SCRAPE_JOB_EVENT, null);
+  r.fire("some-other-event", { job_id: "j1", status: "completed" });
+  await settle();
+  expect(r.resumed).toEqual([]);
+  expect(r.listCalls).toBe(0);
+  expect(r.emitted).toEqual([]);
+  stop();
+  expect(r.stopped).toBe(true);
+});
+
+test("Q-6: while another job still runs, nothing starts (the paused Job1 case: Job2 waits for the person)", async () => {
+  const running = rig([j("j9", "running", "1"), j("j2", "queued", "2")]);
+  const stop = startScraperQueue(running.deps);
+  running.fire(SCRAPE_JOB_EVENT, { job_id: "j8", status: "completed" });
+  await settle();
+  expect(running.resumed).toEqual([]);
+  expect(running.emitted).toEqual([]);
+  stop();
+  // a paused job in the list does not block the queue once another one ends
+  const paused = rig([j("j1", "paused", "1"), j("j0", "completed", "0"), j("j2", "queued", "2")]);
+  const stop2 = startScraperQueue(paused.deps);
+  paused.fire(SCRAPE_JOB_EVENT, { job_id: "j0", status: "completed" });
+  await settle();
+  expect(paused.resumed).toEqual(["j2"]);
+  stop2();
+});
+
+test("Q-7: an empty queue does nothing; a conflict from resumeJob is swallowed and the screen is refreshed", async () => {
+  const empty = rig([j("j1", "completed", "1")]);
+  const stopA = startScraperQueue(empty.deps);
+  empty.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(empty.resumed).toEqual([]);
+  expect(empty.emitted).toEqual([]);
+  stopA();
+
+  for (const text of ["scrape job is already active", "invalid transition from running to running"]) {
+    const r = rig([j("j1", "completed", "1"), j("j2", "queued", "2")]);
+    r.resumeError = new CoreError("conflict", text);
+    const stop = startScraperQueue(r.deps);
+    r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "failed" });
+    await settle();
+    expect(r.emitted).toEqual([{ name: SCRAPE_JOB_EVENT, payload: { job_id: "j2", status: "running" } }]);
+    stop();
+  }
+  // an untyped worker error carrying the conflict sentence is a conflict too
+  const raw = rig([j("j1", "completed", "1"), j("j2", "queued", "2")]);
+  raw.resumeError = new Error("scrape job is already active");
+  const stopRaw = startScraperQueue(raw.deps);
+  raw.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(raw.emitted).toHaveLength(1);
+  stopRaw();
+});
+
+test("Q-8: any other failure stays in the background: no throw, no emit, and the next event drains again", async () => {
+  const r = rig([j("j1", "completed", "1"), j("j2", "queued", "2")]);
+  r.resumeError = new CoreError("internal", "boom");
+  const stop = startScraperQueue(r.deps);
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(r.emitted).toEqual([]);
+  r.resumeError = null;
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(r.resumed).toEqual(["j2"]);
+  stop();
+});
+
+test("Q-9: single flight: a burst of ended events resumes the queued job exactly once", async () => {
+  const r = rig([j("j1", "completed", "1"), j("j2", "queued", "2")]);
+  // after the first resume the engine reports j2 running, so a second pass finds nothing to start
+  r.deps.resumeJob = async (id) => { r.resumed.push(id); r.jobs = r.jobs.map((x) => (x.id === id ? { ...x, status: "running" } : x)); return { id }; };
+  const stop = startScraperQueue(r.deps);
+  for (let i = 0; i < 5; i += 1) r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(r.resumed).toEqual(["j2"]);
+  stop();
+});
+
+test("Q-10: an ended job whose row still reads running is waited for, then the queue moves", async () => {
+  const r = rig([]);
+  r.snapshots = [
+    [j("j1", "running", "1"), j("j2", "queued", "2")],
+    [j("j1", "running", "1"), j("j2", "queued", "2")],
+    [j("j1", "completed", "1"), j("j2", "queued", "2")],
+  ];
+  const stop = startScraperQueue(r.deps);
+  r.fire(SCRAPE_JOB_EVENT, { job_id: "j1", status: "completed" });
+  await settle();
+  expect(r.sleeps.length).toBe(2);
+  expect(r.resumed).toEqual(["j2"]);
+  stop();
+});
+
+test("Q-11: drainScraperQueue starts the oldest queued job once, or none", async () => {
+  const r = rig([j("a", "queued", "5"), j("b", "queued", "4"), j("c", "paused", "1")]);
+  expect(await drainScraperQueue(r.deps)).toBe("b");
+  expect(r.resumed).toEqual(["b"]);
+  const none = rig([j("a", "running", "1"), j("b", "queued", "2")]);
+  expect(await drainScraperQueue(none.deps)).toBeNull();
+  expect(none.resumed).toEqual([]);
+});
+
+// ── conflict classification ───────────────────────────────────────────────────────────────────────────────────
+
+const CONFLICT_TEXTS = [
+  "only a running scrape job can be paused",
+  "only a running scrape job can change stage",
+  "only a queued scrape job can be paused",
+  "only terminal scrape jobs can be deleted",
+  "scrape job is already active",
+  "campaign cannot start from running",
+  "cannot confirm action from completed",
+  "scrape job cannot be cancelled from completed",
+  "scrape job cannot pause from paused",
+  "invalid transition from running to paused",
+  "scrape job requires action confirmation",
+];
+
+test("Q-12: every state-machine refusal is CoreError(conflict), asks for a refresh and says the new sentence", () => {
+  for (const text of CONFLICT_TEXTS) {
+    expect(isStateConflict(text)).toBe(true);
+    expect(isConflictMessage(text)).toBe(true);
+    const viaWorker = asCoreError(new WorkerError("APP_ERROR", text, true));
+    expect(viaWorker instanceof CoreError).toBe(true);
+    expect((viaWorker as CoreError).code).toBe("conflict");
+    const viaEngine = mapEngineError(new WorkerError(-100, text, true));
+    expect((viaEngine as CoreError).code).toBe("conflict");
+    const f = failure(viaWorker);
+    expect(f.code).toBe("conflict");
+    expect(f.action).toBe("refresh");
+    expect(f.message).toBe("Trạng thái tác vụ vừa thay đổi. Đã cập nhật lại danh sách.");
+  }
+});
+
+test("Q-13: a real validation error stays invalid_request, a missing row stays not_found, a lost channel stays unavailable", () => {
+  expect((asCoreError(new WorkerError("APP_ERROR", "keyword is required", true)) as CoreError).code).toBe("invalid_request");
+  expect((asCoreError(new WorkerError("APP_ERROR", "unsupported channel", true)) as CoreError).code).toBe("invalid_request");
+  expect((asCoreError(new WorkerError("APP_ERROR", "scrape job was not found", true)) as CoreError).code).toBe("not_found");
+  expect((asCoreError(new WorkerError("APP_ERROR", "account already disconnected", true)) as CoreError).code).toBe("unavailable");
+  expect((mapEngineError(new WorkerError(-100, "keyword is required", true)) as CoreError).code).toBe("invalid_request");
+  expect(isStateConflict("keyword is required")).toBe(false);
+});
+
+// ── the new worker command ────────────────────────────────────────────────────────────────────────────────────
+
+test("Q-14: GoogleMaps.pauseQueuedJob is a worker job command that sends googleMaps.pauseQueuedJob {job_id}", async () => {
+  expect(SCRAPER_JOB_KEYS).toContain("GoogleMaps.pauseQueuedJob");
+  const calls: Array<{ op: string; args: unknown }> = [];
+  const worker: CrmWorker = { call: async (op, args) => { calls.push({ op, args }); return { id: "q1", status: "paused" }; } };
+  const got = await scraperHandlers(worker)["GoogleMaps.pauseQueuedJob"]?.(["q1"]);
+  expect(got).toEqual({ id: "q1", status: "paused" });
+  expect(calls).toEqual([{ op: "googleMaps.pauseQueuedJob", args: { job_id: "q1" } }]);
+});
+
+test("Q-15: pauseQueuedJob refusals reach the caller as conflict / not_found", async () => {
+  const refuse = (text: string): CrmWorker => ({ call: async () => { throw new WorkerError("APP_ERROR", text, true); } });
+  for (const text of ["scrape job is already active", "only a queued scrape job can be paused"]) {
+    let caught: unknown = null;
+    try { await scraperHandlers(refuse(text))["GoogleMaps.pauseQueuedJob"]?.(["q1"]); } catch (e) { caught = e; }
+    expect(caught).not.toBeNull();
+    expect((asCoreError(caught) as CoreError).code).toBe("conflict");
+  }
+  let nf: unknown = null;
+  try { await scraperHandlers(refuse("scrape job was not found"))["GoogleMaps.pauseQueuedJob"]?.(["zz"]); } catch (e) { nf = e; }
+  expect((asCoreError(nf) as CoreError).code).toBe("not_found");
+});

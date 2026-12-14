@@ -127,7 +127,7 @@ export function codeOf(e: unknown): string {
 export const MESSAGE_FOR_CODE: Record<string, string> = {
   invalid_request: "Dữ liệu chưa hợp lệ. Kiểm tra lại các ô đã nhập rồi thử lại.",
   not_found: "Mục này không còn nữa, danh sách đã được làm mới.",
-  conflict: "Dữ liệu vừa được thay đổi ở nơi khác, đã làm mới.",
+  conflict: "Trạng thái tác vụ vừa thay đổi. Đã cập nhật lại danh sách.",
   unavailable: "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sau ít giây.",
   internal: "Có lỗi khi xử lý. Thử lại nhé.",
   data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RustSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",

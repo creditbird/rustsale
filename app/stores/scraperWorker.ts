@@ -38,11 +38,15 @@
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { readAllPages, readBoundedPages } from "./pagedWorker";
 
-/** The 3 `GoogleMaps.*` job commands answered by the worker on `rustsale.db` once its probe passes. */
+/**
+ * The 4 `GoogleMaps.*` job commands answered by the worker on `rustsale.db` once its probe passes.
+ * `GoogleMaps.pauseQueuedJob` (#354) is a pure DB transition `queued -> paused`: a queued job has no runner to stop.
+ */
 export const SCRAPER_JOB_KEYS: readonly string[] = [
   "GoogleMaps.listJobs",
   "GoogleMaps.getJob",
   "GoogleMaps.deleteJob",
+  "GoogleMaps.pauseQueuedJob",
 ];
 
 /** The 5 `GoogleMapsMore.*` catalog/preset commands answered by the worker (second `DbRef` on `catalog.db` + compiled-in data). */
@@ -100,10 +104,12 @@ export function scraperHandlers(
     return cap === undefined ? readAllPages(catalogCall, op, base) : readBoundedPages(catalogCall, op, base, cap);
   };
   return {
-    // GoogleMaps (3 job commands on rustsale.db)
+    // GoogleMaps (4 job commands on rustsale.db)
     "GoogleMaps.listJobs": () => readAllPages(jobsCall, "googleMaps.listJobs", {}),
     "GoogleMaps.getJob": ([jobId]) => jobsCall("googleMaps.getJob", { job_id: jobId }),
     "GoogleMaps.deleteJob": ([jobId]) => jobsCall("googleMaps.deleteJob", { job_id: jobId }),
+    // #354: answers `{ id, status: "paused" }`; a job that raced to running is refused with "scrape job is already active".
+    "GoogleMaps.pauseQueuedJob": ([jobId]) => jobsCall("googleMaps.pauseQueuedJob", { job_id: jobId }),
 
     // GoogleMapsMore (2 compiled-in static commands + 3 catalog.db commands)
     "GoogleMapsMore.presetProvinces": () => staticCall("googleMapsMore.presetProvinces", {}),

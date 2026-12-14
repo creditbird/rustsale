@@ -1,0 +1,149 @@
+/**
+ * RS-V4 #354: the global FIFO coordinator of the Google Maps scraper queue.
+ *
+ * The engine runs ONE scrape job at a time. A job created while another one is `running` stays `queued`. When the running
+ * job ends on its own (`completed`, `partial`, `failed`) or is cancelled (`cancelled`), the oldest `queued` job
+ * (`created_at ASC`, tie-break `id ASC`) is started with `GoogleMaps.resumeJob` (`queued -> running`).
+ *
+ * This lives in the store layer and `Shell` starts it, so the queue keeps moving when the person has left the scraper
+ * screen. It never starts a job on a `paused`, `paused_requires_action`, `paused_limit_reached`, `interrupted`,
+ * `running` or `queued` event: a person who pauses the running job decides for themself what the queued one does.
+ *
+ * State machine (`S x E -> S'`, matches `is_valid_transition` in the engine):
+ * - running  + done event(completed|partial|failed|cancelled) -> oldest queued becomes running
+ * - running  + pause/interrupt/requires-action/limit event    -> nothing moves
+ * - queued   + resumeJob while another job runs               -> conflict ("is already active"), swallowed, list refreshed
+ */
+import { GoogleMaps } from "./coreBridge";
+import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
+import { codeOf } from "./core";
+import { isConflictMessage } from "./coreError";
+
+export const SCRAPE_JOB_EVENT = "google-maps-scrape-job-event";
+
+/** The event statuses after which the next queued job is pulled. Paused/interrupted ones are deliberately absent. */
+export const DRAIN_STATUSES: readonly string[] = ["completed", "partial", "failed", "cancelled"];
+
+/** The job fields the queue reads (`googleMaps.listJobs` already returns them). */
+export interface QueueJob {
+  id: string;
+  status: string;
+  created_at?: string | null;
+}
+
+export interface ScraperQueueDeps {
+  listJobs: () => Promise<unknown>;
+  resumeJob: (jobId: string) => Promise<unknown>;
+  emit: (name: string, payload: unknown) => void;
+  subscribe: (listener: (name: string, payload: unknown) => void) => () => void;
+  /** Waits `ms`; a test passes an instant one. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** The finished job's row can still read `running` for a moment after its event: look again this many times. */
+const SETTLE_TRIES = 4;
+const SETTLE_MS = 300;
+
+export function realScraperQueueDeps(): ScraperQueueDeps {
+  return {
+    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+    listJobs: () => GoogleMaps.listJobs(),
+    resumeJob: (jobId) => GoogleMaps.resumeJob(jobId),
+    emit: emitCoreEvent,
+    subscribe: subscribeCoreEvents,
+  };
+}
+
+/** The status carried by a scrape-job event payload, or `null` when the event has none (never throws). */
+export function eventStatus(payload: unknown): string | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const status = (payload as { status?: unknown }).status;
+  return typeof status === "string" && status !== "" ? status : null;
+}
+
+/** True when this event means a job just ended and the queue may advance. */
+export function shouldDrain(payload: unknown): boolean {
+  const status = eventStatus(payload);
+  return status !== null && DRAIN_STATUSES.includes(status);
+}
+
+/** FIFO order: `created_at` ascending, a missing or equal one falls back to `id` ascending. */
+export function fifoOrder(a: QueueJob, b: QueueJob): number {
+  const ca = a.created_at ?? "";
+  const cb = b.created_at ?? "";
+  if (ca !== cb) return ca < cb ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The `job_id` of an event payload, or `null`. */
+export function eventJobId(payload: unknown): string | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const id = (payload as { job_id?: unknown }).job_id;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+/** The queued job that runs next, `null` while one is running or none is queued. */
+export function nextQueued(jobs: readonly QueueJob[]): QueueJob | null {
+  if (jobs.some((j) => j.status === "running")) return null;
+  const queued = jobs.filter((j) => j.status === "queued").sort(fifoOrder);
+  return queued[0] ?? null;
+}
+
+function isConflict(e: unknown): boolean {
+  return codeOf(e) === "conflict" || isConflictMessage(e instanceof Error ? e.message : String(e));
+}
+
+/**
+ * Starts the coordinator: listens to scrape-job events and drains the queue on a finished job. Returns the stop function.
+ * `drain` is also returned through `drainScraperQueue` so a test can call it without an event.
+ */
+export function startScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps()): () => void {
+  let draining = false;
+  let again = false;
+  const drain = async (endedJobId: string | null): Promise<void> => {
+    // Single flight: an event that arrives mid-drain asks for one more pass instead of racing the first one.
+    if (draining) { again = true; return; }
+    draining = true;
+    try {
+      do {
+        again = false;
+        let jobs = (await deps.listJobs()) as QueueJob[];
+        // The ended job's row can lag its event: wait for it to leave `running` before judging "someone else runs".
+        for (let i = 0; i < SETTLE_TRIES && endedJobId !== null && jobs.some((j) => j.id === endedJobId && j.status === "running"); i += 1) {
+          await (deps.sleep ?? (() => Promise.resolve()))(SETTLE_MS);
+          jobs = (await deps.listJobs()) as QueueJob[];
+        }
+        const next = nextQueued(jobs);
+        if (next === null) continue;
+        try {
+          await deps.resumeJob(next.id);
+        } catch (e) {
+          // The person (or a late event) started a job first: not an error, no toast; the screen only refreshes.
+          if (!isConflict(e)) throw e;
+        }
+        deps.emit(SCRAPE_JOB_EVENT, { job_id: next.id, status: "running" });
+      } while (again);
+    } catch {
+      // The coordinator is background work: a failed list/resume must not surface as a toast on an unrelated screen.
+      // The next finished-job event drains again.
+    } finally {
+      draining = false;
+    }
+  };
+  return deps.subscribe((name, payload) => {
+    if (name === SCRAPE_JOB_EVENT && shouldDrain(payload)) void drain(eventJobId(payload));
+  });
+}
+
+/** One drain pass without an event, for tests and for a manual "run the queue" action. */
+export async function drainScraperQueue(deps: ScraperQueueDeps = realScraperQueueDeps()): Promise<string | null> {
+  const next = nextQueued((await deps.listJobs()) as QueueJob[]);
+  if (next === null) return null;
+  try {
+    await deps.resumeJob(next.id);
+  } catch (e) {
+    if (!isConflict(e)) throw e;
+  }
+  deps.emit(SCRAPE_JOB_EVENT, { job_id: next.id, status: "running" });
+  return next.id;
+}
