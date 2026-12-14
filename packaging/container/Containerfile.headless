@@ -1,17 +1,17 @@
 # RustSale v4 Phase 3 — Headless Server Container Image (RS-V4 #348)
 # Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
-# Bundles the 7 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
+# Bundles the 8 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
 #
-# Build (pass a staging directory containing the 7 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
-#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-5 <staged-bin-dir>
+# Build (pass a staging directory containing the 8 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
+#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-6 <staged-bin-dir>
 # Or from repo root with a subdirectory:
-#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-5 .
+#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-6 .
 
 ARG BASE=debian:13-slim
 FROM ${BASE}
 
 ARG BIN_DIR=.
-ARG APP_VERSION=0.1.0-5
+ARG APP_VERSION=0.1.0-6
 
 LABEL org.opencontainers.image.title="RustSale v4 Headless Server" \
       org.opencontainers.image.description="Headless RustSale v4 daemon, CLI, MCP server, Rul worker, engine, and Chromium scraper runtime (0 GTK4/WebKitGTK/X11)" \
@@ -66,27 +66,29 @@ RUN set -eu; \
     install -d -m 0755 /opt/rustsale-v4; \
     install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool
 
-# Copy the 7 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
+# Copy the 8 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
 COPY --chmod=0755 \
   ${BIN_DIR}/rustsale-daemon \
   ${BIN_DIR}/rustsale-mcp \
   ${BIN_DIR}/rustsale-cli \
   ${BIN_DIR}/rustsale-fb-poller \
+  ${BIN_DIR}/rustsale-campaign-scheduler \
   ${BIN_DIR}/rustsale-rul-worker \
   ${BIN_DIR}/rustsale-engine \
   ${BIN_DIR}/cloak-runtime \
   /opt/rustsale-v4/
 
-# Expose canonical CLI/daemon/MCP/worker/poller commands in /usr/bin without colliding with desktop runner names.
+# Expose canonical CLI/daemon/MCP/worker/poller/scheduler commands in /usr/bin without colliding with desktop runner names.
 RUN set -eu; \
-    ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale; \
-    ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale-cli; \
-    ln -sf /opt/rustsale-v4/rustsale-daemon     /usr/bin/rustsale-daemon; \
-    ln -sf /opt/rustsale-v4/rustsale-mcp        /usr/bin/rustsale-mcp; \
-    ln -sf /opt/rustsale-v4/rustsale-fb-poller  /usr/bin/rustsale-fb-poller; \
-    ln -sf /opt/rustsale-v4/rustsale-rul-worker /usr/bin/rustsale-rul-worker; \
+    ln -sf /opt/rustsale-v4/rustsale-cli                /usr/bin/rustsale; \
+    ln -sf /opt/rustsale-v4/rustsale-cli                /usr/bin/rustsale-cli; \
+    ln -sf /opt/rustsale-v4/rustsale-daemon             /usr/bin/rustsale-daemon; \
+    ln -sf /opt/rustsale-v4/rustsale-mcp                /usr/bin/rustsale-mcp; \
+    ln -sf /opt/rustsale-v4/rustsale-fb-poller          /usr/bin/rustsale-fb-poller; \
+    ln -sf /opt/rustsale-v4/rustsale-campaign-scheduler /usr/bin/rustsale-campaign-scheduler; \
+    ln -sf /opt/rustsale-v4/rustsale-rul-worker         /usr/bin/rustsale-rul-worker; \
     # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
-    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-rul-worker rustsale-engine cloak-runtime; do \
+    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-rul-worker rustsale-engine cloak-runtime; do \
       path="/opt/rustsale-v4/$bin"; \
       test -x "$path"; \
       magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \

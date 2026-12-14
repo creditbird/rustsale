@@ -21,6 +21,7 @@ import {
 import { realShellDeps, startShellDesktop } from "./stores/shellDesktop";
 import { startScraperQueue } from "./stores/scraperQueue";
 import { startFacebookCommentPoller } from "./stores/facebookPoller";
+import { startUnifiedCampaignScheduler } from "./stores/unifiedCampaignScheduler";
 import { LeadsScreen } from "./screens/LeadsScreen";
 import { ConversationScreen } from "./screens/ConversationScreen";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -117,12 +118,16 @@ export function Shell() {
   // The Facebook Comment Automation poller (RS #356): polls every 30s with single-flight guard.
   const stopFacebookPoller = startFacebookCommentPoller();
 
+  // The Unified Multi-Step Campaign Scheduler (RS #355): claims & dispatches due steps every 10s.
+  const stopCampaignScheduler = startUnifiedCampaignScheduler();
+
   cleanup(() => {
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
     stopDesktop();
     stopScraperQueue();
     stopFacebookPoller();
+    stopCampaignScheduler();
   });
 
   // Startup license gate (runs only when a license server is configured).

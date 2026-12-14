@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Campaigns, Leads } from "../stores/coreBridge";
 import { Templates } from "../stores/coreBridge";
 import { categoriesPage, readPages } from "../stores/crmPages";
@@ -6,7 +6,9 @@ import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, Ico
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
+import { onLocalEvent } from "../stores/coreEvents";
 import { notify, report } from "../stores/toast";
+import { tickUnifiedCampaignsOnce, UNIFIED_CAMPAIGN_UPDATED_EVENT } from "../stores/unifiedCampaignScheduler";
 import {
   CHANNELS, CONDITIONS, DELAYS, PLACEHOLDERS, TEMPLATE_CHANNELS, TEMPLATE_STAGES,
   buildPayload, delayLabel, describeRemoved, filterTemplates, formatStepAnalytics, moveStep, newStep, parseTags, percent, previewSpintax, renumber,
@@ -301,10 +303,14 @@ export function CampaignCenterScreen() {
     if (busy() !== null) return;
     busy.set(c.id);
     try {
-      if (c.status === "ACTIVE") await Campaigns.pauseUnifiedCampaign(c.id);
+      const activating = c.status !== "ACTIVE";
+      if (!activating) await Campaigns.pauseUnifiedCampaign(c.id);
       else await Campaigns.startUnifiedCampaign(c.id);
-      notify(c.status === "ACTIVE" ? `Đã tạm dừng "${c.name}"` : `Đã kích hoạt "${c.name}"`, "success");
+      notify(activating ? `Đã kích hoạt "${c.name}"` : `Đã tạm dừng "${c.name}"`, "success");
       await loadList();
+      if (activating) {
+        void tickUnifiedCampaignsOnce({ silent: true });
+      }
     } catch (e) {
       report(e, { refresh: () => { void loadList(); }, retry: () => { void toggle(c); } });
     } finally {
@@ -398,12 +404,32 @@ export function CampaignCenterScreen() {
       const count = Number(await Campaigns.enrollLeadsIntoCampaign(c.id, chosen()));
       enrolFor.set(null);
       notify(`Đã ghi danh ${count} khách vào "${c.name}"`, "success");
+      if (count > 0) {
+        void tickUnifiedCampaignsOnce({ silent: true });
+      }
     } catch (e) {
       report(e, { refresh: () => { enrolFor.set(null); void loadList(); } });
     } finally {
       enrolling.set(false);
     }
   };
+
+  const refreshOpenAnalytics = async (c: UnifiedCampaign) => {
+    try {
+      const a = (await Campaigns.unifiedCampaignAnalytics(c.id)) as CampaignAnalytics;
+      if (analyticsFor()?.id === c.id) analytics.set(a);
+    } catch {
+      /* background refresh: keep current modal data */
+    }
+  };
+
+  const unsubCampaignUpdated = onLocalEvent((name) => {
+    if (name !== UNIFIED_CAMPAIGN_UPDATED_EVENT) return;
+    void loadList();
+    const cur = analyticsFor();
+    if (cur !== null) void refreshOpenAnalytics(cur);
+  });
+  cleanup(unsubCampaignUpdated);
 
   void loadList();
 
