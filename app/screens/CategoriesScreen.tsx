@@ -251,7 +251,7 @@ export function CategoriesScreen() {
 
             <View class={`gap-2 p-3 ${CARD}`}>
               <Text class="text-xs font-medium text-ink-secondary">Thêm lead vào danh mục</Text>
-              <Input testID="cat-add-search" value={addSearch()} placeholder="Tìm lead theo tên, công ty, SĐT…" onValue={searchAdd} />
+              <Input testID="cat-add-search" variant="search" value={addSearch()} placeholder="Tìm lead theo tên, công ty, SĐT…" onValue={searchAdd} />
               <If when={addSearch().trim() !== ""}>
                 <View class="gap-1 rounded-[8px] bg-inset p-2">
                   <If when={available().length === 0}>

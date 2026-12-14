@@ -65,7 +65,7 @@ export function Button(props: ButtonProps) {
           : undefined
       }
       onPress={() => props.onPress()}
-      class={`flex-row items-center justify-center rounded-full cursor-pointer disabled:cursor-default ${FOCUS} disabled:opacity-40 ${SIZE[props.size ?? "md"]} ${VARIANT[props.variant ?? "secondary"]}`}
+      class={`flex-row items-center justify-center rounded-full cursor-pointer disabled:cursor-default transition duration-150 ease-out active:scale-[0.98] disabled:active:scale-100 ${FOCUS} disabled:opacity-40 ${SIZE[props.size ?? "md"]} ${VARIANT[props.variant ?? "secondary"]}`}
     >
       <If when={props.icon}>
         {(name) => <Icon name={name()} class={ICON_TINT[props.variant ?? "secondary"]} />}
@@ -112,7 +112,7 @@ export function IconButton(props: IconButtonProps) {
         />
       }
       onPress={() => props.onPress()}
-      class={`${ICON_BTN_SIZE[props.size ?? "sm"]} items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS} disabled:opacity-40 ${props.class ?? ""}`}
+      class={`${ICON_BTN_SIZE[props.size ?? "sm"]} items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default transition duration-150 ease-out active:scale-[0.96] disabled:active:scale-100 ${PRESS} ${FOCUS} disabled:opacity-40 ${props.class ?? ""}`}
     >
       <Icon name={props.icon} size={props.iconSize} class={props.iconClass ?? "tint-ink-secondary"} />
     </BaseButton>

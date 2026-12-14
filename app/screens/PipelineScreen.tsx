@@ -209,7 +209,7 @@ export function PipelineScreen() {
       subtitleTestID="pipe-caption"
       actions={
         <View class="flex-row items-center gap-2">
-          <View class="w-64"><Input testID="pipe-search" value={search()} placeholder={t("pipeline.searchPlaceholder")} onValue={(v) => search.set(v)} /></View>
+          <View class="w-64"><Input testID="pipe-search" variant="search" value={search()} placeholder={t("pipeline.searchPlaceholder")} onValue={(v) => search.set(v)} /></View>
           <Button testID="pipe-create" label={t("pipeline.createDeal")} icon="plus" variant="primary" size="sm" onPress={() => openCreate(STAGES[0].key)} />
         </View>
       }
@@ -296,7 +296,7 @@ export function PipelineScreen() {
 
       <Modal open={creating()} title="Tạo deal" onClose={() => creating.set(false)}>
         <View class="gap-3">
-          <Input testID="deal-lead" autoFocus value={leadQuery()} placeholder="Tìm khách hàng…" onValue={(v) => { void searchLeads(v); }} />
+          <Input testID="deal-lead" variant="search" autoFocus value={leadQuery()} placeholder="Tìm khách hàng…" onValue={(v) => { void searchLeads(v); }} />
           <Each of={leadRows()} key={(l) => String(l.id)}>
             {(l) => (
               <Button testID={`deal-pick-${l().id}`} label={`${l().name}${l().company ? ` · ${l().company}` : ""}`} variant="ghost" onPress={() => pick(l())} />

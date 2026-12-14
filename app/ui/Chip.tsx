@@ -19,9 +19,9 @@ export function Chip(props: ChipProps) {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       onPress={() => props.onPress()}
-      class={`group h-7 max-w-[200px] items-center justify-center rounded-full border border-edge px-3 cursor-pointer disabled:cursor-default disabled:opacity-40 hover:bg-ink/6 active:bg-ink/8 selected:border-transparent selected:bg-ink/8 ${FOCUS}`}
+      class={`group h-7 max-w-[200px] items-center justify-center rounded-full border border-edge px-3 cursor-pointer disabled:cursor-default disabled:opacity-40 transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/8 selected:border-transparent selected:bg-ink/8 ${FOCUS}`}
     >
-      <Text class="truncate text-xs font-medium text-ink-secondary group-selected:text-ink">{props.label}</Text>
+      <Text class="truncate text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-selected:text-ink">{props.label}</Text>
     </BaseButton>
   );
 }

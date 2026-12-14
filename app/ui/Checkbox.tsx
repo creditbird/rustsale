@@ -23,8 +23,8 @@ export function Checkbox(props: CheckboxProps) {
       checked={props.checked}
       disabled={props.disabled}
       onChange={(e) => props.onChange(e.checked)}
-      class={`flex-row items-center gap-2 rounded-[6px] cursor-pointer disabled:cursor-default disabled:opacity-40 ${FOCUS}`}
-      indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app checked:border-ink checked:bg-ink"
+      class={`flex-row items-center gap-2 rounded-[6px] cursor-pointer disabled:cursor-default disabled:opacity-40 transition-colors duration-150 ease-out ${FOCUS}`}
+      indicatorClass="h-4 w-4 items-center justify-center rounded-[4px] border border-hairline bg-app transition-colors duration-150 ease-out checked:border-ink checked:bg-ink"
       indicator={props.checked ? <Icon name="check" size={12} class="tint-app" testID={props.testID ? `${props.testID}-tick` : undefined} /> : undefined}
     >
       {props.label ? <Text class="text-[13px] text-ink">{props.label}</Text> : null}
