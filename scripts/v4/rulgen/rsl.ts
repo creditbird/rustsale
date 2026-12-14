@@ -705,7 +705,7 @@ class FuncGen {
   }
 
   userCall(name: string, A: Arg[]): string {
-    const imp = this.g.importedFuncs.get(name);
+    const imp = name === "__ginit" ? undefined : this.g.importedFuncs.get(name); // own __ginit must not resolve to an imported module's
     if (imp !== undefined) { this.calls.add(imp); return this.emitCall(imp, this.ints(A, this.g.imports.find((x) => x.fid === imp)!.arity, name)); }
     const tpl = this.g.templates.get(name);
     if (tpl) {

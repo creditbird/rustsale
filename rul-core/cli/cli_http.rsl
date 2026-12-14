@@ -1,5 +1,5 @@
 // cli_http.rsl — argv/env/config + minimal HTTP/1.1 client for rustsale-cli (RS-V4 #347). Pure Rul, 0 Rust, 0 library.
-// Regenerate cli_http.rls with rul-core/cli/regen.sh. Public API = docs/v4/rul-cli.md §"cli_http".
+// Regenerate cli_http.rls with scripts/v4/rulgen/regen-cli.sh. Public API = docs/v4/rul-cli.md §"cli_http".
 //
 // regions: cli_http.key[64] flag name in | cli_http.val[4096] value out | cli_http.req[65536] JSON request body |
 //          cli_http.resp[1048576] response body | cli_http.out[65536] scratch
