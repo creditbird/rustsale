@@ -11,6 +11,7 @@ import {
   ENGINE_UTIL_KEYS,
   ENGINE_WHATSAPP_KEYS,
   ENGINE_ZALO_KEYS,
+  ZALO_WORKER_KEYS,
   EngineCampaigns,
   EngineConversationActions,
   EngineConversationNetwork,
@@ -41,20 +42,21 @@ function makeRecorder(reply: (op: string, args?: Record<string, unknown>) => unk
   return { calls, call };
 }
 
-test("engineBridge registers all 39 Engine Train 1 ops with exact counts and no duplicates", () => {
+test("engineBridge registers all 40 Engine Train 1 + Zalo Rul Cutover ops with exact counts and no duplicates", () => {
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
-  expect(ENGINE_ZALO_KEYS).toHaveLength(11);
+  expect(ZALO_WORKER_KEYS).toHaveLength(12);
+  expect(ENGINE_ZALO_KEYS).toHaveLength(12);
   expect(ENGINE_WHATSAPP_KEYS).toHaveLength(5);
   expect(ENGINE_SCRAPER_KEYS).toHaveLength(12);
   expect(ENGINE_SMTP_KEYS).toHaveLength(2);
   expect(ENGINE_IMPORT_KEYS).toHaveLength(3);
   expect(ENGINE_UTIL_KEYS).toHaveLength(1);
-  expect(ENGINE_BRIDGE_KEYS).toHaveLength(39);
-  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(39);
-  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(39);
+  expect(ENGINE_BRIDGE_KEYS).toHaveLength(40);
+  expect(new Set(ENGINE_BRIDGE_KEYS).size).toBe(40);
+  expect(Object.keys(ENGINE_BRIDGE_OPS)).toHaveLength(40);
 
   const handlers = engineHandlers(async () => null);
-  expect(Object.keys(handlers)).toHaveLength(39);
+  expect(Object.keys(handlers)).toHaveLength(40);
   for (const key of ENGINE_BRIDGE_KEYS) {
     expect(handlers[key]).toBeDefined();
     expect(ENGINE_BRIDGE_OPS[key]).toBeDefined();
@@ -120,7 +122,7 @@ test("outbox 5 ops forward camelCase requests and snake_case importGroupMembers"
   });
 });
 
-test("Zalo 11 ops map positional args to camelCase engine payloads and set long timeouts on slow ops", async () => {
+test("Zalo 12 ops map positional args to camelCase payloads and set long timeouts on slow ops", async () => {
   const { calls, call } = makeRecorder();
   useEngineCaller(call);
   try {
@@ -132,6 +134,12 @@ test("Zalo 11 ops map positional args to camelCase engine payloads and set long 
     await EngineConversationNetwork.setReaction({ messageId: 123, reaction: "like", active: true, clientMutationId: "m1" });
     await EngineConversationNetwork.deepScanGroupMembers(7);
     await EngineConversationNetwork.syncZaloGroupHistory(7);
+    await EngineConversationNetwork.sendZaloFriendRequest({
+      channelAccountId: 11,
+      conversationId: 7,
+      targetUid: "84901234567",
+      message: "Xin chào!",
+    });
     await EngineZalo.startQrLogin();
     await EngineZalo.deleteSession("imei-1");
     await EngineZalo.verifySession("imei-1");
@@ -160,6 +168,10 @@ test("Zalo 11 ops map positional args to camelCase engine payloads and set long 
     ["conversationNetwork.setReaction", { messageId: 123, reaction: "like", active: true, clientMutationId: "m1" }],
     ["conversationNetwork.deepScanGroupMembers", { conversationId: 7 }],
     ["conversationNetwork.syncZaloGroupHistory", { conversationId: 7 }],
+    [
+      "conversationNetwork.sendZaloFriendRequest",
+      { channelAccountId: 11, conversationId: 7, targetUid: "84901234567", message: "Xin chào!" },
+    ],
     ["zalo.startQrLogin", {}],
     ["zalo.deleteSession", { imei: "imei-1" }],
     ["zalo.verifySession", { imei: "imei-1" }],
@@ -168,7 +180,7 @@ test("Zalo 11 ops map positional args to camelCase engine payloads and set long 
   expect(calls[0].opts?.timeoutMs).toBe(ENGINE_LONG_OP_TIMEOUT_MS);
   expect(calls[6].opts?.timeoutMs).toBe(ENGINE_LONG_OP_TIMEOUT_MS);
   expect(calls[7].opts?.timeoutMs).toBe(ENGINE_LONG_OP_TIMEOUT_MS);
-  expect(calls[8].opts?.timeoutMs).toBe(ENGINE_LONG_OP_TIMEOUT_MS);
+  expect(calls[9].opts?.timeoutMs).toBe(ENGINE_LONG_OP_TIMEOUT_MS);
 });
 
 test("WhatsApp 5 ops send canonical snake_case fields matching deny_unknown_fields schemas", async () => {

@@ -4,7 +4,7 @@
  *
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
- * - Part 1 verifies the 167-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
+ * - Part 1 verifies the 168-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
  *   commands, all `-300..-327` `rustsale-engine` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
@@ -814,7 +814,7 @@ async function openMolArea5(rig: Area5Rig): Promise<App> {
     modules: modules as OpenOptions["modules"],
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:167:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:168:notes:0"), { timeout: 8000 });
   return app;
 }
 
@@ -822,7 +822,7 @@ async function openMolArea5(rig: Area5Rig): Promise<App> {
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
 
-test("Area 5 wire contract (routeAll = false): wires 167 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
+test("Area 5 wire contract (routeAll = false): wires 168 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-alice-wire-${Date.now()}`);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -865,7 +865,7 @@ test("Area 5 wire contract (routeAll = false): wires 167 keys with 0 notes, reje
       dataDir: async () => rig.sys.dataDir,
     });
     expect(wired.notes).toEqual([]);
-    expect(wired.keys.length).toBe(167);
+    expect(wired.keys.length).toBe(168);
 
     const area5Keys = [
       ...CONV_ACCOUNT_KEYS,

@@ -1,6 +1,10 @@
 import { Clipboard, effect, Image, signal, Text, View, type JSX } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork, Conversations } from "../../stores/coreBridge";
+import {
+  ConversationNetwork,
+  Conversations,
+  type SendZaloFriendRequestResult,
+} from "../../stores/coreBridge";
 import {
   channelDisplayLabel,
   normalizeChannelKey,
@@ -34,6 +38,7 @@ export interface GroupMemberProfileModalProps {
   onViewLead?: (leadId: number) => void;
   onSavedLead?: (leadId: number | null) => void;
   onSendFriendRequest?: (member: GroupMemberProfileTarget) => Promise<void> | void;
+  onFriendRequestSent?: (result: SendZaloFriendRequestResult, member: GroupMemberProfileTarget) => void;
 }
 
 function cleanText(value: string | null | undefined): string {
@@ -202,6 +207,72 @@ export type DirectChatResolution =
   | { kind: "compose"; accounts: DirectChatAccount[]; defaultAccountId: number }
   | { kind: "hint"; message: string };
 
+export const ZALO_MISSING_UID_FRIEND_HINT =
+  "Thành viên chưa có Zalo UID. Hãy chạy Quét sâu thành viên nhóm trước khi kết bạn.";
+
+export type ZaloFriendRequestPlan =
+  | { kind: "compose"; accounts: DirectChatAccount[]; defaultAccountId: number }
+  | { kind: "hint"; message: string };
+
+/** Builds the default Vietnamese Zalo friend-request greeting for a group member. */
+export function defaultZaloFriendGreeting(displayName: string | null | undefined): string {
+  const name = cleanText(displayName).replace(/^@+/, "").trim();
+  return name !== "" ? `Xin chào ${name}, mình kết bạn qua Zalo nhé!` : "Xin chào, mình kết bạn qua Zalo nhé!";
+}
+
+/**
+ * Resolves connected Zalo accounts for sending a friend request to `profile`:
+ * prefers `profile.accountId`, then the first `connected` Zalo account, then the first available Zalo account.
+ */
+export async function resolveZaloFriendRequest(
+  profile: GroupMemberProfileTarget,
+): Promise<ZaloFriendRequestPlan> {
+  if (cleanText(profile.externalId) === "") {
+    return { kind: "hint", message: ZALO_MISSING_UID_FRIEND_HINT };
+  }
+  const rows = (await Conversations.directChatAccounts()) as DirectChatAccount[];
+  const matching = (Array.isArray(rows) ? rows : []).filter(
+    (a) => normalizeChannelKey(a.channel) === "zalo",
+  );
+  if (matching.length === 0) {
+    return {
+      kind: "hint",
+      message: "Chưa có tài khoản Zalo để gửi lời mời kết bạn. Hãy kết nối tài khoản trong Cài đặt.",
+    };
+  }
+  const preferred =
+    (typeof profile.accountId === "number"
+      ? matching.find((a) => a.id === profile.accountId)
+      : undefined) ??
+    matching.find((a) => a.connectionStatus === "connected") ??
+    matching[0];
+  return { kind: "compose", accounts: matching, defaultAccountId: preferred.id };
+}
+
+/** Sends a Zalo friend request through `ConversationNetwork.sendZaloFriendRequest` (`rustsale-zalo-worker`). */
+export async function sendMemberZaloFriendRequest(
+  profile: GroupMemberProfileTarget,
+  channelAccountId: number | null,
+  message: string,
+): Promise<SendZaloFriendRequestResult> {
+  const targetUid = cleanText(profile.externalId);
+  const greeting = message.trim() || defaultZaloFriendGreeting(profile.displayName);
+  const accountId = channelAccountId ?? profile.accountId ?? null;
+  const res = (await ConversationNetwork.sendZaloFriendRequest({
+    ...(typeof accountId === "number" && accountId > 0 ? { channelAccountId: accountId } : {}),
+    ...(typeof profile.conversationId === "number" && profile.conversationId > 0
+      ? { conversationId: profile.conversationId }
+      : {}),
+    targetUid,
+    message: greeting,
+  })) as SendZaloFriendRequestResult | null;
+  return {
+    sent: res?.sent ?? true,
+    targetUid: res?.targetUid ?? targetUid,
+    channelAccountId: res?.channelAccountId ?? (typeof accountId === "number" ? accountId : 0),
+  };
+}
+
 /** Loads `ConversationNetwork.groupMembers` and returns the matching member row, if any. */
 export async function hydrateMemberProfile(
   target: GroupMemberProfileTarget,
@@ -324,7 +395,9 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
   const savingLead = signal(false);
   const openingDirect = signal(false);
   const sendingDirect = signal(false);
+  const openingFriend = signal(false);
   const sendingFriend = signal(false);
+  const friendSent = signal(false);
   const error = signal<string | null>(null);
 
   const directComposerOpen = signal(false);
@@ -332,6 +405,12 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
   const directAccounts = signal<DirectChatAccount[]>([]);
   const selectedAccountId = signal<number | null>(null);
   const directMessage = signal("");
+
+  const friendComposerOpen = signal(false);
+  const friendHint = signal<string | null>(null);
+  const friendAccounts = signal<DirectChatAccount[]>([]);
+  const selectedFriendAccountId = signal<number | null>(null);
+  const friendMessage = signal("");
 
   let loadSeq = 0;
 
@@ -375,6 +454,12 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
     directAccounts.set([]);
     selectedAccountId.set(null);
     directMessage.set("");
+    friendComposerOpen.set(false);
+    friendHint.set(null);
+    friendAccounts.set([]);
+    selectedFriendAccountId.set(null);
+    friendMessage.set("");
+    friendSent.set(false);
     void loadMemberDetail(target);
   });
 
@@ -416,6 +501,8 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
     openingDirect.set(true);
     error.set(null);
     directHint.set(null);
+    friendComposerOpen.set(false);
+    friendHint.set(null);
     try {
       const plan = await resolveMemberDirectChat(p);
       if (plan.kind === "existing") {
@@ -464,13 +551,71 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
 
   const handleFriendRequest = async () => {
     const p = profile();
-    if (!p || !props.onSendFriendRequest || sendingFriend()) return;
+    if (!p || friendSent() || openingFriend() || sendingFriend()) return;
+    error.set(null);
+    friendHint.set(null);
+
+    // Backwards-compatible hook for callers/tests supplying a custom callback.
+    if (typeof props.onSendFriendRequest === "function") {
+      sendingFriend.set(true);
+      try {
+        await props.onSendFriendRequest(p);
+        friendSent.set(true);
+      } catch (e) {
+        const f = report(e);
+        error.set(f.message);
+      } finally {
+        sendingFriend.set(false);
+      }
+      return;
+    }
+
+    if (normalizeChannelKey(p.channel) !== "zalo") return;
+    if (cleanText(p.externalId) === "") {
+      friendComposerOpen.set(false);
+      friendHint.set(ZALO_MISSING_UID_FRIEND_HINT);
+      return;
+    }
+
+    directComposerOpen.set(false);
+    directHint.set(null);
+    openingFriend.set(true);
+    try {
+      const plan = await resolveZaloFriendRequest(p);
+      if (plan.kind === "compose") {
+        friendAccounts.set(plan.accounts);
+        selectedFriendAccountId.set(plan.defaultAccountId);
+        friendMessage.set(defaultZaloFriendGreeting(p.displayName));
+        friendComposerOpen.set(true);
+      } else {
+        friendComposerOpen.set(false);
+        friendHint.set(plan.message);
+      }
+    } catch (e) {
+      const f = report(e, { retry: () => { void handleFriendRequest(); } });
+      error.set(f.message);
+    } finally {
+      openingFriend.set(false);
+    }
+  };
+
+  const submitFriendRequest = async () => {
+    const p = profile();
+    const acctId = selectedFriendAccountId();
+    const ext = cleanText(p?.externalId);
+    if (!p || ext === "" || sendingFriend() || friendSent()) return;
+
     sendingFriend.set(true);
     error.set(null);
     try {
-      await props.onSendFriendRequest(p);
+      const res = await sendMemberZaloFriendRequest(p, acctId, friendMessage());
+      friendSent.set(true);
+      friendComposerOpen.set(false);
+      friendHint.set(null);
+      notify("Đã gửi lời mời kết bạn Zalo.", "success");
+      props.onFriendRequestSent?.(res, p);
     } catch (e) {
-      const f = report(e);
+      const f = report(e, { retry: () => { void submitFriendRequest(); } });
       error.set(f.message);
     } finally {
       sendingFriend.set(false);
@@ -480,7 +625,16 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
   const hasAvatar = () => cleanText(profile()?.avatarUrl) !== "" && !avatarFailed();
   const hasLead = () => typeof profile()?.leadId === "number" && (profile()?.leadId ?? 0) > 0;
   const externalIdText = () => cleanText(profile()?.externalId);
-  const canSendFriendRequest = () => typeof props.onSendFriendRequest === "function";
+  const isZaloMember = () => normalizeChannelKey(profile()?.channel) === "zalo";
+  const hasCustomFriendHandler = () => typeof props.onSendFriendRequest === "function";
+  const canSendFriendRequest = () => isZaloMember() || hasCustomFriendHandler();
+  const missingZaloUid = () => isZaloMember() && !hasCustomFriendHandler() && externalIdText() === "";
+  const friendButtonLabel = () => {
+    if (friendSent()) return "Đã gửi lời mời";
+    if (openingFriend()) return "Đang kiểm tra…";
+    if (sendingFriend()) return "Đang gửi…";
+    return isZaloMember() ? "Kết bạn Zalo" : "Kết bạn";
+  };
 
   return (
     <Modal
@@ -625,15 +779,99 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
               <Button
                 testID="member-profile-friend-request"
                 size="sm"
-                variant="secondary"
-                icon="user-plus"
-                label={sendingFriend() ? "Đang gửi…" : "Kết bạn"}
-                tooltip="Gửi lời mời kết bạn"
-                disabled={sendingFriend()}
+                variant={friendSent() ? "secondary" : "primary"}
+                icon={friendSent() ? "check" : "user-plus"}
+                label={friendButtonLabel()}
+                tooltip={
+                  missingZaloUid()
+                    ? ZALO_MISSING_UID_FRIEND_HINT
+                    : (friendSent() ? "Đã gửi lời mời kết bạn Zalo" : "Gửi lời mời kết bạn Zalo")
+                }
+                disabled={friendSent() || openingFriend() || sendingFriend() || missingZaloUid()}
                 onPress={() => { void handleFriendRequest(); }}
               />
             </If>
           </View>
+
+          {/* Missing Zalo UID guidance */}
+          <If when={missingZaloUid()}>
+            <View
+              testID="member-profile-friend-uid-hint"
+              class="rounded-[8px] border border-edge bg-inset px-3 py-2"
+            >
+              <Text class="text-xs leading-[1.45] text-ink-secondary">{ZALO_MISSING_UID_FRIEND_HINT}</Text>
+            </View>
+          </If>
+
+          {/* Zalo friend-request greeting & account picker composer */}
+          <If when={friendComposerOpen()}>
+            <View
+              testID="member-profile-friend-composer"
+              class="gap-2 rounded-[10px] border border-edge bg-card p-3"
+            >
+              <Text class="text-xs font-medium text-ink-secondary">
+                Gửi lời mời kết bạn Zalo
+              </Text>
+              <If when={friendAccounts().length > 1}>
+                <View class="gap-1 rounded-[8px] bg-inset p-1">
+                  <Each of={friendAccounts()} key={(a) => String(a.id)}>
+                    {(a) => (
+                      <Base
+                        testID={`member-profile-friend-account-${a().id}`}
+                        selected={selectedFriendAccountId() === a().id}
+                        accessibilityLabel={accountLabel(a())}
+                        onPress={() => selectedFriendAccountId.set(a().id)}
+                        class={`flex-row items-center px-2.5 py-1.5 ${ROW}`}
+                      >
+                        <Text class="min-w-0 flex-1 truncate text-xs text-ink">
+                          {`${accountLabel(a())}${a().connectionStatus === "connected" ? "" : " (chưa kết nối)"}`}
+                        </Text>
+                      </Base>
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <View class="flex-row items-center gap-2">
+                <View class="min-w-0 flex-1">
+                  <Input
+                    testID="member-profile-friend-input"
+                    value={friendMessage()}
+                    onValue={(v) => friendMessage.set(v)}
+                    placeholder="Nhập lời chào kết bạn…"
+                    onSubmit={() => { void submitFriendRequest(); }}
+                  />
+                </View>
+                <Button
+                  testID="member-profile-friend-cancel"
+                  size="sm"
+                  variant="ghost"
+                  label="Huỷ"
+                  disabled={sendingFriend()}
+                  onPress={() => friendComposerOpen.set(false)}
+                />
+                <Button
+                  testID="member-profile-friend-send"
+                  size="sm"
+                  variant="primary"
+                  icon="send"
+                  label={sendingFriend() ? "Đang gửi…" : "Gửi"}
+                  tooltip="Gửi lời mời kết bạn Zalo"
+                  disabled={sendingFriend() || selectedFriendAccountId() === null}
+                  onPress={() => { void submitFriendRequest(); }}
+                />
+              </View>
+            </View>
+          </If>
+
+          {/* Friend-request guidance (no connected Zalo account, etc.) */}
+          <If when={friendHint() !== null && !missingZaloUid()}>
+            <View
+              testID="member-profile-friend-hint"
+              class="rounded-[8px] border border-edge bg-inset px-3 py-2"
+            >
+              <Text class="text-xs leading-[1.45] text-ink-secondary">{friendHint() ?? ""}</Text>
+            </View>
+          </If>
 
           {/* Direct 1-1 first-message composer (Zalo / WhatsApp when no existing DM found) */}
           <If when={directComposerOpen()}>
