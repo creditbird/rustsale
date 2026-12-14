@@ -340,7 +340,7 @@ export function tokenStatusTone(status: string | undefined): BadgeTone {
 export function logStepTone(status: string): BadgeTone {
   if (status === "success") return "success";
   if (status === "failed") return "danger";
-  if (status === "pending" || status === "queued") return "warning";
+  if (status === "pending" || status === "queued" || status === "processing" || status === "delivery_unknown") return "warning";
   return "neutral";
 }
 

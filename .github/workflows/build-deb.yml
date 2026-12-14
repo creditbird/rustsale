@@ -127,7 +127,8 @@ jobs:
           for spec in \
             "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
             "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -186,8 +187,10 @@ jobs:
           has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
           has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
           has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
+          has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
+            -e HAS_P3_FB_POLLER="$has_fb_poller" \
             -v "$deb":/tmp/rustsale-v4.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -226,6 +229,13 @@ jobs:
               test -x /opt/rustsale-v4/rustsale-cli
               test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
               test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+            fi
+            if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-fb-poller
+              test "$(readlink /usr/bin/rustsale-fb-poller)" = /opt/rustsale-v4/rustsale-fb-poller
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep "not found"; then echo "fb-poller has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep -iE "libgtk-4|libwebkit|libX11"; then echo "fb-poller links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-fb-poller --version
             fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
@@ -266,7 +276,8 @@ jobs:
             apt-get purge -y rustsale-v4
             test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
-              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp'
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
+              && test ! -e /usr/bin/rustsale-fb-poller'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-deb-${{ steps.tag.outputs.tag }}
@@ -326,7 +337,8 @@ jobs:
           for spec in \
             "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
             "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -379,8 +391,10 @@ jobs:
           has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
           has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
           has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
+          has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
+            -e HAS_P3_FB_POLLER="$has_fb_poller" \
             -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -405,6 +419,13 @@ jobs:
               test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
               test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
               if ldd /opt/rustsale-v4/rustsale-cli | grep "not found"; then echo "cli has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-fb-poller
+              test "$(readlink /usr/bin/rustsale-fb-poller)" = /opt/rustsale-v4/rustsale-fb-poller
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep "not found"; then echo "fb-poller has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep -iE "libgtk-4|libwebkit|libX11"; then echo "fb-poller links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-fb-poller --version
             fi
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
@@ -447,7 +468,8 @@ jobs:
             pacman -R --noconfirm rustsale-v4
             test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
-              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp'
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
+              && test ! -e /usr/bin/rustsale-fb-poller'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-pkg-archlinux

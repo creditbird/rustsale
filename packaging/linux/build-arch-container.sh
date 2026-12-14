@@ -63,7 +63,7 @@ VERSION="${PKG_VERSION:-$(app_version)}"
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
-    for p3bin in rustsale-daemon rustsale-mcp rustsale-cli; do
+    for p3bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done
     if [ -n "$ENGINE_BIN" ]; then install -m 0755 "$ENGINE_BIN" "$APP_DIR/rustsale-engine"; fi
