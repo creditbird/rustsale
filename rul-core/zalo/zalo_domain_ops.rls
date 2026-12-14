@@ -591,6 +591,11 @@ data seg 0 {
   S_224 = "accountId"
   S_225 = "account_id"
   S_226 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,''), m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1 ORDER BY m.id DESC LIMIT 1"
+  S_227 = "SELECT 1 FROM channel_accounts WHERE id = ?1 AND channel = 'zalo' AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' LIMIT 1"
+  S_228 = "queued"
+  S_229 = "deliveryStatus"
+  S_230 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), NULL, 'queued', NULLIF(?6, 0))"
+  S_231 = "UPDATE message_send_batches SET status = 'queued', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1"
 }
 
 # func 15: pack_span
@@ -2284,7 +2289,13 @@ local %ct_sl = 2
 local %reply_id = 3
 local %stmt = 4
 local %mid = 5
-%stmt = Call 78(S_8.off, S_8.len)
+$f89_oq = RegionLoad i64x1 2 21
+$f89_isoq = CmpEq $f89_oq 1
+If $f89_isoq
+  %stmt = Call 78(S_230.off, S_230.len)
+Else
+  %stmt = Call 78(S_8.off, S_8.len)
+End
 $f89_ok = CmpGt %stmt 0
 If $f89_ok
   _ = Call 79(%stmt, 1, %conv_id)
@@ -2345,8 +2356,20 @@ _ = Call 36(S_19.off, S_19.len)
 _ = Call 35(S_27.off, S_27.len)
 _ = Call 36(S_21.off, S_21.len)
 _ = Call 33(34)
-_ = Call 35(S_28.off, S_28.len)
+$f90_oq = RegionLoad i64x1 2 21
+$f90_isoq = CmpEq $f90_oq 1
+If $f90_isoq
+  _ = Call 35(S_228.off, S_228.len)
+Else
+  _ = Call 35(S_28.off, S_28.len)
+End
 _ = Call 33(34)
+If $f90_isoq
+  _ = Call 36(S_229.off, S_229.len)
+  _ = Call 33(34)
+  _ = Call 35(S_228.off, S_228.len)
+  _ = Call 33(34)
+End
 _ = Call 36(S_22.off, S_22.len)
 $f90_hr = CmpGt %reply_id 0
 If $f90_hr
@@ -2531,33 +2554,41 @@ If $f93_has_st
     Return $f93_ee
   End
   _ = Call 22(COL_B, LIST_IDX, %st_l)
-  _ = Call 44()
-  _ = Call 49(S_42.off, S_42.len)
-  _ = Call 52(COL_A, %tid_len)
-  _ = Call 49(S_43.off, S_43.len)
-  _ = Call 50(%is_grp)
-  _ = Call 49(S_62.off, S_62.len)
-  _ = Call 52(COL_C, %fp_l)
-  _ = Call 49(S_63.off, S_63.len)
-  _ = Call 52(COL_D, %fn_l)
-  $f93_ul_l = Call 56()
-  %rc = Call 86(S_67.off, S_67.len, $f93_ul_l)
-  $f93_ub2 = CmpLt %rc 0
-  If $f93_ub2
-    Return %rc
-  End
-  _ = Call 44()
-  _ = Call 49(S_42.off, S_42.len)
-  _ = Call 52(COL_A, %tid_len)
-  _ = Call 49(S_43.off, S_43.len)
-  _ = Call 50(%is_grp)
-  _ = Call 49(S_64.off, S_64.len)
-  _ = Call 55(0, %rc)
-  $f93_sm_l = Call 56()
-  %rc = Call 86(S_66.off, S_66.len, $f93_sm_l)
-  $f93_sb2 = CmpLt %rc 0
-  If $f93_sb2
-    Return %rc
+  $f93_oq1 = RegionLoad i64x1 2 21
+  $f93_isoq1 = CmpEq $f93_oq1 1
+  If $f93_isoq1
+    RegionStore i64x1 2 10 0
+    RegionStore i64x1 2 11 0
+  Else
+    _ = Call 44()
+    _ = Call 49(S_42.off, S_42.len)
+    _ = Call 52(COL_A, %tid_len)
+    _ = Call 49(S_43.off, S_43.len)
+    _ = Call 50(%is_grp)
+    _ = Call 49(S_62.off, S_62.len)
+    _ = Call 52(COL_C, %fp_l)
+    _ = Call 49(S_63.off, S_63.len)
+    _ = Call 52(COL_D, %fn_l)
+    $f93_ul_l = Call 56()
+    %rc = Call 86(S_67.off, S_67.len, $f93_ul_l)
+    $f93_ub2 = CmpLt %rc 0
+    If $f93_ub2
+      Return %rc
+    End
+    _ = Call 44()
+    _ = Call 49(S_42.off, S_42.len)
+    _ = Call 52(COL_A, %tid_len)
+    _ = Call 49(S_43.off, S_43.len)
+    _ = Call 50(%is_grp)
+    _ = Call 49(S_64.off, S_64.len)
+    _ = Call 55(0, %rc)
+    $f93_sm_l = Call 56()
+    %rc = Call 86(S_66.off, S_66.len, $f93_sm_l)
+    $f93_sb2 = CmpLt %rc 0
+    If $f93_sb2
+      Return %rc
+    End
+    _ = Call 91(%rc)
   End
   $f93_stc = Call 78(S_71.off, S_71.len)
   $f93_stc_ok = CmpGt $f93_stc 0
@@ -2566,7 +2597,6 @@ If $f93_has_st
     _ = Call 81($f93_stc)
     _ = Call 82($f93_stc)
   End
-  _ = Call 91(%rc)
   RegionStore i64x1 2 12 0
   RegionStore i64x1 2 14 1
   %mid = Call 89(%conv_id, S_65.off, S_65.len, %reply_id)
@@ -2648,12 +2678,19 @@ If $f93_has_stk
   _ = Call 52(COL_A, %tid_len)
   _ = Call 46(125)
   $f93_sk_l = Call 56()
-  %rc = Call 86(S_68.off, S_68.len, $f93_sk_l)
-  $f93_skb = CmpLt %rc 0
-  If $f93_skb
-    Return %rc
+  $f93_oq2 = RegionLoad i64x1 2 21
+  $f93_isoq2 = CmpEq $f93_oq2 1
+  If $f93_isoq2
+    RegionStore i64x1 2 10 0
+    RegionStore i64x1 2 11 0
+  Else
+    %rc = Call 86(S_68.off, S_68.len, $f93_sk_l)
+    $f93_skb = CmpLt %rc 0
+    If $f93_skb
+      Return %rc
+    End
+    _ = Call 91(%rc)
   End
-  _ = Call 91(%rc)
   RegionStore i64x1 2 12 0
   RegionStore i64x1 2 14 2
   %mid = Call 89(%conv_id, S_58.off, S_58.len, %reply_id)
@@ -2802,12 +2839,19 @@ If $f93_hq
   _ = Call 46(125)
 End
 $f93_zlen = Call 56()
-%rc = Call 86(S_66.off, S_66.len, $f93_zlen)
-$f93_rb = CmpLt %rc 0
-If $f93_rb
-  Return %rc
+$f93_oq3 = RegionLoad i64x1 2 21
+$f93_isoq3 = CmpEq $f93_oq3 1
+If $f93_isoq3
+  RegionStore i64x1 2 10 0
+  RegionStore i64x1 2 11 0
+Else
+  %rc = Call 86(S_66.off, S_66.len, $f93_zlen)
+  $f93_rb = CmpLt %rc 0
+  If $f93_rb
+    Return %rc
+  End
+  _ = Call 91(%rc)
 End
-_ = Call 91(%rc)
 RegionStore i64x1 2 12 %tx_l
 RegionStore i64x1 2 14 0
 %mid = Call 89(%conv_id, S_40.off, S_40.len, %reply_id)
@@ -2848,10 +2892,31 @@ If $f94_has_ra
     Return $f94_e2
   End
 End
+RegionStore i64x1 2 21 0
 $f94_la = Call 87(%conv_acc)
-$f94_lab = CmpLt $f94_la 0
-If $f94_lab
-  Return $f94_la
+$f94_laok = CmpGt $f94_la 0
+$f94_li = RegionLoad i64x1 12 2
+$f94_liok = CmpEq $f94_li 1
+$f94_live = MaskAnd $f94_laok $f94_liok
+$f94_nolive = MaskNot $f94_live
+If $f94_nolive
+  $f94_qst = Call 78(S_227.off, S_227.len)
+  $f94_qok = CmpGt $f94_qst 0
+  If $f94_qok
+    _ = Call 79($f94_qst, 1, %conv_acc)
+    $f94_qr = Call 81($f94_qst)
+    _ = Call 82($f94_qst)
+    $f94_qrow = CmpEq $f94_qr SQLITE_ROW
+    If $f94_qrow
+      RegionStore i64x1 2 21 1
+    Else
+      $f94_ed1 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+      Return $f94_ed1
+    End
+  Else
+    $f94_ed2 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+    Return $f94_ed2
+  End
 End
 %mid = Call 93(%conv_id, %tid_l, %reply_id, 0)
 $f94_mb = CmpLt %mid 0
@@ -2947,10 +3012,31 @@ If $f95_tb
   Return %tid_l
 End
 %conv_acc = RegionLoad i64x1 2 18
+RegionStore i64x1 2 21 0
 $f95_la = Call 87(%conv_acc)
-$f95_lab = CmpLt $f95_la 0
-If $f95_lab
-  Return $f95_la
+$f95_laok = CmpGt $f95_la 0
+$f95_li = RegionLoad i64x1 12 2
+$f95_liok = CmpEq $f95_li 1
+$f95_live = MaskAnd $f95_laok $f95_liok
+$f95_nolive = MaskNot $f95_live
+If $f95_nolive
+  $f95_qst = Call 78(S_227.off, S_227.len)
+  $f95_qok = CmpGt $f95_qst 0
+  If $f95_qok
+    _ = Call 79($f95_qst, 1, %conv_acc)
+    $f95_qr = Call 81($f95_qst)
+    _ = Call 82($f95_qst)
+    $f95_qrow = CmpEq $f95_qr SQLITE_ROW
+    If $f95_qrow
+      RegionStore i64x1 2 21 1
+    Else
+      $f95_ed1 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+      Return $f95_ed1
+    End
+  Else
+    $f95_ed2 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+    Return $f95_ed2
+  End
 End
 %stmt = Call 78(S_99.off, S_99.len)
 $f95_sok = CmpGt %stmt 0
@@ -2970,8 +3056,20 @@ _ = Call 36(S_94.off, S_94.len)
 _ = Call 39($f95_bid_off, %bid_l)
 _ = Call 36(S_21.off, S_21.len)
 _ = Call 33(34)
-_ = Call 35(S_28.off, S_28.len)
+$f95_oq = RegionLoad i64x1 2 21
+$f95_isoq = CmpEq $f95_oq 1
+If $f95_isoq
+  _ = Call 35(S_228.off, S_228.len)
+Else
+  _ = Call 35(S_28.off, S_28.len)
+End
 _ = Call 33(34)
+If $f95_isoq
+  _ = Call 36(S_229.off, S_229.len)
+  _ = Call 33(34)
+  _ = Call 35(S_228.off, S_228.len)
+  _ = Call 33(34)
+End
 _ = Call 36(S_98.off, S_98.len)
 _ = Call 33(91)
 %i = 0
@@ -3014,12 +3112,24 @@ Block
   End
 End
 _ = Call 33(93)
-$f95_st2 = Call 78(S_100.off, S_100.len)
-$f95_ok2 = CmpGt $f95_st2 0
-If $f95_ok2
-  _ = Call 80($f95_st2, 1, $f95_bid_off, %bid_l)
-  _ = Call 81($f95_st2)
-  _ = Call 82($f95_st2)
+$f95_oq2 = RegionLoad i64x1 2 21
+$f95_isoq2 = CmpEq $f95_oq2 1
+If $f95_isoq2
+  $f95_st2 = Call 78(S_231.off, S_231.len)
+  $f95_ok2 = CmpGt $f95_st2 0
+  If $f95_ok2
+    _ = Call 80($f95_st2, 1, $f95_bid_off, %bid_l)
+    _ = Call 81($f95_st2)
+    _ = Call 82($f95_st2)
+  End
+Else
+  $f95_st2b = Call 78(S_100.off, S_100.len)
+  $f95_ok2b = CmpGt $f95_st2b 0
+  If $f95_ok2b
+    _ = Call 80($f95_st2b, 1, $f95_bid_off, %bid_l)
+    _ = Call 81($f95_st2b)
+    _ = Call 82($f95_st2b)
+  End
 End
 $f95_ol = Call 43()
 End $f95_ol
@@ -4521,6 +4631,7 @@ If $f106_uninit
 End
 RegionStore i64x1 2 0 0
 RegionStore i64x1 2 1 0
+RegionStore i64x1 2 21 0
 RegionStore i64x1 2 3 %out_off
 $f106_db = Call zdb::get_handle()
 $f106_db0 = CmpEq $f106_db 0
