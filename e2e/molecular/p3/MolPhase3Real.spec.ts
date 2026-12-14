@@ -312,6 +312,7 @@ function buildOrLocateBinaries(outBinDir: string): Phase3Binaries {
     mcp: resolveOne("rustsale-mcp", "scripts/v4/build-rul-mcp.sh", null),
     cli: resolveOne("rustsale-cli", "scripts/v4/build-rul-cli.sh", null),
     fbPoller: resolveOne("rustsale-fb-poller", "scripts/v4/build-rul-fb-poller.sh", null),
+    campaignScheduler: resolveOne("rustsale-campaign-scheduler", "scripts/v4/build-rul-campaign-scheduler.sh", null),
     cloak: resolveOne("cloak-runtime", null, "/opt/rustsale-v4/cloak-runtime"),
   };
 }
@@ -1314,6 +1315,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
         "rustsale-mcp",
         "rustsale-cli",
         "rustsale-fb-poller",
+        "rustsale-campaign-scheduler",
         "rustsale-rul-worker",
         "rustsale-engine",
         "cloak-runtime",
@@ -1325,7 +1327,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
     });
 
     test.skipIf(
-      !RUN_PODMAN || !BINS.daemon || !BINS.mcp || !BINS.cli || !BINS.fbPoller || !BINS.worker || !BINS.engine || !BINS.cloak,
+      !RUN_PODMAN || !BINS.daemon || !BINS.mcp || !BINS.cli || !BINS.fbPoller || !BINS.campaignScheduler || !BINS.worker || !BINS.engine || !BINS.cloak,
     )(
       "P3-E2: rootless Podman build & boot smoke (`--userns=keep-id`, /healthz, 0600 token & 0700 /data)",
       async () => {
@@ -1339,6 +1341,7 @@ describe("RS-V4 Phase 3 (#343/#348) · Real-Binary Molecular E2E Gate", () => {
           ["rustsale-mcp", BINS.mcp!],
           ["rustsale-cli", BINS.cli!],
           ["rustsale-fb-poller", BINS.fbPoller!],
+          ["rustsale-campaign-scheduler", BINS.campaignScheduler!],
           ["rustsale-rul-worker", BINS.worker!],
           ["rustsale-engine", BINS.engine!],
           ["cloak-runtime", BINS.cloak!],

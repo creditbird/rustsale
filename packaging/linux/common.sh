@@ -100,6 +100,11 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rustsale-fb-poller"
     ln -s "$INSTALL_DIR/rustsale-fb-poller" "$root/usr/bin/rustsale-fb-poller"
   fi
+  # RS-V4 #355: pure-Rul Unified Multi-Step Campaign Scheduler (0 GTK4/X11, invoked by desktop Shell and CLI/headless).
+  if [[ -f "$src/rustsale-campaign-scheduler" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-campaign-scheduler"
+    ln -s "$INSTALL_DIR/rustsale-campaign-scheduler" "$root/usr/bin/rustsale-campaign-scheduler"
+  fi
   install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -265,7 +270,8 @@ stage_p3_rul_binaries() {
     "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
     "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
     "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
-    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller"; do
+    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
+    "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then

@@ -1,32 +1,33 @@
 # RustSale v4 Headless Server Container (RS-V4 #348)
 
-Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**), gom đủ bộ 6 binary headless của RustSale v4 Phase 3 trong `/opt/rustsale-v4/`:
+Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**), gom đủ bộ 8 binary headless của RustSale v4 Phase 3 trong `/opt/rustsale-v4/`:
 
 | Đường dẫn trong container | Vai trò | Symlink `/usr/bin` |
 |---|---|---|
-| `/opt/rustsale-v4/rustsale-daemon` | HTTP control plane (`127.0.0.1:8787`, `/healthz`, `/v1/rpc`, `/mcp`, rate limit, `audit.jsonl`) | `/usr/bin/rustsale-daemon` |
+| `/opt/rustsale-v4/rustsale-daemon` | HTTP control plane (`127.0.0.1:8787`, `/healthz`, `/v1/rpc`, `/mcp`, rate limit, `audit.jsonl`, lịch chiến dịch nền 5s + `daemon.runCampaignTick`) | `/usr/bin/rustsale-daemon` |
 | `/opt/rustsale-v4/rustsale-mcp` | MCP server 10 công cụ thuần Rul (stdio + Streamable HTTP) | `/usr/bin/rustsale-mcp` |
 | `/opt/rustsale-v4/rustsale-cli` | CLI JSON-first 15 nhóm lệnh + QR ASCII thuần Rul | `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
 | `/opt/rustsale-v4/rustsale-fb-poller` | Facebook Comment Automation poller thuần Rul (`--once` / `--loop`, AES-256-GCM + TLS) | `/usr/bin/rustsale-fb-poller` |
+| `/opt/rustsale-v4/rustsale-campaign-scheduler` | Unified Multi-Step Campaign Scheduler thuần Rul (`--claim` / `--complete`, SQLite WAL) | `/usr/bin/rustsale-campaign-scheduler` |
 | `/opt/rustsale-v4/rustsale-rul-worker` | SQLite/CRM worker thuần Rul (`libsqlite3.so.0`) | `/usr/bin/rustsale-rul-worker` |
 | `/opt/rustsale-v4/rustsale-engine` | Engine sidecar mạng/đồng bộ (`libssl.so.3` trên Debian 13) | *(gọi theo đường dẫn tuyệt đối)* |
 | `/opt/rustsale-v4/cloak-runtime` | Trình điều khiển Google Maps headless dùng `/usr/bin/chromium` | *(gọi theo đường dẫn tuyệt đối)* |
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, gói `chromium` Debian thuần không cần Snap). Vì vậy `rustsale-engine` đưa vào build context phải được biên dịch trên Debian 13 (hoặc tách từ gói `rustsale-v4_0.1.0-5_amd64.deb` build cho `debian:13`). Các binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-rul-worker`) và `cloak-runtime` tương thích trực tiếp với Debian 13.
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, gói `chromium` Debian thuần không cần Snap). Vì vậy `rustsale-engine` đưa vào build context phải được biên dịch trên Debian 13 (hoặc tách từ gói `rustsale-v4_0.1.0-6_amd64.deb` build cho `debian:13`). Các binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-rul-worker`) và `cloak-runtime` tương thích trực tiếp với Debian 13.
 
 ```bash
-# Ví dụ gom 6 binary vào một thư mục tạm ngoài repo:
+# Ví dụ gom 8 binary vào một thư mục tạm ngoài repo:
 STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 # Copy hoặc giải nén từ gói debian-13 .deb (/opt/rustsale-v4/*) vào $STAGE:
 #   rustsale-daemon, rustsale-mcp, rustsale-cli, rustsale-fb-poller,
-#   rustsale-rul-worker, rustsale-engine, cloak-runtime
+#   rustsale-campaign-scheduler, rustsale-rul-worker, rustsale-engine, cloak-runtime
 
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-5 \
+  -t localhost/rustsale-headless:0.1.0-6 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -34,7 +35,7 @@ rm -rf "$STAGE"
 
 Trong lúc build, `Containerfile.headless` tự chạy 2 cổng kiểm cứng (fail ngay nếu vi phạm):
 1. `dpkg-query` & `dpkg -l`: khẳng định **0 gói** `libgtk-4*`, `webkitgtk*`, `xserver-xorg*`, `xvfb`, `xwayland`, `weston`...
-2. `ELF` + `ldd`: khẳng định đủ 6 binary hợp lệ, không thiếu shared library (`not found`) và không link `libgtk-4`/`libwebkit`/`libX11`.
+2. `ELF` + `ldd`: khẳng định đủ 8 binary hợp lệ, không thiếu shared library (`not found`) và không link `libgtk-4`/`libwebkit`/`libX11`.
 
 ## 2. Chạy thử thủ công (Podman rootless)
 
@@ -51,7 +52,7 @@ podman run -d --name rustsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rustsale-headless:0.1.0-5
+  localhost/rustsale-headless:0.1.0-6
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -61,7 +62,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-5 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-6 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 

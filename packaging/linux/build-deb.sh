@@ -33,7 +33,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-daemon" \
     "$SRC/rustsale-mcp" \
     "$SRC/rustsale-cli" \
-    "$SRC/rustsale-fb-poller")"
+    "$SRC/rustsale-fb-poller" \
+    "$SRC/rustsale-campaign-scheduler")"
   # The Rul AOT worker has no section headers, so dpkg-shlibdeps skips it silently: declare libsqlite3 by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
 else
@@ -53,6 +54,7 @@ Section: web
 Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
+Recommends: libsecret-tools
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Description: RustSale v4, sales CRM for customer conversations and outreach

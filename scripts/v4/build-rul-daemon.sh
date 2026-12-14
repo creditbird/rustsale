@@ -30,7 +30,8 @@ target_args=()
 
 mkdir -p "$out"
 
-# Verify each pure-Rul daemon module independently first.
+# Verify each pure-Rul daemon module (plus shared campaign_sched.rls) independently first.
+"$rul_bin" check --module "$root/rul-core/campaigns/campaign_sched.rls" >&2
 for m in \
   daemon_sha256.rls \
   daemon_media.rls \
@@ -42,10 +43,11 @@ do
   "$rul_bin" check --module "$root/rul-core/daemon/$m" >&2
 done
 
-# Link stdlib + daemon modules and compile to a standalone native binary.
+# Link stdlib + campaign scheduler core + daemon modules and compile to a standalone native binary.
 "$rul_bin" link \
   "$stdlib/io.rls" \
   "$stdlib/json_tape.rls" \
+  "$root/rul-core/campaigns/campaign_sched.rls" \
   "$root/rul-core/daemon/daemon_sha256.rls" \
   "$root/rul-core/daemon/daemon_media.rls" \
   "$root/rul-core/daemon/daemon_auth.rls" \
