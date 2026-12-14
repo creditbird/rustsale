@@ -574,7 +574,7 @@ export function CampaignCenterScreen() {
       <Modal open={pickFor() !== null} title="Chọn mẫu tin nhắn" onClose={() => pickFor.set(null)}
         class="m-auto h-[560px] max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
-          <Input testID="cc-tpl-search" value={tplQuery()} placeholder="Tìm theo tên, nội dung, thẻ" onValue={(v) => tplQuery.set(v)} />
+          <Input testID="cc-tpl-search" variant="search" value={tplQuery()} placeholder="Tìm theo tên, nội dung, thẻ" onValue={(v) => tplQuery.set(v)} />
           <View class="flex-row flex-wrap gap-1">
             <Each of={TEMPLATE_CHANNELS} key={(c) => c.id}>
               {(c) => (
@@ -755,7 +755,7 @@ export function CampaignCenterScreen() {
       <Modal open={enrolFor() !== null} title={`Ghi danh vào: ${enrolFor()?.name ?? ""}`}
         onClose={() => enrolFor.set(null)} class="m-auto h-[560px] max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
-          <Input testID="cc-enrol-search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
+          <Input testID="cc-enrol-search" variant="search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
             onValue={(v) => { search.set(v); void loadLeads(); }} />
           <View class="flex-row flex-wrap gap-1">
             <Chip testID="cc-enrol-cat-all" label="Tất cả" selected={categoryId() === null} onPress={() => { categoryId.set(null); void loadLeads(); }} />

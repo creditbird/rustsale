@@ -57,6 +57,8 @@ import userPlus from "./icons/user-plus.svg";
 import users from "./icons/users.svg";
 import x from "./icons/x.svg";
 import zap from "./icons/zap.svg";
+import zoomIn from "./icons/zoom-in.svg";
+import zoomOut from "./icons/zoom-out.svg";
 
 const ICONS = {
   "arrow-up": arrowUp,
@@ -117,6 +119,8 @@ const ICONS = {
   "users": users,
   "x": x,
   "zap": zap,
+  "zoom-in": zoomIn,
+  "zoom-out": zoomOut,
 } as const;
 
 export type IconName = keyof typeof ICONS;

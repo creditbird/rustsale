@@ -184,7 +184,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
 
         <If when={tab() === "province" && !props.multi}>
           <View class="gap-2">
-            <Input testID="province-search" value={provinceQuery()} onValue={(v) => provinceQuery.set(v)} placeholder="Tìm tỉnh/thành (vd: hồ chí minh)" />
+            <Input testID="province-search" variant="search" value={provinceQuery()} onValue={(v) => provinceQuery.set(v)} placeholder="Tìm tỉnh/thành (vd: hồ chí minh)" />
             <View class="h-[300px]">
               <List testID="province-list" each={provinceNames()} keyExtractor={(n) => n} estimatedItemSize={40} class="flex-1">
                 {(n) => (
@@ -201,7 +201,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
           <View class="gap-2">
             <If when={country() === null}>
               <View class="gap-2">
-                <Input testID="country-search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
+                <Input testID="country-search" variant="search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
                 <Each of={visibleCountries()} key={(c) => c.code}>
                   {(c) => (
                     <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class={`border border-edge px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
@@ -236,7 +236,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
 
                   <If when={status()?.state === "ready"}>
                     <View class="gap-2">
-                      <Input testID="area-search" value={areaQuery()} onValue={(v) => { areaQuery.set(v); void readAreas(); }} placeholder="Tìm khu vực theo tên" />
+                      <Input testID="area-search" variant="search" value={areaQuery()} onValue={(v) => { areaQuery.set(v); void readAreas(); }} placeholder="Tìm khu vực theo tên" />
                       <If when={trail().length > 0 && areaQuery().trim() === ""}>
                         <View class="flex-row items-center gap-2">
                           <IconButton testID="area-up" icon="chevron-left" label="Lên cấp trên" onPress={up} />

@@ -43,7 +43,8 @@ cp -a . %{buildroot}/
 
 %changelog
 * Tue Dec 15 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-7
-- Bundle pure-Rul rustsale-zalo-worker (9th binary) and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
+- Bundle pure-Rul rustsale-zalo-worker (9th binary), wire Kết bạn Zalo, and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
+- Desktop UI/UX upgrades: drag-pan lightbox, selectable chat text, multi-platform link cards & pinned dropdown (RS-V4 #371), global search quick-clear X, UI-thread transitions & Markdown Template Studio (RS-V4 #372)
 
 * Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-6
 - Bundle pure-Rul rustsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rustsale-fb-poller (RS-V4 #356)

@@ -1,4 +1,4 @@
-import { effect, Image, keymap, Scroll, signal, Text, View } from "nsh";
+import { effect, Image, keymap, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as Base } from "nsh/base";
 import { FOCUS, Icon, IconButton, Modal, PRESS, Tooltip } from "../../ui";
 import { hhmm } from "../../stores/format";
@@ -15,14 +15,64 @@ export interface ImageGalleryModalProps {
   onEnsureMedia?: (attachmentId: number) => void;
 }
 
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 4;
-const ZOOM_STEP = 0.25;
-const BASE_WIDTH = 600;
-const BASE_HEIGHT = 400;
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 4;
+export const ZOOM_STEP = 0.25;
+export const BASE_WIDTH = 960;
+export const BASE_HEIGHT = 680;
+export const GALLERY_DRAG_THRESHOLD_PX = 4;
+export const GALLERY_THUMB_WIDTH = 52;
+export const GALLERY_THUMB_GAP = 8;
 
-function clampZoom(value: number): number {
+export function clampZoom(value: number): number {
   return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(value * 100) / 100));
+}
+
+/**
+ * Clamps a 2D pan offset `(x, y)` to the visible overflow bounds of the zoomed image within the stage.
+ * Always returns `{ x: 0, y: 0 }` when `zoom <= 1`.
+ */
+export function clampPanOffset(
+  x: number,
+  y: number,
+  zoom: number,
+  stageWidth: number,
+  stageHeight: number,
+  baseWidth = BASE_WIDTH,
+  baseHeight = BASE_HEIGHT,
+): { x: number; y: number } {
+  if (!Number.isFinite(zoom) || zoom <= 1) return { x: 0, y: 0 };
+  const safeBaseW = baseWidth > 0 ? baseWidth : BASE_WIDTH;
+  const safeBaseH = baseHeight > 0 ? baseHeight : BASE_HEIGHT;
+  const vpW = stageWidth > 0 ? Math.min(stageWidth, safeBaseW) : safeBaseW;
+  const vpH = stageHeight > 0 ? Math.min(stageHeight, safeBaseH) : safeBaseH;
+  const maxPanX = Math.max(0, Math.round((safeBaseW * zoom - vpW) / 2));
+  const maxPanY = Math.max(0, Math.round((safeBaseH * zoom - vpH) / 2));
+  const cx = Number.isFinite(x) ? Math.round(Math.max(-maxPanX, Math.min(maxPanX, x))) : 0;
+  const cy = Number.isFinite(y) ? Math.round(Math.max(-maxPanY, Math.min(maxPanY, y))) : 0;
+  return { x: cx, y: cy };
+}
+
+/**
+ * Computes the horizontal scroll offset needed to keep the active thumbnail centered in the thumbnail strip,
+ * clamped to `[0, maxScroll]` so overflowing albums (e.g. 23 photos) stay smoothly in view on ArrowLeft/ArrowRight.
+ */
+export function computeThumbScrollOffset(
+  activeIndex: number,
+  total: number,
+  viewportWidth: number,
+  thumbWidth = GALLERY_THUMB_WIDTH,
+  gap = GALLERY_THUMB_GAP,
+): number {
+  if (total <= 1 || viewportWidth <= 0 || thumbWidth <= 0) return 0;
+  const safeGap = Math.max(0, gap);
+  const stride = thumbWidth + safeGap;
+  const contentWidth = total * thumbWidth + Math.max(0, total - 1) * safeGap;
+  const maxScroll = Math.max(0, contentWidth - viewportWidth);
+  if (maxScroll === 0) return 0;
+  const idx = Math.max(0, Math.min(total - 1, Math.floor(activeIndex)));
+  const ideal = idx * stride - viewportWidth / 2 + thumbWidth / 2;
+  return Math.round(Math.max(0, Math.min(maxScroll, ideal)));
 }
 
 /**
@@ -44,15 +94,30 @@ export function galleryPreloadTargets(images: GalleryImageItem[], activeIndex: n
 }
 
 /**
- * Lightbox modal for browsing images across the open conversation.
- * Supports prev/next navigation, zoom (50%..400% + click toggle 100% <-> 200%),
- * keyboard shortcuts (ArrowLeft, ArrowRight, +/=, -, 0), on-demand media loading & neighbor preloading,
- * save-as, open-file and Esc/x close.
+ * Spacious OpenMausBot / RustSale v2 lightbox modal for browsing images across the open conversation.
+ * Supports prev/next navigation, magnifying glass zoom controls (50%..400%), mouse wheel zoom,
+ * 2D click-and-drag grab panning when zoomed in (> 100%) with click-vs-drag guard (>= 4px),
+ * auto-scrolling horizontal thumbnail strip, keyboard shortcuts (ArrowLeft, ArrowRight, +/=, -, 0),
+ * on-demand media loading & neighbor preloading, save-as, open-file and Esc/x close.
  */
 export function ImageGalleryModal(props: ImageGalleryModalProps) {
   const imageError = signal(false);
   const busyAction = signal<"save" | "open" | null>(null);
   const zoom = signal(1);
+  const panOffset = signal<{ x: number; y: number }>({ x: 0, y: 0 });
+  const isDragging = signal(false);
+  const stageSize = signal<{ width: number; height: number }>({ width: 0, height: 0 });
+  const thumbViewportW = signal(0);
+  const thumbScrollX = signal(0);
+
+  let thumbScrollRef: ScrollRef | null = null;
+  let pointerActive = false;
+  let startPageX = 0;
+  let startPageY = 0;
+  let startPanX = 0;
+  let startPanY = 0;
+  let maxDragDistance = 0;
+  let suppressNextClick = false;
 
   const safeIndex = () => stepMatchIndex(props.activeIndex(), 0, props.images().length);
   const current = (): GalleryImageItem | null => props.images()[safeIndex()] ?? null;
@@ -66,17 +131,48 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     return cur !== null && cur.src === "";
   };
 
+  const fitWidth = () => {
+    const w = stageSize().width;
+    return w > 0 ? Math.min(BASE_WIDTH, Math.floor(w)) : BASE_WIDTH;
+  };
+  const fitHeight = () => {
+    const h = stageSize().height;
+    return h > 0 ? Math.min(BASE_HEIGHT, Math.floor(h)) : BASE_HEIGHT;
+  };
+
+  const resetPan = () => {
+    pointerActive = false;
+    maxDragDistance = 0;
+    isDragging.set(false);
+    panOffset.set({ x: 0, y: 0 });
+  };
+
+  const applyZoom = (nextZoom: number) => {
+    const clamped = clampZoom(nextZoom);
+    zoom.set(clamped);
+    if (clamped <= 1) {
+      resetPan();
+    } else {
+      const curPan = panOffset();
+      panOffset.set(
+        clampPanOffset(curPan.x, curPan.y, clamped, stageSize().width, stageSize().height, fitWidth(), fitHeight()),
+      );
+    }
+  };
+
   let lastSlideKey: string | null = null;
   let wasOpen = false;
   const requestedAttachments = new Set<number>();
 
-  // Reset zoom & error on modal open or slide key change; ensure current + neighbor media.
+  // Reset zoom, pan & error on modal open or slide key change; ensure current + neighbor media.
   effect(() => {
     const open = props.open();
     if (!open) {
       wasOpen = false;
       lastSlideKey = null;
       requestedAttachments.clear();
+      suppressNextClick = false;
+      resetPan();
       return;
     }
     const list = props.images();
@@ -86,6 +182,8 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
 
     if (!wasOpen || slideKey !== lastSlideKey) {
       zoom.set(1);
+      suppressNextClick = false;
+      resetPan();
       imageError.set(false);
       wasOpen = true;
       lastSlideKey = slideKey;
@@ -104,6 +202,22 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     }
   });
 
+  // Auto-scroll overflowing horizontal thumbnail strip to keep active slide centered in view.
+  effect(() => {
+    if (!props.open()) return;
+    const count = total();
+    const idx = safeIndex();
+    const vpW = thumbViewportW();
+    if (count <= 1) {
+      thumbScrollX.set(0);
+      return;
+    }
+    const effectiveViewport = vpW > 0 ? vpW : 960;
+    const targetX = computeThumbScrollOffset(idx, count, effectiveViewport);
+    thumbScrollX.set(targetX);
+    thumbScrollRef?.scrollTo({ x: targetX, animated: true });
+  });
+
   const goPrev = () => {
     if (total() <= 1) return;
     props.onChangeIndex(stepMatchIndex(safeIndex(), -1, total()));
@@ -116,21 +230,84 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
 
   const zoomIn = () => {
     if (!isLoaded()) return;
-    zoom.set(clampZoom(zoom() + ZOOM_STEP));
+    applyZoom(zoom() + ZOOM_STEP);
   };
 
   const zoomOut = () => {
     if (!isLoaded()) return;
-    zoom.set(clampZoom(zoom() - ZOOM_STEP));
+    applyZoom(zoom() - ZOOM_STEP);
   };
 
   const zoomReset = () => {
-    zoom.set(1);
+    applyZoom(1);
   };
 
   const toggleZoom = () => {
     if (!isLoaded()) return;
-    zoom.set(zoom() > 1 ? 1 : 2);
+    applyZoom(zoom() > 1 ? 1 : 2);
+  };
+
+  const beginDrag = (pageX: number, pageY: number) => {
+    suppressNextClick = false;
+    maxDragDistance = 0;
+    if (zoom() <= 1 || !isLoaded()) {
+      pointerActive = false;
+      isDragging.set(false);
+      return;
+    }
+    pointerActive = true;
+    startPageX = pageX;
+    startPageY = pageY;
+    const cur = panOffset();
+    startPanX = cur.x;
+    startPanY = cur.y;
+  };
+
+  const updateDrag = (pageX: number, pageY: number) => {
+    if (zoom() <= 1 || !isLoaded()) return;
+    if (!pointerActive) {
+      beginDrag(pageX, pageY);
+      return;
+    }
+    const dx = pageX - startPageX;
+    const dy = pageY - startPageY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDragDistance) maxDragDistance = dist;
+    if (maxDragDistance >= GALLERY_DRAG_THRESHOLD_PX) {
+      suppressNextClick = true;
+      if (!isDragging()) isDragging.set(true);
+      panOffset.set(
+        clampPanOffset(
+          startPanX + dx,
+          startPanY + dy,
+          zoom(),
+          stageSize().width,
+          stageSize().height,
+          fitWidth(),
+          fitHeight(),
+        ),
+      );
+    }
+  };
+
+  const endDrag = () => {
+    pointerActive = false;
+    if (isDragging()) isDragging.set(false);
+  };
+
+  const handleImagePress = () => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    toggleZoom();
+  };
+
+  const handleWheel = (e: { delta: { x: number; y: number } }) => {
+    if (!isLoaded()) return;
+    if (!e.delta || e.delta.y === 0) return;
+    const step = e.delta.y < 0 ? ZOOM_STEP : -ZOOM_STEP;
+    applyZoom(zoom() + step);
   };
 
   // Keyboard shortcuts while lightbox is open: ArrowLeft, ArrowRight, +/=, -, 0.
@@ -182,17 +359,17 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       open={props.open()}
       title={current()?.fileName || "Xem ảnh"}
       onClose={props.onClose}
-      class="m-auto w-[780px] max-w-[92%] max-h-[90%] rounded-(--radius-dialog) border border-edge bg-menu p-4 shadow-lg"
+      class="m-auto w-[1220px] max-w-[95%] h-[88%] max-h-[92%] flex-col rounded-(--radius-dialog) border border-edge bg-menu p-4 shadow-lg"
     >
-      <View class="gap-3">
-        {/* Toolbar: counter + timestamp + zoom controls + save/open actions */}
-        <View class="flex-row items-center justify-between gap-3">
+      <View class="min-h-0 flex-1 flex-col gap-3">
+        {/* Toolbar: counter + timestamp + magnifying-glass zoom controls + save/open actions */}
+        <View class="shrink-0 flex-row items-center justify-between gap-3">
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
-            <Text testID="gallery-counter" class="text-xs font-semibold text-ink tabular-nums">
+            <Text testID="gallery-counter" class="select-none text-xs font-semibold text-ink tabular-nums">
               {total() > 0 ? `${safeIndex() + 1} / ${total()}` : "0 / 0"}
             </Text>
             <If when={(current()?.timestamp ?? "") !== ""}>
-              <Text class="text-xs text-ink-secondary tabular-nums">
+              <Text class="select-none text-xs text-ink-secondary tabular-nums">
                 {hhmm(current()?.timestamp ?? "")}
               </Text>
             </If>
@@ -204,33 +381,34 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           </View>
 
           <View class="shrink-0 flex-row items-center gap-1">
-            {/* Zoom controls: 50%..400% */}
+            {/* Zoom controls: Lucide zoom-out / maximize-2 reset / zoom-in (50%..400%) */}
             <View class="mr-1 flex-row items-center gap-0.5 rounded-[8px] border border-edge bg-inset px-1 py-0.5">
-              <Base
+              <IconButton
                 testID="gallery-zoom-out"
-                accessibilityLabel="Thu nhỏ"
-                tooltip={<Tooltip text="Thu nhỏ (-)" placement="top" delay={250} />}
+                icon="zoom-out"
+                iconSize={14}
+                label="Thu nhỏ"
+                tooltip="Thu nhỏ (-)"
+                class="h-6 w-6 rounded-[6px]"
                 disabled={!isLoaded() || zoom() <= ZOOM_MIN}
                 onPress={zoomOut}
-                class={`h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS} disabled:opacity-40`}
-              >
-                <Text class="text-[14px] font-semibold leading-none text-ink-secondary">−</Text>
-              </Base>
+              />
               <Base
                 testID="gallery-zoom-reset"
                 accessibilityLabel="Đặt lại thu phóng vừa khung"
                 tooltip={<Tooltip text="Vừa khung (0)" placement="top" delay={250} />}
                 disabled={!isLoaded()}
                 onPress={zoomReset}
-                class={`h-6 min-w-[60px] flex-row items-center justify-center gap-1 rounded-[6px] px-1.5 cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS} disabled:opacity-40`}
+                class={`h-6 min-w-[72px] flex-row items-center justify-center gap-1 rounded-[6px] px-1.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ${PRESS} ${FOCUS} disabled:opacity-40`}
               >
-                <Text testID="gallery-zoom-level" class="text-xs font-medium text-ink tabular-nums">
+                <Icon name="maximize-2" size={12} class="tint-ink-secondary" />
+                <Text testID="gallery-zoom-level" class="select-none text-xs font-medium text-ink tabular-nums">
                   {zoom() === 1 ? "100% · Vừa khung" : zoomPercentLabel()}
                 </Text>
               </Base>
               <IconButton
                 testID="gallery-zoom-in"
-                icon="plus"
+                icon="zoom-in"
                 iconSize={14}
                 label="Phóng to"
                 tooltip="Phóng to (+)"
@@ -259,8 +437,8 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           </View>
         </View>
 
-        {/* Stage with left/right navigation and zoomable Scroll */}
-        <View class="h-[440px] flex-row items-center justify-between gap-2 rounded-[12px] border border-edge bg-inset px-2 py-3">
+        {/* Stage with left/right navigation, mouse-wheel zoom and 2D click-and-drag grab panning */}
+        <View class="min-h-0 flex-1 flex-row items-center justify-between gap-2 rounded-[12px] border border-edge bg-inset px-2 py-3">
           <IconButton
             testID="gallery-prev-btn"
             icon="chevron-left"
@@ -271,23 +449,47 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             onPress={goPrev}
           />
 
-          <View class="h-full min-w-0 flex-1 items-center justify-center">
+          <View
+            testID="gallery-pan-stage"
+            accessibilityLabel="Vùng xem ảnh có thể kéo"
+            accessibilityValue={{ text: `${panOffset().x},${panOffset().y}` }}
+            onLayout={({ bounds }) => {
+              if (bounds.size.width > 0 && bounds.size.height > 0) {
+                stageSize.set({ width: bounds.size.width, height: bounds.size.height });
+              }
+            }}
+            onWheel={handleWheel}
+            onPressDown={(e) => beginDrag(e.pagePosition.x, e.pagePosition.y)}
+            onMouseMove={(e) => {
+              if (e.pressedButton === "left") {
+                updateDrag(e.pagePosition.x, e.pagePosition.y);
+              } else if (pointerActive) {
+                endDrag();
+              }
+            }}
+            onMouseUp={endDrag}
+            onPressUp={endDrag}
+            onMouseLeave={endDrag}
+            onTouchStart={(e) => beginDrag(e.pageX, e.pageY)}
+            onTouchMove={(e) => updateDrag(e.pageX, e.pageY)}
+            onTouchEnd={endDrag}
+            onTouchCancel={endDrag}
+            class={`relative h-full min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[8px] ${
+              zoom() > 1 ? (isDragging() ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
+            }`}
+          >
             <If when={isLoading()}>
               <View testID="gallery-image-loading" class="items-center gap-2 py-8">
                 <Icon name="image" size={28} class="tint-ink-tertiary" />
-                <Text class="text-[13px] text-ink-secondary">Đang tải ảnh…</Text>
+                <Text class="select-none text-[13px] text-ink-secondary">Đang tải ảnh…</Text>
               </View>
             </If>
 
             <If when={isLoaded() && !imageError()}>
-              <Scroll
-                testID="gallery-zoom-scroll"
-                minimumZoomScale={ZOOM_MIN}
-                maximumZoomScale={ZOOM_MAX}
-                zoomScale={zoom()}
-                centerContent
-                class="h-full w-full"
-                contentClass="grow items-center justify-center"
+              <View
+                testID="gallery-pan-transform"
+                style={{ translate: [panOffset().x, panOffset().y] }}
+                class="items-center justify-center"
               >
                 <Each
                   of={current() && current()!.src !== "" ? [current()!] : []}
@@ -298,24 +500,28 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                       testID="gallery-active-image"
                       src={img().src}
                       accessibilityLabel={img().fileName || "Ảnh đang xem"}
-                      onPress={toggleZoom}
+                      onPressDown={(e) => beginDrag(e.pagePosition.x, e.pagePosition.y)}
+                      onPressUp={endDrag}
+                      onPress={handleImagePress}
                       style={{
-                        width: Math.round(BASE_WIDTH * zoom()),
-                        height: Math.round(BASE_HEIGHT * zoom()),
+                        width: Math.round(fitWidth() * zoom()),
+                        height: Math.round(fitHeight() * zoom()),
                         objectFit: "contain",
                       }}
-                      class="rounded-[8px] cursor-pointer"
+                      class={`rounded-[8px] ${
+                        zoom() > 1 ? (isDragging() ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
+                      }`}
                       onError={() => imageError.set(true)}
                     />
                   )}
                 </Each>
-              </Scroll>
+              </View>
             </If>
 
             <If when={current() === null || (isLoaded() && imageError())}>
               <View testID="gallery-image-error" class="items-center gap-2 py-8">
                 <Icon name="image" size={28} class="tint-ink-tertiary" />
-                <Text class="text-[13px] text-ink-secondary">Không thể hiển thị ảnh này.</Text>
+                <Text class="select-none text-[13px] text-ink-secondary">Không thể hiển thị ảnh này.</Text>
               </View>
             </If>
           </View>
@@ -331,9 +537,21 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           />
         </View>
 
-        {/* Thumbnail strip when multiple images exist */}
+        {/* Auto-scrolling horizontal thumbnail strip when multiple images exist */}
         <If when={total() > 1}>
-          <Scroll horizontal class="max-h-[64px]">
+          <Scroll
+            ref={(r) => {
+              thumbScrollRef = r;
+            }}
+            testID="gallery-thumb-scroll"
+            accessibilityLabel="Danh sách ảnh thu nhỏ"
+            accessibilityValue={{ text: String(thumbScrollX()) }}
+            horizontal
+            onLayout={({ bounds }) => {
+              if (bounds.size.width > 0) thumbViewportW.set(bounds.size.width);
+            }}
+            class="max-h-[68px] shrink-0"
+          >
             <View class="flex-row items-center gap-2 py-1">
               <Each of={props.images()} key={(img) => `${img.key}:${img.src}`}>
                 {(img, idx) => (
@@ -341,7 +559,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                     testID={`gallery-thumb-${idx()}`}
                     accessibilityLabel={img().fileName || `Ảnh ${idx() + 1}`}
                     onPress={() => props.onChangeIndex(idx())}
-                    class={`overflow-hidden rounded-[8px] border-2 cursor-pointer disabled:cursor-default ${FOCUS} ${safeIndex() === idx() ? "border-accent" : "border-transparent opacity-70 hover:opacity-100"}`}
+                    class={`shrink-0 overflow-hidden rounded-[8px] border-2 cursor-pointer disabled:cursor-default transition-opacity duration-150 ${FOCUS} ${safeIndex() === idx() ? "border-accent opacity-100" : "border-transparent opacity-70 hover:opacity-100"}`}
                   >
                     <If when={img().src !== ""}>
                       <Image

@@ -1209,6 +1209,7 @@ export function FacebookHubScreen() {
                       <View class="min-w-[220px] flex-1">
                         <Input
                           testID="fb-logs-search"
+                          variant="search"
                           value={logQuery()}
                           onValue={(v) => logQuery.set(v)}
                           placeholder="Tìm theo người gửi, nội dung, mã bình luận…"
