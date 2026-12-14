@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # RS-V4 #344 / Epic #343 (owner mandate 2026-12-14): no new Rust.
-# Fails when the diff against the base branch
-#   (1) adds a .rs file,
-#   (2) modifies rul-core/conversations/src/*.rs (the gen-*.rs codegen), or
-#   (3) adds a dependency line to a [dependencies]/[dev-dependencies]/[build-dependencies]/
-#       [workspace.dependencies]/[target.*.dependencies] table of any Cargo.toml.
+# Fails when the diff against the base branch:
+#   (1) adds, copies, or renames into any new .rs path anywhere in the repo (--no-renames --diff-filter=AC),
+#   (2) modifies rul-core/conversations/src/*.rs (the gen-*.rs codegen),
+#   (3) creates any new Cargo.toml, or
+#   (4) adds/swaps a dependency in any Cargo.toml table (dependencies, dev-dependencies, build-dependencies,
+#       workspace.dependencies, target.<cfg>.{dependencies,dev-dependencies,build-dependencies}), parsed with
+#       Python 3.11+ stdlib `tomllib.loads()` so inline comments, dotted keys, and multiline tables cannot bypass.
+#       Moving an existing dependency unchanged from `dependencies` to `dev-dependencies` in the same file is allowed.
 # Deleting or shrinking existing Rust stays allowed.
 # Usage: scripts/v4/check-zero-new-rust.sh [base-ref]   (default: origin/$GITHUB_BASE_REF, else origin/v4/main)
 set -euo pipefail
@@ -18,17 +21,18 @@ git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
 mb="$(git merge-base "$base" HEAD)"
 fail=0
 
-added_rs="$(git diff --name-only --diff-filter=A "$mb" HEAD -- '*.rs')"
+# (1) Forbid any new .rs path, including paths created by `git mv` or copy (--no-renames disables rename folding).
+added_rs="$(git diff --no-renames --name-only --diff-filter=AC "$mb" HEAD -- '*.rs')"
 if [ -n "$added_rs" ]; then
-  echo "::error::new .rs files are forbidden (Epic #343, Rul only):"
+  echo "::error::new or moved .rs files are forbidden (Epic #343, Rul only):"
   echo "$added_rs" | sed 's/^/  + /'
   fail=1
 fi
 
-codegen="$(git diff --name-only "$mb" HEAD -- 'rul-core/conversations/src/*.rs' | while read -r f; do
+# (2) Forbid edits to rul-core/conversations/src/*.rs codegen (pure deletion stays allowed).
+codegen="$(git diff --no-renames --name-only "$mb" HEAD -- 'rul-core/conversations/src/*.rs' | while IFS= read -r f; do
   [ -z "$f" ] && continue
-  # a pure deletion is allowed; any file still present that changed is not
-  if [ -e "$f" ]; then echo "$f"; fi
+  if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "$f"; fi
 done)"
 if [ -n "$codegen" ]; then
   echo "::error::rul-core/conversations/src/*.rs (codegen) must not be extended or edited:"
@@ -36,56 +40,126 @@ if [ -n "$codegen" ]; then
   fail=1
 fi
 
+# (3) Forbid newly created (or moved-in) Cargo.toml files anywhere in the repo.
+added_tomls="$(git diff --no-renames --name-only --diff-filter=AC "$mb" HEAD -- 'Cargo.toml' '**/Cargo.toml')"
+if [ -n "$added_tomls" ]; then
+  echo "::error::new Cargo.toml files are forbidden (Epic #343, Rul only):"
+  echo "$added_tomls" | sed 's/^/  + /'
+  fail=1
+fi
+
+# (4) Parse modified Cargo.toml files at $mb and HEAD with Python stdlib `tomllib.loads()`.
 while IFS= read -r toml; do
   [ -z "$toml" ] && continue
-  [ -e "$toml" ] || continue
-  # A line that is only moved between tables (removed and added with the same text) is not a new dependency.
-  new_deps="$(git diff -U0 "$mb" HEAD -- "$toml" | python3 -I -c '
-import re, sys
-path = sys.argv[1]
-added, removed = [], set()
-for raw in sys.stdin:
-    line = raw.rstrip("\n")
-    if line.startswith(("+++", "---", "@@")):
-        continue
-    if line.startswith("+"):
-        added.append(line[1:])
-    elif line.startswith("-"):
-        removed.add(line[1:].strip())
-tables, table = {}, None
-with open(path, encoding="utf-8") as fh:
-    for raw in fh:
-        text = raw.rstrip("\n")
-        m = re.match(r"^\[(.+?)\]\s*$", text.strip())
-        if m:
-            table = m.group(1)
+  git cat-file -e "HEAD:$toml" 2>/dev/null || continue
+  new_deps="$(python3 -I - "$mb" "$toml" <<'PY'
+import subprocess
+import sys
+import tomllib
+
+mb, path = sys.argv[1], sys.argv[2]
+
+def git_show(rev: str, file_path: str) -> str:
+    res = subprocess.run(
+        ["git", "show", f"{rev}:{file_path}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return res.stdout
+
+def collect_dep_tables(doc: dict) -> dict[str, dict]:
+    tables: dict[str, dict] = {}
+    def add(name: str, val) -> None:
+        if isinstance(val, dict):
+            tables[name] = dict(val)
+
+    add("dependencies", doc.get("dependencies"))
+    add("dev-dependencies", doc.get("dev-dependencies"))
+    add("dev_dependencies", doc.get("dev_dependencies"))
+    add("build-dependencies", doc.get("build-dependencies"))
+    add("build_dependencies", doc.get("build_dependencies"))
+
+    ws = doc.get("workspace")
+    if isinstance(ws, dict):
+        add("workspace.dependencies", ws.get("dependencies"))
+
+    targets = doc.get("target")
+    if isinstance(targets, dict):
+        for cfg, cfg_tbl in targets.items():
+            if not isinstance(cfg_tbl, dict):
+                continue
+            add(f"target.{cfg}.dependencies", cfg_tbl.get("dependencies"))
+            add(f"target.{cfg}.dev-dependencies", cfg_tbl.get("dev-dependencies"))
+            add(f"target.{cfg}.dev_dependencies", cfg_tbl.get("dev_dependencies"))
+            add(f"target.{cfg}.build-dependencies", cfg_tbl.get("build-dependencies"))
+            add(f"target.{cfg}.build_dependencies", cfg_tbl.get("build_dependencies"))
+    return tables
+
+def dep_package_name(key: str, val) -> str:
+    if isinstance(val, dict) and isinstance(val.get("package"), str):
+        return val["package"]
+    return key
+
+try:
+    base_doc = tomllib.loads(git_show(mb, path))
+except Exception as exc:
+    print(f"failed to parse base {mb}:{path}: {exc}")
+    sys.exit(0)
+
+try:
+    head_doc = tomllib.loads(git_show("HEAD", path))
+except Exception as exc:
+    print(f"invalid TOML in HEAD:{path}: {exc}")
+    sys.exit(0)
+
+base_tables = collect_dep_tables(base_doc)
+head_tables = collect_dep_tables(head_doc)
+
+violations: list[str] = []
+
+for section, head_deps in sorted(head_tables.items()):
+    base_deps = base_tables.get(section, {})
+    is_root_dev = section in ("dev-dependencies", "dev_dependencies")
+    is_target_dev = section.startswith("target.") and (
+        section.endswith(".dev-dependencies") or section.endswith(".dev_dependencies")
+    )
+    if is_root_dev:
+        # Allow unchanged move from root `dependencies` to root `dev-dependencies`.
+        movable_from = base_tables.get("dependencies", {})
+    elif is_target_dev:
+        cfg_prefix = section.rsplit(".", 1)[0]
+        movable_from = base_tables.get(f"{cfg_prefix}.dependencies", {})
+    else:
+        movable_from = None
+
+    for dep_name, head_val in sorted(head_deps.items()):
+        if dep_name in base_deps:
+            base_val = base_deps[dep_name]
+            if dep_package_name(dep_name, head_val) != dep_package_name(dep_name, base_val):
+                violations.append(
+                    f"{section}.{dep_name}: crate package changed ({dep_package_name(dep_name, base_val)!r} -> {dep_package_name(dep_name, head_val)!r})"
+                )
             continue
-        tables.setdefault(text, []).append(table)
-dep_table = re.compile(r"(^|\.)((dev|build)-)?dependencies(\.|$)")
-for line in added:
-    s = line.strip()
-    if not s or s.startswith("#") or s in removed:
-        continue
-    if s.startswith("["):
-        if re.match(r"^\[.*dependencies\.[^\]]+\]$", s):
-            print(s)
-        continue
-    if not re.match(r"^[A-Za-z0-9_.\"-]+\s*=", s):
-        continue
-    for t in tables.get(line, []):
-        if t and dep_table.search(t):
-            print(f"{t}: {s}")
-            break
-' "$toml")"
+        if movable_from is not None and dep_name in movable_from and head_val == movable_from[dep_name]:
+            # Exact-value relocation from dependencies -> dev-dependencies in the same file is permitted.
+            continue
+        violations.append(f"{section}.{dep_name} = {head_val!r}")
+
+for v in violations:
+    print(v)
+PY
+)"
   if [ -n "$new_deps" ]; then
-    echo "::error::$toml: new dependency lines are forbidden (ask the owner first):"
+    echo "::error::$toml: new or swapped Cargo dependencies are forbidden (ask the owner first):"
     echo "$new_deps" | sed 's/^/  + /'
     fail=1
   fi
-done < <(git diff --name-only --diff-filter=AM "$mb" HEAD -- 'Cargo.toml' '**/Cargo.toml')
+done < <(git diff --no-renames --name-only --diff-filter=M "$mb" HEAD -- 'Cargo.toml' '**/Cargo.toml')
 
 if [ "$fail" -ne 0 ]; then
   echo "check-zero-new-rust: FAILED (base $mb)"
   exit 1
 fi
-echo "check-zero-new-rust: ok (no new .rs, no codegen edits, no new Cargo dependency vs $(git rev-parse --short "$mb"))"
+echo "check-zero-new-rust: ok (no new/moved .rs, no codegen edits, no new Cargo dependency vs $(git rev-parse --short "$mb"))"

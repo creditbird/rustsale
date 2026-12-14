@@ -22,12 +22,17 @@ on:
   pull_request:
     branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
       - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
       - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
       - '.github/actions/rust-pinned/**'
@@ -36,12 +41,17 @@ on:
   push:
     branches: ['v4/main']
     paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
       - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
       - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
       - '.github/actions/rust-pinned/**'
