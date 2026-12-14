@@ -7,16 +7,14 @@ Local API (`GET /healthz`, `POST /v1/rpc` + Bearer) theo hợp đồng Phase 3.
 
 ```sh
 scripts/v4/build-rul-cli.sh [OUT_DIR]     # mặc định ~/.cache/rustsale-v4/cli -> in ra đường dẫn rustsale-cli
-scripts/v4/rulgen/regen-cli.sh            # (chỉ khi sửa *.rsl) sinh lại *.rls
-scripts/v4/rulgen/regen-cli.sh --check    # exit 1 nếu .rls cũ so với .rsl
 bun test rul-core/cli/rustsale_cli.test.ts
 ```
 
 Cần `rul` (`RUL_BIN`, mặc định `~/.cargo/bin/rul`). `RUL_TARGET=aarch64-macos|x86_64-windows|…` để build chéo.
 Cấm OUT_DIR nằm trong repo. Thứ tự link: `cli_http, sha256_hex, qr_ascii, cli_token, cli_commands, cli_help, cli_main`.
 
-Các `.rls` là file commit sẵn. `cli_http/sha256_hex/qr_ascii/cli_token/cli_main` sinh từ `.rsl` bằng
-`scripts/v4/rulgen/rsl.ts` (bộ sinh viết bằng TypeScript, chạy bằng bun). `cli_commands.rls`, `cli_help.rls` viết tay (Lữ Bố).
+Toàn bộ nguồn là `.rls` thuần, viết/sửa tay, biên dịch thẳng bằng `rul` (không có bộ sinh mã nào trong repo). Script build chạy
+`rul check --module` cho từng `.rls` trước khi `rul link`.
 
 ## Giao diện
 
@@ -31,7 +29,7 @@ Cờ/biến môi trường chung:
 | `--data-dir` | `RUSTSALE_DATA_DIR` | (bắt buộc cho `token`/token mặc định) |
 | `--token-file` | `RUSTSALE_TOKEN_FILE`, rồi `RUSTSALE_LOCAL_API_TOKEN`, rồi `<data-dir>/cli.token` | — |
 
-`--json` chấp nhận (mặc định đã là JSON); `--pretty`/`--raw` được chấp nhận nhưng **chưa có tác dụng** (no-op).
+`--json` chấp nhận (mặc định đã là JSON). Không có `--pretty`/`--raw`.
 Giới hạn: chỉ `http://`, host là IPv4 literal hoặc `localhost` (daemon bind loopback); `https://` trả lỗi.
 
 ### serve
@@ -80,8 +78,8 @@ Nơi nhập `cli_http::{rpc,flag,req_str,emit,resp_len}` phải khai đúng bộ
 ## Gotcha khi viết Rul (đã gặp khi làm #347)
 
 - Mã thoát tiến trình chỉ do `sys_exit(code)`; giá trị `main` trả về bị ghi ra 8 byte lạ.
-- Mỗi module có biến `global` tự sinh `__ginit`; `main` của module điểm vào phải gọi `__ginit` **của chính nó** (bộ sinh đã sửa để không
-  nhầm với `__ginit` của module import — trước đó `__g` của `cli_main` không được cấp phát và ghi global gây `BOUNDS_OOB` (71)).
+- Mỗi module có biến `global` dùng `__ginit` riêng; `main` của module điểm vào phải gọi `__ginit` **của chính nó** (đúng func id), không
+  phải `__ginit` của module import — nếu không `__g` của `cli_main` không được cấp phát và ghi global gây `BOUNDS_OOB` (71).
 - Một FFI call chỉ được lease mỗi vùng một lần: `nul`/`ro` và `mut` phải ở hai vùng khác nhau; độ dài `nul` gồm cả NUL cuối.
 - `rul check` thư viện cần `--module`. `extern func m::f(n) uses r : u8 : size` — phải có dấu cách quanh `:`.
 - Hàm tối đa 4 tham số.

@@ -232,3 +232,19 @@ describe("rustsale-cli serve", () => {
     expect(run(["serve"], { RUSTSALE_DAEMON_BIN: join(TMP, "missing") }).code).not.toBe(0);
   });
 });
+
+describe("pure-.rls repo + no empty-shell flags", () => {
+  test("no .rsl sources or rulgen generator are committed", () => {
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+    expect(walk(HERE).filter((f) => f.endsWith(".rsl"))).toEqual([]);
+    expect(existsSync(join(ROOT, "scripts/v4/rulgen"))).toBe(false);
+  });
+  test("--help (top + every group) lists no --pretty/--raw", () => {
+    const groups = ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai"];
+    for (const g of [[], ...groups.map((x) => [x, "--help"])]) {
+      const r = sh([BIN, ...(g.length ? g : ["--help"])]);
+      expect(r.code).toBe(0);
+      expect(r.out).not.toMatch(/--pretty|--raw/);
+    }
+  });
+});

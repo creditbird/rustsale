@@ -560,7 +560,6 @@ describe("cli_commands.rls: JSON escaping, global flags & strict error handling"
       "/tmp/tok",
       "--id",
       "42",
-      "--pretty",
     );
     expect(parsed).toEqual({
       target: "worker",
