@@ -1,8 +1,15 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { Facebook } from "../stores/coreBridge";
 import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Select, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, startCore } from "../stores/core";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
+import {
+  FB_POLLER_EVENT,
+  formatPollSummary,
+  pollFacebookCommentsOnce,
+  pollingComments,
+} from "../stores/facebookPoller";
 import { route } from "../stores/nav";
 import { notify, report } from "../stores/toast";
 import {
@@ -585,6 +592,28 @@ export function FacebookHubScreen() {
     }
   };
 
+  const pollCommentsNow = async () => {
+    if (pollingComments()) return;
+    const res = await pollFacebookCommentsOnce();
+    if (res.ok) {
+      notify(formatPollSummary(res.stats), res.stats.failed > 0 ? "warning" : "success");
+    } else {
+      notify(res.error, "danger");
+    }
+    await Promise.all([refreshLogs(), refreshHealth()]);
+  };
+
+  const unsubPoller = subscribeCoreEvents((name, payload) => {
+    if (name !== FB_POLLER_EVENT) return;
+    if (payload && typeof payload === "object" && (payload as { source?: string }).source === "manual") return;
+    if (!selectedPageId()) return;
+    void refreshLogs();
+    void refreshHealth();
+  });
+  cleanup(() => {
+    unsubPoller();
+  });
+
   void loadAccounts();
 
   return (
@@ -1158,13 +1187,22 @@ export function FacebookHubScreen() {
                           Theo dõi các bình luận đã xử lý, trạng thái thích, trả lời công khai và nhắn tin riêng.
                         </Text>
                       </View>
-                      <IconButton
-                        testID="fb-logs-refresh"
-                        icon="refresh-cw"
-                        label={loadingLogs() ? "Đang tải…" : "Làm mới"}
-                        disabled={loadingLogs()}
-                        onPress={() => { void refreshLogs(); }}
-                      />
+                      <View class="flex-row gap-2">
+                        <Button
+                          testID="fb-poll-comments-now"
+                          size="sm"
+                          label={pollingComments() ? "Đang quét…" : "Quét bình luận ngay"}
+                          disabled={pollingComments()}
+                          onPress={() => { void pollCommentsNow(); }}
+                        />
+                        <IconButton
+                          testID="fb-logs-refresh"
+                          icon="refresh-cw"
+                          label={loadingLogs() ? "Đang tải…" : "Làm mới"}
+                          disabled={loadingLogs()}
+                          onPress={() => { void refreshLogs(); }}
+                        />
+                      </View>
                     </View>
 
                     <View class="flex-row flex-wrap items-center gap-2">

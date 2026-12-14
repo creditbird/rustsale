@@ -7,6 +7,7 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 | `/opt/rustsale-v4/rustsale-daemon` | HTTP control plane (`127.0.0.1:8787`, `/healthz`, `/v1/rpc`, `/mcp`, rate limit, `audit.jsonl`) | `/usr/bin/rustsale-daemon` |
 | `/opt/rustsale-v4/rustsale-mcp` | MCP server 10 công cụ thuần Rul (stdio + Streamable HTTP) | `/usr/bin/rustsale-mcp` |
 | `/opt/rustsale-v4/rustsale-cli` | CLI JSON-first 15 nhóm lệnh + QR ASCII thuần Rul | `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
+| `/opt/rustsale-v4/rustsale-fb-poller` | Facebook Comment Automation poller thuần Rul (`--once` / `--loop`, AES-256-GCM + TLS) | `/usr/bin/rustsale-fb-poller` |
 | `/opt/rustsale-v4/rustsale-rul-worker` | SQLite/CRM worker thuần Rul (`libsqlite3.so.0`) | `/usr/bin/rustsale-rul-worker` |
 | `/opt/rustsale-v4/rustsale-engine` | Engine sidecar mạng/đồng bộ (`libssl.so.3` trên Debian 13) | *(gọi theo đường dẫn tuyệt đối)* |
 | `/opt/rustsale-v4/cloak-runtime` | Trình điều khiển Google Maps headless dùng `/usr/bin/chromium` | *(gọi theo đường dẫn tuyệt đối)* |
@@ -19,7 +20,7 @@ Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, 
 # Ví dụ gom 6 binary vào một thư mục tạm ngoài repo:
 STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 # Copy hoặc giải nén từ gói debian-13 .deb (/opt/rustsale-v4/*) vào $STAGE:
-#   rustsale-daemon, rustsale-mcp, rustsale-cli,
+#   rustsale-daemon, rustsale-mcp, rustsale-cli, rustsale-fb-poller,
 #   rustsale-rul-worker, rustsale-engine, cloak-runtime
 
 podman build \

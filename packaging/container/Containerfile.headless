@@ -1,8 +1,8 @@
 # RustSale v4 Phase 3 — Headless Server Container Image (RS-V4 #348)
 # Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
-# Bundles the 6 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
+# Bundles the 7 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
 #
-# Build (pass a staging directory containing the 6 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
+# Build (pass a staging directory containing the 7 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
 #   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-5 <staged-bin-dir>
 # Or from repo root with a subdirectory:
 #   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-5 .
@@ -66,25 +66,27 @@ RUN set -eu; \
     install -d -m 0755 /opt/rustsale-v4; \
     install -d -m 0700 -o 1000 -g 1000 /data /data/allowed-images /data/attachment-spool
 
-# Copy the 6 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
+# Copy the 7 headless executables (0 GUI runner, 0 Rust toolchain in runtime image).
 COPY --chmod=0755 \
   ${BIN_DIR}/rustsale-daemon \
   ${BIN_DIR}/rustsale-mcp \
   ${BIN_DIR}/rustsale-cli \
+  ${BIN_DIR}/rustsale-fb-poller \
   ${BIN_DIR}/rustsale-rul-worker \
   ${BIN_DIR}/rustsale-engine \
   ${BIN_DIR}/cloak-runtime \
   /opt/rustsale-v4/
 
-# Expose canonical CLI/daemon/MCP/worker commands in /usr/bin without colliding with desktop runner names.
+# Expose canonical CLI/daemon/MCP/worker/poller commands in /usr/bin without colliding with desktop runner names.
 RUN set -eu; \
     ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale; \
     ln -sf /opt/rustsale-v4/rustsale-cli        /usr/bin/rustsale-cli; \
     ln -sf /opt/rustsale-v4/rustsale-daemon     /usr/bin/rustsale-daemon; \
     ln -sf /opt/rustsale-v4/rustsale-mcp        /usr/bin/rustsale-mcp; \
+    ln -sf /opt/rustsale-v4/rustsale-fb-poller  /usr/bin/rustsale-fb-poller; \
     ln -sf /opt/rustsale-v4/rustsale-rul-worker /usr/bin/rustsale-rul-worker; \
     # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
-    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-rul-worker rustsale-engine cloak-runtime; do \
+    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-rul-worker rustsale-engine cloak-runtime; do \
       path="/opt/rustsale-v4/$bin"; \
       test -x "$path"; \
       magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \
@@ -115,9 +117,11 @@ umask 0077
 
 DATA_DIR="${RUSTSALE_DATA_DIR:-/data}"
 SECRET_STORE="${RUSTSALE_SECRET_STORE:-env}"
+SECRETS_DIR="${RUSTSALE_SECRETS_DIR:-}"
 PORT="${RUSTSALE_LOCAL_API_PORT:-8787}"
 WORKER_BIN="${RUSTSALE_WORKER_BIN:-/opt/rustsale-v4/rustsale-rul-worker}"
 ENGINE_BIN="${RUSTSALE_ENGINE_BIN:-/opt/rustsale-v4/rustsale-engine}"
+FB_POLLER_BIN="${RUSTSALE_FB_POLLER_BIN:-/opt/rustsale-v4/rustsale-fb-poller}"
 
 # Allow passing an explicit command (e.g. `rustsale ...`, `rustsale-mcp --stdio`, `bash`, `chromium --version`).
 if [[ "$#" -gt 0 && "$1" != -* ]]; then
@@ -143,11 +147,23 @@ for arg in "$@"; do
     prev=""
     continue
   fi
+  if [[ "$prev" == "--secret-store" ]]; then
+    SECRET_STORE="$arg"
+    prev=""
+    continue
+  fi
+  if [[ "$prev" == "--secrets-dir" ]]; then
+    SECRETS_DIR="$arg"
+    prev=""
+    continue
+  fi
   case "$arg" in
     --data-dir)                      has_data_dir=1; prev="--data-dir" ;;
     --data-dir=*)                    has_data_dir=1; DATA_DIR="${arg#--data-dir=}" ;;
-    --secret-store|--secret-store=*) has_secret_store=1 ;;
-    --secrets-dir|--secrets-dir=*)   has_secrets_dir=1 ;;
+    --secret-store)                  has_secret_store=1; prev="--secret-store" ;;
+    --secret-store=*)                has_secret_store=1; SECRET_STORE="${arg#--secret-store=}" ;;
+    --secrets-dir)                   has_secrets_dir=1; prev="--secrets-dir" ;;
+    --secrets-dir=*)                 has_secrets_dir=1; SECRETS_DIR="${arg#--secrets-dir=}" ;;
     --port)                          has_port=1; prev="--port" ;;
     --port=*)                        has_port=1; PORT="${arg#--port=}" ;;
     --worker-bin|--worker-bin=*)     has_worker_bin=1 ;;
@@ -188,6 +204,15 @@ if [[ "${RUSTSALE_CONTAINER_BIND_BRIDGE:-1}" != "0" && "$PORT" != "0" ]] && comm
       socat "TCP-LISTEN:${PORT},bind=${ip},reuseaddr,fork" "TCP:127.0.0.1:${PORT}" >/dev/null 2>&1 &
     fi
   done
+fi
+
+# RS-V4 #356: Run the pure-Rul Facebook Comment Automation poller alongside rustsale-daemon (tini -g reaps on stop).
+if [[ "${RUSTSALE_FB_POLLER_DISABLED:-0}" != "1" && -x "$FB_POLLER_BIN" ]]; then
+  fb_poller_args=(--data-dir "$DATA_DIR" --secret-store "$SECRET_STORE" --loop)
+  if [[ -n "$SECRETS_DIR" ]]; then
+    fb_poller_args+=(--secrets-dir "$SECRETS_DIR")
+  fi
+  "$FB_POLLER_BIN" "${fb_poller_args[@]}" &
 fi
 
 exec /opt/rustsale-v4/rustsale-daemon "${daemon_args[@]}" "$@"

@@ -32,7 +32,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-engine" \
     "$SRC/rustsale-daemon" \
     "$SRC/rustsale-mcp" \
-    "$SRC/rustsale-cli")"
+    "$SRC/rustsale-cli" \
+    "$SRC/rustsale-fb-poller")"
   # The Rul AOT worker has no section headers, so dpkg-shlibdeps skips it silently: declare libsqlite3 by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
 else

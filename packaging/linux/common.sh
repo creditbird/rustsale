@@ -95,6 +95,11 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rustsale-mcp"
     ln -s "$INSTALL_DIR/rustsale-mcp" "$root/usr/bin/rustsale-mcp"
   fi
+  # RS-V4 #356: pure-Rul Facebook Comment Automation poller (0 GTK4/X11, invoked by desktop Shell and headless container).
+  if [[ -f "$src/rustsale-fb-poller" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-fb-poller"
+    ln -s "$INSTALL_DIR/rustsale-fb-poller" "$root/usr/bin/rustsale-fb-poller"
+  fi
   install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -259,7 +264,8 @@ stage_p3_rul_binaries() {
   for spec in \
     "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
     "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli"; do
+    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then

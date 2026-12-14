@@ -20,6 +20,7 @@ import {
 } from "./stores/license";
 import { realShellDeps, startShellDesktop } from "./stores/shellDesktop";
 import { startScraperQueue } from "./stores/scraperQueue";
+import { startFacebookCommentPoller } from "./stores/facebookPoller";
 import { LeadsScreen } from "./screens/LeadsScreen";
 import { ConversationScreen } from "./screens/ConversationScreen";
 import { TemplatesScreen } from "./screens/TemplatesScreen";
@@ -113,11 +114,15 @@ export function Shell() {
   // The scraper queue (RS #354): a finished job pulls the oldest queued one, whichever screen is open.
   const stopScraperQueue = startScraperQueue();
 
+  // The Facebook Comment Automation poller (RS #356): polls every 30s with single-flight guard.
+  const stopFacebookPoller = startFacebookCommentPoller();
+
   cleanup(() => {
     clearTimeout(updateTimer);
     cleanupLicenseTimers();
     stopDesktop();
     stopScraperQueue();
+    stopFacebookPoller();
   });
 
   // Startup license gate (runs only when a license server is configured).
