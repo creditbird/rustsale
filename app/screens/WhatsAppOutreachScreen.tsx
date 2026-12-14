@@ -426,7 +426,7 @@ export function WhatsAppOutreachScreen() {
             <View class="flex-row flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-edge pb-3">
               <StatusPills wa={wa} />
               <View class="w-64">
-                <Input testID="wa-search" value={wa.searchQuery()} placeholder="Tìm tên chiến dịch…"
+                <Input testID="wa-search" variant="search" value={wa.searchQuery()} placeholder="Tìm tên chiến dịch…"
                   onValue={(v) => wa.searchQuery.set(v)} />
               </View>
             </View>

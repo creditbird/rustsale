@@ -39,7 +39,7 @@ export function OutreachLeads(props: OutreachLeadsProps) {
     <View class="flex-1 gap-2">
       <View class="flex-row flex-wrap items-center gap-2">
         <View class="w-64">
-          <Input testID={t("search")} value={p.search()} placeholder="Tìm tên, công ty, SĐT…" onValue={p.setSearch} />
+          <Input testID={t("search")} variant="search" value={p.search()} placeholder="Tìm tên, công ty, SĐT…" onValue={p.setSearch} />
         </View>
         <View class="w-48">
           <Select testID={t("category")}
