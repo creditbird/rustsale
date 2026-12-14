@@ -1,7 +1,7 @@
 {
   "cssVars": {
     "theme": {
-      "font-sans": "Inter, sans-serif",
+      "font-sans": "Inter, \"Noto Color Emoji\", \"Apple Color Emoji\", \"Segoe UI Emoji\", sans-serif",
       "radius-dialog": "16px",
       "radius-bubble": "18px",
       "radius-composer": "22px"
@@ -33,9 +33,10 @@
       "warning-ink": "#ffffff",
       "danger": "#cd2834",
       "danger-ink": "#ffffff",
-      "bubble-user": "#1c1c1c",
+      "bubble-user": "#e2f5e6",
+      "bubble-user-edge": "#c5e6cd",
       "qr-plate": "#ffffff",
-      "bubble-user-ink": "#fcfcfc",
+      "bubble-user-ink": "#162019",
       "messenger": "#6d28d9",
       "messenger-text": "#6d28d9",
       "messenger-ink": "#ffffff"
@@ -67,9 +68,10 @@
       "warning-ink": "#241400",
       "danger": "#ff5667",
       "danger-ink": "#ffffff",
-      "bubble-user": "#5a5a5a",
+      "bubble-user": "#183829",
+      "bubble-user-edge": "#26533d",
       "qr-plate": "#ffffff",
-      "bubble-user-ink": "#f5f5f5",
+      "bubble-user-ink": "#ecf5ee",
       "messenger": "#7c3aed",
       "messenger-text": "#c4b5fd",
       "messenger-ink": "#ffffff"
