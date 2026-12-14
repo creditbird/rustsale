@@ -22,12 +22,17 @@ on:
   pull_request:
     branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
       - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
       - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
       - '.github/actions/rust-pinned/**'
@@ -36,12 +41,17 @@ on:
   push:
     branches: ['v4/main']
     paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
       - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
       - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
       - '.github/actions/rust-pinned/**'
@@ -178,10 +188,30 @@ jobs:
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,
   # interpolates zero `${{ }}` values inside `run:`, and only requests `statuses: write` (plus read-only
   # `contents: read` solely to resolve an optional branch-name `inputs.ref` via the GitHub API when `status_sha` is omitted).
+  zero-new-rust:
+    name: zero new Rust (Epic #343)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
+        env:
+          BASE_REF: ${{ github.base_ref || 'v4/main' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "push event: guard only checks pull requests"; exit 0
+          fi
+          scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
+
   report-dispatch-status:
     name: report commit status (workflow_dispatch)
     if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
-    needs: [core, secret-guard, worker-rls]
+    needs: [core, secret-guard, worker-rls, zero-new-rust]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

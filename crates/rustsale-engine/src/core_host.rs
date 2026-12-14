@@ -13,7 +13,7 @@
 //! - the data dir must not be the folder of v2 or v3 (`com.rustsale.crm*`, except `com.rustsale.crm.v4`);
 //! - the Zalo webhook env var must be unset;
 //! - the runtime has four workers named `rustsale-core`;
-//! - the local HTTP API is off (`local_api_port: None` keeps the env default, and the engine sets no clients file).
+//! - the core has no HTTP server: the local API lives in the Rul daemon (`rustsale-daemon`).
 //!
 //! The SQLite files are opened by the core with WAL and `busy_timeout` of 5 s (`rustsale_core::db::open_db_connection`),
 //! so the engine and `rustsale-rul-worker` can write to the same database.
@@ -182,7 +182,6 @@ impl CoreHost {
         let core = Core::start(
             CoreConfig {
                 data_dir: self.data_dir.clone(),
-                local_api_port: None,
             },
             engine_ports(Arc::clone(&self.events)),
             runtime.handle(),

@@ -150,7 +150,6 @@ impl TestCoreHarness {
         let core = Core::start(
             CoreConfig {
                 data_dir: data_dir.clone(),
-                local_api_port: None,
             },
             ports,
             runtime.handle(),
