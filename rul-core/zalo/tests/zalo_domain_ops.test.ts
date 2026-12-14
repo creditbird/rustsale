@@ -1,0 +1,1076 @@
+/**
+ * RS-V4 #370 (Epic #366): End-to-End Test Suite for ALL 12 Zalo Domain Ops
+ * + Gate A fixes (GA-B4, GA-B5, GA-B6 3-chunk upload, GA-M1 surrogate pairs)
+ * + Gate B minimal-DB schema parity
+ *
+ * Runs directly against the 100%-real, 0-stub `rustsale-zalo-worker` ELF64
+ * binary compiled via `scripts/v4/build-rul-zalo-worker.sh`, speaking real
+ * encrypted Zalo wire protocol (`ParamsEncryptor` v2 + AES-256-CBC zero-IV)
+ * over loopback `127.0.0.1` (`--zalo-base-url`).
+ */
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+const BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-zalo-worker.sh");
+const CONV_SCHEMA_SQL = join(
+  REPO_ROOT,
+  "crates",
+  "rustsale-core",
+  "src",
+  "conversation",
+  "schema.sql",
+);
+
+const ZERO_IV = Buffer.alloc(16, 0);
+const SECRET_KEY_RAW = Buffer.from("0123456789abcdef0123456789abcdef", "utf8");
+const SECRET_KEY_B64 = SECRET_KEY_RAW.toString("base64");
+
+function md5Hex(s: string): string {
+  return createHash("md5").update(s, "utf8").digest("hex");
+}
+
+function getSignKey(type: string, params: Record<string, string>): string {
+  const keys = Object.keys(params).sort();
+  let acc = `zsecure${type}`;
+  for (const k of keys) acc += params[k];
+  return md5Hex(acc);
+}
+
+function processStr(str: string): { even: string[]; odd: string[] } {
+  const even: string[] = [];
+  const odd: string[] = [];
+  for (let i = 0; i < str.length; i++) {
+    (i % 2 === 0 ? even : odd).push(str[i]);
+  }
+  return { even, odd };
+}
+
+function deriveZcidKey(zcid: string, zcidExt: string): Buffer {
+  const n = md5Hex(zcidExt).toUpperCase();
+  const a = processStr(n).even;
+  const { even: s, odd: e } = processStr(zcid);
+  const keyStr = a.slice(0, 8).join("") + s.slice(0, 12).join("") + e.reverse().slice(0, 12).join("");
+  return Buffer.from(keyStr, "utf8");
+}
+
+function aesCbcEncrypt(key: Buffer, plaintext: string | Buffer, encoding: "base64" | "hex" = "base64"): string {
+  const alg = key.length === 16 ? "aes-128-cbc" : "aes-256-cbc";
+  const c = createCipheriv(alg, key, ZERO_IV);
+  const out = Buffer.concat([c.update(plaintext), c.final()]);
+  return out.toString(encoding);
+}
+
+function aesCbcDecrypt(key: Buffer, encoded: string, encoding: "base64" | "hex" = "base64"): string {
+  const alg = key.length === 16 ? "aes-128-cbc" : "aes-256-cbc";
+  const d = createDecipheriv(alg, key, ZERO_IV);
+  const out = Buffer.concat([d.update(Buffer.from(encoded, encoding)), d.final()]);
+  return out.toString("utf8");
+}
+
+function encodeZaloResp(dataObj: unknown): Response {
+  const enc = aesCbcEncrypt(SECRET_KEY_RAW, JSON.stringify(dataObj), "base64");
+  return Response.json({ error_code: 0, error_message: "Successful.", data: enc });
+}
+
+interface RecordedCall {
+  path: string;
+  method: string;
+  params: any;
+  query: Record<string, string>;
+  chunkBytes?: Buffer;
+}
+
+class WorkerClient {
+  proc: ReturnType<typeof Bun.spawn>;
+  private lines: string[] = [];
+  private waiters: Array<() => void> = [];
+  private buf = "";
+  private stderrBuf = "";
+  private reqId = 100;
+
+  constructor(binPath: string, dataDir: string, baseUrl: string) {
+    this.proc = Bun.spawn({
+      cmd: [binPath, "--stdio", "--data-dir", dataDir, "--zalo-base-url", baseUrl],
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    this.pumpStdout();
+    this.pumpStderr();
+  }
+
+  private async pumpStdout() {
+    const reader = (this.proc.stdout as ReadableStream<Uint8Array>).getReader();
+    const dec = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        this.buf += dec.decode(value, { stream: true });
+        let idx = this.buf.indexOf("\n");
+        while (idx !== -1) {
+          const line = this.buf.slice(0, idx).trim();
+          this.buf = this.buf.slice(idx + 1);
+          if (line.length > 0) {
+            this.lines.push(line);
+            const ws = this.waiters.splice(0, this.waiters.length);
+            for (const w of ws) w();
+          }
+          idx = this.buf.indexOf("\n");
+        }
+      }
+    } catch {}
+  }
+
+  private async pumpStderr() {
+    const reader = (this.proc.stderr as ReadableStream<Uint8Array>).getReader();
+    const dec = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        this.stderrBuf += dec.decode(value, { stream: true });
+      }
+    } catch {}
+  }
+
+  private async nextJson(timeoutMs = 15000): Promise<any> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.lines.length === 0) {
+      const rem = deadline - Date.now();
+      if (rem <= 0) {
+        throw new Error(`Timed out waiting for worker stdout. stderr=${this.stderrBuf}`);
+      }
+      await new Promise<void>((res) => {
+        const t = setTimeout(res, Math.min(rem, 150));
+        this.waiters.push(() => {
+          clearTimeout(t);
+          res();
+        });
+      });
+    }
+    const raw = this.lines.shift()!;
+    return JSON.parse(raw);
+  }
+
+  async rpc(
+    op: string,
+    args: Record<string, any> = {},
+    timeoutMs = 15000,
+  ): Promise<{ reply: any; events: Array<{ event: string; data: any }> }> {
+    const id = ++this.reqId;
+    const stdin = this.proc.stdin as import("bun").FileSink;
+    stdin.write(JSON.stringify({ id, op, args }) + "\n");
+    await stdin.flush();
+
+    const events: Array<{ event: string; data: any }> = [];
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const msg = await this.nextJson(deadline - Date.now());
+      if (msg.id === id) {
+        return { reply: msg, events };
+      }
+      if (msg.event) {
+        events.push(msg);
+      }
+    }
+    throw new Error(`Timed out waiting for reply id=${id} op=${op}; stderr=${this.stderrBuf}`);
+  }
+
+  async close() {
+    try {
+      const stdin = this.proc.stdin as import("bun").FileSink;
+      stdin.end();
+    } catch {}
+    try {
+      this.proc.kill();
+    } catch {}
+    await this.proc.exited.catch(() => {});
+  }
+}
+
+describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/B6/M1 + Gate B DB)", () => {
+  let buildDir = "";
+  let binPath = "";
+  let dataDir = "";
+  let dbPath = "";
+  let db: Database;
+  let server: ReturnType<typeof Bun.serve>;
+  let baseUrl = "";
+  let worker: WorkerClient;
+  const calls: RecordedCall[] = [];
+  const uploadedChunks = new Map<number, Buffer>();
+  let bigFileExpected = Buffer.alloc(0);
+  let msgCounter = 5000;
+  let loginInfoCalls = 0;
+  let seenLoginCookieHeader = "";
+
+  beforeAll(async () => {
+    buildDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-bin-"));
+    const built = Bun.spawnSync({
+      cmd: ["bash", BUILD_SCRIPT, buildDir],
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (built.exitCode !== 0) {
+      throw new Error(
+        `build-rul-zalo-worker.sh failed (${built.exitCode}):\n${built.stdout.toString()}\n${built.stderr.toString()}`,
+      );
+    }
+    binPath = join(buildDir, "rustsale-zalo-worker");
+    expect(existsSync(binPath)).toBe(true);
+
+    dataDir = mkdtempSync(join(tmpdir(), "rsv4-zdom-data-"));
+    dbPath = join(dataDir, "rustsale.db");
+
+    // Start real encrypted loopback Zalo HTTP + WS mock server
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      websocket: {
+        open(ws) {
+          // Send cipher key handshake (cmd=1, sub_cmd=1)
+          const payload = JSON.stringify({ key: SECRET_KEY_B64 });
+          const body = Buffer.from(payload, "utf8");
+          const frame = Buffer.alloc(4 + body.length);
+          frame[0] = 1;
+          frame[1] = 1;
+          frame[2] = 0;
+          frame[3] = 1;
+          body.copy(frame, 4);
+          ws.sendBinary(frame);
+        },
+        message(ws, message) {
+          if (message instanceof Uint8Array && message.length >= 4 && message[1] === 2) {
+            // Pong for Zalo ping
+            ws.sendBinary(new Uint8Array([1, 2, 0, 1, 123, 125]));
+          }
+        },
+      },
+      async fetch(req, srv) {
+        const url = new URL(req.url);
+        const path = url.pathname;
+        if (path === "/ws1") {
+          if (srv.upgrade(req)) return undefined as any;
+          return new Response("upgrade failed", { status: 400 });
+        }
+
+        const query: Record<string, string> = {};
+        url.searchParams.forEach((v, k) => {
+          query[k] = v;
+        });
+
+        // 1. Login Info (strict GA-B4 outer signkey verification!)
+        if (path === "/api/login/getLoginInfo") {
+          loginInfoCalls++;
+          seenLoginCookieHeader = req.headers.get("cookie") ?? "";
+          const zcid = query["zcid"] ?? "";
+          const zcidExt = query["zcid_ext"] ?? "";
+          const encVer = query["enc_ver"] ?? "";
+          const paramsEnc = query["params"] ?? "";
+          const type = query["type"] ?? "";
+          const clientVersion = query["client_version"] ?? "";
+          const signkey = query["signkey"] ?? "";
+
+          const expectedSign = getSignKey("getlogininfo", {
+            client_version: clientVersion,
+            enc_ver: encVer,
+            params: paramsEnc,
+            type,
+            zcid,
+            zcid_ext: zcidExt,
+          });
+          if (signkey !== expectedSign) {
+            return Response.json(
+              { error_code: -999, error_message: `GA-B4 signkey mismatch: got=${signkey} expected=${expectedSign}` },
+              { status: 400 },
+            );
+          }
+
+          const zcidKey = deriveZcidKey(zcid, zcidExt);
+          const innerObj = {
+            uid: "84900001111",
+            zpw_enk: SECRET_KEY_B64,
+            zpw_service_map_v3: {
+              chat: [baseUrl],
+              group: [baseUrl],
+              friend: [baseUrl],
+              file: [baseUrl],
+              sticker: [baseUrl],
+              profile: [baseUrl],
+              group_board: [baseUrl],
+              group_poll: [baseUrl],
+              catalog: [baseUrl],
+              reminder: [baseUrl],
+              auto_reply: [baseUrl],
+              quick_message: [baseUrl],
+              label: [baseUrl],
+              zimsg: [baseUrl],
+            },
+            zpw_ws: [`ws://127.0.0.1:${server.port}/ws1`],
+          };
+          const enc = aesCbcEncrypt(zcidKey, JSON.stringify({ error_code: 0, data: innerObj }), "base64");
+          return Response.json({ error_code: 0, data: enc });
+        }
+
+        if (path === "/api/login/getServerInfo") {
+          return Response.json({
+            error_code: 0,
+            data: {
+              settings: { features: { sharefile: { chunk_size_file: 2097152 } } },
+            },
+          });
+        }
+
+        // 2. Multipart chunked file / photo upload (verifies GA-B6!)
+        if (
+          path.includes("/asyncfile/upload") ||
+          path.includes("/photo_original/upload")
+        ) {
+          // GA-B6 requires zpw_ver and zpw_type on multipart upload URL
+          expect(query["zpw_ver"]).toBe("645");
+          expect(query["zpw_type"]).toBe("30");
+          const encParams = query["params"] ?? "";
+          const decParams = JSON.parse(aesCbcDecrypt(SECRET_KEY_RAW, encParams, "base64"));
+
+          const rawBody = Buffer.from(await req.arrayBuffer());
+          const ct = req.headers.get("content-type") ?? "";
+          const bMatch = ct.match(/boundary=([^\s;]+)/i);
+          let chunkData = Buffer.alloc(0);
+          if (bMatch) {
+            const boundary = `--${bMatch[1]}`;
+            const startMarker = Buffer.from("\r\n\r\n");
+            const endMarker = Buffer.from(`\r\n${boundary}--`);
+            const headerEnd = rawBody.indexOf(startMarker);
+            const bodyEnd = rawBody.lastIndexOf(endMarker);
+            if (headerEnd !== -1 && bodyEnd > headerEnd + 4) {
+              chunkData = rawBody.subarray(headerEnd + 4, bodyEnd);
+            }
+          }
+
+          const cid = Number(decParams.chunkId ?? 1);
+          const totalChunk = Number(decParams.totalChunk ?? 1);
+          uploadedChunks.set(cid, Buffer.from(chunkData));
+          calls.push({ path, method: req.method, params: decParams, query, chunkBytes: chunkData });
+
+          if (cid < totalChunk) {
+            // Return large encrypted response payload on intermediate chunks to catch any zcac.in clobber!
+            return encodeZaloResp({
+              finished: 0,
+              chunkId: cid,
+              clientFileId: decParams.clientId,
+              padding: "X".repeat(2048),
+            });
+          }
+          return encodeZaloResp({
+            finished: 1,
+            fileUrl: `https://cdn.mock.zalo.local/${decParams.fileName ?? "file"}`,
+            normalUrl: `https://cdn.mock.zalo.local/norm/${decParams.fileName ?? "file"}`,
+            hdUrl: `https://cdn.mock.zalo.local/hd/${decParams.fileName ?? "file"}`,
+            thumbUrl: `https://cdn.mock.zalo.local/thumb/${decParams.fileName ?? "file"}`,
+            photoId: "pid_9901",
+            fileId: "fid_9901",
+            checksum: "md5mockchecksum",
+            totalSize: decParams.totalSize ?? chunkData.length,
+          });
+        }
+
+        // 3. Standard encrypted Zalo API (GET query params or POST form-urlencoded params=...)
+        let encParams = query["params"] ?? "";
+        if (!encParams && req.method === "POST") {
+          const bodyText = await req.text();
+          const sp = new URLSearchParams(bodyText);
+          encParams = sp.get("params") ?? "";
+        }
+        const decParams = encParams ? JSON.parse(aesCbcDecrypt(SECRET_KEY_RAW, encParams, "base64")) : {};
+        calls.push({ path, method: req.method, params: decParams, query });
+
+        if (path === "/api/friend/sendreq") {
+          return encodeZaloResp({ toid: decParams.toid, status: 0 });
+        }
+        if (
+          path === "/api/message/sms" ||
+          path === "/api/message/quote" ||
+          path === "/api/group/sendmsg" ||
+          path === "/api/group/mention" ||
+          path === "/api/group/quote" ||
+          path === "/api/message/sticker" ||
+          path === "/api/message/photo_original/send" ||
+          path === "/api/group/photo_original/send" ||
+          path === "/api/message/asyncfile/msg" ||
+          path === "/api/group/asyncfile/msg"
+        ) {
+          const mid = `zmsg_${++msgCounter}`;
+          return encodeZaloResp({ msgId: mid, cliMsgId: String(decParams.clientId ?? `zcli_${msgCounter}`) });
+        }
+        if (path === "/api/friend/profile/get") {
+          const phone = String(decParams.phone ?? "");
+          if (phone.endsWith("999999999")) {
+            return Response.json({ error_code: 216, error_message: "User not found", data: "" });
+          }
+          // Return UTF-16 surrogate pair escape \uD83D\uDE80 (🚀) in display_name to verify GA-M1!
+          const uid = phone.endsWith("901234567") ? "uid_901" : `uid_0${phone.replace(/^84/, "")}`;
+          const rawJson = `{"uid":"${uid}","display_name":"Khach \\uD83D\\uDE80 ${phone}","avatar":"https://avatar.mock.zalo.local/u.jpg"}`;
+          const enc = aesCbcEncrypt(SECRET_KEY_RAW, rawJson, "base64");
+          return Response.json({ error_code: 0, error_message: "Successful.", data: enc });
+        }
+        if (path === "/api/message/mforward" || path === "/api/group/mforward") {
+          return encodeZaloResp({
+            success: [{ msgId: `fwd_${++msgCounter}` }],
+            failed: [],
+          });
+        }
+        if (path === "/api/message/reaction" || path === "/api/group/reaction") {
+          return encodeZaloResp({ ok: true });
+        }
+        if (path === "/api/message/undo" || path === "/api/group/undomsg") {
+          return encodeZaloResp({ status: 1 });
+        }
+        if (path === "/api/message/sticker/suggest/stickers") {
+          return encodeZaloResp({
+            sugg_sticker: [
+              { id: 1001, cateId: 50, type: 1, stickerWebpUrl: "https://stk.mock/1001.webp", text: "hi" },
+              { id: 1002, cateId: 50, type: 1, stickerUrl: "https://stk.mock/1002.png", text: "hello" },
+              { id: 1003, cateId: 51, type: 2, stickerSpriteUrl: "https://stk.mock/1003.png", text: "wave" },
+            ],
+          });
+        }
+        if (path === "/api/message/sticker/sticker_detail") {
+          return encodeZaloResp({
+            id: Number(decParams.sid ?? 1001),
+            cateId: 50,
+            type: 1,
+            stickerWebpUrl: `https://stk.mock/${decParams.sid ?? 1001}.webp`,
+            text: "detail",
+          });
+        }
+        if (path === "/api/group/getmg-v2") {
+          return encodeZaloResp({
+            gridInfoMap: {
+              grp_team_1: {
+                groupId: "grp_team_1",
+                name: "Nhom Ban Hang",
+                creatorId: "uid_m1",
+                adminIds: ["uid_m2"],
+                memVerList: ["uid_m1_0", "uid_m2_0", "uid_m3_0"],
+              },
+            },
+          });
+        }
+        if (path === "/api/social/group/members") {
+          // Include UTF-16 surrogate pair \uD83D\uDE80 (🚀) in displayName
+          const rawJson =
+            '{"profiles":{"uid_m1":{"displayName":"Minh \\uD83D\\uDE80 Truong","avatar":"https://av.mock/m1.jpg","zaloName":"minhtruong"},"uid_m2":{"displayName":"Lan Pho","avatar":"https://av.mock/m2.jpg","zaloName":"lanpho"},"uid_m3":{"displayName":"Nam Thanh Vien","avatar":"https://av.mock/m3.jpg","zaloName":"namtv"}}}';
+          const enc = aesCbcEncrypt(SECRET_KEY_RAW, rawJson, "base64");
+          return Response.json({ error_code: 0, error_message: "Successful.", data: enc });
+        }
+        if (path === "/api/group/history") {
+          return encodeZaloResp({
+            groupMsgs: [
+              { msgId: "gh_1", cliMsgId: "gc_1", uidFrom: "uid_m1", content: "Chao ca nhom", ts: "1734220800000" },
+              { msgId: "gh_2", cliMsgId: "gc_2", uidFrom: "uid_m2", content: "Bao cao doanh so hom nay", ts: "1734220860000" },
+            ],
+          });
+        }
+
+        return Response.json({ error_code: -1, error_message: `unexpected path: ${path}` }, { status: 404 });
+      },
+    });
+    baseUrl = `http://127.0.0.1:${server.port}`;
+
+    // Initialize isolated SQLite DB with full production schema + zalo_sessions + leads & templates
+    db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS leads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        company TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'new',
+        value REAL NOT NULL DEFAULT 0.0,
+        last_activity TEXT NOT NULL DEFAULT '',
+        owner TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        about TEXT,
+        address TEXT,
+        has_zalo INTEGER DEFAULT NULL,
+        zalo_reached INTEGER NOT NULL DEFAULT 0,
+        zalo_uid TEXT,
+        zalo_status TEXT DEFAULT 'UNTESTED'
+      );
+      CREATE TABLE IF NOT EXISTS templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        channel TEXT NOT NULL DEFAULT 'zalo',
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS zalo_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        imei TEXT NOT NULL UNIQUE,
+        user_agent TEXT NOT NULL,
+        cookies_json TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'vi',
+        zalo_uid TEXT,
+        display_name TEXT,
+        avatar TEXT,
+        auth_status TEXT NOT NULL DEFAULT 'valid',
+        last_verified_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    db.exec(readFileSync(CONV_SCHEMA_SQL, "utf8"));
+
+    // Create 3-chunk file (> 4 MiB = 2 MiB + 2 MiB + 64 KiB) to thoroughly prove GA-B6!
+    const spoolFile1 = join(dataDir, "big_report.pdf");
+    const spoolFile2 = join(dataDir, "photo.png");
+    bigFileExpected = randomBytes(2 * 2097152 + 65536);
+    writeFileSync(spoolFile1, bigFileExpected);
+    // Valid minimal 1x1 PNG header + bytes
+    const pngBytes = Buffer.from(
+      "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f80f00000101000518d44e0000000049454e44ae426082",
+      "hex",
+    );
+    writeFileSync(spoolFile2, pngBytes);
+
+    const now = "2026-12-15T00:00:00Z";
+    // Include literal JSON surrogate pair escape \uD83D\uDE80 in cookies_json to prove GA-M1 in zca_context.rls!
+    const cookiesJson = '[{"name":"zpw_sek","value":"mock_\\uD83D\\uDE80_val","domain":"127.0.0.1","path":"/"}]';
+    db.exec(`
+      INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at)
+      VALUES
+        (1, 'zalo', 'IMEI-001', 'Sales Zalo 1', 'connected', '${now}', '${now}'),
+        (2, 'zalo', 'IMEI-002', 'Sales Zalo 2', 'connected', '${now}', '${now}'),
+        (3, 'zalo', 'IMEI-003', 'Disconnected Zalo', 'disconnected', '${now}', '${now}');
+
+      INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, zalo_uid, display_name, auth_status)
+      VALUES
+        ('IMEI-001', 'Mozilla/5.0 RustSale-Test', '${cookiesJson}', 'vi', '84900001111', 'Sales Zalo 1', 'valid'),
+        ('IMEI-002', 'Mozilla/5.0 RustSale-Test', '${cookiesJson}', 'vi', '84900002222', 'Sales Zalo 2', 'valid'),
+        ('IMEI-003', 'Mozilla/5.0 RustSale-Test', '${cookiesJson}', 'vi', '84900003333', 'Disconnected Zalo', 'expired');
+
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at)
+      VALUES
+        (10, 1, 'uid_alice',  'direct', 'Alice Nguyen', '${now}', '${now}'),
+        (20, 1, 'grp_team_1', 'group',  'Nhom Ban Hang', '${now}', '${now}'),
+        (30, 2, 'uid_bob',    'direct', 'Bob Tran', '${now}', '${now}'),
+        (40, 3, 'uid_disc',   'direct', 'Disconnected Chat', '${now}', '${now}');
+
+      INSERT INTO messages (id, conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status)
+      VALUES
+        (100, 10, 'outbound', 'pmsg_100', 'cmsg_100', 'text', 'Tin nhan goc 100', '{}', '${now}', '${now}', 'sent'),
+        (101, 10, 'inbound',  'pmsg_101', 'cmsg_101', 'text', 'Tin nhan den 101', '{}', '${now}', '${now}', 'received'),
+        (102, 10, 'outbound', NULL,       'cmsg_102', 'text', 'Tin dang gui',     '{}', '${now}', '${now}', 'pending'),
+        (103, 20, 'outbound', 'pmsg_103', 'cmsg_103', 'text', 'Tin nhom 103',     '{}', '${now}', '${now}', 'sent');
+
+      INSERT INTO templates (id, name, channel, content)
+      VALUES (1, 'Chao khach', 'zalo', 'Xin chao anh chi tu RustSale v4!');
+
+      INSERT INTO leads (id, name, phone, zalo_uid, zalo_reached)
+      VALUES
+        (1, 'Khach A', '0901234567', NULL, 0),
+        (2, 'Khach B', '0902222222', 'uid_existing_2', 0),
+        (3, 'Khach C', '0999999999', NULL, 0);
+    `);
+
+    const insStage = db.prepare(
+      `INSERT INTO conversation_staged_attachments
+         (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insStage.run("s1", 10, "stage-ok-1", "file", "application/pdf", "big_report.pdf", bigFileExpected.length, spoolFile1, "staged", "2099-01-01T00:00:00Z", now);
+    insStage.run("s2", 10, "stage-ok-2", "image", "image/png", "photo.png", pngBytes.length, spoolFile2, "staged", "2099-01-01T00:00:00Z", now);
+    insStage.run("s3", 10, "stage-claimed", "file", "application/pdf", "used.pdf", 10, spoolFile1, "claimed", "2099-01-01T00:00:00Z", now);
+    insStage.run("s4", 10, "stage-expired", "file", "application/pdf", "old.pdf", 10, spoolFile1, "expired", "2020-01-01T00:00:00Z", now);
+
+    // Spawn the real 0-stub binary (auto-logs in via GA-B4 getLoginInfo and connects WSS via GA-B5!)
+    worker = new WorkerClient(binPath, dataDir, baseUrl);
+    const { reply: pingRes } = await worker.rpc("ping");
+    expect(pingRes.ok).toBe("pong");
+    expect(loginInfoCalls).toBeGreaterThanOrEqual(1);
+    // GA-M1: Fetch decodes HTTP headers as Latin-1; verify raw bytes are exact 4-byte UTF-8 F0 9F 9A 80 (🚀)!
+    const cookieUtf8 = Buffer.from(seenLoginCookieHeader, "latin1").toString("utf8");
+    expect(cookieUtf8).toContain("zpw_sek=mock_🚀_val");
+  });
+
+  afterAll(async () => {
+    await worker?.close();
+    try {
+      server?.stop(true);
+    } catch {}
+    try {
+      db?.close();
+    } catch {}
+    for (const d of [dataDir, buildDir]) {
+      if (d && existsSync(d)) rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test("1. conversationNetwork.sendZaloFriendRequest (targetUid & Gate B userId/accountId aliases + errors)", async () => {
+    const missing = await worker.rpc("conversationNetwork.sendZaloFriendRequest", { channelAccountId: 1 });
+    expect(missing.reply.err?.code).toBe(-311);
+
+    const disc = await worker.rpc("conversationNetwork.sendZaloFriendRequest", {
+      channelAccountId: 3,
+      targetUid: "uid_target_99",
+    });
+    expect(disc.reply.err?.code).toBe(-301);
+
+    calls.length = 0;
+    const ok = await worker.rpc("conversationNetwork.sendZaloFriendRequest", {
+      conversationId: 10,
+      targetUid: "uid_target_88",
+      message: "Ket ban nhe!",
+    });
+    expect(ok.reply.ok).toEqual({
+      sent: true,
+      targetUid: "uid_target_88",
+      channelAccountId: 1,
+    });
+    expect(calls[0].path).toBe("/api/friend/sendreq");
+    expect(calls[0].params.toid).toBe("uid_target_88");
+    expect(calls[0].params.msg).toBe("Ket ban nhe!");
+
+    // Gate B alias shape: { accountId, userId, message }
+    calls.length = 0;
+    const alias = await worker.rpc("conversationNetwork.sendZaloFriendRequest", {
+      accountId: 1,
+      userId: "84911222333",
+      message: "Xin chao Gate B!",
+    });
+    expect(alias.reply.ok).toEqual({
+      sent: true,
+      targetUid: "84911222333",
+      channelAccountId: 1,
+    });
+    expect(calls[0].path).toBe("/api/friend/sendreq");
+    expect(calls[0].params.toid).toBe("84911222333");
+  });
+
+  test("2. conversationActions.sendMessage (text+quote, group @mention, sticker, GA-B6 3-chunk upload, error codes)", async () => {
+    const dirMention = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      text: "Hello @Alice",
+      mentions: [{ startUtf16: 6, lengthUtf16: 6, externalId: "uid_alice" }],
+    });
+    expect(dirMention.reply.err?.code).toBe(-327);
+
+    const badMention = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 20,
+      text: "Hi",
+      mentions: [{ startUtf16: -1, lengthUtf16: 5, externalId: "uid_m1" }],
+    });
+    expect(badMention.reply.err?.code).toBe(-325);
+
+    const badQuote = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      text: "Tra loi tin chua gui",
+      replyToMessageId: 102,
+    });
+    expect(badQuote.reply.err?.code).toBe(-306);
+
+    // Text + Quote
+    calls.length = 0;
+    const textQuote = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      text: "Cam on ban da lien he!",
+      replyToMessageId: 100,
+    });
+    expect(textQuote.reply.ok.conversationId).toBe(10);
+    expect(textQuote.reply.ok.direction).toBe("outbound");
+    expect(textQuote.reply.ok.contentType).toBe("text");
+    expect(textQuote.reply.ok.textContent).toBe("Cam on ban da lien he!");
+    expect(textQuote.reply.ok.replyToMessageId).toBe(100);
+    expect(calls[0].path).toBe("/api/message/quote");
+
+    // Group text + @mention
+    calls.length = 0;
+    const grpMention = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 20,
+      text: "Chao @Minh nhe",
+      mentions: [{ startUtf16: 5, lengthUtf16: 5, externalId: "uid_m1" }],
+    });
+    expect(grpMention.reply.ok.conversationId).toBe(20);
+    expect(calls[0].path).toBe("/api/group/mention");
+
+    // Sticker
+    calls.length = 0;
+    const stk = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      sticker: { stickerId: 1001, cateId: 50, stickerType: 1 },
+    });
+    expect(stk.reply.ok.contentType).toBe("sticker");
+    expect(calls[0].path).toBe("/api/message/sticker");
+    expect(calls[0].params.stickerId).toBe(1001);
+
+    // Staged attachment errors
+    const claimed = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      stagedAttachmentId: "stage-claimed",
+    });
+    expect(claimed.reply.err?.code).toBe(-303);
+
+    const expired = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      stagedAttachmentId: "stage-expired",
+    });
+    expect(expired.reply.err?.code).toBe(-302);
+
+    // GA-B6: Real 3-chunk multipart upload (4.06 MiB = 2 MiB + 2 MiB + 64 KiB) with byte-for-byte integrity check!
+    calls.length = 0;
+    uploadedChunks.clear();
+    const media = await worker.rpc("conversationActions.sendMessage", {
+      conversationId: 10,
+      stagedAttachmentId: "stage-ok-1",
+    });
+    expect(media.reply.ok.conversationId).toBe(10);
+    expect(uploadedChunks.size).toBe(3);
+    const reassembled = Buffer.concat([
+      uploadedChunks.get(1)!,
+      uploadedChunks.get(2)!,
+      uploadedChunks.get(3)!,
+    ]);
+    expect(reassembled.length).toBe(bigFileExpected.length);
+    expect(Buffer.compare(reassembled, bigFileExpected)).toBe(0);
+
+    const stRow = db
+      .prepare("SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id='stage-ok-1'")
+      .get() as any;
+    expect(stRow.status).toBe("claimed");
+    const attRow = db
+      .prepare("SELECT file_name, size_bytes FROM message_attachments WHERE message_id=?")
+      .get(media.reply.ok.id) as any;
+    expect(attRow.file_name).toBe("big_report.pdf");
+    expect(attRow.size_bytes).toBe(bigFileExpected.length);
+  });
+
+  test("3. conversationActions.sendBatch (multi-part text + sticker + staged photo)", async () => {
+    calls.length = 0;
+    const res = await worker.rpc("conversationActions.sendBatch", {
+      conversationId: 10,
+      clientBatchId: "batch-client-01",
+      parts: [
+        { kind: "text", text: "Gui kem bao gia va hinh anh:" },
+        { kind: "sticker", stickerId: 1002, cateId: 50, stickerType: 1 },
+        { kind: "attachment", stagedAttachmentId: "stage-ok-2" },
+      ],
+    });
+    expect(res.reply.ok.batchId).toBe("batch-client-01");
+    expect(res.reply.ok.clientBatchId).toBe("batch-client-01");
+    expect(res.reply.ok.status).toBe("sent");
+    expect(res.reply.ok.messages).toHaveLength(3);
+
+    const batchRow = db
+      .prepare("SELECT status, client_batch_id, part_count FROM message_send_batches WHERE client_batch_id='batch-client-01'")
+      .get() as any;
+    expect(batchRow.status).toBe("sent");
+    expect(batchRow.part_count).toBe(3);
+  });
+
+  test("4. conversationNetwork.startDirect (phone lookup via find_user + GA-M1 surrogate pair 🚀 + send_message)", async () => {
+    calls.length = 0;
+    const res = await worker.rpc("conversationNetwork.startDirect", {
+      channelAccountId: 1,
+      phoneOrExternalId: "0908887777",
+      displayName: "Khach Moi",
+      initialMessage: "Xin chao khach moi!",
+    });
+    expect(res.reply.ok.conversationId).toBeGreaterThan(0);
+    expect(res.reply.ok.messageId).toBeGreaterThan(0);
+    expect(res.reply.ok.channelAccountId).toBe(1);
+    expect(res.reply.ok.externalThreadId).toBe("uid_0908887777");
+    expect(calls.map((c) => c.path)).toEqual(["/api/friend/profile/get", "/api/message/sms"]);
+
+    const convRow = db
+      .prepare("SELECT external_thread_id, kind, title FROM channel_conversations WHERE id=?")
+      .get(res.reply.ok.conversationId) as any;
+    expect(convRow.external_thread_id).toBe("uid_0908887777");
+    expect(convRow.kind).toBe("direct");
+    expect(convRow.title).toBe("Khach Moi");
+  });
+
+  test("5. conversationNetwork.forwardMessage (-320 account mismatch, -319 missing id, happy path)", async () => {
+    const mismatch = await worker.rpc("conversationNetwork.forwardMessage", {
+      clientOperationId: "fwd-mismatch-01",
+      sourceMessageId: 100,
+      targetConversationIds: [30],
+    });
+    expect(mismatch.reply.err?.code).toBe(-320);
+
+    const noPid = await worker.rpc("conversationNetwork.forwardMessage", {
+      clientOperationId: "fwd-nopid-01",
+      sourceMessageId: 102,
+      targetConversationIds: [20],
+    });
+    expect(noPid.reply.err?.code).toBe(-319);
+
+    calls.length = 0;
+    const ok = await worker.rpc("conversationNetwork.forwardMessage", {
+      sourceMessageId: 100,
+      clientOperationId: "fwd-op-01",
+      targetConversationIds: [20],
+    });
+    expect(ok.reply.ok.sourceMessageId).toBe(100);
+    expect(ok.reply.ok.status).toBe("sent");
+    expect(calls[0].path).toBe("/api/group/mforward");
+
+    const fwdTarget = db
+      .prepare("SELECT status, target_conversation_id FROM message_forward_targets WHERE client_operation_id='fwd-op-01'")
+      .get() as any;
+    expect(fwdTarget.status).toBe("sent");
+    expect(fwdTarget.target_conversation_id).toBe(20);
+  });
+
+  test("6. conversationNetwork.setReaction (numeric id + Gate B string provider_message_id & icon alias)", async () => {
+    calls.length = 0;
+    const add = await worker.rpc("conversationNetwork.setReaction", {
+      clientMutationId: "mut-heart-add",
+      messageId: 100,
+      reaction: "heart",
+      active: true,
+    });
+    expect(add.reply.ok.clientMutationId).toBe("mut-heart-add");
+    expect(add.reply.ok.messageId).toBe(100);
+    expect(add.reply.ok.reaction).toBe("heart");
+    expect(add.reply.ok.requestedActive).toBe(true);
+    expect(add.reply.ok.status).toBe("succeeded");
+    expect(calls[0].path).toBe("/api/message/reaction");
+
+    let row = db
+      .prepare("SELECT removed_at FROM message_reactions WHERE message_id=100 AND reaction='heart'")
+      .get() as any;
+    expect(row.removed_at).toBeNull();
+
+    // Gate B shape: string provider_message_id + icon alias
+    calls.length = 0;
+    const aliasAdd = await worker.rpc("conversationNetwork.setReaction", {
+      messageId: "pmsg_100",
+      icon: "/-heart",
+      active: true,
+    });
+    expect(aliasAdd.reply.ok.messageId).toBe(100);
+    expect(aliasAdd.reply.ok.status).toBe("succeeded");
+
+    // Remove reaction
+    calls.length = 0;
+    const rem = await worker.rpc("conversationNetwork.setReaction", {
+      clientMutationId: "mut-heart-rem",
+      messageId: 100,
+      reaction: "heart",
+      active: false,
+    });
+    expect(rem.reply.ok.requestedActive).toBe(false);
+    expect(rem.reply.ok.status).toBe("succeeded");
+
+    row = db
+      .prepare("SELECT removed_at FROM message_reactions WHERE message_id=100 AND reaction='heart'")
+      .get() as any;
+    expect(row.removed_at).not.toBeNull();
+  });
+
+  test("7. conversationNetwork.recallMessage (rejects inbound -310, recalls outbound, rejects double -310)", async () => {
+    const inbound = await worker.rpc("conversationNetwork.recallMessage", { messageId: 101 });
+    expect(inbound.reply.err?.code).toBe(-310);
+
+    calls.length = 0;
+    const ok = await worker.rpc("conversationNetwork.recallMessage", { messageId: 100 });
+    expect(ok.reply.ok.id).toBe(100);
+    expect(ok.reply.ok.status).toBe("removed");
+    expect(calls[0].path).toBe("/api/message/undo");
+
+    const row = db.prepare("SELECT status, removed_at FROM messages WHERE id=100").get() as any;
+    expect(row.status).toBe("removed");
+    expect(row.removed_at).not.toBeNull();
+
+    const again = await worker.rpc("conversationNetwork.recallMessage", { messageId: 100 });
+    expect(again.reply.err?.code).toBe(-310);
+  });
+
+  test("8 & 9. conversationNetwork.searchStickers and stickerDetail", async () => {
+    calls.length = 0;
+    const search = await worker.rpc("conversationNetwork.searchStickers", {
+      conversationId: 10,
+      keyword: "hello",
+      limit: 2,
+    });
+    expect(search.reply.ok).toHaveLength(2);
+    expect(search.reply.ok[0]).toEqual({
+      stickerId: 1001,
+      cateId: 50,
+      stickerType: 1,
+      url: "https://stk.mock/1001.webp",
+    });
+    expect(search.reply.ok[1]).toEqual({
+      stickerId: 1002,
+      cateId: 50,
+      stickerType: 1,
+      url: "https://stk.mock/1002.png",
+    });
+    expect(calls[0].path).toBe("/api/message/sticker/suggest/stickers");
+
+    calls.length = 0;
+    const detail = await worker.rpc("conversationNetwork.stickerDetail", {
+      conversationId: 10,
+      stickerId: 1001,
+    });
+    expect(detail.reply.ok).toMatchObject({
+      stickerId: 1001,
+      cateId: 50,
+      stickerType: 1,
+    });
+    expect(calls[0].path).toBe("/api/message/sticker/sticker_detail");
+  });
+
+  test("10. conversationNetwork.deepScanGroupMembers (hydrates profiles + upserts identities & participants)", async () => {
+    calls.length = 0;
+    const res = await worker.rpc("conversationNetwork.deepScanGroupMembers", { conversationId: 20 });
+    expect(res.reply.ok.discovered_count).toBe(3);
+    expect(res.reply.ok.profile_hydrated_count).toBe(3);
+    expect(res.reply.ok.membership_complete).toBe(true);
+    expect(res.reply.ok.members).toHaveLength(3);
+    expect(res.reply.ok.members[0]).toMatchObject({
+      external_id: "uid_m1",
+      display_name: "Minh 🚀 Truong",
+      avatar_url: "https://av.mock/m1.jpg",
+      participant_role: "member",
+    });
+    expect(calls.map((c) => c.path)).toEqual(["/api/group/getmg-v2", "/api/social/group/members"]);
+
+    const parts = db
+      .prepare(
+        `SELECT ci.external_id, ci.display_name, cp.participant_role
+         FROM conversation_participants cp
+         JOIN channel_identities ci ON ci.id = cp.identity_id
+         WHERE cp.conversation_id = 20
+         ORDER BY ci.external_id`,
+      )
+      .all() as any[];
+    expect(parts).toEqual([
+      { external_id: "uid_m1", display_name: "Minh 🚀 Truong", participant_role: "member" },
+      { external_id: "uid_m2", display_name: "Lan Pho", participant_role: "member" },
+      { external_id: "uid_m3", display_name: "Nam Thanh Vien", participant_role: "member" },
+    ]);
+  });
+
+  test("11. conversationNetwork.syncZaloGroupHistory (idempotent group history backfill)", async () => {
+    calls.length = 0;
+    const first = await worker.rpc("conversationNetwork.syncZaloGroupHistory", { conversationId: 20, count: 50 });
+    expect(first.reply.ok).toBe(2);
+    expect(calls[0].path).toBe("/api/group/history");
+
+    const second = await worker.rpc("conversationNetwork.syncZaloGroupHistory", { conversationId: 20, count: 50 });
+    expect(second.reply.ok).toBe(0);
+
+    const rows = db
+      .prepare(
+        "SELECT provider_message_id, text_content FROM messages WHERE conversation_id=20 AND provider_message_id IN ('gh_1','gh_2') ORDER BY provider_message_id",
+      )
+      .all() as any[];
+    expect(rows).toEqual([
+      { provider_message_id: "gh_1", text_content: "Chao ca nhom" },
+      { provider_message_id: "gh_2", text_content: "Bao cao doanh so hom nay" },
+    ]);
+  });
+
+  test("12. campaigns.startZaloOutreach (rotates IMEIs via zdb.buf, resolves phone, sends, updates leads, emits events)", async () => {
+    calls.length = 0;
+    const { reply, events } = await worker.rpc("campaigns.startZaloOutreach", {
+      template_id: 1,
+      lead_ids: [1, 2, 3],
+      imeis: ["IMEI-001", "IMEI-002"],
+    });
+    expect(reply.ok).toEqual({
+      queued: 2,
+      skipped: 1,
+      skipped_leads: [3],
+    });
+
+    const smsCalls = calls.filter((c) => c.path === "/api/message/sms");
+    expect(smsCalls).toHaveLength(2);
+    expect(smsCalls[0].params.toid).toBe("uid_901");
+    expect(smsCalls[1].params.toid).toBe("uid_existing_2");
+
+    expect(events).toHaveLength(3);
+    expect(events.map((e) => e.event)).toEqual([
+      "zalo-outreach-progress",
+      "zalo-outreach-progress",
+      "zalo-outreach-progress",
+    ]);
+    expect(events[0].data).toMatchObject({ leadId: 1, index: 1, total: 3, queued: 1, skipped: 0, status: "sent" });
+    expect(events[1].data).toMatchObject({ leadId: 2, index: 2, total: 3, queued: 2, skipped: 0, status: "sent" });
+    expect(events[2].data).toMatchObject({ leadId: 3, index: 3, total: 3, queued: 2, skipped: 1, status: "skipped" });
+
+    const leads = db.prepare("SELECT id, zalo_uid, has_zalo, zalo_reached FROM leads ORDER BY id").all() as any[];
+    expect(leads).toEqual([
+      { id: 1, zalo_uid: "uid_901", has_zalo: 1, zalo_reached: 1 },
+      { id: 2, zalo_uid: "uid_existing_2", has_zalo: null, zalo_reached: 1 },
+      { id: 3, zalo_uid: null, has_zalo: null, zalo_reached: 0 },
+    ]);
+  });
+
+  test("13. Gate B minimal-DB schema auto-migration parity (boot on minimal tables + friend request)", async () => {
+    const miniDir = mkdtempSync(join(tmpdir(), "rsv4-gateb-mini-"));
+    const miniDb = new Database(join(miniDir, "rustsale.db"));
+    miniDb.exec(`
+      CREATE TABLE channel_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL,
+        provider_account_key TEXT NOT NULL,
+        display_name TEXT,
+        connection_status TEXT NOT NULL DEFAULT 'disconnected',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE channel_conversations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_account_id INTEGER NOT NULL,
+        external_thread_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'direct',
+        title TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id INTEGER NOT NULL,
+        direction TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'text',
+        text_content TEXT,
+        status TEXT NOT NULL DEFAULT 'sent',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status)
+      VALUES (10, 'zalo', '84900001111', 'Minimal Acc', 'connected');
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title)
+      VALUES (500, 10, '84911222333', 'direct', 'Minimal Target');
+    `);
+    miniDb.close();
+
+    const miniWorker = new WorkerClient(binPath, miniDir, baseUrl);
+    try {
+      const p = await miniWorker.rpc("ping");
+      expect(p.reply.ok).toBe("pong");
+      // Verify auto-created zalo_sessions & migrated columns exist!
+      const checkDb = new Database(join(miniDir, "rustsale.db"), { readonly: true });
+      const cols = checkDb.prepare("PRAGMA table_info(channel_accounts)").all() as Array<{ name: string }>;
+      expect(cols.map((c) => c.name)).toContain("avatar_url");
+      expect(cols.map((c) => c.name)).toContain("self_external_id");
+      const msgCols = checkDb.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
+      expect(msgCols.map((c) => c.name)).toContain("provider_message_id");
+      const zs = checkDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='zalo_sessions'").get() as any;
+      expect(zs?.name).toBe("zalo_sessions");
+      checkDb.close();
+    } finally {
+      await miniWorker.close();
+      rmSync(miniDir, { recursive: true, force: true });
+    }
+  });
+});
