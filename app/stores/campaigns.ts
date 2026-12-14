@@ -86,7 +86,9 @@ export const PLACEHOLDERS = ["{{name}}", "{{phone}}", "{{company}}", "{{email}}"
 export function statusLabel(status: string): string {
   if (status === "ACTIVE") return "Đang chạy";
   if (status === "PAUSED") return "Tạm dừng";
-  return "Bản nháp";
+  if (status === "DRAFT") return "Bản nháp";
+  // An unknown status is shown as the core sent it, never relabelled as a draft.
+  return status;
 }
 
 /** The step a new campaign starts with, or the one added after `previous`. */

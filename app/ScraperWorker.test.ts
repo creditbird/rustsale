@@ -39,12 +39,12 @@ function pager(n: number) {
 
 const rows = (v: unknown) => (Array.isArray(v) ? v.length : -1);
 
-test("the slice answers 8 W7 data-side commands; the 10 engine commands (including resultsPage and planGrid) and 3 HTTP catalog commands stay native/engine", () => {
+test("the slice answers 9 W7 data-side commands; the 10 engine commands (including resultsPage and planGrid) and 3 HTTP catalog commands stay native/engine", () => {
   const h = scraperHandlers(fake(() => true).worker);
   expect([...SCRAPER_KEYS].sort()).toEqual(Object.keys(h).sort());
-  expect(SCRAPER_JOB_KEYS).toHaveLength(3);
+  expect(SCRAPER_JOB_KEYS).toHaveLength(4);
   expect(SCRAPER_CATALOG_KEYS).toHaveLength(5);
-  expect(SCRAPER_KEYS).toHaveLength(8);
+  expect(SCRAPER_KEYS).toHaveLength(9);
   expect(SCRAPER_ENGINE_FALLBACK).toHaveLength(10);
   expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMaps.resultsPage");
   expect(SCRAPER_ENGINE_FALLBACK).toContain("GoogleMapsMore.planGrid");

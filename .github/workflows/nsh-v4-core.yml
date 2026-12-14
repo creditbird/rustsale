@@ -7,7 +7,7 @@ run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})
 # rustsale-rul-harness; and abi_bridge once relocated to rul-core/abi_bridge in #190).
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
 # docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
-# `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (committed rustsale_worker.rls == gen-worker output). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
+# `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (rustsale_worker.rls packages and verifies for 4 platforms). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
 on:
   workflow_dispatch:
     inputs:
@@ -156,33 +156,26 @@ jobs:
       - name: Build fails on a secret key (real packaging entry, sb_secret_ and service_role fixtures)
         run: scripts/v4/build-config/ci-fail-on-secret.sh
 
-  # Moved from nsh-v3-gates `worker`: the committed Rul worker module must equal the generator output.
+  # RS-V4 #354: rustsale_worker.rls is hand-maintained pure Rul now (gen-worker is retired). This job proves the
+  # committed module still links, verifies and cross-compiles for all four targets and that each binary passes
+  # the static verifier (no Rust toolchain involved).
   worker-rls:
-    name: committed rustsale_worker.rls == gen-worker
+    name: rustsale_worker.rls builds for 4 platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.status_sha || inputs.ref }}
-      - uses: ./.github/actions/rust-pinned
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
         with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: nsh-v4-worker
-          workspaces: '. -> target'
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
-      - name: Generate the worker module and compare with the committed one
+          build-core: 'false'
+      - name: Package the worker for 4 platforms and verify the artefacts
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/gen"
-          cargo run -q -p rustsale-rul-conversations --bin gen-worker -- "$RUNNER_TEMP/gen/rustsale_worker.rls"
-          test -s "$RUNNER_TEMP/gen/rustsale_worker.rls"
-          cmp "$RUNNER_TEMP/gen/rustsale_worker.rls" rul-core/src/rustsale_worker.rls || { echo 'committed rustsale_worker.rls is stale: regenerate with gen-worker' >&2; exit 1; }
+          scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+          scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
 
   # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,

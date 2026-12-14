@@ -193,7 +193,7 @@ describe("routing", () => {
       "googleMapsMore.presetProvinces",
       "googleMapsMore.countries",
     ];
-    const effects = ["googleMaps.deleteJob"];
+    const effects = ["googleMaps.deleteJob", "googleMaps.pauseQueuedJob"];
     for (const op of reads) expect(laneOf(op)).toBe("read");
     for (const op of effects) expect(laneOf(op)).toBe("write");
   });

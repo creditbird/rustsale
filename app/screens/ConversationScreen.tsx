@@ -904,6 +904,7 @@ export function ConversationScreen() {
   };
 
   const send = async () => {
+    if (sending()) return;
     const c = current();
     const t = activeTarget();
     const text = draft().trim();
@@ -964,7 +965,7 @@ export function ConversationScreen() {
         });
       }
     } catch (e) {
-      report(e, { say: SEND_SAYS, retry: () => { void send(); } });
+      report(e, { say: SEND_SAYS, refresh: () => { void refreshTimeline(c); }, retry: () => { void send(); } });
       sending.set(false);
       return;
     }

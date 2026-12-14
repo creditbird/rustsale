@@ -314,9 +314,12 @@ export function CampaignCenterScreen() {
 
   // ---- delete
   const deleting = signal<UnifiedCampaign | null>(null);
+  /** A delete in flight: a second press on Xoá waits (a repeat would fail in the core as "not found"). */
+  const deletingBusy = signal(false);
   const confirmDelete = async () => {
     const c = deleting();
-    if (c === null) return;
+    if (c === null || deletingBusy()) return;
+    deletingBusy.set(true);
     try {
       await Campaigns.deleteUnifiedCampaign(c.id);
       deleting.set(null);
@@ -325,6 +328,8 @@ export function CampaignCenterScreen() {
     } catch (e) {
       deleting.set(null);
       report(e, { refresh: () => { void loadList(); } });
+    } finally {
+      deletingBusy.set(false);
     }
   };
 
@@ -443,7 +448,7 @@ export function CampaignCenterScreen() {
                   <IconButton testID={`cc-edit-${c().id}`} icon="pencil" label="Chỉnh sửa chiến dịch" onPress={() => openEditor(c())} />
                   <Button testID={`cc-enrol-${c().id}`} label="Ghi danh" size="sm" variant="ghost" onPress={() => { void openEnrol(c()); }} />
                   <Button testID={`cc-analytics-${c().id}`} label="Báo cáo" size="sm" variant="ghost" onPress={() => { void openAnalytics(c()); }} />
-                  <IconButton testID={`cc-delete-${c().id}`} icon="trash-2" label="Xoá chiến dịch" onPress={() => deleting.set(c())} />
+                  <IconButton testID={`cc-delete-${c().id}`} icon="trash-2" label="Xoá chiến dịch" disabled={c().status === "ACTIVE" || busy() !== null || deletingBusy()} onPress={() => deleting.set(c())} />
                 </View>
               </View>
             )}
@@ -683,7 +688,7 @@ export function CampaignCenterScreen() {
           <Text class="text-[13px] text-ink">{`Xoá "${deleting()?.name ?? ""}" và mọi dữ liệu phân tích của nó.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button testID="cc-delete-cancel" label="Huỷ" autoFocus onPress={() => deleting.set(null)} />
-            <Button testID="cc-delete-confirm" label="Xoá" variant="destructive" onPress={() => { void confirmDelete(); }} />
+            <Button testID="cc-delete-confirm" label="Xoá" variant="destructive" disabled={deletingBusy()} onPress={() => { void confirmDelete(); }} />
           </View>
         </View>
       </Modal>

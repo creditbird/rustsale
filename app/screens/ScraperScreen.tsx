@@ -29,6 +29,10 @@ interface Job {
   leads_created?: number;
   last_error_message: string | null;
   action_required: string | null;
+  /** When the job was created: the FIFO queue order (`googleMaps.listJobs` returns it). */
+  created_at?: string;
+  /** Null until the job first runs: a queued job that never ran has no start. */
+  started_at?: string | null;
 }
 interface Place { id: string; name: string; address: string | null; phone: string | null; email?: string | null; import_status: string }
 
@@ -70,8 +74,9 @@ function tone(status: string): BadgeTone {
   if (status === "paused" || status === "paused_requires_action" || status === "paused_limit_reached" || status === "interrupted") return "warning";
   return "neutral";
 }
-const active = (s: string) => s === "running" || s === "queued";
 
+/** Statuses the pause button covers: a running job (runner stop) and a queued one (`queued -> paused`, #354). */
+const PAUSABLE = ["running", "queued"];
 /** Statuses the core starts again (runner.start / resume_job maps PausedRequiresAction to confirm_action). */
 const RESUMABLE = ["paused", "paused_requires_action", "paused_limit_reached", "interrupted"];
 /** Statuses the core cancels: is_valid_transition to Cancelled from UserAction. */
@@ -81,6 +86,17 @@ const DELETABLE = ["completed", "partial", "failed", "cancelled"];
 
 export function canResume(status: string): boolean {
   return RESUMABLE.includes(status);
+}
+export function canPause(status: string): boolean {
+  return PAUSABLE.includes(status);
+}
+/** "Chạy ngay" on a queued job is only offered while no other job runs (the engine runs one at a time). */
+export function canRunNow(status: string, jobs: readonly { status: string }[]): boolean {
+  return status === "queued" && !jobs.some((j) => j.status === "running");
+}
+/** `already active` from `pauseQueuedJob` means the job raced to running, so the press falls back to a runner pause (`pauseJob`). */
+export function isAlreadyActive(e: unknown): boolean {
+  return /\balready active\b/iu.test(e instanceof Error ? e.message : String(e));
 }
 export function canCancel(status: string): boolean {
   return CANCELLABLE.includes(status);
@@ -98,13 +114,15 @@ export function actionHint(actionRequired: string | null): string {
   return `${what}Mở cửa sổ trình duyệt vừa hiện ra, xử lý bước xác minh của Google rồi bấm “Tiếp tục”. Không thấy cửa sổ? Hãy mở RustSale trong phiên màn hình desktop.`;
 }
 
-/** "3/10 ô · 2 ô lỗi · 14 địa điểm · đang quét": what the job has done, and which step it is on while it runs. */
-export function progressLine(j: Pick<Job, "status" | "stage" | "processed_units" | "total_units" | "failed_units" | "businesses_discovered" | "leads_created">): string {
+/** "3/10 ô · 2 ô lỗi · 14 địa điểm · đang quét": what the job has done, and which step it is on while it runs; "đang chờ tới lượt" while queued. */
+export function progressLine(j: Pick<Job, "status" | "stage" | "processed_units" | "total_units" | "failed_units" | "businesses_discovered" | "leads_created"> & { started_at?: string | null }): string {
   const parts = [`${j.processed_units}/${j.total_units} ô`];
   if (j.failed_units > 0) parts.push(`${j.failed_units} ô lỗi`);
   parts.push(`${j.businesses_discovered} địa điểm`);
   if ((j.leads_created ?? 0) > 0) parts.push(`${j.leads_created} đã lưu KH`);
-  if (active(j.status) && STAGE_LABEL[j.stage]) parts.push(STAGE_LABEL[j.stage]);
+  // A queued job has not started: it waits its turn and never shows a running stage (#354).
+  if (j.status === "queued") parts.push("đang chờ tới lượt");
+  else if (j.status === "running" && STAGE_LABEL[j.stage]) parts.push(STAGE_LABEL[j.stage]);
   return parts.join(" · ");
 }
 
@@ -325,12 +343,23 @@ export function ScraperScreen() {
       }
       const created = (await GoogleMaps.createJob(jobRequest({ keyword: keyword(), location: location(), areas: deep ? areas() : null, box, headless: headless() }))) as { id?: string } | null;
       keyword.set("");
-      notify("Đã tạo job", "success");
-      // The core only queues a new job; like v2, the screen starts it (resume_google_maps_scrape_job) in every mode
-      // (keyword, districts, grid). Without this the job stays "queued" forever (RS #111).
       const id = created?.id;
-      if (id) await startNew(id);
-      else await refresh();
+      if (!id) { notify("Đã tạo job", "success"); await refresh(); return; }
+      // Read the list again (not the screen's copy, which can be stale): the engine runs one job at a time, so a job
+      // created while another one runs stays "queued" and waits its turn (#354). Only an idle queue starts it (RS #111).
+      let busy = false;
+      try {
+        busy = ((await GoogleMaps.listJobs()) as Job[]).some((x) => x.id !== id && x.status === "running");
+      } catch {
+        busy = false;
+      }
+      if (busy) {
+        notify("Đã thêm job vào hàng đợi", "success");
+        await refresh();
+      } else {
+        notify("Đã tạo job", "success");
+        await startNew(id);
+      }
     } catch (e) {
       const f = report(e, { retry: () => { void create(); } });
       if (f.action === "fix") formError.set(f.message);
@@ -338,11 +367,24 @@ export function ScraperScreen() {
       submitting.set(false);
     }
   };
+  const pause = async (job: Job) => {
+    if (job.status === "queued") {
+      try {
+        await GoogleMaps.pauseQueuedJob(job.id);
+        return;
+      } catch (e) {
+        // The job raced from queued to running between the render and the press: stop the runner instead.
+        if (!isAlreadyActive(e)) throw e;
+      }
+    }
+    // A running job paused by the person: the queue coordinator only advances on a finished job, never on this pause.
+    await GoogleMaps.pauseJob(job.id);
+  };
   const control = async (job: Job, action: "pause" | "resume" | "cancel" | "delete") => {
     if (controlling() !== null) return;
     controlling.set(job.id);
     try {
-      if (action === "pause") await GoogleMaps.pauseJob(job.id);
+      if (action === "pause") await pause(job);
       else if (action === "resume") await GoogleMaps.resumeJob(job.id);
       else if (action === "cancel") await GoogleMaps.cancelJob(job.id);
       else {
@@ -494,11 +536,14 @@ export function ScraperScreen() {
                   <Text testID={`job-action-${j().id}`} class="text-xs text-warning">{actionHint(j().action_required)}</Text>
                 </If>
                 <View class="flex-row flex-wrap items-center gap-2">
-                  <If when={active(j().status)}>
+                  <If when={canPause(j().status)}>
                     <Button testID={`pause-${j().id}`} size="sm" label="Tạm dừng" disabled={controlling() !== null} onPress={() => { void control(j(), "pause"); }} />
                   </If>
                   <If when={canResume(j().status)}>
                     <Button testID={`resume-${j().id}`} size="sm" label="Tiếp tục" disabled={controlling() !== null} onPress={() => { void control(j(), "resume"); }} />
+                  </If>
+                  <If when={canRunNow(j().status, jobs())}>
+                    <Button testID={`resume-${j().id}`} size="sm" label="Chạy ngay" disabled={controlling() !== null} onPress={() => { void control(j(), "resume"); }} />
                   </If>
                   <If when={canRetryUnits(j().status, j().failed_units)}>
                     <Button testID={`retry-units-${j().id}`} size="sm" label={`Thử lại ${j().failed_units} ô lỗi`} disabled={retrying() !== null} onPress={() => { void retry(j(), "units"); }} />
