@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_10_timeline_combo_zalo_messenger",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [zalo, messenger].",
+  "input": {
+    "before": null,
+    "channels": [
+      "zalo",
+      "messenger"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "zalo",
+      "messenger",
+      "zalo",
+      "messenger"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "inbound",
+        "id": 401,
+        "occurredAt": "2026-09-01T10:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+      },
+      {
+        "attachments": [],
+        "channel": "messenger",
+        "contentType": "text",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 403,
+        "occurredAt": "2026-09-01T12:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+      },
+      {
+        "attachments": [],
+        "channel": "zalo",
+        "contentType": "text",
+        "conversationId": 301,
+        "direction": "outbound",
+        "id": 405,
+        "occurredAt": "2026-09-01T14:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "voice-note.mp3",
+            "id": 503,
+            "mediaType": "audio",
+            "mimeType": "audio/mpeg"
+          }
+        ],
+        "channel": "messenger",
+        "contentType": "audio",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 407,
+        "occurredAt": "2026-09-01T16:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Ghi âm phản hồi Messenger"
+      }
+    ],
+    "messageIds": [
+      401,
+      403,
+      405,
+      407
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

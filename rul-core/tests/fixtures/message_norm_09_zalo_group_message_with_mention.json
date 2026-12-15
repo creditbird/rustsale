@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_09_zalo_group_message_with_mention",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Inbound Zalo group message sets conversation_kind=group, sender participant, and extracts UTF-16 mention offsets.",
+  "input": {
+    "dName": "Phạm Quốc Khánh",
+    "groupId": "group-khach-vip",
+    "mentions": [
+      {
+        "len": 8,
+        "pos": 4,
+        "type": 0,
+        "uid": "zuid-lan-anh"
+      }
+    ],
+    "providerAccountKey": "zalo-imei-01",
+    "text": "Nhờ @Lan Anh xác nhận giúp đơn hàng nhé!",
+    "uidFrom": "zuid-member-07"
+  },
+  "expected": {
+    "accountDisplayName": "Sale 01",
+    "attachments": [],
+    "channel": "zalo",
+    "content": {
+      "text": "Nhờ @Lan Anh xác nhận giúp đơn hàng nhé!"
+    },
+    "contentType": "text",
+    "conversationKind": "group",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "group-khach-vip",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [
+      {
+        "displayText": "@Lan Anh",
+        "externalId": "zuid-lan-anh",
+        "identityId": null,
+        "lengthUtf16": 8,
+        "startUtf16": 4
+      }
+    ],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Phạm Quốc Khánh",
+      "externalId": "zuid-member-07",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-grp-01",
+    "providerMessageId": "z-grp-01",
+    "providerTimestamp": "2026-09-01T10:04:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": "Nhờ @Lan Anh xác nhận giúp đơn hàng nhé!"
+  }
+}

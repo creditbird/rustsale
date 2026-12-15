@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests the package gate for the cloak-runtime sidecar (issue #111): stage_tree must refuse a tree without a real
-# sidecar next to the runner, and must install a real one at /opt/rustsale/cloak-runtime.
+# sidecar next to the runner, and must install a real one at /opt/rustsale-v4/cloak-runtime.
 # Usage: test-sidecar-gate.sh <compiled cloak-runtime>     (build it with packaging/linux/build-sidecar.sh)
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 set +e
@@ -27,11 +27,11 @@ mk_src "$T/leak"; cp "$REAL" "$T/leak/cloak-runtime"; chmod 755 "$T/leak/cloak-r
 expect_refuse "leaked build path" "$T/leak"
 
 mk_src "$T/good"; cp "$REAL" "$T/good/cloak-runtime"; chmod 755 "$T/good/cloak-runtime"
-if stage_in_shell "$T/good" "$T/root-good" >/dev/null 2>&1 && [[ -x "$T/root-good/opt/rustsale/cloak-runtime" ]]; then
-  ok "real sidecar staged at /opt/rustsale/cloak-runtime"
+if stage_in_shell "$T/good" "$T/root-good" >/dev/null 2>&1 && [[ -x "$T/root-good/opt/rustsale-v4/cloak-runtime" ]]; then
+  ok "real sidecar staged at /opt/rustsale-v4/cloak-runtime"
 else bad "real sidecar was not staged"; fi
 
 # The staged binary answers on the sidecar protocol (no browser needed: health_check reports it is not launched yet).
-reply="$(printf '{"id":"gate","command":"health_check","payload":{}}\n' | timeout 30 "$T/root-good/opt/rustsale/cloak-runtime" 2>/dev/null | head -n1)"
+reply="$(printf '{"id":"gate","command":"health_check","payload":{}}\n' | timeout 30 "$T/root-good/opt/rustsale-v4/cloak-runtime" 2>/dev/null | head -n1)"
 if [[ "$reply" == *'"id":"gate"'* ]]; then ok "staged sidecar answers on stdin/stdout"; else bad "staged sidecar gave no protocol reply: $reply"; fi
 exit $fail

@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_04_campaigns_and_steps_crud",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::db::create_campaign",
+    "rustsale_core::db::get_campaign",
+    "rustsale_core::db::get_all_campaigns",
+    "rustsale_core::db::update_campaign",
+    "rustsale_core::db::delete_campaign",
+    "rustsale_core::db::create_campaign_step",
+    "rustsale_core::db::get_campaign_steps"
+  ],
+  "description": "Campaign creation, update, ordering (id DESC), ordered campaign steps (step_order ASC), and deletion.",
+  "input": {
+    "campaigns": [
+      "Chiến dịch Chăm sóc Q4",
+      "Email Re-engagement"
+    ],
+    "deletedCampaignId": 2,
+    "stepsInsertedOrders": [
+      2,
+      1
+    ]
+  },
+  "expected": {
+    "allCampaignsBeforeDelete": [
+      {
+        "audienceFilterJson": null,
+        "channelType": "email",
+        "createdAtIsRfc3339Utc": true,
+        "description": null,
+        "id": 2,
+        "name": "Email Re-engagement",
+        "scheduleConfigJson": null,
+        "status": "paused",
+        "updatedAtIsRfc3339Utc": true
+      },
+      {
+        "audienceFilterJson": "{\"status\":\"new\"}",
+        "channelType": "zalo",
+        "createdAtIsRfc3339Utc": true,
+        "description": "Đã bật gửi tự động",
+        "id": 1,
+        "name": "Chiến dịch Chăm sóc Q4 (Active)",
+        "scheduleConfigJson": "{\"timezone\":\"Asia/Ho_Chi_Minh\"}",
+        "status": "active",
+        "updatedAtIsRfc3339Utc": true
+      }
+    ],
+    "campaign1AfterUpdate": {
+      "audienceFilterJson": "{\"status\":\"new\"}",
+      "channelType": "zalo",
+      "createdAtIsRfc3339Utc": true,
+      "description": "Đã bật gửi tự động",
+      "id": 1,
+      "name": "Chiến dịch Chăm sóc Q4 (Active)",
+      "scheduleConfigJson": "{\"timezone\":\"Asia/Ho_Chi_Minh\"}",
+      "status": "active",
+      "updatedAtIsRfc3339Utc": true
+    },
+    "campaign1Steps": [
+      {
+        "aiPromptOverride": null,
+        "campaignId": 1,
+        "channel": "zalo",
+        "conditionType": "always",
+        "createdAtIsRfc3339Utc": true,
+        "delayMinutes": 0,
+        "id": 2,
+        "stepOrder": 1,
+        "templateContent": "Cảm ơn anh/chị đã quan tâm RustSale!",
+        "templateId": null
+      },
+      {
+        "aiPromptOverride": null,
+        "campaignId": 1,
+        "channel": "zalo",
+        "conditionType": "no_reply",
+        "createdAtIsRfc3339Utc": true,
+        "delayMinutes": 1440,
+        "id": 1,
+        "stepOrder": 2,
+        "templateContent": "Anh/chị đã xem báo giá chưa ạ?",
+        "templateId": null
+      }
+    ],
+    "deleteMissingIsErr": true,
+    "missingCampaignIsNone": true,
+    "remainingCampaignIds": [
+      1
+    ]
+  }
+}

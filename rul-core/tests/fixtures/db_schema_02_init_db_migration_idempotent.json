@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "db_schema_02_init_db_migration_idempotent",
+  "suite": "db_schema",
+  "target_functions": [
+    "rustsale_core::db::init_db",
+    "rustsale_core::conversation::migration::migrate"
+  ],
+  "description": "Running init_db twice on the same SQLite database is idempotent: schema objects match and existing rows are preserved.",
+  "input": {
+    "initCalls": 2,
+    "seededLead": {
+      "id": 1,
+      "name": "Nguyễn Bảo Ngọc"
+    }
+  },
+  "expected": {
+    "indexCount": 68,
+    "indexesIdentical": true,
+    "leadCountFirst": 1,
+    "leadCountSecond": 1,
+    "pragmasAfterSecondInit": {
+      "foreignKeys": 1,
+      "journalMode": "wal",
+      "synchronous": 1,
+      "unicodeLowerRegistered": true,
+      "unicodeLowerSample": "đặng thùy trang"
+    },
+    "preservedLeadName": "Nguyễn Bảo Ngọc",
+    "tableCount": 58,
+    "tablesIdentical": true,
+    "triggerCount": 4,
+    "triggersIdentical": true
+  }
+}

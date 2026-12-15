@@ -202,6 +202,9 @@ export function buildWindowsChromiumArgs(options: {
   }
 
   if (options.headless) {
+    if (process.platform === 'linux') {
+      baseArgs.push(...HEADLESS_OZONE_ARGS);
+    }
     baseArgs.push(
       '--headless',
       '--hide-scrollbars',
@@ -236,16 +239,55 @@ export interface PersistentLaunchOptions {
   userDataDir: string;
   headless: boolean;
   browserVersion: string;
+  args: string[];
+}
+
+/**
+ * Strict boolean for the wire `headless` flag. Only an explicit `false` opens a
+ * visible window; a missing, null, 0 or malformed value stays headless so a
+ * bad payload can never reach a display server by accident.
+ */
+export function resolveHeadless(value: unknown): boolean {
+  return value !== false;
+}
+
+/**
+ * Chromium flags that keep a headless launch off every display backend, even
+ * when the environment points at a dead X11/Wayland display.
+ */
+export const HEADLESS_OZONE_ARGS: readonly string[] = ['--ozone-platform=headless'];
+
+export const MISSING_DISPLAY_MESSAGE =
+  'Không tìm thấy phiên màn hình Linux (DISPLAY / WAYLAND_DISPLAY) để mở cửa sổ trình duyệt. ' +
+  'Hãy bật "Chạy ngầm (headless)" hoặc mở ứng dụng trong phiên màn hình desktop.';
+
+/**
+ * A headed Linux launch needs a display session. Fail fast with a typed,
+ * non-retryable fault instead of letting Chromium abort on a missing X server.
+ */
+export function assertDisplayForHeadedLaunch(
+  headless: boolean,
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (headless || platform !== 'linux') return;
+  const hasX11 = (env.DISPLAY?.trim() ?? '') !== '';
+  const hasWayland = (env.WAYLAND_DISPLAY?.trim() ?? '') !== '';
+  if (!hasX11 && !hasWayland) {
+    throw new RuntimeFault('browser_startup', MISSING_DISPLAY_MESSAGE, false);
+  }
 }
 
 export function persistentLaunchOptions(payload: LaunchPayload): PersistentLaunchOptions {
   if (!payload.profileDir) {
     throw new RuntimeFault('invalid_input', 'profileDir is required', false);
   }
+  const headless = resolveHeadless(payload.headless);
   return {
     userDataDir: payload.profileDir,
-    headless: payload.headless,
+    headless,
     browserVersion: PINNED_CLOAKBROWSER_BINARY_VERSION,
+    args: headless && process.platform === 'linux' ? [...HEADLESS_OZONE_ARGS] : [],
   };
 }
 
@@ -278,6 +320,7 @@ export class CloakRuntime {
     if (!payload.profileDir) {
       throw new RuntimeFault('invalid_input', 'profileDir is required', false);
     }
+    assertDisplayForHeadedLaunch(resolveHeadless(payload.headless));
     await this.shutdown();
     this.profileDir = payload.profileDir;
     await cleanStaleProfile(payload.profileDir);
@@ -322,7 +365,7 @@ export class CloakRuntime {
 
     const args = buildWindowsChromiumArgs({
       profileDir: payload.profileDir,
-      headless: payload.headless,
+      headless: resolveHeadless(payload.headless),
     });
 
     const isWindows = process.platform === 'win32';

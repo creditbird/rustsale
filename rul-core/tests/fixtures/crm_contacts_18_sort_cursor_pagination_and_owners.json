@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_18_sort_cursor_pagination_and_owners",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::paging::leads::get_leads_page_internal",
+    "rustsale_core::paging::leads::get_lead_owners"
+  ],
+  "description": "Keyset cursor pagination sorted by Vietnamese Name (limit=2), raw Value desc, mismatched cursor rejection, and distinct sorted owners.",
+  "input": {
+    "pagedSort": {
+      "descending": false,
+      "limit": 2,
+      "sort": "name"
+    },
+    "valueSort": {
+      "descending": true,
+      "limit": 50,
+      "sort": "value"
+    }
+  },
+  "expected": {
+    "distinctOwners": [
+      "Lan Anh",
+      "Minh Trí",
+      "Thu Hà"
+    ],
+    "mismatchedCursorError": "invalid cursor: made for `leads:name:asc`, used with `leads:value:desc`",
+    "page1Ids": [
+      3,
+      1
+    ],
+    "page1Names": [
+      "Lê Hoàng Yến",
+      "Nguyễn Thị Hồng Nhung"
+    ],
+    "page1NextCursor": "{\"tag\":\"leads:name:asc\",\"key\":{\"Text\":\"nguyễn thị hồng nhung\"},\"id\":{\"Int\":1}}",
+    "page2Ids": [
+      4,
+      2
+    ],
+    "page2Names": [
+      "Phạm Đức Anh",
+      "Trần Quốc Bảo"
+    ],
+    "page2NextCursor": "{\"tag\":\"leads:name:asc\",\"key\":{\"Text\":\"trần quốc bảo\"},\"id\":{\"Int\":2}}",
+    "page3Ids": [
+      5
+    ],
+    "page3Names": [
+      "Đặng Thùy Trang"
+    ],
+    "page3NextCursor": null,
+    "total": 5,
+    "valueDesc": {
+      "currencies": [
+        "VND",
+        "VND",
+        "VND",
+        "USD",
+        "USD"
+      ],
+      "ids": [
+        3,
+        1,
+        5,
+        2,
+        4
+      ],
+      "names": [
+        "Lê Hoàng Yến",
+        "Nguyễn Thị Hồng Nhung",
+        "Đặng Thùy Trang",
+        "Trần Quốc Bảo",
+        "Phạm Đức Anh"
+      ],
+      "nextCursor": null,
+      "total": 5,
+      "values": [
+        42000000.0,
+        15000000.0,
+        8500000.0,
+        2500.0,
+        1000.0
+      ]
+    }
+  }
+}

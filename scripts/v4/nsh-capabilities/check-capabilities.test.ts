@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ALLOWED_FS_READ, ALLOWED_PROCESS_ENV, ALLOWED_FS_WRITE, ENGINE_ONLY_HOSTS, check, covers, hostStartProblems, usages, type Usage } from "./check-capabilities.ts";
+
+const REAL_APP = join(import.meta.dir, "..", "..", "..", "app");
+
+describe("app/nsh.json grants (Ishar B1)", () => {
+  test("the real manifest grants every API the real app uses, and nothing wider", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const problems = check(manifest, usages(REAL_APP));
+    expect(problems.map((p) => `${p.where}: ${p.rule}`)).toEqual([]);
+  });
+
+  test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
+    const needs = new Set(usages(REAL_APP).map((u) => u.need));
+    for (const need of ["clipboard", "notifications", "application", "fs", "process"]) {
+      expect(needs.has(need)).toBe(true);
+    }
+  });
+
+  test("dropping any one grant of the real manifest makes the check fail", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    for (const key of ["network", "clipboard", "notifications", "application", "fs", "process"]) {
+      const copy = structuredClone(manifest);
+      delete copy.capabilities[key];
+      expect(check(copy, used).length).toBeGreaterThan(0);
+    }
+    const noHost = structuredClone(manifest);
+    noHost.capabilities.network.http = noHost.capabilities.network.http.filter((r: { host: string }) => r.host !== "img.vietqr.io");
+    expect(check(noHost, used).some((p) => p.rule.includes("img.vietqr.io"))).toBe(true);
+    const noOpen = structuredClone(manifest);
+    noOpen.capabilities.process.execute = noOpen.capabilities.process.execute.filter((e: string) => e !== "explorer.exe");
+    expect(check(noOpen, used).some((p) => p.rule.includes("explorer.exe"))).toBe(true);
+  });
+
+  test("the worker the app spawns is found in app/worker and must be in process.execute", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const used = usages(REAL_APP);
+    const worker = used.filter((x) => x.need === "process" && x.program === "/opt/rustsale-v4/rustsale-rul-worker");
+    expect(worker.length).toBeGreaterThan(0);
+    expect(worker.every((x) => x.file.startsWith("worker/"))).toBe(true);
+    expect(manifest.capabilities.process.execute).toContain("/opt/rustsale-v4/rustsale-rul-worker");
+    const noWorker = structuredClone(manifest);
+    noWorker.capabilities.process.execute = noWorker.capabilities.process.execute.filter((e: string) => e !== "/opt/rustsale-v4/rustsale-rul-worker");
+    const problems = check(noWorker, used);
+    expect(problems.some((p) => p.rule.includes("/opt/rustsale-v4/rustsale-rul-worker") && p.where.startsWith("worker/"))).toBe(true);
+  });
+});
+
+/**
+ * #238 (Alice N1): six ways a later edit could widen a grant while every other check still passes. Each case starts
+ * from the real manifest (green: no problem), makes one edit (red: the problem it must name), and the real app's
+ * uses stay the same, so only the new rule can catch it.
+ */
+describe("a widened grant is refused (#238 N1)", () => {
+  const real = () => JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+  const used = usages(REAL_APP);
+  const problemsOf = (manifest: unknown) => check(manifest as Parameters<typeof check>[0], used).map((p) => `${p.where}: ${p.rule}`);
+  type Rule = { host: string; schemes?: string[]; methods?: string[] };
+  const http = (m: ReturnType<typeof real>): Rule[] => m.capabilities.network.http;
+  const ruleOf = (m: ReturnType<typeof real>, host: string): Rule => {
+    const found = http(m).find((r) => r.host === host);
+    if (found === undefined) throw new Error(`no rule for ${host}`);
+    return found;
+  };
+
+  test("the unchanged manifest is green, so each red below comes from its own edit", () => {
+    expect(problemsOf(real())).toEqual([]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
+  });
+
+  test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
+    const m = real();
+    ruleOf(m, "img.vietqr.io").host = "*.vietqr.io";
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("*.vietqr.io") && x.includes("wildcard wider"))).toBe(true);
+  });
+
+  test("(a2) *.zdn.vn widened to *.vn", () => {
+    const m = real();
+    ruleOf(m, "*.zdn.vn").host = "*.vn";
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("*.vn") && x.includes("wildcard wider"))).toBe(true);
+  });
+
+  test("(a3) every known image host is green, and no engine-only host is granted (#230, #232)", () => {
+    const m = real();
+    const hosts = http(m).map((r) => r.host);
+    for (const host of ["img.vietqr.io", "*.zdn.vn", "*.zadn.vn", "*.fbcdn.net", "*.fbsbx.com"]) expect(hosts).toContain(host);
+    for (const host of ENGINE_ONLY_HOSTS) expect(hosts).not.toContain(host);
+    expect(problemsOf(m)).toEqual([]);
+  });
+
+  test("(a4) a grant for the license server, Meta Graph or GeoNames comes back as a regression", () => {
+    for (const host of ENGINE_ONLY_HOSTS) {
+      const m = real();
+      http(m).push({ host, schemes: ["https"], methods: ["GET"] });
+      expect(problemsOf(m).some((x) => x.includes(host) && x.includes("only the rustsale-engine sidecar"))).toBe(true);
+    }
+  });
+
+  test("(a5) the app code has no fetch( call: the engine does every request (Q3 of net1-move-to-engine)", () => {
+    const files = new Set(usages(REAL_APP).filter((x) => x.need === "network" && x.host === undefined).map((x) => x.file));
+    const calls: string[] = [];
+    for (const file of files) {
+      readFileSync(join(REAL_APP, file), "utf8").split("\n").forEach((text, i) => {
+        if (/(^|[^.\w])fetch\s*\(|\bnew\s+WebSocket\b/u.test(text)) calls.push(`${file}:${i + 1}`);
+      });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("(b1) img.vietqr.io without its GET-only limit", () => {
+    const m = real();
+    delete ruleOf(m, "img.vietqr.io").methods;
+    expect(problemsOf(m).some((x) => x.includes("img.vietqr.io") && x.includes('methods: ["GET"]'))).toBe(true);
+  });
+
+  test("(b2) a method list that adds POST is refused too", () => {
+    const m = real();
+    ruleOf(m, "*.zdn.vn").methods = ["GET", "POST"];
+    expect(problemsOf(m).some((x) => x.includes("*.zdn.vn") && x.includes('methods: ["GET"]'))).toBe(true);
+  });
+
+  test("(c1) fs.write widened to the home directory", () => {
+    const m = real();
+    m.capabilities.fs.write = ["${homeDir}"];
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${homeDir}") && x.includes("outside the folders"))).toBe(true);
+  });
+
+  test("(c2) fs.read gains the home directory", () => {
+    const m = real();
+    m.capabilities.fs.read.push("${homeDir}");
+    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}"))).toBe(true);
+  });
+
+  test("(c3) fs.write gains the QR spool, which the app only reads", () => {
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/qr-spool");  // the engine writes the QR PNG; the app only reads it
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/qr-spool"))).toBe(true);
+  });
+
+  test("(c3x) fs.write gains the stored-media spool attachments-spool (plural), which the app only reads", () => {
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/attachments-spool");
+    expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
+  });
+
+  test("(c3a) attachment-spool is read+write, attachments-spool and qr-spool are read-only, all exactly (#184)", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachment-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/qr-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/attachment-spool/incoming");  // a sub folder is not on the fixed list either
+    m.capabilities.fs.read.push("${dataDir}/qr-spool-2");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/attachment-spool/incoming"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants ${dataDir}/qr-spool-2"))).toBe(true);
+  });
+
+  test("(c3b) fs.write gains the import spool: green (it is on the allow-list), and a sibling folder is red", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/import-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/import-spool-2");
+    m.capabilities.fs.read.push("/tmp");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/import-spool-2"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants /tmp"))).toBe(true);
+  });
+
+  test("(c4) a fixed per-OS data path is red again (#235: the root is ${dataDir}, not a path that XDG_DATA_HOME can move)", () => {
+    const m = real();
+    m.capabilities.fs.read.push("${homeDir}/.local/share/rustsale-v4/exports");
+    expect(problemsOf(m).some((x) => x.includes("`fs.read` grants ${homeDir}/.local/share/rustsale-v4/exports"))).toBe(true);
+  });
+
+  test("the whole data folder (it holds the database) and a bare `fs: true` are refused as well", () => {
+    const dataFolder = real();
+    dataFolder.capabilities.fs.read.push("${dataDir}");
+    expect(problemsOf(dataFolder).some((x) => x.includes("`fs.read` grants ${dataDir},"))).toBe(true);
+    const everything = real();
+    everything.capabilities.fs = true;
+    expect(problemsOf(everything).some((x) => x.includes("not grant the whole file system"))).toBe(true);
+    const extra = real();
+    extra.capabilities.fs.delete = ["${homeDir}"];
+    expect(problemsOf(extra).some((x) => x.includes("`fs.delete`"))).toBe(true);
+  });
+});
+
+describe("check()", () => {
+  const u = (need: string, extra: Partial<Usage> = {}): Usage => ({ need, file: "a.ts", line: 1, ...extra });
+  const net = (rules: unknown[]) => ({ http: rules });
+  const https = (host: string) => ({ host, schemes: ["https"], methods: ["GET"] });
+
+  test("a use without its grant is reported with file:line", () => {
+    const p = check({ capabilities: { notifications: true } }, [u("clipboard", { file: "s.tsx", line: 615 })]);
+    expect(p.map((x) => x.where)).toContain("s.tsx:615");
+  });
+
+  test("a grant that no code uses is reported", () => {
+    expect(check({ capabilities: { clipboard: true, application: true } }, [u("clipboard")]).map((x) => x.rule)).toEqual([
+      "grants `application`, which no code uses",
+    ]);
+  });
+
+  test("`network.hosts`, `*` and a rule without https-only are refused", () => {
+    const used = [u("network"), u("network", { host: "a.example.org" })];
+    expect(check({ capabilities: { network: { hosts: ["a.example.org"] } } }, used, []).some((x) => x.rule.includes("any scheme"))).toBe(true);
+    expect(check({ capabilities: { network: net([{ host: "*", schemes: ["https"] }]) } }, used, []).some((x) => x.rule.includes("host `*`"))).toBe(true);
+    expect(check({ capabilities: { network: net([{ host: "a.example.org" }]) } }, used, []).some((x) => x.rule.includes("schemes"))).toBe(true);
+  });
+
+  test("a granted host that no code reaches is refused; remote image hosts count as reached", () => {
+    const manifest = {
+      capabilities: {
+        network: net([https("a.example.org"), https("unused.example.org"), https("*.cdn.example.org")]),
+      },
+    };
+    const used = [u("network"), u("network", { host: "a.example.org" })];
+    expect(check(manifest, used, ["*.cdn.example.org"]).map((x) => x.rule)).toEqual([
+      "`network.http` grants unused.example.org, which no code reaches (grants must stay narrow)",
+    ]);
+    // a remote image host that the manifest forgot
+    expect(check({ capabilities: { network: net([https("a.example.org")]) } }, used, ["*.cdn.example.org"]).map((x) => x.rule)).toEqual([
+      "remote image host *.cdn.example.org is not in `network.http`",
+    ]);
+  });
+
+  test("the worker the app starts is a program like any other, named by its absolute path", () => {
+    const used = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rustsale-v4/rustsale-rul-worker" })];
+    const caps = (execute: string[]) => ({ process: { execute } });
+    expect(check({ capabilities: caps([]) }, used).map((x) => x.where)).toEqual(["worker/locate.ts:17"]);
+    expect(check({ capabilities: caps(["/opt/rustsale-v4/rustsale-rul-worker"]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["/opt/rustsale-v4/rustsale-rul-worker", "other"]) }, used).map((x) => x.rule)).toEqual([
+      "`process.execute` lists other, which no code runs",
+    ]);
+  });
+
+  test("a worker named without a path resolves through PATH and is refused (#241)", () => {
+    const bare = [u("process", { file: "worker/locate.ts", line: 17, program: "rustsale-rul-worker" })];
+    const problems = check({ capabilities: { process: { execute: ["rustsale-rul-worker"] } } }, bare);
+    expect(problems.map((x) => x.rule)).toEqual([
+      "the worker is named `rustsale-rul-worker`, which resolves through PATH; use its absolute install path (#241)",
+    ]);
+    // a bare grant is refused even when the code already uses the absolute path
+    const abs = [u("process", { file: "worker/locate.ts", line: 17, program: "/opt/rustsale-v4/rustsale-rul-worker" })];
+    const mixed = check({ capabilities: { process: { execute: ["/opt/rustsale-v4/rustsale-rul-worker", "rustsale-rul-worker"] } } }, abs).map((x) => x.rule);
+    expect(mixed.some((r) => r.includes("resolves through PATH"))).toBe(true);
+    expect(mixed.some((r) => r.includes("lists rustsale-rul-worker, which no code runs"))).toBe(true);
+  });
+
+  test("the real app starts the worker by absolute path only (no PATH lookup in app/worker)", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    const workers = usages(REAL_APP).filter((x) => x.need === "process" && x.program?.endsWith("rustsale-rul-worker"));
+    expect(workers.length).toBeGreaterThan(0);
+    expect(workers.every((x) => x.program?.startsWith("/"))).toBe(true);
+    expect((manifest.capabilities.process.execute as string[]).filter((e) => e.endsWith("rustsale-rul-worker"))).toEqual(["/opt/rustsale-v4/rustsale-rul-worker"]);
+  });
+
+  test("a program the code runs must be listed in process.execute, and each entry must be run", () => {
+    const used = [u("process"), u("fs"), u("process", { program: "xdg-open" })];
+    const caps = (execute: string[]) => ({ fs: { read: ["/x"] }, process: { execute } });
+    const fsOk = { read: ["/x"], write: [] };
+    expect(check({ capabilities: caps(["xdg-open"]) }, used, [], fsOk)).toEqual([]);
+    expect(check({ capabilities: caps([]) }, used, [], fsOk).some((x) => x.rule.includes("xdg-open"))).toBe(true);
+    expect(check({ capabilities: caps(["xdg-open", "open"]) }, used, [], fsOk).some((x) => x.rule.includes("lists open"))).toBe(true);
+  });
+
+  test("process.env may list only the desktop-session variables; a stray one and process.exit are refused (#335)", () => {
+    const used = [u("process", { program: "xdg-open" })];
+    const caps = (env: string[], exit?: boolean) => ({ process: { execute: ["xdg-open"], env, ...(exit === undefined ? {} : { exit }) } });
+    expect(check({ capabilities: caps([...ALLOWED_PROCESS_ENV]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["DISPLAY"]) }, used)).toEqual([]);
+    expect(check({ capabilities: caps(["DISPLAY", "HOME_SECRET"]) }, used).map((x) => x.rule)).toEqual([
+      "`process.env` lists HOME_SECRET, which is not a desktop-session variable of ALLOWED_PROCESS_ENV",
+    ]);
+    expect(check({ capabilities: caps(["OPENAI_API_KEY"]) }, used)).toHaveLength(1);
+    expect(check({ capabilities: caps([], true) }, used).map((x) => x.rule)).toEqual([
+      "`process.exit` is granted; the app never exits the host through it",
+    ]);
+  });
+
+  test("the real manifest hands the desktop session to its children and runs once (#335)", () => {
+    const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
+    expect([...manifest.capabilities.process.env].sort()).toEqual([...ALLOWED_PROCESS_ENV].sort());
+    for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+      expect(manifest.capabilities.process.env).toContain(name);
+    }
+    expect(manifest.capabilities.process.exit).toBeUndefined();
+    expect(manifest.singleInstance).toBe(true);
+  });
+
+  test("a manifest without `capabilities` is reported (NSH would allow everything)", () => {
+    expect(check({}, [])).toHaveLength(1);
+  });
+
+  test("covers(): `*.x` is a subdomain, not x itself", () => {
+    expect(covers("*.supabase.co", "abc.supabase.co")).toBe(true);
+    expect(covers("*.supabase.co", "supabase.co")).toBe(false);
+    expect(covers("graph.facebook.com", "GRAPH.facebook.com")).toBe(true);
+    expect(covers("graph.facebook.com", "evil.com")).toBe(false);
+  });
+});
+
+describe("usages()", () => {
+  let app: string;
+  beforeEach(() => {
+    app = mkdtempSync(join(tmpdir(), "caps-"));
+    mkdirSync(join(app, "stores"), { recursive: true });
+    mkdirSync(join(app, "shots"), { recursive: true });
+  });
+  afterEach(() => rmSync(app, { recursive: true, force: true }));
+  const put = (name: string, text: string) => writeFileSync(join(app, name), text);
+
+  test("finds a call, a host literal and a program; ignores comments, tests, placeholders and shots", () => {
+    put("stores/a.ts", [
+      'import { Clipboard } from "nsh";',
+      "// Clipboard.readText() in a comment is not a use",
+      'await Clipboard.writeText("x");',
+      'const r = await fetch("https://api.example.org/v1");',
+      'const p = { program: "xdg-open" };',
+      'const placeholder = "https://example.com/san-pham";',
+    ].join("\n"));
+    put("stores/w.ts", [
+      'import process from "process";',
+      'const a = process.spawn("tool-a", [], { lines: true });',
+      'const b = await process.run("tool-b", ["x"]);',
+      'const c = { command: opts.command ?? "tool-c" };',
+      '// process.spawn("tool-in-comment") is not a use',
+    ].join("\n"));
+    put("stores/a.test.ts", 'await Notifications.show({}); fetch("https://tests.example.net/");');
+    put("shots/s.ts", "Application.quit();");
+    const found = usages(app).map((x) => `${x.need}:${x.file}:${x.line}:${x.host ?? x.program ?? ""}`);
+    expect(found.sort()).toEqual(
+      [
+        "clipboard:stores/a.ts:3:",
+        "network:stores/a.ts:4:",
+        "network:stores/a.ts:4:api.example.org",
+        "process:stores/a.ts:5:xdg-open",
+        "process:stores/w.ts:1:",
+        "process:stores/w.ts:2:tool-a",
+        "process:stores/w.ts:3:tool-b",
+        "process:stores/w.ts:4:tool-c",
+      ].sort(),
+    );
+  });
+});
+
+describe("Host.start must get the NSH data folder (#235)", () => {
+  let app: string;
+  beforeEach(() => {
+    app = mkdtempSync(join(tmpdir(), "caps-host-"));
+    mkdirSync(join(app, "stores"), { recursive: true });
+  });
+  afterEach(() => rmSync(app, { recursive: true, force: true }));
+
+  test("red: a Host.start() with no folder, green: with the NSH data folder, tests and comments are skipped", () => {
+    writeFileSync(join(app, "stores", "bad.ts"), 'const a = 1;\nawait Host.start();\n// Host.start() in a comment\n');
+    expect(hostStartProblems(app).map((p) => p.where)).toEqual(["stores/bad.ts:2"]);
+    writeFileSync(join(app, "stores", "bad.ts"), "await Host.start(process.dataDir ?? undefined);\n");
+    writeFileSync(join(app, "stores", "x.test.ts"), "await Host.start();\n");
+    expect(hostStartProblems(app)).toEqual([]);
+  });
+
+  test("N3: Host.start(undefined), null, void 0 and spacing variants are caught; a real folder is not", () => {
+    const bad = [
+      "await Host.start(undefined);",
+      "await Host.start( undefined );",
+      "await Host.start(null);",
+      "await Host.start(void 0);",
+      "await Host . start ( undefined , );",
+    ];
+    bad.forEach((code, i) => writeFileSync(join(app, "stores", `b${i}.ts`), `${code}\n`));
+    expect(hostStartProblems(app).map((p) => p.where).sort()).toEqual(bad.map((_, i) => `stores/b${i}.ts:1`).sort());
+    for (const f of bad.map((_, i) => `b${i}.ts`)) rmSync(join(app, "stores", f));
+    for (const code of ["await Host.start(process.dataDir);", "await Host.start(process.dataDir ?? undefined);", "await Host.start(dir);", "const undefinedHost = Host.startedAt(undefined);"]) {
+      writeFileSync(join(app, "stores", "ok.ts"), `${code}\n`);
+      expect(hostStartProblems(app)).toEqual([]);
+    }
+  });
+
+  test("the real app starts the core on the NSH data folder", () => {
+    expect(hostStartProblems(REAL_APP)).toEqual([]);
+  });
+});

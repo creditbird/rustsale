@@ -1,10 +1,14 @@
-import { Scroll, signal, Text, View } from "nsh";
-import { Campaigns, Leads, Templates } from "rustsale/native";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { Campaigns, Leads } from "../stores/coreBridge";
+import { Templates } from "../stores/coreBridge";
+import { categoriesPage, readPages } from "../stores/crmPages";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, FOCUS, IconButton, Input, LoadingState, Modal, Page as PageFrame, ROW, Skeleton } from "../ui";
 import { Button as Base } from "nsh/base";
 import type { BadgeTone } from "../ui/Badge";
 import { startCore, type Page } from "../stores/core";
+import { onLocalEvent } from "../stores/coreEvents";
 import { notify, report } from "../stores/toast";
+import { tickUnifiedCampaignsOnce, UNIFIED_CAMPAIGN_UPDATED_EVENT } from "../stores/unifiedCampaignScheduler";
 import {
   CHANNELS, CONDITIONS, DELAYS, PLACEHOLDERS, TEMPLATE_CHANNELS, TEMPLATE_STAGES,
   buildPayload, delayLabel, describeRemoved, filterTemplates, formatStepAnalytics, moveStep, newStep, parseTags, percent, previewSpintax, renumber,
@@ -299,10 +303,14 @@ export function CampaignCenterScreen() {
     if (busy() !== null) return;
     busy.set(c.id);
     try {
-      if (c.status === "ACTIVE") await Campaigns.pauseUnifiedCampaign(c.id);
+      const activating = c.status !== "ACTIVE";
+      if (!activating) await Campaigns.pauseUnifiedCampaign(c.id);
       else await Campaigns.startUnifiedCampaign(c.id);
-      notify(c.status === "ACTIVE" ? `Đã tạm dừng "${c.name}"` : `Đã kích hoạt "${c.name}"`, "success");
+      notify(activating ? `Đã kích hoạt "${c.name}"` : `Đã tạm dừng "${c.name}"`, "success");
       await loadList();
+      if (activating) {
+        void tickUnifiedCampaignsOnce({ silent: true });
+      }
     } catch (e) {
       report(e, { refresh: () => { void loadList(); }, retry: () => { void toggle(c); } });
     } finally {
@@ -312,9 +320,12 @@ export function CampaignCenterScreen() {
 
   // ---- delete
   const deleting = signal<UnifiedCampaign | null>(null);
+  /** A delete in flight: a second press on Xoá waits (a repeat would fail in the core as "not found"). */
+  const deletingBusy = signal(false);
   const confirmDelete = async () => {
     const c = deleting();
-    if (c === null) return;
+    if (c === null || deletingBusy()) return;
+    deletingBusy.set(true);
     try {
       await Campaigns.deleteUnifiedCampaign(c.id);
       deleting.set(null);
@@ -323,6 +334,8 @@ export function CampaignCenterScreen() {
     } catch (e) {
       deleting.set(null);
       report(e, { refresh: () => { void loadList(); } });
+    } finally {
+      deletingBusy.set(false);
     }
   };
 
@@ -376,7 +389,7 @@ export function CampaignCenterScreen() {
     categoryId.set(null);
     void loadLeads();
     try {
-      categories.set((await Leads.categories()) as { id: number; name: string }[]);
+      categories.set((await readPages((after) => categoriesPage(after), 5)).items);
     } catch (e) {
       report(e, {});
     }
@@ -391,12 +404,32 @@ export function CampaignCenterScreen() {
       const count = Number(await Campaigns.enrollLeadsIntoCampaign(c.id, chosen()));
       enrolFor.set(null);
       notify(`Đã ghi danh ${count} khách vào "${c.name}"`, "success");
+      if (count > 0) {
+        void tickUnifiedCampaignsOnce({ silent: true });
+      }
     } catch (e) {
       report(e, { refresh: () => { enrolFor.set(null); void loadList(); } });
     } finally {
       enrolling.set(false);
     }
   };
+
+  const refreshOpenAnalytics = async (c: UnifiedCampaign) => {
+    try {
+      const a = (await Campaigns.unifiedCampaignAnalytics(c.id)) as CampaignAnalytics;
+      if (analyticsFor()?.id === c.id) analytics.set(a);
+    } catch {
+      /* background refresh: keep current modal data */
+    }
+  };
+
+  const unsubCampaignUpdated = onLocalEvent((name) => {
+    if (name !== UNIFIED_CAMPAIGN_UPDATED_EVENT) return;
+    void loadList();
+    const cur = analyticsFor();
+    if (cur !== null) void refreshOpenAnalytics(cur);
+  });
+  cleanup(unsubCampaignUpdated);
 
   void loadList();
 
@@ -441,7 +474,7 @@ export function CampaignCenterScreen() {
                   <IconButton testID={`cc-edit-${c().id}`} icon="pencil" label="Chỉnh sửa chiến dịch" onPress={() => openEditor(c())} />
                   <Button testID={`cc-enrol-${c().id}`} label="Ghi danh" size="sm" variant="ghost" onPress={() => { void openEnrol(c()); }} />
                   <Button testID={`cc-analytics-${c().id}`} label="Báo cáo" size="sm" variant="ghost" onPress={() => { void openAnalytics(c()); }} />
-                  <IconButton testID={`cc-delete-${c().id}`} icon="trash-2" label="Xoá chiến dịch" onPress={() => deleting.set(c())} />
+                  <IconButton testID={`cc-delete-${c().id}`} icon="trash-2" label="Xoá chiến dịch" disabled={c().status === "ACTIVE" || busy() !== null || deletingBusy()} onPress={() => deleting.set(c())} />
                 </View>
               </View>
             )}
@@ -541,7 +574,7 @@ export function CampaignCenterScreen() {
       <Modal open={pickFor() !== null} title="Chọn mẫu tin nhắn" onClose={() => pickFor.set(null)}
         class="m-auto h-[560px] max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
-          <Input testID="cc-tpl-search" value={tplQuery()} placeholder="Tìm theo tên, nội dung, thẻ" onValue={(v) => tplQuery.set(v)} />
+          <Input testID="cc-tpl-search" variant="search" value={tplQuery()} placeholder="Tìm theo tên, nội dung, thẻ" onValue={(v) => tplQuery.set(v)} />
           <View class="flex-row flex-wrap gap-1">
             <Each of={TEMPLATE_CHANNELS} key={(c) => c.id}>
               {(c) => (
@@ -681,7 +714,7 @@ export function CampaignCenterScreen() {
           <Text class="text-[13px] text-ink">{`Xoá "${deleting()?.name ?? ""}" và mọi dữ liệu phân tích của nó.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button testID="cc-delete-cancel" label="Huỷ" autoFocus onPress={() => deleting.set(null)} />
-            <Button testID="cc-delete-confirm" label="Xoá" variant="destructive" onPress={() => { void confirmDelete(); }} />
+            <Button testID="cc-delete-confirm" label="Xoá" variant="destructive" disabled={deletingBusy()} onPress={() => { void confirmDelete(); }} />
           </View>
         </View>
       </Modal>
@@ -722,7 +755,7 @@ export function CampaignCenterScreen() {
       <Modal open={enrolFor() !== null} title={`Ghi danh vào: ${enrolFor()?.name ?? ""}`}
         onClose={() => enrolFor.set(null)} class="m-auto h-[560px] max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <View class="flex-1 gap-3">
-          <Input testID="cc-enrol-search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
+          <Input testID="cc-enrol-search" variant="search" value={search()} placeholder="Tìm theo tên, SĐT, công ty"
             onValue={(v) => { search.set(v); void loadLeads(); }} />
           <View class="flex-row flex-wrap gap-1">
             <Chip testID="cc-enrol-cat-all" label="Tất cả" selected={categoryId() === null} onPress={() => { categoryId.set(null); void loadLeads(); }} />

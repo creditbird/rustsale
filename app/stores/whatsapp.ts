@@ -1,5 +1,7 @@
 import { computed, signal } from "nsh";
-import { Campaigns, ConversationNetwork, LeadsMore } from "rustsale/native";
+import { Campaigns } from "./coreBridge";
+import { leadsByIds } from "./crmPages";
+import { ConversationNetwork } from "./coreBridge";
 import { startCore } from "./core";
 import { useOutreachLeads, type OutreachPicker } from "./outreach";
 import { notify, report } from "./toast";
@@ -54,7 +56,7 @@ export interface CampaignRecipient {
   last_error: string | null;
 }
 
-/** A lead row as `LeadsMore.list` returns it, for the template variables. */
+/** A lead row as `LeadsMore.list` and `Leads.byIds` return it, for the template variables. */
 interface LeadRow {
   id: number;
   name?: string | null;
@@ -296,7 +298,7 @@ export function useWhatsAppOutreach() {
     // One read of the lead list, not one `Leads.details` round trip per chosen lead.
     const byId = new Map<number, LeadRow>();
     if (ids.length > 0) {
-      for (const lead of (await LeadsMore.list()) as LeadRow[]) byId.set(lead.id, lead);
+      for (const lead of await leadsByIds<LeadRow>(ids)) byId.set(lead.id, lead);
     }
     for (const id of ids) {
       const lead = byId.get(id);
@@ -380,20 +382,40 @@ export function useWhatsAppOutreach() {
     }
   };
 
+  /** The campaign a control press is in flight for: a second press on it waits (a repeat would fail in the core). */
+  const controllingId = signal<number | null>(null);
+
   const control = async (c: WhatsAppCampaign, action: "start" | "pause" | "resume" | "cancel") => {
+    if (controllingId() !== null) return;
+    controllingId.set(c.id);
     try {
       await startCore();
       if (action === "start") await Campaigns.startWhatsappCampaign(c.id);
       else if (action === "pause") await Campaigns.pauseWhatsappCampaign(c.id);
-      else if (action === "resume") await Campaigns.resumeWhatsappCampaign(c.id);
-      else await Campaigns.cancelWhatsappCampaign(c.id);
+      else if (action === "resume") {
+        // The worker only moves the row paused -> queued; the engine must wake the send loop (queued -> running),
+        // otherwise the campaign sits "queued" and nothing is sent (#354, hollow-feature rule).
+        await Campaigns.resumeWhatsappCampaign(c.id);
+        await Campaigns.startWhatsappCampaign(c.id);
+      } else await Campaigns.cancelWhatsappCampaign(c.id);
     } catch (e) {
+      controllingId.set(null);
       report(e, {
+        say: {
+          account_disconnected: "Tài khoản WhatsApp chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",
+          provider_auth: "Phiên đăng nhập WhatsApp đã hết hạn. Vào Cài đặt để đăng nhập lại.",
+          provider_rate_limited: "WhatsApp tạm giới hạn tần suất. Thử lại sau ít phút.",
+          // The "no valid account" sentence fits a start/resume only; a pause or cancel refused for another reason keeps the generic one.
+          ...(action === "start" || action === "resume"
+            ? { invalid_request: "Chiến dịch chưa đủ điều kiện chạy (cần ít nhất một tài khoản WhatsApp hợp lệ)." }
+            : {}),
+        },
         refresh: () => { void loadCampaigns(); },
         retry: () => { void control(c, action); },
       });
       return;
     }
+    controllingId.set(null);
     await loadCampaigns();
   };
 
@@ -444,7 +466,7 @@ export function useWhatsAppOutreach() {
     burstLimit, burstPause, quietEnabled, quietStart, quietEnd, timezone,
     recipientMode, manualPhones, parsedManual, recipientCount, renderedPreview,
     openCreate, closeCreate, toggleAccount, setTemplate: (v: string) => template.set(v),
-    insertTag, shufflePreview, create, loadCampaigns, control,
+    insertTag, shufflePreview, create, loadCampaigns, control, controllingId,
     detailsOpen, selected, recipients, recipientsLoading, recipientsDone,
     openDetails, closeDetails, moreRecipients,
   };

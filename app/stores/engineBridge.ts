@@ -1,0 +1,918 @@
+/**
+ * RS-V4 #190a + #370 (M4-UI): pure-TSX bridge from the 40 domain commands of Engine Train 1 (#322) +
+ * Zalo Rul Cutover (#370) to `callEngine` (`rustsale-engine`) and `callZaloWorker` (`rustsale-zalo-worker`).
+ *
+ * Pure TSX with zero native-module import:
+ * - All 12 `ZALO_WORKER_KEYS` (the 11 legacy Zalo ops + `ConversationNetwork.sendZaloFriendRequest`) route to
+ *   `rustsale-zalo-worker` (`callZaloWorker`).
+ * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
+ *   `rustsale-zalo-worker` when the target conversation/account is Zalo, and to `rustsale-engine` for
+ *   WhatsApp, Facebook Messenger, and Email.
+ * - `ConversationNetwork.importGroupMembers` writes SQLite CRM only (no Zalo network) and stays on `rustsale-engine`.
+ * - Legacy tests that only install `useEngineCaller(fake)` without `useZaloWorkerCaller` / `useZaloWorkerFactory`
+ *   transparently fall back to `callEngine` so zero existing tests break.
+ *
+ * Engine/worker numeric error codes (`-300..-327` `ConversationErrorCode`, `-100..-109` protocol codes) and
+ * `WorkerError` transport failures are normalized to `CoreError` with the exact string codes screens expect.
+ */
+import { WorkerError } from "../worker/errors";
+import { CoreError, asCoreError, isStateConflict, isTransientLock } from "./coreError";
+import { type EngineCall, callEngine, hasEngineCallerOverride } from "./engineOps";
+import {
+  type RulSidecarCall,
+  callMediaWorker,
+  callScraperWorker,
+  callUtilWorker,
+  hasRulSidecarOverride,
+} from "./rulSidecars";
+import { type ZaloWorkerCall, callZaloWorker, hasZaloWorkerCallerOverride } from "./zaloOps";
+import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
+
+/** One bridged handler: legacy positional arguments in, worker/engine reply out. */
+export type EngineHandler = (args: unknown[]) => Promise<unknown>;
+
+/** Request payload for `ConversationNetwork.sendZaloFriendRequest` (pure-Rul #370). */
+export interface SendZaloFriendRequest {
+  channelAccountId?: number | null;
+  conversationId?: number | null;
+  targetUid: string;
+  message?: string;
+}
+
+/** Reply payload for `ConversationNetwork.sendZaloFriendRequest` (pure-Rul #370). */
+export interface SendZaloFriendRequestResult {
+  sent: boolean;
+  targetUid: string;
+  channelAccountId: number;
+}
+
+/** Lookup context used to decide whether an outbox op targets Zalo (`rustsale-zalo-worker`) or another channel (`rustsale-engine`). */
+export interface OutboxChannelLookup {
+  conversationId?: number | null;
+  channelAccountId?: number | null;
+  sourceMessageId?: number | null;
+  targetConversationIds?: readonly number[];
+  explicitChannel?: string | null;
+  hasStickerPart?: boolean;
+  hasMessageTag?: boolean;
+}
+
+/** Optional async channel fallback when the in-memory channel cache misses (wired via Rul SQLite worker in `workerWire.ts`). */
+export type OutboxChannelResolver = (lookup: OutboxChannelLookup) => Promise<string | null>;
+
+export interface EngineBridgeOptions {
+  /** Override the Zalo worker caller (defaults to `callZaloWorker`, with legacy `useEngineCaller` test fallback). */
+  zaloCall?: ZaloWorkerCall;
+  /** Override the pure-Rul util worker caller (`util.hardwareId`, `importLeads.*`, SMTP/email outreach). */
+  utilCall?: RulSidecarCall;
+  /** Override the pure-Rul scraper worker caller (`googleMaps.*`, `googleMapsMore.*`). */
+  scraperCall?: RulSidecarCall;
+  /** Override the pure-Rul media/outbox worker caller (non-Zalo outbox + `importGroupMembers`). */
+  mediaCall?: RulSidecarCall;
+  /** Async fallback lookup for outbox channel resolution on cache miss. */
+  resolveOutboxChannel?: OutboxChannelResolver;
+}
+
+/** Generous timeout for slow network/browser/import ops (10 minutes). */
+export const ENGINE_LONG_OP_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Outbox & group member import ops (#174 / #175, `outbox_ops/mod.rs`). */
+export const ENGINE_OUTBOX_KEYS: readonly string[] = [
+  "ConversationActions.sendMessage",
+  "ConversationActions.sendBatch",
+  "ConversationNetwork.startDirect",
+  "ConversationNetwork.forwardMessage",
+  "ConversationNetwork.importGroupMembers",
+];
+
+/** The 4 network outbox ops whose Zalo branch routes to `rustsale-zalo-worker` (non-Zalo stays on `rustsale-engine`). */
+export const ZALO_OUTBOX_KEYS: readonly string[] = [
+  "ConversationActions.sendMessage",
+  "ConversationActions.sendBatch",
+  "ConversationNetwork.startDirect",
+  "ConversationNetwork.forwardMessage",
+];
+
+/** All 12 Zalo ops routed to the pure-Rul `rustsale-zalo-worker` sidecar (#370: 11 legacy + `sendZaloFriendRequest`). */
+export const ZALO_WORKER_KEYS: readonly string[] = [
+  "Campaigns.startZaloOutreach",
+  "ConversationNetwork.searchStickers",
+  "ConversationNetwork.stickerDetail",
+  "ConversationNetwork.recallMessage",
+  "ConversationNetwork.setReaction",
+  "ConversationNetwork.deepScanGroupMembers",
+  "ConversationNetwork.syncZaloGroupHistory",
+  "ConversationNetwork.sendZaloFriendRequest",
+  "Zalo.startQrLogin",
+  "Zalo.deleteSession",
+  "Zalo.verifySession",
+  "Zalo.reconnect",
+];
+
+/** Legacy alias for `ZALO_WORKER_KEYS` kept for backwards compatibility with existing imports. */
+export const ENGINE_ZALO_KEYS: readonly string[] = ZALO_WORKER_KEYS;
+
+/** WhatsApp campaign start, QR login & disconnect (#182 B1, `whatsapp_ops/`). */
+export const ENGINE_WHATSAPP_KEYS: readonly string[] = [
+  "Campaigns.startWhatsappCampaign",
+  "ConversationNetwork.startWhatsappQr",
+  "ConversationNetwork.cancelWhatsappQr",
+  "ConversationNetwork.whatsappQrImage",
+  "ConversationNetwork.disconnectWhatsappAccount",
+];
+
+/** Google Maps scraper lifecycle, grid planning, results page & Nominatim bounds (#182 C, `scraper_ops/`). */
+export const ENGINE_SCRAPER_KEYS: readonly string[] = [
+  "GoogleMaps.runtimeStatus",
+  "GoogleMaps.createJob",
+  "GoogleMaps.pauseJob",
+  "GoogleMaps.resumeJob",
+  "GoogleMaps.cancelJob",
+  "GoogleMaps.resultsPage",
+  "GoogleMapsMore.prepareRuntime",
+  "GoogleMapsMore.retryFailedUnits",
+  "GoogleMapsMore.retryEmailEnrichment",
+  "GoogleMapsMore.planGrid",
+  "GoogleMapsMore.resolveBounds",
+  "GoogleMapsMore.geocodeBbox",
+];
+
+/** SMTP test & email outreach (#182 A, `util_smtp_xlsx/smtp.rs`). */
+export const ENGINE_SMTP_KEYS: readonly string[] = [
+  "Templates.testSmtpConnection",
+  "Campaigns.sendEmailOutreach",
+];
+
+/** Lead CSV/Excel inspect, execute & staged file discard (#182 A, `util_smtp_xlsx/import.rs`). */
+export const ENGINE_IMPORT_KEYS: readonly string[] = [
+  "ImportLeads.inspectFile",
+  "ImportLeads.execute",
+  "ImportLeads.discardFile",
+];
+
+/** Hardware fingerprint utility (#182 A, `util_smtp_xlsx/hardware.rs`). */
+export const ENGINE_UTIL_KEYS: readonly string[] = [
+  "Util.hardwareId",
+];
+
+/** All 40 engine + zalo-worker bridged `Module.command` keys (#322 + #370). */
+export const ENGINE_BRIDGE_KEYS: readonly string[] = [
+  ...ENGINE_OUTBOX_KEYS,
+  ...ZALO_WORKER_KEYS,
+  ...ENGINE_WHATSAPP_KEYS,
+  ...ENGINE_SCRAPER_KEYS,
+  ...ENGINE_SMTP_KEYS,
+  ...ENGINE_IMPORT_KEYS,
+  ...ENGINE_UTIL_KEYS,
+];
+
+/** Map from `Module.command` to the exact NDJSON op name on `rustsale-engine` / `rustsale-zalo-worker`. */
+export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
+  // Outbox (5; 4 network ops split by channel, importGroupMembers stays on engine)
+  "ConversationActions.sendMessage": "conversationActions.sendMessage",
+  "ConversationActions.sendBatch": "conversationActions.sendBatch",
+  "ConversationNetwork.startDirect": "conversationNetwork.startDirect",
+  "ConversationNetwork.forwardMessage": "conversationNetwork.forwardMessage",
+  "ConversationNetwork.importGroupMembers": "conversationNetwork.importGroupMembers",
+  // Zalo Worker (12)
+  "Campaigns.startZaloOutreach": "campaigns.startZaloOutreach",
+  "ConversationNetwork.searchStickers": "conversationNetwork.searchStickers",
+  "ConversationNetwork.stickerDetail": "conversationNetwork.stickerDetail",
+  "ConversationNetwork.recallMessage": "conversationNetwork.recallMessage",
+  "ConversationNetwork.setReaction": "conversationNetwork.setReaction",
+  "ConversationNetwork.deepScanGroupMembers": "conversationNetwork.deepScanGroupMembers",
+  "ConversationNetwork.syncZaloGroupHistory": "conversationNetwork.syncZaloGroupHistory",
+  "ConversationNetwork.sendZaloFriendRequest": "conversationNetwork.sendZaloFriendRequest",
+  "Zalo.startQrLogin": "zalo.startQrLogin",
+  "Zalo.deleteSession": "zalo.deleteSession",
+  "Zalo.verifySession": "zalo.verifySession",
+  "Zalo.reconnect": "zalo.reconnect",
+  // WhatsApp (5)
+  "Campaigns.startWhatsappCampaign": "campaigns.startWhatsappCampaign",
+  "ConversationNetwork.startWhatsappQr": "conversationNetwork.startWhatsappQr",
+  "ConversationNetwork.cancelWhatsappQr": "conversationNetwork.cancelWhatsappQr",
+  "ConversationNetwork.whatsappQrImage": "conversationNetwork.whatsappQrImage",
+  "ConversationNetwork.disconnectWhatsappAccount": "conversationNetwork.disconnectWhatsappAccount",
+  // Scraper (12)
+  "GoogleMaps.runtimeStatus": "googleMaps.runtimeStatus",
+  "GoogleMaps.createJob": "googleMaps.createJob",
+  "GoogleMaps.pauseJob": "googleMaps.pauseJob",
+  "GoogleMaps.resumeJob": "googleMaps.resumeJob",
+  "GoogleMaps.cancelJob": "googleMaps.cancelJob",
+  "GoogleMaps.resultsPage": "googleMaps.resultsPage",
+  "GoogleMapsMore.prepareRuntime": "googleMapsMore.prepareRuntime",
+  "GoogleMapsMore.retryFailedUnits": "googleMapsMore.retryFailedUnits",
+  "GoogleMapsMore.retryEmailEnrichment": "googleMapsMore.retryEmailEnrichment",
+  "GoogleMapsMore.planGrid": "googleMapsMore.planGrid",
+  "GoogleMapsMore.resolveBounds": "googleMapsMore.resolveBounds",
+  "GoogleMapsMore.geocodeBbox": "googleMapsMore.geocodeBbox",
+  // SMTP (2)
+  "Templates.testSmtpConnection": "templates.testSmtpConnection",
+  "Campaigns.sendEmailOutreach": "campaigns.sendEmailOutreach",
+  // Import (3)
+  "ImportLeads.inspectFile": "importLeads.inspectFile",
+  "ImportLeads.execute": "importLeads.execute",
+  "ImportLeads.discardFile": "importLeads.discardFile",
+  // Util (1)
+  "Util.hardwareId": "util.hardwareId",
+};
+
+/** Exact NDJSON op names handled by `rustsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
+export const ZALO_WORKER_OPS: Readonly<Record<string, string>> = {
+  "ConversationActions.sendMessage": "conversationActions.sendMessage",
+  "ConversationActions.sendBatch": "conversationActions.sendBatch",
+  "ConversationNetwork.startDirect": "conversationNetwork.startDirect",
+  "ConversationNetwork.forwardMessage": "conversationNetwork.forwardMessage",
+  "Campaigns.startZaloOutreach": "campaigns.startZaloOutreach",
+  "ConversationNetwork.searchStickers": "conversationNetwork.searchStickers",
+  "ConversationNetwork.stickerDetail": "conversationNetwork.stickerDetail",
+  "ConversationNetwork.recallMessage": "conversationNetwork.recallMessage",
+  "ConversationNetwork.setReaction": "conversationNetwork.setReaction",
+  "ConversationNetwork.deepScanGroupMembers": "conversationNetwork.deepScanGroupMembers",
+  "ConversationNetwork.syncZaloGroupHistory": "conversationNetwork.syncZaloGroupHistory",
+  "ConversationNetwork.sendZaloFriendRequest": "conversationNetwork.sendZaloFriendRequest",
+  "Zalo.startQrLogin": "zalo.startQrLogin",
+  "Zalo.deleteSession": "zalo.deleteSession",
+  "Zalo.verifySession": "zalo.verifySession",
+  "Zalo.reconnect": "zalo.reconnect",
+};
+
+// ---- Bounded channel routing cache for outbox split (Zalo vs WA/Messenger/Email) ----
+
+const MAX_CHANNEL_CACHE = 4096;
+const conversationChannelCache = new Map<number, string>();
+const accountChannelCache = new Map<number, string>();
+const messageChannelCache = new Map<number, string>();
+
+function normalizeRouteChannel(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  if (s === "") return null;
+  if (s === "zalo") return "zalo";
+  if (s === "whatsapp" || s === "wa") return "whatsapp";
+  if (s === "messenger" || s === "facebook" || s === "fb") return "messenger";
+  if (s === "email" || s === "mail") return "email";
+  return s;
+}
+
+function positiveInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+}
+
+function cachePut(map: Map<number, string>, id: number, channel: string): void {
+  if (!Number.isInteger(id) || id <= 0) return;
+  if (map.has(id)) {
+    map.delete(id);
+  } else if (map.size >= MAX_CHANNEL_CACHE) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(id, channel);
+}
+
+/** Records the channel (`zalo`, `whatsapp`, `messenger`, `email`) for a conversation and optionally its account. */
+export function rememberConversationChannel(
+  conversationId: number,
+  channel: string,
+  channelAccountId?: number | null,
+): void {
+  const ch = normalizeRouteChannel(channel);
+  if (ch === null) return;
+  cachePut(conversationChannelCache, conversationId, ch);
+  if (typeof channelAccountId === "number" && Number.isInteger(channelAccountId) && channelAccountId > 0) {
+    cachePut(accountChannelCache, channelAccountId, ch);
+  }
+}
+
+/** Records the channel for a `channelAccountId`. */
+export function rememberAccountChannel(channelAccountId: number, channel: string): void {
+  const ch = normalizeRouteChannel(channel);
+  if (ch === null) return;
+  cachePut(accountChannelCache, channelAccountId, ch);
+}
+
+/** Records the channel for a `messageId` and optionally its `conversationId`. */
+export function rememberMessageChannel(
+  messageId: number,
+  channel: string,
+  conversationId?: number | null,
+): void {
+  const ch = normalizeRouteChannel(channel);
+  if (ch === null) return;
+  cachePut(messageChannelCache, messageId, ch);
+  if (typeof conversationId === "number" && Number.isInteger(conversationId) && conversationId > 0) {
+    cachePut(conversationChannelCache, conversationId, ch);
+  }
+}
+
+/** Extracts conversation and account channels from inbox rows (`Conversations.inboxPage` / `inboxTop`). */
+export function rememberInboxChannels(rows: readonly unknown[]): void {
+  for (const raw of rows) {
+    const r = asRecord(raw);
+    const targets = Array.isArray(r.replyTargets)
+      ? r.replyTargets
+      : (Array.isArray(r.reply_targets) ? r.reply_targets : []);
+    for (const rawTarget of targets) {
+      const t = asRecord(rawTarget);
+      const ch = normalizeRouteChannel(t.channel);
+      if (ch === null) continue;
+      const cid = positiveInt(t.conversationId) ?? positiveInt(t.conversation_id);
+      const aid = positiveInt(t.channelAccountId) ?? positiveInt(t.channel_account_id);
+      if (cid !== null) rememberConversationChannel(cid, ch, aid);
+      else if (aid !== null) rememberAccountChannel(aid, ch);
+    }
+    const directCid = positiveInt(r.conversationId) ?? positiveInt(r.conversation_id);
+    if (directCid !== null && Array.isArray(r.channels) && r.channels.length === 1) {
+      const only = asRecord(r.channels[0]);
+      const ch = normalizeRouteChannel(only.channel);
+      if (ch !== null) rememberConversationChannel(directCid, ch);
+    }
+  }
+}
+
+/** Extracts account channels from `Conversations.directChatAccounts` rows. */
+export function rememberDirectChatAccounts(rows: readonly unknown[]): void {
+  for (const raw of rows) {
+    const r = asRecord(raw);
+    const id = positiveInt(r.id) ?? positiveInt(r.channelAccountId) ?? positiveInt(r.channel_account_id);
+    const ch = normalizeRouteChannel(r.channel);
+    if (id !== null && ch !== null) rememberAccountChannel(id, ch);
+  }
+}
+
+/** Extracts message & conversation channels from a timeline page (`Conversations.timeline`, etc.). */
+export function rememberTimelineMessages(page: unknown): void {
+  const items = asRecord(page).items;
+  if (!Array.isArray(items)) return;
+  for (const raw of items) {
+    const m = asRecord(raw);
+    const ch = normalizeRouteChannel(m.channel);
+    if (ch === null) continue;
+    const mid = positiveInt(m.id);
+    const cid = positiveInt(m.conversationId) ?? positiveInt(m.conversation_id);
+    const aid = positiveInt(m.channelAccountId) ?? positiveInt(m.channel_account_id);
+    if (mid !== null) rememberMessageChannel(mid, ch, cid);
+    else if (cid !== null) rememberConversationChannel(cid, ch, aid);
+    if (aid !== null) rememberAccountChannel(aid, ch);
+  }
+}
+
+/** Clears all cached channel routing mappings (tests and `disconnectWorker`). */
+export function clearChannelRoutingCache(): void {
+  conversationChannelCache.clear();
+  accountChannelCache.clear();
+  messageChannelCache.clear();
+}
+
+/** Looks up the cached channel for a given outbox request, or `null` on a cache miss. */
+export function cachedChannelForOutbox(lookup: OutboxChannelLookup): string | null {
+  const explicit = normalizeRouteChannel(lookup.explicitChannel);
+  if (explicit !== null) return explicit;
+  if (lookup.hasStickerPart === true) return "zalo";
+  if (lookup.hasMessageTag === true) return "messenger";
+  const aid = positiveInt(lookup.channelAccountId);
+  if (aid !== null) {
+    const hit = accountChannelCache.get(aid);
+    if (hit !== undefined) return hit;
+  }
+  const cid = positiveInt(lookup.conversationId);
+  if (cid !== null) {
+    const hit = conversationChannelCache.get(cid);
+    if (hit !== undefined) return hit;
+  }
+  const mid = positiveInt(lookup.sourceMessageId);
+  if (mid !== null) {
+    const hit = messageChannelCache.get(mid);
+    if (hit !== undefined) return hit;
+  }
+  if (Array.isArray(lookup.targetConversationIds)) {
+    for (const rawId of lookup.targetConversationIds) {
+      const tid = positiveInt(rawId);
+      if (tid !== null) {
+        const hit = conversationChannelCache.get(tid);
+        if (hit !== undefined) return hit;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves whether an outbox request targets Zalo (`true` -> `rustsale-zalo-worker`) or another channel
+ * (`false` -> `rustsale-engine`). Checks explicit hints, structural clues (sticker/messageTag), the
+ * in-memory channel cache, and finally an optional async fallback resolver.
+ */
+export async function isZaloOutboxRequest(
+  lookup: OutboxChannelLookup,
+  resolver?: OutboxChannelResolver,
+): Promise<boolean> {
+  const cached = cachedChannelForOutbox(lookup);
+  if (cached !== null) return cached === "zalo";
+  if (resolver !== undefined) {
+    try {
+      const resolved = normalizeRouteChannel(await resolver(lookup));
+      if (resolved !== null) {
+        const aid = positiveInt(lookup.channelAccountId);
+        const cid = positiveInt(lookup.conversationId);
+        const mid = positiveInt(lookup.sourceMessageId);
+        if (aid !== null) rememberAccountChannel(aid, resolved);
+        if (cid !== null) rememberConversationChannel(cid, resolved, aid);
+        if (mid !== null) rememberMessageChannel(mid, resolved, cid);
+        return resolved === "zalo";
+      }
+    } catch {
+      /* fallback lookup failure must not break outbox dispatch */
+    }
+  }
+  return false;
+}
+
+/**
+ * Engine/Zalo worker numeric `ConversationErrorCode` mapping (`outbox_ops/errors.rs`: `-300 - enum_index`)
+ * back to the stable v3 snake_case code strings that screens check in `report(e, { say })`.
+ */
+const CONVERSATION_ERROR_CODES: Readonly<Record<number, string>> = {
+  [-300]: "capability_denied",
+  [-301]: "account_disconnected",
+  [-302]: "stage_expired",
+  [-303]: "stage_already_claimed",
+  [-304]: "file_too_large",
+  [-305]: "unsupported_media",
+  [-306]: "quote_not_ready",
+  [-307]: "provider_auth",
+  [-308]: "provider_rate_limited",
+  [-309]: "delivery_unknown",
+  [-310]: "recall_not_allowed",
+  [-311]: "invalid_request",
+  [-312]: "not_found",
+  [-313]: "media_metadata_unavailable",
+  [-314]: "provider_failure",
+  [-315]: "reaction_not_supported",
+  [-316]: "reaction_removal_not_verified",
+  [-317]: "reaction_delivery_unknown",
+  [-318]: "forward_not_supported",
+  [-319]: "forward_source_missing_provider_ids",
+  [-320]: "forward_target_account_mismatch",
+  [-321]: "forward_target_limit_exceeded",
+  [-322]: "forward_delivery_unknown",
+  [-323]: "template_limit_exceeded",
+  [-324]: "template_shortcut_conflict",
+  [-325]: "invalid_mention_range",
+  [-326]: "mention_participant_not_found",
+  [-327]: "mention_direct_conversation_unsupported",
+};
+
+/** The string codes `ConversationErrorCode::as_str()` can put before the message of an engine/worker domain error. */
+const KNOWN_CONVERSATION_CODES: ReadonlySet<string> = new Set(Object.values(CONVERSATION_ERROR_CODES));
+
+/** `<known_snake_case_code>: <message>`, the text of an engine/worker domain error (`zalo_ops/handlers.rs` `map_conv_error`). */
+const CODE_PREFIX = /^([a-z][a-z0-9_]*): ([\s\S]*)$/u;
+
+/**
+ * Maps a `WorkerError` from `rustsale-engine` or `rustsale-zalo-worker` to a `CoreError` with the native string code.
+ * Numeric codes (`-300..-327`, `-100..-109`) map by table. A domain error carries its code as a text prefix
+ * (`account_disconnected: ...`): when the prefix is a known conversation code it becomes `CoreError.code`, so the
+ * screen offers the right retry instead of a generic failure. An unknown prefix is left in the message.
+ */
+export function mapEngineError(e: unknown): unknown {
+  if (e instanceof CoreError) return e;
+  if (!(e instanceof WorkerError)) return e;
+  if (isTransientLock(e.message)) return new CoreError("unavailable", e.message);
+  if (typeof e.code === "number") {
+    const convCode = CONVERSATION_ERROR_CODES[e.code];
+    if (convCode !== undefined) return new CoreError(convCode, e.message);
+    // #354: a state-machine refusal ("invalid transition from ...") is a conflict even under -100, never "Dữ liệu chưa hợp lệ".
+    if (e.code === -100) return new CoreError(isStateConflict(e.message) ? "conflict" : "invalid_request", e.message);
+    if (e.code === -108) return new CoreError("unavailable", e.message);
+    if (e.code === -109 || e.code === -104) return new CoreError("internal", e.message);
+  }
+  const prefixed = CODE_PREFIX.exec(e.message);
+  const prefix = prefixed?.[1];
+  if (prefix !== undefined && KNOWN_CONVERSATION_CODES.has(prefix)) return new CoreError(prefix, prefixed?.[2] ?? "");
+  return asCoreError(e);
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function compact(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(o)) {
+    if (o[key] !== undefined) out[key] = o[key];
+  }
+  return out;
+}
+
+/**
+ * Normalizes `importGroupMembers` request to the `snake_case` shape of `BatchImportGroupMembersRequest`
+ * (`outbox_ops/mod.rs`). Accepts callers that already pass `snake_case` as well as `camelCase` aliases.
+ */
+function normalizeImportGroupMembers(raw: unknown): Record<string, unknown> {
+  const r = asRecord(raw);
+  const out: Record<string, unknown> = { ...r };
+  if (out.conversation_id === undefined && r.conversationId !== undefined) {
+    out.conversation_id = r.conversationId;
+    delete out.conversationId;
+  }
+  if (out.category_ids === undefined && r.categoryIds !== undefined) {
+    out.category_ids = r.categoryIds;
+    delete out.categoryIds;
+  }
+  if (out.new_category_name === undefined && r.newCategoryName !== undefined) {
+    out.new_category_name = r.newCategoryName;
+    delete out.newCategoryName;
+  }
+  if (out.group_title === undefined && r.groupTitle !== undefined) {
+    out.group_title = r.groupTitle;
+    delete out.groupTitle;
+  }
+  if (out.skip_existing === undefined && r.skipExisting !== undefined) {
+    out.skip_existing = r.skipExisting;
+    delete out.skipExisting;
+  }
+  return out;
+}
+
+/**
+ * Normalizes `sendZaloFriendRequest` to canonical camelCase for `rustsale-zalo-worker`, omitting null/undefined optionals.
+ */
+function normalizeSendZaloFriendRequest(raw: unknown): Record<string, unknown> {
+  const r = asRecord(raw);
+  const channelAccountId = r.channelAccountId !== undefined ? r.channelAccountId : r.channel_account_id;
+  const conversationId = r.conversationId !== undefined ? r.conversationId : r.conversation_id;
+  const targetUid = r.targetUid !== undefined ? r.targetUid : r.target_uid;
+  const message = r.message;
+  return compact({
+    channelAccountId: channelAccountId == null ? undefined : channelAccountId,
+    conversationId: conversationId == null ? undefined : conversationId,
+    targetUid,
+    message: message == null ? undefined : message,
+  });
+}
+
+/**
+ * Picks only the fields accepted by `CreateJobArgs` (`scraper_ops/args.rs`, `#[serde(deny_unknown_fields)]`).
+ */
+function normalizeCreateJob(raw: unknown): Record<string, unknown> {
+  const r = asRecord(raw);
+  return compact({
+    mode: r.mode,
+    keyword: r.keyword,
+    location: r.location,
+    bbox: r.bbox,
+    step_km: r.step_km !== undefined ? r.step_km : r.stepKm,
+    districts: r.districts,
+    headless: r.headless,
+  });
+}
+
+function hasStickerPart(parts: unknown): boolean {
+  if (!Array.isArray(parts)) return false;
+  return parts.some((p) => asRecord(p).type === "sticker");
+}
+
+function numericIdArray(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  for (const item of raw) {
+    const id = positiveInt(item);
+    if (id !== null) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Selects the live Zalo caller for default production calls (`callZaloWorker`), while preserving backwards
+ * compatibility with legacy tests that only mocked `useEngineCaller(fake)` without configuring a Zalo mock.
+ */
+function defaultZaloCaller(): ZaloWorkerCall {
+  if (hasZaloWorkerCallerOverride() || hasZaloWorkerFactoryOverride()) return callZaloWorker;
+  if (hasEngineCallerOverride()) return callEngine;
+  return callZaloWorker;
+}
+
+async function invoke(
+  call: EngineCall,
+  op: string,
+  args?: Record<string, unknown>,
+  opts?: { timeoutMs?: number },
+): Promise<unknown> {
+  try {
+    return await call(op, args, opts);
+  } catch (e) {
+    throw mapEngineError(e);
+  }
+}
+
+/**
+ * All 40 bridged handlers keyed by `Module.command`, matching the legacy positional signatures so
+ * `workerWire.ts` can wire them directly onto `coreRoute` without any native fallback.
+ *
+ * - All 12 `ZALO_WORKER_KEYS` call `zaloCall` (`rustsale-zalo-worker`).
+ * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
+ *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-engine`) otherwise.
+ * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-engine`).
+ */
+function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidecarCall): RulSidecarCall {
+  if (hasRulSidecarOverride(kind)) return live;
+  if (hasEngineCallerOverride()) return callEngine;
+  return live;
+}
+
+export function engineHandlers(
+  call: EngineCall = callEngine,
+  options: EngineBridgeOptions = {},
+): Record<string, EngineHandler> {
+  const long = { timeoutMs: ENGINE_LONG_OP_TIMEOUT_MS };
+  const resolveZalo = (): ZaloWorkerCall => {
+    if (options.zaloCall !== undefined) return options.zaloCall;
+    // If a caller injected a custom `call` directly without `options.zaloCall`, honor it for legacy tests.
+    if (call !== callEngine) return call;
+    return defaultZaloCaller();
+  };
+  const resolveUtil = (): RulSidecarCall => {
+    if (options.utilCall !== undefined) return options.utilCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("util", callUtilWorker);
+  };
+  const resolveScraper = (): RulSidecarCall => {
+    if (options.scraperCall !== undefined) return options.scraperCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("scraper", callScraperWorker);
+  };
+  const resolveMedia = (): RulSidecarCall => {
+    if (options.mediaCall !== undefined) return options.mediaCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("media", callMediaWorker);
+  };
+  const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveZalo(), op, args, opts);
+  const invokeUtil = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveUtil(), op, args, opts);
+  const invokeScraper = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveScraper(), op, args, opts);
+  const invokeMedia = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveMedia(), op, args, opts);
+  const invokeOutbox = async (
+    op: string,
+    payload: Record<string, unknown>,
+    lookup: OutboxChannelLookup,
+  ): Promise<unknown> => {
+    const isZalo = await isZaloOutboxRequest(lookup, options.resolveOutboxChannel);
+    return invoke(isZalo ? resolveZalo() : resolveMedia(), op, payload);
+  };
+
+  return {
+    // ---- Outbox (5 ops, #174 / #175 + #370 Zalo split) ----
+    "ConversationActions.sendMessage": ([request]) => {
+      const r = asRecord(request);
+      return invokeOutbox("conversationActions.sendMessage", r, {
+        conversationId: positiveInt(r.conversationId) ?? positiveInt(r.conversation_id),
+        channelAccountId: positiveInt(r.channelAccountId) ?? positiveInt(r.channel_account_id),
+        explicitChannel: typeof r.channel === "string" ? r.channel : null,
+      });
+    },
+    "ConversationActions.sendBatch": ([request]) => {
+      const r = asRecord(request);
+      return invokeOutbox("conversationActions.sendBatch", r, {
+        conversationId: positiveInt(r.conversationId) ?? positiveInt(r.conversation_id),
+        channelAccountId: positiveInt(r.channelAccountId) ?? positiveInt(r.channel_account_id),
+        explicitChannel: typeof r.channel === "string" ? r.channel : null,
+        hasStickerPart: hasStickerPart(r.parts),
+        hasMessageTag: typeof r.messageTag === "string" && r.messageTag.trim() !== "",
+      });
+    },
+    "ConversationNetwork.startDirect": ([request]) => {
+      const r = asRecord(request);
+      return invokeOutbox("conversationNetwork.startDirect", r, {
+        channelAccountId: positiveInt(r.channelAccountId) ?? positiveInt(r.channel_account_id),
+        explicitChannel: typeof r.channel === "string" ? r.channel : null,
+      });
+    },
+    "ConversationNetwork.forwardMessage": ([request]) => {
+      const r = asRecord(request);
+      return invokeOutbox("conversationNetwork.forwardMessage", r, {
+        sourceMessageId: positiveInt(r.sourceMessageId) ?? positiveInt(r.source_message_id),
+        targetConversationIds: numericIdArray(r.targetConversationIds ?? r.target_conversation_ids),
+        explicitChannel: typeof r.channel === "string" ? r.channel : null,
+      });
+    },
+    // CRM SQLite-only import -> pure-Rul rustsale-media-worker (#380 M4).
+    "ConversationNetwork.importGroupMembers": ([request]) =>
+      invokeMedia("conversationNetwork.importGroupMembers", normalizeImportGroupMembers(request)),
+
+    // ---- Zalo Worker (12 ops, #182 B2 + #370 pure-Rul cutover) ----
+    "Campaigns.startZaloOutreach": ([
+      imeis,
+      templateId,
+      leadIds,
+      enableBurstLimit,
+      burstMaxMessages,
+      burstDelaySeconds,
+      interMessageDelaySeconds,
+    ]) =>
+      invokeZalo(
+        "campaigns.startZaloOutreach",
+        compact({
+          imeis,
+          templateId,
+          leadIds,
+          enableBurstLimit,
+          burstMaxMessages,
+          burstDelaySeconds,
+          interMessageDelaySeconds,
+        }),
+        long,
+      ),
+    "ConversationNetwork.searchStickers": ([conversationId, query, limit]) =>
+      invokeZalo(
+        "conversationNetwork.searchStickers",
+        compact({ conversationId, query, limit: limit === null ? undefined : limit }),
+      ),
+    "ConversationNetwork.stickerDetail": ([conversationId, stickerId]) =>
+      invokeZalo("conversationNetwork.stickerDetail", { conversationId, stickerId }),
+    "ConversationNetwork.recallMessage": ([request]) =>
+      invokeZalo("conversationNetwork.recallMessage", asRecord(request)),
+    "ConversationNetwork.setReaction": ([request]) =>
+      invokeZalo("conversationNetwork.setReaction", asRecord(request)),
+    "ConversationNetwork.deepScanGroupMembers": ([conversationId]) =>
+      invokeZalo("conversationNetwork.deepScanGroupMembers", { conversationId }, long),
+    "ConversationNetwork.syncZaloGroupHistory": ([conversationId]) =>
+      invokeZalo("conversationNetwork.syncZaloGroupHistory", { conversationId }, long),
+    "ConversationNetwork.sendZaloFriendRequest": ([request]) =>
+      invokeZalo("conversationNetwork.sendZaloFriendRequest", normalizeSendZaloFriendRequest(request)),
+    "Zalo.startQrLogin": () => invokeZalo("zalo.startQrLogin", {}, long),
+    "Zalo.deleteSession": ([imei]) => invokeZalo("zalo.deleteSession", { imei }),
+    "Zalo.verifySession": ([imei]) => invokeZalo("zalo.verifySession", { imei }),
+    "Zalo.reconnect": ([accountKey]) => invokeZalo("zalo.reconnect", { accountKey }),
+
+    // ---- WhatsApp (5 ops, #182 B1) ----
+    "Campaigns.startWhatsappCampaign": ([campaignId]) =>
+      invoke(call, "campaigns.startWhatsappCampaign", { campaign_id: campaignId }),
+    "ConversationNetwork.startWhatsappQr": ([attemptId]) =>
+      invoke(call, "conversationNetwork.startWhatsappQr", { attempt_id: attemptId }, long),
+    "ConversationNetwork.cancelWhatsappQr": ([attemptId]) =>
+      invoke(call, "conversationNetwork.cancelWhatsappQr", { attempt_id: attemptId }),
+    "ConversationNetwork.whatsappQrImage": ([qrRaw]) =>
+      invoke(call, "conversationNetwork.whatsappQrImage", { qr_raw: qrRaw }),
+    "ConversationNetwork.disconnectWhatsappAccount": ([channelAccountId]) =>
+      invoke(call, "conversationNetwork.disconnectWhatsappAccount", { channel_account_id: channelAccountId }),
+
+    // ---- Scraper (12 ops, #182 C -> pure-Rul rustsale-scraper-worker #380 M4) ----
+    "GoogleMaps.runtimeStatus": () => invokeScraper("googleMaps.runtimeStatus", {}),
+    "GoogleMaps.createJob": ([request]) => invokeScraper("googleMaps.createJob", normalizeCreateJob(request)),
+    "GoogleMaps.pauseJob": ([jobId]) => invokeScraper("googleMaps.pauseJob", { job_id: jobId }),
+    "GoogleMaps.resumeJob": ([jobId]) => invokeScraper("googleMaps.resumeJob", { job_id: jobId }),
+    "GoogleMaps.cancelJob": ([jobId]) => invokeScraper("googleMaps.cancelJob", { job_id: jobId }),
+    "GoogleMaps.resultsPage": ([jobId, query, cursor, limit]) =>
+      invokeScraper(
+        "googleMaps.resultsPage",
+        compact({
+          job_id: jobId,
+          query: query == null ? undefined : query,
+          cursor: cursor == null ? undefined : cursor,
+          limit: limit == null ? undefined : limit,
+        }),
+      ),
+    "GoogleMapsMore.prepareRuntime": () => invokeScraper("googleMapsMore.prepareRuntime", {}, long),
+    "GoogleMapsMore.retryFailedUnits": ([jobId]) =>
+      invokeScraper("googleMapsMore.retryFailedUnits", { job_id: jobId }),
+    "GoogleMapsMore.retryEmailEnrichment": ([jobId]) =>
+      invokeScraper("googleMapsMore.retryEmailEnrichment", { job_id: jobId }),
+    "GoogleMapsMore.planGrid": ([bbox, stepKm]) =>
+      invokeScraper("googleMapsMore.planGrid", { bbox, step_km: stepKm }),
+    "GoogleMapsMore.resolveBounds": ([geonameId]) =>
+      invokeScraper("googleMapsMore.resolveBounds", { geoname_id: geonameId }),
+    "GoogleMapsMore.geocodeBbox": ([query, countryCode]) =>
+      invokeScraper(
+        "googleMapsMore.geocodeBbox",
+        compact({ query, country_code: countryCode == null ? undefined : countryCode }),
+      ),
+
+    // ---- SMTP (2 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    "Templates.testSmtpConnection": ([host, port]) =>
+      invokeUtil("templates.testSmtpConnection", { host, port }),
+    "Campaigns.sendEmailOutreach": ([smtpId, templateId, leadIds]) =>
+      invokeUtil(
+        "campaigns.sendEmailOutreach",
+        { smtp_id: smtpId, template_id: templateId, lead_ids: leadIds },
+        long,
+      ),
+
+    // ---- ImportLeads (3 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    "ImportLeads.inspectFile": ([filePath, sheetName]) =>
+      invokeUtil(
+        "importLeads.inspectFile",
+        compact({ file_path: filePath, sheet_name: sheetName == null ? undefined : sheetName }),
+      ),
+    "ImportLeads.execute": ([options]) =>
+      invokeUtil("importLeads.execute", { options }, long),
+    "ImportLeads.discardFile": ([filePath]) =>
+      invokeUtil("importLeads.discardFile", { file_path: filePath }),
+
+    // ---- Util (1 op, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    "Util.hardwareId": () => invokeUtil("util.hardwareId", {}),
+  };
+}
+
+/** Convenience pure-TSX facades backed by `callEngine` & `callZaloWorker` (respects test overrides). */
+const dispatch = (key: string, args: unknown[]): Promise<unknown> => {
+  const h = engineHandlers(callEngine)[key];
+  if (h === undefined) return Promise.reject(new CoreError("internal", `${key} has no engine handler`));
+  return h(args);
+};
+
+export const EngineConversationActions = {
+  sendMessage: (request: Record<string, unknown>) => dispatch("ConversationActions.sendMessage", [request]),
+  sendBatch: (request: Record<string, unknown>) => dispatch("ConversationActions.sendBatch", [request]),
+};
+
+export const EngineConversationNetwork = {
+  startDirect: (request: Record<string, unknown>) => dispatch("ConversationNetwork.startDirect", [request]),
+  forwardMessage: (request: Record<string, unknown>) => dispatch("ConversationNetwork.forwardMessage", [request]),
+  importGroupMembers: (request: Record<string, unknown>) => dispatch("ConversationNetwork.importGroupMembers", [request]),
+  searchStickers: (conversationId: number, query: string, limit?: number | null) =>
+    dispatch("ConversationNetwork.searchStickers", [conversationId, query, limit]),
+  stickerDetail: (conversationId: number, stickerId: number) =>
+    dispatch("ConversationNetwork.stickerDetail", [conversationId, stickerId]),
+  recallMessage: (request: Record<string, unknown>) => dispatch("ConversationNetwork.recallMessage", [request]),
+  setReaction: (request: Record<string, unknown>) => dispatch("ConversationNetwork.setReaction", [request]),
+  deepScanGroupMembers: (conversationId: number) =>
+    dispatch("ConversationNetwork.deepScanGroupMembers", [conversationId]),
+  syncZaloGroupHistory: (conversationId: number) =>
+    dispatch("ConversationNetwork.syncZaloGroupHistory", [conversationId]),
+  sendZaloFriendRequest: (request: SendZaloFriendRequest) =>
+    dispatch("ConversationNetwork.sendZaloFriendRequest", [request]) as Promise<SendZaloFriendRequestResult>,
+  startWhatsappQr: (attemptId: string) => dispatch("ConversationNetwork.startWhatsappQr", [attemptId]),
+  cancelWhatsappQr: (attemptId: string) => dispatch("ConversationNetwork.cancelWhatsappQr", [attemptId]),
+  whatsappQrImage: (qrRaw: string) => dispatch("ConversationNetwork.whatsappQrImage", [qrRaw]),
+  disconnectWhatsappAccount: (channelAccountId: number) =>
+    dispatch("ConversationNetwork.disconnectWhatsappAccount", [channelAccountId]),
+};
+
+export const EngineCampaigns = {
+  startZaloOutreach: (
+    imeis: string[],
+    templateId: number,
+    leadIds: number[],
+    enableBurstLimit?: boolean,
+    burstMaxMessages?: number,
+    burstDelaySeconds?: number,
+    interMessageDelaySeconds?: number,
+  ) =>
+    dispatch("Campaigns.startZaloOutreach", [
+      imeis,
+      templateId,
+      leadIds,
+      enableBurstLimit,
+      burstMaxMessages,
+      burstDelaySeconds,
+      interMessageDelaySeconds,
+    ]),
+  startWhatsappCampaign: (campaignId: number) => dispatch("Campaigns.startWhatsappCampaign", [campaignId]),
+  sendEmailOutreach: (smtpId: number, templateId: number, leadIds: number[]) =>
+    dispatch("Campaigns.sendEmailOutreach", [smtpId, templateId, leadIds]),
+};
+
+export const EngineZalo = {
+  startQrLogin: () => dispatch("Zalo.startQrLogin", []),
+  deleteSession: (imei: string) => dispatch("Zalo.deleteSession", [imei]),
+  verifySession: (imei: string) => dispatch("Zalo.verifySession", [imei]),
+  reconnect: (accountKey: string) => dispatch("Zalo.reconnect", [accountKey]),
+};
+
+export const EngineGoogleMaps = {
+  runtimeStatus: () => dispatch("GoogleMaps.runtimeStatus", []),
+  createJob: (request: Record<string, unknown>) => dispatch("GoogleMaps.createJob", [request]),
+  pauseJob: (jobId: string) => dispatch("GoogleMaps.pauseJob", [jobId]),
+  resumeJob: (jobId: string) => dispatch("GoogleMaps.resumeJob", [jobId]),
+  cancelJob: (jobId: string) => dispatch("GoogleMaps.cancelJob", [jobId]),
+  resultsPage: (jobId: string, query?: Record<string, unknown> | null, cursor?: string | null, limit?: number | null) =>
+    dispatch("GoogleMaps.resultsPage", [jobId, query, cursor, limit]),
+};
+
+export const EngineGoogleMapsMore = {
+  prepareRuntime: () => dispatch("GoogleMapsMore.prepareRuntime", []),
+  retryFailedUnits: (jobId: string) => dispatch("GoogleMapsMore.retryFailedUnits", [jobId]),
+  retryEmailEnrichment: (jobId: string) => dispatch("GoogleMapsMore.retryEmailEnrichment", [jobId]),
+  planGrid: (bbox: number[], stepKm: number) => dispatch("GoogleMapsMore.planGrid", [bbox, stepKm]),
+  resolveBounds: (geonameId: number) => dispatch("GoogleMapsMore.resolveBounds", [geonameId]),
+  geocodeBbox: (query: string, countryCode?: string | null) =>
+    dispatch("GoogleMapsMore.geocodeBbox", [query, countryCode]),
+};
+
+export const EngineTemplates = {
+  testSmtpConnection: (host: string, port: number) => dispatch("Templates.testSmtpConnection", [host, port]),
+};
+
+export const EngineImportLeads = {
+  inspectFile: (filePath: string, sheetName?: string | null) =>
+    dispatch("ImportLeads.inspectFile", [filePath, sheetName]),
+  execute: (options: Record<string, unknown>) => dispatch("ImportLeads.execute", [options]),
+  discardFile: (filePath: string) => dispatch("ImportLeads.discardFile", [filePath]),
+};
+
+export const EngineUtil = {
+  hardwareId: () => dispatch("Util.hardwareId", []),
+};

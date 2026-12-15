@@ -504,8 +504,9 @@ file marks the ones no test exercises ("bọc, chưa gọi thử").
   `pick_save_path`; opener -> `open_url` / `reveal_path`; tray -> `tray()` + menu; window ->
   show/hide/focus/`quit`; autostart -> `launch_at_login` / `set_launch_at_login`.
 - **Updater** follows the packaged-app API `nsh/updater` (release builds use the native target of
-  `nsh package`, gpui is dev only): the core asks, TSX answers through `Host.onUpdaterRequest` /
-  `Host.answerUpdater`. Without a TSX listener the port returns `Unsupported`.
+  `nsh package`, gpui is dev only). Since RS-V4 #184 the core no longer asks TSX: the native build gives
+  the core the no-op updater port (`StartInfo.noopPorts` lists `updater`), and the TSX app drives
+  `nsh/updater` itself (`app/stores/updater.ts`). `Host.onUpdaterRequest` / `Host.answerUpdater` are gone.
 - **Not real noops, but degraded:** autostart returns `Unsupported` outside a packaged app; the
   window exit code is dropped (NSH `quit` has none); core log files are not written because the
   host's logger is inherited (`init_structured_logging_or_inherit`); tray, notifications and

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_03_parse_invalid_case_and_aliases",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::types::Channel::from_str"
+  ],
+  "description": "Uppercase variants, unsupported providers, aliases, and Unicode strings fail.",
+  "input": {
+    "channels": [
+      "Zalo",
+      "WHATSAPP",
+      "Messenger",
+      "EMAIL",
+      "facebook",
+      "fb",
+      "sms",
+      "telegram",
+      "all",
+      "zalo,whatsapp",
+      "nhắn tin"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "error": "unknown channel: Zalo",
+        "input": "Zalo",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: WHATSAPP",
+        "input": "WHATSAPP",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: Messenger",
+        "input": "Messenger",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: EMAIL",
+        "input": "EMAIL",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: facebook",
+        "input": "facebook",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: fb",
+        "input": "fb",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: sms",
+        "input": "sms",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: telegram",
+        "input": "telegram",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: all",
+        "input": "all",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: zalo,whatsapp",
+        "input": "zalo,whatsapp",
+        "ok": false
+      },
+      {
+        "error": "unknown channel: nhắn tin",
+        "input": "nhắn tin",
+        "ok": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "RS v4 worker pool client tests",
+  "id": "com.rustsale.v4.workerpooltests",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4/worker-pool-tests",
+  "version": "0.0.1",
+  "build": 1,
+  "capabilities": {
+    "process": {
+      "execute": [
+        "/opt/rustsale-v4/rustsale-rul-worker"
+      ]
+    },
+    "fs": {
+      "read": [
+        "${dataDir}"
+      ],
+      "write": [
+        "${dataDir}"
+      ]
+    }
+  }
+}

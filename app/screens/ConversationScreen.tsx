@@ -1,19 +1,24 @@
-import { cleanup, Clipboard, computed, List, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, List, signal, Text, View, type ListRef } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions, ConversationNetwork, Conversations, Host } from "rustsale/native";
+import { ConversationActions, ConversationNetwork, Conversations } from "../stores/coreBridge";
+import { route } from "../stores/nav";
 import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
-import { startCore, type Page } from "../stores/core";
+import { coreDataDir, startCore, type Page } from "../stores/core";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
+import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import { pager } from "../stores/paged";
 import {
   canFilterConversationChannels,
   collectGalleryImages,
   evaluateFacebookWindow,
   filterMessagesByChannels,
+  findDisplayRowIndexForMessageId,
   findSlashToken,
   findThreadMatches,
   formatChatCaption,
+  groupTimelineDisplayRows,
   isAllChannelsActive,
   isChannelEnabled,
   isGroupConversation,
@@ -33,14 +38,18 @@ import {
   type AttachmentMediaPayload,
   type ComposerAttachmentItem,
   type GalleryImageItem,
+  type GroupMemberDetail,
   type InboxItem,
   type InboxReplyTarget,
   type PinnedMessage,
   type QuickTemplate,
   type SlashToken,
   type StagedAttachment,
+  type TimelineDisplayRow,
   type ZaloStickerRef,
 } from "../stores/conversationAdv";
+import { formatEmoticons } from "../stores/emoticons";
+import { extractMessageLinkCard } from "../stores/linkParser";
 import { LeadLinkActions, type LeadLinkChange } from "../components/conversation/LeadLinkDialogs";
 import {
   Facebook24hPolicyBanner,
@@ -59,19 +68,38 @@ import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal"
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
 import {
+  GroupMemberProfileModal,
+  type GroupMemberProfileTarget,
+} from "../components/conversation/GroupMemberProfileModal";
+import {
   DeleteConversationModal,
   RecallMessageModal,
 } from "../components/conversation/DeleteConversationModal";
 import { NewChatDialog } from "./NewChatDialog";
+import { activeMentionQuery, applyMention, mentionsFor } from "../stores/mentions";
 import { dismiss, notify, report } from "../stores/toast";
 
 type Message = TimelineMessage;
 interface TimelinePage { items: Message[]; nextCursor?: unknown | null; nextBefore?: unknown | null }
 
+const KEPT = "Nội dung vẫn được giữ";
 const SEND_SAYS = {
-  unavailable: "Chưa gửi được: kênh chưa đăng nhập hoặc chưa bật. Nội dung vẫn được giữ, thử lại sau khi kết nối kênh.",
-  not_found: "Chưa gửi được: tài khoản kênh này không còn nữa. Nội dung vẫn được giữ.",
-  invalid_request: "Chưa gửi được: kênh này chưa được hỗ trợ hoặc nội dung chưa hợp lệ. Nội dung vẫn được giữ.",
+  unavailable: `Chưa gửi được: kênh chưa đăng nhập hoặc chưa bật. ${KEPT}, thử lại sau khi kết nối kênh.`,
+  not_found: `Chưa gửi được: tài khoản kênh này không còn nữa. ${KEPT}.`,
+  invalid_request: `Chưa gửi được: kênh này chưa được hỗ trợ hoặc nội dung chưa hợp lệ. ${KEPT}.`,
+  capability_denied: `Chưa gửi được: tài khoản này chưa được cấp quyền gửi tin. ${KEPT}; kiểm tra quyền của gói/tài khoản rồi gửi lại.`,
+  account_disconnected: `Chưa gửi được: tài khoản kênh đã mất kết nối. ${KEPT}; vào Cài đặt kết nối lại kênh rồi gửi lại.`,
+  stage_expired: `Chưa gửi được: tệp đính kèm đã hết hạn lưu tạm. ${KEPT}; bỏ tệp ra và đính kèm lại.`,
+  stage_already_claimed: `Chưa gửi được: tệp đính kèm này đã được dùng cho một tin khác. ${KEPT}; đính kèm lại tệp rồi gửi.`,
+  file_too_large: `Chưa gửi được: tệp đính kèm vượt dung lượng cho phép của kênh. ${KEPT}; bỏ hoặc nén tệp rồi gửi lại.`,
+  unsupported_media: `Chưa gửi được: kênh không hỗ trợ định dạng tệp này. ${KEPT}; đổi sang tệp khác rồi gửi lại.`,
+  provider_auth: `Chưa gửi được: kênh từ chối phiên đăng nhập. ${KEPT}; đăng nhập lại kênh trong Cài đặt rồi gửi lại.`,
+  provider_rate_limited: `Chưa gửi được: kênh đang giới hạn tốc độ gửi. ${KEPT}; đợi một lát rồi bấm Thử lại.`,
+  provider_failure: `Chưa gửi được: kênh báo lỗi khi nhận tin. ${KEPT}; bấm Thử lại sau ít phút.`,
+  delivery_unknown: `Chưa rõ tin đã tới người nhận hay chưa. ${KEPT}; xem lại cuộc trò chuyện trước khi gửi lại để tránh gửi trùng.`,
+  invalid_mention_range: `Chưa gửi được: vị trí @nhắc tên không còn khớp với nội dung. ${KEPT}; chọn lại tên từ gợi ý rồi gửi.`,
+  mention_participant_not_found: `Chưa gửi được: người được @nhắc không còn trong nhóm. ${KEPT}; xoá @tên đó hoặc chọn người khác.`,
+  mention_direct_conversation_unsupported: `Chưa gửi được: chỉ nhóm mới @nhắc tên được. ${KEPT}; xoá @tên rồi gửi lại.`,
 };
 
 /**
@@ -120,28 +148,37 @@ export function ConversationScreen() {
 
   // Composer: reply, staged attachments, emoji/sticker popover
   const replyingTo = signal<Message | null>(null);
+  // `@mention` in groups: the members of the open group (loaded on the first `@`) and the ones picked for this draft.
+  const mentionMembers = signal<GroupMemberDetail[]>([]);
+  const pickedMentions = signal<GroupMemberDetail[]>([]);
+  let mentionMembersFor: number | null = null;
   const attachments = signal<ComposerAttachmentItem[]>([]);
   const pickingFiles = signal(false);
   const emojiPickerOpen = signal(false);
 
-  // Inline media cache & ImageGalleryModal lightbox
+  // Inline media cache & ImageGalleryModal lightbox (reactive across thread)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const galleryOpen = signal(false);
-  const galleryImages = signal<GalleryImageItem[]>([]);
+  const galleryFallback = signal<GalleryImageItem | null>(null);
   const galleryIndex = signal(0);
 
   // Message & thread action modals
   const forwardTargetMsg = signal<Message | null>(null);
   const recallTargetMsg = signal<Message | null>(null);
   const groupMembersOpen = signal(false);
+  const memberProfile = signal<GroupMemberProfileTarget | null>(null);
   const syncingGroup = signal(false);
   const deleteConvOpen = signal(false);
 
+  let chatListRef: ListRef | null = null;
   let before: unknown | null = null;
   let loadingOlder = false;
+  let olderPromise: Promise<void> | null = null;
   let opened = 0;
   let pinEpoch = 0;
+  let jumpEpoch = 0;
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let attachmentSeq = 0;
   const inFlightMedia = new Set<number>();
 
@@ -256,6 +293,28 @@ export function ConversationScreen() {
   const facebookLastInbound = () => resolveFacebookLastInboundAt(activeTarget(), messages());
   const isActiveGroup = () => isGroupConversation(current());
   const isZaloGroup = () => isActiveGroup() && normalizeChannelKey(activeTarget()?.channel) === "zalo";
+
+  const displayRows = computed<TimelineDisplayRow[]>(() =>
+    groupTimelineDisplayRows(messages(), {
+      fallbackChannel: activeTarget()?.channel ?? current()?.channels?.[0]?.channel ?? "",
+    }),
+  );
+
+  const reactiveGalleryImages = computed<GalleryImageItem[]>(() => {
+    const list = collectGalleryImages(messages(), resolvedMedia());
+    const fb = galleryFallback();
+    if (fb && !list.some((item) => item.key === fb.key)) {
+      return [...list, fb];
+    }
+    return list;
+  });
+
+  const replyingToFormatted = (): Message | null => {
+    const m = replyingTo();
+    if (!m || !m.textContent) return m;
+    const formatted = formatEmoticons(m.textContent);
+    return formatted === m.textContent ? m : { ...m, textContent: formatted };
+  };
 
   const fetchTimelinePage = async (
     c: InboxItem,
@@ -378,19 +437,69 @@ export function ConversationScreen() {
 
   const older = async () => {
     const c = current();
-    if (!c || before === null || loadingOlder) return;
+    if (!c || before === null) return;
+    if (loadingOlder && olderPromise) {
+      await olderPromise;
+      return;
+    }
     loadingOlder = true;
     const mine = opened;
-    try {
-      const page = await fetchTimelinePage(c, before);
-      if (mine !== opened) return;
-      before = cursorOf(page);
-      messages.set(mergeMessages(messages(), page.items));
-    } catch (e) {
-      if (mine === opened) report(e, { retry: () => { void older(); } });
-    } finally {
-      if (mine === opened) loadingOlder = false;
+    const run = (async () => {
+      try {
+        const page = await fetchTimelinePage(c, before);
+        if (mine !== opened) return;
+        before = cursorOf(page);
+        messages.set(mergeMessages(messages(), page.items));
+      } catch (e) {
+        if (mine === opened) report(e, { retry: () => { void older(); } });
+      } finally {
+        if (mine === opened) {
+          loadingOlder = false;
+          olderPromise = null;
+        }
+      }
+    })();
+    olderPromise = run;
+    await run;
+  };
+
+  const flashHighlight = (messageId: number) => {
+    highlightedMessageId.set(messageId);
+    if (highlightTimer !== null) clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      highlightTimer = null;
+      if (highlightedMessageId() === messageId) {
+        highlightedMessageId.set(null);
+      }
+    }, 2500);
+  };
+
+  const jumpToMessage = async (targetMessageId: number) => {
+    if (!Number.isFinite(targetMessageId) || targetMessageId <= 0) return;
+    jumpEpoch += 1;
+    const myJump = jumpEpoch;
+    const myOpened = opened;
+
+    let index = findDisplayRowIndexForMessageId(displayRows(), targetMessageId);
+    let pagesFetched = 0;
+    while (index < 0 && before !== null && pagesFetched < 10) {
+      if (myJump !== jumpEpoch || myOpened !== opened) return;
+      const prevBefore = before;
+      const prevCount = messages().length;
+      await older();
+      if (myJump !== jumpEpoch || myOpened !== opened) return;
+      pagesFetched += 1;
+      index = findDisplayRowIndexForMessageId(displayRows(), targetMessageId);
+      if (before === prevBefore && messages().length === prevCount) break;
     }
+
+    if (myJump !== jumpEpoch || myOpened !== opened) return;
+    if (index < 0) {
+      notify("Không tìm thấy tin nhắn gốc trong lịch sử đã tải.", "info");
+      return;
+    }
+    chatListRef?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+    flashHighlight(targetMessageId);
   };
 
   const applyChannelFilter = (c: InboxItem, next: string[]) => {
@@ -434,13 +543,23 @@ export function ConversationScreen() {
       threadSearchQuery.set("");
       threadMatchIndex.set(0);
       highlightedMessageId.set(null);
+      if (highlightTimer !== null) { clearTimeout(highlightTimer); highlightTimer = null; }
+      jumpEpoch += 1;
+      galleryOpen.set(false);
+      galleryFallback.set(null);
+      memberProfile.set(null);
       fbSelectedTag.set(null);
       const initialTarget = resolveComposerTargetForActiveChannels(c.replyTargets, null, nextChannels);
       selectedTargetId.set(initialTarget?.conversationId ?? null);
+      // The members and the picked @mentions belong to the group that was open, never to this one.
+      mentionMembers.set([]);
+      pickedMentions.set([]);
+      mentionMembersFor = null;
     } else {
       syncComposerTarget(c, nextChannels);
     }
     current.set(c);
+    if (prevKey !== c.key && isGroupConversation(c) && activeMentionQuery(draft()) !== null) void loadMentionMembers();
     void loadTimeline(c, nextChannels);
     void loadPins(c);
   };
@@ -476,6 +595,18 @@ export function ConversationScreen() {
       });
   };
 
+  const ensureAttachmentMediaById = (attId: number) => {
+    if (attId <= 0) return;
+    for (const m of messages()) {
+      const found = (m.attachments ?? []).find((a) => a.id === attId);
+      if (found) {
+        ensureAttachmentMedia(found);
+        return;
+      }
+    }
+    ensureAttachmentMedia({ id: attId, mediaType: "image", mimeType: "image/jpeg" });
+  };
+
   const retryAttachmentMedia = (att: ConversationAttachment) => {
     const next = new Set(mediaFailedIds());
     next.delete(att.id);
@@ -484,11 +615,14 @@ export function ConversationScreen() {
   };
 
   const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
+    if (att.id > 0 && !resolvedMedia()[att.id]) {
+      ensureAttachmentMedia(att);
+    }
     const list = collectGalleryImages(messages(), resolvedMedia());
     const targetKey = `${messageId}-${att.id}`;
     let idx = list.findIndex((item) => item.key === targetKey);
     if (idx < 0) {
-      list.push({
+      galleryFallback.set({
         key: targetKey,
         attachmentId: att.id,
         messageId,
@@ -499,11 +633,77 @@ export function ConversationScreen() {
         caption: null,
         timestamp: messages().find((m) => m.id === messageId)?.occurredAt ?? null,
       });
-      idx = list.length - 1;
+      idx = list.length;
+    } else {
+      galleryFallback.set(null);
     }
-    galleryImages.set(list);
     galleryIndex.set(idx);
     galleryOpen.set(true);
+  };
+
+  // ---- Group member profile modal enrichment (Zalo, WhatsApp, Messenger) ----
+
+  const matchGroupMember = (
+    target: GroupMemberProfileTarget,
+    rows: readonly GroupMemberDetail[],
+  ): GroupMemberDetail | null => {
+    if (target.identityId !== null) {
+      const byId = rows.find((m) => m.identity_id === target.identityId);
+      if (byId) return byId;
+    }
+    if (target.externalId) {
+      const ext = target.externalId.trim().toLowerCase();
+      const byExt = rows.find((m) => (m.external_id ?? "").trim().toLowerCase() === ext);
+      if (byExt) return byExt;
+    }
+    const name = target.displayName.trim().toLowerCase();
+    if (name !== "") {
+      const byName = rows.find((m) => m.display_name.trim().toLowerCase() === name);
+      if (byName) return byName;
+    }
+    return null;
+  };
+
+  const enrichMemberTarget = (
+    base: GroupMemberProfileTarget,
+    rows: readonly GroupMemberDetail[],
+  ): GroupMemberProfileTarget => {
+    const matched = matchGroupMember(base, rows);
+    const participant =
+      current()?.participants?.find(
+        (p) =>
+          (base.identityId !== null && p.identityId === base.identityId) ||
+          (base.externalId !== null && (p.externalId ?? "").trim() === base.externalId.trim()) ||
+          (base.displayName.trim() !== "" &&
+            (p.displayName ?? "").trim().toLowerCase() === base.displayName.trim().toLowerCase()),
+      ) ?? null;
+
+    return {
+      ...base,
+      identityId: base.identityId ?? matched?.identity_id ?? participant?.identityId ?? null,
+      externalId: base.externalId ?? matched?.external_id ?? participant?.externalId ?? null,
+      displayName: base.displayName || matched?.display_name || participant?.displayName || "Thành viên",
+      avatarUrl: base.avatarUrl ?? matched?.avatar_url ?? participant?.avatarUrl ?? null,
+      participantRole: base.participantRole ?? matched?.participant_role ?? participant?.participantRole ?? null,
+      leadId: matched ? matched.lead_id : (base.leadId ?? null),
+      leadName: matched ? matched.lead_name : (base.leadName ?? null),
+    };
+  };
+
+  const openMemberProfile = (clicked: GroupMemberProfileTarget) => {
+    const convId =
+      clicked.conversationId > 0
+        ? clicked.conversationId
+        : (activeTarget()?.conversationId ?? current()?.conversationId ?? 0);
+    const ch = clicked.channel || activeTarget()?.channel || current()?.channels?.[0]?.channel || "";
+    const base: GroupMemberProfileTarget = {
+      ...clicked,
+      conversationId: convId,
+      channel: ch,
+      accountId: clicked.accountId ?? activeTarget()?.channelAccountId ?? null,
+    };
+    const cachedRows = mentionMembersFor === convId ? mentionMembers() : [];
+    memberProfile.set(enrichMemberTarget(base, cachedRows));
   };
 
   const openAttachmentFileById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
@@ -521,22 +721,24 @@ export function ConversationScreen() {
       return;
     }
     try {
-      await ConversationNetwork.openAttachmentFile(localPath);
+      await openAttachmentFile(localPath, await coreDataDir());
     } catch (e) {
       report(e);
     }
   };
 
-  const saveAttachmentById = async (attachmentId: number | null) => {
+  const saveAttachmentById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
     if (!attachmentId || attachmentId <= 0) {
       notify("Tệp này chưa có mã đính kèm để lưu về máy.", "warning");
       return;
     }
     try {
-      const res = (await ConversationNetwork.saveAttachmentAs(attachmentId)) as { savedPath?: string | null } | null;
-      if (res?.savedPath) {
-        notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
-      }
+      const downloaded = (await ConversationNetwork.downloadAttachment(attachmentId)) as DownloadedAttachment | null;
+      // `downloadAttachment` không trả `localPath` (native giấu đi); lấy từ tệp đang hiển thị hoặc ảnh đã resolve.
+      const knownPath = knownLocalPath ?? resolvedMedia()[attachmentId]?.localPath ?? null;
+      const source: DownloadedAttachment = { ...(downloaded ?? {}), localPath: downloaded?.localPath ?? knownPath ?? undefined };
+      const res = await saveAttachmentAs(attachmentId, source, await coreDataDir());
+      notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
     } catch (e) {
       const f = report(e, {
         say: { not_found: "Tệp này chưa có bản cục bộ để lưu về máy (chỉ có đường dẫn từ xa)." },
@@ -602,7 +804,9 @@ export function ConversationScreen() {
   };
 
   const copyMessage = async (m: Message) => {
-    const text = isRecalledMessage(m) ? "" : (m.textContent?.trim() || bodyOf(m));
+    const text = isRecalledMessage(m)
+      ? ""
+      : (m.textContent?.trim() || extractMessageLinkCard(m)?.url || bodyOf(m));
     if (text === "") {
       notify("Tin nhắn này không có nội dung văn bản để sao chép.", "info");
       return;
@@ -628,6 +832,7 @@ export function ConversationScreen() {
           : "Lịch sử nhóm Zalo đã ở trạng thái mới nhất.",
         "success",
       );
+      refreshMentionMembers();
       await refreshTimeline(c);
     } catch (e) {
       report(e, { retry: () => { void syncZaloGroupHistory(); } });
@@ -651,7 +856,13 @@ export function ConversationScreen() {
   const openStarted = async (conversationId: number) => {
     newChat.set(false);
     await inbox.reload();
-    const row = inbox.items().find((i) => i.replyTargets.some((t) => t.conversationId === conversationId));
+    const row = inbox
+      .items()
+      .find(
+        (i) =>
+          i.conversationId === conversationId ||
+          i.replyTargets.some((t) => t.conversationId === conversationId),
+      );
     if (row) choose(row);
   };
 
@@ -675,8 +886,41 @@ export function ConversationScreen() {
 
   // ---- Composer handlers (OS picker, clipboard, quick templates, emoji/sticker, send) ----
 
+  const loadMentionMembers = async (keepPicked = false) => {
+    const t = activeTarget();
+    if (!t || mentionMembersFor === t.conversationId) return;
+    const convId = t.conversationId;
+    mentionMembersFor = convId;
+    mentionMembers.set([]);
+    if (!keepPicked) pickedMentions.set([]);
+    try {
+      const rows = (await ConversationNetwork.groupMembers(convId)) as GroupMemberDetail[];
+      if (mentionMembersFor === convId) mentionMembers.set(Array.isArray(rows) ? rows : []);
+    } catch (e) {
+      // Suggestions are optional: the message can still be typed and sent without them.
+      if (mentionMembersFor === convId) mentionMembersFor = null;
+      report(e, { retry: () => { void loadMentionMembers(keepPicked); } });
+    }
+  };
+
+  /** The group's members may have changed (sync, import, a member list opened): read them again, keep the picks. */
+  const refreshMentionMembers = () => {
+    mentionMembersFor = null;
+    if (isActiveGroup() && activeMentionQuery(draft()) !== null) void loadMentionMembers(true);
+  };
+
+  const pickMention = (member: GroupMemberDetail) => {
+    const token = activeMentionQuery(draft());
+    if (token === null) return;
+    draft.set(applyMention(draft(), token, member));
+    if (!pickedMentions().some((p) => p.identity_id === member.identity_id)) {
+      pickedMentions.set([...pickedMentions(), member]);
+    }
+  };
+
   const handleDraftChange = (val: string) => {
     draft.set(val);
+    if (isActiveGroup() && activeMentionQuery(val) !== null) void loadMentionMembers();
     const token = findSlashToken(val, val.length);
     if (token) {
       activeSlashToken.set(token);
@@ -841,6 +1085,7 @@ export function ConversationScreen() {
   };
 
   const send = async () => {
+    if (sending()) return;
     const c = current();
     const t = activeTarget();
     const text = draft().trim();
@@ -863,13 +1108,20 @@ export function ConversationScreen() {
     sending.set(true);
     try {
       const replyId = replyingTo()?.id ?? null;
-      if (readyAttachments.length > 0 || replyId !== null || (t.channel === "messenger" && fbSelectedTag() !== null)) {
+      // The plain send has no mention field, so a draft with `@mentions` goes out as a batch with a text part.
+      const mentions = isActiveGroup() ? mentionsFor(text, pickedMentions(), { allowAll: isZaloGroup() }) : [];
+      if (readyAttachments.length > 0 || replyId !== null || mentions.length > 0 || (t.channel === "messenger" && fbSelectedTag() !== null)) {
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const parts: Record<string, unknown>[] = [];
         let partIndex = 0;
         if (text !== "") {
           partIndex += 1;
-          parts.push({ clientPartId: `${batchId}-p${partIndex}`, type: "text", text });
+          parts.push({
+            clientPartId: `${batchId}-p${partIndex}`,
+            type: "text",
+            text,
+            ...(mentions.length > 0 ? { mentions } : {}),
+          });
         }
         for (const att of readyAttachments) {
           partIndex += 1;
@@ -894,11 +1146,12 @@ export function ConversationScreen() {
         });
       }
     } catch (e) {
-      report(e, { say: SEND_SAYS, retry: () => { void send(); } });
+      report(e, { say: SEND_SAYS, refresh: () => { void refreshTimeline(c); }, retry: () => { void send(); } });
       sending.set(false);
       return;
     }
     draft.set("");
+    pickedMentions.set([]);
     attachments.set([]);
     replyingTo.set(null);
     emojiPickerOpen.set(false);
@@ -915,10 +1168,13 @@ export function ConversationScreen() {
     inboxTimer = setTimeout(() => { inboxTimer = null; void inbox.reload(); }, 150);
   };
   const conversationOf = (payload: unknown): number | null => {
-    const id = (payload as { conversationId?: unknown } | null)?.conversationId;
+    // The engine and the host emit camelCase, native shell events can carry snake_case (like shellDesktop.ts).
+    const p = payload as { conversationId?: unknown; conversation_id?: unknown } | null;
+    const id = p?.conversationId ?? p?.conversation_id;
     return typeof id === "number" ? id : null;
   };
-  const stop = Host.onEvent((name, payload) => {
+  // Native events and the ones the host emits after a worker write (`coreEvents.ts`, #173) arrive the same way.
+  const onCoreEvent = (name: string, payload: unknown) => {
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
     reloadInboxSoon();
     const c = current();
@@ -936,13 +1192,15 @@ export function ConversationScreen() {
     } else {
       void refreshTimeline(c);
     }
-  });
+  };
+  const stopCoreEvents = subscribeCoreEvents(onCoreEvent);
   const fbClock = setInterval(() => fbNow.set(Date.now()), 30_000);
   cleanup(() => {
-    stop();
+    stopCoreEvents();
     clearInterval(fbClock);
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);
+    if (highlightTimer !== null) clearTimeout(highlightTimer);
     clearStagedAttachments();
   });
 
@@ -996,7 +1254,7 @@ export function ConversationScreen() {
                 size="xs"
                 testIDPrefix={`inbox-channel-badge-${c().key}`}
               />
-              <Text class="truncate text-xs text-ink-secondary">{c().lastMessagePreview ?? ""}</Text>
+              <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
             </Base>
           )}
         </List>
@@ -1097,7 +1355,7 @@ export function ConversationScreen() {
                 pins={pins}
                 activeIndex={activePinIndex}
                 onCycle={() => activePinIndex.set(stepMatchIndex(activePinIndex(), 1, pins().length))}
-                onJump={(messageId) => highlightedMessageId.set(messageId)}
+                onJump={(messageId) => { void jumpToMessage(messageId); }}
                 onUnpin={(messageId) => { void unpinById(messageId); }}
               />
 
@@ -1111,9 +1369,19 @@ export function ConversationScreen() {
                 onQuery={(q) => {
                   threadSearchQuery.set(q);
                   threadMatchIndex.set(0);
+                  const id = activeMatchId();
+                  if (id !== null) void jumpToMessage(id);
                 }}
-                onPrev={() => threadMatchIndex.set(stepMatchIndex(threadMatchIndex(), -1, threadMatches().length))}
-                onNext={() => threadMatchIndex.set(stepMatchIndex(threadMatchIndex(), 1, threadMatches().length))}
+                onPrev={() => {
+                  threadMatchIndex.set(stepMatchIndex(threadMatchIndex(), -1, threadMatches().length));
+                  const id = activeMatchId();
+                  if (id !== null) void jumpToMessage(id);
+                }}
+                onNext={() => {
+                  threadMatchIndex.set(stepMatchIndex(threadMatchIndex(), 1, threadMatches().length));
+                  const id = activeMatchId();
+                  if (id !== null) void jumpToMessage(id);
+                }}
                 onClose={() => {
                   threadSearchOpen.set(false);
                   threadSearchQuery.set("");
@@ -1129,38 +1397,54 @@ export function ConversationScreen() {
                 <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
               </If>
 
-              {/* Virtualized timeline list */}
-              <If when={timelineReady() && messages().length > 0}>
-                <List testID="chat-list" each={messages()} keyExtractor={(m) => String(m.id)} estimatedItemSize={76}
-                  initialScrollAtEnd onLoadMoreAtStart={() => { void older(); }} class="min-h-0 flex-1">
-                  {(row) => (
-                    <MessageBubble
-                      row={row}
-                      fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
-                      isGroup={isActiveGroup}
-                      isPinned={() => pinnedIdSet().has(row().id)}
-                      isHighlighted={() =>
-                        highlightedMessageId() === row().id || activeMatchId() === row().id
-                      }
-                      resolvedMedia={resolvedMedia}
-                      mediaFailedIds={mediaFailedIds}
-                      ensureAttachmentMedia={ensureAttachmentMedia}
-                      onRetryAttachmentMedia={retryAttachmentMedia}
-                      onOpenGallery={openGallery}
-                      onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
-                      onSaveAttachment={(att) => { void saveAttachmentById(att.id); }}
-                      onReply={(m) => {
-                        replyingTo.set(m);
-                        emojiPickerOpen.set(false);
-                      }}
-                      onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
-                      onTogglePin={(m) => { void togglePin(m); }}
-                      onForward={(m) => forwardTargetMsg.set(m)}
-                      onRecall={(m) => recallTargetMsg.set(m)}
-                      onCopy={(m) => { void copyMessage(m); }}
-                    />
-                  )}
-                </List>
+              {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
+              <If when={timelineReady() && displayRows().length > 0}>
+                <View selectable testID="chat-timeline-selectable" class="min-h-0 flex-1">
+                  <List
+                    ref={(el) => { chatListRef = el; }}
+                    testID="chat-list"
+                    each={displayRows()}
+                    keyExtractor={(r) => r.key}
+                    estimatedItemSize={76}
+                    initialScrollAtEnd
+                    onLoadMoreAtStart={() => { void older(); }}
+                    class="min-h-0 flex-1"
+                  >
+                    {(displayRow) => (
+                      <MessageBubble
+                        row={() => displayRow().message}
+                        collageImages={() => displayRow().collageImages}
+                        displayTimestamp={() => displayRow().occurredAt}
+                        fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
+                        isGroup={isActiveGroup}
+                        isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
+                        isHighlighted={() =>
+                          displayRow().messages.some(
+                            (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
+                          )
+                        }
+                        resolvedMedia={resolvedMedia}
+                        mediaFailedIds={mediaFailedIds}
+                        ensureAttachmentMedia={ensureAttachmentMedia}
+                        onRetryAttachmentMedia={retryAttachmentMedia}
+                        onOpenGallery={openGallery}
+                        onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
+                        onSaveAttachment={(att) => { void saveAttachmentById(att.id, att.localPath); }}
+                        onReply={(m) => {
+                          replyingTo.set(m);
+                          emojiPickerOpen.set(false);
+                        }}
+                        onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
+                        onTogglePin={(m) => { void togglePin(m); }}
+                        onForward={(m) => forwardTargetMsg.set(m)}
+                        onRecall={(m) => recallTargetMsg.set(m)}
+                        onCopy={(m) => { void copyMessage(m); }}
+                        onOpenMemberProfile={openMemberProfile}
+                        onJumpToMessage={(targetId) => { void jumpToMessage(targetId); }}
+                      />
+                    )}
+                  </List>
+                </View>
               </If>
 
               {/* Facebook 24h Policy Banner */}
@@ -1212,13 +1496,16 @@ export function ConversationScreen() {
                 draft={draft}
                 sending={sending}
                 pickingFiles={pickingFiles}
-                replyingTo={replyingTo}
+                replyingTo={replyingToFormatted}
                 attachments={attachments}
                 replyTargets={() => c().replyTargets}
                 selectedTargetId={() => activeTarget()?.conversationId ?? null}
                 emojiOpen={emojiPickerOpen}
                 templatesOpen={quickPickerOpen}
                 onDraftChange={handleDraftChange}
+                mentionMembers={() => (isActiveGroup() ? mentionMembers() : [])}
+                onPickMention={pickMention}
+                mentionAll={isZaloGroup}
                 onSend={() => { void send(); }}
                 onCancelReply={() => replyingTo.set(null)}
                 onPickAttachments={() => { void pickAttachments(); }}
@@ -1260,12 +1547,33 @@ export function ConversationScreen() {
       />
       <ImageGalleryModal
         open={galleryOpen}
-        images={galleryImages}
+        images={reactiveGalleryImages}
         activeIndex={galleryIndex}
         onChangeIndex={(idx) => galleryIndex.set(idx)}
-        onClose={() => galleryOpen.set(false)}
-        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId); }}
+        onClose={() => { galleryOpen.set(false); galleryFallback.set(null); }}
+        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
         onOpenImageFile={(img) => { void openAttachmentFileById(img.attachmentId, img.localPath); }}
+        onEnsureMedia={ensureAttachmentMediaById}
+      />
+      <GroupMemberProfileModal
+        open={() => memberProfile() !== null}
+        member={memberProfile}
+        onClose={() => memberProfile.set(null)}
+        onOpenConversation={(convId) => {
+          memberProfile.set(null);
+          void openStarted(convId);
+        }}
+        onViewLead={(_leadId) => {
+          memberProfile.set(null);
+          route.set("leads");
+        }}
+        onSavedLead={(_leadId) => {
+          refreshMentionMembers();
+          void inbox.reload();
+        }}
+        onFriendRequestSent={() => {
+          refreshMentionMembers();
+        }}
       />
       <ForwardConversationDialog
         open={() => forwardTargetMsg() !== null}
@@ -1286,8 +1594,8 @@ export function ConversationScreen() {
         open={groupMembersOpen}
         conversationId={() => activeTarget()?.conversationId ?? current()?.conversationId ?? null}
         groupTitle={() => current()?.title ?? ""}
-        onClose={() => groupMembersOpen.set(false)}
-        onImported={() => { void inbox.reload(); }}
+        onClose={() => { groupMembersOpen.set(false); refreshMentionMembers(); }}
+        onImported={() => { void inbox.reload(); refreshMentionMembers(); }}
       />
       <DeleteConversationModal
         open={deleteConvOpen}

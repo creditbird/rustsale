@@ -1281,6 +1281,94 @@ pub struct StageConversationClipboardImageRequest {
     pub base64_data: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct NormalizedReaction {
+    pub provider_account_key: String,
+    pub external_thread_id: String,
+    pub is_group: bool,
+    pub provider_event_id: Option<String>,
+    pub provider_message_id: String,
+    pub provider_client_message_id: String,
+    pub actor_external_id: String,
+    pub reaction: String,
+    pub removed: bool,
+    pub occurred_at: String,
+    pub raw_payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct NormalizedUndo {
+    pub provider_account_key: String,
+    pub external_thread_id: String,
+    pub is_group: bool,
+    pub provider_message_id: String,
+    pub provider_client_message_id: String,
+    pub occurred_at: String,
+    pub raw_payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptKind {
+    Delivered,
+    Read,
+}
+
+#[derive(Debug, Clone)]
+pub struct NormalizedReceipt {
+    pub provider_account_key: String,
+    pub external_thread_id: String,
+    pub is_group: bool,
+    pub provider_message_id: String,
+    pub recipient_external_ids: Vec<String>,
+    pub kind: ReceiptKind,
+    pub occurred_at: String,
+    pub raw_payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct NormalizedGroupParticipant {
+    pub identity: crate::conversation::repository::NormalizedIdentity,
+    pub participant_role: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NormalizedGroupSnapshot {
+    pub provider_account_key: String,
+    pub external_thread_id: String,
+    pub title: String,
+    pub avatar_url: Option<String>,
+    pub participants: Vec<NormalizedGroupParticipant>,
+    pub membership_complete: bool,
+    pub occurred_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedProfile {
+    pub external_id: String,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderQuoteContext {
+    pub provider_message_id: String,
+    pub provider_client_message_id: String,
+    pub sender_external_id: String,
+    pub content: String,
+    pub message_type: u32,
+    pub property_ext: Option<String>,
+    pub provider_timestamp_ms: u64,
+    pub ttl: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMention {
+    pub pos: usize,
+    pub len: usize,
+    pub target_external_id: Option<String>,
+    pub is_all: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

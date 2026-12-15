@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_04_create_lead_usd_and_default_currency",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::add_lead_with_currency_internal",
+    "rustsale_core::commands::get_lead_details_internal"
+  ],
+  "description": "Lowercase 'usd' normalizes to 'USD' and omitted currency defaults to 'VND'.",
+  "input": {
+    "defaultLead": {
+      "currency": null,
+      "name": "Phạm Thu Trang",
+      "value": 5000000.0
+    },
+    "usdLead": {
+      "currency": "usd",
+      "name": "Trần Quốc Bảo",
+      "value": 2500.0
+    }
+  },
+  "expected": {
+    "defaultLead": {
+      "about": null,
+      "address": null,
+      "company": "Cửa Hàng Hoa Tươi",
+      "currency": "VND",
+      "email": "trang@hoatuoi.vn",
+      "hasZalo": null,
+      "id": 2,
+      "lastActivityIsRfc3339Utc": true,
+      "name": "Phạm Thu Trang",
+      "owner": "Lan Anh",
+      "phone": "0909 111 222",
+      "status": "new",
+      "value": 5000000.0,
+      "zaloReached": 0,
+      "zaloUid": null
+    },
+    "usdLead": {
+      "about": null,
+      "address": null,
+      "company": "Đông Nam Logistics",
+      "currency": "USD",
+      "email": "bao@dongnam.vn",
+      "hasZalo": null,
+      "id": 1,
+      "lastActivityIsRfc3339Utc": true,
+      "name": "Trần Quốc Bảo",
+      "owner": "Minh Trí",
+      "phone": "0912-345-678",
+      "status": "qualified",
+      "value": 2500.0,
+      "zaloReached": 0,
+      "zaloUid": null
+    }
+  }
+}

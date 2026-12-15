@@ -1,6 +1,7 @@
 // Headless: the Chiến dịch screen against the real native module (no message is sent: the scheduler is not run).
-import { expect, open, test } from "nsh/test";
-import { Campaigns, Host, LeadsMore, Templates } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Campaigns, LeadsMore, Templates } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import {
   buildPayload, describeRemoved, filterTemplates, formatStepAnalytics, moveStep, newStep, parseTags, previewSpintax, stepsToDrafts, stringifyTags, validateCampaign,
   type TemplateRecord,
@@ -10,8 +11,8 @@ const dir = `/tmp/rustsale-v3-ui-campaign-${Date.now()}`;
 const has = (app: Awaited<ReturnType<typeof openCampaigns>>, s: string) => app.texts().some((t) => t.includes(s));
 
 async function openCampaigns() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-campaign_center");
   await app.waitFor("id:cc-new");
@@ -36,7 +37,7 @@ test("the draft is checked before the core is asked", () => {
 test("a two-step campaign is created, started, paused, enrolled and reported", async () => {
   const stamp = Date.now();
   const title = `CC ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = ((await LeadsMore.list()) as { id: number }[])[0].id;
 
   const app = await openCampaigns();
@@ -110,7 +111,7 @@ test("template helpers: filter, tags and a spintax preview", () => {
 
 test("a step takes a saved template and a step is saved as a template", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const tplName = `Mẫu CC ${stamp}`;
   const tplId = Number(await Templates.createTemplate({
     name: tplName, channel: "zalo", folder_id: null, stage: "cold", subject: null,
@@ -182,7 +183,7 @@ const stepsOf = async (id: number) =>
 test("a campaign is edited: its real steps load, a change is saved, status is kept", async () => {
   const stamp = Date.now();
   const title = `CC sửa ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openCampaigns();
   await app.press("id:cc-new");
   await app.waitFor("id:cc-name");
@@ -217,7 +218,7 @@ test("a campaign is edited: its real steps load, a change is saved, status is ke
 
 test("editing a campaign with no steps shows the empty note and refuses to save it empty", async () => {
   const title = `CC rỗng ${Date.now()}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = new Date().toISOString();
   const id = Number(await Campaigns.saveUnifiedCampaign({
     id: null, name: title, description: null, channel_type: "omnichannel", status: "DRAFT",
@@ -235,7 +236,7 @@ test("editing a campaign with no steps shows the empty note and refuses to save 
 
 test("a campaign that vanished shows the load error and cannot be saved", async () => {
   const title = `CC mất ${Date.now()}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = new Date().toISOString();
   const id = Number(await Campaigns.saveUnifiedCampaign({
     id: null, name: title, description: null, channel_type: "omnichannel", status: "DRAFT",
@@ -254,7 +255,7 @@ test("a campaign that vanished shows the load error and cannot be saved", async 
 test("removing a step with customers waiting asks first, and saving keeps the history", async () => {
   const stamp = Date.now();
   const title = `CC bỏ bước ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = ((await LeadsMore.list()) as { id: number }[])[0].id;
   const at = new Date().toISOString();
   const step = (order: number, text: string) => ({

@@ -1,0 +1,29 @@
+/**
+ * RS-V4 (#135, #190b): the one place the UI reaches the core for Hội thoại (Conversation), Danh bạ (Contacts) and
+ * Rule AI (AI approval). Screens import these modules from here; each command is answered by the registered port
+ * (the Rul worker or the engine sidecar, see `coreRoute.ts`). There is no native fallback: when nothing is wired
+ * the command fails closed with `CoreError("unavailable", ...)` (`coreTypes.ts`).
+ * Method names, arguments and answers are exactly the legacy ones, so no screen changes behaviour.
+ */
+import { routed } from "./coreRoute";
+import { type CoreNamespace, unavailableCore } from "./coreTypes";
+
+export const Conversations: CoreNamespace = routed("Conversations", () => unavailableCore("Conversations"));
+export const ConversationActions: CoreNamespace = routed("ConversationActions", () => unavailableCore("ConversationActions"));
+export const ConversationNetwork: CoreNamespace = routed("ConversationNetwork", () => unavailableCore("ConversationNetwork"));
+export const Leads: CoreNamespace = routed("Leads", () => unavailableCore("Leads"));
+export const LeadsMore: CoreNamespace = routed("LeadsMore", () => unavailableCore("LeadsMore"));
+export const Deals: CoreNamespace = routed("Deals", () => unavailableCore("Deals"));
+export const Facebook: CoreNamespace = routed("Facebook", () => unavailableCore("Facebook"));
+export const Zalo: CoreNamespace = routed("Zalo", () => unavailableCore("Zalo"));
+export const Ai: CoreNamespace = routed("Ai", () => unavailableCore("Ai"));
+export const Settings: CoreNamespace = routed("Settings", () => unavailableCore("Settings"));
+export const Templates: CoreNamespace = routed("Templates", () => unavailableCore("Templates"));
+export const Campaigns: CoreNamespace = routed("Campaigns", () => unavailableCore("Campaigns"));
+export const Categories: CoreNamespace = routed("Categories", () => unavailableCore("Categories"));
+export const GoogleMaps: CoreNamespace = routed("GoogleMaps", () => unavailableCore("GoogleMaps"));
+export const GoogleMapsMore: CoreNamespace = routed("GoogleMapsMore", () => unavailableCore("GoogleMapsMore"));
+export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailableCore("ImportLeads"));
+
+export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
+export type { SendZaloFriendRequest, SendZaloFriendRequestResult } from "./engineBridge";

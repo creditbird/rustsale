@@ -22,6 +22,10 @@ import {
   parseDevToolsWsEndpoint,
   waitForDevToolsWsEndpoint,
   buildWindowsChromiumArgs,
+  assertDisplayForHeadedLaunch,
+  resolveHeadless,
+  HEADLESS_OZONE_ARGS,
+  MISSING_DISPLAY_MESSAGE,
 } from './runtime';
 
 function runtime(overrides: Partial<RuntimeAdapter> = {}): RuntimeAdapter {
@@ -546,6 +550,87 @@ describe('Google Maps block detection', () => {
     expect(headless.userDataDir).toBe(profileDir);
     expect(headed.userDataDir).toBe(headless.userDataDir);
     expect(headed.headless).toBe(false);
+    expect(headed.args).toEqual([]);
+  });
+
+  describe('headless wire flag and display guard (RS #335)', () => {
+    test('resolveHeadless only opens a window for an explicit false', () => {
+      expect(resolveHeadless(true)).toBe(true);
+      expect(resolveHeadless(false)).toBe(false);
+      for (const bad of [undefined, null, 0, '', 'false', 'no', {}, []]) {
+        expect(resolveHeadless(bad)).toBe(true);
+      }
+    });
+
+    test('headless launch options force headless and never touch a display backend on linux', () => {
+      const profileDir = '/tmp/profile';
+      const missing = persistentLaunchOptions({ profileDir } as never);
+      expect(missing.headless).toBe(true);
+      const nullish = persistentLaunchOptions({ profileDir, headless: null } as never);
+      expect(nullish.headless).toBe(true);
+      if (process.platform === 'linux') {
+        for (const opts of [missing, nullish, persistentLaunchOptions({ profileDir, headless: true })]) {
+          expect(opts.args).toEqual([...HEADLESS_OZONE_ARGS]);
+        }
+        expect(HEADLESS_OZONE_ARGS).toContain('--ozone-platform=headless');
+      }
+    });
+
+    test('headless Chromium args carry ozone headless on linux and keep stealth args', () => {
+      const args = buildWindowsChromiumArgs({ profileDir: '/tmp/p', headless: true });
+      expect(args).toContain('--headless');
+      if (process.platform === 'linux') expect(args).toContain('--ozone-platform=headless');
+      expect(args.some((arg) => arg.startsWith('--fingerprint'))).toBe(true);
+      const headed = buildWindowsChromiumArgs({ profileDir: '/tmp/p', headless: false });
+      expect(headed).not.toContain('--headless');
+      expect(headed).not.toContain('--ozone-platform=headless');
+    });
+
+    test('headed launch on linux without DISPLAY and WAYLAND_DISPLAY fails fast and non-retryable', () => {
+      for (const env of [{}, { DISPLAY: '', WAYLAND_DISPLAY: '' }, { DISPLAY: '  ', WAYLAND_DISPLAY: '\t' }]) {
+        let caught: unknown;
+        try {
+          assertDisplayForHeadedLaunch(false, 'linux', env);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBeInstanceOf(RuntimeFault);
+        const fault = caught as RuntimeFault;
+        expect(fault.kind).toBe('browser_startup');
+        expect(fault.retryable).toBe(false);
+        expect(fault.message).toBe(MISSING_DISPLAY_MESSAGE);
+      }
+    });
+
+    test('display guard allows headless, non-linux, X11 and Wayland sessions', () => {
+      expect(() => assertDisplayForHeadedLaunch(true, 'linux', {})).not.toThrow();
+      expect(() => assertDisplayForHeadedLaunch(false, 'win32', {})).not.toThrow();
+      expect(() => assertDisplayForHeadedLaunch(false, 'darwin', {})).not.toThrow();
+      expect(() => assertDisplayForHeadedLaunch(false, 'linux', { DISPLAY: ':0' })).not.toThrow();
+      expect(() =>
+        assertDisplayForHeadedLaunch(false, 'linux', { WAYLAND_DISPLAY: 'wayland-0' }),
+      ).not.toThrow();
+    });
+
+    test('CloakRuntime.launch rejects headed linux launch without a display before spawning Chromium', async () => {
+      if (process.platform !== 'linux') return;
+      const savedX = process.env.DISPLAY;
+      const savedW = process.env.WAYLAND_DISPLAY;
+      delete process.env.DISPLAY;
+      delete process.env.WAYLAND_DISPLAY;
+      try {
+        const instance = new CloakRuntime();
+        const error = await instance
+          .launch({ profileDir: '/tmp/rs-never-created-profile', headless: false })
+          .then(() => null, (e: unknown) => e);
+        expect(error).toBeInstanceOf(RuntimeFault);
+        expect((error as RuntimeFault).kind).toBe('browser_startup');
+        expect((error as RuntimeFault).retryable).toBe(false);
+      } finally {
+        if (savedX !== undefined) process.env.DISPLAY = savedX;
+        if (savedW !== undefined) process.env.WAYLAND_DISPLAY = savedW;
+      }
+    });
   });
 
   describe('Browser transport and Windows CDP launcher', () => {
@@ -819,3 +904,123 @@ runtimeSmokeTest(
   },
   180_000,
 );
+
+// Real compiled-binary check (RS #335): spawn the built sidecar with NDJSON on stdin under
+// different display environments. Opt-in: CLOAK_RUNTIME_BIN=<path to compiled cloak-runtime>,
+// CLOAKBROWSER_CACHE_DIR=<dir that already holds the pinned Chromium>.
+const compiledBin = process.env.CLOAK_RUNTIME_BIN;
+const compiledTest = compiledBin && process.platform === 'linux' ? test : test.skip;
+
+async function runCompiledSidecar(
+  binary: string,
+  extraEnv: Record<string, string>,
+  commands: Array<{ command: string; payload: Record<string, unknown> }>,
+): Promise<Array<{ id: string; ok: boolean; result?: any; error?: any }>> {
+  const home = mkdtempSync(join(tmpdir(), 'rs-mol-cloak-home-'));
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/bin',
+    HOME: home,
+    CLOAKBROWSER_CACHE_DIR: process.env.CLOAKBROWSER_CACHE_DIR ?? '',
+    ...extraEnv,
+  };
+  const proc = Bun.spawn([binary], { env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+  try {
+    const input = commands
+      .map((c, i) => JSON.stringify({ id: `r${i}`, command: c.command, payload: c.payload }))
+      .join('\n');
+    proc.stdin.write(`${input}\n`);
+    await proc.stdin.end();
+    const out = await new Response(proc.stdout).text();
+    await proc.exited;
+    return out
+      .split('\n')
+      .filter((l) => l.trim().startsWith('{'))
+      .map((l) => JSON.parse(l));
+  } finally {
+    proc.kill();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+describe('compiled cloak-runtime binary display environments (RS #335)', () => {
+  for (const [label, extraEnv] of [
+    ['no DISPLAY / no WAYLAND_DISPLAY', {}],
+    ['DISPLAY=:99 (dead X server)', { DISPLAY: ':99' }],
+    ['DISPLAY=:99 + WAYLAND_DISPLAY=wayland-dead', { DISPLAY: ':99', WAYLAND_DISPLAY: 'wayland-dead' }],
+  ] as const) {
+    compiledTest(
+      `headless launch opens a real page: ${label}`,
+      async () => {
+        const server = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch: () =>
+            new Response('<!doctype html><title>Headless OK</title><h1>hi</h1>', {
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }),
+        });
+        const profileDir = mkdtempSync(join(tmpdir(), 'rs-mol-cloak-profile-'));
+        try {
+          const responses = await runCompiledSidecar(compiledBin as string, extraEnv, [
+            {
+              command: 'launch',
+              payload: { profileDir, headless: true, startUrl: `http://127.0.0.1:${server.port}/` },
+            },
+            { command: 'evaluate', payload: { expression: 'document.title' } },
+            { command: 'evaluate', payload: { expression: 'String(navigator.webdriver)' } },
+            { command: 'shutdown', payload: {} },
+          ]);
+          expect(responses[0]?.ok).toBe(true);
+          expect(responses[1]?.result?.value).toBe('Headless OK');
+          expect(responses[2]?.result?.value).toBe('false');
+        } finally {
+          server.stop(true);
+          rmSync(profileDir, { recursive: true, force: true });
+        }
+      },
+      120_000,
+    );
+  }
+
+  compiledTest(
+    'omitted headless defaults to headless and still works without a display',
+    async () => {
+      const profileDir = mkdtempSync(join(tmpdir(), 'rs-mol-cloak-profile-'));
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => new Response('<title>Default</title>', { headers: { 'content-type': 'text/html' } }),
+      });
+      try {
+        const responses = await runCompiledSidecar(compiledBin as string, {}, [
+          { command: 'launch', payload: { profileDir, startUrl: `http://127.0.0.1:${server.port}/` } },
+          { command: 'shutdown', payload: {} },
+        ]);
+        expect(responses[0]?.ok).toBe(true);
+      } finally {
+        server.stop(true);
+        rmSync(profileDir, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
+  compiledTest(
+    'headed launch without a display returns the typed non-retryable browser_startup error',
+    async () => {
+      const profileDir = mkdtempSync(join(tmpdir(), 'rs-mol-cloak-profile-'));
+      try {
+        const responses = await runCompiledSidecar(compiledBin as string, {}, [
+          { command: 'launch', payload: { profileDir, headless: false } },
+        ]);
+        expect(responses[0]?.ok).toBe(false);
+        expect(responses[0]?.error?.kind).toBe('browser_startup');
+        expect(responses[0]?.error?.retryable).toBe(false);
+        expect(responses[0]?.error?.message).toContain('DISPLAY / WAYLAND_DISPLAY');
+      } finally {
+        rmSync(profileDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+});

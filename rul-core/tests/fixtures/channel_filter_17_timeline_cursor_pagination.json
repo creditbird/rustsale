@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_17_timeline_cursor_pagination",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "Keyset cursor pagination across all 4 channels walks newest-to-oldest pages without gaps or overlap.",
+  "input": {
+    "channels": [
+      "zalo",
+      "whatsapp",
+      "messenger",
+      "email"
+    ],
+    "leadId": 101,
+    "limit": 3
+  },
+  "expected": {
+    "page1": {
+      "channelsPresent": [
+        "whatsapp",
+        "messenger",
+        "email"
+      ],
+      "count": 3,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "whatsapp",
+          "contentType": "text",
+          "conversationId": 302,
+          "direction": "outbound",
+          "id": 406,
+          "occurredAt": "2026-09-01T15:00:00.000Z",
+          "senderDisplayName": null,
+          "status": "delivered",
+          "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+        },
+        {
+          "attachments": [
+            {
+              "fileName": "voice-note.mp3",
+              "id": 503,
+              "mediaType": "audio",
+              "mimeType": "audio/mpeg"
+            }
+          ],
+          "channel": "messenger",
+          "contentType": "audio",
+          "conversationId": 303,
+          "direction": "inbound",
+          "id": 407,
+          "occurredAt": "2026-09-01T16:00:00.000Z",
+          "senderDisplayName": "Minh Quân FB",
+          "status": "received",
+          "textContent": "Ghi âm phản hồi Messenger"
+        },
+        {
+          "attachments": [],
+          "channel": "email",
+          "contentType": "text",
+          "conversationId": 304,
+          "direction": "outbound",
+          "id": 408,
+          "occurredAt": "2026-09-01T17:00:00.000Z",
+          "senderDisplayName": null,
+          "status": "sent",
+          "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+        }
+      ],
+      "messageIds": [
+        406,
+        407,
+        408
+      ],
+      "nextCursor": {
+        "messageId": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z"
+      },
+      "snapshotSequence": 0
+    },
+    "page2": {
+      "channelsPresent": [
+        "messenger",
+        "email",
+        "zalo"
+      ],
+      "count": 3,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "messenger",
+          "contentType": "text",
+          "conversationId": 303,
+          "direction": "inbound",
+          "id": 403,
+          "occurredAt": "2026-09-01T12:00:00.000Z",
+          "senderDisplayName": "Minh Quân FB",
+          "status": "received",
+          "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+        },
+        {
+          "attachments": [
+            {
+              "fileName": "bao-gia-q3.pdf",
+              "id": 502,
+              "mediaType": "file",
+              "mimeType": "application/octet-stream"
+            }
+          ],
+          "channel": "email",
+          "contentType": "file",
+          "conversationId": 304,
+          "direction": "inbound",
+          "id": 404,
+          "occurredAt": "2026-09-01T13:00:00.000Z",
+          "senderDisplayName": "Nguyễn Minh Quân",
+          "status": "received",
+          "textContent": "Đính kèm bảng báo giá PDF qua Email"
+        },
+        {
+          "attachments": [],
+          "channel": "zalo",
+          "contentType": "text",
+          "conversationId": 301,
+          "direction": "outbound",
+          "id": 405,
+          "occurredAt": "2026-09-01T14:00:00.000Z",
+          "senderDisplayName": null,
+          "status": "sent",
+          "textContent": "Dạ em đã gửi bảng giá chi tiết qua Zalo ạ."
+        }
+      ],
+      "messageIds": [
+        403,
+        404,
+        405
+      ],
+      "nextCursor": {
+        "messageId": 403,
+        "occurredAt": "2026-09-01T12:00:00.000Z"
+      },
+      "snapshotSequence": 0
+    },
+    "page3": {
+      "channelsPresent": [
+        "zalo",
+        "whatsapp"
+      ],
+      "count": 2,
+      "items": [
+        {
+          "attachments": [],
+          "channel": "zalo",
+          "contentType": "text",
+          "conversationId": 301,
+          "direction": "inbound",
+          "id": 401,
+          "occurredAt": "2026-09-01T10:00:00.000Z",
+          "senderDisplayName": "Nguyễn Minh Quân",
+          "status": "received",
+          "textContent": "Chào shop, mình cần hỏi báo giá qua Zalo."
+        },
+        {
+          "attachments": [
+            {
+              "fileName": "san-pham.jpg",
+              "id": 501,
+              "mediaType": "image",
+              "mimeType": "image/jpeg"
+            }
+          ],
+          "channel": "whatsapp",
+          "contentType": "image",
+          "conversationId": 302,
+          "direction": "inbound",
+          "id": 402,
+          "occurredAt": "2026-09-01T11:00:00.000Z",
+          "senderDisplayName": "Quân Nguyễn WA",
+          "status": "received",
+          "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+        }
+      ],
+      "messageIds": [
+        401,
+        402
+      ],
+      "nextCursor": null,
+      "snapshotSequence": 0
+    }
+  }
+}

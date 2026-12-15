@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_02_phone_e164_vn_and_intl",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::whatsapp::phone::normalize_e164"
+  ],
+  "description": "E.164 normalization across VN domestic, +84, 0084, 084, US international, too-short, too-long, and invalid character inputs.",
+  "input": {
+    "cases": [
+      {
+        "defaultCountry": "84",
+        "raw": ""
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "   "
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "0901234567"
+      },
+      {
+        "defaultCountry": null,
+        "raw": "0901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "+84 901 234 567"
+      },
+      {
+        "defaultCountry": null,
+        "raw": "+84 901 234 567"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "0084-912-345-678"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "084901234567"
+      },
+      {
+        "defaultCountry": null,
+        "raw": "084901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "901234567"
+      },
+      {
+        "defaultCountry": "+84",
+        "raw": "84901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "+1 (415) 555-2671"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "123"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "090123456789012345"
+      },
+      {
+        "defaultCountry": "84",
+        "raw": "0901abc567"
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "defaultCountry": "84",
+        "e164": null,
+        "raw": ""
+      },
+      {
+        "defaultCountry": "84",
+        "e164": null,
+        "raw": "   "
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "84901234567",
+        "raw": "0901234567"
+      },
+      {
+        "defaultCountry": null,
+        "e164": null,
+        "raw": "0901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "84901234567",
+        "raw": "+84 901 234 567"
+      },
+      {
+        "defaultCountry": null,
+        "e164": "84901234567",
+        "raw": "+84 901 234 567"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "84912345678",
+        "raw": "0084-912-345-678"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "84901234567",
+        "raw": "084901234567"
+      },
+      {
+        "defaultCountry": null,
+        "e164": "84901234567",
+        "raw": "084901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "84901234567",
+        "raw": "901234567"
+      },
+      {
+        "defaultCountry": "+84",
+        "e164": "84901234567",
+        "raw": "84901234567"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": "14155552671",
+        "raw": "+1 (415) 555-2671"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": null,
+        "raw": "123"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": null,
+        "raw": "090123456789012345"
+      },
+      {
+        "defaultCountry": "84",
+        "e164": null,
+        "raw": "0901abc567"
+      }
+    ]
+  }
+}

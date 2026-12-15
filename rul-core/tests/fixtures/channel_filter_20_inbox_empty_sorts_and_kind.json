@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_20_inbox_empty_sorts_and_kind",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::paging::inbox::page_inbox"
+  ],
+  "description": "Empty inbox input, Unread/Title sorting with reverse flag, and InboxItemKind filtering.",
+  "input": {
+    "emptyInbox": [],
+    "kindFilter": "group",
+    "sorts": [
+      "unread",
+      "title:asc",
+      "title:desc"
+    ]
+  },
+  "expected": {
+    "emptyInbox": {
+      "keys": [],
+      "nextCursor": null,
+      "titles": [],
+      "total": 0,
+      "unreadCounts": []
+    },
+    "kindGroup": {
+      "keys": [
+        "conversation:312"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nhóm Chăm Sóc Khách Hàng VIP"
+      ],
+      "total": 1,
+      "unreadCounts": [
+        9
+      ]
+    },
+    "sortTitleAsc": {
+      "keys": [
+        "lead:101",
+        "conversation:312",
+        "lead:102",
+        "lead:103",
+        "identity:211"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Trần Thị Bích Ngọc",
+        "Ánh Tuyết Logistics",
+        "Đỗ Hoàng Hải (WhatsApp)"
+      ],
+      "total": 5,
+      "unreadCounts": [
+        5,
+        9,
+        0,
+        1,
+        2
+      ]
+    },
+    "sortTitleDesc": {
+      "keys": [
+        "identity:211",
+        "lead:103",
+        "lead:102",
+        "conversation:312",
+        "lead:101"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Ánh Tuyết Logistics",
+        "Trần Thị Bích Ngọc",
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Nguyễn Minh Quân"
+      ],
+      "total": 5,
+      "unreadCounts": [
+        2,
+        1,
+        0,
+        9,
+        5
+      ]
+    },
+    "sortUnread": {
+      "keys": [
+        "conversation:312",
+        "lead:101",
+        "identity:211",
+        "lead:103",
+        "lead:102"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Nguyễn Minh Quân",
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Ánh Tuyết Logistics",
+        "Trần Thị Bích Ngọc"
+      ],
+      "total": 5,
+      "unreadCounts": [
+        9,
+        5,
+        2,
+        1,
+        0
+      ]
+    }
+  }
+}

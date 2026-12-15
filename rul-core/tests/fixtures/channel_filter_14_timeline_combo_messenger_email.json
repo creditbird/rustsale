@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_14_timeline_combo_messenger_email",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "2-channel combination [messenger, email].",
+  "input": {
+    "before": null,
+    "channels": [
+      "messenger",
+      "email"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "messenger",
+      "email",
+      "messenger",
+      "email"
+    ],
+    "count": 4,
+    "items": [
+      {
+        "attachments": [],
+        "channel": "messenger",
+        "contentType": "text",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 403,
+        "occurredAt": "2026-09-01T12:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "bao-gia-q3.pdf",
+            "id": 502,
+            "mediaType": "file",
+            "mimeType": "application/octet-stream"
+          }
+        ],
+        "channel": "email",
+        "contentType": "file",
+        "conversationId": 304,
+        "direction": "inbound",
+        "id": 404,
+        "occurredAt": "2026-09-01T13:00:00.000Z",
+        "senderDisplayName": "Nguyễn Minh Quân",
+        "status": "received",
+        "textContent": "Đính kèm bảng báo giá PDF qua Email"
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "voice-note.mp3",
+            "id": 503,
+            "mediaType": "audio",
+            "mimeType": "audio/mpeg"
+          }
+        ],
+        "channel": "messenger",
+        "contentType": "audio",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 407,
+        "occurredAt": "2026-09-01T16:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Ghi âm phản hồi Messenger"
+      },
+      {
+        "attachments": [],
+        "channel": "email",
+        "contentType": "text",
+        "conversationId": 304,
+        "direction": "outbound",
+        "id": 408,
+        "occurredAt": "2026-09-01T17:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "sent",
+        "textContent": "Kính gửi anh Quân hợp đồng đã ký."
+      }
+    ],
+    "messageIds": [
+      403,
+      404,
+      407,
+      408
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

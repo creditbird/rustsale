@@ -1,20 +1,32 @@
 // Headless: the Pipeline screen against the real native module (temp data folder, no real data).
-import { open, test } from "nsh/test";
+import { test } from "nsh/test";
 import { eventually } from "./testing";
-import { Deals, Host, Leads } from "rustsale/native";
+import { Deals, Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-pipeline-${Date.now()}`;
 interface DealRow { id: number; lead_id?: number; title: string; stage: string; value: number | null; currency: string | null }
 
 async function openPipeline(clock = false) {
-  await Host.start(dir);
-  const app = await open("./App.tsx", clock ? { clock: {} } : undefined);
+  await startTestCore(dir);
+  const app = await openTestApp(clock ? { clock: {} } : undefined);
   await app.setViewport(1280, 800);
   await app.press("id:nav-pipeline");
   await app.waitFor("id:pipe-create");
   return app;
 }
 const has = (app: Awaited<ReturnType<typeof openPipeline>>, s: string) => app.texts().some((t) => t.includes(s));
+/** The board caption: "200+ deal" while pages are missing, "1500 deal" once every deal is loaded. */
+const caption = (app: Awaited<ReturnType<typeof openPipeline>>) => app.texts().find((t) => /^\d+\+? deal$/.test(t)) ?? "";
+/** The Pipeline loads 200 deals at a time: presses "Tải thêm deal" until it is gone, so every deal is on the board. */
+async function loadAllDeals(app: Awaited<ReturnType<typeof openPipeline>>): Promise<void> {
+  for (let guard = 0; guard < 100 && has(app, "Tải thêm deal"); guard++) {
+    const before = caption(app);
+    await app.press("id:pipe-more");
+    await app.waitUntil(() => caption(app) !== before || !has(app, "Tải thêm deal"));
+  }
+  if (has(app, "Tải thêm deal")) throw new Error(`the board still offers "Tải thêm deal" (${caption(app)})`);
+}
 const dealById = async (id: number) => ((await Deals.list()) as DealRow[]).find((d) => d.id === id);
 async function newDeal(title: string, stage = "Prospecting"): Promise<number> {
   const leadId = (await Leads.add({ name: `Khách ${title}`, company: "Công ty thử", status: "New" })) as number;
@@ -24,7 +36,7 @@ async function newDeal(title: string, stage = "Prospecting"): Promise<number> {
 
 test("a deal moves to the next stage through the core", async () => {
   const title = `Chuyển ${Date.now()}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = await newDeal(title);
   const app = await openPipeline();
   await app.waitFor(`id:deal-${id}`);
@@ -40,7 +52,7 @@ test("a deal moves to the next stage through the core", async () => {
 test("a deal is created and deleted", async () => {
   const stamp = Date.now();
   const leadName = `Khách tạo ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   await Leads.add({ name: leadName, company: "Công ty tạo", status: "New" });
   const app = await openPipeline();
   await app.press("id:pipe-create");
@@ -70,7 +82,7 @@ test("a deal is created and deleted", async () => {
 
 test("a deal gone from the core refreshes the board instead of failing silently", async () => {
   const title = `Mất ${Date.now()}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = await newDeal(title);
   const app = await openPipeline();
   await app.waitFor(`id:deal-${id}`);
@@ -81,12 +93,16 @@ test("a deal gone from the core refreshes the board instead of failing silently"
 });
 
 test("a long column scrolls: cost per scroll step", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = (await Leads.add({ name: "Khách cuộn", status: "New" })) as number;
   const N = 1500;
   for (let i = 0; i < N; i++) await Deals.create({ leadId, title: `Cuộn ${i}`, value: 1_000_000 + i, stage: "Negotiation" });
   const app = await openPipeline(true);
   await app.waitFor("id:pipe-list-Negotiation");
+  // The first page holds 200 deals (about 190 in this column), so load the rest before measuring: the cost is that of
+  // a column of N cards, as before the pages existed. Fewer deals or fewer steps would measure a different thing.
+  await loadAllDeals(app);
+  await app.waitUntil(() => has(app, `Đàm phán · ${N}`));
   const times: number[] = [];
   for (let i = 0; i < 150; i++) {
     const t = performance.now();
@@ -101,7 +117,7 @@ test("a long column scrolls: cost per scroll step", async () => {
 test("a new deal switched to USD is saved with 500, not the VND default", async () => {
   const stamp = Date.now();
   const leadName = `Khách USD ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   await Leads.add({ name: leadName, company: "Công ty usd", status: "New" });
   const app = await openPipeline();
   await app.press("id:pipe-create");

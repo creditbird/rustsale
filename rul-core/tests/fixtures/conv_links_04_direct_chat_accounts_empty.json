@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "conv_links_04_direct_chat_accounts_empty",
+  "suite": "conv_links",
+  "target_functions": [
+    "ConversationRepository::list_direct_chat_accounts"
+  ],
+  "description": "directChatAccounts on a database without accounts is an empty list.",
+  "input": {
+    "calls": [
+      {
+        "op": "conversations.directChatAccounts"
+      }
+    ],
+    "seedSql": "",
+    "stateSql": {}
+  },
+  "expected": {
+    "steps": [
+      {
+        "reply": {
+          "ok": []
+        },
+        "state": {}
+      }
+    ]
+  }
+}

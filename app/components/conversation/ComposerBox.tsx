@@ -2,8 +2,10 @@ import { Image, signal, Text, View } from "nsh";
 import { Button as Base, Input as BaseInput } from "nsh/base";
 import { FOCUS, Icon, IconButton, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
+import { activeMentionQuery, suggestMembers } from "../../stores/mentions";
 import {
   channelDisplayLabel,
+  type GroupMemberDetail,
   formatBytes,
   isImageAttachment,
   type ComposerAttachmentItem,
@@ -29,6 +31,11 @@ export interface ComposerBoxProps {
   onToggleEmoji: () => void;
   onToggleTemplates: () => void;
   onSelectTarget: (conversationId: number) => void;
+  /** Group members that can be `@mentioned`; omit (or return `[]`) outside groups. */
+  mentionMembers?: () => GroupMemberDetail[];
+  onPickMention?: (member: GroupMemberDetail) => void;
+  /** `@All` is offered (Zalo groups only). */
+  mentionAll?: () => boolean;
 }
 
 /**
@@ -40,6 +47,14 @@ export interface ComposerBoxProps {
  */
 export function ComposerBox(props: ComposerBoxProps) {
   const inputHeight = signal(36);
+
+  const mentionOptions = (): GroupMemberDetail[] => {
+    const members = props.mentionMembers?.() ?? [];
+    const allowAll = props.mentionAll?.() ?? false;
+    if (members.length === 0 && !allowAll) return [];
+    const token = activeMentionQuery(props.draft());
+    return token === null ? [] : suggestMembers(members, token.query, 6, allowAll);
+  };
 
   const isEmpty = () =>
     props.draft().trim() === "" &&
@@ -125,6 +140,24 @@ export function ComposerBox(props: ComposerBoxProps) {
                   </View>
                 );
               }}
+            </Each>
+          </View>
+        </If>
+
+        {/* Layer 1b: @mention suggestions (groups only) */}
+        <If when={mentionOptions().length > 0}>
+          <View testID="composer-mention-list" class="mb-1.5 gap-0.5 rounded-[10px] border border-edge bg-inset p-1">
+            <Each of={mentionOptions()} key={(m) => (m.identity_id === null ? "all" : String(m.identity_id))}>
+              {(m) => (
+                <Base
+                  testID={`composer-mention-${m().identity_id === null ? "all" : m().identity_id}`}
+                  accessibilityLabel={`Nhắc ${m().display_name}`}
+                  onPress={() => props.onPickMention?.(m())}
+                  class="flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer hover:bg-ink/6"
+                >
+                  <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`@${m().display_name}`}</Text>
+                </Base>
+              )}
             </Each>
           </View>
         </If>

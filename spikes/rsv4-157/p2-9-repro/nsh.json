@@ -1,0 +1,7 @@
+{
+  "name": "P2-9 orphan on SIGKILL repro",
+  "id": "com.rustsale.repro.p29",
+  "version": "0.0.1",
+  "build": 1,
+  "capabilities": { "process": { "execute": ["sleep", "cat", "sh"] } }
+}

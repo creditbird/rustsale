@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_15_search_empty_whitespace_and_no_match",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::paging::leads::get_leads_page_internal"
+  ],
+  "description": "Empty and whitespace-only searches return all rows; unmatched Vietnamese query returns total=0.",
+  "input": {
+    "empty": "",
+    "noMatch": "không có khách hàng này 999",
+    "whitespace": "   \t "
+  },
+  "expected": {
+    "empty": {
+      "currencies": [
+        "VND",
+        "USD",
+        "VND",
+        "USD",
+        "VND"
+      ],
+      "ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "names": [
+        "Nguyễn Thị Hồng Nhung",
+        "Trần Quốc Bảo",
+        "Lê Hoàng Yến",
+        "Phạm Đức Anh",
+        "Đặng Thùy Trang"
+      ],
+      "nextCursor": null,
+      "total": 5,
+      "values": [
+        15000000.0,
+        2500.0,
+        42000000.0,
+        1000.0,
+        8500000.0
+      ]
+    },
+    "noMatch": {
+      "currencies": [],
+      "ids": [],
+      "names": [],
+      "nextCursor": null,
+      "total": 0,
+      "values": []
+    },
+    "whitespace": {
+      "currencies": [
+        "VND",
+        "USD",
+        "VND",
+        "USD",
+        "VND"
+      ],
+      "ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "names": [
+        "Nguyễn Thị Hồng Nhung",
+        "Trần Quốc Bảo",
+        "Lê Hoàng Yến",
+        "Phạm Đức Anh",
+        "Đặng Thùy Trang"
+      ],
+      "nextCursor": null,
+      "total": 5,
+      "values": [
+        15000000.0,
+        2500.0,
+        42000000.0,
+        1000.0,
+        8500000.0
+      ]
+    }
+  }
+}

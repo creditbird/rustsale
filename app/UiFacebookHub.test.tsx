@@ -1,8 +1,8 @@
 // Headless: the Facebook Hub screen (UI-36) with all `Facebook.*` native exports stubbed,
 // so no Graph API, OAuth, or network calls occur and no shared core DB rows are mutated.
-import { expect, open, test } from "nsh/test";
-import { Host } from "rustsale/native";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
+import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
 import {
   extractHostname,
   filterCommentLogs,
@@ -22,7 +22,7 @@ import {
 
 const dir = `/tmp/rustsale-v3-ui-facebook-hub-${Date.now()}`;
 
-type App = Awaited<ReturnType<typeof open>>;
+type App = Awaited<ReturnType<typeof openTestApp>>;
 const has = (app: App, text: string) => app.texts().some((t) => t.includes(text));
 
 interface StubState {
@@ -119,11 +119,10 @@ function makeState(overrides: Partial<StubState> = {}): StubState {
   };
 }
 
-function modulesFor(state: StubState) {
+function modulesFor(state: StubState): OpenTestAppOptions {
   return {
-    modules: {
-      "rustsale/native": {
-        "Facebook.accounts": () => {
+    overrides: {
+      "Facebook.accounts": () => {
           if (state.accountsFail) {
             throw Object.assign(new Error("accounts unavailable"), { code: "unavailable" });
           }
@@ -253,14 +252,13 @@ function modulesFor(state: StubState) {
           }
           return { ...h, granted_scopes: [...h.granted_scopes] };
         },
-      },
     },
   };
 }
 
 async function openFacebookHub(state: StubState): Promise<App> {
-  await Host.start(dir);
-  const app = await open("./App.tsx", modulesFor(state));
+  await startTestCore(dir);
+  const app = await openTestApp(modulesFor(state));
   await app.setViewport(1280, 1080);
   await app.press("id:nav-facebook_hub");
   await app.waitFor("id:fb-hub-screen");
@@ -606,7 +604,7 @@ test("submit prevents double-click and surfaces core/API errors for post and pag
   await app.type("id:fb-post-message", `Lỗi API ${stamp}`);
   await app.press("id:fb-post-submit");
   await app.waitFor("id:fb-post-error");
-  expect(has(app, "Có lỗi khi xử lý")).toBe(true);
+  expect(has(app, "Dịch vụ tạm thời chưa sẵn sàng")).toBe(true);
 
   // Core/API failure on pageHealth shows error banner and retry recovers
   await app.press("id:fb-tab-compliance");
@@ -614,7 +612,7 @@ test("submit prevents double-click and surfaces core/API errors for post and pag
   state.healthFail = true;
   await app.press("id:fb-health-refresh");
   await app.waitFor("id:fb-health-error");
-  expect(has(app, "Có lỗi khi xử lý")).toBe(true);
+  expect(has(app, "Dịch vụ tạm thời chưa sẵn sàng")).toBe(true);
 
   state.healthFail = false;
   await app.press("id:fb-health-retry");

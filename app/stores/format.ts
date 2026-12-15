@@ -54,6 +54,8 @@ export interface TimelineMessage {
   direction: string;
   contentType?: string;
   textContent: string | null;
+  /** `@mention` ranges (UTF-16 units into `textContent`), set by the core for group messages. */
+  mentions?: { pos: number; len: number; targetIdentityId?: number | null; displayName?: string | null; isAll?: boolean }[] | null;
   content?: Record<string, unknown> | null;
   occurredAt: string;
   status: string;

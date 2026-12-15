@@ -1,6 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { GoogleMapsMore } from "rustsale/native";
+import { GoogleMapsMore } from "../stores/coreBridge";
+import { type CountryProgress, loadCountryStatus, onCountryProgress, progressText, sayFor } from "../stores/netEngine";
 import { Button, EmptyState, IconButton, Input, Modal, ROW, Tabs } from "../ui";
 import { catalogBbox, filterNames, fold, presetBbox, slug, type Bbox, type CatalogBounds, type PresetBounds } from "../stores/scraperGrid";
 import { notify, report } from "../stores/toast";
@@ -54,6 +55,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
   const country = signal<Country | null>(null);
   const status = signal<CountryStatus | null>(null);
   const loading = signal(false);
+  const progress = signal<CountryProgress | null>(null);
   const areas = signal<Area[]>([]);
   const trail = signal<Crumb[]>([]);
   const areaQuery = signal("");
@@ -119,14 +121,19 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
     const c = country();
     if (!c || loading()) return;
     loading.set(true);
+    progress.set(null);
+    // The engine reports the download as `catalog-progress` events while the call is open.
+    const stop = onCountryProgress((p) => { if (p.code === c.code) progress.set(p); });
     try {
-      const s = (await GoogleMapsMore.loadCountry(c.code, false)) as CountryStatus;
+      const s = (await loadCountryStatus(c.code, false)) as CountryStatus;
       if (country()?.code !== c.code) return;
       status.set(s);
       if (s.state === "ready") await readAreas();
     } catch (e) {
-      report(e, { retry: () => { void loadCountry(); } });
+      report(e, { retry: () => { void loadCountry(); }, say: sayFor(e) });
     } finally {
+      stop();
+      progress.set(null);
       loading.set(false);
     }
   };
@@ -177,7 +184,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
 
         <If when={tab() === "province" && !props.multi}>
           <View class="gap-2">
-            <Input testID="province-search" value={provinceQuery()} onValue={(v) => provinceQuery.set(v)} placeholder="Tìm tỉnh/thành (vd: hồ chí minh)" />
+            <Input testID="province-search" variant="search" value={provinceQuery()} onValue={(v) => provinceQuery.set(v)} placeholder="Tìm tỉnh/thành (vd: hồ chí minh)" />
             <View class="h-[300px]">
               <List testID="province-list" each={provinceNames()} keyExtractor={(n) => n} estimatedItemSize={40} class="flex-1">
                 {(n) => (
@@ -194,7 +201,7 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
           <View class="gap-2">
             <If when={country() === null}>
               <View class="gap-2">
-                <Input testID="country-search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
+                <Input testID="country-search" variant="search" value={countryQuery()} onValue={(v) => countryQuery.set(v)} placeholder="Tìm quốc gia (vd: Vietnam, VN)" />
                 <Each of={visibleCountries()} key={(c) => c.code}>
                   {(c) => (
                     <Base testID={`country-${c().code}`} accessibilityLabel={c().name} onPress={() => { void chooseCountry(c()); }} class={`border border-edge px-3 py-2 cursor-pointer disabled:cursor-default ${ROW}`}>
@@ -221,12 +228,15 @@ export function ScraperAreaPicker(props: AreaPickerProps) {
                           : "Chưa có dữ liệu hành chính của nước này trên máy. Cần tải từ GeoNames (cần mạng, có thể mất vài phút)."}
                       </Text>
                       <Button testID="area-load" variant="primary" label={loading() ? "Đang tải…" : "Tải dữ liệu"} disabled={loading()} onPress={() => { void loadCountry(); }} />
+                      <If when={progress() !== null}>
+                        <Text testID="area-progress" class="text-xs text-ink-secondary">{progressText(progress())}</Text>
+                      </If>
                     </View>
                   </If>
 
                   <If when={status()?.state === "ready"}>
                     <View class="gap-2">
-                      <Input testID="area-search" value={areaQuery()} onValue={(v) => { areaQuery.set(v); void readAreas(); }} placeholder="Tìm khu vực theo tên" />
+                      <Input testID="area-search" variant="search" value={areaQuery()} onValue={(v) => { areaQuery.set(v); void readAreas(); }} placeholder="Tìm khu vực theo tên" />
                       <If when={trail().length > 0 && areaQuery().trim() === ""}>
                         <View class="flex-row items-center gap-2">
                           <IconButton testID="area-up" icon="chevron-left" label="Lên cấp trên" onPress={up} />

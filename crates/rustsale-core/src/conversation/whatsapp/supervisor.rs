@@ -266,9 +266,17 @@ impl WhatsAppSupervisor {
         }
 
         let session_file = self.sessions_dir.join(session_db_filename);
+        // Owner-only before the store opens the file (SQLite gives `-wal` / `-shm` the mode of the
+        // database) and again after, so a session an earlier build left `0644` is tightened too.
+        crate::data_perms::create_private_subdir(&self.sessions_dir)
+            .map_err(|e| anyhow::anyhow!("Failed to prepare sessions dir: {}", e))?;
+        crate::data_perms::secure_database(&session_file)
+            .map_err(|e| anyhow::anyhow!("Failed to secure session DB file: {}", e))?;
         let store = whatsapp_rust::prelude::SqliteStore::new(&session_file.to_string_lossy())
             .await
             .map_err(|e| anyhow::anyhow!("Failed to open session SQLite store: {}", e))?;
+        crate::data_perms::secure_database(&session_file)
+            .map_err(|e| anyhow::anyhow!("Failed to secure session DB file: {}", e))?;
 
         let db_path_cloned = self.db_path.clone();
         let db_path_logged_out = self.db_path.clone();

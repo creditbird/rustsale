@@ -1,0 +1,1167 @@
+# Rul v1.3 Standard Library: RFC 4180 CSV Parser & Writer (`csv`, CAP_NONE, Bounded LoopBound)
+#
+# Zero-syscall, zero-FFI, zero-new-opcode RFC 4180 CSV parser and writer over Plain lo=0
+# regions (TaskSpawn worker-safe and Section 5d RLFX shared-library-safe).
+#
+# Regions (all Plain, lo=0):
+#   - csv.src   (slot 0, u8:plain,  0..16777216): input CSV bytes (parse) or raw field bytes (write)
+#   - csv.out   (slot 1, u8:plain,  0..16777216): unescaped cell bytes (parse) or encoded CSV (write)
+#   - csv.cells (slot 2, i64:plain, 0..4194304):  4 i64 words/cell [out_off, out_len, row, col]
+#   - csv.rows  (slot 3, i64:plain, 0..1048576):  2 i64 words/row  [start_cell_idx, col_count]
+#   - csv.meta  (slot 4, i64:plain, 0..16):       [0]=row_count, [1]=cell_count, [2]=last_error,
+#                                                 [3]=parse_out_len, [4]=write_len,
+#                                                 [5]=max_rows, [6]=max_cells, [7]=max_out_bytes
+#
+# Error codes (<0, also stored in csv.meta[2] / csv::last_error()):
+#   -  0: CSV_OK
+#   - -1: CSV_ERR_INVALID_RANGE        (negative or out-of-bounds src_off/src_len)
+#   - -2: CSV_ERR_ROW_LIMIT            (row count exceeds max_rows)
+#   - -3: CSV_ERR_CELL_LIMIT           (cell count exceeds max_cells)
+#   - -4: CSV_ERR_OUT_OVERFLOW         (decoded or written output exceeds max_out_bytes)
+#   - -5: CSV_ERR_INVALID_LIMIT        (invalid limit passed to csv::set_limits)
+#   - -10: CSV_ERR_UNCLOSED_QUOTE      (EOF inside quoted field)
+#   - -11: CSV_ERR_STRAY_QUOTE         (double quote inside unquoted field)
+#   - -12: CSV_ERR_TRAILING_AFTER_QUOTE (unexpected byte after closing quote)
+#   - -13: CSV_ERR_BARE_CR             (CR not followed by LF outside quoted field)
+#
+# Exported functions:
+#   - csv::init() -> 0
+#   - csv::set_limits(max_rows, max_cells, max_out_bytes) -> 0 or -5
+#   - csv::parse(src_off, src_len) -> row_count (>=0) or <0
+#   - csv::row_count() -> i64
+#   - csv::cell_count() -> i64
+#   - csv::row_start(row) -> cell_idx (>=0) or -1
+#   - csv::row_cols(row) -> col_count (>=0) or -1
+#   - csv::cell_off(idx) -> out_off (>=0) or -1
+#   - csv::cell_len(idx) -> out_len (>=0) or -1
+#   - csv::cell_row(idx) -> row (>=0) or -1
+#   - csv::cell_col(idx) -> col (>=0) or -1
+#   - csv::last_error() -> 0 or <0
+#   - csv::out_len() -> i64
+#   - csv::write_reset() -> 0
+#   - csv::write_field(src_off, src_len, is_first_col) -> new_write_len (>=0) or <0
+#   - csv::write_row_end(use_crlf) -> new_write_len (>=0) or <0
+#   - csv::write_len() -> i64
+
+cap 0x0
+default fg=0 pol=l1
+
+const CSV_MAX_BYTES = 16777216
+const CSV_MAX_ROWS = 524288
+const CSV_MAX_CELLS = 1048576
+const CSV_CELLS_MAX_WORDS = 4194304
+const CSV_ROWS_MAX_WORDS = 1048576
+const CSV_META_WORDS = 16
+
+const CSV_INIT_BYTES = 4096
+const CSV_INIT_CELLS_WORDS = 4096
+const CSV_INIT_ROWS_WORDS = 2048
+const CSV_CHUNK = 4096
+
+const META_ROW_COUNT = 0
+const META_CELL_COUNT = 1
+const META_LAST_ERROR = 2
+const META_OUT_LEN = 3
+const META_WRITE_LEN = 4
+const META_MAX_ROWS = 5
+const META_MAX_CELLS = 6
+const META_MAX_OUT_BYTES = 7
+
+const CH_LF = 10
+const CH_CR = 13
+const CH_QUOTE = 34
+const CH_COMMA = 44
+
+const ST_ROW_START = 0
+const ST_FIELD_START = 1
+const ST_UNQUOTED = 2
+const ST_QUOTED = 3
+const ST_QUOTE_IN_QUOTED = 4
+const ST_EXPECT_LF = 5
+
+const CSV_OK = 0
+const CSV_ERR_INVALID_RANGE = -1
+const CSV_ERR_ROW_LIMIT = -2
+const CSV_ERR_CELL_LIMIT = -3
+const CSV_ERR_OUT_OVERFLOW = -4
+const CSV_ERR_INVALID_LIMIT = -5
+const CSV_ERR_UNCLOSED_QUOTE = -10
+const CSV_ERR_STRAY_QUOTE = -11
+const CSV_ERR_TRAILING_AFTER_QUOTE = -12
+const CSV_ERR_BARE_CR = -13
+
+export region csv.src 0
+export region csv.out 1
+export region csv.cells 2
+export region csv.rows 3
+export region csv.meta 4
+
+export func csv::init 5
+export func csv::set_limits 6
+export func csv::parse 7
+export func csv::row_count 8
+export func csv::cell_count 9
+export func csv::row_start 10
+export func csv::row_cols 11
+export func csv::cell_off 12
+export func csv::cell_len 13
+export func csv::cell_row 14
+export func csv::cell_col 15
+export func csv::last_error 16
+export func csv::out_len 17
+export func csv::write_reset 18
+export func csv::write_field 19
+export func csv::write_row_end 20
+export func csv::write_len 21
+
+# Proof 1: outer chunk loop (4098 * 4096 = 16,785,408 >= 16,777,216 B)
+# Proof 2: inner byte loop (4096 iterations per chunk)
+proof 1 rule=loop_bound target=0 lo=0 hi=4098 witness=0
+proof 2 rule=loop_bound target=0 lo=0 hi=4096 witness=0
+proof 3 rule=region_decl target=0 lo=0 hi=CSV_MAX_BYTES witness=u8:plain
+proof 4 rule=region_decl target=1 lo=0 hi=CSV_MAX_BYTES witness=u8:plain
+proof 5 rule=region_decl target=2 lo=0 hi=CSV_CELLS_MAX_WORDS witness=i64:plain
+proof 6 rule=region_decl target=3 lo=0 hi=CSV_ROWS_MAX_WORDS witness=i64:plain
+proof 7 rule=region_decl target=4 lo=0 hi=CSV_META_WORDS witness=i64:plain
+
+proof 8 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 9 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 10 rule=func_sig target=2 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 11 rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
+proof 12 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=5 lo=0 hi=0 witness=i64
+proof 14 rule=func_sig target=6 lo=3 hi=i64,i64,i64 witness=i64
+proof 15 rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof 16 rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof 17 rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof 18 rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof 19 rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof 20 rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof 21 rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof 22 rule=func_sig target=14 lo=1 hi=i64 witness=i64
+proof 23 rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof 24 rule=func_sig target=16 lo=0 hi=0 witness=i64
+proof 25 rule=func_sig target=17 lo=0 hi=0 witness=i64
+proof 26 rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof 27 rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
+proof 28 rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof 29 rule=func_sig target=21 lo=0 hi=0 witness=i64
+
+func_region_effect func=0 slots=0..=4 pre=owned post=owned
+func_region_effect func=1 slots=1,4 pre=owned post=owned
+func_region_effect func=2 slots=2,4 pre=owned post=owned
+func_region_effect func=3 slots=3,4 pre=owned post=owned
+func_region_effect func=4 slots=4 pre=owned post=owned
+func_region_effect func=5 slots=0..=4 pre=owned post=owned
+func_region_effect func=6 slots=0..=4 pre=owned post=owned
+func_region_effect func=7 slots=0..=4 pre=owned post=owned
+func_region_effect func=8 slots=4 pre=owned post=owned
+func_region_effect func=9 slots=4 pre=owned post=owned
+func_region_effect func=10 slots=3,4 pre=owned post=owned
+func_region_effect func=11 slots=3,4 pre=owned post=owned
+func_region_effect func=12 slots=2,4 pre=owned post=owned
+func_region_effect func=13 slots=2,4 pre=owned post=owned
+func_region_effect func=14 slots=2,4 pre=owned post=owned
+func_region_effect func=15 slots=2,4 pre=owned post=owned
+func_region_effect func=16 slots=4 pre=owned post=owned
+func_region_effect func=17 slots=4 pre=owned post=owned
+func_region_effect func=18 slots=0..=4 pre=owned post=owned
+func_region_effect func=19 slots=0..=4 pre=owned post=owned
+func_region_effect func=20 slots=0..=4 pre=owned post=owned
+func_region_effect func=21 slots=4 pre=owned post=owned
+
+# func 0: internal ensure_init() -> 0
+Func 0
+$r0 = RegionLen 0
+$z0 = CmpEq $r0 0
+If $z0
+  RegionNew u8x1 0 CSV_INIT_BYTES
+End
+$r1 = RegionLen 1
+$z1 = CmpEq $r1 0
+If $z1
+  RegionNew u8x1 1 CSV_INIT_BYTES
+End
+$r2 = RegionLen 2
+$z2 = CmpEq $r2 0
+If $z2
+  RegionNew i64x1 2 CSV_INIT_CELLS_WORDS
+End
+$r3 = RegionLen 3
+$z3 = CmpEq $r3 0
+If $z3
+  RegionNew i64x1 3 CSV_INIT_ROWS_WORDS
+End
+$r4 = RegionLen 4
+$lt4 = CmpLt $r4 CSV_META_WORDS
+If $lt4
+  RegionNew i64x1 4 CSV_META_WORDS
+  RegionStore 4 META_ROW_COUNT 0
+  RegionStore 4 META_CELL_COUNT 0
+  RegionStore 4 META_LAST_ERROR CSV_OK
+  RegionStore 4 META_OUT_LEN 0
+  RegionStore 4 META_WRITE_LEN 0
+  RegionStore 4 META_MAX_ROWS CSV_MAX_ROWS
+  RegionStore 4 META_MAX_CELLS CSV_MAX_CELLS
+  RegionStore 4 META_MAX_OUT_BYTES CSV_MAX_BYTES
+End
+$ok0 = ConstI64 0
+End $ok0
+
+# func 1: internal grow_out(needed_len) -> 0 or CSV_ERR_OUT_OVERFLOW
+Func 1
+local %needed = 0
+local %delta = 1
+$max_out = RegionLoad 4 META_MAX_OUT_BYTES
+$neg = CmpLt %needed 0
+$gt_lim = CmpGt %needed $max_out
+$gt_hard = CmpGt %needed CSV_MAX_BYTES
+$bad1 = MaskOr $neg $gt_lim
+$bad2 = MaskOr $bad1 $gt_hard
+If $bad2
+  Return CSV_ERR_OUT_OVERFLOW
+End
+$cur = RegionLen 1
+$need_grow = CmpLt $cur %needed
+If $need_grow
+  %delta = Sub %needed $cur
+  $rem = Sub CSV_MAX_BYTES $cur
+  $small = CmpLt %delta CSV_INIT_BYTES
+  If $small
+    %delta = CSV_INIT_BYTES
+    $too_big = CmpGt %delta $rem
+    If $too_big
+      %delta = $rem
+    End
+  End
+  RegionGrow 1 %delta
+End
+$ok1 = ConstI64 0
+End $ok1
+
+# func 2: internal emit_cell(out_off, out_len, row, col) -> 0 or CSV_ERR_CELL_LIMIT
+Func 2
+local %off = 0
+local %len = 1
+local %row = 2
+local %col = 3
+local %delta = 4
+$cnt = RegionLoad 4 META_CELL_COUNT
+$max_c = RegionLoad 4 META_MAX_CELLS
+$lt_lim = CmpLt $cnt $max_c
+$lt_hard = CmpLt $cnt CSV_MAX_CELLS
+$ok_lim = MaskAnd $lt_lim $lt_hard
+$over = MaskNot $ok_lim
+If $over
+  Return CSV_ERR_CELL_LIMIT
+End
+$base = Shl $cnt 2
+$need = Add $base 4
+$cur = RegionLen 2
+$need_grow = CmpLt $cur $need
+If $need_grow
+  %delta = Sub $need $cur
+  $rem = Sub CSV_CELLS_MAX_WORDS $cur
+  $small = CmpLt %delta CSV_INIT_CELLS_WORDS
+  If $small
+    %delta = CSV_INIT_CELLS_WORDS
+    $too_big = CmpGt %delta $rem
+    If $too_big
+      %delta = $rem
+    End
+  End
+  RegionGrow 2 %delta
+End
+$b1 = Add $base 1
+$b2 = Add $base 2
+$b3 = Add $base 3
+RegionStore 2 $base %off
+RegionStore 2 $b1 %len
+RegionStore 2 $b2 %row
+RegionStore 2 $b3 %col
+$next_cnt = Add $cnt 1
+RegionStore 4 META_CELL_COUNT $next_cnt
+$ok2 = ConstI64 0
+End $ok2
+
+# func 3: internal commit_row(start_cell, col_count) -> 0 or CSV_ERR_ROW_LIMIT
+Func 3
+local %start_cell = 0
+local %col_count = 1
+local %delta = 2
+$rcnt = RegionLoad 4 META_ROW_COUNT
+$max_r = RegionLoad 4 META_MAX_ROWS
+$lt_lim = CmpLt $rcnt $max_r
+$lt_hard = CmpLt $rcnt CSV_MAX_ROWS
+$ok_lim = MaskAnd $lt_lim $lt_hard
+$over = MaskNot $ok_lim
+If $over
+  Return CSV_ERR_ROW_LIMIT
+End
+$base = Shl $rcnt 1
+$need = Add $base 2
+$cur = RegionLen 3
+$need_grow = CmpLt $cur $need
+If $need_grow
+  %delta = Sub $need $cur
+  $rem = Sub CSV_ROWS_MAX_WORDS $cur
+  $small = CmpLt %delta CSV_INIT_ROWS_WORDS
+  If $small
+    %delta = CSV_INIT_ROWS_WORDS
+    $too_big = CmpGt %delta $rem
+    If $too_big
+      %delta = $rem
+    End
+  End
+  RegionGrow 3 %delta
+End
+$b1 = Add $base 1
+RegionStore 3 $base %start_cell
+RegionStore 3 $b1 %col_count
+$next_rcnt = Add $rcnt 1
+RegionStore 4 META_ROW_COUNT $next_rcnt
+$ok3 = ConstI64 0
+End $ok3
+
+# func 4: internal fail_parse(err_code) -> err_code
+Func 4
+local %err = 0
+RegionStore 4 META_ROW_COUNT 0
+RegionStore 4 META_CELL_COUNT 0
+RegionStore 4 META_OUT_LEN 0
+RegionStore 4 META_LAST_ERROR %err
+$ret4 = LocalGet 0
+End $ret4
+
+# func 5: csv::init() -> 0
+$fn_init = Func csv::init
+_ = Call 0()
+RegionStore 4 META_ROW_COUNT 0
+RegionStore 4 META_CELL_COUNT 0
+RegionStore 4 META_LAST_ERROR CSV_OK
+RegionStore 4 META_OUT_LEN 0
+RegionStore 4 META_WRITE_LEN 0
+RegionStore 4 META_MAX_ROWS CSV_MAX_ROWS
+RegionStore 4 META_MAX_CELLS CSV_MAX_CELLS
+RegionStore 4 META_MAX_OUT_BYTES CSV_MAX_BYTES
+$ok5 = ConstI64 0
+End $ok5
+
+# func 6: csv::set_limits(max_rows, max_cells, max_out_bytes) -> 0 or CSV_ERR_INVALID_LIMIT
+Func csv::set_limits
+local %mr = 0
+local %mc = 1
+local %mo = 2
+_ = Call 0()
+$b1 = CmpLt %mr 1
+$b2 = CmpGt %mr CSV_MAX_ROWS
+$b3 = CmpLt %mc 1
+$b4 = CmpGt %mc CSV_MAX_CELLS
+$b5 = CmpLt %mo 1
+$b6 = CmpGt %mo CSV_MAX_BYTES
+$m12 = MaskOr $b1 $b2
+$m34 = MaskOr $b3 $b4
+$m56 = MaskOr $b5 $b6
+$m14 = MaskOr $m12 $m34
+$bad = MaskOr $m14 $m56
+If $bad
+  RegionStore 4 META_LAST_ERROR CSV_ERR_INVALID_LIMIT
+  Return CSV_ERR_INVALID_LIMIT
+End
+RegionStore 4 META_MAX_ROWS %mr
+RegionStore 4 META_MAX_CELLS %mc
+RegionStore 4 META_MAX_OUT_BYTES %mo
+RegionStore 4 META_LAST_ERROR CSV_OK
+$ok6 = ConstI64 0
+End $ok6
+
+# func 7: csv::parse(src_off, src_len) -> row_count (>=0) or <0
+Func csv::parse
+local %src_off = 0
+local %src_len = 1
+local %end_off = 2
+local %pos = 3
+local %state = 4
+local %out_pos = 5
+local %cur_out_cap = 6
+local %max_out = 7
+local %field_off = 8
+local %field_len = 9
+local %row_start_cell = 10
+local %row_cols = 11
+local %row_idx = 12
+local %cell_idx = 13
+local %chunk = 14
+local %step = 15
+local %b = 16
+local %action = 17
+
+_ = Call 0()
+RegionStore 4 META_ROW_COUNT 0
+RegionStore 4 META_CELL_COUNT 0
+RegionStore 4 META_OUT_LEN 0
+RegionStore 4 META_LAST_ERROR CSV_OK
+
+$rlen = RegionLen 0
+$neg_off = CmpLt %src_off 0
+$neg_len = CmpLt %src_len 0
+$off_gt = CmpGt %src_off $rlen
+$rem_src = Sub $rlen %src_off
+$len_gt = CmpGt %src_len $rem_src
+$len_cap = CmpGt %src_len CSV_MAX_BYTES
+$v1 = MaskOr $neg_off $neg_len
+$v2 = MaskOr $off_gt $len_gt
+$v3 = MaskOr $v1 $v2
+$v4 = MaskOr $v3 $len_cap
+If $v4
+  $fe = Call 4(CSV_ERR_INVALID_RANGE)
+  Return $fe
+End
+
+$is_empty = CmpEq %src_len 0
+If $is_empty
+  Return 0
+End
+
+%end_off = Add %src_off %src_len
+%pos = %src_off
+%state = ST_ROW_START
+%out_pos = 0
+%cur_out_cap = RegionLen 1
+%max_out = RegionLoad 4 META_MAX_OUT_BYTES
+%field_off = 0
+%field_len = 0
+%row_start_cell = 0
+%row_cols = 0
+%row_idx = 0
+%cell_idx = 0
+
+Block
+Loop proof=1
+  $has_more = CmpLt %pos %end_off
+  $done_outer = MaskNot $has_more
+  BrIf $done_outer 1
+
+  $rem = Sub %end_off %pos
+  %chunk = $rem
+  $gt_chunk = CmpGt $rem CSV_CHUNK
+  If $gt_chunk
+    %chunk = CSV_CHUNK
+  End
+  %step = 0
+
+  Block
+  Loop proof=2
+    $has_step = CmpLt %step %chunk
+    $done_inner = MaskNot $has_step
+    BrIf $done_inner 1
+
+    $b_u8 = RegionLoad u8x1 0 %pos
+    %b = Cast $b_u8
+    %pos = Add %pos 1
+    %step = Add %step 1
+    %action = 0
+
+    $is_rs = CmpEq %state ST_ROW_START
+    If $is_rs
+      %row_start_cell = %cell_idx
+      %row_cols = 0
+    End
+
+    $is_start = CmpLt %state ST_UNQUOTED
+    If $is_start
+      %field_off = %out_pos
+      %field_len = 0
+      $eq_q = CmpEq %b CH_QUOTE
+      If $eq_q
+        %state = ST_QUOTED
+      Else
+        $eq_c = CmpEq %b CH_COMMA
+        If $eq_c
+          %action = 2
+        Else
+          $eq_lf = CmpEq %b CH_LF
+          If $eq_lf
+            %action = 3
+          Else
+            $eq_cr = CmpEq %b CH_CR
+            If $eq_cr
+              %state = ST_EXPECT_LF
+            Else
+              %state = ST_UNQUOTED
+              %action = 1
+            End
+          End
+        End
+      End
+    Else
+      $is_unq = CmpEq %state ST_UNQUOTED
+      If $is_unq
+        $eq_q2 = CmpEq %b CH_QUOTE
+        If $eq_q2
+          $fe_sq = Call 4(CSV_ERR_STRAY_QUOTE)
+          Return $fe_sq
+        End
+        $eq_c2 = CmpEq %b CH_COMMA
+        If $eq_c2
+          %action = 2
+        Else
+          $eq_lf2 = CmpEq %b CH_LF
+          If $eq_lf2
+            %action = 3
+          Else
+            $eq_cr2 = CmpEq %b CH_CR
+            If $eq_cr2
+              %state = ST_EXPECT_LF
+            Else
+              %action = 1
+            End
+          End
+        End
+      Else
+        $is_q = CmpEq %state ST_QUOTED
+        If $is_q
+          $eq_q3 = CmpEq %b CH_QUOTE
+          If $eq_q3
+            %state = ST_QUOTE_IN_QUOTED
+          Else
+            %action = 1
+          End
+        Else
+          $is_qq = CmpEq %state ST_QUOTE_IN_QUOTED
+          If $is_qq
+            $eq_q4 = CmpEq %b CH_QUOTE
+            If $eq_q4
+              %state = ST_QUOTED
+              %action = 1
+            Else
+              $eq_c4 = CmpEq %b CH_COMMA
+              If $eq_c4
+                %action = 2
+              Else
+                $eq_lf4 = CmpEq %b CH_LF
+                If $eq_lf4
+                  %action = 3
+                Else
+                  $eq_cr4 = CmpEq %b CH_CR
+                  If $eq_cr4
+                    %state = ST_EXPECT_LF
+                  Else
+                    $fe_tr = Call 4(CSV_ERR_TRAILING_AFTER_QUOTE)
+                    Return $fe_tr
+                  End
+                End
+              End
+            End
+          Else
+            $eq_lf5 = CmpEq %b CH_LF
+            If $eq_lf5
+              %action = 3
+            Else
+              $fe_cr = Call 4(CSV_ERR_BARE_CR)
+              Return $fe_cr
+            End
+          End
+        End
+      End
+    End
+
+    $act1 = CmpEq %action 1
+    If $act1
+      $lt_max = CmpLt %out_pos %max_out
+      $over_max = MaskNot $lt_max
+      If $over_max
+        $fe_ov = Call 4(CSV_ERR_OUT_OVERFLOW)
+        Return $fe_ov
+      End
+      $lt_cap = CmpLt %out_pos %cur_out_cap
+      $need_cap = MaskNot $lt_cap
+      If $need_cap
+        $need_o = Add %out_pos 1
+        $gr = Call 1($need_o)
+        $gr_bad = CmpLt $gr 0
+        If $gr_bad
+          $fe_gr = Call 4($gr)
+          Return $fe_gr
+        End
+        %cur_out_cap = RegionLen 1
+      End
+      RegionStore u8x1 1 %out_pos $b_u8
+      %out_pos = Add %out_pos 1
+      %field_len = Add %field_len 1
+    Else
+      $act2 = CmpEq %action 2
+      If $act2
+        $ec2 = Call 2(%field_off, %field_len, %row_idx, %row_cols)
+        $ec2_bad = CmpLt $ec2 0
+        If $ec2_bad
+          $fe_c2 = Call 4($ec2)
+          Return $fe_c2
+        End
+        %cell_idx = Add %cell_idx 1
+        %row_cols = Add %row_cols 1
+        %state = ST_FIELD_START
+      Else
+        $act3 = CmpEq %action 3
+        If $act3
+          $ec3 = Call 2(%field_off, %field_len, %row_idx, %row_cols)
+          $ec3_bad = CmpLt $ec3 0
+          If $ec3_bad
+            $fe_c3 = Call 4($ec3)
+            Return $fe_c3
+          End
+          %cell_idx = Add %cell_idx 1
+          %row_cols = Add %row_cols 1
+          $cr3 = Call 3(%row_start_cell, %row_cols)
+          $cr3_bad = CmpLt $cr3 0
+          If $cr3_bad
+            $fe_r3 = Call 4($cr3)
+            Return $fe_r3
+          End
+          %row_idx = Add %row_idx 1
+          %state = ST_ROW_START
+        End
+      End
+    End
+
+    Br 0
+  End
+  End
+
+  Br 0
+End
+End
+
+# EOF handling
+$eof_rs = CmpEq %state ST_ROW_START
+$not_eof_rs = MaskNot $eof_rs
+If $not_eof_rs
+  $eof_q = CmpEq %state ST_QUOTED
+  If $eof_q
+    $fe_uq = Call 4(CSV_ERR_UNCLOSED_QUOTE)
+    Return $fe_uq
+  End
+  $eof_cr = CmpEq %state ST_EXPECT_LF
+  If $eof_cr
+    $fe_bcr = Call 4(CSV_ERR_BARE_CR)
+    Return $fe_bcr
+  End
+  $eof_fs = CmpEq %state ST_FIELD_START
+  If $eof_fs
+    %field_off = %out_pos
+    %field_len = 0
+  End
+  $ec_end = Call 2(%field_off, %field_len, %row_idx, %row_cols)
+  $ec_end_bad = CmpLt $ec_end 0
+  If $ec_end_bad
+    $fe_ce = Call 4($ec_end)
+    Return $fe_ce
+  End
+  %cell_idx = Add %cell_idx 1
+  %row_cols = Add %row_cols 1
+  $cr_end = Call 3(%row_start_cell, %row_cols)
+  $cr_end_bad = CmpLt $cr_end 0
+  If $cr_end_bad
+    $fe_re = Call 4($cr_end)
+    Return $fe_re
+  End
+  %row_idx = Add %row_idx 1
+End
+
+RegionStore 4 META_OUT_LEN %out_pos
+RegionStore 4 META_LAST_ERROR CSV_OK
+$final_rows = LocalGet 12
+End $final_rows
+
+# func 8: csv::row_count() -> i64
+Func csv::row_count
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return 0
+End
+$v = RegionLoad 4 META_ROW_COUNT
+End $v
+
+# func 9: csv::cell_count() -> i64
+Func csv::cell_count
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return 0
+End
+$v = RegionLoad 4 META_CELL_COUNT
+End $v
+
+# func 10: csv::row_start(row) -> cell_idx or -1
+Func csv::row_start
+local %row = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$rcnt = RegionLoad 4 META_ROW_COUNT
+$neg = CmpLt %row 0
+$in_r = CmpLt %row $rcnt
+$oob = MaskNot $in_r
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$idx = Shl %row 1
+$rlen = RegionLen 3
+$in_buf = CmpLt $idx $rlen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 3 $idx
+End $v
+
+# func 11: csv::row_cols(row) -> col_count or -1
+Func csv::row_cols
+local %row = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$rcnt = RegionLoad 4 META_ROW_COUNT
+$neg = CmpLt %row 0
+$in_r = CmpLt %row $rcnt
+$oob = MaskNot $in_r
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$base = Shl %row 1
+$idx = Add $base 1
+$rlen = RegionLen 3
+$in_buf = CmpLt $idx $rlen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 3 $idx
+End $v
+
+# func 12: csv::cell_off(idx) -> out_off or -1
+Func csv::cell_off
+local %ci = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$ccnt = RegionLoad 4 META_CELL_COUNT
+$neg = CmpLt %ci 0
+$in_c = CmpLt %ci $ccnt
+$oob = MaskNot $in_c
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$idx = Shl %ci 2
+$clen = RegionLen 2
+$in_buf = CmpLt $idx $clen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 2 $idx
+End $v
+
+# func 13: csv::cell_len(idx) -> out_len or -1
+Func csv::cell_len
+local %ci = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$ccnt = RegionLoad 4 META_CELL_COUNT
+$neg = CmpLt %ci 0
+$in_c = CmpLt %ci $ccnt
+$oob = MaskNot $in_c
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$base = Shl %ci 2
+$idx = Add $base 1
+$clen = RegionLen 2
+$in_buf = CmpLt $idx $clen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 2 $idx
+End $v
+
+# func 14: csv::cell_row(idx) -> row or -1
+Func csv::cell_row
+local %ci = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$ccnt = RegionLoad 4 META_CELL_COUNT
+$neg = CmpLt %ci 0
+$in_c = CmpLt %ci $ccnt
+$oob = MaskNot $in_c
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$base = Shl %ci 2
+$idx = Add $base 2
+$clen = RegionLen 2
+$in_buf = CmpLt $idx $clen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 2 $idx
+End $v
+
+# func 15: csv::cell_col(idx) -> col or -1
+Func csv::cell_col
+local %ci = 0
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return -1
+End
+$ccnt = RegionLoad 4 META_CELL_COUNT
+$neg = CmpLt %ci 0
+$in_c = CmpLt %ci $ccnt
+$oob = MaskNot $in_c
+$bad = MaskOr $neg $oob
+If $bad
+  Return -1
+End
+$base = Shl %ci 2
+$idx = Add $base 3
+$clen = RegionLen 2
+$in_buf = CmpLt $idx $clen
+$oob_buf = MaskNot $in_buf
+If $oob_buf
+  Return -1
+End
+$v = RegionLoad 2 $idx
+End $v
+
+# func 16: csv::last_error() -> 0 or <0
+Func csv::last_error
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return 0
+End
+$v = RegionLoad 4 META_LAST_ERROR
+End $v
+
+# func 17: csv::out_len() -> i64
+Func csv::out_len
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return 0
+End
+$v = RegionLoad 4 META_OUT_LEN
+End $v
+
+# func 18: csv::write_reset() -> 0
+Func csv::write_reset
+_ = Call 0()
+RegionStore 4 META_WRITE_LEN 0
+RegionStore 4 META_LAST_ERROR CSV_OK
+$ok18 = ConstI64 0
+End $ok18
+
+# func 19: csv::write_field(src_off, src_len, is_first_col) -> new_write_len (>=0) or <0
+Func csv::write_field
+local %src_off = 0
+local %src_len = 1
+local %is_first = 2
+local %out_pos = 3
+local %max_out = 4
+local %needs_quote = 5
+local %quote_cnt = 6
+local %i = 7
+local %chunk = 8
+local %step = 9
+local %total_add = 10
+
+_ = Call 0()
+$rlen = RegionLen 0
+$neg_off = CmpLt %src_off 0
+$neg_len = CmpLt %src_len 0
+$off_gt = CmpGt %src_off $rlen
+$rem_src = Sub $rlen %src_off
+$len_gt = CmpGt %src_len $rem_src
+$len_cap = CmpGt %src_len CSV_MAX_BYTES
+$v1 = MaskOr $neg_off $neg_len
+$v2 = MaskOr $off_gt $len_gt
+$v3 = MaskOr $v1 $v2
+$v4 = MaskOr $v3 $len_cap
+If $v4
+  RegionStore 4 META_LAST_ERROR CSV_ERR_INVALID_RANGE
+  Return CSV_ERR_INVALID_RANGE
+End
+
+%out_pos = RegionLoad 4 META_WRITE_LEN
+%max_out = RegionLoad 4 META_MAX_OUT_BYTES
+$op_neg = CmpLt %out_pos 0
+$op_gt = CmpGt %out_pos %max_out
+$op_bad = MaskOr $op_neg $op_gt
+If $op_bad
+  RegionStore 4 META_LAST_ERROR CSV_ERR_OUT_OVERFLOW
+  Return CSV_ERR_OUT_OVERFLOW
+End
+
+# Pass 1: scan input for ',', '"', '\r', '\n' and count '"'
+%needs_quote = 0
+%quote_cnt = 0
+%i = 0
+
+Block
+Loop proof=1
+  $has_more = CmpLt %i %src_len
+  $done_o = MaskNot $has_more
+  BrIf $done_o 1
+
+  $rem = Sub %src_len %i
+  %chunk = $rem
+  $gt_c = CmpGt $rem CSV_CHUNK
+  If $gt_c
+    %chunk = CSV_CHUNK
+  End
+  %step = 0
+
+  Block
+  Loop proof=2
+    $has_s = CmpLt %step %chunk
+    $done_i = MaskNot $has_s
+    BrIf $done_i 1
+
+    $idx = Add %src_off %i
+    $bu = RegionLoad u8x1 0 $idx
+    $bi = Cast $bu
+    $eq_q = CmpEq $bi CH_QUOTE
+    If $eq_q
+      %needs_quote = 1
+      %quote_cnt = Add %quote_cnt 1
+    Else
+      $eq_cm = CmpEq $bi CH_COMMA
+      $eq_cr = CmpEq $bi CH_CR
+      $eq_lf = CmpEq $bi CH_LF
+      $m1 = MaskOr $eq_cm $eq_cr
+      $m2 = MaskOr $m1 $eq_lf
+      If $m2
+        %needs_quote = 1
+      End
+    End
+
+    %i = Add %i 1
+    %step = Add %step 1
+    Br 0
+  End
+  End
+
+  Br 0
+End
+End
+
+# Compute exact bytes to append and verify ceiling before mutating csv.out
+%total_add = %src_len
+$need_q = CmpEq %needs_quote 1
+If $need_q
+  $q2 = Add %quote_cnt 2
+  %total_add = Add %total_add $q2
+End
+$not_first = CmpEq %is_first 0
+If $not_first
+  %total_add = Add %total_add 1
+End
+
+$avail = Sub %max_out %out_pos
+$will_ov = CmpGt %total_add $avail
+If $will_ov
+  RegionStore 4 META_LAST_ERROR CSV_ERR_OUT_OVERFLOW
+  Return CSV_ERR_OUT_OVERFLOW
+End
+
+$new_len = Add %out_pos %total_add
+$gr = Call 1($new_len)
+$gr_bad = CmpLt $gr 0
+If $gr_bad
+  RegionStore 4 META_LAST_ERROR $gr
+  Return $gr
+End
+
+# Pass 2: emit separator, optional quotes, escaped payload
+$comma_u8 = Cast u8x1 CH_COMMA
+$quote_u8 = Cast u8x1 CH_QUOTE
+If $not_first
+  RegionStore u8x1 1 %out_pos $comma_u8
+  %out_pos = Add %out_pos 1
+End
+
+If $need_q
+  RegionStore u8x1 1 %out_pos $quote_u8
+  %out_pos = Add %out_pos 1
+
+  %i = 0
+  Block
+  Loop proof=1
+    $has_m2 = CmpLt %i %src_len
+    $done_o2 = MaskNot $has_m2
+    BrIf $done_o2 1
+
+    $rem2 = Sub %src_len %i
+    %chunk = $rem2
+    $gt_c2 = CmpGt $rem2 CSV_CHUNK
+    If $gt_c2
+      %chunk = CSV_CHUNK
+    End
+    %step = 0
+
+    Block
+    Loop proof=2
+      $has_s2 = CmpLt %step %chunk
+      $done_i2 = MaskNot $has_s2
+      BrIf $done_i2 1
+
+      $idx2 = Add %src_off %i
+      $bu2 = RegionLoad u8x1 0 $idx2
+      $bi2 = Cast $bu2
+      $eq_q2 = CmpEq $bi2 CH_QUOTE
+      If $eq_q2
+        RegionStore u8x1 1 %out_pos $quote_u8
+        %out_pos = Add %out_pos 1
+      End
+      RegionStore u8x1 1 %out_pos $bu2
+      %out_pos = Add %out_pos 1
+
+      %i = Add %i 1
+      %step = Add %step 1
+      Br 0
+    End
+    End
+
+    Br 0
+  End
+  End
+
+  RegionStore u8x1 1 %out_pos $quote_u8
+  %out_pos = Add %out_pos 1
+Else
+  %i = 0
+  Block
+  Loop proof=1
+    $has_m3 = CmpLt %i %src_len
+    $done_o3 = MaskNot $has_m3
+    BrIf $done_o3 1
+
+    $rem3 = Sub %src_len %i
+    %chunk = $rem3
+    $gt_c3 = CmpGt $rem3 CSV_CHUNK
+    If $gt_c3
+      %chunk = CSV_CHUNK
+    End
+    %step = 0
+
+    Block
+    Loop proof=2
+      $has_s3 = CmpLt %step %chunk
+      $done_i3 = MaskNot $has_s3
+      BrIf $done_i3 1
+
+      $idx3 = Add %src_off %i
+      $bu3 = RegionLoad u8x1 0 $idx3
+      RegionStore u8x1 1 %out_pos $bu3
+      %out_pos = Add %out_pos 1
+
+      %i = Add %i 1
+      %step = Add %step 1
+      Br 0
+    End
+    End
+
+    Br 0
+  End
+  End
+End
+
+RegionStore 4 META_WRITE_LEN %out_pos
+RegionStore 4 META_LAST_ERROR CSV_OK
+$ret_w = LocalGet 3
+End $ret_w
+
+# func 20: csv::write_row_end(use_crlf) -> new_write_len (>=0) or <0
+Func csv::write_row_end
+local %use_crlf = 0
+local %out_pos = 1
+local %add = 2
+
+_ = Call 0()
+%out_pos = RegionLoad 4 META_WRITE_LEN
+$max_out = RegionLoad 4 META_MAX_OUT_BYTES
+$op_neg = CmpLt %out_pos 0
+$op_gt = CmpGt %out_pos $max_out
+$op_bad = MaskOr $op_neg $op_gt
+If $op_bad
+  RegionStore 4 META_LAST_ERROR CSV_ERR_OUT_OVERFLOW
+  Return CSV_ERR_OUT_OVERFLOW
+End
+
+$is_lf_only = CmpEq %use_crlf 0
+$is_crlf = MaskNot $is_lf_only
+%add = 1
+If $is_crlf
+  %add = 2
+End
+
+$avail = Sub $max_out %out_pos
+$will_ov = CmpGt %add $avail
+If $will_ov
+  RegionStore 4 META_LAST_ERROR CSV_ERR_OUT_OVERFLOW
+  Return CSV_ERR_OUT_OVERFLOW
+End
+
+$new_len = Add %out_pos %add
+$gr = Call 1($new_len)
+$gr_bad = CmpLt $gr 0
+If $gr_bad
+  RegionStore 4 META_LAST_ERROR $gr
+  Return $gr
+End
+
+If $is_crlf
+  $cr_u8 = Cast u8x1 CH_CR
+  RegionStore u8x1 1 %out_pos $cr_u8
+  %out_pos = Add %out_pos 1
+End
+$lf_u8 = Cast u8x1 CH_LF
+RegionStore u8x1 1 %out_pos $lf_u8
+%out_pos = Add %out_pos 1
+
+RegionStore 4 META_WRITE_LEN %out_pos
+RegionStore 4 META_LAST_ERROR CSV_OK
+$ret_re = LocalGet 1
+End $ret_re
+
+# func 21: csv::write_len() -> i64
+Func csv::write_len
+$mlen = RegionLen 4
+$lt = CmpLt $mlen CSV_META_WORDS
+If $lt
+  Return 0
+End
+$v = RegionLoad 4 META_WRITE_LEN
+End $v
+
+output $fn_init

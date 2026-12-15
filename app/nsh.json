@@ -1,10 +1,11 @@
 {
   "name": "RustSale",
-  "id": "com.rustsale.crm.v3",
+  "id": "com.rustsale.crm.v4",
+  "dataDir": "${homeDir}/.local/share/rustsale-v4",
   "version": "0.1.0",
   "build": 1,
-  "rust": "../native",
   "theme": "theme.json",
+  "singleInstance": true,
   "window": {
     "title": "RustSale",
     "defaultSize": {
@@ -14,6 +15,100 @@
     "minSize": {
       "width": 960,
       "height": 600
+    }
+  },
+  "capabilities": {
+    "network": {
+      "http": [
+        {
+          "host": "img.vietqr.io",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zdn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.zadn.vn",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbcdn.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.fbsbx.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        }
+      ]
+    },
+    "picker": true,
+    "clipboard": true,
+    "notifications": true,
+    "application": true,
+    "fs": {
+      "read": [
+        "${dataDir}/attachment-spool",
+        "${dataDir}/attachments-spool",
+        "${dataDir}/exports",
+        "${dataDir}/import-spool",
+        "${dataDir}/qr-spool"
+      ],
+      "write": [
+        "${dataDir}/attachment-spool",
+        "${dataDir}/exports",
+        "${dataDir}/import-spool"
+      ]
+    },
+    "process": {
+      "execute": [
+        "xdg-open",
+        "open",
+        "explorer.exe",
+        "/opt/rustsale-v4/rustsale-rul-worker",
+        "/opt/rustsale-v4/rustsale-engine",
+        "/opt/rustsale-v4/rustsale-zalo-worker",
+        "/opt/rustsale-v4/rustsale-fb-poller",
+        "/opt/rustsale-v4/rustsale-campaign-scheduler",
+        "/opt/rustsale-v4/rustsale-license-worker",
+        "/opt/rustsale-v4/rustsale-util-worker",
+        "/opt/rustsale-v4/rustsale-scraper-worker",
+        "/opt/rustsale-v4/rustsale-media-worker"
+      ],
+      "env": [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE"
+      ]
     }
   }
 }

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_07_timeline_single_messenger",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "Single-channel filter [messenger] returns only Messenger messages with audio MIME fallback.",
+  "input": {
+    "before": null,
+    "channels": [
+      "messenger"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "messenger",
+      "messenger"
+    ],
+    "count": 2,
+    "items": [
+      {
+        "attachments": [],
+        "channel": "messenger",
+        "contentType": "text",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 403,
+        "occurredAt": "2026-09-01T12:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Shop kiểm tra đơn hàng giúp mình trên Messenger nhé!"
+      },
+      {
+        "attachments": [
+          {
+            "fileName": "voice-note.mp3",
+            "id": 503,
+            "mediaType": "audio",
+            "mimeType": "audio/mpeg"
+          }
+        ],
+        "channel": "messenger",
+        "contentType": "audio",
+        "conversationId": 303,
+        "direction": "inbound",
+        "id": 407,
+        "occurredAt": "2026-09-01T16:00:00.000Z",
+        "senderDisplayName": "Minh Quân FB",
+        "status": "received",
+        "textContent": "Ghi âm phản hồi Messenger"
+      }
+    ],
+    "messageIds": [
+      403,
+      407
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

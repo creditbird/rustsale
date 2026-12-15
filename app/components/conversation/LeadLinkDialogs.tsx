@@ -1,6 +1,6 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { Categories, ConversationActions, Leads } from "rustsale/native";
+import { Categories, ConversationActions, Leads } from "../../stores/coreBridge";
 import { Badge, Button, IconButton, Input, Modal, ROW } from "../../ui";
 import type { Page } from "../../stores/core";
 import {

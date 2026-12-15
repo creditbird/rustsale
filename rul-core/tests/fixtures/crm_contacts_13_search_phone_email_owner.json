@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_13_search_phone_email_owner",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::paging::leads::get_leads_page_internal"
+  ],
+  "description": "Search matches substrings across phone, email, and owner columns.",
+  "input": {
+    "byEmail": "@dongnam.vn",
+    "byOwner": "THU HÀ",
+    "byPhone": "901 234"
+  },
+  "expected": {
+    "byEmail": {
+      "currencies": [
+        "USD"
+      ],
+      "ids": [
+        2
+      ],
+      "names": [
+        "Trần Quốc Bảo"
+      ],
+      "nextCursor": null,
+      "total": 1,
+      "values": [
+        2500.0
+      ]
+    },
+    "byOwner": {
+      "currencies": [
+        "USD"
+      ],
+      "ids": [
+        4
+      ],
+      "names": [
+        "Phạm Đức Anh"
+      ],
+      "nextCursor": null,
+      "total": 1,
+      "values": [
+        1000.0
+      ]
+    },
+    "byPhone": {
+      "currencies": [
+        "VND"
+      ],
+      "ids": [
+        1
+      ],
+      "names": [
+        "Nguyễn Thị Hồng Nhung"
+      ],
+      "nextCursor": null,
+      "total": 1,
+      "values": [
+        15000000.0
+      ]
+    }
+  }
+}

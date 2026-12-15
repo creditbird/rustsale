@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds rustsale_<version>_amd64.deb from an `nsh package --target linux` output directory.
+# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb from an `nsh package --target linux` output directory.
 # Usage: build-deb.sh <nsh-output-dir> <out-dir>
 # Uses dpkg-deb when present, otherwise assembles the archive with ar and tar (no Debian host needed).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 SRC="${1:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
 OUT="${2:?usage: build-deb.sh <nsh-output-dir> <out-dir>}"
-VERSION="${PKG_VERSION:-$(app_version)}"
+VERSION="${PKG_VERSION:-$(deb_version)}"
 MAINTAINER="${MAINTAINER:-RustSale Packagers <packaging@rustsale.invalid>}"
 ARCH=amd64
 
@@ -16,18 +16,40 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-assert_supabase_baked "$(find_runner "$SRC")"
+# Post-#380: license auth and Supabase config move to rustsale-license-worker (Rul).
+if [[ -x "$SRC/rustsale-license-worker" ]]; then
+  assert_supabase_baked "$SRC/rustsale-license-worker"
+elif [[ -x "$SRC/rustsale-engine" ]]; then
+  echo "note: skipping assert_supabase_baked (rustsale-license-worker not staged on this ref yet)" >&2
+else
+  assert_supabase_baked "$(find_runner "$SRC")"
+fi
 
 RUNNER="$(find_runner "$SRC")"
 if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # On a Debian or Ubuntu host (the container of build-deb-container.sh) the dependencies come from the distro's
-  # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, libwebkitgtk-6.0-4, ...
-  DEPENDS="$(shlibs_depends "$RUNNER" "$WORK")"
+  # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, ...
+  DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" \
+    "$SRC/rustsale-rul-worker" \
+    "$SRC/rustsale-engine" \
+    "$SRC/rustsale-daemon" \
+    "$SRC/rustsale-mcp" \
+    "$SRC/rustsale-cli" \
+    "$SRC/rustsale-fb-poller" \
+    "$SRC/rustsale-campaign-scheduler" \
+    "$SRC/rustsale-zalo-worker" \
+    "$SRC/rustsale-license-worker" \
+    "$SRC/rustsale-util-worker" \
+    "$SRC/rustsale-scraper-worker" \
+    "$SRC/rustsale-media-worker")"
+  # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0 and zlib1g by hand.
+  case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
+  case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libwebkitgtk-6.0-4, libgtk-4-1 (>= $GTK_MIN)"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 
@@ -40,12 +62,12 @@ Section: web
 Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
+Recommends: libsecret-tools
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
-Description: RustSale, sales CRM for customer conversations and outreach
- Native (GTK 4) desktop app. The runner links WebKitGTK 6.0 at load time,
- so libwebkitgtk-6.0-4 and libgtk-4-1 must be installed even though the
- app opens no web view.
+Description: RustSale v4, sales CRM for customer conversations and outreach
+ Native (GTK 4) desktop app with its own directory, command,
+ desktop entry and icon.
 CONTROL
 (cd "$ROOT" && find . -path ./DEBIAN -prune -o -type f -print0 | sort -z | xargs -0 md5sum | sed 's# \./# #' > DEBIAN/md5sums)
 

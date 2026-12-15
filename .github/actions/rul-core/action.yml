@@ -1,20 +1,15 @@
-name: Build the RustSale v4 Rul core
+name: Install pinned Rul toolchain
 description: >
-  Installs the pinned Rul toolchain (sha256-checked release tarball), runs scripts/v4/build-rul-core.sh and
-  exports RUSTSALE_RUL_CORE_LIB, so tests that call the real librustsale_core.so run on CI instead of being
-  skipped. Used by the `native` and `native-tests` jobs of nsh-v3-gates.yml.
+  Installs the pinned Rul v1.3.1 toolchain (sha256-checked release tarball) and fetches
+  the matching Rul stdlib (including stdlib/json_tape.rul), exporting RUL_STDLIB_DIR.
 
 inputs:
   rul-version:
-    description: Rul release tag (must match rul-linux-x86_64-sha256)
-    default: 'v1.2.0'
+    description: Rul release tag for standalone Rul binaries and stdlib (must match rul-linux-x86_64-sha256)
+    default: 'v1.3.1'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
-    default: 'be4e97a52fcd3d593f4278dff936ae8a2e420f1c6e9b101a9f635091eb44465e'
-
-  rul-commit:
-    description: Full commit sha that rul-version must point to (a tag can be moved; the stdlib is linked into the core)
-    default: 'ca578a4deca5d844305157a21fc932b7d67da54b'
+    default: '15f6ce3f3f2b6e740bdae180ece605c683b9cfba8529eb161977ab5aaedd39bf'
 
 runs:
   using: composite
@@ -34,28 +29,13 @@ runs:
         rm -rf "$tmp"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$HOME/.local/bin/rul" --version
-    - name: Fetch the Rul stdlib ${{ inputs.rul-version }} (json_tape is linked into the core)
+    - name: Fetch the Rul stdlib ${{ inputs.rul-version }}
       shell: bash
       env:
         RUL_VERSION: ${{ inputs.rul-version }}
-        RUL_COMMIT: ${{ inputs.rul-commit }}
       run: |
         set -euo pipefail
         src="$RUNNER_TEMP/rul-src"
         git clone --quiet --depth 1 --branch "$RUL_VERSION" https://github.com/rul-lang/rul "$src"
-        got="$(git -C "$src" rev-parse HEAD)"
-        if [ "$got" != "$RUL_COMMIT" ]; then
-          echo "::error::rul $RUL_VERSION resolves to $got, expected $RUL_COMMIT (tag moved?)"
-          exit 1
-        fi
-        test -f "$src/stdlib/json_tape.rls"
+        test -f "$src/stdlib/json_tape.rul"
         echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"
-    - name: Build librustsale_core.so and librustsale_probe.so
-      shell: bash
-      run: |
-        set -euo pipefail
-        out="$RUNNER_TEMP/rustsale-v4-rul-core"
-        lib="$(scripts/v4/build-rul-core.sh "$out" | tail -n 1)"
-        test -f "$lib"
-        echo "RUSTSALE_RUL_CORE_LIB=$lib" >> "$GITHUB_ENV"
-        echo "Built $lib" | tee -a "$GITHUB_STEP_SUMMARY"

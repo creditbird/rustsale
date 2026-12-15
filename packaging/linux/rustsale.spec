@@ -1,8 +1,8 @@
 # RPM spec for the RustSale Linux (GTK 4) release. Repackages the output of `nsh package --target linux`.
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
-Name:           rustsale
+Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        1%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:9}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -19,7 +19,9 @@ Requires:       gtk4 >= 4.14
 Requires:       glibc >= 2.44
 Requires:       libssl.so.4()(64bit)
 Requires:       libcrypto.so.4()(64bit)
-Source0:        rustsale-root.tar.gz
+Requires:       sqlite-libs
+Requires:       zlib
+Source0:        rustsale-v4-root.tar.gz
 
 %description
 RustSale is a native (GTK 4) desktop app for customer conversations, outreach and lead management.
@@ -34,12 +36,32 @@ tar -xzf %{SOURCE0}
 cp -a . %{buildroot}/
 
 %files
-/opt/rustsale
-/usr/bin/rustsale
-/usr/share/applications/com.rustsale.crm.v3.desktop
-/usr/share/icons/hicolor/512x512/apps/rustsale.png
+/opt/rustsale-v4
+/usr/bin/rustsale*
+/usr/share/applications/com.rustsale.crm.v4.desktop
+/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-9
+- GA cutover release on master: retire legacy nsh-v3-gates CI, enable v4 CI gates on master, keep all 13 Linux/headless binaries and fail-closed Supabase gate (RS-V4 #381)
+
+* Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-8
+- Prune rustsale-core and rustsale-engine to WhatsApp-only (5 ops + supervisor) and retire Phase-1 Rust crates / rul v1.2.0 CI (RS-V4 #380)
+- Wire 4 pure-Rul worker binaries (rustsale-license-worker, rustsale-util-worker, rustsale-scraper-worker, rustsale-media-worker) into 13-binary Linux and headless container packaging
+
+* Tue Dec 15 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-7
+- Bundle pure-Rul rustsale-zalo-worker (9th binary), wire Kết bạn Zalo, and remove legacy Rust crates/zca-rs (RS-V4 #370 / Epic #366)
+- Desktop UI/UX upgrades: drag-pan lightbox, selectable chat text, multi-platform link cards & pinned dropdown (RS-V4 #371), global search quick-clear X, UI-thread transitions & Markdown Template Studio (RS-V4 #372)
+
+* Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-6
+- Bundle pure-Rul rustsale-campaign-scheduler & in-daemon campaign tick/RPC (RS-V4 #355) and rustsale-fb-poller (RS-V4 #356)
+
+* Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-5
+- rustsale-rul-worker: add googleMaps.pauseQueuedJob so a queued Google Maps scrape job can be paused (RS-V4 #354)
+
+* Mon Dec 14 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-4
+- Bundle Phase 3 Rul binaries (rustsale-daemon, rustsale-mcp, rustsale-cli) with /usr/bin symlinks alongside GUI runner
+
 * Mon Nov 23 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-1
 - First Linux package: GTK 4 runner plus its declared dependencies
 - Require glibc >= 2.44 and the OpenSSL 4 sonames, so dnf refuses the install on Fedora 44 and older

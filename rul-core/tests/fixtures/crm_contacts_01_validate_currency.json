@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_01_validate_currency",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::validate_currency"
+  ],
+  "description": "Validates and normalizes VND/USD currency inputs and rejects unsupported codes.",
+  "input": {
+    "currencies": [
+      null,
+      "",
+      "   ",
+      "vnd",
+      "VND",
+      " usd ",
+      "USD",
+      "EUR",
+      "đồng"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "currency": "VND",
+        "input": null,
+        "ok": true
+      },
+      {
+        "currency": "VND",
+        "input": "",
+        "ok": true
+      },
+      {
+        "currency": "VND",
+        "input": "   ",
+        "ok": true
+      },
+      {
+        "currency": "VND",
+        "input": "vnd",
+        "ok": true
+      },
+      {
+        "currency": "VND",
+        "input": "VND",
+        "ok": true
+      },
+      {
+        "currency": "USD",
+        "input": " usd ",
+        "ok": true
+      },
+      {
+        "currency": "USD",
+        "input": "USD",
+        "ok": true
+      },
+      {
+        "error": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+        "input": "EUR",
+        "ok": false
+      },
+      {
+        "error": "Invalid currency 'đồng': RustSale CRM currently only supports 'VND' and 'USD'",
+        "input": "đồng",
+        "ok": false
+      }
+    ]
+  }
+}

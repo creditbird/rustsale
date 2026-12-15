@@ -1,13 +1,14 @@
-// Headless: the Leads screen against the real native module on a throwaway folder.
-import { expect, open, test } from "nsh/test";
+// Headless: the Leads screen against the pure-TSX test core on a throwaway folder.
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Host, Leads } from "rustsale/native";
+import { Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui2-leads-${Date.now()}`;
 
 async function openLeads() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-leads");
   await app.waitFor("id:lead-list");

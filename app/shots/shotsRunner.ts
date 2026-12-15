@@ -1,5 +1,5 @@
 // Shared screenshot rig runner (nsh 0.8.1, GPUI): every screen and three dialogs, Daylight/Midnight, 1280x800 and 960x600.
-// Kept free of `rustsale/native` imports because `nsh test --target gpui` runs the test driver outside the GPUI host.
+// Kept free of native-module imports because `nsh test --target gpui` runs the test driver outside the GPUI host.
 // Headless CI imports this from Shots.test.tsx with `enabled = false` (`test.skip`); shots/run.sh generates a temporary
 // entry calling `registerShots(true, only)` for `--target gpui`.
 import { open, test } from "nsh/test";
@@ -8,7 +8,7 @@ import { open, test } from "nsh/test";
 const OUT = "shots/out";
 const NAV_IDS = [
   "dashboard", "scraper", "leads", "categories", "conversation", "campaign_center", "template_center",
-  "ai_approval", "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
+  "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
 ];
 // Dialogs: [shot name, screen to open first, the control that opens it].
 const DIALOGS = [

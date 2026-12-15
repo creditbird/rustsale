@@ -1,15 +1,18 @@
 // Headless: the Settings screen against the real native module on a temp folder.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
+import { fakeSystem, gapModules, type FakeSystem } from "./gapFakes";
 import { eventually } from "./testing";
-import { ConversationNetwork, Demo, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Settings, Templates, Zalo } from "./stores/coreBridge";
+import { Demo } from "./test/demoHarness";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l4-${Date.now()}`;
 
-async function openSettings() {
+async function openSettings(sys?: FakeSystem) {
   await Demo.prepare(dir);
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp(sys ? { sys } : undefined);
   await app.setViewport(1280, 800);
   await app.press("id:nav-settings");
   await app.waitFor("id:settings-tab-general");
@@ -24,7 +27,7 @@ async function findSmtp(name: string): Promise<{ id: number; name: string } | un
 }
 
 test("a notification switch is saved through the core and read back", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const before = (await Settings.notifications()) as { sound_enabled: boolean };
   const app = await openSettings();
   await app.waitFor("id:settings-notif-sound");
@@ -36,7 +39,7 @@ test("a notification switch is saved through the core and read back", async () =
 });
 
 test("the currency form refuses a bad rate and saves a good one", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const before = (await Settings.currency()) as { base_currency: string; exchange_rate: number };
   const app = await openSettings();
   await app.waitFor("id:settings-rate");
@@ -61,7 +64,7 @@ test("the currency form refuses a bad rate and saves a good one", async () => {
 test("an SMTP account is validated, saved and deleted through the core", async () => {
   const stamp = Date.now();
   const name = `SMTP L4 ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.press("id:settings-tab-email");
@@ -92,7 +95,7 @@ test("an SMTP account is validated, saved and deleted through the core", async (
 });
 
 test("each account tab reads its channel list from the core", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.waitFor("id:settings-tab-zalo");
@@ -106,7 +109,7 @@ test("each account tab reads its channel list from the core", async () => {
 });
 
 test("the language choice is saved through the core and read back", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.waitFor("id:settings-lang-vi");
   expect(((await Settings.language()) as { language: string }).language).toBe("vi");
@@ -117,19 +120,36 @@ test("the language choice is saved through the core and read back", async () => 
   await eventually(async () => ((await Settings.language()) as { language: string }).language === "vi");
 });
 
-test("the autostart switch shows what the native module reports", async () => {
-  await Host.start(dir);
-  const app = await openSettings();
-  const state = (await Settings.autostart()) as { enabled: boolean; supported: boolean };
-  if (state.supported) {
-    await app.waitFor("id:settings-autostart");
-  } else {
-    await app.waitFor("id:settings-autostart-unsupported");
-  }
+test("the autostart switch shows what the system reports and turns it on through the shim", async () => {
+  const sys = fakeSystem("linux");
+  await startTestCore(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-autostart");
+  expect(sys.login.enabled).toBe(false);
+  await app.press("id:settings-autostart");
+  await eventually(async () => sys.login.enabled);
+});
+
+test("the autostart switch is replaced by a note when the system cannot do it", async () => {
+  const sys = fakeSystem("freebsd");
+  await startTestCore(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-autostart-unsupported");
+  expect(app.shows("id:settings-autostart")).toBe(false);
+});
+
+test("the test notification button shows a notification through the shim", async () => {
+  const sys = fakeSystem("linux");
+  await startTestCore(dir);
+  const app = await openSettings(sys);
+  await app.waitFor("id:settings-test-notify");
+  await app.press("id:settings-test-notify");
+  await eventually(async () => sys.notes.length === 1);
+  expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
 });
 
 test("a Zalo account offers reconnect, and a missing account is refused", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   await Demo.seedZaloAccount();
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
@@ -139,7 +159,7 @@ test("a Zalo account offers reconnect, and a missing account is refused", async 
 });
 
 test("the Facebook dialog reads the token from a redirect URL before asking Meta", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openSettings();
   await app.press("id:settings-tab-accounts");
   await app.press("id:settings-tab-facebook");
@@ -152,9 +172,83 @@ test("the Facebook dialog reads the token from a redirect URL before asking Meta
   expect(has(app, "Cần nhập access token")).toBe(true);
 });
 
-test("the native module draws a WhatsApp QR code as a PNG image", async () => {
-  await Host.start(dir);
-  const url = ConversationNetwork.whatsappQrImage("2@qr-test-content") as string;
+test("the core bridge draws a WhatsApp QR code as a PNG image", async () => {
+  await startTestCore(dir);
+  const url = (await ConversationNetwork.whatsappQrImage("2@qr-test-content")) as string;
   expect(url.startsWith("data:image/png;base64,")).toBe(true);
-  expect(() => ConversationNetwork.whatsappQrImage("   ")).toThrow();
+  await expect(ConversationNetwork.whatsappQrImage("   ")).rejects.toThrow();
+});
+
+// The core serialises the three WhatsApp login events in camelCase (`WhatsAppQrCodePayload`, `WhatsAppLoginSuccessPayload`,
+// `WhatsAppLoginErrorPayload` in `crates/rustsale-core/src/conversation/whatsapp/login.rs`, `#[serde(rename_all = "camelCase")]`);
+// `rustsale-engine` forwards them unchanged. These tests feed the exact wire shape (#332).
+const WA_QR = "2@qr-wire-content";
+const WA_STATUS = "Mở WhatsApp → Thiết bị liên kết";
+
+async function openWhatsappDialog() {
+  await Demo.prepare(dir);
+  await startTestCore(dir);
+  let attempt = "";
+  const wire = (name: string, variant: string): unknown => {
+    const attemptId = variant === "other" ? `${attempt}-other` : attempt;
+    if (name === "whatsapp-qr-code") return { attemptId, qrRaw: WA_QR, expiresInSec: 60, sequence: 1 };
+    if (name === "whatsapp-login-success") {
+      return { attemptId, accountId: 7, accountKey: "wa-7", phoneNumber: "84900000000", pushName: null, lid: null, avatarUrl: null };
+    }
+    return { attemptId, error: "pairing failed" };
+  };
+  const app = await openTestApp({
+    entry: "./harness/EventApp.tsx",
+    overrides: {
+      "ConversationNetwork.startWhatsappQr": (id: unknown) => { attempt = String(id); return null; },
+      "Test.whatsappEvent": (name: unknown, variant: unknown) => wire(String(name), String(variant)),
+    },
+  });
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-whatsapp");
+  await app.press("id:settings-tab-whatsapp");
+  await app.waitFor("id:settings-wa-add");
+  await app.press("id:settings-wa-add");
+  await app.waitFor("id:settings-wa-qr");
+  await eventually(async () => attempt !== "");
+  return app;
+}
+
+test("a camelCase whatsapp-qr-code event draws the QR code and its countdown", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitFor("id:settings-wa-qr-image");
+  await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
+  await app.waitUntil(() => has(app, WA_STATUS));
+});
+
+test("a whatsapp-qr-code event for another attempt is ignored", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr-other");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(has(app, "Mã #1")).toBe(false);
+  await app.press("id:emit-wa-qr");
+  await app.waitFor("id:settings-wa-qr-image");
+  await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
+});
+
+test("a camelCase whatsapp-login-success event closes the dialog and reloads the accounts", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitUntil(() => has(app, WA_STATUS));
+  await app.press("id:emit-wa-success");
+  await app.waitUntil(() => !has(app, WA_STATUS));
+  await app.waitUntil(() => has(app, "Đã kết nối WhatsApp"));
+});
+
+test("a camelCase whatsapp-login-error event shows the error in the dialog", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitUntil(() => has(app, WA_STATUS));
+  await app.press("id:emit-wa-error");
+  await app.waitFor("id:settings-wa-qr-error");
+  await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại."));
 });

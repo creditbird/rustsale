@@ -1,0 +1,441 @@
+/**
+ * RS-V4 #355: Background & on-demand runner for the pure-Rul Unified Multi-Step Campaign Scheduler
+ * (`/opt/rustsale-v4/rustsale-campaign-scheduler`).
+ *
+ * - Mounted once in `app/Shell.tsx` via `startUnifiedCampaignScheduler()`, ticking every 10 s with a
+ *   strict single-flight guard so overlapping ticks or rapid button clicks never run two loops at once.
+ * - First tick passes `--recover-stale-seconds 60` so any `RUNNING` execution orphaned by a crash is
+ *   recovered cleanly back to `PENDING` (up to 3 times) or `CANCELLED` if its step was retired.
+ * - Claims due `PENDING` executions via `--claim`, dispatches each claimed item to the real channel op
+ *   on `rustsale-engine` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
+ *   atomically via `--complete` (`SENT` / `RETRY` / `FAILED`).
+ * - Emits `unified-campaign-updated` through `emitCoreEvent` whenever state advances so
+ *   `CampaignCenterScreen.tsx` refreshes both the campaign list and any open analytics modal.
+ */
+import process from "process";
+import { signal } from "nsh";
+import { emitCoreEvent } from "./coreEventSource";
+import { callEngine, hasEngineCallerOverride, type EngineCall } from "./engineOps";
+import { callMediaWorker, callUtilWorker, hasRulSidecarOverride } from "./rulSidecars";
+import { callZaloWorker, hasZaloWorkerCallerOverride, type ZaloWorkerCall } from "./zaloOps";
+import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
+
+export const UNIFIED_CAMPAIGN_UPDATED_EVENT = "unified-campaign-updated";
+export const CAMPAIGN_SCHEDULER_INTERVAL_MS = 10_000;
+export const CAMPAIGN_RECOVER_STALE_SECONDS = 60;
+const DEFAULT_CLAIM_LIMIT = 20;
+const DEFAULT_RUN_TIMEOUT_MS = 15_000;
+const DEFAULT_ENGINE_TIMEOUT_MS = 30_000;
+
+export interface ClaimedCampaignItem {
+  execution_id: number;
+  campaign_id: number;
+  step_id: number;
+  step_order: number;
+  lead_id: number;
+  channel: string;
+  dispatch_op: string;
+  dispatch_args: Record<string, unknown>;
+  rendered_text: string;
+  account_id: number;
+}
+
+export interface CampaignClaimResponse {
+  claimed: ClaimedCampaignItem[];
+  skipped: number;
+  cancelled: number;
+  failed: number;
+  recovered: number;
+}
+
+export interface CampaignCompleteResponse {
+  id: number;
+  status: string;
+  next_step_scheduled: boolean;
+  next_execution_id: number | null;
+}
+
+export interface CampaignTickStats {
+  claimed: number;
+  sent: number;
+  retried: number;
+  skipped: number;
+  cancelled: number;
+  failed: number;
+  recovered: number;
+  next_scheduled: number;
+}
+
+export type CampaignTickResult =
+  | { ok: true; stats: CampaignTickStats }
+  | { ok: false; error: string };
+
+export interface SchedulerRunOutput {
+  code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface UnifiedCampaignSchedulerDeps {
+  run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<SchedulerRunOutput>;
+  callEngine: EngineCall;
+  callZaloWorker?: ZaloWorkerCall;
+  dataDir: () => string | null;
+  emit: (name: string, payload: unknown) => void;
+  command?: string;
+  intervalMs?: number;
+  claimLimit?: number;
+  recoverStaleSeconds?: number;
+  runTimeoutMs?: number;
+  engineTimeoutMs?: number;
+  setIntervalFn?: (fn: () => void, ms: number) => unknown;
+  clearIntervalFn?: (handle: unknown) => void;
+}
+
+/** Reactive busy indicator for UI/tests observing whether a campaign tick is currently running. */
+export const runningCampaignTick = signal(false);
+
+let overrideDeps: Partial<UnifiedCampaignSchedulerDeps> | null = null;
+let inFlight: Promise<CampaignTickResult> | null = null;
+let bootRecoveryPending = true;
+
+export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps {
+  return {
+    run: (program, args, options) => process.run(program, args, options) as Promise<SchedulerRunOutput>,
+    callEngine: (op, args, opts) => callEngine(op, args, opts),
+    dataDir: () => process.dataDir ?? null,
+    emit: emitCoreEvent,
+    intervalMs: CAMPAIGN_SCHEDULER_INTERVAL_MS,
+    claimLimit: DEFAULT_CLAIM_LIMIT,
+    recoverStaleSeconds: CAMPAIGN_RECOVER_STALE_SECONDS,
+    runTimeoutMs: DEFAULT_RUN_TIMEOUT_MS,
+    engineTimeoutMs: DEFAULT_ENGINE_TIMEOUT_MS,
+    setIntervalFn: (fn, ms) => setInterval(fn, ms),
+    clearIntervalFn: (h) => clearInterval(h as ReturnType<typeof setInterval>),
+  };
+}
+
+/** Tests only: replace subprocess runner / engine caller / timers without spawning real binaries. */
+export function useUnifiedCampaignSchedulerDeps(deps: Partial<UnifiedCampaignSchedulerDeps> | null): void {
+  overrideDeps = deps;
+  inFlight = null;
+  bootRecoveryPending = true;
+  runningCampaignTick.set(false);
+}
+
+function resolveDeps(deps?: Partial<UnifiedCampaignSchedulerDeps>): UnifiedCampaignSchedulerDeps {
+  return { ...realUnifiedCampaignSchedulerDeps(), ...(overrideDeps ?? {}), ...(deps ?? {}) };
+}
+
+function num(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+/** Parses the single-line `{"ok": {...}}` JSON returned by `rustsale-campaign-scheduler --claim`. */
+export function parseClaimOutput(stdout: string): CampaignClaimResponse | null {
+  const lines = stdout.trim().split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = (lines[i] ?? "").trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(line) as { ok?: unknown };
+      if (parsed && typeof parsed === "object" && parsed.ok && typeof parsed.ok === "object") {
+        const o = parsed.ok as Record<string, unknown>;
+        const rawClaimed = Array.isArray(o.claimed) ? o.claimed : [];
+        const claimed: ClaimedCampaignItem[] = [];
+        for (const item of rawClaimed) {
+          if (!item || typeof item !== "object") continue;
+          const r = item as Record<string, unknown>;
+          if (typeof r.execution_id !== "number" || typeof r.dispatch_op !== "string") continue;
+          claimed.push({
+            execution_id: r.execution_id,
+            campaign_id: num(r.campaign_id),
+            step_id: num(r.step_id),
+            step_order: num(r.step_order),
+            lead_id: num(r.lead_id),
+            channel: typeof r.channel === "string" ? r.channel : "",
+            dispatch_op: r.dispatch_op,
+            dispatch_args:
+              r.dispatch_args && typeof r.dispatch_args === "object"
+                ? (r.dispatch_args as Record<string, unknown>)
+                : {},
+            rendered_text: typeof r.rendered_text === "string" ? r.rendered_text : "",
+            account_id: num(r.account_id),
+          });
+        }
+        return {
+          claimed,
+          skipped: num(o.skipped),
+          cancelled: num(o.cancelled),
+          failed: num(o.failed),
+          recovered: num(o.recovered),
+        };
+      }
+    } catch {
+      /* ignore non-JSON line */
+    }
+  }
+  return null;
+}
+
+/** Parses the single-line `{"ok": {...}}` JSON returned by `rustsale-campaign-scheduler --complete`. */
+export function parseCompleteOutput(stdout: string): CampaignCompleteResponse | null {
+  const lines = stdout.trim().split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = (lines[i] ?? "").trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(line) as { ok?: unknown };
+      if (parsed && typeof parsed === "object" && parsed.ok && typeof parsed.ok === "object") {
+        const o = parsed.ok as Record<string, unknown>;
+        if (typeof o.id !== "number" || typeof o.status !== "string") continue;
+        return {
+          id: o.id,
+          status: o.status,
+          next_step_scheduled: o.next_step_scheduled === true,
+          next_execution_id: typeof o.next_execution_id === "number" ? o.next_execution_id : null,
+        };
+      }
+    } catch {
+      /* ignore non-JSON line */
+    }
+  }
+  return null;
+}
+
+/**
+ * Classifies an engine dispatch failure as `RETRY` (transient transport/rate-limit/timeout)
+ * or `FAILED` (permanent account disconnected, invalid target, auth, or `delivery_unknown`).
+ */
+export function classifyDispatchFailure(err: unknown): { outcome: "RETRY" | "FAILED"; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  const message = raw.trim().slice(0, 500) || "Channel delivery failed";
+  const lower = message.toLowerCase();
+  const code = (err as { code?: unknown } | null)?.code;
+
+  // Never blindly retry ambiguous delivery_unknown or permanent configuration/recipient failures.
+  if (
+    lower.includes("delivery_unknown") ||
+    lower.includes("account_disconnected") ||
+    lower.includes("not_found") ||
+    lower.includes("invalid") ||
+    lower.includes("auth") ||
+    code === -301 ||
+    code === -311 ||
+    code === -312
+  ) {
+    return { outcome: "FAILED", message };
+  }
+
+  if (
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("rate_limit") ||
+    lower.includes("rate limit") ||
+    lower.includes("temporar") ||
+    lower.includes("503") ||
+    lower.includes("429") ||
+    lower.includes("econnreset") ||
+    lower.includes("worker_exited") ||
+    lower.includes("worker_dead") ||
+    code === "WORKER_EXITED" ||
+    code === "WORKER_DEAD" ||
+    code === -304 ||
+    code === -305
+  ) {
+    return { outcome: "RETRY", message };
+  }
+
+  return { outcome: "FAILED", message };
+}
+
+/**
+ * Runs one claim -> engine dispatch -> complete cycle with a strict single-flight guard.
+ * On the first successful tick after boot, passes `--recover-stale-seconds 60`.
+ */
+export async function tickUnifiedCampaignsOnce(
+  opts: { silent?: boolean; recoverStaleSeconds?: number; deps?: Partial<UnifiedCampaignSchedulerDeps> } = {},
+): Promise<CampaignTickResult> {
+  if (inFlight !== null) {
+    return inFlight;
+  }
+  const deps = resolveDeps(opts.deps);
+  const command = deps.command ?? "/opt/rustsale-v4/rustsale-campaign-scheduler";
+  const dir = deps.dataDir();
+  if (!dir) {
+    const err = "Không xác định được thư mục dữ liệu để chạy lịch chiến dịch.";
+    if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: err, source: "manual" });
+    return { ok: false, error: err };
+  }
+
+  runningCampaignTick.set(true);
+  const task = (async (): Promise<CampaignTickResult> => {
+    try {
+      const claimArgs = [
+        "--data-dir",
+        dir,
+        "--claim",
+        "--limit",
+        String(deps.claimLimit ?? DEFAULT_CLAIM_LIMIT),
+      ];
+      const recoverSecs =
+        opts.recoverStaleSeconds ?? (bootRecoveryPending ? (deps.recoverStaleSeconds ?? CAMPAIGN_RECOVER_STALE_SECONDS) : 0);
+      if (recoverSecs > 0) {
+        claimArgs.push("--recover-stale-seconds", String(recoverSecs));
+      }
+
+      const claimOut = await deps.run(command, claimArgs, {
+        timeoutMs: deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
+      });
+      const source = opts.silent ? "background" : "manual";
+      if (claimOut.code !== 0) {
+        const msg =
+          (claimOut.stderr || "").trim() ||
+          `Tiến trình lịch chiến dịch thoát với mã ${String(claimOut.code ?? claimOut.signal ?? "lỗi")}.`;
+        if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source });
+        return { ok: false, error: msg };
+      }
+
+      const claimedRes = parseClaimOutput(claimOut.stdout);
+      if (claimedRes === null) {
+        const msg = "Không đọc được kết quả JSON từ tiến trình lịch chiến dịch.";
+        if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source });
+        return { ok: false, error: msg };
+      }
+      bootRecoveryPending = false;
+
+      const stats: CampaignTickStats = {
+        claimed: claimedRes.claimed.length,
+        sent: 0,
+        retried: 0,
+        skipped: claimedRes.skipped,
+        cancelled: claimedRes.cancelled,
+        failed: claimedRes.failed,
+        recovered: claimedRes.recovered,
+        next_scheduled: 0,
+      };
+
+      for (const item of claimedRes.claimed) {
+        let outcome: "SENT" | "FAILED" | "RETRY" = "SENT";
+        let errMsg = "";
+        try {
+          const ch = item.channel.trim().toLowerCase();
+          const isZalo = ch === "zalo";
+          const isEmailOp = item.dispatch_op === "campaigns.sendEmailOutreach";
+          const isMediaOp =
+            item.dispatch_op === "conversationActions.sendMessage" ||
+            item.dispatch_op === "conversationActions.sendBatch" ||
+            item.dispatch_op === "conversationNetwork.startDirect" ||
+            item.dispatch_op === "conversationNetwork.forwardMessage";
+          const hasCustomEngineDep = overrideDeps?.callEngine !== undefined || opts.deps?.callEngine !== undefined;
+          const useZalo =
+            isZalo &&
+            (deps.callZaloWorker !== undefined ||
+              (!hasCustomEngineDep &&
+                (hasZaloWorkerCallerOverride() || hasZaloWorkerFactoryOverride() || !hasEngineCallerOverride())));
+          const useUtil =
+            !useZalo &&
+            isEmailOp &&
+            !hasCustomEngineDep &&
+            (hasRulSidecarOverride("util") || !hasEngineCallerOverride());
+          const useMedia =
+            !useZalo &&
+            !useUtil &&
+            isMediaOp &&
+            !hasCustomEngineDep &&
+            (hasRulSidecarOverride("media") || !hasEngineCallerOverride());
+          const dispatchFn = useZalo
+            ? (deps.callZaloWorker ?? callZaloWorker)
+            : useUtil
+              ? callUtilWorker
+              : useMedia
+                ? callMediaWorker
+                : deps.callEngine;
+          await dispatchFn(item.dispatch_op, item.dispatch_args, {
+            timeoutMs: deps.engineTimeoutMs ?? DEFAULT_ENGINE_TIMEOUT_MS,
+          });
+        } catch (err) {
+          const classified = classifyDispatchFailure(err);
+          outcome = classified.outcome;
+          errMsg = classified.message;
+        }
+
+        const compArgs = [
+          "--data-dir",
+          dir,
+          "--complete",
+          "--execution-id",
+          String(item.execution_id),
+          "--outcome",
+          outcome,
+        ];
+        if (errMsg !== "") {
+          compArgs.push("--error-message", errMsg);
+        }
+        if (item.account_id > 0) {
+          compArgs.push("--account-id", String(item.account_id));
+        }
+
+        const compOut = await deps.run(command, compArgs, {
+          timeoutMs: deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
+        });
+        const compRes = compOut.code === 0 ? parseCompleteOutput(compOut.stdout) : null;
+        const finalStatus = compRes?.status ?? (outcome === "SENT" ? "SENT" : outcome === "RETRY" ? "PENDING" : "FAILED");
+        if (finalStatus === "SENT") stats.sent += 1;
+        else if (finalStatus === "PENDING") stats.retried += 1;
+        else if (finalStatus === "CANCELLED") stats.cancelled += 1;
+        else stats.failed += 1;
+        if (compRes?.next_step_scheduled) stats.next_scheduled += 1;
+      }
+
+      const changed =
+        stats.claimed > 0 ||
+        stats.skipped > 0 ||
+        stats.cancelled > 0 ||
+        stats.failed > 0 ||
+        stats.recovered > 0;
+      if (!opts.silent || changed) {
+        deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: true, stats, source });
+      }
+      return { ok: true, stats };
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e);
+      const msg = raw.includes("ENOENT")
+        ? "Không tìm thấy tiến trình lịch chiến dịch (/opt/rustsale-v4/rustsale-campaign-scheduler)."
+        : `Không thể chạy tiến trình lịch chiến dịch: ${raw}`;
+      if (!opts.silent) {
+        deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source: "manual" });
+      }
+      return { ok: false, error: msg };
+    } finally {
+      inFlight = null;
+      runningCampaignTick.set(false);
+    }
+  })();
+
+  inFlight = task;
+  return task;
+}
+
+/**
+ * Starts the 10 s background unified campaign scheduler (mounted once in `app/Shell.tsx`).
+ * Returns a cleanup callback that cancels the timer cleanly.
+ */
+export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSchedulerDeps>): () => void {
+  const resolved = resolveDeps(deps);
+  const intervalMs = resolved.intervalMs ?? CAMPAIGN_SCHEDULER_INTERVAL_MS;
+  const setInt = resolved.setIntervalFn ?? ((fn, ms) => setInterval(fn, ms));
+  const clearInt = resolved.clearIntervalFn ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+
+  let stopped = false;
+  const handle = setInt(() => {
+    if (stopped || inFlight !== null) return;
+    void tickUnifiedCampaignsOnce({ silent: true, deps });
+  }, intervalMs);
+
+  return () => {
+    stopped = true;
+    clearInt(handle);
+  };
+}

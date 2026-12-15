@@ -1,15 +1,15 @@
 // Headless: the core's English campaign log never reaches the Zalo or Email screen as-is.
-import { open, test } from "nsh/test";
-import { Host } from "rustsale/native";
+import { test } from "nsh/test";
 import { vietnameseCampaignLog } from "./stores/campaignLog";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l3-log-${Date.now()}`;
 
 const has = (app: Awaited<ReturnType<typeof openEventApp>>, s: string) => app.texts().some((t) => t.includes(s));
 
 async function openEventApp() {
-  await Host.start(dir);
-  const app = await open("./harness/EventApp.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp({ entry: "./harness/EventApp.tsx" });
   await app.setViewport(1280, 800);
   return app;
 }

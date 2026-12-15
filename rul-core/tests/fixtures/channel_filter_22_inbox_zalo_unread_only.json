@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_22_inbox_zalo_unread_only",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::paging::inbox::page_inbox"
+  ],
+  "description": "Focused Zalo + unread_only filter parity versus Zalo-all, WhatsApp-unread, and All-unread inbox views.",
+  "input": {
+    "queries": [
+      {
+        "channel": "zalo",
+        "unreadOnly": false
+      },
+      {
+        "channel": "zalo",
+        "unreadOnly": true
+      },
+      {
+        "channel": "whatsapp",
+        "unreadOnly": true
+      },
+      {
+        "channel": null,
+        "unreadOnly": true
+      }
+    ]
+  },
+  "expected": {
+    "allUnread": {
+      "keys": [
+        "identity:211",
+        "lead:101",
+        "conversation:312",
+        "lead:103"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Nguyễn Minh Quân",
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Ánh Tuyết Logistics"
+      ],
+      "total": 4,
+      "unreadCounts": [
+        2,
+        5,
+        9,
+        1
+      ]
+    },
+    "whatsappUnread": {
+      "keys": [
+        "identity:211",
+        "lead:101"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Nguyễn Minh Quân"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        2,
+        5
+      ]
+    },
+    "zaloAll": {
+      "keys": [
+        "lead:101",
+        "lead:102",
+        "conversation:312"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Trần Thị Bích Ngọc",
+        "Nhóm Chăm Sóc Khách Hàng VIP"
+      ],
+      "total": 3,
+      "unreadCounts": [
+        5,
+        0,
+        9
+      ]
+    },
+    "zaloUnread": {
+      "keys": [
+        "lead:101",
+        "conversation:312"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Nhóm Chăm Sóc Khách Hàng VIP"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        5,
+        9
+      ]
+    }
+  }
+}

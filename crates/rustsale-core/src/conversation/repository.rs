@@ -1,17 +1,16 @@
 use crate::conversation::error::{ConversationError, ConversationErrorCode};
 use crate::conversation::events::ConversationMessageDeltaEvent;
-use crate::conversation::reactions::{canonical_reaction_code, mark_reaction_removed};
 pub use crate::conversation::types::AccountConnectionStatus;
 use crate::conversation::types::{
     resolve_attachment_mime_type, utc_now, Channel, ChannelBadgeSummary,
-    ConversationAccountRuntime, ConversationKind, ConversationMessage, ConversationMessageActions,
-    ConversationParticipantSummary, ConversationReplyTarget, ConversationRuntimeStatus,
-    ConversationSendPartContent, InboxItem, InboxItemKind, MessageDirection, MessageStatus,
-    SendConversationBatchRequest, SendConversationBatchResult, TimelineCursor, TimelinePage,
+    ConversationAccountRuntime, ConversationAttachment, ConversationKind, ConversationMessage,
+    ConversationMessageActions, ConversationParticipantSummary, ConversationReplyTarget,
+    ConversationRuntimeStatus, InboxItem, InboxItemKind, MessageDirection, MessageStatus,
+    TimelineCursor, TimelinePage,
 };
-pub use crate::conversation::zalo::normalizer::{
-    NormalizedGroupParticipant, NormalizedGroupSnapshot, NormalizedReaction, NormalizedReceipt,
-    NormalizedUndo, ReceiptKind,
+pub use crate::conversation::types::{
+    NormalizedGroupParticipant, NormalizedGroupSnapshot, NormalizedProfile, NormalizedReaction,
+    NormalizedReceipt, NormalizedUndo, ProviderMention, ProviderQuoteContext, ReceiptKind,
 };
 use crate::db::open_db_connection;
 use chrono::Utc;
@@ -293,7 +292,7 @@ pub struct ClaimedOutboxJob {
     pub content_json: serde_json::Value,
     pub provider_client_message_id: String,
     pub attachment: Option<ClaimedAttachment>,
-    pub quote: Option<crate::conversation::zalo::client::ProviderQuoteContext>,
+    pub quote: Option<ProviderQuoteContext>,
     pub send_batch_id: Option<String>,
     pub batch_index: Option<u32>,
     pub attempt_count: u32,
@@ -481,12 +480,13 @@ impl ConversationRepository {
         Ok(results)
     }
 
+    /// Bytes still waiting to be claimed. `claimed` rows belong to the outbox and are not counted.
     pub fn active_spool_bytes(&self) -> Result<u64> {
         let conn = open_db_connection(&self.db_path)?;
         let bytes: i64 = conn.query_row(
             "SELECT COALESCE(SUM(file_size_bytes), 0)
              FROM conversation_staged_attachments
-             WHERE status IN ('staged', 'claimed')",
+             WHERE status = 'staged'",
             [],
             |r| r.get(0),
         )?;
@@ -1112,29 +1112,6 @@ impl ConversationRepository {
 
             if let Some(batch_id) = send_batch_id {
                 Self::recalculate_send_batch_status_tx(&tx, &batch_id, now)?;
-
-                let fwd_target_info: Option<(String, i64)> = tx
-                    .query_row(
-                        "SELECT client_operation_id, target_conversation_id
-                         FROM message_forward_targets
-                         WHERE send_batch_id = ?1",
-                        [&batch_id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()?;
-
-                if let Some((op_id, target_conv_id)) = fwd_target_info {
-                    crate::conversation::forwarding::update_forward_target_status(
-                        &tx,
-                        &op_id,
-                        target_conv_id,
-                        crate::conversation::types::ForwardTargetStatus::Sent,
-                        None,
-                        None,
-                        now,
-                    )
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-                }
             }
 
             for att in &message.attachments {
@@ -1481,8 +1458,8 @@ impl ConversationRepository {
                 let rows = stmt.query_map([], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        read_opt_text_lossy(row, 1)?.0,
+                        read_opt_text_lossy(row, 2)?.0,
                     ))
                 })?;
                 for r in rows {
@@ -1707,8 +1684,8 @@ impl ConversationRepository {
                 let rows = stmt.query_map([], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
+                        read_opt_text_lossy(row, 1)?.0,
+                        read_opt_text_lossy(row, 2)?.0,
                     ))
                 })?;
                 for r in rows {
@@ -1962,7 +1939,7 @@ impl ConversationRepository {
                 let avatar_url: Option<String> = row.get(6)?;
                 let last_msg_at: Option<String> = row.get(7)?;
                 let last_inbound_at: Option<String> = row.get(8)?;
-                let lm_text: Option<String> = row.get(9)?;
+                let lm_text: Option<String> = read_opt_text_lossy(row, 9)?.0;
                 let lm_occurred_at: Option<String> = row.get(10)?;
                 let msg_count: i64 = row.get(11)?;
                 let unread_cnt: i64 = row.get(12)?;
@@ -2384,14 +2361,9 @@ impl ConversationRepository {
         let clamped_limit = limit.clamp(1, 100);
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
-        crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
+        hydrate_message_attachments(&tx, &mut page.items)?;
         Ok(page)
     }
 
@@ -2445,14 +2417,9 @@ impl ConversationRepository {
         values.push(before_id.map_or(rusqlite::types::Value::Null, Into::into));
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
-        crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
+        hydrate_message_attachments(&tx, &mut page.items)?;
         Ok(page)
     }
 
@@ -2501,14 +2468,9 @@ impl ConversationRepository {
         values.push(before_id.map_or(rusqlite::types::Value::Null, Into::into));
         values.push(i64::from(clamped_limit).into());
         let mut statement = tx.prepare(&sql)?;
-        let rows = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                map_conversation_message,
-            )?
-            .collect::<Result<Vec<_>>>()?;
-        let mut page = page_from_descending_rows(rows, clamped_limit, snapshot_sequence);
-        crate::conversation::projection::hydrate_messages(&tx, &mut page.items)?;
+        let mut page =
+            collect_timeline_page(&mut statement, &values, clamped_limit, snapshot_sequence)?;
+        hydrate_message_attachments(&tx, &mut page.items)?;
         Ok(page)
     }
 
@@ -3169,7 +3131,7 @@ impl ConversationRepository {
             .optional()?;
         if let Some(m) = msg {
             let mut list = vec![m];
-            crate::conversation::projection::hydrate_messages(&conn, &mut list)?;
+            hydrate_message_attachments(&conn, &mut list)?;
             Ok(list.pop())
         } else {
             Ok(None)
@@ -3196,7 +3158,7 @@ impl ConversationRepository {
             .optional()?;
         if let Some(m) = msg {
             let mut list = vec![m];
-            crate::conversation::projection::hydrate_messages(tx, &mut list)?;
+            hydrate_message_attachments(tx, &mut list)?;
             if let Some(hydrated_msg) = list.pop() {
                 let emitted_at_ms = chrono::Utc::now().timestamp_millis();
                 let mut event = ConversationMessageDeltaEvent {
@@ -3535,7 +3497,7 @@ impl ConversationRepository {
         );
         let message = tx.query_row(&sql, [message_id], map_conversation_message)?;
         let mut list = vec![message];
-        crate::conversation::projection::hydrate_messages(&tx, &mut list)?;
+        hydrate_message_attachments(&tx, &mut list)?;
         let hydrated_msg = list.pop().ok_or(rusqlite::Error::QueryReturnedNoRows)?;
 
         let channel_name: String = tx
@@ -3664,577 +3626,6 @@ impl ConversationRepository {
         )?;
 
         Ok(())
-    }
-
-    pub fn enqueue_outbound_batch(
-        &self,
-        request: &SendConversationBatchRequest,
-        now: &str,
-    ) -> Result<SendConversationBatchResult, ConversationError> {
-        let mut conn = open_db_connection(&self.db_path).map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
-        let tx = conn.transaction().map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
-
-        let (channel_account_id, kind): (i64, String) = tx
-            .query_row(
-                "SELECT channel_account_id, kind FROM channel_conversations WHERE id = ?1",
-                [request.conversation_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?
-            .ok_or_else(|| {
-                ConversationError::new(
-                    ConversationErrorCode::InvalidRequest,
-                    "Target conversation does not exist",
-                )
-            })?;
-
-        let participants = if kind == "group" {
-            let mut part_stmt = tx
-                .prepare(
-                    "SELECT cp.identity_id, ci.external_id, ci.display_name, CASE WHEN cp.left_at IS NULL THEN 1 ELSE 0 END AS is_active
-                     FROM conversation_participants cp
-                     JOIN channel_identities ci ON ci.id = cp.identity_id
-                     WHERE cp.conversation_id = ?1",
-                )
-                .map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-            let rows = part_stmt
-                .query_map([request.conversation_id], |row| {
-                    let identity_id: i64 = row.get(0)?;
-                    let external_id: Option<String> = row.get(1)?;
-                    let display_name: Option<String> = row.get(2)?;
-                    let is_active_int: i32 = row.get(3)?;
-                    Ok(crate::conversation::mentions::MentionParticipant {
-                        identity_id,
-                        external_id,
-                        display_name: display_name.unwrap_or_default(),
-                        is_active: is_active_int != 0,
-                    })
-                })
-                .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-
-            let mut list = Vec::new();
-            for r in rows {
-                list.push(r.map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?);
-            }
-            drop(part_stmt);
-            list
-        } else {
-            Vec::new()
-        };
-
-        let mut part_resolved_mentions = Vec::with_capacity(request.parts.len());
-        for part in &request.parts {
-            if let ConversationSendPartContent::Text { text, mentions } = &part.content {
-                let resolved = crate::conversation::mentions::validate_mentions(
-                    text,
-                    mentions,
-                    &participants,
-                )?;
-                part_resolved_mentions.push(resolved);
-            } else {
-                part_resolved_mentions.push(Vec::new());
-            }
-        }
-
-        let existing_batch_id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM message_send_batches WHERE channel_account_id = ?1 AND client_batch_id = ?2",
-                params![channel_account_id, request.client_batch_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-        if let Some(batch_id) = existing_batch_id {
-            let sql = format!(
-                "SELECT {MESSAGE_SELECT_COLUMNS}
-                 FROM messages m
-                 JOIN channel_conversations cc ON cc.id = m.conversation_id
-                 JOIN channel_accounts ca ON ca.id = cc.channel_account_id
-                 LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id
-                 WHERE m.send_batch_id = ?1
-                 ORDER BY m.batch_index ASC"
-            );
-            let mut stmt = tx.prepare(&sql).map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?;
-
-            let rows = stmt
-                .query_map([&batch_id], map_conversation_message)
-                .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-            let mut messages = Vec::new();
-            for r in rows {
-                messages.push(r.map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?);
-            }
-            drop(stmt);
-            tx.commit().map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?;
-
-            return Ok(SendConversationBatchResult {
-                batch_id,
-                client_batch_id: request.client_batch_id.clone(),
-                messages,
-                delta_events: Vec::new(),
-            });
-        }
-
-        if request.parts.is_empty() || request.parts.len() > 10 {
-            return Err(ConversationError::new(
-                ConversationErrorCode::InvalidRequest,
-                "Batch must contain between 1 and 10 parts",
-            ));
-        }
-
-        let has_sticker = request
-            .parts
-            .iter()
-            .any(|p| matches!(p.content, ConversationSendPartContent::Sticker { .. }));
-        if has_sticker && request.parts.len() > 1 {
-            return Err(ConversationError::new(
-                ConversationErrorCode::InvalidRequest,
-                "Sticker must be the only part in a message batch",
-            ));
-        }
-
-        if let Some(quote_id) = request.reply_to_message_id {
-            let quote_belongs: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM messages WHERE id = ?1 AND conversation_id = ?2",
-                    params![quote_id, request.conversation_id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-
-            if quote_belongs.is_none() {
-                return Err(ConversationError::new(
-                    ConversationErrorCode::QuoteNotReady,
-                    "Quote reply target message not found in conversation",
-                ));
-            }
-        }
-
-        for part in &request.parts {
-            if let ConversationSendPartContent::Attachment {
-                staged_attachment_id,
-            } = &part.content
-            {
-                let status: Option<String> = tx
-                    .query_row(
-                        "SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id = ?1 AND conversation_id = ?2",
-                        params![staged_attachment_id, request.conversation_id],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-                match status.as_deref() {
-                    Some("staged") => {}
-                    Some("claimed") | Some("discarded") | Some("expired") => {
-                        return Err(ConversationError::new(
-                            ConversationErrorCode::StageAlreadyClaimed,
-                            format!(
-                                "Attachment staging token {} is not active",
-                                staged_attachment_id
-                            ),
-                        ));
-                    }
-                    None => {
-                        return Err(ConversationError::new(
-                            ConversationErrorCode::StageExpired,
-                            format!(
-                                "Attachment staging token {} not found",
-                                staged_attachment_id
-                            ),
-                        ));
-                    }
-                    _ => {
-                        return Err(ConversationError::new(
-                            ConversationErrorCode::StageAlreadyClaimed,
-                            format!(
-                                "Attachment staging token {} is not active",
-                                staged_attachment_id
-                            ),
-                        ));
-                    }
-                }
-            }
-        }
-
-        let batch_id = format!(
-            "batch-{:016x}{:016x}",
-            rand::random::<u64>(),
-            rand::random::<u64>()
-        );
-        tx.execute(
-            "INSERT INTO message_send_batches
-             (id, conversation_id, channel_account_id, client_batch_id, reply_to_message_id, part_count, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?7)",
-            params![
-                batch_id,
-                request.conversation_id,
-                channel_account_id,
-                request.client_batch_id,
-                request.reply_to_message_id,
-                request.parts.len() as i32,
-                now,
-            ],
-        ).map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-        let mut created_message_ids = Vec::new();
-
-        for (idx, part) in request.parts.iter().enumerate() {
-            let local_req_id = format!(
-                "batch:{}:part:{}",
-                request.client_batch_id, part.client_part_id
-            );
-            let cli_msg_id = next_provider_client_message_id();
-            let reply_to = if idx == 0 {
-                request.reply_to_message_id
-            } else {
-                None
-            };
-
-            let (content_type, text_content, content_json) = match &part.content {
-                ConversationSendPartContent::Text { text, .. } => {
-                    let mut json_val = serde_json::json!({ "text": text });
-                    if let Some(tag) = &request.message_tag {
-                        if !tag.trim().is_empty() {
-                            json_val["messageTag"] = serde_json::json!(tag.trim());
-                        }
-                    }
-                    ("text", Some(text.clone()), json_val.to_string())
-                }
-                ConversationSendPartContent::Forward { source_message_id } => {
-                    let mut json_val = serde_json::json!({ "sourceMessageId": source_message_id });
-                    if let Some(tag) = &request.message_tag {
-                        if !tag.trim().is_empty() {
-                            json_val["messageTag"] = serde_json::json!(tag.trim());
-                        }
-                    }
-                    ("forward", None, json_val.to_string())
-                }
-                ConversationSendPartContent::Sticker {
-                    sticker_id,
-                    cate_id,
-                    sticker_type,
-                    url,
-                } => {
-                    let mut json_val = serde_json::json!({
-                        "stickerId": sticker_id,
-                        "cateId": cate_id,
-                        "type": sticker_type,
-                        "url": url,
-                    });
-                    if let Some(tag) = &request.message_tag {
-                        if !tag.trim().is_empty() {
-                            json_val["messageTag"] = serde_json::json!(tag.trim());
-                        }
-                    }
-                    ("sticker", None, json_val.to_string())
-                }
-                ConversationSendPartContent::Attachment {
-                    staged_attachment_id,
-                } => {
-                    let mut json_val =
-                        serde_json::json!({ "stagedAttachmentId": staged_attachment_id });
-                    if let Some(tag) = &request.message_tag {
-                        if !tag.trim().is_empty() {
-                            json_val["messageTag"] = serde_json::json!(tag.trim());
-                        }
-                    }
-                    ("attachment", None, json_val.to_string())
-                }
-            };
-
-            let message_id: i64 = tx.query_row(
-                "INSERT INTO messages
-                 (conversation_id, sender_identity_id, direction, provider_message_id, provider_client_message_id,
-                  local_request_id, content_type, text_content, content_json, raw_payload_json, provider_timestamp,
-                  ingested_at, sent_at, edited_at, removed_at, status, error_code, error_message, reply_to_message_id,
-                  send_batch_id, batch_index)
-                 VALUES (?1, NULL, 'outbound', NULL, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7, NULL, NULL, NULL, 'queued', NULL, NULL, ?8, ?9, ?10)
-                 RETURNING id",
-                params![
-                    request.conversation_id,
-                    cli_msg_id,
-                    local_req_id,
-                    content_type,
-                    text_content,
-                    content_json,
-                    now,
-                    reply_to,
-                    batch_id,
-                    idx as i32,
-                ],
-                |row| row.get(0),
-            ).map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-            created_message_ids.push(message_id);
-
-            let resolved_mentions = &part_resolved_mentions[idx];
-            if !resolved_mentions.is_empty() {
-                if let ConversationSendPartContent::Text { text, .. } = &part.content {
-                    let normalized_mentions: Vec<NormalizedMention> = resolved_mentions
-                        .iter()
-                        .map(|rm| {
-                            let display_text =
-                                crate::conversation::mentions::utf16_slice(text, rm.pos, rm.len)
-                                    .unwrap_or_else(|| rm.display_name.clone().unwrap_or_default());
-                            NormalizedMention {
-                                identity_id: rm.target_identity_id,
-                                external_id: if rm.is_all {
-                                    Some("all".to_string())
-                                } else {
-                                    rm.target_external_id.clone()
-                                },
-                                display_text,
-                                start_utf16: rm.pos,
-                                length_utf16: rm.len,
-                            }
-                        })
-                        .collect();
-
-                    Self::save_message_mentions_tx(
-                        &tx,
-                        message_id,
-                        "zalo",
-                        &normalized_mentions,
-                        now,
-                    )
-                    .map_err(|e| {
-                        ConversationError::new(
-                            ConversationErrorCode::ProviderFailure,
-                            e.to_string(),
-                        )
-                    })?;
-                }
-            }
-
-            if let ConversationSendPartContent::Attachment {
-                staged_attachment_id,
-            } = &part.content
-            {
-                let rec: (String, String, String, i64, String, Option<String>) = tx
-                    .query_row(
-                        "SELECT media_type, mime_type, file_name, file_size_bytes, local_path, thumbnail_path
-                         FROM conversation_staged_attachments
-                         WHERE staged_attachment_id = ?1",
-                        params![staged_attachment_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)?, row.get(4)?, row.get(5)?)),
-                    )
-                    .map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-                tx.execute(
-                    "INSERT INTO message_attachments
-                     (message_id, provider_attachment_id, attachment_type, file_name, mime_type, size_bytes, local_path, thumbnail_url, metadata_json, created_at)
-                     VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8)",
-                    params![message_id, rec.0, rec.2, rec.1, rec.3, rec.4, rec.5, now],
-                ).map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-
-                tx.execute(
-                    "UPDATE conversation_staged_attachments
-                     SET status = 'claimed', claimed_at = ?1
-                     WHERE staged_attachment_id = ?2",
-                    params![now, staged_attachment_id],
-                )
-                .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-            } else if let ConversationSendPartContent::Sticker {
-                sticker_id,
-                cate_id,
-                sticker_type,
-                url,
-            } = &part.content
-            {
-                let meta = serde_json::json!({
-                    "stickerId": sticker_id,
-                    "cateId": cate_id,
-                    "type": sticker_type,
-                    "url": url,
-                })
-                .to_string();
-
-                tx.execute(
-                    "INSERT INTO message_attachments
-                     (message_id, provider_attachment_id, attachment_type, file_name, mime_type, size_bytes, local_path, remote_url, thumbnail_url, metadata_json, created_at)
-                     VALUES (?1, NULL, 'sticker', NULL, NULL, NULL, NULL, ?2, NULL, ?3, ?4)",
-                    params![message_id, url, meta, now],
-                ).map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-            }
-
-            let job_id = format!("outbox:{}:{:016x}", message_id, rand::random::<u64>());
-            tx.execute(
-                "INSERT INTO message_outbox_jobs
-                 (id, message_id, channel_account_id, status, attempt_count, next_attempt_at, last_error, created_at, updated_at, completed_at)
-                 VALUES (?1, ?2, ?3, 'pending', 0, ?4, NULL, ?4, ?4, NULL)",
-                params![job_id, message_id, channel_account_id, now],
-            ).map_err(|e| ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string()))?;
-        }
-
-        let mut messages = Vec::new();
-        let sql = format!(
-            "SELECT {MESSAGE_SELECT_COLUMNS}
-             FROM messages m
-             JOIN channel_conversations cc ON cc.id = m.conversation_id
-             JOIN channel_accounts ca ON ca.id = cc.channel_account_id
-             LEFT JOIN channel_identities ci ON ci.id = m.sender_identity_id
-             WHERE m.id = ?1"
-        );
-        for msg_id in created_message_ids {
-            let msg = tx
-                .query_row(&sql, [msg_id], map_conversation_message)
-                .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-
-            messages.push(msg);
-        }
-
-        crate::conversation::projection::hydrate_messages(&tx, &mut messages).map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
-
-        let channel_name: String = tx
-            .query_row(
-                "SELECT channel FROM channel_accounts WHERE id = ?1",
-                [channel_account_id],
-                |row| row.get(0),
-            )
-            .unwrap_or_else(|_| "zalo".to_string());
-        let channel = match channel_name.as_str() {
-            "whatsapp" => Channel::WhatsApp,
-            "messenger" => Channel::Messenger,
-            "email" => Channel::Email,
-            _ => Channel::Zalo,
-        };
-
-        let lead_id: Option<i64> = tx
-            .query_row(
-                "SELECT ci.lead_id FROM channel_identities ci
-                 JOIN conversation_participants cp ON cp.identity_id = ci.id
-                 WHERE cp.conversation_id = ?1 AND ci.lead_id IS NOT NULL LIMIT 1",
-                [request.conversation_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| {
-                ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-            })?;
-
-        let mut delta_events = Vec::new();
-        for msg in &messages {
-            let delta =
-                Self::record_message_delta_tx(&tx, msg.conversation_id, lead_id, channel, msg.id)
-                    .map_err(|e| {
-                    ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-                })?;
-            if let Some(d) = delta {
-                delta_events.push(d);
-            }
-        }
-
-        tx.commit().map_err(|e| {
-            ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
-        })?;
-
-        Ok(SendConversationBatchResult {
-            batch_id,
-            client_batch_id: request.client_batch_id.clone(),
-            messages,
-            delta_events,
-        })
-    }
-
-    pub fn forward_conversation_message(
-        &self,
-        request: &crate::conversation::types::ForwardConversationMessageRequest,
-    ) -> crate::conversation::error::ConversationResult<
-        crate::conversation::types::ForwardConversationMessageResult,
-    > {
-        let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
-        let now = utc_now();
-        let result =
-            crate::conversation::forwarding::enqueue_forward_operation(&tx, request, &now)?;
-        tx.commit()?;
-        Ok(result)
-    }
-
-    pub fn get_forward_operation(
-        &self,
-        client_operation_id: &str,
-    ) -> crate::conversation::error::ConversationResult<
-        crate::conversation::types::ForwardConversationMessageResult,
-    > {
-        let conn = open_db_connection(&self.db_path)?;
-        crate::conversation::forwarding::load_forward_operation(&conn, client_operation_id)
-    }
-
-    pub fn update_forward_target_status(
-        &self,
-        client_operation_id: &str,
-        target_conversation_id: i64,
-        status: crate::conversation::types::ForwardTargetStatus,
-        error_code: Option<&str>,
-        error_message: Option<&str>,
-        now: &str,
-    ) -> crate::conversation::error::ConversationResult<
-        crate::conversation::types::ForwardOperationStatus,
-    > {
-        let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
-        let res = crate::conversation::forwarding::update_forward_target_status(
-            &tx,
-            client_operation_id,
-            target_conversation_id,
-            status,
-            error_code,
-            error_message,
-            now,
-        )?;
-        tx.commit()?;
-        Ok(res)
-    }
-
-    pub fn retry_forward_target(
-        &self,
-        client_operation_id: &str,
-        target_conversation_id: i64,
-    ) -> crate::conversation::error::ConversationResult<
-        crate::conversation::types::ConversationForwardTargetResult,
-    > {
-        let mut conn = open_db_connection(&self.db_path)?;
-        let tx = conn.transaction()?;
-        let now = utc_now();
-        let res = crate::conversation::forwarding::retry_forward_target(
-            &tx,
-            client_operation_id,
-            target_conversation_id,
-            &now,
-        )?;
-        tx.commit()?;
-        Ok(res)
     }
 
     pub fn get_source_provider_message_id(&self, source_message_id: i64) -> Result<Option<String>> {
@@ -4696,7 +4087,7 @@ impl ConversationRepository {
                 ),
             )));
         }
-        let normalized_phone = crate::commands::normalize_phone_digits(phone_clean);
+        let normalized_phone = normalize_phone_digits(phone_clean);
 
         let channel_name: String = tx
             .query_row(
@@ -4769,9 +4160,7 @@ impl ConversationRepository {
                                 Ok(p) => p,
                                 Err(_) => break,
                             };
-                            if crate::commands::normalize_phone_digits(&raw_phone)
-                                == normalized_phone
-                            {
+                            if normalize_phone_digits(&raw_phone) == normalized_phone {
                                 found_id = Some(id);
                                 break;
                             }
@@ -4937,7 +4326,7 @@ impl ConversationRepository {
 
         let mut conn = open_db_connection(&self.db_path)?;
         let tx = conn.transaction()?;
-        let normalized_phone = crate::commands::normalize_phone_digits(phone);
+        let normalized_phone = normalize_phone_digits(phone);
 
         let source_conversation_id: i64 = tx.query_row(
             "SELECT cc.id
@@ -4993,7 +4382,7 @@ impl ConversationRepository {
             while let Some(row) = rows.next()? {
                 let candidate_id: i64 = row.get(0)?;
                 let candidate_phone: String = row.get(1)?;
-                if crate::commands::normalize_phone_digits(&candidate_phone) == normalized_phone {
+                if normalize_phone_digits(&candidate_phone) == normalized_phone {
                     lead_id = Some(candidate_id);
                     break;
                 }
@@ -5185,6 +4574,7 @@ impl ConversationRepository {
                      OR (oj.status = 'retry_wait' AND (oj.next_attempt_at IS NULL OR oj.next_attempt_at <= ?2))
                    )
                  ORDER BY COALESCE((SELECT created_at FROM message_send_batches WHERE id = m.send_batch_id), m.ingested_at) ASC,
+                          COALESCE((SELECT rowid FROM message_send_batches WHERE id = m.send_batch_id), 0) ASC,
                           COALESCE(m.batch_index, 0) ASC,
                           oj.created_at ASC,
                           m.id ASC
@@ -5275,11 +4665,7 @@ impl ConversationRepository {
             )
             .optional()?;
 
-        let quote: Option<crate::conversation::zalo::client::ProviderQuoteContext> = if let Some(
-            reply_id,
-        ) =
-            reply_to_id
-        {
+        let quote: Option<ProviderQuoteContext> = if let Some(reply_id) = reply_to_id {
             tx.query_row(
                 "SELECT m.provider_message_id, m.provider_client_message_id, ci.external_id, m.text_content, m.content_type, m.provider_timestamp
                  FROM messages m
@@ -5305,7 +4691,7 @@ impl ConversationRepository {
                             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
                             .map(|dt| dt.timestamp_millis() as u64)
                             .unwrap_or(0);
-                        Ok(Some(crate::conversation::zalo::client::ProviderQuoteContext {
+                        Ok(Some(ProviderQuoteContext {
                             provider_message_id,
                             provider_client_message_id,
                             sender_external_id,
@@ -5488,35 +4874,6 @@ impl ConversationRepository {
 
         let error_msg = "Delivery state unknown after application restart; manual retry required.";
 
-        let mut stmt = tx.prepare(
-            "SELECT DISTINCT client_operation_id
-             FROM message_forward_targets
-             WHERE status IN ('sending', 'running')
-                OR send_batch_id IN (
-                    SELECT m.send_batch_id
-                    FROM messages m
-                    JOIN message_outbox_jobs j ON j.message_id = m.id
-                    WHERE j.status = 'running' AND m.send_batch_id IS NOT NULL
-                )",
-        )?;
-        let affected_ops: Vec<String> = stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-
-        tx.execute(
-            "UPDATE message_forward_targets
-             SET status = 'delivery_unknown', error_code = 'delivery_unknown', error_message = ?1, updated_at = ?2
-             WHERE status IN ('sending', 'running')
-                OR send_batch_id IN (
-                    SELECT m.send_batch_id
-                    FROM messages m
-                    JOIN message_outbox_jobs j ON j.message_id = m.id
-                    WHERE j.status = 'running' AND m.send_batch_id IS NOT NULL
-                )",
-            params![error_msg, now],
-        )?;
-
         tx.execute(
             "UPDATE messages
              SET status = 'failed', error_code = 'delivery_unknown', error_message = ?1
@@ -5530,12 +4887,6 @@ impl ConversationRepository {
              WHERE status = 'running'",
             params![error_msg, now],
         )?;
-
-        for op_id in affected_ops {
-            let _ = crate::conversation::forwarding::recalculate_forward_operation_status(
-                &tx, &op_id, now,
-            );
-        }
 
         tx.commit()?;
         Ok(count as u64)
@@ -5584,7 +4935,7 @@ impl ConversationRepository {
     pub fn mark_identities_profile_synced(
         &self,
         requested_ids: &[i64],
-        profiles: &[crate::conversation::zalo::client::NormalizedProfile],
+        profiles: &[NormalizedProfile],
     ) -> Result<usize> {
         if requested_ids.is_empty() {
             return Ok(0);
@@ -5679,7 +5030,7 @@ impl ConversationRepository {
     pub fn get_message_mentions_for_provider(
         &self,
         message_id: i64,
-    ) -> Result<Vec<crate::conversation::zalo::client::ProviderMention>, ConversationError> {
+    ) -> Result<Vec<ProviderMention>, ConversationError> {
         let conn = open_db_connection(&self.db_path).map_err(|e| {
             ConversationError::new(ConversationErrorCode::ProviderFailure, e.to_string())
         })?;
@@ -5709,7 +5060,7 @@ impl ConversationRepository {
 
                 let final_external_id = if is_all { None } else { target_external_id };
 
-                Ok(crate::conversation::zalo::client::ProviderMention {
+                Ok(ProviderMention {
                     pos: pos as usize,
                     len: len as usize,
                     target_external_id: final_external_id,
@@ -5897,8 +5248,8 @@ impl ConversationRepository {
                 rusqlite::params![message_id],
                 |row| {
                     Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
+                        read_opt_text_lossy(row, 0)?.0,
+                        read_opt_text_lossy(row, 1)?.0,
                     ))
                 },
             )
@@ -5946,8 +5297,8 @@ impl ConversationRepository {
                 message_id: row.get(2)?,
                 pinned_by: row.get(3)?,
                 pinned_at: row.get(4)?,
-                message_text: row.get(5)?,
-                sender_name: row.get(6)?,
+                message_text: read_opt_text_lossy(row, 5)?.0,
+                sender_name: read_opt_text_lossy(row, 6)?.0,
             })
         })?;
 
@@ -7063,7 +6414,46 @@ fn apply_implicit_conversation_read_tx(
     Ok(())
 }
 
+/// Reads a text column that may contain invalid UTF-8 bytes (such as CESU-8 lone surrogates
+/// `ED A0 BD`) or a raw SQLite `BLOB` (`X'...'`).
+///
+/// Valid UTF-8 text is returned unchanged with `corrupted = false`. Invalid UTF-8 bytes or BLOB
+/// values are decoded lossily with U+FFFD replacement characters and `corrupted = true`, so one
+/// malformed message never prevents loading the inbox or opening the thread.
+pub(crate) fn read_opt_text_lossy(
+    row: &rusqlite::Row<'_>,
+    idx: usize,
+) -> Result<(Option<String>, bool)> {
+    match row.get_ref(idx)? {
+        rusqlite::types::ValueRef::Null => Ok((None, false)),
+        rusqlite::types::ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => Ok((Some(text.to_owned()), false)),
+            Err(_) => Ok((Some(String::from_utf8_lossy(bytes).into_owned()), true)),
+        },
+        rusqlite::types::ValueRef::Blob(bytes) => {
+            Ok((Some(String::from_utf8_lossy(bytes).into_owned()), true))
+        }
+        rusqlite::types::ValueRef::Integer(n) => Ok((Some(n.to_string()), false)),
+        rusqlite::types::ValueRef::Real(f) => Ok((Some(f.to_string()), false)),
+    }
+}
+
+/// Returns true when a rusqlite error comes from malformed row data rather than a database engine
+/// failure (lock, busy, I/O, missing table).
+fn is_row_data_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..)
+    )
+}
+
 fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> {
+    let id: i64 = row.get(0)?;
+    let conversation_id: i64 = row.get(1)?;
+    let channel_account_id: i64 = row.get(2)?;
+
     let raw_channel: String = row.get(3)?;
     let channel = Channel::from_str(&raw_channel).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -7082,7 +6472,16 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         )
     })?;
 
-    let raw_content_json: String = row.get(11)?;
+    let mut had_invalid_utf8 = false;
+    let mut take_opt_text = |idx: usize| -> Result<Option<String>> {
+        let (value, corrupted) = read_opt_text_lossy(row, idx)?;
+        if corrupted {
+            had_invalid_utf8 = true;
+        }
+        Ok(value)
+    };
+
+    let raw_content_json = take_opt_text(11)?.unwrap_or_else(|| "{}".to_string());
     let content: serde_json::Value =
         serde_json::from_str(&raw_content_json).unwrap_or_else(|_| serde_json::json!({}));
 
@@ -7096,8 +6495,8 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
     })?;
 
     let reply_to_message_id: Option<i64> = row.get(16)?;
-    let reply_target = reply_to_message_id.map(|id| ConversationReplyTarget {
-        message_id: Some(id),
+    let reply_target = reply_to_message_id.map(|reply_id| ConversationReplyTarget {
+        message_id: Some(reply_id),
         sender_display_name: None,
         content_type: "text".into(),
         text_content: None,
@@ -7105,8 +6504,8 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         occurred_at: None,
     });
 
-    let account_display_name: Option<String> = row.get(4)?;
-    let sender_display_name_raw: Option<String> = row.get(6)?;
+    let account_display_name = take_opt_text(4)?;
+    let sender_display_name_raw = take_opt_text(6)?;
     let sender_display_name = match (
         &direction,
         sender_display_name_raw.as_deref(),
@@ -7120,13 +6519,47 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         (_, s, _) => s.map(str::to_string),
     };
 
-    let sender_external_id: Option<String> = row.get(19).ok();
-    let sender_avatar_url: Option<String> = row.get(20).ok();
+    let provider_message_id = take_opt_text(8)?;
+    let content_type = take_opt_text(9)?.unwrap_or_else(|| "text".to_string());
+    let text_content = take_opt_text(10)?;
+    let removed_at = take_opt_text(14)?;
+    let mut error_message = take_opt_text(15)?;
+    let provider_client_message_id = take_opt_text(17)?;
+
+    let sender_external_id = match read_opt_text_lossy(row, 19) {
+        Ok((value, corrupted)) => {
+            if corrupted {
+                had_invalid_utf8 = true;
+            }
+            value
+        }
+        Err(_) => None,
+    };
+    let sender_avatar_url = match read_opt_text_lossy(row, 20) {
+        Ok((value, corrupted)) => {
+            if corrupted {
+                had_invalid_utf8 = true;
+            }
+            value
+        }
+        Err(_) => None,
+    };
+
+    if had_invalid_utf8 {
+        tracing::warn!(
+            message_id = id,
+            conversation_id,
+            "Stored conversation message contains invalid UTF-8 bytes; decoded lossily"
+        );
+        if error_message.is_none() {
+            error_message = Some("invalid_utf8".to_string());
+        }
+    }
 
     Ok(ConversationMessage {
-        id: row.get(0)?,
-        conversation_id: row.get(1)?,
-        channel_account_id: row.get(2)?,
+        id,
+        conversation_id,
+        channel_account_id,
         channel,
         account_display_name,
         sender_identity_id: row.get(5)?,
@@ -7134,15 +6567,15 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
         sender_display_name,
         sender_avatar_url,
         direction,
-        provider_message_id: row.get(8)?,
-        provider_client_message_id: row.get(17)?,
-        content_type: row.get(9)?,
-        text_content: row.get(10)?,
+        provider_message_id,
+        provider_client_message_id,
+        content_type,
+        text_content,
         content,
         occurred_at: row.get(12)?,
         status,
-        removed_at: row.get(14)?,
-        error_message: row.get(15)?,
+        removed_at,
+        error_message,
         reply_to_message_id,
         attachments: Vec::new(),
         reply_target,
@@ -7154,26 +6587,218 @@ fn map_conversation_message(row: &rusqlite::Row) -> Result<ConversationMessage> 
     })
 }
 
-fn page_from_descending_rows(
-    mut rows: Vec<ConversationMessage>,
+fn collect_timeline_page(
+    statement: &mut rusqlite::Statement<'_>,
+    values: &[rusqlite::types::Value],
     limit: u32,
     snapshot_sequence: u64,
-) -> TimelinePage {
+) -> Result<TimelinePage> {
     let limit_usize = limit.clamp(1, 100) as usize;
-    let next_cursor = if rows.len() == limit_usize {
-        rows.last().map(|msg| TimelineCursor {
-            occurred_at: msg.occurred_at.clone(),
-            message_id: msg.id,
-        })
+    let mut rows = statement.query(rusqlite::params_from_iter(values.iter()))?;
+    let mut items = Vec::new();
+    let mut raw_count: usize = 0;
+    let mut last_cursor: Option<TimelineCursor> = None;
+
+    while let Some(row) = rows.next()? {
+        raw_count += 1;
+        match map_conversation_message(row) {
+            Ok(message) => {
+                last_cursor = Some(TimelineCursor {
+                    occurred_at: message.occurred_at.clone(),
+                    message_id: message.id,
+                });
+                items.push(message);
+            }
+            Err(err) if is_row_data_error(&err) => {
+                let row_id = row.get::<_, i64>(0).ok();
+                let occurred_at = read_opt_text_lossy(row, 12).ok().and_then(|(v, _)| v);
+                if let (Some(message_id), Some(occurred_at)) = (row_id, occurred_at) {
+                    last_cursor = Some(TimelineCursor {
+                        occurred_at,
+                        message_id,
+                    });
+                }
+                tracing::warn!(
+                    message_id = ?row_id,
+                    error = %err,
+                    "Skipping unreadable conversation message row"
+                );
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    let next_cursor = if raw_count == limit_usize {
+        last_cursor
     } else {
         None
     };
 
-    rows.reverse();
+    items.reverse();
 
-    TimelinePage {
-        items: rows,
+    Ok(TimelinePage {
+        items,
         next_cursor,
         snapshot_sequence,
+    })
+}
+
+fn normalize_phone_digits(phone: &str) -> String {
+    let phone_part = match phone.find(|c: char| {
+        !c.is_ascii_digit()
+            && c != ' '
+            && c != '+'
+            && c != '-'
+            && c != '('
+            && c != ')'
+            && c != '.'
+            && c != ','
+            && c != '['
+            && c != ']'
+    }) {
+        Some(idx) => &phone[..idx],
+        None => phone,
+    };
+
+    let digits: String = phone_part.chars().filter(|c| c.is_ascii_digit()).collect();
+    if let Some(rest) = digits.strip_prefix("0084") {
+        format!("0{rest}")
+    } else if let Some(rest) = digits.strip_prefix("84") {
+        format!("0{rest}")
+    } else {
+        digits
     }
+}
+
+fn canonical_reaction_code(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "❤️" | "❤" | "/-heart" | "/:heart" | "heart" => Some("heart"),
+        "👍" | "/-strong" | "/:strong" | "/-like" | "/:like" | "like" => Some("like"),
+        "😆" | "😄" | ":>" | "/-haha" | "/:haha" | "haha" => Some("haha"),
+        "😮" | ":o" | "/-wow" | "/:wow" | "wow" => Some("wow"),
+        ":-(" | ":-[" | "/-sad" | "/:sad" => Some("cry"),
+        "😭" | "😢" | ":-((" | ":((" | "--b" | "/-cry" | "/:cry" | "cry" | "sad" => Some("cry"),
+        "😡" | ":-h" | "/-angry" | "/:angry" | "angry" => Some("angry"),
+        _ => None,
+    }
+}
+
+fn mark_reaction_removed(
+    tx: &rusqlite::Transaction<'_>,
+    message_id: i64,
+    actor_external_id: &str,
+    reaction_code: Option<&str>,
+    _occurred_at: &str,
+) -> Result<usize> {
+    let target = reaction_code
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("unknown"))
+        .map(|value| canonical_reaction_code(value).unwrap_or(value).to_string());
+
+    let rows = {
+        let mut stmt = tx.prepare(
+            "SELECT rowid, reaction FROM message_reactions
+             WHERE message_id = ?1 AND actor_external_id = ?2 AND removed_at IS NULL",
+        )?;
+        let mapped_rows = stmt.query_map(params![message_id, actor_external_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        mapped_rows.collect::<Result<Vec<_>>>()?
+    };
+
+    let mut updated = 0;
+    for (row_id, stored_reaction) in rows {
+        let stored_code = canonical_reaction_code(&stored_reaction).unwrap_or(&stored_reaction);
+        if target
+            .as_deref()
+            .is_none_or(|target_code| stored_code.eq_ignore_ascii_case(target_code))
+        {
+            updated += tx.execute(
+                "DELETE FROM message_reactions WHERE rowid = ?1",
+                params![row_id],
+            )?;
+        }
+    }
+
+    Ok(updated)
+}
+
+fn hydrate_message_attachments(
+    conn: &Connection,
+    messages: &mut [ConversationMessage],
+) -> Result<()> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+
+    let message_ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
+    let placeholders = message_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let mut attachments_map: std::collections::HashMap<i64, Vec<ConversationAttachment>> =
+        std::collections::HashMap::new();
+    let query = format!(
+        "SELECT message_id, id, attachment_type, mime_type, file_name, size_bytes,
+                local_path, remote_url, thumbnail_url, metadata_json
+         FROM message_attachments
+         WHERE message_id IN ({placeholders})
+         ORDER BY id ASC"
+    );
+    let mut stmt = conn.prepare(&query)?;
+    let params_ref: Vec<&dyn rusqlite::ToSql> = message_ids
+        .iter()
+        .map(|id| id as &dyn rusqlite::ToSql)
+        .collect();
+    let mut rows = stmt.query(params_ref.as_slice())?;
+    while let Some(row) = rows.next()? {
+        let msg_id: i64 = row.get(0)?;
+        let metadata_str: Option<String> = row.get(9)?;
+        let metadata: Option<serde_json::Value> = metadata_str
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+        let width = metadata
+            .as_ref()
+            .and_then(|m| m.get("width"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32);
+        let height = metadata
+            .as_ref()
+            .and_then(|m| m.get("height"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32);
+        let duration_seconds = metadata
+            .as_ref()
+            .and_then(|m| m.get("duration_seconds"))
+            .and_then(|v| v.as_f64());
+
+        let media_type: String = row.get(2)?;
+        let raw_mime: Option<String> = row.get(3)?;
+        let mime_type = resolve_attachment_mime_type(&media_type, raw_mime.as_deref());
+
+        let att = ConversationAttachment {
+            id: row.get(1)?,
+            media_type,
+            mime_type,
+            file_name: row.get(4)?,
+            size_bytes: row.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+            local_path: row.get(6)?,
+            remote_url: row.get(7)?,
+            thumbnail_url: row.get(8)?,
+            width,
+            height,
+            duration_seconds,
+        };
+        attachments_map.entry(msg_id).or_default().push(att);
+    }
+
+    for msg in messages.iter_mut() {
+        if let Some(atts) = attachments_map.remove(&msg.id) {
+            msg.attachments = atts;
+        }
+    }
+
+    Ok(())
 }

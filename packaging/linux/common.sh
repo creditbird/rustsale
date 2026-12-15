@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Shared by the package scripts: finds the runner in an `nsh package --target linux` output directory and
-# stages the install tree (/opt/rustsale, /usr/bin/rustsale, .desktop, icon).
+# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, .desktop, icon).
 # shellcheck shell=bash
 set -euo pipefail
 
-PKG_NAME=rustsale
-# The GTK4 / WebKitGTK 6.0 floor the runner links against (docs/v3/perf.md section 4b).
+# v4 installs next to v3 (package `rustsale`, /opt/rustsale, `rustsale`, com.rustsale.crm.v3.desktop), never over it (issue #248).
+# APP_ID is the app id of app/nsh.json: the desktop file's StartupWMClass must equal it.
+PKG_NAME=rustsale-v4
+INSTALL_DIR=/opt/rustsale-v4
+BIN_NAME=rustsale-v4
+APP_ID=com.rustsale.crm.v4
+ICON_NAME=rustsale-v4
+# The GTK4 floor the v4 runner links against.
 GTK_MIN=4.14
 
 here() { cd "$(dirname "${BASH_SOURCE[0]}")" && pwd; }
@@ -15,6 +21,18 @@ REPO="$(cd "$HERE/../.." && pwd)"
 # The app version, from app/nsh.json (single source of truth).
 app_version() {
   sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO/app/nsh.json" | head -n1
+}
+
+# The Linux package revision, from packaging/linux/PKGBUILD (single source of truth for Arch pkgrel and Debian revision).
+pkg_release() {
+  local rel
+  rel="${PKG_RELEASE:-$(sed -n 's/^pkgrel=\([0-9][0-9]*\).*/\1/p' "$HERE/PKGBUILD" | head -n1)}"
+  printf '%s\n' "${rel:-1}"
+}
+
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-9) shared by .deb and Arch packages.
+deb_version() {
+  printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
 
 # The runner binary inside the nsh output directory: the one ELF file named like the app.
@@ -42,19 +60,65 @@ assert_sidecar() {
   fi
 }
 
-# Copies the nsh output into $2/opt/rustsale and adds the launcher, desktop file and icon.
+# Copies the nsh output into $2$INSTALL_DIR and adds the launcher, desktop file and icon.
 stage_tree() {
   local src="$1" root="$2" runner
   runner="$(find_runner "$src")"
   assert_sidecar "$src"
-  install -d "$root/opt/rustsale" "$root/usr/bin" "$root/usr/share/applications" \
+  install -d "$root$INSTALL_DIR" "$root/usr/bin" "$root/usr/share/applications" \
     "$root/usr/share/icons/hicolor/512x512/apps"
-  cp -a "$src"/. "$root/opt/rustsale/"
+  cp -a "$src"/. "$root$INSTALL_DIR/"
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
-  find "$root/opt/rustsale" -maxdepth 1 -name '*.desktop' -delete
-  ln -s "/opt/rustsale/$(basename "$runner")" "$root/usr/bin/rustsale"
-  install -m 0644 "$HERE/rustsale.desktop" "$root/usr/share/applications/com.rustsale.crm.v3.desktop"
-  install -m 0644 "$HERE/rustsale.png" "$root/usr/share/icons/hicolor/512x512/apps/rustsale.png"
+  find "$root$INSTALL_DIR" -maxdepth 1 -name '*.desktop' -delete
+  ln -s "$INSTALL_DIR/$(basename "$runner")" "$root/usr/bin/$BIN_NAME"
+  # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
+  if [[ -f "$src/rustsale-rul-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
+    ln -s "$INSTALL_DIR/rustsale-rul-worker" "$root/usr/bin/rustsale-rul-worker"
+  fi
+  # RS-V4 #182: the engine sidecar sits next to the runner and is started by this absolute path only (no /usr/bin link).
+  if [[ -f "$src/rustsale-engine" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-engine"
+  fi
+  # RS-V4 #348 (Phase 3): pure-Rul CLI, daemon, and MCP binaries sit next to the GUI runner in /opt/rustsale-v4/
+  # without colliding with /opt/rustsale-v4/RustSale or /usr/bin/rustsale-v4 (find_runner()).
+  if [[ -f "$src/rustsale-cli" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-cli"
+    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale"
+    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale-cli"
+  fi
+  if [[ -f "$src/rustsale-daemon" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-daemon"
+    ln -s "$INSTALL_DIR/rustsale-daemon" "$root/usr/bin/rustsale-daemon"
+  fi
+  if [[ -f "$src/rustsale-mcp" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-mcp"
+    ln -s "$INSTALL_DIR/rustsale-mcp" "$root/usr/bin/rustsale-mcp"
+  fi
+  # RS-V4 #356: pure-Rul Facebook Comment Automation poller (0 GTK4/X11, invoked by desktop Shell and headless container).
+  if [[ -f "$src/rustsale-fb-poller" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-fb-poller"
+    ln -s "$INSTALL_DIR/rustsale-fb-poller" "$root/usr/bin/rustsale-fb-poller"
+  fi
+  # RS-V4 #355: pure-Rul Unified Multi-Step Campaign Scheduler (0 GTK4/X11, invoked by desktop Shell and CLI/headless).
+  if [[ -f "$src/rustsale-campaign-scheduler" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-campaign-scheduler"
+    ln -s "$INSTALL_DIR/rustsale-campaign-scheduler" "$root/usr/bin/rustsale-campaign-scheduler"
+  fi
+  # RS-V4 #370 (Epic #366): pure-Rul Zalo worker (0 GTK4/X11, invoked by desktop Shell and rustsale-daemon).
+  if [[ -f "$src/rustsale-zalo-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-zalo-worker"
+    ln -s "$INSTALL_DIR/rustsale-zalo-worker" "$root/usr/bin/rustsale-zalo-worker"
+  fi
+  # RS-V4 #380 (Epic #131): pure-Rul license, util, scraper, and media workers (0 GTK4/X11).
+  for wbin in rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker; do
+    if [[ -f "$src/$wbin" ]]; then
+      chmod 0755 "$root$INSTALL_DIR/$wbin"
+      ln -s "$INSTALL_DIR/$wbin" "$root/usr/bin/$wbin"
+    fi
+  done
+  install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
+  install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
 }
 
@@ -84,34 +148,46 @@ warn_needed() {
 # The Depends line dpkg-shlibdeps works out for the runner, from the shlibs data of the distro it is built on.
 # Fails when it finds nothing: an empty Depends would let apt install a package that cannot start.
 shlibs_depends() {
-  local runner="$1" work="$2" out
+  local runner="$1" work="$2" out extra=() f
+  shift 2
+  # Further executables shipped in the package (Rul worker/daemon/mcp/cli link libsqlite3 dynamically); their libs join Depends.
+  for f in "$@"; do
+    if [[ -f "$f" && -x "$f" ]]; then extra+=("-e$f"); fi
+  done
   mkdir -p "$work/shlibdeps/debian"
   printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$PKG_NAME" "$PKG_NAME" > "$work/shlibdeps/debian/control"
-  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+  out="$(cd "$work/shlibdeps" && dpkg-shlibdeps -O -e"$runner" "${extra[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
   [[ -n "$out" ]] || { echo "dpkg-shlibdeps found no dependencies for $runner" >&2; return 1; }
   printf '%s\n' "$out"
 }
 
 # ---- Supabase build settings (issue #88): a release package must be able to log in. ----
-# The value of VITE_SUPABASE_* the way native/build_env.rs resolves it: the environment wins, then the repo-root
-# .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed, never sourced. Values are
-# only ever compared, never printed.
+# The value of VITE_SUPABASE_* in the same order as scripts/v4/build-config/build-config.ts: the environment wins,
+# then app/.env, then repo-root .env (KEY=value, optional `export `, optional quotes, # comments). The file is parsed,
+# never sourced. Values are only ever compared, never printed.
 supabase_value() {
   local key="$1" v="${!1:-}" f files=()
-  # Same rule as native/build_env.rs: the environment wins when it holds a real value; otherwise the first
-  # `KEY=` line of native/.env then the repo-root .env (build.rs reads them in that order) is used, if real.
   if ! supabase_is_real "$v"; then
-    for f in "$REPO/native/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
+    for f in "$REPO/app/.env" "$REPO/.env"; do [[ -f "$f" ]] && files+=("$f"); done
     v=""
     if (( ${#files[@]} )); then
       v="$(awk -v k="$key" '
+        { sub(/\r$/, "") }
         /^[[:space:]]*#/ { next }
         { sub(/^[[:space:]]*export[[:space:]]+/, "") }
         { i = index($0, "="); if (i == 0) next
           name = substr($0, 1, i - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
           if (name != k) next
           val = substr($0, i + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-          if (val ~ /^".*"$/ || val ~ /^\047.*\047$/) val = substr(val, 2, length(val) - 2)
+          if (val ~ /^"[^"]*"([[:space:]]*(#.*)?)?$/) {
+            sub(/^"/, "", val); sub(/"([[:space:]]*(#.*)?)?$/, "", val)
+          } else if (val ~ /^\047[^\047]*\047([[:space:]]*(#.*)?)?$/) {
+            sub(/^\047/, "", val); sub(/\047([[:space:]]*(#.*)?)?$/, "", val)
+          } else if (val ~ /^#/) {
+            val = ""
+          } else {
+            sub(/[[:space:]]+#.*$/, "", val)
+          }
           print val; exit }' "${files[@]}")"
     fi
     supabase_is_real "$v" || v=""
@@ -148,20 +224,94 @@ assert_supabase_settings() {
   echo "supabase settings: url and anon key present (values not shown)" >&2
 }
 
-# Fails when the runner does not carry the exact URL and anon key that the build was given: proves they were baked
+# Fails when the target binary does not carry the exact URL and anon key that the build was given: proves they were baked
 # in at build time. The patterns go through a file descriptor, so they appear in no command line or log.
 assert_supabase_baked() {
-  local runner="$1" key v
+  local target="$1" key v
   if dev_build; then
-    echo "warning: RUSTSALE_DEV_BUILD=1: not checking the Supabase settings in $runner" >&2
+    echo "warning: RUSTSALE_DEV_BUILD=1: not checking the Supabase settings in $target" >&2
     return 0
   fi
   for key in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
     v="$(supabase_value "$key")"
-    if [[ -z "$v" ]] || ! grep -aqF -f <(printf '%s\n' "$v") "$runner"; then
-      echo "refusing to package: $runner does not contain the build's $key (issue #88)" >&2
+    if [[ -z "$v" ]] || ! grep -aqF -f <(printf '%s\n' "$v") "$target"; then
+      echo "refusing to package: $target does not contain the build's $key (issue #88)" >&2
       return 1
     fi
   done
-  echo "supabase settings: baked into $(basename "$runner") (url + anon key found, values not shown)" >&2
+  echo "supabase settings: baked into $(basename "$target") (url + anon key found, values not shown)" >&2
+}
+
+# Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
+# - VITE_SUPABASE_* for assert_supabase_baked inside build-deb.sh/build-tarball.sh/build-rpm.sh;
+# - RUSTSALE_SUPABASE_* for rustsale-engine's compile-time option_env! (post-#318/#230 license ownership).
+# Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
+export_supabase_env() {
+  local url key
+  url="$(supabase_value VITE_SUPABASE_URL)"
+  key="$(supabase_value VITE_SUPABASE_ANON_KEY)"
+  if [[ -n "$url" && -n "$key" ]]; then
+    export VITE_SUPABASE_URL="$url"
+    export VITE_SUPABASE_ANON_KEY="$key"
+    export RUSTSALE_SUPABASE_URL="$url"
+    export RUSTSALE_SUPABASE_ANON_KEY="$key"
+  else
+    unset VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY RUSTSALE_SUPABASE_URL RUSTSALE_SUPABASE_ANON_KEY
+  fi
+}
+
+# RS-V4 W0-cfg (#169): writes app/stores/buildConfig.generated.ts, which the TSX imports statically. This is the key guard of the
+# new build path (an sb_secret_ key or a non-anon JWT stops the build; a release without usable settings stops unless
+# RUSTSALE_DEV_BUILD=1) and it deletes a stale module on failure, so `nsh package` must never run without it having passed.
+# Usage: generate_build_config [--out <file>]
+generate_build_config() {
+  command -v bun >/dev/null 2>&1 || { echo "bun is needed to generate the build-time config (scripts/v4/build-config)" >&2; return 1; }
+  bun "$REPO/scripts/v4/build-config/build-config.ts" --release --root "$REPO" "$@"
+}
+
+# RS-V4 #348 (Phase 3): stages rustsale-daemon, rustsale-mcp, and rustsale-cli into $1.
+# For each binary:
+#   1. If RUSTSALE_{DAEMON,MCP,CLI} env var is set, validates it is executable and installs it.
+#   2. Otherwise, if scripts/v4/build-rul-{daemon,mcp,cli}.sh exists and `rul` is available, compiles it
+#      outside the repo with RUL_TARGET=${RUL_TARGET:-x86_64} and installs it.
+#   3. Otherwise skips cleanly (keeps packaging green before all Phase 3 scripts land on v4/main).
+stage_p3_rul_binaries() {
+  local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var script_rel bin_name prebuilt script tmp_out built src_bin
+  mkdir -p "$dest"
+  for spec in \
+    "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+    "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+    "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
+    "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
+    "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+    "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+    "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+    "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+    IFS=':' read -r env_var script_rel bin_name <<< "$spec"
+    prebuilt="${!env_var:-}"
+    if [[ -n "$prebuilt" ]]; then
+      [[ -f "$prebuilt" && -x "$prebuilt" ]] || { echo "$env_var=$prebuilt is not an executable file" >&2; return 1; }
+      install -m 0755 "$prebuilt" "$dest/$bin_name"
+      continue
+    fi
+    script="$REPO/$script_rel"
+    if [[ -x "$script" ]]; then
+      command -v "$rul_bin" >/dev/null 2>&1 || { echo "rul not found (needed to run $script_rel; set RUL_BIN or $env_var)" >&2; return 1; }
+      tmp_out="$(mktemp -d)"
+      built="$(RUL_BIN="$rul_bin" RUL_TARGET="${RUL_TARGET:-x86_64}" "$script" "$tmp_out" | tail -n 1)"
+      if [[ -n "$built" && -f "$built" && -x "$built" ]]; then
+        src_bin="$built"
+      elif [[ -f "$tmp_out/$bin_name" && -x "$tmp_out/$bin_name" ]]; then
+        src_bin="$tmp_out/$bin_name"
+      else
+        rm -rf "$tmp_out"
+        echo "error: $script_rel did not produce executable $bin_name in $tmp_out" >&2
+        return 1
+      fi
+      install -m 0755 "$src_bin" "$dest/$bin_name"
+      rm -rf "$tmp_out"
+    fi
+  done
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screenshot rig (nsh 0.8.1, GPUI): all 15 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
+# Screenshot rig (nsh 0.8.1, GPUI): all 14 screens, 3 dialogs and the N2 focus rings, Daylight/Midnight at
 # 1280x800 and 960x600, demo data only.
 #   cd app && heavy-job <bot> "<ticket>" -- timeout 2400 shots/run.sh /path/to/out
 # Narrow it with SCHEMES ("light dark"), SIZES ("1280x800 960x600") and ONLY (comma list of screen ids, e.g. "dashboard,leads":
@@ -7,7 +7,7 @@
 # How it works:
 #   * shotsRunner.ts opens ShotsApp with `open(entry, { width, height, colorScheme })`, which is what sets the GPUI
 #     window's viewport (`setViewport` and resizing the X11 window do not), then takes the shots with `app.screenshot`.
-#   * `nsh test --target gpui` runs the test file outside the GPUI host (no `rustsale/native` or host `process.env`),
+#   * `nsh test --target gpui` runs the test file outside the GPUI host (no native module or host `process.env`),
 #     so run.sh writes a temporary `shots/_run.test.tsx` that enables the suite with `${ONLY:-}` and removes it on exit.
 #   * With `xvfb-run` on PATH the whole run is re-executed on its own virtual display (`xvfb-run -a`, 1920x1080), so the GPUI
 #     window never touches the desktop; without it the run uses the current DISPLAY.
@@ -26,6 +26,8 @@ schemes="${SCHEMES:-light dark}"
 : "${DISPLAY:?run.sh needs a display: install xvfb-run or set DISPLAY}"
 : "${TMPDIR:=/tmp}"
 export TMPDIR RUSTSALE_DEMO=1 RS_SHOTS=1 RS_SHOTS_ONLY="${ONLY:-}"
+# license.ts imports the generated build config statically (W0-cfg #169); a dev-profile run writes a null config without Supabase settings.
+bun "$(dirname "$self")/../../scripts/v4/build-config/build-config.ts" || exit 1
 ln -sfn "$out" shots/out # the test file writes to shots/out
 run_test="shots/_run.test.tsx"
 trap 'rm -f shots/out "$run_test"' EXIT
@@ -57,7 +59,7 @@ wanted = list(dict.fromkeys(x for x in only_raw.split(",") if x))
 
 nav_ids = [
     "dashboard", "scraper", "leads", "categories", "conversation", "campaign_center", "template_center",
-    "ai_approval", "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
+    "facebook_hub", "outreach", "whatsapp_outreach", "email_outreach", "pipeline", "contacts", "settings",
 ]
 dialogs = ["dialog-new-chat", "dialog-license", "dialog-lead-import"]
 focus_screens = ["leads", "contacts", "conversation", "scraper"]

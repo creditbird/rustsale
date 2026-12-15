@@ -1,24 +1,23 @@
 // Headless: the 5 lead filters the table sends to the core's paged query (status plus owner, value
 // range, Zalo state and outreach state). The core's own filtering is pinned by its Rust tests.
-import { expect, open, test } from "nsh/test";
-import { Host, Leads } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l5b-filters-${Date.now()}`;
 
 type Query = Record<string, unknown>;
-type App = Awaited<ReturnType<typeof open>>;
+type App = Awaited<ReturnType<typeof openTestApp>>;
 
 async function openLeads() {
-  await Host.start(dir);
+  await startTestCore(dir);
   const calls: Query[] = [];
-  const app = await open("./App.tsx", {
-    modules: {
-      "rustsale/native": {
-        "Leads.owners": () => ["An", "Binh"],
-        "Leads.page": (query: unknown) => {
-          calls.push(query as Query);
-          return { items: [], total: 0, nextCursor: null };
-        },
+  const app = await openTestApp({
+    overrides: {
+      "Leads.owners": () => ["An", "Binh"],
+      "Leads.page": (query: unknown) => {
+        calls.push(query as Query);
+        return { items: [], total: 0, nextCursor: null };
       },
     },
   });
@@ -73,7 +72,7 @@ test("clearing the filters drops every one of them from the query", async () => 
 });
 
 test("the core itself applies the owner, value and Zalo filters", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const cheap = await Leads.add({ name: `Core re ${stamp}`, owner: `Chi ${stamp}`, value: 5_000_000 });
   const rich = await Leads.add({ name: `Core dat ${stamp}`, owner: `Chi ${stamp}`, value: 80_000_000 });

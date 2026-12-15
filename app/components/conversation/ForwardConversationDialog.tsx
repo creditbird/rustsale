@@ -1,6 +1,6 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork } from "rustsale/native";
+import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Checkbox, Input, Modal, ROW } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import {

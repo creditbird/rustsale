@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_01_deals_crud_and_errors",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::commands::create_deal_internal",
+    "rustsale_core::commands::get_deals_internal",
+    "rustsale_core::commands::update_deal_stage_internal",
+    "rustsale_core::commands::delete_deal_internal"
+  ],
+  "description": "Deals CRUD lifecycle (VND default, USD normalized, stage update, delete) plus missing-lead, invalid-currency, and missing-deal errors.",
+  "input": {
+    "createDeals": [
+      {
+        "currency": null,
+        "leadId": 1,
+        "stage": "qualified",
+        "title": "Gói CRM Doanh nghiệp Q4",
+        "value": 48000000.0
+      },
+      {
+        "currency": "usd",
+        "leadId": 2,
+        "stage": "proposal",
+        "title": "Enterprise Export Suite",
+        "value": 3200.0
+      }
+    ],
+    "deleteId": 2,
+    "seededLeads": [
+      1,
+      2
+    ],
+    "updateStage": {
+      "id": 1,
+      "stage": "negotiation"
+    }
+  },
+  "expected": {
+    "createdUsd": {
+      "createdAtIsRfc3339Utc": true,
+      "currency": "USD",
+      "id": 2,
+      "leadId": 2,
+      "stage": "proposal",
+      "title": "Enterprise Export Suite",
+      "value": 3200.0
+    },
+    "createdVnd": {
+      "createdAtIsRfc3339Utc": true,
+      "currency": "VND",
+      "id": 1,
+      "leadId": 1,
+      "stage": "qualified",
+      "title": "Gói CRM Doanh nghiệp Q4",
+      "value": 48000000.0
+    },
+    "dealsAfterDelete": [
+      {
+        "createdAtIsRfc3339Utc": true,
+        "currency": "VND",
+        "id": 1,
+        "leadId": 1,
+        "stage": "negotiation",
+        "title": "Gói CRM Doanh nghiệp Q4",
+        "value": 48000000.0
+      }
+    ],
+    "dealsBeforeDelete": [
+      {
+        "createdAtIsRfc3339Utc": true,
+        "currency": "VND",
+        "id": 1,
+        "leadId": 1,
+        "stage": "negotiation",
+        "title": "Gói CRM Doanh nghiệp Q4",
+        "value": 48000000.0
+      },
+      {
+        "createdAtIsRfc3339Utc": true,
+        "currency": "USD",
+        "id": 2,
+        "leadId": 2,
+        "stage": "proposal",
+        "title": "Enterprise Export Suite",
+        "value": 3200.0
+      }
+    ],
+    "invalidCurrencyError": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+    "missingDealStageError": "deal 999 not found",
+    "missingLeadError": "lead 999 not found"
+  }
+}

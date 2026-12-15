@@ -1,0 +1,450 @@
+# Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
+cap STDIO|FS_READ|NET|DIVERGE
+import func cli_http::__ginit 0
+import func cli_http::argc 1
+import func cli_http::arg 2
+import func cli_http::init 3
+import func cli_http::group_ix 4
+import func cli_http::sub_arg 5
+import func cli_http::flag_nth 6
+import func cli_http::flag 7
+import func cli_http::env_get 8
+import func cli_http::has_flag 9
+import func cli_http::data_dir 10
+import func cli_http::req_int 11
+import func cli_http::req_str 12
+import func cli_http::val_int 13
+import func cli_http::error_json 14
+import func cli_http::resp_len 15
+import func cli_http::rpc 16
+import func cli_http::rpc_fire 17
+import func cli_http::close_fd 18
+import func cli_http::set_resp_len 19
+import func cli_http::healthz 20
+import func cli_http::resp_is_ok 21
+import func cli_http::emit 22
+import func cli_http::usage 23
+import func cli_http::jfind 24
+import func cli_http::jfind_from 25
+import func cli_http::jstr 26
+import func cli_http::jskip 27
+import region cli_http.__g 0
+import region cli_http.argb 1
+import region cli_http.argo 2
+import region cli_http.val 3
+import region cli_http.cfg 4
+import region cli_http.ddir 5
+import region cli_http.env 6
+import region cli_http.hdr 7
+import region cli_http.key 8
+import region cli_http.out 9
+import region cli_http.req 10
+import region cli_http.resp 11
+import region cli_http.sa 12
+import region cli_http.tok 13
+import region cli_http.url 14
+proof 1 rule=region_decl target=0 lo=0 hi=16 witness=i64:plain
+proof 2 rule=region_decl target=1 lo=0 hi=16384 witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=136 witness=i64:plain
+proof 4 rule=region_decl target=3 lo=0 hi=4096 witness=u8:plain
+proof 5 rule=region_decl target=4 lo=0 hi=16 witness=i64:plain
+proof 6 rule=region_decl target=5 lo=0 hi=1024 witness=u8:plain
+proof 7 rule=region_decl target=6 lo=0 hi=65536 witness=u8:plain
+proof 8 rule=region_decl target=7 lo=0 hi=2048 witness=u8:plain
+proof 9 rule=region_decl target=8 lo=0 hi=64 witness=u8:plain
+proof 10 rule=region_decl target=9 lo=0 hi=65536 witness=u8:plain
+proof 11 rule=region_decl target=10 lo=0 hi=65536 witness=u8:plain
+proof 12 rule=region_decl target=11 lo=0 hi=1048576 witness=u8:plain
+proof 13 rule=region_decl target=12 lo=0 hi=16 witness=u8:plain
+proof 14 rule=region_decl target=13 lo=0 hi=512 witness=u8:plain
+proof 15 rule=region_decl target=14 lo=0 hi=512 witness=u8:plain
+proof 16 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 17 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 18 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 19 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 20 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 21 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 22 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof 23 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 24 rule=func_sig target=8 lo=1 hi=i64 witness=i64
+proof 25 rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof 26 rule=func_sig target=10 lo=0 hi=0 witness=i64
+proof 27 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
+proof 28 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof 29 rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof 30 rule=func_sig target=14 lo=1 hi=i64 witness=i64
+proof 31 rule=func_sig target=15 lo=0 hi=0 witness=i64
+proof 32 rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof 33 rule=func_sig target=17 lo=1 hi=i64 witness=i64
+proof 34 rule=func_sig target=18 lo=1 hi=i64 witness=i64
+proof 35 rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof 36 rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof 37 rule=func_sig target=21 lo=0 hi=0 witness=i64
+proof 38 rule=func_sig target=22 lo=0 hi=0 witness=i64
+proof 39 rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof 40 rule=func_sig target=24 lo=1 hi=i64 witness=i64
+proof 41 rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
+proof 42 rule=func_sig target=26 lo=1 hi=i64 witness=i64
+proof 43 rule=func_sig target=27 lo=1 hi=i64 witness=i64
+proof 44 rule=func_sig target=28 lo=2 hi=i64,i64 witness=i64
+proof 45 rule=func_sig target=29 lo=2 hi=i64,i64 witness=i64
+proof 46 rule=func_sig target=30 lo=1 hi=i64 witness=i64
+proof 47 rule=func_sig target=31 lo=0 hi=0 witness=i64
+proof 48 rule=func_region_effect func=0 slot=0 pre=owned post=owned
+proof 49 rule=func_region_effect func=1 slot=0 pre=owned post=owned
+proof 50 rule=func_region_effect func=2 slot=0 pre=owned post=owned
+proof 51 rule=func_region_effect func=2 slot=1 pre=owned post=owned
+proof 52 rule=func_region_effect func=2 slot=2 pre=owned post=owned
+proof 53 rule=func_region_effect func=2 slot=3 pre=owned post=owned
+proof 54 rule=func_region_effect func=3 slot=0 pre=owned post=owned
+proof 55 rule=func_region_effect func=3 slot=1 pre=owned post=owned
+proof 56 rule=func_region_effect func=3 slot=2 pre=owned post=owned
+proof 57 rule=func_region_effect func=3 slot=4 pre=owned post=owned
+proof 58 rule=func_region_effect func=3 slot=5 pre=owned post=owned
+proof 59 rule=func_region_effect func=3 slot=6 pre=owned post=owned
+proof 60 rule=func_region_effect func=3 slot=7 pre=owned post=owned
+proof 61 rule=func_region_effect func=3 slot=8 pre=owned post=owned
+proof 62 rule=func_region_effect func=3 slot=9 pre=owned post=owned
+proof 63 rule=func_region_effect func=3 slot=10 pre=owned post=owned
+proof 64 rule=func_region_effect func=3 slot=11 pre=owned post=owned
+proof 65 rule=func_region_effect func=3 slot=12 pre=owned post=owned
+proof 66 rule=func_region_effect func=3 slot=13 pre=owned post=owned
+proof 67 rule=func_region_effect func=3 slot=14 pre=owned post=owned
+proof 68 rule=func_region_effect func=3 slot=3 pre=owned post=owned
+proof 69 rule=func_region_effect func=4 slot=0 pre=owned post=owned
+proof 70 rule=func_region_effect func=5 slot=0 pre=owned post=owned
+proof 71 rule=func_region_effect func=5 slot=1 pre=owned post=owned
+proof 72 rule=func_region_effect func=5 slot=2 pre=owned post=owned
+proof 73 rule=func_region_effect func=5 slot=3 pre=owned post=owned
+proof 74 rule=func_region_effect func=6 slot=0 pre=owned post=owned
+proof 75 rule=func_region_effect func=6 slot=1 pre=owned post=owned
+proof 76 rule=func_region_effect func=6 slot=2 pre=owned post=owned
+proof 77 rule=func_region_effect func=6 slot=8 pre=owned post=owned
+proof 78 rule=func_region_effect func=6 slot=3 pre=owned post=owned
+proof 79 rule=func_region_effect func=7 slot=0 pre=owned post=owned
+proof 80 rule=func_region_effect func=7 slot=1 pre=owned post=owned
+proof 81 rule=func_region_effect func=7 slot=2 pre=owned post=owned
+proof 82 rule=func_region_effect func=7 slot=8 pre=owned post=owned
+proof 83 rule=func_region_effect func=7 slot=3 pre=owned post=owned
+proof 84 rule=func_region_effect func=8 slot=0 pre=owned post=owned
+proof 85 rule=func_region_effect func=8 slot=6 pre=owned post=owned
+proof 86 rule=func_region_effect func=8 slot=8 pre=owned post=owned
+proof 87 rule=func_region_effect func=8 slot=3 pre=owned post=owned
+proof 88 rule=func_region_effect func=9 slot=0 pre=owned post=owned
+proof 89 rule=func_region_effect func=9 slot=1 pre=owned post=owned
+proof 90 rule=func_region_effect func=9 slot=2 pre=owned post=owned
+proof 91 rule=func_region_effect func=9 slot=8 pre=owned post=owned
+proof 92 rule=func_region_effect func=9 slot=3 pre=owned post=owned
+proof 93 rule=func_region_effect func=10 slot=0 pre=owned post=owned
+proof 94 rule=func_region_effect func=10 slot=1 pre=owned post=owned
+proof 95 rule=func_region_effect func=10 slot=2 pre=owned post=owned
+proof 96 rule=func_region_effect func=10 slot=6 pre=owned post=owned
+proof 97 rule=func_region_effect func=10 slot=8 pre=owned post=owned
+proof 98 rule=func_region_effect func=10 slot=3 pre=owned post=owned
+proof 99 rule=func_region_effect func=11 slot=10 pre=owned post=owned
+proof 100 rule=func_region_effect func=12 slot=10 pre=owned post=owned
+proof 101 rule=func_region_effect func=12 slot=3 pre=owned post=owned
+proof 102 rule=func_region_effect func=13 slot=3 pre=owned post=owned
+proof 103 rule=func_region_effect func=14 slot=0 pre=owned post=owned
+proof 104 rule=func_region_effect func=14 slot=11 pre=owned post=owned
+proof 105 rule=func_region_effect func=15 slot=0 pre=owned post=owned
+proof 106 rule=func_region_effect func=16 slot=0 pre=owned post=owned
+proof 107 rule=func_region_effect func=16 slot=1 pre=owned post=owned
+proof 108 rule=func_region_effect func=16 slot=2 pre=owned post=owned
+proof 109 rule=func_region_effect func=16 slot=4 pre=owned post=owned
+proof 110 rule=func_region_effect func=16 slot=6 pre=owned post=owned
+proof 111 rule=func_region_effect func=16 slot=7 pre=owned post=owned
+proof 112 rule=func_region_effect func=16 slot=8 pre=owned post=owned
+proof 113 rule=func_region_effect func=16 slot=9 pre=owned post=owned
+proof 114 rule=func_region_effect func=16 slot=10 pre=owned post=owned
+proof 115 rule=func_region_effect func=16 slot=11 pre=owned post=owned
+proof 116 rule=func_region_effect func=16 slot=12 pre=owned post=owned
+proof 117 rule=func_region_effect func=16 slot=13 pre=owned post=owned
+proof 118 rule=func_region_effect func=16 slot=14 pre=owned post=owned
+proof 119 rule=func_region_effect func=16 slot=3 pre=owned post=owned
+proof 120 rule=func_region_effect func=17 slot=0 pre=owned post=owned
+proof 121 rule=func_region_effect func=17 slot=1 pre=owned post=owned
+proof 122 rule=func_region_effect func=17 slot=2 pre=owned post=owned
+proof 123 rule=func_region_effect func=17 slot=4 pre=owned post=owned
+proof 124 rule=func_region_effect func=17 slot=6 pre=owned post=owned
+proof 125 rule=func_region_effect func=17 slot=7 pre=owned post=owned
+proof 126 rule=func_region_effect func=17 slot=8 pre=owned post=owned
+proof 127 rule=func_region_effect func=17 slot=9 pre=owned post=owned
+proof 128 rule=func_region_effect func=17 slot=10 pre=owned post=owned
+proof 129 rule=func_region_effect func=17 slot=11 pre=owned post=owned
+proof 130 rule=func_region_effect func=17 slot=12 pre=owned post=owned
+proof 131 rule=func_region_effect func=17 slot=13 pre=owned post=owned
+proof 132 rule=func_region_effect func=17 slot=14 pre=owned post=owned
+proof 133 rule=func_region_effect func=17 slot=3 pre=owned post=owned
+proof 134 rule=func_region_effect func=18 slot=none pre=owned post=owned
+proof 135 rule=func_region_effect func=19 slot=0 pre=owned post=owned
+proof 136 rule=func_region_effect func=20 slot=0 pre=owned post=owned
+proof 137 rule=func_region_effect func=20 slot=1 pre=owned post=owned
+proof 138 rule=func_region_effect func=20 slot=2 pre=owned post=owned
+proof 139 rule=func_region_effect func=20 slot=4 pre=owned post=owned
+proof 140 rule=func_region_effect func=20 slot=6 pre=owned post=owned
+proof 141 rule=func_region_effect func=20 slot=7 pre=owned post=owned
+proof 142 rule=func_region_effect func=20 slot=8 pre=owned post=owned
+proof 143 rule=func_region_effect func=20 slot=10 pre=owned post=owned
+proof 144 rule=func_region_effect func=20 slot=11 pre=owned post=owned
+proof 145 rule=func_region_effect func=20 slot=12 pre=owned post=owned
+proof 146 rule=func_region_effect func=20 slot=13 pre=owned post=owned
+proof 147 rule=func_region_effect func=20 slot=14 pre=owned post=owned
+proof 148 rule=func_region_effect func=20 slot=3 pre=owned post=owned
+proof 149 rule=func_region_effect func=21 slot=0 pre=owned post=owned
+proof 150 rule=func_region_effect func=21 slot=11 pre=owned post=owned
+proof 151 rule=func_region_effect func=22 slot=0 pre=owned post=owned
+proof 152 rule=func_region_effect func=22 slot=9 pre=owned post=owned
+proof 153 rule=func_region_effect func=22 slot=11 pre=owned post=owned
+proof 154 rule=func_region_effect func=23 slot=9 pre=owned post=owned
+proof 155 rule=func_region_effect func=23 slot=3 pre=owned post=owned
+proof 156 rule=func_region_effect func=24 slot=0 pre=owned post=owned
+proof 157 rule=func_region_effect func=24 slot=8 pre=owned post=owned
+proof 158 rule=func_region_effect func=24 slot=11 pre=owned post=owned
+proof 159 rule=func_region_effect func=25 slot=0 pre=owned post=owned
+proof 160 rule=func_region_effect func=25 slot=8 pre=owned post=owned
+proof 161 rule=func_region_effect func=25 slot=11 pre=owned post=owned
+proof 162 rule=func_region_effect func=26 slot=0 pre=owned post=owned
+proof 163 rule=func_region_effect func=26 slot=11 pre=owned post=owned
+proof 164 rule=func_region_effect func=26 slot=3 pre=owned post=owned
+proof 165 rule=func_region_effect func=27 slot=0 pre=owned post=owned
+proof 166 rule=func_region_effect func=27 slot=11 pre=owned post=owned
+proof 167 rule=func_region_effect func=28 slot=3 pre=owned post=owned
+proof 168 rule=func_region_effect func=29 slot=3 pre=owned post=owned
+proof 169 rule=func_region_effect func=30 slot=8 pre=owned post=owned
+proof 170 rule=func_region_effect func=31 slot=0 pre=owned post=owned
+proof 171 rule=func_region_effect func=31 slot=1 pre=owned post=owned
+proof 172 rule=func_region_effect func=31 slot=2 pre=owned post=owned
+proof 173 rule=func_region_effect func=31 slot=4 pre=owned post=owned
+proof 174 rule=func_region_effect func=31 slot=5 pre=owned post=owned
+proof 175 rule=func_region_effect func=31 slot=6 pre=owned post=owned
+proof 176 rule=func_region_effect func=31 slot=7 pre=owned post=owned
+proof 177 rule=func_region_effect func=31 slot=8 pre=owned post=owned
+proof 178 rule=func_region_effect func=31 slot=9 pre=owned post=owned
+proof 179 rule=func_region_effect func=31 slot=10 pre=owned post=owned
+proof 180 rule=func_region_effect func=31 slot=11 pre=owned post=owned
+proof 181 rule=func_region_effect func=31 slot=12 pre=owned post=owned
+proof 182 rule=func_region_effect func=31 slot=13 pre=owned post=owned
+proof 183 rule=func_region_effect func=31 slot=14 pre=owned post=owned
+proof 184 rule=func_region_effect func=31 slot=3 pre=owned post=owned
+data seg 0 hex "6865616c7468"
+data seg 1 hex "666c6167"
+data seg 2 hex "2d2d78"
+# __eq_0__cli_http_val
+node $fn___eq_0__cli_http_val = Func i64x1 a=28 b=0
+node $__eq_0_29_88 = ConstI64 i64x1 const_i64=0
+node $__eq_0_29_89 = LocalSet i64x1 a=2 b=$__eq_0_29_88
+node $__eq_0_29_90 = LocalGet i64x1 a=1 b=0
+node $__eq_0_29_91 = ConstI64 i64x1 const_i64=6
+node $__eq_0_29_92 = CmpEq maskx1 a=$__eq_0_29_90 b=$__eq_0_29_91
+node $__eq_0_29_93 = MaskNot maskx1 a=$__eq_0_29_92 b=0
+node $__eq_0_29_94 = If i64x1 a=$__eq_0_29_93 b=0
+node $__eq_0_29_95 = ConstI64 i64x1 const_i64=0
+node $__eq_0_29_96 = Return i64x1 a=$__eq_0_29_95 b=0
+node $__eq_0_29_97 = End i64x1 a=0 b=0
+node $__eq_0_29_98 = ConstI64 i64x1 const_i64=0
+node $__eq_0_29_99 = LocalSet i64x1 a=2 b=$__eq_0_29_98
+node $__eq_0_29_100 = Block i64x1 a=0 b=0
+node $__eq_0_29_101 = Loop i64x1 proof=0 a=0 b=0
+node $__eq_0_29_102 = LocalGet i64x1 a=2 b=0
+node $__eq_0_29_103 = ConstI64 i64x1 const_i64=6
+node $__eq_0_29_104 = CmpLt maskx1 a=$__eq_0_29_102 b=$__eq_0_29_103
+node $__eq_0_29_105 = MaskNot maskx1 a=$__eq_0_29_104 b=0
+node $__eq_0_29_106 = BrIf i64x1 a=$__eq_0_29_105 b=1
+node $__eq_0_29_107 = LocalGet i64x1 a=0 b=0
+node $__eq_0_29_108 = LocalGet i64x1 a=2 b=0
+node $__eq_0_29_109 = Add i64x1 a=$__eq_0_29_107 b=$__eq_0_29_108
+node $__eq_0_29_110 = RegionLoad u8x1 a=3 b=$__eq_0_29_109
+node $__eq_0_29_111 = Cast i64x1 a=$__eq_0_29_110 b=0
+node $__eq_0_29_112 = LocalGet i64x1 a=2 b=0
+node $__eq_0_29_113 = ConstDataLoad u8x1 a=0 b=$__eq_0_29_112
+node $__eq_0_29_114 = Cast i64x1 a=$__eq_0_29_113 b=0
+node $__eq_0_29_115 = CmpEq maskx1 a=$__eq_0_29_111 b=$__eq_0_29_114
+node $__eq_0_29_116 = MaskNot maskx1 a=$__eq_0_29_115 b=0
+node $__eq_0_29_117 = If i64x1 a=$__eq_0_29_116 b=0
+node $__eq_0_29_118 = ConstI64 i64x1 const_i64=0
+node $__eq_0_29_119 = Return i64x1 a=$__eq_0_29_118 b=0
+node $__eq_0_29_120 = End i64x1 a=0 b=0
+node $__eq_0_29_121 = LocalGet i64x1 a=2 b=0
+node $__eq_0_29_122 = ConstI64 i64x1 const_i64=1
+node $__eq_0_29_123 = Add i64x1 a=$__eq_0_29_121 b=$__eq_0_29_122
+node $__eq_0_29_124 = LocalSet i64x1 a=2 b=$__eq_0_29_123
+node $__eq_0_29_125 = Br i64x1 a=0 b=0
+node $__eq_0_29_126 = End i64x1 a=0 b=0
+node $__eq_0_29_127 = End i64x1 a=0 b=0
+node $__eq_0_29_128 = ConstI64 i64x1 const_i64=1
+node $__eq_0_29_129 = Return i64x1 a=$__eq_0_29_128 b=0
+node $__eq_0_29_130 = ConstI64 i64x1 const_i64=0
+node $end___eq_0__cli_http_val = End i64x1 a=$__eq_0_29_130 b=1
+# __eq_1__cli_http_val
+node $fn___eq_1__cli_http_val = Func i64x1 a=29 b=0
+node $__eq_1_30_131 = ConstI64 i64x1 const_i64=0
+node $__eq_1_30_132 = LocalSet i64x1 a=2 b=$__eq_1_30_131
+node $__eq_1_30_133 = LocalGet i64x1 a=1 b=0
+node $__eq_1_30_134 = ConstI64 i64x1 const_i64=4
+node $__eq_1_30_135 = CmpEq maskx1 a=$__eq_1_30_133 b=$__eq_1_30_134
+node $__eq_1_30_136 = MaskNot maskx1 a=$__eq_1_30_135 b=0
+node $__eq_1_30_137 = If i64x1 a=$__eq_1_30_136 b=0
+node $__eq_1_30_138 = ConstI64 i64x1 const_i64=0
+node $__eq_1_30_139 = Return i64x1 a=$__eq_1_30_138 b=0
+node $__eq_1_30_140 = End i64x1 a=0 b=0
+node $__eq_1_30_141 = ConstI64 i64x1 const_i64=0
+node $__eq_1_30_142 = LocalSet i64x1 a=2 b=$__eq_1_30_141
+node $__eq_1_30_143 = Block i64x1 a=0 b=0
+node $__eq_1_30_144 = Loop i64x1 proof=0 a=0 b=0
+node $__eq_1_30_145 = LocalGet i64x1 a=2 b=0
+node $__eq_1_30_146 = ConstI64 i64x1 const_i64=4
+node $__eq_1_30_147 = CmpLt maskx1 a=$__eq_1_30_145 b=$__eq_1_30_146
+node $__eq_1_30_148 = MaskNot maskx1 a=$__eq_1_30_147 b=0
+node $__eq_1_30_149 = BrIf i64x1 a=$__eq_1_30_148 b=1
+node $__eq_1_30_150 = LocalGet i64x1 a=0 b=0
+node $__eq_1_30_151 = LocalGet i64x1 a=2 b=0
+node $__eq_1_30_152 = Add i64x1 a=$__eq_1_30_150 b=$__eq_1_30_151
+node $__eq_1_30_153 = RegionLoad u8x1 a=3 b=$__eq_1_30_152
+node $__eq_1_30_154 = Cast i64x1 a=$__eq_1_30_153 b=0
+node $__eq_1_30_155 = LocalGet i64x1 a=2 b=0
+node $__eq_1_30_156 = ConstDataLoad u8x1 a=1 b=$__eq_1_30_155
+node $__eq_1_30_157 = Cast i64x1 a=$__eq_1_30_156 b=0
+node $__eq_1_30_158 = CmpEq maskx1 a=$__eq_1_30_154 b=$__eq_1_30_157
+node $__eq_1_30_159 = MaskNot maskx1 a=$__eq_1_30_158 b=0
+node $__eq_1_30_160 = If i64x1 a=$__eq_1_30_159 b=0
+node $__eq_1_30_161 = ConstI64 i64x1 const_i64=0
+node $__eq_1_30_162 = Return i64x1 a=$__eq_1_30_161 b=0
+node $__eq_1_30_163 = End i64x1 a=0 b=0
+node $__eq_1_30_164 = LocalGet i64x1 a=2 b=0
+node $__eq_1_30_165 = ConstI64 i64x1 const_i64=1
+node $__eq_1_30_166 = Add i64x1 a=$__eq_1_30_164 b=$__eq_1_30_165
+node $__eq_1_30_167 = LocalSet i64x1 a=2 b=$__eq_1_30_166
+node $__eq_1_30_168 = Br i64x1 a=0 b=0
+node $__eq_1_30_169 = End i64x1 a=0 b=0
+node $__eq_1_30_170 = End i64x1 a=0 b=0
+node $__eq_1_30_171 = ConstI64 i64x1 const_i64=1
+node $__eq_1_30_172 = Return i64x1 a=$__eq_1_30_171 b=0
+node $__eq_1_30_173 = ConstI64 i64x1 const_i64=0
+node $end___eq_1__cli_http_val = End i64x1 a=$__eq_1_30_173 b=1
+# __cl_2__cli_http_key
+node $fn___cl_2__cli_http_key = Func i64x1 a=30 b=0
+node $__cl_2_31_174 = ConstI64 i64x1 const_i64=0
+node $__cl_2_31_175 = LocalSet i64x1 a=1 b=$__cl_2_31_174
+node $__cl_2_31_176 = ConstI64 i64x1 const_i64=0
+node $__cl_2_31_177 = LocalSet i64x1 a=1 b=$__cl_2_31_176
+node $__cl_2_31_178 = Block i64x1 a=0 b=0
+node $__cl_2_31_179 = Loop i64x1 proof=0 a=0 b=0
+node $__cl_2_31_180 = LocalGet i64x1 a=1 b=0
+node $__cl_2_31_181 = ConstI64 i64x1 const_i64=3
+node $__cl_2_31_182 = CmpLt maskx1 a=$__cl_2_31_180 b=$__cl_2_31_181
+node $__cl_2_31_183 = MaskNot maskx1 a=$__cl_2_31_182 b=0
+node $__cl_2_31_184 = BrIf i64x1 a=$__cl_2_31_183 b=1
+node $__cl_2_31_185 = LocalGet i64x1 a=0 b=0
+node $__cl_2_31_186 = LocalGet i64x1 a=1 b=0
+node $__cl_2_31_187 = Add i64x1 a=$__cl_2_31_185 b=$__cl_2_31_186
+node $__cl_2_31_188 = LocalGet i64x1 a=1 b=0
+node $__cl_2_31_189 = ConstDataLoad u8x1 a=2 b=$__cl_2_31_188
+node $__cl_2_31_190 = Cast i64x1 a=$__cl_2_31_189 b=0
+node $__cl_2_31_191 = Cast u8x1 a=$__cl_2_31_190 b=0
+node $__cl_2_31_192 = RegionStore u8x1 a=8 b=$__cl_2_31_187 c=$__cl_2_31_191
+node $__cl_2_31_193 = LocalGet i64x1 a=1 b=0
+node $__cl_2_31_194 = ConstI64 i64x1 const_i64=1
+node $__cl_2_31_195 = Add i64x1 a=$__cl_2_31_193 b=$__cl_2_31_194
+node $__cl_2_31_196 = LocalSet i64x1 a=1 b=$__cl_2_31_195
+node $__cl_2_31_197 = Br i64x1 a=0 b=0
+node $__cl_2_31_198 = End i64x1 a=0 b=0
+node $__cl_2_31_199 = End i64x1 a=0 b=0
+node $__cl_2_31_200 = LocalGet i64x1 a=0 b=0
+node $__cl_2_31_201 = ConstI64 i64x1 const_i64=3
+node $__cl_2_31_202 = Add i64x1 a=$__cl_2_31_200 b=$__cl_2_31_201
+node $__cl_2_31_203 = Return i64x1 a=$__cl_2_31_202 b=0
+node $__cl_2_31_204 = ConstI64 i64x1 const_i64=0
+node $end___cl_2__cli_http_key = End i64x1 a=$__cl_2_31_204 b=1
+# main
+node $fn_main = Func i64x1 a=31 b=0
+node $main_28_0 = ConstI64 i64x1 const_i64=0
+node $main_28_1 = LocalSet i64x1 a=0 b=$main_28_0
+node $main_28_2 = LocalSet i64x1 a=1 b=$main_28_0
+node $main_28_3 = LocalSet i64x1 a=2 b=$main_28_0
+node $main_28_4 = LocalSet i64x1 a=3 b=$main_28_0
+node $main_28_5 = LocalSet i64x1 a=4 b=$main_28_0
+node $main_28_6 = LocalSet i64x1 a=5 b=$main_28_0
+node $main_28_7 = Call i64x1 a=0 b=none c=none
+node $main_28_8 = Call i64x1 a=3 b=none c=none
+node $main_28_9 = Call i64x1 a=4 b=none c=none
+node $main_28_10 = LocalSet i64x1 a=0 b=$main_28_9
+node $main_28_11 = LocalGet i64x1 a=0 b=0
+node $main_28_12 = Call i64x1 a=2 b=$main_28_11 c=none
+node $main_28_13 = LocalSet i64x1 a=1 b=$main_28_12
+node $main_28_14 = LocalGet i64x1 a=1 b=0
+node $main_28_15 = ConstI64 i64x1 const_i64=0
+node $main_28_16 = CmpLt maskx1 a=$main_28_14 b=$main_28_15
+node $main_28_17 = If i64x1 a=$main_28_16 b=0
+node $main_28_18 = ConstI64 i64x1 const_i64=2
+node $main_28_19 = SysExit i64x1 a=$main_28_18 b=0
+node $main_28_20 = End i64x1 a=0 b=0
+node $main_28_21 = ConstI64 i64x1 const_i64=0
+node $main_28_22 = LocalGet i64x1 a=1 b=0
+node $main_28_23 = Call i64x1 a=28 b=$main_28_21 c=$main_28_22
+node $main_28_24 = ConstI64 i64x1 const_i64=0
+node $main_28_25 = CmpEq maskx1 a=$main_28_23 b=$main_28_24
+node $main_28_26 = MaskNot maskx1 a=$main_28_25 b=0
+node $main_28_27 = If i64x1 a=$main_28_26 b=0
+node $main_28_28 = Call i64x1 a=20 b=none c=none
+node $main_28_29 = Call i64x1 a=22 b=none c=none
+node $main_28_30 = SysExit i64x1 a=$main_28_29 b=0
+node $main_28_31 = End i64x1 a=0 b=0
+node $main_28_32 = ConstI64 i64x1 const_i64=0
+node $main_28_33 = LocalGet i64x1 a=1 b=0
+node $main_28_34 = Call i64x1 a=29 b=$main_28_32 c=$main_28_33
+node $main_28_35 = ConstI64 i64x1 const_i64=0
+node $main_28_36 = CmpEq maskx1 a=$main_28_34 b=$main_28_35
+node $main_28_37 = MaskNot maskx1 a=$main_28_36 b=0
+node $main_28_38 = If i64x1 a=$main_28_37 b=0
+node $main_28_39 = ConstI64 i64x1 const_i64=0
+node $main_28_40 = Call i64x1 a=30 b=$main_28_39 c=none
+node $main_28_41 = LocalSet i64x1 a=2 b=$main_28_40
+node $main_28_42 = LocalGet i64x1 a=2 b=0
+node $main_28_43 = Call i64x1 a=7 b=$main_28_42 c=none
+node $main_28_44 = LocalSet i64x1 a=3 b=$main_28_43
+node $main_28_45 = ConstI64 i64x1 const_i64=1
+node $main_28_46 = ConstI64 i64x1 const_i64=0
+node $main_28_47 = LocalGet i64x1 a=3 b=0
+node $main_28_48 = SysWrite i64x1 a=$main_28_45 b=3 c=$main_28_46 d=$main_28_47
+node $main_28_49 = ConstI64 i64x1 const_i64=0
+node $main_28_50 = Return i64x1 a=$main_28_49 b=0
+node $main_28_51 = End i64x1 a=0 b=0
+node $main_28_52 = ConstI64 i64x1 const_i64=0
+node $main_28_53 = LocalSet i64x1 a=4 b=$main_28_52
+node $main_28_54 = Block i64x1 a=0 b=0
+node $main_28_55 = Loop i64x1 proof=0 a=0 b=0
+node $main_28_56 = ConstI64 i64x1 const_i64=1
+node $main_28_57 = ConstI64 i64x1 const_i64=0
+node $main_28_58 = CmpEq maskx1 a=$main_28_56 b=$main_28_57
+node $main_28_59 = MaskNot maskx1 a=$main_28_58 b=0
+node $main_28_60 = MaskNot maskx1 a=$main_28_59 b=0
+node $main_28_61 = BrIf i64x1 a=$main_28_60 b=1
+node $main_28_62 = ConstI64 i64x1 const_i64=0
+node $main_28_63 = LocalGet i64x1 a=4 b=0
+node $main_28_64 = ConstI64 i64x1 const_i64=60000
+node $main_28_65 = LocalGet i64x1 a=4 b=0
+node $main_28_66 = Sub i64x1 a=$main_28_64 b=$main_28_65
+node $main_28_67 = SysRead i64x1 a=$main_28_62 b=10 c=$main_28_63 d=$main_28_66
+node $main_28_68 = LocalSet i64x1 a=5 b=$main_28_67
+node $main_28_69 = LocalGet i64x1 a=5 b=0
+node $main_28_70 = ConstI64 i64x1 const_i64=0
+node $main_28_71 = CmpGt maskx1 a=$main_28_69 b=$main_28_70
+node $main_28_72 = MaskNot maskx1 a=$main_28_71 b=0
+node $main_28_73 = If i64x1 a=$main_28_72 b=0
+node $main_28_74 = Br i64x1 a=2 b=0
+node $main_28_75 = End i64x1 a=0 b=0
+node $main_28_76 = LocalGet i64x1 a=4 b=0
+node $main_28_77 = LocalGet i64x1 a=5 b=0
+node $main_28_78 = Add i64x1 a=$main_28_76 b=$main_28_77
+node $main_28_79 = LocalSet i64x1 a=4 b=$main_28_78
+node $main_28_80 = Br i64x1 a=0 b=0
+node $main_28_81 = End i64x1 a=0 b=0
+node $main_28_82 = End i64x1 a=0 b=0
+node $main_28_83 = LocalGet i64x1 a=4 b=0
+node $main_28_84 = Call i64x1 a=16 b=$main_28_83 c=none
+node $main_28_85 = Call i64x1 a=22 b=none c=none
+node $main_28_86 = SysExit i64x1 a=$main_28_85 b=0
+node $main_28_87 = ConstI64 i64x1 const_i64=0
+node $end_main = End i64x1 a=$main_28_87 b=1
+output $fn_main

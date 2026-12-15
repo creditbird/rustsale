@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "db_schema_03_apply_message_insert_and_dedupe",
+  "suite": "db_schema",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::apply_normalized_message",
+    "rustsale_core::conversation::repository::ConversationRepository::message_count"
+  ],
+  "description": "Message upsert inserts a new row on first delivery, deduplicates identical provider_message_id, and appends subsequent distinct messages in the same conversation.",
+  "input": {
+    "leadId": 101,
+    "providerMessageIds": [
+      "z-msg-dedupe-01",
+      "z-msg-dedupe-01",
+      "z-msg-dedupe-02"
+    ]
+  },
+  "expected": {
+    "duplicateApply": {
+      "channelAccountId": 1,
+      "conversationId": 1,
+      "duplicate": true,
+      "identityId": 1,
+      "messageCount": 1,
+      "messageId": 1,
+      "sameMessageId": true
+    },
+    "firstApply": {
+      "channelAccountId": 1,
+      "conversationId": 1,
+      "duplicate": false,
+      "identityId": 1,
+      "messageCount": 1,
+      "messageId": 1
+    },
+    "secondApply": {
+      "conversationId": 1,
+      "duplicate": false,
+      "messageCount": 2,
+      "messageId": 2,
+      "sameConversationId": true
+    }
+  }
+}

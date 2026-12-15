@@ -2,8 +2,9 @@
 // 1. No thick focus-visible:ring-focus on Input / Textarea / Select recipes or components.
 // 2. Mandatory cursor-pointer + disabled:cursor-default on interactive UI primitives & recipes.
 // 3. IconButton renders NSH Tooltip on hover and Modal exposes a close IconButton.
-import { expect, open, test } from "nsh/test";
-import { Host, Leads } from "rustsale/native";
+import { expect, test } from "nsh/test";
+import { Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 import {
   Button,
   Checkbox,
@@ -71,12 +72,12 @@ test("interactive UI primitives and row recipes declare cursor-pointer and disab
 });
 
 test("IconButton renders its NSH Tooltip on hover across toolbars and detail header", async () => {
-  await Host.start(dir);
+  await startTestCore(dir);
   const stamp = Date.now();
   const name = `Tooltip Contact ${stamp}`;
   const id = (await Leads.add({ name, status: "Converted" })) as number;
 
-  const app = await open("./App.tsx", { platform: "linux", width: 1280, height: 800 });
+  const app = await openTestApp({ platform: "linux", width: 1280, height: 800 });
 
   // Leads screen toolbar IconButtons
   await app.press("id:nav-leads");
@@ -116,8 +117,8 @@ test("IconButton renders its NSH Tooltip on hover across toolbars and detail hea
 });
 
 test("Modal header exposes a close IconButton that dismisses the dialog", async () => {
-  await Host.start(dir);
-  const app = await open("./App.tsx", { platform: "linux", width: 1280, height: 800 });
+  await startTestCore(dir);
+  const app = await openTestApp({ platform: "linux", width: 1280, height: 800 });
   await app.waitFor("id:sidebar-license-btn");
   await app.press("id:sidebar-license-btn");
   await app.waitFor("id:license-modal-close");

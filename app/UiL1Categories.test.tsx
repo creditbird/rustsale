@@ -1,14 +1,15 @@
 // Headless: the Categories screen against the real native module.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
-import { open, test } from "nsh/test";
+import { test } from "nsh/test";
 import { eventually } from "./testing";
-import { Categories, Host, Leads } from "rustsale/native";
+import { Categories, Leads } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l1-categories-${Date.now()}`;
 
 async function openCategories() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-categories");
   await app.waitFor("id:cat-create");
@@ -47,7 +48,7 @@ test("a lead is added to and removed from a category", async () => {
   const stamp = Date.now();
   const categoryName = `Nhóm lead ${stamp}`;
   const leadName = `Lead danh mục ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const leadId = (await Leads.add({ name: leadName, status: "New" })) as number;
   const app = await openCategories();
   await app.press("id:cat-create");
@@ -75,9 +76,9 @@ test("a lead is added to and removed from a category", async () => {
 
 test("a category deleted elsewhere disappears when the list refreshes", async () => {
   const name = `Nhóm cũ ${Date.now()}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const id = (await Categories.create(name)) as number;
-  const app = await open("./App.tsx");
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-categories");
   await app.waitUntil(() => has(app, name));

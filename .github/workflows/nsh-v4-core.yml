@@ -1,0 +1,253 @@
+name: NSH v4 core (Rust crates)
+run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
+
+# RS-V4 #248 + #190 + #380 + #381: active Rust gate for master and v4/main:
+# fmt + clippy + test of the WhatsApp-only rustsale-core and rustsale-engine (#182 sidecar transport +
+# package-engine.sh/verify-engine.sh). Phase-1 rul-core Rust crates were retired in #380.
+# Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
+# docs or the Rust-free worker skip it. Also holds the light checks:
+# `secret-guard` (build fails on a secret key) and `worker-rls` (rustsale_worker.rul + pure-Rul workers).
+# Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or sha to test'
+        required: false
+        default: ''
+      status_sha:
+        description: 'Exact 40-hex commit SHA to check out and report commit status to (optional)'
+        required: false
+        default: ''
+  pull_request:
+    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'crates/**'
+      - 'rul-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'vendor/**'
+      - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
+      - 'packaging/**'
+      - 'app/stores/**'
+      - '.github/actions/rust-pinned/**'
+      - '.github/actions/rul-core/**'
+      - '.github/workflows/nsh-v4-core.yml'
+  push:
+    branches: ['master', 'v4/main']
+    paths:
+      - '**/*.rs'
+      - '*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'crates/**'
+      - 'rul-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'vendor/**'
+      - 'scripts/v4/**'
+      - 'scripts/v4/check-zero-new-rust.sh'
+      - 'packaging/**'
+      - 'app/stores/**'
+      - '.github/actions/rust-pinned/**'
+      - '.github/actions/rul-core/**'
+      - '.github/workflows/nsh-v4-core.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nsh-v4-core-${{ github.event_name == 'workflow_dispatch' && 'dispatch-' || '' }}${{ inputs.ref || github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '10'
+  RUST_VERSION: '1.98.1'   # same pin as heavy-check.yml and Containerfile.deb
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  core:
+    name: core (fmt, clippy, test, engine verify)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: Tested commit
+        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/rust-pinned
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: nsh-v4-core-lld
+          workspaces: '. -> target'
+      - name: System deps
+        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
+      - name: rustsale-engine (fmt, clippy, test)
+        run: |
+          cargo fmt -p rustsale-engine --check
+          cargo clippy -p rustsale-engine --all-targets -- -D warnings
+          cargo test -p rustsale-engine
+      - name: rustsale-engine package + verify (kind=real)
+        run: |
+          set -euo pipefail
+          dir="$(env -u RUSTFLAGS CARGO_TARGET_DIR="$PWD/target" scripts/v4/package-engine.sh "$RUNNER_TEMP/engine")"
+          scripts/v4/verify-engine.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: cargo fmt
+        run: cargo fmt -p rustsale-core --check
+      - name: cargo clippy
+        run: cargo clippy -p rustsale-core --all-targets -- -D warnings
+      - name: cargo test (lib)
+        run: cargo test -p rustsale-core --lib
+
+  # Light job (moved from retired nsh-v3-gates): the build path must fail on a secret key.
+  secret-guard:
+    name: build fails on a secret key (ci-fail-on-secret.sh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Build fails on a secret key (real packaging entry, sb_secret_ and service_role fixtures)
+        run: scripts/v4/build-config/ci-fail-on-secret.sh
+
+  # RS-V4 #354: rustsale_worker.rul is hand-maintained pure Rul now (gen-worker is retired). This job proves the
+  # committed module still links, verifies and cross-compiles for all four targets and that each binary passes
+  # the static verifier (no Rust toolchain involved).
+  worker-rls:
+    name: rustsale_worker.rul builds for 4 platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Package the worker for 4 platforms and verify the artefacts
+        run: |
+          set -euo pipefail
+          scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+          scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+      - name: "Verify pure-Rul workers (zalo, license, util, scraper, media: ldd 0 GUI libs, --version, ping)"
+        run: |
+          set -euo pipefail
+          for kind in zalo license util scraper media; do
+            script="scripts/v4/build-rul-${kind}-worker.sh"
+            if [ -x "$script" ]; then
+              bin="$(RUL_TARGET=x86_64 "$script" "$RUNNER_TEMP/${kind}-worker" | tail -n 1)"
+              test -x "$bin"
+              if ldd "$bin" | grep "not found"; then echo "rustsale-${kind}-worker has missing libs" >&2; exit 1; fi
+              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-${kind}-worker links GUI libs" >&2; exit 1; fi
+              "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
+              reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$bin" --stdio)"
+              case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
+            fi
+          done
+
+  # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
+  # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,
+  # interpolates zero `${{ }}` values inside `run:`, and only requests `statuses: write` (plus read-only
+  # `contents: read` solely to resolve an optional branch-name `inputs.ref` via the GitHub API when `status_sha` is omitted).
+  zero-new-rust:
+    name: zero new Rust (Epic #343)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.status_sha || inputs.ref }}
+      - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
+        env:
+          BASE_REF: ${{ github.base_ref || 'master' }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "push event: guard only checks pull requests"; exit 0
+          fi
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
+            BASE_REF="v4/main"
+            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          fi
+          scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
+
+  report-dispatch-status:
+    name: report commit status (workflow_dispatch)
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.status_sha != ''
+    needs: [core, secret-guard, worker-rls, zero-new-rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STATUS_CONTEXT: 'rls-regen / nsh-v4-core'
+      STATUS_SHA: ${{ inputs.status_sha }}
+      INPUT_REF: ${{ inputs.ref }}
+      ALL_OK: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+      NEEDS_RESULTS: ${{ toJSON(needs.*.result) }}
+    steps:
+      - name: Update PR commit status for this workflow_dispatch run
+        run: |
+          set -euo pipefail
+          sha=""
+          if [ -n "$STATUS_SHA" ]; then
+            if ! printf '%s' "$STATUS_SHA" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+              echo "::error::invalid status_sha (expected 40-hex commit SHA)"
+              exit 1
+            fi
+            sha="$STATUS_SHA"
+          elif [ -n "$INPUT_REF" ]; then
+            if printf '%s' "$INPUT_REF" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+              sha="$INPUT_REF"
+            else
+              case "$INPUT_REF" in
+                refs/*|*..*|*//*|*.lock) echo "::error::invalid ref input"; exit 1 ;;
+              esac
+              if ! printf '%s' "$INPUT_REF" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$'; then
+                echo "::error::invalid ref input"
+                exit 1
+              fi
+              sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${INPUT_REF}" --jq '.sha')"
+            fi
+          else
+            sha="$GITHUB_SHA"
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+            echo "::error::resolved target sha is not a 40-hex commit SHA"
+            exit 1
+          fi
+          if [ "$ALL_OK" = "true" ]; then
+            state="success"
+            desc="all gates passed"
+          else
+            state="failure"
+            desc="one or more gates failed or were cancelled"
+          fi
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${sha}" \
+            -f state="$state" \
+            -f context="$STATUS_CONTEXT" \
+            -f description="$desc" \
+            -f target_url="$run_url" >/dev/null
+          echo "Reported ${STATUS_CONTEXT} = ${state} on ${sha} (${run_url}; needs=${NEEDS_RESULTS})" | tee -a "$GITHUB_STEP_SUMMARY"

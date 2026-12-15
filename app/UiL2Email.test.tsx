@@ -1,14 +1,15 @@
 // Headless: the Email Outreach screen against the real native module.
 // The file name sorts it after the screens that prepare the shared demo folder (see screen-port-plan §5).
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
-import { Host, Leads, Templates } from "rustsale/native";
+import { Leads, Templates } from "./stores/coreBridge";
+import { openTestApp, startTestCore } from "./test/testCore";
 
 const dir = `/tmp/rustsale-v3-ui-l2-email-${Date.now()}`;
 
 async function openEmail() {
-  await Host.start(dir);
-  const app = await open("./App.tsx");
+  await startTestCore(dir);
+  const app = await openTestApp();
   await app.setViewport(1280, 800);
   await app.press("id:nav-email_outreach");
   await app.waitFor("id:email-search");
@@ -24,7 +25,7 @@ async function findTemplate(name: string): Promise<{ id: number; name: string; s
 test("an email template is created, edited and deleted through the core", async () => {
   const stamp = Date.now();
   const name = `Mẫu email ${stamp}`;
-  await Host.start(dir);
+  await startTestCore(dir);
   const app = await openEmail();
   await app.press("id:email-tpl-add");
   await app.press("id:email-tpl-save");
@@ -53,7 +54,7 @@ test("an email template is created, edited and deleted through the core", async 
 
 test("sending with no SMTP account shows the error and sends nothing", async () => {
   const stamp = Date.now();
-  await Host.start(dir);
+  await startTestCore(dir);
   const templateId = (await Templates.createEmailTemplate(
     `Mẫu gửi ${stamp}`,
     `Tiêu đề gửi ${stamp}`,

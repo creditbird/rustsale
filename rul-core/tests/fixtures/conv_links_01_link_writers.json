@@ -1,0 +1,951 @@
+{
+  "schema_version": 1,
+  "id": "conv_links_01_link_writers",
+  "suite": "conv_links",
+  "target_functions": [
+    "ConversationService::link_identity (existence checks)",
+    "ConversationRepository::link_identity",
+    "ConversationRepository::unlink_identity",
+    "ConversationRepository::unlink_lead",
+    "ConversationRepository::relink_lead"
+  ],
+  "description": "linkIdentity / unlinkIdentity / unlinkLead / relinkLead in sequence: the reported conversation is the newest direct or e-mail one (groups never; ties by id DESC; a NULL last_message_at still counts), 0 without one; linkIdentity checks the identity, then the lead, and writes nothing on a miss; unknown subjects of the other writers are no-ops answering 0; relink onto the same lead re-stamps it.",
+  "input": {
+    "calls": [
+      {
+        "identityId": 806,
+        "leadId": 703,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 803,
+        "leadId": 703,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 801,
+        "leadId": 702,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 999,
+        "leadId": 701,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 801,
+        "leadId": 999,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 999,
+        "leadId": 999,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "identityId": 805,
+        "leadId": 701,
+        "op": "conversationActions.linkIdentity"
+      },
+      {
+        "op": "conversationActions.relinkLead",
+        "sourceLeadId": 701,
+        "targetLeadId": 703
+      },
+      {
+        "op": "conversationActions.relinkLead",
+        "sourceLeadId": 703,
+        "targetLeadId": 703
+      },
+      {
+        "leadId": 702,
+        "op": "conversationActions.unlinkLead"
+      },
+      {
+        "identityId": 804,
+        "op": "conversationActions.unlinkIdentity"
+      },
+      {
+        "identityId": 4242,
+        "op": "conversationActions.unlinkIdentity"
+      },
+      {
+        "leadId": 4242,
+        "op": "conversationActions.unlinkLead"
+      },
+      {
+        "op": "conversationActions.relinkLead",
+        "sourceLeadId": 4242,
+        "targetLeadId": 701
+      },
+      {
+        "identityId": 804,
+        "leadId": 702,
+        "op": "conversationActions.linkIdentity"
+      }
+    ],
+    "seedSql": "INSERT INTO leads (id, name, company, status, value, last_activity, owner, email, phone, currency) VALUES\n  (701, 'Trần Thị Mai', 'Cửa hàng Hoa Mai', 'qualified', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'mai@hoamai.vn', '0912345678', 'VND'),\n  (702, 'Lê Văn Bình', 'Bình An', 'new', 0, '2026-08-01T00:00:00Z', 'Lan Anh', 'binh@binhan.vn', '0987654321', 'VND'),\n  (703, 'Phạm Quốc Huy', 'Huy Phát', 'new', 0, '2026-08-01T00:00:00Z', 'Minh Trí', 'huy@huyphat.vn', '0909000111', 'VND');\n\nINSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at) VALUES\n  (11, 'zalo', 'zalo-acc-11', 'Zalo Shop Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (12, 'whatsapp', 'wa-acc-12', NULL, 1, 'disconnected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (13, 'email', 'mail-acc-13', 'shop@hoamai.vn', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (14, 'messenger', 'fb-acc-14', 'Fanpage Hoa Mai', 1, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (15, 'zalo', 'zalo-acc-15', 'Zalo cũ', 0, 'connected', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (16, 'whatsapp', 'wa-acc-16', 'WA Kho', 1, 'qr_pending', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_identities (id, lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, link_confidence, verified_at, created_at, updated_at) VALUES\n  (801, 701, 'zalo', 11, 'zalo_uid', 'zuid-801', '0912345678', 'Trần Thị Mai', 'manual', 1.0, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (802, 701, 'whatsapp', 12, 'phone', '84912345678', '84912345678', 'Mai WA', 'auto_phone', 0.9, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (803, NULL, 'zalo', 11, 'zalo_uid', 'zuid-803', NULL, 'Khách lạ', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (804, 702, 'zalo', 11, 'zalo_uid', 'zuid-804', NULL, NULL, 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (805, 702, 'email', 13, 'email', 'binh@binhan.vn', 'binh@binhan.vn', 'Bình', 'manual', 1.0, '2026-08-02T00:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z'),\n  (806, NULL, 'messenger', 14, 'facebook_psid', 'psid-806', NULL, 'Fan mới', 'unlinked', NULL, NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES\n  (901, 11, 'zuid-801', 'direct', 'Trần Thị Mai', '2026-08-10T10:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-10T10:00:00.000Z'),\n  (902, 11, 'zgroup-1', 'group', 'Nhóm Khách VIP', '2026-08-20T08:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-20T08:00:00.000Z'),\n  (903, 12, '84912345678@s.whatsapp.net', 'direct', 'Mai WA', '2026-08-12T07:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-12T07:00:00.000Z'),\n  (904, 13, 'mail-thread-1', 'email_thread', 'Đơn hàng hoa cưới', '2026-08-14T06:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-14T06:00:00.000Z'),\n  (905, 11, 'zuid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (906, 14, 'psid-804', 'direct', NULL, '2026-08-16T05:00:00.000Z', '2026-08-01T00:00:00Z', '2026-08-16T05:00:00.000Z'),\n  (907, 11, 'zuid-803', 'direct', 'Khách lạ', NULL, '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z');\n\nINSERT INTO conversation_participants (conversation_id, identity_id) VALUES\n  (901, 801), (902, 801), (902, 804), (903, 802), (904, 805), (905, 804), (906, 804), (907, 803);\n\nINSERT INTO messages (id, conversation_id, sender_identity_id, direction, content_type, text_content, provider_timestamp, ingested_at) VALUES\n  (1001, 901, 801, 'inbound', 'text', 'Chào shop, cho mình hỏi giá bó hoa hồng.', '2026-08-10T09:00:00.000Z', '2026-08-10T09:00:01.000Z'),\n  (1002, 901, NULL, 'outbound', 'text', 'Giá 450.000đ ạ', '2026-08-10T09:05:00.000Z', '2026-08-10T09:05:01.000Z'),\n  (1003, 905, 804, 'inbound', 'text', 'Ok shop', '2026-08-16T05:00:00.000Z', '2026-08-16T05:00:01.000Z'),\n  (1004, 902, 801, 'inbound', 'image', NULL, '2026-08-20T08:00:00.000Z', '2026-08-20T08:00:01.000Z'),\n  (1005, 903, 802, 'inbound', 'text', 'Hello shop', '2026-08-12T07:00:00.000Z', '2026-08-12T07:00:01.000Z');\n\nINSERT INTO conversation_pinned_messages (id, conversation_id, message_id, pinned_by, pinned_at) VALUES\n  (1, 901, 1001, 'Lan Anh', '2026-08-10T10:05:00.000Z'),\n  (2, 901, 1002, NULL, '2026-08-11T09:00:00.000Z'),\n  (3, 903, 1005, 'Minh', '2026-08-12T08:00:00.000Z');\n",
+    "stateSql": {
+      "identities": "SELECT id, lead_id, link_source, link_confidence, verified_at, updated_at FROM channel_identities ORDER BY id"
+    }
+  },
+  "expected": {
+    "steps": [
+      {
+        "reply": {
+          "ok": 0
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              701,
+              "manual",
+              1.0,
+              "2026-08-01T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              null,
+              "unlinked",
+              null,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 907
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              701,
+              "manual",
+              1.0,
+              "2026-08-01T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 901
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "identity 999 not found"
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "lead 999 not found"
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "err": "identity 999 not found"
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 904
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              701,
+              "auto_phone",
+              0.9,
+              null,
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              701,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 904
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 904
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "2026-08-02T00:00:00.000Z",
+              "2026-08-01T00:00:00Z"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 906
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 906
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 0
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 0
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 0
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      },
+      {
+        "reply": {
+          "ok": 906
+        },
+        "state": {
+          "identities": [
+            [
+              801,
+              null,
+              "unlinked",
+              0.0,
+              null,
+              "<now>"
+            ],
+            [
+              802,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              803,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              804,
+              702,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              805,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ],
+            [
+              806,
+              703,
+              "manual",
+              1.0,
+              "<now>",
+              "<now>"
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}

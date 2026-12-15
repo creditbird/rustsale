@@ -1,6 +1,7 @@
 import { cleanup, signal, Text, View, Scroll } from "nsh";
 import { Button as Base, Progress } from "nsh/base";
-import { Campaigns, Zalo } from "rustsale/native";
+import { Campaigns } from "../stores/coreBridge";
+import { Zalo } from "../stores/coreBridge";
 import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, Modal, ROW, Skeleton } from "../ui";
 import { notify, report } from "../stores/toast";
 import { startCore } from "../stores/core";
@@ -15,6 +16,36 @@ interface ZaloAccount {
   auth_status: string;
   runtime_status: string;
   last_error: string | null;
+}
+
+/**
+ * Normalizes a `Zalo.accounts()` row from the real Rul worker's `camelCase` (`ManagedZaloAccount`)
+ * or legacy `snake_case` fixtures into one consistent shape.
+ */
+function normalizeZaloAccount(raw: unknown): ZaloAccount | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const key = typeof r.accountKey === "string" ? r.accountKey : typeof r.account_key === "string" ? r.account_key : "";
+  if (key === "") return null;
+  const displayName =
+    typeof r.displayName === "string" ? r.displayName : typeof r.display_name === "string" ? r.display_name : null;
+  const authStatus =
+    typeof r.authStatus === "string" ? r.authStatus : typeof r.auth_status === "string" ? r.auth_status : "unknown";
+  const runtimeStatus =
+    typeof r.runtimeStatus === "string"
+      ? r.runtimeStatus
+      : typeof r.runtime_status === "string"
+        ? r.runtime_status
+        : "disconnected";
+  const lastError =
+    typeof r.lastError === "string" ? r.lastError : typeof r.last_error === "string" ? r.last_error : null;
+  return {
+    account_key: key,
+    display_name: displayName,
+    auth_status: authStatus,
+    runtime_status: runtimeStatus,
+    last_error: lastError,
+  };
 }
 
 interface OutreachTemplate {
@@ -69,7 +100,10 @@ export function OutreachScreen() {
   const loadAccounts = async () => {
     try {
       await startCore();
-      const rows = (await Zalo.accounts()) as ZaloAccount[];
+      const rawRows = (await Zalo.accounts()) as unknown[];
+      const rows = (Array.isArray(rawRows) ? rawRows : [])
+        .map(normalizeZaloAccount)
+        .filter((row): row is ZaloAccount => row !== null);
       accounts.set(rows);
       accountsFailed.set(false);
       if (rows.length > 0 && chosenAccounts().length === 0) {
@@ -239,13 +273,15 @@ export function OutreachScreen() {
       }
       if (result.skipped > 0) {
         const msg = `Đã xếp ${result.queued}, bỏ ${result.skipped} (SĐT không hợp lệ).`;
-        status.set(msg);
+        if (starting()) status.set(msg);
         campaign.appendLog(msg);
         notify(`Đã xếp ${result.queued}, bỏ ${result.skipped}`, "warning");
-      } else {
+      } else if (starting()) {
         status.set(`Đang gửi tới ${result.queued} lead…`);
         campaign.appendLog(`Bắt đầu gửi tới ${result.queued} lead.`);
         notify(`Đã bắt đầu gửi tới ${result.queued} lead`, "success");
+      } else {
+        notify(status() || `Đã hoàn tất gửi tới ${result.queued} lead`, "success");
       }
     } catch (e) {
       const f = report(e, { retry: () => { void run(); } });

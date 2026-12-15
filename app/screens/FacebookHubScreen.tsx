@@ -1,8 +1,15 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
-import { Facebook } from "rustsale/native";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
+import { Facebook } from "../stores/coreBridge";
 import { Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, Modal, Select, Skeleton, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, startCore } from "../stores/core";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
+import {
+  FB_POLLER_EVENT,
+  formatPollSummary,
+  pollFacebookCommentsOnce,
+  pollingComments,
+} from "../stores/facebookPoller";
 import { route } from "../stores/nav";
 import { notify, report } from "../stores/toast";
 import {
@@ -40,6 +47,9 @@ import {
   type PreviewDevice,
   type UpdateCommentAutomationPayload,
 } from "../stores/facebookHub";
+
+/** Shown instead of a green toast when the core reports `false`: the item already moved to a terminal state. */
+const STALE_ITEM = "Trạng thái mục này vừa thay đổi. Đã cập nhật lại danh sách.";
 
 const PILL_BG: Record<BadgeTone, string> = {
   neutral: "bg-ink/8",
@@ -189,16 +199,16 @@ export function FacebookHubScreen() {
       await startCore();
       const [healthRes, postsRes, rulesRes, logsRes] = await Promise.all([
         Facebook.pageHealth(pageId)
-          .then((data) => ({ ok: true as const, data: data as PageHealth }))
+          .then((data: unknown) => ({ ok: true as const, data: data as PageHealth }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.scheduledPosts(pageId)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as FacebookScheduledPost[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as FacebookScheduledPost[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.commentAutomations(pageId)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentAutomationRule[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentAutomationRule[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
         Facebook.commentLogs(pageId, 50)
-          .then((data) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentLog[]) : [] }))
+          .then((data: unknown) => ({ ok: true as const, data: Array.isArray(data) ? (data as CommentLog[]) : [] }))
           .catch((e: unknown) => ({ ok: false as const, error: e })),
       ]);
 
@@ -405,11 +415,13 @@ export function FacebookHubScreen() {
     actingPostId.set(postId);
     try {
       await startCore();
-      await Facebook.publishPostNow(postId);
-      notify("Đã chuyển bài viết sang đăng ngay", "success");
+      const res = (await Facebook.publishPostNow(postId)) as unknown;
+      // `false` = the post is no longer in a state this press applies to (already published or cancelled): no green toast.
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã chuyển bài viết sang đăng ngay", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
-      report(e, { retry: () => { void publishNow(postId); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { void publishNow(postId); } });
     } finally {
       actingPostId.set(null);
     }
@@ -421,13 +433,14 @@ export function FacebookHubScreen() {
     actingPostId.set(target.id);
     try {
       await startCore();
-      await Facebook.cancelScheduledPost(target.id);
+      const res = (await Facebook.cancelScheduledPost(target.id)) as unknown;
       confirmingCancelPost.set(null);
-      notify("Đã huỷ bài viết đã lên lịch", "success");
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã huỷ bài viết đã lên lịch", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
       confirmingCancelPost.set(null);
-      report(e, { retry: () => { confirmingCancelPost.set(target); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { confirmingCancelPost.set(target); } });
     } finally {
       actingPostId.set(null);
     }
@@ -501,8 +514,9 @@ export function FacebookHubScreen() {
           private_reply_template: privateTpl,
           is_enabled: ruleIsEnabled(),
         };
-        await Facebook.updateCommentAutomation(req);
-        notify("Đã cập nhật quy tắc bình luận", "success");
+        const res = (await Facebook.updateCommentAutomation(req)) as unknown;
+        if (res === false) notify(STALE_ITEM, "warning");
+        else notify("Đã cập nhật quy tắc bình luận", "success");
       } else {
         const req: CreateCommentAutomationPayload = {
           channel_account_id: acc.channelAccountId,
@@ -548,11 +562,12 @@ export function FacebookHubScreen() {
         private_reply_template: rule.private_reply_template,
         is_enabled: !rule.is_enabled,
       };
-      await Facebook.updateCommentAutomation(req);
-      notify(!rule.is_enabled ? "Đã bật quy tắc" : "Đã tắt quy tắc", "success");
+      const res = (await Facebook.updateCommentAutomation(req)) as unknown;
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify(!rule.is_enabled ? "Đã bật quy tắc" : "Đã tắt quy tắc", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
-      report(e, { retry: () => { void toggleRule(rule); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { void toggleRule(rule); } });
     } finally {
       togglingRuleId.set(null);
     }
@@ -564,17 +579,40 @@ export function FacebookHubScreen() {
     deletingRuleId.set(target.id);
     try {
       await startCore();
-      await Facebook.deleteCommentAutomation(target.id);
+      const res = (await Facebook.deleteCommentAutomation(target.id)) as unknown;
       confirmingDeleteRule.set(null);
-      notify("Đã xoá quy tắc bình luận", "success");
+      if (res === false) notify(STALE_ITEM, "warning");
+      else notify("Đã xoá quy tắc bình luận", "success");
       await loadPageData(selectedPageId());
     } catch (e) {
       confirmingDeleteRule.set(null);
-      report(e, { retry: () => { confirmingDeleteRule.set(target); } });
+      report(e, { refresh: () => { void loadPageData(selectedPageId()); }, retry: () => { confirmingDeleteRule.set(target); } });
     } finally {
       deletingRuleId.set(null);
     }
   };
+
+  const pollCommentsNow = async () => {
+    if (pollingComments()) return;
+    const res = await pollFacebookCommentsOnce();
+    if (res.ok) {
+      notify(formatPollSummary(res.stats), res.stats.failed > 0 ? "warning" : "success");
+    } else {
+      notify(res.error, "danger");
+    }
+    await Promise.all([refreshLogs(), refreshHealth()]);
+  };
+
+  const unsubPoller = subscribeCoreEvents((name, payload) => {
+    if (name !== FB_POLLER_EVENT) return;
+    if (payload && typeof payload === "object" && (payload as { source?: string }).source === "manual") return;
+    if (!selectedPageId()) return;
+    void refreshLogs();
+    void refreshHealth();
+  });
+  cleanup(() => {
+    unsubPoller();
+  });
 
   void loadAccounts();
 
@@ -1149,19 +1187,29 @@ export function FacebookHubScreen() {
                           Theo dõi các bình luận đã xử lý, trạng thái thích, trả lời công khai và nhắn tin riêng.
                         </Text>
                       </View>
-                      <IconButton
-                        testID="fb-logs-refresh"
-                        icon="refresh-cw"
-                        label={loadingLogs() ? "Đang tải…" : "Làm mới"}
-                        disabled={loadingLogs()}
-                        onPress={() => { void refreshLogs(); }}
-                      />
+                      <View class="flex-row gap-2">
+                        <Button
+                          testID="fb-poll-comments-now"
+                          size="sm"
+                          label={pollingComments() ? "Đang quét…" : "Quét bình luận ngay"}
+                          disabled={pollingComments()}
+                          onPress={() => { void pollCommentsNow(); }}
+                        />
+                        <IconButton
+                          testID="fb-logs-refresh"
+                          icon="refresh-cw"
+                          label={loadingLogs() ? "Đang tải…" : "Làm mới"}
+                          disabled={loadingLogs()}
+                          onPress={() => { void refreshLogs(); }}
+                        />
+                      </View>
                     </View>
 
                     <View class="flex-row flex-wrap items-center gap-2">
                       <View class="min-w-[220px] flex-1">
                         <Input
                           testID="fb-logs-search"
+                          variant="search"
                           value={logQuery()}
                           onValue={(v) => logQuery.set(v)}
                           placeholder="Tìm theo người gửi, nội dung, mã bình luận…"

@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_22_attachment_only_zalo_and_whatsapp",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message",
+    "rustsale_core::conversation::whatsapp::normalizer::WhatsAppNormalizer::normalize_message"
+  ],
+  "description": "Attachment-only messages with empty/null body across Zalo photo and WhatsApp image/document payloads.",
+  "input": {
+    "whatsappDocumentEmptyText": {
+      "attachments": [
+        {
+          "direct_path": null,
+          "file_enc_sha256": null,
+          "file_name": "bao-gia.pdf",
+          "file_sha256": null,
+          "height": null,
+          "media_key": null,
+          "media_type": "document",
+          "mime_type": "application/pdf",
+          "size_bytes": 128000,
+          "thumbnail_url": null,
+          "url": "https://cdn.example.test/bao-gia.pdf",
+          "width": null
+        }
+      ],
+      "chat_jid": "84901234567@s.whatsapp.net",
+      "id": "wa-att-only-doc",
+      "is_from_me": false,
+      "mentions": [],
+      "quote": null,
+      "raw_json": null,
+      "sender_jid": "84901234567@s.whatsapp.net",
+      "sender_name": "Nguyễn Minh Anh WA",
+      "text": "",
+      "timestamp": "2026-09-01T11:01:00Z"
+    },
+    "whatsappImageNoneText": {
+      "attachments": [
+        {
+          "direct_path": null,
+          "file_enc_sha256": null,
+          "file_name": "bien-lai.png",
+          "file_sha256": null,
+          "height": 480,
+          "media_key": null,
+          "media_type": "image",
+          "mime_type": "image/png",
+          "size_bytes": 51200,
+          "thumbnail_url": null,
+          "url": "https://cdn.example.test/bien-lai.png",
+          "width": 640
+        }
+      ],
+      "chat_jid": "84901234567@s.whatsapp.net",
+      "id": "wa-att-only-img",
+      "is_from_me": false,
+      "mentions": [],
+      "quote": null,
+      "raw_json": null,
+      "sender_jid": "84901234567@s.whatsapp.net",
+      "sender_name": "Nguyễn Minh Anh WA",
+      "text": null,
+      "timestamp": "2026-09-01T11:00:00Z"
+    },
+    "zaloPhotoNoCaption": {
+      "content": {
+        "description": "",
+        "href": "https://cdn.example.test/zalo-photo-only.jpg",
+        "thumbUrl": "https://cdn.example.test/zalo-photo-only-thumb.jpg",
+        "title": ""
+      },
+      "msgId": "z-att-only-01",
+      "msgType": "chat.photo"
+    }
+  },
+  "expected": {
+    "whatsappDocumentEmptyText": {
+      "accountDisplayName": "WA Business",
+      "attachments": [
+        {
+          "fileName": "bao-gia.pdf",
+          "mediaType": "document",
+          "mimeType": "application/pdf",
+          "providerAttachmentId": null,
+          "remoteUrl": "https://cdn.example.test/bao-gia.pdf",
+          "sizeBytes": 128000,
+          "thumbnailUrl": null
+        }
+      ],
+      "channel": "whatsapp",
+      "content": {
+        "text": ""
+      },
+      "contentType": "file",
+      "conversationKind": "direct",
+      "conversationTitle": "Nguyễn Minh Anh WA",
+      "direction": "inbound",
+      "externalThreadId": "84901234567@s.whatsapp.net",
+      "ingestedAtIsRfc3339Utc": true,
+      "mentions": [],
+      "participant": {
+        "avatarUrl": null,
+        "displayName": "Nguyễn Minh Anh WA",
+        "externalId": "84901234567",
+        "identityNamespace": "phone",
+        "leadId": null
+      },
+      "providerAccountKey": "wa-acc-01",
+      "providerClientMessageId": null,
+      "providerMessageId": "wa-att-only-doc",
+      "providerTimestamp": "2026-09-01T11:01:00.000Z",
+      "reply": null,
+      "senderIsParticipant": true,
+      "status": "received",
+      "textContent": ""
+    },
+    "whatsappImageNoneText": {
+      "accountDisplayName": "WA Business",
+      "attachments": [
+        {
+          "fileName": "bien-lai.png",
+          "mediaType": "image",
+          "mimeType": "image/png",
+          "providerAttachmentId": null,
+          "remoteUrl": "https://cdn.example.test/bien-lai.png",
+          "sizeBytes": 51200,
+          "thumbnailUrl": null
+        }
+      ],
+      "channel": "whatsapp",
+      "content": {
+        "text": ""
+      },
+      "contentType": "image",
+      "conversationKind": "direct",
+      "conversationTitle": "Nguyễn Minh Anh WA",
+      "direction": "inbound",
+      "externalThreadId": "84901234567@s.whatsapp.net",
+      "ingestedAtIsRfc3339Utc": true,
+      "mentions": [],
+      "participant": {
+        "avatarUrl": null,
+        "displayName": "Nguyễn Minh Anh WA",
+        "externalId": "84901234567",
+        "identityNamespace": "phone",
+        "leadId": null
+      },
+      "providerAccountKey": "wa-acc-01",
+      "providerClientMessageId": null,
+      "providerMessageId": "wa-att-only-img",
+      "providerTimestamp": "2026-09-01T11:00:00.000Z",
+      "reply": null,
+      "senderIsParticipant": true,
+      "status": "received",
+      "textContent": null
+    },
+    "zaloPhotoNoCaption": {
+      "accountDisplayName": "Sale 01",
+      "attachments": [
+        {
+          "fileName": null,
+          "mediaType": "image",
+          "mimeType": "image/jpeg",
+          "providerAttachmentId": null,
+          "remoteUrl": "https://cdn.example.test/zalo-photo-only.jpg",
+          "sizeBytes": null,
+          "thumbnailUrl": "https://cdn.example.test/zalo-photo-only-thumb.jpg"
+        }
+      ],
+      "channel": "zalo",
+      "content": {
+        "description": "",
+        "href": "https://cdn.example.test/zalo-photo-only.jpg",
+        "thumbUrl": "https://cdn.example.test/zalo-photo-only-thumb.jpg",
+        "title": ""
+      },
+      "contentType": "image",
+      "conversationKind": "direct",
+      "conversationTitle": null,
+      "direction": "inbound",
+      "externalThreadId": "zuid-khach-att",
+      "ingestedAtIsRfc3339Utc": true,
+      "mentions": [],
+      "participant": {
+        "avatarUrl": null,
+        "displayName": "Nguyễn Minh Anh",
+        "externalId": "zuid-khach-att",
+        "identityNamespace": "zalo_uid",
+        "leadId": null
+      },
+      "providerAccountKey": "zalo-imei-01",
+      "providerClientMessageId": "cli-z-att-only-01",
+      "providerMessageId": "z-att-only-01",
+      "providerTimestamp": "2026-09-01T11:00:00.000Z",
+      "reply": null,
+      "senderIsParticipant": true,
+      "status": "received",
+      "textContent": null
+    }
+  }
+}

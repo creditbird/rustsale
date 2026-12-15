@@ -1,8 +1,11 @@
-import { Scroll, signal, Text, View } from "nsh";
-import { Deals, LeadsMore, Settings } from "rustsale/native";
-import { Badge, CARD, Chip, EmptyState, ErrorState, IconButton, Page as PageFrame, Skeleton } from "../ui";
+import { batch, computed, Scroll, signal, Text, View } from "nsh";
+import { LeadsMore, Settings } from "../stores/coreBridge";
+import { allDealsForDashboard, allLeadsForDashboard } from "../stores/crmPages";
+import { Badge, CARD, Chip, EmptyState, ErrorState, IconButton, LoadingState, Page as PageFrame } from "../ui";
 import { tone } from "../components/LeadDetail";
+import { applyCurrency, currencySettings } from "../stores/currency";
 import { hhmm } from "../stores/format";
+import { t } from "../stores/i18n";
 import { startCore } from "../stores/core";
 import { report } from "../stores/toast";
 import {
@@ -12,7 +15,6 @@ import {
   leadInPeriod,
   stageBreakdown,
   summarize,
-  type CurrencySettings,
   type DashboardActivity,
   type DashboardDeal,
   type DashboardLead,
@@ -23,9 +25,8 @@ import {
 
 /** Tổng quan (UI-04): the v2 KPIs and the recent deals and activities, read from the core. */
 export function DashboardScreen() {
-  const summary = signal<DashboardSummary | null>(null);
+  const loaded = signal(false);
   const activities = signal<DashboardActivity[]>([]);
-  const currency = signal<CurrencySettings>({ base_currency: "VND", exchange_rate: 25400 });
   const leadsRaw = signal<DashboardLead[]>([]);
   const dealsRaw = signal<DashboardDeal[]>([]);
   const period = signal<Period>("");
@@ -33,14 +34,21 @@ export function DashboardScreen() {
   const loading = signal(false);
   let generation = 0;
 
+  const summary = computed<DashboardSummary | null>(() => {
+    if (!loaded()) return null;
+    const p = period();
+    return summarize(
+      leadsRaw().filter((lead) => leadInPeriod(lead, p)),
+      dealsRaw().filter((deal) => dealInPeriod(deal, p)),
+      currencySettings(),
+    );
+  });
+
   const applyPeriod = (next: Period) => {
     period.set(next);
-    const leads = leadsRaw().filter((lead) => leadInPeriod(lead, next));
-    const deals = dealsRaw().filter((deal) => dealInPeriod(deal, next));
-    summary.set(summarize(leads, deals, currency()));
   };
   const stages = (): StageSlice[] =>
-    stageBreakdown(dealsRaw().filter((deal) => dealInPeriod(deal, period())), currency());
+    stageBreakdown(dealsRaw().filter((deal) => dealInPeriod(deal, period())), currencySettings());
 
   const load = async () => {
     generation += 1;
@@ -49,25 +57,20 @@ export function DashboardScreen() {
     try {
       await startCore();
       const [leads, deals, recent, settings] = await Promise.all([
-        LeadsMore.list(),
-        Deals.list(),
+        allLeadsForDashboard<DashboardLead>(),
+        allDealsForDashboard<DashboardDeal>(),
         LeadsMore.recentActivities(5),
         Settings.currency(),
       ]);
       if (mine !== generation) return;
-      const base = settings as CurrencySettings;
-      currency.set(base);
-      const leadRows = leads as DashboardLead[];
-      const dealRows = deals as DashboardDeal[];
-      leadsRaw.set(leadRows);
-      dealsRaw.set(dealRows);
-      summary.set(summarize(
-        leadRows.filter((lead) => leadInPeriod(lead, period())),
-        dealRows.filter((deal) => dealInPeriod(deal, period())),
-        base,
-      ));
-      activities.set(recent as DashboardActivity[]);
-      failed.set(false);
+      batch(() => {
+        applyCurrency(settings);
+        leadsRaw.set(leads);
+        dealsRaw.set(deals);
+        activities.set(recent as DashboardActivity[]);
+        loaded.set(true);
+        failed.set(false);
+      });
     } catch (e) {
       if (mine !== generation) return;
       failed.set(true);
@@ -84,23 +87,23 @@ export function DashboardScreen() {
       ? (failed() ? "Chưa tải được dữ liệu" : "Đang mở dữ liệu…")
       : `${summary()!.openCount} deal đang mở · ${activities().length} hoạt động gần đây`;
 
-  const PERIODS: { id: Period; label: string; testID: string }[] = [
-    { id: "", label: "Tất cả", testID: "dash-period-all" },
-    { id: "30", label: "30 ngày", testID: "dash-period-30" },
-    { id: "90", label: "90 ngày", testID: "dash-period-90" },
-    { id: "year", label: "Năm nay", testID: "dash-period-year" },
+  const periods = (): { id: Period; label: string; testID: string }[] => [
+    { id: "", label: t("dashboard.periodAll"), testID: "dash-period-all" },
+    { id: "30", label: t("dashboard.period30"), testID: "dash-period-30" },
+    { id: "90", label: t("dashboard.period90"), testID: "dash-period-90" },
+    { id: "year", label: t("dashboard.periodYear"), testID: "dash-period-year" },
   ];
 
   return (
     <PageFrame
-      title="Tổng quan"
+      title={t("dashboard.title")}
       subtitle={caption()}
       subtitleTestID="dash-caption"
       actions={
         <IconButton
           testID="dash-refresh"
           icon="refresh-cw"
-          label={loading() ? "Đang tải…" : "Làm mới"}
+          label={loading() ? t("dashboard.loading") : t("dashboard.refresh")}
           disabled={loading()}
           onPress={() => { void load(); }}
         />
@@ -109,7 +112,7 @@ export function DashboardScreen() {
       <Scroll class="min-h-0 flex-1">
         <View class="gap-4 px-6 pb-6">
           <View testID="dash-periods" class="flex-row flex-wrap items-center gap-2">
-            <Each of={PERIODS} key={(p) => p.id}>
+            <Each of={periods()} key={(p) => p.id}>
               {(p) => (
                 <Chip testID={p().testID} label={p().label} selected={period() === p().id} onPress={() => applyPeriod(p().id)} />
               )}
@@ -117,13 +120,7 @@ export function DashboardScreen() {
           </View>
 
           <If when={summary() === null && !failed()}>
-            <View class="flex-row gap-4">
-              <Skeleton class="h-24 flex-1" />
-              <Skeleton class="h-24 flex-1" />
-              <Skeleton class="h-24 flex-1" />
-              <Skeleton class="h-24 flex-1" />
-            </View>
-            <View class="gap-2"><Skeleton /><Skeleton /><Skeleton /></View>
+            <LoadingState rows={4} />
           </If>
 
           <If when={failed() && summary() === null}>
@@ -134,25 +131,25 @@ export function DashboardScreen() {
             {(s) => (
               <View class="gap-4">
                 <View class="flex-row flex-wrap gap-4">
-                  <KpiCard testID="dash-kpi-revenue" label="Doanh thu đã chốt" valueTestID="dash-kpi-revenue-value"
-                    value={displayMoney(s().wonValue, currency().base_currency)} />
-                  <KpiCard testID="dash-kpi-won" label="Deal đã thắng" valueTestID="dash-kpi-won-value"
+                  <KpiCard testID="dash-kpi-revenue" label={t("dashboard.kpiRevenue")} valueTestID="dash-kpi-revenue-value"
+                    value={displayMoney(s().wonValue, currencySettings().base_currency)} />
+                  <KpiCard testID="dash-kpi-won" label={t("dashboard.kpiWon")} valueTestID="dash-kpi-won-value"
                     value={`${s().wonCount} deal`} />
-                  <KpiCard testID="dash-kpi-leads" label="Lead đang mở" valueTestID="dash-kpi-leads-value"
+                  <KpiCard testID="dash-kpi-leads" label={t("dashboard.kpiLeads")} valueTestID="dash-kpi-leads-value"
                     value={`${s().activeLeads} lead`} />
-                  <KpiCard testID="dash-kpi-pipeline" label="Giá trị pipeline" valueTestID="dash-kpi-pipeline-value"
-                    value={displayMoney(s().pipelineValue, currency().base_currency)} />
+                  <KpiCard testID="dash-kpi-pipeline" label={t("dashboard.kpiPipeline")} valueTestID="dash-kpi-pipeline-value"
+                    value={displayMoney(s().pipelineValue, currencySettings().base_currency)} />
                 </View>
 
                 <View class={`gap-1 p-4 ${CARD}`}>
-                  <Text class="pb-1 text-[15px] font-semibold text-ink">Phân bố theo giai đoạn</Text>
+                  <Text class="pb-1 text-[15px] font-semibold text-ink">{t("dashboard.stageDistribution")}</Text>
                   <Each of={stages()} key={(row) => row.stage}>
                     {(row) => (
                       <View testID={`dash-stage-${row().stage}`} class="flex-row items-center gap-3 border-t-[0.5px] border-edge py-2">
                         <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{row().label}</Text>
                         <Text class="text-[13px] text-ink-secondary">{`${row().count} deal`}</Text>
                         <Text class="w-40 truncate text-right text-[13px] text-ink">
-                          {displayMoney(row().value, currency().base_currency)}
+                          {displayMoney(row().value, currencySettings().base_currency)}
                         </Text>
                         <Text class="w-12 text-right text-xs text-ink-secondary">{`${row().pct}%`}</Text>
                       </View>
@@ -162,7 +159,7 @@ export function DashboardScreen() {
 
                 <View class="flex-row gap-4">
                   <View class={`min-w-0 flex-[3] gap-1 p-4 ${CARD}`}>
-                    <Text class="pb-1 text-[15px] font-semibold text-ink">Deal đang mở</Text>
+                    <Text class="pb-1 text-[15px] font-semibold text-ink">{t("dashboard.openDeals")}</Text>
                     <If when={s().deals.length === 0}>
                       <EmptyState testID="dash-deals-empty" icon="inbox" title="Chưa có deal nào đang mở" hint="Tạo deal ở màn Pipeline." />
                     </If>
@@ -173,8 +170,8 @@ export function DashboardScreen() {
                           <Badge label={d().stage} tone={tone(d().stage)} />
                           <Text class="max-w-[160px] truncate text-[13px] text-ink">
                             {displayMoney(
-                              convertAmount(d().value, d().currency, currency().base_currency, currency().exchange_rate),
-                              currency().base_currency,
+                              convertAmount(d().value, d().currency, currencySettings().base_currency, currencySettings().exchange_rate),
+                              currencySettings().base_currency,
                             )}
                           </Text>
                         </View>
@@ -183,7 +180,7 @@ export function DashboardScreen() {
                   </View>
 
                   <View class={`min-w-0 flex-[2] gap-1 p-4 ${CARD}`}>
-                    <Text class="pb-1 text-[15px] font-semibold text-ink">Hoạt động gần đây</Text>
+                    <Text class="pb-1 text-[15px] font-semibold text-ink">{t("dashboard.recentActivity")}</Text>
                     <If when={activities().length === 0}>
                       <EmptyState testID="dash-activities-empty" icon="inbox" title="Chưa có hoạt động nào" />
                     </If>

@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
-import { ConversationActions } from "rustsale/native";
-import { Badge, Button, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
+import { Button as Base, TextView } from "nsh/base";
+import { ConversationActions } from "../../stores/coreBridge";
+import { Badge, Button, Chip, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
 import {
   MAX_QUICK_TEMPLATES,
   rankQuickTemplates,
@@ -9,6 +9,40 @@ import {
   type QuickTemplate,
 } from "../../stores/conversationAdv";
 import { notify, report } from "../../stores/toast";
+
+const QT_VARIABLES = [
+  { key: "ten_khach", token: "{{ten_khach}}" },
+  { key: "cong_ty", token: "{{cong_ty}}" },
+  { key: "sdt", token: "{{sdt}}" },
+  { key: "email", token: "{{email}}" },
+] as const;
+
+const QT_MD_SNIPPETS = [
+  { id: "bold", label: "**Đậm**", snippet: "**văn bản đậm**", newlineBefore: false },
+  { id: "italic", label: "*Nghiêng*", snippet: "*in nghiêng*", newlineBefore: false },
+  { id: "list", label: "• Danh sách", snippet: "- Mục danh sách", newlineBefore: true },
+  { id: "code", label: "`Mã`", snippet: "`mã`", newlineBefore: false },
+  { id: "link", label: "[Liên kết]", snippet: "[Tên liên kết](https://example.com)", newlineBefore: false },
+] as const;
+
+function appendQuickSnippet(current: string, snippet: string, newlineBefore = false): string {
+  if (newlineBefore) {
+    const clean = snippet.replace(/^\n+/, "");
+    if (current.trim() === "") return clean;
+    return current.endsWith("\n") ? `${current}${clean}` : `${current}\n${clean}`;
+  }
+  if (current === "") return snippet;
+  return /[\s\n]$/.test(current) ? `${current}${snippet}` : `${current} ${snippet}`;
+}
+
+const QT_PREVIEW_CLASSES = {
+  paragraph: "text-[13px] leading-[1.5] text-ink",
+  heading1: "text-[15px] font-semibold text-ink",
+  heading2: "text-[14px] font-semibold text-ink",
+  heading3: "text-[13px] font-semibold text-ink",
+  code: "rounded bg-panel px-1 text-xs text-ink",
+  link: "text-accent-text underline",
+} as const;
 
 // ---- 1. Inline Quick Templates Picker (above composer) ----
 
@@ -116,6 +150,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
   const bodyText = signal("");
   const category = signal("");
   const isActive = signal(true);
+  const editorTab = signal<"edit" | "preview">("edit");
   const formError = signal<string | null>(null);
   const busy = signal(false);
 
@@ -152,6 +187,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
     bodyText.set("");
     category.set("");
     isActive.set(true);
+    editorTab.set("edit");
     formError.set(null);
     mode.set("form");
   };
@@ -163,6 +199,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
     bodyText.set(tpl.bodyText);
     category.set(tpl.category ?? "");
     isActive.set(tpl.isActive);
+    editorTab.set("edit");
     formError.set(null);
     mode.set("form");
   };
@@ -264,7 +301,7 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
             : "Quản lý mẫu trả lời nhanh"
       }
       onClose={closeAll}
-      class="m-auto max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+      class="m-auto max-h-[92%] w-[760px] max-w-[94%] rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
       <View class="gap-3">
         {/* View 1: List */}
@@ -409,14 +446,83 @@ export function QuickTemplateManagerModal(props: QuickTemplateManagerModalProps)
               />
             </View>
 
-            <View class="gap-1">
-              <Text class="text-xs font-medium text-ink">Nội dung *</Text>
-              <Textarea
-                testID="qt-form-body"
-                value={bodyText()}
-                onValue={(v) => bodyText.set(v)}
-                placeholder="Nhập nội dung sẽ chèn khi chọn mẫu…"
-              />
+            <View class="gap-2">
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-ink">Nội dung *</Text>
+                <View class="flex-row items-center gap-1.5">
+                  <Chip
+                    testID="qt-mode-edit"
+                    label="Soạn thảo"
+                    selected={editorTab() === "edit"}
+                    onPress={() => editorTab.set("edit")}
+                  />
+                  <Chip
+                    testID="qt-mode-preview"
+                    label="Xem trước"
+                    selected={editorTab() === "preview"}
+                    onPress={() => editorTab.set("preview")}
+                  />
+                  <Text testID="qt-char-count" class="text-xs text-ink-tertiary tabular-nums">
+                    {`${Array.from(bodyText()).length} ký tự`}
+                  </Text>
+                </View>
+              </View>
+
+              <If when={editorTab() === "edit"}>
+                <View class="gap-1.5 rounded-[8px] border border-edge bg-inset/50 p-2">
+                  <View class="flex-row flex-wrap items-center gap-1">
+                    <Each of={QT_MD_SNIPPETS} key={(m) => m.id}>
+                      {(m) => (
+                        <Button
+                          testID={`qt-md-${m().id}`}
+                          size="sm"
+                          variant="ghost"
+                          label={m().label}
+                          onPress={() => bodyText.set(appendQuickSnippet(bodyText(), m().snippet, m().newlineBefore))}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                  <View class="flex-row flex-wrap items-center gap-1.5 border-t-[0.5px] border-edge pt-1.5">
+                    <Text class="text-xs text-ink-tertiary">Biến:</Text>
+                    <Each of={QT_VARIABLES} key={(v) => v.key}>
+                      {(v) => (
+                        <Button
+                          testID={`qt-var-${v().key}`}
+                          size="sm"
+                          variant="secondary"
+                          label={v().token}
+                          onPress={() => bodyText.set(appendQuickSnippet(bodyText(), v().token))}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </View>
+
+                <Textarea
+                  testID="qt-form-body"
+                  value={bodyText()}
+                  onValue={(v) => bodyText.set(v)}
+                  placeholder="Nhập nội dung sẽ chèn khi chọn mẫu…"
+                  class="min-h-[140px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
+                />
+              </If>
+
+              <If when={editorTab() === "preview"}>
+                <Scroll class="min-h-[140px] max-h-[220px] rounded-[8px] border border-edge bg-inset p-3">
+                  <TextView
+                    testID="qt-markdown-preview"
+                    selectable
+                    markdown={
+                      bodyText().trim() === ""
+                        ? "_Chưa có nội dung để xem trước._"
+                        : bodyText()
+                    }
+                    class="text-[13px] text-ink"
+                    classes={QT_PREVIEW_CLASSES}
+                  />
+                </Scroll>
+              </If>
             </View>
 
             <If when={formError() !== null}>

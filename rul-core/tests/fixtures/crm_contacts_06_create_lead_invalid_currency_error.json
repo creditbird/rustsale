@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_06_create_lead_invalid_currency_error",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::add_lead_with_currency_internal",
+    "rustsale_core::commands::get_leads_internal"
+  ],
+  "description": "Rejects unsupported currency 'EUR' on lead creation without inserting any row.",
+  "input": {
+    "currency": "EUR"
+  },
+  "expected": {
+    "error": "Invalid currency 'EUR': RustSale CRM currently only supports 'VND' and 'USD'",
+    "leadCountAfter": 0,
+    "ok": false
+  }
+}

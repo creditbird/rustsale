@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_08_zalo_photo_attachment",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Zalo chat.photo normalizes into content_type=image with JPEG MIME attachment and extracted description text.",
+  "input": {
+    "content": {
+      "description": "Chụp tại kho Quận 7",
+      "href": "https://cdn.example.test/zalo/photo-1.jpg",
+      "thumbUrl": "https://cdn.example.test/zalo/photo-1-thumb.jpg",
+      "title": "Ảnh sản phẩm thực tế"
+    },
+    "msgType": "chat.photo",
+    "providerAccountKey": "zalo-imei-01",
+    "ts": "1788256980000"
+  },
+  "expected": {
+    "accountDisplayName": "Sale 01",
+    "attachments": [
+      {
+        "fileName": null,
+        "mediaType": "image",
+        "mimeType": "image/jpeg",
+        "providerAttachmentId": null,
+        "remoteUrl": "https://cdn.example.test/zalo/photo-1.jpg",
+        "sizeBytes": null,
+        "thumbnailUrl": "https://cdn.example.test/zalo/photo-1-thumb.jpg"
+      }
+    ],
+    "channel": "zalo",
+    "content": {
+      "description": "Chụp tại kho Quận 7",
+      "href": "https://cdn.example.test/zalo/photo-1.jpg",
+      "thumbUrl": "https://cdn.example.test/zalo/photo-1-thumb.jpg",
+      "title": "Ảnh sản phẩm thực tế"
+    },
+    "contentType": "image",
+    "conversationKind": "direct",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "zuid-khach-02",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": "Lê Thu Thảo",
+      "externalId": "zuid-khach-02",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-photo-01",
+    "providerMessageId": "z-photo-01",
+    "providerTimestamp": "2026-09-01T10:03:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": "Chụp tại kho Quận 7"
+  }
+}

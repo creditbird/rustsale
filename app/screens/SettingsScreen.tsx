@@ -1,11 +1,18 @@
 import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Desktop, Facebook, Host, Settings, Templates, Zalo } from "rustsale/native";
+import { ConversationNetwork, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
+import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
-import { startCore } from "../stores/core";
+import { importDataDir, startCore } from "../stores/core";
+import { qrPngDataUrl } from "../stores/mediaSpool";
 import { facebookTokenFromInput } from "../stores/facebookToken";
+import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
+import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
+import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { applyCurrency } from "../stores/currency";
+import { appLanguage, applyLanguage, t } from "../stores/i18n";
 
 interface NotificationSettings {
   enabled: boolean;
@@ -60,20 +67,22 @@ interface FacebookAccount {
   updatedAt: string;
 }
 
+/** Payload of `whatsapp-qr-code`: camelCase on the wire (`WhatsAppQrCodePayload`); snake_case kept only as a fallback. */
+interface WhatsAppQrPayload {
+  attemptId?: string;
+  qrRaw?: string;
+  expiresInSec?: number;
+  sequence?: number;
+  attempt_id?: string;
+  qr_raw?: string;
+  expires_in_sec?: number;
+}
+
 interface WhatsAppAccount {
   id: number;
   provider_account_key: string;
   display_name: string | null;
   phone_number: string | null;
-}
-
-interface DiscoveredFacebookPage {
-  id: string;
-  name: string;
-  category: string | null;
-  avatarUrl: string | null;
-  accessToken: string;
-  permissions: string[];
 }
 
 const SECURITY = ["STARTTLS", "TLS", "NONE"] as const;
@@ -173,9 +182,11 @@ function GeneralSettings() {
       notifications.set(n as NotificationSettings);
       tray.set(t as TraySettings);
       const currency = c as CurrencySettings;
+      applyCurrency(currency);
       base.set(currency.base_currency);
       rate.set(String(currency.exchange_rate));
-      language.set((lang as { language: string }).language);
+      const appliedLang = applyLanguage(lang);
+      language.set(appliedLang);
       ready.set(true);
       failed.set(false);
     } catch (e) {
@@ -186,7 +197,7 @@ function GeneralSettings() {
 
   const loadAutostart = async () => {
     try {
-      const state = (await Settings.autostart()) as { enabled: boolean; supported: boolean };
+      const state = await autostartState();
       autostart.set(state.enabled);
       autostartSupported.set(state.supported);
     } catch (e) {
@@ -233,6 +244,7 @@ function GeneralSettings() {
     busy.set(true);
     try {
       const saved = (await Settings.updateCurrency(base(), Number(rate().replace(/,/g, "").trim()))) as CurrencySettings;
+      applyCurrency(saved);
       base.set(saved.base_currency);
       rate.set(String(saved.exchange_rate));
       notify("Đã lưu tiền tệ", "success");
@@ -248,7 +260,7 @@ function GeneralSettings() {
     if (testing()) return;
     testing.set(true);
     try {
-      await Desktop.testNotification();
+      await showTestNotification(notifications());
       notify("Đã gửi thông báo thử", "success");
     } catch (e) {
       report(e, { retry: () => { void testNotification(); } });
@@ -284,10 +296,12 @@ function GeneralSettings() {
     savingLanguage.set(true);
     try {
       const saved = (await Settings.setLanguage(next)) as { language: string };
-      language.set(saved.language);
+      const appliedLang = applyLanguage(saved);
+      language.set(appliedLang);
       notify("Đã lưu ngôn ngữ", "success");
     } catch (e) {
       language.set(before);
+      applyLanguage(before);
       report(e, { retry: () => { void chooseLanguage(next); } });
     } finally {
       savingLanguage.set(false);
@@ -300,7 +314,7 @@ function GeneralSettings() {
     autostart.set(next);
     autostartBusy.set(true);
     try {
-      const saved = (await Settings.setAutostart(next)) as { enabled: boolean };
+      const saved = await setAutostart(next);
       autostart.set(saved.enabled);
       notify(saved.enabled ? "Sẽ mở RustSale khi đăng nhập máy" : "Đã tắt mở RustSale khi đăng nhập máy", "success");
     } catch (e) {
@@ -314,44 +328,53 @@ function GeneralSettings() {
   void load();
   void loadAutostart();
 
+  // #335: the tray menu's "Không làm phiền" saves through the worker and emits `tray-dnd-changed`; the switch here
+  // follows it, so the two always show the stored value (before this, the switch kept the value read at open).
+  const stopDndSync = subscribeCoreEvents((name, payload) => {
+    if (name === "tray-dnd-changed" && typeof payload === "boolean" && payload !== tray().dnd_enabled) {
+      tray.set({ ...tray(), dnd_enabled: payload });
+    }
+  });
+  cleanup(stopDndSync);
+
   return (
     <View class="max-w-[720px] gap-4 px-6 pb-6 pt-4">
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Thông báo</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.notif.heading")}</Text>
         <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
         <If when={!ready() && failed()}><ErrorState message="Chưa tải được dữ liệu. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
         <If when={ready()}>
           <Checkbox testID="settings-notif-enabled" checked={notifications().enabled}
-            label="Thông báo trên máy tính"
+            label={t("settings.notif.enabled")}
             onChange={(v) => { void saveSettings({ ...notifications(), enabled: v }); }} />
           <Checkbox testID="settings-notif-sound" checked={notifications().sound_enabled}
-            label="Âm thanh"
+            label={t("settings.notif.sound")}
             onChange={(v) => { void saveSettings({ ...notifications(), sound_enabled: v }); }} />
           <Checkbox testID="settings-notif-privacy" checked={notifications().privacy_mode}
-            label="Chế độ riêng tư (ẩn nội dung tin nhắn)"
+            label={t("settings.notif.privacy")}
             onChange={(v) => { void saveSettings({ ...notifications(), privacy_mode: v }); }} />
           <Checkbox testID="settings-notif-mute" checked={notifications().mute_groups}
-            label="Tắt thông báo nhóm"
+            label={t("settings.notif.muteGroups")}
             onChange={(v) => { void saveSettings({ ...notifications(), mute_groups: v }); }} />
           <View class="my-1 border-t-[0.5px] border-edge" />
           <Checkbox testID="settings-tray-close" checked={tray().close_to_tray}
-            label="Đóng cửa sổ thì thu về khay"
+            label={t("settings.tray.closeToTray")}
             onChange={(v) => { void setTray({ ...tray(), close_to_tray: v }, () => Settings.setCloseToTray(v)); }} />
           <Checkbox testID="settings-tray-dnd" checked={tray().dnd_enabled}
-            label="Không làm phiền"
+            label={t("settings.tray.dnd")}
             onChange={(v) => { void setTray({ ...tray(), dnd_enabled: v }, () => Settings.setDoNotDisturb(v)); }} />
           <View class="flex-row items-center gap-2 pt-1">
-            <Button testID="settings-test-notify" label="Gửi thử" disabled={testing() || !notifications().enabled}
+            <Button testID="settings-test-notify" label={t("settings.notif.test")} disabled={testing() || !notifications().enabled}
               onPress={() => { void testNotification(); }} />
             <If when={tray().dnd_enabled}>
-              <Text class="text-[13px] text-warning">Đang bật Không làm phiền.</Text>
+              <Text class="text-[13px] text-warning">{t("settings.tray.dndBanner")}</Text>
             </If>
           </View>
         </If>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Tiền tệ</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.currency.heading")}</Text>
         <View class="flex-row gap-2">
           <Each of={["VND", "USD"]} key={(c) => c}>
             {(c) => (
@@ -359,56 +382,74 @@ function GeneralSettings() {
             )}
           </Each>
         </View>
-        <Input testID="settings-rate" value={rate()} placeholder="Tỷ giá USD → VND"
+        <Input testID="settings-rate" value={rate()} placeholder={t("settings.currency.ratePlaceholder")}
           onValue={(v) => rate.set(v)} onSubmit={() => { void saveCurrency(); }} />
         <If when={formError() !== null}>
           <Text testID="settings-currency-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
         </If>
         <View class="flex-row justify-end">
-          <Button testID="settings-currency-save" variant="primary" label="Lưu" disabled={busy()}
+          <Button testID="settings-currency-save" variant="primary" label={t("settings.currency.save")} disabled={busy()}
             onPress={() => { void saveCurrency(); }} />
         </View>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Ngôn ngữ</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.language.heading")}</Text>
         <View class="flex-row gap-2">
           <Each of={LANGUAGES} key={(l) => l.id}>
             {(l) => (
-              <Chip testID={`settings-lang-${l().id}`} label={l().label} selected={language() === l().id} onPress={() => { void chooseLanguage(l().id); }} />
+              <Chip testID={`settings-lang-${l().id}`} label={l().label} selected={(ready() ? language() : appLanguage()) === l().id} onPress={() => { void chooseLanguage(l().id); }} />
             )}
           </Each>
         </View>
-        <Text class="text-xs text-ink-secondary">Lựa chọn được lưu trên máy này.</Text>
+        <Text class="text-xs text-ink-secondary">{t("settings.language.hint")}</Text>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Khởi động cùng máy</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.autostart.heading")}</Text>
         <If when={autostartSupported()}>
           <Checkbox testID="settings-autostart" checked={autostart()}
-            label="Mở RustSale khi đăng nhập máy tính"
+            label={t("settings.autostart.label")}
             onChange={(v) => { void saveAutostart(v); }} />
         </If>
         <If when={!autostartSupported()}>
           <Text testID="settings-autostart-unsupported" class="text-[13px] text-ink-secondary">
-            Chưa hỗ trợ trên hệ điều hành này.
+            {t("settings.autostart.unsupported")}
           </Text>
         </If>
       </View>
 
       <View class={`gap-3 p-4 ${CARD}`}>
-        <Text class="text-[15px] font-semibold text-ink">Cập nhật</Text>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.update.heading")}</Text>
         <Text testID="settings-update-status" class="text-[13px] text-ink-secondary">{updateStatusText()}</Text>
         <If when={updaterState().availableVersion !== null}>
           <Text class="text-[13px] text-ink">{`Phiên bản v${updaterState().availableVersion ?? ""}: ${updaterState().releaseNotes ?? ""}`}</Text>
           <View class="flex-row justify-end">
-            <Button testID="settings-update-install" label="Tải và cài"
+            <Button testID="settings-update-install" label={t("settings.update.install")}
               disabled={updateBusy()} onPress={openUpdateModal} />
           </View>
         </If>
         <View class="flex-row justify-end">
-          <Button testID="settings-update-check" label="Kiểm tra cập nhật" disabled={updateBusy()}
+          <Button testID="settings-update-check" label={t("settings.update.check")} disabled={updateBusy()}
             onPress={() => { void checkUpdates(); }} />
+        </View>
+      </View>
+
+      <View class={`gap-3 p-4 ${CARD}`}>
+        <Text class="text-[15px] font-semibold text-ink">{t("settings.engine.heading")}</Text>
+        <Text testID="settings-engine-status" class="text-[13px] text-ink-secondary">{engineStateLabel(engineState())}</Text>
+        <If when={engineRestarts() > 0}>
+          <Text testID="settings-engine-restarts" class="text-[13px] text-ink-secondary">{`Đã tự khởi động lại ${engineRestarts()} lần.`}</Text>
+        </If>
+        <If when={engineProblem() !== null}>
+          <Text testID="settings-engine-problem" class="text-[13px] text-danger">{engineProblem() ?? ""}</Text>
+        </If>
+        <View class="flex-row justify-end gap-2">
+          <Button testID="settings-engine-stop" label={t("settings.engine.stop")}
+            disabled={!engineCanStop(engineState())} onPress={() => { void stopEngine(); }} />
+          <Button testID="settings-engine-start" label={engineState() === "dead" ? t("settings.engine.retry") : t("settings.engine.start")}
+            disabled={!engineCanStart(engineState())}
+            onPress={() => startEngine()} />
         </View>
       </View>
     </View>
@@ -483,7 +524,8 @@ function ZaloAccounts() {
   };
 
   const startLogin = async () => {
-    if (starting()) return;
+    // A second press while a login is starting just reopens the dialog the person closed.
+    if (starting()) { qrOpen.set(true); return; }
     qrOpen.set(true);
     qrImage.set(null);
     qrError.set(null);
@@ -505,12 +547,27 @@ function ZaloAccounts() {
     qrError.set(null);
   };
 
-  const stop = Host.onEvent((name, payload) => {
+  const stop = subscribeCoreEvents((name, payload) => {
     if (name === "zalo-qr-code" && qrOpen()) {
-      const p = payload as { image_base64?: string };
-      if (p.image_base64) {
+      const p = payload as { image_base64?: string; qr_path?: string };
+      qrError.set(null);
+      const inline = () => {
+        if (!p.image_base64) return;
         qrImage.set(p.image_base64.startsWith("data:") ? p.image_base64 : `data:image/png;base64,${p.image_base64}`);
         qrStatus.set("Quét mã bằng ứng dụng Zalo trên điện thoại.");
+      };
+      if (typeof p.qr_path === "string" && p.qr_path !== "") {
+        // RS-V4 #184: the engine writes the PNG under `<dataDir>/qr-spool`; TSX reads it and builds the data URL (no base64 over NDJSON).
+        void (async () => {
+          try {
+            qrImage.set(await qrPngDataUrl(p.qr_path as string, await importDataDir()));
+            qrStatus.set("Quét mã bằng ứng dụng Zalo trên điện thoại.");
+          } catch {
+            inline();
+          }
+        })();
+      } else {
+        inline();
       }
     } else if (name === "zalo-qr-scanned" && qrOpen()) {
       const p = payload as { display_name?: string };
@@ -524,9 +581,9 @@ function ZaloAccounts() {
       qrStatus.set("");
     } else if (name === "zalo-qr-expired" && qrOpen()) {
       // The core ends the login on expiry; without this the dialog would keep a dead code on screen.
+      // The core issues a fresh code right after: show a waiting state, not a dead error.
       qrImage.set(null);
-      qrError.set("Mã QR đã hết hạn. Đóng hộp thoại rồi thêm lại.");
-      qrStatus.set("");
+      qrStatus.set("Mã QR cũ đã hết hạn, đang tạo mã mới…");
     } else if (name === "zalo-qr-declined" && qrOpen()) {
       qrImage.set(null);
       qrError.set("Bạn đã từ chối đăng nhập trên điện thoại.");
@@ -849,7 +906,7 @@ function FacebookAccounts() {
   const removing = signal<FacebookAccount | null>(null);
   const discoverToken = signal("");
   const discovering = signal(false);
-  const discovered = signal<DiscoveredFacebookPage[]>([]);
+  const discovered = signal<DiscoveredPage[]>([]);
   const selectedPages = signal<Set<string>>(new Set());
   const savingPages = signal(false);
 
@@ -883,7 +940,7 @@ function FacebookAccounts() {
     formError.set(null);
     saving.set(true);
     try {
-      await Facebook.saveAccount({
+      await saveManualAccount({
         pageId: pageId().trim(),
         pageName: pageName().trim() || pageId().trim(),
         accessToken: token().trim(),
@@ -892,7 +949,7 @@ function FacebookAccounts() {
       notify("Đã lưu trang Facebook", "success");
       await load();
     } catch (e) {
-      const f = report(e, { retry: () => { void submit(); } });
+      const f = report(e, { retry: () => { void submit(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       saving.set(false);
@@ -909,13 +966,14 @@ function FacebookAccounts() {
     formError.set(null);
     discovering.set(true);
     try {
-      const pages = (await Facebook.discoverPages(userToken, null)) as DiscoveredFacebookPage[];
+      const { pages, notice } = await discoverPagesChecked(userToken);
       discovered.set(pages);
       selectedPages.set(new Set(pages.map((p) => p.id)));
       if (pages.length === 0) formError.set("Token không trả về trang nào.");
+      else if (notice) notify(notice, "warning");
     } catch (e) {
       discovered.set([]);
-      const f = report(e, { retry: () => { void discover(); } });
+      const f = report(e, { retry: () => { void discover(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       discovering.set(false);
@@ -936,19 +994,18 @@ function FacebookAccounts() {
     savingPages.set(true);
     try {
       for (const page of chosen) {
-        await Facebook.saveAccount({
-          pageId: page.id,
-          pageName: page.name,
-          avatarUrl: page.avatarUrl,
-          accessToken: page.accessToken,
-          grantedScopes: page.permissions,
-        });
+        await saveDiscoveredPage(page);
+        // A save spends the page's `pageRef`: drop it from the list so a retry after a later failure skips it.
+        discovered.set(discovered().filter((p) => p.id !== page.id));
+        const left = new Set(selectedPages());
+        left.delete(page.id);
+        selectedPages.set(left);
       }
       formOpen.set(false);
       notify("Đã lưu trang Facebook", "success");
       await load();
     } catch (e) {
-      const f = report(e, { retry: () => { void saveDiscovered(); } });
+      const f = report(e, { retry: () => { void saveDiscovered(); }, say: sayFor(e) });
       if (f.action === "fix") formError.set(f.message);
     } finally {
       savingPages.set(false);
@@ -1115,6 +1172,7 @@ function WhatsAppAccounts() {
       await ConversationNetwork.startWhatsappQr(attempt);
     } catch (e) {
       qrError.set("Không tạo được mã QR WhatsApp. Thử lại.");
+      qrStatus.set("");
       report(e, { retry: () => { void startLogin(); } });
     } finally {
       qrStarting.set(false);
@@ -1143,35 +1201,48 @@ function WhatsAppAccounts() {
     await load();
   };
 
-  const stop = Host.onEvent((name, payload) => {
+  const stop = subscribeCoreEvents((name, payload) => {
     const attempt = attemptId();
     if (!attempt || !qrOpen()) return;
     if (name === "whatsapp-qr-code") {
-      const p = payload as { attempt_id?: string; qr_raw?: string; expires_in_sec?: number; sequence?: number };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
-      qrRaw.set(p.qr_raw ?? null);
-      if (p.qr_raw) {
-        // The core sends the code's content; the native module draws it so TSX carries no QR encoder.
-        try {
-          qrImage.set(ConversationNetwork.whatsappQrImage(p.qr_raw) as string);
-        } catch {
-          qrImage.set(null);
-        }
+      // The core serialises these payloads in camelCase (`WhatsAppQrCodePayload`, `#[serde(rename_all = "camelCase")]`);
+      // the snake_case names are only a fallback for older frames.
+      const p = payload as WhatsAppQrPayload;
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
+      const code = p.qrRaw ?? p.qr_raw;
+      qrRaw.set(code ?? null);
+      if (code) {
+        // The core sends the code's content. RS-V4 #184: the engine draws it into a PNG under `qr-spool` and the shell
+        // reads the file (`mediaBridge.ts`; no QR encoder in TSX).
+        const raw = code;
+        void (async () => {
+          let image: string | null = null;
+          try {
+            image = (await ConversationNetwork.whatsappQrImage(raw)) as string;
+          } catch {
+            image = null;
+          }
+          // A newer code may have arrived while this one was being drawn.
+          if (qrRaw() === raw) qrImage.set(image);
+        })();
       } else {
         qrImage.set(null);
       }
-      qrSeconds.set(p.expires_in_sec ?? 0);
+      qrSeconds.set(p.expiresInSec ?? p.expires_in_sec ?? 0);
       qrSequence.set(p.sequence ?? 0);
       qrStatus.set("Mở WhatsApp → Thiết bị liên kết → Liên kết thiết bị, rồi quét mã.");
     } else if (name === "whatsapp-login-success") {
-      const p = payload as { attempt_id?: string };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
+      const p = payload as { attemptId?: string; attempt_id?: string };
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
       closeQr();
       notify("Đã kết nối WhatsApp", "success");
       void load();
     } else if (name === "whatsapp-login-error") {
-      const p = payload as { attempt_id?: string };
-      if (p.attempt_id && p.attempt_id !== attempt) return;
+      const p = payload as { attemptId?: string; attempt_id?: string };
+      const incoming = p.attemptId ?? p.attempt_id;
+      if (incoming && incoming !== attempt) return;
       qrError.set("Kết nối WhatsApp thất bại. Thử lại.");
       qrStatus.set("");
     }
@@ -1293,12 +1364,12 @@ function AccountsSettings() {
 export function SettingsScreen() {
   const tab = signal<"general" | "accounts">("general");
   return (
-    <PageFrame title="Cài đặt">
+    <PageFrame title={t("settings.title")}>
       <View class="px-6">
-        <Tabs label="Nhóm cài đặt" value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
+        <Tabs label={t("settings.tabGroup")} value={tab()} onValue={(id) => tab.set(id as "general" | "accounts")}
           items={[
-            { id: "general", label: "Chung", testID: "settings-tab-general" },
-            { id: "accounts", label: "Tài khoản kênh", testID: "settings-tab-accounts" },
+            { id: "general", label: t("settings.tabGeneral"), testID: "settings-tab-general" },
+            { id: "accounts", label: t("settings.tabAccounts"), testID: "settings-tab-accounts" },
           ]} />
       </View>
       <Scroll class="min-h-0 flex-1">

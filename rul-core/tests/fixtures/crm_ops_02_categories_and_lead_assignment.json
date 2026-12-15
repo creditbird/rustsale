@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "id": "crm_ops_02_categories_and_lead_assignment",
+  "suite": "crm_ops",
+  "target_functions": [
+    "rustsale_core::db::create_category",
+    "rustsale_core::db::get_categories",
+    "rustsale_core::db::add_lead_to_category",
+    "rustsale_core::db::get_categories_for_lead",
+    "rustsale_core::db::get_leads_by_category",
+    "rustsale_core::db::remove_lead_from_category",
+    "rustsale_core::db::delete_category"
+  ],
+  "description": "Category creation, duplicate-safe lead assignment, lead/category lookup, removal, and category deletion.",
+  "input": {
+    "assignments": [
+      [
+        1,
+        "Khách VIP"
+      ],
+      [
+        1,
+        "Khách VIP"
+      ],
+      [
+        1,
+        "Doanh nghiệp B2B"
+      ],
+      [
+        2,
+        "Doanh nghiệp B2B"
+      ]
+    ],
+    "categories": [
+      "Khách VIP",
+      "Doanh nghiệp B2B",
+      "Nhóm Tạm"
+    ],
+    "deleteCategory": "Nhóm Tạm",
+    "removeAssignment": [
+      1,
+      "Doanh nghiệp B2B"
+    ]
+  },
+  "expected": {
+    "allCategories": [
+      {
+        "id": 1,
+        "name": "Khách VIP"
+      },
+      {
+        "id": 2,
+        "name": "Doanh nghiệp B2B"
+      },
+      {
+        "id": 3,
+        "name": "Nhóm Tạm"
+      }
+    ],
+    "b2bLeadIds": [
+      1,
+      2
+    ],
+    "b2bLeadIdsAfterRemove": [
+      2
+    ],
+    "deleteMissingIsErr": true,
+    "lead1Categories": [
+      {
+        "id": 2,
+        "name": "Doanh nghiệp B2B"
+      },
+      {
+        "id": 1,
+        "name": "Khách VIP"
+      }
+    ],
+    "remainingCategories": [
+      {
+        "id": 1,
+        "name": "Khách VIP"
+      },
+      {
+        "id": 2,
+        "name": "Doanh nghiệp B2B"
+      }
+    ]
+  }
+}

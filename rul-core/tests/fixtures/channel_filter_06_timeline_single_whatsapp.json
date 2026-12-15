@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_06_timeline_single_whatsapp",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::conversation::repository::ConversationRepository::get_contact_timeline"
+  ],
+  "description": "Single-channel filter [whatsapp] returns only WhatsApp messages with fallback MIME.",
+  "input": {
+    "before": null,
+    "channels": [
+      "whatsapp"
+    ],
+    "leadId": 101,
+    "limit": 50
+  },
+  "expected": {
+    "channelsPresent": [
+      "whatsapp",
+      "whatsapp"
+    ],
+    "count": 2,
+    "items": [
+      {
+        "attachments": [
+          {
+            "fileName": "san-pham.jpg",
+            "id": 501,
+            "mediaType": "image",
+            "mimeType": "image/jpeg"
+          }
+        ],
+        "channel": "whatsapp",
+        "contentType": "image",
+        "conversationId": 302,
+        "direction": "inbound",
+        "id": 402,
+        "occurredAt": "2026-09-01T11:00:00.000Z",
+        "senderDisplayName": "Quân Nguyễn WA",
+        "status": "received",
+        "textContent": "Ảnh mẫu sản phẩm từ WhatsApp"
+      },
+      {
+        "attachments": [],
+        "channel": "whatsapp",
+        "contentType": "text",
+        "conversationId": 302,
+        "direction": "outbound",
+        "id": 406,
+        "occurredAt": "2026-09-01T15:00:00.000Z",
+        "senderDisplayName": null,
+        "status": "delivered",
+        "textContent": "Xác nhận lịch giao hàng trên WhatsApp."
+      }
+    ],
+    "messageIds": [
+      402,
+      406
+    ],
+    "nextCursor": null,
+    "snapshotSequence": 0
+  }
+}

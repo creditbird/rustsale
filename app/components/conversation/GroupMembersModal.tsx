@@ -1,6 +1,6 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationNetwork } from "rustsale/native";
+import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Checkbox, Chip, Input, Modal, ROW } from "../../ui";
 import type {
   BatchImportGroupMembersResult,
@@ -85,10 +85,44 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
     });
   };
 
+  const stableKey = (m: GroupMemberDetail, fallbackIdx: number): string => {
+    const idx = members().indexOf(m);
+    return memberKey(m, idx >= 0 ? idx : fallbackIdx);
+  };
+
+  const filteredKeys = () => filtered().map((m, i) => stableKey(m, i));
+
+  const selectedInFilteredCount = () => {
+    const sel = new Set(selectedKeys());
+    return filteredKeys().filter((k) => sel.has(k)).length;
+  };
+
+  const allFilteredSelected = () => {
+    const keys = filteredKeys();
+    return keys.length > 0 && selectedInFilteredCount() === keys.length;
+  };
+
   const toggleSelect = (key: string) => {
     const prev = selectedKeys();
     if (prev.includes(key)) selectedKeys.set(prev.filter((k) => k !== key));
     else selectedKeys.set([...prev, key]);
+  };
+
+  const toggleSelectAllFiltered = () => {
+    const keys = filteredKeys();
+    if (keys.length === 0) return;
+    if (allFilteredSelected()) {
+      const toRemove = new Set(keys);
+      selectedKeys.set(selectedKeys().filter((k) => !toRemove.has(k)));
+    } else {
+      const next = new Set(selectedKeys());
+      for (const k of keys) next.add(k);
+      selectedKeys.set([...next]);
+    }
+  };
+
+  const clearSelection = () => {
+    selectedKeys.set([]);
   };
 
   const runDeepScan = async () => {
@@ -233,6 +267,31 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
           </Text>
         </If>
 
+        <If when={!loading() && members().length > 0}>
+          <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-[8px] border border-edge bg-card px-2.5 py-1.5">
+            <Checkbox
+              testID="group-select-all-checkbox"
+              checked={allFilteredSelected()}
+              disabled={filtered().length === 0}
+              onChange={() => toggleSelectAllFiltered()}
+              label={`Chọn tất cả (${filtered().length})`}
+            />
+            <View class="flex-row items-center gap-2">
+              <Text testID="group-selected-counter" class="text-xs text-ink-secondary tabular-nums">
+                {`Đã chọn ${selectedInFilteredCount()} / ${filtered().length} thành viên`}
+              </Text>
+              <Button
+                testID="group-clear-selection-btn"
+                size="sm"
+                variant="ghost"
+                label="Bỏ chọn hết"
+                disabled={selectedKeys().length === 0}
+                onPress={clearSelection}
+              />
+            </View>
+          </View>
+        </If>
+
         <If when={!loading() && filtered().length === 0}>
           <Text testID="group-members-empty" class="py-6 text-center text-xs text-ink-secondary">
             Không có thành viên phù hợp.
@@ -242,9 +301,9 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
         <If when={!loading() && filtered().length > 0}>
           <Scroll class="max-h-[260px] rounded-[8px] bg-inset p-1">
             <View class="gap-1">
-              <Each of={filtered()} key={(m, i) => memberKey(m, i)}>
+              <Each of={filtered()} key={(m, i) => stableKey(m, i)}>
                 {(m, idx) => {
-                  const key = () => memberKey(m(), idx());
+                  const key = () => stableKey(m(), idx());
                   const checked = () => selectedKeys().includes(key());
                   return (
                     <Base

@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_10_zalo_unsupported_empty_content",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::conversation::zalo::normalizer::normalize_message"
+  ],
+  "description": "Unrecognized Zalo msgType with empty payload and empty dName degrades cleanly to content_type=unsupported and text_content=None.",
+  "input": {
+    "content": {},
+    "dName": "",
+    "msgType": "chat.unknown_custom_card",
+    "providerAccountKey": "zalo-imei-01"
+  },
+  "expected": {
+    "accountDisplayName": null,
+    "attachments": [],
+    "channel": "zalo",
+    "content": {},
+    "contentType": "unsupported",
+    "conversationKind": "direct",
+    "conversationTitle": null,
+    "direction": "inbound",
+    "externalThreadId": "zuid-khach-03",
+    "ingestedAtIsRfc3339Utc": true,
+    "mentions": [],
+    "participant": {
+      "avatarUrl": null,
+      "displayName": null,
+      "externalId": "zuid-khach-03",
+      "identityNamespace": "zalo_uid",
+      "leadId": null
+    },
+    "providerAccountKey": "zalo-imei-01",
+    "providerClientMessageId": "cli-z-unk-01",
+    "providerMessageId": "z-unk-01",
+    "providerTimestamp": "2026-09-01T10:05:00.000Z",
+    "reply": null,
+    "senderIsParticipant": true,
+    "status": "received",
+    "textContent": null
+  }
+}

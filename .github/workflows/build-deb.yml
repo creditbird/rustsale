@@ -1,6 +1,6 @@
 name: Build .deb (manual)
 
-# Builds rustsale_<version>_amd64.deb for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
+# Builds rustsale-v4_<version>-<pkgrel>_amd64.deb (with rustsale-rul-worker #188 and Phase 3 Rul daemon/mcp/cli #348) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
 # queues `heavy-job` on the shared dev machine (issue #108). Manual only: Actions > "Build .deb (manual)" > Run workflow,
 # or `gh workflow run build-deb.yml --ref master -f distro=ubuntu:24.04`.
 # It reuses packaging/linux/build-deb-container.sh unchanged (same Containerfile.deb, same assertions), so the package
@@ -18,17 +18,22 @@ on:
         description: 'Branch, tag or sha to build (empty = the ref the workflow was started from)'
         required: false
         default: ''
+      arch:
+        description: 'Also build the Arch/CachyOS package (.pkg.tar.zst) in an archlinux container'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
   group: build-deb-${{ inputs.ref || github.ref }}-${{ inputs.distro }}
-  cancel-in-progress: false
+  # RS-V4 #200: manual only, one run per ref+distro; a newer dispatch replaces the older one (queue pile-up of 12/12)
+  cancel-in-progress: true
 
 env:
   NSH_VERSION: 'v0.8.1'
-  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with nsh-v3-gates.yml
+  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with nsh-v4-app-no-rust.yml and heavy-check.yml
   NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
 
 jobs:
@@ -92,7 +97,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/deb-cache/${{ steps.tag.outputs.tag }}
-          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'native/Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
+          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
           restore-keys: |
             deb-cache-${{ steps.tag.outputs.tag }}-
       - name: Cache volume for the build container
@@ -103,6 +108,57 @@ jobs:
           mkdir -p "$HOME/deb-cache/$TAG"
           docker volume create --driver local --opt type=none --opt o=bind \
             --opt device="$HOME/deb-cache/$TAG" "rustsale-deb-cache-$TAG"
+      - name: Rul (install pinned release, fetch stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build the Rul worker for linux-x86_64 (installed next to the runner by the container script)
+        run: |
+          set -euo pipefail
+          dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
+          cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
+      - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          p3_out="$RUNNER_TEMP/p3-bins"
+          mkdir -p "$p3_out"
+          for spec in \
+            "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
+            "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
+            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+            "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+            "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+            "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+            IFS=':' read -r env_var script bin_name <<< "$spec"
+            if [ -x "$script" ]; then
+              sub="$p3_out/$bin_name"
+              mkdir -p "$sub"
+              built="$(RUL_TARGET=x86_64 "$script" "$sub" | tail -n 1)"
+              if [ -n "$built" ] && [ -x "$built" ]; then
+                bin="$built"
+              elif [ -x "$sub/$bin_name" ]; then
+                bin="$sub/$bin_name"
+              else
+                echo "error: $script did not produce executable $bin_name" >&2
+                exit 1
+              fi
+              sha256sum "$bin" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "$env_var=$bin" >> "$GITHUB_ENV"
+            else
+              echo "skip $bin_name ($script not present on this ref yet)"
+            fi
+          done
+      # The engine sidecar (RS-V4 #182) is built and verified inside the ${{ matrix.base }} container by
+      # build-deb-container.sh (using Containerfile.deb's pinned Rust 1.98.1 and the target distro's own glibc/libs).
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -127,27 +183,406 @@ jobs:
       - name: Hand the cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Verify (install, ldd, xvfb start, purge) in a clean ${{ matrix.base }}
+      - name: Smoke check rustsale-v4 (install, ldd, worker/engine/OS-shell E2E, xvfb+dbus, purge) in a clean ${{ matrix.base }}
         env:
           BASE: ${{ matrix.base }}
         run: |
+          expected_ver="$(source packaging/linux/common.sh && deb_version)"
           deb="$(ls "$RUNNER_TEMP"/out/*.deb | head -n1)"
+          test "$(basename "$deb")" = "rustsale-v4_${expected_ver}_amd64.deb"
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run --rm -v "$deb":/tmp/rustsale.deb:ro "$BASE" bash -euxc '
+          engine_kind=stub
+          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
+          has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
+          has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
+          has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
+          has_camp_sched=0; [ -n "${RUSTSALE_CAMPAIGN_SCHEDULER:-}" ] && has_camp_sched=1
+          has_zalo_worker=0; [ -n "${RUSTSALE_ZALO_WORKER:-}" ] && has_zalo_worker=1
+          has_license_worker=0; [ -n "${RUSTSALE_LICENSE_WORKER:-}" ] && has_license_worker=1
+          has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
+          has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
+          has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
+          docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+            -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
+            -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
+            -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
+            -e HAS_P3_LICENSE_WORKER="$has_license_worker" \
+            -e HAS_P3_UTIL_WORKER="$has_util_worker" \
+            -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
+            -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
+            -v "$deb":/tmp/rustsale-v4.deb:ro \
+            -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
+            -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
+            "$BASE" bash -euxc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y /tmp/rustsale.deb
-            for f in $(dpkg -L rustsale | grep -E "/bin/[^/]+$"); do
+            apt-get install -y -qq xvfb xauth x11-utils binutils file dbus dbus-x11 python3 python3-gi gir1.2-glib-2.0
+            start() { # start <command>: still running after 12 s under xvfb (rc 124) = it started
+              local rc=0; (cd / && timeout 12 xvfb-run -a "$1") || rc=$?
+              echo "xvfb-run $1 rc=$rc (124 = still running at timeout = started)"; [ "$rc" = 124 ]
+            }
+            apt-get install -y /tmp/rustsale-v4.deb
+            dpkg-query -W -f="Package=\${Package} Version=\${Version}\n" rustsale-v4
+            test "$(dpkg-query -W -f="\${Version}" rustsale-v4)" = "$EXPECTED_VER"
+            echo "Depends: $(dpkg-query -W -f="\${Depends}" rustsale-v4)"
+            test -x /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            grep -qx "StartupWMClass=com.rustsale.crm.v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            test -f /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
+            ! dpkg-query -W -f="\${Description}" rustsale-v4 | grep -i webkit
+            for f in $(dpkg -L rustsale-v4 | grep -E "/bin/[^/]+$"); do
               if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
             done
-            apt-get install -y -qq xvfb xauth
-            rc=0; timeout 12 xvfb-run -a /usr/bin/rustsale || rc=$?
-            echo "xvfb-run rc=$rc (124 = still running at timeout = started)"
-            [ "$rc" = 124 ]
-            apt-get purge -y rustsale'
+            if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            test -x /usr/bin/rustsale-rul-worker
+            if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-daemon
+              test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
+            fi
+            if [ "${HAS_P3_MCP:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
+            fi
+            if [ "${HAS_P3_CLI:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+            fi
+            if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-fb-poller
+              test "$(readlink /usr/bin/rustsale-fb-poller)" = /opt/rustsale-v4/rustsale-fb-poller
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep "not found"; then echo "fb-poller has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep -iE "libgtk-4|libwebkit|libX11"; then echo "fb-poller links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-fb-poller --version
+            fi
+            if [ "${HAS_P3_CAMPAIGN_SCHEDULER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-campaign-scheduler
+              test "$(readlink /usr/bin/rustsale-campaign-scheduler)" = /opt/rustsale-v4/rustsale-campaign-scheduler
+              if ldd /opt/rustsale-v4/rustsale-campaign-scheduler | grep "not found"; then echo "campaign-scheduler has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-campaign-scheduler | grep -iE "libgtk-4|libwebkit|libX11"; then echo "campaign-scheduler links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-campaign-scheduler --version
+            fi
+            if [ "${HAS_P3_ZALO_WORKER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-zalo-worker
+              test "$(readlink /usr/bin/rustsale-zalo-worker)" = /opt/rustsale-v4/rustsale-zalo-worker
+              if ldd /opt/rustsale-v4/rustsale-zalo-worker | grep "not found"; then echo "zalo-worker has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-zalo-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "zalo-worker links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-zalo-worker --version
+              zw_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-zalo-worker --stdio)"
+              echo "zalo-worker ping: $zw_reply"; case "$zw_reply" in *pong*) ;; *) exit 1 ;; esac
+            fi
+            for wspec in \
+              "HAS_P3_LICENSE_WORKER:rustsale-license-worker" \
+              "HAS_P3_UTIL_WORKER:rustsale-util-worker" \
+              "HAS_P3_SCRAPER_WORKER:rustsale-scraper-worker" \
+              "HAS_P3_MEDIA_WORKER:rustsale-media-worker"; do
+              flag="${wspec%%:*}"; wbin="${wspec#*:}"
+              if [ "${!flag:-0}" = "1" ]; then
+                test -x "/opt/rustsale-v4/$wbin"
+                test "$(readlink "/usr/bin/$wbin")" = "/opt/rustsale-v4/$wbin"
+                if ldd "/opt/rustsale-v4/$wbin" | grep "not found"; then echo "$wbin has missing libs"; exit 1; fi
+                if ldd "/opt/rustsale-v4/$wbin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "$wbin links GUI libs"; exit 1; fi
+                "/opt/rustsale-v4/$wbin" --version
+                w_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 "/opt/rustsale-v4/$wbin" --stdio)"
+                echo "$wbin ping: $w_reply"; case "$w_reply" in *pong*) ;; *) exit 1 ;; esac
+              fi
+            done
+            d="$(mktemp -d)"; cd "$d"
+            reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
+            echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            test -x /opt/rustsale-v4/rustsale-engine
+            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
+            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
+            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
+              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
+              echo "engine info: $info_reply"
+              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
+              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+              eng_in="${ENG[1]}"; exec {eng_in}>&-
+              wait "$ENG_PID"
+              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
+              [ "$rc_missing" = 64 ]
+              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+              [ "$rc_nodir" = 78 ]
+            fi
+            cd /
+            start /usr/bin/rustsale-v4
+            xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
+            /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
+            apt-get purge -y rustsale-v4
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
+              && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
+              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
+              && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-deb-${{ steps.tag.outputs.tag }}
           path: ${{ runner.temp }}/out/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  arch:
+    name: Arch/CachyOS package
+    needs: plan
+    if: ${{ inputs.arch != false && inputs.arch != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Built commit must be on a branch of this repo
+        run: |
+          if [ -z "$(git branch -r --contains HEAD)" ] && ! git tag --contains HEAD | grep -q .; then
+            echo "HEAD is not on any branch or tag of this repo; refusing" >&2; exit 1
+          fi
+          git log -1 --format='building %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Cache volume for the build container
+        run: |
+          mkdir -p "$HOME/deb-cache/archlinux"
+          docker volume create --driver local --opt type=none --opt o=bind \
+            --opt device="$HOME/deb-cache/archlinux" rustsale-arch-cache
+      - name: Restore cargo/target cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/deb-cache/archlinux
+          key: arch-cache-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
+          restore-keys: |
+            arch-cache-
+      - name: Rul (install pinned release, fetch stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build the Rul worker for linux-x86_64
+        run: |
+          set -euo pipefail
+          dir="$(RUL_WORKER_PLATFORMS=linux-x86_64 scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker" 2>"$RUNNER_TEMP/worker-build.log")"
+          cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
+      - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          p3_out="$RUNNER_TEMP/p3-bins"
+          mkdir -p "$p3_out"
+          for spec in \
+            "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
+            "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
+            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+            "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+            "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+            "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+            IFS=':' read -r env_var script bin_name <<< "$spec"
+            if [ -x "$script" ]; then
+              sub="$p3_out/$bin_name"
+              mkdir -p "$sub"
+              built="$(RUL_TARGET=x86_64 "$script" "$sub" | tail -n 1)"
+              if [ -n "$built" ] && [ -x "$built" ]; then
+                bin="$built"
+              elif [ -x "$sub/$bin_name" ]; then
+                bin="$sub/$bin_name"
+              else
+                echo "error: $script did not produce executable $bin_name" >&2
+                exit 1
+              fi
+              sha256sum "$bin" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "$env_var=$bin" >> "$GITHUB_ENV"
+            else
+              echo "skip $bin_name ($script not present on this ref yet)"
+            fi
+          done
+      - name: Install nsh (sha256 pinned)
+        run: |
+          tmp="$(mktemp -d)"
+          curl -fsSL "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz" -o "$tmp/nsh.tar.gz"
+          echo "${NSH_LINUX_X86_64_SHA256}  $tmp/nsh.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/nsh.tar.gz" -C "$tmp"
+          test -x "$tmp/nsh/bin/nsh"
+          mv "$tmp/nsh" "$HOME/.nsh"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Build the package in an archlinux container (makepkg)
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          CONTAINER_CLI: docker
+          NSH_HOME: ${{ github.workspace }}/../.nsh-home
+          CARGO_BUILD_JOBS: '4'
+        run: |
+          cp -a "$HOME/.nsh" "$NSH_HOME"
+          packaging/linux/build-arch-container.sh "$RUNNER_TEMP/out-arch"
+      - name: Hand the cache back to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
+      - name: Smoke check (install with pacman, ldd, worker/engine/OS-shell E2E, xvfb+dbus, remove) in a clean archlinux
+        run: |
+          expected_ver="$(source packaging/linux/common.sh && deb_version)"
+          pkg="$(ls "$RUNNER_TEMP"/out-arch/*.pkg.tar.zst | head -n1)"
+          test "$(basename "$pkg")" = "rustsale-v4-${expected_ver}-x86_64.pkg.tar.zst"
+          sha256sum "$pkg" | tee -a "$GITHUB_STEP_SUMMARY"
+          engine_kind=stub
+          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
+          has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
+          has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
+          has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
+          has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
+          has_camp_sched=0; [ -n "${RUSTSALE_CAMPAIGN_SCHEDULER:-}" ] && has_camp_sched=1
+          has_zalo_worker=0; [ -n "${RUSTSALE_ZALO_WORKER:-}" ] && has_zalo_worker=1
+          has_license_worker=0; [ -n "${RUSTSALE_LICENSE_WORKER:-}" ] && has_license_worker=1
+          has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
+          has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
+          has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
+          docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+            -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
+            -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
+            -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
+            -e HAS_P3_LICENSE_WORKER="$has_license_worker" \
+            -e HAS_P3_UTIL_WORKER="$has_util_worker" \
+            -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
+            -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
+            -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro \
+            -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
+            archlinux:latest bash -euxc '
+            pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth binutils dbus python python-gobject
+            pacman -U --noconfirm /tmp/rustsale-v4.pkg.tar.zst
+            pacman -Qi rustsale-v4
+            test "$(pacman -Q rustsale-v4)" = "rustsale-v4 $EXPECTED_VER"
+            test -x /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-daemon
+              test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
+              if ldd /opt/rustsale-v4/rustsale-daemon | grep "not found"; then echo "daemon has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_MCP:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
+              if ldd /opt/rustsale-v4/rustsale-mcp | grep "not found"; then echo "mcp has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_CLI:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+              if ldd /opt/rustsale-v4/rustsale-cli | grep "not found"; then echo "cli has missing libs"; exit 1; fi
+            fi
+            if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-fb-poller
+              test "$(readlink /usr/bin/rustsale-fb-poller)" = /opt/rustsale-v4/rustsale-fb-poller
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep "not found"; then echo "fb-poller has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-fb-poller | grep -iE "libgtk-4|libwebkit|libX11"; then echo "fb-poller links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-fb-poller --version
+            fi
+            if [ "${HAS_P3_CAMPAIGN_SCHEDULER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-campaign-scheduler
+              test "$(readlink /usr/bin/rustsale-campaign-scheduler)" = /opt/rustsale-v4/rustsale-campaign-scheduler
+              if ldd /opt/rustsale-v4/rustsale-campaign-scheduler | grep "not found"; then echo "campaign-scheduler has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-campaign-scheduler | grep -iE "libgtk-4|libwebkit|libX11"; then echo "campaign-scheduler links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-campaign-scheduler --version
+            fi
+            if [ "${HAS_P3_ZALO_WORKER:-0}" = "1" ]; then
+              test -x /opt/rustsale-v4/rustsale-zalo-worker
+              test "$(readlink /usr/bin/rustsale-zalo-worker)" = /opt/rustsale-v4/rustsale-zalo-worker
+              if ldd /opt/rustsale-v4/rustsale-zalo-worker | grep "not found"; then echo "zalo-worker has missing libs"; exit 1; fi
+              if ldd /opt/rustsale-v4/rustsale-zalo-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "zalo-worker links GUI libs"; exit 1; fi
+              /opt/rustsale-v4/rustsale-zalo-worker --version
+              zw_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-zalo-worker --stdio)"
+              echo "zalo-worker ping: $zw_reply"; case "$zw_reply" in *pong*) ;; *) exit 1 ;; esac
+            fi
+            for wspec in \
+              "HAS_P3_LICENSE_WORKER:rustsale-license-worker" \
+              "HAS_P3_UTIL_WORKER:rustsale-util-worker" \
+              "HAS_P3_SCRAPER_WORKER:rustsale-scraper-worker" \
+              "HAS_P3_MEDIA_WORKER:rustsale-media-worker"; do
+              flag="${wspec%%:*}"; wbin="${wspec#*:}"
+              if [ "${!flag:-0}" = "1" ]; then
+                test -x "/opt/rustsale-v4/$wbin"
+                test "$(readlink "/usr/bin/$wbin")" = "/opt/rustsale-v4/$wbin"
+                if ldd "/opt/rustsale-v4/$wbin" | grep "not found"; then echo "$wbin has missing libs"; exit 1; fi
+                if ldd "/opt/rustsale-v4/$wbin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "$wbin links GUI libs"; exit 1; fi
+                "/opt/rustsale-v4/$wbin" --version
+                w_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 "/opt/rustsale-v4/$wbin" --stdio)"
+                echo "$wbin ping: $w_reply"; case "$w_reply" in *pong*) ;; *) exit 1 ;; esac
+              fi
+            done
+            grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
+            if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            d="$(mktemp -d)"; cd "$d"
+            reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
+            echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            test -x /opt/rustsale-v4/rustsale-engine
+            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
+            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
+            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
+              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
+              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
+              info_reply=""
+              n=0
+              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
+                n=$((n + 1))
+                case "$line" in
+                  *\"id\":*) info_reply="$line"; break ;;
+                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                  *) info_reply="$line"; break ;;
+                esac
+              done
+              echo "engine info: $info_reply"
+              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
+              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+              eng_in="${ENG[1]}"; exec {eng_in}>&-
+              wait "$ENG_PID"
+              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
+              [ "$rc_missing" = 64 ]
+              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+              [ "$rc_nodir" = 78 ]
+            fi
+            cd /
+            rc=0; (cd / && timeout 12 xvfb-run -a /usr/bin/rustsale-v4) || rc=$?
+            echo "xvfb-run rc=$rc (124 = still running = started)"; [ "$rc" = 124 ]
+            /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
+            pacman -R --noconfirm rustsale-v4
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
+              && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
+              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
+              && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rustsale-pkg-archlinux
+          path: ${{ runner.temp }}/out-arch/*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 14

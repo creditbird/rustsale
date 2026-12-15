@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "crm_contacts_02_list_empty_db",
+  "suite": "crm_contacts",
+  "target_functions": [
+    "rustsale_core::commands::get_leads_internal",
+    "rustsale_core::paging::leads::get_leads_page_internal",
+    "rustsale_core::paging::leads::get_lead_owners"
+  ],
+  "description": "Listing leads, paging, and owners on a fresh empty database return empty collections.",
+  "input": {
+    "limit": 50,
+    "seededLeads": 0
+  },
+  "expected": {
+    "getLeadsCount": 0,
+    "owners": [],
+    "page": {
+      "currencies": [],
+      "ids": [],
+      "names": [],
+      "nextCursor": null,
+      "total": 0,
+      "values": []
+    }
+  }
+}

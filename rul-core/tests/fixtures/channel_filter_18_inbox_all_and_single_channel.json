@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "id": "channel_filter_18_inbox_all_and_single_channel",
+  "suite": "channel_filter",
+  "target_functions": [
+    "rustsale_core::paging::inbox::page_inbox"
+  ],
+  "description": "Inbox filtering for All (channel=None) and each individual channel (zalo, whatsapp, messenger, email).",
+  "input": {
+    "itemCount": 5,
+    "queries": [
+      "all",
+      "zalo",
+      "whatsapp",
+      "messenger",
+      "email"
+    ]
+  },
+  "expected": {
+    "all": {
+      "keys": [
+        "identity:211",
+        "lead:101",
+        "lead:102",
+        "conversation:312",
+        "lead:103"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Nguyễn Minh Quân",
+        "Trần Thị Bích Ngọc",
+        "Nhóm Chăm Sóc Khách Hàng VIP",
+        "Ánh Tuyết Logistics"
+      ],
+      "total": 5,
+      "unreadCounts": [
+        2,
+        5,
+        0,
+        9,
+        1
+      ]
+    },
+    "email": {
+      "keys": [
+        "lead:101",
+        "lead:103"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Ánh Tuyết Logistics"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        5,
+        1
+      ]
+    },
+    "messenger": {
+      "keys": [
+        "lead:101",
+        "lead:102"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Trần Thị Bích Ngọc"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        5,
+        0
+      ]
+    },
+    "whatsapp": {
+      "keys": [
+        "identity:211",
+        "lead:101"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Đỗ Hoàng Hải (WhatsApp)",
+        "Nguyễn Minh Quân"
+      ],
+      "total": 2,
+      "unreadCounts": [
+        2,
+        5
+      ]
+    },
+    "zalo": {
+      "keys": [
+        "lead:101",
+        "lead:102",
+        "conversation:312"
+      ],
+      "nextCursor": null,
+      "titles": [
+        "Nguyễn Minh Quân",
+        "Trần Thị Bích Ngọc",
+        "Nhóm Chăm Sóc Khách Hàng VIP"
+      ],
+      "total": 3,
+      "unreadCounts": [
+        5,
+        0,
+        9
+      ]
+    }
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_01_phone_digits_vn_formats",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::commands::normalize_phone_digits",
+    "rustsale_core::commands::is_vn_mobile"
+  ],
+  "description": "Vietnamese & international phone formats normalized to local digits and checked against VN mobile prefixes.",
+  "input": {
+    "phones": [
+      "",
+      "   ",
+      "0901234567",
+      "+84 901 234 567",
+      "84-912-345-678",
+      "0084 (98) 765.43.21",
+      "(035) 123-4567",
+      "056.789.0123",
+      "070 111 2222",
+      "088-999-8888",
+      "028 3822 1234",
+      "0901234567 ext 123",
+      "0901 234 567 (Zalo chị Hoa)",
+      "+1 (415) 555-2671",
+      "abc-not-a-phone"
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "isVnMobile": false,
+        "normalizedDigits": "",
+        "raw": ""
+      },
+      {
+        "isVnMobile": false,
+        "normalizedDigits": "",
+        "raw": "   "
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0901234567",
+        "raw": "0901234567"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0901234567",
+        "raw": "+84 901 234 567"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0912345678",
+        "raw": "84-912-345-678"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0987654321",
+        "raw": "0084 (98) 765.43.21"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0351234567",
+        "raw": "(035) 123-4567"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0567890123",
+        "raw": "056.789.0123"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0701112222",
+        "raw": "070 111 2222"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0889998888",
+        "raw": "088-999-8888"
+      },
+      {
+        "isVnMobile": false,
+        "normalizedDigits": "02838221234",
+        "raw": "028 3822 1234"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0901234567",
+        "raw": "0901234567 ext 123"
+      },
+      {
+        "isVnMobile": true,
+        "normalizedDigits": "0901234567",
+        "raw": "0901 234 567 (Zalo chị Hoa)"
+      },
+      {
+        "isVnMobile": false,
+        "normalizedDigits": "14155552671",
+        "raw": "+1 (415) 555-2671"
+      },
+      {
+        "isVnMobile": false,
+        "normalizedDigits": "",
+        "raw": "abc-not-a-phone"
+      }
+    ]
+  }
+}

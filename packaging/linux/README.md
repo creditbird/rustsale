@@ -1,18 +1,19 @@
 # RustSale Linux packages (GTK 4)
 
 The Linux release is the GTK 4 host built by `nsh package --target linux` (decision of 22/11, issue #48).
-That runner links `libwebkitgtk-6.0.so.4`, `libjavascriptcoregtk-6.0.so.1` and `libgtk-4.so.1` at load
-time (DT_NEEDED, `docs/v3/perf.md` section 4b), so a missing library stops the binary before it starts. The
+The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (DT_NEEDED), so a missing
+library stops the binary before it starts. It does not link WebKitGTK. The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
 
 | Format | Files | Declares |
 |---|---|---|
-| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps`: `libc6 (>= 2.39)`, `libssl3t64 (>= 3.0.0)`, `libgtk-4-1`, `libwebkitgtk-6.0-4`, `libjavascriptcoregtk-6.0-1`, `libsoup-3.0-0`, GStreamer, pango, cairo, ... |
-| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(webkitgtk-6.0 gtk4 'openssl>=4' 'glibc>=2.44')` |
+| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps`: `libc6 (>= 2.39)`, `libssl3t64 (>= 3.0.0)`, `libgtk-4-1`, pango, cairo, ... |
+| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 sqlite 'openssl>=4' 'glibc>=2.44')` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
 
-Install tree (the same in all three): `/opt/rustsale/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale` (symlink),
-`/usr/share/applications/com.rustsale.crm.v3.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale.png`.
+Install tree (the same in all three): `/opt/rustsale-v4/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (symlink),
+`/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
+These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 
 ## Build
 
@@ -33,7 +34,7 @@ Without `dpkg-deb` (Arch, for example) `build-deb.sh` assembles the archive with
 
 Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The runner finds it
 at `<dir of the runner>/cloak-runtime` (`default_sidecar_path()` in `crates/rustsale-core/src/scrapers/browser.rs`), so every package puts it at
-`/opt/rustsale/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
+`/opt/rustsale-v4/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
 
 - `build-sidecar.sh <app-dir>` compiles it (`bun`, about 10 s, 83 MB) through `scripts/build-cloak-runtime.ts`, which runs
   `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
@@ -49,7 +50,7 @@ The runner is linked against the libraries of the machine that built it (here Ar
 
 | Target | Result |
 |---|---|
-| Arch Linux (clean container, `pacman -U`) | pulls `webkitgtk-6.0`, `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
+| Arch Linux (clean container, `pacman -U`) | pulls `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
 | Fedora 44 (glibc 2.43, OpenSSL 3, clean container) | `dnf install ./rustsale-*.rpm` is refused (`glibc >= 2.44`, `libssl.so.4`) |
 | Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `webkitgtk6.0` and `gtk4`; `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
 | Ubuntu 24.04 (glibc 2.39, OpenSSL 3) | the Arch-built `.deb` is refused (`libc6 (>= 2.44)`, and the binary needs `libssl.so.4`). The `.deb` built in `ubuntu:24.04` (`build-deb-container.sh`) installs in a clean `ubuntu:24.04`, `ldd` has no `not found`, and the app keeps running for 15 s under Xvfb |
@@ -78,35 +79,35 @@ The release reads two values when it is built, never at run time:
 | `VITE_SUPABASE_URL` | Supabase project URL (`https://<ref>.supabase.co`) |
 | `VITE_SUPABASE_ANON_KEY` | the project's public anon key |
 
-Set them in the shell that runs the build, or put them in a `.env` at the repo root (git-ignored, mode 0600; start
-from `.env.example`). The environment wins over `.env` unless its value is blank or the placeholder; `native/.env`, if
-present, is read before the repo-root `.env` (the packaging scripts read both the same way as `build.rs`). `native/build.rs` hands them to the crate, and
-`nsh_app_rustsale::config::supabase()` returns them, or `None` when either is missing, empty, `http://`, or still the
-placeholder from `.env.example`.
+Set them in the shell that runs the build, or put them in a `.env` at `app/.env` or the repo root (git-ignored, mode 0600; start
+from `.env.example`). The environment wins over `.env` unless its value is blank or a placeholder; `app/.env`, if
+present, is read before the repo-root `.env` (both `scripts/v4/build-config/build-config.ts` and `packaging/linux/common.sh`
+use the same search order). Neither `.env` file is copied into build containers; the host packaging scripts run
+`generate_build_config` (`build-config.ts --release`) to validate and block secret keys (`sb_secret_*` or non-`anon` JWTs),
+then `export_supabase_env` exports validated `VITE_SUPABASE_*` and `RUSTSALE_SUPABASE_*` by env-var name only.
+`crates/rustsale-engine/src/license/config.rs` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` at compile
+time via `option_env!`.
 
 A release package must be able to log in (issue #88, after the v2 deploy of PR #84 shipped without `.env`), so a
 build without usable values stops instead of producing a package:
 
 | Where | Check | Without the values |
 |---|---|---|
-| `native/build.rs`, release profile (every `nsh package`, also when run by hand) | URL is `https://`, key not empty, no line break | the build fails with the names of the missing settings |
-| `build.sh`, `build-deb-container.sh` (before the long build) | the same, read the same way | `refusing to package: the Supabase settings are not usable` |
-| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (after it) | the runner contains the exact URL and anon key it was given | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
+| `build-config.ts --release` (`generate_build_config`, run by `build.sh`, `build-deb-container.sh`, `build-arch-container.sh`) | URL is `https://`, key is non-empty, not a secret key (`sb_secret_*` / non-`anon` JWT), no line break; deletes stale `buildConfig.generated.ts` on error | build stops with missing/rejected variable names |
+| `build.sh`, `build-deb-container.sh`, `build-arch-container.sh` (`assert_supabase_settings`, before container build) | URL is `https://`, key not empty or placeholder | `refusing to package: the Supabase settings are not usable` |
+| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rustsale-engine` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
 
-On success they print only `supabase settings: baked into RustSale (url + anon key found, values not shown)`; no
-value is ever printed. `nsh check`, `nsh test` and `cargo test` build the debug profile and are not gated, so CI
-without secrets stays green. Any other release-profile build of `native/` (`cargo build --release`, `cargo clippy
---release`, `cargo test --release` run by hand) is gated too and needs the settings or `RUSTSALE_DEV_BUILD=1`. A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check
-then only warns, and the package cannot log in.
+On success they print only `supabase settings: baked into rustsale-engine (url + anon key found, values not shown)`; no
+value is ever printed. `nsh check`, `nsh test`, and `cargo test` run without release secrets, so CI stays green.
+A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
 
 ## Check an installed package
 
 ```sh
-dpkg -s rustsale | grep Depends           # or: pacman -Qi rustsale | grep Depends
-readelf -d /opt/rustsale/RustSale | grep NEEDED
-ldd /opt/rustsale/RustSale | grep 'not found'    # must print nothing
+dpkg -s rustsale-v4 | grep Depends           # or: pacman -Qi rustsale-v4 | grep Depends
+readelf -d /opt/rustsale-v4/RustSale | grep NEEDED
+ldd /opt/rustsale-v4/RustSale | grep 'not found'    # must print nothing
 ```
 
-`libwebkitgtk-6.0.so.4`, `libjavascriptcoregtk-6.0.so.1` and `libgtk-4.so.1` in `NEEDED` correspond to the declared
-packages. When upstream nsh can build a host without the `webview` feature, the WebKit dependency can go.
+`libgtk-4.so.1` and the other libraries in `NEEDED` correspond to the declared packages. WebKit is not among them.

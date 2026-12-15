@@ -347,6 +347,7 @@ export function LicenseModal() {
                         selected={licenseSelectedPlan() === plan().id}
                         testID={`license-plan-${plan().id}`}
                         accessibilityLabel={plan().name}
+                        disabled={licenseLoading()}
                         onPress={() => selectLicensePlan(plan().id)}
                         class={`group min-w-0 flex-1 gap-1 p-3 cursor-pointer disabled:cursor-default ${CARD} hover:bg-ink/6 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
                       >
@@ -420,11 +421,24 @@ export function LicenseModal() {
                       </Text>
                     </If>
 
+                    {/* Polling stopped (timed out / app resumed): let the person re-check by hand instead of a dead spinner. */}
+                    <If when={!licensePolling()}>
+                      <Button
+                        testID="license-check-payment"
+                        size="sm"
+                        variant="ghost"
+                        label="Kiểm tra thanh toán"
+                        disabled={licenseLoading()}
+                        onPress={() => { void refreshLicenseVerification(); }}
+                      />
+                    </If>
+
                     <Button
                       testID="license-cancel-payment"
                       size="sm"
                       variant="destructive"
                       label="Huỷ đơn & chọn gói khác"
+                      disabled={licenseLoading()}
                       onPress={resetLicensePayment}
                     />
                   </View>

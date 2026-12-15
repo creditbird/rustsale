@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "id": "message_norm_04_zalo_valid_lead_target",
+  "suite": "message_normalization",
+  "target_functions": [
+    "rustsale_core::commands::is_valid_zalo_lead_target"
+  ],
+  "description": "Validates reachability on Zalo using sanitized UID or VN mobile fallback.",
+  "input": {
+    "pairs": [
+      {
+        "phone": "0901234567",
+        "zaloUid": null
+      },
+      {
+        "phone": "+84 35 123 4567",
+        "zaloUid": "0"
+      },
+      {
+        "phone": "028 3822 1234",
+        "zaloUid": null
+      },
+      {
+        "phone": "028 3822 1234",
+        "zaloUid": "zuid-998877"
+      },
+      {
+        "phone": null,
+        "zaloUid": "zuid-998877"
+      },
+      {
+        "phone": null,
+        "zaloUid": "0"
+      },
+      {
+        "phone": null,
+        "zaloUid": "-1"
+      },
+      {
+        "phone": null,
+        "zaloUid": "null"
+      },
+      {
+        "phone": null,
+        "zaloUid": "undefined"
+      },
+      {
+        "phone": null,
+        "zaloUid": ""
+      },
+      {
+        "phone": null,
+        "zaloUid": null
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "isValid": true,
+        "phone": "0901234567",
+        "zaloUid": null
+      },
+      {
+        "isValid": true,
+        "phone": "+84 35 123 4567",
+        "zaloUid": "0"
+      },
+      {
+        "isValid": false,
+        "phone": "028 3822 1234",
+        "zaloUid": null
+      },
+      {
+        "isValid": true,
+        "phone": "028 3822 1234",
+        "zaloUid": "zuid-998877"
+      },
+      {
+        "isValid": true,
+        "phone": null,
+        "zaloUid": "zuid-998877"
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": "0"
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": "-1"
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": "null"
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": "undefined"
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": ""
+      },
+      {
+        "isValid": false,
+        "phone": null,
+        "zaloUid": null
+      }
+    ]
+  }
+}
