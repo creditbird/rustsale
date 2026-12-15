@@ -297,6 +297,7 @@ data seg 0 {
   K_ERR_NOT_REG = "import file must be a regular file"
   K_ERR_SAFE_OPEN = "cannot open staged import file safely"
   K_ERR_MAX_SIZE = "import file exceeds maximum size of 33554432 bytes"
+  K_ERR_CSV_MAX_SIZE = "import CSV file exceeds maximum size of 16777216 bytes (16 MiB)"
   K_ERR_XLS_1997 = hex "c490e1bb8b6e682064e1baa16e67202e786c732063c5a92028457863656c20313939372d3230303329206b68c3b46e672063c3b26e20c491c6b0e1bba3632068e1bb97207472e1bba32e20567569206cc3b26e67206de1bb9f2074e1bb87702076c3a0206cc6b075206ce1baa1692064c6b0e1bb9b692064e1baa16e67202e786c737820686fe1bab763202e6373762072e1bb9369206e68e1baad70206ce1baa1692e"
   K_ERR_UNSUP_PRE = hex "c490e1bb8b6e682064e1baa16e672074e1bb8770206b68c3b46e6720c491c6b0e1bba3632068e1bb97207472e1bba33a202e"
   K_ERR_UNSUP_SUF = hex "20284368e1bb892068e1bb97207472e1bba3202e786c73782c202e63737629"
@@ -1807,7 +1808,7 @@ Else
     If $f55_t_156
       _ = Call 54()
     End
-    $f55_cr_157 = Call 48(ERR_INVALID_REQUEST, K_ERR_MAX_SIZE.off, K_ERR_MAX_SIZE.len)
+    $f55_cr_157 = Call 48(ERR_INVALID_REQUEST, K_ERR_CSV_MAX_SIZE.off, K_ERR_CSV_MAX_SIZE.len)
     Return $f55_cr_157
   End
   _ = Call csv::init()
@@ -1828,35 +1829,53 @@ Else
   Loop proof=0
     $f55_t_163 = Sub CSV_MAX_BYTES %total_rd
     $f55_t_164 = CmpLt $f55_t_163 1
-    BrIf $f55_t_164 1
+    If $f55_t_164
+      $f55_c_165 = ConstI64 i64x1 const_i64=CFG_SCRATCH
+      $f55_c_166 = ConstI64 i64x1 const_i64=1
+      $f55_fb_167 = FfiBuf i64x1 a=18 b=ptr_mut c=$f55_c_165 d=$f55_c_166
+      $f55_c_168 = ConstI64 i64x1 const_i64=1
+      $f55_fc_169 = FfiCall i64x1 a=1 b=$f55_cr_35 c=$f55_fb_167 d=$f55_c_168
+      $f55_t_170 = CmpGt $f55_fc_169 0
+      If $f55_t_170
+        _ = FfiCall i64x1 a=3 b=$f55_cr_35 c=none d=none
+        $f55_t_171 = CmpEq %unlk_inv 1
+        If $f55_t_171
+          _ = Call 54()
+        End
+        $f55_cr_172 = Call 48(ERR_INVALID_REQUEST, K_ERR_CSV_MAX_SIZE.off, K_ERR_CSV_MAX_SIZE.len)
+        Return $f55_cr_172
+      End
+      $f55_t_173 = CmpEq 1 1
+      BrIf $f55_t_173 2
+    End
     %chunk = $f55_t_163
-    $f55_t_165 = CmpGt %chunk 65536
-    If $f55_t_165
+    $f55_t_174 = CmpGt %chunk 65536
+    If $f55_t_174
       %chunk = 65536
     End
-    $f55_t_166 = Add %total_rd %chunk
-    $f55_rl_167 = RegionLen 4
-    $f55_t_168 = CmpLt $f55_rl_167 $f55_t_166
-    If $f55_t_168
-      $f55_t_169 = Sub $f55_t_166 $f55_rl_167
-      _ = RegionGrow i64x1 4 $f55_t_169
+    $f55_t_175 = Add %total_rd %chunk
+    $f55_rl_176 = RegionLen 4
+    $f55_t_177 = CmpLt $f55_rl_176 $f55_t_175
+    If $f55_t_177
+      $f55_t_178 = Sub $f55_t_175 $f55_rl_176
+      _ = RegionGrow i64x1 4 $f55_t_178
     End
-    $f55_bo_170 = Add %total_rd 0
-    $f55_bl_171 = Add %chunk 0
-    $f55_fb_172 = FfiBuf i64x1 a=4 b=ptr_mut c=$f55_bo_170 d=$f55_bl_171
-    $f55_av_173 = Add %chunk 0
-    $f55_fc_174 = FfiCall i64x1 a=1 b=$f55_cr_35 c=$f55_fb_172 d=$f55_av_173
-    $f55_t_175 = CmpLt $f55_fc_174 1
-    BrIf $f55_t_175 1
-    $f55_t_176 = Add %total_rd $f55_fc_174
-    %total_rd = $f55_t_176
+    $f55_bo_179 = Add %total_rd 0
+    $f55_bl_180 = Add %chunk 0
+    $f55_fb_181 = FfiBuf i64x1 a=4 b=ptr_mut c=$f55_bo_179 d=$f55_bl_180
+    $f55_av_182 = Add %chunk 0
+    $f55_fc_183 = FfiCall i64x1 a=1 b=$f55_cr_35 c=$f55_fb_181 d=$f55_av_182
+    $f55_t_184 = CmpLt $f55_fc_183 1
+    BrIf $f55_t_184 1
+    $f55_t_185 = Add %total_rd $f55_fc_183
+    %total_rd = $f55_t_185
     Br 0
   End
   End
 End
 _ = FfiCall i64x1 a=3 b=$f55_cr_35 c=none d=none
-$f55_t_177 = CmpEq %unlk_after 1
-If $f55_t_177
+$f55_t_186 = CmpEq %unlk_after 1
+If $f55_t_186
   _ = Call 54()
 End
 _ = RegionStore i64x1 23 ST_FORMAT %fmt

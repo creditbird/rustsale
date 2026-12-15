@@ -644,13 +644,24 @@ describe("RS-V4 #380 M2: importLeads containment, .xls 1997 drop, .csv & .xlsx E
     const rFifo = await call(51, "importLeads.inspectFile", { file_path: fifoPath });
     expect(rFifo.err.code).toBe(-100);
 
-    // 6. >32 MiB file -> rejected AND unlinked!
-    const bigPath = join(spool, "huge.csv");
+    // 6. >32 MiB file -> rejected with 33554432 bytes limit AND unlinked!
+    const bigPath = join(spool, "huge.xlsx");
     writeFileSync(bigPath, "");
     truncateSync(bigPath, 32 * 1024 * 1024 + 1);
     const rBig = await call(6, "importLeads.inspectFile", { file_path: bigPath });
     expect(rBig.err.code).toBe(-100);
+    expect(rBig.err.message).toContain("33554432");
     expect(existsSync(bigPath)).toBe(false);
+
+    // 6b. >16 MiB CSV file -> rejected with accurate 16 MiB (16777216 bytes) limit AND unlinked!
+    const bigCsvPath = join(spool, "huge-csv.csv");
+    writeFileSync(bigCsvPath, "");
+    truncateSync(bigCsvPath, 16 * 1024 * 1024 + 1);
+    const rBigCsv = await call(61, "importLeads.inspectFile", { file_path: bigCsvPath });
+    expect(rBigCsv.err.code).toBe(-100);
+    expect(rBigCsv.err.message).toContain("16777216");
+    expect(rBigCsv.err.message).toContain("16 MiB");
+    expect(existsSync(bigCsvPath)).toBe(false);
 
     // 7. Legacy .xls (1997-2003) -> explicit Vietnamese domain error AND unlinked!
     const xlsPath = join(spool, "legacy97.xls");

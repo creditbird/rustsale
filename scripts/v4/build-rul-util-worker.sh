@@ -63,6 +63,7 @@ target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
 mkdir -p "$out"
+trap 'rm -f "$out/rustsale-util-worker.rl"' EXIT
 
 "$rul_bin" link -O \
   "${stdlib_mods[@]}" \
