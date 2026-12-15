@@ -2,7 +2,7 @@ name: Build .deb (manual)
 
 # Builds rustsale-v4_<version>-<pkgrel>_amd64.deb (with rustsale-rul-worker #188 and Phase 3 Rul daemon/mcp/cli #348) for Debian 13 and Ubuntu 24.04 on a GitHub runner, so release packaging never
 # queues `heavy-job` on the shared dev machine (issue #108). Manual only: Actions > "Build .deb (manual)" > Run workflow,
-# or `gh workflow run build-deb.yml --ref v4/main -f distro=ubuntu:24.04`.
+# or `gh workflow run build-deb.yml --ref master -f distro=ubuntu:24.04`.
 # It reuses packaging/linux/build-deb-container.sh unchanged (same Containerfile.deb, same assertions), so the package
 # is the one a local build would produce. RUSTSALE_DEMO is never set: a release has no Demo.seed.
 # Secrets used (already in the repo): VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (the script refuses to package without them).
@@ -33,7 +33,7 @@ concurrency:
 
 env:
   NSH_VERSION: 'v0.8.1'
-  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with nsh-v3-gates.yml
+  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with nsh-v4-app-no-rust.yml and heavy-check.yml
   NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
 
 jobs:
