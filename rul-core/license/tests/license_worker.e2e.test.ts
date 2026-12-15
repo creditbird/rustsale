@@ -1,0 +1,1158 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
+const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-license-worker.sh");
+const BIN_OUT_DIR = "/tmp/toro-m1-bin";
+const WORKER_BIN = join(BIN_OUT_DIR, "rustsale-license-worker");
+
+interface NdjsonMessage {
+  id?: number | string | null;
+  ok?: unknown;
+  err?: { code: number; message: string } | string;
+  event?: string;
+  data?: Record<string, unknown>;
+}
+
+class LicenseWorkerHarness {
+  private proc: ReturnType<typeof Bun.spawn>;
+  private buffer = "";
+  private waiters: Array<(msg: NdjsonMessage) => boolean> = [];
+  public readonly events: Array<{ event: string; data: Record<string, unknown> }> = [];
+  public readonly allLines: string[] = [];
+  public stderrText = "";
+  private exited = false;
+  private exitPromise: Promise<number>;
+
+  constructor(args: string[], env: Record<string, string>, binPath = WORKER_BIN) {
+    this.proc = Bun.spawn([binPath, ...args], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: process.env.HOME ?? "/tmp",
+        ...env,
+      },
+    });
+    this.exitPromise = this.proc.exited.then((code) => {
+      this.exited = true;
+      return code;
+    });
+    this.pumpStdout();
+    this.pumpStderr();
+  }
+
+  private async pumpStdout() {
+    const reader = this.proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        this.buffer += decoder.decode(value, { stream: true });
+        let nl = this.buffer.indexOf("\n");
+        while (nl >= 0) {
+          const line = this.buffer.slice(0, nl).trim();
+          this.buffer = this.buffer.slice(nl + 1);
+          if (line.length > 0) {
+            this.allLines.push(line);
+            const msg = JSON.parse(line) as NdjsonMessage;
+            if (typeof msg.event === "string") {
+              this.events.push({ event: msg.event, data: (msg.data ?? {}) as Record<string, unknown> });
+            }
+            for (let i = 0; i < this.waiters.length; i++) {
+              if (this.waiters[i](msg)) {
+                this.waiters.splice(i, 1);
+                break;
+              }
+            }
+          }
+          nl = this.buffer.indexOf("\n");
+        }
+      }
+    } catch {
+      // stream closed
+    }
+  }
+
+  private async pumpStderr() {
+    const reader = this.proc.stderr.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        this.stderrText += decoder.decode(value, { stream: true });
+      }
+    } catch {
+      // stream closed
+    }
+  }
+
+  sendRaw(line: string) {
+    this.proc.stdin.write(line + "\n");
+    this.proc.stdin.flush();
+  }
+
+  waitFor(predicate: (msg: NdjsonMessage) => boolean, timeoutMs = 8000): Promise<NdjsonMessage> {
+    return new Promise((resolveP, rejectP) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.indexOf(fn);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        rejectP(new Error(`Timed out after ${timeoutMs}ms waiting for worker message (stderr=${this.stderrText})`));
+      }, timeoutMs);
+      const fn = (msg: NdjsonMessage) => {
+        if (predicate(msg)) {
+          clearTimeout(timer);
+          resolveP(msg);
+          return true;
+        }
+        return false;
+      };
+      this.waiters.push(fn);
+    });
+  }
+
+  async call(id: number | string | null, op: string, args?: Record<string, unknown>): Promise<NdjsonMessage> {
+    const p = this.waitFor((m) => m.event === undefined && m.id === id);
+    const req: Record<string, unknown> = { id, op };
+    if (args !== undefined) req.args = args;
+    this.sendRaw(JSON.stringify(req));
+    return p;
+  }
+
+  async waitForEvent(
+    eventName: string,
+    predicate?: (data: Record<string, unknown>) => boolean,
+    timeoutMs = 8000,
+  ): Promise<Record<string, unknown>> {
+    const existing = this.events.find(
+      (e) => e.event === eventName && (!predicate || predicate(e.data)),
+    );
+    if (existing) return existing.data;
+    const msg = await this.waitFor(
+      (m) => m.event === eventName && (!predicate || predicate((m.data ?? {}) as Record<string, unknown>)),
+      timeoutMs,
+    );
+    return (msg.data ?? {}) as Record<string, unknown>;
+  }
+
+  async close(): Promise<number> {
+    if (!this.exited) {
+      this.proc.stdin.end();
+    }
+    return this.exitPromise;
+  }
+}
+
+function makeJwt(payload: Record<string, unknown>): string {
+  const b64u = (obj: unknown) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString("base64")
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/g, "");
+  return `${b64u({ alg: "HS256", typ: "JWT" })}.${b64u(payload)}.signature_bytes`;
+}
+
+let tempRoot = "";
+
+beforeAll(() => {
+  rmSync(BIN_OUT_DIR, { recursive: true, force: true });
+  const build = Bun.spawnSync(["bash", BUILD_SCRIPT, BIN_OUT_DIR], {
+    env: {
+      ...process.env,
+      RUL_BIN: process.env.RUL_BIN ?? `${process.env.HOME}/.cargo/bin/rul`,
+      RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
+    },
+  });
+  if (build.exitCode !== 0) {
+    throw new Error(
+      `build-rul-license-worker.sh failed (${build.exitCode}):\n${build.stderr.toString()}`,
+    );
+  }
+  tempRoot = mkdtempSync(join(tmpdir(), "toro-m1-e2e-"));
+});
+
+afterAll(() => {
+  rmSync(tempRoot, { recursive: true, force: true });
+  rmSync(BIN_OUT_DIR, { recursive: true, force: true });
+});
+
+describe("rustsale-license-worker (RS-V4 #380 M1 pure Rul)", () => {
+  test("binary hygiene: --version, 0 missing libs, 0 GUI libs via ldd", () => {
+    expect(existsSync(WORKER_BIN)).toBe(true);
+    const ver = Bun.spawnSync([WORKER_BIN, "--version"]);
+    expect(ver.exitCode).toBe(0);
+    expect(ver.stdout.toString().trim()).toBe("rustsale-license-worker 0.1.0");
+
+    const ldd = Bun.spawnSync(["ldd", WORKER_BIN]);
+    expect(ldd.exitCode).toBe(0);
+    const lddOut = ldd.stdout.toString();
+    expect(lddOut).not.toContain("not found");
+    const forbiddenGui = /libgtk|libgdk|libwebkit|libX11|libxcb|libwayland|libcairo|libpango|libgio|libglib/i;
+    expect(forbiddenGui.test(lddOut)).toBe(false);
+    expect(lddOut).toContain("libc.so.6");
+    expect(lddOut).toContain("libssl.so.3");
+    expect(lddOut).toContain("libcrypto.so.3");
+  });
+
+  test("protocol framing, ping, worker.info, hardware_id parity, and fail-closed config validation", async () => {
+    const hostname = "toro-test-host";
+    const user = "toro-test-user";
+    const expectedHash = createHash("sha256")
+      .update(`linux:x86_64:${hostname}:${user}`)
+      .digest("hex")
+      .toUpperCase();
+    const expectedHwid = `HWID-${expectedHash.slice(0, 4)}-${expectedHash.slice(4, 8)}-${expectedHash.slice(8, 12)}-${expectedHash.slice(12, 16)}`;
+
+    const w = new LicenseWorkerHarness(["--secret-store", "env"], {
+      HOSTNAME: hostname,
+      USER: user,
+    });
+
+    const pingRes = await w.call(1, "ping");
+    expect(pingRes).toEqual({ id: 1, ok: "pong" });
+
+    const infoRes = await w.call("req-info", "worker.info");
+    expect(infoRes.ok).toEqual({
+      name: "rustsale-license-worker",
+      version: "0.1.0",
+      protocol: 1,
+      pureRul: true,
+    });
+
+    const statusRes = await w.call(2, "license.status", {});
+    const snap = statusRes.ok as Record<string, unknown>;
+    expect(snap.configured).toBe(false);
+    expect(snap.verified).toBe(false);
+    expect(snap.hardware).toEqual({
+      hardware_id: expectedHwid,
+      hostname,
+      os_info: "linux (x86_64)",
+    });
+    expect(snap.user).toBeNull();
+    expect(snap.verification).toEqual({ allowed: false, reason: "unconfigured" });
+    expect(snap.devices).toEqual([]);
+    expect(snap.active_payment).toBeNull();
+    expect(snap.polling).toBe(false);
+
+    // license.status rejects refresh:true
+    const badStatus = await w.call(3, "license.status", { refresh: true });
+    expect((badStatus.err as { code: number }).code).toBe(-100);
+
+    // Offline fallback plans when unconfigured
+    const plansRes = await w.call(4, "license.plans", {});
+    const plansOk = plansRes.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
+    expect(plansOk.fallback).toBe(true);
+    expect(plansOk.plans.map((p) => p.id)).toEqual(["pro", "enterprise"]);
+    expect(plansOk.plans[0].price).toBe(199000);
+
+    // Unconfigured signIn -> -230
+    const signInUn = await w.call(5, "license.signIn", { email: "a@b.com", password: "secret" });
+    expect(signInUn.err).toEqual({ code: -230, message: "LICENSE_UNCONFIGURED" });
+
+    // Unknown op -> -104
+    const unsup = await w.call(6, "license.nonexistent", {});
+    expect(unsup.err).toEqual({ code: -104, message: "unsupported op" });
+
+    // Invalid args (null) -> -100
+    const badArgsP = w.waitFor((m) => m.id === 7);
+    w.sendRaw('{"id":7,"op":"license.status","args":null}');
+    const badArgs = await badArgsP;
+    expect((badArgs.err as { code: number }).code).toBe(-100);
+
+    // Invalid id (boolean) -> -107 with id:null
+    const badIdP = w.waitFor((m) => m.id === null && typeof m.err === "object");
+    w.sendRaw('{"id":true,"op":"ping"}');
+    const badId = await badIdP;
+    expect((badId.err as { code: number }).code).toBe(-107);
+
+    expect(await w.close()).toBe(0);
+
+    // Fail-closed config checks: reject non-HTTPS remote URL, sb_secret_, service_role JWT
+    const badConfigs = [
+      { RUSTSALE_SUPABASE_URL: "http://proj.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: "sb_publishable_ok" },
+      { RUSTSALE_SUPABASE_URL: "https://proj.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: "sb_secret_live_123" },
+      {
+        RUSTSALE_SUPABASE_URL: "https://proj.supabase.co",
+        RUSTSALE_SUPABASE_ANON_KEY: makeJwt({ role: "service_role" }),
+      },
+    ];
+    for (const env of badConfigs) {
+      const wb = new LicenseWorkerHarness(["--secret-store", "env"], env);
+      const st = await wb.call(1, "license.status", {});
+      expect((st.ok as Record<string, unknown>).configured).toBe(false);
+      expect(await wb.close()).toBe(0);
+    }
+
+    // Valid production HTTPS + anon JWT -> configured: true
+    const wg = new LicenseWorkerHarness(["--secret-store", "env"], {
+      RUSTSALE_SUPABASE_URL: "https://proj.supabase.co",
+      RUSTSALE_SUPABASE_ANON_KEY: makeJwt({ role: "anon", iss: "supabase" }),
+    });
+    const stg = await wg.call(1, "license.status", {});
+    expect((stg.ok as Record<string, unknown>).configured).toBe(true);
+    expect((stg.ok as { verification: { reason: string } }).verification.reason).toBe("unauthenticated");
+    expect(await wg.close()).toBe(0);
+  });
+
+  test("all 10 license.* ops + token refresh + 3s non-blocking payment polling + stopPaymentPolling + zero secret leakage", async () => {
+    const SECRET_PASSWORD = "SuperSecretPassword!98765";
+    const ACCESS_TOKEN_1 = "tok_access_initial_xyz_999";
+    const ACCESS_TOKEN_2 = "tok_access_rotated_abc_888";
+    const REFRESH_TOKEN_1 = "tok_refresh_secret_777";
+    const ANON_KEY = "test_loopback_anon_key_555";
+    const USER_ID = "user-uuid-1234";
+    const USER_EMAIL = "owner@rustsale.test";
+    const DEV_UUID_1 = "550e8400-e29b-41d4-a716-446655440000";
+    const DEV_UUID_2 = "660e8400-e29b-41d4-a716-446655440001";
+
+    let activeToken = ACCESS_TOKEN_1;
+    let force401Once = false;
+    let rpcDisabled = false;
+    let plansDown = false;
+    let currentPlanId = "pro";
+    let paymentPollHits = 0;
+    let activeOrderCode = 0;
+    let paymentStatus = "pending";
+    let logoutCalled = false;
+
+    const devices = [
+      {
+        id: DEV_UUID_1,
+        user_id: USER_ID,
+        hardware_id: "HWID-AAAA-BBBB-CCCC-DDDD",
+        device_name: "workstation-1",
+        os_info: "linux (x86_64)",
+        status: "active",
+        last_active: "2026-12-16T00:00:00Z",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        id: DEV_UUID_2,
+        user_id: USER_ID,
+        hardware_id: "HWID-1111-2222-3333-4444",
+        device_name: "laptop-2",
+        os_info: "linux (x86_64)",
+        status: "active",
+        last_active: "2026-12-15T00:00:00Z",
+        created_at: "2026-12-02T00:00:00Z",
+      },
+    ];
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const auth = req.headers.get("authorization") ?? "";
+
+        // Auth: signup
+        if (req.method === "POST" && url.pathname === "/auth/v1/signup") {
+          const body = (await req.json()) as { email: string; password: string };
+          if (!body.email || body.password.length < 6) {
+            return Response.json({ error: "weak_password" }, { status: 422 });
+          }
+          return Response.json({ id: "new-user-id", email: body.email });
+        }
+
+        // Auth: token (password or refresh_token)
+        if (req.method === "POST" && url.pathname === "/auth/v1/token") {
+          const grant = url.searchParams.get("grant_type");
+          const body = (await req.json()) as { email?: string; password?: string; refresh_token?: string };
+          if (grant === "password") {
+            if (body.email === USER_EMAIL && body.password === SECRET_PASSWORD) {
+              return Response.json({
+                access_token: activeToken,
+                refresh_token: REFRESH_TOKEN_1,
+                expires_in: 3600,
+                user: { id: USER_ID, email: USER_EMAIL },
+              });
+            }
+            return Response.json({ error: "invalid_grant" }, { status: 400 });
+          }
+          if (grant === "refresh_token") {
+            if (body.refresh_token === REFRESH_TOKEN_1) {
+              activeToken = ACCESS_TOKEN_2;
+              return Response.json({
+                access_token: ACCESS_TOKEN_2,
+                refresh_token: REFRESH_TOKEN_1,
+                expires_in: 3600,
+                user: { id: USER_ID, email: USER_EMAIL },
+              });
+            }
+            return Response.json({ error: "invalid_grant" }, { status: 401 });
+          }
+        }
+
+        // Auth: logout
+        if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
+          logoutCalled = true;
+          return new Response("", { status: 204 });
+        }
+
+        // Auth: user
+        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
+          if (force401Once) {
+            force401Once = false;
+            return Response.json({ error: "expired" }, { status: 401 });
+          }
+          if (auth !== `Bearer ${activeToken}`) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          return Response.json({ id: USER_ID, email: USER_EMAIL });
+        }
+
+        // Plans
+        if (req.method === "GET" && url.pathname === "/rest/v1/subscription_plans") {
+          if (plansDown) return Response.json({ error: "db_down" }, { status: 500 });
+          return Response.json([
+            {
+              id: "pro",
+              name: "PRO Live",
+              price: 250000,
+              duration_days: 30,
+              max_devices: 3,
+              description: "Live PRO plan",
+              badge_text: "HOT",
+              is_active: true,
+              sort_order: 1,
+            },
+            {
+              id: "enterprise",
+              name: "ENT Live",
+              price: 550000,
+              duration_days: 90,
+              max_devices: 10,
+              description: "Live ENT plan",
+              is_active: true,
+              sort_order: 2,
+            },
+          ]);
+        }
+
+        // Require valid bearer for all remaining REST calls
+        if (auth !== `Bearer ${activeToken}`) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+
+        // RPC: check_or_register_device
+        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
+          if (rpcDisabled) return Response.json({ message: "not found" }, { status: 404 });
+          const body = (await req.json()) as { p_hardware_id: string };
+          devices[0].hardware_id = body.p_hardware_id;
+          return Response.json({
+            allowed: true,
+            reason: "existing_device",
+            device_id: DEV_UUID_1,
+            plan_id: currentPlanId,
+            expires_at: "2027-12-31T23:59:59Z",
+            max_devices: currentPlanId === "enterprise" ? 10 : 3,
+          });
+        }
+
+        // Fallback: subscriptions
+        if (req.method === "GET" && url.pathname === "/rest/v1/subscriptions") {
+          return Response.json([
+            {
+              plan_id: currentPlanId,
+              max_devices: 3,
+              expires_at: "2027-12-31T23:59:59Z",
+            },
+          ]);
+        }
+
+        // User devices GET / DELETE
+        if (url.pathname === "/rest/v1/user_devices") {
+          if (req.method === "GET") {
+            return Response.json(devices);
+          }
+          if (req.method === "DELETE") {
+            const idFilter = url.searchParams.get("id") ?? "";
+            const targetId = idFilter.replace(/^eq\./, "");
+            const idx = devices.findIndex((d) => d.id === targetId);
+            if (idx < 0) return Response.json([]);
+            const [removed] = devices.splice(idx, 1);
+            return Response.json([removed]);
+          }
+        }
+
+        // Payment transactions POST / GET
+        if (url.pathname === "/rest/v1/payment_transactions") {
+          if (req.method === "POST") {
+            const body = (await req.json()) as Record<string, unknown>;
+            activeOrderCode = Number(body.order_code);
+            paymentStatus = "pending";
+            return Response.json([
+              {
+                id: "pay-tx-1",
+                order_code: activeOrderCode,
+                user_id: USER_ID,
+                amount: body.amount,
+                provider: body.provider,
+                plan_id: body.plan_id,
+                duration_days: body.duration_days,
+                status: paymentStatus,
+                qr_code_url: body.qr_code_url,
+                created_at: "2026-12-16T02:00:00Z",
+              },
+            ]);
+          }
+          if (req.method === "GET") {
+            paymentPollHits += 1;
+            const oc = Number((url.searchParams.get("order_code") ?? "").replace(/^eq\./, ""));
+            if (oc !== activeOrderCode) return Response.json([]);
+            return Response.json([
+              {
+                id: "pay-tx-1",
+                order_code: activeOrderCode,
+                user_id: USER_ID,
+                amount: 250000,
+                provider: "sepay",
+                plan_id: "pro",
+                duration_days: 30,
+                status: paymentStatus,
+                qr_code_url: `https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=250000&addInfo=RS%20SEVQR%20TKPRS%20${activeOrderCode}`,
+                created_at: "2026-12-16T02:00:00Z",
+              },
+            ]);
+          }
+        }
+
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const dataDir = join(tempRoot, "data-main");
+    mkdirSync(dataDir, { recursive: true });
+    const secretsDir = join(dataDir, "secrets");
+
+    try {
+      const w = new LicenseWorkerHarness(
+        ["--data-dir", dataDir, "--secret-store", "file"],
+        {
+          RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
+          RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
+        },
+      );
+
+      // 1. license.register (leaves session untouched)
+      const regRes = await w.call(10, "license.register", {
+        email: "newuser@rustsale.test",
+        password: SECRET_PASSWORD,
+      });
+      expect(regRes.ok).toEqual({ ok: true });
+      const stAfterReg = await w.call(11, "license.status", {});
+      expect((stAfterReg.ok as Record<string, unknown>).user).toBeNull();
+
+      // 2. license.signIn with bad password -> -232
+      const badSignIn = await w.call(12, "license.signIn", {
+        email: USER_EMAIL,
+        password: "wrong-password-123",
+      });
+      expect(badSignIn.err).toEqual({ code: -232, message: "LICENSE_INVALID_CREDENTIALS" });
+
+      // 3. license.signIn valid -> verified: true + secret file 0700/0600 + license-changed event
+      const signInRes = await w.call(13, "license.signIn", {
+        email: USER_EMAIL,
+        password: SECRET_PASSWORD,
+      });
+      const signInSnap = signInRes.ok as Record<string, unknown>;
+      expect(signInSnap.configured).toBe(true);
+      expect(signInSnap.verified).toBe(true);
+      expect(signInSnap.user).toEqual({ id: USER_ID, email: USER_EMAIL });
+      expect((signInSnap.devices as unknown[]).length).toBe(2);
+
+      // Verify file permissions on secretsDir (0700) and license_session.secret (0600)
+      const secFile = join(secretsDir, "license_session.secret");
+      expect(existsSync(secFile)).toBe(true);
+      expect(statSync(secretsDir).mode & 0o777).toBe(0o700);
+      expect(statSync(secFile).mode & 0o777).toBe(0o600);
+
+      // Verify persisted session reloads across worker restart in `file` mode
+      const wRestart = new LicenseWorkerHarness(
+        ["--data-dir", dataDir, "--secret-store", "file"],
+        {
+          RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
+          RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
+        },
+      );
+      const rRestart = await wRestart.call(1, "license.refresh", {});
+      expect((rRestart.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
+      expect((rRestart.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
+      expect(await wRestart.close()).toBe(0);
+
+      // Verify license-changed event was emitted
+      const chgEv = await w.waitForEvent("license-changed", (d) => d.verified === true);
+      expect(chgEv.reason).toBe("existing_device");
+      expect(chgEv.plan_id).toBe("pro");
+
+      // 4. license.refresh with 401 -> automatic token rotation + retry succeeds!
+      force401Once = true;
+      const refRes = await w.call(14, "license.refresh", {});
+      expect((refRes.ok as Record<string, unknown>).verified).toBe(true);
+      expect(activeToken).toBe(ACCESS_TOKEN_2);
+
+      // 4b. license.refresh fallback path when RPC returns 404
+      rpcDisabled = true;
+      const refFb = await w.call(15, "license.refresh", {});
+      expect((refFb.ok as { verified: boolean; verification: { reason: string } }).verified).toBe(true);
+      expect((refFb.ok as { verification: { reason: string } }).verification.reason).toBe("existing_device");
+      rpcDisabled = false;
+
+      // 5. license.plans live & fallback
+      const plansLive = await w.call(16, "license.plans", {});
+      const plOk = plansLive.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
+      expect(plOk.fallback).toBe(false);
+      expect(plOk.plans[0].price).toBe(250000);
+
+      plansDown = true;
+      const plansFb = await w.call(17, "license.plans", {});
+      expect((plansFb.ok as { fallback: boolean }).fallback).toBe(true);
+      plansDown = false;
+      // Refresh live plans back into cache so createPayment uses 250000
+      await w.call(18, "license.plans", {});
+
+      // 6. license.revokeDevice validation & execution
+      for (const badId of ["", "abc&user_id=neq.0", "dev-2", "a".repeat(65)]) {
+        const rBad = await w.call(`bad-${badId}`, "license.revokeDevice", { device_id: badId });
+        expect((rBad.err as { code: number }).code).toBe(-100);
+      }
+      const rMissing = await w.call(19, "license.revokeDevice", {
+        device_id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      });
+      expect(rMissing.err).toEqual({ code: -234, message: "LICENSE_DEVICE_NOT_FOUND" });
+
+      const rOk = await w.call(20, "license.revokeDevice", { device_id: DEV_UUID_2 });
+      expect(((rOk.ok as Record<string, unknown>).devices as unknown[]).length).toBe(1);
+
+      // 7. license.createPayment + non-blocking status + paymentStatus + real 3s polling -> "paid"
+      const cpRes = await w.call(21, "license.createPayment", { plan_id: "pro" });
+      const cpOk = cpRes.ok as { transaction: { order_code: number; amount: number; status: string }; polling: boolean };
+      expect(cpOk.polling).toBe(true);
+      expect(cpOk.transaction.order_code).toBeGreaterThan(0);
+      expect(cpOk.transaction.amount).toBe(250000);
+      expect(cpOk.transaction.status).toBe("pending");
+
+      const payStartEv = await w.waitForEvent(
+        "license-payment-updated",
+        (d) => d.polling === true && d.order_code === cpOk.transaction.order_code,
+      );
+      expect(payStartEv.transfer_memo).toBe(`RS SEVQR TKPRS ${cpOk.transaction.order_code}`);
+
+      // Non-blocking check while 3s polling is active: license.status must reply in < 200ms!
+      const t0 = performance.now();
+      const fastStatus = await w.call(22, "license.status", {});
+      const elapsedMs = performance.now() - t0;
+      expect(elapsedMs).toBeLessThan(200);
+      expect((fastStatus.ok as Record<string, unknown>).polling).toBe(true);
+
+      // license.paymentStatus (cached, one-shot, invalid order_code)
+      const psCached = await w.call(23, "license.paymentStatus", {});
+      expect((psCached.ok as { polling: boolean; transaction: { order_code: number } }).polling).toBe(true);
+      expect((psCached.ok as { transaction: { order_code: number } }).transaction.order_code).toBe(
+        cpOk.transaction.order_code,
+      );
+
+      const psBad = await w.call(24, "license.paymentStatus", { order_code: 0 });
+      expect((psBad.err as { code: number }).code).toBe(-100);
+
+      const psOneShot = await w.call(25, "license.paymentStatus", {
+        order_code: cpOk.transaction.order_code,
+      });
+      expect((psOneShot.ok as { transaction: { status: string } }).transaction.status).toBe("pending");
+
+      // Flip server status to "paid" + upgrade plan to "enterprise" -> wait for real 3000ms poll tick!
+      paymentStatus = "paid";
+      currentPlanId = "enterprise";
+      const paidEv = await w.waitForEvent(
+        "license-payment-updated",
+        (d) => d.status === "paid" && d.polling === false,
+        6000,
+      );
+      expect(paidEv.order_code).toBe(cpOk.transaction.order_code);
+      expect(paidEv.transfer_memo).toBe(`RS SEVQR TKPRS ${cpOk.transaction.order_code}`);
+
+      const upgradedEv = await w.waitForEvent(
+        "license-changed",
+        (d) => d.verified === true && d.plan_id === "enterprise",
+        4000,
+      );
+      expect(upgradedEv.max_devices).toBe(10);
+
+      const stAfterPay = await w.call(26, "license.status", {});
+      expect((stAfterPay.ok as Record<string, unknown>).polling).toBe(false);
+      expect((stAfterPay.ok as Record<string, unknown>).active_payment).toBeNull();
+
+      // 8. license.stopPaymentPolling stops cleanly (no further polls)
+      const cp2 = await w.call(27, "license.createPayment", { plan_id: "pro" });
+      expect((cp2.ok as { polling: boolean }).polling).toBe(true);
+      const stopRes = await w.call(28, "license.stopPaymentPolling", { cancel_order: true });
+      expect(stopRes.ok).toEqual({ stopped: true });
+
+      const cancEv = await w.waitForEvent(
+        "license-payment-updated",
+        (d) => d.status === "canceled" && d.polling === false,
+        2000,
+      );
+      expect(cancEv.order_code).toBe((cp2.ok as { transaction: { order_code: number } }).transaction.order_code);
+
+      const hitsAfterStop = paymentPollHits;
+      await Bun.sleep(3300);
+      expect(paymentPollHits).toBe(hitsAfterStop);
+
+      // 9. license.signOut deletes secret file, calls /auth/v1/logout, clears state
+      const soRes = await w.call(29, "license.signOut", {});
+      const soSnap = soRes.ok as Record<string, unknown>;
+      expect(soSnap.verified).toBe(false);
+      expect(soSnap.user).toBeNull();
+      expect(soSnap.devices).toEqual([]);
+      expect(logoutCalled).toBe(true);
+      expect(existsSync(secFile)).toBe(false);
+
+      // 10. Zero secret leakage across ALL stdout lines & stderr!
+      const allOutput = w.allLines.join("\n") + "\n" + w.stderrText;
+      for (const secret of [
+        SECRET_PASSWORD,
+        "wrong-password-123",
+        ACCESS_TOKEN_1,
+        ACCESS_TOKEN_2,
+        REFRESH_TOKEN_1,
+        ANON_KEY,
+      ]) {
+        expect(allOutput).not.toContain(secret);
+      }
+
+      expect(await w.close()).toBe(0);
+    } finally {
+      server.stop(true);
+    }
+  }, 20000);
+
+  test("secret_vault security: file O_NOFOLLOW symlink refusal, 0644 refusal, 64 KiB read/write cap, and env mode", async () => {
+    const VALID_TOKEN = "tok_env_and_file_check";
+    const USER_ID = "u-sec-1";
+    const USER_EMAIL = "sec@rustsale.test";
+    let returnOversizedToken = false;
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "POST" && url.pathname === "/auth/v1/token") {
+          return Response.json({
+            access_token: returnOversizedToken ? "x".repeat(66000) : VALID_TOKEN,
+            expires_in: 3600,
+            user: { id: USER_ID, email: USER_EMAIL },
+          });
+        }
+        if (req.method === "GET" && url.pathname === "/auth/v1/user") {
+          if (req.headers.get("authorization") === `Bearer ${VALID_TOKEN}`) {
+            return Response.json({ id: USER_ID, email: USER_EMAIL });
+          }
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        if (req.method === "POST" && url.pathname === "/rest/v1/rpc/check_or_register_device") {
+          return Response.json({ allowed: true, reason: "existing_device", plan_id: "pro" });
+        }
+        if (req.method === "GET" && url.pathname === "/rest/v1/user_devices") {
+          return Response.json([]);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const baseEnv = {
+      RUSTSALE_LICENSE_BASE_URL: `http://127.0.0.1:${server.port}`,
+      RUSTSALE_SUPABASE_ANON_KEY: "test_key_sec",
+    };
+
+    const validSessionJson = JSON.stringify({
+      access_token: VALID_TOKEN,
+      user: { id: USER_ID, email: USER_EMAIL },
+    });
+
+    try {
+      // A. Symlink refusal (O_NOFOLLOW)
+      const symDir = join(tempRoot, "sec-symlink");
+      mkdirSync(symDir, { recursive: true, mode: 0o700 });
+      const realTarget = join(tempRoot, "real_target.txt");
+      writeFileSync(realTarget, validSessionJson, { mode: 0o600 });
+      chmodSync(realTarget, 0o600);
+      symlinkSync(realTarget, join(symDir, "license_session.secret"));
+
+      const wSym = new LicenseWorkerHarness(
+        ["--secret-store", "file", "--secrets-dir", symDir],
+        baseEnv,
+      );
+      const rSym = await wSym.call(1, "license.refresh", {});
+      expect((rSym.ok as { verified: boolean; verification: { reason: string } }).verified).toBe(false);
+      expect((rSym.ok as { verification: { reason: string } }).verification.reason).toBe("unauthenticated");
+      expect(await wSym.close()).toBe(0);
+
+      // B. Insecure permissions (0644) refusal
+      const permDir = join(tempRoot, "sec-perm");
+      mkdirSync(permDir, { recursive: true, mode: 0o700 });
+      const permFile = join(permDir, "license_session.secret");
+      writeFileSync(permFile, validSessionJson);
+      chmodSync(permFile, 0o644);
+
+      const wPerm = new LicenseWorkerHarness(
+        ["--secret-store", "file", "--secrets-dir", permDir],
+        baseEnv,
+      );
+      const rPerm = await wPerm.call(1, "license.refresh", {});
+      expect((rPerm.ok as { verified: boolean }).verified).toBe(false);
+      expect(await wPerm.close()).toBe(0);
+
+      // C. Hard 64 KiB cap on READ (> 65536 bytes refused)
+      const bigReadDir = join(tempRoot, "sec-bigread");
+      mkdirSync(bigReadDir, { recursive: true, mode: 0o700 });
+      const bigFile = join(bigReadDir, "license_session.secret");
+      writeFileSync(bigFile, " ".repeat(65537));
+      chmodSync(bigFile, 0o600);
+
+      const wBigR = new LicenseWorkerHarness(
+        ["--secret-store", "file", "--secrets-dir", bigReadDir],
+        baseEnv,
+      );
+      const rBigR = await wBigR.call(1, "license.refresh", {});
+      expect((rBigR.ok as { verified: boolean }).verified).toBe(false);
+      expect(await wBigR.close()).toBe(0);
+
+      // D. Hard 64 KiB cap on WRITE (> 65536 bytes refused with -236 LICENSE_SECRET_STORE_ERROR)
+      returnOversizedToken = true;
+      const bigWriteDir = join(tempRoot, "sec-bigwrite");
+      const wBigW = new LicenseWorkerHarness(
+        ["--secret-store", "file", "--secrets-dir", bigWriteDir],
+        baseEnv,
+      );
+      const rBigW = await wBigW.call(1, "license.signIn", {
+        email: USER_EMAIL,
+        password: "any-password",
+      });
+      expect(rBigW.err).toEqual({ code: -236, message: "LICENSE_SECRET_STORE_ERROR" });
+      expect(existsSync(join(bigWriteDir, "license_session.secret"))).toBe(false);
+      expect(await wBigW.close()).toBe(0);
+      returnOversizedToken = false;
+
+      // E. `env` backend: loads RUSTSALE_SECRET_LICENSE_SESSION cleanly & stays read-only on signIn
+      const wEnv = new LicenseWorkerHarness(["--secret-store", "env"], {
+        ...baseEnv,
+        RUSTSALE_SECRET_LICENSE_SESSION: validSessionJson,
+      });
+      const rEnv = await wEnv.call(1, "license.refresh", {});
+      expect((rEnv.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
+      expect((rEnv.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
+      // signIn on read-only env backend succeeds in RAM
+      const rEnvSignIn = await wEnv.call(2, "license.signIn", {
+        email: USER_EMAIL,
+        password: "pw-in-env-mode",
+      });
+      expect((rEnvSignIn.ok as { verified: boolean }).verified).toBe(true);
+      expect(wEnv.stderrText).not.toContain(VALID_TOKEN);
+      expect(wEnv.stderrText).not.toContain("pw-in-env-mode");
+      expect(await wEnv.close()).toBe(0);
+
+      // F. `keyring` backend: mock `secret-tool` in temp PATH verifies store via stdin pipe (never argv),
+      //    lookup round-trip across restart, and clear on signOut!
+      const fakeBinDir = join(tempRoot, "fake-bin");
+      const fakeStoreFile = join(tempRoot, "fake-keyring.dat");
+      const fakeArgvLog = join(tempRoot, "fake-keyring-argv.log");
+      mkdirSync(fakeBinDir, { recursive: true });
+      const fakeSecretTool = join(fakeBinDir, "secret-tool");
+      writeFileSync(
+        fakeSecretTool,
+        `#!/bin/sh
+echo "$*" >> "${fakeArgvLog}"
+case "$1" in
+  store)
+    cat > "${fakeStoreFile}"
+    exit 0
+    ;;
+  lookup)
+    if [ -f "${fakeStoreFile}" ]; then
+      cat "${fakeStoreFile}"
+      printf "\\n"
+      exit 0
+    fi
+    exit 1
+    ;;
+  clear)
+    rm -f "${fakeStoreFile}"
+    exit 0
+    ;;
+esac
+exit 2
+`,
+        { mode: 0o755 },
+      );
+      chmodSync(fakeSecretTool, 0o755);
+
+      const krEnv = {
+        ...baseEnv,
+        PATH: `${fakeBinDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      };
+      const wKr1 = new LicenseWorkerHarness(["--secret-store", "keyring"], krEnv);
+      const rKrSignIn = await wKr1.call(1, "license.signIn", {
+        email: USER_EMAIL,
+        password: "kr-password-secret",
+      });
+      expect((rKrSignIn.ok as { verified: boolean }).verified).toBe(true);
+      expect(existsSync(fakeStoreFile)).toBe(true);
+      // Assert secret NEVER appeared in secret-tool argv!
+      const argvLogText = await Bun.file(fakeArgvLog).text();
+      expect(argvLogText).toContain("store --label=rustsale service rustsale-v3-dev username license_session");
+      expect(argvLogText).not.toContain(VALID_TOKEN);
+      expect(argvLogText).not.toContain("kr-password-secret");
+      expect(await wKr1.close()).toBe(0);
+
+      // Restart in keyring mode -> lookup restores session, signOut clears it
+      const wKr2 = new LicenseWorkerHarness(["--secret-store", "keyring"], krEnv);
+      const rKrRef = await wKr2.call(1, "license.refresh", {});
+      expect((rKrRef.ok as { verified: boolean; user: { email: string } }).verified).toBe(true);
+      expect((rKrRef.ok as { user: { email: string } }).user.email).toBe(USER_EMAIL);
+      const rKrOut = await wKr2.call(2, "license.signOut", {});
+      expect((rKrOut.ok as { verified: boolean }).verified).toBe(false);
+      expect(existsSync(fakeStoreFile)).toBe(false);
+      expect(await wKr2.close()).toBe(0);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("HTTPS/TLS transport via stdlib/tls.rul over loopback self-signed server", async () => {
+    const certPath = join(tempRoot, "tls-cert.pem");
+    const keyPath = join(tempRoot, "tls-key.pem");
+    const gen = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      certPath,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+    ]);
+    expect(gen.exitCode).toBe(0);
+
+    const httpsServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: {
+        key: Bun.file(keyPath),
+        cert: Bun.file(certPath),
+      },
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/rest/v1/subscription_plans") {
+          return Response.json([
+            {
+              id: "tls_pro",
+              name: "TLS PRO",
+              price: 333000,
+              duration_days: 30,
+              max_devices: 5,
+              description: "Served over OpenSSL 3 TLS",
+              is_active: true,
+              sort_order: 1,
+            },
+          ]);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    try {
+      const w = new LicenseWorkerHarness(["--secret-store", "env"], {
+        RUSTSALE_LICENSE_BASE_URL: `https://127.0.0.1:${httpsServer.port}`,
+        RUSTSALE_SUPABASE_ANON_KEY: "tls_loopback_key",
+      });
+      const res = await w.call(1, "license.plans", {});
+      const ok = res.ok as { plans: Array<{ id: string; price: number }>; fallback: boolean };
+      expect(ok.fallback).toBe(false);
+      expect(ok.plans[0].id).toBe("tls_pro");
+      expect(ok.plans[0].price).toBe(333000);
+      expect(await w.close()).toBe(0);
+    } finally {
+      httpsServer.stop(true);
+    }
+  });
+
+  test("compile-time Supabase baking: grep -aqF parity, clean-env configured:true, fail-closed rejections, and runtime env override", async () => {
+    const bakedOutDir = join(tempRoot, "baked-prod-bin");
+    const bakedBin = join(bakedOutDir, "rustsale-license-worker");
+    const bakedUrl = "https://baked-m1-check.supabase.co";
+    const bakedAnonJwt = makeJwt({ role: "anon", iss: "supabase", ref: "bakedm1" });
+
+    const baseBuildEnv = {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: process.env.HOME ?? "/tmp",
+      RUL_BIN: process.env.RUL_BIN ?? `${process.env.HOME}/.cargo/bin/rul`,
+      RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
+    };
+
+    // 1. Build with RUSTSALE_SUPABASE_URL + valid anon JWT
+    const buildOk = Bun.spawnSync(["bash", BUILD_SCRIPT, bakedOutDir], {
+      env: {
+        ...baseBuildEnv,
+        RUSTSALE_SUPABASE_URL: bakedUrl,
+        RUSTSALE_SUPABASE_ANON_KEY: bakedAnonJwt,
+      },
+    });
+    expect(buildOk.exitCode).toBe(0);
+    expect(existsSync(bakedBin)).toBe(true);
+    // Temporary generated module & intermediate .rl must be cleaned up
+    expect(existsSync(join(bakedOutDir, "license_baked.rul"))).toBe(false);
+    expect(existsSync(join(bakedOutDir, "rustsale-license-worker.rl"))).toBe(false);
+
+    // Exact assert_supabase_baked check (grep -aqF) for both URL and anon key
+    for (const needle of [bakedUrl, bakedAnonJwt]) {
+      const grepRes = Bun.spawnSync(
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, bakedBin],
+      );
+      expect(grepRes.exitCode).toBe(0);
+    }
+
+    // Running baked binary with completely clean env still returns configured: true
+    const wClean = new LicenseWorkerHarness(["--secret-store", "env"], {}, bakedBin);
+    const stClean = await wClean.call(1, "license.status", {});
+    const snapClean = stClean.ok as { configured: boolean; verification: { allowed: boolean; reason: string } };
+    expect(snapClean.configured).toBe(true);
+    expect(snapClean.verification).toEqual({ allowed: false, reason: "unauthenticated" });
+    expect(await wClean.close()).toBe(0);
+
+    // 2. Build using VITE_SUPABASE_* fallback (as passed by build-deb.yml)
+    const viteOutDir = join(tempRoot, "baked-vite-bin");
+    const viteBin = join(viteOutDir, "rustsale-license-worker");
+    const viteUrl = "https://vite-fallback-m1.supabase.co";
+    const viteKey = "sb_publishable_m1_valid_key_001";
+    const buildVite = Bun.spawnSync(["bash", BUILD_SCRIPT, viteOutDir], {
+      env: {
+        ...baseBuildEnv,
+        VITE_SUPABASE_URL: viteUrl,
+        VITE_SUPABASE_ANON_KEY: viteKey,
+      },
+    });
+    expect(buildVite.exitCode).toBe(0);
+    for (const needle of [viteUrl, viteKey]) {
+      const grepRes = Bun.spawnSync(
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, viteBin],
+      );
+      expect(grepRes.exitCode).toBe(0);
+    }
+    const wVite = new LicenseWorkerHarness(["--secret-store", "env"], {}, viteBin);
+    const stVite = await wVite.call(1, "license.status", {});
+    expect((stVite.ok as { configured: boolean }).configured).toBe(true);
+    expect(await wVite.close()).toBe(0);
+
+    // 3. Runtime env overrides baked config cleanly
+    let seenApiKey = "";
+    const overrideServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/rest/v1/subscription_plans") {
+          seenApiKey = req.headers.get("apikey") ?? "";
+          return Response.json([
+            {
+              id: "override_plan",
+              name: "Override Plan",
+              price: 123000,
+              duration_days: 30,
+              max_devices: 2,
+              description: "Runtime env override",
+              is_active: true,
+              sort_order: 1,
+            },
+          ]);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const wOverride = new LicenseWorkerHarness(
+        ["--secret-store", "env"],
+        {
+          RUSTSALE_SUPABASE_URL: `http://127.0.0.1:${overrideServer.port}`,
+          RUSTSALE_SUPABASE_ANON_KEY: "runtime_override_key",
+        },
+        bakedBin,
+      );
+      const plansRes = await wOverride.call(1, "license.plans", {});
+      const plansOk = plansRes.ok as { plans: Array<{ id: string }>; fallback: boolean };
+      expect(plansOk.fallback).toBe(false);
+      expect(plansOk.plans[0].id).toBe("override_plan");
+      expect(seenApiKey).toBe("runtime_override_key");
+      expect(await wOverride.close()).toBe(0);
+    } finally {
+      overrideServer.stop(true);
+    }
+
+    // 4. Fail-closed build rejections (non-zero exit + zero secret leakage)
+    const serviceRoleJwt = makeJwt({ role: "service_role", iss: "supabase" });
+    const secretKey = "sb_secret_super_sensitive_value_999";
+    const badBuilds: Array<{ label: string; env: Record<string, string>; forbiddenLeak?: string }> = [
+      {
+        label: "sb_secret_ key",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: secretKey },
+        forbiddenLeak: secretKey,
+      },
+      {
+        label: "service_role JWT",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: serviceRoleJwt },
+        forbiddenLeak: serviceRoleJwt,
+      },
+      {
+        label: "non-HTTPS remote URL",
+        env: { RUSTSALE_SUPABASE_URL: "http://remote.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: bakedAnonJwt },
+        forbiddenLeak: bakedAnonJwt,
+      },
+      {
+        label: "half-configured (URL without key)",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl },
+      },
+      {
+        label: "newline injection in key",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: `${bakedAnonJwt}\nX-Evil: 1` },
+        forbiddenLeak: bakedAnonJwt,
+      },
+    ];
+    for (const bad of badBuilds) {
+      const failDir = join(tempRoot, `bad-bake-${bad.label.replace(/[^a-z0-9]/gi, "_")}`);
+      const res = Bun.spawnSync(["bash", BUILD_SCRIPT, failDir], {
+        env: { ...baseBuildEnv, ...bad.env },
+      });
+      expect(res.exitCode).not.toBe(0);
+      expect(existsSync(join(failDir, "rustsale-license-worker"))).toBe(false);
+      const combined = res.stdout.toString() + res.stderr.toString();
+      if (bad.forbiddenLeak) {
+        expect(combined).not.toContain(bad.forbiddenLeak);
+      }
+    }
+  });
+});
