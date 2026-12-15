@@ -1065,9 +1065,19 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       const logPath = join(mockDir, `spy-${role}.log`);
       const script = [
         "#!/usr/bin/env python3",
-        "import json, sys",
+        "import json, sys, threading, time",
         `ROLE = ${JSON.stringify(role)}`,
         `LOG_PATH = ${JSON.stringify(logPath)}`,
+        "out_lock = threading.Lock()",
+        "def emit_line(obj):",
+        "    with out_lock:",
+        "        sys.stdout.write(json.dumps(obj) + '\\n')",
+        "        sys.stdout.flush()",
+        "def emit_later(ev_obj, delay=0.05):",
+        "    def _run():",
+        "        time.sleep(delay)",
+        "        emit_line(ev_obj)",
+        "    threading.Thread(target=_run, daemon=True).start()",
         "while True:",
         "    line = sys.stdin.readline()",
         "    if not line:",
@@ -1086,8 +1096,11 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
         "        resp = {'id': rid, 'ok': {'role': ROLE, 'version': '0.1.0-spy'}}",
         "    else:",
         "        resp = {'id': rid, 'ok': {'handledBy': ROLE, 'op': op}}",
-        "    sys.stdout.write(json.dumps(resp) + '\\n')",
-        "    sys.stdout.flush()",
+        "    emit_line(resp)",
+        "    if ROLE == 'license' and op == 'license.paymentStatus':",
+        "        emit_later({'event': 'license-payment-updated', 'payload': {'status': 'paid', 'source': 'slot3'}})",
+        "    elif ROLE == 'scraper' and op == 'googleMaps.runtimeStatus':",
+        "        emit_later({'event': 'google-maps-scrape-job-event', 'payload': {'jobId': 'gm-m4', 'source': 'slot5'}})",
       ].join("\n");
       writeFileSync(bin, script + "\n", { mode: 0o755 });
       chmodSync(bin, 0o755);
@@ -1243,6 +1256,20 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       });
       expect(rImp.status).toBe(200);
       expect(rImp.json.result.imported_count).toBeGreaterThanOrEqual(1);
+
+      // 4b. Verify background async events from new sidecar slots (license slot 3 & scraper slot 5)
+      // are drained by daemon.events BEFORE rustsale-engine (slot 1) is even spawned!
+      await Bun.sleep(150);
+      const evDrained = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "daemon",
+        op: "daemon.events",
+        args: {},
+      });
+      expect(evDrained.status).toBe(200);
+      const evList = (evDrained.json.result.events || []) as Array<Record<string, unknown>>;
+      const evNames = evList.map((e) => String(e.event || ""));
+      expect(evNames).toContain("license-payment-updated");
+      expect(evNames).toContain("google-maps-scrape-job-event");
 
       // 5. WhatsApp op -> MUST still hit rustsale-engine (spy_engine)
       const rWa = await postRpc(m4Daemon.baseUrl, TOK_FULL, {

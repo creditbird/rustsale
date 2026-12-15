@@ -430,6 +430,21 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     db.run(
       "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (501, 100, 'file', 'application/octet-stream', 'ssrf.bin', 10, NULL, 'http://169.254.169.254/latest/meta-data')",
     );
+    db.run(
+      "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (502, 100, 'file', 'application/octet-stream', 'ssrf-v6-meta.bin', 10, NULL, 'https://[::ffff:169.254.169.254]/latest/meta-data')",
+    );
+    db.run(
+      "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (503, 100, 'file', 'application/octet-stream', 'ssrf-v6-lo.bin', 10, NULL, 'https://[::ffff:127.0.0.1]/secret')",
+    );
+    db.run(
+      "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (504, 100, 'file', 'application/octet-stream', 'ssrf-v6-10.bin', 10, NULL, 'https://[::ffff:10.0.0.2]/internal')",
+    );
+    db.run(
+      "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (505, 100, 'file', 'application/octet-stream', 'ssrf-v6-192.bin', 10, NULL, 'https://[::ffff:192.168.1.10]/admin')",
+    );
+    db.run(
+      "INSERT INTO message_attachments (id, message_id, attachment_type, mime_type, file_name, size_bytes, local_path, remote_url) VALUES (506, 100, 'file', 'application/octet-stream', 'ssrf-v6-loop.bin', 10, NULL, 'https://[::1]/loopback')",
+    );
 
     worker = new MediaWorkerHarness(
       binPath,
@@ -515,18 +530,41 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
     writeFileSync(pngPath, pngBytes, { mode: 0o600 });
 
+    const stBeforeMs = Date.now();
     const st = await worker.call("conversationNetwork.stageAttachmentPaths", {
       conversationId: 10,
       paths: [pngPath],
       fileNames: ["photo.png"],
     });
+    const stAfterMs = Date.now();
     expect(st.err).toBeUndefined();
-    const items = st.ok as Array<{ stagedAttachmentId: string; mediaType: string; mimeType: string; fileName: string; fileSizeBytes: number }>;
+    const items = st.ok as Array<{
+      stagedAttachmentId: string;
+      mediaType: string;
+      mimeType: string;
+      fileName: string;
+      fileSizeBytes: number;
+      expiresAt: string;
+    }>;
     expect(items.length).toBe(1);
     expect(items[0].mediaType).toBe("image");
     expect(items[0].mimeType).toBe("image/png");
     expect(items[0].fileName).toBe("photo.png");
     expect(items[0].fileSizeBytes).toBe(pngBytes.length);
+    // Real UTC ISO-8601 timestamp (never hardcoded) and expires_at == created_at + 86400s
+    expect(items[0].expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(items[0].expiresAt).not.toBe("2026-12-17T00:00:00Z");
+    const stagedRow = db
+      .query("SELECT created_at, expires_at FROM conversation_staged_attachments WHERE staged_attachment_id = ?")
+      .get(items[0].stagedAttachmentId) as { created_at: string; expires_at: string } | null;
+    expect(stagedRow).not.toBeNull();
+    expect(stagedRow!.created_at).not.toBe("2026-12-16T00:00:00Z");
+    expect(stagedRow!.expires_at).toBe(items[0].expiresAt);
+    const createdMs = Date.parse(stagedRow!.created_at);
+    const expiresMs = Date.parse(stagedRow!.expires_at);
+    expect(createdMs).toBeGreaterThanOrEqual(Math.floor(stBeforeMs / 1000) * 1000 - 2000);
+    expect(createdMs).toBeLessThanOrEqual(Math.ceil(stAfterMs / 1000) * 1000 + 2000);
+    expect(expiresMs - createdMs).toBe(86400 * 1000);
     // RAII unlink removed source file from attachment-spool
     expect(existsSync(pngPath)).toBe(false);
 
@@ -581,10 +619,12 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     expect(JSON.stringify(dl.ok)).not.toContain("data:");
     expect(statSync(dlOk.localPath).mode & 0o777).toBe(0o600);
 
-    // SSRF to metadata IP blocked
-    const ssrf = await worker.call("conversationNetwork.downloadAttachment", { attachmentId: 501 });
-    expect(ssrf.err).toBeDefined();
-    expect(ssrf.err!.code).toBe(-311);
+    // SSRF to metadata IP & IPv4-mapped IPv6 / IPv6 loopback MUST be blocked with -311
+    for (const ssrfId of [501, 502, 503, 504, 505, 506]) {
+      const ssrf = await worker.call("conversationNetwork.downloadAttachment", { attachmentId: ssrfId });
+      expect(ssrf.err).toBeDefined();
+      expect(ssrf.err!.code).toBe(-311);
+    }
   });
 
   test("outbox_ops: sendMessage WhatsApp queues cleanly on SQLite WAL & rejects disconnected account (-301)", async () => {
@@ -733,5 +773,143 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     expect(impOk.assigned_category_ids.length).toBe(1);
     const leadCount = db.query("SELECT COUNT(*) as c FROM leads WHERE zalo_uid IN ('uid-m1','uid-m2')").get() as { c: number };
     expect(leadCount.c).toBe(2);
+  });
+
+  test("regression: real UTC timestamps in outbox_ops (never hardcoded), uppercase SMTP security (NONE/STARTTLS/SSL_TLS/SSL/TLS), worker.info & --flag= CLI", async () => {
+    // 1. Real UTC timestamp in outbox_ops sendMessage & DB tables
+    const beforeMs = Date.now();
+    const wa = await worker.call("conversationActions.sendMessage", {
+      conversationId: 10,
+      text: "Timestamp regression check",
+    });
+    const afterMs = Date.now();
+    expect(wa.err).toBeUndefined();
+    const msg = wa.ok as { id: number; occurredAt: string };
+    expect(msg.occurredAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(msg.occurredAt).not.toBe("2026-12-16T00:00:00Z");
+    const occMs = Date.parse(msg.occurredAt);
+    expect(occMs).toBeGreaterThanOrEqual(Math.floor(beforeMs / 1000) * 1000 - 2000);
+    expect(occMs).toBeLessThanOrEqual(Math.ceil(afterMs / 1000) * 1000 + 2000);
+    const dbMsg = db.query("SELECT ingested_at FROM messages WHERE id = ?").get(msg.id) as { ingested_at: string };
+    expect(dbMsg.ingested_at).toBe(msg.occurredAt);
+    const dbJob = db.query("SELECT created_at, next_attempt_at FROM message_outbox_jobs WHERE message_id = ?").get(msg.id) as {
+      created_at: string;
+      next_attempt_at: string;
+    };
+    expect(dbJob.created_at).toBe(msg.occurredAt);
+    expect(dbJob.next_attempt_at).toBe(msg.occurredAt);
+
+    // 2. Uppercase SMTP security = "NONE" succeeds on plaintext mock SMTP
+    db.run("UPDATE smtp_servers SET security = 'NONE', port = ?", [smtpServer.port]);
+    const beforeNone = smtpServer.received.length;
+    const emNone = await worker.call("conversationActions.sendMessage", {
+      conversationId: 30,
+      text: "Uppercase NONE security test",
+    });
+    expect(emNone.err).toBeUndefined();
+    expect((emNone.ok as { status: string }).status).toBe("sent");
+    expect(smtpServer.received.length).toBe(beforeNone + 1);
+
+    // 3. Uppercase SMTP security = "STARTTLS" sends EHLO then STARTTLS on wire
+    const starttlsEvents: string[] = [];
+    const starttlsProbe = await new Promise<{ port: number; close: () => void }>((res) => {
+      const srv = net.createServer((sock) => {
+        let buf = "";
+        sock.write("220 starttls-probe.local ESMTP ready\r\n");
+        sock.on("data", (chunk) => {
+          buf += chunk.toString("utf8");
+          let idx: number;
+          while ((idx = buf.indexOf("\r\n")) >= 0) {
+            const line = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const up = line.toUpperCase();
+            if (up.startsWith("EHLO")) {
+              starttlsEvents.push("EHLO");
+              sock.write("250-starttls-probe.local\r\n250 STARTTLS\r\n");
+            } else if (up === "STARTTLS") {
+              starttlsEvents.push("STARTTLS");
+              sock.write("454 TLS not available in mock\r\n");
+              sock.end();
+            }
+          }
+        });
+      });
+      srv.listen(0, "127.0.0.1", () => {
+        res({ port: (srv.address() as net.AddressInfo).port, close: () => srv.close() });
+      });
+    });
+    try {
+      db.run("UPDATE smtp_servers SET security = 'STARTTLS', port = ?", [starttlsProbe.port]);
+      await worker.call("conversationActions.sendMessage", {
+        conversationId: 30,
+        text: "STARTTLS wire check",
+      });
+      expect(starttlsEvents).toEqual(["EHLO", "STARTTLS"]);
+    } finally {
+      starttlsProbe.close();
+    }
+
+    // 4. Uppercase SMTP security = "SSL_TLS" and "SSL/TLS" initiate immediate TLS ClientHello (0x16 0x03) without waiting for 220
+    for (const secMode of ["SSL_TLS", "SSL/TLS"]) {
+      let sawTlsClientHello = false;
+      const tlsProbe = await new Promise<{ port: number; close: () => void }>((res) => {
+        const srv = net.createServer((sock) => {
+          sock.once("data", (chunk) => {
+            if (chunk.length >= 2 && chunk[0] === 0x16 && chunk[1] === 0x03) {
+              sawTlsClientHello = true;
+            }
+            sock.destroy();
+          });
+        });
+        srv.listen(0, "127.0.0.1", () => {
+          res({ port: (srv.address() as net.AddressInfo).port, close: () => srv.close() });
+        });
+      });
+      try {
+        db.run("UPDATE smtp_servers SET security = ?, port = ?", [secMode, tlsProbe.port]);
+        await worker.call("conversationActions.sendMessage", {
+          conversationId: 30,
+          text: `Implicit TLS wire check ${secMode}`,
+        });
+        expect(sawTlsClientHello).toBe(true);
+      } finally {
+        tlsProbe.close();
+      }
+    }
+    // Restore original SMTP row
+    db.run("UPDATE smtp_servers SET security = 'none', port = ?", [smtpServer.port]);
+
+    // 5. worker.info alias matches media.info
+    const wInfo = await worker.call("worker.info");
+    const mInfo = await worker.call("media.info");
+    expect(wInfo.err).toBeUndefined();
+    expect(wInfo.ok).toEqual(mInfo.ok);
+    expect((wInfo.ok as { name: string; pureRul: boolean }).name).toBe("rustsale-media-worker");
+    expect((wInfo.ok as { pureRul: boolean }).pureRul).toBe(true);
+
+    // 6. CLI --flag=<val> form works for --data-dir=, --secret-store=, --secrets-dir=
+    const eqWorker = new MediaWorkerHarness(
+      binPath,
+      [
+        "--stdio",
+        `--data-dir=${dataDir}`,
+        "--secret-store=env",
+        `--secrets-dir=${dataDir}`,
+      ],
+      {
+        RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64"),
+      },
+    );
+    try {
+      const eqInfo = await eqWorker.call("worker.info");
+      expect(eqInfo.err).toBeUndefined();
+      expect((eqInfo.ok as { name: string }).name).toBe("rustsale-media-worker");
+      const eqRx = await eqWorker.call("conversationActions.messageReactions", { messageIds: [100] });
+      expect(eqRx.err).toBeUndefined();
+      const eqMap = eqRx.ok as Record<string, Array<{ reactionIcon: string }>>;
+      expect(eqMap["100"].length).toBe(2);
+    } finally {
+      await eqWorker.close();
+    }
   });
 });
