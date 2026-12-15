@@ -344,7 +344,7 @@ fn direct_chat_accounts_are_enabled_zalo_and_whatsapp() -> Res<()> {
 /// Every batch-A op is reachable from the worker: the committed worker image carries its function.
 #[test]
 fn worker_image_contains_every_conv_op() -> Res<()> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rul");
     let text = std::fs::read_to_string(p)?;
     for op in [
         "conversationActions.linkIdentity",

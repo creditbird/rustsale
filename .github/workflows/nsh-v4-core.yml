@@ -7,7 +7,7 @@ run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})
 # rustsale-rul-harness; and abi_bridge once relocated to rul-core/abi_bridge in #190).
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
 # docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
-# `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (rustsale_worker.rls packages and verifies for 4 platforms). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
+# `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (rustsale_worker.rul packages and verifies for 4 platforms). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
 on:
   workflow_dispatch:
     inputs:
@@ -156,11 +156,11 @@ jobs:
       - name: Build fails on a secret key (real packaging entry, sb_secret_ and service_role fixtures)
         run: scripts/v4/build-config/ci-fail-on-secret.sh
 
-  # RS-V4 #354: rustsale_worker.rls is hand-maintained pure Rul now (gen-worker is retired). This job proves the
+  # RS-V4 #354: rustsale_worker.rul is hand-maintained pure Rul now (gen-worker is retired). This job proves the
   # committed module still links, verifies and cross-compiles for all four targets and that each binary passes
   # the static verifier (no Rust toolchain involved).
   worker-rls:
-    name: rustsale_worker.rls builds for 4 platforms
+    name: rustsale_worker.rul builds for 4 platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

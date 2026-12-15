@@ -1222,7 +1222,7 @@ fn dashboard_summary_currencies_since_and_open_top() -> Res<()> {
 /// Every new CRM op is reachable from the worker: the committed worker image carries its function.
 #[test]
 fn worker_image_contains_every_crm_op() -> Res<()> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rul");
     let text = std::fs::read_to_string(p)?;
     for op in [
         "leads.add",

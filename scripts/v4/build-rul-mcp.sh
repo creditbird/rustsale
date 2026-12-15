@@ -17,7 +17,7 @@ case "$out" in
   "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
 esac
 [ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
-for mod in io.rls json_tape.rls http_client.rls; do
+for mod in io.rul json_tape.rul http_client.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
@@ -29,18 +29,18 @@ target_args=()
 mkdir -p "$out"
 
 # Verify each pure-Rul MCP module independently first.
-for m in mcp_http_client.rls mcp_handler.rls mcp_main.rls; do
+for m in mcp_http_client.rul mcp_handler.rul mcp_main.rul; do
   "$rul_bin" check --module "$root/rul-core/mcp/$m" >&2
 done
 
 # Link stdlib + MCP modules and compile to a standalone native binary.
 "$rul_bin" link \
-  "$stdlib/io.rls" \
-  "$stdlib/json_tape.rls" \
-  "$stdlib/http_client.rls" \
-  "$root/rul-core/mcp/mcp_http_client.rls" \
-  "$root/rul-core/mcp/mcp_handler.rls" \
-  "$root/rul-core/mcp/mcp_main.rls" \
+  "$stdlib/io.rul" \
+  "$stdlib/json_tape.rul" \
+  "$stdlib/http_client.rul" \
+  "$root/rul-core/mcp/mcp_http_client.rul" \
+  "$root/rul-core/mcp/mcp_handler.rul" \
+  "$root/rul-core/mcp/mcp_main.rul" \
   --entry mcp::main \
   -o "$out/rustsale-mcp.rl" >&2
 

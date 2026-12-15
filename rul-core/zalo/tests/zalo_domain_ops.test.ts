@@ -542,7 +542,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
     writeFileSync(spoolFile2, pngBytes);
 
     const now = "2026-12-15T00:00:00Z";
-    // Include literal JSON surrogate pair escape \uD83D\uDE80 in cookies_json to prove GA-M1 in zca_context.rls!
+    // Include literal JSON surrogate pair escape \uD83D\uDE80 in cookies_json to prove GA-M1 in zca_context.rul!
     const cookiesJson = '[{"name":"zpw_sek","value":"mock_\\uD83D\\uDE80_val","domain":"127.0.0.1","path":"/"}]';
     db.exec(`
       INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, connection_status, created_at, updated_at)

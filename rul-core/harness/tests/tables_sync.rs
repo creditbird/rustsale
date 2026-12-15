@@ -1,4 +1,4 @@
-//! The generated data-segment block in `rul-core/src/ai_rules.rls` must equal what
+//! The generated data-segment block in `rul-core/src/ai_rules.rul` must equal what
 //! `tables.rs` renders, and every intent keyword's folded form must be its v3 `unaccented`
 //! spelling (that equivalence lets the plugin search only the folded text).
 //!
@@ -21,19 +21,19 @@ use rustsale_rul_harness::tables::{
 use rustsale_rul_harness::AI_RULES_RLS;
 
 fn rls_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/ai_rules.rls")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/ai_rules.rul")
 }
 
 #[test]
 fn committed_data_segments_match_tables() {
     let rendered = render_ai_rules(AI_RULES_RLS, DEFAULT_FORBIDDEN_WORDS).expect("render");
     if std::env::var_os("RSV4_REGEN_AI_RULES").is_some() {
-        std::fs::write(rls_path(), &rendered).expect("write ai_rules.rls");
+        std::fs::write(rls_path(), &rendered).expect("write ai_rules.rul");
         return;
     }
     assert!(
         rendered == AI_RULES_RLS,
-        "ai_rules.rls data segments are stale; rerun with RSV4_REGEN_AI_RULES=1"
+        "ai_rules.rul data segments are stale; rerun with RSV4_REGEN_AI_RULES=1"
     );
 }
 

@@ -19,7 +19,7 @@ case "$out" in
   "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
 esac
 [ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
-for mod in io.rls json_tape.rls; do
+for mod in io.rul json_tape.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
@@ -30,33 +30,33 @@ target_args=()
 
 mkdir -p "$out"
 
-# Verify each pure-Rul daemon module (plus shared campaign_sched.rls) independently first.
-"$rul_bin" check --module "$root/rul-core/campaigns/campaign_sched.rls" >&2
+# Verify each pure-Rul daemon module (plus shared campaign_sched.rul) independently first.
+"$rul_bin" check --module "$root/rul-core/campaigns/campaign_sched.rul" >&2
 for m in \
-  daemon_sha256.rls \
-  daemon_media.rls \
-  daemon_auth.rls \
-  daemon_children.rls \
-  daemon_ops.rls \
-  daemon_main.rls
+  daemon_sha256.rul \
+  daemon_media.rul \
+  daemon_auth.rul \
+  daemon_children.rul \
+  daemon_ops.rul \
+  daemon_main.rul
 do
   "$rul_bin" check --module "$root/rul-core/daemon/$m" >&2
 done
 
 # Link stdlib + campaign scheduler core + daemon modules and compile to a standalone native binary.
 "$rul_bin" link \
-  "$stdlib/io.rls" \
-  "$stdlib/json_tape.rls" \
-  "$root/rul-core/campaigns/campaign_sched.rls" \
-  "$root/rul-core/daemon/daemon_sha256.rls" \
-  "$root/rul-core/daemon/daemon_media.rls" \
-  "$root/rul-core/daemon/daemon_auth.rls" \
-  "$root/rul-core/daemon/daemon_children.rls" \
-  "$root/rul-core/daemon/daemon_ops.rls" \
-  "$root/rul-core/daemon/daemon_main.rls" \
+  "$stdlib/io.rul" \
+  "$stdlib/json_tape.rul" \
+  "$root/rul-core/campaigns/campaign_sched.rul" \
+  "$root/rul-core/daemon/daemon_sha256.rul" \
+  "$root/rul-core/daemon/daemon_media.rul" \
+  "$root/rul-core/daemon/daemon_auth.rul" \
+  "$root/rul-core/daemon/daemon_children.rul" \
+  "$root/rul-core/daemon/daemon_ops.rul" \
+  "$root/rul-core/daemon/daemon_main.rul" \
   --entry daemon::main \
-  -o "$out/rustsale-daemon.rul" >&2
+  -o "$out/rustsale-daemon.rl" >&2
 
-"$rul_bin" build "$out/rustsale-daemon.rul" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-daemon.rul"
+"$rul_bin" build "$out/rustsale-daemon.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rustsale-daemon.rl"
 echo "$out/$exe"

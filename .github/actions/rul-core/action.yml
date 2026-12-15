@@ -7,10 +7,10 @@ description: >
 inputs:
   rul-version:
     description: Rul release tag for standalone Rul binaries and stdlib (must match rul-linux-x86_64-sha256)
-    default: 'v1.3.0'
+    default: 'v1.3.1'
   rul-linux-x86_64-sha256:
     description: sha256 of rul-linux-x86_64.tar.gz for rul-version (published beside the release asset)
-    default: '8dcc3bad6e31503c70d023e3ba788477881ae58087641da932b0a1901eb47286'
+    default: '15f6ce3f3f2b6e740bdae180ece605c683b9cfba8529eb161977ab5aaedd39bf'
   core-rul-version:
     description: Rul release tag for ET_DYN librustsale_core.so (matches abi_bridge ALLOWED_DT & rul-core/harness v1.2.0)
     default: 'v1.2.0'
@@ -48,7 +48,7 @@ runs:
         set -euo pipefail
         src="$RUNNER_TEMP/rul-src"
         git clone --quiet --depth 1 --branch "$RUL_VERSION" https://github.com/rul-lang/rul "$src"
-        test -f "$src/stdlib/json_tape.rls"
+        test -f "$src/stdlib/json_tape.rul"
         echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"
     - name: Build librustsale_core.so and librustsale_probe.so
       if: inputs.build-core != 'false'

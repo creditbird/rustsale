@@ -452,7 +452,7 @@ fn spool_pending_and_done_drain_the_queue_in_batches() -> Res<()> {
 /// The spool ops are in the committed worker image (`rls-regen` writes it).
 #[test]
 fn worker_image_contains_the_spool_ops() -> Res<()> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rul");
     let text = std::fs::read_to_string(p)?;
     for func in ["op_spool_pending(", "op_spool_done("] {
         assert!(text.contains(func), "worker image lacks {func}");

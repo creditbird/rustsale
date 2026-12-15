@@ -60,9 +60,9 @@ function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
 
 beforeAll(() => {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
-  build(BIN, ["cli_http.rls", "sha256_hex.rls", "qr_ascii.rls", "cli_token.rls", "cli_commands.rls", "cli_help.rls", "cli_main.rls"]);
-  build(join(TMP, "sha_main"), ["sha256_hex.rls", "test/sha_main.rls"]);
-  build(join(TMP, "qr_main"), ["qr_ascii.rls", "test/qr_main.rls"]);
+  build(BIN, ["cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"]);
+  build(join(TMP, "sha_main"), ["sha256_hex.rul", "test/sha_main.rul"]);
+  build(join(TMP, "qr_main"), ["qr_ascii.rul", "test/qr_main.rul"]);
 });
 afterAll(() => { rmSync(TMP, { recursive: true, force: true }); });
 
@@ -233,7 +233,7 @@ describe("rustsale-cli serve", () => {
   });
 });
 
-describe("pure-.rls repo + no empty-shell flags", () => {
+describe("pure-.rul repo + no empty-shell flags", () => {
   test("no .rsl sources or rulgen generator are committed", () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
     expect(walk(HERE).filter((f) => f.endsWith(".rsl"))).toEqual([]);

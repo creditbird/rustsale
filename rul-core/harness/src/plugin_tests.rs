@@ -19,9 +19,9 @@ use abi_bridge::plugin::stage::is_memfd_mapping;
 use super::*;
 use crate::ai_rules::{AiRulesPlugin, IntentCode};
 
-const FAULTY: &str = include_str!("../fixtures/faulty_ai_rule.rls");
-const DIVERGE: &str = include_str!("../fixtures/faulty_diverge_recursion.rls");
-const UNBOUNDED: &str = include_str!("../fixtures/unbounded_loop.rls");
+const FAULTY: &str = include_str!("../fixtures/faulty_ai_rule.rul");
+const DIVERGE: &str = include_str!("../fixtures/faulty_diverge_recursion.rul");
+const UNBOUNDED: &str = include_str!("../fixtures/unbounded_loop.rul");
 
 fn faulty_image() -> CompiledPlugin {
     let compiled = compile_rls(FAULTY).expect("faulty fixture is valid CAP_NONE");

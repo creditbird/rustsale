@@ -219,14 +219,14 @@ jobs:
         run: cargo clippy -p rustsale-core --all-targets -- -D warnings
       - name: cargo test (lib)
         run: cargo test -p rustsale-core --lib
-      # RS-V4 #133 part B: CAP_NONE conversations module (rul-core/src/conversations.rls) —
-      # golden fixture parity (23/23), behaviour, committed .rls in sync with the generator.
+      # RS-V4 #133 part B: CAP_NONE conversations module (rul-core/src/conversations.rul) —
+      # golden fixture parity (23/23), behaviour, committed .rul in sync with the generator.
       - name: rul-core conversations (fmt, clippy, test)
         run: |
           cargo fmt -p rustsale-rul-conversations --check
           cargo clippy -p rustsale-rul-conversations --all-targets -- -D warnings
           cargo test -p rustsale-rul-conversations -- --nocapture
-      # RS-V4 #134: CAP_NONE AI rule plugin (rul-core/src/ai_rules.rls) — v3 parity, trap
+      # RS-V4 #134: CAP_NONE AI rule plugin (rul-core/src/ai_rules.rul) — v3 parity, trap
       # isolation 70..76, generated tables in sync, AOT p50/p99 < 1 ms.
       - name: rul-core harness (fmt, clippy, test)
         run: |
@@ -509,7 +509,7 @@ jobs:
 
   # ---- worker: rustsale-rul-worker conformance (RS-V4 #161 review: B1-B4, lifecycle) ----
   # Runs the conformance app against a worker built from the committed, hand-maintained pure-Rul
-  # rul-core/src/rustsale_worker.rls (nsh check + nsh test --target tui + lifecycle.sh). RS-V4 #354
+  # rul-core/src/rustsale_worker.rul (nsh check + nsh test --target tui + lifecycle.sh). RS-V4 #354
   # retired gen-worker. Light: no rustsale-core, no Rust build, no NSH Rust build.
   worker:
     name: worker conformance

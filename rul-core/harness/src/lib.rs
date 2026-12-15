@@ -1,7 +1,7 @@
 //! RS-V4 #134 — host harness for hot-compiled CAP_NONE Rul AI rule plugins.
 //!
 //! The AI Rule & Lead-Triage logic of v3 (`IntentClassifier::classify_heuristics` and
-//! `PolicyGate::evaluate_proposed_reply`) lives in `rul-core/src/ai_rules.rls`. This crate:
+//! `PolicyGate::evaluate_proposed_reply`) lives in `rul-core/src/ai_rules.rul`. This crate:
 //!
 //! * renders the keyword tables of that plugin from [`tables`] (single source of truth),
 //! * compiles `.rls` text in-process (assemble + verify + AOT, no `rul` CLI, no temp `.rl`),
@@ -60,5 +60,5 @@ pub mod plugin;
 pub mod stats;
 pub mod tables;
 
-/// Source of the bundled AI rule plugin (`rul-core/src/ai_rules.rls`).
-pub const AI_RULES_RLS: &str = include_str!("../../src/ai_rules.rls");
+/// Source of the bundled AI rule plugin (`rul-core/src/ai_rules.rul`).
+pub const AI_RULES_RLS: &str = include_str!("../../src/ai_rules.rul");

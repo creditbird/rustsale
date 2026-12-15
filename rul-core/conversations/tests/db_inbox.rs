@@ -366,7 +366,7 @@ fn delete_needs_exactly_one_positive_target() -> Res<()> {
 /// Both ops are reachable from the worker: the committed worker image carries their functions.
 #[test]
 fn worker_image_contains_the_inbox_ops() -> Res<()> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rul");
     let text = std::fs::read_to_string(p)?;
     for op in [
         "conversations.markRead",

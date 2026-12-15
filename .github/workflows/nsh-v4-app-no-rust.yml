@@ -13,7 +13,7 @@ run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_nam
 #                and headless `nsh test -j 1` in `app/` (no `--target tui`, no `xvfb-run`), enforcing
 #                the §3.2 #1/#8 guards (no `"rust"` in `app/nsh.json`, no `native/`, zero `rustsale/native`
 #                imports in `app/`).
-#   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rls and
+#   conformance  Needs only rul + nsh. Builds the worker from the committed rustsale_worker.rul and
 #                runs rul-core/worker/conformance/test.sh --lifecycle (`nsh test --target tui` for real
 #                `process.spawn` worker tests, protocol, limits, #161 B1-B4, child lifecycle).
 #   buildcfg     Bun only (no cargo, no nsh). Runs build-config tests, capabilities tests + check,
