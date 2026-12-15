@@ -60,7 +60,7 @@ import func scr::poll_child_step 14
 import func scr::shutdown_child 15
 import func scr::dispatch_op 16
 
-export func scraper_worker::main 26
+export func scraper_worker::main 27
 
 ffi 0 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -70,7 +70,7 @@ ffi 4 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 
-data seg 0 hex "7275737473616c652d736372617065722d776f726b657220302e312e300a7275737473616c652d736372617065722d776f726b657220302e312e302028707572652052756c2076312e332e31204e45542d31202620476f6f676c65204d61707320536372617065722053757065727669736f72290a55736167653a0a20207275737473616c652d736372617065722d776f726b6572205b2d2d737464696f5d205b2d2d646174612d646972203c706174683e5d205b2d2d7365637265742d73746f726520656e767c66696c657c6b657972696e675d205b2d2d736563726574732d646972203c706174683e5d0a20207275737473616c652d736372617065722d776f726b6572202d2d76657273696f6e0a2d2d76657273696f6e2d562d2d68656c702d682d2d737464696f2d2d646174612d6469722d2d7365637265742d73746f72652d2d736563726574732d6469722d2d67726170682d626173652d75726c2d2d67656f6e616d65732d626173652d75726c2d2d6e6f6d696e6174696d2d626173652d75726c5255535453414c455f444154415f444952005255535453414c455f5345435245545f53544f5245005255535453414c455f534543524554535f444952002e66696c656b657972696e6769646f706172677370696e67736372617065722e696e666f656e67696e652e696e666f66616365626f6f6b2e646973636f766572506167657366616365626f6f6b2e736176654163636f756e74636174616c6f672e6c6f6164436f756e747279676f6f676c654d6170732e72756e74696d65537461747573676f6f676c654d6170732e6372656174654a6f62676f6f676c654d6170732e70617573654a6f62676f6f676c654d6170732e726573756d654a6f62676f6f676c654d6170732e63616e63656c4a6f62676f6f676c654d6170732e726573756c747350616765676f6f676c654d6170734d6f72652e7072657061726552756e74696d65676f6f676c654d6170734d6f72652e72657472794661696c6564556e697473676f6f676c654d6170734d6f72652e7265747279456d61696c456e726963686d656e74676f6f676c654d6170734d6f72652e706c616e47726964676f6f676c654d6170734d6f72652e7265736f6c7665426f756e6473676f6f676c654d6170734d6f72652e67656f636f646542626f787b226964223a6e756c6c2c226f6b223a22706f6e67227d0a2c226f6b223a7b226e616d65223a227275737473616c652d736372617065722d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275657d7d0a2c226f6b223a7d0a2c22657272223a7b22636f6465223a2c226d657373616765223a22227d7d0a2c22657272223a22227d0a696e76616c6964204e444a534f4e2072657175657374756e737570706f72746564206f7061726773206d7573742062652061204a534f4e206f626a6563747b7d"
+data seg 0 hex "7275737473616c652d736372617065722d776f726b657220302e312e300a7275737473616c652d736372617065722d776f726b657220302e312e302028707572652052756c2076312e332e31204e45542d31202620476f6f676c65204d61707320536372617065722053757065727669736f72290a55736167653a0a20207275737473616c652d736372617065722d776f726b6572205b2d2d737464696f5d205b2d2d646174612d646972203c706174683e5d205b2d2d7365637265742d73746f726520656e767c66696c657c6b657972696e675d205b2d2d736563726574732d646972203c706174683e5d0a20207275737473616c652d736372617065722d776f726b6572202d2d76657273696f6e0a2d2d76657273696f6e2d562d2d68656c702d682d2d737464696f2d2d646174612d6469722d2d646174612d6469723d2d2d7365637265742d73746f72652d2d7365637265742d73746f72653d2d2d736563726574732d6469722d2d736563726574732d6469723d2d2d67726170682d626173652d75726c2d2d67726170682d626173652d75726c3d2d2d67656f6e616d65732d626173652d75726c2d2d67656f6e616d65732d626173652d75726c3d2d2d6e6f6d696e6174696d2d626173652d75726c2d2d6e6f6d696e6174696d2d626173652d75726c3d5255535453414c455f444154415f444952005255535453414c455f5345435245545f53544f5245005255535453414c455f534543524554535f444952002e66696c656b657972696e6769646f706172677370696e67736372617065722e696e666f656e67696e652e696e666f776f726b65722e696e666f66616365626f6f6b2e646973636f766572506167657366616365626f6f6b2e736176654163636f756e74636174616c6f672e6c6f6164436f756e747279676f6f676c654d6170732e72756e74696d65537461747573676f6f676c654d6170732e6372656174654a6f62676f6f676c654d6170732e70617573654a6f62676f6f676c654d6170732e726573756d654a6f62676f6f676c654d6170732e63616e63656c4a6f62676f6f676c654d6170732e726573756c747350616765676f6f676c654d6170734d6f72652e7072657061726552756e74696d65676f6f676c654d6170734d6f72652e72657472794661696c6564556e697473676f6f676c654d6170734d6f72652e7265747279456d61696c456e726963686d656e74676f6f676c654d6170734d6f72652e706c616e47726964676f6f676c654d6170734d6f72652e7265736f6c7665426f756e6473676f6f676c654d6170734d6f72652e67656f636f646542626f787b226964223a6e756c6c2c226f6b223a22706f6e67227d0a2c226f6b223a7b226e616d65223a227275737473616c652d736372617065722d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275657d7d0a2c226f6b223a7d0a2c22657272223a7b22636f6465223a2c226d657373616765223a22227d7d0a2c22657272223a22227d0a696e76616c6964204e444a534f4e2072657175657374756e737570706f72746564206f7061726773206d7573742062652061204a534f4e206f626a6563747b7d"
 
 proof auto rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof auto rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
@@ -120,7 +120,7 @@ proof auto rule=func_sig target=net1::discover_pages lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=net1::save_account lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=net1::load_country lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=scr::init lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=scr::set_data_dir lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=scr::set_data_dir lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=scr::get_child_fd lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=scr::poll_child_step lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=scr::shutdown_child lo=0 hi=0 witness=i64
@@ -130,10 +130,11 @@ proof auto rule=func_sig target=18 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=19 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=20 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=21 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof auto rule=func_sig target=22 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=23 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=22 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=23 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=24 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof auto rule=func_sig target=25 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=25 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=26 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=scraper_worker::main lo=0 hi=0 witness=i64
 
 func_region_effect func=json::parse slots=2..=4 pre=owned post=owned
@@ -157,11 +158,12 @@ func_region_effect func=17 slots=33 pre=owned post=owned
 func_region_effect func=18 slots=33 pre=owned post=owned
 func_region_effect func=19 slots=33 pre=owned post=owned
 func_region_effect func=20 slots=32 pre=owned post=owned
-func_region_effect func=21 slots=32,33 pre=owned post=owned
-func_region_effect func=22 slots=2,3,5 pre=owned post=owned
-func_region_effect func=23 slots=32,33 pre=owned post=owned
-func_region_effect func=24 slots=25,29,32,33 pre=owned post=owned
-func_region_effect func=25 slots=0..=34 pre=owned post=owned
+func_region_effect func=21 slots=32 pre=owned post=owned
+func_region_effect func=22 slots=32,33 pre=owned post=owned
+func_region_effect func=23 slots=2,3,5 pre=owned post=owned
+func_region_effect func=24 slots=32,33 pre=owned post=owned
+func_region_effect func=25 slots=25,29,32,33 pre=owned post=owned
+func_region_effect func=26 slots=0..=34 pre=owned post=owned
 func_region_effect func=scraper_worker::main slots=0..=34 pre=owned post=owned
 
 # func 17: write_stdout
@@ -382,153 +384,132 @@ End
 $f20_c27 = ConstI64 i64x1 const_i64=1
 End $f20_c27
 
-# func 21: getenv_to_in
+# func 21: starts_with_in_data
 Func 21
 $f21_lg1 = LocalGet i64x1 a=1 b=0
-$f21_c2 = ConstI64 i64x1 const_i64=1
-$f21_add3 = Add i64x1 $f21_lg1 $f21_c2
-$f21_lg4 = LocalGet i64x1 a=0 b=0
+$f21_lg2 = LocalGet i64x1 a=3 b=0
+$f21_cmp3 = CmpLt maskx1 $f21_lg1 $f21_lg2
+If $f21_cmp3
+  $f21_c4 = ConstI64 i64x1 const_i64=0
+  Return $f21_c4
+End
 $f21_c5 = ConstI64 i64x1 const_i64=0
-$f21_cr6 = Call 18($f21_lg4, $f21_add3, $f21_c5)
-RegionLease u8x1 33
-$f21_lg7 = LocalGet i64x1 a=1 b=0
-$f21_c8 = ConstI64 i64x1 const_i64=1
-$f21_add9 = Add i64x1 $f21_lg7 $f21_c8
-$f21_c10 = ConstI64 i64x1 const_i64=0
-$f21_fb11 = FfiBuf i64x1 a=33 b=ptr_nul c=$f21_c10 d=$f21_add9
-$f21_fc12 = FfiCall i64x1 a=4 b=$f21_fb11 c=none d=none
-RegionEndLease u8x1 33
-$f21_c13 = ConstI64 i64x1 const_i64=0
-$f21_cmp14 = CmpEq maskx1 $f21_fc12 $f21_c13
-If $f21_cmp14
-  $f21_c15 = ConstI64 i64x1 const_i64=-1
-  Return $f21_c15
+_ = LocalSet i64x1 a=4 b=$f21_c5
+Block
+  Loop proof=0
+    $f21_lg6 = LocalGet i64x1 a=4 b=0
+    $f21_lg7 = LocalGet i64x1 a=3 b=0
+    $f21_cmp8 = CmpLt maskx1 $f21_lg6 $f21_lg7
+    $f21_mn9 = MaskNot maskx1 $f21_cmp8
+    BrIf $f21_mn9 1
+    $f21_lg10 = LocalGet i64x1 a=0 b=0
+    $f21_lg11 = LocalGet i64x1 a=4 b=0
+    $f21_add12 = Add i64x1 $f21_lg10 $f21_lg11
+    $f21_b13 = RegionLoad u8x1 32 $f21_add12
+    $f21_ci14 = Cast i64x1 $f21_b13
+    $f21_lg15 = LocalGet i64x1 a=2 b=0
+    $f21_lg16 = LocalGet i64x1 a=4 b=0
+    $f21_add17 = Add i64x1 $f21_lg15 $f21_lg16
+    $f21_db18 = ConstDataLoad u8x1 0 $f21_add17
+    $f21_ci19 = Cast i64x1 $f21_db18
+    $f21_cmp20 = CmpEq maskx1 $f21_ci14 $f21_ci19
+    $f21_mn21 = MaskNot maskx1 $f21_cmp20
+    If $f21_mn21
+      $f21_c22 = ConstI64 i64x1 const_i64=0
+      Return $f21_c22
+    End
+    $f21_lg23 = LocalGet i64x1 a=4 b=0
+    $f21_c24 = ConstI64 i64x1 const_i64=1
+    $f21_add25 = Add i64x1 $f21_lg23 $f21_c24
+    _ = LocalSet i64x1 a=4 b=$f21_add25
+    Br 0
+  End
 End
-$f21_fc16 = FfiCall i64x1 a=5 b=$f21_fc12 c=none d=none
-_ = LocalSet i64x1 a=4 b=$f21_fc16
-$f21_lg17 = LocalGet i64x1 a=4 b=0
-$f21_c18 = ConstI64 i64x1 const_i64=0
-$f21_cmp19 = CmpGt maskx1 $f21_lg17 $f21_c18
-$f21_mn20 = MaskNot maskx1 $f21_cmp19
-If $f21_mn20
-  $f21_c21 = ConstI64 i64x1 const_i64=-1
-  Return $f21_c21
-End
-$f21_lg22 = LocalGet i64x1 a=4 b=0
-$f21_lg23 = LocalGet i64x1 a=3 b=0
-$f21_cmp24 = CmpGt maskx1 $f21_lg22 $f21_lg23
-If $f21_cmp24
-  $f21_lg25 = LocalGet i64x1 a=3 b=0
-  _ = LocalSet i64x1 a=4 b=$f21_lg25
-End
-$f21_lg26 = LocalGet i64x1 a=2 b=0
-$f21_lg27 = LocalGet i64x1 a=4 b=0
-$f21_fb28 = FfiBuf i64x1 a=32 b=ptr_mut c=$f21_lg26 d=$f21_lg27
-$f21_lg29 = LocalGet i64x1 a=4 b=0
-$f21_fc30 = FfiCall i64x1 a=6 b=$f21_fb28 c=$f21_fc12 d=$f21_lg29
-$f21_lg31 = LocalGet i64x1 a=4 b=0
-End $f21_lg31
+$f21_c26 = ConstI64 i64x1 const_i64=1
+End $f21_c26
 
-# func 22: j_find_key_lit
+# func 22: getenv_to_in
 Func 22
-$f22_c1 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=3 b=$f22_c1
-Block
-  Loop proof=0
-    $f22_lg2 = LocalGet i64x1 a=3 b=0
-    $f22_lg3 = LocalGet i64x1 a=2 b=0
-    $f22_cmp4 = CmpLt maskx1 $f22_lg2 $f22_lg3
-    $f22_mn5 = MaskNot maskx1 $f22_cmp4
-    BrIf $f22_mn5 1
-    $f22_lg6 = LocalGet i64x1 a=1 b=0
-    $f22_lg7 = LocalGet i64x1 a=3 b=0
-    $f22_add8 = Add i64x1 $f22_lg6 $f22_lg7
-    $f22_db9 = ConstDataLoad u8x1 0 $f22_add8
-    $f22_ci10 = Cast i64x1 $f22_db9
-    $f22_lg11 = LocalGet i64x1 a=3 b=0
-    $f22_cu12 = Cast u8x1 $f22_ci10
-    _ = RegionStore u8x1 5 $f22_lg11 $f22_cu12
-    $f22_lg13 = LocalGet i64x1 a=3 b=0
-    $f22_c14 = ConstI64 i64x1 const_i64=1
-    $f22_add15 = Add i64x1 $f22_lg13 $f22_c14
-    _ = LocalSet i64x1 a=3 b=$f22_add15
-    Br 0
-  End
+$f22_lg1 = LocalGet i64x1 a=1 b=0
+$f22_c2 = ConstI64 i64x1 const_i64=1
+$f22_add3 = Add i64x1 $f22_lg1 $f22_c2
+$f22_lg4 = LocalGet i64x1 a=0 b=0
+$f22_c5 = ConstI64 i64x1 const_i64=0
+$f22_cr6 = Call 18($f22_lg4, $f22_add3, $f22_c5)
+RegionLease u8x1 33
+$f22_lg7 = LocalGet i64x1 a=1 b=0
+$f22_c8 = ConstI64 i64x1 const_i64=1
+$f22_add9 = Add i64x1 $f22_lg7 $f22_c8
+$f22_c10 = ConstI64 i64x1 const_i64=0
+$f22_fb11 = FfiBuf i64x1 a=33 b=ptr_nul c=$f22_c10 d=$f22_add9
+$f22_fc12 = FfiCall i64x1 a=4 b=$f22_fb11 c=none d=none
+RegionEndLease u8x1 33
+$f22_c13 = ConstI64 i64x1 const_i64=0
+$f22_cmp14 = CmpEq maskx1 $f22_fc12 $f22_c13
+If $f22_cmp14
+  $f22_c15 = ConstI64 i64x1 const_i64=-1
+  Return $f22_c15
 End
-$f22_lg16 = LocalGet i64x1 a=0 b=0
-$f22_c17 = ConstI64 i64x1 const_i64=0
-$f22_lg18 = LocalGet i64x1 a=2 b=0
-$f22_cr19 = Call 4($f22_lg16, $f22_c17, $f22_lg18)
-End $f22_cr19
+$f22_fc16 = FfiCall i64x1 a=5 b=$f22_fc12 c=none d=none
+_ = LocalSet i64x1 a=4 b=$f22_fc16
+$f22_lg17 = LocalGet i64x1 a=4 b=0
+$f22_c18 = ConstI64 i64x1 const_i64=0
+$f22_cmp19 = CmpGt maskx1 $f22_lg17 $f22_c18
+$f22_mn20 = MaskNot maskx1 $f22_cmp19
+If $f22_mn20
+  $f22_c21 = ConstI64 i64x1 const_i64=-1
+  Return $f22_c21
+End
+$f22_lg22 = LocalGet i64x1 a=4 b=0
+$f22_lg23 = LocalGet i64x1 a=3 b=0
+$f22_cmp24 = CmpGt maskx1 $f22_lg22 $f22_lg23
+If $f22_cmp24
+  $f22_lg25 = LocalGet i64x1 a=3 b=0
+  _ = LocalSet i64x1 a=4 b=$f22_lg25
+End
+$f22_lg26 = LocalGet i64x1 a=2 b=0
+$f22_lg27 = LocalGet i64x1 a=4 b=0
+$f22_fb28 = FfiBuf i64x1 a=32 b=ptr_mut c=$f22_lg26 d=$f22_lg27
+$f22_lg29 = LocalGet i64x1 a=4 b=0
+$f22_fc30 = FfiCall i64x1 a=6 b=$f22_fb28 c=$f22_fc12 d=$f22_lg29
+$f22_lg31 = LocalGet i64x1 a=4 b=0
+End $f22_lg31
 
-# func 23: emit_coded_err
+# func 23: j_find_key_lit
 Func 23
-$f23_c1 = ConstI64 i64x1 const_i64=857
-$f23_c2 = ConstI64 i64x1 const_i64=6
-$f23_c3 = ConstI64 i64x1 const_i64=0
-$f23_cr4 = Call 18($f23_c1, $f23_c2, $f23_c3)
-_ = LocalSet i64x1 a=4 b=$f23_cr4
-$f23_c5 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=5 b=$f23_c5
+$f23_c1 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=3 b=$f23_c1
 Block
   Loop proof=0
-    $f23_lg6 = LocalGet i64x1 a=5 b=0
-    $f23_lg7 = LocalGet i64x1 a=0 b=0
-    $f23_cmp8 = CmpLt maskx1 $f23_lg6 $f23_lg7
-    $f23_mn9 = MaskNot maskx1 $f23_cmp8
-    BrIf $f23_mn9 1
-    $f23_c10 = ConstI64 i64x1 const_i64=1078272
-    $f23_lg11 = LocalGet i64x1 a=5 b=0
-    $f23_add12 = Add i64x1 $f23_c10 $f23_lg11
-    $f23_b13 = RegionLoad u8x1 32 $f23_add12
-    $f23_ci14 = Cast i64x1 $f23_b13
-    $f23_lg15 = LocalGet i64x1 a=4 b=0
-    $f23_cu16 = Cast u8x1 $f23_ci14
-    _ = RegionStore u8x1 33 $f23_lg15 $f23_cu16
-    $f23_lg17 = LocalGet i64x1 a=4 b=0
-    $f23_c18 = ConstI64 i64x1 const_i64=1
-    $f23_add19 = Add i64x1 $f23_lg17 $f23_c18
-    _ = LocalSet i64x1 a=4 b=$f23_add19
-    $f23_lg20 = LocalGet i64x1 a=5 b=0
-    $f23_c21 = ConstI64 i64x1 const_i64=1
-    $f23_add22 = Add i64x1 $f23_lg20 $f23_c21
-    _ = LocalSet i64x1 a=5 b=$f23_add22
+    $f23_lg2 = LocalGet i64x1 a=3 b=0
+    $f23_lg3 = LocalGet i64x1 a=2 b=0
+    $f23_cmp4 = CmpLt maskx1 $f23_lg2 $f23_lg3
+    $f23_mn5 = MaskNot maskx1 $f23_cmp4
+    BrIf $f23_mn5 1
+    $f23_lg6 = LocalGet i64x1 a=1 b=0
+    $f23_lg7 = LocalGet i64x1 a=3 b=0
+    $f23_add8 = Add i64x1 $f23_lg6 $f23_lg7
+    $f23_db9 = ConstDataLoad u8x1 0 $f23_add8
+    $f23_ci10 = Cast i64x1 $f23_db9
+    $f23_lg11 = LocalGet i64x1 a=3 b=0
+    $f23_cu12 = Cast u8x1 $f23_ci10
+    _ = RegionStore u8x1 5 $f23_lg11 $f23_cu12
+    $f23_lg13 = LocalGet i64x1 a=3 b=0
+    $f23_c14 = ConstI64 i64x1 const_i64=1
+    $f23_add15 = Add i64x1 $f23_lg13 $f23_c14
+    _ = LocalSet i64x1 a=3 b=$f23_add15
     Br 0
   End
 End
-$f23_c23 = ConstI64 i64x1 const_i64=964
-$f23_c24 = ConstI64 i64x1 const_i64=15
-$f23_lg25 = LocalGet i64x1 a=4 b=0
-$f23_cr26 = Call 18($f23_c23, $f23_c24, $f23_lg25)
-_ = LocalSet i64x1 a=4 b=$f23_cr26
-$f23_lg27 = LocalGet i64x1 a=1 b=0
-$f23_lg28 = LocalGet i64x1 a=4 b=0
-$f23_cr29 = Call 19($f23_lg27, $f23_lg28)
-_ = LocalSet i64x1 a=4 b=$f23_cr29
-$f23_c30 = ConstI64 i64x1 const_i64=979
-$f23_c31 = ConstI64 i64x1 const_i64=12
-$f23_lg32 = LocalGet i64x1 a=4 b=0
-$f23_cr33 = Call 18($f23_c30, $f23_c31, $f23_lg32)
-_ = LocalSet i64x1 a=4 b=$f23_cr33
-$f23_lg34 = LocalGet i64x1 a=2 b=0
-$f23_lg35 = LocalGet i64x1 a=3 b=0
-$f23_lg36 = LocalGet i64x1 a=4 b=0
-$f23_cr37 = Call 18($f23_lg34, $f23_lg35, $f23_lg36)
-_ = LocalSet i64x1 a=4 b=$f23_cr37
-$f23_c38 = ConstI64 i64x1 const_i64=991
-$f23_c39 = ConstI64 i64x1 const_i64=4
-$f23_lg40 = LocalGet i64x1 a=4 b=0
-$f23_cr41 = Call 18($f23_c38, $f23_c39, $f23_lg40)
-_ = LocalSet i64x1 a=4 b=$f23_cr41
-$f23_c42 = ConstI64 i64x1 const_i64=0
-$f23_lg43 = LocalGet i64x1 a=4 b=0
-$f23_cr44 = Call 17($f23_c42, $f23_lg43)
-$f23_c45 = ConstI64 i64x1 const_i64=0
-End $f23_c45
+$f23_lg16 = LocalGet i64x1 a=0 b=0
+$f23_c17 = ConstI64 i64x1 const_i64=0
+$f23_lg18 = LocalGet i64x1 a=2 b=0
+$f23_cr19 = Call 4($f23_lg16, $f23_c17, $f23_lg18)
+End $f23_cr19
 
-# func 24: emit_module_reply
+# func 24: emit_coded_err
 Func 24
-$f24_c1 = ConstI64 i64x1 const_i64=857
+$f24_c1 = ConstI64 i64x1 const_i64=966
 $f24_c2 = ConstI64 i64x1 const_i64=6
 $f24_c3 = ConstI64 i64x1 const_i64=0
 $f24_cr4 = Call 18($f24_c1, $f24_c2, $f24_c3)
@@ -561,1895 +542,2228 @@ Block
     Br 0
   End
 End
-$f24_lg23 = LocalGet i64x1 a=2 b=0
-$f24_c24 = ConstI64 i64x1 const_i64=0
-$f24_cmp25 = CmpEq maskx1 $f24_lg23 $f24_c24
-If $f24_cmp25
-  $f24_c26 = ConstI64 i64x1 const_i64=956
-  $f24_c27 = ConstI64 i64x1 const_i64=6
-  $f24_lg28 = LocalGet i64x1 a=4 b=0
-  $f24_cr29 = Call 18($f24_c26, $f24_c27, $f24_lg28)
-  _ = LocalSet i64x1 a=4 b=$f24_cr29
-  $f24_c30 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=5 b=$f24_c30
-  Block
-    Loop proof=0
-      $f24_lg31 = LocalGet i64x1 a=5 b=0
-      $f24_lg32 = LocalGet i64x1 a=3 b=0
-      $f24_cmp33 = CmpLt maskx1 $f24_lg31 $f24_lg32
-      $f24_mn34 = MaskNot maskx1 $f24_cmp33
-      BrIf $f24_mn34 1
-      $f24_lg35 = LocalGet i64x1 a=1 b=0
-      $f24_c36 = ConstI64 i64x1 const_i64=0
-      $f24_cmp37 = CmpEq maskx1 $f24_lg35 $f24_c36
-      If $f24_cmp37
-        $f24_lg38 = LocalGet i64x1 a=5 b=0
-        $f24_b39 = RegionLoad u8x1 25 $f24_lg38
-        $f24_ci40 = Cast i64x1 $f24_b39
-        $f24_lg41 = LocalGet i64x1 a=4 b=0
-        $f24_cu42 = Cast u8x1 $f24_ci40
-        _ = RegionStore u8x1 33 $f24_lg41 $f24_cu42
-      Else
-        $f24_lg43 = LocalGet i64x1 a=5 b=0
-        $f24_b44 = RegionLoad u8x1 29 $f24_lg43
-        $f24_ci45 = Cast i64x1 $f24_b44
-        $f24_lg46 = LocalGet i64x1 a=4 b=0
-        $f24_cu47 = Cast u8x1 $f24_ci45
-        _ = RegionStore u8x1 33 $f24_lg46 $f24_cu47
-      End
-      $f24_lg48 = LocalGet i64x1 a=4 b=0
-      $f24_c49 = ConstI64 i64x1 const_i64=1
-      $f24_add50 = Add i64x1 $f24_lg48 $f24_c49
-      _ = LocalSet i64x1 a=4 b=$f24_add50
-      $f24_lg51 = LocalGet i64x1 a=5 b=0
-      $f24_c52 = ConstI64 i64x1 const_i64=1
-      $f24_add53 = Add i64x1 $f24_lg51 $f24_c52
-      _ = LocalSet i64x1 a=5 b=$f24_add53
-      Br 0
-    End
-  End
-  $f24_c54 = ConstI64 i64x1 const_i64=962
-  $f24_c55 = ConstI64 i64x1 const_i64=2
-  $f24_lg56 = LocalGet i64x1 a=4 b=0
-  $f24_cr57 = Call 18($f24_c54, $f24_c55, $f24_lg56)
-  _ = LocalSet i64x1 a=4 b=$f24_cr57
-Else
-  $f24_lg58 = LocalGet i64x1 a=2 b=0
-  $f24_c59 = ConstI64 i64x1 const_i64=0
-  $f24_cmp60 = CmpLt maskx1 $f24_lg58 $f24_c59
-  If $f24_cmp60
-    $f24_c61 = ConstI64 i64x1 const_i64=964
-    $f24_c62 = ConstI64 i64x1 const_i64=15
-    $f24_lg63 = LocalGet i64x1 a=4 b=0
-    $f24_cr64 = Call 18($f24_c61, $f24_c62, $f24_lg63)
-    _ = LocalSet i64x1 a=4 b=$f24_cr64
-    $f24_lg65 = LocalGet i64x1 a=2 b=0
-    $f24_lg66 = LocalGet i64x1 a=4 b=0
-    $f24_cr67 = Call 19($f24_lg65, $f24_lg66)
-    _ = LocalSet i64x1 a=4 b=$f24_cr67
-    $f24_c68 = ConstI64 i64x1 const_i64=979
-    $f24_c69 = ConstI64 i64x1 const_i64=12
-    $f24_lg70 = LocalGet i64x1 a=4 b=0
-    $f24_cr71 = Call 18($f24_c68, $f24_c69, $f24_lg70)
-    _ = LocalSet i64x1 a=4 b=$f24_cr71
-  Else
-    $f24_c72 = ConstI64 i64x1 const_i64=995
-    $f24_c73 = ConstI64 i64x1 const_i64=8
-    $f24_lg74 = LocalGet i64x1 a=4 b=0
-    $f24_cr75 = Call 18($f24_c72, $f24_c73, $f24_lg74)
-    _ = LocalSet i64x1 a=4 b=$f24_cr75
-  End
-  $f24_c76 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=5 b=$f24_c76
-  Block
-    Loop proof=0
-      $f24_lg77 = LocalGet i64x1 a=5 b=0
-      $f24_lg78 = LocalGet i64x1 a=3 b=0
-      $f24_cmp79 = CmpLt maskx1 $f24_lg77 $f24_lg78
-      $f24_mn80 = MaskNot maskx1 $f24_cmp79
-      BrIf $f24_mn80 1
-      $f24_lg81 = LocalGet i64x1 a=1 b=0
-      $f24_c82 = ConstI64 i64x1 const_i64=0
-      $f24_cmp83 = CmpEq maskx1 $f24_lg81 $f24_c82
-      If $f24_cmp83
-        $f24_lg84 = LocalGet i64x1 a=5 b=0
-        $f24_b85 = RegionLoad u8x1 25 $f24_lg84
-        $f24_ci86 = Cast i64x1 $f24_b85
-        _ = LocalSet i64x1 a=6 b=$f24_ci86
-      Else
-        $f24_lg87 = LocalGet i64x1 a=5 b=0
-        $f24_b88 = RegionLoad u8x1 29 $f24_lg87
-        $f24_ci89 = Cast i64x1 $f24_b88
-        _ = LocalSet i64x1 a=6 b=$f24_ci89
-      End
-      $f24_lg90 = LocalGet i64x1 a=6 b=0
-      $f24_c91 = ConstI64 i64x1 const_i64=34
-      $f24_cmp92 = CmpEq maskx1 $f24_lg90 $f24_c91
-      $f24_lg93 = LocalGet i64x1 a=6 b=0
-      $f24_c94 = ConstI64 i64x1 const_i64=92
-      $f24_cmp95 = CmpEq maskx1 $f24_lg93 $f24_c94
-      $f24_mo96 = MaskOr maskx1 $f24_cmp92 $f24_cmp95
-      If $f24_mo96
-        $f24_lg97 = LocalGet i64x1 a=4 b=0
-        $f24_c98 = ConstI64 i64x1 const_i64=92
-        $f24_cu99 = Cast u8x1 $f24_c98
-        _ = RegionStore u8x1 33 $f24_lg97 $f24_cu99
-        $f24_lg100 = LocalGet i64x1 a=4 b=0
-        $f24_c101 = ConstI64 i64x1 const_i64=1
-        $f24_add102 = Add i64x1 $f24_lg100 $f24_c101
-        _ = LocalSet i64x1 a=4 b=$f24_add102
-        $f24_lg103 = LocalGet i64x1 a=4 b=0
-        $f24_lg104 = LocalGet i64x1 a=6 b=0
-        $f24_cu105 = Cast u8x1 $f24_lg104
-        _ = RegionStore u8x1 33 $f24_lg103 $f24_cu105
-        $f24_lg106 = LocalGet i64x1 a=4 b=0
-        $f24_c107 = ConstI64 i64x1 const_i64=1
-        $f24_add108 = Add i64x1 $f24_lg106 $f24_c107
-        _ = LocalSet i64x1 a=4 b=$f24_add108
-      Else
-        $f24_lg109 = LocalGet i64x1 a=6 b=0
-        $f24_c110 = ConstI64 i64x1 const_i64=32
-        $f24_cmp111 = CmpLt maskx1 $f24_lg109 $f24_c110
-        $f24_mn112 = MaskNot maskx1 $f24_cmp111
-        If $f24_mn112
-          $f24_lg113 = LocalGet i64x1 a=4 b=0
-          $f24_lg114 = LocalGet i64x1 a=6 b=0
-          $f24_cu115 = Cast u8x1 $f24_lg114
-          _ = RegionStore u8x1 33 $f24_lg113 $f24_cu115
-          $f24_lg116 = LocalGet i64x1 a=4 b=0
-          $f24_c117 = ConstI64 i64x1 const_i64=1
-          $f24_add118 = Add i64x1 $f24_lg116 $f24_c117
-          _ = LocalSet i64x1 a=4 b=$f24_add118
-        End
-      End
-      $f24_lg119 = LocalGet i64x1 a=5 b=0
-      $f24_c120 = ConstI64 i64x1 const_i64=1
-      $f24_add121 = Add i64x1 $f24_lg119 $f24_c120
-      _ = LocalSet i64x1 a=5 b=$f24_add121
-      Br 0
-    End
-  End
-  $f24_lg122 = LocalGet i64x1 a=2 b=0
-  $f24_c123 = ConstI64 i64x1 const_i64=0
-  $f24_cmp124 = CmpLt maskx1 $f24_lg122 $f24_c123
-  If $f24_cmp124
-    $f24_c125 = ConstI64 i64x1 const_i64=991
-    $f24_c126 = ConstI64 i64x1 const_i64=4
-    $f24_lg127 = LocalGet i64x1 a=4 b=0
-    $f24_cr128 = Call 18($f24_c125, $f24_c126, $f24_lg127)
-    _ = LocalSet i64x1 a=4 b=$f24_cr128
-  Else
-    $f24_c129 = ConstI64 i64x1 const_i64=1003
-    $f24_c130 = ConstI64 i64x1 const_i64=3
-    $f24_lg131 = LocalGet i64x1 a=4 b=0
-    $f24_cr132 = Call 18($f24_c129, $f24_c130, $f24_lg131)
-    _ = LocalSet i64x1 a=4 b=$f24_cr132
-  End
-End
-$f24_c133 = ConstI64 i64x1 const_i64=0
-$f24_lg134 = LocalGet i64x1 a=4 b=0
-$f24_cr135 = Call 17($f24_c133, $f24_lg134)
-$f24_c136 = ConstI64 i64x1 const_i64=0
-End $f24_c136
+$f24_c23 = ConstI64 i64x1 const_i64=1073
+$f24_c24 = ConstI64 i64x1 const_i64=15
+$f24_lg25 = LocalGet i64x1 a=4 b=0
+$f24_cr26 = Call 18($f24_c23, $f24_c24, $f24_lg25)
+_ = LocalSet i64x1 a=4 b=$f24_cr26
+$f24_lg27 = LocalGet i64x1 a=1 b=0
+$f24_lg28 = LocalGet i64x1 a=4 b=0
+$f24_cr29 = Call 19($f24_lg27, $f24_lg28)
+_ = LocalSet i64x1 a=4 b=$f24_cr29
+$f24_c30 = ConstI64 i64x1 const_i64=1088
+$f24_c31 = ConstI64 i64x1 const_i64=12
+$f24_lg32 = LocalGet i64x1 a=4 b=0
+$f24_cr33 = Call 18($f24_c30, $f24_c31, $f24_lg32)
+_ = LocalSet i64x1 a=4 b=$f24_cr33
+$f24_lg34 = LocalGet i64x1 a=2 b=0
+$f24_lg35 = LocalGet i64x1 a=3 b=0
+$f24_lg36 = LocalGet i64x1 a=4 b=0
+$f24_cr37 = Call 18($f24_lg34, $f24_lg35, $f24_lg36)
+_ = LocalSet i64x1 a=4 b=$f24_cr37
+$f24_c38 = ConstI64 i64x1 const_i64=1100
+$f24_c39 = ConstI64 i64x1 const_i64=4
+$f24_lg40 = LocalGet i64x1 a=4 b=0
+$f24_cr41 = Call 18($f24_c38, $f24_c39, $f24_lg40)
+_ = LocalSet i64x1 a=4 b=$f24_cr41
+$f24_c42 = ConstI64 i64x1 const_i64=0
+$f24_lg43 = LocalGet i64x1 a=4 b=0
+$f24_cr44 = Call 17($f24_c42, $f24_lg43)
+$f24_c45 = ConstI64 i64x1 const_i64=0
+End $f24_c45
 
-# func 25: handle_line
+# func 25: emit_module_reply
 Func 25
-$f25_c1 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=1 b=$f25_c1
+$f25_c1 = ConstI64 i64x1 const_i64=966
+$f25_c2 = ConstI64 i64x1 const_i64=6
+$f25_c3 = ConstI64 i64x1 const_i64=0
+$f25_cr4 = Call 18($f25_c1, $f25_c2, $f25_c3)
+_ = LocalSet i64x1 a=4 b=$f25_cr4
+$f25_c5 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=5 b=$f25_c5
 Block
   Loop proof=0
-    $f25_lg2 = LocalGet i64x1 a=1 b=0
-    $f25_c3 = ConstI64 i64x1 const_i64=4
-    $f25_cmp4 = CmpLt maskx1 $f25_lg2 $f25_c3
-    $f25_mn5 = MaskNot maskx1 $f25_cmp4
-    BrIf $f25_mn5 1
-    $f25_c6 = ConstI64 i64x1 const_i64=1078272
-    $f25_lg7 = LocalGet i64x1 a=1 b=0
-    $f25_add8 = Add i64x1 $f25_c6 $f25_lg7
-    $f25_c9 = ConstI64 i64x1 const_i64=863
-    $f25_lg10 = LocalGet i64x1 a=1 b=0
-    $f25_add11 = Add i64x1 $f25_c9 $f25_lg10
-    $f25_db12 = ConstDataLoad u8x1 0 $f25_add11
-    $f25_ci13 = Cast i64x1 $f25_db12
-    $f25_cu14 = Cast u8x1 $f25_ci13
-    _ = RegionStore u8x1 32 $f25_add8 $f25_cu14
-    $f25_lg15 = LocalGet i64x1 a=1 b=0
-    $f25_c16 = ConstI64 i64x1 const_i64=1
-    $f25_add17 = Add i64x1 $f25_lg15 $f25_c16
-    _ = LocalSet i64x1 a=1 b=$f25_add17
+    $f25_lg6 = LocalGet i64x1 a=5 b=0
+    $f25_lg7 = LocalGet i64x1 a=0 b=0
+    $f25_cmp8 = CmpLt maskx1 $f25_lg6 $f25_lg7
+    $f25_mn9 = MaskNot maskx1 $f25_cmp8
+    BrIf $f25_mn9 1
+    $f25_c10 = ConstI64 i64x1 const_i64=1078272
+    $f25_lg11 = LocalGet i64x1 a=5 b=0
+    $f25_add12 = Add i64x1 $f25_c10 $f25_lg11
+    $f25_b13 = RegionLoad u8x1 32 $f25_add12
+    $f25_ci14 = Cast i64x1 $f25_b13
+    $f25_lg15 = LocalGet i64x1 a=4 b=0
+    $f25_cu16 = Cast u8x1 $f25_ci14
+    _ = RegionStore u8x1 33 $f25_lg15 $f25_cu16
+    $f25_lg17 = LocalGet i64x1 a=4 b=0
+    $f25_c18 = ConstI64 i64x1 const_i64=1
+    $f25_add19 = Add i64x1 $f25_lg17 $f25_c18
+    _ = LocalSet i64x1 a=4 b=$f25_add19
+    $f25_lg20 = LocalGet i64x1 a=5 b=0
+    $f25_c21 = ConstI64 i64x1 const_i64=1
+    $f25_add22 = Add i64x1 $f25_lg20 $f25_c21
+    _ = LocalSet i64x1 a=5 b=$f25_add22
     Br 0
   End
 End
-$f25_c18 = ConstI64 i64x1 const_i64=4
-_ = LocalSet i64x1 a=2 b=$f25_c18
-$f25_c19 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=1 b=$f25_c19
-Block
-  Loop proof=0
-    $f25_lg20 = LocalGet i64x1 a=1 b=0
-    $f25_lg21 = LocalGet i64x1 a=0 b=0
-    $f25_cmp22 = CmpLt maskx1 $f25_lg20 $f25_lg21
-    $f25_mn23 = MaskNot maskx1 $f25_cmp22
-    BrIf $f25_mn23 1
-    $f25_lg24 = LocalGet i64x1 a=1 b=0
-    $f25_b25 = RegionLoad u8x1 32 $f25_lg24
-    $f25_ci26 = Cast i64x1 $f25_b25
-    $f25_lg27 = LocalGet i64x1 a=1 b=0
-    $f25_cu28 = Cast u8x1 $f25_ci26
-    _ = RegionStore u8x1 2 $f25_lg27 $f25_cu28
-    $f25_lg29 = LocalGet i64x1 a=1 b=0
-    $f25_c30 = ConstI64 i64x1 const_i64=1
-    $f25_add31 = Add i64x1 $f25_lg29 $f25_c30
-    _ = LocalSet i64x1 a=1 b=$f25_add31
-    Br 0
-  End
-End
-$f25_lg32 = LocalGet i64x1 a=0 b=0
-$f25_cr33 = Call 0($f25_lg32)
-$f25_c34 = ConstI64 i64x1 const_i64=1
-$f25_cmp35 = CmpLt maskx1 $f25_cr33 $f25_c34
-If $f25_cmp35
-  $f25_lg36 = LocalGet i64x1 a=2 b=0
-  $f25_c37 = ConstI64 i64x1 const_i64=-100
-  $f25_c38 = ConstI64 i64x1 const_i64=1006
-  $f25_c39 = ConstI64 i64x1 const_i64=22
-  $f25_cr40 = Call 23($f25_lg36, $f25_c37, $f25_c38, $f25_c39)
-  $f25_c41 = ConstI64 i64x1 const_i64=0
-  Return $f25_c41
-End
-$f25_c42 = ConstI64 i64x1 const_i64=0
-$f25_cr43 = Call 1($f25_c42)
-$f25_c44 = ConstI64 i64x1 const_i64=7
-$f25_cmp45 = CmpEq maskx1 $f25_cr43 $f25_c44
-$f25_mn46 = MaskNot maskx1 $f25_cmp45
-If $f25_mn46
-  $f25_lg47 = LocalGet i64x1 a=2 b=0
-  $f25_c48 = ConstI64 i64x1 const_i64=-100
-  $f25_c49 = ConstI64 i64x1 const_i64=1006
-  $f25_c50 = ConstI64 i64x1 const_i64=22
-  $f25_cr51 = Call 23($f25_lg47, $f25_c48, $f25_c49, $f25_c50)
-  $f25_c52 = ConstI64 i64x1 const_i64=0
-  Return $f25_c52
-End
-$f25_c53 = ConstI64 i64x1 const_i64=0
-$f25_c54 = ConstI64 i64x1 const_i64=464
-$f25_c55 = ConstI64 i64x1 const_i64=2
-$f25_cr56 = Call 22($f25_c53, $f25_c54, $f25_c55)
-$f25_c57 = ConstI64 i64x1 const_i64=0
-$f25_cmp58 = CmpLt maskx1 $f25_cr56 $f25_c57
-$f25_mn59 = MaskNot maskx1 $f25_cmp58
-If $f25_mn59
-  $f25_cr60 = Call 1($f25_cr56)
-  $f25_cr61 = Call 2($f25_cr56)
-  $f25_cr62 = Call 3($f25_cr56)
-  $f25_c63 = ConstI64 i64x1 const_i64=5
-  $f25_cmp64 = CmpEq maskx1 $f25_cr60 $f25_c63
-  If $f25_cmp64
-    $f25_c65 = ConstI64 i64x1 const_i64=2
-    $f25_add66 = Add i64x1 $f25_cr62 $f25_c65
-    $f25_c67 = ConstI64 i64x1 const_i64=128
-    $f25_cmp68 = CmpGt maskx1 $f25_add66 $f25_c67
-    $f25_mn69 = MaskNot maskx1 $f25_cmp68
-    If $f25_mn69
-      $f25_c70 = ConstI64 i64x1 const_i64=1078272
-      $f25_c71 = ConstI64 i64x1 const_i64=34
-      $f25_cu72 = Cast u8x1 $f25_c71
-      _ = RegionStore u8x1 32 $f25_c70 $f25_cu72
-      $f25_c73 = ConstI64 i64x1 const_i64=0
-      _ = LocalSet i64x1 a=1 b=$f25_c73
-      Block
-        Loop proof=0
-          $f25_lg74 = LocalGet i64x1 a=1 b=0
-          $f25_cmp75 = CmpLt maskx1 $f25_lg74 $f25_cr62
-          $f25_mn76 = MaskNot maskx1 $f25_cmp75
-          BrIf $f25_mn76 1
-          $f25_c77 = ConstI64 i64x1 const_i64=1078273
-          $f25_lg78 = LocalGet i64x1 a=1 b=0
-          $f25_add79 = Add i64x1 $f25_c77 $f25_lg78
-          $f25_lg80 = LocalGet i64x1 a=1 b=0
-          $f25_add81 = Add i64x1 $f25_cr61 $f25_lg80
-          $f25_b82 = RegionLoad u8x1 2 $f25_add81
-          $f25_ci83 = Cast i64x1 $f25_b82
-          $f25_cu84 = Cast u8x1 $f25_ci83
-          _ = RegionStore u8x1 32 $f25_add79 $f25_cu84
-          $f25_lg85 = LocalGet i64x1 a=1 b=0
-          $f25_c86 = ConstI64 i64x1 const_i64=1
-          $f25_add87 = Add i64x1 $f25_lg85 $f25_c86
-          _ = LocalSet i64x1 a=1 b=$f25_add87
-          Br 0
-        End
-      End
-      $f25_c88 = ConstI64 i64x1 const_i64=1078273
-      $f25_add89 = Add i64x1 $f25_c88 $f25_cr62
-      $f25_c90 = ConstI64 i64x1 const_i64=34
-      $f25_cu91 = Cast u8x1 $f25_c90
-      _ = RegionStore u8x1 32 $f25_add89 $f25_cu91
-      $f25_c92 = ConstI64 i64x1 const_i64=2
-      $f25_add93 = Add i64x1 $f25_cr62 $f25_c92
-      _ = LocalSet i64x1 a=2 b=$f25_add93
-    End
-  Else
-    $f25_c94 = ConstI64 i64x1 const_i64=4
-    $f25_cmp95 = CmpEq maskx1 $f25_cr60 $f25_c94
-    $f25_c96 = ConstI64 i64x1 const_i64=1
-    $f25_cmp97 = CmpEq maskx1 $f25_cr60 $f25_c96
-    $f25_mo98 = MaskOr maskx1 $f25_cmp95 $f25_cmp97
-    $f25_c99 = ConstI64 i64x1 const_i64=128
-    $f25_cmp100 = CmpGt maskx1 $f25_cr62 $f25_c99
-    $f25_mn101 = MaskNot maskx1 $f25_cmp100
-    $f25_ma102 = MaskAnd maskx1 $f25_mo98 $f25_mn101
-    If $f25_ma102
-      $f25_c103 = ConstI64 i64x1 const_i64=0
-      _ = LocalSet i64x1 a=1 b=$f25_c103
-      Block
-        Loop proof=0
-          $f25_lg104 = LocalGet i64x1 a=1 b=0
-          $f25_cmp105 = CmpLt maskx1 $f25_lg104 $f25_cr62
-          $f25_mn106 = MaskNot maskx1 $f25_cmp105
-          BrIf $f25_mn106 1
-          $f25_c107 = ConstI64 i64x1 const_i64=1078272
-          $f25_lg108 = LocalGet i64x1 a=1 b=0
-          $f25_add109 = Add i64x1 $f25_c107 $f25_lg108
-          $f25_lg110 = LocalGet i64x1 a=1 b=0
-          $f25_add111 = Add i64x1 $f25_cr61 $f25_lg110
-          $f25_b112 = RegionLoad u8x1 2 $f25_add111
-          $f25_ci113 = Cast i64x1 $f25_b112
-          $f25_cu114 = Cast u8x1 $f25_ci113
-          _ = RegionStore u8x1 32 $f25_add109 $f25_cu114
-          $f25_lg115 = LocalGet i64x1 a=1 b=0
-          $f25_c116 = ConstI64 i64x1 const_i64=1
-          $f25_add117 = Add i64x1 $f25_lg115 $f25_c116
-          _ = LocalSet i64x1 a=1 b=$f25_add117
-          Br 0
-        End
-      End
-      _ = LocalSet i64x1 a=2 b=$f25_cr62
-    End
-  End
-End
-$f25_c118 = ConstI64 i64x1 const_i64=0
-$f25_c119 = ConstI64 i64x1 const_i64=466
-$f25_c120 = ConstI64 i64x1 const_i64=2
-$f25_cr121 = Call 22($f25_c118, $f25_c119, $f25_c120)
-$f25_c122 = ConstI64 i64x1 const_i64=0
-$f25_cmp123 = CmpLt maskx1 $f25_cr121 $f25_c122
-$f25_cr124 = Call 1($f25_cr121)
-$f25_c125 = ConstI64 i64x1 const_i64=5
-$f25_cmp126 = CmpEq maskx1 $f25_cr124 $f25_c125
-$f25_mn127 = MaskNot maskx1 $f25_cmp126
-$f25_mo128 = MaskOr maskx1 $f25_cmp123 $f25_mn127
-If $f25_mo128
-  $f25_lg129 = LocalGet i64x1 a=2 b=0
-  $f25_c130 = ConstI64 i64x1 const_i64=-100
-  $f25_c131 = ConstI64 i64x1 const_i64=1006
-  $f25_c132 = ConstI64 i64x1 const_i64=22
-  $f25_cr133 = Call 23($f25_lg129, $f25_c130, $f25_c131, $f25_c132)
-  $f25_c134 = ConstI64 i64x1 const_i64=0
-  Return $f25_c134
-End
-$f25_c135 = ConstI64 i64x1 const_i64=4096
-$f25_cr136 = Call 5($f25_cr121, $f25_c135)
-$f25_c137 = ConstI64 i64x1 const_i64=0
-$f25_cmp138 = CmpGt maskx1 $f25_cr136 $f25_c137
-$f25_mn139 = MaskNot maskx1 $f25_cmp138
-$f25_c140 = ConstI64 i64x1 const_i64=256
-$f25_cmp141 = CmpGt maskx1 $f25_cr136 $f25_c140
-$f25_mo142 = MaskOr maskx1 $f25_mn139 $f25_cmp141
-If $f25_mo142
-  $f25_lg143 = LocalGet i64x1 a=2 b=0
-  $f25_c144 = ConstI64 i64x1 const_i64=-100
-  $f25_c145 = ConstI64 i64x1 const_i64=1006
-  $f25_c146 = ConstI64 i64x1 const_i64=22
-  $f25_cr147 = Call 23($f25_lg143, $f25_c144, $f25_c145, $f25_c146)
-  $f25_c148 = ConstI64 i64x1 const_i64=0
-  Return $f25_c148
-End
-$f25_c149 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=1 b=$f25_c149
-Block
-  Loop proof=0
-    $f25_lg150 = LocalGet i64x1 a=1 b=0
-    $f25_cmp151 = CmpLt maskx1 $f25_lg150 $f25_cr136
-    $f25_mn152 = MaskNot maskx1 $f25_cmp151
-    BrIf $f25_mn152 1
-    $f25_c153 = ConstI64 i64x1 const_i64=1077248
-    $f25_lg154 = LocalGet i64x1 a=1 b=0
-    $f25_add155 = Add i64x1 $f25_c153 $f25_lg154
-    $f25_c156 = ConstI64 i64x1 const_i64=4096
-    $f25_lg157 = LocalGet i64x1 a=1 b=0
-    $f25_add158 = Add i64x1 $f25_c156 $f25_lg157
-    $f25_b159 = RegionLoad u8x1 5 $f25_add158
-    $f25_ci160 = Cast i64x1 $f25_b159
-    $f25_cu161 = Cast u8x1 $f25_ci160
-    _ = RegionStore u8x1 32 $f25_add155 $f25_cu161
-    $f25_lg162 = LocalGet i64x1 a=1 b=0
-    $f25_c163 = ConstI64 i64x1 const_i64=1
-    $f25_add164 = Add i64x1 $f25_lg162 $f25_c163
-    _ = LocalSet i64x1 a=1 b=$f25_add164
-    Br 0
-  End
-End
-$f25_c165 = ConstI64 i64x1 const_i64=1077248
-$f25_c166 = ConstI64 i64x1 const_i64=472
-$f25_c167 = ConstI64 i64x1 const_i64=4
-$f25_cr168 = Call 20($f25_c165, $f25_cr136, $f25_c166, $f25_c167)
-$f25_c169 = ConstI64 i64x1 const_i64=1
-$f25_cmp170 = CmpEq maskx1 $f25_cr168 $f25_c169
-If $f25_cmp170
-  $f25_c171 = ConstI64 i64x1 const_i64=857
-  $f25_c172 = ConstI64 i64x1 const_i64=6
-  $f25_c173 = ConstI64 i64x1 const_i64=0
-  $f25_cr174 = Call 18($f25_c171, $f25_c172, $f25_c173)
-  $f25_c175 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=1 b=$f25_c175
+$f25_lg23 = LocalGet i64x1 a=2 b=0
+$f25_c24 = ConstI64 i64x1 const_i64=0
+$f25_cmp25 = CmpEq maskx1 $f25_lg23 $f25_c24
+If $f25_cmp25
+  $f25_c26 = ConstI64 i64x1 const_i64=1065
+  $f25_c27 = ConstI64 i64x1 const_i64=6
+  $f25_lg28 = LocalGet i64x1 a=4 b=0
+  $f25_cr29 = Call 18($f25_c26, $f25_c27, $f25_lg28)
+  _ = LocalSet i64x1 a=4 b=$f25_cr29
+  $f25_c30 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=5 b=$f25_c30
   Block
     Loop proof=0
-      $f25_lg176 = LocalGet i64x1 a=1 b=0
-      $f25_lg177 = LocalGet i64x1 a=2 b=0
-      $f25_cmp178 = CmpLt maskx1 $f25_lg176 $f25_lg177
-      $f25_mn179 = MaskNot maskx1 $f25_cmp178
-      BrIf $f25_mn179 1
-      $f25_lg180 = LocalGet i64x1 a=1 b=0
-      $f25_add181 = Add i64x1 $f25_cr174 $f25_lg180
-      $f25_c182 = ConstI64 i64x1 const_i64=1078272
-      $f25_lg183 = LocalGet i64x1 a=1 b=0
-      $f25_add184 = Add i64x1 $f25_c182 $f25_lg183
-      $f25_b185 = RegionLoad u8x1 32 $f25_add184
-      $f25_ci186 = Cast i64x1 $f25_b185
-      $f25_cu187 = Cast u8x1 $f25_ci186
-      _ = RegionStore u8x1 33 $f25_add181 $f25_cu187
-      $f25_lg188 = LocalGet i64x1 a=1 b=0
-      $f25_c189 = ConstI64 i64x1 const_i64=1
-      $f25_add190 = Add i64x1 $f25_lg188 $f25_c189
-      _ = LocalSet i64x1 a=1 b=$f25_add190
+      $f25_lg31 = LocalGet i64x1 a=5 b=0
+      $f25_lg32 = LocalGet i64x1 a=3 b=0
+      $f25_cmp33 = CmpLt maskx1 $f25_lg31 $f25_lg32
+      $f25_mn34 = MaskNot maskx1 $f25_cmp33
+      BrIf $f25_mn34 1
+      $f25_lg35 = LocalGet i64x1 a=1 b=0
+      $f25_c36 = ConstI64 i64x1 const_i64=0
+      $f25_cmp37 = CmpEq maskx1 $f25_lg35 $f25_c36
+      If $f25_cmp37
+        $f25_lg38 = LocalGet i64x1 a=5 b=0
+        $f25_b39 = RegionLoad u8x1 25 $f25_lg38
+        $f25_ci40 = Cast i64x1 $f25_b39
+        $f25_lg41 = LocalGet i64x1 a=4 b=0
+        $f25_cu42 = Cast u8x1 $f25_ci40
+        _ = RegionStore u8x1 33 $f25_lg41 $f25_cu42
+      Else
+        $f25_lg43 = LocalGet i64x1 a=5 b=0
+        $f25_b44 = RegionLoad u8x1 29 $f25_lg43
+        $f25_ci45 = Cast i64x1 $f25_b44
+        $f25_lg46 = LocalGet i64x1 a=4 b=0
+        $f25_cu47 = Cast u8x1 $f25_ci45
+        _ = RegionStore u8x1 33 $f25_lg46 $f25_cu47
+      End
+      $f25_lg48 = LocalGet i64x1 a=4 b=0
+      $f25_c49 = ConstI64 i64x1 const_i64=1
+      $f25_add50 = Add i64x1 $f25_lg48 $f25_c49
+      _ = LocalSet i64x1 a=4 b=$f25_add50
+      $f25_lg51 = LocalGet i64x1 a=5 b=0
+      $f25_c52 = ConstI64 i64x1 const_i64=1
+      $f25_add53 = Add i64x1 $f25_lg51 $f25_c52
+      _ = LocalSet i64x1 a=5 b=$f25_add53
       Br 0
     End
   End
-  $f25_lg191 = LocalGet i64x1 a=2 b=0
-  $f25_add192 = Add i64x1 $f25_cr174 $f25_lg191
-  $f25_c193 = ConstI64 i64x1 const_i64=867
-  $f25_c194 = ConstI64 i64x1 const_i64=14
-  $f25_cr195 = Call 18($f25_c193, $f25_c194, $f25_add192)
-  $f25_c196 = ConstI64 i64x1 const_i64=0
-  $f25_cr197 = Call 17($f25_c196, $f25_cr195)
-  $f25_c198 = ConstI64 i64x1 const_i64=0
-  Return $f25_c198
-End
-$f25_c199 = ConstI64 i64x1 const_i64=1077248
-$f25_c200 = ConstI64 i64x1 const_i64=476
-$f25_c201 = ConstI64 i64x1 const_i64=12
-$f25_cr202 = Call 20($f25_c199, $f25_cr136, $f25_c200, $f25_c201)
-$f25_c203 = ConstI64 i64x1 const_i64=1
-$f25_cmp204 = CmpEq maskx1 $f25_cr202 $f25_c203
-$f25_c205 = ConstI64 i64x1 const_i64=1077248
-$f25_c206 = ConstI64 i64x1 const_i64=488
-$f25_c207 = ConstI64 i64x1 const_i64=11
-$f25_cr208 = Call 20($f25_c205, $f25_cr136, $f25_c206, $f25_c207)
-$f25_c209 = ConstI64 i64x1 const_i64=1
-$f25_cmp210 = CmpEq maskx1 $f25_cr208 $f25_c209
-$f25_mo211 = MaskOr maskx1 $f25_cmp204 $f25_cmp210
-If $f25_mo211
-  $f25_c212 = ConstI64 i64x1 const_i64=857
-  $f25_c213 = ConstI64 i64x1 const_i64=6
-  $f25_c214 = ConstI64 i64x1 const_i64=0
-  $f25_cr215 = Call 18($f25_c212, $f25_c213, $f25_c214)
-  $f25_c216 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=1 b=$f25_c216
-  Block
-    Loop proof=0
-      $f25_lg217 = LocalGet i64x1 a=1 b=0
-      $f25_lg218 = LocalGet i64x1 a=2 b=0
-      $f25_cmp219 = CmpLt maskx1 $f25_lg217 $f25_lg218
-      $f25_mn220 = MaskNot maskx1 $f25_cmp219
-      BrIf $f25_mn220 1
-      $f25_lg221 = LocalGet i64x1 a=1 b=0
-      $f25_add222 = Add i64x1 $f25_cr215 $f25_lg221
-      $f25_c223 = ConstI64 i64x1 const_i64=1078272
-      $f25_lg224 = LocalGet i64x1 a=1 b=0
-      $f25_add225 = Add i64x1 $f25_c223 $f25_lg224
-      $f25_b226 = RegionLoad u8x1 32 $f25_add225
-      $f25_ci227 = Cast i64x1 $f25_b226
-      $f25_cu228 = Cast u8x1 $f25_ci227
-      _ = RegionStore u8x1 33 $f25_add222 $f25_cu228
-      $f25_lg229 = LocalGet i64x1 a=1 b=0
-      $f25_c230 = ConstI64 i64x1 const_i64=1
-      $f25_add231 = Add i64x1 $f25_lg229 $f25_c230
-      _ = LocalSet i64x1 a=1 b=$f25_add231
-      Br 0
-    End
-  End
-  $f25_lg232 = LocalGet i64x1 a=2 b=0
-  $f25_add233 = Add i64x1 $f25_cr215 $f25_lg232
-  $f25_c234 = ConstI64 i64x1 const_i64=881
-  $f25_c235 = ConstI64 i64x1 const_i64=75
-  $f25_cr236 = Call 18($f25_c234, $f25_c235, $f25_add233)
-  $f25_c237 = ConstI64 i64x1 const_i64=0
-  $f25_cr238 = Call 17($f25_c237, $f25_cr236)
-  $f25_c239 = ConstI64 i64x1 const_i64=0
-  Return $f25_c239
-End
-$f25_c240 = ConstI64 i64x1 const_i64=0
-$f25_c241 = ConstI64 i64x1 const_i64=468
-$f25_c242 = ConstI64 i64x1 const_i64=4
-$f25_cr243 = Call 22($f25_c240, $f25_c241, $f25_c242)
-$f25_c244 = ConstI64 i64x1 const_i64=0
-$f25_cmp245 = CmpLt maskx1 $f25_cr243 $f25_c244
-If $f25_cmp245
-  $f25_c246 = ConstI64 i64x1 const_i64=-1
-  _ = LocalSet i64x1 a=3 b=$f25_c246
-  $f25_c247 = ConstI64 i64x1 const_i64=2
-  _ = LocalSet i64x1 a=4 b=$f25_c247
+  $f25_c54 = ConstI64 i64x1 const_i64=1071
+  $f25_c55 = ConstI64 i64x1 const_i64=2
+  $f25_lg56 = LocalGet i64x1 a=4 b=0
+  $f25_cr57 = Call 18($f25_c54, $f25_c55, $f25_lg56)
+  _ = LocalSet i64x1 a=4 b=$f25_cr57
 Else
-  $f25_cr248 = Call 1($f25_cr243)
-  $f25_c249 = ConstI64 i64x1 const_i64=7
-  $f25_cmp250 = CmpEq maskx1 $f25_cr248 $f25_c249
-  $f25_mn251 = MaskNot maskx1 $f25_cmp250
-  If $f25_mn251
-    $f25_lg252 = LocalGet i64x1 a=2 b=0
-    $f25_c253 = ConstI64 i64x1 const_i64=-100
-    $f25_c254 = ConstI64 i64x1 const_i64=1042
-    $f25_c255 = ConstI64 i64x1 const_i64=26
-    $f25_cr256 = Call 23($f25_lg252, $f25_c253, $f25_c254, $f25_c255)
-    $f25_c257 = ConstI64 i64x1 const_i64=0
-    Return $f25_c257
-  End
-  $f25_cr258 = Call 2($f25_cr243)
-  _ = LocalSet i64x1 a=3 b=$f25_cr258
-  $f25_cr259 = Call 3($f25_cr243)
-  _ = LocalSet i64x1 a=4 b=$f25_cr259
-End
-$f25_c260 = ConstI64 i64x1 const_i64=1077248
-$f25_c261 = ConstI64 i64x1 const_i64=499
-$f25_c262 = ConstI64 i64x1 const_i64=22
-$f25_cr263 = Call 20($f25_c260, $f25_cr136, $f25_c261, $f25_c262)
-$f25_c264 = ConstI64 i64x1 const_i64=1
-$f25_cmp265 = CmpEq maskx1 $f25_cr263 $f25_c264
-If $f25_cmp265
-  $f25_lg266 = LocalGet i64x1 a=3 b=0
-  $f25_c267 = ConstI64 i64x1 const_i64=0
-  $f25_cmp268 = CmpLt maskx1 $f25_lg266 $f25_c267
-  If $f25_cmp268
-    $f25_c269 = ConstI64 i64x1 const_i64=0
-    $f25_c270 = ConstI64 i64x1 const_i64=123
-    $f25_cu271 = Cast u8x1 $f25_c270
-    _ = RegionStore u8x1 24 $f25_c269 $f25_cu271
-    $f25_c272 = ConstI64 i64x1 const_i64=1
-    $f25_c273 = ConstI64 i64x1 const_i64=125
-    $f25_cu274 = Cast u8x1 $f25_c273
-    _ = RegionStore u8x1 24 $f25_c272 $f25_cu274
+  $f25_lg58 = LocalGet i64x1 a=2 b=0
+  $f25_c59 = ConstI64 i64x1 const_i64=0
+  $f25_cmp60 = CmpLt maskx1 $f25_lg58 $f25_c59
+  If $f25_cmp60
+    $f25_c61 = ConstI64 i64x1 const_i64=1073
+    $f25_c62 = ConstI64 i64x1 const_i64=15
+    $f25_lg63 = LocalGet i64x1 a=4 b=0
+    $f25_cr64 = Call 18($f25_c61, $f25_c62, $f25_lg63)
+    _ = LocalSet i64x1 a=4 b=$f25_cr64
+    $f25_lg65 = LocalGet i64x1 a=2 b=0
+    $f25_lg66 = LocalGet i64x1 a=4 b=0
+    $f25_cr67 = Call 19($f25_lg65, $f25_lg66)
+    _ = LocalSet i64x1 a=4 b=$f25_cr67
+    $f25_c68 = ConstI64 i64x1 const_i64=1088
+    $f25_c69 = ConstI64 i64x1 const_i64=12
+    $f25_lg70 = LocalGet i64x1 a=4 b=0
+    $f25_cr71 = Call 18($f25_c68, $f25_c69, $f25_lg70)
+    _ = LocalSet i64x1 a=4 b=$f25_cr71
   Else
-    $f25_c275 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c275
-    Block
-      Loop proof=0
-        $f25_lg276 = LocalGet i64x1 a=1 b=0
-        $f25_lg277 = LocalGet i64x1 a=4 b=0
-        $f25_cmp278 = CmpLt maskx1 $f25_lg276 $f25_lg277
-        $f25_mn279 = MaskNot maskx1 $f25_cmp278
-        BrIf $f25_mn279 1
-        $f25_lg280 = LocalGet i64x1 a=3 b=0
-        $f25_lg281 = LocalGet i64x1 a=1 b=0
-        $f25_add282 = Add i64x1 $f25_lg280 $f25_lg281
-        $f25_b283 = RegionLoad u8x1 2 $f25_add282
-        $f25_ci284 = Cast i64x1 $f25_b283
-        $f25_lg285 = LocalGet i64x1 a=1 b=0
-        $f25_cu286 = Cast u8x1 $f25_ci284
-        _ = RegionStore u8x1 24 $f25_lg285 $f25_cu286
-        $f25_lg287 = LocalGet i64x1 a=1 b=0
-        $f25_c288 = ConstI64 i64x1 const_i64=1
-        $f25_add289 = Add i64x1 $f25_lg287 $f25_c288
-        _ = LocalSet i64x1 a=1 b=$f25_add289
-        Br 0
-      End
-    End
+    $f25_c72 = ConstI64 i64x1 const_i64=1104
+    $f25_c73 = ConstI64 i64x1 const_i64=8
+    $f25_lg74 = LocalGet i64x1 a=4 b=0
+    $f25_cr75 = Call 18($f25_c72, $f25_c73, $f25_lg74)
+    _ = LocalSet i64x1 a=4 b=$f25_cr75
   End
-  $f25_lg290 = LocalGet i64x1 a=4 b=0
-  $f25_cr291 = Call 8($f25_lg290)
-  $f25_c292 = ConstI64 i64x1 const_i64=1
-  $f25_w293 = RegionLoad i64x1 27 $f25_c292
-  $f25_lg294 = LocalGet i64x1 a=2 b=0
-  $f25_c295 = ConstI64 i64x1 const_i64=0
-  $f25_cr296 = Call 24($f25_lg294, $f25_c295, $f25_cr291, $f25_w293)
-  $f25_c297 = ConstI64 i64x1 const_i64=0
-  Return $f25_c297
-End
-$f25_c298 = ConstI64 i64x1 const_i64=1077248
-$f25_c299 = ConstI64 i64x1 const_i64=521
-$f25_c300 = ConstI64 i64x1 const_i64=20
-$f25_cr301 = Call 20($f25_c298, $f25_cr136, $f25_c299, $f25_c300)
-$f25_c302 = ConstI64 i64x1 const_i64=1
-$f25_cmp303 = CmpEq maskx1 $f25_cr301 $f25_c302
-If $f25_cmp303
-  $f25_lg304 = LocalGet i64x1 a=3 b=0
-  $f25_c305 = ConstI64 i64x1 const_i64=0
-  $f25_cmp306 = CmpLt maskx1 $f25_lg304 $f25_c305
-  If $f25_cmp306
-    $f25_c307 = ConstI64 i64x1 const_i64=0
-    $f25_c308 = ConstI64 i64x1 const_i64=123
-    $f25_cu309 = Cast u8x1 $f25_c308
-    _ = RegionStore u8x1 24 $f25_c307 $f25_cu309
-    $f25_c310 = ConstI64 i64x1 const_i64=1
-    $f25_c311 = ConstI64 i64x1 const_i64=125
-    $f25_cu312 = Cast u8x1 $f25_c311
-    _ = RegionStore u8x1 24 $f25_c310 $f25_cu312
-  Else
-    $f25_c313 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c313
-    Block
-      Loop proof=0
-        $f25_lg314 = LocalGet i64x1 a=1 b=0
-        $f25_lg315 = LocalGet i64x1 a=4 b=0
-        $f25_cmp316 = CmpLt maskx1 $f25_lg314 $f25_lg315
-        $f25_mn317 = MaskNot maskx1 $f25_cmp316
-        BrIf $f25_mn317 1
-        $f25_lg318 = LocalGet i64x1 a=3 b=0
-        $f25_lg319 = LocalGet i64x1 a=1 b=0
-        $f25_add320 = Add i64x1 $f25_lg318 $f25_lg319
-        $f25_b321 = RegionLoad u8x1 2 $f25_add320
-        $f25_ci322 = Cast i64x1 $f25_b321
-        $f25_lg323 = LocalGet i64x1 a=1 b=0
-        $f25_cu324 = Cast u8x1 $f25_ci322
-        _ = RegionStore u8x1 24 $f25_lg323 $f25_cu324
-        $f25_lg325 = LocalGet i64x1 a=1 b=0
-        $f25_c326 = ConstI64 i64x1 const_i64=1
-        $f25_add327 = Add i64x1 $f25_lg325 $f25_c326
-        _ = LocalSet i64x1 a=1 b=$f25_add327
-        Br 0
-      End
-    End
-  End
-  $f25_lg328 = LocalGet i64x1 a=4 b=0
-  $f25_cr329 = Call 9($f25_lg328)
-  $f25_c330 = ConstI64 i64x1 const_i64=1
-  $f25_w331 = RegionLoad i64x1 27 $f25_c330
-  $f25_lg332 = LocalGet i64x1 a=2 b=0
-  $f25_c333 = ConstI64 i64x1 const_i64=0
-  $f25_cr334 = Call 24($f25_lg332, $f25_c333, $f25_cr329, $f25_w331)
-  $f25_c335 = ConstI64 i64x1 const_i64=0
-  Return $f25_c335
-End
-$f25_c336 = ConstI64 i64x1 const_i64=1077248
-$f25_c337 = ConstI64 i64x1 const_i64=541
-$f25_c338 = ConstI64 i64x1 const_i64=19
-$f25_cr339 = Call 20($f25_c336, $f25_cr136, $f25_c337, $f25_c338)
-$f25_c340 = ConstI64 i64x1 const_i64=1
-$f25_cmp341 = CmpEq maskx1 $f25_cr339 $f25_c340
-If $f25_cmp341
-  $f25_lg342 = LocalGet i64x1 a=3 b=0
-  $f25_c343 = ConstI64 i64x1 const_i64=0
-  $f25_cmp344 = CmpLt maskx1 $f25_lg342 $f25_c343
-  If $f25_cmp344
-    $f25_c345 = ConstI64 i64x1 const_i64=0
-    $f25_c346 = ConstI64 i64x1 const_i64=123
-    $f25_cu347 = Cast u8x1 $f25_c346
-    _ = RegionStore u8x1 24 $f25_c345 $f25_cu347
-    $f25_c348 = ConstI64 i64x1 const_i64=1
-    $f25_c349 = ConstI64 i64x1 const_i64=125
-    $f25_cu350 = Cast u8x1 $f25_c349
-    _ = RegionStore u8x1 24 $f25_c348 $f25_cu350
-  Else
-    $f25_c351 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c351
-    Block
-      Loop proof=0
-        $f25_lg352 = LocalGet i64x1 a=1 b=0
-        $f25_lg353 = LocalGet i64x1 a=4 b=0
-        $f25_cmp354 = CmpLt maskx1 $f25_lg352 $f25_lg353
-        $f25_mn355 = MaskNot maskx1 $f25_cmp354
-        BrIf $f25_mn355 1
-        $f25_lg356 = LocalGet i64x1 a=3 b=0
-        $f25_lg357 = LocalGet i64x1 a=1 b=0
-        $f25_add358 = Add i64x1 $f25_lg356 $f25_lg357
-        $f25_b359 = RegionLoad u8x1 2 $f25_add358
-        $f25_ci360 = Cast i64x1 $f25_b359
-        $f25_lg361 = LocalGet i64x1 a=1 b=0
-        $f25_cu362 = Cast u8x1 $f25_ci360
-        _ = RegionStore u8x1 24 $f25_lg361 $f25_cu362
-        $f25_lg363 = LocalGet i64x1 a=1 b=0
-        $f25_c364 = ConstI64 i64x1 const_i64=1
-        $f25_add365 = Add i64x1 $f25_lg363 $f25_c364
-        _ = LocalSet i64x1 a=1 b=$f25_add365
-        Br 0
-      End
-    End
-  End
-  $f25_lg366 = LocalGet i64x1 a=4 b=0
-  $f25_cr367 = Call 10($f25_lg366)
-  $f25_c368 = ConstI64 i64x1 const_i64=1
-  $f25_w369 = RegionLoad i64x1 27 $f25_c368
-  $f25_lg370 = LocalGet i64x1 a=2 b=0
-  $f25_c371 = ConstI64 i64x1 const_i64=0
-  $f25_cr372 = Call 24($f25_lg370, $f25_c371, $f25_cr367, $f25_w369)
-  $f25_c373 = ConstI64 i64x1 const_i64=0
-  Return $f25_c373
-End
-$f25_c374 = ConstI64 i64x1 const_i64=1077248
-$f25_c375 = ConstI64 i64x1 const_i64=560
-$f25_c376 = ConstI64 i64x1 const_i64=24
-$f25_cr377 = Call 20($f25_c374, $f25_cr136, $f25_c375, $f25_c376)
-$f25_c378 = ConstI64 i64x1 const_i64=1
-$f25_cmp379 = CmpEq maskx1 $f25_cr377 $f25_c378
-If $f25_cmp379
-  $f25_lg380 = LocalGet i64x1 a=3 b=0
-  $f25_c381 = ConstI64 i64x1 const_i64=0
-  $f25_cmp382 = CmpLt maskx1 $f25_lg380 $f25_c381
-  If $f25_cmp382
-    $f25_c383 = ConstI64 i64x1 const_i64=0
-    $f25_c384 = ConstI64 i64x1 const_i64=123
-    $f25_cu385 = Cast u8x1 $f25_c384
-    _ = RegionStore u8x1 28 $f25_c383 $f25_cu385
-    $f25_c386 = ConstI64 i64x1 const_i64=1
-    $f25_c387 = ConstI64 i64x1 const_i64=125
-    $f25_cu388 = Cast u8x1 $f25_c387
-    _ = RegionStore u8x1 28 $f25_c386 $f25_cu388
-  Else
-    $f25_c389 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c389
-    Block
-      Loop proof=0
-        $f25_lg390 = LocalGet i64x1 a=1 b=0
-        $f25_lg391 = LocalGet i64x1 a=4 b=0
-        $f25_cmp392 = CmpLt maskx1 $f25_lg390 $f25_lg391
-        $f25_mn393 = MaskNot maskx1 $f25_cmp392
-        BrIf $f25_mn393 1
-        $f25_lg394 = LocalGet i64x1 a=3 b=0
-        $f25_lg395 = LocalGet i64x1 a=1 b=0
-        $f25_add396 = Add i64x1 $f25_lg394 $f25_lg395
-        $f25_b397 = RegionLoad u8x1 2 $f25_add396
-        $f25_ci398 = Cast i64x1 $f25_b397
-        $f25_lg399 = LocalGet i64x1 a=1 b=0
-        $f25_cu400 = Cast u8x1 $f25_ci398
-        _ = RegionStore u8x1 28 $f25_lg399 $f25_cu400
-        $f25_lg401 = LocalGet i64x1 a=1 b=0
-        $f25_c402 = ConstI64 i64x1 const_i64=1
-        $f25_add403 = Add i64x1 $f25_lg401 $f25_c402
-        _ = LocalSet i64x1 a=1 b=$f25_add403
-        Br 0
-      End
-    End
-  End
-  $f25_c404 = ConstI64 i64x1 const_i64=1
-  $f25_lg405 = LocalGet i64x1 a=4 b=0
-  $f25_cr406 = Call 16($f25_c404, $f25_lg405)
-  $f25_c407 = ConstI64 i64x1 const_i64=1
-  $f25_w408 = RegionLoad i64x1 31 $f25_c407
-  $f25_lg409 = LocalGet i64x1 a=2 b=0
-  $f25_c410 = ConstI64 i64x1 const_i64=1
-  $f25_cr411 = Call 24($f25_lg409, $f25_c410, $f25_cr406, $f25_w408)
-  $f25_c412 = ConstI64 i64x1 const_i64=0
-  Return $f25_c412
-End
-$f25_c413 = ConstI64 i64x1 const_i64=1077248
-$f25_c414 = ConstI64 i64x1 const_i64=584
-$f25_c415 = ConstI64 i64x1 const_i64=20
-$f25_cr416 = Call 20($f25_c413, $f25_cr136, $f25_c414, $f25_c415)
-$f25_c417 = ConstI64 i64x1 const_i64=1
-$f25_cmp418 = CmpEq maskx1 $f25_cr416 $f25_c417
-If $f25_cmp418
-  $f25_lg419 = LocalGet i64x1 a=3 b=0
-  $f25_c420 = ConstI64 i64x1 const_i64=0
-  $f25_cmp421 = CmpLt maskx1 $f25_lg419 $f25_c420
-  If $f25_cmp421
-    $f25_c422 = ConstI64 i64x1 const_i64=0
-    $f25_c423 = ConstI64 i64x1 const_i64=123
-    $f25_cu424 = Cast u8x1 $f25_c423
-    _ = RegionStore u8x1 28 $f25_c422 $f25_cu424
-    $f25_c425 = ConstI64 i64x1 const_i64=1
-    $f25_c426 = ConstI64 i64x1 const_i64=125
-    $f25_cu427 = Cast u8x1 $f25_c426
-    _ = RegionStore u8x1 28 $f25_c425 $f25_cu427
-  Else
-    $f25_c428 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c428
-    Block
-      Loop proof=0
-        $f25_lg429 = LocalGet i64x1 a=1 b=0
-        $f25_lg430 = LocalGet i64x1 a=4 b=0
-        $f25_cmp431 = CmpLt maskx1 $f25_lg429 $f25_lg430
-        $f25_mn432 = MaskNot maskx1 $f25_cmp431
-        BrIf $f25_mn432 1
-        $f25_lg433 = LocalGet i64x1 a=3 b=0
-        $f25_lg434 = LocalGet i64x1 a=1 b=0
-        $f25_add435 = Add i64x1 $f25_lg433 $f25_lg434
-        $f25_b436 = RegionLoad u8x1 2 $f25_add435
-        $f25_ci437 = Cast i64x1 $f25_b436
-        $f25_lg438 = LocalGet i64x1 a=1 b=0
-        $f25_cu439 = Cast u8x1 $f25_ci437
-        _ = RegionStore u8x1 28 $f25_lg438 $f25_cu439
-        $f25_lg440 = LocalGet i64x1 a=1 b=0
-        $f25_c441 = ConstI64 i64x1 const_i64=1
-        $f25_add442 = Add i64x1 $f25_lg440 $f25_c441
-        _ = LocalSet i64x1 a=1 b=$f25_add442
-        Br 0
-      End
-    End
-  End
-  $f25_c443 = ConstI64 i64x1 const_i64=2
-  $f25_lg444 = LocalGet i64x1 a=4 b=0
-  $f25_cr445 = Call 16($f25_c443, $f25_lg444)
-  $f25_c446 = ConstI64 i64x1 const_i64=1
-  $f25_w447 = RegionLoad i64x1 31 $f25_c446
-  $f25_lg448 = LocalGet i64x1 a=2 b=0
-  $f25_c449 = ConstI64 i64x1 const_i64=1
-  $f25_cr450 = Call 24($f25_lg448, $f25_c449, $f25_cr445, $f25_w447)
-  $f25_c451 = ConstI64 i64x1 const_i64=0
-  Return $f25_c451
-End
-$f25_c452 = ConstI64 i64x1 const_i64=1077248
-$f25_c453 = ConstI64 i64x1 const_i64=604
-$f25_c454 = ConstI64 i64x1 const_i64=19
-$f25_cr455 = Call 20($f25_c452, $f25_cr136, $f25_c453, $f25_c454)
-$f25_c456 = ConstI64 i64x1 const_i64=1
-$f25_cmp457 = CmpEq maskx1 $f25_cr455 $f25_c456
-If $f25_cmp457
-  $f25_lg458 = LocalGet i64x1 a=3 b=0
-  $f25_c459 = ConstI64 i64x1 const_i64=0
-  $f25_cmp460 = CmpLt maskx1 $f25_lg458 $f25_c459
-  If $f25_cmp460
-    $f25_c461 = ConstI64 i64x1 const_i64=0
-    $f25_c462 = ConstI64 i64x1 const_i64=123
-    $f25_cu463 = Cast u8x1 $f25_c462
-    _ = RegionStore u8x1 28 $f25_c461 $f25_cu463
-    $f25_c464 = ConstI64 i64x1 const_i64=1
-    $f25_c465 = ConstI64 i64x1 const_i64=125
-    $f25_cu466 = Cast u8x1 $f25_c465
-    _ = RegionStore u8x1 28 $f25_c464 $f25_cu466
-  Else
-    $f25_c467 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c467
-    Block
-      Loop proof=0
-        $f25_lg468 = LocalGet i64x1 a=1 b=0
-        $f25_lg469 = LocalGet i64x1 a=4 b=0
-        $f25_cmp470 = CmpLt maskx1 $f25_lg468 $f25_lg469
-        $f25_mn471 = MaskNot maskx1 $f25_cmp470
-        BrIf $f25_mn471 1
-        $f25_lg472 = LocalGet i64x1 a=3 b=0
-        $f25_lg473 = LocalGet i64x1 a=1 b=0
-        $f25_add474 = Add i64x1 $f25_lg472 $f25_lg473
-        $f25_b475 = RegionLoad u8x1 2 $f25_add474
-        $f25_ci476 = Cast i64x1 $f25_b475
-        $f25_lg477 = LocalGet i64x1 a=1 b=0
-        $f25_cu478 = Cast u8x1 $f25_ci476
-        _ = RegionStore u8x1 28 $f25_lg477 $f25_cu478
-        $f25_lg479 = LocalGet i64x1 a=1 b=0
-        $f25_c480 = ConstI64 i64x1 const_i64=1
-        $f25_add481 = Add i64x1 $f25_lg479 $f25_c480
-        _ = LocalSet i64x1 a=1 b=$f25_add481
-        Br 0
-      End
-    End
-  End
-  $f25_c482 = ConstI64 i64x1 const_i64=3
-  $f25_lg483 = LocalGet i64x1 a=4 b=0
-  $f25_cr484 = Call 16($f25_c482, $f25_lg483)
-  $f25_c485 = ConstI64 i64x1 const_i64=1
-  $f25_w486 = RegionLoad i64x1 31 $f25_c485
-  $f25_lg487 = LocalGet i64x1 a=2 b=0
-  $f25_c488 = ConstI64 i64x1 const_i64=1
-  $f25_cr489 = Call 24($f25_lg487, $f25_c488, $f25_cr484, $f25_w486)
-  $f25_c490 = ConstI64 i64x1 const_i64=0
-  Return $f25_c490
-End
-$f25_c491 = ConstI64 i64x1 const_i64=1077248
-$f25_c492 = ConstI64 i64x1 const_i64=623
-$f25_c493 = ConstI64 i64x1 const_i64=20
-$f25_cr494 = Call 20($f25_c491, $f25_cr136, $f25_c492, $f25_c493)
-$f25_c495 = ConstI64 i64x1 const_i64=1
-$f25_cmp496 = CmpEq maskx1 $f25_cr494 $f25_c495
-If $f25_cmp496
-  $f25_lg497 = LocalGet i64x1 a=3 b=0
-  $f25_c498 = ConstI64 i64x1 const_i64=0
-  $f25_cmp499 = CmpLt maskx1 $f25_lg497 $f25_c498
-  If $f25_cmp499
-    $f25_c500 = ConstI64 i64x1 const_i64=0
-    $f25_c501 = ConstI64 i64x1 const_i64=123
-    $f25_cu502 = Cast u8x1 $f25_c501
-    _ = RegionStore u8x1 28 $f25_c500 $f25_cu502
-    $f25_c503 = ConstI64 i64x1 const_i64=1
-    $f25_c504 = ConstI64 i64x1 const_i64=125
-    $f25_cu505 = Cast u8x1 $f25_c504
-    _ = RegionStore u8x1 28 $f25_c503 $f25_cu505
-  Else
-    $f25_c506 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c506
-    Block
-      Loop proof=0
-        $f25_lg507 = LocalGet i64x1 a=1 b=0
-        $f25_lg508 = LocalGet i64x1 a=4 b=0
-        $f25_cmp509 = CmpLt maskx1 $f25_lg507 $f25_lg508
-        $f25_mn510 = MaskNot maskx1 $f25_cmp509
-        BrIf $f25_mn510 1
-        $f25_lg511 = LocalGet i64x1 a=3 b=0
-        $f25_lg512 = LocalGet i64x1 a=1 b=0
-        $f25_add513 = Add i64x1 $f25_lg511 $f25_lg512
-        $f25_b514 = RegionLoad u8x1 2 $f25_add513
-        $f25_ci515 = Cast i64x1 $f25_b514
-        $f25_lg516 = LocalGet i64x1 a=1 b=0
-        $f25_cu517 = Cast u8x1 $f25_ci515
-        _ = RegionStore u8x1 28 $f25_lg516 $f25_cu517
-        $f25_lg518 = LocalGet i64x1 a=1 b=0
-        $f25_c519 = ConstI64 i64x1 const_i64=1
-        $f25_add520 = Add i64x1 $f25_lg518 $f25_c519
-        _ = LocalSet i64x1 a=1 b=$f25_add520
-        Br 0
-      End
-    End
-  End
-  $f25_c521 = ConstI64 i64x1 const_i64=4
-  $f25_lg522 = LocalGet i64x1 a=4 b=0
-  $f25_cr523 = Call 16($f25_c521, $f25_lg522)
-  $f25_c524 = ConstI64 i64x1 const_i64=1
-  $f25_w525 = RegionLoad i64x1 31 $f25_c524
-  $f25_lg526 = LocalGet i64x1 a=2 b=0
-  $f25_c527 = ConstI64 i64x1 const_i64=1
-  $f25_cr528 = Call 24($f25_lg526, $f25_c527, $f25_cr523, $f25_w525)
-  $f25_c529 = ConstI64 i64x1 const_i64=0
-  Return $f25_c529
-End
-$f25_c530 = ConstI64 i64x1 const_i64=1077248
-$f25_c531 = ConstI64 i64x1 const_i64=643
-$f25_c532 = ConstI64 i64x1 const_i64=20
-$f25_cr533 = Call 20($f25_c530, $f25_cr136, $f25_c531, $f25_c532)
-$f25_c534 = ConstI64 i64x1 const_i64=1
-$f25_cmp535 = CmpEq maskx1 $f25_cr533 $f25_c534
-If $f25_cmp535
-  $f25_lg536 = LocalGet i64x1 a=3 b=0
-  $f25_c537 = ConstI64 i64x1 const_i64=0
-  $f25_cmp538 = CmpLt maskx1 $f25_lg536 $f25_c537
-  If $f25_cmp538
-    $f25_c539 = ConstI64 i64x1 const_i64=0
-    $f25_c540 = ConstI64 i64x1 const_i64=123
-    $f25_cu541 = Cast u8x1 $f25_c540
-    _ = RegionStore u8x1 28 $f25_c539 $f25_cu541
-    $f25_c542 = ConstI64 i64x1 const_i64=1
-    $f25_c543 = ConstI64 i64x1 const_i64=125
-    $f25_cu544 = Cast u8x1 $f25_c543
-    _ = RegionStore u8x1 28 $f25_c542 $f25_cu544
-  Else
-    $f25_c545 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c545
-    Block
-      Loop proof=0
-        $f25_lg546 = LocalGet i64x1 a=1 b=0
-        $f25_lg547 = LocalGet i64x1 a=4 b=0
-        $f25_cmp548 = CmpLt maskx1 $f25_lg546 $f25_lg547
-        $f25_mn549 = MaskNot maskx1 $f25_cmp548
-        BrIf $f25_mn549 1
-        $f25_lg550 = LocalGet i64x1 a=3 b=0
-        $f25_lg551 = LocalGet i64x1 a=1 b=0
-        $f25_add552 = Add i64x1 $f25_lg550 $f25_lg551
-        $f25_b553 = RegionLoad u8x1 2 $f25_add552
-        $f25_ci554 = Cast i64x1 $f25_b553
-        $f25_lg555 = LocalGet i64x1 a=1 b=0
-        $f25_cu556 = Cast u8x1 $f25_ci554
-        _ = RegionStore u8x1 28 $f25_lg555 $f25_cu556
-        $f25_lg557 = LocalGet i64x1 a=1 b=0
-        $f25_c558 = ConstI64 i64x1 const_i64=1
-        $f25_add559 = Add i64x1 $f25_lg557 $f25_c558
-        _ = LocalSet i64x1 a=1 b=$f25_add559
-        Br 0
-      End
-    End
-  End
-  $f25_c560 = ConstI64 i64x1 const_i64=5
-  $f25_lg561 = LocalGet i64x1 a=4 b=0
-  $f25_cr562 = Call 16($f25_c560, $f25_lg561)
-  $f25_c563 = ConstI64 i64x1 const_i64=1
-  $f25_w564 = RegionLoad i64x1 31 $f25_c563
-  $f25_lg565 = LocalGet i64x1 a=2 b=0
-  $f25_c566 = ConstI64 i64x1 const_i64=1
-  $f25_cr567 = Call 24($f25_lg565, $f25_c566, $f25_cr562, $f25_w564)
-  $f25_c568 = ConstI64 i64x1 const_i64=0
-  Return $f25_c568
-End
-$f25_c569 = ConstI64 i64x1 const_i64=1077248
-$f25_c570 = ConstI64 i64x1 const_i64=663
-$f25_c571 = ConstI64 i64x1 const_i64=22
-$f25_cr572 = Call 20($f25_c569, $f25_cr136, $f25_c570, $f25_c571)
-$f25_c573 = ConstI64 i64x1 const_i64=1
-$f25_cmp574 = CmpEq maskx1 $f25_cr572 $f25_c573
-If $f25_cmp574
-  $f25_lg575 = LocalGet i64x1 a=3 b=0
-  $f25_c576 = ConstI64 i64x1 const_i64=0
-  $f25_cmp577 = CmpLt maskx1 $f25_lg575 $f25_c576
-  If $f25_cmp577
-    $f25_c578 = ConstI64 i64x1 const_i64=0
-    $f25_c579 = ConstI64 i64x1 const_i64=123
-    $f25_cu580 = Cast u8x1 $f25_c579
-    _ = RegionStore u8x1 28 $f25_c578 $f25_cu580
-    $f25_c581 = ConstI64 i64x1 const_i64=1
-    $f25_c582 = ConstI64 i64x1 const_i64=125
-    $f25_cu583 = Cast u8x1 $f25_c582
-    _ = RegionStore u8x1 28 $f25_c581 $f25_cu583
-  Else
-    $f25_c584 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c584
-    Block
-      Loop proof=0
-        $f25_lg585 = LocalGet i64x1 a=1 b=0
-        $f25_lg586 = LocalGet i64x1 a=4 b=0
-        $f25_cmp587 = CmpLt maskx1 $f25_lg585 $f25_lg586
-        $f25_mn588 = MaskNot maskx1 $f25_cmp587
-        BrIf $f25_mn588 1
-        $f25_lg589 = LocalGet i64x1 a=3 b=0
-        $f25_lg590 = LocalGet i64x1 a=1 b=0
-        $f25_add591 = Add i64x1 $f25_lg589 $f25_lg590
-        $f25_b592 = RegionLoad u8x1 2 $f25_add591
-        $f25_ci593 = Cast i64x1 $f25_b592
-        $f25_lg594 = LocalGet i64x1 a=1 b=0
-        $f25_cu595 = Cast u8x1 $f25_ci593
-        _ = RegionStore u8x1 28 $f25_lg594 $f25_cu595
-        $f25_lg596 = LocalGet i64x1 a=1 b=0
-        $f25_c597 = ConstI64 i64x1 const_i64=1
-        $f25_add598 = Add i64x1 $f25_lg596 $f25_c597
-        _ = LocalSet i64x1 a=1 b=$f25_add598
-        Br 0
-      End
-    End
-  End
-  $f25_c599 = ConstI64 i64x1 const_i64=6
-  $f25_lg600 = LocalGet i64x1 a=4 b=0
-  $f25_cr601 = Call 16($f25_c599, $f25_lg600)
-  $f25_c602 = ConstI64 i64x1 const_i64=1
-  $f25_w603 = RegionLoad i64x1 31 $f25_c602
-  $f25_lg604 = LocalGet i64x1 a=2 b=0
-  $f25_c605 = ConstI64 i64x1 const_i64=1
-  $f25_cr606 = Call 24($f25_lg604, $f25_c605, $f25_cr601, $f25_w603)
-  $f25_c607 = ConstI64 i64x1 const_i64=0
-  Return $f25_c607
-End
-$f25_c608 = ConstI64 i64x1 const_i64=1077248
-$f25_c609 = ConstI64 i64x1 const_i64=685
-$f25_c610 = ConstI64 i64x1 const_i64=29
-$f25_cr611 = Call 20($f25_c608, $f25_cr136, $f25_c609, $f25_c610)
-$f25_c612 = ConstI64 i64x1 const_i64=1
-$f25_cmp613 = CmpEq maskx1 $f25_cr611 $f25_c612
-If $f25_cmp613
-  $f25_lg614 = LocalGet i64x1 a=3 b=0
-  $f25_c615 = ConstI64 i64x1 const_i64=0
-  $f25_cmp616 = CmpLt maskx1 $f25_lg614 $f25_c615
-  If $f25_cmp616
-    $f25_c617 = ConstI64 i64x1 const_i64=0
-    $f25_c618 = ConstI64 i64x1 const_i64=123
-    $f25_cu619 = Cast u8x1 $f25_c618
-    _ = RegionStore u8x1 28 $f25_c617 $f25_cu619
-    $f25_c620 = ConstI64 i64x1 const_i64=1
-    $f25_c621 = ConstI64 i64x1 const_i64=125
-    $f25_cu622 = Cast u8x1 $f25_c621
-    _ = RegionStore u8x1 28 $f25_c620 $f25_cu622
-  Else
-    $f25_c623 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c623
-    Block
-      Loop proof=0
-        $f25_lg624 = LocalGet i64x1 a=1 b=0
-        $f25_lg625 = LocalGet i64x1 a=4 b=0
-        $f25_cmp626 = CmpLt maskx1 $f25_lg624 $f25_lg625
-        $f25_mn627 = MaskNot maskx1 $f25_cmp626
-        BrIf $f25_mn627 1
-        $f25_lg628 = LocalGet i64x1 a=3 b=0
-        $f25_lg629 = LocalGet i64x1 a=1 b=0
-        $f25_add630 = Add i64x1 $f25_lg628 $f25_lg629
-        $f25_b631 = RegionLoad u8x1 2 $f25_add630
-        $f25_ci632 = Cast i64x1 $f25_b631
-        $f25_lg633 = LocalGet i64x1 a=1 b=0
-        $f25_cu634 = Cast u8x1 $f25_ci632
-        _ = RegionStore u8x1 28 $f25_lg633 $f25_cu634
-        $f25_lg635 = LocalGet i64x1 a=1 b=0
-        $f25_c636 = ConstI64 i64x1 const_i64=1
-        $f25_add637 = Add i64x1 $f25_lg635 $f25_c636
-        _ = LocalSet i64x1 a=1 b=$f25_add637
-        Br 0
-      End
-    End
-  End
-  $f25_c638 = ConstI64 i64x1 const_i64=7
-  $f25_lg639 = LocalGet i64x1 a=4 b=0
-  $f25_cr640 = Call 16($f25_c638, $f25_lg639)
-  $f25_c641 = ConstI64 i64x1 const_i64=1
-  $f25_w642 = RegionLoad i64x1 31 $f25_c641
-  $f25_lg643 = LocalGet i64x1 a=2 b=0
-  $f25_c644 = ConstI64 i64x1 const_i64=1
-  $f25_cr645 = Call 24($f25_lg643, $f25_c644, $f25_cr640, $f25_w642)
-  $f25_c646 = ConstI64 i64x1 const_i64=0
-  Return $f25_c646
-End
-$f25_c647 = ConstI64 i64x1 const_i64=1077248
-$f25_c648 = ConstI64 i64x1 const_i64=714
-$f25_c649 = ConstI64 i64x1 const_i64=31
-$f25_cr650 = Call 20($f25_c647, $f25_cr136, $f25_c648, $f25_c649)
-$f25_c651 = ConstI64 i64x1 const_i64=1
-$f25_cmp652 = CmpEq maskx1 $f25_cr650 $f25_c651
-If $f25_cmp652
-  $f25_lg653 = LocalGet i64x1 a=3 b=0
-  $f25_c654 = ConstI64 i64x1 const_i64=0
-  $f25_cmp655 = CmpLt maskx1 $f25_lg653 $f25_c654
-  If $f25_cmp655
-    $f25_c656 = ConstI64 i64x1 const_i64=0
-    $f25_c657 = ConstI64 i64x1 const_i64=123
-    $f25_cu658 = Cast u8x1 $f25_c657
-    _ = RegionStore u8x1 28 $f25_c656 $f25_cu658
-    $f25_c659 = ConstI64 i64x1 const_i64=1
-    $f25_c660 = ConstI64 i64x1 const_i64=125
-    $f25_cu661 = Cast u8x1 $f25_c660
-    _ = RegionStore u8x1 28 $f25_c659 $f25_cu661
-  Else
-    $f25_c662 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c662
-    Block
-      Loop proof=0
-        $f25_lg663 = LocalGet i64x1 a=1 b=0
-        $f25_lg664 = LocalGet i64x1 a=4 b=0
-        $f25_cmp665 = CmpLt maskx1 $f25_lg663 $f25_lg664
-        $f25_mn666 = MaskNot maskx1 $f25_cmp665
-        BrIf $f25_mn666 1
-        $f25_lg667 = LocalGet i64x1 a=3 b=0
-        $f25_lg668 = LocalGet i64x1 a=1 b=0
-        $f25_add669 = Add i64x1 $f25_lg667 $f25_lg668
-        $f25_b670 = RegionLoad u8x1 2 $f25_add669
-        $f25_ci671 = Cast i64x1 $f25_b670
-        $f25_lg672 = LocalGet i64x1 a=1 b=0
-        $f25_cu673 = Cast u8x1 $f25_ci671
-        _ = RegionStore u8x1 28 $f25_lg672 $f25_cu673
-        $f25_lg674 = LocalGet i64x1 a=1 b=0
-        $f25_c675 = ConstI64 i64x1 const_i64=1
-        $f25_add676 = Add i64x1 $f25_lg674 $f25_c675
-        _ = LocalSet i64x1 a=1 b=$f25_add676
-        Br 0
-      End
-    End
-  End
-  $f25_c677 = ConstI64 i64x1 const_i64=8
-  $f25_lg678 = LocalGet i64x1 a=4 b=0
-  $f25_cr679 = Call 16($f25_c677, $f25_lg678)
-  $f25_c680 = ConstI64 i64x1 const_i64=1
-  $f25_w681 = RegionLoad i64x1 31 $f25_c680
-  $f25_lg682 = LocalGet i64x1 a=2 b=0
-  $f25_c683 = ConstI64 i64x1 const_i64=1
-  $f25_cr684 = Call 24($f25_lg682, $f25_c683, $f25_cr679, $f25_w681)
-  $f25_c685 = ConstI64 i64x1 const_i64=0
-  Return $f25_c685
-End
-$f25_c686 = ConstI64 i64x1 const_i64=1077248
-$f25_c687 = ConstI64 i64x1 const_i64=745
-$f25_c688 = ConstI64 i64x1 const_i64=35
-$f25_cr689 = Call 20($f25_c686, $f25_cr136, $f25_c687, $f25_c688)
-$f25_c690 = ConstI64 i64x1 const_i64=1
-$f25_cmp691 = CmpEq maskx1 $f25_cr689 $f25_c690
-If $f25_cmp691
-  $f25_lg692 = LocalGet i64x1 a=3 b=0
-  $f25_c693 = ConstI64 i64x1 const_i64=0
-  $f25_cmp694 = CmpLt maskx1 $f25_lg692 $f25_c693
-  If $f25_cmp694
-    $f25_c695 = ConstI64 i64x1 const_i64=0
-    $f25_c696 = ConstI64 i64x1 const_i64=123
-    $f25_cu697 = Cast u8x1 $f25_c696
-    _ = RegionStore u8x1 28 $f25_c695 $f25_cu697
-    $f25_c698 = ConstI64 i64x1 const_i64=1
-    $f25_c699 = ConstI64 i64x1 const_i64=125
-    $f25_cu700 = Cast u8x1 $f25_c699
-    _ = RegionStore u8x1 28 $f25_c698 $f25_cu700
-  Else
-    $f25_c701 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c701
-    Block
-      Loop proof=0
-        $f25_lg702 = LocalGet i64x1 a=1 b=0
-        $f25_lg703 = LocalGet i64x1 a=4 b=0
-        $f25_cmp704 = CmpLt maskx1 $f25_lg702 $f25_lg703
-        $f25_mn705 = MaskNot maskx1 $f25_cmp704
-        BrIf $f25_mn705 1
-        $f25_lg706 = LocalGet i64x1 a=3 b=0
-        $f25_lg707 = LocalGet i64x1 a=1 b=0
-        $f25_add708 = Add i64x1 $f25_lg706 $f25_lg707
-        $f25_b709 = RegionLoad u8x1 2 $f25_add708
-        $f25_ci710 = Cast i64x1 $f25_b709
-        $f25_lg711 = LocalGet i64x1 a=1 b=0
-        $f25_cu712 = Cast u8x1 $f25_ci710
-        _ = RegionStore u8x1 28 $f25_lg711 $f25_cu712
-        $f25_lg713 = LocalGet i64x1 a=1 b=0
-        $f25_c714 = ConstI64 i64x1 const_i64=1
-        $f25_add715 = Add i64x1 $f25_lg713 $f25_c714
-        _ = LocalSet i64x1 a=1 b=$f25_add715
-        Br 0
-      End
-    End
-  End
-  $f25_c716 = ConstI64 i64x1 const_i64=9
-  $f25_lg717 = LocalGet i64x1 a=4 b=0
-  $f25_cr718 = Call 16($f25_c716, $f25_lg717)
-  $f25_c719 = ConstI64 i64x1 const_i64=1
-  $f25_w720 = RegionLoad i64x1 31 $f25_c719
-  $f25_lg721 = LocalGet i64x1 a=2 b=0
-  $f25_c722 = ConstI64 i64x1 const_i64=1
-  $f25_cr723 = Call 24($f25_lg721, $f25_c722, $f25_cr718, $f25_w720)
-  $f25_c724 = ConstI64 i64x1 const_i64=0
-  Return $f25_c724
-End
-$f25_c725 = ConstI64 i64x1 const_i64=1077248
-$f25_c726 = ConstI64 i64x1 const_i64=780
-$f25_c727 = ConstI64 i64x1 const_i64=23
-$f25_cr728 = Call 20($f25_c725, $f25_cr136, $f25_c726, $f25_c727)
-$f25_c729 = ConstI64 i64x1 const_i64=1
-$f25_cmp730 = CmpEq maskx1 $f25_cr728 $f25_c729
-If $f25_cmp730
-  $f25_lg731 = LocalGet i64x1 a=3 b=0
-  $f25_c732 = ConstI64 i64x1 const_i64=0
-  $f25_cmp733 = CmpLt maskx1 $f25_lg731 $f25_c732
-  If $f25_cmp733
-    $f25_c734 = ConstI64 i64x1 const_i64=0
-    $f25_c735 = ConstI64 i64x1 const_i64=123
-    $f25_cu736 = Cast u8x1 $f25_c735
-    _ = RegionStore u8x1 28 $f25_c734 $f25_cu736
-    $f25_c737 = ConstI64 i64x1 const_i64=1
-    $f25_c738 = ConstI64 i64x1 const_i64=125
-    $f25_cu739 = Cast u8x1 $f25_c738
-    _ = RegionStore u8x1 28 $f25_c737 $f25_cu739
-  Else
-    $f25_c740 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c740
-    Block
-      Loop proof=0
-        $f25_lg741 = LocalGet i64x1 a=1 b=0
-        $f25_lg742 = LocalGet i64x1 a=4 b=0
-        $f25_cmp743 = CmpLt maskx1 $f25_lg741 $f25_lg742
-        $f25_mn744 = MaskNot maskx1 $f25_cmp743
-        BrIf $f25_mn744 1
-        $f25_lg745 = LocalGet i64x1 a=3 b=0
-        $f25_lg746 = LocalGet i64x1 a=1 b=0
-        $f25_add747 = Add i64x1 $f25_lg745 $f25_lg746
-        $f25_b748 = RegionLoad u8x1 2 $f25_add747
-        $f25_ci749 = Cast i64x1 $f25_b748
-        $f25_lg750 = LocalGet i64x1 a=1 b=0
-        $f25_cu751 = Cast u8x1 $f25_ci749
-        _ = RegionStore u8x1 28 $f25_lg750 $f25_cu751
-        $f25_lg752 = LocalGet i64x1 a=1 b=0
-        $f25_c753 = ConstI64 i64x1 const_i64=1
-        $f25_add754 = Add i64x1 $f25_lg752 $f25_c753
-        _ = LocalSet i64x1 a=1 b=$f25_add754
-        Br 0
-      End
-    End
-  End
-  $f25_c755 = ConstI64 i64x1 const_i64=10
-  $f25_lg756 = LocalGet i64x1 a=4 b=0
-  $f25_cr757 = Call 16($f25_c755, $f25_lg756)
-  $f25_c758 = ConstI64 i64x1 const_i64=1
-  $f25_w759 = RegionLoad i64x1 31 $f25_c758
-  $f25_lg760 = LocalGet i64x1 a=2 b=0
-  $f25_c761 = ConstI64 i64x1 const_i64=1
-  $f25_cr762 = Call 24($f25_lg760, $f25_c761, $f25_cr757, $f25_w759)
-  $f25_c763 = ConstI64 i64x1 const_i64=0
-  Return $f25_c763
-End
-$f25_c764 = ConstI64 i64x1 const_i64=1077248
-$f25_c765 = ConstI64 i64x1 const_i64=803
-$f25_c766 = ConstI64 i64x1 const_i64=28
-$f25_cr767 = Call 20($f25_c764, $f25_cr136, $f25_c765, $f25_c766)
-$f25_c768 = ConstI64 i64x1 const_i64=1
-$f25_cmp769 = CmpEq maskx1 $f25_cr767 $f25_c768
-If $f25_cmp769
-  $f25_lg770 = LocalGet i64x1 a=3 b=0
-  $f25_c771 = ConstI64 i64x1 const_i64=0
-  $f25_cmp772 = CmpLt maskx1 $f25_lg770 $f25_c771
-  If $f25_cmp772
-    $f25_c773 = ConstI64 i64x1 const_i64=0
-    $f25_c774 = ConstI64 i64x1 const_i64=123
-    $f25_cu775 = Cast u8x1 $f25_c774
-    _ = RegionStore u8x1 28 $f25_c773 $f25_cu775
-    $f25_c776 = ConstI64 i64x1 const_i64=1
-    $f25_c777 = ConstI64 i64x1 const_i64=125
-    $f25_cu778 = Cast u8x1 $f25_c777
-    _ = RegionStore u8x1 28 $f25_c776 $f25_cu778
-  Else
-    $f25_c779 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c779
-    Block
-      Loop proof=0
-        $f25_lg780 = LocalGet i64x1 a=1 b=0
-        $f25_lg781 = LocalGet i64x1 a=4 b=0
-        $f25_cmp782 = CmpLt maskx1 $f25_lg780 $f25_lg781
-        $f25_mn783 = MaskNot maskx1 $f25_cmp782
-        BrIf $f25_mn783 1
-        $f25_lg784 = LocalGet i64x1 a=3 b=0
-        $f25_lg785 = LocalGet i64x1 a=1 b=0
-        $f25_add786 = Add i64x1 $f25_lg784 $f25_lg785
-        $f25_b787 = RegionLoad u8x1 2 $f25_add786
-        $f25_ci788 = Cast i64x1 $f25_b787
-        $f25_lg789 = LocalGet i64x1 a=1 b=0
-        $f25_cu790 = Cast u8x1 $f25_ci788
-        _ = RegionStore u8x1 28 $f25_lg789 $f25_cu790
-        $f25_lg791 = LocalGet i64x1 a=1 b=0
-        $f25_c792 = ConstI64 i64x1 const_i64=1
-        $f25_add793 = Add i64x1 $f25_lg791 $f25_c792
-        _ = LocalSet i64x1 a=1 b=$f25_add793
-        Br 0
-      End
-    End
-  End
-  $f25_c794 = ConstI64 i64x1 const_i64=11
-  $f25_lg795 = LocalGet i64x1 a=4 b=0
-  $f25_cr796 = Call 16($f25_c794, $f25_lg795)
-  $f25_c797 = ConstI64 i64x1 const_i64=1
-  $f25_w798 = RegionLoad i64x1 31 $f25_c797
-  $f25_lg799 = LocalGet i64x1 a=2 b=0
-  $f25_c800 = ConstI64 i64x1 const_i64=1
-  $f25_cr801 = Call 24($f25_lg799, $f25_c800, $f25_cr796, $f25_w798)
-  $f25_c802 = ConstI64 i64x1 const_i64=0
-  Return $f25_c802
-End
-$f25_c803 = ConstI64 i64x1 const_i64=1077248
-$f25_c804 = ConstI64 i64x1 const_i64=831
-$f25_c805 = ConstI64 i64x1 const_i64=26
-$f25_cr806 = Call 20($f25_c803, $f25_cr136, $f25_c804, $f25_c805)
-$f25_c807 = ConstI64 i64x1 const_i64=1
-$f25_cmp808 = CmpEq maskx1 $f25_cr806 $f25_c807
-If $f25_cmp808
-  $f25_lg809 = LocalGet i64x1 a=3 b=0
-  $f25_c810 = ConstI64 i64x1 const_i64=0
-  $f25_cmp811 = CmpLt maskx1 $f25_lg809 $f25_c810
-  If $f25_cmp811
-    $f25_c812 = ConstI64 i64x1 const_i64=0
-    $f25_c813 = ConstI64 i64x1 const_i64=123
-    $f25_cu814 = Cast u8x1 $f25_c813
-    _ = RegionStore u8x1 28 $f25_c812 $f25_cu814
-    $f25_c815 = ConstI64 i64x1 const_i64=1
-    $f25_c816 = ConstI64 i64x1 const_i64=125
-    $f25_cu817 = Cast u8x1 $f25_c816
-    _ = RegionStore u8x1 28 $f25_c815 $f25_cu817
-  Else
-    $f25_c818 = ConstI64 i64x1 const_i64=0
-    _ = LocalSet i64x1 a=1 b=$f25_c818
-    Block
-      Loop proof=0
-        $f25_lg819 = LocalGet i64x1 a=1 b=0
-        $f25_lg820 = LocalGet i64x1 a=4 b=0
-        $f25_cmp821 = CmpLt maskx1 $f25_lg819 $f25_lg820
-        $f25_mn822 = MaskNot maskx1 $f25_cmp821
-        BrIf $f25_mn822 1
-        $f25_lg823 = LocalGet i64x1 a=3 b=0
-        $f25_lg824 = LocalGet i64x1 a=1 b=0
-        $f25_add825 = Add i64x1 $f25_lg823 $f25_lg824
-        $f25_b826 = RegionLoad u8x1 2 $f25_add825
-        $f25_ci827 = Cast i64x1 $f25_b826
-        $f25_lg828 = LocalGet i64x1 a=1 b=0
-        $f25_cu829 = Cast u8x1 $f25_ci827
-        _ = RegionStore u8x1 28 $f25_lg828 $f25_cu829
-        $f25_lg830 = LocalGet i64x1 a=1 b=0
-        $f25_c831 = ConstI64 i64x1 const_i64=1
-        $f25_add832 = Add i64x1 $f25_lg830 $f25_c831
-        _ = LocalSet i64x1 a=1 b=$f25_add832
-        Br 0
-      End
-    End
-  End
-  $f25_c833 = ConstI64 i64x1 const_i64=12
-  $f25_lg834 = LocalGet i64x1 a=4 b=0
-  $f25_cr835 = Call 16($f25_c833, $f25_lg834)
-  $f25_c836 = ConstI64 i64x1 const_i64=1
-  $f25_w837 = RegionLoad i64x1 31 $f25_c836
-  $f25_lg838 = LocalGet i64x1 a=2 b=0
-  $f25_c839 = ConstI64 i64x1 const_i64=1
-  $f25_cr840 = Call 24($f25_lg838, $f25_c839, $f25_cr835, $f25_w837)
-  $f25_c841 = ConstI64 i64x1 const_i64=0
-  Return $f25_c841
-End
-$f25_lg842 = LocalGet i64x1 a=2 b=0
-$f25_c843 = ConstI64 i64x1 const_i64=-104
-$f25_c844 = ConstI64 i64x1 const_i64=1028
-$f25_c845 = ConstI64 i64x1 const_i64=14
-$f25_cr846 = Call 23($f25_lg842, $f25_c843, $f25_c844, $f25_c845)
-$f25_c847 = ConstI64 i64x1 const_i64=0
-End $f25_c847
-
-# func 26: main
-Func 26
-$f26_c1 = ConstI64 i64x1 const_i64=2097152
-_ = RegionGrow 32 $f26_c1
-$f26_c2 = ConstI64 i64x1 const_i64=2097152
-_ = RegionGrow 33 $f26_c2
-$f26_c3 = ConstI64 i64x1 const_i64=256
-_ = RegionGrow 34 $f26_c3
-$f26_cr4 = Call 6()
-$f26_cr5 = Call 11()
-$f26_c6 = ConstI64 i64x1 const_i64=391
-$f26_c7 = ConstI64 i64x1 const_i64=17
-$f26_c8 = ConstI64 i64x1 const_i64=1069056
-$f26_c9 = ConstI64 i64x1 const_i64=4000
-$f26_cr10 = Call 21($f26_c6, $f26_c7, $f26_c8, $f26_c9)
-_ = LocalSet i64x1 a=0 b=$f26_cr10
-$f26_lg11 = LocalGet i64x1 a=0 b=0
-$f26_c12 = ConstI64 i64x1 const_i64=0
-$f26_cmp13 = CmpGt maskx1 $f26_lg11 $f26_c12
-$f26_mn14 = MaskNot maskx1 $f26_cmp13
-If $f26_mn14
-  $f26_c15 = ConstI64 i64x1 const_i64=1069056
-  $f26_c16 = ConstI64 i64x1 const_i64=46
-  $f26_cu17 = Cast u8x1 $f26_c16
-  _ = RegionStore u8x1 32 $f26_c15 $f26_cu17
-  $f26_c18 = ConstI64 i64x1 const_i64=1
-  _ = LocalSet i64x1 a=0 b=$f26_c18
-End
-$f26_c19 = ConstI64 i64x1 const_i64=431
-$f26_c20 = ConstI64 i64x1 const_i64=20
-$f26_c21 = ConstI64 i64x1 const_i64=1073152
-$f26_c22 = ConstI64 i64x1 const_i64=4000
-$f26_cr23 = Call 21($f26_c19, $f26_c20, $f26_c21, $f26_c22)
-_ = LocalSet i64x1 a=1 b=$f26_cr23
-$f26_lg24 = LocalGet i64x1 a=1 b=0
-$f26_c25 = ConstI64 i64x1 const_i64=0
-$f26_cmp26 = CmpLt maskx1 $f26_lg24 $f26_c25
-If $f26_cmp26
-  $f26_c27 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=1 b=$f26_c27
-End
-$f26_c28 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=2 b=$f26_c28
-$f26_c29 = ConstI64 i64x1 const_i64=409
-$f26_c30 = ConstI64 i64x1 const_i64=21
-$f26_c31 = ConstI64 i64x1 const_i64=1064960
-$f26_c32 = ConstI64 i64x1 const_i64=64
-$f26_cr33 = Call 21($f26_c29, $f26_c30, $f26_c31, $f26_c32)
-$f26_c34 = ConstI64 i64x1 const_i64=1064960
-$f26_c35 = ConstI64 i64x1 const_i64=453
-$f26_c36 = ConstI64 i64x1 const_i64=4
-$f26_cr37 = Call 20($f26_c34, $f26_cr33, $f26_c35, $f26_c36)
-$f26_c38 = ConstI64 i64x1 const_i64=1
-$f26_cmp39 = CmpEq maskx1 $f26_cr37 $f26_c38
-If $f26_cmp39
-  $f26_c40 = ConstI64 i64x1 const_i64=1
-  _ = LocalSet i64x1 a=2 b=$f26_c40
-End
-$f26_c41 = ConstI64 i64x1 const_i64=1064960
-$f26_c42 = ConstI64 i64x1 const_i64=457
-$f26_c43 = ConstI64 i64x1 const_i64=7
-$f26_cr44 = Call 20($f26_c41, $f26_cr33, $f26_c42, $f26_c43)
-$f26_c45 = ConstI64 i64x1 const_i64=1
-$f26_cmp46 = CmpEq maskx1 $f26_cr44 $f26_c45
-If $f26_cmp46
-  $f26_c47 = ConstI64 i64x1 const_i64=2
-  _ = LocalSet i64x1 a=2 b=$f26_c47
-End
-$f26_argc48 = SysArgc
-$f26_c49 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=3 b=$f26_c49
-Block
-  Loop proof=0
-    $f26_lg50 = LocalGet i64x1 a=3 b=0
-    $f26_cmp51 = CmpLt maskx1 $f26_lg50 $f26_argc48
-    $f26_mn52 = MaskNot maskx1 $f26_cmp51
-    BrIf $f26_mn52 1
-    $f26_lg53 = LocalGet i64x1 a=3 b=0
-    $f26_c54 = ConstI64 i64x1 const_i64=1064960
-    $f26_c55 = ConstI64 i64x1 const_i64=4000
-    $f26_argv56 = SysArgv $f26_lg53 32 $f26_c54 $f26_c55
-    $f26_c57 = ConstI64 i64x1 const_i64=1064960
-    $f26_c58 = ConstI64 i64x1 const_i64=273
-    $f26_c59 = ConstI64 i64x1 const_i64=9
-    $f26_cr60 = Call 20($f26_c57, $f26_argv56, $f26_c58, $f26_c59)
-    $f26_c61 = ConstI64 i64x1 const_i64=1
-    $f26_cmp62 = CmpEq maskx1 $f26_cr60 $f26_c61
-    $f26_c63 = ConstI64 i64x1 const_i64=1064960
-    $f26_c64 = ConstI64 i64x1 const_i64=282
-    $f26_c65 = ConstI64 i64x1 const_i64=2
-    $f26_cr66 = Call 20($f26_c63, $f26_argv56, $f26_c64, $f26_c65)
-    $f26_c67 = ConstI64 i64x1 const_i64=1
-    $f26_cmp68 = CmpEq maskx1 $f26_cr66 $f26_c67
-    $f26_mo69 = MaskOr maskx1 $f26_cmp62 $f26_cmp68
-    If $f26_mo69
-      $f26_c70 = ConstI64 i64x1 const_i64=0
-      $f26_c71 = ConstI64 i64x1 const_i64=30
-      $f26_c72 = ConstI64 i64x1 const_i64=0
-      $f26_cr73 = Call 18($f26_c70, $f26_c71, $f26_c72)
-      $f26_c74 = ConstI64 i64x1 const_i64=0
-      $f26_c75 = ConstI64 i64x1 const_i64=30
-      $f26_cr76 = Call 17($f26_c74, $f26_c75)
-      $f26_c77 = ConstI64 i64x1 const_i64=0
-      SysExit $f26_c77
-      $f26_c78 = ConstI64 i64x1 const_i64=0
-      Return $f26_c78
-    End
-    $f26_c79 = ConstI64 i64x1 const_i64=1064960
-    $f26_c80 = ConstI64 i64x1 const_i64=284
-    $f26_c81 = ConstI64 i64x1 const_i64=6
-    $f26_cr82 = Call 20($f26_c79, $f26_argv56, $f26_c80, $f26_c81)
-    $f26_c83 = ConstI64 i64x1 const_i64=1
-    $f26_cmp84 = CmpEq maskx1 $f26_cr82 $f26_c83
-    $f26_c85 = ConstI64 i64x1 const_i64=1064960
-    $f26_c86 = ConstI64 i64x1 const_i64=290
-    $f26_c87 = ConstI64 i64x1 const_i64=2
-    $f26_cr88 = Call 20($f26_c85, $f26_argv56, $f26_c86, $f26_c87)
-    $f26_c89 = ConstI64 i64x1 const_i64=1
-    $f26_cmp90 = CmpEq maskx1 $f26_cr88 $f26_c89
-    $f26_mo91 = MaskOr maskx1 $f26_cmp84 $f26_cmp90
-    If $f26_mo91
-      $f26_c92 = ConstI64 i64x1 const_i64=30
-      $f26_c93 = ConstI64 i64x1 const_i64=243
-      $f26_c94 = ConstI64 i64x1 const_i64=0
-      $f26_cr95 = Call 18($f26_c92, $f26_c93, $f26_c94)
-      $f26_c96 = ConstI64 i64x1 const_i64=0
-      $f26_c97 = ConstI64 i64x1 const_i64=243
-      $f26_cr98 = Call 17($f26_c96, $f26_c97)
-      $f26_c99 = ConstI64 i64x1 const_i64=0
-      SysExit $f26_c99
-      $f26_c100 = ConstI64 i64x1 const_i64=0
-      Return $f26_c100
-    End
-    $f26_c101 = ConstI64 i64x1 const_i64=1064960
-    $f26_c102 = ConstI64 i64x1 const_i64=299
-    $f26_c103 = ConstI64 i64x1 const_i64=10
-    $f26_cr104 = Call 20($f26_c101, $f26_argv56, $f26_c102, $f26_c103)
-    $f26_c105 = ConstI64 i64x1 const_i64=1
-    $f26_cmp106 = CmpEq maskx1 $f26_cr104 $f26_c105
-    If $f26_cmp106
-      $f26_lg107 = LocalGet i64x1 a=3 b=0
-      $f26_c108 = ConstI64 i64x1 const_i64=1
-      $f26_add109 = Add i64x1 $f26_lg107 $f26_c108
-      _ = LocalSet i64x1 a=3 b=$f26_add109
-      $f26_lg110 = LocalGet i64x1 a=3 b=0
-      $f26_cmp111 = CmpLt maskx1 $f26_lg110 $f26_argc48
-      If $f26_cmp111
-        $f26_lg112 = LocalGet i64x1 a=3 b=0
-        $f26_c113 = ConstI64 i64x1 const_i64=1069056
-        $f26_c114 = ConstI64 i64x1 const_i64=4000
-        $f26_argv115 = SysArgv $f26_lg112 32 $f26_c113 $f26_c114
-        _ = LocalSet i64x1 a=0 b=$f26_argv115
-      End
-    End
-    $f26_c116 = ConstI64 i64x1 const_i64=1064960
-    $f26_c117 = ConstI64 i64x1 const_i64=323
-    $f26_c118 = ConstI64 i64x1 const_i64=13
-    $f26_cr119 = Call 20($f26_c116, $f26_argv56, $f26_c117, $f26_c118)
-    $f26_c120 = ConstI64 i64x1 const_i64=1
-    $f26_cmp121 = CmpEq maskx1 $f26_cr119 $f26_c120
-    If $f26_cmp121
-      $f26_lg122 = LocalGet i64x1 a=3 b=0
-      $f26_c123 = ConstI64 i64x1 const_i64=1
-      $f26_add124 = Add i64x1 $f26_lg122 $f26_c123
-      _ = LocalSet i64x1 a=3 b=$f26_add124
-      $f26_lg125 = LocalGet i64x1 a=3 b=0
-      $f26_cmp126 = CmpLt maskx1 $f26_lg125 $f26_argc48
-      If $f26_cmp126
-        $f26_lg127 = LocalGet i64x1 a=3 b=0
-        $f26_c128 = ConstI64 i64x1 const_i64=1073152
-        $f26_c129 = ConstI64 i64x1 const_i64=4000
-        $f26_argv130 = SysArgv $f26_lg127 32 $f26_c128 $f26_c129
-        _ = LocalSet i64x1 a=1 b=$f26_argv130
-      End
-    End
-    $f26_c131 = ConstI64 i64x1 const_i64=1064960
-    $f26_c132 = ConstI64 i64x1 const_i64=309
-    $f26_c133 = ConstI64 i64x1 const_i64=14
-    $f26_cr134 = Call 20($f26_c131, $f26_argv56, $f26_c132, $f26_c133)
-    $f26_c135 = ConstI64 i64x1 const_i64=1
-    $f26_cmp136 = CmpEq maskx1 $f26_cr134 $f26_c135
-    If $f26_cmp136
-      $f26_lg137 = LocalGet i64x1 a=3 b=0
-      $f26_c138 = ConstI64 i64x1 const_i64=1
-      $f26_add139 = Add i64x1 $f26_lg137 $f26_c138
-      _ = LocalSet i64x1 a=3 b=$f26_add139
-      $f26_lg140 = LocalGet i64x1 a=3 b=0
-      $f26_cmp141 = CmpLt maskx1 $f26_lg140 $f26_argc48
-      If $f26_cmp141
-        $f26_lg142 = LocalGet i64x1 a=3 b=0
-        $f26_c143 = ConstI64 i64x1 const_i64=1064960
-        $f26_c144 = ConstI64 i64x1 const_i64=64
-        $f26_argv145 = SysArgv $f26_lg142 32 $f26_c143 $f26_c144
-        $f26_c146 = ConstI64 i64x1 const_i64=0
-        _ = LocalSet i64x1 a=2 b=$f26_c146
-        $f26_c147 = ConstI64 i64x1 const_i64=1064960
-        $f26_c148 = ConstI64 i64x1 const_i64=453
-        $f26_c149 = ConstI64 i64x1 const_i64=4
-        $f26_cr150 = Call 20($f26_c147, $f26_argv145, $f26_c148, $f26_c149)
-        $f26_c151 = ConstI64 i64x1 const_i64=1
-        $f26_cmp152 = CmpEq maskx1 $f26_cr150 $f26_c151
-        If $f26_cmp152
-          $f26_c153 = ConstI64 i64x1 const_i64=1
-          _ = LocalSet i64x1 a=2 b=$f26_c153
-        End
-        $f26_c154 = ConstI64 i64x1 const_i64=1064960
-        $f26_c155 = ConstI64 i64x1 const_i64=457
-        $f26_c156 = ConstI64 i64x1 const_i64=7
-        $f26_cr157 = Call 20($f26_c154, $f26_argv145, $f26_c155, $f26_c156)
-        $f26_c158 = ConstI64 i64x1 const_i64=1
-        $f26_cmp159 = CmpEq maskx1 $f26_cr157 $f26_c158
-        If $f26_cmp159
-          $f26_c160 = ConstI64 i64x1 const_i64=2
-          _ = LocalSet i64x1 a=2 b=$f26_c160
-        End
-      End
-    End
-    $f26_c161 = ConstI64 i64x1 const_i64=1064960
-    $f26_c162 = ConstI64 i64x1 const_i64=336
-    $f26_c163 = ConstI64 i64x1 const_i64=16
-    $f26_cr164 = Call 20($f26_c161, $f26_argv56, $f26_c162, $f26_c163)
-    $f26_c165 = ConstI64 i64x1 const_i64=1
-    $f26_cmp166 = CmpEq maskx1 $f26_cr164 $f26_c165
-    If $f26_cmp166
-      $f26_lg167 = LocalGet i64x1 a=3 b=0
-      $f26_c168 = ConstI64 i64x1 const_i64=1
-      $f26_add169 = Add i64x1 $f26_lg167 $f26_c168
-      _ = LocalSet i64x1 a=3 b=$f26_add169
-      $f26_lg170 = LocalGet i64x1 a=3 b=0
-      $f26_cmp171 = CmpLt maskx1 $f26_lg170 $f26_argc48
-      If $f26_cmp171
-        $f26_lg172 = LocalGet i64x1 a=3 b=0
-        $f26_c173 = ConstI64 i64x1 const_i64=0
-        $f26_c174 = ConstI64 i64x1 const_i64=1000
-        $f26_argv175 = SysArgv $f26_lg172 24 $f26_c173 $f26_c174
-        $f26_c176 = ConstI64 i64x1 const_i64=3
-        $f26_cr177 = Call 7($f26_c176, $f26_argv175)
-      End
-    End
-    $f26_c178 = ConstI64 i64x1 const_i64=1064960
-    $f26_c179 = ConstI64 i64x1 const_i64=352
-    $f26_c180 = ConstI64 i64x1 const_i64=19
-    $f26_cr181 = Call 20($f26_c178, $f26_argv56, $f26_c179, $f26_c180)
-    $f26_c182 = ConstI64 i64x1 const_i64=1
-    $f26_cmp183 = CmpEq maskx1 $f26_cr181 $f26_c182
-    If $f26_cmp183
-      $f26_lg184 = LocalGet i64x1 a=3 b=0
-      $f26_c185 = ConstI64 i64x1 const_i64=1
-      $f26_add186 = Add i64x1 $f26_lg184 $f26_c185
-      _ = LocalSet i64x1 a=3 b=$f26_add186
-      $f26_lg187 = LocalGet i64x1 a=3 b=0
-      $f26_cmp188 = CmpLt maskx1 $f26_lg187 $f26_argc48
-      If $f26_cmp188
-        $f26_lg189 = LocalGet i64x1 a=3 b=0
-        $f26_c190 = ConstI64 i64x1 const_i64=0
-        $f26_c191 = ConstI64 i64x1 const_i64=1000
-        $f26_argv192 = SysArgv $f26_lg189 24 $f26_c190 $f26_c191
-        $f26_c193 = ConstI64 i64x1 const_i64=4
-        $f26_cr194 = Call 7($f26_c193, $f26_argv192)
-      End
-    End
-    $f26_c195 = ConstI64 i64x1 const_i64=1064960
-    $f26_c196 = ConstI64 i64x1 const_i64=371
-    $f26_c197 = ConstI64 i64x1 const_i64=20
-    $f26_cr198 = Call 20($f26_c195, $f26_argv56, $f26_c196, $f26_c197)
-    $f26_c199 = ConstI64 i64x1 const_i64=1
-    $f26_cmp200 = CmpEq maskx1 $f26_cr198 $f26_c199
-    If $f26_cmp200
-      $f26_lg201 = LocalGet i64x1 a=3 b=0
-      $f26_c202 = ConstI64 i64x1 const_i64=1
-      $f26_add203 = Add i64x1 $f26_lg201 $f26_c202
-      _ = LocalSet i64x1 a=3 b=$f26_add203
-      $f26_lg204 = LocalGet i64x1 a=3 b=0
-      $f26_cmp205 = CmpLt maskx1 $f26_lg204 $f26_argc48
-      If $f26_cmp205
-        $f26_lg206 = LocalGet i64x1 a=3 b=0
-        $f26_c207 = ConstI64 i64x1 const_i64=0
-        $f26_c208 = ConstI64 i64x1 const_i64=1000
-        $f26_argv209 = SysArgv $f26_lg206 24 $f26_c207 $f26_c208
-        $f26_c210 = ConstI64 i64x1 const_i64=5
-        $f26_cr211 = Call 7($f26_c210, $f26_argv209)
-      End
-    End
-    $f26_lg212 = LocalGet i64x1 a=3 b=0
-    $f26_c213 = ConstI64 i64x1 const_i64=1
-    $f26_add214 = Add i64x1 $f26_lg212 $f26_c213
-    _ = LocalSet i64x1 a=3 b=$f26_add214
-    Br 0
-  End
-End
-$f26_c215 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=4 b=$f26_c215
-Block
-  Loop proof=0
-    $f26_lg216 = LocalGet i64x1 a=4 b=0
-    $f26_lg217 = LocalGet i64x1 a=0 b=0
-    $f26_cmp218 = CmpLt maskx1 $f26_lg216 $f26_lg217
-    $f26_mn219 = MaskNot maskx1 $f26_cmp218
-    BrIf $f26_mn219 1
-    $f26_c220 = ConstI64 i64x1 const_i64=1069056
-    $f26_lg221 = LocalGet i64x1 a=4 b=0
-    $f26_add222 = Add i64x1 $f26_c220 $f26_lg221
-    $f26_b223 = RegionLoad u8x1 32 $f26_add222
-    $f26_ci224 = Cast i64x1 $f26_b223
-    $f26_lg225 = LocalGet i64x1 a=4 b=0
-    $f26_cu226 = Cast u8x1 $f26_ci224
-    _ = RegionStore u8x1 24 $f26_lg225 $f26_cu226
-    $f26_lg227 = LocalGet i64x1 a=4 b=0
-    $f26_cu228 = Cast u8x1 $f26_ci224
-    _ = RegionStore u8x1 28 $f26_lg227 $f26_cu228
-    $f26_lg229 = LocalGet i64x1 a=4 b=0
-    $f26_c230 = ConstI64 i64x1 const_i64=1
-    $f26_add231 = Add i64x1 $f26_lg229 $f26_c230
-    _ = LocalSet i64x1 a=4 b=$f26_add231
-    Br 0
-  End
-End
-$f26_c232 = ConstI64 i64x1 const_i64=0
-$f26_lg233 = LocalGet i64x1 a=0 b=0
-$f26_cr234 = Call 7($f26_c232, $f26_lg233)
-$f26_c235 = ConstI64 i64x1 const_i64=2
-$f26_lg236 = LocalGet i64x1 a=2 b=0
-$f26_cr237 = Call 7($f26_c235, $f26_lg236)
-$f26_lg238 = LocalGet i64x1 a=1 b=0
-$f26_c239 = ConstI64 i64x1 const_i64=0
-$f26_cmp240 = CmpGt maskx1 $f26_lg238 $f26_c239
-If $f26_cmp240
-  $f26_c241 = ConstI64 i64x1 const_i64=0
-  _ = LocalSet i64x1 a=4 b=$f26_c241
+  $f25_c76 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=5 b=$f25_c76
   Block
     Loop proof=0
-      $f26_lg242 = LocalGet i64x1 a=4 b=0
-      $f26_lg243 = LocalGet i64x1 a=1 b=0
-      $f26_cmp244 = CmpLt maskx1 $f26_lg242 $f26_lg243
-      $f26_mn245 = MaskNot maskx1 $f26_cmp244
-      BrIf $f26_mn245 1
-      $f26_c246 = ConstI64 i64x1 const_i64=1073152
-      $f26_lg247 = LocalGet i64x1 a=4 b=0
-      $f26_add248 = Add i64x1 $f26_c246 $f26_lg247
-      $f26_b249 = RegionLoad u8x1 32 $f26_add248
-      $f26_ci250 = Cast i64x1 $f26_b249
-      $f26_lg251 = LocalGet i64x1 a=4 b=0
-      $f26_cu252 = Cast u8x1 $f26_ci250
-      _ = RegionStore u8x1 24 $f26_lg251 $f26_cu252
-      $f26_lg253 = LocalGet i64x1 a=4 b=0
-      $f26_c254 = ConstI64 i64x1 const_i64=1
-      $f26_add255 = Add i64x1 $f26_lg253 $f26_c254
-      _ = LocalSet i64x1 a=4 b=$f26_add255
+      $f25_lg77 = LocalGet i64x1 a=5 b=0
+      $f25_lg78 = LocalGet i64x1 a=3 b=0
+      $f25_cmp79 = CmpLt maskx1 $f25_lg77 $f25_lg78
+      $f25_mn80 = MaskNot maskx1 $f25_cmp79
+      BrIf $f25_mn80 1
+      $f25_lg81 = LocalGet i64x1 a=1 b=0
+      $f25_c82 = ConstI64 i64x1 const_i64=0
+      $f25_cmp83 = CmpEq maskx1 $f25_lg81 $f25_c82
+      If $f25_cmp83
+        $f25_lg84 = LocalGet i64x1 a=5 b=0
+        $f25_b85 = RegionLoad u8x1 25 $f25_lg84
+        $f25_ci86 = Cast i64x1 $f25_b85
+        _ = LocalSet i64x1 a=6 b=$f25_ci86
+      Else
+        $f25_lg87 = LocalGet i64x1 a=5 b=0
+        $f25_b88 = RegionLoad u8x1 29 $f25_lg87
+        $f25_ci89 = Cast i64x1 $f25_b88
+        _ = LocalSet i64x1 a=6 b=$f25_ci89
+      End
+      $f25_lg90 = LocalGet i64x1 a=6 b=0
+      $f25_c91 = ConstI64 i64x1 const_i64=34
+      $f25_cmp92 = CmpEq maskx1 $f25_lg90 $f25_c91
+      $f25_lg93 = LocalGet i64x1 a=6 b=0
+      $f25_c94 = ConstI64 i64x1 const_i64=92
+      $f25_cmp95 = CmpEq maskx1 $f25_lg93 $f25_c94
+      $f25_mo96 = MaskOr maskx1 $f25_cmp92 $f25_cmp95
+      If $f25_mo96
+        $f25_lg97 = LocalGet i64x1 a=4 b=0
+        $f25_c98 = ConstI64 i64x1 const_i64=92
+        $f25_cu99 = Cast u8x1 $f25_c98
+        _ = RegionStore u8x1 33 $f25_lg97 $f25_cu99
+        $f25_lg100 = LocalGet i64x1 a=4 b=0
+        $f25_c101 = ConstI64 i64x1 const_i64=1
+        $f25_add102 = Add i64x1 $f25_lg100 $f25_c101
+        _ = LocalSet i64x1 a=4 b=$f25_add102
+        $f25_lg103 = LocalGet i64x1 a=4 b=0
+        $f25_lg104 = LocalGet i64x1 a=6 b=0
+        $f25_cu105 = Cast u8x1 $f25_lg104
+        _ = RegionStore u8x1 33 $f25_lg103 $f25_cu105
+        $f25_lg106 = LocalGet i64x1 a=4 b=0
+        $f25_c107 = ConstI64 i64x1 const_i64=1
+        $f25_add108 = Add i64x1 $f25_lg106 $f25_c107
+        _ = LocalSet i64x1 a=4 b=$f25_add108
+      Else
+        $f25_lg109 = LocalGet i64x1 a=6 b=0
+        $f25_c110 = ConstI64 i64x1 const_i64=32
+        $f25_cmp111 = CmpLt maskx1 $f25_lg109 $f25_c110
+        $f25_mn112 = MaskNot maskx1 $f25_cmp111
+        If $f25_mn112
+          $f25_lg113 = LocalGet i64x1 a=4 b=0
+          $f25_lg114 = LocalGet i64x1 a=6 b=0
+          $f25_cu115 = Cast u8x1 $f25_lg114
+          _ = RegionStore u8x1 33 $f25_lg113 $f25_cu115
+          $f25_lg116 = LocalGet i64x1 a=4 b=0
+          $f25_c117 = ConstI64 i64x1 const_i64=1
+          $f25_add118 = Add i64x1 $f25_lg116 $f25_c117
+          _ = LocalSet i64x1 a=4 b=$f25_add118
+        End
+      End
+      $f25_lg119 = LocalGet i64x1 a=5 b=0
+      $f25_c120 = ConstI64 i64x1 const_i64=1
+      $f25_add121 = Add i64x1 $f25_lg119 $f25_c120
+      _ = LocalSet i64x1 a=5 b=$f25_add121
       Br 0
     End
   End
-  $f26_c256 = ConstI64 i64x1 const_i64=1
-  $f26_lg257 = LocalGet i64x1 a=1 b=0
-  $f26_cr258 = Call 7($f26_c256, $f26_lg257)
+  $f25_lg122 = LocalGet i64x1 a=2 b=0
+  $f25_c123 = ConstI64 i64x1 const_i64=0
+  $f25_cmp124 = CmpLt maskx1 $f25_lg122 $f25_c123
+  If $f25_cmp124
+    $f25_c125 = ConstI64 i64x1 const_i64=1100
+    $f25_c126 = ConstI64 i64x1 const_i64=4
+    $f25_lg127 = LocalGet i64x1 a=4 b=0
+    $f25_cr128 = Call 18($f25_c125, $f25_c126, $f25_lg127)
+    _ = LocalSet i64x1 a=4 b=$f25_cr128
+  Else
+    $f25_c129 = ConstI64 i64x1 const_i64=1112
+    $f25_c130 = ConstI64 i64x1 const_i64=3
+    $f25_lg131 = LocalGet i64x1 a=4 b=0
+    $f25_cr132 = Call 18($f25_c129, $f25_c130, $f25_lg131)
+    _ = LocalSet i64x1 a=4 b=$f25_cr132
+  End
 End
-$f26_lg259 = LocalGet i64x1 a=0 b=0
-$f26_cr260 = Call 12($f26_lg259)
-$f26_c261 = ConstI64 i64x1 const_i64=0
-$f26_c262 = ConstI64 i64x1 const_i64=4
-$f26_c263 = ConstI64 i64x1 const_i64=2048
-$f26_fc264 = FfiCall i64x1 a=3 b=$f26_c261 c=$f26_c262 d=$f26_c263
-$f26_c265 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=5 b=$f26_c265
-$f26_c266 = ConstI64 i64x1 const_i64=0
-_ = LocalSet i64x1 a=6 b=$f26_c266
+$f25_c133 = ConstI64 i64x1 const_i64=0
+$f25_lg134 = LocalGet i64x1 a=4 b=0
+$f25_cr135 = Call 17($f25_c133, $f25_lg134)
+$f25_c136 = ConstI64 i64x1 const_i64=0
+End $f25_c136
+
+# func 26: handle_line
+Func 26
+$f26_c1 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=1 b=$f26_c1
 Block
   Loop proof=0
-    $f26_lg267 = LocalGet i64x1 a=6 b=0
-    $f26_c268 = ConstI64 i64x1 const_i64=0
-    $f26_cmp269 = CmpEq maskx1 $f26_lg267 $f26_c268
-    $f26_mn270 = MaskNot maskx1 $f26_cmp269
-    BrIf $f26_mn270 1
-    $f26_cr271 = Call 13()
-    $f26_c272 = ConstI64 i64x1 const_i64=1
-    $f26_c273 = ConstI64 i64x1 const_i64=32
-    $f26_shl274 = Shl i64x1 $f26_c272 $f26_c273
-    $f26_c275 = ConstI64 i64x1 const_i64=16
-    _ = RegionStore i64x1 34 $f26_c275 $f26_shl274
-    $f26_c276 = ConstI64 i64x1 const_i64=0
-    $f26_cmp277 = CmpLt maskx1 $f26_cr271 $f26_c276
-    $f26_mn278 = MaskNot maskx1 $f26_cmp277
-    If $f26_mn278
-      $f26_c279 = ConstI64 i64x1 const_i64=4294967295
-      $f26_bitand280 = BitAnd i64x1 $f26_cr271 $f26_c279
-      $f26_c281 = ConstI64 i64x1 const_i64=1
-      $f26_c282 = ConstI64 i64x1 const_i64=32
-      $f26_shl283 = Shl i64x1 $f26_c281 $f26_c282
-      $f26_bitor284 = BitOr i64x1 $f26_bitand280 $f26_shl283
-      $f26_c285 = ConstI64 i64x1 const_i64=17
-      _ = RegionStore i64x1 34 $f26_c285 $f26_bitor284
-      $f26_c286 = ConstI64 i64x1 const_i64=2
-      _ = LocalSet i64x1 a=7 b=$f26_c286
-      $f26_c287 = ConstI64 i64x1 const_i64=50
-      _ = LocalSet i64x1 a=8 b=$f26_c287
-    Else
-      $f26_c288 = ConstI64 i64x1 const_i64=1
-      _ = LocalSet i64x1 a=7 b=$f26_c288
-      $f26_c289 = ConstI64 i64x1 const_i64=100
-      _ = LocalSet i64x1 a=8 b=$f26_c289
-    End
-    $f26_c290 = ConstI64 i64x1 const_i64=16
-    $f26_c291 = ConstI64 i64x1 const_i64=2
-    $f26_fb292 = FfiBuf i64x1 a=34 b=ptr_mut c=$f26_c290 d=$f26_c291
-    $f26_lg293 = LocalGet i64x1 a=7 b=0
-    $f26_lg294 = LocalGet i64x1 a=8 b=0
-    $f26_fc295 = FfiCall i64x1 a=2 b=$f26_fb292 c=$f26_lg293 d=$f26_lg294
-    $f26_c296 = ConstI64 i64x1 const_i64=32
-    $f26_shl297 = Shl i64x1 $f26_fc295 $f26_c296
-    $f26_c298 = ConstI64 i64x1 const_i64=32
-    $f26_shrs299 = ShrS i64x1 $f26_shl297 $f26_c298
-    $f26_c300 = ConstI64 i64x1 const_i64=0
-    $f26_cmp301 = CmpGt maskx1 $f26_shrs299 $f26_c300
-    If $f26_cmp301
-      $f26_c302 = ConstI64 i64x1 const_i64=0
-      $f26_cmp303 = CmpLt maskx1 $f26_cr271 $f26_c302
-      $f26_mn304 = MaskNot maskx1 $f26_cmp303
-      If $f26_mn304
-        $f26_c305 = ConstI64 i64x1 const_i64=17
-        $f26_w306 = RegionLoad i64x1 34 $f26_c305
-        $f26_c307 = ConstI64 i64x1 const_i64=48
-        $f26_shru308 = ShrU i64x1 $f26_w306 $f26_c307
-        $f26_c309 = ConstI64 i64x1 const_i64=65535
-        $f26_bitand310 = BitAnd i64x1 $f26_shru308 $f26_c309
-        $f26_c311 = ConstI64 i64x1 const_i64=0
-        $f26_cmp312 = CmpEq maskx1 $f26_bitand310 $f26_c311
-        $f26_mn313 = MaskNot maskx1 $f26_cmp312
-        If $f26_mn313
-          $f26_cr314 = Call 14()
+    $f26_lg2 = LocalGet i64x1 a=1 b=0
+    $f26_c3 = ConstI64 i64x1 const_i64=4
+    $f26_cmp4 = CmpLt maskx1 $f26_lg2 $f26_c3
+    $f26_mn5 = MaskNot maskx1 $f26_cmp4
+    BrIf $f26_mn5 1
+    $f26_c6 = ConstI64 i64x1 const_i64=1078272
+    $f26_lg7 = LocalGet i64x1 a=1 b=0
+    $f26_add8 = Add i64x1 $f26_c6 $f26_lg7
+    $f26_c9 = ConstI64 i64x1 const_i64=972
+    $f26_lg10 = LocalGet i64x1 a=1 b=0
+    $f26_add11 = Add i64x1 $f26_c9 $f26_lg10
+    $f26_db12 = ConstDataLoad u8x1 0 $f26_add11
+    $f26_ci13 = Cast i64x1 $f26_db12
+    $f26_cu14 = Cast u8x1 $f26_ci13
+    _ = RegionStore u8x1 32 $f26_add8 $f26_cu14
+    $f26_lg15 = LocalGet i64x1 a=1 b=0
+    $f26_c16 = ConstI64 i64x1 const_i64=1
+    $f26_add17 = Add i64x1 $f26_lg15 $f26_c16
+    _ = LocalSet i64x1 a=1 b=$f26_add17
+    Br 0
+  End
+End
+$f26_c18 = ConstI64 i64x1 const_i64=4
+_ = LocalSet i64x1 a=2 b=$f26_c18
+$f26_c19 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=1 b=$f26_c19
+Block
+  Loop proof=0
+    $f26_lg20 = LocalGet i64x1 a=1 b=0
+    $f26_lg21 = LocalGet i64x1 a=0 b=0
+    $f26_cmp22 = CmpLt maskx1 $f26_lg20 $f26_lg21
+    $f26_mn23 = MaskNot maskx1 $f26_cmp22
+    BrIf $f26_mn23 1
+    $f26_lg24 = LocalGet i64x1 a=1 b=0
+    $f26_b25 = RegionLoad u8x1 32 $f26_lg24
+    $f26_ci26 = Cast i64x1 $f26_b25
+    $f26_lg27 = LocalGet i64x1 a=1 b=0
+    $f26_cu28 = Cast u8x1 $f26_ci26
+    _ = RegionStore u8x1 2 $f26_lg27 $f26_cu28
+    $f26_lg29 = LocalGet i64x1 a=1 b=0
+    $f26_c30 = ConstI64 i64x1 const_i64=1
+    $f26_add31 = Add i64x1 $f26_lg29 $f26_c30
+    _ = LocalSet i64x1 a=1 b=$f26_add31
+    Br 0
+  End
+End
+$f26_lg32 = LocalGet i64x1 a=0 b=0
+$f26_cr33 = Call 0($f26_lg32)
+$f26_c34 = ConstI64 i64x1 const_i64=1
+$f26_cmp35 = CmpLt maskx1 $f26_cr33 $f26_c34
+If $f26_cmp35
+  $f26_lg36 = LocalGet i64x1 a=2 b=0
+  $f26_c37 = ConstI64 i64x1 const_i64=-100
+  $f26_c38 = ConstI64 i64x1 const_i64=1115
+  $f26_c39 = ConstI64 i64x1 const_i64=22
+  $f26_cr40 = Call 24($f26_lg36, $f26_c37, $f26_c38, $f26_c39)
+  $f26_c41 = ConstI64 i64x1 const_i64=0
+  Return $f26_c41
+End
+$f26_c42 = ConstI64 i64x1 const_i64=0
+$f26_cr43 = Call 1($f26_c42)
+$f26_c44 = ConstI64 i64x1 const_i64=7
+$f26_cmp45 = CmpEq maskx1 $f26_cr43 $f26_c44
+$f26_mn46 = MaskNot maskx1 $f26_cmp45
+If $f26_mn46
+  $f26_lg47 = LocalGet i64x1 a=2 b=0
+  $f26_c48 = ConstI64 i64x1 const_i64=-100
+  $f26_c49 = ConstI64 i64x1 const_i64=1115
+  $f26_c50 = ConstI64 i64x1 const_i64=22
+  $f26_cr51 = Call 24($f26_lg47, $f26_c48, $f26_c49, $f26_c50)
+  $f26_c52 = ConstI64 i64x1 const_i64=0
+  Return $f26_c52
+End
+$f26_c53 = ConstI64 i64x1 const_i64=0
+$f26_c54 = ConstI64 i64x1 const_i64=562
+$f26_c55 = ConstI64 i64x1 const_i64=2
+$f26_cr56 = Call 23($f26_c53, $f26_c54, $f26_c55)
+$f26_c57 = ConstI64 i64x1 const_i64=0
+$f26_cmp58 = CmpLt maskx1 $f26_cr56 $f26_c57
+$f26_mn59 = MaskNot maskx1 $f26_cmp58
+If $f26_mn59
+  $f26_cr60 = Call 1($f26_cr56)
+  $f26_cr61 = Call 2($f26_cr56)
+  $f26_cr62 = Call 3($f26_cr56)
+  $f26_c63 = ConstI64 i64x1 const_i64=5
+  $f26_cmp64 = CmpEq maskx1 $f26_cr60 $f26_c63
+  If $f26_cmp64
+    $f26_c65 = ConstI64 i64x1 const_i64=2
+    $f26_add66 = Add i64x1 $f26_cr62 $f26_c65
+    $f26_c67 = ConstI64 i64x1 const_i64=128
+    $f26_cmp68 = CmpGt maskx1 $f26_add66 $f26_c67
+    $f26_mn69 = MaskNot maskx1 $f26_cmp68
+    If $f26_mn69
+      $f26_c70 = ConstI64 i64x1 const_i64=1078272
+      $f26_c71 = ConstI64 i64x1 const_i64=34
+      $f26_cu72 = Cast u8x1 $f26_c71
+      _ = RegionStore u8x1 32 $f26_c70 $f26_cu72
+      $f26_c73 = ConstI64 i64x1 const_i64=0
+      _ = LocalSet i64x1 a=1 b=$f26_c73
+      Block
+        Loop proof=0
+          $f26_lg74 = LocalGet i64x1 a=1 b=0
+          $f26_cmp75 = CmpLt maskx1 $f26_lg74 $f26_cr62
+          $f26_mn76 = MaskNot maskx1 $f26_cmp75
+          BrIf $f26_mn76 1
+          $f26_c77 = ConstI64 i64x1 const_i64=1078273
+          $f26_lg78 = LocalGet i64x1 a=1 b=0
+          $f26_add79 = Add i64x1 $f26_c77 $f26_lg78
+          $f26_lg80 = LocalGet i64x1 a=1 b=0
+          $f26_add81 = Add i64x1 $f26_cr61 $f26_lg80
+          $f26_b82 = RegionLoad u8x1 2 $f26_add81
+          $f26_ci83 = Cast i64x1 $f26_b82
+          $f26_cu84 = Cast u8x1 $f26_ci83
+          _ = RegionStore u8x1 32 $f26_add79 $f26_cu84
+          $f26_lg85 = LocalGet i64x1 a=1 b=0
+          $f26_c86 = ConstI64 i64x1 const_i64=1
+          $f26_add87 = Add i64x1 $f26_lg85 $f26_c86
+          _ = LocalSet i64x1 a=1 b=$f26_add87
+          Br 0
         End
       End
-      $f26_c315 = ConstI64 i64x1 const_i64=16
-      $f26_w316 = RegionLoad i64x1 34 $f26_c315
-      $f26_c317 = ConstI64 i64x1 const_i64=48
-      $f26_shru318 = ShrU i64x1 $f26_w316 $f26_c317
-      $f26_c319 = ConstI64 i64x1 const_i64=65535
-      $f26_bitand320 = BitAnd i64x1 $f26_shru318 $f26_c319
-      $f26_c321 = ConstI64 i64x1 const_i64=0
-      $f26_cmp322 = CmpEq maskx1 $f26_bitand320 $f26_c321
-      $f26_mn323 = MaskNot maskx1 $f26_cmp322
-      If $f26_mn323
+      $f26_c88 = ConstI64 i64x1 const_i64=1078273
+      $f26_add89 = Add i64x1 $f26_c88 $f26_cr62
+      $f26_c90 = ConstI64 i64x1 const_i64=34
+      $f26_cu91 = Cast u8x1 $f26_c90
+      _ = RegionStore u8x1 32 $f26_add89 $f26_cu91
+      $f26_c92 = ConstI64 i64x1 const_i64=2
+      $f26_add93 = Add i64x1 $f26_cr62 $f26_c92
+      _ = LocalSet i64x1 a=2 b=$f26_add93
+    End
+  Else
+    $f26_c94 = ConstI64 i64x1 const_i64=4
+    $f26_cmp95 = CmpEq maskx1 $f26_cr60 $f26_c94
+    $f26_c96 = ConstI64 i64x1 const_i64=1
+    $f26_cmp97 = CmpEq maskx1 $f26_cr60 $f26_c96
+    $f26_mo98 = MaskOr maskx1 $f26_cmp95 $f26_cmp97
+    $f26_c99 = ConstI64 i64x1 const_i64=128
+    $f26_cmp100 = CmpGt maskx1 $f26_cr62 $f26_c99
+    $f26_mn101 = MaskNot maskx1 $f26_cmp100
+    $f26_ma102 = MaskAnd maskx1 $f26_mo98 $f26_mn101
+    If $f26_ma102
+      $f26_c103 = ConstI64 i64x1 const_i64=0
+      _ = LocalSet i64x1 a=1 b=$f26_c103
+      Block
+        Loop proof=0
+          $f26_lg104 = LocalGet i64x1 a=1 b=0
+          $f26_cmp105 = CmpLt maskx1 $f26_lg104 $f26_cr62
+          $f26_mn106 = MaskNot maskx1 $f26_cmp105
+          BrIf $f26_mn106 1
+          $f26_c107 = ConstI64 i64x1 const_i64=1078272
+          $f26_lg108 = LocalGet i64x1 a=1 b=0
+          $f26_add109 = Add i64x1 $f26_c107 $f26_lg108
+          $f26_lg110 = LocalGet i64x1 a=1 b=0
+          $f26_add111 = Add i64x1 $f26_cr61 $f26_lg110
+          $f26_b112 = RegionLoad u8x1 2 $f26_add111
+          $f26_ci113 = Cast i64x1 $f26_b112
+          $f26_cu114 = Cast u8x1 $f26_ci113
+          _ = RegionStore u8x1 32 $f26_add109 $f26_cu114
+          $f26_lg115 = LocalGet i64x1 a=1 b=0
+          $f26_c116 = ConstI64 i64x1 const_i64=1
+          $f26_add117 = Add i64x1 $f26_lg115 $f26_c116
+          _ = LocalSet i64x1 a=1 b=$f26_add117
+          Br 0
+        End
+      End
+      _ = LocalSet i64x1 a=2 b=$f26_cr62
+    End
+  End
+End
+$f26_c118 = ConstI64 i64x1 const_i64=0
+$f26_c119 = ConstI64 i64x1 const_i64=564
+$f26_c120 = ConstI64 i64x1 const_i64=2
+$f26_cr121 = Call 23($f26_c118, $f26_c119, $f26_c120)
+$f26_c122 = ConstI64 i64x1 const_i64=0
+$f26_cmp123 = CmpLt maskx1 $f26_cr121 $f26_c122
+$f26_cr124 = Call 1($f26_cr121)
+$f26_c125 = ConstI64 i64x1 const_i64=5
+$f26_cmp126 = CmpEq maskx1 $f26_cr124 $f26_c125
+$f26_mn127 = MaskNot maskx1 $f26_cmp126
+$f26_mo128 = MaskOr maskx1 $f26_cmp123 $f26_mn127
+If $f26_mo128
+  $f26_lg129 = LocalGet i64x1 a=2 b=0
+  $f26_c130 = ConstI64 i64x1 const_i64=-100
+  $f26_c131 = ConstI64 i64x1 const_i64=1115
+  $f26_c132 = ConstI64 i64x1 const_i64=22
+  $f26_cr133 = Call 24($f26_lg129, $f26_c130, $f26_c131, $f26_c132)
+  $f26_c134 = ConstI64 i64x1 const_i64=0
+  Return $f26_c134
+End
+$f26_c135 = ConstI64 i64x1 const_i64=4096
+$f26_cr136 = Call 5($f26_cr121, $f26_c135)
+$f26_c137 = ConstI64 i64x1 const_i64=0
+$f26_cmp138 = CmpGt maskx1 $f26_cr136 $f26_c137
+$f26_mn139 = MaskNot maskx1 $f26_cmp138
+$f26_c140 = ConstI64 i64x1 const_i64=256
+$f26_cmp141 = CmpGt maskx1 $f26_cr136 $f26_c140
+$f26_mo142 = MaskOr maskx1 $f26_mn139 $f26_cmp141
+If $f26_mo142
+  $f26_lg143 = LocalGet i64x1 a=2 b=0
+  $f26_c144 = ConstI64 i64x1 const_i64=-100
+  $f26_c145 = ConstI64 i64x1 const_i64=1115
+  $f26_c146 = ConstI64 i64x1 const_i64=22
+  $f26_cr147 = Call 24($f26_lg143, $f26_c144, $f26_c145, $f26_c146)
+  $f26_c148 = ConstI64 i64x1 const_i64=0
+  Return $f26_c148
+End
+$f26_c149 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=1 b=$f26_c149
+Block
+  Loop proof=0
+    $f26_lg150 = LocalGet i64x1 a=1 b=0
+    $f26_cmp151 = CmpLt maskx1 $f26_lg150 $f26_cr136
+    $f26_mn152 = MaskNot maskx1 $f26_cmp151
+    BrIf $f26_mn152 1
+    $f26_c153 = ConstI64 i64x1 const_i64=1077248
+    $f26_lg154 = LocalGet i64x1 a=1 b=0
+    $f26_add155 = Add i64x1 $f26_c153 $f26_lg154
+    $f26_c156 = ConstI64 i64x1 const_i64=4096
+    $f26_lg157 = LocalGet i64x1 a=1 b=0
+    $f26_add158 = Add i64x1 $f26_c156 $f26_lg157
+    $f26_b159 = RegionLoad u8x1 5 $f26_add158
+    $f26_ci160 = Cast i64x1 $f26_b159
+    $f26_cu161 = Cast u8x1 $f26_ci160
+    _ = RegionStore u8x1 32 $f26_add155 $f26_cu161
+    $f26_lg162 = LocalGet i64x1 a=1 b=0
+    $f26_c163 = ConstI64 i64x1 const_i64=1
+    $f26_add164 = Add i64x1 $f26_lg162 $f26_c163
+    _ = LocalSet i64x1 a=1 b=$f26_add164
+    Br 0
+  End
+End
+$f26_c165 = ConstI64 i64x1 const_i64=1077248
+$f26_c166 = ConstI64 i64x1 const_i64=570
+$f26_c167 = ConstI64 i64x1 const_i64=4
+$f26_cr168 = Call 20($f26_c165, $f26_cr136, $f26_c166, $f26_c167)
+$f26_c169 = ConstI64 i64x1 const_i64=1
+$f26_cmp170 = CmpEq maskx1 $f26_cr168 $f26_c169
+If $f26_cmp170
+  $f26_c171 = ConstI64 i64x1 const_i64=966
+  $f26_c172 = ConstI64 i64x1 const_i64=6
+  $f26_c173 = ConstI64 i64x1 const_i64=0
+  $f26_cr174 = Call 18($f26_c171, $f26_c172, $f26_c173)
+  $f26_c175 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=1 b=$f26_c175
+  Block
+    Loop proof=0
+      $f26_lg176 = LocalGet i64x1 a=1 b=0
+      $f26_lg177 = LocalGet i64x1 a=2 b=0
+      $f26_cmp178 = CmpLt maskx1 $f26_lg176 $f26_lg177
+      $f26_mn179 = MaskNot maskx1 $f26_cmp178
+      BrIf $f26_mn179 1
+      $f26_lg180 = LocalGet i64x1 a=1 b=0
+      $f26_add181 = Add i64x1 $f26_cr174 $f26_lg180
+      $f26_c182 = ConstI64 i64x1 const_i64=1078272
+      $f26_lg183 = LocalGet i64x1 a=1 b=0
+      $f26_add184 = Add i64x1 $f26_c182 $f26_lg183
+      $f26_b185 = RegionLoad u8x1 32 $f26_add184
+      $f26_ci186 = Cast i64x1 $f26_b185
+      $f26_cu187 = Cast u8x1 $f26_ci186
+      _ = RegionStore u8x1 33 $f26_add181 $f26_cu187
+      $f26_lg188 = LocalGet i64x1 a=1 b=0
+      $f26_c189 = ConstI64 i64x1 const_i64=1
+      $f26_add190 = Add i64x1 $f26_lg188 $f26_c189
+      _ = LocalSet i64x1 a=1 b=$f26_add190
+      Br 0
+    End
+  End
+  $f26_lg191 = LocalGet i64x1 a=2 b=0
+  $f26_add192 = Add i64x1 $f26_cr174 $f26_lg191
+  $f26_c193 = ConstI64 i64x1 const_i64=976
+  $f26_c194 = ConstI64 i64x1 const_i64=14
+  $f26_cr195 = Call 18($f26_c193, $f26_c194, $f26_add192)
+  $f26_c196 = ConstI64 i64x1 const_i64=0
+  $f26_cr197 = Call 17($f26_c196, $f26_cr195)
+  $f26_c198 = ConstI64 i64x1 const_i64=0
+  Return $f26_c198
+End
+$f26_c199 = ConstI64 i64x1 const_i64=1077248
+$f26_c200 = ConstI64 i64x1 const_i64=574
+$f26_c201 = ConstI64 i64x1 const_i64=12
+$f26_cr202 = Call 20($f26_c199, $f26_cr136, $f26_c200, $f26_c201)
+$f26_c203 = ConstI64 i64x1 const_i64=1
+$f26_cmp204 = CmpEq maskx1 $f26_cr202 $f26_c203
+$f26_c205 = ConstI64 i64x1 const_i64=1077248
+$f26_c206 = ConstI64 i64x1 const_i64=586
+$f26_c207 = ConstI64 i64x1 const_i64=11
+$f26_cr208 = Call 20($f26_c205, $f26_cr136, $f26_c206, $f26_c207)
+$f26_c209 = ConstI64 i64x1 const_i64=1
+$f26_cmp210 = CmpEq maskx1 $f26_cr208 $f26_c209
+$f26_c211 = ConstI64 i64x1 const_i64=1077248
+$f26_c212 = ConstI64 i64x1 const_i64=597
+$f26_c213 = ConstI64 i64x1 const_i64=11
+$f26_cr214 = Call 20($f26_c211, $f26_cr136, $f26_c212, $f26_c213)
+$f26_c215 = ConstI64 i64x1 const_i64=1
+$f26_cmp216 = CmpEq maskx1 $f26_cr214 $f26_c215
+$f26_mo217 = MaskOr maskx1 $f26_cmp210 $f26_cmp216
+$f26_mo218 = MaskOr maskx1 $f26_cmp204 $f26_mo217
+If $f26_mo218
+  $f26_c219 = ConstI64 i64x1 const_i64=966
+  $f26_c220 = ConstI64 i64x1 const_i64=6
+  $f26_c221 = ConstI64 i64x1 const_i64=0
+  $f26_cr222 = Call 18($f26_c219, $f26_c220, $f26_c221)
+  $f26_c223 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=1 b=$f26_c223
+  Block
+    Loop proof=0
+      $f26_lg224 = LocalGet i64x1 a=1 b=0
+      $f26_lg225 = LocalGet i64x1 a=2 b=0
+      $f26_cmp226 = CmpLt maskx1 $f26_lg224 $f26_lg225
+      $f26_mn227 = MaskNot maskx1 $f26_cmp226
+      BrIf $f26_mn227 1
+      $f26_lg228 = LocalGet i64x1 a=1 b=0
+      $f26_add229 = Add i64x1 $f26_cr222 $f26_lg228
+      $f26_c230 = ConstI64 i64x1 const_i64=1078272
+      $f26_lg231 = LocalGet i64x1 a=1 b=0
+      $f26_add232 = Add i64x1 $f26_c230 $f26_lg231
+      $f26_b233 = RegionLoad u8x1 32 $f26_add232
+      $f26_ci234 = Cast i64x1 $f26_b233
+      $f26_cu235 = Cast u8x1 $f26_ci234
+      _ = RegionStore u8x1 33 $f26_add229 $f26_cu235
+      $f26_lg236 = LocalGet i64x1 a=1 b=0
+      $f26_c237 = ConstI64 i64x1 const_i64=1
+      $f26_add238 = Add i64x1 $f26_lg236 $f26_c237
+      _ = LocalSet i64x1 a=1 b=$f26_add238
+      Br 0
+    End
+  End
+  $f26_lg239 = LocalGet i64x1 a=2 b=0
+  $f26_add240 = Add i64x1 $f26_cr222 $f26_lg239
+  $f26_c241 = ConstI64 i64x1 const_i64=990
+  $f26_c242 = ConstI64 i64x1 const_i64=75
+  $f26_cr243 = Call 18($f26_c241, $f26_c242, $f26_add240)
+  $f26_c244 = ConstI64 i64x1 const_i64=0
+  $f26_cr245 = Call 17($f26_c244, $f26_cr243)
+  $f26_c246 = ConstI64 i64x1 const_i64=0
+  Return $f26_c246
+End
+$f26_c247 = ConstI64 i64x1 const_i64=0
+$f26_c248 = ConstI64 i64x1 const_i64=566
+$f26_c249 = ConstI64 i64x1 const_i64=4
+$f26_cr250 = Call 23($f26_c247, $f26_c248, $f26_c249)
+$f26_c251 = ConstI64 i64x1 const_i64=0
+$f26_cmp252 = CmpLt maskx1 $f26_cr250 $f26_c251
+If $f26_cmp252
+  $f26_c253 = ConstI64 i64x1 const_i64=-1
+  _ = LocalSet i64x1 a=3 b=$f26_c253
+  $f26_c254 = ConstI64 i64x1 const_i64=2
+  _ = LocalSet i64x1 a=4 b=$f26_c254
+Else
+  $f26_cr255 = Call 1($f26_cr250)
+  $f26_c256 = ConstI64 i64x1 const_i64=7
+  $f26_cmp257 = CmpEq maskx1 $f26_cr255 $f26_c256
+  $f26_mn258 = MaskNot maskx1 $f26_cmp257
+  If $f26_mn258
+    $f26_lg259 = LocalGet i64x1 a=2 b=0
+    $f26_c260 = ConstI64 i64x1 const_i64=-100
+    $f26_c261 = ConstI64 i64x1 const_i64=1151
+    $f26_c262 = ConstI64 i64x1 const_i64=26
+    $f26_cr263 = Call 24($f26_lg259, $f26_c260, $f26_c261, $f26_c262)
+    $f26_c264 = ConstI64 i64x1 const_i64=0
+    Return $f26_c264
+  End
+  $f26_cr265 = Call 2($f26_cr250)
+  _ = LocalSet i64x1 a=3 b=$f26_cr265
+  $f26_cr266 = Call 3($f26_cr250)
+  _ = LocalSet i64x1 a=4 b=$f26_cr266
+End
+$f26_c267 = ConstI64 i64x1 const_i64=1077248
+$f26_c268 = ConstI64 i64x1 const_i64=608
+$f26_c269 = ConstI64 i64x1 const_i64=22
+$f26_cr270 = Call 20($f26_c267, $f26_cr136, $f26_c268, $f26_c269)
+$f26_c271 = ConstI64 i64x1 const_i64=1
+$f26_cmp272 = CmpEq maskx1 $f26_cr270 $f26_c271
+If $f26_cmp272
+  $f26_lg273 = LocalGet i64x1 a=3 b=0
+  $f26_c274 = ConstI64 i64x1 const_i64=0
+  $f26_cmp275 = CmpLt maskx1 $f26_lg273 $f26_c274
+  If $f26_cmp275
+    $f26_c276 = ConstI64 i64x1 const_i64=0
+    $f26_c277 = ConstI64 i64x1 const_i64=123
+    $f26_cu278 = Cast u8x1 $f26_c277
+    _ = RegionStore u8x1 24 $f26_c276 $f26_cu278
+    $f26_c279 = ConstI64 i64x1 const_i64=1
+    $f26_c280 = ConstI64 i64x1 const_i64=125
+    $f26_cu281 = Cast u8x1 $f26_c280
+    _ = RegionStore u8x1 24 $f26_c279 $f26_cu281
+  Else
+    $f26_c282 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c282
+    Block
+      Loop proof=0
+        $f26_lg283 = LocalGet i64x1 a=1 b=0
+        $f26_lg284 = LocalGet i64x1 a=4 b=0
+        $f26_cmp285 = CmpLt maskx1 $f26_lg283 $f26_lg284
+        $f26_mn286 = MaskNot maskx1 $f26_cmp285
+        BrIf $f26_mn286 1
+        $f26_lg287 = LocalGet i64x1 a=3 b=0
+        $f26_lg288 = LocalGet i64x1 a=1 b=0
+        $f26_add289 = Add i64x1 $f26_lg287 $f26_lg288
+        $f26_b290 = RegionLoad u8x1 2 $f26_add289
+        $f26_ci291 = Cast i64x1 $f26_b290
+        $f26_lg292 = LocalGet i64x1 a=1 b=0
+        $f26_cu293 = Cast u8x1 $f26_ci291
+        _ = RegionStore u8x1 24 $f26_lg292 $f26_cu293
+        $f26_lg294 = LocalGet i64x1 a=1 b=0
+        $f26_c295 = ConstI64 i64x1 const_i64=1
+        $f26_add296 = Add i64x1 $f26_lg294 $f26_c295
+        _ = LocalSet i64x1 a=1 b=$f26_add296
+        Br 0
+      End
+    End
+  End
+  $f26_lg297 = LocalGet i64x1 a=4 b=0
+  $f26_cr298 = Call 8($f26_lg297)
+  $f26_c299 = ConstI64 i64x1 const_i64=1
+  $f26_w300 = RegionLoad i64x1 27 $f26_c299
+  $f26_lg301 = LocalGet i64x1 a=2 b=0
+  $f26_c302 = ConstI64 i64x1 const_i64=0
+  $f26_cr303 = Call 25($f26_lg301, $f26_c302, $f26_cr298, $f26_w300)
+  $f26_c304 = ConstI64 i64x1 const_i64=0
+  Return $f26_c304
+End
+$f26_c305 = ConstI64 i64x1 const_i64=1077248
+$f26_c306 = ConstI64 i64x1 const_i64=630
+$f26_c307 = ConstI64 i64x1 const_i64=20
+$f26_cr308 = Call 20($f26_c305, $f26_cr136, $f26_c306, $f26_c307)
+$f26_c309 = ConstI64 i64x1 const_i64=1
+$f26_cmp310 = CmpEq maskx1 $f26_cr308 $f26_c309
+If $f26_cmp310
+  $f26_lg311 = LocalGet i64x1 a=3 b=0
+  $f26_c312 = ConstI64 i64x1 const_i64=0
+  $f26_cmp313 = CmpLt maskx1 $f26_lg311 $f26_c312
+  If $f26_cmp313
+    $f26_c314 = ConstI64 i64x1 const_i64=0
+    $f26_c315 = ConstI64 i64x1 const_i64=123
+    $f26_cu316 = Cast u8x1 $f26_c315
+    _ = RegionStore u8x1 24 $f26_c314 $f26_cu316
+    $f26_c317 = ConstI64 i64x1 const_i64=1
+    $f26_c318 = ConstI64 i64x1 const_i64=125
+    $f26_cu319 = Cast u8x1 $f26_c318
+    _ = RegionStore u8x1 24 $f26_c317 $f26_cu319
+  Else
+    $f26_c320 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c320
+    Block
+      Loop proof=0
+        $f26_lg321 = LocalGet i64x1 a=1 b=0
+        $f26_lg322 = LocalGet i64x1 a=4 b=0
+        $f26_cmp323 = CmpLt maskx1 $f26_lg321 $f26_lg322
+        $f26_mn324 = MaskNot maskx1 $f26_cmp323
+        BrIf $f26_mn324 1
+        $f26_lg325 = LocalGet i64x1 a=3 b=0
+        $f26_lg326 = LocalGet i64x1 a=1 b=0
+        $f26_add327 = Add i64x1 $f26_lg325 $f26_lg326
+        $f26_b328 = RegionLoad u8x1 2 $f26_add327
+        $f26_ci329 = Cast i64x1 $f26_b328
+        $f26_lg330 = LocalGet i64x1 a=1 b=0
+        $f26_cu331 = Cast u8x1 $f26_ci329
+        _ = RegionStore u8x1 24 $f26_lg330 $f26_cu331
+        $f26_lg332 = LocalGet i64x1 a=1 b=0
+        $f26_c333 = ConstI64 i64x1 const_i64=1
+        $f26_add334 = Add i64x1 $f26_lg332 $f26_c333
+        _ = LocalSet i64x1 a=1 b=$f26_add334
+        Br 0
+      End
+    End
+  End
+  $f26_lg335 = LocalGet i64x1 a=4 b=0
+  $f26_cr336 = Call 9($f26_lg335)
+  $f26_c337 = ConstI64 i64x1 const_i64=1
+  $f26_w338 = RegionLoad i64x1 27 $f26_c337
+  $f26_lg339 = LocalGet i64x1 a=2 b=0
+  $f26_c340 = ConstI64 i64x1 const_i64=0
+  $f26_cr341 = Call 25($f26_lg339, $f26_c340, $f26_cr336, $f26_w338)
+  $f26_c342 = ConstI64 i64x1 const_i64=0
+  Return $f26_c342
+End
+$f26_c343 = ConstI64 i64x1 const_i64=1077248
+$f26_c344 = ConstI64 i64x1 const_i64=650
+$f26_c345 = ConstI64 i64x1 const_i64=19
+$f26_cr346 = Call 20($f26_c343, $f26_cr136, $f26_c344, $f26_c345)
+$f26_c347 = ConstI64 i64x1 const_i64=1
+$f26_cmp348 = CmpEq maskx1 $f26_cr346 $f26_c347
+If $f26_cmp348
+  $f26_lg349 = LocalGet i64x1 a=3 b=0
+  $f26_c350 = ConstI64 i64x1 const_i64=0
+  $f26_cmp351 = CmpLt maskx1 $f26_lg349 $f26_c350
+  If $f26_cmp351
+    $f26_c352 = ConstI64 i64x1 const_i64=0
+    $f26_c353 = ConstI64 i64x1 const_i64=123
+    $f26_cu354 = Cast u8x1 $f26_c353
+    _ = RegionStore u8x1 24 $f26_c352 $f26_cu354
+    $f26_c355 = ConstI64 i64x1 const_i64=1
+    $f26_c356 = ConstI64 i64x1 const_i64=125
+    $f26_cu357 = Cast u8x1 $f26_c356
+    _ = RegionStore u8x1 24 $f26_c355 $f26_cu357
+  Else
+    $f26_c358 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c358
+    Block
+      Loop proof=0
+        $f26_lg359 = LocalGet i64x1 a=1 b=0
+        $f26_lg360 = LocalGet i64x1 a=4 b=0
+        $f26_cmp361 = CmpLt maskx1 $f26_lg359 $f26_lg360
+        $f26_mn362 = MaskNot maskx1 $f26_cmp361
+        BrIf $f26_mn362 1
+        $f26_lg363 = LocalGet i64x1 a=3 b=0
+        $f26_lg364 = LocalGet i64x1 a=1 b=0
+        $f26_add365 = Add i64x1 $f26_lg363 $f26_lg364
+        $f26_b366 = RegionLoad u8x1 2 $f26_add365
+        $f26_ci367 = Cast i64x1 $f26_b366
+        $f26_lg368 = LocalGet i64x1 a=1 b=0
+        $f26_cu369 = Cast u8x1 $f26_ci367
+        _ = RegionStore u8x1 24 $f26_lg368 $f26_cu369
+        $f26_lg370 = LocalGet i64x1 a=1 b=0
+        $f26_c371 = ConstI64 i64x1 const_i64=1
+        $f26_add372 = Add i64x1 $f26_lg370 $f26_c371
+        _ = LocalSet i64x1 a=1 b=$f26_add372
+        Br 0
+      End
+    End
+  End
+  $f26_lg373 = LocalGet i64x1 a=4 b=0
+  $f26_cr374 = Call 10($f26_lg373)
+  $f26_c375 = ConstI64 i64x1 const_i64=1
+  $f26_w376 = RegionLoad i64x1 27 $f26_c375
+  $f26_lg377 = LocalGet i64x1 a=2 b=0
+  $f26_c378 = ConstI64 i64x1 const_i64=0
+  $f26_cr379 = Call 25($f26_lg377, $f26_c378, $f26_cr374, $f26_w376)
+  $f26_c380 = ConstI64 i64x1 const_i64=0
+  Return $f26_c380
+End
+$f26_c381 = ConstI64 i64x1 const_i64=1077248
+$f26_c382 = ConstI64 i64x1 const_i64=669
+$f26_c383 = ConstI64 i64x1 const_i64=24
+$f26_cr384 = Call 20($f26_c381, $f26_cr136, $f26_c382, $f26_c383)
+$f26_c385 = ConstI64 i64x1 const_i64=1
+$f26_cmp386 = CmpEq maskx1 $f26_cr384 $f26_c385
+If $f26_cmp386
+  $f26_lg387 = LocalGet i64x1 a=3 b=0
+  $f26_c388 = ConstI64 i64x1 const_i64=0
+  $f26_cmp389 = CmpLt maskx1 $f26_lg387 $f26_c388
+  If $f26_cmp389
+    $f26_c390 = ConstI64 i64x1 const_i64=0
+    $f26_c391 = ConstI64 i64x1 const_i64=123
+    $f26_cu392 = Cast u8x1 $f26_c391
+    _ = RegionStore u8x1 28 $f26_c390 $f26_cu392
+    $f26_c393 = ConstI64 i64x1 const_i64=1
+    $f26_c394 = ConstI64 i64x1 const_i64=125
+    $f26_cu395 = Cast u8x1 $f26_c394
+    _ = RegionStore u8x1 28 $f26_c393 $f26_cu395
+  Else
+    $f26_c396 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c396
+    Block
+      Loop proof=0
+        $f26_lg397 = LocalGet i64x1 a=1 b=0
+        $f26_lg398 = LocalGet i64x1 a=4 b=0
+        $f26_cmp399 = CmpLt maskx1 $f26_lg397 $f26_lg398
+        $f26_mn400 = MaskNot maskx1 $f26_cmp399
+        BrIf $f26_mn400 1
+        $f26_lg401 = LocalGet i64x1 a=3 b=0
+        $f26_lg402 = LocalGet i64x1 a=1 b=0
+        $f26_add403 = Add i64x1 $f26_lg401 $f26_lg402
+        $f26_b404 = RegionLoad u8x1 2 $f26_add403
+        $f26_ci405 = Cast i64x1 $f26_b404
+        $f26_lg406 = LocalGet i64x1 a=1 b=0
+        $f26_cu407 = Cast u8x1 $f26_ci405
+        _ = RegionStore u8x1 28 $f26_lg406 $f26_cu407
+        $f26_lg408 = LocalGet i64x1 a=1 b=0
+        $f26_c409 = ConstI64 i64x1 const_i64=1
+        $f26_add410 = Add i64x1 $f26_lg408 $f26_c409
+        _ = LocalSet i64x1 a=1 b=$f26_add410
+        Br 0
+      End
+    End
+  End
+  $f26_c411 = ConstI64 i64x1 const_i64=1
+  $f26_lg412 = LocalGet i64x1 a=4 b=0
+  $f26_cr413 = Call 16($f26_c411, $f26_lg412)
+  $f26_c414 = ConstI64 i64x1 const_i64=1
+  $f26_w415 = RegionLoad i64x1 31 $f26_c414
+  $f26_lg416 = LocalGet i64x1 a=2 b=0
+  $f26_c417 = ConstI64 i64x1 const_i64=1
+  $f26_cr418 = Call 25($f26_lg416, $f26_c417, $f26_cr413, $f26_w415)
+  $f26_c419 = ConstI64 i64x1 const_i64=0
+  Return $f26_c419
+End
+$f26_c420 = ConstI64 i64x1 const_i64=1077248
+$f26_c421 = ConstI64 i64x1 const_i64=693
+$f26_c422 = ConstI64 i64x1 const_i64=20
+$f26_cr423 = Call 20($f26_c420, $f26_cr136, $f26_c421, $f26_c422)
+$f26_c424 = ConstI64 i64x1 const_i64=1
+$f26_cmp425 = CmpEq maskx1 $f26_cr423 $f26_c424
+If $f26_cmp425
+  $f26_lg426 = LocalGet i64x1 a=3 b=0
+  $f26_c427 = ConstI64 i64x1 const_i64=0
+  $f26_cmp428 = CmpLt maskx1 $f26_lg426 $f26_c427
+  If $f26_cmp428
+    $f26_c429 = ConstI64 i64x1 const_i64=0
+    $f26_c430 = ConstI64 i64x1 const_i64=123
+    $f26_cu431 = Cast u8x1 $f26_c430
+    _ = RegionStore u8x1 28 $f26_c429 $f26_cu431
+    $f26_c432 = ConstI64 i64x1 const_i64=1
+    $f26_c433 = ConstI64 i64x1 const_i64=125
+    $f26_cu434 = Cast u8x1 $f26_c433
+    _ = RegionStore u8x1 28 $f26_c432 $f26_cu434
+  Else
+    $f26_c435 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c435
+    Block
+      Loop proof=0
+        $f26_lg436 = LocalGet i64x1 a=1 b=0
+        $f26_lg437 = LocalGet i64x1 a=4 b=0
+        $f26_cmp438 = CmpLt maskx1 $f26_lg436 $f26_lg437
+        $f26_mn439 = MaskNot maskx1 $f26_cmp438
+        BrIf $f26_mn439 1
+        $f26_lg440 = LocalGet i64x1 a=3 b=0
+        $f26_lg441 = LocalGet i64x1 a=1 b=0
+        $f26_add442 = Add i64x1 $f26_lg440 $f26_lg441
+        $f26_b443 = RegionLoad u8x1 2 $f26_add442
+        $f26_ci444 = Cast i64x1 $f26_b443
+        $f26_lg445 = LocalGet i64x1 a=1 b=0
+        $f26_cu446 = Cast u8x1 $f26_ci444
+        _ = RegionStore u8x1 28 $f26_lg445 $f26_cu446
+        $f26_lg447 = LocalGet i64x1 a=1 b=0
+        $f26_c448 = ConstI64 i64x1 const_i64=1
+        $f26_add449 = Add i64x1 $f26_lg447 $f26_c448
+        _ = LocalSet i64x1 a=1 b=$f26_add449
+        Br 0
+      End
+    End
+  End
+  $f26_c450 = ConstI64 i64x1 const_i64=2
+  $f26_lg451 = LocalGet i64x1 a=4 b=0
+  $f26_cr452 = Call 16($f26_c450, $f26_lg451)
+  $f26_c453 = ConstI64 i64x1 const_i64=1
+  $f26_w454 = RegionLoad i64x1 31 $f26_c453
+  $f26_lg455 = LocalGet i64x1 a=2 b=0
+  $f26_c456 = ConstI64 i64x1 const_i64=1
+  $f26_cr457 = Call 25($f26_lg455, $f26_c456, $f26_cr452, $f26_w454)
+  $f26_c458 = ConstI64 i64x1 const_i64=0
+  Return $f26_c458
+End
+$f26_c459 = ConstI64 i64x1 const_i64=1077248
+$f26_c460 = ConstI64 i64x1 const_i64=713
+$f26_c461 = ConstI64 i64x1 const_i64=19
+$f26_cr462 = Call 20($f26_c459, $f26_cr136, $f26_c460, $f26_c461)
+$f26_c463 = ConstI64 i64x1 const_i64=1
+$f26_cmp464 = CmpEq maskx1 $f26_cr462 $f26_c463
+If $f26_cmp464
+  $f26_lg465 = LocalGet i64x1 a=3 b=0
+  $f26_c466 = ConstI64 i64x1 const_i64=0
+  $f26_cmp467 = CmpLt maskx1 $f26_lg465 $f26_c466
+  If $f26_cmp467
+    $f26_c468 = ConstI64 i64x1 const_i64=0
+    $f26_c469 = ConstI64 i64x1 const_i64=123
+    $f26_cu470 = Cast u8x1 $f26_c469
+    _ = RegionStore u8x1 28 $f26_c468 $f26_cu470
+    $f26_c471 = ConstI64 i64x1 const_i64=1
+    $f26_c472 = ConstI64 i64x1 const_i64=125
+    $f26_cu473 = Cast u8x1 $f26_c472
+    _ = RegionStore u8x1 28 $f26_c471 $f26_cu473
+  Else
+    $f26_c474 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c474
+    Block
+      Loop proof=0
+        $f26_lg475 = LocalGet i64x1 a=1 b=0
+        $f26_lg476 = LocalGet i64x1 a=4 b=0
+        $f26_cmp477 = CmpLt maskx1 $f26_lg475 $f26_lg476
+        $f26_mn478 = MaskNot maskx1 $f26_cmp477
+        BrIf $f26_mn478 1
+        $f26_lg479 = LocalGet i64x1 a=3 b=0
+        $f26_lg480 = LocalGet i64x1 a=1 b=0
+        $f26_add481 = Add i64x1 $f26_lg479 $f26_lg480
+        $f26_b482 = RegionLoad u8x1 2 $f26_add481
+        $f26_ci483 = Cast i64x1 $f26_b482
+        $f26_lg484 = LocalGet i64x1 a=1 b=0
+        $f26_cu485 = Cast u8x1 $f26_ci483
+        _ = RegionStore u8x1 28 $f26_lg484 $f26_cu485
+        $f26_lg486 = LocalGet i64x1 a=1 b=0
+        $f26_c487 = ConstI64 i64x1 const_i64=1
+        $f26_add488 = Add i64x1 $f26_lg486 $f26_c487
+        _ = LocalSet i64x1 a=1 b=$f26_add488
+        Br 0
+      End
+    End
+  End
+  $f26_c489 = ConstI64 i64x1 const_i64=3
+  $f26_lg490 = LocalGet i64x1 a=4 b=0
+  $f26_cr491 = Call 16($f26_c489, $f26_lg490)
+  $f26_c492 = ConstI64 i64x1 const_i64=1
+  $f26_w493 = RegionLoad i64x1 31 $f26_c492
+  $f26_lg494 = LocalGet i64x1 a=2 b=0
+  $f26_c495 = ConstI64 i64x1 const_i64=1
+  $f26_cr496 = Call 25($f26_lg494, $f26_c495, $f26_cr491, $f26_w493)
+  $f26_c497 = ConstI64 i64x1 const_i64=0
+  Return $f26_c497
+End
+$f26_c498 = ConstI64 i64x1 const_i64=1077248
+$f26_c499 = ConstI64 i64x1 const_i64=732
+$f26_c500 = ConstI64 i64x1 const_i64=20
+$f26_cr501 = Call 20($f26_c498, $f26_cr136, $f26_c499, $f26_c500)
+$f26_c502 = ConstI64 i64x1 const_i64=1
+$f26_cmp503 = CmpEq maskx1 $f26_cr501 $f26_c502
+If $f26_cmp503
+  $f26_lg504 = LocalGet i64x1 a=3 b=0
+  $f26_c505 = ConstI64 i64x1 const_i64=0
+  $f26_cmp506 = CmpLt maskx1 $f26_lg504 $f26_c505
+  If $f26_cmp506
+    $f26_c507 = ConstI64 i64x1 const_i64=0
+    $f26_c508 = ConstI64 i64x1 const_i64=123
+    $f26_cu509 = Cast u8x1 $f26_c508
+    _ = RegionStore u8x1 28 $f26_c507 $f26_cu509
+    $f26_c510 = ConstI64 i64x1 const_i64=1
+    $f26_c511 = ConstI64 i64x1 const_i64=125
+    $f26_cu512 = Cast u8x1 $f26_c511
+    _ = RegionStore u8x1 28 $f26_c510 $f26_cu512
+  Else
+    $f26_c513 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c513
+    Block
+      Loop proof=0
+        $f26_lg514 = LocalGet i64x1 a=1 b=0
+        $f26_lg515 = LocalGet i64x1 a=4 b=0
+        $f26_cmp516 = CmpLt maskx1 $f26_lg514 $f26_lg515
+        $f26_mn517 = MaskNot maskx1 $f26_cmp516
+        BrIf $f26_mn517 1
+        $f26_lg518 = LocalGet i64x1 a=3 b=0
+        $f26_lg519 = LocalGet i64x1 a=1 b=0
+        $f26_add520 = Add i64x1 $f26_lg518 $f26_lg519
+        $f26_b521 = RegionLoad u8x1 2 $f26_add520
+        $f26_ci522 = Cast i64x1 $f26_b521
+        $f26_lg523 = LocalGet i64x1 a=1 b=0
+        $f26_cu524 = Cast u8x1 $f26_ci522
+        _ = RegionStore u8x1 28 $f26_lg523 $f26_cu524
+        $f26_lg525 = LocalGet i64x1 a=1 b=0
+        $f26_c526 = ConstI64 i64x1 const_i64=1
+        $f26_add527 = Add i64x1 $f26_lg525 $f26_c526
+        _ = LocalSet i64x1 a=1 b=$f26_add527
+        Br 0
+      End
+    End
+  End
+  $f26_c528 = ConstI64 i64x1 const_i64=4
+  $f26_lg529 = LocalGet i64x1 a=4 b=0
+  $f26_cr530 = Call 16($f26_c528, $f26_lg529)
+  $f26_c531 = ConstI64 i64x1 const_i64=1
+  $f26_w532 = RegionLoad i64x1 31 $f26_c531
+  $f26_lg533 = LocalGet i64x1 a=2 b=0
+  $f26_c534 = ConstI64 i64x1 const_i64=1
+  $f26_cr535 = Call 25($f26_lg533, $f26_c534, $f26_cr530, $f26_w532)
+  $f26_c536 = ConstI64 i64x1 const_i64=0
+  Return $f26_c536
+End
+$f26_c537 = ConstI64 i64x1 const_i64=1077248
+$f26_c538 = ConstI64 i64x1 const_i64=752
+$f26_c539 = ConstI64 i64x1 const_i64=20
+$f26_cr540 = Call 20($f26_c537, $f26_cr136, $f26_c538, $f26_c539)
+$f26_c541 = ConstI64 i64x1 const_i64=1
+$f26_cmp542 = CmpEq maskx1 $f26_cr540 $f26_c541
+If $f26_cmp542
+  $f26_lg543 = LocalGet i64x1 a=3 b=0
+  $f26_c544 = ConstI64 i64x1 const_i64=0
+  $f26_cmp545 = CmpLt maskx1 $f26_lg543 $f26_c544
+  If $f26_cmp545
+    $f26_c546 = ConstI64 i64x1 const_i64=0
+    $f26_c547 = ConstI64 i64x1 const_i64=123
+    $f26_cu548 = Cast u8x1 $f26_c547
+    _ = RegionStore u8x1 28 $f26_c546 $f26_cu548
+    $f26_c549 = ConstI64 i64x1 const_i64=1
+    $f26_c550 = ConstI64 i64x1 const_i64=125
+    $f26_cu551 = Cast u8x1 $f26_c550
+    _ = RegionStore u8x1 28 $f26_c549 $f26_cu551
+  Else
+    $f26_c552 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c552
+    Block
+      Loop proof=0
+        $f26_lg553 = LocalGet i64x1 a=1 b=0
+        $f26_lg554 = LocalGet i64x1 a=4 b=0
+        $f26_cmp555 = CmpLt maskx1 $f26_lg553 $f26_lg554
+        $f26_mn556 = MaskNot maskx1 $f26_cmp555
+        BrIf $f26_mn556 1
+        $f26_lg557 = LocalGet i64x1 a=3 b=0
+        $f26_lg558 = LocalGet i64x1 a=1 b=0
+        $f26_add559 = Add i64x1 $f26_lg557 $f26_lg558
+        $f26_b560 = RegionLoad u8x1 2 $f26_add559
+        $f26_ci561 = Cast i64x1 $f26_b560
+        $f26_lg562 = LocalGet i64x1 a=1 b=0
+        $f26_cu563 = Cast u8x1 $f26_ci561
+        _ = RegionStore u8x1 28 $f26_lg562 $f26_cu563
+        $f26_lg564 = LocalGet i64x1 a=1 b=0
+        $f26_c565 = ConstI64 i64x1 const_i64=1
+        $f26_add566 = Add i64x1 $f26_lg564 $f26_c565
+        _ = LocalSet i64x1 a=1 b=$f26_add566
+        Br 0
+      End
+    End
+  End
+  $f26_c567 = ConstI64 i64x1 const_i64=5
+  $f26_lg568 = LocalGet i64x1 a=4 b=0
+  $f26_cr569 = Call 16($f26_c567, $f26_lg568)
+  $f26_c570 = ConstI64 i64x1 const_i64=1
+  $f26_w571 = RegionLoad i64x1 31 $f26_c570
+  $f26_lg572 = LocalGet i64x1 a=2 b=0
+  $f26_c573 = ConstI64 i64x1 const_i64=1
+  $f26_cr574 = Call 25($f26_lg572, $f26_c573, $f26_cr569, $f26_w571)
+  $f26_c575 = ConstI64 i64x1 const_i64=0
+  Return $f26_c575
+End
+$f26_c576 = ConstI64 i64x1 const_i64=1077248
+$f26_c577 = ConstI64 i64x1 const_i64=772
+$f26_c578 = ConstI64 i64x1 const_i64=22
+$f26_cr579 = Call 20($f26_c576, $f26_cr136, $f26_c577, $f26_c578)
+$f26_c580 = ConstI64 i64x1 const_i64=1
+$f26_cmp581 = CmpEq maskx1 $f26_cr579 $f26_c580
+If $f26_cmp581
+  $f26_lg582 = LocalGet i64x1 a=3 b=0
+  $f26_c583 = ConstI64 i64x1 const_i64=0
+  $f26_cmp584 = CmpLt maskx1 $f26_lg582 $f26_c583
+  If $f26_cmp584
+    $f26_c585 = ConstI64 i64x1 const_i64=0
+    $f26_c586 = ConstI64 i64x1 const_i64=123
+    $f26_cu587 = Cast u8x1 $f26_c586
+    _ = RegionStore u8x1 28 $f26_c585 $f26_cu587
+    $f26_c588 = ConstI64 i64x1 const_i64=1
+    $f26_c589 = ConstI64 i64x1 const_i64=125
+    $f26_cu590 = Cast u8x1 $f26_c589
+    _ = RegionStore u8x1 28 $f26_c588 $f26_cu590
+  Else
+    $f26_c591 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c591
+    Block
+      Loop proof=0
+        $f26_lg592 = LocalGet i64x1 a=1 b=0
+        $f26_lg593 = LocalGet i64x1 a=4 b=0
+        $f26_cmp594 = CmpLt maskx1 $f26_lg592 $f26_lg593
+        $f26_mn595 = MaskNot maskx1 $f26_cmp594
+        BrIf $f26_mn595 1
+        $f26_lg596 = LocalGet i64x1 a=3 b=0
+        $f26_lg597 = LocalGet i64x1 a=1 b=0
+        $f26_add598 = Add i64x1 $f26_lg596 $f26_lg597
+        $f26_b599 = RegionLoad u8x1 2 $f26_add598
+        $f26_ci600 = Cast i64x1 $f26_b599
+        $f26_lg601 = LocalGet i64x1 a=1 b=0
+        $f26_cu602 = Cast u8x1 $f26_ci600
+        _ = RegionStore u8x1 28 $f26_lg601 $f26_cu602
+        $f26_lg603 = LocalGet i64x1 a=1 b=0
+        $f26_c604 = ConstI64 i64x1 const_i64=1
+        $f26_add605 = Add i64x1 $f26_lg603 $f26_c604
+        _ = LocalSet i64x1 a=1 b=$f26_add605
+        Br 0
+      End
+    End
+  End
+  $f26_c606 = ConstI64 i64x1 const_i64=6
+  $f26_lg607 = LocalGet i64x1 a=4 b=0
+  $f26_cr608 = Call 16($f26_c606, $f26_lg607)
+  $f26_c609 = ConstI64 i64x1 const_i64=1
+  $f26_w610 = RegionLoad i64x1 31 $f26_c609
+  $f26_lg611 = LocalGet i64x1 a=2 b=0
+  $f26_c612 = ConstI64 i64x1 const_i64=1
+  $f26_cr613 = Call 25($f26_lg611, $f26_c612, $f26_cr608, $f26_w610)
+  $f26_c614 = ConstI64 i64x1 const_i64=0
+  Return $f26_c614
+End
+$f26_c615 = ConstI64 i64x1 const_i64=1077248
+$f26_c616 = ConstI64 i64x1 const_i64=794
+$f26_c617 = ConstI64 i64x1 const_i64=29
+$f26_cr618 = Call 20($f26_c615, $f26_cr136, $f26_c616, $f26_c617)
+$f26_c619 = ConstI64 i64x1 const_i64=1
+$f26_cmp620 = CmpEq maskx1 $f26_cr618 $f26_c619
+If $f26_cmp620
+  $f26_lg621 = LocalGet i64x1 a=3 b=0
+  $f26_c622 = ConstI64 i64x1 const_i64=0
+  $f26_cmp623 = CmpLt maskx1 $f26_lg621 $f26_c622
+  If $f26_cmp623
+    $f26_c624 = ConstI64 i64x1 const_i64=0
+    $f26_c625 = ConstI64 i64x1 const_i64=123
+    $f26_cu626 = Cast u8x1 $f26_c625
+    _ = RegionStore u8x1 28 $f26_c624 $f26_cu626
+    $f26_c627 = ConstI64 i64x1 const_i64=1
+    $f26_c628 = ConstI64 i64x1 const_i64=125
+    $f26_cu629 = Cast u8x1 $f26_c628
+    _ = RegionStore u8x1 28 $f26_c627 $f26_cu629
+  Else
+    $f26_c630 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c630
+    Block
+      Loop proof=0
+        $f26_lg631 = LocalGet i64x1 a=1 b=0
+        $f26_lg632 = LocalGet i64x1 a=4 b=0
+        $f26_cmp633 = CmpLt maskx1 $f26_lg631 $f26_lg632
+        $f26_mn634 = MaskNot maskx1 $f26_cmp633
+        BrIf $f26_mn634 1
+        $f26_lg635 = LocalGet i64x1 a=3 b=0
+        $f26_lg636 = LocalGet i64x1 a=1 b=0
+        $f26_add637 = Add i64x1 $f26_lg635 $f26_lg636
+        $f26_b638 = RegionLoad u8x1 2 $f26_add637
+        $f26_ci639 = Cast i64x1 $f26_b638
+        $f26_lg640 = LocalGet i64x1 a=1 b=0
+        $f26_cu641 = Cast u8x1 $f26_ci639
+        _ = RegionStore u8x1 28 $f26_lg640 $f26_cu641
+        $f26_lg642 = LocalGet i64x1 a=1 b=0
+        $f26_c643 = ConstI64 i64x1 const_i64=1
+        $f26_add644 = Add i64x1 $f26_lg642 $f26_c643
+        _ = LocalSet i64x1 a=1 b=$f26_add644
+        Br 0
+      End
+    End
+  End
+  $f26_c645 = ConstI64 i64x1 const_i64=7
+  $f26_lg646 = LocalGet i64x1 a=4 b=0
+  $f26_cr647 = Call 16($f26_c645, $f26_lg646)
+  $f26_c648 = ConstI64 i64x1 const_i64=1
+  $f26_w649 = RegionLoad i64x1 31 $f26_c648
+  $f26_lg650 = LocalGet i64x1 a=2 b=0
+  $f26_c651 = ConstI64 i64x1 const_i64=1
+  $f26_cr652 = Call 25($f26_lg650, $f26_c651, $f26_cr647, $f26_w649)
+  $f26_c653 = ConstI64 i64x1 const_i64=0
+  Return $f26_c653
+End
+$f26_c654 = ConstI64 i64x1 const_i64=1077248
+$f26_c655 = ConstI64 i64x1 const_i64=823
+$f26_c656 = ConstI64 i64x1 const_i64=31
+$f26_cr657 = Call 20($f26_c654, $f26_cr136, $f26_c655, $f26_c656)
+$f26_c658 = ConstI64 i64x1 const_i64=1
+$f26_cmp659 = CmpEq maskx1 $f26_cr657 $f26_c658
+If $f26_cmp659
+  $f26_lg660 = LocalGet i64x1 a=3 b=0
+  $f26_c661 = ConstI64 i64x1 const_i64=0
+  $f26_cmp662 = CmpLt maskx1 $f26_lg660 $f26_c661
+  If $f26_cmp662
+    $f26_c663 = ConstI64 i64x1 const_i64=0
+    $f26_c664 = ConstI64 i64x1 const_i64=123
+    $f26_cu665 = Cast u8x1 $f26_c664
+    _ = RegionStore u8x1 28 $f26_c663 $f26_cu665
+    $f26_c666 = ConstI64 i64x1 const_i64=1
+    $f26_c667 = ConstI64 i64x1 const_i64=125
+    $f26_cu668 = Cast u8x1 $f26_c667
+    _ = RegionStore u8x1 28 $f26_c666 $f26_cu668
+  Else
+    $f26_c669 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c669
+    Block
+      Loop proof=0
+        $f26_lg670 = LocalGet i64x1 a=1 b=0
+        $f26_lg671 = LocalGet i64x1 a=4 b=0
+        $f26_cmp672 = CmpLt maskx1 $f26_lg670 $f26_lg671
+        $f26_mn673 = MaskNot maskx1 $f26_cmp672
+        BrIf $f26_mn673 1
+        $f26_lg674 = LocalGet i64x1 a=3 b=0
+        $f26_lg675 = LocalGet i64x1 a=1 b=0
+        $f26_add676 = Add i64x1 $f26_lg674 $f26_lg675
+        $f26_b677 = RegionLoad u8x1 2 $f26_add676
+        $f26_ci678 = Cast i64x1 $f26_b677
+        $f26_lg679 = LocalGet i64x1 a=1 b=0
+        $f26_cu680 = Cast u8x1 $f26_ci678
+        _ = RegionStore u8x1 28 $f26_lg679 $f26_cu680
+        $f26_lg681 = LocalGet i64x1 a=1 b=0
+        $f26_c682 = ConstI64 i64x1 const_i64=1
+        $f26_add683 = Add i64x1 $f26_lg681 $f26_c682
+        _ = LocalSet i64x1 a=1 b=$f26_add683
+        Br 0
+      End
+    End
+  End
+  $f26_c684 = ConstI64 i64x1 const_i64=8
+  $f26_lg685 = LocalGet i64x1 a=4 b=0
+  $f26_cr686 = Call 16($f26_c684, $f26_lg685)
+  $f26_c687 = ConstI64 i64x1 const_i64=1
+  $f26_w688 = RegionLoad i64x1 31 $f26_c687
+  $f26_lg689 = LocalGet i64x1 a=2 b=0
+  $f26_c690 = ConstI64 i64x1 const_i64=1
+  $f26_cr691 = Call 25($f26_lg689, $f26_c690, $f26_cr686, $f26_w688)
+  $f26_c692 = ConstI64 i64x1 const_i64=0
+  Return $f26_c692
+End
+$f26_c693 = ConstI64 i64x1 const_i64=1077248
+$f26_c694 = ConstI64 i64x1 const_i64=854
+$f26_c695 = ConstI64 i64x1 const_i64=35
+$f26_cr696 = Call 20($f26_c693, $f26_cr136, $f26_c694, $f26_c695)
+$f26_c697 = ConstI64 i64x1 const_i64=1
+$f26_cmp698 = CmpEq maskx1 $f26_cr696 $f26_c697
+If $f26_cmp698
+  $f26_lg699 = LocalGet i64x1 a=3 b=0
+  $f26_c700 = ConstI64 i64x1 const_i64=0
+  $f26_cmp701 = CmpLt maskx1 $f26_lg699 $f26_c700
+  If $f26_cmp701
+    $f26_c702 = ConstI64 i64x1 const_i64=0
+    $f26_c703 = ConstI64 i64x1 const_i64=123
+    $f26_cu704 = Cast u8x1 $f26_c703
+    _ = RegionStore u8x1 28 $f26_c702 $f26_cu704
+    $f26_c705 = ConstI64 i64x1 const_i64=1
+    $f26_c706 = ConstI64 i64x1 const_i64=125
+    $f26_cu707 = Cast u8x1 $f26_c706
+    _ = RegionStore u8x1 28 $f26_c705 $f26_cu707
+  Else
+    $f26_c708 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c708
+    Block
+      Loop proof=0
+        $f26_lg709 = LocalGet i64x1 a=1 b=0
+        $f26_lg710 = LocalGet i64x1 a=4 b=0
+        $f26_cmp711 = CmpLt maskx1 $f26_lg709 $f26_lg710
+        $f26_mn712 = MaskNot maskx1 $f26_cmp711
+        BrIf $f26_mn712 1
+        $f26_lg713 = LocalGet i64x1 a=3 b=0
+        $f26_lg714 = LocalGet i64x1 a=1 b=0
+        $f26_add715 = Add i64x1 $f26_lg713 $f26_lg714
+        $f26_b716 = RegionLoad u8x1 2 $f26_add715
+        $f26_ci717 = Cast i64x1 $f26_b716
+        $f26_lg718 = LocalGet i64x1 a=1 b=0
+        $f26_cu719 = Cast u8x1 $f26_ci717
+        _ = RegionStore u8x1 28 $f26_lg718 $f26_cu719
+        $f26_lg720 = LocalGet i64x1 a=1 b=0
+        $f26_c721 = ConstI64 i64x1 const_i64=1
+        $f26_add722 = Add i64x1 $f26_lg720 $f26_c721
+        _ = LocalSet i64x1 a=1 b=$f26_add722
+        Br 0
+      End
+    End
+  End
+  $f26_c723 = ConstI64 i64x1 const_i64=9
+  $f26_lg724 = LocalGet i64x1 a=4 b=0
+  $f26_cr725 = Call 16($f26_c723, $f26_lg724)
+  $f26_c726 = ConstI64 i64x1 const_i64=1
+  $f26_w727 = RegionLoad i64x1 31 $f26_c726
+  $f26_lg728 = LocalGet i64x1 a=2 b=0
+  $f26_c729 = ConstI64 i64x1 const_i64=1
+  $f26_cr730 = Call 25($f26_lg728, $f26_c729, $f26_cr725, $f26_w727)
+  $f26_c731 = ConstI64 i64x1 const_i64=0
+  Return $f26_c731
+End
+$f26_c732 = ConstI64 i64x1 const_i64=1077248
+$f26_c733 = ConstI64 i64x1 const_i64=889
+$f26_c734 = ConstI64 i64x1 const_i64=23
+$f26_cr735 = Call 20($f26_c732, $f26_cr136, $f26_c733, $f26_c734)
+$f26_c736 = ConstI64 i64x1 const_i64=1
+$f26_cmp737 = CmpEq maskx1 $f26_cr735 $f26_c736
+If $f26_cmp737
+  $f26_lg738 = LocalGet i64x1 a=3 b=0
+  $f26_c739 = ConstI64 i64x1 const_i64=0
+  $f26_cmp740 = CmpLt maskx1 $f26_lg738 $f26_c739
+  If $f26_cmp740
+    $f26_c741 = ConstI64 i64x1 const_i64=0
+    $f26_c742 = ConstI64 i64x1 const_i64=123
+    $f26_cu743 = Cast u8x1 $f26_c742
+    _ = RegionStore u8x1 28 $f26_c741 $f26_cu743
+    $f26_c744 = ConstI64 i64x1 const_i64=1
+    $f26_c745 = ConstI64 i64x1 const_i64=125
+    $f26_cu746 = Cast u8x1 $f26_c745
+    _ = RegionStore u8x1 28 $f26_c744 $f26_cu746
+  Else
+    $f26_c747 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c747
+    Block
+      Loop proof=0
+        $f26_lg748 = LocalGet i64x1 a=1 b=0
+        $f26_lg749 = LocalGet i64x1 a=4 b=0
+        $f26_cmp750 = CmpLt maskx1 $f26_lg748 $f26_lg749
+        $f26_mn751 = MaskNot maskx1 $f26_cmp750
+        BrIf $f26_mn751 1
+        $f26_lg752 = LocalGet i64x1 a=3 b=0
+        $f26_lg753 = LocalGet i64x1 a=1 b=0
+        $f26_add754 = Add i64x1 $f26_lg752 $f26_lg753
+        $f26_b755 = RegionLoad u8x1 2 $f26_add754
+        $f26_ci756 = Cast i64x1 $f26_b755
+        $f26_lg757 = LocalGet i64x1 a=1 b=0
+        $f26_cu758 = Cast u8x1 $f26_ci756
+        _ = RegionStore u8x1 28 $f26_lg757 $f26_cu758
+        $f26_lg759 = LocalGet i64x1 a=1 b=0
+        $f26_c760 = ConstI64 i64x1 const_i64=1
+        $f26_add761 = Add i64x1 $f26_lg759 $f26_c760
+        _ = LocalSet i64x1 a=1 b=$f26_add761
+        Br 0
+      End
+    End
+  End
+  $f26_c762 = ConstI64 i64x1 const_i64=10
+  $f26_lg763 = LocalGet i64x1 a=4 b=0
+  $f26_cr764 = Call 16($f26_c762, $f26_lg763)
+  $f26_c765 = ConstI64 i64x1 const_i64=1
+  $f26_w766 = RegionLoad i64x1 31 $f26_c765
+  $f26_lg767 = LocalGet i64x1 a=2 b=0
+  $f26_c768 = ConstI64 i64x1 const_i64=1
+  $f26_cr769 = Call 25($f26_lg767, $f26_c768, $f26_cr764, $f26_w766)
+  $f26_c770 = ConstI64 i64x1 const_i64=0
+  Return $f26_c770
+End
+$f26_c771 = ConstI64 i64x1 const_i64=1077248
+$f26_c772 = ConstI64 i64x1 const_i64=912
+$f26_c773 = ConstI64 i64x1 const_i64=28
+$f26_cr774 = Call 20($f26_c771, $f26_cr136, $f26_c772, $f26_c773)
+$f26_c775 = ConstI64 i64x1 const_i64=1
+$f26_cmp776 = CmpEq maskx1 $f26_cr774 $f26_c775
+If $f26_cmp776
+  $f26_lg777 = LocalGet i64x1 a=3 b=0
+  $f26_c778 = ConstI64 i64x1 const_i64=0
+  $f26_cmp779 = CmpLt maskx1 $f26_lg777 $f26_c778
+  If $f26_cmp779
+    $f26_c780 = ConstI64 i64x1 const_i64=0
+    $f26_c781 = ConstI64 i64x1 const_i64=123
+    $f26_cu782 = Cast u8x1 $f26_c781
+    _ = RegionStore u8x1 28 $f26_c780 $f26_cu782
+    $f26_c783 = ConstI64 i64x1 const_i64=1
+    $f26_c784 = ConstI64 i64x1 const_i64=125
+    $f26_cu785 = Cast u8x1 $f26_c784
+    _ = RegionStore u8x1 28 $f26_c783 $f26_cu785
+  Else
+    $f26_c786 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c786
+    Block
+      Loop proof=0
+        $f26_lg787 = LocalGet i64x1 a=1 b=0
+        $f26_lg788 = LocalGet i64x1 a=4 b=0
+        $f26_cmp789 = CmpLt maskx1 $f26_lg787 $f26_lg788
+        $f26_mn790 = MaskNot maskx1 $f26_cmp789
+        BrIf $f26_mn790 1
+        $f26_lg791 = LocalGet i64x1 a=3 b=0
+        $f26_lg792 = LocalGet i64x1 a=1 b=0
+        $f26_add793 = Add i64x1 $f26_lg791 $f26_lg792
+        $f26_b794 = RegionLoad u8x1 2 $f26_add793
+        $f26_ci795 = Cast i64x1 $f26_b794
+        $f26_lg796 = LocalGet i64x1 a=1 b=0
+        $f26_cu797 = Cast u8x1 $f26_ci795
+        _ = RegionStore u8x1 28 $f26_lg796 $f26_cu797
+        $f26_lg798 = LocalGet i64x1 a=1 b=0
+        $f26_c799 = ConstI64 i64x1 const_i64=1
+        $f26_add800 = Add i64x1 $f26_lg798 $f26_c799
+        _ = LocalSet i64x1 a=1 b=$f26_add800
+        Br 0
+      End
+    End
+  End
+  $f26_c801 = ConstI64 i64x1 const_i64=11
+  $f26_lg802 = LocalGet i64x1 a=4 b=0
+  $f26_cr803 = Call 16($f26_c801, $f26_lg802)
+  $f26_c804 = ConstI64 i64x1 const_i64=1
+  $f26_w805 = RegionLoad i64x1 31 $f26_c804
+  $f26_lg806 = LocalGet i64x1 a=2 b=0
+  $f26_c807 = ConstI64 i64x1 const_i64=1
+  $f26_cr808 = Call 25($f26_lg806, $f26_c807, $f26_cr803, $f26_w805)
+  $f26_c809 = ConstI64 i64x1 const_i64=0
+  Return $f26_c809
+End
+$f26_c810 = ConstI64 i64x1 const_i64=1077248
+$f26_c811 = ConstI64 i64x1 const_i64=940
+$f26_c812 = ConstI64 i64x1 const_i64=26
+$f26_cr813 = Call 20($f26_c810, $f26_cr136, $f26_c811, $f26_c812)
+$f26_c814 = ConstI64 i64x1 const_i64=1
+$f26_cmp815 = CmpEq maskx1 $f26_cr813 $f26_c814
+If $f26_cmp815
+  $f26_lg816 = LocalGet i64x1 a=3 b=0
+  $f26_c817 = ConstI64 i64x1 const_i64=0
+  $f26_cmp818 = CmpLt maskx1 $f26_lg816 $f26_c817
+  If $f26_cmp818
+    $f26_c819 = ConstI64 i64x1 const_i64=0
+    $f26_c820 = ConstI64 i64x1 const_i64=123
+    $f26_cu821 = Cast u8x1 $f26_c820
+    _ = RegionStore u8x1 28 $f26_c819 $f26_cu821
+    $f26_c822 = ConstI64 i64x1 const_i64=1
+    $f26_c823 = ConstI64 i64x1 const_i64=125
+    $f26_cu824 = Cast u8x1 $f26_c823
+    _ = RegionStore u8x1 28 $f26_c822 $f26_cu824
+  Else
+    $f26_c825 = ConstI64 i64x1 const_i64=0
+    _ = LocalSet i64x1 a=1 b=$f26_c825
+    Block
+      Loop proof=0
+        $f26_lg826 = LocalGet i64x1 a=1 b=0
+        $f26_lg827 = LocalGet i64x1 a=4 b=0
+        $f26_cmp828 = CmpLt maskx1 $f26_lg826 $f26_lg827
+        $f26_mn829 = MaskNot maskx1 $f26_cmp828
+        BrIf $f26_mn829 1
+        $f26_lg830 = LocalGet i64x1 a=3 b=0
+        $f26_lg831 = LocalGet i64x1 a=1 b=0
+        $f26_add832 = Add i64x1 $f26_lg830 $f26_lg831
+        $f26_b833 = RegionLoad u8x1 2 $f26_add832
+        $f26_ci834 = Cast i64x1 $f26_b833
+        $f26_lg835 = LocalGet i64x1 a=1 b=0
+        $f26_cu836 = Cast u8x1 $f26_ci834
+        _ = RegionStore u8x1 28 $f26_lg835 $f26_cu836
+        $f26_lg837 = LocalGet i64x1 a=1 b=0
+        $f26_c838 = ConstI64 i64x1 const_i64=1
+        $f26_add839 = Add i64x1 $f26_lg837 $f26_c838
+        _ = LocalSet i64x1 a=1 b=$f26_add839
+        Br 0
+      End
+    End
+  End
+  $f26_c840 = ConstI64 i64x1 const_i64=12
+  $f26_lg841 = LocalGet i64x1 a=4 b=0
+  $f26_cr842 = Call 16($f26_c840, $f26_lg841)
+  $f26_c843 = ConstI64 i64x1 const_i64=1
+  $f26_w844 = RegionLoad i64x1 31 $f26_c843
+  $f26_lg845 = LocalGet i64x1 a=2 b=0
+  $f26_c846 = ConstI64 i64x1 const_i64=1
+  $f26_cr847 = Call 25($f26_lg845, $f26_c846, $f26_cr842, $f26_w844)
+  $f26_c848 = ConstI64 i64x1 const_i64=0
+  Return $f26_c848
+End
+$f26_lg849 = LocalGet i64x1 a=2 b=0
+$f26_c850 = ConstI64 i64x1 const_i64=-104
+$f26_c851 = ConstI64 i64x1 const_i64=1137
+$f26_c852 = ConstI64 i64x1 const_i64=14
+$f26_cr853 = Call 24($f26_lg849, $f26_c850, $f26_c851, $f26_c852)
+$f26_c854 = ConstI64 i64x1 const_i64=0
+End $f26_c854
+
+# func 27: main
+Func 27
+$f27_c1 = ConstI64 i64x1 const_i64=2097152
+_ = RegionGrow 32 $f27_c1
+$f27_c2 = ConstI64 i64x1 const_i64=2097152
+_ = RegionGrow 33 $f27_c2
+$f27_c3 = ConstI64 i64x1 const_i64=256
+_ = RegionGrow 34 $f27_c3
+$f27_cr4 = Call 6()
+$f27_cr5 = Call 11()
+$f27_c6 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=0 b=$f27_c6
+$f27_c7 = ConstI64 i64x1 const_i64=489
+$f27_c8 = ConstI64 i64x1 const_i64=17
+$f27_c9 = ConstI64 i64x1 const_i64=1069056
+$f27_c10 = ConstI64 i64x1 const_i64=4000
+$f27_cr11 = Call 22($f27_c7, $f27_c8, $f27_c9, $f27_c10)
+_ = LocalSet i64x1 a=1 b=$f27_cr11
+$f27_lg12 = LocalGet i64x1 a=1 b=0
+$f27_c13 = ConstI64 i64x1 const_i64=0
+$f27_cmp14 = CmpGt maskx1 $f27_lg12 $f27_c13
+If $f27_cmp14
+  $f27_c15 = ConstI64 i64x1 const_i64=1
+  _ = LocalSet i64x1 a=0 b=$f27_c15
+Else
+  $f27_c16 = ConstI64 i64x1 const_i64=1069056
+  $f27_c17 = ConstI64 i64x1 const_i64=46
+  $f27_cu18 = Cast u8x1 $f27_c17
+  _ = RegionStore u8x1 32 $f27_c16 $f27_cu18
+  $f27_c19 = ConstI64 i64x1 const_i64=1
+  _ = LocalSet i64x1 a=1 b=$f27_c19
+End
+$f27_c20 = ConstI64 i64x1 const_i64=529
+$f27_c21 = ConstI64 i64x1 const_i64=20
+$f27_c22 = ConstI64 i64x1 const_i64=1073152
+$f27_c23 = ConstI64 i64x1 const_i64=4000
+$f27_cr24 = Call 22($f27_c20, $f27_c21, $f27_c22, $f27_c23)
+_ = LocalSet i64x1 a=2 b=$f27_cr24
+$f27_lg25 = LocalGet i64x1 a=2 b=0
+$f27_c26 = ConstI64 i64x1 const_i64=0
+$f27_cmp27 = CmpLt maskx1 $f27_lg25 $f27_c26
+If $f27_cmp27
+  $f27_c28 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=2 b=$f27_c28
+End
+$f27_c29 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=3 b=$f27_c29
+$f27_c30 = ConstI64 i64x1 const_i64=507
+$f27_c31 = ConstI64 i64x1 const_i64=21
+$f27_c32 = ConstI64 i64x1 const_i64=1064960
+$f27_c33 = ConstI64 i64x1 const_i64=64
+$f27_cr34 = Call 22($f27_c30, $f27_c31, $f27_c32, $f27_c33)
+$f27_c35 = ConstI64 i64x1 const_i64=1064960
+$f27_c36 = ConstI64 i64x1 const_i64=551
+$f27_c37 = ConstI64 i64x1 const_i64=4
+$f27_cr38 = Call 20($f27_c35, $f27_cr34, $f27_c36, $f27_c37)
+$f27_c39 = ConstI64 i64x1 const_i64=1
+$f27_cmp40 = CmpEq maskx1 $f27_cr38 $f27_c39
+If $f27_cmp40
+  $f27_c41 = ConstI64 i64x1 const_i64=1
+  _ = LocalSet i64x1 a=3 b=$f27_c41
+End
+$f27_c42 = ConstI64 i64x1 const_i64=1064960
+$f27_c43 = ConstI64 i64x1 const_i64=555
+$f27_c44 = ConstI64 i64x1 const_i64=7
+$f27_cr45 = Call 20($f27_c42, $f27_cr34, $f27_c43, $f27_c44)
+$f27_c46 = ConstI64 i64x1 const_i64=1
+$f27_cmp47 = CmpEq maskx1 $f27_cr45 $f27_c46
+If $f27_cmp47
+  $f27_c48 = ConstI64 i64x1 const_i64=2
+  _ = LocalSet i64x1 a=3 b=$f27_c48
+End
+$f27_argc49 = SysArgc
+$f27_c50 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=4 b=$f27_c50
+Block
+  Loop proof=0
+    $f27_lg51 = LocalGet i64x1 a=4 b=0
+    $f27_cmp52 = CmpLt maskx1 $f27_lg51 $f27_argc49
+    $f27_mn53 = MaskNot maskx1 $f27_cmp52
+    BrIf $f27_mn53 1
+    $f27_lg54 = LocalGet i64x1 a=4 b=0
+    $f27_c55 = ConstI64 i64x1 const_i64=1064960
+    $f27_c56 = ConstI64 i64x1 const_i64=4000
+    $f27_argv57 = SysArgv $f27_lg54 32 $f27_c55 $f27_c56
+    $f27_c58 = ConstI64 i64x1 const_i64=1064960
+    $f27_c59 = ConstI64 i64x1 const_i64=273
+    $f27_c60 = ConstI64 i64x1 const_i64=9
+    $f27_cr61 = Call 20($f27_c58, $f27_argv57, $f27_c59, $f27_c60)
+    $f27_c62 = ConstI64 i64x1 const_i64=1
+    $f27_cmp63 = CmpEq maskx1 $f27_cr61 $f27_c62
+    $f27_c64 = ConstI64 i64x1 const_i64=1064960
+    $f27_c65 = ConstI64 i64x1 const_i64=282
+    $f27_c66 = ConstI64 i64x1 const_i64=2
+    $f27_cr67 = Call 20($f27_c64, $f27_argv57, $f27_c65, $f27_c66)
+    $f27_c68 = ConstI64 i64x1 const_i64=1
+    $f27_cmp69 = CmpEq maskx1 $f27_cr67 $f27_c68
+    $f27_mo70 = MaskOr maskx1 $f27_cmp63 $f27_cmp69
+    If $f27_mo70
+      $f27_c71 = ConstI64 i64x1 const_i64=0
+      $f27_c72 = ConstI64 i64x1 const_i64=30
+      $f27_c73 = ConstI64 i64x1 const_i64=0
+      $f27_cr74 = Call 18($f27_c71, $f27_c72, $f27_c73)
+      $f27_c75 = ConstI64 i64x1 const_i64=0
+      $f27_c76 = ConstI64 i64x1 const_i64=30
+      $f27_cr77 = Call 17($f27_c75, $f27_c76)
+      $f27_c78 = ConstI64 i64x1 const_i64=0
+      SysExit $f27_c78
+      $f27_c79 = ConstI64 i64x1 const_i64=0
+      Return $f27_c79
+    End
+    $f27_c80 = ConstI64 i64x1 const_i64=1064960
+    $f27_c81 = ConstI64 i64x1 const_i64=284
+    $f27_c82 = ConstI64 i64x1 const_i64=6
+    $f27_cr83 = Call 20($f27_c80, $f27_argv57, $f27_c81, $f27_c82)
+    $f27_c84 = ConstI64 i64x1 const_i64=1
+    $f27_cmp85 = CmpEq maskx1 $f27_cr83 $f27_c84
+    $f27_c86 = ConstI64 i64x1 const_i64=1064960
+    $f27_c87 = ConstI64 i64x1 const_i64=290
+    $f27_c88 = ConstI64 i64x1 const_i64=2
+    $f27_cr89 = Call 20($f27_c86, $f27_argv57, $f27_c87, $f27_c88)
+    $f27_c90 = ConstI64 i64x1 const_i64=1
+    $f27_cmp91 = CmpEq maskx1 $f27_cr89 $f27_c90
+    $f27_mo92 = MaskOr maskx1 $f27_cmp85 $f27_cmp91
+    If $f27_mo92
+      $f27_c93 = ConstI64 i64x1 const_i64=30
+      $f27_c94 = ConstI64 i64x1 const_i64=243
+      $f27_c95 = ConstI64 i64x1 const_i64=0
+      $f27_cr96 = Call 18($f27_c93, $f27_c94, $f27_c95)
+      $f27_c97 = ConstI64 i64x1 const_i64=0
+      $f27_c98 = ConstI64 i64x1 const_i64=243
+      $f27_cr99 = Call 17($f27_c97, $f27_c98)
+      $f27_c100 = ConstI64 i64x1 const_i64=0
+      SysExit $f27_c100
+      $f27_c101 = ConstI64 i64x1 const_i64=0
+      Return $f27_c101
+    End
+    $f27_c102 = ConstI64 i64x1 const_i64=1064960
+    $f27_c103 = ConstI64 i64x1 const_i64=299
+    $f27_c104 = ConstI64 i64x1 const_i64=10
+    $f27_cr105 = Call 20($f27_c102, $f27_argv57, $f27_c103, $f27_c104)
+    $f27_c106 = ConstI64 i64x1 const_i64=1
+    $f27_cmp107 = CmpEq maskx1 $f27_cr105 $f27_c106
+    If $f27_cmp107
+      $f27_lg108 = LocalGet i64x1 a=4 b=0
+      $f27_c109 = ConstI64 i64x1 const_i64=1
+      $f27_add110 = Add i64x1 $f27_lg108 $f27_c109
+      _ = LocalSet i64x1 a=4 b=$f27_add110
+      $f27_lg111 = LocalGet i64x1 a=4 b=0
+      $f27_cmp112 = CmpLt maskx1 $f27_lg111 $f27_argc49
+      If $f27_cmp112
+        $f27_lg113 = LocalGet i64x1 a=4 b=0
+        $f27_c114 = ConstI64 i64x1 const_i64=1069056
+        $f27_c115 = ConstI64 i64x1 const_i64=4000
+        $f27_argv116 = SysArgv $f27_lg113 32 $f27_c114 $f27_c115
+        _ = LocalSet i64x1 a=1 b=$f27_argv116
+        $f27_lg117 = LocalGet i64x1 a=1 b=0
+        $f27_c118 = ConstI64 i64x1 const_i64=0
+        $f27_cmp119 = CmpGt maskx1 $f27_lg117 $f27_c118
+        If $f27_cmp119
+          $f27_c120 = ConstI64 i64x1 const_i64=1
+          _ = LocalSet i64x1 a=0 b=$f27_c120
+        End
+      End
+    Else
+      $f27_c121 = ConstI64 i64x1 const_i64=1064960
+      $f27_c122 = ConstI64 i64x1 const_i64=309
+      $f27_c123 = ConstI64 i64x1 const_i64=11
+      $f27_cr124 = Call 21($f27_c121, $f27_argv57, $f27_c122, $f27_c123)
+      $f27_c125 = ConstI64 i64x1 const_i64=1
+      $f27_cmp126 = CmpEq maskx1 $f27_cr124 $f27_c125
+      If $f27_cmp126
+        $f27_c127 = ConstI64 i64x1 const_i64=11
+        $f27_sub128 = Sub i64x1 $f27_argv57 $f27_c127
+        $f27_c129 = ConstI64 i64x1 const_i64=0
+        $f27_cmp130 = CmpGt maskx1 $f27_sub128 $f27_c129
+        If $f27_cmp130
+          $f27_c131 = ConstI64 i64x1 const_i64=0
+          _ = LocalSet i64x1 a=5 b=$f27_c131
+          Block
+            Loop proof=0
+              $f27_lg132 = LocalGet i64x1 a=5 b=0
+              $f27_cmp133 = CmpLt maskx1 $f27_lg132 $f27_sub128
+              $f27_mn134 = MaskNot maskx1 $f27_cmp133
+              BrIf $f27_mn134 1
+              $f27_c135 = ConstI64 i64x1 const_i64=1069056
+              $f27_lg136 = LocalGet i64x1 a=5 b=0
+              $f27_add137 = Add i64x1 $f27_c135 $f27_lg136
+              $f27_c138 = ConstI64 i64x1 const_i64=1064971
+              $f27_lg139 = LocalGet i64x1 a=5 b=0
+              $f27_add140 = Add i64x1 $f27_c138 $f27_lg139
+              $f27_b141 = RegionLoad u8x1 32 $f27_add140
+              $f27_ci142 = Cast i64x1 $f27_b141
+              $f27_cu143 = Cast u8x1 $f27_ci142
+              _ = RegionStore u8x1 32 $f27_add137 $f27_cu143
+              $f27_lg144 = LocalGet i64x1 a=5 b=0
+              $f27_c145 = ConstI64 i64x1 const_i64=1
+              $f27_add146 = Add i64x1 $f27_lg144 $f27_c145
+              _ = LocalSet i64x1 a=5 b=$f27_add146
+              Br 0
+            End
+          End
+          _ = LocalSet i64x1 a=1 b=$f27_sub128
+          $f27_c147 = ConstI64 i64x1 const_i64=1
+          _ = LocalSet i64x1 a=0 b=$f27_c147
+        End
+      End
+    End
+    $f27_c148 = ConstI64 i64x1 const_i64=1064960
+    $f27_c149 = ConstI64 i64x1 const_i64=349
+    $f27_c150 = ConstI64 i64x1 const_i64=13
+    $f27_cr151 = Call 20($f27_c148, $f27_argv57, $f27_c149, $f27_c150)
+    $f27_c152 = ConstI64 i64x1 const_i64=1
+    $f27_cmp153 = CmpEq maskx1 $f27_cr151 $f27_c152
+    If $f27_cmp153
+      $f27_lg154 = LocalGet i64x1 a=4 b=0
+      $f27_c155 = ConstI64 i64x1 const_i64=1
+      $f27_add156 = Add i64x1 $f27_lg154 $f27_c155
+      _ = LocalSet i64x1 a=4 b=$f27_add156
+      $f27_lg157 = LocalGet i64x1 a=4 b=0
+      $f27_cmp158 = CmpLt maskx1 $f27_lg157 $f27_argc49
+      If $f27_cmp158
+        $f27_lg159 = LocalGet i64x1 a=4 b=0
+        $f27_c160 = ConstI64 i64x1 const_i64=1073152
+        $f27_c161 = ConstI64 i64x1 const_i64=4000
+        $f27_argv162 = SysArgv $f27_lg159 32 $f27_c160 $f27_c161
+        _ = LocalSet i64x1 a=2 b=$f27_argv162
+      End
+    Else
+      $f27_c163 = ConstI64 i64x1 const_i64=1064960
+      $f27_c164 = ConstI64 i64x1 const_i64=362
+      $f27_c165 = ConstI64 i64x1 const_i64=14
+      $f27_cr166 = Call 21($f27_c163, $f27_argv57, $f27_c164, $f27_c165)
+      $f27_c167 = ConstI64 i64x1 const_i64=1
+      $f27_cmp168 = CmpEq maskx1 $f27_cr166 $f27_c167
+      If $f27_cmp168
+        $f27_c169 = ConstI64 i64x1 const_i64=14
+        $f27_sub170 = Sub i64x1 $f27_argv57 $f27_c169
+        $f27_c171 = ConstI64 i64x1 const_i64=0
+        $f27_cmp172 = CmpGt maskx1 $f27_sub170 $f27_c171
+        If $f27_cmp172
+          $f27_c173 = ConstI64 i64x1 const_i64=0
+          _ = LocalSet i64x1 a=5 b=$f27_c173
+          Block
+            Loop proof=0
+              $f27_lg174 = LocalGet i64x1 a=5 b=0
+              $f27_cmp175 = CmpLt maskx1 $f27_lg174 $f27_sub170
+              $f27_mn176 = MaskNot maskx1 $f27_cmp175
+              BrIf $f27_mn176 1
+              $f27_c177 = ConstI64 i64x1 const_i64=1073152
+              $f27_lg178 = LocalGet i64x1 a=5 b=0
+              $f27_add179 = Add i64x1 $f27_c177 $f27_lg178
+              $f27_c180 = ConstI64 i64x1 const_i64=1064974
+              $f27_lg181 = LocalGet i64x1 a=5 b=0
+              $f27_add182 = Add i64x1 $f27_c180 $f27_lg181
+              $f27_b183 = RegionLoad u8x1 32 $f27_add182
+              $f27_ci184 = Cast i64x1 $f27_b183
+              $f27_cu185 = Cast u8x1 $f27_ci184
+              _ = RegionStore u8x1 32 $f27_add179 $f27_cu185
+              $f27_lg186 = LocalGet i64x1 a=5 b=0
+              $f27_c187 = ConstI64 i64x1 const_i64=1
+              $f27_add188 = Add i64x1 $f27_lg186 $f27_c187
+              _ = LocalSet i64x1 a=5 b=$f27_add188
+              Br 0
+            End
+          End
+          _ = LocalSet i64x1 a=2 b=$f27_sub170
+        End
+      End
+    End
+    $f27_c189 = ConstI64 i64x1 const_i64=1064960
+    $f27_c190 = ConstI64 i64x1 const_i64=320
+    $f27_c191 = ConstI64 i64x1 const_i64=14
+    $f27_cr192 = Call 20($f27_c189, $f27_argv57, $f27_c190, $f27_c191)
+    $f27_c193 = ConstI64 i64x1 const_i64=1
+    $f27_cmp194 = CmpEq maskx1 $f27_cr192 $f27_c193
+    If $f27_cmp194
+      $f27_lg195 = LocalGet i64x1 a=4 b=0
+      $f27_c196 = ConstI64 i64x1 const_i64=1
+      $f27_add197 = Add i64x1 $f27_lg195 $f27_c196
+      _ = LocalSet i64x1 a=4 b=$f27_add197
+      $f27_lg198 = LocalGet i64x1 a=4 b=0
+      $f27_cmp199 = CmpLt maskx1 $f27_lg198 $f27_argc49
+      If $f27_cmp199
+        $f27_lg200 = LocalGet i64x1 a=4 b=0
+        $f27_c201 = ConstI64 i64x1 const_i64=1064960
+        $f27_c202 = ConstI64 i64x1 const_i64=64
+        $f27_argv203 = SysArgv $f27_lg200 32 $f27_c201 $f27_c202
+        $f27_c204 = ConstI64 i64x1 const_i64=0
+        _ = LocalSet i64x1 a=3 b=$f27_c204
+        $f27_c205 = ConstI64 i64x1 const_i64=1064960
+        $f27_c206 = ConstI64 i64x1 const_i64=551
+        $f27_c207 = ConstI64 i64x1 const_i64=4
+        $f27_cr208 = Call 20($f27_c205, $f27_argv203, $f27_c206, $f27_c207)
+        $f27_c209 = ConstI64 i64x1 const_i64=1
+        $f27_cmp210 = CmpEq maskx1 $f27_cr208 $f27_c209
+        If $f27_cmp210
+          $f27_c211 = ConstI64 i64x1 const_i64=1
+          _ = LocalSet i64x1 a=3 b=$f27_c211
+        End
+        $f27_c212 = ConstI64 i64x1 const_i64=1064960
+        $f27_c213 = ConstI64 i64x1 const_i64=555
+        $f27_c214 = ConstI64 i64x1 const_i64=7
+        $f27_cr215 = Call 20($f27_c212, $f27_argv203, $f27_c213, $f27_c214)
+        $f27_c216 = ConstI64 i64x1 const_i64=1
+        $f27_cmp217 = CmpEq maskx1 $f27_cr215 $f27_c216
+        If $f27_cmp217
+          $f27_c218 = ConstI64 i64x1 const_i64=2
+          _ = LocalSet i64x1 a=3 b=$f27_c218
+        End
+      End
+    Else
+      $f27_c219 = ConstI64 i64x1 const_i64=1064960
+      $f27_c220 = ConstI64 i64x1 const_i64=334
+      $f27_c221 = ConstI64 i64x1 const_i64=15
+      $f27_cr222 = Call 21($f27_c219, $f27_argv57, $f27_c220, $f27_c221)
+      $f27_c223 = ConstI64 i64x1 const_i64=1
+      $f27_cmp224 = CmpEq maskx1 $f27_cr222 $f27_c223
+      If $f27_cmp224
+        $f27_c225 = ConstI64 i64x1 const_i64=15
+        $f27_sub226 = Sub i64x1 $f27_argv57 $f27_c225
+        $f27_c227 = ConstI64 i64x1 const_i64=0
+        _ = LocalSet i64x1 a=3 b=$f27_c227
+        $f27_c228 = ConstI64 i64x1 const_i64=1064975
+        $f27_c229 = ConstI64 i64x1 const_i64=551
+        $f27_c230 = ConstI64 i64x1 const_i64=4
+        $f27_cr231 = Call 20($f27_c228, $f27_sub226, $f27_c229, $f27_c230)
+        $f27_c232 = ConstI64 i64x1 const_i64=1
+        $f27_cmp233 = CmpEq maskx1 $f27_cr231 $f27_c232
+        If $f27_cmp233
+          $f27_c234 = ConstI64 i64x1 const_i64=1
+          _ = LocalSet i64x1 a=3 b=$f27_c234
+        End
+        $f27_c235 = ConstI64 i64x1 const_i64=1064975
+        $f27_c236 = ConstI64 i64x1 const_i64=555
+        $f27_c237 = ConstI64 i64x1 const_i64=7
+        $f27_cr238 = Call 20($f27_c235, $f27_sub226, $f27_c236, $f27_c237)
+        $f27_c239 = ConstI64 i64x1 const_i64=1
+        $f27_cmp240 = CmpEq maskx1 $f27_cr238 $f27_c239
+        If $f27_cmp240
+          $f27_c241 = ConstI64 i64x1 const_i64=2
+          _ = LocalSet i64x1 a=3 b=$f27_c241
+        End
+      End
+    End
+    $f27_c242 = ConstI64 i64x1 const_i64=1064960
+    $f27_c243 = ConstI64 i64x1 const_i64=376
+    $f27_c244 = ConstI64 i64x1 const_i64=16
+    $f27_cr245 = Call 20($f27_c242, $f27_argv57, $f27_c243, $f27_c244)
+    $f27_c246 = ConstI64 i64x1 const_i64=1
+    $f27_cmp247 = CmpEq maskx1 $f27_cr245 $f27_c246
+    If $f27_cmp247
+      $f27_lg248 = LocalGet i64x1 a=4 b=0
+      $f27_c249 = ConstI64 i64x1 const_i64=1
+      $f27_add250 = Add i64x1 $f27_lg248 $f27_c249
+      _ = LocalSet i64x1 a=4 b=$f27_add250
+      $f27_lg251 = LocalGet i64x1 a=4 b=0
+      $f27_cmp252 = CmpLt maskx1 $f27_lg251 $f27_argc49
+      If $f27_cmp252
+        $f27_lg253 = LocalGet i64x1 a=4 b=0
+        $f27_c254 = ConstI64 i64x1 const_i64=0
+        $f27_c255 = ConstI64 i64x1 const_i64=1000
+        $f27_argv256 = SysArgv $f27_lg253 24 $f27_c254 $f27_c255
+        $f27_c257 = ConstI64 i64x1 const_i64=3
+        $f27_cr258 = Call 7($f27_c257, $f27_argv256)
+      End
+    Else
+      $f27_c259 = ConstI64 i64x1 const_i64=1064960
+      $f27_c260 = ConstI64 i64x1 const_i64=392
+      $f27_c261 = ConstI64 i64x1 const_i64=17
+      $f27_cr262 = Call 21($f27_c259, $f27_argv57, $f27_c260, $f27_c261)
+      $f27_c263 = ConstI64 i64x1 const_i64=1
+      $f27_cmp264 = CmpEq maskx1 $f27_cr262 $f27_c263
+      If $f27_cmp264
+        $f27_c265 = ConstI64 i64x1 const_i64=17
+        $f27_sub266 = Sub i64x1 $f27_argv57 $f27_c265
+        $f27_c267 = ConstI64 i64x1 const_i64=0
+        $f27_cmp268 = CmpGt maskx1 $f27_sub266 $f27_c267
+        $f27_c269 = ConstI64 i64x1 const_i64=1000
+        $f27_cmp270 = CmpGt maskx1 $f27_sub266 $f27_c269
+        $f27_mn271 = MaskNot maskx1 $f27_cmp270
+        $f27_ma272 = MaskAnd maskx1 $f27_cmp268 $f27_mn271
+        If $f27_ma272
+          $f27_c273 = ConstI64 i64x1 const_i64=0
+          _ = LocalSet i64x1 a=5 b=$f27_c273
+          Block
+            Loop proof=0
+              $f27_lg274 = LocalGet i64x1 a=5 b=0
+              $f27_cmp275 = CmpLt maskx1 $f27_lg274 $f27_sub266
+              $f27_mn276 = MaskNot maskx1 $f27_cmp275
+              BrIf $f27_mn276 1
+              $f27_c277 = ConstI64 i64x1 const_i64=1064977
+              $f27_lg278 = LocalGet i64x1 a=5 b=0
+              $f27_add279 = Add i64x1 $f27_c277 $f27_lg278
+              $f27_b280 = RegionLoad u8x1 32 $f27_add279
+              $f27_ci281 = Cast i64x1 $f27_b280
+              $f27_lg282 = LocalGet i64x1 a=5 b=0
+              $f27_cu283 = Cast u8x1 $f27_ci281
+              _ = RegionStore u8x1 24 $f27_lg282 $f27_cu283
+              $f27_lg284 = LocalGet i64x1 a=5 b=0
+              $f27_c285 = ConstI64 i64x1 const_i64=1
+              $f27_add286 = Add i64x1 $f27_lg284 $f27_c285
+              _ = LocalSet i64x1 a=5 b=$f27_add286
+              Br 0
+            End
+          End
+          $f27_c287 = ConstI64 i64x1 const_i64=3
+          $f27_cr288 = Call 7($f27_c287, $f27_sub266)
+        End
+      End
+    End
+    $f27_c289 = ConstI64 i64x1 const_i64=1064960
+    $f27_c290 = ConstI64 i64x1 const_i64=409
+    $f27_c291 = ConstI64 i64x1 const_i64=19
+    $f27_cr292 = Call 20($f27_c289, $f27_argv57, $f27_c290, $f27_c291)
+    $f27_c293 = ConstI64 i64x1 const_i64=1
+    $f27_cmp294 = CmpEq maskx1 $f27_cr292 $f27_c293
+    If $f27_cmp294
+      $f27_lg295 = LocalGet i64x1 a=4 b=0
+      $f27_c296 = ConstI64 i64x1 const_i64=1
+      $f27_add297 = Add i64x1 $f27_lg295 $f27_c296
+      _ = LocalSet i64x1 a=4 b=$f27_add297
+      $f27_lg298 = LocalGet i64x1 a=4 b=0
+      $f27_cmp299 = CmpLt maskx1 $f27_lg298 $f27_argc49
+      If $f27_cmp299
+        $f27_lg300 = LocalGet i64x1 a=4 b=0
+        $f27_c301 = ConstI64 i64x1 const_i64=0
+        $f27_c302 = ConstI64 i64x1 const_i64=1000
+        $f27_argv303 = SysArgv $f27_lg300 24 $f27_c301 $f27_c302
+        $f27_c304 = ConstI64 i64x1 const_i64=4
+        $f27_cr305 = Call 7($f27_c304, $f27_argv303)
+      End
+    Else
+      $f27_c306 = ConstI64 i64x1 const_i64=1064960
+      $f27_c307 = ConstI64 i64x1 const_i64=428
+      $f27_c308 = ConstI64 i64x1 const_i64=20
+      $f27_cr309 = Call 21($f27_c306, $f27_argv57, $f27_c307, $f27_c308)
+      $f27_c310 = ConstI64 i64x1 const_i64=1
+      $f27_cmp311 = CmpEq maskx1 $f27_cr309 $f27_c310
+      If $f27_cmp311
+        $f27_c312 = ConstI64 i64x1 const_i64=20
+        $f27_sub313 = Sub i64x1 $f27_argv57 $f27_c312
+        $f27_c314 = ConstI64 i64x1 const_i64=0
+        $f27_cmp315 = CmpGt maskx1 $f27_sub313 $f27_c314
+        $f27_c316 = ConstI64 i64x1 const_i64=1000
+        $f27_cmp317 = CmpGt maskx1 $f27_sub313 $f27_c316
+        $f27_mn318 = MaskNot maskx1 $f27_cmp317
+        $f27_ma319 = MaskAnd maskx1 $f27_cmp315 $f27_mn318
+        If $f27_ma319
+          $f27_c320 = ConstI64 i64x1 const_i64=0
+          _ = LocalSet i64x1 a=5 b=$f27_c320
+          Block
+            Loop proof=0
+              $f27_lg321 = LocalGet i64x1 a=5 b=0
+              $f27_cmp322 = CmpLt maskx1 $f27_lg321 $f27_sub313
+              $f27_mn323 = MaskNot maskx1 $f27_cmp322
+              BrIf $f27_mn323 1
+              $f27_c324 = ConstI64 i64x1 const_i64=1064980
+              $f27_lg325 = LocalGet i64x1 a=5 b=0
+              $f27_add326 = Add i64x1 $f27_c324 $f27_lg325
+              $f27_b327 = RegionLoad u8x1 32 $f27_add326
+              $f27_ci328 = Cast i64x1 $f27_b327
+              $f27_lg329 = LocalGet i64x1 a=5 b=0
+              $f27_cu330 = Cast u8x1 $f27_ci328
+              _ = RegionStore u8x1 24 $f27_lg329 $f27_cu330
+              $f27_lg331 = LocalGet i64x1 a=5 b=0
+              $f27_c332 = ConstI64 i64x1 const_i64=1
+              $f27_add333 = Add i64x1 $f27_lg331 $f27_c332
+              _ = LocalSet i64x1 a=5 b=$f27_add333
+              Br 0
+            End
+          End
+          $f27_c334 = ConstI64 i64x1 const_i64=4
+          $f27_cr335 = Call 7($f27_c334, $f27_sub313)
+        End
+      End
+    End
+    $f27_c336 = ConstI64 i64x1 const_i64=1064960
+    $f27_c337 = ConstI64 i64x1 const_i64=448
+    $f27_c338 = ConstI64 i64x1 const_i64=20
+    $f27_cr339 = Call 20($f27_c336, $f27_argv57, $f27_c337, $f27_c338)
+    $f27_c340 = ConstI64 i64x1 const_i64=1
+    $f27_cmp341 = CmpEq maskx1 $f27_cr339 $f27_c340
+    If $f27_cmp341
+      $f27_lg342 = LocalGet i64x1 a=4 b=0
+      $f27_c343 = ConstI64 i64x1 const_i64=1
+      $f27_add344 = Add i64x1 $f27_lg342 $f27_c343
+      _ = LocalSet i64x1 a=4 b=$f27_add344
+      $f27_lg345 = LocalGet i64x1 a=4 b=0
+      $f27_cmp346 = CmpLt maskx1 $f27_lg345 $f27_argc49
+      If $f27_cmp346
+        $f27_lg347 = LocalGet i64x1 a=4 b=0
+        $f27_c348 = ConstI64 i64x1 const_i64=0
+        $f27_c349 = ConstI64 i64x1 const_i64=1000
+        $f27_argv350 = SysArgv $f27_lg347 24 $f27_c348 $f27_c349
+        $f27_c351 = ConstI64 i64x1 const_i64=5
+        $f27_cr352 = Call 7($f27_c351, $f27_argv350)
+      End
+    Else
+      $f27_c353 = ConstI64 i64x1 const_i64=1064960
+      $f27_c354 = ConstI64 i64x1 const_i64=468
+      $f27_c355 = ConstI64 i64x1 const_i64=21
+      $f27_cr356 = Call 21($f27_c353, $f27_argv57, $f27_c354, $f27_c355)
+      $f27_c357 = ConstI64 i64x1 const_i64=1
+      $f27_cmp358 = CmpEq maskx1 $f27_cr356 $f27_c357
+      If $f27_cmp358
+        $f27_c359 = ConstI64 i64x1 const_i64=21
+        $f27_sub360 = Sub i64x1 $f27_argv57 $f27_c359
+        $f27_c361 = ConstI64 i64x1 const_i64=0
+        $f27_cmp362 = CmpGt maskx1 $f27_sub360 $f27_c361
+        $f27_c363 = ConstI64 i64x1 const_i64=1000
+        $f27_cmp364 = CmpGt maskx1 $f27_sub360 $f27_c363
+        $f27_mn365 = MaskNot maskx1 $f27_cmp364
+        $f27_ma366 = MaskAnd maskx1 $f27_cmp362 $f27_mn365
+        If $f27_ma366
+          $f27_c367 = ConstI64 i64x1 const_i64=0
+          _ = LocalSet i64x1 a=5 b=$f27_c367
+          Block
+            Loop proof=0
+              $f27_lg368 = LocalGet i64x1 a=5 b=0
+              $f27_cmp369 = CmpLt maskx1 $f27_lg368 $f27_sub360
+              $f27_mn370 = MaskNot maskx1 $f27_cmp369
+              BrIf $f27_mn370 1
+              $f27_c371 = ConstI64 i64x1 const_i64=1064981
+              $f27_lg372 = LocalGet i64x1 a=5 b=0
+              $f27_add373 = Add i64x1 $f27_c371 $f27_lg372
+              $f27_b374 = RegionLoad u8x1 32 $f27_add373
+              $f27_ci375 = Cast i64x1 $f27_b374
+              $f27_lg376 = LocalGet i64x1 a=5 b=0
+              $f27_cu377 = Cast u8x1 $f27_ci375
+              _ = RegionStore u8x1 24 $f27_lg376 $f27_cu377
+              $f27_lg378 = LocalGet i64x1 a=5 b=0
+              $f27_c379 = ConstI64 i64x1 const_i64=1
+              $f27_add380 = Add i64x1 $f27_lg378 $f27_c379
+              _ = LocalSet i64x1 a=5 b=$f27_add380
+              Br 0
+            End
+          End
+          $f27_c381 = ConstI64 i64x1 const_i64=5
+          $f27_cr382 = Call 7($f27_c381, $f27_sub360)
+        End
+      End
+    End
+    $f27_lg383 = LocalGet i64x1 a=4 b=0
+    $f27_c384 = ConstI64 i64x1 const_i64=1
+    $f27_add385 = Add i64x1 $f27_lg383 $f27_c384
+    _ = LocalSet i64x1 a=4 b=$f27_add385
+    Br 0
+  End
+End
+$f27_c386 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=5 b=$f27_c386
+Block
+  Loop proof=0
+    $f27_lg387 = LocalGet i64x1 a=5 b=0
+    $f27_lg388 = LocalGet i64x1 a=1 b=0
+    $f27_cmp389 = CmpLt maskx1 $f27_lg387 $f27_lg388
+    $f27_mn390 = MaskNot maskx1 $f27_cmp389
+    BrIf $f27_mn390 1
+    $f27_c391 = ConstI64 i64x1 const_i64=1069056
+    $f27_lg392 = LocalGet i64x1 a=5 b=0
+    $f27_add393 = Add i64x1 $f27_c391 $f27_lg392
+    $f27_b394 = RegionLoad u8x1 32 $f27_add393
+    $f27_ci395 = Cast i64x1 $f27_b394
+    $f27_lg396 = LocalGet i64x1 a=5 b=0
+    $f27_cu397 = Cast u8x1 $f27_ci395
+    _ = RegionStore u8x1 24 $f27_lg396 $f27_cu397
+    $f27_lg398 = LocalGet i64x1 a=5 b=0
+    $f27_cu399 = Cast u8x1 $f27_ci395
+    _ = RegionStore u8x1 28 $f27_lg398 $f27_cu399
+    $f27_lg400 = LocalGet i64x1 a=5 b=0
+    $f27_c401 = ConstI64 i64x1 const_i64=1
+    $f27_add402 = Add i64x1 $f27_lg400 $f27_c401
+    _ = LocalSet i64x1 a=5 b=$f27_add402
+    Br 0
+  End
+End
+$f27_c403 = ConstI64 i64x1 const_i64=0
+$f27_lg404 = LocalGet i64x1 a=1 b=0
+$f27_cr405 = Call 7($f27_c403, $f27_lg404)
+$f27_c406 = ConstI64 i64x1 const_i64=2
+$f27_lg407 = LocalGet i64x1 a=3 b=0
+$f27_cr408 = Call 7($f27_c406, $f27_lg407)
+$f27_lg409 = LocalGet i64x1 a=2 b=0
+$f27_c410 = ConstI64 i64x1 const_i64=0
+$f27_cmp411 = CmpGt maskx1 $f27_lg409 $f27_c410
+If $f27_cmp411
+  $f27_c412 = ConstI64 i64x1 const_i64=0
+  _ = LocalSet i64x1 a=5 b=$f27_c412
+  Block
+    Loop proof=0
+      $f27_lg413 = LocalGet i64x1 a=5 b=0
+      $f27_lg414 = LocalGet i64x1 a=2 b=0
+      $f27_cmp415 = CmpLt maskx1 $f27_lg413 $f27_lg414
+      $f27_mn416 = MaskNot maskx1 $f27_cmp415
+      BrIf $f27_mn416 1
+      $f27_c417 = ConstI64 i64x1 const_i64=1073152
+      $f27_lg418 = LocalGet i64x1 a=5 b=0
+      $f27_add419 = Add i64x1 $f27_c417 $f27_lg418
+      $f27_b420 = RegionLoad u8x1 32 $f27_add419
+      $f27_ci421 = Cast i64x1 $f27_b420
+      $f27_lg422 = LocalGet i64x1 a=5 b=0
+      $f27_cu423 = Cast u8x1 $f27_ci421
+      _ = RegionStore u8x1 24 $f27_lg422 $f27_cu423
+      $f27_lg424 = LocalGet i64x1 a=5 b=0
+      $f27_c425 = ConstI64 i64x1 const_i64=1
+      $f27_add426 = Add i64x1 $f27_lg424 $f27_c425
+      _ = LocalSet i64x1 a=5 b=$f27_add426
+      Br 0
+    End
+  End
+  $f27_c427 = ConstI64 i64x1 const_i64=1
+  $f27_lg428 = LocalGet i64x1 a=2 b=0
+  $f27_cr429 = Call 7($f27_c427, $f27_lg428)
+End
+$f27_lg430 = LocalGet i64x1 a=1 b=0
+$f27_lg431 = LocalGet i64x1 a=0 b=0
+$f27_cr432 = Call 12($f27_lg430, $f27_lg431)
+$f27_c433 = ConstI64 i64x1 const_i64=0
+$f27_c434 = ConstI64 i64x1 const_i64=4
+$f27_c435 = ConstI64 i64x1 const_i64=2048
+$f27_fc436 = FfiCall i64x1 a=3 b=$f27_c433 c=$f27_c434 d=$f27_c435
+$f27_c437 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=6 b=$f27_c437
+$f27_c438 = ConstI64 i64x1 const_i64=0
+_ = LocalSet i64x1 a=7 b=$f27_c438
+Block
+  Loop proof=0
+    $f27_lg439 = LocalGet i64x1 a=7 b=0
+    $f27_c440 = ConstI64 i64x1 const_i64=0
+    $f27_cmp441 = CmpEq maskx1 $f27_lg439 $f27_c440
+    $f27_mn442 = MaskNot maskx1 $f27_cmp441
+    BrIf $f27_mn442 1
+    $f27_cr443 = Call 13()
+    $f27_c444 = ConstI64 i64x1 const_i64=1
+    $f27_c445 = ConstI64 i64x1 const_i64=32
+    $f27_shl446 = Shl i64x1 $f27_c444 $f27_c445
+    $f27_c447 = ConstI64 i64x1 const_i64=16
+    _ = RegionStore i64x1 34 $f27_c447 $f27_shl446
+    $f27_c448 = ConstI64 i64x1 const_i64=0
+    $f27_cmp449 = CmpLt maskx1 $f27_cr443 $f27_c448
+    $f27_mn450 = MaskNot maskx1 $f27_cmp449
+    If $f27_mn450
+      $f27_c451 = ConstI64 i64x1 const_i64=4294967295
+      $f27_bitand452 = BitAnd i64x1 $f27_cr443 $f27_c451
+      $f27_c453 = ConstI64 i64x1 const_i64=1
+      $f27_c454 = ConstI64 i64x1 const_i64=32
+      $f27_shl455 = Shl i64x1 $f27_c453 $f27_c454
+      $f27_bitor456 = BitOr i64x1 $f27_bitand452 $f27_shl455
+      $f27_c457 = ConstI64 i64x1 const_i64=17
+      _ = RegionStore i64x1 34 $f27_c457 $f27_bitor456
+      $f27_c458 = ConstI64 i64x1 const_i64=2
+      _ = LocalSet i64x1 a=8 b=$f27_c458
+      $f27_c459 = ConstI64 i64x1 const_i64=50
+      _ = LocalSet i64x1 a=9 b=$f27_c459
+    Else
+      $f27_c460 = ConstI64 i64x1 const_i64=1
+      _ = LocalSet i64x1 a=8 b=$f27_c460
+      $f27_c461 = ConstI64 i64x1 const_i64=100
+      _ = LocalSet i64x1 a=9 b=$f27_c461
+    End
+    $f27_c462 = ConstI64 i64x1 const_i64=16
+    $f27_c463 = ConstI64 i64x1 const_i64=2
+    $f27_fb464 = FfiBuf i64x1 a=34 b=ptr_mut c=$f27_c462 d=$f27_c463
+    $f27_lg465 = LocalGet i64x1 a=8 b=0
+    $f27_lg466 = LocalGet i64x1 a=9 b=0
+    $f27_fc467 = FfiCall i64x1 a=2 b=$f27_fb464 c=$f27_lg465 d=$f27_lg466
+    $f27_c468 = ConstI64 i64x1 const_i64=32
+    $f27_shl469 = Shl i64x1 $f27_fc467 $f27_c468
+    $f27_c470 = ConstI64 i64x1 const_i64=32
+    $f27_shrs471 = ShrS i64x1 $f27_shl469 $f27_c470
+    $f27_c472 = ConstI64 i64x1 const_i64=0
+    $f27_cmp473 = CmpGt maskx1 $f27_shrs471 $f27_c472
+    If $f27_cmp473
+      $f27_c474 = ConstI64 i64x1 const_i64=0
+      $f27_cmp475 = CmpLt maskx1 $f27_cr443 $f27_c474
+      $f27_mn476 = MaskNot maskx1 $f27_cmp475
+      If $f27_mn476
+        $f27_c477 = ConstI64 i64x1 const_i64=17
+        $f27_w478 = RegionLoad i64x1 34 $f27_c477
+        $f27_c479 = ConstI64 i64x1 const_i64=48
+        $f27_shru480 = ShrU i64x1 $f27_w478 $f27_c479
+        $f27_c481 = ConstI64 i64x1 const_i64=65535
+        $f27_bitand482 = BitAnd i64x1 $f27_shru480 $f27_c481
+        $f27_c483 = ConstI64 i64x1 const_i64=0
+        $f27_cmp484 = CmpEq maskx1 $f27_bitand482 $f27_c483
+        $f27_mn485 = MaskNot maskx1 $f27_cmp484
+        If $f27_mn485
+          $f27_cr486 = Call 14()
+        End
+      End
+      $f27_c487 = ConstI64 i64x1 const_i64=16
+      $f27_w488 = RegionLoad i64x1 34 $f27_c487
+      $f27_c489 = ConstI64 i64x1 const_i64=48
+      $f27_shru490 = ShrU i64x1 $f27_w488 $f27_c489
+      $f27_c491 = ConstI64 i64x1 const_i64=65535
+      $f27_bitand492 = BitAnd i64x1 $f27_shru490 $f27_c491
+      $f27_c493 = ConstI64 i64x1 const_i64=0
+      $f27_cmp494 = CmpEq maskx1 $f27_bitand492 $f27_c493
+      $f27_mn495 = MaskNot maskx1 $f27_cmp494
+      If $f27_mn495
         Block
           Loop proof=0
-            $f26_c324 = ConstI64 i64x1 const_i64=1048576
-            $f26_c325 = ConstI64 i64x1 const_i64=16384
-            $f26_fb326 = FfiBuf i64x1 a=32 b=ptr_mut c=$f26_c324 d=$f26_c325
-            $f26_c327 = ConstI64 i64x1 const_i64=0
-            $f26_c328 = ConstI64 i64x1 const_i64=16384
-            $f26_fc329 = FfiCall i64x1 a=0 b=$f26_c327 c=$f26_fb326 d=$f26_c328
-            $f26_c330 = ConstI64 i64x1 const_i64=0
-            $f26_cmp331 = CmpEq maskx1 $f26_fc329 $f26_c330
-            If $f26_cmp331
-              $f26_c332 = ConstI64 i64x1 const_i64=1
-              _ = LocalSet i64x1 a=6 b=$f26_c332
+            $f27_c496 = ConstI64 i64x1 const_i64=1048576
+            $f27_c497 = ConstI64 i64x1 const_i64=16384
+            $f27_fb498 = FfiBuf i64x1 a=32 b=ptr_mut c=$f27_c496 d=$f27_c497
+            $f27_c499 = ConstI64 i64x1 const_i64=0
+            $f27_c500 = ConstI64 i64x1 const_i64=16384
+            $f27_fc501 = FfiCall i64x1 a=0 b=$f27_c499 c=$f27_fb498 d=$f27_c500
+            $f27_c502 = ConstI64 i64x1 const_i64=0
+            $f27_cmp503 = CmpEq maskx1 $f27_fc501 $f27_c502
+            If $f27_cmp503
+              $f27_c504 = ConstI64 i64x1 const_i64=1
+              _ = LocalSet i64x1 a=7 b=$f27_c504
               Br 2
             End
-            $f26_c333 = ConstI64 i64x1 const_i64=0
-            $f26_cmp334 = CmpLt maskx1 $f26_fc329 $f26_c333
-            If $f26_cmp334
+            $f27_c505 = ConstI64 i64x1 const_i64=0
+            $f27_cmp506 = CmpLt maskx1 $f27_fc501 $f27_c505
+            If $f27_cmp506
               Br 2
             End
-            $f26_c335 = ConstI64 i64x1 const_i64=0
-            _ = LocalSet i64x1 a=4 b=$f26_c335
+            $f27_c507 = ConstI64 i64x1 const_i64=0
+            _ = LocalSet i64x1 a=5 b=$f27_c507
             Block
               Loop proof=0
-                $f26_lg336 = LocalGet i64x1 a=4 b=0
-                $f26_cmp337 = CmpLt maskx1 $f26_lg336 $f26_fc329
-                $f26_mn338 = MaskNot maskx1 $f26_cmp337
-                BrIf $f26_mn338 1
-                $f26_c339 = ConstI64 i64x1 const_i64=1048576
-                $f26_lg340 = LocalGet i64x1 a=4 b=0
-                $f26_add341 = Add i64x1 $f26_c339 $f26_lg340
-                $f26_b342 = RegionLoad u8x1 32 $f26_add341
-                $f26_ci343 = Cast i64x1 $f26_b342
-                $f26_c344 = ConstI64 i64x1 const_i64=10
-                $f26_cmp345 = CmpEq maskx1 $f26_ci343 $f26_c344
-                If $f26_cmp345
-                  $f26_lg346 = LocalGet i64x1 a=5 b=0
-                  $f26_c347 = ConstI64 i64x1 const_i64=0
-                  $f26_cmp348 = CmpGt maskx1 $f26_lg346 $f26_c347
-                  If $f26_cmp348
-                    $f26_lg349 = LocalGet i64x1 a=5 b=0
-                    $f26_cr350 = Call 25($f26_lg349)
-                    $f26_c351 = ConstI64 i64x1 const_i64=0
-                    _ = LocalSet i64x1 a=5 b=$f26_c351
+                $f27_lg508 = LocalGet i64x1 a=5 b=0
+                $f27_cmp509 = CmpLt maskx1 $f27_lg508 $f27_fc501
+                $f27_mn510 = MaskNot maskx1 $f27_cmp509
+                BrIf $f27_mn510 1
+                $f27_c511 = ConstI64 i64x1 const_i64=1048576
+                $f27_lg512 = LocalGet i64x1 a=5 b=0
+                $f27_add513 = Add i64x1 $f27_c511 $f27_lg512
+                $f27_b514 = RegionLoad u8x1 32 $f27_add513
+                $f27_ci515 = Cast i64x1 $f27_b514
+                $f27_c516 = ConstI64 i64x1 const_i64=10
+                $f27_cmp517 = CmpEq maskx1 $f27_ci515 $f27_c516
+                If $f27_cmp517
+                  $f27_lg518 = LocalGet i64x1 a=6 b=0
+                  $f27_c519 = ConstI64 i64x1 const_i64=0
+                  $f27_cmp520 = CmpGt maskx1 $f27_lg518 $f27_c519
+                  If $f27_cmp520
+                    $f27_lg521 = LocalGet i64x1 a=6 b=0
+                    $f27_cr522 = Call 26($f27_lg521)
+                    $f27_c523 = ConstI64 i64x1 const_i64=0
+                    _ = LocalSet i64x1 a=6 b=$f27_c523
                   End
                 Else
-                  $f26_c352 = ConstI64 i64x1 const_i64=13
-                  $f26_cmp353 = CmpEq maskx1 $f26_ci343 $f26_c352
-                  $f26_mn354 = MaskNot maskx1 $f26_cmp353
-                  $f26_lg355 = LocalGet i64x1 a=5 b=0
-                  $f26_c356 = ConstI64 i64x1 const_i64=1048000
-                  $f26_cmp357 = CmpLt maskx1 $f26_lg355 $f26_c356
-                  $f26_ma358 = MaskAnd maskx1 $f26_mn354 $f26_cmp357
-                  If $f26_ma358
-                    $f26_lg359 = LocalGet i64x1 a=5 b=0
-                    $f26_cu360 = Cast u8x1 $f26_ci343
-                    _ = RegionStore u8x1 32 $f26_lg359 $f26_cu360
-                    $f26_lg361 = LocalGet i64x1 a=5 b=0
-                    $f26_c362 = ConstI64 i64x1 const_i64=1
-                    $f26_add363 = Add i64x1 $f26_lg361 $f26_c362
-                    _ = LocalSet i64x1 a=5 b=$f26_add363
+                  $f27_c524 = ConstI64 i64x1 const_i64=13
+                  $f27_cmp525 = CmpEq maskx1 $f27_ci515 $f27_c524
+                  $f27_mn526 = MaskNot maskx1 $f27_cmp525
+                  $f27_lg527 = LocalGet i64x1 a=6 b=0
+                  $f27_c528 = ConstI64 i64x1 const_i64=1048000
+                  $f27_cmp529 = CmpLt maskx1 $f27_lg527 $f27_c528
+                  $f27_ma530 = MaskAnd maskx1 $f27_mn526 $f27_cmp529
+                  If $f27_ma530
+                    $f27_lg531 = LocalGet i64x1 a=6 b=0
+                    $f27_cu532 = Cast u8x1 $f27_ci515
+                    _ = RegionStore u8x1 32 $f27_lg531 $f27_cu532
+                    $f27_lg533 = LocalGet i64x1 a=6 b=0
+                    $f27_c534 = ConstI64 i64x1 const_i64=1
+                    $f27_add535 = Add i64x1 $f27_lg533 $f27_c534
+                    _ = LocalSet i64x1 a=6 b=$f27_add535
                   End
                 End
-                $f26_lg364 = LocalGet i64x1 a=4 b=0
-                $f26_c365 = ConstI64 i64x1 const_i64=1
-                $f26_add366 = Add i64x1 $f26_lg364 $f26_c365
-                _ = LocalSet i64x1 a=4 b=$f26_add366
+                $f27_lg536 = LocalGet i64x1 a=5 b=0
+                $f27_c537 = ConstI64 i64x1 const_i64=1
+                $f27_add538 = Add i64x1 $f27_lg536 $f27_c537
+                _ = LocalSet i64x1 a=5 b=$f27_add538
                 Br 0
               End
             End
@@ -2461,8 +2775,8 @@ Block
     Br 0
   End
 End
-$f26_cr367 = Call 15()
-$f26_c368 = ConstI64 i64x1 const_i64=0
-SysExit $f26_c368
-$f26_c369 = ConstI64 i64x1 const_i64=0
-End $f26_c369
+$f27_cr539 = Call 15()
+$f27_c540 = ConstI64 i64x1 const_i64=0
+SysExit $f27_c540
+$f27_c541 = ConstI64 i64x1 const_i64=0
+End $f27_c541

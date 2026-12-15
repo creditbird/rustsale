@@ -151,9 +151,11 @@ class ScraperWorkerClient {
     binPath: string,
     args: string[],
     env: Record<string, string | undefined>,
+    cwd?: string,
   ) {
     this.proc = Bun.spawn({
       cmd: [binPath, ...args],
+      cwd,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -161,6 +163,26 @@ class ScraperWorkerClient {
     });
     this.pumpStdout();
     this.pumpStderr();
+  }
+
+  async sendRaw(payload: Record<string, unknown>, timeoutMs = 8000): Promise<any> {
+    const key = String(payload.id);
+    (this.proc.stdin as any).write(JSON.stringify(payload) + "\n");
+    if (this.queuedReplies.has(key)) {
+      const msg = this.queuedReplies.get(key);
+      this.queuedReplies.delete(key);
+      return msg;
+    }
+    return await new Promise((resolvePromise, rejectPromise) => {
+      const timer = setTimeout(() => {
+        this.replies.delete(key);
+        rejectPromise(new Error(`Timeout waiting for raw ${String(payload.op)} (id=${key}); stderr=${this.rawStderr}`));
+      }, timeoutMs);
+      this.replies.set(key, (msg) => {
+        clearTimeout(timer);
+        resolvePromise(msg);
+      });
+    });
   }
 
   private async pumpStdout() {
@@ -365,6 +387,7 @@ done
             id: "100200300",
             name: "RustSale Demo Page",
             category: "Software Company",
+            picture: { data: { url: "https://cdn.example.com/direct-avatar.png" } },
           });
         }
         return Response.json({ error: { message: "Invalid token", code: 190 } }, { status: 401 });
@@ -532,6 +555,28 @@ describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     const fTok = fdb.query("SELECT access_token_encrypted FROM facebook_page_tokens WHERE page_id = ?").get("100200300") as any;
     expect(decryptVaultToken(fileKeyRaw, Number(fAcc.id), "100200300", fTok.access_token_encrypted)).toBe(SECRET_PAGE_TOKEN);
     fdb.close();
+
+    // Direct Page token fallback (saveManualAccount flow in netEngine.ts: /me/accounts returns HTTP 400 -> /me succeeds)
+    const manualDir = join(tmpRoot, "fb-manual-data");
+    mkdirSync(manualDir, { recursive: true });
+    const wm = new ScraperWorkerClient(
+      BIN_PATH,
+      [`--data-dir=${manualDir}`, "--secret-store=env"],
+      {
+        RUSTSALE_NET1_TEST_BASE_URL: mockBaseUrl,
+        RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: VAULT_KEY_B64,
+      },
+    );
+    const dm = await wm.call("facebook.discoverPages", { token: SECRET_PAGE_TOKEN });
+    expect(dm.err).toBeUndefined();
+    expect(dm.ok.pages).toHaveLength(1);
+    expect(dm.ok.pages[0].id).toBe("100200300");
+    expect(dm.ok.pages[0].avatarUrl).toBe("https://cdn.example.com/direct-avatar.png");
+    expect(wm.rawStdout).not.toContain(SECRET_PAGE_TOKEN);
+    const sm = await wm.call("facebook.saveAccount", { pageRef: dm.ok.pages[0].pageRef });
+    expect(sm.ok).toEqual({ ok: true });
+    expect(await wm.close()).toBe(0);
+    expect(existsSync(join(manualDir, "rustsale.db"))).toBe(true);
   });
 
   test("NET-1 catalog.loadCountry downloads GeoNames ZIP via zip.rul, emits catalog-progress, writes catalog.db, and blocks SSRF", async () => {
@@ -833,7 +878,7 @@ describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect(unitRow.attempt_count).toBe(1);
     dbCheck.close();
 
-    // Missing sidecar path -> runtimeStatus reports installed:false cleanly (no crash)
+    // Missing sidecar path -> runtimeStatus reports installed:false; prepareRuntime returns 'unavailable' (coreError.ts parity)
     const wNoSidecar = new ScraperWorkerClient(
       BIN_PATH,
       ["--stdio", "--data-dir", dataDir],
@@ -842,6 +887,110 @@ describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     const rtMiss = await wNoSidecar.call("googleMaps.runtimeStatus", {});
     expect(rtMiss.err).toBeUndefined();
     expect(rtMiss.ok.installed).toBe(false);
+    const prepMiss = await wNoSidecar.call("googleMapsMore.prepareRuntime", {});
+    expect(typeof prepMiss.err).toBe("string");
+    expect(prepMiss.err).toContain("unavailable");
+    expect(prepMiss.err).not.toContain("not found");
     expect(await wNoSidecar.close()).toBe(0);
+  });
+
+  test("M4 integration contract parity: CLI flags (--data-dir= / no --stdio / --stdio only in RO dir), worker.info, districts deep-scan & conflict phrases", async () => {
+    // 1. --stdio without --data-dir inside a read-only CWD (build-deb.yml smoke check): answers ping/worker.info/scraper.info/engine.info & never writes ./rustsale.db
+    const roDir = join(tmpRoot, "ro-cwd");
+    mkdirSync(roDir, { recursive: true });
+    chmodSync(roDir, 0o555);
+    try {
+      const wStdio = new ScraperWorkerClient(BIN_PATH, ["--stdio"], { RUSTSALE_DATA_DIR: "" }, roDir);
+      const pSup = await wStdio.sendRaw({ id: "sup-1", op: "ping" });
+      expect(pSup).toEqual({ id: "sup-1", ok: "pong" });
+      for (const infoOp of ["worker.info", "scraper.info", "engine.info"]) {
+        const info = await wStdio.call(infoOp);
+        expect(info.err).toBeUndefined();
+        expect(info.ok).toEqual({ name: "rustsale-scraper-worker", version: "0.1.0", pureRul: true });
+      }
+      expect(await wStdio.close()).toBe(0);
+      expect(existsSync(join(roDir, "rustsale.db"))).toBe(false);
+    } finally {
+      chmodSync(roDir, 0o755);
+    }
+
+    // 2. --data-dir <dir> without --stdio (app/zalo/supervisor.ts) + keyword deep scan districts[] + error phrase parity
+    const supDataDir = join(tmpRoot, "sup-data");
+    mkdirSync(supDataDir, { recursive: true });
+    const wSup = new ScraperWorkerClient(BIN_PATH, ["--data-dir", supDataDir], {});
+    expect(await wSup.sendRaw({ id: "sup-1", op: "ping" })).toEqual({ id: "sup-1", ok: "pong" });
+
+    // Keyword deep scan with districts[] (scraperRuntime.ts)
+    const deepJob = await wSup.call("googleMaps.createJob", {
+      mode: "keyword",
+      keyword: "spa",
+      location: "Vietnam",
+      districts: ["Quan 1, Ho Chi Minh City, VN", "Quan 3, Ho Chi Minh City, VN"],
+      headless: true,
+    });
+    expect(deepJob.err).toBeUndefined();
+    expect(deepJob.ok.total_units).toBe(2);
+
+    // > 500 districts rejected with -100 (DISTRICT_LIMIT)
+    const tooMany = Array.from({ length: 501 }, (_, idx) => `District ${idx}`);
+    const rejDist = await wSup.call("googleMaps.createJob", {
+      mode: "keyword",
+      keyword: "spa",
+      districts: tooMany,
+    });
+    expect(rejDist.err?.code).toBe(-100);
+
+    // Grid mode without bbox rejected with -100
+    const rejGrid = await wSup.call("googleMaps.createJob", {
+      mode: "grid",
+      keyword: "spa",
+    });
+    expect(rejGrid.err?.code).toBe(-100);
+
+    // Cancel job then try pause -> error matches coreError.ts CONFLICT_PHRASES ("invalid transition")
+    const canc = await wSup.call("googleMaps.cancelJob", { job_id: deepJob.ok.id });
+    expect(canc.ok.status).toBe("cancelled");
+    const badPause = await wSup.call("googleMaps.pauseJob", { job_id: deepJob.ok.id });
+    expect(typeof badPause.err).toBe("string");
+    expect(badPause.err.toLowerCase()).toContain("invalid transition");
+
+    expect(await wSup.close()).toBe(0);
+
+    // Verify district units persisted in rustsale.db with {"location":"..."} payload
+    const db = new Database(join(supDataDir, "rustsale.db"), { readonly: true });
+    const units = db
+      .query("SELECT unit_key, unit_type, payload_json FROM google_maps_scrape_units WHERE job_id = ? ORDER BY unit_key")
+      .all(deepJob.ok.id) as any[];
+    expect(units).toHaveLength(2);
+    expect(units[0]).toEqual({
+      unit_key: "district:0",
+      unit_type: "keyword_search",
+      payload_json: '{"location":"Quan 1, Ho Chi Minh City, VN"}',
+    });
+    expect(units[1]).toEqual({
+      unit_key: "district:1",
+      unit_type: "keyword_search",
+      payload_json: '{"location":"Quan 3, Ho Chi Minh City, VN"}',
+    });
+    db.close();
+
+    // 3. --data-dir=<dir> --secret-store=file --secrets-dir=<sdir> (daemon_children.rul execl form!)
+    const eqDataDir = join(tmpRoot, "eq-data");
+    const eqSecDir = join(tmpRoot, "eq-sec");
+    mkdirSync(eqDataDir, { recursive: true });
+    mkdirSync(eqSecDir, { recursive: true });
+    const wEq = new ScraperWorkerClient(
+      BIN_PATH,
+      [`--data-dir=${eqDataDir}`, "--secret-store=file", `--secrets-dir=${eqSecDir}`],
+      { RUSTSALE_NET1_TEST_BASE_URL: mockBaseUrl, RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: "" },
+    );
+    const dEq = await wEq.call("facebook.discoverPages", { token: "user-valid-token" });
+    expect(dEq.err).toBeUndefined();
+    const sEq = await wEq.call("facebook.saveAccount", { pageRef: dEq.ok.pages[0].pageRef });
+    expect(sEq.ok).toEqual({ ok: true });
+    expect(await wEq.close()).toBe(0);
+    expect(existsSync(join(eqDataDir, "rustsale.db"))).toBe(true);
+    expect(existsSync(join(eqSecDir, "facebook_vault_key.secret"))).toBe(true);
+    expect(statSync(join(eqSecDir, "facebook_vault_key.secret")).mode & 0o777).toBe(0o600);
   });
 });
