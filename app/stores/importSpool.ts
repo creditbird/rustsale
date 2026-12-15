@@ -7,7 +7,7 @@
  * copy goes to the importer:
  *
  *   1. the folder is `<dataDir>/import-spool`, the only place `capabilities.fs` lets this code write for imports;
- *   2. only `.xlsx`, `.xls` and `.csv` are accepted, by the extension of the picked name against a fixed list;
+ *   2. only `.xlsx` and `.csv` are accepted, by the extension of the picked name against a fixed list (`.xls` Excel 1997-2003 is rejected with an actionable Vietnamese message);
  *   3. the copy is named `<uuid>.<ext>`: not one character of the picked name reaches the path (no `..`, no
  *      separators, no NUL, no Windows device names), and the extension written is the allow-list's own constant;
  *   4. the size is capped at `MAX_IMPORT_BYTES` (8 MiB). NSH 0.8 `writeFile` takes at most 8 MiB and has no append,
@@ -26,13 +26,17 @@ import { DATA_FOLDER_DENIED, GapError, isFsDenied } from "./gapShims";
 /** The folder under the data folder that holds the staged copies. */
 export const IMPORT_SPOOL_DIRNAME = "import-spool";
 
-/** The only extensions an import takes (the same three the native picker offered). */
-export const IMPORT_EXTENSIONS: readonly string[] = ["xlsx", "xls", "csv"];
+/** The only extensions an import takes (`.xls` 1997-2003 was retired in RS-V4 #380). */
+export const IMPORT_EXTENSIONS: readonly string[] = ["xlsx", "csv"];
 
 /** The largest file staged. `fs/promises.writeFile` takes up to 8 MiB in NSH 0.8 and cannot append. */
 export const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
-const SPOOL_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(xlsx|xls|csv)$/u;
+/** Message shown when a person selects a legacy `.xls` (Excel 1997-2003) file. */
+export const LEGACY_XLS_UNSUPPORTED_MESSAGE =
+  "Định dạng .xls cũ (Excel 1997-2003) không còn được hỗ trợ. Vui lòng mở tệp và lưu lại dưới dạng .xlsx hoặc .csv.";
+
+const SPOOL_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(xlsx|csv)$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 /** What `Picker.pickFiles` answers for one file (the part used here). */
@@ -96,6 +100,12 @@ export function importExtensionOf(name: string): string | null {
   return IMPORT_EXTENSIONS.find((allowed) => allowed === ext) ?? null;
 }
 
+function isLegacyXlsName(name: string): boolean {
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return false;
+  return name.slice(dot + 1).trim().toLowerCase() === "xls";
+}
+
 /** Whether `path` is exactly one staged copy: absolute, directly inside the spool, named `<uuid>.<ext>`. */
 export function isImportSpoolPath(path: string, dataDir: string): boolean {
   return typeof path === "string" && isAbsolute(path) && dirname(path) === importSpoolDir(dataDir) && SPOOL_NAME.test(basename(path));
@@ -121,15 +131,18 @@ export async function pickImportFile(dataDir: string, deps: ImportSpoolDeps = re
 export async function pickImportFileNamed(dataDir: string, deps: ImportSpoolDeps = realImportDeps()): Promise<StagedImport | null> {
   const picked = await deps.pickFiles({
     multiple: false,
-    filters: [{ name: "Bảng tính (Excel, CSV)", extensions: [...IMPORT_EXTENSIONS] }],
+    filters: [{ name: "Bảng tính (.xlsx, .csv)", extensions: [...IMPORT_EXTENSIONS] }],
     maxSize: MAX_IMPORT_BYTES,
   });
   const first = picked[0];
   if (first === undefined) return null;
 
   // A filter is what the dialog offers, not a promise: check what came back.
+  if (isLegacyXlsName(first.name)) {
+    throw new GapError("invalid_request", LEGACY_XLS_UNSUPPORTED_MESSAGE);
+  }
   const ext = importExtensionOf(first.name);
-  if (ext === null) throw new GapError("invalid_request", "Chỉ nhận tệp .xlsx, .xls hoặc .csv.");
+  if (ext === null) throw new GapError("invalid_request", "Chỉ nhận tệp .xlsx hoặc .csv.");
   if (first.status !== "read" || first.file === null || first.size > MAX_IMPORT_BYTES) throw new GapError("invalid_request", TOO_BIG);
   if (first.size <= 0) throw new GapError("invalid_request", "Tệp trống.");
 

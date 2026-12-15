@@ -1,6 +1,7 @@
 import process from "process";
 import { CoreError } from "./coreError";
 import { startEngine, stopEngine } from "./engine";
+import { startAllRulSidecars, stopAllRulSidecars } from "./rulSidecars";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
 import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
@@ -30,6 +31,8 @@ export interface CoreRuntimeDeps {
   stopEngine?: () => Promise<void>;
   startZaloWorker?: (opts?: { dataDir?: string }) => void;
   stopZaloWorker?: () => Promise<void>;
+  startRulSidecars?: (opts?: { dataDir?: string }) => void;
+  stopRulSidecars?: () => Promise<void>;
   isWorkerEnabled?: () => boolean;
 }
 
@@ -68,16 +71,20 @@ export function startCore(): Promise<void> {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
     const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
-    // Start `rustsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked via `configureCoreRuntime`.
+    // Start `rustsale-zalo-worker` + 4 new pure-Rul sidecars in the real app (no runtimeDeps mock) or when explicitly mocked.
     const runStartZaloWorker =
       runtimeDeps.startZaloWorker ??
       (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startZaloWorker(opts)) : undefined);
+    const runStartRulSidecars =
+      runtimeDeps.startRulSidecars ??
+      (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startAllRulSidecars(opts)) : undefined);
     const dataDir = activeDataDir();
     started = Promise.resolve()
       .then(() => {
         if (enabled && dataDir !== undefined) {
           runStartEngine({ dataDir });
           runStartZaloWorker?.({ dataDir });
+          runStartRulSidecars?.({ dataDir });
         }
       })
       .then(() => runConnectWorker())
@@ -122,9 +129,11 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
   const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());
+  const runStopRulSidecars = runtimeDeps.stopRulSidecars ?? (() => stopAllRulSidecars());
   await runDisconnect().catch(() => undefined);
   await runStopEngine().catch(() => undefined);
   await runStopZaloWorker().catch(() => undefined);
+  await runStopRulSidecars().catch(() => undefined);
 }
 
 /** The code of anything thrown: `e.code` for core errors, `internal` for the rest. */

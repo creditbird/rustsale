@@ -14,13 +14,13 @@ export func fbv::init 6
 export func fbv::load_master_key 7
 export func fbv::decrypt_page_token 8
 export func fbv::zero_token 9
-ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64
-ffi 1 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64
-ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 4 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
-ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64
-ffi 6 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 7 lib="libc.so.6" sym="pipe" params=ptr_mut ret=i64
 ffi 8 lib="libc.so.6" sym="fork" params=none ret=i64
 ffi 9 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64

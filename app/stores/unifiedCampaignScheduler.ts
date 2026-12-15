@@ -16,6 +16,7 @@ import process from "process";
 import { signal } from "nsh";
 import { emitCoreEvent } from "./coreEventSource";
 import { callEngine, hasEngineCallerOverride, type EngineCall } from "./engineOps";
+import { callMediaWorker, callUtilWorker, hasRulSidecarOverride } from "./rulSidecars";
 import { callZaloWorker, hasZaloWorkerCallerOverride, type ZaloWorkerCall } from "./zaloOps";
 import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
 
@@ -319,14 +320,38 @@ export async function tickUnifiedCampaignsOnce(
         let outcome: "SENT" | "FAILED" | "RETRY" = "SENT";
         let errMsg = "";
         try {
-          const isZalo = item.channel.trim().toLowerCase() === "zalo";
+          const ch = item.channel.trim().toLowerCase();
+          const isZalo = ch === "zalo";
+          const isEmailOp = item.dispatch_op === "campaigns.sendEmailOutreach";
+          const isMediaOp =
+            item.dispatch_op === "conversationActions.sendMessage" ||
+            item.dispatch_op === "conversationActions.sendBatch" ||
+            item.dispatch_op === "conversationNetwork.startDirect" ||
+            item.dispatch_op === "conversationNetwork.forwardMessage";
           const hasCustomEngineDep = overrideDeps?.callEngine !== undefined || opts.deps?.callEngine !== undefined;
           const useZalo =
             isZalo &&
             (deps.callZaloWorker !== undefined ||
               (!hasCustomEngineDep &&
                 (hasZaloWorkerCallerOverride() || hasZaloWorkerFactoryOverride() || !hasEngineCallerOverride())));
-          const dispatchFn = useZalo ? (deps.callZaloWorker ?? callZaloWorker) : deps.callEngine;
+          const useUtil =
+            !useZalo &&
+            isEmailOp &&
+            !hasCustomEngineDep &&
+            (hasRulSidecarOverride("util") || !hasEngineCallerOverride());
+          const useMedia =
+            !useZalo &&
+            !useUtil &&
+            isMediaOp &&
+            !hasCustomEngineDep &&
+            (hasRulSidecarOverride("media") || !hasEngineCallerOverride());
+          const dispatchFn = useZalo
+            ? (deps.callZaloWorker ?? callZaloWorker)
+            : useUtil
+              ? callUtilWorker
+              : useMedia
+                ? callMediaWorker
+                : deps.callEngine;
           await dispatchFn(item.dispatch_op, item.dispatch_args, {
             timeoutMs: deps.engineTimeoutMs ?? DEFAULT_ENGINE_TIMEOUT_MS,
           });

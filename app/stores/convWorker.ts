@@ -22,7 +22,7 @@
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { emitConversationInvalidated, emitConversationLinked } from "./coreEvents";
-import { callEngine } from "./engineOps";
+import { callMediaWorker } from "./rulSidecars";
 import {
   rememberDirectChatAccounts,
   rememberInboxChannels,
@@ -66,7 +66,7 @@ async function withReactions(page: unknown): Promise<unknown> {
   const groups: Record<string, unknown> = {};
   try {
     for (let i = 0; i < ids.length; i += REACTION_IDS_PER_CALL) {
-      Object.assign(groups, asObject(await callEngine("conversationActions.messageReactions", { messageIds: ids.slice(i, i + REACTION_IDS_PER_CALL) })));
+      Object.assign(groups, asObject(await callMediaWorker("conversationActions.messageReactions", { messageIds: ids.slice(i, i + REACTION_IDS_PER_CALL) })));
     }
   } catch {
     return page;

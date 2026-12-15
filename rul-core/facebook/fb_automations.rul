@@ -66,7 +66,7 @@ ffi 10 lib="libsqlite3.so.0" sym="sqlite3_column_bytes" params=i64,i64 ret=i64
 ffi 11 lib="libsqlite3.so.0" sym="sqlite3_changes" params=i64 ret=i64
 ffi 12 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64
 ffi 13 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64
-ffi 14 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
+ffi 14 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 15 lib="libc.so.6" sym="time" params=i64 ret=i64
 ffi 16 lib="libc.so.6" sym="getpid" params=none ret=i64
 ffi 17 lib="libc.so.6" sym="regcomp" params=ptr_mut,ptr_nul,i64 ret=i64
