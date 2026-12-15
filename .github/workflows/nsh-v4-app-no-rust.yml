@@ -1,8 +1,8 @@
 name: NSH v4 app gates (no Rust)
 run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #189 (P2-5) + #190 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
-# Default gate of PRs into v4/main (and pushes to v4/main) that never compiles Rust:
+# RS-V4 #189 (P2-5) + #190 + #381 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
+# Default gate of PRs into master / v4/main (and pushes to master / v4/main) that never compiles Rust:
 # no cargo, no rustc, no native/, no rustsale-core. Rust crates (rustsale-core, rustsale-engine,
 # rul-core) stay gated by nsh-v4-core.yml.
 #
@@ -30,37 +30,21 @@ on:
         required: false
         default: ''
   push:
-    branches: ['v4/main']
+    branches: ['master', 'v4/main']
     paths:
       - '.github/workflows/nsh-v4-app-no-rust.yml'
       - '.github/actions/rul-core/**'
       - 'scripts/v4/**'
-      - 'rul-core/src/**'
-      - 'rul-core/worker/**'
-      - 'rul-core/zalo/**'
-      - 'rul-core/common/**'
-      - 'rul-core/license/**'
-      - 'rul-core/util/**'
-      - 'rul-core/scraper/**'
-      - 'rul-core/media/**'
-      - 'rul-core/vendor/**'
+      - 'rul-core/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
   pull_request:
-    branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
       - '.github/workflows/nsh-v4-app-no-rust.yml'
       - '.github/actions/rul-core/**'
       - 'scripts/v4/**'
-      - 'rul-core/src/**'
-      - 'rul-core/worker/**'
-      - 'rul-core/zalo/**'
-      - 'rul-core/common/**'
-      - 'rul-core/license/**'
-      - 'rul-core/util/**'
-      - 'rul-core/scraper/**'
-      - 'rul-core/media/**'
-      - 'rul-core/vendor/**'
+      - 'rul-core/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
 
@@ -73,7 +57,7 @@ concurrency:
 
 env:
   NSH_VERSION: 'v0.8.1'
-  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; same value as nsh-v3-gates.yml, update both together
+  # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with heavy-check.yml and build-deb.yml
   NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
 
 jobs:
@@ -326,12 +310,17 @@ jobs:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
         env:
-          BASE_REF: ${{ github.base_ref || 'v4/main' }}
+          BASE_REF: ${{ github.base_ref || 'master' }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "push event: guard only checks pull requests"; exit 0
+          fi
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
+            BASE_REF="v4/main"
+            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           fi
           scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
 

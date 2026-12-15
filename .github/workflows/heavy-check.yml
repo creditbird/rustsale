@@ -2,19 +2,18 @@ name: Heavy check (manual)
 
 # Heavy RustSale v4 work runs here, on GitHub runners, never on the shared dev machine (issue #204 / #108).
 # Manual only: Actions > "Heavy check (manual)" > Run workflow, or
-#   gh workflow run heavy-check.yml --ref v4/main -f task=qa-full -f ref=<branch>
-#   gh workflow run heavy-check.yml --ref v4/main -f task=app-nsh -f ref=<branch>
+#   gh workflow run heavy-check.yml --ref master -f task=qa-full -f ref=<branch>
+#   gh workflow run heavy-check.yml --ref master -f task=app-nsh -f ref=<branch>
 # The helper actions (rust-pinned, rul-core) come from the workflow's own commit (.ci/), so any ref can be tested,
 # including old branches that predate them.
 # SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
 # are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
 # inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
-# Also runs `qa-full` automatically on every push to v4/main that touches Rust inputs, so a v4/main regression
-# (e.g. parity_golden #265) shows up on main, not first on a feature branch. A cron cannot be used yet: schedules only
-# run from the default branch (master), and v4/main is not it.
+# Also runs `qa-full` automatically on every push to master or v4/main that touches Rust inputs, so a main-line
+# regression (e.g. parity_golden #265) shows up on master/v4/main immediately, not first on a feature branch.
 on:
   push:
-    branches: ['v4/main']
+    branches: ['master', 'v4/main']
     paths:
       - 'crates/**'
       - 'rul-core/**'
@@ -57,7 +56,7 @@ permissions:
 
 concurrency:
   group: heavy-check-${{ inputs.task }}-${{ inputs.ref || github.ref }}-${{ inputs.test_filter }}-${{ inputs.platform }}
-  # RS-V4 #200 + #266: push to v4/main and newer dispatches for the same task+ref cancel superseded runs.
+  # RS-V4 #200 + #266 + #381: push to master/v4/main and newer dispatches for the same task+ref cancel superseded runs.
   # flaky-loop is a merge gate and keeps running to the end, so it is never cancelled by a later dispatch.
   cancel-in-progress: ${{ github.event_name == 'push' || inputs.task != 'flaky-loop' }}
 
@@ -65,7 +64,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_NET_RETRY: '10'
-  RUST_VERSION: '1.98.1'   # same pin as nsh-v3-gates.yml and Containerfile.deb
+  RUST_VERSION: '1.98.1'   # same pin as nsh-v4-core.yml and Containerfile.deb
   NSH_VERSION: 'v0.8.1'
   NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
   NSH_MACOS_ARM64_SHA256: '9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55'

@@ -9,12 +9,22 @@
 #       Python 3.11+ stdlib `tomllib.loads()` so inline comments, dotted keys, and multiline tables cannot bypass.
 #       Moving an existing dependency unchanged from `dependencies` to `dev-dependencies` in the same file is allowed.
 # Deleting or shrinking existing Rust stays allowed.
-# Usage: scripts/v4/check-zero-new-rust.sh [base-ref]   (default: origin/$GITHUB_BASE_REF, else origin/v4/main)
+# Usage: scripts/v4/check-zero-new-rust.sh [base-ref]
+#   Default when omitted: origin/$GITHUB_BASE_REF, else origin/master (if it already contains v4), else origin/v4/main.
 set -euo pipefail
 
 base="${1:-}"
 if [ -z "$base" ]; then
-  if [ -n "${GITHUB_BASE_REF:-}" ]; then base="origin/${GITHUB_BASE_REF}"; else base="origin/v4/main"; fi
+  if [ -n "${GITHUB_BASE_REF:-}" ]; then
+    base="origin/${GITHUB_BASE_REF}"
+  elif git rev-parse --verify --quiet "origin/master^{commit}" >/dev/null \
+       && git cat-file -e "origin/master:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
+    base="origin/master"
+  elif git rev-parse --verify --quiet "origin/v4/main^{commit}" >/dev/null; then
+    base="origin/v4/main"
+  else
+    base="origin/master"
+  fi
 fi
 git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
   || { echo "::error::check-zero-new-rust: base ref '$base' not found (fetch it first)"; exit 2; }
