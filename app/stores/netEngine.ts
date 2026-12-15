@@ -14,7 +14,8 @@
  * `ERR_NET_REJECTED` -112, `ERR_BUSY` -108, `ERR_INVALID_REQUEST` -100) become a `NetError` the screens already know
  * how to show through `report(e, { say: sayFor(e) })`.
  */
-import { callEngine, onEngineEvent } from "./engineOps";
+import { onEngineEvent } from "./engineOps";
+import { callScraperWorker } from "./rulSidecars";
 
 /** Codes match `failure()` in core.ts: invalid_request is the person's to fix, the rest is retried. */
 export type NetErrorCode = "invalid_request" | "unavailable" | "internal";
@@ -127,7 +128,7 @@ export async function discoverPagesChecked(token: string): Promise<DiscoverResul
   if (clean === "") throw new NetError("invalid_request", "token is empty", "Cần nhập access token.");
   let raw: unknown;
   try {
-    raw = await callEngine("facebook.discoverPages", { token: clean });
+    raw = await callScraperWorker("facebook.discoverPages", { token: clean });
   } catch (e) {
     throw toNetError(e);
   }
@@ -143,7 +144,7 @@ export async function saveDiscoveredPage(page: Pick<DiscoveredPage, "pageRef" | 
   if (page.avatarUrl !== null) args.avatarUrl = page.avatarUrl;
   let raw: unknown;
   try {
-    raw = await callEngine("facebook.saveAccount", args);
+    raw = await callScraperWorker("facebook.saveAccount", args);
   } catch (e) {
     throw toNetError(e);
   }
@@ -171,7 +172,7 @@ export const COUNTRY_LOAD_TIMEOUT_MS = 15 * 60 * 1000;
 export async function loadCountryStatus(code: string, forceRefresh: boolean): Promise<unknown> {
   let raw: unknown;
   try {
-    raw = await callEngine("catalog.loadCountry", { code, forceRefresh }, { timeoutMs: COUNTRY_LOAD_TIMEOUT_MS });
+    raw = await callScraperWorker("catalog.loadCountry", { code, forceRefresh }, { timeoutMs: COUNTRY_LOAD_TIMEOUT_MS });
   } catch (e) {
     throw toNetError(e);
   }

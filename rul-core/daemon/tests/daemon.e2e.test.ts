@@ -1039,4 +1039,306 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     mcp.stdin.end();
     await mcp.exited;
   });
+
+  test("M4 4-sidecar routing: license/util/scraper mocks + real rustsale-media-worker; only WhatsApp ops hit engine", async () => {
+    const mediaBuildScript = join(REPO_ROOT, "scripts/v4/build-rul-media-worker.sh");
+    const mediaOutDir = join(tmpRoot, "m4-media-build");
+    mkdirSync(mediaOutDir, { recursive: true });
+    const buildRes = Bun.spawnSync(["bash", mediaBuildScript, mediaOutDir], {
+      cwd: REPO_ROOT,
+      env: process.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (buildRes.exitCode !== 0) {
+      throw new Error(
+        `build-rul-media-worker.sh failed (${buildRes.exitCode}):\n${buildRes.stderr.toString()}`,
+      );
+    }
+    const mediaWorkerBin = join(mediaOutDir, "rustsale-media-worker");
+    expect(existsSync(mediaWorkerBin)).toBe(true);
+
+    const mockDir = join(tmpRoot, "m4-mocks");
+    mkdirSync(mockDir, { recursive: true });
+    const makeSpyWorker = (role: string): { bin: string; logPath: string } => {
+      const bin = join(mockDir, `spy-${role}.py`);
+      const logPath = join(mockDir, `spy-${role}.log`);
+      const script = [
+        "#!/usr/bin/env python3",
+        "import json, sys",
+        `ROLE = ${JSON.stringify(role)}`,
+        `LOG_PATH = ${JSON.stringify(logPath)}`,
+        "while True:",
+        "    line = sys.stdin.readline()",
+        "    if not line:",
+        "        break",
+        "    line = line.strip()",
+        "    if not line:",
+        "        continue",
+        "    req = json.loads(line)",
+        "    op = req.get('op', '')",
+        "    rid = req.get('id', 0)",
+        "    with open(LOG_PATH, 'a', encoding='utf-8') as f:",
+        "        f.write(op + '\\n')",
+        "    if op == 'ping':",
+        "        resp = {'id': rid, 'ok': 'pong'}",
+        "    elif op == 'engine.info':",
+        "        resp = {'id': rid, 'ok': {'role': ROLE, 'version': '0.1.0-spy'}}",
+        "    else:",
+        "        resp = {'id': rid, 'ok': {'handledBy': ROLE, 'op': op}}",
+        "    sys.stdout.write(json.dumps(resp) + '\\n')",
+        "    sys.stdout.flush()",
+      ].join("\n");
+      writeFileSync(bin, script + "\n", { mode: 0o755 });
+      chmodSync(bin, 0o755);
+      return { bin, logPath };
+    };
+
+    const spyLicense = makeSpyWorker("license");
+    const spyUtil = makeSpyWorker("util");
+    const spyScraper = makeSpyWorker("scraper");
+    const spyEngine = makeSpyWorker("spy_engine");
+
+    // Clone the migrated production-schema rustsale.db (including WAL state) into an isolated M4 data dir
+    const m4DataDir = join(tmpRoot, "m4-data");
+    mkdirSync(m4DataDir, { recursive: true, mode: 0o700 });
+    const m4DbPath = join(m4DataDir, "rustsale.db");
+    {
+      const srcDb = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      srcDb.run(`VACUUM INTO '${m4DbPath.replace(/'/g, "''")}'`);
+      srcDb.close();
+    }
+
+    // Seed WhatsApp account + conversation + message + reaction + group member for real rustsale-media-worker
+    const db = new Database(m4DbPath);
+    const nowIso = "2026-12-16T02:00:00Z";
+    db.run(
+      `INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, created_at, updated_at)
+       VALUES ('whatsapp', 'wa-m4-1', 'M4 WA Account', 1, 'connected', ?, ?)`,
+      [nowIso, nowIso],
+    );
+    const waAccId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+    db.run(
+      `INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, created_at, updated_at)
+       VALUES (?, '84909998877@s.whatsapp.net', 'direct', 'M4 WA Thread', 'active', ?, ?)`,
+      [waAccId, nowIso, nowIso],
+    );
+    const waConvId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+    db.run(
+      `INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status)
+       VALUES (?, 'inbound', 'text', 'Xin chao M4', '{}', ?, 'delivered')`,
+      [waConvId, nowIso],
+    );
+    const waMsgId = Number((db.query("SELECT last_insert_rowid() AS id").get() as any).id);
+    db.run(
+      `INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at)
+       VALUES (?, '84909998877', '👍', 1, ?)`,
+      [waMsgId, nowIso],
+    );
+    db.close();
+
+    const m4Daemon = await startDaemon({
+      daemonBin,
+      dataDir: m4DataDir,
+      extraArgs: [
+        "--engine-bin",
+        spyEngine.bin,
+        "--license-worker-bin",
+        spyLicense.bin,
+        "--util-worker-bin",
+        spyUtil.bin,
+        "--scraper-worker-bin",
+        spyScraper.bin,
+        "--media-worker-bin",
+        mediaWorkerBin,
+      ],
+      env: {
+        RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+        RUSTSALE_RATE_LIMIT_SEND_PER_MIN: "50",
+        RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN: "50",
+      },
+    });
+
+    try {
+      // 1. License cluster -> rustsale-license-worker
+      for (const op of ["license.status", "license.plans", "license.paymentStatus", "license.stopPaymentPolling"]) {
+        const r = await postRpc(m4Daemon.baseUrl, TOK_FULL, { target: "engine", op, args: {} });
+        expect(r.status).toBe(200);
+        expect(r.json.result).toEqual({ handledBy: "license", op });
+      }
+      // Explicit target alias "license"
+      const rLicAlias = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "license",
+        op: "license.status",
+        args: {},
+      });
+      expect(rLicAlias.status).toBe(200);
+      expect(rLicAlias.json.result).toEqual({ handledBy: "license", op: "license.status" });
+
+      // 2. Util cluster -> rustsale-util-worker
+      for (const op of [
+        "util.hardwareId",
+        "importLeads.inspectFile",
+        "templates.testSmtpConnection",
+        "campaigns.sendEmailOutreach",
+      ]) {
+        const r = await postRpc(m4Daemon.baseUrl, TOK_FULL, { target: "engine", op, args: {} });
+        expect(r.status).toBe(200);
+        expect(r.json.result).toEqual({ handledBy: "util", op });
+      }
+
+      // 3. Scraper cluster -> rustsale-scraper-worker
+      for (const op of [
+        "facebook.discoverPages",
+        "facebook.saveAccount",
+        "catalog.loadCountry",
+        "googleMaps.runtimeStatus",
+        "googleMapsMore.planGrid",
+      ]) {
+        const r = await postRpc(m4Daemon.baseUrl, TOK_FULL, { target: "engine", op, args: {} });
+        expect(r.status).toBe(200);
+        expect(r.json.result).toEqual({ handledBy: "scraper", op });
+      }
+
+      // 4. Media & Outbox cluster -> REAL pure-Rul rustsale-media-worker
+      const rQr = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "media",
+        op: "conversationNetwork.whatsappQrPngPath",
+        args: { qrRaw: "2@M4DaemonE2ETestQrPayload1234567890" },
+      });
+      expect(rQr.status).toBe(200);
+      const qrPath = String(rQr.json.result.qrPath || "");
+      expect(qrPath.startsWith(join(m4DataDir, "qr-spool"))).toBe(true);
+      expect(existsSync(qrPath)).toBe(true);
+      expect(statSync(qrPath).mode & 0o777).toBe(0o600);
+      const pngMagic = readFileSync(qrPath).subarray(0, 8);
+      expect(pngMagic.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(
+        true,
+      );
+
+      const rReact = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationActions.messageReactions",
+        args: { messageIds: [waMsgId] },
+      });
+      expect(rReact.status).toBe(200);
+      expect(Array.isArray(rReact.json.result[String(waMsgId)])).toBe(true);
+      expect(rReact.json.result[String(waMsgId)][0].reactionIcon).toBe("👍");
+
+      const rSend = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationActions.sendMessage",
+        args: { conversationId: waConvId, text: "Hello from daemon via pure-Rul media-worker" },
+      });
+      expect(rSend.status).toBe(200);
+      expect(rSend.json.result.status).toBe("queued");
+
+      const rImp = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationNetwork.importGroupMembers",
+        args: {
+          conversation_id: waConvId,
+          members: [{ external_id: "wa-member-1", display_name: "Tran M4", phone: "0909888777" }],
+        },
+      });
+      expect(rImp.status).toBe(200);
+      expect(rImp.json.result.imported_count).toBeGreaterThanOrEqual(1);
+
+      // 5. WhatsApp op -> MUST still hit rustsale-engine (spy_engine)
+      const rWa = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationNetwork.startWhatsappQr",
+        args: {},
+      });
+      expect(rWa.status).toBe(200);
+      expect(rWa.json.result).toEqual({
+        handledBy: "spy_engine",
+        op: "conversationNetwork.startWhatsappQr",
+      });
+
+      // Verify spy_engine NEVER received any non-WA op from the 4 pure-Rul clusters
+      const engineOps = existsSync(spyEngine.logPath)
+        ? readFileSync(spyEngine.logPath, "utf8").trim().split("\n").filter(Boolean)
+        : [];
+      expect(engineOps).toContain("conversationNetwork.startWhatsappQr");
+      for (const forbidden of [
+        "license.status",
+        "license.plans",
+        "util.hardwareId",
+        "importLeads.inspectFile",
+        "templates.testSmtpConnection",
+        "campaigns.sendEmailOutreach",
+        "facebook.discoverPages",
+        "facebook.saveAccount",
+        "catalog.loadCountry",
+        "googleMaps.runtimeStatus",
+        "googleMapsMore.planGrid",
+        "conversationNetwork.whatsappQrPngPath",
+        "conversationActions.messageReactions",
+        "conversationActions.sendMessage",
+        "conversationNetwork.importGroupMembers",
+      ]) {
+        expect(engineOps).not.toContain(forbidden);
+      }
+    } finally {
+      await m4Daemon.stop();
+    }
+
+    // 6. Verify env var overrides RUSTSALE_{LICENSE,UTIL,SCRAPER,MEDIA}_WORKER_BIN work without CLI flags
+    const m4EnvDataDir = join(tmpRoot, "m4-env-data");
+    mkdirSync(m4EnvDataDir, { recursive: true, mode: 0o700 });
+    {
+      const srcDb = new Database(m4DbPath, { readonly: true });
+      const envDbPath = join(m4EnvDataDir, "rustsale.db");
+      srcDb.run(`VACUUM INTO '${envDbPath.replace(/'/g, "''")}'`);
+      srcDb.close();
+    }
+    const m4EnvDaemon = await startDaemon({
+      daemonBin,
+      dataDir: m4EnvDataDir,
+      extraArgs: ["--engine-bin", spyEngine.bin],
+      env: {
+        RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+        RUSTSALE_LICENSE_WORKER_BIN: spyLicense.bin,
+        RUSTSALE_UTIL_WORKER_BIN: spyUtil.bin,
+        RUSTSALE_SCRAPER_WORKER_BIN: spyScraper.bin,
+        RUSTSALE_MEDIA_WORKER_BIN: mediaWorkerBin,
+      },
+    });
+    try {
+      const eLic = await postRpc(m4EnvDaemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "license.status",
+        args: {},
+      });
+      expect(eLic.status).toBe(200);
+      expect(eLic.json.result).toEqual({ handledBy: "license", op: "license.status" });
+
+      const eUtil = await postRpc(m4EnvDaemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "util.hardwareId",
+        args: {},
+      });
+      expect(eUtil.status).toBe(200);
+      expect(eUtil.json.result).toEqual({ handledBy: "util", op: "util.hardwareId" });
+
+      const eScr = await postRpc(m4EnvDaemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "catalog.loadCountry",
+        args: {},
+      });
+      expect(eScr.status).toBe(200);
+      expect(eScr.json.result).toEqual({ handledBy: "scraper", op: "catalog.loadCountry" });
+
+      const eMed = await postRpc(m4EnvDaemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationNetwork.whatsappQrPngPath",
+        args: { qrRaw: "2@EnvOverrideQrCheck" },
+      });
+      expect(eMed.status).toBe(200);
+      expect(existsSync(String(eMed.json.result.qrPath))).toBe(true);
+    } finally {
+      await m4EnvDaemon.stop();
+    }
+  });
 });

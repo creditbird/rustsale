@@ -94,7 +94,11 @@
         "/opt/rustsale-v4/rustsale-engine",
         "/opt/rustsale-v4/rustsale-zalo-worker",
         "/opt/rustsale-v4/rustsale-fb-poller",
-        "/opt/rustsale-v4/rustsale-campaign-scheduler"
+        "/opt/rustsale-v4/rustsale-campaign-scheduler",
+        "/opt/rustsale-v4/rustsale-license-worker",
+        "/opt/rustsale-v4/rustsale-util-worker",
+        "/opt/rustsale-v4/rustsale-scraper-worker",
+        "/opt/rustsale-v4/rustsale-media-worker"
       ],
       "env": [
         "DISPLAY",
