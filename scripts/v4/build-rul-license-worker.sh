@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# RS-V4 #380 M1 (Epic #131): builds `rustsale-license-worker`, the 100% pure-Rul license worker (0 Rust).
+# Links Rul stdlib (base64, json_tape, tls, http_client, sha256) + common/secret_vault.rul +
+# license/{license,license_main}.rul -> standalone native ELF64/Mach-O/PE32+ binary.
+# Zero GTK4/WebKit/X11; links only libc.so.6, libssl.so.3, libcrypto.so.3.
+# Output stays outside the repo.
+#
+#   scripts/v4/build-rul-license-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/license-worker)
+#   RUL_TARGET=aarch64-linux|x86_64|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out="${1:-${RUSTSALE_V4_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4}/license-worker}"
+rul_bin="${RUL_BIN:-$(command -v rul 2>/dev/null || echo "$HOME/.cargo/bin/rul")}"
+stdlib="${RUL_STDLIB_DIR:-}"
+if [ -z "$stdlib" ]; then
+  for cand in "$HOME/Project/rul/stdlib" "$root/../rul/stdlib" "$root/../../rul/stdlib" "/usr/local/share/rul/stdlib"; do
+    if [ -d "$cand" ]; then
+      stdlib="$cand"
+      break
+    fi
+  done
+fi
+target="${RUL_TARGET:-}"
+
+case "$out" in
+  "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
+esac
+[ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
+[ -n "$stdlib" ] && [ -d "$stdlib" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
+
+stdlib_mods=(
+  "$stdlib/base64.rul"
+  "$stdlib/json_tape.rul"
+  "$stdlib/tls.rul"
+  "$stdlib/http_client.rul"
+  "$stdlib/sha256.rul"
+)
+for mod in "${stdlib_mods[@]}"; do
+  [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
+done
+
+exe=rustsale-license-worker
+case "$target" in x86_64-windows) exe=rustsale-license-worker.exe ;; esac
+target_args=()
+[ -n "$target" ] && target_args=(--target "$target")
+
+mkdir -p "$out"
+
+lic_mods=(
+  "$root/rul-core/common/secret_vault.rul"
+  "$root/rul-core/license/license.rul"
+  "$root/rul-core/license/license_main.rul"
+)
+
+for m in "${lic_mods[@]}"; do
+  [ -f "$m" ] || { echo "missing license pure-Rul module: $m" >&2; exit 2; }
+  "$rul_bin" check --module "$m" >&2
+done
+
+# Link stdlib + common secret_vault + license modules -> binary IR (.rl) -> AOT native executable.
+"$rul_bin" link -O \
+  "${stdlib_mods[@]}" \
+  "${lic_mods[@]}" \
+  --entry license_worker::main \
+  -o "$out/rustsale-license-worker.rl" >&2
+
+"$rul_bin" build -O "$out/rustsale-license-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rustsale-license-worker.rl"
+chmod 0755 "$out/$exe"
+echo "$out/$exe"
