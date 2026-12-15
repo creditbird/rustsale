@@ -147,7 +147,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
         await inspect(chosen.path, null);
       }
     } catch (e) {
-      const f = report(e, { retry: () => { void pick(); } });
+      const f = report(e, { retry: () => { void pick(); }, say: importSay(e) });
       if (f.action === "fix") error.set(f.message);
     } finally {
       picking.set(false);
