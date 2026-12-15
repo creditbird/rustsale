@@ -1,0 +1,1804 @@
+# Rul v1.3.1 Standard Library: PKWARE APPNOTE ZIP Reader & Deflate Extractor (`stdlib/zip.rul`)
+# Capability: cap FFI|DIVERGE (0x408), all FFI imports marked worker_safe=true (RLFF v2).
+# Regions: strictly Plain lo=0 (TaskSpawn worker-safe & Section 5d RLFX .so/.dylib/.dll safe).
+#
+# Pure PKWARE APPNOTE ZIP implementation (zero product/domain-specific logic):
+#   - Reverse EOCD scan (0x06054b50) supporting archive comments up to 65535 bytes,
+#     exact comment-length verification, single-disk enforcement, ZIP64 sentinel rejection.
+#   - Central Directory parser (0x02014b50) for up to 4096 entries: filename span,
+#     compression method (0=STORED, 8=DEFLATE), CRC-32, compressed/uncompressed sizes,
+#     Local File Header offset, general purpose flags (encrypted bit 0 rejected).
+#   - Strict ZIP-Slip / path-traversal validation (`is_safe_path`, cached at `open` and
+#     re-enforced unconditionally at `extract`): rejects empty paths, NUL bytes, leading
+#     '/' or '\', any '\' backslash, drive prefixes (`C:...`), and any `..` path segment.
+#   - Multi-layered zip-bomb defenses before and during extraction:
+#       (1) declared `uncomp_size <= max_out_bytes` (default 16 MiB, max 32 MiB)
+#       (2) declared ratio `uncomp_size <= max(comp_size, 1) * max_ratio` when
+#           `uncomp_size > 65536` (default `max_ratio = 100`, exempts small files <= 64 KiB)
+#       (3) streaming raw DEFLATE (`inflateInit2_` windowBits=-15) capped at
+#           `min(max_out_bytes, uncomp_size)` with 1-byte overflow probe to catch forged
+#           small headers, live ratio enforcement, trailing-byte rejection (`avail_in == 0`),
+#           exact length match (`actual_out == uncomp_size`), and `Z_STREAM_END` check
+#       (4) unconditional `inflateEnd` + `free` on every success and error exit (0 leaks)
+#       (5) mandatory CRC-32 verification via `libz.so.1::crc32` against Central Directory.
+#   - Cross-OS ABI portability: `libz.so.1` auto-maps to `/usr/lib/libz.1.dylib` (macOS)
+#     and `zlib1.dll` (Windows); `zlibCompileFlags()` detects LP64 (112B z_stream) vs
+#     LLP64 Windows (88B z_stream) at runtime; `z_stream` lives on C heap for stable
+#     `state->strm` address across Native AOT and out-of-process Tier0FfiBridge.
+#
+# Regions (all Plain, lo=0):
+#   - zip.in      (slot 0, u8:plain,  0..33554432): raw ZIP archive input bytes (max 32 MiB)
+#   - zip.out     (slot 1, u8:plain,  0..33554432): extracted entry output bytes (max 32 MiB)
+#   - zip.entries (slot 2, i64:plain, 0..32768):    up to 4096 entries x 8 words:
+#       [0]=name_off (abs in zip.in), [1]=name_len, [2]=method, [3]=crc32 (u32),
+#       [4]=comp_size, [5]=uncomp_size, [6]=local_hdr_off (rel to open_off),
+#       [7]=flags | (0x10000 if unsafe_path)
+#   - zip.name    (slot 3, u8:plain,  0..4224):     [0..4096) caller scratch for
+#       find_entry / is_safe_path; [4096..4224) internal 128 B z_stream staging
+#   - zip.meta    (slot 4, i64:plain, 0..64):       [0]=init, [1]=max_out_bytes, [2]=max_ratio,
+#       [3]=entry_count, [4]=last_err, [5]=open_in_off, [6]=open_in_len, [7]=archive_open,
+#       [8]=small_exempt_bytes (65536), [9]=unsafe_count
+#
+# Error Codes (negative i64, also recorded in zip.meta[4] / zip::last_error()):
+#    -1  ZIP_ERR_INVALID_ARG        invalid offset/len/idx/limits or archive not open
+#    -2  ZIP_ERR_REGION_ALLOC       region growth/bounds exceeded (max 32 MiB)
+#    -3  ZIP_ERR_EOCD_NOT_FOUND     archive < 22 B or EOCD (0x06054b50) not found
+#    -4  ZIP_ERR_BAD_ARCHIVE        corrupt/truncated EOCD/CD/LFH, multi-disk, STORED mismatch
+#    -5  ZIP_ERR_TOO_MANY_ENTRIES   entry count > 4096
+#    -6  ZIP_ERR_ENCRYPTED          encrypted entry (GP bit 0 set)
+#    -7  ZIP_ERR_ZIP64_UNSUPPORTED  ZIP64 sentinel (0xFFFF / 0xFFFFFFFF) encountered
+#    -8  ZIP_ERR_UNSAFE_PATH        path traversal / absolute / backslash / drive / NUL / empty
+#    -9  ZIP_ERR_NOT_FOUND          find_entry did not match any entry
+#   -10  ZIP_ERR_UNSUPPORTED_METHOD method neither 0 (STORED) nor 8 (DEFLATE)
+#   -11  ZIP_ERR_BOMB_SIZE          declared or inflated output exceeds max_out_bytes / uncomp_size
+#   -12  ZIP_ERR_BOMB_RATIO         compression ratio exceeds max_ratio (above 64 KiB exempt)
+#   -13  ZIP_ERR_DEFLATE            libz inflate failure, truncated/trailing stream, or OOM
+#   -14  ZIP_ERR_CRC_MISMATCH       extracted payload CRC-32 != Central Directory crc32
+
+cap FFI|DIVERGE
+default fg=1 pol=simd
+
+const ZIP_IN_MAX = 33554432
+const ZIP_OUT_MAX = 33554432
+const ZIP_MAX_ENTRIES = 4096
+const ZIP_ENTRY_STRIDE = 8
+const ZIP_ENTRIES_WORDS = 32768
+const ZIP_NAME_CALLER_MAX = 4096
+const ZIP_ZSTRM_OFF = 4096
+const ZIP_NAME_TOTAL = 4224
+const ZIP_META_WORDS = 64
+
+const ZIP_DEFAULT_MAX_OUT = 16777216
+const ZIP_DEFAULT_MAX_RATIO = 100
+const ZIP_MAX_RATIO_CAP = 1000000
+const ZIP_SMALL_EXEMPT = 65536
+const ZIP_INFLATE_CHUNK = 65536
+
+const ZIP_EOCD_MIN = 22
+const ZIP_EOCD_MAX_COMMENT = 65535
+const ZIP_CD_HDR_MIN = 46
+const ZIP_LFH_MIN = 30
+
+const SIG_EOCD = 101010256
+const SIG_CD = 33639248
+const SIG_LFH = 67324752
+
+const METHOD_STORED = 0
+const METHOD_DEFLATE = 8
+
+const META_INIT = 0
+const META_MAX_OUT = 1
+const META_MAX_RATIO = 2
+const META_ENTRY_COUNT = 3
+const META_LAST_ERR = 4
+const META_OPEN_OFF = 5
+const META_OPEN_LEN = 6
+const META_OPEN_OK = 7
+const META_SMALL_EXEMPT = 8
+const META_UNSAFE_COUNT = 9
+
+const ENT_NAME_OFF = 0
+const ENT_NAME_LEN = 1
+const ENT_METHOD = 2
+const ENT_CRC32 = 3
+const ENT_COMP_SIZE = 4
+const ENT_UNCOMP_SIZE = 5
+const ENT_LFH_OFF = 6
+const ENT_FLAGS = 7
+
+const FLAG_UNSAFE_PATH = 65536
+
+const ZIP_ERR_INVALID_ARG = -1
+const ZIP_ERR_REGION_ALLOC = -2
+const ZIP_ERR_EOCD_NOT_FOUND = -3
+const ZIP_ERR_BAD_ARCHIVE = -4
+const ZIP_ERR_TOO_MANY_ENTRIES = -5
+const ZIP_ERR_ENCRYPTED = -6
+const ZIP_ERR_ZIP64_UNSUPPORTED = -7
+const ZIP_ERR_UNSAFE_PATH = -8
+const ZIP_ERR_NOT_FOUND = -9
+const ZIP_ERR_UNSUPPORTED_METHOD = -10
+const ZIP_ERR_BOMB_SIZE = -11
+const ZIP_ERR_BOMB_RATIO = -12
+const ZIP_ERR_DEFLATE = -13
+const ZIP_ERR_CRC_MISMATCH = -14
+
+export region zip.in 0
+export region zip.out 1
+export region zip.entries 2
+export region zip.name 3
+export region zip.meta 4
+
+export func zip::init 15
+export func zip::set_limits 16
+export func zip::open 17
+export func zip::entry_count 18
+export func zip::entry_name_off 19
+export func zip::entry_name_len 20
+export func zip::entry_uncomp_size 21
+export func zip::entry_method 22
+export func zip::entry_crc32 23
+export func zip::entry_comp_size 24
+export func zip::find_entry 25
+export func zip::is_safe_path 26
+export func zip::extract 27
+export func zip::last_error 28
+
+ffi 0 lib="libz.so.1" sym="zlibVersion" params=none ret=i64 worker_safe=true
+ffi 1 lib="libz.so.1" sym="zlibCompileFlags" params=none ret=i64 worker_safe=true
+ffi 2 lib="libz.so.1" sym="inflateInit2_" params=i64,i64,i64,i64 ret=i64 worker_safe=true
+ffi 3 lib="libz.so.1" sym="inflate" params=i64,i64 ret=i64 worker_safe=true
+ffi 4 lib="libz.so.1" sym="inflateEnd" params=i64 ret=i64 worker_safe=true
+ffi 5 lib="libz.so.1" sym="crc32" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="malloc" params=i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="free" params=i64 ret=void worker_safe=true
+ffi 8 lib="libc.so.6" sym="memmove" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+
+proof 1 rule=region_decl target=0 lo=0 hi=ZIP_IN_MAX witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=ZIP_OUT_MAX witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=ZIP_ENTRIES_WORDS witness=i64:plain
+proof 4 rule=region_decl target=3 lo=0 hi=ZIP_NAME_TOTAL witness=u8:plain
+proof 5 rule=region_decl target=4 lo=0 hi=ZIP_META_WORDS witness=i64:plain
+
+proof 6 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 7 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 8 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 9 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 10 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 11 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 12 rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof 14 rule=func_sig target=8 lo=2 hi=i64,i64 witness=i64
+proof 15 rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof 16 rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
+proof 17 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
+proof 18 rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof 19 rule=func_sig target=13 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 20 rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
+proof 21 rule=func_sig target=15 lo=0 hi=0 witness=i64
+proof 22 rule=func_sig target=16 lo=2 hi=i64,i64 witness=i64
+proof 23 rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
+proof 24 rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof 25 rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof 26 rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof 27 rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof 28 rule=func_sig target=22 lo=1 hi=i64 witness=i64
+proof 29 rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof 30 rule=func_sig target=24 lo=1 hi=i64 witness=i64
+proof 31 rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
+proof 32 rule=func_sig target=26 lo=2 hi=i64,i64 witness=i64
+proof 33 rule=func_sig target=27 lo=2 hi=i64,i64 witness=i64
+proof 34 rule=func_sig target=28 lo=0 hi=0 witness=i64
+
+func_region_effect func=0 slots=none pre=owned post=owned
+func_region_effect func=1 slots=4 pre=owned post=owned
+func_region_effect func=2 slots=2 pre=owned post=owned
+func_region_effect func=3 slots=1 pre=owned post=owned
+func_region_effect func=4 slots=3 pre=owned post=owned
+func_region_effect func=5 slots=0 pre=owned post=owned
+func_region_effect func=6 slots=0 pre=owned post=owned
+func_region_effect func=7 slots=3 pre=owned post=owned
+func_region_effect func=8 slots=3 pre=owned post=owned
+func_region_effect func=9 slots=3 pre=owned post=owned
+func_region_effect func=10 slots=0 pre=owned post=owned
+func_region_effect func=11 slots=3 pre=owned post=owned
+func_region_effect func=12 slots=4 pre=owned post=owned
+func_region_effect func=13 slots=0,1,3,4 pre=owned post=owned
+func_region_effect func=14 slots=1 pre=owned post=owned
+func_region_effect func=15 slots=0..=4 pre=owned post=owned
+func_region_effect func=16 slots=4 pre=owned post=owned
+func_region_effect func=17 slots=0,2,4 pre=owned post=owned
+func_region_effect func=18 slots=4 pre=owned post=owned
+func_region_effect func=19 slots=2,4 pre=owned post=owned
+func_region_effect func=20 slots=2,4 pre=owned post=owned
+func_region_effect func=21 slots=2,4 pre=owned post=owned
+func_region_effect func=22 slots=2,4 pre=owned post=owned
+func_region_effect func=23 slots=2,4 pre=owned post=owned
+func_region_effect func=24 slots=2,4 pre=owned post=owned
+func_region_effect func=25 slots=0,2,3,4 pre=owned post=owned
+func_region_effect func=26 slots=3 pre=owned post=owned
+func_region_effect func=27 slots=0..=4 pre=owned post=owned
+func_region_effect func=28 slots=4 pre=owned post=owned
+
+# func 0: _sext32(v) -> sign-extended 32-bit C int
+$fn_0 = Func 0
+local %v = 0
+$f0_shl = Shl %v 32
+$f0_out = ShrS $f0_shl 32
+End $f0_out
+
+# func 1: _ensure_meta() -> 0 if zip.meta has >= 64 words, else -2
+$fn_1 = Func 1
+$f1_len = RegionLen i64x1 4
+$f1_lt = CmpLt $f1_len ZIP_META_WORDS
+If $f1_lt
+  $f1_z = CmpEq $f1_len 0
+  If $f1_z
+    _ = RegionNew i64x1 4 ZIP_META_WORDS
+  Else
+    $f1_d = Sub ZIP_META_WORDS $f1_len
+    _ = RegionGrow i64x1 4 $f1_d
+  End
+End
+$f1_len2 = RegionLen i64x1 4
+$f1_lt2 = CmpLt $f1_len2 ZIP_META_WORDS
+If $f1_lt2
+  Return ZIP_ERR_REGION_ALLOC
+End
+End 0
+
+# func 2: _ensure_entries(need_words) -> 0 or -2
+$fn_2 = Func 2
+local %need = 0
+$f2_neg = CmpLt %need 0
+$f2_big = CmpGt %need ZIP_ENTRIES_WORDS
+$f2_bad = MaskOr $f2_neg $f2_big
+If $f2_bad
+  Return ZIP_ERR_REGION_ALLOC
+End
+$f2_len = RegionLen i64x1 2
+$f2_lt = CmpLt $f2_len %need
+If $f2_lt
+  $f2_z = CmpEq $f2_len 0
+  If $f2_z
+    _ = RegionNew i64x1 2 %need
+  Else
+    $f2_d = Sub %need $f2_len
+    _ = RegionGrow i64x1 2 $f2_d
+  End
+End
+$f2_len2 = RegionLen i64x1 2
+$f2_lt2 = CmpLt $f2_len2 %need
+If $f2_lt2
+  Return ZIP_ERR_REGION_ALLOC
+End
+End 0
+
+# func 3: _ensure_out(need_bytes) -> 0 or -2
+$fn_3 = Func 3
+local %need = 0
+$f3_neg = CmpLt %need 0
+$f3_big = CmpGt %need ZIP_OUT_MAX
+$f3_bad = MaskOr $f3_neg $f3_big
+If $f3_bad
+  Return ZIP_ERR_REGION_ALLOC
+End
+$f3_len = RegionLen i64x1 1
+$f3_lt = CmpLt $f3_len %need
+If $f3_lt
+  $f3_z = CmpEq $f3_len 0
+  If $f3_z
+    _ = RegionNew u8x1 1 %need
+  Else
+    $f3_d = Sub %need $f3_len
+    _ = RegionGrow i64x1 1 $f3_d
+  End
+End
+$f3_len2 = RegionLen i64x1 1
+$f3_lt2 = CmpLt $f3_len2 %need
+If $f3_lt2
+  Return ZIP_ERR_REGION_ALLOC
+End
+End 0
+
+# func 4: _ensure_name_staging() -> 0 if zip.name has >= 4224 bytes, else -2
+$fn_4 = Func 4
+$f4_len = RegionLen i64x1 3
+$f4_lt = CmpLt $f4_len ZIP_NAME_TOTAL
+If $f4_lt
+  $f4_z = CmpEq $f4_len 0
+  If $f4_z
+    _ = RegionNew u8x1 3 ZIP_NAME_TOTAL
+  Else
+    $f4_d = Sub ZIP_NAME_TOTAL $f4_len
+    _ = RegionGrow i64x1 3 $f4_d
+  End
+End
+$f4_len2 = RegionLen i64x1 3
+$f4_lt2 = CmpLt $f4_len2 ZIP_NAME_TOTAL
+If $f4_lt2
+  Return ZIP_ERR_REGION_ALLOC
+End
+End 0
+
+# func 5: _read_u16_le(off) -> unsigned 16-bit LE from zip.in
+$fn_5 = Func 5
+local %off = 0
+$f5_b0 = RegionLoad u8x1 0 %off
+$f5_i0 = Cast $f5_b0
+$f5_o1 = Add %off 1
+$f5_b1 = RegionLoad u8x1 0 $f5_o1
+$f5_i1 = Cast $f5_b1
+$f5_s1 = Shl $f5_i1 8
+$f5_res = BitOr $f5_i0 $f5_s1
+End $f5_res
+
+# func 6: _read_u32_le(off) -> unsigned 32-bit LE from zip.in
+$fn_6 = Func 6
+local %off = 0
+$f6_b0 = RegionLoad u8x1 0 %off
+$f6_i0 = Cast $f6_b0
+$f6_o1 = Add %off 1
+$f6_b1 = RegionLoad u8x1 0 $f6_o1
+$f6_i1 = Cast $f6_b1
+$f6_s1 = Shl $f6_i1 8
+$f6_o2 = Add %off 2
+$f6_b2 = RegionLoad u8x1 0 $f6_o2
+$f6_i2 = Cast $f6_b2
+$f6_s2 = Shl $f6_i2 16
+$f6_o3 = Add %off 3
+$f6_b3 = RegionLoad u8x1 0 $f6_o3
+$f6_i3 = Cast $f6_b3
+$f6_s3 = Shl $f6_i3 24
+$f6_t01 = BitOr $f6_i0 $f6_s1
+$f6_t23 = BitOr $f6_s2 $f6_s3
+$f6_res = BitOr $f6_t01 $f6_t23
+End $f6_res
+
+# func 7: _store_u32_name(off, val) -> writes 4-byte LE u32 into zip.name[off..off+4]
+$fn_7 = Func 7
+local %off = 0
+local %val = 1
+$f7_b0 = BitAnd %val 255
+$f7_u0 = Cast u8x1 $f7_b0
+_ = RegionStore u8x1 3 %off $f7_u0
+$f7_v1 = ShrU %val 8
+$f7_b1 = BitAnd $f7_v1 255
+$f7_u1 = Cast u8x1 $f7_b1
+$f7_o1 = Add %off 1
+_ = RegionStore u8x1 3 $f7_o1 $f7_u1
+$f7_v2 = ShrU %val 16
+$f7_b2 = BitAnd $f7_v2 255
+$f7_u2 = Cast u8x1 $f7_b2
+$f7_o2 = Add %off 2
+_ = RegionStore u8x1 3 $f7_o2 $f7_u2
+$f7_v3 = ShrU %val 24
+$f7_b3 = BitAnd $f7_v3 255
+$f7_u3 = Cast u8x1 $f7_b3
+$f7_o3 = Add %off 3
+_ = RegionStore u8x1 3 $f7_o3 $f7_u3
+End 0
+
+# func 8: _store_u64_name(off, val) -> writes 8-byte LE u64 into zip.name[off..off+8]
+$fn_8 = Func 8
+local %off = 0
+local %val = 1
+_ = Call 7(%off, %val)
+$f8_hi = ShrU %val 32
+$f8_o4 = Add %off 4
+_ = Call 7($f8_o4, $f8_hi)
+End 0
+
+# func 9: _read_u32_name(off) -> reads unsigned 32-bit LE from zip.name[off..off+4]
+$fn_9 = Func 9
+local %off = 0
+$f9_b0 = RegionLoad u8x1 3 %off
+$f9_i0 = Cast $f9_b0
+$f9_o1 = Add %off 1
+$f9_b1 = RegionLoad u8x1 3 $f9_o1
+$f9_i1 = Cast $f9_b1
+$f9_s1 = Shl $f9_i1 8
+$f9_o2 = Add %off 2
+$f9_b2 = RegionLoad u8x1 3 $f9_o2
+$f9_i2 = Cast $f9_b2
+$f9_s2 = Shl $f9_i2 16
+$f9_o3 = Add %off 3
+$f9_b3 = RegionLoad u8x1 3 $f9_o3
+$f9_i3 = Cast $f9_b3
+$f9_s3 = Shl $f9_i3 24
+$f9_t01 = BitOr $f9_i0 $f9_s1
+$f9_t23 = BitOr $f9_s2 $f9_s3
+$f9_res = BitOr $f9_t01 $f9_t23
+End $f9_res
+
+# func 10: _check_path_in(off, len) -> 1 if safe ZIP path in zip.in[off..off+len], 0 if unsafe
+$fn_10 = Func 10
+local %off = 0
+local %len = 1
+local %rlen = 2
+local %i = 3
+local %seg_len = 4
+local %dot_cnt = 5
+%rlen = RegionLen i64x1 0
+$f10_c1 = CmpLt %off 0
+$f10_c2 = CmpLt %len 1
+$f10_end = Add %off %len
+$f10_c3 = CmpGt $f10_end %rlen
+$f10_bad0 = MaskOr $f10_c1 $f10_c2
+$f10_bad1 = MaskOr $f10_bad0 $f10_c3
+If $f10_bad1
+  Return 0
+End
+# Reject leading '/' (47) or '\' (92)
+$f10_fb = RegionLoad u8x1 0 %off
+$f10_fbi = Cast $f10_fb
+$f10_ls = CmpEq $f10_fbi 47
+$f10_lb = CmpEq $f10_fbi 92
+$f10_lbad = MaskOr $f10_ls $f10_lb
+If $f10_lbad
+  Return 0
+End
+# Reject Windows drive prefix (byte[1] == ':' (58), e.g. C:evil)
+$f10_ge2 = CmpGt %len 1
+If $f10_ge2
+  $f10_o1 = Add %off 1
+  $f10_b1 = RegionLoad u8x1 0 $f10_o1
+  $f10_i1 = Cast $f10_b1
+  $f10_col = CmpEq $f10_i1 58
+  If $f10_col
+    Return 0
+  End
+End
+%i = 0
+%seg_len = 0
+%dot_cnt = 0
+Block
+  Loop proof=0
+    $f10_lt = CmpLt %i %len
+    $f10_done = MaskNot $f10_lt
+    BrIf $f10_done 1
+    $f10_pos = Add %off %i
+    $f10_b = RegionLoad u8x1 0 $f10_pos
+    $f10_bi = Cast $f10_b
+    # Reject NUL (0) and backslash '\' (92) anywhere
+    $f10_nul = CmpEq $f10_bi 0
+    $f10_bsl = CmpEq $f10_bi 92
+    $f10_nb = MaskOr $f10_nul $f10_bsl
+    If $f10_nb
+      Return 0
+    End
+    # Segment boundary on '/' (47)
+    $f10_sl = CmpEq $f10_bi 47
+    If $f10_sl
+      $f10_s2 = CmpEq %seg_len 2
+      $f10_d2 = CmpEq %dot_cnt 2
+      $f10_dd = MaskAnd $f10_s2 $f10_d2
+      If $f10_dd
+        Return 0
+      End
+      %seg_len = 0
+      %dot_cnt = 0
+    Else
+      %seg_len = Add %seg_len 1
+      $f10_dot = CmpEq $f10_bi 46
+      If $f10_dot
+        %dot_cnt = Add %dot_cnt 1
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+# Check final segment for ".."
+$f10_fs2 = CmpEq %seg_len 2
+$f10_fd2 = CmpEq %dot_cnt 2
+$f10_fdd = MaskAnd $f10_fs2 $f10_fd2
+If $f10_fdd
+  Return 0
+End
+End 1
+
+# func 11: _check_path_name(off, len) -> 1 if safe ZIP path in zip.name[off..off+len], 0 if unsafe
+$fn_11 = Func 11
+local %off = 0
+local %len = 1
+local %rlen = 2
+local %i = 3
+local %seg_len = 4
+local %dot_cnt = 5
+%rlen = RegionLen i64x1 3
+$f11_gt_c = CmpGt %rlen ZIP_NAME_CALLER_MAX
+If $f11_gt_c
+  %rlen = ZIP_NAME_CALLER_MAX
+End
+$f11_c1 = CmpLt %off 0
+$f11_c2 = CmpLt %len 1
+$f11_end = Add %off %len
+$f11_c3 = CmpGt $f11_end %rlen
+$f11_bad0 = MaskOr $f11_c1 $f11_c2
+$f11_bad1 = MaskOr $f11_bad0 $f11_c3
+If $f11_bad1
+  Return 0
+End
+$f11_fb = RegionLoad u8x1 3 %off
+$f11_fbi = Cast $f11_fb
+$f11_ls = CmpEq $f11_fbi 47
+$f11_lb = CmpEq $f11_fbi 92
+$f11_lbad = MaskOr $f11_ls $f11_lb
+If $f11_lbad
+  Return 0
+End
+$f11_ge2 = CmpGt %len 1
+If $f11_ge2
+  $f11_o1 = Add %off 1
+  $f11_b1 = RegionLoad u8x1 3 $f11_o1
+  $f11_i1 = Cast $f11_b1
+  $f11_col = CmpEq $f11_i1 58
+  If $f11_col
+    Return 0
+  End
+End
+%i = 0
+%seg_len = 0
+%dot_cnt = 0
+Block
+  Loop proof=0
+    $f11_lt = CmpLt %i %len
+    $f11_done = MaskNot $f11_lt
+    BrIf $f11_done 1
+    $f11_pos = Add %off %i
+    $f11_b = RegionLoad u8x1 3 $f11_pos
+    $f11_bi = Cast $f11_b
+    $f11_nul = CmpEq $f11_bi 0
+    $f11_bsl = CmpEq $f11_bi 92
+    $f11_nb = MaskOr $f11_nul $f11_bsl
+    If $f11_nb
+      Return 0
+    End
+    $f11_sl = CmpEq $f11_bi 47
+    If $f11_sl
+      $f11_s2 = CmpEq %seg_len 2
+      $f11_d2 = CmpEq %dot_cnt 2
+      $f11_dd = MaskAnd $f11_s2 $f11_d2
+      If $f11_dd
+        Return 0
+      End
+      %seg_len = 0
+      %dot_cnt = 0
+    Else
+      %seg_len = Add %seg_len 1
+      $f11_dot = CmpEq $f11_bi 46
+      If $f11_dot
+        %dot_cnt = Add %dot_cnt 1
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f11_fs2 = CmpEq %seg_len 2
+$f11_fd2 = CmpEq %dot_cnt 2
+$f11_fdd = MaskAnd $f11_fs2 $f11_fd2
+If $f11_fdd
+  Return 0
+End
+End 1
+
+# func 12: _set_err(code) -> stores code in zip.meta[META_LAST_ERR] (if allocated) and returns code
+$fn_12 = Func 12
+local %code = 0
+$f12_ml = RegionLen i64x1 4
+$f12_ok = CmpGt $f12_ml META_LAST_ERR
+If $f12_ok
+  _ = RegionStore i64x1 4 META_LAST_ERR %code
+End
+End %code
+
+# func 13: _deflate_inflate(abs_data, comp_size, uncomp_size, out_off) -> actual_out or < 0
+# Raw DEFLATE (-15) via libz.so.1 with stable C-heap z_stream, LP64/LLP64 auto-detection,
+# hard cap min(max_out_bytes, uncomp_size) + 1B overflow probe, live ratio defense,
+# trailing-byte check, and guaranteed inflateEnd + free on every exit path.
+$fn_13 = Func 13
+local %abs_data = 0
+local %comp_size = 1
+local %uncomp_size = 2
+local %out_off = 3
+local %max_out = 4
+local %max_ratio = 5
+local %exempt = 6
+local %hard_cap = 7
+local %denom = 8
+local %is_llp64 = 9
+local %zstrm_sz = 10
+local %in_ptr = 11
+local %out_ptr = 12
+local %strm_ptr = 13
+local %total = 14
+local %res = 15
+local %k = 16
+local %offer = 17
+local %produced = 18
+local %zret = 19
+local %avail_in_rem = 20
+
+# Raw DEFLATE stream must have at least 1 compressed byte
+$f13_c0 = CmpLt %comp_size 1
+If $f13_c0
+  Return ZIP_ERR_DEFLATE
+End
+
+%max_out = RegionLoad i64x1 4 META_MAX_OUT
+%max_ratio = RegionLoad i64x1 4 META_MAX_RATIO
+%exempt = RegionLoad i64x1 4 META_SMALL_EXEMPT
+
+# hard_cap = min(max_out_bytes, uncomp_size)
+$f13_ul = CmpGt %uncomp_size %max_out
+If $f13_ul
+  %hard_cap = %max_out
+Else
+  %hard_cap = %uncomp_size
+End
+%denom = %comp_size
+
+# Ensure zip.out and zip.name internal staging [4096..4224) are allocated before C mallocs
+$f13_need_out = Add %out_off %hard_cap
+$f13_gr = Call 3($f13_need_out)
+$f13_gr_bad = CmpLt $f13_gr 0
+If $f13_gr_bad
+  Return ZIP_ERR_REGION_ALLOC
+End
+$f13_gn = Call 4()
+$f13_gn_bad = CmpLt $f13_gn 0
+If $f13_gn_bad
+  Return ZIP_ERR_REGION_ALLOC
+End
+
+# Detect LP64 (sizeof(uLong)==8 -> z_stream=112) vs LLP64 Windows (sizeof(uLong)==4 -> z_stream=88)
+$f13_cflags = FfiCall i64x1 a=1 b=none c=none d=none
+$f13_ul_bits = ShrU $f13_cflags 2
+$f13_ul_kind = BitAnd $f13_ul_bits 3
+$f13_llp = CmpEq $f13_ul_kind 1
+If $f13_llp
+  %is_llp64 = 1
+  %zstrm_sz = 88
+Else
+  %is_llp64 = 0
+  %zstrm_sz = 112
+End
+
+# Allocate compressed input buffer, 64 KiB output chunk buffer, and 128 B stable z_stream
+$f13_csz_arg = Add %comp_size 0
+$f13_ip = FfiCall i64x1 a=6 b=$f13_csz_arg c=none d=none
+%in_ptr = $f13_ip
+$f13_ip0 = CmpEq %in_ptr 0
+If $f13_ip0
+  Return ZIP_ERR_DEFLATE
+End
+
+$f13_chunk_c = ConstI64 i64x1 const_i64=ZIP_INFLATE_CHUNK
+$f13_op = FfiCall i64x1 a=6 b=$f13_chunk_c c=none d=none
+%out_ptr = $f13_op
+$f13_op0 = CmpEq %out_ptr 0
+If $f13_op0
+  $f13_fip1 = Add %in_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fip1 c=none d=none
+  Return ZIP_ERR_DEFLATE
+End
+
+$f13_salloc_c = ConstI64 i64x1 const_i64=128
+$f13_sp = FfiCall i64x1 a=6 b=$f13_salloc_c c=none d=none
+%strm_ptr = $f13_sp
+$f13_sp0 = CmpEq %strm_ptr 0
+If $f13_sp0
+  $f13_fop1 = Add %out_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fop1 c=none d=none
+  $f13_fip2 = Add %in_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fip2 c=none d=none
+  Return ZIP_ERR_DEFLATE
+End
+
+# Copy compressed bytes from zip.in[abs_data..abs_data+comp_size] to C-heap in_ptr
+RegionLease u8x1 0
+$f13_da_a = Add %abs_data 0
+$f13_cs_a = Add %comp_size 0
+$f13_in_fb = FfiBuf i64x1 a=0 b=ptr_ro c=$f13_da_a d=$f13_cs_a
+$f13_ip_a = Add %in_ptr 0
+$f13_cs_b = Add %comp_size 0
+_ = FfiCall i64x1 a=8 b=$f13_ip_a c=$f13_in_fb d=$f13_cs_b
+RegionEndLease u8x1 0
+
+# Zero z_stream staging bytes zip.name[4096..4208) (112 bytes)
+%k = 0
+Block
+  Loop proof=0
+    $f13_kg = CmpLt %k 112
+    $f13_kd = MaskNot $f13_kg
+    BrIf $f13_kd 1
+    $f13_zo = Add ZIP_ZSTRM_OFF %k
+    $f13_z0 = Cast u8x1 0
+    _ = RegionStore u8x1 3 $f13_zo $f13_z0
+    %k = Add %k 1
+    Br 0
+  End
+End
+# Initialize next_in (@0, 8B) and avail_in (@8, 4B) — same offsets on LP64 and LLP64
+_ = Call 8(ZIP_ZSTRM_OFF, %in_ptr)
+$f13_ai_off = Add ZIP_ZSTRM_OFF 8
+_ = Call 7($f13_ai_off, %comp_size)
+
+# Copy staging zip.name[4096..4208) -> strm_ptr (112 bytes)
+RegionLease u8x1 3
+$f13_zs_a = ConstI64 i64x1 const_i64=ZIP_ZSTRM_OFF
+$f13_b112_a = ConstI64 i64x1 const_i64=112
+$f13_zfb_a = FfiBuf i64x1 a=3 b=ptr_ro c=$f13_zs_a d=$f13_b112_a
+$f13_sp_a = Add %strm_ptr 0
+$f13_b112_a2 = ConstI64 i64x1 const_i64=112
+_ = FfiCall i64x1 a=8 b=$f13_sp_a c=$f13_zfb_a d=$f13_b112_a2
+RegionEndLease u8x1 3
+
+# Call inflateInit2_(strm_ptr, -15, zlibVersion(), zstrm_sz)
+$f13_zver = FfiCall i64x1 a=0 b=none c=none d=none
+$f13_sp_b = Add %strm_ptr 0
+$f13_wb = ConstI64 i64x1 const_i64=-15
+$f13_zsz_a = Add %zstrm_sz 0
+_ = CallArg i64x1 proof=1 a=$f13_zsz_a b=none c=none
+$f13_init_raw = FfiCall i64x1 a=2 b=$f13_sp_b c=$f13_wb d=$f13_zver
+$f13_init_rc = Call 0($f13_init_raw)
+$f13_init_ok = CmpEq $f13_init_rc 0
+$f13_init_bad = MaskNot $f13_init_ok
+If $f13_init_bad
+  $f13_fsp1 = Add %strm_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fsp1 c=none d=none
+  $f13_fop2 = Add %out_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fop2 c=none d=none
+  $f13_fip3 = Add %in_ptr 0
+  _ = FfiCall i64x1 a=7 b=$f13_fip3 c=none d=none
+  Return ZIP_ERR_DEFLATE
+End
+
+# Pull initialized z_stream back into zip.name[4096..4208)
+$f13_zs_b = ConstI64 i64x1 const_i64=ZIP_ZSTRM_OFF
+$f13_b112_b = ConstI64 i64x1 const_i64=112
+$f13_zfb_b = FfiBuf i64x1 a=3 b=ptr_mut c=$f13_zs_b d=$f13_b112_b
+$f13_sp_c = Add %strm_ptr 0
+$f13_b112_b2 = ConstI64 i64x1 const_i64=112
+_ = FfiCall i64x1 a=9 b=$f13_zfb_b c=$f13_sp_c d=$f13_b112_b2
+
+# Streaming inflate loop (never returns early; always breaks to unified cleanup)
+%total = 0
+%res = ZIP_ERR_DEFLATE
+Block
+  Loop proof=0
+    # offer = min(ZIP_INFLATE_CHUNK, hard_cap - total + 1)
+    # The +1 probe detects forged headers that decompress past hard_cap without OOB writes.
+    $f13_rem = Sub %hard_cap %total
+    $f13_rem1 = Add $f13_rem 1
+    $f13_gt_ch = CmpGt $f13_rem1 ZIP_INFLATE_CHUNK
+    If $f13_gt_ch
+      %offer = ZIP_INFLATE_CHUNK
+    Else
+      %offer = $f13_rem1
+    End
+
+    # Update next_out (8B) & avail_out (4B) in staging buffer (LP64 vs LLP64 aware)
+    $f13_isw = CmpEq %is_llp64 1
+    If $f13_isw
+      # LLP64 (Windows): next_out @ +16 (8B), avail_out @ +24 (4B)
+      $f13_no_w = Add ZIP_ZSTRM_OFF 16
+      _ = Call 8($f13_no_w, %out_ptr)
+      $f13_ao_w = Add ZIP_ZSTRM_OFF 24
+      _ = Call 7($f13_ao_w, %offer)
+    Else
+      # LP64 (Linux/macOS): next_out @ +24 (8B), avail_out @ +32 (4B)
+      $f13_no_u = Add ZIP_ZSTRM_OFF 24
+      _ = Call 8($f13_no_u, %out_ptr)
+      $f13_ao_u = Add ZIP_ZSTRM_OFF 32
+      _ = Call 7($f13_ao_u, %offer)
+    End
+
+    # Sync staging -> strm_ptr (112 bytes)
+    RegionLease u8x1 3
+    $f13_zs_c = ConstI64 i64x1 const_i64=ZIP_ZSTRM_OFF
+    $f13_b112_c = ConstI64 i64x1 const_i64=112
+    $f13_zfb_c = FfiBuf i64x1 a=3 b=ptr_ro c=$f13_zs_c d=$f13_b112_c
+    $f13_sp_d = Add %strm_ptr 0
+    $f13_b112_c2 = ConstI64 i64x1 const_i64=112
+    _ = FfiCall i64x1 a=8 b=$f13_sp_d c=$f13_zfb_c d=$f13_b112_c2
+    RegionEndLease u8x1 3
+
+    # Call inflate(strm_ptr, Z_NO_FLUSH=0)
+    $f13_sp_e = Add %strm_ptr 0
+    $f13_nf = ConstI64 i64x1 const_i64=0
+    $f13_inf_raw = FfiCall i64x1 a=3 b=$f13_sp_e c=$f13_nf d=none
+    %zret = Call 0($f13_inf_raw)
+
+    # Pull updated z_stream back to staging
+    $f13_zs_d = ConstI64 i64x1 const_i64=ZIP_ZSTRM_OFF
+    $f13_b112_d = ConstI64 i64x1 const_i64=112
+    $f13_zfb_d = FfiBuf i64x1 a=3 b=ptr_mut c=$f13_zs_d d=$f13_b112_d
+    $f13_sp_f = Add %strm_ptr 0
+    $f13_b112_d2 = ConstI64 i64x1 const_i64=112
+    _ = FfiCall i64x1 a=9 b=$f13_zfb_d c=$f13_sp_f d=$f13_b112_d2
+
+    # Read avail_out (4B LE) and compute produced = offer - avail_out
+    $f13_isw2 = CmpEq %is_llp64 1
+    If $f13_isw2
+      $f13_aor_w = Add ZIP_ZSTRM_OFF 24
+      $f13_aov_w = Call 9($f13_aor_w)
+      %produced = Sub %offer $f13_aov_w
+    Else
+      $f13_aor_u = Add ZIP_ZSTRM_OFF 32
+      $f13_aov_u = Call 9($f13_aor_u)
+      %produced = Sub %offer $f13_aov_u
+    End
+
+    $f13_has_out = CmpGt %produced 0
+    If $f13_has_out
+      $f13_new_tot = Add %total %produced
+      # Hard size cap enforcement (catches both > max_out_bytes and forged small uncomp_size!)
+      $f13_over_cap = CmpGt $f13_new_tot %hard_cap
+      If $f13_over_cap
+        %res = ZIP_ERR_BOMB_SIZE
+        Br 3
+      End
+      # Live compression ratio defense during inflation
+      $f13_gt_ex = CmpGt $f13_new_tot %exempt
+      If $f13_gt_ex
+        $f13_lim = Mul %denom %max_ratio
+        $f13_over_r = CmpGt $f13_new_tot $f13_lim
+        If $f13_over_r
+          %res = ZIP_ERR_BOMB_RATIO
+          Br 4
+        End
+      End
+      # Copy produced bytes from C-heap out_ptr -> zip.out[out_off + total ..]
+      $f13_dst_off = Add %out_off %total
+      $f13_prod_a = Add %produced 0
+      $f13_out_fb = FfiBuf i64x1 a=1 b=ptr_mut c=$f13_dst_off d=$f13_prod_a
+      $f13_op_a = Add %out_ptr 0
+      $f13_prod_b = Add %produced 0
+      _ = FfiCall i64x1 a=9 b=$f13_out_fb c=$f13_op_a d=$f13_prod_b
+      %total = $f13_new_tot
+    End
+
+    # Read remaining avail_in (@ +8, 4B LE on both LP64 and LLP64)
+    $f13_air_off = Add ZIP_ZSTRM_OFF 8
+    %avail_in_rem = Call 9($f13_air_off)
+
+    # Z_STREAM_END (1): verify no trailing compressed garbage and exact output size
+    $f13_is_end = CmpEq %zret 1
+    If $f13_is_end
+      $f13_trail = CmpGt %avail_in_rem 0
+      If $f13_trail
+        %res = ZIP_ERR_DEFLATE
+        Br 3
+      End
+      $f13_exact = CmpEq %total %uncomp_size
+      $f13_not_exact = MaskNot $f13_exact
+      If $f13_not_exact
+        %res = ZIP_ERR_DEFLATE
+        Br 3
+      End
+      %res = %total
+      Br 2
+    End
+
+    # Any return other than Z_OK (0) is a deflate error
+    $f13_is_ok = CmpEq %zret 0
+    $f13_not_ok = MaskNot $f13_is_ok
+    If $f13_not_ok
+      %res = ZIP_ERR_DEFLATE
+      Br 2
+    End
+
+    # No forward progress (produced == 0 && avail_in == 0) -> truncated stream
+    $f13_p0 = CmpEq %produced 0
+    $f13_a0 = CmpEq %avail_in_rem 0
+    $f13_stall = MaskAnd $f13_p0 $f13_a0
+    If $f13_stall
+      %res = ZIP_ERR_DEFLATE
+      Br 2
+    End
+
+    Br 0
+  End
+End
+
+# Unified cleanup (ALWAYS reached on success and every error after inflateInit2_ succeeded)
+$f13_sp_end = Add %strm_ptr 0
+_ = FfiCall i64x1 a=4 b=$f13_sp_end c=none d=none
+$f13_fsp_f = Add %strm_ptr 0
+_ = FfiCall i64x1 a=7 b=$f13_fsp_f c=none d=none
+$f13_fop_f = Add %out_ptr 0
+_ = FfiCall i64x1 a=7 b=$f13_fop_f c=none d=none
+$f13_fip_f = Add %in_ptr 0
+_ = FfiCall i64x1 a=7 b=$f13_fip_f c=none d=none
+End %res
+
+# func 14: _crc32_out(out_off, len) -> unsigned 32-bit CRC-32 of zip.out[out_off..out_off+len]
+$fn_14 = Func 14
+local %out_off = 0
+local %len = 1
+$f14_z = CmpLt %len 1
+If $f14_z
+  Return 0
+End
+RegionLease u8x1 1
+$f14_oo = Add %out_off 0
+$f14_ln = Add %len 0
+$f14_fb = FfiBuf i64x1 a=1 b=ptr_ro c=$f14_oo d=$f14_ln
+$f14_c0 = ConstI64 i64x1 const_i64=0
+$f14_ln2 = Add %len 0
+$f14_raw = FfiCall i64x1 a=5 b=$f14_c0 c=$f14_fb d=$f14_ln2
+RegionEndLease u8x1 1
+$f14_u32 = BitAnd $f14_raw 0xffffffff
+End $f14_u32
+
+# func 15: zip::init() -> 0 or negative error
+$fn_15 = Func 15
+$f15_l0 = RegionLen i64x1 0
+$f15_z0 = CmpEq $f15_l0 0
+If $f15_z0
+  _ = RegionNew u8x1 0 4096
+End
+$f15_l1 = RegionLen i64x1 1
+$f15_z1 = CmpEq $f15_l1 0
+If $f15_z1
+  _ = RegionNew u8x1 1 4096
+End
+$f15_l2 = RegionLen i64x1 2
+$f15_z2 = CmpEq $f15_l2 0
+If $f15_z2
+  _ = RegionNew i64x1 2 512
+End
+$f15_en = Call 4()
+$f15_enb = CmpLt $f15_en 0
+If $f15_enb
+  Return ZIP_ERR_REGION_ALLOC
+End
+$f15_em = Call 1()
+$f15_emb = CmpLt $f15_em 0
+If $f15_emb
+  Return ZIP_ERR_REGION_ALLOC
+End
+_ = RegionStore i64x1 4 META_INIT 1
+_ = RegionStore i64x1 4 META_MAX_OUT ZIP_DEFAULT_MAX_OUT
+_ = RegionStore i64x1 4 META_MAX_RATIO ZIP_DEFAULT_MAX_RATIO
+_ = RegionStore i64x1 4 META_ENTRY_COUNT 0
+_ = RegionStore i64x1 4 META_LAST_ERR 0
+_ = RegionStore i64x1 4 META_OPEN_OFF 0
+_ = RegionStore i64x1 4 META_OPEN_LEN 0
+_ = RegionStore i64x1 4 META_OPEN_OK 0
+_ = RegionStore i64x1 4 META_SMALL_EXEMPT ZIP_SMALL_EXEMPT
+_ = RegionStore i64x1 4 META_UNSAFE_COUNT 0
+End 0
+
+# func 16: zip::set_limits(max_out_bytes, max_ratio) -> 0 or ZIP_ERR_INVALID_ARG (-1)
+$fn_16 = Func 16
+local %max_out = 0
+local %max_ratio = 1
+$f16_em = Call 1()
+$f16_emb = CmpLt $f16_em 0
+If $f16_emb
+  Return ZIP_ERR_REGION_ALLOC
+End
+$f16_c1 = CmpLt %max_out 1
+$f16_c2 = CmpGt %max_out ZIP_OUT_MAX
+$f16_c3 = CmpLt %max_ratio 1
+$f16_c4 = CmpGt %max_ratio ZIP_MAX_RATIO_CAP
+$f16_b1 = MaskOr $f16_c1 $f16_c2
+$f16_b2 = MaskOr $f16_c3 $f16_c4
+$f16_bad = MaskOr $f16_b1 $f16_b2
+If $f16_bad
+  $f16_e = Call 12(ZIP_ERR_INVALID_ARG)
+  Return $f16_e
+End
+_ = RegionStore i64x1 4 META_MAX_OUT %max_out
+_ = RegionStore i64x1 4 META_MAX_RATIO %max_ratio
+_ = RegionStore i64x1 4 META_LAST_ERR 0
+End 0
+
+# func 17: zip::open(in_off, in_len) -> entry_count >= 0 or negative error
+$fn_17 = Func 17
+local %in_off = 0
+local %in_len = 1
+local %rlen = 2
+local %eocd_rel = 3
+local %scan_min = 4
+local %pos = 5
+local %found = 6
+local %disk_num = 7
+local %cd_disk = 8
+local %ent_disk = 9
+local %ent_total = 10
+local %cd_size = 11
+local %cd_off = 12
+local %cd_end = 13
+local %cur = 14
+local %idx = 15
+local %flags = 16
+local %method = 17
+local %crc = 18
+local %csz = 19
+local %usz = 20
+local %nlen = 21
+local %xlen = 22
+local %clen = 23
+local %dstart = 24
+local %lfh_off = 25
+local %unsafe_cnt = 26
+
+$f17_em = Call 1()
+$f17_emb = CmpLt $f17_em 0
+If $f17_emb
+  Return ZIP_ERR_REGION_ALLOC
+End
+
+# If caller skipped zip::init(), install safe defaults automatically
+$f17_inited = RegionLoad i64x1 4 META_INIT
+$f17_noinit = CmpEq $f17_inited 0
+If $f17_noinit
+  _ = RegionStore i64x1 4 META_INIT 1
+  _ = RegionStore i64x1 4 META_MAX_OUT ZIP_DEFAULT_MAX_OUT
+  _ = RegionStore i64x1 4 META_MAX_RATIO ZIP_DEFAULT_MAX_RATIO
+  _ = RegionStore i64x1 4 META_SMALL_EXEMPT ZIP_SMALL_EXEMPT
+End
+
+# Reset open state before parsing
+_ = RegionStore i64x1 4 META_OPEN_OK 0
+_ = RegionStore i64x1 4 META_ENTRY_COUNT 0
+_ = RegionStore i64x1 4 META_UNSAFE_COUNT 0
+
+# Validate input slice bounds in zip.in
+%rlen = RegionLen i64x1 0
+$f17_b1 = CmpLt %in_off 0
+$f17_b2 = CmpLt %in_len 0
+$f17_in_end = Add %in_off %in_len
+$f17_b3 = CmpGt $f17_in_end %rlen
+$f17_b01 = MaskOr $f17_b1 $f17_b2
+$f17_bad = MaskOr $f17_b01 $f17_b3
+If $f17_bad
+  $f17_e1 = Call 12(ZIP_ERR_INVALID_ARG)
+  Return $f17_e1
+End
+
+# Archive must be at least 22 bytes (minimum EOCD size)
+$f17_too_small = CmpLt %in_len ZIP_EOCD_MIN
+If $f17_too_small
+  $f17_e2 = Call 12(ZIP_ERR_EOCD_NOT_FOUND)
+  Return $f17_e2
+End
+
+# Reverse scan for End of Central Directory (0x06054b50) within trailing 65535 + 22 bytes
+%pos = Sub %in_len ZIP_EOCD_MIN
+$f17_max_back = Add ZIP_EOCD_MIN ZIP_EOCD_MAX_COMMENT
+$f17_gt_mb = CmpGt %in_len $f17_max_back
+If $f17_gt_mb
+  %scan_min = Sub %in_len $f17_max_back
+Else
+  %scan_min = 0
+End
+
+%found = 0
+%eocd_rel = 0
+Block
+  Loop proof=0
+    $f17_lt_min = CmpLt %pos %scan_min
+    BrIf $f17_lt_min 1
+    $f17_abs = Add %in_off %pos
+    $f17_sig = Call 6($f17_abs)
+    $f17_sig_ok = CmpEq $f17_sig SIG_EOCD
+    If $f17_sig_ok
+      # Verify EOCD comment_len matches exact distance to archive end
+      $f17_cmoff = Add $f17_abs 20
+      $f17_cmlen = Call 5($f17_cmoff)
+      $f17_expect_end = Add %pos ZIP_EOCD_MIN
+      $f17_expect_end2 = Add $f17_expect_end $f17_cmlen
+      $f17_cm_ok = CmpEq $f17_expect_end2 %in_len
+      If $f17_cm_ok
+        %eocd_rel = %pos
+        %found = 1
+        Br 3
+      End
+    End
+    %pos = Sub %pos 1
+    Br 0
+  End
+End
+
+$f17_nf = CmpEq %found 0
+If $f17_nf
+  $f17_e3 = Call 12(ZIP_ERR_EOCD_NOT_FOUND)
+  Return $f17_e3
+End
+
+# Parse EOCD fields
+$f17_ea = Add %in_off %eocd_rel
+$f17_o4 = Add $f17_ea 4
+%disk_num = Call 5($f17_o4)
+$f17_o6 = Add $f17_ea 6
+%cd_disk = Call 5($f17_o6)
+$f17_o8 = Add $f17_ea 8
+%ent_disk = Call 5($f17_o8)
+$f17_o10 = Add $f17_ea 10
+%ent_total = Call 5($f17_o10)
+$f17_o12 = Add $f17_ea 12
+%cd_size = Call 6($f17_o12)
+$f17_o16 = Add $f17_ea 16
+%cd_off = Call 6($f17_o16)
+
+# Reject ZIP64 sentinels in EOCD
+$f17_z1 = CmpEq %disk_num 65535
+$f17_z2 = CmpEq %cd_disk 65535
+$f17_z3 = CmpEq %ent_disk 65535
+$f17_z4 = CmpEq %ent_total 65535
+$f17_z5 = CmpEq %cd_size 4294967295
+$f17_z6 = CmpEq %cd_off 4294967295
+$f17_za = MaskOr $f17_z1 $f17_z2
+$f17_zb = MaskOr $f17_z3 $f17_z4
+$f17_zc = MaskOr $f17_z5 $f17_z6
+$f17_zab = MaskOr $f17_za $f17_zb
+$f17_z64 = MaskOr $f17_zab $f17_zc
+If $f17_z64
+  $f17_e4 = Call 12(ZIP_ERR_ZIP64_UNSUPPORTED)
+  Return $f17_e4
+End
+
+# Enforce single-disk archive (disk_num == 0, cd_disk == 0, ent_disk == ent_total)
+$f17_d1 = CmpEq %disk_num 0
+$f17_d2 = CmpEq %cd_disk 0
+$f17_d3 = CmpEq %ent_disk %ent_total
+$f17_d12 = MaskAnd $f17_d1 $f17_d2
+$f17_dok = MaskAnd $f17_d12 $f17_d3
+$f17_dbad = MaskNot $f17_dok
+If $f17_dbad
+  $f17_e5 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f17_e5
+End
+
+# Check entry count cap
+$f17_too_many = CmpGt %ent_total ZIP_MAX_ENTRIES
+If $f17_too_many
+  $f17_e6 = Call 12(ZIP_ERR_TOO_MANY_ENTRIES)
+  Return $f17_e6
+End
+
+# Check Central Directory fits strictly before EOCD (cd_off + cd_size <= eocd_rel <= in_len)
+%cd_end = Add %cd_off %cd_size
+$f17_cd_oob = CmpGt %cd_end %eocd_rel
+If $f17_cd_oob
+  $f17_e7 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f17_e7
+End
+
+# Grow zip.entries to ent_total * 8 words
+$f17_need_w = Mul %ent_total ZIP_ENTRY_STRIDE
+$f17_eg = Call 2($f17_need_w)
+$f17_egb = CmpLt $f17_eg 0
+If $f17_egb
+  $f17_e8 = Call 12(ZIP_ERR_REGION_ALLOC)
+  Return $f17_e8
+End
+
+# Walk Central Directory records (0x02014b50)
+%cur = %cd_off
+%idx = 0
+%unsafe_cnt = 0
+Block
+  Loop proof=0
+    $f17_lt_e = CmpLt %idx %ent_total
+    $f17_done_e = MaskNot $f17_lt_e
+    BrIf $f17_done_e 1
+
+    # Check 46-byte fixed Central Directory File Header fits in cd_end
+    $f17_hdr_end = Add %cur ZIP_CD_HDR_MIN
+    $f17_trunc1 = CmpGt $f17_hdr_end %cd_end
+    If $f17_trunc1
+      $f17_e9 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+      Return $f17_e9
+    End
+
+    $f17_ca = Add %in_off %cur
+    $f17_csig = Call 6($f17_ca)
+    $f17_csig_ok = CmpEq $f17_csig SIG_CD
+    $f17_csig_bad = MaskNot $f17_csig_ok
+    If $f17_csig_bad
+      $f17_e10 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+      Return $f17_e10
+    End
+
+    $f17_f8 = Add $f17_ca 8
+    %flags = Call 5($f17_f8)
+    $f17_f10 = Add $f17_ca 10
+    %method = Call 5($f17_f10)
+    $f17_f16 = Add $f17_ca 16
+    %crc = Call 6($f17_f16)
+    $f17_f20 = Add $f17_ca 20
+    %csz = Call 6($f17_f20)
+    $f17_f24 = Add $f17_ca 24
+    %usz = Call 6($f17_f24)
+    $f17_f28 = Add $f17_ca 28
+    %nlen = Call 5($f17_f28)
+    $f17_f30 = Add $f17_ca 30
+    %xlen = Call 5($f17_f30)
+    $f17_f32 = Add $f17_ca 32
+    %clen = Call 5($f17_f32)
+    $f17_f34 = Add $f17_ca 34
+    %dstart = Call 5($f17_f34)
+    $f17_f42 = Add $f17_ca 42
+    %lfh_off = Call 6($f17_f42)
+
+    # Check variable fields fit inside cd_end
+    $f17_v1 = Add $f17_hdr_end %nlen
+    $f17_v2 = Add $f17_v1 %xlen
+    $f17_next_cur = Add $f17_v2 %clen
+    $f17_trunc2 = CmpGt $f17_next_cur %cd_end
+    If $f17_trunc2
+      $f17_e11 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+      Return $f17_e11
+    End
+
+    # Reject encrypted entries (GP bit 0)
+    $f17_enc = BitAnd %flags 1
+    $f17_is_enc = CmpGt $f17_enc 0
+    If $f17_is_enc
+      $f17_e12 = Call 12(ZIP_ERR_ENCRYPTED)
+      Return $f17_e12
+    End
+
+    # Reject ZIP64 sentinels on CD entry
+    $f17_ez1 = CmpEq %csz 4294967295
+    $f17_ez2 = CmpEq %usz 4294967295
+    $f17_ez3 = CmpEq %lfh_off 4294967295
+    $f17_ez4 = CmpEq %dstart 65535
+    $f17_eza = MaskOr $f17_ez1 $f17_ez2
+    $f17_ezb = MaskOr $f17_ez3 $f17_ez4
+    $f17_ez64 = MaskOr $f17_eza $f17_ezb
+    If $f17_ez64
+      $f17_e13 = Call 12(ZIP_ERR_ZIP64_UNSUPPORTED)
+      Return $f17_e13
+    End
+
+    # Enforce single-disk entry and LFH within archive
+    $f17_ds_bad = CmpGt %dstart 0
+    $f17_lfh_end = Add %lfh_off ZIP_LFH_MIN
+    $f17_lfh_oob = CmpGt $f17_lfh_end %cd_off
+    $f17_bad_ent = MaskOr $f17_ds_bad $f17_lfh_oob
+    If $f17_bad_ent
+      $f17_e14 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+      Return $f17_e14
+    End
+
+    # Evaluate path-traversal safety and cache bit 16 (FLAG_UNSAFE_PATH) if unsafe
+    $f17_name_abs = Add $f17_ca ZIP_CD_HDR_MIN
+    $f17_safe = Call 10($f17_name_abs, %nlen)
+    $f17_is_unsafe = CmpEq $f17_safe 0
+    If $f17_is_unsafe
+      %flags = BitOr %flags FLAG_UNSAFE_PATH
+      %unsafe_cnt = Add %unsafe_cnt 1
+    End
+
+    # Store 8-word metadata record in zip.entries[idx*8 .. idx*8+8]
+    $f17_base = Mul %idx ZIP_ENTRY_STRIDE
+    $f17_s0 = Add $f17_base ENT_NAME_OFF
+    _ = RegionStore i64x1 2 $f17_s0 $f17_name_abs
+    $f17_s1 = Add $f17_base ENT_NAME_LEN
+    _ = RegionStore i64x1 2 $f17_s1 %nlen
+    $f17_s2 = Add $f17_base ENT_METHOD
+    _ = RegionStore i64x1 2 $f17_s2 %method
+    $f17_s3 = Add $f17_base ENT_CRC32
+    _ = RegionStore i64x1 2 $f17_s3 %crc
+    $f17_s4 = Add $f17_base ENT_COMP_SIZE
+    _ = RegionStore i64x1 2 $f17_s4 %csz
+    $f17_s5 = Add $f17_base ENT_UNCOMP_SIZE
+    _ = RegionStore i64x1 2 $f17_s5 %usz
+    $f17_s6 = Add $f17_base ENT_LFH_OFF
+    _ = RegionStore i64x1 2 $f17_s6 %lfh_off
+    $f17_s7 = Add $f17_base ENT_FLAGS
+    _ = RegionStore i64x1 2 $f17_s7 %flags
+
+    %cur = $f17_next_cur
+    %idx = Add %idx 1
+    Br 0
+  End
+End
+
+# Commit open archive metadata
+_ = RegionStore i64x1 4 META_ENTRY_COUNT %ent_total
+_ = RegionStore i64x1 4 META_OPEN_OFF %in_off
+_ = RegionStore i64x1 4 META_OPEN_LEN %in_len
+_ = RegionStore i64x1 4 META_OPEN_OK 1
+_ = RegionStore i64x1 4 META_UNSAFE_COUNT %unsafe_cnt
+_ = RegionStore i64x1 4 META_LAST_ERR 0
+End %ent_total
+
+# func 18: zip::entry_count() -> count >= 0, or -1 if no archive open
+$fn_18 = Func 18
+$f18_ml = RegionLen i64x1 4
+$f18_bad = CmpLt $f18_ml ZIP_META_WORDS
+If $f18_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f18_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f18_no = CmpEq $f18_ok 0
+If $f18_no
+  Return ZIP_ERR_INVALID_ARG
+End
+$f18_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+End $f18_cnt
+
+# func 19: zip::entry_name_off(idx) -> abs byte offset in zip.in, or -1
+$fn_19 = Func 19
+local %idx = 0
+$f19_ml = RegionLen i64x1 4
+$f19_mb = CmpLt $f19_ml ZIP_META_WORDS
+If $f19_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f19_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f19_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f19_c1 = CmpEq $f19_ok 0
+$f19_c2 = CmpLt %idx 0
+$f19_c3 = CmpLt %idx $f19_cnt
+$f19_c3n = MaskNot $f19_c3
+$f19_b0 = MaskOr $f19_c1 $f19_c2
+$f19_bad = MaskOr $f19_b0 $f19_c3n
+If $f19_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f19_base = Mul %idx ZIP_ENTRY_STRIDE
+$f19_slot = Add $f19_base ENT_NAME_OFF
+$f19_val = RegionLoad i64x1 2 $f19_slot
+End $f19_val
+
+# func 20: zip::entry_name_len(idx) -> filename byte length, or -1
+$fn_20 = Func 20
+local %idx = 0
+$f20_ml = RegionLen i64x1 4
+$f20_mb = CmpLt $f20_ml ZIP_META_WORDS
+If $f20_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f20_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f20_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f20_c1 = CmpEq $f20_ok 0
+$f20_c2 = CmpLt %idx 0
+$f20_c3 = CmpLt %idx $f20_cnt
+$f20_c3n = MaskNot $f20_c3
+$f20_b0 = MaskOr $f20_c1 $f20_c2
+$f20_bad = MaskOr $f20_b0 $f20_c3n
+If $f20_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f20_base = Mul %idx ZIP_ENTRY_STRIDE
+$f20_slot = Add $f20_base ENT_NAME_LEN
+$f20_val = RegionLoad i64x1 2 $f20_slot
+End $f20_val
+
+# func 21: zip::entry_uncomp_size(idx) -> uncompressed byte size, or -1
+$fn_21 = Func 21
+local %idx = 0
+$f21_ml = RegionLen i64x1 4
+$f21_mb = CmpLt $f21_ml ZIP_META_WORDS
+If $f21_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f21_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f21_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f21_c1 = CmpEq $f21_ok 0
+$f21_c2 = CmpLt %idx 0
+$f21_c3 = CmpLt %idx $f21_cnt
+$f21_c3n = MaskNot $f21_c3
+$f21_b0 = MaskOr $f21_c1 $f21_c2
+$f21_bad = MaskOr $f21_b0 $f21_c3n
+If $f21_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f21_base = Mul %idx ZIP_ENTRY_STRIDE
+$f21_slot = Add $f21_base ENT_UNCOMP_SIZE
+$f21_val = RegionLoad i64x1 2 $f21_slot
+End $f21_val
+
+# func 22: zip::entry_method(idx) -> compression method (0=STORED, 8=DEFLATE, ...), or -1
+$fn_22 = Func 22
+local %idx = 0
+$f22_ml = RegionLen i64x1 4
+$f22_mb = CmpLt $f22_ml ZIP_META_WORDS
+If $f22_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f22_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f22_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f22_c1 = CmpEq $f22_ok 0
+$f22_c2 = CmpLt %idx 0
+$f22_c3 = CmpLt %idx $f22_cnt
+$f22_c3n = MaskNot $f22_c3
+$f22_b0 = MaskOr $f22_c1 $f22_c2
+$f22_bad = MaskOr $f22_b0 $f22_c3n
+If $f22_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f22_base = Mul %idx ZIP_ENTRY_STRIDE
+$f22_slot = Add $f22_base ENT_METHOD
+$f22_val = RegionLoad i64x1 2 $f22_slot
+End $f22_val
+
+# func 23: zip::entry_crc32(idx) -> unsigned 32-bit CRC-32, or -1
+$fn_23 = Func 23
+local %idx = 0
+$f23_ml = RegionLen i64x1 4
+$f23_mb = CmpLt $f23_ml ZIP_META_WORDS
+If $f23_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f23_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f23_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f23_c1 = CmpEq $f23_ok 0
+$f23_c2 = CmpLt %idx 0
+$f23_c3 = CmpLt %idx $f23_cnt
+$f23_c3n = MaskNot $f23_c3
+$f23_b0 = MaskOr $f23_c1 $f23_c2
+$f23_bad = MaskOr $f23_b0 $f23_c3n
+If $f23_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f23_base = Mul %idx ZIP_ENTRY_STRIDE
+$f23_slot = Add $f23_base ENT_CRC32
+$f23_val = RegionLoad i64x1 2 $f23_slot
+End $f23_val
+
+# func 24: zip::entry_comp_size(idx) -> compressed byte size, or -1
+$fn_24 = Func 24
+local %idx = 0
+$f24_ml = RegionLen i64x1 4
+$f24_mb = CmpLt $f24_ml ZIP_META_WORDS
+If $f24_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f24_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f24_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f24_c1 = CmpEq $f24_ok 0
+$f24_c2 = CmpLt %idx 0
+$f24_c3 = CmpLt %idx $f24_cnt
+$f24_c3n = MaskNot $f24_c3
+$f24_b0 = MaskOr $f24_c1 $f24_c2
+$f24_bad = MaskOr $f24_b0 $f24_c3n
+If $f24_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+$f24_base = Mul %idx ZIP_ENTRY_STRIDE
+$f24_slot = Add $f24_base ENT_COMP_SIZE
+$f24_val = RegionLoad i64x1 2 $f24_slot
+End $f24_val
+
+# func 25: zip::find_entry(name_off, name_len) -> entry idx >= 0, or ZIP_ERR_NOT_FOUND (-9) / -1
+$fn_25 = Func 25
+local %noff = 0
+local %nlen = 1
+local %cnt = 2
+local %idx = 3
+local %eoff = 4
+local %elen = 5
+local %k = 6
+local %eq = 7
+local %nmax = 8
+
+$f25_ml = RegionLen i64x1 4
+$f25_mb = CmpLt $f25_ml ZIP_META_WORDS
+If $f25_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f25_ok = RegionLoad i64x1 4 META_OPEN_OK
+$f25_no = CmpEq $f25_ok 0
+If $f25_no
+  Return ZIP_ERR_INVALID_ARG
+End
+%nmax = RegionLen i64x1 3
+$f25_gt_c = CmpGt %nmax ZIP_NAME_CALLER_MAX
+If $f25_gt_c
+  %nmax = ZIP_NAME_CALLER_MAX
+End
+$f25_c1 = CmpLt %noff 0
+$f25_c2 = CmpLt %nlen 0
+$f25_nend = Add %noff %nlen
+$f25_c3 = CmpGt $f25_nend %nmax
+$f25_b0 = MaskOr $f25_c1 $f25_c2
+$f25_bad = MaskOr $f25_b0 $f25_c3
+If $f25_bad
+  Return ZIP_ERR_INVALID_ARG
+End
+
+%cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+%idx = 0
+Block
+  Loop proof=0
+    $f25_lt = CmpLt %idx %cnt
+    $f25_done = MaskNot $f25_lt
+    BrIf $f25_done 1
+    $f25_base = Mul %idx ZIP_ENTRY_STRIDE
+    $f25_s1 = Add $f25_base ENT_NAME_LEN
+    %elen = RegionLoad i64x1 2 $f25_s1
+    $f25_len_eq = CmpEq %elen %nlen
+    If $f25_len_eq
+      $f25_s0 = Add $f25_base ENT_NAME_OFF
+      %eoff = RegionLoad i64x1 2 $f25_s0
+      %k = 0
+      %eq = 1
+      Block
+        Loop proof=0
+          $f25_klt = CmpLt %k %nlen
+          $f25_kdone = MaskNot $f25_klt
+          BrIf $f25_kdone 1
+          $f25_p1 = Add %eoff %k
+          $f25_b1 = RegionLoad u8x1 0 $f25_p1
+          $f25_i1 = Cast $f25_b1
+          $f25_p2 = Add %noff %k
+          $f25_b2 = RegionLoad u8x1 3 $f25_p2
+          $f25_i2 = Cast $f25_b2
+          $f25_beq = CmpEq $f25_i1 $f25_i2
+          $f25_bne = MaskNot $f25_beq
+          If $f25_bne
+            %eq = 0
+            Br 2
+          End
+          %k = Add %k 1
+          Br 0
+        End
+      End
+      $f25_hit = CmpEq %eq 1
+      If $f25_hit
+        Return %idx
+      End
+    End
+    %idx = Add %idx 1
+    Br 0
+  End
+End
+End ZIP_ERR_NOT_FOUND
+
+# func 26: zip::is_safe_path(name_off, name_len) -> 1 (safe) or 0 (unsafe) on zip.name
+$fn_26 = Func 26
+local %noff = 0
+local %nlen = 1
+$f26_r = Call 11(%noff, %nlen)
+End $f26_r
+
+# func 27: zip::extract(idx, out_off) -> extracted uncompressed byte count >= 0, or negative error
+$fn_27 = Func 27
+local %idx = 0
+local %out_off = 1
+local %open_off = 2
+local %open_len = 3
+local %max_out = 4
+local %max_ratio = 5
+local %exempt = 6
+local %name_off = 7
+local %name_len = 8
+local %method = 9
+local %exp_crc = 10
+local %comp_size = 11
+local %uncomp_size = 12
+local %lfh_off = 13
+local %flags = 14
+local %abs_lfh = 15
+local %abs_data = 16
+local %denom = 17
+local %i = 18
+local %calc_crc = 19
+
+$f27_ml = RegionLen i64x1 4
+$f27_mb = CmpLt $f27_ml ZIP_META_WORDS
+If $f27_mb
+  Return ZIP_ERR_INVALID_ARG
+End
+$f27_open = RegionLoad i64x1 4 META_OPEN_OK
+$f27_cnt = RegionLoad i64x1 4 META_ENTRY_COUNT
+$f27_c1 = CmpEq $f27_open 0
+$f27_c2 = CmpLt %idx 0
+$f27_c3 = CmpLt %idx $f27_cnt
+$f27_c3n = MaskNot $f27_c3
+$f27_c4 = CmpLt %out_off 0
+$f27_b0 = MaskOr $f27_c1 $f27_c2
+$f27_b1 = MaskOr $f27_c3n $f27_c4
+$f27_bad = MaskOr $f27_b0 $f27_b1
+If $f27_bad
+  $f27_e1 = Call 12(ZIP_ERR_INVALID_ARG)
+  Return $f27_e1
+End
+
+%open_off = RegionLoad i64x1 4 META_OPEN_OFF
+%open_len = RegionLoad i64x1 4 META_OPEN_LEN
+%max_out = RegionLoad i64x1 4 META_MAX_OUT
+%max_ratio = RegionLoad i64x1 4 META_MAX_RATIO
+%exempt = RegionLoad i64x1 4 META_SMALL_EXEMPT
+
+# Load entry metadata from zip.entries
+$f27_base = Mul %idx ZIP_ENTRY_STRIDE
+$f27_s0 = Add $f27_base ENT_NAME_OFF
+%name_off = RegionLoad i64x1 2 $f27_s0
+$f27_s1 = Add $f27_base ENT_NAME_LEN
+%name_len = RegionLoad i64x1 2 $f27_s1
+$f27_s2 = Add $f27_base ENT_METHOD
+%method = RegionLoad i64x1 2 $f27_s2
+$f27_s3 = Add $f27_base ENT_CRC32
+%exp_crc = RegionLoad i64x1 2 $f27_s3
+$f27_s4 = Add $f27_base ENT_COMP_SIZE
+%comp_size = RegionLoad i64x1 2 $f27_s4
+$f27_s5 = Add $f27_base ENT_UNCOMP_SIZE
+%uncomp_size = RegionLoad i64x1 2 $f27_s5
+$f27_s6 = Add $f27_base ENT_LFH_OFF
+%lfh_off = RegionLoad i64x1 2 $f27_s6
+$f27_s7 = Add $f27_base ENT_FLAGS
+%flags = RegionLoad i64x1 2 $f27_s7
+
+# Defense-in-depth: reject encrypted entries
+$f27_enc = BitAnd %flags 1
+$f27_is_enc = CmpGt $f27_enc 0
+If $f27_is_enc
+  $f27_e2 = Call 12(ZIP_ERR_ENCRYPTED)
+  Return $f27_e2
+End
+
+# Mandatory path-traversal re-verification (cached bit AND live byte scan on zip.in)
+$f27_ucached = BitAnd %flags FLAG_UNSAFE_PATH
+$f27_is_uc = CmpGt $f27_ucached 0
+$f27_safe_live = Call 10(%name_off, %name_len)
+$f27_is_ul = CmpEq $f27_safe_live 0
+$f27_unsafe = MaskOr $f27_is_uc $f27_is_ul
+If $f27_unsafe
+  $f27_e3 = Call 12(ZIP_ERR_UNSAFE_PATH)
+  Return $f27_e3
+End
+
+# Only STORED (0) and DEFLATE (8) are supported
+$f27_m0 = CmpEq %method METHOD_STORED
+$f27_m8 = CmpEq %method METHOD_DEFLATE
+$f27_mok = MaskOr $f27_m0 $f27_m8
+$f27_mbad = MaskNot $f27_mok
+If $f27_mbad
+  $f27_e4 = Call 12(ZIP_ERR_UNSUPPORTED_METHOD)
+  Return $f27_e4
+End
+
+# Validate Local File Header (0x04034b50) and payload bounds
+$f27_lfh_end = Add %lfh_off ZIP_LFH_MIN
+$f27_lfh_oob = CmpGt $f27_lfh_end %open_len
+If $f27_lfh_oob
+  $f27_e5 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f27_e5
+End
+%abs_lfh = Add %open_off %lfh_off
+$f27_lsig = Call 6(%abs_lfh)
+$f27_lsig_ok = CmpEq $f27_lsig SIG_LFH
+$f27_lsig_bad = MaskNot $f27_lsig_ok
+If $f27_lsig_bad
+  $f27_e6 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f27_e6
+End
+
+$f27_lf6 = Add %abs_lfh 6
+$f27_lflags = Call 5($f27_lf6)
+$f27_lenc = BitAnd $f27_lflags 1
+$f27_lis_enc = CmpGt $f27_lenc 0
+If $f27_lis_enc
+  $f27_e7 = Call 12(ZIP_ERR_ENCRYPTED)
+  Return $f27_e7
+End
+
+$f27_lf8 = Add %abs_lfh 8
+$f27_lmethod = Call 5($f27_lf8)
+$f27_lm_ok = CmpEq $f27_lmethod %method
+$f27_lm_bad = MaskNot $f27_lm_ok
+If $f27_lm_bad
+  $f27_e8 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f27_e8
+End
+
+$f27_lf26 = Add %abs_lfh 26
+$f27_lnlen = Call 5($f27_lf26)
+$f27_lf28 = Add %abs_lfh 28
+$f27_lxlen = Call 5($f27_lf28)
+$f27_drel1 = Add $f27_lfh_end $f27_lnlen
+$f27_drel = Add $f27_drel1 $f27_lxlen
+$f27_dend = Add $f27_drel %comp_size
+$f27_doob = CmpGt $f27_dend %open_len
+If $f27_doob
+  $f27_e9 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+  Return $f27_e9
+End
+%abs_data = Add %open_off $f27_drel
+
+# Pre-extraction zip-bomb defense 1: declared uncomp_size <= max_out_bytes
+$f27_over_max = CmpGt %uncomp_size %max_out
+If $f27_over_max
+  $f27_e10 = Call 12(ZIP_ERR_BOMB_SIZE)
+  Return $f27_e10
+End
+
+# Pre-extraction bounds check on zip.out capacity
+$f27_out_end = Add %out_off %uncomp_size
+$f27_out_cap = CmpGt $f27_out_end ZIP_OUT_MAX
+If $f27_out_cap
+  $f27_e11 = Call 12(ZIP_ERR_REGION_ALLOC)
+  Return $f27_e11
+End
+
+# Pre-extraction zip-bomb defense 2: declared compression ratio (exempt <= 64 KiB)
+$f27_cgt0 = CmpGt %comp_size 0
+If $f27_cgt0
+  %denom = %comp_size
+Else
+  %denom = 1
+End
+$f27_gt_ex = CmpGt %uncomp_size %exempt
+If $f27_gt_ex
+  $f27_rlim = Mul %denom %max_ratio
+  $f27_over_r = CmpGt %uncomp_size $f27_rlim
+  If $f27_over_r
+    $f27_e12 = Call 12(ZIP_ERR_BOMB_RATIO)
+    Return $f27_e12
+  End
+End
+
+# Dispatch STORED (0) vs DEFLATE (8)
+$f27_is_stored = CmpEq %method METHOD_STORED
+If $f27_is_stored
+  $f27_sz_eq = CmpEq %comp_size %uncomp_size
+  $f27_sz_bad = MaskNot $f27_sz_eq
+  If $f27_sz_bad
+    $f27_e13 = Call 12(ZIP_ERR_BAD_ARCHIVE)
+    Return $f27_e13
+  End
+  $f27_gr = Call 3($f27_out_end)
+  $f27_grb = CmpLt $f27_gr 0
+  If $f27_grb
+    $f27_e14 = Call 12(ZIP_ERR_REGION_ALLOC)
+    Return $f27_e14
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f27_ilt = CmpLt %i %uncomp_size
+      $f27_idone = MaskNot $f27_ilt
+      BrIf $f27_idone 1
+      $f27_src = Add %abs_data %i
+      $f27_b = RegionLoad u8x1 0 $f27_src
+      $f27_dst = Add %out_off %i
+      _ = RegionStore u8x1 1 $f27_dst $f27_b
+      %i = Add %i 1
+      Br 0
+    End
+  End
+Else
+  $f27_inf_rc = Call 13(%abs_data, %comp_size, %uncomp_size, %out_off)
+  $f27_inf_err = CmpLt $f27_inf_rc 0
+  If $f27_inf_err
+    $f27_e15 = Call 12($f27_inf_rc)
+    Return $f27_e15
+  End
+End
+
+# Mandatory CRC-32 verification against Central Directory
+%calc_crc = Call 14(%out_off, %uncomp_size)
+$f27_crc_ok = CmpEq %calc_crc %exp_crc
+$f27_crc_bad = MaskNot $f27_crc_ok
+If $f27_crc_bad
+  $f27_e16 = Call 12(ZIP_ERR_CRC_MISMATCH)
+  Return $f27_e16
+End
+
+_ = RegionStore i64x1 4 META_LAST_ERR 0
+End %uncomp_size
+
+# func 28: zip::last_error() -> last error code (0 on success, <0 on error)
+$fn_28 = Func 28
+$f28_ml = RegionLen i64x1 4
+$f28_mb = CmpLt $f28_ml ZIP_META_WORDS
+If $f28_mb
+  Return 0
+End
+$f28_e = RegionLoad i64x1 4 META_LAST_ERR
+End $f28_e
+
+output $fn_28
