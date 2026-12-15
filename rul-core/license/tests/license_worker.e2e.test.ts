@@ -36,8 +36,8 @@ class LicenseWorkerHarness {
   private exited = false;
   private exitPromise: Promise<number>;
 
-  constructor(args: string[], env: Record<string, string>) {
-    this.proc = Bun.spawn([WORKER_BIN, ...args], {
+  constructor(args: string[], env: Record<string, string>, binPath = WORKER_BIN) {
+    this.proc = Bun.spawn([binPath, ...args], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -999,6 +999,160 @@ exit 2
       expect(await w.close()).toBe(0);
     } finally {
       httpsServer.stop(true);
+    }
+  });
+
+  test("compile-time Supabase baking: grep -aqF parity, clean-env configured:true, fail-closed rejections, and runtime env override", async () => {
+    const bakedOutDir = join(tempRoot, "baked-prod-bin");
+    const bakedBin = join(bakedOutDir, "rustsale-license-worker");
+    const bakedUrl = "https://baked-m1-check.supabase.co";
+    const bakedAnonJwt = makeJwt({ role: "anon", iss: "supabase", ref: "bakedm1" });
+
+    const baseBuildEnv = {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: process.env.HOME ?? "/tmp",
+      RUL_BIN: process.env.RUL_BIN ?? `${process.env.HOME}/.cargo/bin/rul`,
+      RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR ?? "/home/arch/Project/rul/stdlib",
+    };
+
+    // 1. Build with RUSTSALE_SUPABASE_URL + valid anon JWT
+    const buildOk = Bun.spawnSync(["bash", BUILD_SCRIPT, bakedOutDir], {
+      env: {
+        ...baseBuildEnv,
+        RUSTSALE_SUPABASE_URL: bakedUrl,
+        RUSTSALE_SUPABASE_ANON_KEY: bakedAnonJwt,
+      },
+    });
+    expect(buildOk.exitCode).toBe(0);
+    expect(existsSync(bakedBin)).toBe(true);
+    // Temporary generated module & intermediate .rl must be cleaned up
+    expect(existsSync(join(bakedOutDir, "license_baked.rul"))).toBe(false);
+    expect(existsSync(join(bakedOutDir, "rustsale-license-worker.rl"))).toBe(false);
+
+    // Exact assert_supabase_baked check (grep -aqF) for both URL and anon key
+    for (const needle of [bakedUrl, bakedAnonJwt]) {
+      const grepRes = Bun.spawnSync(
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, bakedBin],
+      );
+      expect(grepRes.exitCode).toBe(0);
+    }
+
+    // Running baked binary with completely clean env still returns configured: true
+    const wClean = new LicenseWorkerHarness(["--secret-store", "env"], {}, bakedBin);
+    const stClean = await wClean.call(1, "license.status", {});
+    const snapClean = stClean.ok as { configured: boolean; verification: { allowed: boolean; reason: string } };
+    expect(snapClean.configured).toBe(true);
+    expect(snapClean.verification).toEqual({ allowed: false, reason: "unauthenticated" });
+    expect(await wClean.close()).toBe(0);
+
+    // 2. Build using VITE_SUPABASE_* fallback (as passed by build-deb.yml)
+    const viteOutDir = join(tempRoot, "baked-vite-bin");
+    const viteBin = join(viteOutDir, "rustsale-license-worker");
+    const viteUrl = "https://vite-fallback-m1.supabase.co";
+    const viteKey = "sb_publishable_m1_valid_key_001";
+    const buildVite = Bun.spawnSync(["bash", BUILD_SCRIPT, viteOutDir], {
+      env: {
+        ...baseBuildEnv,
+        VITE_SUPABASE_URL: viteUrl,
+        VITE_SUPABASE_ANON_KEY: viteKey,
+      },
+    });
+    expect(buildVite.exitCode).toBe(0);
+    for (const needle of [viteUrl, viteKey]) {
+      const grepRes = Bun.spawnSync(
+        ["bash", "-c", 'grep -aqF -f <(printf "%s\\n" "$1") "$2"', "_", needle, viteBin],
+      );
+      expect(grepRes.exitCode).toBe(0);
+    }
+    const wVite = new LicenseWorkerHarness(["--secret-store", "env"], {}, viteBin);
+    const stVite = await wVite.call(1, "license.status", {});
+    expect((stVite.ok as { configured: boolean }).configured).toBe(true);
+    expect(await wVite.close()).toBe(0);
+
+    // 3. Runtime env overrides baked config cleanly
+    let seenApiKey = "";
+    const overrideServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/rest/v1/subscription_plans") {
+          seenApiKey = req.headers.get("apikey") ?? "";
+          return Response.json([
+            {
+              id: "override_plan",
+              name: "Override Plan",
+              price: 123000,
+              duration_days: 30,
+              max_devices: 2,
+              description: "Runtime env override",
+              is_active: true,
+              sort_order: 1,
+            },
+          ]);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const wOverride = new LicenseWorkerHarness(
+        ["--secret-store", "env"],
+        {
+          RUSTSALE_SUPABASE_URL: `http://127.0.0.1:${overrideServer.port}`,
+          RUSTSALE_SUPABASE_ANON_KEY: "runtime_override_key",
+        },
+        bakedBin,
+      );
+      const plansRes = await wOverride.call(1, "license.plans", {});
+      const plansOk = plansRes.ok as { plans: Array<{ id: string }>; fallback: boolean };
+      expect(plansOk.fallback).toBe(false);
+      expect(plansOk.plans[0].id).toBe("override_plan");
+      expect(seenApiKey).toBe("runtime_override_key");
+      expect(await wOverride.close()).toBe(0);
+    } finally {
+      overrideServer.stop(true);
+    }
+
+    // 4. Fail-closed build rejections (non-zero exit + zero secret leakage)
+    const serviceRoleJwt = makeJwt({ role: "service_role", iss: "supabase" });
+    const secretKey = "sb_secret_super_sensitive_value_999";
+    const badBuilds: Array<{ label: string; env: Record<string, string>; forbiddenLeak?: string }> = [
+      {
+        label: "sb_secret_ key",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: secretKey },
+        forbiddenLeak: secretKey,
+      },
+      {
+        label: "service_role JWT",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: serviceRoleJwt },
+        forbiddenLeak: serviceRoleJwt,
+      },
+      {
+        label: "non-HTTPS remote URL",
+        env: { RUSTSALE_SUPABASE_URL: "http://remote.supabase.co", RUSTSALE_SUPABASE_ANON_KEY: bakedAnonJwt },
+        forbiddenLeak: bakedAnonJwt,
+      },
+      {
+        label: "half-configured (URL without key)",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl },
+      },
+      {
+        label: "newline injection in key",
+        env: { RUSTSALE_SUPABASE_URL: bakedUrl, RUSTSALE_SUPABASE_ANON_KEY: `${bakedAnonJwt}\nX-Evil: 1` },
+        forbiddenLeak: bakedAnonJwt,
+      },
+    ];
+    for (const bad of badBuilds) {
+      const failDir = join(tempRoot, `bad-bake-${bad.label.replace(/[^a-z0-9]/gi, "_")}`);
+      const res = Bun.spawnSync(["bash", BUILD_SCRIPT, failDir], {
+        env: { ...baseBuildEnv, ...bad.env },
+      });
+      expect(res.exitCode).not.toBe(0);
+      expect(existsSync(join(failDir, "rustsale-license-worker"))).toBe(false);
+      const combined = res.stdout.toString() + res.stderr.toString();
+      if (bad.forbiddenLeak) {
+        expect(combined).not.toContain(bad.forbiddenLeak);
+      }
     }
   });
 });

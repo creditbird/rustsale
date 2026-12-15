@@ -80,6 +80,10 @@ import func sv::get 37
 import func sv::set 38
 import func sv::delete 39
 import func sv::zero 40
+import func baked::url_len 113
+import func baked::url_byte 114
+import func baked::key_len 115
+import func baked::key_byte 116
 export func lic::init 107
 export func lic::dispatch_op 108
 export func lic::poll_tick 109
@@ -243,6 +247,10 @@ proof auto rule=func_sig target=lic::poll_tick lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=lic::next_poll_wait_ms lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=lic::pop_event lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=lic::shutdown lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=baked::url_len lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=baked::url_byte lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=baked::key_len lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=baked::key_byte lo=1 hi=i64 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
 func_region_effect func=base64::decode_url slots=0,1 pre=owned post=owned
@@ -357,6 +365,10 @@ func_region_effect func=lic::poll_tick slots=2..=14,19..=26 pre=owned post=owned
 func_region_effect func=lic::next_poll_wait_ms slots=26 pre=owned post=owned
 func_region_effect func=lic::pop_event slots=24..=26 pre=owned post=owned
 func_region_effect func=lic::shutdown slots=6,19..=24,26 pre=owned post=owned
+func_region_effect func=baked::url_len slots=none pre=owned post=owned
+func_region_effect func=baked::url_byte slots=none pre=owned post=owned
+func_region_effect func=baked::key_len slots=none pre=owned post=owned
+func_region_effect func=baked::key_byte slots=none pre=owned post=owned
 
 # func 41: now_unix_sec()
 Func 41
@@ -2681,6 +2693,33 @@ If $f72_not_3
   $f72_call_4 = Call 44(26, 22, 0, 2000)
   %ulen = $f72_call_4
 End
+local %_bi = 24
+$f72_bu_gt = CmpGt %ulen 0
+$f72_bu_not = MaskNot $f72_bu_gt
+If $f72_bu_not
+  $f72_bu_len = Call baked::url_len()
+  $f72_bu_pos = CmpGt $f72_bu_len 0
+  $f72_bu_over = CmpGt $f72_bu_len 2000
+  $f72_bu_fit = MaskNot $f72_bu_over
+  $f72_bu_ok = MaskAnd $f72_bu_pos $f72_bu_fit
+  If $f72_bu_ok
+    %_bi = 0
+    Block
+      Loop
+        $f72_bu_lt = CmpLt %_bi $f72_bu_len
+        $f72_bu_done = MaskNot $f72_bu_lt
+        BrIf $f72_bu_done 1
+        $f72_bu_b = Call baked::url_byte(%_bi)
+        $f72_bu_u8 = Cast u8x1 $f72_bu_b
+        RegionStore u8x1 23 %_bi $f72_bu_u8
+        $f72_bu_inc = Add %_bi 1
+        %_bi = $f72_bu_inc
+        Br 0
+      End
+    End
+    %ulen = $f72_bu_len
+  End
+End
 $f72_gt_5 = CmpGt %ulen 0
 $f72_not_6 = MaskNot $f72_gt_5
 If $f72_not_6
@@ -3002,6 +3041,33 @@ End
 $f72_call_133 = Call 44(48, 27, 3616, 2000)
 local %klen = 19
 %klen = $f72_call_133
+$f72_bk_gt = CmpGt %klen 0
+$f72_bk_not = MaskNot $f72_bk_gt
+If $f72_bk_not
+  $f72_bk_len = Call baked::key_len()
+  $f72_bk_pos = CmpGt $f72_bk_len 0
+  $f72_bk_over = CmpGt $f72_bk_len 2000
+  $f72_bk_fit = MaskNot $f72_bk_over
+  $f72_bk_ok = MaskAnd $f72_bk_pos $f72_bk_fit
+  If $f72_bk_ok
+    %_bi = 0
+    Block
+      Loop
+        $f72_bk_lt = CmpLt %_bi $f72_bk_len
+        $f72_bk_done = MaskNot $f72_bk_lt
+        BrIf $f72_bk_done 1
+        $f72_bk_b = Call baked::key_byte(%_bi)
+        $f72_bk_u8 = Cast u8x1 $f72_bk_b
+        $f72_bk_dst = Add 3616 %_bi
+        RegionStore u8x1 23 $f72_bk_dst $f72_bk_u8
+        $f72_bk_inc = Add %_bi 1
+        %_bi = $f72_bk_inc
+        Br 0
+      End
+    End
+    %klen = $f72_bk_len
+  End
+End
 $f72_gt_134 = CmpGt %klen 0
 $f72_not_135 = MaskNot $f72_gt_134
 If $f72_not_135
