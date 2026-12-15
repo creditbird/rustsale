@@ -2,7 +2,7 @@
 # Non-blocking poll() loop multiplexing stdin NDJSON requests and cloak-runtime child stdout pipe.
 # Routes 3 NET-1 ops (facebook.discoverPages, facebook.saveAccount, catalog.loadCountry),
 # 12 Google Maps & Bounds ops (googleMaps.*, googleMapsMore.*), ping, and scraper.info.
-# Total linked regions: 35 (<= 64). Zero new Rust, zero GUI libraries, zero zombie processes.
+# Total linked regions: 36 (<= 64). Zero new Rust, zero GUI libraries, zero zombie processes.
 cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
 default fg=1 pol=simd
 
@@ -38,9 +38,10 @@ import region scr.in 28
 import region scr.out 29
 import region scr.buf 30
 import region scr.state 31
-export region sw.in 32
-export region sw.out 33
-export region sw.state 34
+import region scr.fstate 32
+export region sw.in 33
+export region sw.out 34
+export region sw.state 35
 
 import func json::parse 0
 import func json::node_kind 1
@@ -104,9 +105,10 @@ proof auto rule=region_decl target=28 lo=0 hi=1048576 witness=u8:plain
 proof auto rule=region_decl target=29 lo=0 hi=1048576 witness=u8:plain
 proof auto rule=region_decl target=30 lo=0 hi=4194304 witness=u8:plain
 proof auto rule=region_decl target=31 lo=0 hi=512 witness=i64:plain
-proof auto rule=region_decl target=32 lo=0 hi=2097152 witness=u8:plain
+proof auto rule=region_decl target=32 lo=0 hi=64 witness=f64:plain
 proof auto rule=region_decl target=33 lo=0 hi=2097152 witness=u8:plain
-proof auto rule=region_decl target=34 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=34 lo=0 hi=2097152 witness=u8:plain
+proof auto rule=region_decl target=35 lo=0 hi=256 witness=i64:plain
 
 proof auto rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
@@ -148,23 +150,23 @@ func_region_effect func=net1::set_config slots=24,26,27 pre=owned post=owned
 func_region_effect func=net1::discover_pages slots=0..=27 pre=owned post=owned
 func_region_effect func=net1::save_account slots=0..=27 pre=owned post=owned
 func_region_effect func=net1::load_country slots=0..=27 pre=owned post=owned
-func_region_effect func=scr::init slots=28..=31 pre=owned post=owned
-func_region_effect func=scr::set_data_dir slots=2..=18,24..=31 pre=owned post=owned
+func_region_effect func=scr::init slots=28..=32 pre=owned post=owned
+func_region_effect func=scr::set_data_dir slots=2..=18,24..=32 pre=owned post=owned
 func_region_effect func=scr::get_child_fd slots=31 pre=owned post=owned
-func_region_effect func=scr::poll_child_step slots=2..=18,24..=31 pre=owned post=owned
+func_region_effect func=scr::poll_child_step slots=2..=18,24..=32 pre=owned post=owned
 func_region_effect func=scr::shutdown_child slots=30,31 pre=owned post=owned
-func_region_effect func=scr::dispatch_op slots=2..=18,24..=31 pre=owned post=owned
-func_region_effect func=17 slots=33 pre=owned post=owned
-func_region_effect func=18 slots=33 pre=owned post=owned
-func_region_effect func=19 slots=33 pre=owned post=owned
-func_region_effect func=20 slots=32 pre=owned post=owned
-func_region_effect func=21 slots=32 pre=owned post=owned
-func_region_effect func=22 slots=32,33 pre=owned post=owned
+func_region_effect func=scr::dispatch_op slots=2..=18,24..=32 pre=owned post=owned
+func_region_effect func=17 slots=34 pre=owned post=owned
+func_region_effect func=18 slots=34 pre=owned post=owned
+func_region_effect func=19 slots=34 pre=owned post=owned
+func_region_effect func=20 slots=33 pre=owned post=owned
+func_region_effect func=21 slots=33 pre=owned post=owned
+func_region_effect func=22 slots=33,34 pre=owned post=owned
 func_region_effect func=23 slots=2,3,5 pre=owned post=owned
-func_region_effect func=24 slots=32,33 pre=owned post=owned
-func_region_effect func=25 slots=25,29,32,33 pre=owned post=owned
-func_region_effect func=26 slots=0..=34 pre=owned post=owned
-func_region_effect func=scraper_worker::main slots=0..=34 pre=owned post=owned
+func_region_effect func=24 slots=33,34 pre=owned post=owned
+func_region_effect func=25 slots=25,29,33,34 pre=owned post=owned
+func_region_effect func=26 slots=0..=35 pre=owned post=owned
+func_region_effect func=scraper_worker::main slots=0..=35 pre=owned post=owned
 
 # func 17: write_stdout
 Func 17
@@ -183,11 +185,11 @@ Block
     $f17_lg9 = LocalGet i64x1 a=1 b=0
     $f17_lg10 = LocalGet i64x1 a=2 b=0
     $f17_sub11 = Sub i64x1 $f17_lg9 $f17_lg10
-    RegionLease u8x1 33
-    $f17_fb12 = FfiBuf i64x1 a=33 b=ptr_ro c=$f17_add8 d=$f17_sub11
+    RegionLease u8x1 34
+    $f17_fb12 = FfiBuf i64x1 a=34 b=ptr_ro c=$f17_add8 d=$f17_sub11
     $f17_c13 = ConstI64 i64x1 const_i64=1
     $f17_fc14 = FfiCall i64x1 a=1 b=$f17_c13 c=$f17_fb12 d=$f17_sub11
-    RegionEndLease u8x1 33
+    RegionEndLease u8x1 34
     $f17_c15 = ConstI64 i64x1 const_i64=0
     $f17_cmp16 = CmpGt maskx1 $f17_fc14 $f17_c15
     $f17_mn17 = MaskNot maskx1 $f17_cmp16
@@ -221,7 +223,7 @@ Block
     $f18_db12 = ConstDataLoad u8x1 0 $f18_add11
     $f18_ci13 = Cast i64x1 $f18_db12
     $f18_cu14 = Cast u8x1 $f18_ci13
-    _ = RegionStore u8x1 33 $f18_add8 $f18_cu14
+    _ = RegionStore u8x1 34 $f18_add8 $f18_cu14
     $f18_lg15 = LocalGet i64x1 a=3 b=0
     $f18_c16 = ConstI64 i64x1 const_i64=1
     $f18_add17 = Add i64x1 $f18_lg15 $f18_c16
@@ -247,7 +249,7 @@ If $f19_cmp5
   $f19_lg6 = LocalGet i64x1 a=2 b=0
   $f19_c7 = ConstI64 i64x1 const_i64=45
   $f19_cu8 = Cast u8x1 $f19_c7
-  _ = RegionStore u8x1 33 $f19_lg6 $f19_cu8
+  _ = RegionStore u8x1 34 $f19_lg6 $f19_cu8
   $f19_lg9 = LocalGet i64x1 a=2 b=0
   $f19_c10 = ConstI64 i64x1 const_i64=1
   $f19_add11 = Add i64x1 $f19_lg9 $f19_c10
@@ -264,7 +266,7 @@ If $f19_cmp17
   $f19_lg18 = LocalGet i64x1 a=2 b=0
   $f19_c19 = ConstI64 i64x1 const_i64=48
   $f19_cu20 = Cast u8x1 $f19_c19
-  _ = RegionStore u8x1 33 $f19_lg18 $f19_cu20
+  _ = RegionStore u8x1 34 $f19_lg18 $f19_cu20
   $f19_lg21 = LocalGet i64x1 a=2 b=0
   $f19_c22 = ConstI64 i64x1 const_i64=1
   $f19_add23 = Add i64x1 $f19_lg21 $f19_c22
@@ -286,7 +288,7 @@ Block
     $f19_add33 = Add i64x1 $f19_c32 $f19_rem31
     $f19_lg34 = LocalGet i64x1 a=2 b=0
     $f19_cu35 = Cast u8x1 $f19_add33
-    _ = RegionStore u8x1 33 $f19_lg34 $f19_cu35
+    _ = RegionStore u8x1 34 $f19_lg34 $f19_cu35
     $f19_lg36 = LocalGet i64x1 a=2 b=0
     $f19_c37 = ConstI64 i64x1 const_i64=1
     $f19_add38 = Add i64x1 $f19_lg36 $f19_c37
@@ -312,19 +314,19 @@ Block
     $f19_mn49 = MaskNot maskx1 $f19_cmp48
     BrIf $f19_mn49 1
     $f19_lg50 = LocalGet i64x1 a=5 b=0
-    $f19_b51 = RegionLoad u8x1 33 $f19_lg50
+    $f19_b51 = RegionLoad u8x1 34 $f19_lg50
     $f19_ci52 = Cast i64x1 $f19_b51
     _ = LocalSet i64x1 a=7 b=$f19_ci52
     $f19_lg53 = LocalGet i64x1 a=6 b=0
-    $f19_b54 = RegionLoad u8x1 33 $f19_lg53
+    $f19_b54 = RegionLoad u8x1 34 $f19_lg53
     $f19_ci55 = Cast i64x1 $f19_b54
     $f19_lg56 = LocalGet i64x1 a=5 b=0
     $f19_cu57 = Cast u8x1 $f19_ci55
-    _ = RegionStore u8x1 33 $f19_lg56 $f19_cu57
+    _ = RegionStore u8x1 34 $f19_lg56 $f19_cu57
     $f19_lg58 = LocalGet i64x1 a=6 b=0
     $f19_lg59 = LocalGet i64x1 a=7 b=0
     $f19_cu60 = Cast u8x1 $f19_lg59
-    _ = RegionStore u8x1 33 $f19_lg58 $f19_cu60
+    _ = RegionStore u8x1 34 $f19_lg58 $f19_cu60
     $f19_lg61 = LocalGet i64x1 a=5 b=0
     $f19_c62 = ConstI64 i64x1 const_i64=1
     $f19_add63 = Add i64x1 $f19_lg61 $f19_c62
@@ -361,7 +363,7 @@ Block
     $f20_lg11 = LocalGet i64x1 a=0 b=0
     $f20_lg12 = LocalGet i64x1 a=4 b=0
     $f20_add13 = Add i64x1 $f20_lg11 $f20_lg12
-    $f20_b14 = RegionLoad u8x1 32 $f20_add13
+    $f20_b14 = RegionLoad u8x1 33 $f20_add13
     $f20_ci15 = Cast i64x1 $f20_b14
     $f20_lg16 = LocalGet i64x1 a=2 b=0
     $f20_lg17 = LocalGet i64x1 a=4 b=0
@@ -405,7 +407,7 @@ Block
     $f21_lg10 = LocalGet i64x1 a=0 b=0
     $f21_lg11 = LocalGet i64x1 a=4 b=0
     $f21_add12 = Add i64x1 $f21_lg10 $f21_lg11
-    $f21_b13 = RegionLoad u8x1 32 $f21_add12
+    $f21_b13 = RegionLoad u8x1 33 $f21_add12
     $f21_ci14 = Cast i64x1 $f21_b13
     $f21_lg15 = LocalGet i64x1 a=2 b=0
     $f21_lg16 = LocalGet i64x1 a=4 b=0
@@ -436,14 +438,14 @@ $f22_add3 = Add i64x1 $f22_lg1 $f22_c2
 $f22_lg4 = LocalGet i64x1 a=0 b=0
 $f22_c5 = ConstI64 i64x1 const_i64=0
 $f22_cr6 = Call 18($f22_lg4, $f22_add3, $f22_c5)
-RegionLease u8x1 33
+RegionLease u8x1 34
 $f22_lg7 = LocalGet i64x1 a=1 b=0
 $f22_c8 = ConstI64 i64x1 const_i64=1
 $f22_add9 = Add i64x1 $f22_lg7 $f22_c8
 $f22_c10 = ConstI64 i64x1 const_i64=0
-$f22_fb11 = FfiBuf i64x1 a=33 b=ptr_nul c=$f22_c10 d=$f22_add9
+$f22_fb11 = FfiBuf i64x1 a=34 b=ptr_nul c=$f22_c10 d=$f22_add9
 $f22_fc12 = FfiCall i64x1 a=4 b=$f22_fb11 c=none d=none
-RegionEndLease u8x1 33
+RegionEndLease u8x1 34
 $f22_c13 = ConstI64 i64x1 const_i64=0
 $f22_cmp14 = CmpEq maskx1 $f22_fc12 $f22_c13
 If $f22_cmp14
@@ -469,7 +471,7 @@ If $f22_cmp24
 End
 $f22_lg26 = LocalGet i64x1 a=2 b=0
 $f22_lg27 = LocalGet i64x1 a=4 b=0
-$f22_fb28 = FfiBuf i64x1 a=32 b=ptr_mut c=$f22_lg26 d=$f22_lg27
+$f22_fb28 = FfiBuf i64x1 a=33 b=ptr_mut c=$f22_lg26 d=$f22_lg27
 $f22_lg29 = LocalGet i64x1 a=4 b=0
 $f22_fc30 = FfiCall i64x1 a=6 b=$f22_fb28 c=$f22_fc12 d=$f22_lg29
 $f22_lg31 = LocalGet i64x1 a=4 b=0
@@ -526,11 +528,11 @@ Block
     $f24_c10 = ConstI64 i64x1 const_i64=1078272
     $f24_lg11 = LocalGet i64x1 a=5 b=0
     $f24_add12 = Add i64x1 $f24_c10 $f24_lg11
-    $f24_b13 = RegionLoad u8x1 32 $f24_add12
+    $f24_b13 = RegionLoad u8x1 33 $f24_add12
     $f24_ci14 = Cast i64x1 $f24_b13
     $f24_lg15 = LocalGet i64x1 a=4 b=0
     $f24_cu16 = Cast u8x1 $f24_ci14
-    _ = RegionStore u8x1 33 $f24_lg15 $f24_cu16
+    _ = RegionStore u8x1 34 $f24_lg15 $f24_cu16
     $f24_lg17 = LocalGet i64x1 a=4 b=0
     $f24_c18 = ConstI64 i64x1 const_i64=1
     $f24_add19 = Add i64x1 $f24_lg17 $f24_c18
@@ -591,11 +593,11 @@ Block
     $f25_c10 = ConstI64 i64x1 const_i64=1078272
     $f25_lg11 = LocalGet i64x1 a=5 b=0
     $f25_add12 = Add i64x1 $f25_c10 $f25_lg11
-    $f25_b13 = RegionLoad u8x1 32 $f25_add12
+    $f25_b13 = RegionLoad u8x1 33 $f25_add12
     $f25_ci14 = Cast i64x1 $f25_b13
     $f25_lg15 = LocalGet i64x1 a=4 b=0
     $f25_cu16 = Cast u8x1 $f25_ci14
-    _ = RegionStore u8x1 33 $f25_lg15 $f25_cu16
+    _ = RegionStore u8x1 34 $f25_lg15 $f25_cu16
     $f25_lg17 = LocalGet i64x1 a=4 b=0
     $f25_c18 = ConstI64 i64x1 const_i64=1
     $f25_add19 = Add i64x1 $f25_lg17 $f25_c18
@@ -634,14 +636,14 @@ If $f25_cmp25
         $f25_ci40 = Cast i64x1 $f25_b39
         $f25_lg41 = LocalGet i64x1 a=4 b=0
         $f25_cu42 = Cast u8x1 $f25_ci40
-        _ = RegionStore u8x1 33 $f25_lg41 $f25_cu42
+        _ = RegionStore u8x1 34 $f25_lg41 $f25_cu42
       Else
         $f25_lg43 = LocalGet i64x1 a=5 b=0
         $f25_b44 = RegionLoad u8x1 29 $f25_lg43
         $f25_ci45 = Cast i64x1 $f25_b44
         $f25_lg46 = LocalGet i64x1 a=4 b=0
         $f25_cu47 = Cast u8x1 $f25_ci45
-        _ = RegionStore u8x1 33 $f25_lg46 $f25_cu47
+        _ = RegionStore u8x1 34 $f25_lg46 $f25_cu47
       End
       $f25_lg48 = LocalGet i64x1 a=4 b=0
       $f25_c49 = ConstI64 i64x1 const_i64=1
@@ -719,7 +721,7 @@ Else
         $f25_lg97 = LocalGet i64x1 a=4 b=0
         $f25_c98 = ConstI64 i64x1 const_i64=92
         $f25_cu99 = Cast u8x1 $f25_c98
-        _ = RegionStore u8x1 33 $f25_lg97 $f25_cu99
+        _ = RegionStore u8x1 34 $f25_lg97 $f25_cu99
         $f25_lg100 = LocalGet i64x1 a=4 b=0
         $f25_c101 = ConstI64 i64x1 const_i64=1
         $f25_add102 = Add i64x1 $f25_lg100 $f25_c101
@@ -727,7 +729,7 @@ Else
         $f25_lg103 = LocalGet i64x1 a=4 b=0
         $f25_lg104 = LocalGet i64x1 a=6 b=0
         $f25_cu105 = Cast u8x1 $f25_lg104
-        _ = RegionStore u8x1 33 $f25_lg103 $f25_cu105
+        _ = RegionStore u8x1 34 $f25_lg103 $f25_cu105
         $f25_lg106 = LocalGet i64x1 a=4 b=0
         $f25_c107 = ConstI64 i64x1 const_i64=1
         $f25_add108 = Add i64x1 $f25_lg106 $f25_c107
@@ -741,7 +743,7 @@ Else
           $f25_lg113 = LocalGet i64x1 a=4 b=0
           $f25_lg114 = LocalGet i64x1 a=6 b=0
           $f25_cu115 = Cast u8x1 $f25_lg114
-          _ = RegionStore u8x1 33 $f25_lg113 $f25_cu115
+          _ = RegionStore u8x1 34 $f25_lg113 $f25_cu115
           $f25_lg116 = LocalGet i64x1 a=4 b=0
           $f25_c117 = ConstI64 i64x1 const_i64=1
           $f25_add118 = Add i64x1 $f25_lg116 $f25_c117
@@ -798,7 +800,7 @@ Block
     $f26_db12 = ConstDataLoad u8x1 0 $f26_add11
     $f26_ci13 = Cast i64x1 $f26_db12
     $f26_cu14 = Cast u8x1 $f26_ci13
-    _ = RegionStore u8x1 32 $f26_add8 $f26_cu14
+    _ = RegionStore u8x1 33 $f26_add8 $f26_cu14
     $f26_lg15 = LocalGet i64x1 a=1 b=0
     $f26_c16 = ConstI64 i64x1 const_i64=1
     $f26_add17 = Add i64x1 $f26_lg15 $f26_c16
@@ -818,7 +820,7 @@ Block
     $f26_mn23 = MaskNot maskx1 $f26_cmp22
     BrIf $f26_mn23 1
     $f26_lg24 = LocalGet i64x1 a=1 b=0
-    $f26_b25 = RegionLoad u8x1 32 $f26_lg24
+    $f26_b25 = RegionLoad u8x1 33 $f26_lg24
     $f26_ci26 = Cast i64x1 $f26_b25
     $f26_lg27 = LocalGet i64x1 a=1 b=0
     $f26_cu28 = Cast u8x1 $f26_ci26
@@ -880,7 +882,7 @@ If $f26_mn59
       $f26_c70 = ConstI64 i64x1 const_i64=1078272
       $f26_c71 = ConstI64 i64x1 const_i64=34
       $f26_cu72 = Cast u8x1 $f26_c71
-      _ = RegionStore u8x1 32 $f26_c70 $f26_cu72
+      _ = RegionStore u8x1 33 $f26_c70 $f26_cu72
       $f26_c73 = ConstI64 i64x1 const_i64=0
       _ = LocalSet i64x1 a=1 b=$f26_c73
       Block
@@ -897,7 +899,7 @@ If $f26_mn59
           $f26_b82 = RegionLoad u8x1 2 $f26_add81
           $f26_ci83 = Cast i64x1 $f26_b82
           $f26_cu84 = Cast u8x1 $f26_ci83
-          _ = RegionStore u8x1 32 $f26_add79 $f26_cu84
+          _ = RegionStore u8x1 33 $f26_add79 $f26_cu84
           $f26_lg85 = LocalGet i64x1 a=1 b=0
           $f26_c86 = ConstI64 i64x1 const_i64=1
           $f26_add87 = Add i64x1 $f26_lg85 $f26_c86
@@ -909,7 +911,7 @@ If $f26_mn59
       $f26_add89 = Add i64x1 $f26_c88 $f26_cr62
       $f26_c90 = ConstI64 i64x1 const_i64=34
       $f26_cu91 = Cast u8x1 $f26_c90
-      _ = RegionStore u8x1 32 $f26_add89 $f26_cu91
+      _ = RegionStore u8x1 33 $f26_add89 $f26_cu91
       $f26_c92 = ConstI64 i64x1 const_i64=2
       $f26_add93 = Add i64x1 $f26_cr62 $f26_c92
       _ = LocalSet i64x1 a=2 b=$f26_add93
@@ -941,7 +943,7 @@ If $f26_mn59
           $f26_b112 = RegionLoad u8x1 2 $f26_add111
           $f26_ci113 = Cast i64x1 $f26_b112
           $f26_cu114 = Cast u8x1 $f26_ci113
-          _ = RegionStore u8x1 32 $f26_add109 $f26_cu114
+          _ = RegionStore u8x1 33 $f26_add109 $f26_cu114
           $f26_lg115 = LocalGet i64x1 a=1 b=0
           $f26_c116 = ConstI64 i64x1 const_i64=1
           $f26_add117 = Add i64x1 $f26_lg115 $f26_c116
@@ -1007,7 +1009,7 @@ Block
     $f26_b159 = RegionLoad u8x1 5 $f26_add158
     $f26_ci160 = Cast i64x1 $f26_b159
     $f26_cu161 = Cast u8x1 $f26_ci160
-    _ = RegionStore u8x1 32 $f26_add155 $f26_cu161
+    _ = RegionStore u8x1 33 $f26_add155 $f26_cu161
     $f26_lg162 = LocalGet i64x1 a=1 b=0
     $f26_c163 = ConstI64 i64x1 const_i64=1
     $f26_add164 = Add i64x1 $f26_lg162 $f26_c163
@@ -1040,10 +1042,10 @@ If $f26_cmp170
       $f26_c182 = ConstI64 i64x1 const_i64=1078272
       $f26_lg183 = LocalGet i64x1 a=1 b=0
       $f26_add184 = Add i64x1 $f26_c182 $f26_lg183
-      $f26_b185 = RegionLoad u8x1 32 $f26_add184
+      $f26_b185 = RegionLoad u8x1 33 $f26_add184
       $f26_ci186 = Cast i64x1 $f26_b185
       $f26_cu187 = Cast u8x1 $f26_ci186
-      _ = RegionStore u8x1 33 $f26_add181 $f26_cu187
+      _ = RegionStore u8x1 34 $f26_add181 $f26_cu187
       $f26_lg188 = LocalGet i64x1 a=1 b=0
       $f26_c189 = ConstI64 i64x1 const_i64=1
       $f26_add190 = Add i64x1 $f26_lg188 $f26_c189
@@ -1100,10 +1102,10 @@ If $f26_mo218
       $f26_c230 = ConstI64 i64x1 const_i64=1078272
       $f26_lg231 = LocalGet i64x1 a=1 b=0
       $f26_add232 = Add i64x1 $f26_c230 $f26_lg231
-      $f26_b233 = RegionLoad u8x1 32 $f26_add232
+      $f26_b233 = RegionLoad u8x1 33 $f26_add232
       $f26_ci234 = Cast i64x1 $f26_b233
       $f26_cu235 = Cast u8x1 $f26_ci234
-      _ = RegionStore u8x1 33 $f26_add229 $f26_cu235
+      _ = RegionStore u8x1 34 $f26_add229 $f26_cu235
       $f26_lg236 = LocalGet i64x1 a=1 b=0
       $f26_c237 = ConstI64 i64x1 const_i64=1
       $f26_add238 = Add i64x1 $f26_lg236 $f26_c237
@@ -1999,11 +2001,11 @@ End $f26_c854
 # func 27: main
 Func 27
 $f27_c1 = ConstI64 i64x1 const_i64=2097152
-_ = RegionGrow 32 $f27_c1
+_ = RegionGrow 33 $f27_c1
 $f27_c2 = ConstI64 i64x1 const_i64=2097152
-_ = RegionGrow 33 $f27_c2
+_ = RegionGrow 34 $f27_c2
 $f27_c3 = ConstI64 i64x1 const_i64=256
-_ = RegionGrow 34 $f27_c3
+_ = RegionGrow 35 $f27_c3
 $f27_cr4 = Call 6()
 $f27_cr5 = Call 11()
 $f27_c6 = ConstI64 i64x1 const_i64=0
@@ -2024,7 +2026,7 @@ Else
   $f27_c16 = ConstI64 i64x1 const_i64=1069056
   $f27_c17 = ConstI64 i64x1 const_i64=46
   $f27_cu18 = Cast u8x1 $f27_c17
-  _ = RegionStore u8x1 32 $f27_c16 $f27_cu18
+  _ = RegionStore u8x1 33 $f27_c16 $f27_cu18
   $f27_c19 = ConstI64 i64x1 const_i64=1
   _ = LocalSet i64x1 a=1 b=$f27_c19
 End
@@ -2080,7 +2082,7 @@ Block
     $f27_lg54 = LocalGet i64x1 a=4 b=0
     $f27_c55 = ConstI64 i64x1 const_i64=1064960
     $f27_c56 = ConstI64 i64x1 const_i64=4000
-    $f27_argv57 = SysArgv $f27_lg54 32 $f27_c55 $f27_c56
+    $f27_argv57 = SysArgv $f27_lg54 33 $f27_c55 $f27_c56
     $f27_c58 = ConstI64 i64x1 const_i64=1064960
     $f27_c59 = ConstI64 i64x1 const_i64=273
     $f27_c60 = ConstI64 i64x1 const_i64=9
@@ -2150,7 +2152,7 @@ Block
         $f27_lg113 = LocalGet i64x1 a=4 b=0
         $f27_c114 = ConstI64 i64x1 const_i64=1069056
         $f27_c115 = ConstI64 i64x1 const_i64=4000
-        $f27_argv116 = SysArgv $f27_lg113 32 $f27_c114 $f27_c115
+        $f27_argv116 = SysArgv $f27_lg113 33 $f27_c114 $f27_c115
         _ = LocalSet i64x1 a=1 b=$f27_argv116
         $f27_lg117 = LocalGet i64x1 a=1 b=0
         $f27_c118 = ConstI64 i64x1 const_i64=0
@@ -2187,10 +2189,10 @@ Block
               $f27_c138 = ConstI64 i64x1 const_i64=1064971
               $f27_lg139 = LocalGet i64x1 a=5 b=0
               $f27_add140 = Add i64x1 $f27_c138 $f27_lg139
-              $f27_b141 = RegionLoad u8x1 32 $f27_add140
+              $f27_b141 = RegionLoad u8x1 33 $f27_add140
               $f27_ci142 = Cast i64x1 $f27_b141
               $f27_cu143 = Cast u8x1 $f27_ci142
-              _ = RegionStore u8x1 32 $f27_add137 $f27_cu143
+              _ = RegionStore u8x1 33 $f27_add137 $f27_cu143
               $f27_lg144 = LocalGet i64x1 a=5 b=0
               $f27_c145 = ConstI64 i64x1 const_i64=1
               $f27_add146 = Add i64x1 $f27_lg144 $f27_c145
@@ -2221,7 +2223,7 @@ Block
         $f27_lg159 = LocalGet i64x1 a=4 b=0
         $f27_c160 = ConstI64 i64x1 const_i64=1073152
         $f27_c161 = ConstI64 i64x1 const_i64=4000
-        $f27_argv162 = SysArgv $f27_lg159 32 $f27_c160 $f27_c161
+        $f27_argv162 = SysArgv $f27_lg159 33 $f27_c160 $f27_c161
         _ = LocalSet i64x1 a=2 b=$f27_argv162
       End
     Else
@@ -2251,10 +2253,10 @@ Block
               $f27_c180 = ConstI64 i64x1 const_i64=1064974
               $f27_lg181 = LocalGet i64x1 a=5 b=0
               $f27_add182 = Add i64x1 $f27_c180 $f27_lg181
-              $f27_b183 = RegionLoad u8x1 32 $f27_add182
+              $f27_b183 = RegionLoad u8x1 33 $f27_add182
               $f27_ci184 = Cast i64x1 $f27_b183
               $f27_cu185 = Cast u8x1 $f27_ci184
-              _ = RegionStore u8x1 32 $f27_add179 $f27_cu185
+              _ = RegionStore u8x1 33 $f27_add179 $f27_cu185
               $f27_lg186 = LocalGet i64x1 a=5 b=0
               $f27_c187 = ConstI64 i64x1 const_i64=1
               $f27_add188 = Add i64x1 $f27_lg186 $f27_c187
@@ -2283,7 +2285,7 @@ Block
         $f27_lg200 = LocalGet i64x1 a=4 b=0
         $f27_c201 = ConstI64 i64x1 const_i64=1064960
         $f27_c202 = ConstI64 i64x1 const_i64=64
-        $f27_argv203 = SysArgv $f27_lg200 32 $f27_c201 $f27_c202
+        $f27_argv203 = SysArgv $f27_lg200 33 $f27_c201 $f27_c202
         $f27_c204 = ConstI64 i64x1 const_i64=0
         _ = LocalSet i64x1 a=3 b=$f27_c204
         $f27_c205 = ConstI64 i64x1 const_i64=1064960
@@ -2390,7 +2392,7 @@ Block
               $f27_c277 = ConstI64 i64x1 const_i64=1064977
               $f27_lg278 = LocalGet i64x1 a=5 b=0
               $f27_add279 = Add i64x1 $f27_c277 $f27_lg278
-              $f27_b280 = RegionLoad u8x1 32 $f27_add279
+              $f27_b280 = RegionLoad u8x1 33 $f27_add279
               $f27_ci281 = Cast i64x1 $f27_b280
               $f27_lg282 = LocalGet i64x1 a=5 b=0
               $f27_cu283 = Cast u8x1 $f27_ci281
@@ -2456,7 +2458,7 @@ Block
               $f27_c324 = ConstI64 i64x1 const_i64=1064980
               $f27_lg325 = LocalGet i64x1 a=5 b=0
               $f27_add326 = Add i64x1 $f27_c324 $f27_lg325
-              $f27_b327 = RegionLoad u8x1 32 $f27_add326
+              $f27_b327 = RegionLoad u8x1 33 $f27_add326
               $f27_ci328 = Cast i64x1 $f27_b327
               $f27_lg329 = LocalGet i64x1 a=5 b=0
               $f27_cu330 = Cast u8x1 $f27_ci328
@@ -2522,7 +2524,7 @@ Block
               $f27_c371 = ConstI64 i64x1 const_i64=1064981
               $f27_lg372 = LocalGet i64x1 a=5 b=0
               $f27_add373 = Add i64x1 $f27_c371 $f27_lg372
-              $f27_b374 = RegionLoad u8x1 32 $f27_add373
+              $f27_b374 = RegionLoad u8x1 33 $f27_add373
               $f27_ci375 = Cast i64x1 $f27_b374
               $f27_lg376 = LocalGet i64x1 a=5 b=0
               $f27_cu377 = Cast u8x1 $f27_ci375
@@ -2558,7 +2560,7 @@ Block
     $f27_c391 = ConstI64 i64x1 const_i64=1069056
     $f27_lg392 = LocalGet i64x1 a=5 b=0
     $f27_add393 = Add i64x1 $f27_c391 $f27_lg392
-    $f27_b394 = RegionLoad u8x1 32 $f27_add393
+    $f27_b394 = RegionLoad u8x1 33 $f27_add393
     $f27_ci395 = Cast i64x1 $f27_b394
     $f27_lg396 = LocalGet i64x1 a=5 b=0
     $f27_cu397 = Cast u8x1 $f27_ci395
@@ -2595,7 +2597,7 @@ If $f27_cmp411
       $f27_c417 = ConstI64 i64x1 const_i64=1073152
       $f27_lg418 = LocalGet i64x1 a=5 b=0
       $f27_add419 = Add i64x1 $f27_c417 $f27_lg418
-      $f27_b420 = RegionLoad u8x1 32 $f27_add419
+      $f27_b420 = RegionLoad u8x1 33 $f27_add419
       $f27_ci421 = Cast i64x1 $f27_b420
       $f27_lg422 = LocalGet i64x1 a=5 b=0
       $f27_cu423 = Cast u8x1 $f27_ci421
@@ -2634,7 +2636,7 @@ Block
     $f27_c445 = ConstI64 i64x1 const_i64=32
     $f27_shl446 = Shl i64x1 $f27_c444 $f27_c445
     $f27_c447 = ConstI64 i64x1 const_i64=16
-    _ = RegionStore i64x1 34 $f27_c447 $f27_shl446
+    _ = RegionStore i64x1 35 $f27_c447 $f27_shl446
     $f27_c448 = ConstI64 i64x1 const_i64=0
     $f27_cmp449 = CmpLt maskx1 $f27_cr443 $f27_c448
     $f27_mn450 = MaskNot maskx1 $f27_cmp449
@@ -2646,7 +2648,7 @@ Block
       $f27_shl455 = Shl i64x1 $f27_c453 $f27_c454
       $f27_bitor456 = BitOr i64x1 $f27_bitand452 $f27_shl455
       $f27_c457 = ConstI64 i64x1 const_i64=17
-      _ = RegionStore i64x1 34 $f27_c457 $f27_bitor456
+      _ = RegionStore i64x1 35 $f27_c457 $f27_bitor456
       $f27_c458 = ConstI64 i64x1 const_i64=2
       _ = LocalSet i64x1 a=8 b=$f27_c458
       $f27_c459 = ConstI64 i64x1 const_i64=50
@@ -2659,7 +2661,7 @@ Block
     End
     $f27_c462 = ConstI64 i64x1 const_i64=16
     $f27_c463 = ConstI64 i64x1 const_i64=2
-    $f27_fb464 = FfiBuf i64x1 a=34 b=ptr_mut c=$f27_c462 d=$f27_c463
+    $f27_fb464 = FfiBuf i64x1 a=35 b=ptr_mut c=$f27_c462 d=$f27_c463
     $f27_lg465 = LocalGet i64x1 a=8 b=0
     $f27_lg466 = LocalGet i64x1 a=9 b=0
     $f27_fc467 = FfiCall i64x1 a=2 b=$f27_fb464 c=$f27_lg465 d=$f27_lg466
@@ -2675,7 +2677,7 @@ Block
       $f27_mn476 = MaskNot maskx1 $f27_cmp475
       If $f27_mn476
         $f27_c477 = ConstI64 i64x1 const_i64=17
-        $f27_w478 = RegionLoad i64x1 34 $f27_c477
+        $f27_w478 = RegionLoad i64x1 35 $f27_c477
         $f27_c479 = ConstI64 i64x1 const_i64=48
         $f27_shru480 = ShrU i64x1 $f27_w478 $f27_c479
         $f27_c481 = ConstI64 i64x1 const_i64=65535
@@ -2688,7 +2690,7 @@ Block
         End
       End
       $f27_c487 = ConstI64 i64x1 const_i64=16
-      $f27_w488 = RegionLoad i64x1 34 $f27_c487
+      $f27_w488 = RegionLoad i64x1 35 $f27_c487
       $f27_c489 = ConstI64 i64x1 const_i64=48
       $f27_shru490 = ShrU i64x1 $f27_w488 $f27_c489
       $f27_c491 = ConstI64 i64x1 const_i64=65535
@@ -2701,7 +2703,7 @@ Block
           Loop proof=0
             $f27_c496 = ConstI64 i64x1 const_i64=1048576
             $f27_c497 = ConstI64 i64x1 const_i64=16384
-            $f27_fb498 = FfiBuf i64x1 a=32 b=ptr_mut c=$f27_c496 d=$f27_c497
+            $f27_fb498 = FfiBuf i64x1 a=33 b=ptr_mut c=$f27_c496 d=$f27_c497
             $f27_c499 = ConstI64 i64x1 const_i64=0
             $f27_c500 = ConstI64 i64x1 const_i64=16384
             $f27_fc501 = FfiCall i64x1 a=0 b=$f27_c499 c=$f27_fb498 d=$f27_c500
@@ -2728,7 +2730,7 @@ Block
                 $f27_c511 = ConstI64 i64x1 const_i64=1048576
                 $f27_lg512 = LocalGet i64x1 a=5 b=0
                 $f27_add513 = Add i64x1 $f27_c511 $f27_lg512
-                $f27_b514 = RegionLoad u8x1 32 $f27_add513
+                $f27_b514 = RegionLoad u8x1 33 $f27_add513
                 $f27_ci515 = Cast i64x1 $f27_b514
                 $f27_c516 = ConstI64 i64x1 const_i64=10
                 $f27_cmp517 = CmpEq maskx1 $f27_ci515 $f27_c516
@@ -2753,7 +2755,7 @@ Block
                   If $f27_ma530
                     $f27_lg531 = LocalGet i64x1 a=6 b=0
                     $f27_cu532 = Cast u8x1 $f27_ci515
-                    _ = RegionStore u8x1 32 $f27_lg531 $f27_cu532
+                    _ = RegionStore u8x1 33 $f27_lg531 $f27_cu532
                     $f27_lg533 = LocalGet i64x1 a=6 b=0
                     $f27_c534 = ConstI64 i64x1 const_i64=1
                     $f27_add535 = Add i64x1 $f27_lg533 $f27_c534

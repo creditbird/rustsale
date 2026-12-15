@@ -1,7 +1,7 @@
 name: NSH v4 core (Rust crates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #248 + #190 + #380: active Rust gate for v4/main:
+# RS-V4 #248 + #190 + #380 + #381: active Rust gate for master and v4/main:
 # fmt + clippy + test of the WhatsApp-only rustsale-core and rustsale-engine (#182 sidecar transport +
 # package-engine.sh/verify-engine.sh). Phase-1 rul-core Rust crates were retired in #380.
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
@@ -20,7 +20,7 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: ['v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
     paths:
       - '**/*.rs'
       - '*.rs'
@@ -39,7 +39,7 @@ on:
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
   push:
-    branches: ['v4/main']
+    branches: ['master', 'v4/main']
     paths:
       - '**/*.rs'
       - '*.rs'
@@ -69,7 +69,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_NET_RETRY: '10'
-  RUST_VERSION: '1.98.1'   # same pin as nsh-v3-gates.yml, heavy-check.yml and Containerfile.deb
+  RUST_VERSION: '1.98.1'   # same pin as heavy-check.yml and Containerfile.deb
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
@@ -112,7 +112,7 @@ jobs:
       - name: cargo test (lib)
         run: cargo test -p rustsale-core --lib
 
-  # Light job, moved from nsh-v3-gates `buildcfg`: the build path must fail on a secret key.
+  # Light job (moved from retired nsh-v3-gates): the build path must fail on a secret key.
   secret-guard:
     name: build fails on a secret key (ci-fail-on-secret.sh)
     runs-on: ubuntu-24.04
@@ -176,12 +176,17 @@ jobs:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
         env:
-          BASE_REF: ${{ github.base_ref || 'v4/main' }}
+          BASE_REF: ${{ github.base_ref || 'master' }}
+          EVENT_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "push event: guard only checks pull requests"; exit 0
+          fi
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then
+            BASE_REF="v4/main"
+            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           fi
           scripts/v4/check-zero-new-rust.sh "origin/${BASE_REF}"
 

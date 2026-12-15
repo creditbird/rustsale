@@ -27,26 +27,6 @@
 > [!IMPORTANT]
 > **BEST-OF-N IMPLEMENTATION:** For explicitly requested Best-of-N work, or Tier 3 changes with multiple materially different valid implementations, read and follow [`.agents/skills/best-of-n-implementation/SKILL.md`](.agents/skills/best-of-n-implementation/SKILL.md). A ranking winner is only `SELECTED`; final readiness remains controlled by [`docs/IMPLEMENTATION_COMPLETION_HARNESS.md`](docs/IMPLEMENTATION_COMPLETION_HARNESS.md). Missing candidate, ranking, review, or quality-gate evidence produces `INCOMPLETE`, never implicit fallback or approval.
 
-> [!IMPORTANT]
-> **AUTOMATED COMMAND EVIDENCE & VERIFICATION HARNESS:**
-> • For every coding task in an AGY session, follow [`.agents/rules/command-evidence.md`](.agents/rules/command-evidence.md) and [`docs/agent-harness/README.md`](docs/agent-harness/README.md).
-> • Prepare `.agents/task.json` mapping requirements to executable checks before editing.
-> • After edits, execute `bun --no-env-file run agent:verify <sessionId>` and require exit code 0 + PASS status on the fresh snapshot before claiming completion.
-
-# Release & Auto-Update Workflow (Cloudflare R2)
-
-> [!IMPORTANT]
-> **Always use the All-in-One release script to build and publish updates.**
-> • **Script**: `./scripts/release.sh` or `bun run release` (which runs `scripts/publish-release.ts`).
-> • **Usage examples**:
->   - Bump version, build, and publish: `./scripts/release.sh --version 0.2.0 --notes "Changelog description"`
->   - Publish current version: `./scripts/release.sh --notes "Hotfix description"`
->   - Re-upload existing build without rebuild: `./scripts/release.sh --skip-build --notes "Updated notes"`
->   - Dry run test: `./scripts/release.sh --dry-run`
-> • **Keys & Security**: Signing private key is at `~/.tauri/rustsale.key`. Public key is embedded in `src-tauri/tauri.conf.json`.
-> • **Storage & CDN**: Cloudflare R2 bucket `rustsale-releases` (public manifest: `https://rustsale.trantrongtri.com/latest.json`).
-> • **Guide**: See [`docs/CLOUDFLARE_R2_RELEASE_GUIDE.md`](docs/CLOUDFLARE_R2_RELEASE_GUIDE.md).
-
 ***
 
 <!-- anvien:start -->

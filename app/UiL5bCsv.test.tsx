@@ -2,6 +2,7 @@
 // pick is stubbed and the export writes through fake system calls; the CSV, the mapping and the core query are real.
 import { expect, test } from "nsh/test";
 import { importSay } from "./components/LeadImportDialog";
+import { LEGACY_XLS_UNSUPPORTED_MESSAGE } from "./stores/importSpool";
 import { failure, MESSAGE_FOR_CODE } from "./stores/core";
 import { Leads } from "./stores/coreBridge";
 import { fakeSystem, textOf, type FakeSystem } from "./gapFakes";
@@ -285,4 +286,26 @@ test("choosing another file deletes the previous staged copy", async () => {
   expect(staged[0] === staged[1]).toBe(false);
   await expectDeleted(app, staged[0]);
   expect(systemOf(app).files.has(staged[1])).toBe(true);
+});
+
+test("selecting a legacy .xls (Excel 1997-2003) file shows the actionable Vietnamese error and stages nothing", async () => {
+  const state = { executed: [] as Options[], exported: null as { filename: string; content: string } | null };
+  let inspectCalls = 0;
+  const app = await openLeads(state, {
+    "ImportLeads.inspectFile": () => {
+      inspectCalls += 1;
+      return inspection;
+    },
+  });
+  app.onPick(() => [{ name: "danh-sach-cu.xls", data: new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) }]);
+
+  await app.press("id:lead-import-open");
+  await app.waitFor("id:import-pick");
+  await app.press("id:import-pick");
+  await app.waitFor("id:import-error");
+
+  expect(has(app, LEGACY_XLS_UNSUPPORTED_MESSAGE)).toBe(true);
+  expect(systemOf(app).writes.length).toBe(0);
+  expect(inspectCalls).toBe(0);
+  expect(state.executed.length).toBe(0);
 });

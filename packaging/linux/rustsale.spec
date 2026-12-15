@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:8}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:9}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -42,6 +42,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-9
+- GA cutover release on master: retire legacy nsh-v3-gates CI, enable v4 CI gates on master, keep all 13 Linux/headless binaries and fail-closed Supabase gate (RS-V4 #381)
+
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-8
 - Prune rustsale-core and rustsale-engine to WhatsApp-only (5 ops + supervisor) and retire Phase-1 Rust crates / rul v1.2.0 CI (RS-V4 #380)
 - Wire 4 pure-Rul worker binaries (rustsale-license-worker, rustsale-util-worker, rustsale-scraper-worker, rustsale-media-worker) into 13-binary Linux and headless container packaging

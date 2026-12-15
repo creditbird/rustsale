@@ -993,4 +993,456 @@ describe("rustsale-scraper-worker pure Rul v1.3.1 E2E", () => {
     expect(existsSync(join(eqSecDir, "facebook_vault_key.secret"))).toBe(true);
     expect(statSync(join(eqSecDir, "facebook_vault_key.secret")).mode & 0o777).toBe(0o600);
   });
+
+  test("commit 6f424ec (#144) parity: !3d/!4d out-of-cell filter, inclusive boundaries, missing coords, saturation & novelty subdivision", async () => {
+    // Helper: write a programmable bun-based mock cloak-runtime sidecar for each #144 scenario
+    const makeNodeSidecar = (name: string, bodyJs: string): string => {
+      const p = join(tmpRoot, `${name}.mjs`);
+      const script = `#!/usr/bin/env bun
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+${bodyJs}
+`;
+      writeFileSync(p, script, "utf8");
+      chmodSync(p, 0o755);
+      return p;
+    };
+
+    // --- Scenario 1: Sparse cell (2 in-cell + 169 out-of-cell with in-cell @viewport, reached_end=true) ---
+    // Must schedule ONLY 2 place units and 0 grid children (must NOT subdivide!).
+    {
+      const dataDir = join(tmpRoot, "p144-sparse");
+      mkdirSync(dataDir, { recursive: true });
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-sparse",
+        `
+const urls = [
+  "https://www.google.com/maps/place/Tap+Hoa+1/data=!4m7!3m6!1s0xin1!8m2!3d15.380!4d109.105",
+  "https://www.google.com/maps/place/Tap+Hoa+2/data=!4m7!3m6!1s0xin2!8m2!3d15.395!4d109.120",
+];
+for (let idx = 0; idx < 169; idx++) {
+  urls.push(\`https://www.google.com/maps/place/Outside+\${idx}/@15.385,109.11,14z/data=!4m7!3m6!1s0xout\${idx}!8m2!3d10.7769!4d106.\${String(6000 + idx).padStart(4, "0")}\`);
+}
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    const ut = req.payload.unitType;
+    if (ut === "grid_cell" || ut === "grid") {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: true, raw_listing_count: urls.length } }) + "\\n");
+    } else if (ut === "place") {
+      const pu = req.payload.unitPayload?.place_url || "";
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { name: "Place " + req.payload.unitKey, place_id: req.payload.unitKey, place_url: pu, phone: "0901000001" } }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const created = await w.call("googleMaps.createJob", {
+        mode: "grid",
+        keyword: "tap hoa",
+        location: "Ly Son",
+        bbox: [15.375, 15.395, 109.10, 109.12],
+        step_km: 5.0,
+        headless: true,
+      });
+      expect(created.err).toBeUndefined();
+      expect(created.ok.total_units).toBe(1);
+      const jobId = created.ok.id as string;
+
+      // Verify op_create_job populated GridCell bbox JSON in initial grid unit payload_json
+      const dbInit = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const initUnit = dbInit.query("SELECT unit_type, payload_json FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
+      dbInit.close();
+      expect(initUnit.unit_type).toBe("grid_cell");
+      const initCell = JSON.parse(initUnit.payload_json);
+      expect(initCell.bbox.lat_min).toBeCloseTo(15.375, 5);
+      expect(initCell.bbox.lat_max).toBeCloseTo(15.395, 5);
+      expect(initCell.bbox.lng_min).toBeCloseTo(109.10, 5);
+      expect(initCell.bbox.lng_max).toBeCloseTo(109.12, 5);
+
+      const res = await w.call("googleMaps.resumeJob", { job_id: jobId });
+      expect(res.ok.status).toBe("running");
+
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+        5000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const units = db.query("SELECT unit_type, unit_key, payload_json, status FROM google_maps_scrape_units WHERE job_id=? ORDER BY id").all(jobId) as any[];
+      const jobRow = db.query("SELECT status, coverage_truncated, businesses_discovered FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+      const results = db.query("SELECT place_id, canonical_url, latitude, longitude, inside_requested_area FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
+      db.close();
+
+      const placeUnits = units.filter((u) => u.unit_type === "place");
+      const gridUnits = units.filter((u) => u.unit_type === "grid_cell" || u.unit_type === "grid");
+      expect(placeUnits).toHaveLength(2);
+      expect(gridUnits).toHaveLength(1); // initial cell only, 0 subdivisions!
+      expect(jobRow.status).toBe("completed");
+      expect(jobRow.coverage_truncated).toBe(0);
+      expect(jobRow.businesses_discovered).toBe(2);
+      expect(results).toHaveLength(2);
+      expect(results.every((r) => r.inside_requested_area === 1)).toBe(true);
+    }
+
+    // --- Scenario 2: Dense cell (60 in-cell + 40 out-of-cell, reached_end=true) ---
+    // Must schedule 60 place units AND subdivide into 4 depth-1 quartered grid cells!
+    {
+      const dataDir = join(tmpRoot, "p144-dense");
+      mkdirSync(dataDir, { recursive: true });
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-dense",
+        `
+const urls = [];
+for (let idx = 0; idx < 60; idx++) {
+  const lat = (10.01 + idx * 0.001).toFixed(6);
+  const lng = (106.01 + idx * 0.001).toFixed(6);
+  urls.push(\`https://www.google.com/maps/place/Inside+\${idx}/data=!4m7!3m6!1s0xin\${idx}!8m2!3d\${lat}!4d\${lng}\`);
+}
+for (let idx = 0; idx < 40; idx++) {
+  urls.push(\`https://www.google.com/maps/place/Outside+\${idx}/data=!4m7!3m6!1s0xout\${idx}!8m2!3d21.0285!4d105.\${String(8000 + idx).padStart(4, "0")}\`);
+}
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    const ut = req.payload.unitType;
+    const depth = req.payload.unitPayload?.depth ?? 0;
+    if ((ut === "grid_cell" || ut === "grid") && depth === 0) {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: true, raw_listing_count: urls.length } }) + "\\n");
+    } else if (ut === "grid_cell" || ut === "grid") {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: [], reached_end: true, raw_listing_count: 0 } }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: {} }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const created = await w.call("googleMaps.createJob", {
+        mode: "grid",
+        keyword: "cafe",
+        bbox: [10.0, 10.1, 106.0, 106.1],
+        step_km: 20.0,
+        headless: true,
+      });
+      expect(created.err).toBeUndefined();
+      expect(created.ok.total_units).toBe(1);
+      const jobId = created.ok.id as string;
+
+      await w.call("googleMaps.resumeJob", { job_id: jobId });
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+        6000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const units = db.query("SELECT unit_type, depth, payload_json FROM google_maps_scrape_units WHERE job_id=?").all(jobId) as any[];
+      db.close();
+
+      const placeUnits = units.filter((u) => u.unit_type === "place");
+      const childGrids = units.filter((u) => (u.unit_type === "grid_cell" || u.unit_type === "grid") && u.depth === 1);
+      expect(placeUnits).toHaveLength(60);
+      expect(childGrids).toHaveLength(4);
+      const childBboxes = childGrids.map((g) => JSON.parse(g.payload_json).bbox);
+      expect(childBboxes.some((b: any) => Math.abs(b.lat_min - 10.05) < 1e-5 && Math.abs(b.lat_max - 10.1) < 1e-5 && Math.abs(b.lng_min - 106.0) < 1e-5 && Math.abs(b.lng_max - 106.05) < 1e-5)).toBe(true);
+      expect(childBboxes.some((b: any) => Math.abs(b.lat_min - 10.0) < 1e-5 && Math.abs(b.lat_max - 10.05) < 1e-5 && Math.abs(b.lng_min - 106.05) < 1e-5 && Math.abs(b.lng_max - 106.1) < 1e-5)).toBe(true);
+    }
+
+    // --- Scenario 3: Inclusive boundaries, missing/partial/viewport-only coords, AND direct result event bbox filtering ---
+    {
+      const dataDir = join(tmpRoot, "p144-boundary");
+      mkdirSync(dataDir, { recursive: true });
+      const inside = "https://www.google.com/maps/place/Inside/data=!1s0xin!8m2!3d15.385!4d109.11";
+      const onSw = "https://www.google.com/maps/place/Corner+SW/data=!1s0xsw!8m2!3d15.375!4d109.10";
+      const onNe = "https://www.google.com/maps/place/Corner+NE/data=!1s0xne!8m2!3d15.395!4d109.12";
+      const onNorth = "https://www.google.com/maps/place/Edge+N/data=!1s0xn!8m2!3d15.395!4d109.11";
+      const onWest = "https://www.google.com/maps/place/Edge+W/data=!1s0xw!8m2!3d15.385!4d109.10";
+      const missingCoords = "https://www.google.com/maps/place/MissingCoords/data=!1s0xmiss";
+      const partialCoords = "https://www.google.com/maps/place/Lat+Only/data=!1s0xpart!8m2!3d10.7769";
+      const viewportOnlyOutside = "https://www.google.com/maps/place/Viewport+Only/@10.7769,106.7009,17z";
+      const outsideSouth = "https://www.google.com/maps/place/OutSouth/data=!1s0xout1!8m2!3d15.3749!4d109.11";
+      const outsideEast = "https://www.google.com/maps/place/OutEast/data=!1s0xout2!8m2!3d15.385!4d109.1201";
+      const outsideWithCellVp = "https://www.google.com/maps/place/OutHCM/@15.385,109.11,14z/data=!1s0xout3!8m2!3d10.7769!4d106.7009";
+
+      const allUrls = [
+        inside, onSw, onNe, onNorth, onWest, missingCoords, partialCoords, viewportOnlyOutside,
+        outsideSouth, outsideEast, outsideWithCellVp,
+      ];
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-boundary",
+        `
+const urls = ${JSON.stringify(allUrls)};
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    const ut = req.payload.unitType;
+    if (ut === "grid_cell" || ut === "grid") {
+      // Emit streaming listing event + streaming result events (1 in-bbox, 2 out-of-bbox) + unit_done
+      process.stdout.write(JSON.stringify({ event: "listing", place_urls: urls, reached_end: true }) + "\\n");
+      process.stdout.write(JSON.stringify({ event: "result", name: "Stream Inside", place_id: "ChIJ_IN", place_url: ${JSON.stringify(inside)}, phone: "0901" }) + "\\n");
+      process.stdout.write(JSON.stringify({ event: "result", name: "Stream Outside URL", place_id: "ChIJ_OUT_URL", place_url: ${JSON.stringify(outsideWithCellVp)}, phone: "0902" }) + "\\n");
+      process.stdout.write(JSON.stringify({ event: "result", name: "Stream Outside LatLng", place_id: "ChIJ_OUT_LL", latitude: 10.7769, longitude: 106.7009, phone: "0903" }) + "\\n");
+      process.stdout.write(JSON.stringify({ event: "unit_done" }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: {} }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const created = await w.call("googleMaps.createJob", {
+        mode: "grid",
+        keyword: "tap hoa",
+        bbox: [15.375, 15.395, 109.10, 109.12],
+        step_km: 5.0,
+        headless: true,
+      });
+      const jobId = created.ok.id as string;
+      await w.call("googleMaps.resumeJob", { job_id: jobId });
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+        5000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const placeRows = db.query("SELECT payload_json FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place' ORDER BY rowid").all(jobId) as any[];
+      const resRows = db.query("SELECT name, place_id, latitude, longitude FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
+      db.close();
+
+      const scheduledUrls = placeRows.map((r) => JSON.parse(r.payload_json).place_url);
+      expect(scheduledUrls).toEqual([
+        inside, onSw, onNe, onNorth, onWest, missingCoords, partialCoords, viewportOnlyOutside,
+      ]);
+      // Direct streaming results: ONLY Stream Inside saved; both outside results dropped!
+      expect(resRows).toHaveLength(1);
+      expect(resRows[0].place_id).toBe("ChIJ_IN");
+      expect(resRows[0].latitude).toBeCloseTo(15.385, 5);
+      expect(resRows[0].longitude).toBeCloseTo(109.11, 5);
+    }
+
+    // --- Scenario 4: Out-of-cell listings do NOT inflate subdivision novelty ratio (low-yield stop!) ---
+    {
+      const dataDir = join(tmpRoot, "p144-novelty");
+      mkdirSync(dataDir, { recursive: true });
+      const knownInCell = "https://www.google.com/maps/place/AlreadyKnown/data=!1s0xknown!8m2!3d10.05!4d106.05";
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-novelty",
+        `
+const urls = [${JSON.stringify(knownInCell)}];
+for (let idx = 0; idx < 80; idx++) {
+  urls.push(\`https://www.google.com/maps/place/FarAway+\${idx}/data=!1s0xfar\${idx}!8m2!3d21.0285!4d105.\${String(8000 + idx).padStart(4, "0")}\`);
+}
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    const ut = req.payload.unitType;
+    if (ut === "grid" || ut === "grid_cell") {
+      // reached_end=false, 81 raw listings, 1 in-cell (already known) -> novelty=0.0 -> low_yield 1->2 -> NO subdivision!
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: false, raw_listing_count: urls.length } }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: {} }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      // Bootstrap DB schema first
+      const w0 = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {});
+      expect((await w0.call("ping")).ok).toBe("pong");
+      expect(await w0.close()).toBe(0);
+
+      // Seed exact 6f424ec novelty scenario: depth=1, consecutive_low_yield_levels=1, existing pending place unit
+      const dbSeed = new Database(join(dataDir, "rustsale.db"));
+      const cellPayload = JSON.stringify({
+        bbox: { lat_min: 10.0, lat_max: 10.1, lng_min: 106.0, lng_max: 106.1 },
+        center_lat: 10.05,
+        center_lng: 106.05,
+        step_lat_deg: 0.1,
+        step_lng_deg: 0.1,
+        radius_m: 7800.0,
+        depth: 1,
+        parent_unit_id: "parent",
+        consecutive_low_yield_levels: 1,
+      });
+      dbSeed.run(
+        `INSERT INTO google_maps_scrape_jobs
+         (id,mode,keyword,bbox_json,step_km,headless,profile_dir,status,stage,total_units,processed_units,failed_units,
+          businesses_discovered,businesses_qualified,leads_created,event_sequence,version,run_generation,created_at,updated_at,coverage_truncated)
+         VALUES ('job-nov-1','grid','coffee','[10.0,10.1,106.0,106.1]',10.0,1,'/tmp/p','queued','scraping',2,0,0,0,0,0,1,0,0,'2026-12-16T00:00:00Z','2026-12-16T00:00:00Z',0)`,
+      );
+      dbSeed.run(
+        `INSERT INTO google_maps_scrape_units
+         (id,job_id,unit_key,unit_type,payload_json,status,depth,attempt_count,created_at,updated_at)
+         VALUES ('u-grid-1','job-nov-1','grid:cell:1','grid',?,'pending',1,0,'2026-12-16T00:00:01Z','2026-12-16T00:00:01Z')`,
+        [cellPayload],
+      );
+      dbSeed.run(
+        `INSERT INTO google_maps_scrape_units
+         (id,job_id,unit_key,unit_type,payload_json,status,depth,attempt_count,created_at,updated_at)
+         VALUES ('existing-place','job-nov-1','place:0xknown','place',?,'pending',0,0,'2026-12-16T00:00:02Z','2026-12-16T00:00:02Z')`,
+        [JSON.stringify({ place_url: knownInCell })],
+      );
+      dbSeed.close();
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const res = await w.call("googleMaps.resumeJob", { job_id: "job-nov-1" });
+      expect(res.ok.status).toBe("running");
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === "job-nov-1" && ev.data.status === "completed",
+        5000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const units = db.query("SELECT id, unit_type FROM google_maps_scrape_units WHERE job_id='job-nov-1' ORDER BY id").all() as any[];
+      const jobRow = db.query("SELECT coverage_truncated FROM google_maps_scrape_jobs WHERE id='job-nov-1'").get() as any;
+      db.close();
+
+      // Zero new place units and zero new grid subdivisions!
+      expect(units).toEqual([
+        { id: "existing-place", unit_type: "place" },
+        { id: "u-grid-1", unit_type: "grid" },
+      ]);
+      expect(jobRow.coverage_truncated).toBe(0);
+    }
+
+    // --- Scenario 5: Keyword mode job with job.bbox fallback filters out-of-area listings ---
+    {
+      const dataDir = join(tmpRoot, "p144-kw-bbox");
+      mkdirSync(dataDir, { recursive: true });
+      const inBbox = "https://www.google.com/maps/place/KwIn/data=!1s0xkwin!8m2!3d15.385!4d109.11";
+      const outBbox = "https://www.google.com/maps/place/KwOut/data=!1s0xkwout!8m2!3d21.0285!4d105.8542";
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-kw",
+        `
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    if (req.payload.unitType === "keyword_search") {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: [${JSON.stringify(inBbox)}, ${JSON.stringify(outBbox)}], reached_end: true } }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: {} }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const created = await w.call("googleMaps.createJob", {
+        mode: "keyword",
+        keyword: "coffee",
+        bbox: [15.375, 15.395, 109.10, 109.12],
+        headless: true,
+      });
+      const jobId = created.ok.id as string;
+      await w.call("googleMaps.resumeJob", { job_id: jobId });
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+        5000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const placeRows = db.query("SELECT payload_json FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place'").all(jobId) as any[];
+      db.close();
+      expect(placeRows.map((r) => JSON.parse(r.payload_json).place_url)).toEqual([inBbox]);
+    }
+
+    // --- Scenario 6: Negative coordinates, malformed !3d/!4d (kept conservatively), & duplicate URLs do NOT trigger saturation (<55 unique) ---
+    {
+      const dataDir = join(tmpRoot, "p144-neg-dup");
+      mkdirSync(dataDir, { recursive: true });
+      const urls: string[] = [];
+      for (let idx = 0; idx < 52; idx++) {
+        const lat = (-33.89 + idx * 0.0005).toFixed(6);
+        const lng = (-122.44 + idx * 0.0005).toFixed(6);
+        urls.push(`https://www.google.com/maps/place/NegIn+${idx}/data=!1s0xnegin${idx}!8m2!3d${lat}!4d${lng}`);
+      }
+      // Repeat first 20 in-cell URLs (72 raw, still only 52 unique so far)
+      for (let idx = 0; idx < 20; idx++) {
+        urls.push(urls[idx]!);
+      }
+      // Malformed !3d (double dot) -> conservatively kept (53rd unique)
+      const malformedUrl = "https://www.google.com/maps/place/Malformed/data=!1s0xmal!8m2!3d-33..87!4d-122.42";
+      // Valid negative in-cell (54th unique -> still < 55 saturation threshold!)
+      const negEdge = "https://www.google.com/maps/place/NegEdge/data=!1s0xnegedge!8m2!3d-33.90!4d-122.45";
+      // Valid negative out-of-cell -> MUST be dropped
+      const negOut = "https://www.google.com/maps/place/NegOut/data=!1s0xnegout!8m2!3d-33.91!4d-122.42";
+      urls.push(malformedUrl, negEdge, negOut);
+
+      const sidecar = makeNodeSidecar(
+        "sidecar-p144-neg-dup",
+        `
+const urls = ${JSON.stringify(urls)};
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const req = JSON.parse(line);
+  if (req.command === "evaluate") {
+    const ut = req.payload.unitType;
+    if (ut === "grid_cell" || ut === "grid") {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: true, raw_listing_count: urls.length } }) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: {} }) + "\\n");
+    }
+  } else if (req.command === "shutdown") {
+    process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { stopped: true } }) + "\\n");
+    process.exit(0);
+  }
+}`,
+      );
+
+      const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], { RUSTSALE_SIDECAR_PATH: sidecar });
+      const created = await w.call("googleMaps.createJob", {
+        mode: "grid",
+        keyword: "bakery",
+        bbox: [-33.90, -33.85, -122.45, -122.40],
+        step_km: 10.0,
+        headless: true,
+      });
+      const jobId = created.ok.id as string;
+      await w.call("googleMaps.resumeJob", { job_id: jobId });
+      await w.waitForEvent(
+        (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+        6000,
+      );
+      expect(await w.close()).toBe(0);
+
+      const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+      const placeUnits = db.query("SELECT unit_key FROM google_maps_scrape_units WHERE job_id=? AND unit_type='place'").all(jobId) as any[];
+      const gridUnits = db.query("SELECT id FROM google_maps_scrape_units WHERE job_id=? AND unit_type IN ('grid','grid_cell')").all(jobId) as any[];
+      db.close();
+
+      expect(placeUnits).toHaveLength(54); // 52 unique + malformed + negEdge; negOut dropped & 20 dups deduped
+      expect(placeUnits.some((u) => u.unit_key === "place:0xnegout")).toBe(false);
+      expect(placeUnits.some((u) => u.unit_key === "place:0xmal")).toBe(true);
+      expect(placeUnits.some((u) => u.unit_key === "place:0xnegedge")).toBe(true);
+      expect(gridUnits).toHaveLength(1); // 54 unique < 55 -> 0 subdivisions!
+    }
+  });
 });
