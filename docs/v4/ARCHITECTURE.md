@@ -1,7 +1,7 @@
 # RustSale v4 Architecture (GA)
 
 **Repository:** `creditbird/rustsale` — GA architecture on **`master`** (legacy v3 preserved immutably on `archive/v3-master-2026-12-16` / `archive/v3-master`)
-**Stack:** NSH `v0.8.1` TSX (`app/`, `0` lines of Rust) + **11 pure-Rul `v1.3.1` native binaries** (`.rul` text/compact source → `.rl` binary IR, `0` legacy `.rls` files) + **2 specialized sidecars** (slim WhatsApp-only `rustsale-engine` + headless Chromium `cloak-runtime`)
+**Stack:** NSH `v0.8.1` TSX (`app/`, `0` lines of Rust) + **11 pure-Rul `v1.3.1` native binaries** (`.rul` text/compact source → `.rl` binary IR) + **2 specialized sidecars** (slim WhatsApp-only `rustsale-engine` + headless Chromium `cloak-runtime`)
 
 ---
 
@@ -146,7 +146,7 @@ Headless Server Mode delivers the full CRM, messaging, campaign, scraping, and A
 | **Stage 1** | `#376` (PR `#382`, `1cfc544`) | **Done** | 100% source migration to Rul `v1.3.1` `.rul` syntax, synced `zca-rl` & `Cargo.lock` (`0` new Rust), Linux `0.1.0-7` packaging green across 3 distros |
 | **Stage 2** | `#377`, `#378`, `#379` | **Done** | Implemented and verified RFC-compliant pure-Rul stdlib modules (`csv.rul`, `zip.rul`, `smtp.rul`), vendored in `rul-core/vendor/stdlib/` |
 | **Stage 3** | `#380` (PR `#383`, `349f0dc`) | **Done** | Migrated all 6 non-WA clusters to 4 modular pure-Rul `v1.3.1` sidecars (`license`, `util`, `scraper`, `media`), wired into `app/` & `rustsale-daemon` (11 Rul binaries total), cut `-148,024` net Rust LOC (`Cargo.lock` 547 → 286), retired `.xls` 1997, slimmed `rustsale-engine` to 5 WA ops, bumped `0.1.0-8` |
-| **Stage 4** | `#381` | **Done** | GA cutover to `master`, immutable v3 archive (`archive/v3-master-2026-12-16` / `archive/v3-master`), CI & packaging alignment, GA `README.md` & `docs/v4/ARCHITECTURE.md` |
+| **Stage 4** | `#381` | **Done** | GA cutover to `master`, immutable v3 archive (`archive/v3-master-2026-12-16` / `archive/v3-master`), removed `src-tauri/` (`-3,312` Rust LOC / `18` `.rs` files; `-151,336` net Rust LOC total across Stages 3–4), ported `#144` (`6f424ec`) to the pure-Rul scraper, dropped `nsh-v3-gates.yml`, bumped release to **`0.1.0-9`**, and updated GA `README.md` & `docs/v4/ARCHITECTURE.md` |
 | **Post-v4** | Future | **Planned** | Replace the sole remaining Rust messaging dependency (`whatsapp-rust` in `rustsale-engine`) with a pure-Rul **`wa-rl`** library |
 
 ---

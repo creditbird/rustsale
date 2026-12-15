@@ -1,6 +1,6 @@
 # RustSale v4
 
-Multi-channel Sales & CRM Desktop Application and Headless Server built on **NSH `v0.8.1` TSX** (`app/`, `0` lines of Rust) and **Rul `v1.3.1`** (`.rul` text/compact source compiled via `.rl` binary IR; zero legacy `.rls` files).
+Multi-channel Sales & CRM Desktop Application and Headless Server built on **NSH `v0.8.1` TSX** (`app/`, `0` lines of Rust) and **Rul `v1.3.1`** (`.rul` text/compact source compiled via `.rl` binary IR).
 
 ## Architecture Overview
 
@@ -52,7 +52,7 @@ All 11 binaries compile directly from `rul-core/**/*.rul` with the Rul `v1.3.1` 
 
 ### Remaining Specialized Sidecars (2)
 
-- **`rustsale-engine`** (`crates/rustsale-engine` + slim `crates/rustsale-core`): Reduced by `-148,024` net Rust LOC (`Cargo.lock` pruned from 547 to 286 packages) to **only** 5 WhatsApp ops (`campaigns.startWhatsappCampaign`, `conversationNetwork.startWhatsappQr`, `conversationNetwork.cancelWhatsappQr`, `conversationNetwork.whatsappQrImage`, `conversationNetwork.disconnectWhatsappAccount`) plus the background `WhatsAppSupervisor` via `whatsapp-rust`. Post-v4 work replaces it with a pure-Rul `wa-rl` library.
+- **`rustsale-engine`** (`crates/rustsale-engine` + slim `crates/rustsale-core`): Reduced across Stages 3–4 by **`-151,336` net Rust LOC** (`-148,024` LOC in Stage 3 + `-3,312` LOC / `18` `.rs` files from removing `src-tauri/` in Stage 4; `Cargo.lock` pruned from 547 to 286 packages) to **only** 5 WhatsApp ops (`campaigns.startWhatsappCampaign`, `conversationNetwork.startWhatsappQr`, `conversationNetwork.cancelWhatsappQr`, `conversationNetwork.whatsappQrImage`, `conversationNetwork.disconnectWhatsappAccount`) plus the background `WhatsAppSupervisor` via `whatsapp-rust`. Post-v4 work replaces it with a pure-Rul `wa-rl` library.
 - **`cloak-runtime`** (`sidecars/cloak-runtime`): Compiled Chromium automation sidecar (`bun run build:cloak-runtime`) used by `rustsale-scraper-worker` for headless Google Maps scraping.
 
 For full architectural details, protocol limits, security controls, and QA benchmarks, see [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md).
@@ -80,7 +80,7 @@ bun test scripts/v4/build-config scripts/v4/nsh-capabilities
 bun test rul-core/daemon/tests/daemon.e2e.test.ts
 
 # Verify zero new Rust files or Cargo dependencies against base branch
-scripts/v4/check-zero-new-rust.sh origin/v4/main
+scripts/v4/check-zero-new-rust.sh origin/master
 ```
 
 > Full cross-target builds, parity runs, and release packaging execute on GitHub Actions (`.github/workflows/nsh-v4-app-no-rust.yml`, `.github/workflows/nsh-v4-core.yml`, `.github/workflows/build-deb.yml`, `.github/workflows/heavy-check.yml`).
@@ -102,7 +102,7 @@ RustSale v4 runs 24/7 as a rootless headless server container with **all 13 head
 # Build the Debian 13 slim headless image from a staged directory containing the 13 binaries
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-8 \
+  -t localhost/rustsale-headless:0.1.0-9 \
   /path/to/staged-13-binaries
 
 # Install and start the rootless systemd Quadlet service (loopback 127.0.0.1:8787 only)
@@ -118,6 +118,8 @@ podman exec rustsale-headless rustsale token create \
 podman exec -i -e RUSTSALE_API_URL=http://127.0.0.1:8787 -e RUSTSALE_LOCAL_API_TOKEN="$TOKEN" \
   rustsale-headless rustsale-mcp --stdio
 ```
+
+> **Operational note:** When running the Quadlet container with `ReadOnly=true` and invoking `googleMapsMore.prepareRuntime`, set `CLOAKBROWSER_CACHE_DIR=/data/.cache/cloakbrowser` in the container env file (`~/.config/rustsale-headless/env`) because the container root filesystem is read-only.
 
 See [`packaging/container/README.md`](packaging/container/README.md) for secret-store modes (`env` vs `file`), backups, and operational notes.
 
