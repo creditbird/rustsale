@@ -110,8 +110,6 @@ jobs:
             --opt device="$HOME/deb-cache/$TAG" "rustsale-deb-cache-$TAG"
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Build the Rul worker for linux-x86_64 (installed next to the runner by the container script)
         run: |
           set -euo pipefail
@@ -119,7 +117,12 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
-      - name: Build Phase 3 Rul binaries (daemon, mcp, cli) for linux-x86_64 if scripts exist
+      - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           p3_out="$RUNNER_TEMP/p3-bins"
@@ -130,7 +133,11 @@ jobs:
             "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
             "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
             "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
-            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker"; do
+            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+            "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+            "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+            "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -192,10 +199,18 @@ jobs:
           has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
           has_camp_sched=0; [ -n "${RUSTSALE_CAMPAIGN_SCHEDULER:-}" ] && has_camp_sched=1
           has_zalo_worker=0; [ -n "${RUSTSALE_ZALO_WORKER:-}" ] && has_zalo_worker=1
+          has_license_worker=0; [ -n "${RUSTSALE_LICENSE_WORKER:-}" ] && has_license_worker=1
+          has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
+          has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
+          has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
             -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
+            -e HAS_P3_LICENSE_WORKER="$has_license_worker" \
+            -e HAS_P3_UTIL_WORKER="$has_util_worker" \
+            -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
+            -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
             -v "$deb":/tmp/rustsale-v4.deb:ro \
             -v "$PWD/packaging/linux/print-wm-class.sh":/wm-class.sh:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
@@ -258,6 +273,22 @@ jobs:
               zw_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-zalo-worker --stdio)"
               echo "zalo-worker ping: $zw_reply"; case "$zw_reply" in *pong*) ;; *) exit 1 ;; esac
             fi
+            for wspec in \
+              "HAS_P3_LICENSE_WORKER:rustsale-license-worker" \
+              "HAS_P3_UTIL_WORKER:rustsale-util-worker" \
+              "HAS_P3_SCRAPER_WORKER:rustsale-scraper-worker" \
+              "HAS_P3_MEDIA_WORKER:rustsale-media-worker"; do
+              flag="${wspec%%:*}"; wbin="${wspec#*:}"
+              if [ "${!flag:-0}" = "1" ]; then
+                test -x "/opt/rustsale-v4/$wbin"
+                test "$(readlink "/usr/bin/$wbin")" = "/opt/rustsale-v4/$wbin"
+                if ldd "/opt/rustsale-v4/$wbin" | grep "not found"; then echo "$wbin has missing libs"; exit 1; fi
+                if ldd "/opt/rustsale-v4/$wbin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "$wbin links GUI libs"; exit 1; fi
+                "/opt/rustsale-v4/$wbin" --version
+                w_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 "/opt/rustsale-v4/$wbin" --stdio)"
+                echo "$wbin ping: $w_reply"; case "$w_reply" in *pong*) ;; *) exit 1 ;; esac
+              fi
+            done
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
@@ -299,7 +330,9 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
-              && test ! -e /usr/bin/rustsale-zalo-worker'
+              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
+              && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-deb-${{ steps.tag.outputs.tag }}
@@ -342,8 +375,6 @@ jobs:
             arch-cache-
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Build the Rul worker for linux-x86_64
         run: |
           set -euo pipefail
@@ -351,7 +382,12 @@ jobs:
           cat "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "RUSTSALE_WORKER=$dir/linux-x86_64/rustsale-rul-worker" >> "$GITHUB_ENV"
-      - name: Build Phase 3 Rul binaries (daemon, mcp, cli) for linux-x86_64 if scripts exist
+      - name: Build Phase 3/4 Rul binaries (daemon, mcp, cli, pollers & workers) for linux-x86_64 if scripts exist
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          RUSTSALE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          RUSTSALE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           p3_out="$RUNNER_TEMP/p3-bins"
@@ -362,7 +398,11 @@ jobs:
             "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
             "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
             "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
-            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker"; do
+            "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+            "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+            "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+            "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -418,10 +458,18 @@ jobs:
           has_fb_poller=0; [ -n "${RUSTSALE_FB_POLLER:-}" ] && has_fb_poller=1
           has_camp_sched=0; [ -n "${RUSTSALE_CAMPAIGN_SCHEDULER:-}" ] && has_camp_sched=1
           has_zalo_worker=0; [ -n "${RUSTSALE_ZALO_WORKER:-}" ] && has_zalo_worker=1
+          has_license_worker=0; [ -n "${RUSTSALE_LICENSE_WORKER:-}" ] && has_license_worker=1
+          has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
+          has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
+          has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
           docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
             -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
+            -e HAS_P3_LICENSE_WORKER="$has_license_worker" \
+            -e HAS_P3_UTIL_WORKER="$has_util_worker" \
+            -e HAS_P3_SCRAPER_WORKER="$has_scraper_worker" \
+            -e HAS_P3_MEDIA_WORKER="$has_media_worker" \
             -v "$pkg":/tmp/rustsale-v4.pkg.tar.zst:ro \
             -v "$PWD/packaging/linux/verify-os-shell-e2e.sh":/verify-os-shell-e2e.sh:ro \
             archlinux:latest bash -euxc '
@@ -470,6 +518,22 @@ jobs:
               zw_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-zalo-worker --stdio)"
               echo "zalo-worker ping: $zw_reply"; case "$zw_reply" in *pong*) ;; *) exit 1 ;; esac
             fi
+            for wspec in \
+              "HAS_P3_LICENSE_WORKER:rustsale-license-worker" \
+              "HAS_P3_UTIL_WORKER:rustsale-util-worker" \
+              "HAS_P3_SCRAPER_WORKER:rustsale-scraper-worker" \
+              "HAS_P3_MEDIA_WORKER:rustsale-media-worker"; do
+              flag="${wspec%%:*}"; wbin="${wspec#*:}"
+              if [ "${!flag:-0}" = "1" ]; then
+                test -x "/opt/rustsale-v4/$wbin"
+                test "$(readlink "/usr/bin/$wbin")" = "/opt/rustsale-v4/$wbin"
+                if ldd "/opt/rustsale-v4/$wbin" | grep "not found"; then echo "$wbin has missing libs"; exit 1; fi
+                if ldd "/opt/rustsale-v4/$wbin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "$wbin links GUI libs"; exit 1; fi
+                "/opt/rustsale-v4/$wbin" --version
+                w_reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 "/opt/rustsale-v4/$wbin" --stdio)"
+                echo "$wbin ping: $w_reply"; case "$w_reply" in *pong*) ;; *) exit 1 ;; esac
+              fi
+            done
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             d="$(mktemp -d)"; cd "$d"
@@ -513,7 +577,9 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
-              && test ! -e /usr/bin/rustsale-zalo-worker'
+              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
+              && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustsale-pkg-archlinux

@@ -29,7 +29,7 @@ import fsPromises from "fs/promises";
 import { Buffer } from "buffer";
 import { isAbsolute, join, normalize } from "path";
 import { mapEngineError } from "./engineBridge";
-import { callEngine } from "./engineOps";
+import { callMediaWorker } from "./rulSidecars";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -121,7 +121,7 @@ export function realMediaDeps(): MediaDeps {
     engine: {
       call: async (op, args) => {
         try {
-          return await callEngine(op, args);
+          return await callMediaWorker(op, args);
         } catch (e) {
           throw mapEngineError(e);
         }

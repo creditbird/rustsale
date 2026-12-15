@@ -38,6 +38,12 @@ on:
       - 'rul-core/src/**'
       - 'rul-core/worker/**'
       - 'rul-core/zalo/**'
+      - 'rul-core/common/**'
+      - 'rul-core/license/**'
+      - 'rul-core/util/**'
+      - 'rul-core/scraper/**'
+      - 'rul-core/media/**'
+      - 'rul-core/vendor/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
   pull_request:
@@ -49,6 +55,12 @@ on:
       - 'rul-core/src/**'
       - 'rul-core/worker/**'
       - 'rul-core/zalo/**'
+      - 'rul-core/common/**'
+      - 'rul-core/license/**'
+      - 'rul-core/util/**'
+      - 'rul-core/scraper/**'
+      - 'rul-core/media/**'
+      - 'rul-core/vendor/**'
       - 'docs/v4/WORKER_PROTOCOL.md'
       - 'app/**'
 
@@ -85,8 +97,6 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         if: steps.has.outputs.worker == 'true'
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Build and package the worker (linux x86_64/aarch64, macOS aarch64, Windows x86_64)
         if: steps.has.outputs.worker == 'true'
         run: |
@@ -95,19 +105,22 @@ jobs:
           grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
-      - name: Build and verify rustsale-zalo-worker (linux x86_64, 0 GUI libs)
+      - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media; linux x86_64, 0 GUI libs)
         if: steps.has.outputs.worker == 'true'
         run: |
           set -euo pipefail
-          if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
-            zw="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
-            test -x "$zw"
-            if ldd "$zw" | grep "not found"; then echo "rustsale-zalo-worker has missing libs" >&2; exit 1; fi
-            if ldd "$zw" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-zalo-worker links GUI libs" >&2; exit 1; fi
-            "$zw" --version | tee -a "$GITHUB_STEP_SUMMARY"
-            reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$zw" --stdio)"
-            case "$reply" in *pong*) ;; *) echo "unexpected zalo-worker ping reply: $reply" >&2; exit 1 ;; esac
-          fi
+          for kind in zalo license util scraper media; do
+            script="scripts/v4/build-rul-${kind}-worker.sh"
+            if [ -x "$script" ]; then
+              bin="$(RUL_TARGET=x86_64 "$script" "$RUNNER_TEMP/${kind}-worker" | tail -n 1)"
+              test -x "$bin"
+              if ldd "$bin" | grep "not found"; then echo "rustsale-${kind}-worker has missing libs" >&2; exit 1; fi
+              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-${kind}-worker links GUI libs" >&2; exit 1; fi
+              "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
+              reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$bin" --stdio)"
+              case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
+            fi
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'
         with:
@@ -172,8 +185,6 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         if: steps.mode.outputs.run == 'true'
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Build the worker for this host and put it on PATH
         if: steps.mode.outputs.run == 'true'
         run: |
@@ -254,8 +265,6 @@ jobs:
           "$HOME/.local/bin/nsh" --version
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Conformance (build worker, nsh check, nsh test --target tui, lifecycle)
         shell: bash
         run: |

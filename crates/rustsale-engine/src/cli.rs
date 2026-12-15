@@ -12,7 +12,7 @@ pub struct Args {
 }
 
 impl Args {
-    /// Arguments formatted for [`rustsale_core::secret_store::SecretStoreConfig::resolve`].
+    /// Legacy `--secret-store` / `--secrets-dir` flags formatted as argv tokens.
     pub fn secret_store_argv(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(backend) = &self.secret_store {

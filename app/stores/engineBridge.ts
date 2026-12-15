@@ -18,6 +18,13 @@
 import { WorkerError } from "../worker/errors";
 import { CoreError, asCoreError, isStateConflict, isTransientLock } from "./coreError";
 import { type EngineCall, callEngine, hasEngineCallerOverride } from "./engineOps";
+import {
+  type RulSidecarCall,
+  callMediaWorker,
+  callScraperWorker,
+  callUtilWorker,
+  hasRulSidecarOverride,
+} from "./rulSidecars";
 import { type ZaloWorkerCall, callZaloWorker, hasZaloWorkerCallerOverride } from "./zaloOps";
 import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
 
@@ -56,6 +63,12 @@ export type OutboxChannelResolver = (lookup: OutboxChannelLookup) => Promise<str
 export interface EngineBridgeOptions {
   /** Override the Zalo worker caller (defaults to `callZaloWorker`, with legacy `useEngineCaller` test fallback). */
   zaloCall?: ZaloWorkerCall;
+  /** Override the pure-Rul util worker caller (`util.hardwareId`, `importLeads.*`, SMTP/email outreach). */
+  utilCall?: RulSidecarCall;
+  /** Override the pure-Rul scraper worker caller (`googleMaps.*`, `googleMapsMore.*`). */
+  scraperCall?: RulSidecarCall;
+  /** Override the pure-Rul media/outbox worker caller (non-Zalo outbox + `importGroupMembers`). */
+  mediaCall?: RulSidecarCall;
   /** Async fallback lookup for outbox channel resolution on cache miss. */
   resolveOutboxChannel?: OutboxChannelResolver;
 }
@@ -601,6 +614,12 @@ async function invoke(
  *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-engine`) otherwise.
  * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-engine`).
  */
+function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidecarCall): RulSidecarCall {
+  if (hasRulSidecarOverride(kind)) return live;
+  if (hasEngineCallerOverride()) return callEngine;
+  return live;
+}
+
 export function engineHandlers(
   call: EngineCall = callEngine,
   options: EngineBridgeOptions = {},
@@ -612,15 +631,36 @@ export function engineHandlers(
     if (call !== callEngine) return call;
     return defaultZaloCaller();
   };
+  const resolveUtil = (): RulSidecarCall => {
+    if (options.utilCall !== undefined) return options.utilCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("util", callUtilWorker);
+  };
+  const resolveScraper = (): RulSidecarCall => {
+    if (options.scraperCall !== undefined) return options.scraperCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("scraper", callScraperWorker);
+  };
+  const resolveMedia = (): RulSidecarCall => {
+    if (options.mediaCall !== undefined) return options.mediaCall;
+    if (call !== callEngine) return call;
+    return defaultSidecarCaller("media", callMediaWorker);
+  };
   const invokeZalo = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveZalo(), op, args, opts);
+  const invokeUtil = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveUtil(), op, args, opts);
+  const invokeScraper = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveScraper(), op, args, opts);
+  const invokeMedia = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
+    invoke(resolveMedia(), op, args, opts);
   const invokeOutbox = async (
     op: string,
     payload: Record<string, unknown>,
     lookup: OutboxChannelLookup,
   ): Promise<unknown> => {
     const isZalo = await isZaloOutboxRequest(lookup, options.resolveOutboxChannel);
-    return invoke(isZalo ? resolveZalo() : call, op, payload);
+    return invoke(isZalo ? resolveZalo() : resolveMedia(), op, payload);
   };
 
   return {
@@ -658,9 +698,9 @@ export function engineHandlers(
         explicitChannel: typeof r.channel === "string" ? r.channel : null,
       });
     },
-    // CRM SQLite-only import (no Zalo network) -> stays on rustsale-engine.
+    // CRM SQLite-only import -> pure-Rul rustsale-media-worker (#380 M4).
     "ConversationNetwork.importGroupMembers": ([request]) =>
-      invoke(call, "conversationNetwork.importGroupMembers", normalizeImportGroupMembers(request)),
+      invokeMedia("conversationNetwork.importGroupMembers", normalizeImportGroupMembers(request)),
 
     // ---- Zalo Worker (12 ops, #182 B2 + #370 pure-Rul cutover) ----
     "Campaigns.startZaloOutreach": ([
@@ -719,15 +759,14 @@ export function engineHandlers(
     "ConversationNetwork.disconnectWhatsappAccount": ([channelAccountId]) =>
       invoke(call, "conversationNetwork.disconnectWhatsappAccount", { channel_account_id: channelAccountId }),
 
-    // ---- Scraper (12 ops, #182 C) ----
-    "GoogleMaps.runtimeStatus": () => invoke(call, "googleMaps.runtimeStatus", {}),
-    "GoogleMaps.createJob": ([request]) => invoke(call, "googleMaps.createJob", normalizeCreateJob(request)),
-    "GoogleMaps.pauseJob": ([jobId]) => invoke(call, "googleMaps.pauseJob", { job_id: jobId }),
-    "GoogleMaps.resumeJob": ([jobId]) => invoke(call, "googleMaps.resumeJob", { job_id: jobId }),
-    "GoogleMaps.cancelJob": ([jobId]) => invoke(call, "googleMaps.cancelJob", { job_id: jobId }),
+    // ---- Scraper (12 ops, #182 C -> pure-Rul rustsale-scraper-worker #380 M4) ----
+    "GoogleMaps.runtimeStatus": () => invokeScraper("googleMaps.runtimeStatus", {}),
+    "GoogleMaps.createJob": ([request]) => invokeScraper("googleMaps.createJob", normalizeCreateJob(request)),
+    "GoogleMaps.pauseJob": ([jobId]) => invokeScraper("googleMaps.pauseJob", { job_id: jobId }),
+    "GoogleMaps.resumeJob": ([jobId]) => invokeScraper("googleMaps.resumeJob", { job_id: jobId }),
+    "GoogleMaps.cancelJob": ([jobId]) => invokeScraper("googleMaps.cancelJob", { job_id: jobId }),
     "GoogleMaps.resultsPage": ([jobId, query, cursor, limit]) =>
-      invoke(
-        call,
+      invokeScraper(
         "googleMaps.resultsPage",
         compact({
           job_id: jobId,
@@ -736,47 +775,44 @@ export function engineHandlers(
           limit: limit == null ? undefined : limit,
         }),
       ),
-    "GoogleMapsMore.prepareRuntime": () => invoke(call, "googleMapsMore.prepareRuntime", {}, long),
+    "GoogleMapsMore.prepareRuntime": () => invokeScraper("googleMapsMore.prepareRuntime", {}, long),
     "GoogleMapsMore.retryFailedUnits": ([jobId]) =>
-      invoke(call, "googleMapsMore.retryFailedUnits", { job_id: jobId }),
+      invokeScraper("googleMapsMore.retryFailedUnits", { job_id: jobId }),
     "GoogleMapsMore.retryEmailEnrichment": ([jobId]) =>
-      invoke(call, "googleMapsMore.retryEmailEnrichment", { job_id: jobId }),
+      invokeScraper("googleMapsMore.retryEmailEnrichment", { job_id: jobId }),
     "GoogleMapsMore.planGrid": ([bbox, stepKm]) =>
-      invoke(call, "googleMapsMore.planGrid", { bbox, step_km: stepKm }),
+      invokeScraper("googleMapsMore.planGrid", { bbox, step_km: stepKm }),
     "GoogleMapsMore.resolveBounds": ([geonameId]) =>
-      invoke(call, "googleMapsMore.resolveBounds", { geoname_id: geonameId }),
+      invokeScraper("googleMapsMore.resolveBounds", { geoname_id: geonameId }),
     "GoogleMapsMore.geocodeBbox": ([query, countryCode]) =>
-      invoke(
-        call,
+      invokeScraper(
         "googleMapsMore.geocodeBbox",
         compact({ query, country_code: countryCode == null ? undefined : countryCode }),
       ),
 
-    // ---- SMTP (2 ops, #182 A) ----
+    // ---- SMTP (2 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
     "Templates.testSmtpConnection": ([host, port]) =>
-      invoke(call, "templates.testSmtpConnection", { host, port }),
+      invokeUtil("templates.testSmtpConnection", { host, port }),
     "Campaigns.sendEmailOutreach": ([smtpId, templateId, leadIds]) =>
-      invoke(
-        call,
+      invokeUtil(
         "campaigns.sendEmailOutreach",
         { smtp_id: smtpId, template_id: templateId, lead_ids: leadIds },
         long,
       ),
 
-    // ---- ImportLeads (3 ops, #182 A) ----
+    // ---- ImportLeads (3 ops, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
     "ImportLeads.inspectFile": ([filePath, sheetName]) =>
-      invoke(
-        call,
+      invokeUtil(
         "importLeads.inspectFile",
         compact({ file_path: filePath, sheet_name: sheetName == null ? undefined : sheetName }),
       ),
     "ImportLeads.execute": ([options]) =>
-      invoke(call, "importLeads.execute", { options }, long),
+      invokeUtil("importLeads.execute", { options }, long),
     "ImportLeads.discardFile": ([filePath]) =>
-      invoke(call, "importLeads.discardFile", { file_path: filePath }),
+      invokeUtil("importLeads.discardFile", { file_path: filePath }),
 
-    // ---- Util (1 op, #182 A) ----
-    "Util.hardwareId": () => invoke(call, "util.hardwareId", {}),
+    // ---- Util (1 op, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
+    "Util.hardwareId": () => invokeUtil("util.hardwareId", {}),
   };
 }
 

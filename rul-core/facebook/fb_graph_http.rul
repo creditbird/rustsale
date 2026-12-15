@@ -37,9 +37,9 @@ ffi 2 lib="libc.so.6" sym="socket" params=i64,i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="setsockopt" params=i64,i64,i64,ptr_ro,i64 ret=i64
 ffi 4 lib="libc.so.6" sym="connect" params=i64,ptr_ro,i64 ret=i64
 ffi 5 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64
-ffi 6 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64
-ffi 7 lib="libc.so.6" sym="close" params=i64 ret=i64
-ffi 8 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
+ffi 6 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 data seg 0 hex "67726170682e66616365626f6f6b2e636f6d002f7632362e303434330068747470733a2f2f687474703a2f2f3132372e302e302e316c6f63616c686f73743a3a3147455420504f53542020485454502f312e310d0a486f73743a200d0a417574686f72697a6174696f6e3a20426561726572200d0a4163636570743a206170706c69636174696f6e2f6a736f6e0d0a436f6e6e656374696f6e3a20636c6f73650d0a436f6e74656e742d547970653a206170706c69636174696f6e2f6a736f6e0d0a436f6e74656e742d4c656e6774683a200d0a7472616e736665722d656e636f64696e673a6368756e6b6564485454502f"
 
 proof 2 rule=region_decl target=0 lo=0 hi=256 witness=i64:plain

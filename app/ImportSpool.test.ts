@@ -8,6 +8,7 @@ import {
   importExtensionOf,
   importSpoolDir,
   isImportSpoolPath,
+  LEGACY_XLS_UNSUPPORTED_MESSAGE,
   MAX_IMPORT_BYTES,
   pickImportFile,
   sweepImportSpool,
@@ -77,13 +78,13 @@ const bytesOf = (n: number): Uint8Array => new Uint8Array(n).fill(7);
 
 // ---- the dialog request ----
 
-test("the dialog is limited to one spreadsheet, the three extensions and the size cap", async () => {
+test("the dialog is limited to one spreadsheet, .xlsx/.csv extensions and the size cap", async () => {
   const f = fake([]);
   expect(await pickImportFile(DATA, f.deps)).toBeNull();
   expect(f.requests).toEqual([
-    { multiple: false, filters: [{ name: "Bảng tính (Excel, CSV)", extensions: ["xlsx", "xls", "csv"] }], maxSize: MAX_IMPORT_BYTES },
+    { multiple: false, filters: [{ name: "Bảng tính (.xlsx, .csv)", extensions: ["xlsx", "csv"] }], maxSize: MAX_IMPORT_BYTES },
   ]);
-  expect(IMPORT_EXTENSIONS).toEqual(["xlsx", "xls", "csv"]);
+  expect(IMPORT_EXTENSIONS).toEqual(["xlsx", "csv"]);
   expect(MAX_IMPORT_BYTES).toBe(8 * 1024 * 1024);
 });
 
@@ -104,11 +105,23 @@ test("a picked file is staged as <uuid>.<ext> inside the import spool, bytes int
   expect(f.calls).toEqual([`mkdir ${SPOOL}`, `write ${SPOOL}/${UUID_A}.xlsx`]);
 });
 
-test("each of .xlsx, .xls and .csv is accepted, and the extension on disk is lower case", async () => {
-  for (const [name, ext] of [["a.xlsx", "xlsx"], ["b.xls", "xls"], ["c.CSV", "csv"], ["d.Xls", "xls"]] as const) {
+test("each of .xlsx and .csv is accepted, and the extension on disk is lower case", async () => {
+  for (const [name, ext] of [["a.xlsx", "xlsx"], ["c.CSV", "csv"], ["d.XLSX", "xlsx"]] as const) {
     const f = fake([pickedFile(name, bytesOf(10))]);
     expect(await pickImportFile(DATA, f.deps)).toBe(`${SPOOL}/${UUID_A}.${ext}`);
   }
+});
+
+test("legacy .xls (Excel 1997-2003) is refused with an actionable Vietnamese message and nothing is written", async () => {
+  for (const name of ["legacy.xls", "OLD_REPORT.XLS", "ten.Xls"]) {
+    const f = fake([pickedFile(name, bytesOf(10))]);
+    const failed = await failureOf(pickImportFile(DATA, f.deps));
+    expect(failed.code).toBe("invalid_request");
+    expect(failed.message).toBe(LEGACY_XLS_UNSUPPORTED_MESSAGE);
+    expect(f.calls).toEqual([]);
+    expect(importExtensionOf(name)).toBeNull();
+  }
+  expect(isImportSpoolPath(`${SPOOL}/${UUID_A}.xls`, DATA)).toBe(false);
 });
 
 test("not one character of the picked name reaches the path", async () => {
@@ -117,7 +130,7 @@ test("not one character of the picked name reaches the path", async () => {
     "..\\..\\Windows\\win.ini.xlsx",
     "leads ' \" ; rm -rf ~ $(id).csv",
     "con.xlsx",
-    "ten\u0000nul.xls",
+    "ten\u0000nul.xlsx",
     "/abs/olute.csv",
     "tiếng Việt có dấu.xlsx",
   ];

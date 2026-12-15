@@ -1,13 +1,13 @@
 name: NSH v4 core (Rust crates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #248 + #190: nsh-v3-gates.yml is off for v4, so this workflow remains the active Rust gate for v4/main:
-# fmt + clippy + test of rustsale-core, rustsale-engine (#182 sidecar transport + package-engine.sh/verify-engine.sh),
-# and the rul-core crates (rustsale-rul-conversations: worker parity db_leads, unicode fold, data_perms;
-# rustsale-rul-harness; and abi_bridge once relocated to rul-core/abi_bridge in #190).
+# RS-V4 #248 + #190 + #380: active Rust gate for v4/main:
+# fmt + clippy + test of the WhatsApp-only rustsale-core and rustsale-engine (#182 sidecar transport +
+# package-engine.sh/verify-engine.sh). Phase-1 rul-core Rust crates were retired in #380.
 # Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
-# docs or the Rust-free worker skip it. Also holds the two light checks v3 `buildcfg`/`worker` used to give v4 PRs:
-# `secret-guard` (build fails on a Supabase secret key) and `worker-rls` (rustsale_worker.rul packages and verifies for 4 platforms). Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
+# docs or the Rust-free worker skip it. Also holds the light checks:
+# `secret-guard` (build fails on a secret key) and `worker-rls` (rustsale_worker.rul + pure-Rul workers).
+# Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
 on:
   workflow_dispatch:
     inputs:
@@ -74,7 +74,7 @@ env:
 
 jobs:
   core:
-    name: core (fmt, clippy, test, rul-core crates)
+    name: core (fmt, clippy, test, engine verify)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -95,17 +95,6 @@ jobs:
           workspaces: '. -> target'
       - name: System deps
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
-      - name: Check for relocated rul-core/abi_bridge
-        id: has_abi_bridge
-        run: |
-          if [ -d rul-core/abi_bridge ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Rul core (install rul, build librustsale_core.so for abi_bridge tests)
-        if: steps.has_abi_bridge.outputs.exists == 'true'
-        uses: ./.github/actions/rul-core
       - name: rustsale-engine (fmt, clippy, test)
         run: |
           cargo fmt -p rustsale-engine --check
@@ -122,24 +111,6 @@ jobs:
         run: cargo clippy -p rustsale-core --all-targets -- -D warnings
       - name: cargo test (lib)
         run: cargo test -p rustsale-core --lib
-      - name: rul-core conversations (fmt, clippy, test)
-        run: |
-          cargo fmt -p rustsale-rul-conversations --check
-          cargo clippy -p rustsale-rul-conversations --all-targets -- -D warnings
-          cargo test -p rustsale-rul-conversations -- --nocapture
-      - name: rul-core harness (fmt, clippy, test)
-        run: |
-          cargo fmt -p rustsale-rul-harness --check
-          cargo clippy -p rustsale-rul-harness --all-targets -- -D warnings
-          cargo test -p rustsale-rul-harness -- --nocapture
-      - name: rul-core abi_bridge (fmt, clippy, test with fault-fixtures)
-        if: steps.has_abi_bridge.outputs.exists == 'true'
-        run: |
-          set -euo pipefail
-          cargo fmt -p abi_bridge --check
-          cargo clippy -p abi_bridge --all-targets -- -D warnings
-          cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
-          cargo test -p abi_bridge --features fault-fixtures -- --nocapture
 
   # Light job, moved from nsh-v3-gates `buildcfg`: the build path must fail on a secret key.
   secret-guard:
@@ -169,25 +140,26 @@ jobs:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Rul core (install rul, stdlib)
         uses: ./.github/actions/rul-core
-        with:
-          build-core: 'false'
       - name: Package the worker for 4 platforms and verify the artefacts
         run: |
           set -euo pipefail
           scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
           scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
-      - name: Verify pure-Rul Zalo worker build, ldd (0 GUI libs), and --version/--stdio ping
+      - name: "Verify pure-Rul workers (zalo, license, util, scraper, media: ldd 0 GUI libs, --version, ping)"
         run: |
           set -euo pipefail
-          if [ -x scripts/v4/build-rul-zalo-worker.sh ]; then
-            zw="$(RUL_TARGET=x86_64 scripts/v4/build-rul-zalo-worker.sh "$RUNNER_TEMP/zalo-worker" | tail -n 1)"
-            test -x "$zw"
-            if ldd "$zw" | grep "not found"; then echo "rustsale-zalo-worker has missing libs" >&2; exit 1; fi
-            if ldd "$zw" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-zalo-worker links GUI libs" >&2; exit 1; fi
-            "$zw" --version | tee -a "$GITHUB_STEP_SUMMARY"
-            reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$zw" --stdio)"
-            case "$reply" in *pong*) ;; *) echo "unexpected zalo-worker ping reply: $reply" >&2; exit 1 ;; esac
-          fi
+          for kind in zalo license util scraper media; do
+            script="scripts/v4/build-rul-${kind}-worker.sh"
+            if [ -x "$script" ]; then
+              bin="$(RUL_TARGET=x86_64 "$script" "$RUNNER_TEMP/${kind}-worker" | tail -n 1)"
+              test -x "$bin"
+              if ldd "$bin" | grep "not found"; then echo "rustsale-${kind}-worker has missing libs" >&2; exit 1; fi
+              if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-${kind}-worker links GUI libs" >&2; exit 1; fi
+              "$bin" --version | tee -a "$GITHUB_STEP_SUMMARY"
+              reply="$(printf '{"id":1,"op":"ping"}\n' | timeout 10 "$bin" --stdio)"
+              case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
+            fi
+          done
 
   # Lightweight status reporter for workflow_dispatch runs (including those dispatched by rls-regen.yml).
   # SECURITY: all build/test jobs above stay strictly `contents: read`. This job never checks out PR code,

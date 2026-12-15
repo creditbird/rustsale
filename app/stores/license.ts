@@ -11,7 +11,8 @@
  * settings. The only timer left is the 2 s "copied" flash on the two copy buttons.
  */
 import { Clipboard, signal } from "nsh";
-import { callEngine, onEngineEvent } from "./engineOps";
+import { onEngineEvent } from "./engineOps";
+import { callLicenseWorker } from "./rulSidecars";
 import { createLicenseEngineStore, transferMemoFor } from "./licenseEngine";
 import { notify } from "./toast";
 
@@ -33,8 +34,8 @@ export type {
   VerificationReason,
 } from "./licenseEngine";
 
-/** The store of this process. Creating it only makes signals; the engine starts on the first op. */
-const store = createLicenseEngineStore({ call: (op, args) => callEngine(op, args), subscribe: onEngineEvent });
+/** The store of this process. Creating it only makes signals; the pure-Rul license worker starts on the first op. */
+const store = createLicenseEngineStore({ call: (op, args) => callLicenseWorker(op, args), subscribe: onEngineEvent });
 
 // Reactive license state shared between Shell (sidebar + startup gate) and LicenseModal.
 export const licenseModalOpen = store.modalOpen;

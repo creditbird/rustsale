@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-7) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-8) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
@@ -110,6 +110,13 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rustsale-zalo-worker"
     ln -s "$INSTALL_DIR/rustsale-zalo-worker" "$root/usr/bin/rustsale-zalo-worker"
   fi
+  # RS-V4 #380 (Epic #131): pure-Rul license, util, scraper, and media workers (0 GTK4/X11).
+  for wbin in rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker; do
+    if [[ -f "$src/$wbin" ]]; then
+      chmod 0755 "$root$INSTALL_DIR/$wbin"
+      ln -s "$INSTALL_DIR/$wbin" "$root/usr/bin/$wbin"
+    fi
+  done
   install -m 0644 "$HERE/rustsale-v4.desktop" "$root/usr/share/applications/$APP_ID.desktop"
   install -m 0644 "$HERE/rustsale-v4.png" "$root/usr/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   chmod -R u+rwX,go+rX,go-w "$root"
@@ -277,7 +284,11 @@ stage_p3_rul_binaries() {
     "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
     "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
     "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
-    "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker"; do
+    "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
+    "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
+    "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
+    "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
+    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then
