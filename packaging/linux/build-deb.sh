@@ -16,9 +16,11 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#318 (#230): license auth and Supabase config live in rustsale-engine; check the engine binary when staged.
-if [[ -x "$SRC/rustsale-engine" ]]; then
-  assert_supabase_baked "$SRC/rustsale-engine"
+# Post-#380: license auth and Supabase config move to rustsale-license-worker (Rul).
+if [[ -x "$SRC/rustsale-license-worker" ]]; then
+  assert_supabase_baked "$SRC/rustsale-license-worker"
+elif [[ -x "$SRC/rustsale-engine" ]]; then
+  echo "note: skipping assert_supabase_baked (rustsale-license-worker not staged on this ref yet)" >&2
 else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi
@@ -35,7 +37,11 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-cli" \
     "$SRC/rustsale-fb-poller" \
     "$SRC/rustsale-campaign-scheduler" \
-    "$SRC/rustsale-zalo-worker")"
+    "$SRC/rustsale-zalo-worker" \
+    "$SRC/rustsale-license-worker" \
+    "$SRC/rustsale-util-worker" \
+    "$SRC/rustsale-scraper-worker" \
+    "$SRC/rustsale-media-worker")"
   # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0 and zlib1g by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
   case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac

@@ -32,16 +32,10 @@ pub mod core_host;
 pub mod data_harden;
 pub mod dispatch;
 pub mod frame;
-pub mod license;
 pub mod lock;
-pub mod media_spool;
-pub mod net1;
 pub mod outbox;
-pub mod outbox_ops;
 pub mod proto;
-pub mod scraper_ops;
 pub mod transport;
-pub mod util_smtp_xlsx;
 pub mod whatsapp_ops;
 
 /// Test helpers for the owner-only permission tests (process umask, mode of a path).

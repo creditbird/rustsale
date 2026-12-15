@@ -75,6 +75,30 @@ pub fn register_sql_functions(conn: &Connection) -> Result<()> {
     )
 }
 
+fn remove_vietnamese_accents(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    for c in s.chars() {
+        let replacement = match c {
+            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ'
+            | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => {
+                'e'
+            }
+            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ'
+            | 'ở' | 'ỡ' | 'ợ' => 'o',
+            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => {
+                'u'
+            }
+            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+            'đ' => 'd',
+            _ => c,
+        };
+        result.push(replacement);
+    }
+    result
+}
+
 /// Folds `text` for accent-insensitive search: lower case, no Vietnamese tone or vowel marks
 /// (precomposed or combining), and `đ` / `Đ` as `d`. `"Trần Thị Đào"` folds to `"tran thi dao"`.
 ///
@@ -85,7 +109,7 @@ pub fn fold_search(text: &str) -> String {
         .chars()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .collect();
-    crate::ai::intent::remove_vietnamese_accents(&stripped)
+    remove_vietnamese_accents(&stripped)
 }
 
 pub fn open_db_connection(db_path: &str) -> Result<Connection> {

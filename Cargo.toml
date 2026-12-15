@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustsale-core", "crates/rustsale-engine", "rul-core/tests/parity", "rul-core/conversations", "rul-core/harness", "rul-core/abi_bridge"]
+members = ["crates/rustsale-core", "crates/rustsale-engine"]
 # vendor/whatsapp-rust-sqlite-storage is a temporary 3-line dependency patch for RUSTSEC-2026-0459;
 # test it with `cargo test --manifest-path vendor/whatsapp-rust-sqlite-storage/Cargo.toml`.
 # src-tauri (the v2 Tauri shell) is dead code kept read-only as the parity reference until cutover
@@ -18,9 +18,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-# The Rul toolchain (assemble + link + verify + AOT) runs inside the conversations parity tests
-# and the AI rule plugin harness (#134); optimise it even in dev builds so the test suite stays
-# fast and hot-compile timings measured by tests reflect production (< 1 ms AOT).
-[profile.dev.package.rul]
-opt-level = 3

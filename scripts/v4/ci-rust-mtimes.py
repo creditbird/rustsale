@@ -24,11 +24,10 @@ import tempfile
 from pathlib import Path
 
 # Single source of truth for workspace Rust inputs tracked for CI mtime restoration
-# (post-#190/#370: `native/` and `crates/zca-rs` removed; covers `rustsale-core`, `rustsale-engine`, `rul-core/abi_bridge`, `vendor`).
+# (post-#190/#370/#380: `native/`, `crates/zca-rs`, `rul-core/abi_bridge` removed; covers `rustsale-core`, `rustsale-engine`, `vendor`).
 INPUT_DIRS = (
     "crates/rustsale-core",
     "crates/rustsale-engine",
-    "rul-core/abi_bridge",
     "vendor",
 )
 

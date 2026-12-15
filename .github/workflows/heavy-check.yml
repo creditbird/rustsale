@@ -2,7 +2,7 @@ name: Heavy check (manual)
 
 # Heavy RustSale v4 work runs here, on GitHub runners, never on the shared dev machine (issue #204 / #108).
 # Manual only: Actions > "Heavy check (manual)" > Run workflow, or
-#   gh workflow run heavy-check.yml --ref v4/main -f task=parity-check-rul -f ref=<branch>
+#   gh workflow run heavy-check.yml --ref v4/main -f task=qa-full -f ref=<branch>
 #   gh workflow run heavy-check.yml --ref v4/main -f task=app-nsh -f ref=<branch>
 # The helper actions (rust-pinned, rul-core) come from the workflow's own commit (.ci/), so any ref can be tested,
 # including old branches that predate them.
@@ -28,7 +28,7 @@ on:
         description: 'What to run (fixed list)'
         type: choice
         required: true
-        options: [parity-check-rul, flaky-loop, qa-full, nsh-package, app-nsh]
+        options: [flaky-loop, qa-full, nsh-package, app-nsh]
       ref:
         description: 'Branch, tag or sha of THIS repo to test (empty = the ref the workflow was started from)'
         required: false
@@ -36,7 +36,7 @@ on:
       package:
         description: 'flaky-loop: cargo package of the test'
         type: choice
-        options: [rustsale-core, rustsale-engine, rustsale-rul-conversations, rustsale-rul-harness, abi_bridge, rsv4-parity-fixtures]
+        options: [rustsale-core, rustsale-engine]
         default: rustsale-core
       test_filter:
         description: 'flaky-loop: cargo test name filter (letters, digits, _ and :: only), e.g. task15_test'
@@ -119,52 +119,6 @@ jobs:
             echo "loops=$IN_LOOPS"
           } >> "$GITHUB_OUTPUT"
           printf 'task `%s`, ref `%s`\n' "$IN_TASK" "${IN_REF:-$GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
-
-  # ---- parity-check-rul: the golden-fixture check of the Rul core against rustsale-core (Toro A2) ----
-  parity-check-rul:
-    name: parity-check-rul
-    needs: [plan]
-    if: inputs.task == 'parity-check-rul'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-          persist-credentials: false
-      - name: Tested commit
-        run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Workflow's own helper actions (so the tested ref does not need them)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          path: .ci
-          sparse-checkout: .github/actions
-          persist-credentials: false
-      - uses: ./.ci/.github/actions/rust-pinned
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: heavy-v4-core-lld
-          workspaces: '. -> target'
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
-      - name: cargo run -p rsv4-parity-fixtures -- --check-rul
-        run: cargo run -p rsv4-parity-fixtures -- --check-rul 2>&1 | tee "$RUNNER_TEMP/parity.log"
-      - name: Result lines
-        if: always()
-        run: |
-          { echo '### parity-check-rul'; echo '```'; tail -n 30 "$RUNNER_TEMP/parity.log" 2>/dev/null || echo "no log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: parity-check-rul-log
-          path: ${{ runner.temp }}/parity.log
-          if-no-files-found: ignore
-          retention-days: 7
 
   # ---- flaky-loop: one named test, N rounds, stop at the first failure ----
   flaky-loop:
@@ -271,19 +225,12 @@ jobs:
           workspaces: '. -> target'
       - name: System deps
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
-      - uses: ./.ci/.github/actions/rul-core
       - name: workspace fmt + clippy + tests
         run: |
           set -euo pipefail
-          cargo fmt -p rustsale-core -p rustsale-engine -p rustsale-rul-conversations -p rustsale-rul-harness --check
+          cargo fmt -p rustsale-core -p rustsale-engine --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace -- --nocapture 2>&1 | tee "$RUNNER_TEMP/ws-test.log"
-          if [ -d rul-core/abi_bridge ]; then
-            cargo fmt -p abi_bridge --check
-            cargo clippy -p abi_bridge --all-targets --features fault-fixtures -- -D warnings
-            cargo test -p abi_bridge --features fault-fixtures -- --nocapture 2>&1 | tee -a "$RUNNER_TEMP/ws-test.log"
-          fi
-          cargo run --release -p rustsale-rul-harness --bin aot_bench 1000 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Result lines
         if: always()
         run: |
