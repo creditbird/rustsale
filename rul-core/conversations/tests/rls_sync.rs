@@ -1,7 +1,10 @@
-//! The committed `rul-core/src/conversations.rls` must equal the generator output.
+//! The committed `rul-core/src/conversations.rul` must equal the generator output.
 
-use rustsale_rul_conversations::{ops, RLS_PATH};
+use rustsale_rul_conversations::ops;
 use std::path::PathBuf;
+
+const CONVERSATIONS_RUL_PATH: &str = "rul-core/src/conversations.rul";
+const DB_RUL_PATH: &str = "rul-core/src/db.rul";
 
 fn repo_root() -> PathBuf {
     // CARGO_MANIFEST_DIR = <root>/rul-core/conversations
@@ -11,10 +14,10 @@ fn repo_root() -> PathBuf {
 #[test]
 fn committed_rls_matches_generator() -> Result<(), Box<dyn std::error::Error>> {
     let rendered = ops::module()?.render()?;
-    let committed = std::fs::read_to_string(repo_root().join(RLS_PATH))?;
+    let committed = std::fs::read_to_string(repo_root().join(CONVERSATIONS_RUL_PATH))?;
     assert!(
         committed == rendered,
-        "{RLS_PATH} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-conversations`"
+        "{CONVERSATIONS_RUL_PATH} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-conversations -- {CONVERSATIONS_RUL_PATH}`"
     );
     Ok(())
 }
@@ -35,11 +38,10 @@ fn module_is_cap_none_and_links() -> Result<(), Box<dyn std::error::Error>> {
 fn committed_db_rls_matches_generator() -> Result<(), Box<dyn std::error::Error>> {
     use rustsale_rul_conversations::db;
     let rendered = db::module()?.render()?;
-    let committed = std::fs::read_to_string(repo_root().join(db::RLS_PATH))?;
+    let committed = std::fs::read_to_string(repo_root().join(DB_RUL_PATH))?;
     assert!(
         committed == rendered,
-        "{} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-db`",
-        db::RLS_PATH
+        "{DB_RUL_PATH} is stale: run `cargo run -p rustsale-rul-conversations --bin gen-db -- {DB_RUL_PATH}`"
     );
     assert!(
         rendered.contains("cap FFI"),

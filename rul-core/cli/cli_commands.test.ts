@@ -5,10 +5,10 @@ import { join, resolve } from "node:path";
 
 const CLI_DIR = resolve(import.meta.dir);
 const RUL_BIN = process.env.RUL_BIN ?? join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
-const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rls");
-const HELP_RLS = join(CLI_DIR, "cli_help.rls");
-const CMDS_RLS = join(CLI_DIR, "cli_commands.rls");
-const HARNESS_RLS = join(CLI_DIR, "cli_test_harness.rls");
+const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rul");
+const HELP_RLS = join(CLI_DIR, "cli_help.rul");
+const CMDS_RLS = join(CLI_DIR, "cli_commands.rul");
+const HARNESS_RLS = join(CLI_DIR, "cli_test_harness.rul");
 
 let tmpDir = "";
 let binPath = "";
@@ -64,7 +64,7 @@ afterAll(() => {
   if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe("cli_help.rls: tiered zero-token-bloat --help", () => {
+describe("cli_help.rul: tiered zero-token-bloat --help", () => {
   const ALL_15_GROUPS = [
     "serve",
     "status",
@@ -121,7 +121,7 @@ describe("cli_help.rls: tiered zero-token-bloat --help", () => {
   });
 });
 
-describe("cli_commands.rls: cli_commands::run(gid) end-to-end POST /v1/rpc payloads (gid 4..14 + status)", () => {
+describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc payloads (gid 4..14 + status)", () => {
   test("gid 4 (inbox): list (explicit & default), unread", () => {
     expect(runRpc("inbox")).toEqual({
       target: "worker",
@@ -536,7 +536,7 @@ describe("cli_commands.rls: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
   });
 });
 
-describe("cli_commands.rls: JSON escaping, global flags & strict error handling", () => {
+describe("cli_commands.rul: JSON escaping, global flags & strict error handling", () => {
   test("escapes quotes, backslashes, newlines, tabs, CR, BS, FF, control chars and preserves UTF-8", () => {
     const tricky = 'Chào "khách" \\ path\nline2\r\tcol\b\f\x01\x1f end';
     const parsed = runRpc("chat", "send", "--id", "1", "--text", tricky);

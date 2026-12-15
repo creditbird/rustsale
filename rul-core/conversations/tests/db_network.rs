@@ -316,7 +316,7 @@ fn whatsapp_accounts_match_v3() -> Res<()> {
 /// The worker image carries the three ops.
 #[test]
 fn worker_image_contains_network_ops() -> Res<()> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rls");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/rustsale_worker.rul");
     let text = std::fs::read_to_string(p)?;
     for sym in [
         "op_conversationNetwork_groupMembers(",

@@ -3,7 +3,7 @@
 # librustsale_db.{so,dylib,dll} (#133 A1, links stdlib json_tape), the test-only probe library, and
 # the bundled AI rule plugin once, only to check its exports against the committed header.
 #
-#   rul link --shared  <stdlib modules> rul-core/src/rustsale_core.rls -o <out>/rustsale_core.rl
+#   rul link --shared  <stdlib modules> rul-core/src/rustsale_core.rul -o <out>/rustsale_core.rl
 #   rul build --shared <out>/rustsale_core.rl --header <out>/rustsale_core.generated.h -o <out>/librustsale_core.so
 #
 # Output goes OUTSIDE the repo (default: ${XDG_CACHE_HOME:-$HOME/.cache}/rustsale-v4/rul-core, override
@@ -39,14 +39,37 @@ prefix=lib
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
-# stdlib modules the core links (grows with #133/#134: sqlite, slab, ...). json_tape: conversations.rls (#133 B).
+mkdir -p "$out"
+
+# rul v1.3.1+ uses `.rul` for text source; legacy core-rul-version v1.2.0 only treats `.rls` as text.
+rul_ver="$("$rul_bin" --version 2>/dev/null || true)"
+src_ext=rul
+src_dir="$src"
+stage_dir=""
+cleanup_stage() {
+  if [ -n "$stage_dir" ]; then
+    rm -rf "$stage_dir"
+  fi
+}
+trap cleanup_stage EXIT
+if [[ "$rul_ver" == "rul 1.2."* ]]; then
+  src_ext=rls
+  stage_dir="$out/.v12-stage"
+  rm -rf "$stage_dir"
+  mkdir -p "$stage_dir"
+  for f in rustsale_core conversations rustsale_probe db ai_rules; do
+    cp "$src/$f.rul" "$stage_dir/$f.rls"
+  done
+  src_dir="$stage_dir"
+fi
+
+# stdlib modules the core links (grows with #133/#134: sqlite, slab, ...). json_tape: conversations.rul (#133 B).
 stdlib_modules=(json_tape)
 stdlib_files=()
 for m in "${stdlib_modules[@]+"${stdlib_modules[@]}"}"; do
-  stdlib_files+=("$stdlib/$m.rls")
+  stdlib_files+=("$stdlib/$m.$src_ext")
 done
 
-mkdir -p "$out"
 core_rl="$out/rustsale_core.rl"
 core_lib="$out/${prefix}rustsale_core.$ext"
 probe_lib="$out/${prefix}rustsale_probe.$ext"
@@ -54,23 +77,23 @@ db_rl="$out/rustsale_db.rl"
 db_lib="$out/${prefix}rustsale_db.$ext"
 ai_plugin_lib="$out/${prefix}rustsale_ai_rules_check.$ext"
 
-"$rul_bin" check --shared "$src/rustsale_core.rls" >&2
-"$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src/rustsale_core.rls" "$src/conversations.rls" -o "$core_rl" >&2
+"$rul_bin" check --shared "$src_dir/rustsale_core.$src_ext" >&2
+"$rul_bin" link --shared "${stdlib_files[@]+"${stdlib_files[@]}"}" "$src_dir/rustsale_core.$src_ext" "$src_dir/conversations.$src_ext" -o "$core_rl" >&2
 "$rul_bin" build --shared "$core_rl" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_core.generated.h" -o "$core_lib" >&2
-"$rul_bin" build --shared "$src/rustsale_probe.rls" "${target_args[@]+"${target_args[@]}"}" \
+"$rul_bin" build --shared "$src_dir/rustsale_probe.$src_ext" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_probe.generated.h" -o "$probe_lib" >&2
 
 # #133 A1: SQLite-owning library (`cap FFI`, libsqlite3 through the Rul FFI). Its own image, so the
 # host can load one private copy per connection (see abi_bridge `DbPool`).
-"$rul_bin" check --module "$stdlib/json_tape.rls" >&2
-"$rul_bin" link --shared "$stdlib/json_tape.rls" "$src/db.rls" -o "$db_rl" >&2
+"$rul_bin" check --module "$stdlib/json_tape.$src_ext" >&2
+"$rul_bin" link --shared "$stdlib/json_tape.$src_ext" "$src_dir/db.$src_ext" -o "$db_rl" >&2
 "$rul_bin" build --shared "$db_rl" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/rustsale_db.generated.h" -o "$db_lib" >&2
 
 # AI rule plugin (#134): the host hot-compiles it at runtime (abi_bridge::AiRulePlugin); it is built
 # here only so its exports can be checked against the AI RULE PLUGIN section of the header.
-"$rul_bin" build --shared "$src/ai_rules.rls" "${target_args[@]+"${target_args[@]}"}" \
+"$rul_bin" build --shared "$src_dir/ai_rules.$src_ext" "${target_args[@]+"${target_args[@]}"}" \
   --header "$out/ai_rules.generated.h" -o "$ai_plugin_lib" >&2
 rm -f "$ai_plugin_lib"
 

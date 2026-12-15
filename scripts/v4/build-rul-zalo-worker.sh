@@ -29,12 +29,12 @@ esac
 [ -n "$stdlib" ] && [ -d "$stdlib" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
 
 stdlib_mods=(
-  "$stdlib/base64.rls"
-  "$stdlib/json_tape.rls"
-  "$stdlib/tls.rls"
-  "$stdlib/http_client.rls"
-  "$stdlib/ws_frame.rls"
-  "$stdlib/sqlite_stmt.rls"
+  "$stdlib/base64.rul"
+  "$stdlib/json_tape.rul"
+  "$stdlib/tls.rul"
+  "$stdlib/http_client.rul"
+  "$stdlib/ws_frame.rul"
+  "$stdlib/sqlite_stmt.rul"
 )
 for mod in "${stdlib_mods[@]}"; do
   [ -f "$mod" ] || { echo "missing Rul stdlib module: $mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
@@ -49,15 +49,15 @@ mkdir -p "$out"
 
 zalo_dir="$root/rul-core/zalo"
 zalo_mods=(
-  "$zalo_dir/vendor/zca_crypto.rls"
-  "$zalo_dir/vendor/zca_context.rls"
-  "$zalo_dir/vendor/zca_http.rls"
-  "$zalo_dir/vendor/zca_auth.rls"
-  "$zalo_dir/vendor/zca_ws.rls"
-  "$zalo_dir/vendor/zca_apis.rls"
-  "$zalo_dir/zalo_db_vault.rls"
-  "$zalo_dir/zalo_domain_ops.rls"
-  "$zalo_dir/zalo_worker_main.rls"
+  "$zalo_dir/vendor/zca_crypto.rul"
+  "$zalo_dir/vendor/zca_context.rul"
+  "$zalo_dir/vendor/zca_http.rul"
+  "$zalo_dir/vendor/zca_auth.rul"
+  "$zalo_dir/vendor/zca_ws.rul"
+  "$zalo_dir/vendor/zca_apis.rul"
+  "$zalo_dir/zalo_db_vault.rul"
+  "$zalo_dir/zalo_domain_ops.rul"
+  "$zalo_dir/zalo_worker_main.rul"
 )
 
 for m in "${zalo_mods[@]}"; do
@@ -70,9 +70,9 @@ done
   "${stdlib_mods[@]}" \
   "${zalo_mods[@]}" \
   --entry zalo_worker::main \
-  -o "$out/rustsale-zalo-worker.rlb" >&2
+  -o "$out/rustsale-zalo-worker.rl" >&2
 
-"$rul_bin" build -O "$out/rustsale-zalo-worker.rlb" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-zalo-worker.rlb"
+"$rul_bin" build -O "$out/rustsale-zalo-worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rustsale-zalo-worker.rl"
 chmod 0755 "$out/$exe"
 echo "$out/$exe"

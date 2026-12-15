@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RS-V4 #347: builds `rustsale-cli` (pure Rul, 0 Rust). Needs only the `rul` CLI: every module is a committed `.rls`
+# RS-V4 #347: builds `rustsale-cli` (pure Rul, 0 Rust). Needs only the `rul` CLI: every module is a committed `.rul`
 # under rul-core/cli/ (hand-maintained, no generator). Each module is verified with `rul check --module` before linking.
 # Output stays outside the repository.
 #
@@ -25,8 +25,8 @@ target_args=()
 
 mkdir -p "$out"
 mods=(
-  "$cli/cli_http.rls" "$cli/sha256_hex.rls" "$cli/qr_ascii.rls" "$cli/cli_token.rls"
-  "$cli/cli_commands.rls" "$cli/cli_help.rls" "$cli/cli_main.rls"
+  "$cli/cli_http.rul" "$cli/sha256_hex.rul" "$cli/qr_ascii.rul" "$cli/cli_token.rul"
+  "$cli/cli_commands.rul" "$cli/cli_help.rul" "$cli/cli_main.rul"
 )
 for m in "${mods[@]}"; do
   "$rul_bin" check --module "$m" >&2 || { echo "rul check failed: $m" >&2; exit 1; }

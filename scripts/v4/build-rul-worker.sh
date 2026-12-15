@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RS-V4 #157: builds `rustsale-rul-worker`, the stdio executable a pure-TSX NSH app spawns
 # (protocol: docs/v4/WORKER_PROTOCOL.md). Needs only the `rul` CLI: the module is the committed,
-# rul-core/src/rustsale_worker.rls. It began as gen-worker output and is hand-maintained pure Rul since
+# rul-core/src/rustsale_worker.rul. It began as gen-worker output and is hand-maintained pure Rul since
 # RS-V4 #354 (gen-worker is retired). Output stays outside the repository.
 #
 #   scripts/v4/build-rul-worker.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/worker)
@@ -25,7 +25,7 @@ target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
 mkdir -p "$out"
-"$rul_bin" link "$stdlib/json_tape.rls" "$root/rul-core/src/rustsale_worker.rls" -o "$out/worker.rl" >&2
+"$rul_bin" link "$stdlib/json_tape.rul" "$root/rul-core/src/rustsale_worker.rul" -o "$out/worker.rl" >&2
 "$rul_bin" build "$out/worker.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
 rm -f "$out/worker.rl"
 echo "$out/$exe"

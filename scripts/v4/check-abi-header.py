@@ -11,7 +11,7 @@ BOTH directions (Alice M2, PR #137):
 Sections of the committed header (a declaration outside every known guard belongs to `core`):
   core       always declared                         <- librustsale_core
   probe      #ifdef RUSTSALE_ABI_TEST_PROBES        <- librustsale_probe (test-only)
-  ai-plugin  #ifdef RUSTSALE_ABI_AI_RULE_PLUGIN     <- an ai_rules.rls plugin image
+  ai-plugin  #ifdef RUSTSALE_ABI_AI_RULE_PLUGIN     <- an ai_rules.rul plugin image
   db         #ifdef RUSTSALE_ABI_DB_LIB             <- librustsale_db (#133 A1, `cap FFI`, SQLite)
   reserved   #ifdef RUSTSALE_ABI_PHASE1_RESERVED    <- nobody (yet)
 

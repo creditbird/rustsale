@@ -20,9 +20,9 @@ use rustsale_rul_harness::plugin::{
 use rustsale_rul_harness::tables::MAX_FORBIDDEN_WORDS;
 use rustsale_rul_harness::AI_RULES_RLS;
 
-const FAULTY: &str = include_str!("../fixtures/faulty_ai_rule.rls");
-const DIVERGE: &str = include_str!("../fixtures/faulty_diverge_recursion.rls");
-const UNBOUNDED: &str = include_str!("../fixtures/unbounded_loop.rls");
+const FAULTY: &str = include_str!("../fixtures/faulty_ai_rule.rul");
+const DIVERGE: &str = include_str!("../fixtures/faulty_diverge_recursion.rul");
+const UNBOUNDED: &str = include_str!("../fixtures/unbounded_loop.rul");
 
 #[test]
 fn non_cap_none_plugins_are_refused() {
