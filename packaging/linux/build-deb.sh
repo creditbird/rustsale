@@ -47,7 +47,7 @@ else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libwebkitgtk-6.0-4, libsqlite3-0, zlib1g"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 

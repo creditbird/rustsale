@@ -35,6 +35,12 @@ function fdCount(pid: number): number {
   return fs.readdirSync(`/proc/${pid}/fd`).length;
 }
 
+async function pingWorker(worker: ReturnType<typeof spawnWaWorker>, tag: string): Promise<void> {
+  const id = `ping-${tag}`;
+  worker.send({ id, op: "ping" });
+  await worker.waitFor((m) => m.id === id && m.ok === "pong", 8000);
+}
+
 function makeCert(dir: string, name: string): { cert: string; key: string } {
   const cert = path.join(dir, `${name}.crt`);
   const key = path.join(dir, `${name}.key`);
@@ -201,6 +207,7 @@ async function runCase(o: CaseOpts) {
       "conversation created",
     );
 
+    await pingWorker(worker, `base-${o.name}`);
     const baselineFds = fdCount(pid);
     const spool = path.join(dataDir, "attachments-spool");
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 });
@@ -269,6 +276,8 @@ async function runCase(o: CaseOpts) {
       expect(edge.cdnUploads.length).toBe(0);
       expect(spyHits).toBe(0); // the SSRF spy (plain HTTP on loopback) was never contacted
     }
+    await pingWorker(worker, `settle-${o.name}`);
+    await pollUntil(() => fdCount(pid) <= baselineFds, 3000, 50, "worker fd count back to baseline");
     // 0 leaked FD (socket / TLS ctx / session slots are released on success and on every error branch)
     expect(fdCount(pid)).toBe(baselineFds);
     db.close();
