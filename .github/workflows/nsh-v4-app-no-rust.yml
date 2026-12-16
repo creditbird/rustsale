@@ -1,10 +1,9 @@
 name: NSH v4 app gates (no Rust)
 run-name: "NSH v4 app gates (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #189 (P2-5) + #190 + #381 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
-# Default gate of PRs into master / v4/main (and pushes to master / v4/main) that never compiles Rust:
-# no cargo, no rustc, no native/, no rustsale-core. Rust crates (rustsale-core, rustsale-engine,
-# rul-core) stay gated by nsh-v4-core.yml.
+# RS-V4 #189 (P2-5) + #190 + #381 + #385 CI cutover. Docs: docs/v4/ci-app-no-rust.md, docs/v4/ci-gates.md
+# Default gate of PRs into master / v4/main (and pushes to master / v4/main) — 100% Rust-free:
+# no cargo, no rustc, no native/, 0 tracked *.rs / Cargo files repo-wide.
 #
 # Jobs:
 #   worker       Always runs. Installs the pinned rul, builds rustsale-rul-worker for the 4 platforms
@@ -89,7 +88,7 @@ jobs:
           grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
-      - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media; linux x86_64, 0 GUI libs)
+      - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media, wa; linux x86_64, 0 GUI libs)
         if: steps.has.outputs.worker == 'true'
         run: |
           set -euo pipefail
@@ -105,6 +104,32 @@ jobs:
               case "$reply" in *pong*) ;; *) echo "unexpected ${kind}-worker ping reply: $reply" >&2; exit 1 ;; esac
             fi
           done
+          if [ -x scripts/v4/build-rul-wa-worker.sh ]; then
+            bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+            test -x "$bin"
+            if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
+            if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+            d="$(mktemp -d)"
+            trap 'rm -rf "$d"' EXIT
+            reply="$(printf '{"id":"sup-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+            case "$reply" in *pong*) ;; *) echo "unexpected wa-worker ping reply: $reply" >&2; exit 1 ;; esac
+            coproc WA { "$bin" --data-dir "$d"; }
+            printf '{"id":"info-1","op":"engine.info"}\n' >&"${WA[1]}"
+            info_reply=""
+            n=0
+            while IFS= read -r -t 10 line <&"${WA[0]}"; do
+              n=$((n + 1))
+              case "$line" in
+                *\"id\":*) info_reply="$line"; break ;;
+                *\"event\":*) [ "$n" -lt 32 ] || break; continue ;;
+                *) info_reply="$line"; break ;;
+              esac
+            done
+            echo "wa-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+            wa_in="${WA[1]}"; exec {wa_in}>&-
+            wait "$WA_PID"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.has.outputs.worker == 'true'
         with:
@@ -308,14 +333,15 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.status_sha || inputs.ref }}
-      - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
+      - name: Enforce 0 tracked .rs / Cargo.toml / Cargo.lock files repo-wide (and zero new Rust vs base)
         env:
           BASE_REF: ${{ github.base_ref || 'master' }}
           EVENT_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "push" ]; then
-            echo "push event: guard only checks pull requests"; exit 0
+            scripts/v4/check-zero-new-rust.sh HEAD
+            exit 0
           fi
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then

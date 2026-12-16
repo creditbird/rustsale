@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Builds the compiled cloak-runtime sidecar (CloakBrowser, pinned in package.json) and puts it at <dest-dir>/cloak-runtime.
 # Usage: build-sidecar.sh <dest-dir>      (dest-dir is the nsh app directory, next to the runner)
-# The runner finds it there: default_sidecar_path() in crates/rustsale-core/src/scrapers/browser.rs tries
-# <dir of the runner>/cloak-runtime first (issue #111). Gates, in order, all from scripts/build-cloak-runtime.ts:
+# The scraper worker finds it at <dir of the runner>/cloak-runtime (issue #111). Gates, in order, all from scripts/build-cloak-runtime.ts:
 # scripts/assert-portable-sidecar.ts (no leaked build paths), then scripts/smoke-test-compiled-sidecar.ts (clean room,
-# skipped on CI runners; RUN_CLEAN_ROOM_SMOKE=1 forces it). Needs bun and a Rust toolchain (host triple detection).
+# skipped on CI runners; RUN_CLEAN_ROOM_SMOKE=1 forces it). Needs bun (and host triple detection).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 DEST="${1:?usage: build-sidecar.sh <dest-dir>}"

@@ -15,12 +15,12 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 | `/opt/rustsale-v4/rustsale-scraper-worker` | Google Maps & catalog scraper worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-scraper-worker` |
 | `/opt/rustsale-v4/rustsale-media-worker` | Media spool/QR/outbox worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-media-worker` |
 | `/opt/rustsale-v4/rustsale-rul-worker` | SQLite/CRM worker thuần Rul (`libsqlite3.so.0`) | `/usr/bin/rustsale-rul-worker` |
-| `/opt/rustsale-v4/rustsale-engine` | WhatsApp-only engine sidecar (5 ops + `WhatsAppSupervisor` nền) | *(gọi theo đường dẫn tuyệt đối)* |
+| `/opt/rustsale-v4/rustsale-wa-worker` | WhatsApp worker thuần Rul (`wa-rl`, 5 ops + giám sát phiên nền, 0 Rust) | `/usr/bin/rustsale-wa-worker` |
 | `/opt/rustsale-v4/cloak-runtime` | Trình điều khiển Google Maps headless dùng `/usr/bin/chromium` | *(gọi theo đường dẫn tuyệt đối)* |
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, gói `chromium` Debian thuần không cần Snap). Vì vậy `rustsale-engine` đưa vào build context phải được biên dịch trên Debian 13 (hoặc tách từ gói `rustsale-v4_0.1.0-11_amd64.deb` build cho `debian:13`). Các binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`) và `cloak-runtime` tương thích trực tiếp với Debian 13.
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, gói `chromium` Debian thuần không cần Snap). Cả 12 binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`, `rustsale-wa-worker`) và `cloak-runtime` (có thể tách từ gói `rustsale-v4_0.1.0-12_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
 
 ```bash
 # Ví dụ gom 13 binary vào một thư mục tạm ngoài repo:
@@ -29,12 +29,12 @@ STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 #   rustsale-daemon, rustsale-mcp, rustsale-cli, rustsale-fb-poller,
 #   rustsale-campaign-scheduler, rustsale-zalo-worker, rustsale-license-worker,
 #   rustsale-util-worker, rustsale-scraper-worker, rustsale-media-worker,
-#   rustsale-rul-worker, rustsale-engine, cloak-runtime
+#   rustsale-rul-worker, rustsale-wa-worker, cloak-runtime
 
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-11 \
+  -t localhost/rustsale-headless:0.1.0-12 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -59,7 +59,7 @@ podman run -d --name rustsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rustsale-headless:0.1.0-11
+  localhost/rustsale-headless:0.1.0-12
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -69,7 +69,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-11 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-12 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 
