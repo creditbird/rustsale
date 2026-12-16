@@ -134,7 +134,7 @@ func rand_pkbase() {
 func sup_upload_prekeys() {
   let base = rand_pkbase();
   if (sess_open() < 0) { return -1; }
-  let keys = L_WC;                  // PK_BATCH x 64 B: priv(32) | pub(32)
+  let keys = L_WC + 8192;           // PK_BATCH x 64 B: priv(32) | pub(32); +8 KiB keeps lg_finish's key/phone/lid/fname strings in L_WC+0.. intact
   let i = 0;
   while (i < PK_BATCH) {
     let k = keys + i * 64;
@@ -203,6 +203,22 @@ func sup_backoff(now) {
   return 0;
 }
 
+// A prekey upload could not be sent: the peer may already have closed the socket after a <stream:error code="401"/>.
+// Drain the unread frames first so the 401 is never dropped. Returns 1 when a 401 was read (caller runs sup_logged_out), else 0.
+func sup_upl_failed() {
+  let k = 0;
+  while (k < 8) {
+    let n = wa_ws::ws_poll_step(5, L_WA, 65536);
+    if (n <= 0) { return 0; }
+    if (wa_ws::ws_last_event() == 2) {
+      if (wa_ws::ws_last_stream_error() == 401) { return 1; }
+      return 0;
+    }
+    k += 1;
+  }
+  return 0;
+}
+
 // Brings the supervisor online for the loaded account (keys must be loaded). 1 online / 0 backoff.
 func sup_go_online(now) {
   wa_ws::ws_disconnect();
@@ -211,7 +227,10 @@ func sup_go_online(now) {
   st64le(SUP_PH, 1);
   st64le(SUP_BO, 0);
   if (ld64le(SUP_UPL) == 0) {
-    if (sup_upload_prekeys() < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
+    if (sup_upload_prekeys() < 0) {
+      if (sup_upl_failed() == 1) { sup_logged_out(); return 0; }
+      wa_ws::ws_disconnect(); sup_backoff(now); return 0;
+    }
     st64le(SUP_UPL, 1);
   }
   return 1;

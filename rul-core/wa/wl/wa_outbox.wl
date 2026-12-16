@@ -92,12 +92,15 @@ data O_ORIGIN hex "0d0a4f726967696e3a2068747470733a2f2f7765622e77686174736170702
 data O_HDR3 hex "0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a";
 data O_Q_AUTH hex "3f617574683d";
 data O_Q_TOK hex "26746f6b656e3d";
+data O_SPOOL str "/attachments-spool";
 data O_MMS hex "504f5354202f6d6d732f";
 
 // libc (plain-HTTP IPv4 media upload + attachment file read)
 ffi oc_open "libc.so.6" "open" (nul, i, i) -> i32;
 ffi oc_read "libc.so.6" "read" (i, mut, i) -> i64;
 ffi oc_close "libc.so.6" "close" (i) -> i32;
+ffi oc_rpath "libc.so.6" "realpath" (nul, mut) -> i64;
+ffi oc_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi oc_sock "libc.so.6" "socket" (i, i, i) -> i32;
 ffi oc_conn "libc.so.6" "connect" (i, ro, i) -> i32;
 ffi oc_send "libc.so.6" "send" (i, ro, i, i) -> i64;
@@ -128,8 +131,12 @@ const OB_UPORTS = 0x007B0A00;  // 8 B port string (NUL terminated)
 const OB_UHINT  = 0x007B0A10;  // 48 B addrinfo hints
 const OB_UADDR  = 0x007B0B00;  // 128 B sockaddr of the candidate being dialed
 const OB_UCA    = 0x007B0C00;  // 256 B CA file path
+const OB_USSRF  = 0x007B00F8;  // 1 = destination host comes from the (untrusted) media_conn stanza: internal IPs are refused
 const OB_HEAD   = 0x007B0100;  // http request head (<= 1792 B)
 const OB_JO     = 0x007B0800;  // js_next out (40 B)
+const OB_RPT    = 0x007B2000;  // 4 KiB realpath of the attachment
+const OB_RPS    = 0x007B3000;  // 4 KiB realpath of <dataDir>/attachments-spool
+const OB_STAT   = 0x007B4000;  // 160 B struct stat copy
 const OB_CAP_B  = 0x007C0000;  // caption (<= 0x4000)
 const OB_FN_B   = 0x007C4000;  // file name (<= 255)
 const OB_MIME_B = 0x007C4400;  // mime (<= 200)
@@ -347,14 +354,70 @@ func ob_path() {
   return l;
 }
 
-// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path.
+// realpath(mem[src..src+n)) -> mem[dst..). Resolved length, or -1. (glibc realpath writes <= 4096 B into aux.)
+func ob_realpath(src, n, dst) {
+  if (n <= 0 || n > 3900) { return 0 - 1; }
+  mem[src + n] = 0;
+  zaux(0, 4096);
+  let rp = oc_rpath(@mem(src, n + 1), @aux(0, 4096));
+  if (rp == 0) { zaux(0, 4096); return 0 - 1; }
+  let k = 0;
+  while (k < 4095 && aux[k] != 0) { k += 1; }
+  if (k <= 0 || k >= 4095) { zaux(0, 4096); return 0 - 1; }
+  aux2mem(dst, 0, k);
+  mem[dst + k] = 0;
+  zaux(0, 4096);
+  return k;
+}
+
+// Containment check of the attachment path in L_TMP1 (length l): absolute, no NUL / ".." segment, and its realpath must be
+// strictly inside realpath(<dataDir>/attachments-spool) (so symlinks cannot escape). Resolved path -> OB_RPT; returns its length or -1.
+func ob_spool_check(l) {
+  if (l <= 1 || l > 3900 || mem[L_TMP1] != 47) { return 0 - 1; }
+  let i = 0;
+  while (i < l) {
+    if (mem[L_TMP1 + i] == 0) { return 0 - 1; }
+    if (mem[L_TMP1 + i] == 46 && mem[L_TMP1 + i + 1] == 46 && (i == 0 || mem[L_TMP1 + i - 1] == 47) && (i + 2 >= l || mem[L_TMP1 + i + 2] == 47)) { return 0 - 1; }
+    i += 1;
+  }
+  let dd = ld64le(ST_DD_LEN);
+  if (dd <= 0 || dd + O_SPOOL.len > 3800) { return 0 - 1; }
+  cpy(OB_RPT, L_DATA_DIR, dd);
+  let q = ap_cd(OB_RPT + dd, O_SPOOL.off, O_SPOOL.len);
+  let sl = ob_realpath(OB_RPT, q - OB_RPT, OB_RPS);
+  if (sl <= 1) { return 0 - 1; }
+  let tl = ob_realpath(L_TMP1, l, OB_RPT);
+  if (tl <= sl + 1) { return 0 - 1; }
+  if (mem[OB_RPT + sl] != 47) { return 0 - 1; }
+  let j = 0;
+  while (j < sl) {
+    if (mem[OB_RPT + j] != mem[OB_RPS + j]) { return 0 - 1; }
+    j += 1;
+  }
+  return tl;
+}
+
+// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path / rejected path.
+// Only regular files that resolve inside <dataDir>/attachments-spool are read (O_NOFOLLOW + fstat S_ISREG).
 func ob_readfile() {
   if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
   let l = ob_path();
   if (l == 0 - 2) { return 0 - 4; }
   if (l < 0) { return 0 - 5; }
-  let fd = ob_i32(oc_open(@mem(L_TMP1, l + 1), 0x80000, 0));
+  let tl = ob_spool_check(l);
+  if (tl < 0) { return 0 - 5; }
+  // O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK (a FIFO cannot block the open)
+  let fd = ob_i32(oc_open(@mem(OB_RPT, tl + 1), 0xA0800, 0));
   if (fd < 0) { return 0 - 1; }
+  zaux(0, 160);
+  if (ob_i32(oc_fstat(fd, @aux(0, 160))) != 0) { oc_close(fd); return 0 - 1; }
+  aux2mem(OB_STAT, 0, 160);
+  zaux(0, 160);
+  let mode = ld32le(OB_STAT + 24);
+  if ((mode & 0xF000) != 0x8000) { oc_close(fd); return 0 - 5; }
+  let sz = ld64le(OB_STAT + 48);
+  if (sz > MB_CAP) { oc_close(fd); return 0 - 2; }
+  if (sz <= 0) { oc_close(fd); return 0 - 3; }
   let tot = 0;
   while (1) {
     let want = MB_CAP + 1 - tot;
@@ -405,7 +468,8 @@ func ob_encrypt(kind, plen) {
 func ob_cdn_target() {
   let n = env_get(O_ENV_CDN.off, O_ENV_CDN.len, OB_CDNB, 120);
   let src = OB_CDNB;
-  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); }
+  st64le(OB_USSRF, 0);
+  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); st64le(OB_USSRF, 1); }
   let sch = 2;
   if (n > 7 && eq_mem_cd(src, 7, O_HTTP_P.off, O_HTTP_P.len)) { src += 7; n -= 7; sch = 0; }
   else if (n > 8 && eq_mem_cd(src, 8, O_HTTPS_P.off, O_HTTPS_P.len)) { src += 8; n -= 8; sch = 1; }
@@ -563,6 +627,33 @@ func ob_dial(fam, alen, dl) {
   return fd;
 }
 
+// SSRF guard: 1 when the candidate address in OB_UADDR (family fam) is loopback / private / link-local / unspecified / CGNAT / multicast.
+func ob_ip_internal(fam) {
+  let a = 0 - 1; let b = 0;
+  if (fam == 2) { a = mem[OB_UADDR + 4]; b = mem[OB_UADDR + 5]; }
+  else if (fam == 10) {
+    let z = 1; let k = 0;
+    while (k < 10) { if (mem[OB_UADDR + 8 + k] != 0) { z = 0; } k += 1; }
+    if (z == 1 && mem[OB_UADDR + 18] == 255 && mem[OB_UADDR + 19] == 255) { a = mem[OB_UADDR + 20]; b = mem[OB_UADDR + 21]; }
+    else {
+      let h = mem[OB_UADDR + 8]; let h1 = mem[OB_UADDR + 9];
+      if (h == 255) { return 1; }
+      if (h == 254 && (h1 & 192) >= 128) { return 1; }
+      if ((h & 254) == 252) { return 1; }
+      let allz = 1; k = 0;
+      while (k < 15) { if (mem[OB_UADDR + 8 + k] != 0) { allz = 0; } k += 1; }
+      if (allz == 1 && mem[OB_UADDR + 23] <= 1) { return 1; }
+      return 0;
+    }
+  } else { return 1; }
+  if (a == 0 || a == 10 || a == 127 || a >= 224) { return 1; }
+  if (a == 169 && b == 254) { return 1; }
+  if (a == 172 && b >= 16 && b <= 31) { return 1; }
+  if (a == 192 && b == 168) { return 1; }
+  if (a == 100 && b >= 64 && b <= 127) { return 1; }
+  return 0;
+}
+
 // resolves OB_UHOST:OB_UPORT (getaddrinfo, numeric or DNS) and connects to the first reachable candidate. fd or -1.
 func ob_net_open(dl) {
   let hl = ld64le(OB_UHL);
@@ -592,7 +683,7 @@ func ob_net_open(dl) {
       c_memcpy(@aux(0, alen), ap, alen);
       aux2mem(OB_UADDR, 0, alen);
       zaux(0, 128);
-      fd = ob_dial(fam, alen, dl);
+      if (ld64le(OB_USSRF) == 0 || ob_ip_internal(fam) == 0) { fd = ob_dial(fam, alen, dl); }
     }
     cur = nx;
     tries += 1;
@@ -771,6 +862,16 @@ func ob_ap_host(p) {
 // Uploads MB_ENC+16 (enc||mac). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN endpoint, -3 bad response.
 func ob_upload(kind) {
   if (ob_cdn_target() < 0) { return 0 - 2; }
+  // auth comes from the server's media_conn stanza: only URL-safe token bytes may reach the request line
+  let ml = ld64le(OB_MCAL);
+  if (ml <= 0 || ml > 255) { return 0 - 2; }
+  let ai = 0;
+  while (ai < ml) {
+    let c = mem[OB_MCAUTH + ai];
+    let aok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
+    if (!aok) { return 0 - 2; }
+    ai += 1;
+  }
   let tn = ob_tokb64();
   let p = ap_cd(OB_HEAD, O_MMS.off, O_MMS.len);
   if (kind == 1) { p = ap_cd(p, O_T_IMG.off, O_T_IMG.len); }

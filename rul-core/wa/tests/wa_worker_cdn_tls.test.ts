@@ -133,6 +133,12 @@ interface CaseOpts {
   /** number of outbound image jobs seeded one after another */
   jobs?: number;
   expectUploads: boolean;
+  /** failing cases: substring expected in message_outbox_jobs.last_error (default "media upload failed") */
+  expectErr?: string;
+  /** attachment local_path of job k (the default writes a JPEG into attachments-spool and returns its path) */
+  attach?: (c: { spool: string; dataDir: string; k: number }) => string;
+  /** answer the <media_conn> iq with this (untrusted) host/auth instead of the mock's own CDN; a plain-HTTP spy counts hits */
+  mediaConn?: (c: { spyPort: number; cdnPort: number }) => { host: string; auth: string };
 }
 
 async function runCase(o: CaseOpts) {
@@ -140,7 +146,7 @@ async function runCase(o: CaseOpts) {
   const dbPath = initLegacyDb(dataDir);
   const edge = await MockWaEdgeServer.start({
     autoRespondPing: true,
-    autoRespondMediaConn: true,
+    autoRespondMediaConn: !o.mediaConn,
     autoRespondPreKey: true,
     autoAckOutbound: true,
     autoDeliveryReceiptOutbound: true,
@@ -155,8 +161,20 @@ async function runCase(o: CaseOpts) {
   });
   const worker = spawnWaWorker(waWorkerBin!, dataDir, env);
   const pid = worker.proc.pid;
+  let spyHits = 0;
+  const spy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { spyHits++; return new Response("spy"); } });
+  let stopResponder = false;
   try {
     const { conn1, accountId } = await pair(worker, edge, `att-${o.name}`);
+    if (o.mediaConn) {
+      const mc = o.mediaConn({ spyPort: spy.port!, cdnPort: cdn.server.port! });
+      void (async () => {
+        while (!stopResponder) {
+          const n = await conn1.nextNode(1500).catch(() => null);
+          if (n && n.tag === "iq" && n.attrs.xmlns === "w:m") conn1.sendMediaConnResult(n.attrs.id ?? "mc", mc.host, mc.auth);
+        }
+      })();
+    }
     const peerJid = "84909991122@s.whatsapp.net";
     const peerKeys = edge.getOrCreatePeerKeys(peerJid);
     const peerSess = MockSignalSession.initAlice(peerKeys, edge.latestClientPreKeyBundle()!);
@@ -189,8 +207,9 @@ async function runCase(o: CaseOpts) {
     const jobs = o.jobs ?? 1;
     const msgIds: number[] = [];
     for (let k = 0; k < jobs; k++) {
-      const file = path.join(spool, `cdn-${k}.jpg`);
-      fs.writeFileSync(file, SAMPLE_JPEG_BYTES, { mode: 0o600 });
+      let file = path.join(spool, `cdn-${k}.jpg`);
+      if (o.attach) file = o.attach({ spool, dataDir, k });
+      else fs.writeFileSync(file, SAMPLE_JPEG_BYTES, { mode: 0o600 });
       const now = new Date().toISOString();
       const mid = Number(
         db
@@ -239,7 +258,7 @@ async function runCase(o: CaseOpts) {
     } else {
       await pollUntil(
         () =>
-          (db.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE last_error LIKE '%media upload failed%'").get() as { c: number }).c >= 1,
+          (db.query("SELECT COUNT(*) c FROM message_outbox_jobs WHERE last_error LIKE ?").get(`%${o.expectErr ?? "media upload failed"}%`) as { c: number }).c >= 1,
         12000,
         100,
         "upload failure recorded",
@@ -248,14 +267,17 @@ async function runCase(o: CaseOpts) {
       expect(j.status).not.toBe("completed");
       expect(cdn.uploads.length).toBe(0); // fail-closed: no HTTP request ever reached the server
       expect(edge.cdnUploads.length).toBe(0);
+      expect(spyHits).toBe(0); // the SSRF spy (plain HTTP on loopback) was never contacted
     }
     // 0 leaked FD (socket / TLS ctx / session slots are released on success and on every error branch)
     expect(fdCount(pid)).toBe(baselineFds);
     db.close();
     return { uploads: cdn.uploads };
   } finally {
+    stopResponder = true;
     await worker.close().catch(() => {});
     cdn.server.stop(true);
+    spy.stop(true);
     await edge.close();
   }
 }
@@ -331,5 +353,144 @@ describe("outbound Media CDN over HTTPS (tls.rul) + DNS hostname", () => {
       env: () => ({ RUSTSALE_WA_WS_INSECURE_LOOPBACK: "1" }),
       expectUploads: true,
     });
+  }, T);
+
+  // ---------------- P1-2: attachment path containment (arbitrary file read / exfil) ----------------
+  const PATH_ERR = "attachment path missing";
+  const seedOutside = (dataDir: string) => {
+    const out = path.join(dataDir, "outside.jpg");
+    fs.writeFileSync(out, SAMPLE_JPEG_BYTES, { mode: 0o600 });
+    return out;
+  };
+
+  test("P1-2: absolute path outside attachments-spool (/etc/passwd) is rejected: nothing read, nothing uploaded", async () => {
+    if (skip()) return;
+    await runCase({ name: "p12-passwd", cdnHost: "localhost", serverCert: "edge", expectUploads: false, expectErr: PATH_ERR, attach: () => "/etc/passwd" });
+  }, T);
+
+  test("P1-2: <spool>/../rustsale.db (dot-dot escape to the CRM database) is rejected", async () => {
+    if (skip()) return;
+    await runCase({
+      name: "p12-dotdot",
+      cdnHost: "localhost",
+      serverCert: "edge",
+      expectUploads: false,
+      expectErr: PATH_ERR,
+      attach: ({ spool }) => `${spool}/../rustsale.db`,
+    });
+  }, T);
+
+  test("P1-2: a symlink inside attachments-spool pointing outside the data dir / to a sibling file is rejected (O_NOFOLLOW + realpath)", async () => {
+    if (skip()) return;
+    await runCase({
+      name: "p12-symlink",
+      cdnHost: "localhost",
+      serverCert: "edge",
+      expectUploads: false,
+      expectErr: PATH_ERR,
+      attach: ({ spool, dataDir }) => {
+        const target = seedOutside(dataDir); // a perfectly valid JPEG: it WOULD be uploaded if the link were followed
+        const link = path.join(spool, "link.jpg");
+        fs.symlinkSync(target, link);
+        return link;
+      },
+    });
+  }, T);
+
+  test("P1-2: relative path, directory and FIFO inside the spool are rejected (not regular files)", async () => {
+    if (skip()) return;
+    await runCase({ name: "p12-relative", cdnHost: "localhost", serverCert: "edge", expectUploads: false, expectErr: PATH_ERR, attach: () => "attachments-spool/cdn-0.jpg" });
+    await runCase({
+      name: "p12-dir",
+      cdnHost: "localhost",
+      serverCert: "edge",
+      expectUploads: false,
+      expectErr: PATH_ERR,
+      attach: ({ spool }) => {
+        const d = path.join(spool, "subdir");
+        fs.mkdirSync(d, { recursive: true });
+        return d;
+      },
+    });
+    await runCase({
+      name: "p12-fifo",
+      cdnHost: "localhost",
+      serverCert: "edge",
+      expectUploads: false,
+      expectErr: PATH_ERR,
+      attach: ({ spool }) => {
+        const f = path.join(spool, "pipe.jpg");
+        const r = spawnSync("mkfifo", [f]);
+        if (r.status !== 0) throw new Error("mkfifo failed");
+        return f;
+      },
+    });
+  }, 3 * T);
+
+  // ---------------- P2-1: media_conn auth token + SSRF guard ----------------
+  test("P2-1: media_conn auth with '&', '#', space or CR/LF is refused: no HTTP request is built", async () => {
+    if (skip()) return;
+    for (const [i, auth] of ["abc&evil=1", "a b", "tok#frag", "tok?x=1"].entries()) {
+      await runCase({
+        name: `p21-auth-${i}`,
+        cdnHost: "localhost",
+        serverCert: "edge",
+        expectUploads: false,
+        expectErr: "CDN endpoint unsupported",
+        mediaConn: ({ cdnPort }) => ({ host: `localhost:${cdnPort}`, auth }),
+      });
+    }
+  }, 4 * T);
+
+  test("P2-1: SSRF - untrusted media_conn host resolving to loopback is never dialed when RUSTSALE_WA_CDN_BASE_URL is unset", async () => {
+    if (skip()) return;
+    for (const [i, h] of ["127.0.0.1", "localhost"].entries()) {
+      await runCase({
+        name: `p21-ssrf-${i}`,
+        cdnHost: "localhost",
+        serverCert: "edge",
+        expectUploads: false,
+        env: () => ({ RUSTSALE_WA_CDN_BASE_URL: "" }),
+        mediaConn: ({ spyPort }) => ({ host: `${h}:${spyPort}`, auth: "ok-token_1.2~3+4/5=6-7" }),
+      });
+    }
+  }, 2 * T);
+
+  // ---------------- P2-2: NDJSON request id validated byte by byte ----------------
+  test("P2-2: malformed request id (123abc, raw control byte, bad escape, 01, 1.5, -, ...) -> error with id:null, never echoed; NDJSON framing stays intact", async () => {
+    if (skip()) return;
+    const dataDir = path.join(suiteTmpDir, "p22-id");
+    initLegacyDb(dataDir);
+    const worker = spawnWaWorker(waWorkerBin!, dataDir, {});
+    try {
+      // raw JSON tokens placed after "id":
+      const bad = [
+        "123abc",
+        '"a\u0001b"', // raw control byte inside the string
+        '"a\\qb"', // invalid escape
+        "01",
+        "1.5",
+        "-",
+        '"abc\\u12G4"', // bad \\u escape
+        "nul",
+        "-0x1",
+        '"a\\u12"', // truncated \\u escape
+      ];
+      for (const id of bad) worker.sendRaw(`{"id":${id},"op":"ping"}\n`);
+      worker.sendRaw('{"id":"ok-\\u00e9-1","op":"ping"}\n');
+      worker.sendRaw('{"id":-7,"op":"ping"}\n');
+      worker.sendRaw('{"id":null,"op":"ping"}\n');
+      await worker.waitFor((m) => m.id === null && m.ok === "pong", 8000); // last request: all earlier replies are in allLines()
+      const goodIds = worker.allLines().filter((m) => m && m.ok === "pong").map((m) => m.id);
+      expect(goodIds).toEqual(["ok-é-1", -7, null]); // valid ids are echoed verbatim, in order
+      const errs = worker.allLines().filter((m) => m && m.err && m.id === null);
+      expect(errs.length).toBe(bad.length);
+      for (const e of errs) expect([-100, -107]).toContain(e.err.code);
+      expect(errs.filter((e) => e.err.code === -107).length).toBeGreaterThanOrEqual(6);
+      // every stdout line is one well-formed JSON document: an echoed raw id could never break the framing
+      for (const l of worker.rawStdout().split("\n").filter((x) => x.length)) JSON.parse(l);
+    } finally {
+      await worker.close().catch(() => {});
+    }
   }, T);
 });

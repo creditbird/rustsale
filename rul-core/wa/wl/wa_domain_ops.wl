@@ -648,7 +648,10 @@ func lg_finish() {
     wa_db_bridge::unlink_family(fin, finl);
     return lg_fail(T_FINAL.off, T_FINAL.len, acc, 1);
   }
-  // whatsapp-login-success {attemptId,accountId,accountKey,phoneNumber,lid?}
+  // rustsale.db is released at once: the supervisor / logged_out path reopens it on demand (no SQLITE_BUSY for readers)
+  wa_db_bridge::db_close();
+  // whatsapp-login-success {attemptId,accountId,accountKey,phoneNumber,lid?} is BUILT now (L_WC/LG_ATT still intact) and EMITTED
+  // only after the prekeys are out; nothing between touches L_RPL.
   let p = ev_head(E_OK_HEAD.off, E_OK_HEAD.len);
   p = ap_cd(p, E_OK_ACC.off, E_OK_ACC.len);
   p = ap_i(p, acc);
@@ -661,7 +664,7 @@ func lg_finish() {
     p = ap_jstr(p, lidb, lidl);
   }
   p = ap_cd(p, R_ERR_END.off, R_ERR_END.len);
-  wa_db_bridge::emit_line(L_RPL, p - L_RPL);
+  let evl = p - L_RPL;
   // hand the live login-mode connection and the device keys over to the supervisor (no disconnect, keys stay in K_*)
   wa_pair::pair_cancel();
   wa_pair::pair_zero_secrets();
@@ -677,8 +680,13 @@ func lg_finish() {
   st64le(SUP_UPL, 0);
   st64le(SUP_WANT, 0);
   st64le(SUP_PH, 1);
+  // prekeys go out BEFORE login-success so a <stream:error 401/> that follows the login is still readable if the send fails
   let ur = sup_upload_prekeys();
-  if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); } else { st64le(SUP_UPL, 1); }
+  let gone = 0;
+  if (ur < 0) { gone = sup_upl_failed(); } else { st64le(SUP_UPL, 1); }
+  wa_db_bridge::emit_line(L_RPL, evl);
+  if (gone == 1) { sup_logged_out(); }
+  else if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); }
   return 0;
 }
 
@@ -832,6 +840,49 @@ func op_disconnect(io_, il, acct) {
   return wa_db_bridge::emit_line(L_RPL, n);
 }
 
+// Full-byte check of the request "id" token before it is echoed into the NDJSON reply: exactly `null`, a JSON integer
+// (-?(0|[1-9][0-9]*)) or a JSON string without control bytes and with valid escapes. Anything else -> 0 (never echoed).
+func id_valid(o, l) {
+  if (l > 128) { return 0; }
+  let c = mem[o];
+  if (eq_cd(o, l, S_NULL.off, S_NULL.len)) { return 1; }
+  if (c == 34) {
+    if (l < 2 || mem[o + l - 1] != 34) { return 0; }
+    let i = o + 1; let e = o + l - 1;
+    while (i < e) {
+      let b = mem[i];
+      if (b < 32 || b == 34) { return 0; }
+      if (b == 92) {
+        i += 1;
+        if (i >= e) { return 0; }
+        let x = mem[i];
+        if (x == 117) {
+          if (i + 4 >= e) { return 0; }
+          let k = 1;
+          while (k <= 4) {
+            let h = mem[i + k];
+            if (!((h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102))) { return 0; }
+            k += 1;
+          }
+          i += 4;
+        } else if (!(x == 34 || x == 92 || x == 47 || x == 98 || x == 102 || x == 110 || x == 114 || x == 116)) { return 0; }
+      }
+      i += 1;
+    }
+    return 1;
+  }
+  let j = o; let e2 = o + l;
+  if (c == 45) { j += 1; }
+  if (j >= e2) { return 0; }
+  if (mem[j] == 48) { return j + 1 == e2; }
+  if (mem[j] < 49 || mem[j] > 57) { return 0; }
+  while (j < e2) {
+    if (mem[j] < 48 || mem[j] > 57) { return 0; }
+    j += 1;
+  }
+  return 1;
+}
+
 // Handles one request line mem[off..off+len) (no trailing newline). Always writes exactly one reply line. Returns 0.
 export func handle_line(off, len) {
   if (len > 524288) { return reply_code(0, 0, ERR_INVALID, sp_mk(M_INVALID.off, M_INVALID.len)); }
@@ -853,9 +904,7 @@ export func handle_line(off, len) {
   }
   if (js_ws(p, e) != e) { return reply_code(0, 0, ERR_INVALID, sp_mk(M_INVALID.off, M_INVALID.len)); }
   if (id_l > 0) {
-    let c = mem[id_o];
-    let ok = id_l <= 128 && (c == 34 || c == 45 || (c >= 48 && c <= 57) || eq_cd(id_o, id_l, S_NULL.off, S_NULL.len));
-    if (!ok) { return reply_code(0, 0, ERR_BAD_ID, sp_mk(M_BAD_ID.off, M_BAD_ID.len)); }
+    if (!id_valid(id_o, id_l)) { return reply_code(0, 0, ERR_BAD_ID, sp_mk(M_BAD_ID.off, M_BAD_ID.len)); }
   }
   if (!have_op || op_l < 2 || mem[op_o] != 34 || mem[op_o + op_l - 1] != 34) {
     return reply_code(id_o, id_l, ERR_INVALID, sp_mk(M_INVALID.off, M_INVALID.len));
