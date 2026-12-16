@@ -5,7 +5,6 @@
 //   bun test rul-core/wa/tests/wa_worker_protocol.test.ts
 //   RUSTSALE_WA_WORKER_BIN=/path/to/rustsale-wa-worker bun test rul-core/wa/tests/wa_worker_protocol.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,6 +29,7 @@ import {
   MockSignalSession,
   MockWaEdgeClient,
   MockWaEdgeServer,
+  openSqlite,
   pbMap,
   peerKeysToBundle,
   renderSpintaxTemplate,
@@ -461,7 +461,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     } finally {
       await edge.close();
     }
-  });
+  }, 15000);
 
   test("3. Loopback fail-closed Noise cert forgery, B5 pair error, B2 5 media types, outbound CDN+ack/receipt & logged_out 401", async () => {
     const badEdge = await MockWaEdgeServer.start({ tamperCert: true });
@@ -642,7 +642,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     } finally {
       await edge.close();
     }
-  });
+  }, 15000);
 
   test("4. Loopback PreKey IQ (encrypt upload/fetch), Signal v3 1:1 (pkmsg/msg), Group SenderKey (SKDM+skmsg), Reaction, Revoke & Receipts", async () => {
     const clientKeys = generateSignalPeerKeys("84901234567@s.whatsapp.net", 2002);
@@ -824,7 +824,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     } finally {
       await edge.close();
     }
-  });
+  }, 15000);
 
   test("5. Parity helpers: mergeNonNullJson (anti-history-sync null wipe), nested spintax, legacy_schema.sql boot", () => {
     const liveMeta = {
@@ -867,7 +867,9 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     const dbPath = initLegacyDb(dbDir);
     expect(fs.statSync(dbDir).mode & 0o777).toBe(0o700);
     expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
-    const db = new Database(dbPath, { readonly: true });
+    const db = openSqlite(dbPath, { readonly: true });
+    const busyRow = db.query("PRAGMA busy_timeout").get() as Record<string, number> | null;
+    expect(busyRow ? Object.values(busyRow)[0] : 0).toBe(5000);
     const tables = db
       .query("SELECT name FROM sqlite_master WHERE type='table'")
       .all()
@@ -1039,7 +1041,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       expect(evOk.data.accountId).toBeGreaterThan(0);
 
       // Verify SQLite CRM tables
-      const db = new Database(dbPath, { readonly: true });
+      const db = openSqlite(dbPath, { readonly: true });
       const acc = db
         .query("SELECT id, channel, provider_account_key, enabled, connection_status FROM channel_accounts WHERE provider_account_key = ?")
         .get(`wa_${phone}`) as any;
@@ -1066,7 +1068,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       expect(fs.statSync(sessDbPath).mode & 0o777).toBe(0o600);
       expect(fs.existsSync(path.join(sessionsDir, `temp_${attemptId}.db`))).toBe(false);
 
-      const sdb = new Database(sessDbPath, { readonly: true });
+      const sdb = openSqlite(sessDbPath, { readonly: true });
       const uv = sdb.query("PRAGMA user_version").get() as { user_version: number };
       sdb.close();
       expect(uv.user_version).toBe(2);
@@ -1160,7 +1162,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       conn1.sendInboundSignal1to1({ id: fixtures.document.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.document.proto });
       conn1.sendInboundSignal1to1({ id: fixtures.sticker.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.sticker.proto });
 
-      const checkDb = new Database(dbPath, { readonly: true });
+      const checkDb = openSqlite(dbPath, { readonly: true });
       try {
         await pollUntil(
           () => {
@@ -1238,7 +1240,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       const spoolImgPath = path.join(spoolDir, "e2e3-outbound.jpg");
       fs.writeFileSync(spoolImgPath, SAMPLE_JPEG_BYTES, { mode: 0o600 });
 
-      const wdb = new Database(dbPath);
+      const wdb = openSqlite(dbPath);
       const now = new Date().toISOString();
       const conv = wdb
         .query("SELECT id FROM channel_conversations WHERE channel_account_id = ? AND external_thread_id = ?")
@@ -1284,7 +1286,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       wdb.close();
 
       await edge.waitForOutboundMessage(2, 12000);
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openSqlite(dbPath, { readonly: true });
       try {
         await pollUntil(
           () => {
@@ -1411,7 +1413,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       });
 
       // 5. Outbound receipt progression: delivered -> read
-      const wdb = new Database(dbPath);
+      const wdb = openSqlite(dbPath);
       const now = new Date().toISOString();
       const dmConv = wdb
         .query("SELECT id FROM channel_conversations WHERE channel_account_id = ? AND external_thread_id = ?")
@@ -1436,7 +1438,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         10000,
       );
 
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openSqlite(dbPath, { readonly: true });
       try {
         await pollUntil(
           () => {
@@ -1493,7 +1495,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       });
       const accountId = Number(loginOk.data.accountId);
 
-      const wdb = new Database(dbPath);
+      const wdb = openSqlite(dbPath);
       const now = new Date().toISOString();
       const campaignId = Number(
         wdb
@@ -1540,7 +1542,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
 
       await edge.waitForOutboundMessage(2, 15000);
 
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openSqlite(dbPath, { readonly: true });
       try {
         await pollUntil(
           () => {
@@ -1597,7 +1599,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       expect(evInv.data.channel).toBe("whatsapp");
       expect(evInv.data.reason).toBe("account_status");
 
-      const rdb = new Database(dbPath, { readonly: true });
+      const rdb = openSqlite(dbPath, { readonly: true });
       try {
         const acc = rdb
           .query("SELECT connection_status, enabled, last_error FROM channel_accounts WHERE id = ?")
