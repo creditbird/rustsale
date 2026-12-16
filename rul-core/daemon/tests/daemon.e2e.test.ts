@@ -20,7 +20,11 @@ const BUILD_SCRIPT = join(REPO_ROOT, "scripts/v4/build-rul-daemon.sh");
 const WORKER_BIN =
   process.env.RUSTSALE_WORKER_BIN || "/opt/rustsale-v4/rustsale-rul-worker";
 const ENGINE_BIN =
-  process.env.RUSTSALE_ENGINE_BIN || "/opt/rustsale-v4/rustsale-engine";
+  process.env.RUSTSALE_WA_WORKER_BIN ||
+  process.env.RUSTSALE_ENGINE_BIN ||
+  (existsSync("/opt/rustsale-v4/rustsale-wa-worker")
+    ? "/opt/rustsale-v4/rustsale-wa-worker"
+    : "/opt/rustsale-v4/rustsale-engine");
 const MCP_BIN = process.env.RUSTSALE_MCP_BIN || "";
 
 function sha256Hex(s: string): string {
@@ -434,7 +438,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
     });
     expect(leg.status).toBe(200);
     expect(leg.json.ok).toBe(true);
-    expect(leg.json.result.name).toBe("rustsale-engine");
+    expect(["rustsale-wa-worker", "rustsale-engine"]).toContain(leg.json.result.name);
 
     // 5-scope matrix checks
     // inbox-only cannot readTimeline (requires timeline)
