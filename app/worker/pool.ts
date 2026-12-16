@@ -18,6 +18,7 @@ import {
   type SpawnFn,
   type WorkerEvent,
   WorkerProcess,
+  type WorkerProcessOptions,
   defaultSpawn,
 } from "./client";
 import { WorkerError, utf8Length } from "./errors";
@@ -239,8 +240,16 @@ export interface PoolOptions {
   /** The OS name (`process.platform`), for choosing the packaged worker. Default: the running OS. */
   platform?: string;
   args?: string[];
-  /** Read-only workers next to the single writer. Default 3 (4 processes). */
+  /**
+   * Read-only workers next to the single writer. Default 0 (1 writer process at boot; when omitted, lazily
+   * scales up to at most 1 reader `reader1` only on concurrent read contention while the writer is busy).
+   */
   readers?: number;
+  /**
+   * Idle timeout (ms) before a lazily-spawned reader (`opts.readers === undefined`) closes itself to free RAM/threads.
+   * Default 15 000 ms. Ignored when `opts.readers` is explicitly passed; 0 disables idle reaping.
+   */
+  lazyReaderIdleMs?: number;
   /** Default per-call timeout. Default 30 000 ms. */
   timeoutMs?: number;
   /** Restarts in a row per worker without a good reply before it is marked dead. Default 3. */
@@ -294,6 +303,9 @@ const MAX_READ_ATTEMPTS = 4;
  */
 const MAX_READ_CRASHES = 2;
 
+/** Default idle duration before a lazily-spawned reader closes itself (#392 N1). */
+const DEFAULT_LAZY_READER_IDLE_MS = 15_000;
+
 function now(): number {
   return Date.now();
 }
@@ -319,15 +331,21 @@ function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
 export class WorkerPool {
   private readonly writer: WorkerProcess;
   private readonly readerList: WorkerProcess[];
+  private readonly baseOpts: WorkerProcessOptions;
+  private readonly maxLazyReaders: number;
+  private readonly lazyReaderIdleMs: number;
   private readonly timeoutMs: number;
   private readonly dbs = new Map<number, string>();
   /** Per worker: logical h → that process's handle. */
   private readonly handles = new Map<WorkerProcess, Map<number, Mapped>>();
+  private readonly lazyReaderPending = new Map<WorkerProcess, number>();
+  private readonly lazyReaderIdleTimers = new Map<WorkerProcess, ReturnType<typeof setTimeout>>();
+  private writerPending = 0;
   private nextH = 1;
   private closed = false;
 
   constructor(opts: PoolOptions = {}) {
-    const base = {
+    const base: WorkerProcessOptions = {
       command: resolveWorkerCommand(opts.command, opts.platform ?? process.platform),
       args: opts.args ?? [],
       timeoutMs: opts.timeoutMs ?? 30_000,
@@ -337,8 +355,12 @@ export class WorkerPool {
       spawn: withSpawnMessage(opts.spawn ?? defaultSpawn),
       onEvent: opts.onEvent,
     };
+    this.baseOpts = base;
     this.timeoutMs = base.timeoutMs;
-    const readers = Math.max(0, Math.floor(opts.readers ?? 3));
+    const explicitReaders = opts.readers !== undefined;
+    const readers = explicitReaders ? Math.max(0, Math.floor(opts.readers ?? 0)) : 0;
+    this.maxLazyReaders = explicitReaders ? 0 : 1;
+    this.lazyReaderIdleMs = explicitReaders ? 0 : (opts.lazyReaderIdleMs ?? DEFAULT_LAZY_READER_IDLE_MS);
     this.writer = new WorkerProcess("writer", base);
     this.readerList = [];
     for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
@@ -399,13 +421,24 @@ export class WorkerPool {
       if (deadline !== Infinity && left <= 0) throw new WorkerError("TIMEOUT", `no reply in ${timeoutMs} ms`, false);
       const w = this.pick(lane, tried, crashes > 0);
       if (w === null) throw last ?? new WorkerError("WORKER_DEAD", "no reader could take the call", false);
+      const lazyReader = this.isLazyReader(w);
+      if (lazyReader) {
+        this.clearIdleTimer(w);
+        this.lazyReaderPending.set(w, (this.lazyReaderPending.get(w) ?? 0) + 1);
+      }
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
-        const h = await withDeadline(this.handleOn(w, logical, generation), left).catch((err: unknown) => {
-          // The caller's op was never sent, whatever happened to the db.open in front of it.
-          throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
-        });
+        let h: number;
+        if (w === this.writer) this.writerPending += 1;
+        try {
+          h = await withDeadline(this.handleOn(w, logical, generation), left).catch((err: unknown) => {
+            // The caller's op was never sent, whatever happened to the db.open in front of it.
+            throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
+          });
+        } finally {
+          if (w === this.writer) this.writerPending -= 1;
+        }
         if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
         if (!this.dbs.has(logical)) throw new WorkerError("INVALID_CALL", `db handle ${logical} was closed`, false);
         const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
@@ -419,6 +452,13 @@ export class WorkerPool {
         tried.add(w);
         last = err;
         if (err.maybeRan && ++crashes >= MAX_READ_CRASHES) throw err;
+      } finally {
+        if (lazyReader) {
+          const leftPending = (this.lazyReaderPending.get(w) ?? 1) - 1;
+          if (leftPending <= 0) this.lazyReaderPending.delete(w);
+          else this.lazyReaderPending.set(w, leftPending);
+          this.scheduleIdleReap(w);
+        }
       }
     }
     if (last !== null && key !== null) last.idempotencyKey = key;
@@ -470,6 +510,9 @@ export class WorkerPool {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    for (const timer of this.lazyReaderIdleTimers.values()) clearTimeout(timer);
+    this.lazyReaderIdleTimers.clear();
+    this.lazyReaderPending.clear();
     this.dbs.clear();
     await Promise.all(this.all().map((w) => w.close()));
   }
@@ -499,6 +542,37 @@ export class WorkerPool {
     return [this.writer, ...this.readerList];
   }
 
+  private isLazyReader(w: WorkerProcess): boolean {
+    return this.maxLazyReaders > 0 && w !== this.writer;
+  }
+
+  private clearIdleTimer(w: WorkerProcess): void {
+    const timer = this.lazyReaderIdleTimers.get(w);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.lazyReaderIdleTimers.delete(w);
+    }
+  }
+
+  private scheduleIdleReap(w: WorkerProcess): void {
+    if (this.closed || !this.isLazyReader(w)) return;
+    if (!(this.lazyReaderIdleMs > 0) || !Number.isFinite(this.lazyReaderIdleMs)) return;
+    if (!this.readerList.includes(w)) return;
+    if (w.inFlight > 0 || w.queued > 0 || (this.lazyReaderPending.get(w) ?? 0) > 0) return;
+    this.clearIdleTimer(w);
+    const timer = setTimeout(() => {
+      this.lazyReaderIdleTimers.delete(w);
+      if (this.closed || w.inFlight > 0 || w.queued > 0 || (this.lazyReaderPending.get(w) ?? 0) > 0) return;
+      const idx = this.readerList.indexOf(w);
+      if (idx < 0) return;
+      this.readerList.splice(idx, 1);
+      this.handles.delete(w);
+      this.lazyReaderPending.delete(w);
+      void w.close().catch(() => undefined);
+    }, this.lazyReaderIdleMs);
+    this.lazyReaderIdleTimers.set(w, timer);
+  }
+
   /**
    * Writes → writer. Reads → the running reader with the fewest calls in flight; while no reader is running, one
    * that is restarting (its calls wait for the new process); else the writer.
@@ -509,6 +583,15 @@ export class WorkerPool {
    */
   private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set(), noWriter = false): WorkerProcess | null {
     if (lane === "read") {
+      if (
+        !this.closed &&
+        this.readerList.length < this.maxLazyReaders &&
+        (this.writer.inFlight > 0 || this.writerPending > 0)
+      ) {
+        const reader = new WorkerProcess(`reader${this.readerList.length + 1}`, this.baseOpts);
+        this.readerList.push(reader);
+        this.handles.set(reader, new Map());
+      }
       const readers = tried.size === 0 ? this.readerList : this.readerList.filter((r) => !tried.has(r));
       const found = this.pickReader(readers) ?? (tried.size === 0 ? null : this.pickReader(this.readerList));
       if (found !== null) return found;

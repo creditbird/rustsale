@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:10}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:11}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -42,6 +42,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-11
+- RS-V4 #388 (#389..#392): pure-Rul Zalo & Facebook Messenger missed-message catch-up sync, native click-outside/Escape popovers across all 4 channels, ConversationScreen media blob:/LRU-24 RAM fix, and idle CPU/child-process optimization
+
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-10
 - RS-V4 #386: fix TLS 1.3 multi-record truncation in pure-Rul license worker, decimal currency parsing, OpenSSL error queue hygiene, and LicenseModal connection-error retry UX
 

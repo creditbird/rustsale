@@ -45,6 +45,8 @@ export const MAX_DATA_URL_BYTES = 15 * 1024 * 1024;
 export const MAX_FILES_PER_PICK = 10;
 /** A QR PNG is a few KiB; anything bigger is not one. */
 export const MAX_QR_BYTES = 1024 * 1024;
+/** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`). */
+export const MAX_RESOLVED_MEDIA = 24;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const INCOMING_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,8}$/u;
@@ -84,6 +86,8 @@ export interface MediaDeps {
   fs: MediaFs;
   uuid(): string;
   engine: EngineCaller;
+  /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs to avoid multi-MB Base64 strings on the JS heap. */
+  preferBlobUrl?: boolean;
 }
 
 /** The real system calls. The engine client is made on the first call, so a screen that never stages starts nothing. */
@@ -127,6 +131,7 @@ export function realMediaDeps(): MediaDeps {
         }
       },
     },
+    preferBlobUrl: true,
   };
 }
 
@@ -306,8 +311,243 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
   return IMAGE_MAGIC.find((m) => m.test(bytes))?.mime ?? null;
 }
 
-/** Reads one file under `root` (contained, no symlink, regular, within `limit`) and builds its `data:` URL. */
-async function readImageUnder(localPath: string, root: string, limit: number, deps: MediaDeps): Promise<ImageDataUrl> {
+/** Revokes a `blob:` URL created via `URL.createObjectURL`. Safe no-op for non-`blob:` URLs or unsupported runtimes. */
+export function revokeMediaUrl(url: string | null | undefined): void {
+  if (typeof url !== "string" || !url.startsWith("blob:")) return;
+  if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // Best-effort cleanup; revoking an already-revoked URL is non-fatal.
+  }
+}
+
+/**
+ * Converts a `data:image/...;base64,...` URI into an NSH native `blob:` URL when `Blob` and `URL.createObjectURL`
+ * are available, keeping image bytes out of multi-MB QuickJS heap strings. Returns `null` when unavailable or invalid.
+ */
+export function dataUrlToBlobUrl(dataUrl: string): string | null {
+  if (typeof Blob !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return null;
+  }
+  const parsed = parseImageDataUrl(dataUrl);
+  if (parsed === null) return null;
+  try {
+    return URL.createObjectURL(new Blob([parsed.bytes], { type: parsed.mime }));
+  } catch {
+    return null;
+  }
+}
+
+export interface ResolvedMediaLruState<T extends { dataUrl: string }> {
+  entries: Record<number, T>;
+  /** Attachment IDs ordered from least-recently-used (index 0) to most-recently-used (last). */
+  order: number[];
+}
+
+export function createResolvedMediaLru<T extends { dataUrl: string }>(): ResolvedMediaLruState<T> {
+  return { entries: {}, order: [] };
+}
+
+/** Marks `id` as most-recently-used if already cached; returns the same state object if absent or already MRU. */
+export function touchResolvedMedia<T extends { dataUrl: string }>(
+  state: ResolvedMediaLruState<T>,
+  id: number,
+): ResolvedMediaLruState<T> {
+  if (!(id in state.entries)) return state;
+  if (state.order[state.order.length - 1] === id) return state;
+  const nextOrder = state.order.filter((k) => k !== id);
+  nextOrder.push(id);
+  return { entries: state.entries, order: nextOrder };
+}
+
+/**
+ * Inserts or updates `id` as most-recently-used and evicts least-recently-used entries beyond `maxEntries`.
+ * Returns `{ state, evicted }` so callers can revoke any evicted/replaced `blob:` URLs immediately.
+ */
+export function putResolvedMedia<T extends { dataUrl: string }>(
+  state: ResolvedMediaLruState<T>,
+  id: number,
+  payload: T,
+  maxEntries = MAX_RESOLVED_MEDIA,
+): { state: ResolvedMediaLruState<T>; evicted: Array<{ id: number; payload: T }> } {
+  const cap = Math.max(1, Math.floor(maxEntries));
+  const nextEntries: Record<number, T> = { ...state.entries };
+  const evicted: Array<{ id: number; payload: T }> = [];
+  const prev = nextEntries[id];
+  if (prev && prev.dataUrl !== payload.dataUrl) {
+    evicted.push({ id, payload: prev });
+  }
+  nextEntries[id] = payload;
+  const nextOrder = state.order.filter((k) => k !== id);
+  nextOrder.push(id);
+  while (nextOrder.length > cap) {
+    const oldestId = nextOrder.shift();
+    if (oldestId === undefined) break;
+    const oldPayload = nextEntries[oldestId];
+    delete nextEntries[oldestId];
+    if (oldPayload) {
+      evicted.push({ id: oldestId, payload: oldPayload });
+    }
+  }
+  return { state: { entries: nextEntries, order: nextOrder }, evicted };
+}
+
+/** Empties the LRU cache and returns every evicted entry so callers can revoke `blob:` URLs. */
+export function clearResolvedMedia<T extends { dataUrl: string }>(
+  state: ResolvedMediaLruState<T>,
+): { state: ResolvedMediaLruState<T>; evicted: Array<{ id: number; payload: T }> } {
+  const evicted: Array<{ id: number; payload: T }> = [];
+  for (const id of state.order) {
+    const payload = state.entries[id];
+    if (payload) evicted.push({ id, payload });
+  }
+  return { state: createResolvedMediaLru<T>(), evicted };
+}
+
+export interface MediaLoadControllerOptions<T extends { dataUrl: string }> {
+  fetchMedia: (attachmentId: number) => Promise<T | null>;
+  onResolvedChange: (entries: Record<number, T>) => void;
+  onFailedChange: (failedIds: Set<number>) => void;
+  maxEntries?: number;
+  toBlobUrl?: (dataUrl: string) => string | null;
+  revokeUrl?: (url: string | null | undefined) => void;
+}
+
+export interface MediaLoadController<T extends { dataUrl: string }> {
+  ensure: (attachmentId: number) => void;
+  retry: (attachmentId: number) => void;
+  touch: (attachmentId: number) => void;
+  clear: () => void;
+  get: (attachmentId: number) => T | undefined;
+  entries: () => Record<number, T>;
+  size: () => number;
+  epoch: () => number;
+  inFlightSize: () => number;
+}
+
+/**
+ * Stateful LRU-bounded media loader with epoch-fenced async cancellation (`RS-V4 #391`).
+ * Used by `ConversationScreen` so thread switches (`choose`) and unmount (`cleanup`) immediately clear
+ * `resolvedMedia`, `mediaFailedIds`, and `inFlight`, revoke all owned `blob:` URLs, and discard & revoke
+ * any late-resolving promises from an older `mediaEpoch`.
+ */
+export function createMediaLoadController<T extends { dataUrl: string }>(
+  opts: MediaLoadControllerOptions<T>,
+): MediaLoadController<T> {
+  const maxEntries = opts.maxEntries ?? MAX_RESOLVED_MEDIA;
+  const convertToBlob = opts.toBlobUrl ?? dataUrlToBlobUrl;
+  const revoke = opts.revokeUrl ?? revokeMediaUrl;
+
+  let lru = createResolvedMediaLru<T>();
+  let failed = new Set<number>();
+  let currentEpoch = 0;
+  const inFlight = new Set<number>();
+
+  const markFailed = (id: number) => {
+    if (failed.has(id)) return;
+    failed = new Set(failed);
+    failed.add(id);
+    opts.onFailedChange(failed);
+  };
+
+  const clearFailed = (id: number) => {
+    if (!failed.has(id)) return;
+    failed = new Set(failed);
+    failed.delete(id);
+    opts.onFailedChange(failed);
+  };
+
+  const touch = (attachmentId: number) => {
+    if (attachmentId <= 0) return;
+    const touched = touchResolvedMedia(lru, attachmentId);
+    if (touched !== lru) lru = touched;
+  };
+
+  const ensure = (attachmentId: number) => {
+    if (attachmentId <= 0) return;
+    if (lru.entries[attachmentId]) {
+      touch(attachmentId);
+      return;
+    }
+    if (inFlight.has(attachmentId)) return;
+    const mine = currentEpoch;
+    inFlight.add(attachmentId);
+    void opts
+      .fetchMedia(attachmentId)
+      .then((res) => {
+        if (mine !== currentEpoch) {
+          revoke(res?.dataUrl);
+          return;
+        }
+        if (res && typeof res.dataUrl === "string" && res.dataUrl !== "") {
+          const blobUrl = res.dataUrl.startsWith("data:image/") ? convertToBlob(res.dataUrl) : null;
+          const payload: T = blobUrl ? { ...res, dataUrl: blobUrl } : res;
+          const { state, evicted } = putResolvedMedia(lru, attachmentId, payload, maxEntries);
+          lru = state;
+          opts.onResolvedChange(state.entries);
+          for (const ev of evicted) {
+            revoke(ev.payload.dataUrl);
+          }
+          clearFailed(attachmentId);
+        } else {
+          markFailed(attachmentId);
+        }
+      })
+      .catch(() => {
+        if (mine !== currentEpoch) return;
+        markFailed(attachmentId);
+      })
+      .finally(() => {
+        if (mine === currentEpoch) {
+          inFlight.delete(attachmentId);
+        }
+      });
+  };
+
+  const retry = (attachmentId: number) => {
+    clearFailed(attachmentId);
+    ensure(attachmentId);
+  };
+
+  const clear = () => {
+    currentEpoch += 1;
+    inFlight.clear();
+    const { state, evicted } = clearResolvedMedia(lru);
+    lru = state;
+    opts.onResolvedChange(state.entries);
+    if (failed.size > 0) {
+      failed = new Set();
+      opts.onFailedChange(failed);
+    } else {
+      opts.onFailedChange(new Set());
+    }
+    for (const ev of evicted) {
+      revoke(ev.payload.dataUrl);
+    }
+  };
+
+  return {
+    ensure,
+    retry,
+    touch,
+    clear,
+    get: (id) => lru.entries[id],
+    entries: () => lru.entries,
+    size: () => lru.order.length,
+    epoch: () => currentEpoch,
+    inFlightSize: () => inFlight.size,
+  };
+}
+
+/** Reads one file under `root` (contained, no symlink, regular, within `limit`) and builds a `blob:` or `data:` URL. */
+async function readImageUnder(
+  localPath: string,
+  root: string,
+  limit: number,
+  deps: MediaDeps,
+  allowBlob = false,
+): Promise<ImageDataUrl> {
   const path = await resolveContainedFile(localPath, root, deps.fs);
   let bytes: Uint8Array;
   try {
@@ -320,15 +560,25 @@ async function readImageUnder(localPath: string, root: string, limit: number, de
   if (bytes.length > limit) throw new GapError("invalid_request", "Ảnh quá lớn để hiển thị.");
   const mime = sniffImageMime(bytes);
   if (mime === null) throw new GapError("invalid_request", "Tệp không phải ảnh được hỗ trợ.");
+  if (
+    allowBlob &&
+    deps.preferBlobUrl === true &&
+    typeof Blob === "function" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    return { dataUrl: blobUrl, mimeType: mime, localPath: path, sizeBytes: bytes.length };
+  }
   return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`, mimeType: mime, localPath: path, sizeBytes: bytes.length };
 }
 
-/** `attachmentMediaDataUrl`: downloads attachment `id` if needed and resolves its image as a `data:` URL. */
+/** `attachmentMediaDataUrl`: downloads attachment `id` if needed and resolves its image as a `blob:` or `data:` URL. */
 export async function attachmentMediaDataUrl(attachmentId: number, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<ImageDataUrl> {
   const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") throw new GapError("not_found", "attachment has no local media payload available");
-  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps);
+  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true);
 }
 
 /**
@@ -343,7 +593,7 @@ export async function readStagedImageDataUrl(idOrPath: string, dataDir: string, 
     if (typeof info?.localPath !== "string" || info.localPath === "") throw new GapError("not_found", "staged attachment not found");
     localPath = info.localPath;
   }
-  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps);
+  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true);
 }
 
 /**

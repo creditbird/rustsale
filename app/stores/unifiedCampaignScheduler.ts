@@ -14,7 +14,8 @@
  */
 import process from "process";
 import { signal } from "nsh";
-import { emitCoreEvent } from "./coreEventSource";
+import { Campaigns } from "./coreBridge";
+import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
 import { callEngine, hasEngineCallerOverride, type EngineCall } from "./engineOps";
 import { callMediaWorker, callUtilWorker, hasRulSidecarOverride } from "./rulSidecars";
 import { callZaloWorker, hasZaloWorkerCallerOverride, type ZaloWorkerCall } from "./zaloOps";
@@ -22,6 +23,7 @@ import { hasZaloWorkerFactoryOverride } from "./zaloWorker";
 
 export const UNIFIED_CAMPAIGN_UPDATED_EVENT = "unified-campaign-updated";
 export const CAMPAIGN_SCHEDULER_INTERVAL_MS = 10_000;
+export const CAMPAIGN_SCHEDULER_IDLE_INTERVAL_MS = 120_000;
 export const CAMPAIGN_RECOVER_STALE_SECONDS = 60;
 const DEFAULT_CLAIM_LIMIT = 20;
 const DEFAULT_RUN_TIMEOUT_MS = 15_000;
@@ -67,7 +69,7 @@ export interface CampaignTickStats {
 }
 
 export type CampaignTickResult =
-  | { ok: true; stats: CampaignTickStats }
+  | { ok: true; stats: CampaignTickStats; skippedIdle?: true }
   | { ok: false; error: string };
 
 export interface SchedulerRunOutput {
@@ -81,10 +83,13 @@ export interface UnifiedCampaignSchedulerDeps {
   run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<SchedulerRunOutput>;
   callEngine: EngineCall;
   callZaloWorker?: ZaloWorkerCall;
+  hasActiveCampaigns?: () => Promise<boolean>;
   dataDir: () => string | null;
   emit: (name: string, payload: unknown) => void;
+  subscribe?: (listener: (name: string, payload: unknown) => void) => () => void;
   command?: string;
   intervalMs?: number;
+  idleIntervalMs?: number;
   claimLimit?: number;
   recoverStaleSeconds?: number;
   runTimeoutMs?: number;
@@ -99,14 +104,55 @@ export const runningCampaignTick = signal(false);
 let overrideDeps: Partial<UnifiedCampaignSchedulerDeps> | null = null;
 let inFlight: Promise<CampaignTickResult> | null = null;
 let bootRecoveryPending = true;
+let selfEmitting = false;
+const activeWakers = new Set<() => void>();
+const activeResetters = new Set<() => void>();
+
+function emptyCampaignStats(): CampaignTickStats {
+  return {
+    claimed: 0,
+    sent: 0,
+    retried: 0,
+    skipped: 0,
+    cancelled: 0,
+    failed: 0,
+    recovered: 0,
+    next_scheduled: 0,
+  };
+}
+
+/**
+ * Lightweight DB pre-check through `rustsale-rul-worker` (`Campaigns.unifiedCampaigns()`) so background
+ * ticks never fork/exec `rustsale-campaign-scheduler` when the database has no active campaigns (#392).
+ * Allows one boot-recovery pass if at least one campaign row exists; skips completely when 0 campaigns exist.
+ */
+async function defaultHasActiveCampaigns(): Promise<boolean> {
+  try {
+    const rows = await Campaigns.unifiedCampaigns();
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+    if (bootRecoveryPending) return true;
+    return rows.some((raw) => {
+      if (raw === null || typeof raw !== "object") return false;
+      const st = (raw as { status?: unknown }).status;
+      if (typeof st !== "string") return false;
+      const lower = st.trim().toLowerCase();
+      return lower === "active" || lower === "running";
+    });
+  } catch {
+    return false;
+  }
+}
 
 export function realUnifiedCampaignSchedulerDeps(): UnifiedCampaignSchedulerDeps {
   return {
     run: (program, args, options) => process.run(program, args, options) as Promise<SchedulerRunOutput>,
     callEngine: (op, args, opts) => callEngine(op, args, opts),
+    hasActiveCampaigns: defaultHasActiveCampaigns,
     dataDir: () => process.dataDir ?? null,
     emit: emitCoreEvent,
+    subscribe: subscribeCoreEvents,
     intervalMs: CAMPAIGN_SCHEDULER_INTERVAL_MS,
+    idleIntervalMs: CAMPAIGN_SCHEDULER_IDLE_INTERVAL_MS,
     claimLimit: DEFAULT_CLAIM_LIMIT,
     recoverStaleSeconds: CAMPAIGN_RECOVER_STALE_SECONDS,
     runTimeoutMs: DEFAULT_RUN_TIMEOUT_MS,
@@ -124,8 +170,22 @@ export function useUnifiedCampaignSchedulerDeps(deps: Partial<UnifiedCampaignSch
   runningCampaignTick.set(false);
 }
 
+/** Wakes any running background unified campaign scheduler immediately (e.g. after creating/starting a campaign). */
+export function wakeUnifiedCampaignScheduler(): void {
+  for (const wake of activeWakers) wake();
+}
+
 function resolveDeps(deps?: Partial<UnifiedCampaignSchedulerDeps>): UnifiedCampaignSchedulerDeps {
-  return { ...realUnifiedCampaignSchedulerDeps(), ...(overrideDeps ?? {}), ...(deps ?? {}) };
+  const base = realUnifiedCampaignSchedulerDeps();
+  const hasCustomRun = deps?.run !== undefined || overrideDeps?.run !== undefined;
+  const explicitGate = deps?.hasActiveCampaigns ?? overrideDeps?.hasActiveCampaigns;
+  return {
+    ...base,
+    ...(overrideDeps ?? {}),
+    ...(deps ?? {}),
+    // Keep backwards compatibility with tests that mock `run` without supplying `hasActiveCampaigns`.
+    hasActiveCampaigns: explicitGate !== undefined ? explicitGate : hasCustomRun ? undefined : base.hasActiveCampaigns,
+  };
 }
 
 function num(v: unknown): number {
@@ -262,16 +322,37 @@ export async function tickUnifiedCampaignsOnce(
   }
   const deps = resolveDeps(opts.deps);
   const command = deps.command ?? "/opt/rustsale-v4/rustsale-campaign-scheduler";
+  const emitUpdated = (payload: unknown): void => {
+    selfEmitting = true;
+    try {
+      deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, payload);
+    } finally {
+      selfEmitting = false;
+    }
+  };
+
   const dir = deps.dataDir();
   if (!dir) {
     const err = "Không xác định được thư mục dữ liệu để chạy lịch chiến dịch.";
-    if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: err, source: "manual" });
+    if (!opts.silent) emitUpdated({ ok: false, error: err, source: "manual" });
     return { ok: false, error: err };
   }
 
-  runningCampaignTick.set(true);
+  const checkIdleGate = opts.silent === true && deps.hasActiveCampaigns !== undefined;
+  if (!checkIdleGate) {
+    runningCampaignTick.set(true);
+  }
   const task = (async (): Promise<CampaignTickResult> => {
     try {
+      if (checkIdleGate) {
+        const hasActive = await deps.hasActiveCampaigns!().catch(() => false);
+        if (!hasActive) {
+          return { ok: true, stats: emptyCampaignStats(), skippedIdle: true };
+        }
+        runningCampaignTick.set(true);
+      }
+      for (const reset of activeResetters) reset();
+
       const claimArgs = [
         "--data-dir",
         dir,
@@ -293,14 +374,14 @@ export async function tickUnifiedCampaignsOnce(
         const msg =
           (claimOut.stderr || "").trim() ||
           `Tiến trình lịch chiến dịch thoát với mã ${String(claimOut.code ?? claimOut.signal ?? "lỗi")}.`;
-        if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source });
+        if (!opts.silent) emitUpdated({ ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
 
       const claimedRes = parseClaimOutput(claimOut.stdout);
       if (claimedRes === null) {
         const msg = "Không đọc được kết quả JSON từ tiến trình lịch chiến dịch.";
-        if (!opts.silent) deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source });
+        if (!opts.silent) emitUpdated({ ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
       bootRecoveryPending = false;
@@ -396,7 +477,7 @@ export async function tickUnifiedCampaignsOnce(
         stats.failed > 0 ||
         stats.recovered > 0;
       if (!opts.silent || changed) {
-        deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: true, stats, source });
+        emitUpdated({ ok: true, stats, source });
       }
       return { ok: true, stats };
     } catch (e) {
@@ -405,7 +486,7 @@ export async function tickUnifiedCampaignsOnce(
         ? "Không tìm thấy tiến trình lịch chiến dịch (/opt/rustsale-v4/rustsale-campaign-scheduler)."
         : `Không thể chạy tiến trình lịch chiến dịch: ${raw}`;
       if (!opts.silent) {
-        deps.emit(UNIFIED_CAMPAIGN_UPDATED_EVENT, { ok: false, error: msg, source: "manual" });
+        emitUpdated({ ok: false, error: msg, source: "manual" });
       }
       return { ok: false, error: msg };
     } finally {
@@ -419,23 +500,92 @@ export async function tickUnifiedCampaignsOnce(
 }
 
 /**
- * Starts the 10 s background unified campaign scheduler (mounted once in `app/Shell.tsx`).
- * Returns a cleanup callback that cancels the timer cleanly.
+ * Starts the background unified campaign scheduler (mounted once in `app/Shell.tsx`).
+ * Ticks every 10 s while active campaigns exist, automatically backs off to 120 s (with zero fork/exec)
+ * when idle, and wakes immediately on `unified-campaign-updated` or `wakeUnifiedCampaignScheduler()`.
+ * Returns a cleanup callback that cancels the timer and event subscription cleanly.
  */
 export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSchedulerDeps>): () => void {
   const resolved = resolveDeps(deps);
   const intervalMs = resolved.intervalMs ?? CAMPAIGN_SCHEDULER_INTERVAL_MS;
+  const idleIntervalMs = resolved.idleIntervalMs ?? CAMPAIGN_SCHEDULER_IDLE_INTERVAL_MS;
   const setInt = resolved.setIntervalFn ?? ((fn, ms) => setInterval(fn, ms));
   const clearInt = resolved.clearIntervalFn ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+  const subscribe = resolved.subscribe ?? subscribeCoreEvents;
 
   let stopped = false;
-  const handle = setInt(() => {
+  let tickRunning = false;
+  let wakePending = false;
+  let currentDelay = intervalMs;
+  let handle: unknown = null;
+
+  const reschedule = (nextDelay: number): void => {
+    if (stopped || currentDelay === nextDelay) return;
+    clearInt(handle);
+    currentDelay = nextDelay;
+    handle = setInt(onTick, currentDelay);
+  };
+
+  const onTick = (): void => {
     if (stopped || inFlight !== null) return;
-    void tickUnifiedCampaignsOnce({ silent: true, deps });
-  }, intervalMs);
+    tickRunning = true;
+    void tickUnifiedCampaignsOnce({ silent: true, deps }).then((res) => {
+      tickRunning = false;
+      if (stopped) return;
+      if (wakePending) {
+        wakePending = false;
+        reschedule(intervalMs);
+        onTick();
+        return;
+      }
+      if (res.ok && res.skippedIdle) {
+        reschedule(idleIntervalMs);
+      } else {
+        reschedule(intervalMs);
+      }
+    });
+  };
+
+  const wake = (): void => {
+    if (stopped) return;
+    reschedule(intervalMs);
+    if (inFlight !== null) {
+      const pending = inFlight;
+      const alreadyPending = wakePending;
+      wakePending = true;
+      if (!tickRunning && !alreadyPending) {
+        void pending.then(() => {
+          if (stopped || !wakePending) return;
+          wakePending = false;
+          reschedule(intervalMs);
+          onTick();
+        });
+      }
+      return;
+    }
+    onTick();
+  };
+
+  const resetToActive = (): void => {
+    if (stopped) return;
+    reschedule(intervalMs);
+  };
+
+  handle = setInt(onTick, currentDelay);
+  activeWakers.add(wake);
+  activeResetters.add(resetToActive);
+  const unsubscribe = subscribe((name) => {
+    if (name === UNIFIED_CAMPAIGN_UPDATED_EVENT && !selfEmitting) {
+      wake();
+    }
+  });
 
   return () => {
     stopped = true;
+    wakePending = false;
+    activeWakers.delete(wake);
+    activeResetters.delete(resetToActive);
+    unsubscribe();
     clearInt(handle);
   };
 }

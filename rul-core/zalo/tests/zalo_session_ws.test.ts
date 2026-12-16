@@ -8,6 +8,8 @@ import zlib from "node:zlib";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh");
+const RUL_WORKER_BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/v4/build-rul-worker.sh");
+const LEGACY_SCHEMA_PATH = path.join(REPO_ROOT, "rul-core/db/legacy_schema.sql");
 
 // Valid minimal 1x1 transparent PNG (67 bytes)
 const SAMPLE_PNG_B64 =
@@ -15,6 +17,7 @@ const SAMPLE_PNG_B64 =
 
 let workTmpDir = "";
 let workerBin = "";
+let rulWorkerBin = "";
 
 // Canonical zca-js getSignKey("getlogininfo", params) for strict GA-B4 audit
 function computeZcaJsSignKey(type: string, params: Record<string, string | number>): string {
@@ -53,6 +56,14 @@ function encodeZaloWsFrame(version: number, cmd: number, subCmd: number, payload
   return Buffer.concat([hdr, body]);
 }
 
+function decodeZaloWsFrame(buf: Buffer): { version: number; cmd: number; subCmd: number; json: any } {
+  const version = buf[0]!;
+  const cmd = buf[1]! | (buf[2]! << 8);
+  const subCmd = buf[3]!;
+  const json = JSON.parse(buf.subarray(4).toString("utf8"));
+  return { version, cmd, subCmd, json };
+}
+
 function makeWsEncryptedPayload(encryptType: number, keyBytes: Buffer, obj: unknown): { encrypt: number; data: string } {
   const plain = Buffer.from(JSON.stringify(obj), "utf8");
   if (encryptType === 0) {
@@ -85,11 +96,17 @@ interface WorkerProc {
   close: () => Promise<number>;
 }
 
-function spawnWorker(args: string[], envExtra: Record<string, string> = {}): WorkerProc {
-  const proc = Bun.spawn([workerBin, ...args], {
+function spawnBinary(
+  binPath: string,
+  args: string[],
+  envExtra: Record<string, string> = {},
+  cwd?: string,
+): WorkerProc {
+  const proc = Bun.spawn([binPath, ...args], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
+    cwd,
     env: { ...process.env, ...envExtra },
   });
 
@@ -205,6 +222,10 @@ function spawnWorker(args: string[], envExtra: Record<string, string> = {}): Wor
   };
 }
 
+function spawnWorker(args: string[], envExtra: Record<string, string> = {}): WorkerProc {
+  return spawnBinary(workerBin, args, envExtra);
+}
+
 beforeAll(async () => {
   workTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsv4-zalo-e2e-"));
   const binDir = path.join(workTmpDir, "bin");
@@ -224,6 +245,24 @@ beforeAll(async () => {
   workerBin = bldOut.trim().split("\n").pop()!.trim();
   if (!fs.existsSync(workerBin)) {
     throw new Error(`Expected worker binary not found at ${workerBin}`);
+  }
+
+  const rulBinDir = path.join(workTmpDir, "bin-rul");
+  fs.mkdirSync(rulBinDir, { recursive: true, mode: 0o700 });
+  const rulBld = Bun.spawn(["bash", RUL_WORKER_BUILD_SCRIPT, rulBinDir], {
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const rulOut = await new Response(rulBld.stdout).text();
+  const rulErr = await new Response(rulBld.stderr).text();
+  const rulCode = await rulBld.exited;
+  if (rulCode !== 0) {
+    throw new Error(`build-rul-worker.sh failed (exit ${rulCode}): ${rulErr}`);
+  }
+  rulWorkerBin = rulOut.trim().split("\n").pop()!.trim();
+  if (!fs.existsSync(rulWorkerBin)) {
+    throw new Error(`Expected rul worker binary not found at ${rulWorkerBin}`);
   }
 });
 
@@ -807,6 +846,558 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       expect(fs.readFileSync(targetFile, "utf8")).toBe("DO_NOT_TOUCH");
     } finally {
       await wSym.close();
+    }
+  });
+
+  test("7. Catch-up sync on startup, auto-reconnect & zalo.reconnect: checkpoints, multi-page pagination (max 5), 610/611 reactions & idempotency", async () => {
+    const dataDir = path.join(workTmpDir, "case7-catchup");
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(dataDir, "rustsale.db");
+    const seedDb = new Database(dbPath);
+    seedDb.exec(`
+      CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
+      CREATE TABLE zalo_sessions (imei TEXT PRIMARY KEY, user_agent TEXT NOT NULL, cookies_json TEXT NOT NULL, language TEXT NOT NULL, display_name TEXT, avatar TEXT, auth_status TEXT NOT NULL DEFAULT 'unknown', auth_checked_at TEXT, auth_error TEXT, zalo_uid TEXT, channel_account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL);
+      CREATE TABLE zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
+      INSERT INTO channel_accounts (channel, provider_account_key, display_name, connection_status, created_at, updated_at, self_external_id) VALUES ('zalo', '90007', 'Catchup Owner', 'connected', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '90007');
+      INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-ws-07', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"ws_tok_7","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Catchup Owner', 'valid', '90007', 1);
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', '1000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'group_msg', '2000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_react', '3000', '2026-12-16T00:00:00Z');
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'group_react', '4000', '2026-12-16T00:00:00Z');
+    `);
+    seedDb.close();
+    fs.chmodSync(dbPath, 0o600);
+
+    const cipherKeyBytes = crypto.randomBytes(32);
+    const cipherKeyB64 = cipherKeyBytes.toString("base64");
+    const secretKeyB64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString("base64");
+    const framesByConn: Array<Array<{ cmd: number; subCmd: number; json: any }>> = [];
+    let connNum = 0;
+
+    const wsServer = Bun.serve<{ connId: number }>({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, srv) {
+        if (srv.upgrade(req, { data: { connId: connNum + 1 } })) return;
+        return new Response("ws", { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          connNum++;
+          framesByConn.push([]);
+          // Send cipher_key first — worker must wait for it before sending 510/511/610/611
+          ws.send(encodeZaloWsFrame(1, 1, 1, { key: cipherKeyB64 }));
+        },
+        message(ws, raw) {
+          if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+          const f = decodeZaloWsFrame(Buffer.from(raw));
+          if (f.cmd === 2 && f.subCmd === 1) return; // ignore heartbeat ping
+          const cIdx = ws.data.connId - 1;
+          framesByConn[cIdx]!.push({ cmd: f.cmd, subCmd: f.subCmd, json: f.json });
+
+          if (ws.data.connId === 1) {
+            // Connection 1 (startup cookie restore):
+            // 510: 3-page pagination: lastId="1000" -> [1001,1002], lastId="1002" -> [1003,1004], lastId="1004" -> []
+            if (f.cmd === 510 && f.json.lastId === "1000") {
+              ws.send(
+                encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    msgs: [
+                      { msgId: "1001", cliMsgId: "c1001", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200001000", msgType: "webchat", content: "Offline msg 1" },
+                      { msgId: "1002", cliMsgId: "c1002", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200002000", msgType: "webchat", content: "Offline msg 2" },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 510 && f.json.lastId === "1002") {
+              ws.send(
+                encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    msgs: [
+                      { msgId: "1003", cliMsgId: "c1003", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200003000", msgType: "webchat", content: "Offline msg 3" },
+                      { msgId: "1004", cliMsgId: "c1004", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200004000", msgType: "webchat", content: "Offline msg 4" },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 510 && f.json.lastId === "1004") {
+              // Empty terminal page + also send an out-of-order older live message "900" to prove monotonicity
+              ws.send(
+                encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: { msgs: [] },
+                })),
+              );
+              ws.send(
+                encodeZaloWsFrame(1, 501, 0, makeWsEncryptedPayload(0, cipherKeyBytes, {
+                  data: {
+                    msgs: [
+                      { msgId: "900", cliMsgId: "c900", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734199000000", msgType: "webchat", content: "Older msg 900" },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 511) {
+              // 511: test max-5-page safety cap (always returns next numeric ID!)
+              const cur = Number(f.json.lastId ?? "2000");
+              const nextId = String(cur + 1);
+              ws.send(
+                encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    groupMsgs: [
+                      { msgId: nextId, cliMsgId: `cg_${nextId}`, uidFrom: "77002", idTo: "grp_900", dName: "Nhom 900", ts: "1734200005000", msgType: "webchat", content: `Grp page ${nextId}` },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 610 && f.json.lastId === "3000") {
+              // Wait briefly so 510 page 1+2 messages exist, then emit user old_reaction
+              setTimeout(() => {
+                ws.send(
+                  encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                    data: {
+                      reacts: [
+                        { actionId: "3005", msgId: "1001", uidFrom: "77001", idTo: "90007", rIcon: "/-heart", rType: 5 },
+                      ],
+                    },
+                  })),
+                );
+              }, 25);
+            } else if (f.cmd === 610 && f.json.lastId === "3005") {
+              ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reacts: [] } })));
+            } else if (f.cmd === 611 && f.json.lastId === "4000") {
+              setTimeout(() => {
+                ws.send(
+                  encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                    data: {
+                      reactGroups: [
+                        { actionId: "4005", msgId: "2001", uidFrom: "77002", idTo: "grp_900", rIcon: "/-strong", rType: 3 },
+                      ],
+                    },
+                  })),
+                );
+              }, 25);
+            } else if (f.cmd === 611 && f.json.lastId === "4005") {
+              ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+              // Trigger 3003 to test auto-reconnect (connect point #4)!
+              setTimeout(() => ws.close(3003, "rotate_test"), 80);
+            }
+          } else if (ws.data.connId === 2) {
+            // Connection 2 (auto-reconnect from Func 68):
+            // Replay overlapping msg 1004 + new msg 1005, and replay overlapping reaction 3005 to verify idempotency!
+            if (f.cmd === 510 && f.json.lastId === "1004") {
+              ws.send(
+                encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    msgs: [
+                      { msgId: "1004", cliMsgId: "c1004", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200004000", msgType: "webchat", content: "Offline msg 4" },
+                      { msgId: "1005", cliMsgId: "c1005", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200005000", msgType: "webchat", content: "Auto-reconn msg 5" },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 510 && f.json.lastId === "1005") {
+              ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { msgs: [] } })));
+            } else if (f.cmd === 511) {
+              ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { groupMsgs: [] } })));
+            } else if (f.cmd === 610 && f.json.lastId === "3005") {
+              // Replay exact same reaction -> 0 duplicates, count stays 1, stops because cursor <= start_cp ("3005")
+              ws.send(
+                encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    reacts: [
+                      { actionId: "3005", msgId: "1001", uidFrom: "77001", idTo: "90007", rIcon: "/-heart", rType: 5 },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 611) {
+              ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+            }
+          } else if (ws.data.connId === 3) {
+            // Connection 3 (manual zalo.reconnect):
+            if (f.cmd === 510 && f.json.lastId === "1005") {
+              ws.send(
+                encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                  data: {
+                    msgs: [
+                      { msgId: "1006", cliMsgId: "c1006", uidFrom: "77001", idTo: "90007", dName: "Khach 7", ts: "1734200006000", msgType: "webchat", content: "Manual reconn msg 6" },
+                    ],
+                  },
+                })),
+              );
+            } else if (f.cmd === 510 && f.json.lastId === "1006") {
+              ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { msgs: [] } })));
+            } else if (f.cmd === 511) {
+              ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { groupMsgs: [] } })));
+            } else if (f.cmd === 610) {
+              ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reacts: [] } })));
+            } else if (f.cmd === 611) {
+              ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+            }
+          }
+        },
+      },
+    });
+
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname.includes("getLoginInfo")) {
+          const key = deriveZcidEncryptKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+          const payload = {
+            uid: "90007",
+            zpw_enk: secretKeyB64,
+            zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws1`, `ws://127.0.0.1:${wsServer.port}/ws2`],
+            zpw_service_map_v3: {},
+          };
+          return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify(payload)) });
+        }
+        return Response.json({ error_code: 0, data: { settings: {} } });
+      },
+    });
+
+    const w = spawnWorker(
+      ["--stdio", "--data-dir", dataDir],
+      { RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}` },
+    );
+    try {
+      // Wait for connection 2 (auto-reconnect) to ingest msg 1005
+      await w.waitFor(
+        (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "1005",
+        10000,
+      );
+
+      // Now trigger connect point #3: manual zalo.reconnect
+      w.send({ id: 70, op: "zalo.reconnect", args: { accountKey: "90007" } });
+      expect(await w.waitFor((m) => m.id === 70)).toEqual({ id: 70, ok: null });
+
+      // Wait for connection 3 to ingest msg 1006 via catch-up with lastId="1005"
+      await w.waitFor(
+        (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "1006",
+        10000,
+      );
+      // Small settle for final empty page frames
+      await Bun.sleep(60);
+
+      // 1. Verify connection 1 (startup): all 4 commands sent with pre-seeded checkpoints + pagination + 5-page cap
+      const c1 = framesByConn[0]!;
+      const c1_510 = c1.filter((f) => f.cmd === 510).map((f) => f.json.lastId);
+      expect(c1_510).toEqual(["1000", "1002", "1004"]);
+      const c1_511 = c1.filter((f) => f.cmd === 511).map((f) => f.json.lastId);
+      // Safety cap: max 5 pages (2000 -> 2001 -> 2002 -> 2003 -> 2004), stops at 5!
+      expect(c1_511).toEqual(["2000", "2001", "2002", "2003", "2004"]);
+      const c1_610 = c1.filter((f) => f.cmd === 610).map((f) => f.json.lastId);
+      expect(c1_610).toEqual(["3000", "3005"]);
+      const c1_611 = c1.filter((f) => f.cmd === 611).map((f) => f.json.lastId);
+      expect(c1_611).toEqual(["4000", "4005"]);
+
+      // 2. Verify connection 2 (auto-reconnect): resumes from advanced checkpoints!
+      const c2 = framesByConn[1]!;
+      expect(c2.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1004", "1005"]);
+      expect(c2.filter((f) => f.cmd === 511)[0]?.json.lastId).toBe("2005");
+      // 610 received replayed cursor 3005 (<= start_cp 3005), so it MUST NOT loop for a 2nd page!
+      expect(c2.filter((f) => f.cmd === 610).map((f) => f.json.lastId)).toEqual(["3005"]);
+      expect(c2.filter((f) => f.cmd === 611)[0]?.json.lastId).toBe("4005");
+
+      // 3. Verify connection 3 (manual zalo.reconnect): resumes from 1005 -> ingests 1006!
+      const c3 = framesByConn[2]!;
+      expect(c3.filter((f) => f.cmd === 510).map((f) => f.json.lastId)).toEqual(["1005", "1006"]);
+      expect(c3.some((f) => f.cmd === 511 && f.json.lastId === "2005")).toBe(true);
+      expect(c3.some((f) => f.cmd === 610 && f.json.lastId === "3005")).toBe(true);
+      expect(c3.some((f) => f.cmd === 611 && f.json.lastId === "4005")).toBe(true);
+
+      // 4. Verify stdout events (conversation-message-delta + conversation-invalidated for messages & reactions)
+      const all = w.allLines();
+      const deltaIds = all.filter((e) => e.event === "conversation-message-delta").map((e) => e.data.message.providerMessageId);
+      for (const expectedId of ["1001", "1002", "1003", "1004", "1005", "1006", "2001", "2005"]) {
+        expect(deltaIds).toContain(expectedId);
+      }
+      const reactInvalidations = all.filter((e) => e.event === "conversation-invalidated" && e.data?.reason === "reaction");
+      expect(reactInvalidations.length).toBeGreaterThanOrEqual(2);
+
+      // 5. Verify SQLite idempotency (0 duplicates) & monotonic checkpoints
+      const db = new Database(dbPath, { readonly: true });
+      const msg1004Rows = db.query("SELECT COUNT(*) as c FROM messages WHERE provider_message_id='1004'").get() as any;
+      expect(msg1004Rows.c).toBe(1);
+      const totalMsgs = db.query("SELECT COUNT(*) as c FROM messages").get() as any;
+      // 1001..1006 (6) + 900 (1) + 2001..2005 (5) = 12 unique messages, 0 duplicates
+      expect(totalMsgs.c).toBe(12);
+
+      const reactRows = db.query("SELECT actor_external_id, reaction, count FROM message_reactions ORDER BY reaction").all() as any[];
+      expect(reactRows).toEqual([
+        { actor_external_id: "77001", reaction: "/-heart", count: 1 },
+        { actor_external_id: "77002", reaction: "/-strong", count: 1 },
+      ]);
+
+      const cps = db.query("SELECT stream, last_action_id FROM zalo_sync_checkpoints WHERE channel_account_id=1 ORDER BY stream").all() as any[];
+      expect(cps).toEqual([
+        { stream: "group_msg", last_action_id: "2005" },
+        { stream: "group_react", last_action_id: "4005" },
+        { stream: "user_msg", last_action_id: "1006" },
+        { stream: "user_react", last_action_id: "3005" },
+      ]);
+      db.close();
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+      wsServer.stop(true);
+    }
+  });
+
+  test("8. Catch-up sync on QR login (connect point #2) with null initial lastId + plaintext fallback without cipher_key", async () => {
+    const dataDir = path.join(workTmpDir, "case8-qr-catchup");
+    const cipherKeyBytes = crypto.randomBytes(32);
+    const cipherKeyB64 = cipherKeyBytes.toString("base64");
+    const secretKeyB64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString("base64");
+    const wsFrames: Array<{ cmd: number; subCmd: number; json: any }> = [];
+    let sendCipherKey = true;
+
+    const wsServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, srv) {
+        if (srv.upgrade(req)) return;
+        return new Response("ws", { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          if (sendCipherKey) {
+            ws.send(encodeZaloWsFrame(1, 1, 1, { key: cipherKeyB64 }));
+          }
+        },
+        message(ws, raw) {
+          if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+          const f = decodeZaloWsFrame(Buffer.from(raw));
+          if (f.cmd === 2 && f.subCmd === 1) return;
+          wsFrames.push({ cmd: f.cmd, subCmd: f.subCmd, json: f.json });
+
+          const encType = sendCipherKey ? 2 : 0;
+          if (f.cmd === 510 && f.json.lastId === null) {
+            ws.send(
+              encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, {
+                data: {
+                  msgs: [
+                    { msgId: "5001", cliMsgId: "c5001", uidFrom: "66001", idTo: "90008", dName: "QR Client", ts: "1734200010000", msgType: "webchat", content: "First QR catchup" },
+                  ],
+                },
+              })),
+            );
+          } else if (f.cmd === 510 && f.json.lastId === "5001") {
+            ws.send(
+              encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, {
+                data: {
+                  msgs: sendCipherKey
+                    ? []
+                    : [{ msgId: "5002", cliMsgId: "c5002", uidFrom: "66001", idTo: "90008", dName: "QR Client", ts: "1734200011000", msgType: "webchat", content: "Plain fallback msg" }],
+                },
+              })),
+            );
+          } else if (f.cmd === 510) {
+            ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, { data: { msgs: [] } })));
+          } else if (f.cmd === 511) {
+            ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, { data: { groupMsgs: [] } })));
+          } else if (f.cmd === 610) {
+            ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, { data: { reacts: [] } })));
+          } else if (f.cmd === 611) {
+            ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(encType, cipherKeyBytes, { data: { reactGroups: [] } })));
+          }
+        },
+      },
+    });
+
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/account" || u.pathname === "/") {
+          return new Response('<script src="main.645.js"></script>', {
+            headers: { "content-type": "text/html", "set-cookie": "zpw_sek=qr_tok_8; Path=/; Domain=chat.zalo.me" },
+          });
+        }
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) {
+          return Response.json({ error_code: 0, data: { code: "QR_CATCHUP_8", image: `data:image/png;base64,${SAMPLE_PNG_B64}`, token: "tok_8" } });
+        }
+        if (u.pathname.includes("waiting-scan")) {
+          return Response.json({ error_code: 0, data: { avatar: "https://av.test/8.png", display_name: "QR Catchup" } });
+        }
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: 0, data: { confirmed: true } });
+        if (u.pathname.includes("checksession")) {
+          return new Response(JSON.stringify({ error_code: 0, data: {} }), {
+            headers: { "content-type": "application/json", "set-cookie": "zpw_sek=qr_tok_8; Path=/; Domain=chat.zalo.me" },
+          });
+        }
+        if (u.pathname.includes("getLoginInfo")) {
+          const key = deriveZcidEncryptKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+          const payload = {
+            uid: "90008",
+            zpw_enk: secretKeyB64,
+            zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws_qr`],
+            zpw_service_map_v3: {},
+          };
+          return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify(payload)) });
+        }
+        return Response.json({ error_code: 0, data: { settings: {} } });
+      },
+    });
+
+    const w = spawnWorker([
+      "--stdio",
+      "--data-dir",
+      dataDir,
+      "--zalo-base-url",
+      `http://127.0.0.1:${httpServer.port}`,
+    ]);
+    try {
+      w.send({ id: 80, op: "zalo.startQrLogin", args: {} });
+      expect(await w.waitFor((m) => m.id === 80)).toEqual({ id: 80, ok: null });
+
+      // QR login success must automatically fire 510/511/610/611 with lastId: null after cipher_key!
+      const delta1 = await w.waitFor(
+        (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "5001",
+        10000,
+      );
+      expect(delta1.data.message.textContent).toBe("First QR catchup");
+      await Bun.sleep(60);
+
+      for (const cmd of [510, 511, 610, 611]) {
+        expect(wsFrames.some((f) => f.cmd === cmd && f.subCmd === 1 && f.json.lastId === null)).toBe(true);
+      }
+
+      // Now test plaintext fallback without cipher_key on manual reconnect!
+      sendCipherKey = false;
+      w.send({ id: 81, op: "zalo.reconnect", args: { accountKey: "90008" } });
+      expect(await w.waitFor((m) => m.id === 81)).toEqual({ id: 81, ok: null });
+
+      const delta2 = await w.waitFor(
+        (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "5002",
+        10000,
+      );
+      expect(delta2.data.message.textContent).toBe("Plain fallback msg");
+
+      const db = new Database(path.join(dataDir, "rustsale.db"), { readonly: true });
+      const cp = db.query("SELECT last_action_id FROM zalo_sync_checkpoints WHERE stream='user_msg'").get() as any;
+      expect(cp.last_action_id).toBe("5002");
+      db.close();
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+      wsServer.stop(true);
+    }
+  });
+
+  test("9. RS #389 B1 E2E: zalo-worker opens empty dataDir before rul-worker db.open + self-heal old partial DB", async () => {
+    // Reference expected columns directly from rul-core/db/legacy_schema.sql
+    const refDb = new Database(":memory:");
+    const legacySql = fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8");
+    refDb.exec("PRAGMA foreign_keys=OFF;");
+    for (const stmt of legacySql.split("-- @@").map((s) => s.trim()).filter(Boolean)) {
+      refDb.exec(stmt);
+    }
+    const refColsMap: Record<string, string[]> = {};
+    for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+      refColsMap[tbl] = (refDb.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name);
+    }
+    const refCols = (tbl: string) => refColsMap[tbl]!;
+    const refTables = (
+      refDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    refDb.close();
+
+    // Part A: Fresh empty dataDir -> rustsale-zalo-worker FIRST (creates rustsale.db), THEN rustsale-rul-worker db.open
+    const emptyDir = path.join(workTmpDir, "b1_empty_dir");
+    fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
+
+    const zw = spawnWorker(["--stdio", "--data-dir", emptyDir]);
+    try {
+      zw.send({ id: 1, op: "ping" });
+      expect(await zw.waitFor((m) => m.id === 1)).toEqual({ id: 1, ok: "pong" });
+      expect(fs.existsSync(path.join(emptyDir, "rustsale.db"))).toBe(true);
+    } finally {
+      await zw.close();
+    }
+
+    const rw = spawnBinary(rulWorkerBin, [], {}, emptyDir);
+    try {
+      rw.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      const openRes = await rw.waitFor((m) => m.id === 1);
+      expect(openRes.err).toBeUndefined();
+      expect(typeof openRes.ok?.h).toBe("number");
+      expect(openRes.ok.h).toBeGreaterThanOrEqual(0);
+    } finally {
+      await rw.close();
+    }
+
+    const dbA = new Database(path.join(emptyDir, "rustsale.db"), { readonly: true });
+    try {
+      const actualTables = new Set(
+        (dbA.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(
+          (r) => r.name,
+        ),
+      );
+      expect(actualTables.has("leads")).toBe(true);
+      for (const tbl of refTables) {
+        expect(actualTables.has(tbl)).toBe(true);
+      }
+
+      for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+        const cols = (dbA.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name);
+        expect(cols).toEqual(refCols(tbl));
+      }
+
+      const idxCleanup = dbA
+        .query("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_staged_attachments_cleanup'")
+        .get() as any;
+      expect(idxCleanup?.name).toBe("idx_staged_attachments_cleanup");
+    } finally {
+      dbA.close();
+    }
+
+    // Part B: Pre-existing old 0.1.0-10 partial DB (missing 14 columns across 3 tables, no leads table) -> rul-worker self-heals!
+    const partialDir = path.join(workTmpDir, "b1_old_partial_dir");
+    fs.mkdirSync(partialDir, { recursive: true, mode: 0o700 });
+    const partialDbPath = path.join(partialDir, "rustsale.db");
+    const seedOld = new Database(partialDbPath);
+    seedOld.exec(`
+      CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
+      CREATE TABLE channel_identities (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, channel TEXT NOT NULL, channel_account_id INTEGER, identity_namespace TEXT NOT NULL, external_id TEXT NOT NULL, normalized_address TEXT, display_name TEXT, avatar_url TEXT, link_source TEXT NOT NULL DEFAULT 'unlinked', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE message_send_batches (id TEXT PRIMARY KEY, conversation_id INTEGER NOT NULL, channel_account_id INTEGER NOT NULL, client_batch_id TEXT, reply_to_message_id INTEGER, part_count INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sending', completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE conversation_staged_attachments (staged_attachment_id TEXT PRIMARY KEY, conversation_id INTEGER NOT NULL, local_path TEXT NOT NULL, file_name TEXT, media_type TEXT, mime_type TEXT, file_size_bytes INTEGER, status TEXT NOT NULL DEFAULT 'staged', claimed_at TEXT, created_at TEXT NOT NULL);
+    `);
+    seedOld.close();
+
+    const rwPartial = spawnBinary(rulWorkerBin, [], {}, partialDir);
+    try {
+      rwPartial.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      const openPartialRes = await rwPartial.waitFor((m) => m.id === 1);
+      expect(openPartialRes.err).toBeUndefined();
+      expect(typeof openPartialRes.ok?.h).toBe("number");
+      expect(openPartialRes.ok.h).toBeGreaterThanOrEqual(0);
+    } finally {
+      await rwPartial.close();
+    }
+
+    const dbB = new Database(partialDbPath, { readonly: true });
+    try {
+      const hasLeads = dbB.query("SELECT count(*) as c FROM sqlite_master WHERE type='table' AND name='leads'").get() as any;
+      expect(hasLeads.c).toBe(1);
+      for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+        const actualColSet = new Set(
+          (dbB.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        for (const col of refCols(tbl)) {
+          expect(actualColSet.has(col)).toBe(true);
+        }
+      }
+      const idxCleanupB = dbB
+        .query("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_staged_attachments_cleanup'")
+        .get() as any;
+      expect(idxCleanupB?.name).toBe("idx_staged_attachments_cleanup");
+    } finally {
+      dbB.close();
     }
   });
 });

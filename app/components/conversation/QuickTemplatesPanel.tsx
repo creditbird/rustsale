@@ -1,5 +1,5 @@
-import { Scroll, signal, Text, View } from "nsh";
-import { Button as Base, TextView } from "nsh/base";
+import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { Button as Base, Popover, TextView } from "nsh/base";
 import { ConversationActions } from "../../stores/coreBridge";
 import { Badge, Button, Chip, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
 import {
@@ -54,78 +54,107 @@ export interface QuickTemplatesPickerProps {
   onSelect: (template: QuickTemplate) => void;
   onOpenManager: () => void;
   onClose: () => void;
+  /** Optional trigger element anchored by native NSH `<Popover>` (click-outside & Escape auto-close). */
+  trigger?: JSX.Element;
+  /** Controlled open/close callback from native `<Popover>` (`triggerPress`, `pressOutside`, `cancel`). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
   const ranked = () => rankQuickTemplates(props.templates(), props.query());
 
+  const renderPanel = (anchored: boolean) => (
+    <View
+      testID="quick-template-popover"
+      class={`${anchored ? "w-[380px] max-w-[460px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg`}
+    >
+      <View class="flex-row items-center justify-between gap-2">
+        <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
+        <View class="flex-row items-center gap-1.5">
+          <Button
+            testID="manage-quick-templates-btn"
+            size="sm"
+            variant="secondary"
+            label="Quản lý mẫu"
+            onPress={props.onOpenManager}
+          />
+          <IconButton
+            testID="close-quick-templates-btn"
+            icon="x"
+            label="Đóng"
+            tooltip="Đóng"
+            iconSize={14}
+            onPress={props.onClose}
+          />
+        </View>
+      </View>
+
+      <Input
+        testID="quick-tpl-picker-search"
+        variant="search"
+        value={props.query()}
+        onValue={props.onQuery}
+        placeholder="Lọc theo phím tắt, tiêu đề, nội dung…"
+      />
+
+      <If when={ranked().length === 0}>
+        <Text testID="quick-tpl-picker-empty" class="py-2 text-center text-xs text-ink-secondary">
+          Không có mẫu trả lời nhanh phù hợp.
+        </Text>
+      </If>
+
+      <If when={ranked().length > 0}>
+        <Scroll class="max-h-[180px] rounded-[8px] bg-inset">
+          <View class="gap-0.5 p-1">
+            <Each of={ranked().slice(0, 50)} key={(t) => String(t.id)}>
+              {(item) => (
+                <Base
+                  testID={`quick-tpl-item-${item().id}`}
+                  accessibilityLabel={`${item().shortcut} ${item().title}`}
+                  onPress={() => props.onSelect(item())}
+                  class={`gap-0.5 rounded-[6px] px-2.5 py-1.5 cursor-pointer disabled:cursor-default ${ROW}`}
+                >
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-xs font-semibold text-ink">{`/${item().shortcut}`}</Text>
+                    <If when={(item().category ?? "") !== ""}>
+                      <Badge label={item().category ?? ""} tone="neutral" />
+                    </If>
+                  </View>
+                  <Text class="truncate text-xs font-medium text-ink">{item().title}</Text>
+                  <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
+                </Base>
+              )}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+    </View>
+  );
+
+  if (props.trigger) {
+    return (
+      <Popover
+        open={props.open()}
+        placement="top"
+        align="start"
+        offset={8}
+        margin={12}
+        closeOnEscape
+        closeOnPressOutside
+        onOpenChange={(e) => {
+          if (props.onOpenChange) props.onOpenChange(e.open);
+          else if (!e.open) props.onClose();
+        }}
+        trigger={props.trigger}
+      >
+        {renderPanel(true)}
+      </Popover>
+    );
+  }
+
   return (
     <If when={props.open()}>
-      <View
-        testID="quick-template-popover"
-        class="mx-4 mb-1 gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg"
-      >
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
-          <View class="flex-row items-center gap-1.5">
-            <Button
-              testID="manage-quick-templates-btn"
-              size="sm"
-              variant="secondary"
-              label="Quản lý mẫu"
-              onPress={props.onOpenManager}
-            />
-            <IconButton
-              testID="close-quick-templates-btn"
-              icon="x"
-              label="Đóng"
-              tooltip="Đóng"
-              iconSize={14}
-              onPress={props.onClose}
-            />
-          </View>
-        </View>
-
-        <Input
-          testID="quick-tpl-picker-search"
-          variant="search"
-          value={props.query()}
-          onValue={props.onQuery}
-          placeholder="Lọc theo phím tắt, tiêu đề, nội dung…"
-        />
-
-        <If when={ranked().length === 0}>
-          <Text testID="quick-tpl-picker-empty" class="py-2 text-center text-xs text-ink-secondary">
-            Không có mẫu trả lời nhanh phù hợp.
-          </Text>
-        </If>
-
-        <If when={ranked().length > 0}>
-          <Scroll class="max-h-[180px] rounded-[8px] bg-inset">
-            <View class="gap-0.5 p-1">
-              <Each of={ranked().slice(0, 50)} key={(t) => String(t.id)}>
-                {(item) => (
-                  <Base
-                    testID={`quick-tpl-item-${item().id}`}
-                    accessibilityLabel={`${item().shortcut} ${item().title}`}
-                    onPress={() => props.onSelect(item())}
-                    class={`gap-0.5 rounded-[6px] px-2.5 py-1.5 ${ROW}`}
-                  >
-                    <View class="flex-row items-center justify-between gap-2">
-                      <Text class="text-xs font-semibold text-ink">{`/${item().shortcut}`}</Text>
-                      <If when={(item().category ?? "") !== ""}>
-                        <Badge label={item().category ?? ""} tone="neutral" />
-                      </If>
-                    </View>
-                    <Text class="truncate text-xs font-medium text-ink">{item().title}</Text>
-                    <Text class="truncate text-xs text-ink-secondary">{item().bodyText}</Text>
-                  </Base>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-        </If>
-      </View>
+      {renderPanel(false)}
     </If>
   );
 }

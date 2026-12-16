@@ -194,6 +194,14 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       imageError.set(false);
     }
 
+    // Clear loaded IDs from `requestedAttachments` so if an image is later evicted by LRU-24
+    // and the user navigates back to it, it smoothly re-fetches on demand.
+    for (const item of list) {
+      if (item.src !== "" && typeof item.attachmentId === "number") {
+        requestedAttachments.delete(item.attachmentId);
+      }
+    }
+
     for (const attId of galleryPreloadTargets(list, idx)) {
       if (!requestedAttachments.has(attId)) {
         requestedAttachments.add(attId);

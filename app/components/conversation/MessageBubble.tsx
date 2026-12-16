@@ -1,5 +1,5 @@
 import { effect, Image, signal, Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
+import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { FOCUS, Icon, IconButton, PRESS } from "../../ui";
 import {
@@ -67,6 +67,10 @@ export interface MessageBubbleProps {
   onOpenMemberProfile?: (member: GroupMemberProfileTarget) => void;
   /** Click handler for quoted replies (`msg-reply-quote-*`) to scroll & highlight the original message. */
   onJumpToMessage?: (targetMessageId: number) => void;
+  /** Controlled reaction-picker open state (single active picker across the whole timeline). */
+  reactionPickerOpen?: () => boolean;
+  /** Controlled reaction-picker toggle/close handler (trigger press, pressOutside, Escape, or pick). */
+  onReactionPickerOpenChange?: (messageId: number, open: boolean) => void;
 }
 
 function InlineImageAttachment(props: {
@@ -87,14 +91,17 @@ function InlineImageAttachment(props: {
 }) {
   const imgDecodeError = signal(false);
   let lastAttId = props.att().id;
+  let requestedAttId: number | null = null;
 
   effect(() => {
     const a = props.att();
     if (a.id !== lastAttId) {
       lastAttId = a.id;
+      requestedAttId = null;
       imgDecodeError.set(false);
     }
-    if (a.id > 0 && !props.resolvedMedia()[a.id] && !props.mediaFailedIds().has(a.id)) {
+    if (a.id > 0 && requestedAttId !== a.id) {
+      requestedAttId = a.id;
       props.ensureAttachmentMedia(a);
     }
   });
@@ -522,9 +529,16 @@ interface RenderMentionPart {
  * inline media/sticker/file rendering, recalled state, reactions and Lucide IconButton actions.
  */
 export function MessageBubble(props: MessageBubbleProps) {
-  const reactOpen = signal(false);
-
+  const localReactOpen = signal(false);
   const r = props.row;
+  const reactOpen = () => (props.reactionPickerOpen ? props.reactionPickerOpen() : localReactOpen());
+  const setReactOpen = (next: boolean) => {
+    if (props.onReactionPickerOpenChange) {
+      props.onReactionPickerOpenChange(r().id, next);
+    } else {
+      localReactOpen.set(next);
+    }
+  };
   const out = () => r().direction === "outbound";
   const recalled = () => isRecalledMessage(r());
   const replyObj = (): ConversationReplyTarget | null => r().replyTarget ?? r().replyTo ?? null;
@@ -911,34 +925,7 @@ export function MessageBubble(props: MessageBubbleProps) {
         </View>
       </If>
 
-      {/* Inline quick reaction picker */}
-      <If when={reactOpen() && !recalled()}>
-        <View
-          testID={`msg-reaction-picker-${r().id}`}
-          class="select-none mt-1 flex-row items-center gap-0.5 rounded-full border border-edge bg-menu px-1.5 py-0.5 shadow-md"
-        >
-          <Each of={QUICK_REACTIONS} key={(opt) => opt.code}>
-            {(opt) => (
-              <Base
-                testID={`msg-react-opt-${r().id}-${opt().code}`}
-                accessibilityLabel={opt().label}
-                onPress={() => {
-                  const existing = reactions().find(
-                    (g) => reactionIconToCode(g.reactionIcon) === opt().code && g.includesMe,
-                  );
-                  reactOpen.set(false);
-                  props.onToggleReaction(r(), opt().code, !existing);
-                }}
-                class={`h-7 w-7 items-center justify-center rounded-full cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
-              >
-                <Text class="select-none text-[14px]">{opt().emoji}</Text>
-              </Base>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      {/* Compact Lucide IconButton actions row */}
+      {/* Compact Lucide IconButton actions row + anchored native reaction Popover */}
       <If when={!recalled()}>
         <View class={`select-none mt-0.5 flex-row items-center gap-0.5 ${out() ? "justify-end" : "justify-start"}`}>
           <IconButton
@@ -950,15 +937,52 @@ export function MessageBubble(props: MessageBubbleProps) {
             class="h-6 w-6 rounded-[6px]"
             onPress={() => props.onReply(r())}
           />
-          <IconButton
-            testID={`msg-react-${r().id}`}
-            icon="smile-plus"
-            label="Thả cảm xúc"
-            tooltip="Thả cảm xúc"
-            iconSize={13}
-            class="h-6 w-6 rounded-[6px]"
-            onPress={() => reactOpen.set(!reactOpen())}
-          />
+          <Popover
+            open={reactOpen() && !recalled()}
+            placement="top"
+            align={out() ? "end" : "start"}
+            offset={6}
+            margin={8}
+            closeOnEscape
+            closeOnPressOutside
+            onOpenChange={(e) => setReactOpen(e.open)}
+            trigger={
+              <IconButton
+                testID={`msg-react-${r().id}`}
+                icon="smile-plus"
+                label="Thả cảm xúc"
+                tooltip="Thả cảm xúc"
+                iconSize={13}
+                class={`h-6 w-6 rounded-[6px] ${reactOpen() ? "bg-ink/10" : ""}`}
+                iconClass={reactOpen() ? "tint-ink" : "tint-ink-secondary"}
+                onPress={() => {}}
+              />
+            }
+          >
+            <View
+              testID={`msg-reaction-picker-${r().id}`}
+              class="select-none flex-row items-center gap-0.5 rounded-full border border-edge bg-menu px-1.5 py-0.5 shadow-md"
+            >
+              <Each of={QUICK_REACTIONS} key={(opt) => opt.code}>
+                {(opt) => (
+                  <Base
+                    testID={`msg-react-opt-${r().id}-${opt().code}`}
+                    accessibilityLabel={opt().label}
+                    onPress={() => {
+                      const existing = reactions().find(
+                        (g) => reactionIconToCode(g.reactionIcon) === opt().code && g.includesMe,
+                      );
+                      setReactOpen(false);
+                      props.onToggleReaction(r(), opt().code, !existing);
+                    }}
+                    class={`h-7 w-7 items-center justify-center rounded-full cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
+                  >
+                    <Text class="select-none text-[14px]">{opt().emoji}</Text>
+                  </Base>
+                )}
+              </Each>
+            </View>
+          </Popover>
           <IconButton
             testID={`msg-pin-${r().id}`}
             icon="pin"
