@@ -60,7 +60,7 @@ export const ZALO_WORKER_CONFIG_EXIT_CODE = 78;
 
 const DEFAULTS = {
   startupTimeoutMs: 30_000,
-  pingIntervalMs: 10_000,
+  pingIntervalMs: 60_000,
   pingTimeoutMs: 3_000,
   maxRestarts: 5,
   backoffMs: [200, 1_000, 5_000],

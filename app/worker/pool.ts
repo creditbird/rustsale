@@ -18,6 +18,7 @@ import {
   type SpawnFn,
   type WorkerEvent,
   WorkerProcess,
+  type WorkerProcessOptions,
   defaultSpawn,
 } from "./client";
 import { WorkerError, utf8Length } from "./errors";
@@ -239,7 +240,10 @@ export interface PoolOptions {
   /** The OS name (`process.platform`), for choosing the packaged worker. Default: the running OS. */
   platform?: string;
   args?: string[];
-  /** Read-only workers next to the single writer. Default 3 (4 processes). */
+  /**
+   * Read-only workers next to the single writer. Default 0 (1 writer process at boot; when omitted, lazily
+   * scales up to at most 1 reader `reader1` only on concurrent read contention while the writer is busy).
+   */
   readers?: number;
   /** Default per-call timeout. Default 30 000 ms. */
   timeoutMs?: number;
@@ -319,15 +323,18 @@ function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
 export class WorkerPool {
   private readonly writer: WorkerProcess;
   private readonly readerList: WorkerProcess[];
+  private readonly baseOpts: WorkerProcessOptions;
+  private readonly maxLazyReaders: number;
   private readonly timeoutMs: number;
   private readonly dbs = new Map<number, string>();
   /** Per worker: logical h → that process's handle. */
   private readonly handles = new Map<WorkerProcess, Map<number, Mapped>>();
+  private writerPending = 0;
   private nextH = 1;
   private closed = false;
 
   constructor(opts: PoolOptions = {}) {
-    const base = {
+    const base: WorkerProcessOptions = {
       command: resolveWorkerCommand(opts.command, opts.platform ?? process.platform),
       args: opts.args ?? [],
       timeoutMs: opts.timeoutMs ?? 30_000,
@@ -337,8 +344,11 @@ export class WorkerPool {
       spawn: withSpawnMessage(opts.spawn ?? defaultSpawn),
       onEvent: opts.onEvent,
     };
+    this.baseOpts = base;
     this.timeoutMs = base.timeoutMs;
-    const readers = Math.max(0, Math.floor(opts.readers ?? 3));
+    const explicitReaders = opts.readers !== undefined;
+    const readers = explicitReaders ? Math.max(0, Math.floor(opts.readers ?? 0)) : 0;
+    this.maxLazyReaders = explicitReaders ? 0 : 1;
     this.writer = new WorkerProcess("writer", base);
     this.readerList = [];
     for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
@@ -402,10 +412,16 @@ export class WorkerPool {
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
-        const h = await withDeadline(this.handleOn(w, logical, generation), left).catch((err: unknown) => {
-          // The caller's op was never sent, whatever happened to the db.open in front of it.
-          throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
-        });
+        let h: number;
+        if (w === this.writer) this.writerPending += 1;
+        try {
+          h = await withDeadline(this.handleOn(w, logical, generation), left).catch((err: unknown) => {
+            // The caller's op was never sent, whatever happened to the db.open in front of it.
+            throw err instanceof WorkerError && err.maybeRan ? new WorkerError(err.code, err.message, false) : err;
+          });
+        } finally {
+          if (w === this.writer) this.writerPending -= 1;
+        }
         if (opts.signal?.aborted) throw new WorkerError("CANCELLED", "call cancelled", false);
         if (!this.dbs.has(logical)) throw new WorkerError("INVALID_CALL", `db handle ${logical} was closed`, false);
         const rest = deadline === Infinity ? 0 : Math.max(1, deadline - now());
@@ -509,6 +525,15 @@ export class WorkerPool {
    */
   private pick(lane: Lane, tried: ReadonlySet<WorkerProcess> = new Set(), noWriter = false): WorkerProcess | null {
     if (lane === "read") {
+      if (
+        !this.closed &&
+        this.readerList.length < this.maxLazyReaders &&
+        (this.writer.inFlight > 0 || this.writerPending > 0)
+      ) {
+        const reader = new WorkerProcess(`reader${this.readerList.length + 1}`, this.baseOpts);
+        this.readerList.push(reader);
+        this.handles.set(reader, new Map());
+      }
       const readers = tried.size === 0 ? this.readerList : this.readerList.filter((r) => !tried.has(r));
       const found = this.pickReader(readers) ?? (tried.size === 0 ? null : this.pickReader(this.readerList));
       if (found !== null) return found;

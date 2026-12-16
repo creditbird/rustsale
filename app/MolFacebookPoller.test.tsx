@@ -36,6 +36,10 @@ test("store helpers parse poller output, format summaries, and tone processing/d
     private_replied: 1,
     skipped: 1,
     failed: 0,
+    messenger_pages_synced: 0,
+    messenger_conversations_checked: 0,
+    messenger_messages_ingested: 0,
+    messenger_updated_conversation_ids: [],
   });
   expect(parsePollerOutput("not json")).toBeNull();
   expect(parsePollerOutput("")).toBeNull();

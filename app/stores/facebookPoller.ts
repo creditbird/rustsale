@@ -12,11 +12,22 @@
  */
 import process from "process";
 import { signal } from "nsh";
-import { emitCoreEvent } from "./coreEventSource";
+import { Facebook } from "./coreBridge";
+import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
 
 export const FB_POLLER_EVENT = "facebook-comments-polled";
+export const FB_ACCOUNT_UPDATED_EVENT = "facebook-accounts-updated";
 export const FB_POLLER_INTERVAL_MS = 30_000;
+export const FB_POLLER_IDLE_INTERVAL_MS = 120_000;
 const DEFAULT_RUN_TIMEOUT_MS = 25_000;
+const MAX_MESSENGER_UPDATED_IDS = 50;
+
+const FB_ACCOUNT_WAKE_EVENTS: ReadonlySet<string> = new Set([
+  FB_ACCOUNT_UPDATED_EVENT,
+  "facebook-account-updated",
+  "facebook-account-connected",
+  "facebook-page-connected",
+]);
 
 export interface FacebookPollStats {
   pages_polled: number;
@@ -28,10 +39,14 @@ export interface FacebookPollStats {
   private_replied: number;
   skipped: number;
   failed: number;
+  messenger_pages_synced: number;
+  messenger_conversations_checked: number;
+  messenger_messages_ingested: number;
+  messenger_updated_conversation_ids: number[];
 }
 
 export type FacebookPollResult =
-  | { ok: true; stats: FacebookPollStats }
+  | { ok: true; stats: FacebookPollStats; skippedIdle?: true }
   | { ok: false; error: string };
 
 export interface PollerRunOutput {
@@ -43,10 +58,13 @@ export interface PollerRunOutput {
 
 export interface FacebookPollerDeps {
   run: (program: string, args: string[], options: { timeoutMs: number }) => Promise<PollerRunOutput>;
+  hasActiveFacebookPages?: () => Promise<boolean>;
   dataDir: () => string | null;
   emit: (name: string, payload: unknown) => void;
+  subscribe?: (listener: (name: string, payload: unknown) => void) => () => void;
   command?: string;
   intervalMs?: number;
+  idleIntervalMs?: number;
   timeoutMs?: number;
   setIntervalFn?: (fn: () => void, ms: number) => unknown;
   clearIntervalFn?: (handle: unknown) => void;
@@ -57,13 +75,61 @@ export const pollingComments = signal(false);
 
 let overrideDeps: Partial<FacebookPollerDeps> | null = null;
 let inFlight: Promise<FacebookPollResult> | null = null;
+const activeWakers = new Set<() => void>();
+const activeResetters = new Set<() => void>();
+
+function emptyPollStats(): FacebookPollStats {
+  return {
+    pages_polled: 0,
+    posts_scanned: 0,
+    comments_seen: 0,
+    matched: 0,
+    liked: 0,
+    public_replied: 0,
+    private_replied: 0,
+    skipped: 0,
+    failed: 0,
+    messenger_pages_synced: 0,
+    messenger_conversations_checked: 0,
+    messenger_messages_ingested: 0,
+    messenger_updated_conversation_ids: [],
+  };
+}
+
+/**
+ * Lightweight DB pre-check through `rustsale-rul-worker` (`Facebook.accounts()`) so background ticks
+ * never fork/exec `rustsale-fb-poller` when no active (non-expired, non-revoked) Fanpage exists (#392).
+ */
+async function defaultHasActiveFacebookPages(): Promise<boolean> {
+  try {
+    const accounts = await Facebook.accounts();
+    if (!Array.isArray(accounts) || accounts.length === 0) return false;
+    return accounts.some((raw) => {
+      if (raw === null || typeof raw !== "object") return false;
+      const r = raw as { tokenStatus?: unknown; token_status?: unknown };
+      const st =
+        typeof r.tokenStatus === "string"
+          ? r.tokenStatus
+          : typeof r.token_status === "string"
+            ? r.token_status
+            : "";
+      const lower = st.trim().toLowerCase();
+      return lower !== "expired" && lower !== "revoked";
+    });
+  } catch {
+    return false;
+  }
+}
 
 export function realFacebookPollerDeps(): FacebookPollerDeps {
   return {
     run: (program, args, options) => process.run(program, args, options) as Promise<PollerRunOutput>,
+    hasActiveFacebookPages: defaultHasActiveFacebookPages,
     dataDir: () => process.dataDir ?? null,
     emit: emitCoreEvent,
+    subscribe: subscribeCoreEvents,
     intervalMs: FB_POLLER_INTERVAL_MS,
+    idleIntervalMs: FB_POLLER_IDLE_INTERVAL_MS,
     timeoutMs: DEFAULT_RUN_TIMEOUT_MS,
     setIntervalFn: (fn, ms) => setInterval(fn, ms),
     clearIntervalFn: (h) => clearInterval(h as ReturnType<typeof setInterval>),
@@ -77,12 +143,41 @@ export function useFacebookPollerDeps(deps: Partial<FacebookPollerDeps> | null):
   pollingComments.set(false);
 }
 
+/** Wakes any running background Facebook poller immediately (e.g. after connecting a new Fanpage). */
+export function wakeFacebookPoller(): void {
+  for (const wake of activeWakers) wake();
+}
+
 function resolveDeps(deps?: Partial<FacebookPollerDeps>): FacebookPollerDeps {
-  return { ...realFacebookPollerDeps(), ...(overrideDeps ?? {}), ...(deps ?? {}) };
+  const base = realFacebookPollerDeps();
+  const hasCustomRun = deps?.run !== undefined || overrideDeps?.run !== undefined;
+  const explicitGate = deps?.hasActiveFacebookPages ?? overrideDeps?.hasActiveFacebookPages;
+  return {
+    ...base,
+    ...(overrideDeps ?? {}),
+    ...(deps ?? {}),
+    // Keep backwards compatibility with tests that mock `run` without supplying `hasActiveFacebookPages`.
+    hasActiveFacebookPages:
+      explicitGate !== undefined ? explicitGate : hasCustomRun ? undefined : base.hasActiveFacebookPages,
+  };
 }
 
 function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+function positiveIntIds(v: unknown, limit = MAX_MESSENGER_UPDATED_IDS): number[] {
+  if (!Array.isArray(v)) return [];
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const item of v) {
+    if (out.length >= limit) break;
+    if (typeof item === "number" && Number.isFinite(item) && Number.isInteger(item) && item > 0 && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 /** Parses the single-line `{"ok": {...}}` JSON summary printed by `rustsale-fb-poller --once`. */
@@ -105,6 +200,10 @@ export function parsePollerOutput(stdout: string): FacebookPollStats | null {
           private_replied: num(o.private_replied),
           skipped: num(o.skipped),
           failed: num(o.failed),
+          messenger_pages_synced: num(o.messenger_pages_synced),
+          messenger_conversations_checked: num(o.messenger_conversations_checked),
+          messenger_messages_ingested: num(o.messenger_messages_ingested),
+          messenger_updated_conversation_ids: positiveIntIds(o.messenger_updated_conversation_ids),
         };
       }
     } catch {
@@ -115,7 +214,29 @@ export function parsePollerOutput(stdout: string): FacebookPollStats | null {
 }
 
 /** Formats a user-facing Vietnamese summary after a manual poll. */
-export function formatPollSummary(stats: FacebookPollStats): string {
+export function formatPollSummary(
+  stats: Pick<
+    FacebookPollStats,
+    | "pages_polled"
+    | "posts_scanned"
+    | "comments_seen"
+    | "matched"
+    | "liked"
+    | "public_replied"
+    | "private_replied"
+    | "skipped"
+    | "failed"
+  > &
+    Partial<
+      Pick<
+        FacebookPollStats,
+        | "messenger_pages_synced"
+        | "messenger_conversations_checked"
+        | "messenger_messages_ingested"
+        | "messenger_updated_conversation_ids"
+      >
+    >,
+): string {
   if (stats.matched === 0 && stats.failed === 0) {
     return "Đã quét xong, chưa có bình luận mới khớp quy tắc.";
   }
@@ -148,9 +269,21 @@ export async function pollFacebookCommentsOnce(
     return { ok: false, error: err };
   }
 
-  pollingComments.set(true);
+  const checkIdleGate = opts.silent === true && deps.hasActiveFacebookPages !== undefined;
+  if (!checkIdleGate) {
+    pollingComments.set(true);
+  }
   const task = (async (): Promise<FacebookPollResult> => {
     try {
+      if (checkIdleGate) {
+        const hasPages = await deps.hasActiveFacebookPages!().catch(() => false);
+        if (!hasPages) {
+          return { ok: true, stats: emptyPollStats(), skippedIdle: true };
+        }
+        pollingComments.set(true);
+      }
+      for (const reset of activeResetters) reset();
+
       const out = await deps.run(command, ["--data-dir", dir, "--once"], {
         timeoutMs: deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
       });
@@ -166,7 +299,22 @@ export async function pollFacebookCommentsOnce(
         deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
-      if (!opts.silent || stats.matched > 0 || stats.failed > 0) {
+      if (stats.messenger_messages_ingested > 0) {
+        const convIds =
+          stats.messenger_updated_conversation_ids.length > 0
+            ? stats.messenger_updated_conversation_ids
+            : [0];
+        for (const conversationId of convIds) {
+          deps.emit("conversation-invalidated", {
+            conversationId,
+            leadId: null,
+            channel: "messenger",
+            reason: "messenger_sync",
+            messageId: null,
+          });
+        }
+      }
+      if (!opts.silent || stats.matched > 0 || stats.failed > 0 || stats.messenger_messages_ingested > 0) {
         deps.emit(FB_POLLER_EVENT, { ok: true, stats, source });
       }
       return { ok: true, stats };
@@ -190,23 +338,67 @@ export async function pollFacebookCommentsOnce(
 }
 
 /**
- * Starts the 30 s background comment poller (mounted once in `app/Shell.tsx`).
- * Returns a cleanup callback that cancels the timer cleanly.
+ * Starts the background Facebook comment & Messenger sync poller (mounted once in `app/Shell.tsx`).
+ * Polls every 30 s while at least one active Fanpage exists, backs off to 120 s (with zero fork/exec)
+ * when idle, and wakes immediately on Facebook account updates or `wakeFacebookPoller()`.
+ * Returns a cleanup callback that cancels the timer and event subscription cleanly.
  */
 export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): () => void {
   const resolved = resolveDeps(deps);
   const intervalMs = resolved.intervalMs ?? FB_POLLER_INTERVAL_MS;
+  const idleIntervalMs = resolved.idleIntervalMs ?? FB_POLLER_IDLE_INTERVAL_MS;
   const setInt = resolved.setIntervalFn ?? ((fn, ms) => setInterval(fn, ms));
   const clearInt = resolved.clearIntervalFn ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+  const subscribe = resolved.subscribe ?? subscribeCoreEvents;
 
   let stopped = false;
-  const handle = setInt(() => {
+  let currentDelay = intervalMs;
+  let handle: unknown = null;
+
+  const reschedule = (nextDelay: number): void => {
+    if (stopped || currentDelay === nextDelay) return;
+    clearInt(handle);
+    currentDelay = nextDelay;
+    handle = setInt(onTick, currentDelay);
+  };
+
+  const onTick = (): void => {
     if (stopped || inFlight !== null) return;
-    void pollFacebookCommentsOnce({ silent: true, deps });
-  }, intervalMs);
+    void pollFacebookCommentsOnce({ silent: true, deps }).then((res) => {
+      if (stopped) return;
+      if (res.ok && res.skippedIdle) {
+        reschedule(idleIntervalMs);
+      } else {
+        reschedule(intervalMs);
+      }
+    });
+  };
+
+  const wake = (): void => {
+    if (stopped) return;
+    reschedule(intervalMs);
+    if (inFlight === null) onTick();
+  };
+
+  const resetToActive = (): void => {
+    if (stopped) return;
+    reschedule(intervalMs);
+  };
+
+  handle = setInt(onTick, currentDelay);
+  activeWakers.add(wake);
+  activeResetters.add(resetToActive);
+  const unsubscribe = subscribe((name) => {
+    if (FB_ACCOUNT_WAKE_EVENTS.has(name)) {
+      wake();
+    }
+  });
 
   return () => {
     stopped = true;
+    activeWakers.delete(wake);
+    activeResetters.delete(resetToActive);
+    unsubscribe();
     clearInt(handle);
   };
 }
