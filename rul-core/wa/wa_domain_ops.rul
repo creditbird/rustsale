@@ -146,6 +146,7 @@ data seg 0 {
   ENV_ROOT = hex "5255535453414c455f57415f57535f524f4f545f4b4559"
   ENV_INSEC = hex "5255535453414c455f57415f57535f494e5345435552455f4c4f4f504241434b"
   ENV_TTL1 = hex "5255535453414c455f57415f51525f54544c5f4d53"
+  ENV_ROT = hex "5255535453414c455f57415f51525f524f544154455f4d53"
   ENV_HOST2 = hex "5255535453414c455f57415f454447455f484f5354"
   ENV_PORT2 = hex "5255535453414c455f57415f454447455f504f5254"
   ENV_CA2 = hex "5255535453414c455f57415f43415f43455254"
@@ -3977,10 +3978,13 @@ local %hi_17_17 = 17
 local %lo_18_18 = 18
 local %et_15_19 = 15
 local %t_16_20 = 16
-local %r_10_21 = 10
-local %t1_11_22 = 11
-local %t_12_23 = 12
-local %n_13_24 = 13
+local %er2_16_21 = 16
+local %t_17_22 = 17
+local %r_10_23 = 10
+local %t1_11_24 = 11
+local %t2_12_25 = 12
+local %t_13_26 = 13
+local %n_13_27 = 13
 $f94_1 = Call 3(0, 0)
 $f94_2 = Call 13(0, 0)
 %host_0_0 = 4653056
@@ -4121,71 +4125,90 @@ If $f94_63
 $f94_65 = Call 45(4395192, %t_16_20)
 End
 End
+$f94_66 = Call 80(ENV_ROT.off, ENV_ROT.len, 4654156, 9)
+%er2_16_21 = $f94_66
+$f94_67 = CmpGt %er2_16_21 0
+If $f94_67
+$f94_68 = Call 65(4654156, %er2_16_21)
+%t_17_22 = $f94_68
+$f94_70 = CmpLt %t_17_22 50
+$f94_69 = MaskNot $f94_70
+If $f94_69
+$f94_71 = Call 45(4395200, %t_17_22)
 End
-$f94_66 = Call 36(%host_0_0, %hl_4_4)
-$f94_67 = Call 36(%port_1_1, %pl_5_5)
-$f94_68 = Call 36(0, 0)
-$f94_69 = Call 36(0, 0)
-$f94_70 = Call 4($f94_66, $f94_67, $f94_68, $f94_69)
-%r_10_21 = $f94_70
-$f94_71 = CmpLt %r_10_21 0
-If $f94_71
-$f94_72 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_72
 End
-$f94_73 = Call 36(%ca_2_2, %cl_6_6)
-$f94_74 = Call 71()
-$f94_75 = Call 5($f94_73, %flags_7_7, %rootp_8_8, $f94_74)
-%r_10_21 = $f94_75
-$f94_76 = CmpLt %r_10_21 0
-If $f94_76
-$f94_77 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_77
 End
-$f94_78 = Call 93()
-$f94_79 = CmpLt $f94_78 0
-If $f94_79
-$f94_80 = Call 90(T_KEYS.off, T_KEYS.len, 0, 0)
-Return $f94_80
+$f94_72 = Call 36(%host_0_0, %hl_4_4)
+$f94_73 = Call 36(%port_1_1, %pl_5_5)
+$f94_74 = Call 36(0, 0)
+$f94_75 = Call 36(0, 0)
+$f94_76 = Call 4($f94_72, $f94_73, $f94_74, $f94_75)
+%r_10_23 = $f94_76
+$f94_77 = CmpLt %r_10_23 0
+If $f94_77
+$f94_78 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_23, 1)
+Return $f94_78
 End
-$f94_81 = Call 14(4396032, 4396064, 4396096, 0)
-%r_10_21 = $f94_81
-$f94_82 = CmpLt %r_10_21 0
+$f94_79 = Call 36(%ca_2_2, %cl_6_6)
+$f94_80 = Call 71()
+$f94_81 = Call 5($f94_79, %flags_7_7, %rootp_8_8, $f94_80)
+%r_10_23 = $f94_81
+$f94_82 = CmpLt %r_10_23 0
 If $f94_82
-$f94_83 = Call 90(T_KEYS.off, T_KEYS.len, %r_10_21, 1)
+$f94_83 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_23, 1)
 Return $f94_83
 End
-$f94_84 = Call 40(4395192)
-%t1_11_22 = $f94_84
-$f94_86 = CmpGt %t1_11_22 0
-$f94_85 = MaskNot $f94_86
+$f94_84 = Call 93()
+$f94_85 = CmpLt $f94_84 0
 If $f94_85
-%t1_11_22 = 60000
+$f94_86 = Call 90(T_KEYS.off, T_KEYS.len, 0, 0)
+Return $f94_86
 End
-$f94_87 = CmpGt %t1_11_22 20000
-If $f94_87
-%t_12_23 = 20000
+$f94_87 = Call 14(4396032, 4396064, 4396096, 0)
+%r_10_23 = $f94_87
+$f94_88 = CmpLt %r_10_23 0
+If $f94_88
+$f94_89 = Call 90(T_KEYS.off, T_KEYS.len, %r_10_23, 1)
+Return $f94_89
+End
+$f94_90 = Call 40(4395192)
+%t1_11_24 = $f94_90
+$f94_92 = CmpGt %t1_11_24 0
+$f94_91 = MaskNot $f94_92
+If $f94_91
+%t1_11_24 = 60000
+End
+$f94_93 = Call 40(4395200)
+%t2_12_25 = $f94_93
+$f94_95 = CmpGt %t2_12_25 0
+$f94_94 = MaskNot $f94_95
+If $f94_94
+$f94_96 = CmpGt %t1_11_24 20000
+If $f94_96
+%t_13_26 = 20000
 Else
-%t_12_23 = %t1_11_22
+%t_13_26 = %t1_11_24
 End
-$f94_88 = Call 15(%t1_11_22, %t_12_23)
-$f94_89 = Call 16(4396288, 4718592, 32768, 0)
-%n_13_24 = $f94_89
-$f94_90 = CmpLt %n_13_24 0
-If $f94_90
-$f94_91 = Call 90(T_CONNECT.off, T_CONNECT.len, %n_13_24, 1)
-Return $f94_91
+%t2_12_25 = %t_13_26
 End
-$f94_92 = Call 36(4718592, %n_13_24)
-$f94_93 = Call 6(0, 4396032, $f94_92, 10000)
-%r_10_21 = $f94_93
-$f94_94 = Call 49(4718592, %n_13_24)
-$f94_95 = CmpLt %r_10_21 0
-If $f94_95
-$f94_96 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_96
+$f94_97 = Call 15(%t1_11_24, %t2_12_25)
+$f94_98 = Call 16(4396288, 4718592, 32768, 0)
+%n_13_27 = $f94_98
+$f94_99 = CmpLt %n_13_27 0
+If $f94_99
+$f94_100 = Call 90(T_CONNECT.off, T_CONNECT.len, %n_13_27, 1)
+Return $f94_100
 End
-$f94_97 = Call 45(4395008, 2)
+$f94_101 = Call 36(4718592, %n_13_27)
+$f94_102 = Call 6(0, 4396032, $f94_101, 10000)
+%r_10_23 = $f94_102
+$f94_103 = Call 49(4718592, %n_13_27)
+$f94_104 = CmpLt %r_10_23 0
+If $f94_104
+$f94_105 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_23, 1)
+Return $f94_105
+End
+$f94_106 = Call 45(4395008, 2)
 Return 0
 End 0
 
@@ -4533,7 +4556,11 @@ local %sr_6_9 = 6
 local %t1_6_10 = 6
 local %t_7_11 = 7
 local %rl_4_12 = 4
-local %sr_5_13 = 5
+local %q2_5_13 = 5
+local %al2_6_14 = 6
+local %t1b_7_15 = 7
+local %t_8_16 = 8
+local %sr_5_17 = 5
 $f97_1 = Call 40(4395008)
 %ph_1_0 = $f97_1
 $f97_2 = CmpEq %ph_1_0 0
@@ -4673,22 +4700,50 @@ $f97_65 = Call 21($f97_63, $f97_64, 4456448, 65536)
 %rl_4_12 = $f97_65
 $f97_66 = CmpEq %rl_4_12 -67
 If $f97_66
+$f97_67 = Call 36(4521984, %n_2_2)
+$f97_68 = Call 36(4587520, 4096)
+$f97_69 = Call 36(4653056, 1024)
+$f97_70 = Call 18($f97_67, $f97_68, $f97_69, 0)
+%q2_5_13 = $f97_70
+$f97_71 = CmpGt %q2_5_13 0
+If $f97_71
+$f97_72 = Call 19()
+%al2_6_14 = $f97_72
+$f97_73 = CmpGt %al2_6_14 0
+If $f97_73
+$f97_74 = Call 36(4587520, %al2_6_14)
+$f97_75 = Call 7($f97_74)
+End
+$f97_76 = Call 40(4395168)
+$f97_77 = Add $f97_76 1
+$f97_78 = Call 45(4395168, $f97_77)
+$f97_79 = Call 40(4395192)
+%t1b_7_15 = $f97_79
+$f97_80 = CmpGt %t1b_7_15 0
+If $f97_80
+$f97_81 = Div %t1b_7_15 1000
+%t_8_16 = $f97_81
+Else
+%t_8_16 = 60
+End
+$f97_82 = Call 91(%q2_5_13, %t_8_16)
+End
 Return 1
 End
-$f97_67 = CmpLt %rl_4_12 0
-If $f97_67
-$f97_68 = Call 90(T_PAIR.off, T_PAIR.len, %rl_4_12, 1)
+$f97_83 = CmpLt %rl_4_12 0
+If $f97_83
+$f97_84 = Call 90(T_PAIR.off, T_PAIR.len, %rl_4_12, 1)
 Return 0
 End
-$f97_69 = Call 36(4587520, %rl_4_12)
-$f97_70 = Call 7($f97_69)
-%sr_5_13 = $f97_70
-$f97_71 = CmpLt %sr_5_13 0
-If $f97_71
-$f97_72 = Call 90(T_WSERR.off, T_WSERR.len, %sr_5_13, 1)
+$f97_85 = Call 36(4587520, %rl_4_12)
+$f97_86 = Call 7($f97_85)
+%sr_5_17 = $f97_86
+$f97_87 = CmpLt %sr_5_17 0
+If $f97_87
+$f97_88 = Call 90(T_WSERR.off, T_WSERR.len, %sr_5_17, 1)
 Return 0
 End
-$f97_73 = Call 45(4395008, 4)
+$f97_89 = Call 45(4395008, 4)
 Return 1
 End
 Return 1
@@ -4815,12 +4870,13 @@ $f101_39 = Call 45(4395016, %att_l_3)
 $f101_40 = Call 47(4395024, %att_o_2, %att_l_3)
 $f101_41 = Call 45(4395168, 0)
 $f101_42 = Call 45(4395192, 0)
-$f101_43 = Call 70()
-$f101_44 = Add $f101_43 180000
-$f101_45 = Call 45(4395176, $f101_44)
-$f101_46 = Call 45(4395008, 1)
-$f101_47 = Call 75(%io__0, %il_1)
-Return $f101_47
+$f101_43 = Call 45(4395200, 0)
+$f101_44 = Call 70()
+$f101_45 = Add $f101_44 180000
+$f101_46 = Call 45(4395176, $f101_45)
+$f101_47 = Call 45(4395008, 1)
+$f101_48 = Call 75(%io__0, %il_1)
+Return $f101_48
 End 0
 
 # func 102: op_cancel_qr

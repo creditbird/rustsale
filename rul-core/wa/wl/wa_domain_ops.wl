@@ -155,6 +155,7 @@ data ENV_CA str "RUSTSALE_WA_WS_CA";
 data ENV_ROOT str "RUSTSALE_WA_WS_ROOT_KEY";
 data ENV_INSEC str "RUSTSALE_WA_WS_INSECURE_LOOPBACK";
 data ENV_TTL1 str "RUSTSALE_WA_QR_TTL_MS";
+data ENV_ROT str "RUSTSALE_WA_QR_ROTATE_MS";
 data ENV_HOST2 str "RUSTSALE_WA_EDGE_HOST";
 data ENV_PORT2 str "RUSTSALE_WA_EDGE_PORT";
 data ENV_CA2 str "RUSTSALE_WA_CA_CERT";
@@ -172,6 +173,7 @@ const LG_SEQ = 0x004310A0;
 const LG_DEADLINE = 0x004310A8;  // monotonic ms
 const LG_TMPLEN = 0x004310B0;
 const LG_TTL1 = 0x004310B8;
+const LG_TTL2 = 0x004310C0;
 const K_NOISE = 0x00431400;
 const K_ID_PRIV = 0x00431420;
 const K_ADV = 0x00431440;
@@ -461,6 +463,11 @@ func lg_connect() {
       let t = js_int(L_WC + 1100, et);
       if (t >= 50) { st64le(LG_TTL1, t); }
     }
+    let er2 = env_get(ENV_ROT.off, ENV_ROT.len, L_WC + 1100, 9);
+    if (er2 > 0) {
+      let t = js_int(L_WC + 1100, er2);
+      if (t >= 50) { st64le(LG_TTL2, t); }
+    }
   }
   let r = wa_ws::ws_set_endpoint(sp_mk(host, hl), sp_mk(port, pl), sp_mk(0, 0), sp_mk(0, 0));
   if (r < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, r, 1); }
@@ -471,7 +478,9 @@ func lg_connect() {
   if (r < 0) { return lg_fail(T_KEYS.off, T_KEYS.len, r, 1); }
   let t1 = ld64le(LG_TTL1);
   if (t1 <= 0) { t1 = 60000; }
-  wa_pair::pair_set_ttls(t1, t1 > 20000 ? 20000 : t1);
+  let t2 = ld64le(LG_TTL2);
+  if (t2 <= 0) { t2 = t1 > 20000 ? 20000 : t1; }
+  wa_pair::pair_set_ttls(t1, t2);
   let n = wa_pair::pair_build_reg_payload(K_CFG, L_WE, 32768, 0);
   if (n < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, n, 1); }
   r = wa_ws::ws_connect(0, K_NOISE, sp_mk(L_WE, n), 10000);
@@ -624,7 +633,18 @@ export func tick(now) {
   }
   if (ph == PH_QR) {
     let rl = wa_pair::pair_handle_pair_success(sp_mk(L_WA, n), sp_mk(L_WB, 32768), L_PR, 65536);
-    if (rl == -67) { return 1; }
+    if (rl == -67) {
+      // a fresh <pair-device> push while the QR is active: ack it and publish the new QR (sequence++)
+      let q2 = wa_pair::pair_handle_pair_device(sp_mk(L_WA, n), sp_mk(L_WB, 4096), sp_mk(L_WC, 1024), 0);
+      if (q2 > 0) {
+        let al2 = wa_pair::pair_ack_len();
+        if (al2 > 0) { wa_ws::ws_send_node(sp_mk(L_WB, al2)); }
+        st64le(LG_SEQ, ld64le(LG_SEQ) + 1);
+        let t1b = ld64le(LG_TTL1);
+        emit_qr(q2, t1b > 0 ? t1b / 1000 : 60);
+      }
+      return 1;
+    }
     if (rl < 0) { lg_fail(T_PAIR.off, T_PAIR.len, rl, 1); return 0; }
     let sr = wa_ws::ws_send_node(sp_mk(L_WB, rl));
     if (sr < 0) { lg_fail(T_WSERR.off, T_WSERR.len, sr, 1); return 0; }
@@ -676,6 +696,7 @@ func op_start_qr(io_, il, att_o, att_l) {
   cpy(LG_ATT, att_o, att_l);
   st64le(LG_SEQ, 0);
   st64le(LG_TTL1, 0);
+  st64le(LG_TTL2, 0);
   st64le(LG_DEADLINE, now_ms() + LOGIN_TTL_MS);
   st64le(LG_PHASE, PH_CONNECT);
   return reply_null(io_, il);
