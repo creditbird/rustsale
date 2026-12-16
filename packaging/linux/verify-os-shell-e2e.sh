@@ -305,6 +305,24 @@ def main():
             )
             props = res.unpack()[0]
             record["properties"] = sanitize_value(props)
+            pixmap_entries = props.get("IconPixmap")
+            pixmap_sizes = []
+            non_black_visible = 0
+            if isinstance(pixmap_entries, (list, tuple)):
+                for pm in pixmap_entries:
+                    if isinstance(pm, (list, tuple)) and len(pm) >= 3:
+                        w, h, raw = pm[0], pm[1], pm[2]
+                        pixmap_sizes.append([w, h])
+                        if isinstance(raw, (bytes, bytearray, list, tuple)):
+                            for idx in range(0, len(raw) - 3, 4):
+                                a, r, g, b = raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]
+                                if a > 0 and (r > 0 or g > 0 or b > 0):
+                                    non_black_visible += 1
+            record["icon_pixmap_info"] = {
+                "count": len(pixmap_sizes),
+                "sizes": pixmap_sizes,
+                "non_black_visible_pixels": non_black_visible,
+            }
             menu_path = props.get("Menu") or "/MenuBar"
             record["menu_path"] = menu_path
             if menu_path:
@@ -1317,30 +1335,38 @@ report(
     hard_fail=not watcher_ok,
 )
 
-# 3. D-Bus System Tray registration + DbusMenu labels
+# 3. D-Bus System Tray registration + DbusMenu labels + non-black IconPixmap (tray-icon.png guard #385)
 expected_labels = ["Mở RustSale", "Không làm phiền (DND)", "Thoát RustSale"]
 reg_items = dbus.get("registered_items") or []
 inspected = dbus.get("inspected_items") or []
 all_labels = []
+pixmap_infos = []
 for it in inspected:
     for lbl in it.get("menu_labels") or []:
         if lbl not in all_labels:
             all_labels.append(lbl)
+    pm = it.get("icon_pixmap_info")
+    if isinstance(pm, dict):
+        pixmap_infos.append(pm)
 missing_labels = [lbl for lbl in expected_labels if lbl not in all_labels]
-tray_ok = len(reg_items) > 0 and len(missing_labels) == 0
+pixmap_bad = any(
+    pm.get("count", 0) > 0 and pm.get("non_black_visible_pixels", 0) == 0
+    for pm in pixmap_infos
+)
+tray_ok = len(reg_items) > 0 and len(missing_labels) == 0 and not pixmap_bad
 
 if tray_ok:
     report(
         "dbus.tray_sni_and_menu",
         "PASS",
-        f"registered={reg_items} menu_labels={all_labels}",
+        f"registered={reg_items} menu_labels={all_labels} icon_pixmap={pixmap_infos}",
     )
 else:
     status = "FAIL" if expect_tray else "OBSERVED-FAIL"
     report(
         "dbus.tray_sni_and_menu",
         status,
-        f"registered={len(reg_items)} sni_names={dbus.get('sni_bus_names_seen')} menu_labels={all_labels} missing={missing_labels}",
+        f"registered={len(reg_items)} sni_names={dbus.get('sni_bus_names_seen')} menu_labels={all_labels} missing={missing_labels} icon_pixmap={pixmap_infos} pixmap_all_black={pixmap_bad}",
         hard_fail=expect_tray,
     )
 

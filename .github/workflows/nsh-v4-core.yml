@@ -110,10 +110,38 @@ jobs:
           [ "$rc_missing" = 64 ]
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
-      - name: Run rul-core/wa/tests/
+          echo "RUSTSALE_WA_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Build companion pure-Rul binaries for WA integration tests (daemon, rul-worker, media-worker)
         run: |
           set -euo pipefail
+          daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"
+          test -x "$daemon_bin"
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          test -x "$worker_bin"
+          echo "RUSTSALE_DAEMON_BIN=$daemon_bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-media-worker.sh ]; then
+            media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
+            test -x "$media_bin"
+            echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
+          fi
+      - name: Run rul-core/wa/tests/ (contract, protocol & daemon integration; fail on silent skip)
+        run: |
+          set -euo pipefail
+          echo "RUSTSALE_WA_WORKER_BIN=${RUSTSALE_WA_WORKER_BIN}"
+          echo "RUSTSALE_DAEMON_BIN=${RUSTSALE_DAEMON_BIN}"
+          echo "RUSTSALE_WORKER_BIN=${RUSTSALE_WORKER_BIN}"
           bun test rul-core/wa/tests/ 2>&1 | tee "$RUNNER_TEMP/wa-tests.log"
+          if grep -Eq 'Skipping live|SKIP \(' "$RUNNER_TEMP/wa-tests.log"; then
+            echo "::error::One or more rul-core/wa/tests cases were silently skipped in CI"
+            exit 1
+          fi
+          {
+            echo "### rul-core/wa/tests"
+            echo '```'
+            tail -n 30 "$RUNNER_TEMP/wa-tests.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Light job (moved from retired nsh-v3-gates): the build path must fail on a secret key.
   secret-guard:

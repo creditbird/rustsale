@@ -140,6 +140,20 @@ jobs:
         with:
           bun-version: 1.3.11
       - uses: ./.ci/.github/actions/rul-core
+      - name: Build pure-Rul binaries for WA suite (when package=wa)
+        if: inputs.package == 'wa'
+        run: |
+          set -euo pipefail
+          wa_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+          daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          echo "RUSTSALE_WA_WORKER_BIN=$wa_bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_DAEMON_BIN=$daemon_bin" >> "$GITHUB_ENV"
+          echo "RUSTSALE_WORKER_BIN=$worker_bin" >> "$GITHUB_ENV"
+          if [ -x scripts/v4/build-rul-media-worker.sh ]; then
+            media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
+            echo "RUSTSALE_MEDIA_WORKER_BIN=$media_bin" >> "$GITHUB_ENV"
+          fi
       - name: Loop
         run: |
           set -uo pipefail
@@ -221,7 +235,23 @@ jobs:
           case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
           wa_in="${WA[1]}"; exec {wa_in}>&-
           wait "$WA_PID"
+          daemon_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-daemon.sh "$RUNNER_TEMP/daemon" | tail -n 1)"
+          test -x "$daemon_bin"
+          worker_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-worker.sh "$RUNNER_TEMP/rul-worker" | tail -n 1)"
+          test -x "$worker_bin"
+          export RUSTSALE_WA_WORKER_BIN="$bin"
+          export RUSTSALE_DAEMON_BIN="$daemon_bin"
+          export RUSTSALE_WORKER_BIN="$worker_bin"
+          if [ -x scripts/v4/build-rul-media-worker.sh ]; then
+            media_bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-media-worker.sh "$RUNNER_TEMP/media-worker" | tail -n 1)"
+            test -x "$media_bin"
+            export RUSTSALE_MEDIA_WORKER_BIN="$media_bin"
+          fi
           bun test rul-core/wa/tests/ 2>&1 | tee "$RUNNER_TEMP/wa-test.log"
+          if grep -Eq 'Skipping live|SKIP \(' "$RUNNER_TEMP/wa-test.log"; then
+            echo "::error::One or more rul-core/wa/tests cases were silently skipped in qa-full"
+            exit 1
+          fi
       - name: Result lines
         if: always()
         run: |
