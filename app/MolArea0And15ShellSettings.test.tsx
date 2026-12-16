@@ -131,7 +131,7 @@ function recorder(opts: { desktop?: boolean; hasWin?: boolean } = {}): Recorder 
       requestPermission: async () => permission.value,
       show: async (n) => { notes.push(n); return true; },
     },
-    icon: "tray-icon.svg",
+    icon: "tray-icon.png",
     // The real, routed commands: coreBridge -> coreRoute -> workerWire -> settingsWorker -> FakeWorker rows.
     settings: {
       tray: () => Settings.tray() as Promise<unknown>,
@@ -185,7 +185,7 @@ test("A1 the tray comes up with Mở / DND / Thoát from the SQLite rows, quit m
   expect(r.calls).toContain('win.set {"closeOnPress":false}');
   const tray = r.lastTray();
   expect(tray.tooltip).toBe("RustSale");
-  expect(tray.icon).toBe("tray-icon.svg");
+  expect(tray.icon).toBe("tray-icon.png");
   expect(tray.menu.map((m) => m.type ?? m.label)).toEqual(["Mở RustSale", "Không làm phiền (DND)", "separator", "Thoát RustSale"]);
   expect(tray.menu[1]?.checked).toBe(true);
   expect(trayReady()).toBe(true);
