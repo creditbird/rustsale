@@ -34,7 +34,7 @@ esac
 stdlib_mods=(
   "$stdlib/base64.rul"
   "$stdlib/json_tape.rul"
-  "$stdlib/tls.rul"
+  "$root/rul-core/vendor/stdlib/tls.rul"
   "$stdlib/http_client.rul"
   "$stdlib/sha256.rul"
 )

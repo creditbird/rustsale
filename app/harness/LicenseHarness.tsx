@@ -2,7 +2,7 @@
 // to a scripted fake of the `rustsale-engine` license ops. No native module, no network: the same wire shapes as
 // `docs/v4/license-move-to-engine.md`. The log line `ops` lists the ops the screens sent, in order, so a test can
 // assert that nothing but engine ops ran (no `fetch`, no stored session).
-import { mount, signal, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 import { LicenseModal } from "../components/LicenseModal";
 import { useEngineCaller } from "../stores/engineOps";
 import { openLicenseModal, runStartupLicenseGate } from "../stores/license";
@@ -26,28 +26,54 @@ const device = (id: string, name: string, hardware: string) => ({
 
 const log = signal<string[]>([]);
 let signedIn = false;
+let scenarioLoaded = false;
+let connectionError = false;
+let remainingErrorRefreshes = 0;
 let devices = [device("dev-current", HW.hostname, HW.hardware_id), device("dev-old", "Laptop cũ", "HWID-OLD-DEVICE-9999")];
 let tx: Record<string, unknown> | null = null;
 let polling = false;
+
+async function ensureScenario() {
+  if (scenarioLoaded) return;
+  scenarioLoaded = true;
+  const raw = await Storage.getItem("license_harness_error_refreshes");
+  const parsed = raw ? Number.parseInt(raw, 10) : 0;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    connectionError = true;
+    remainingErrorRefreshes = parsed;
+  }
+}
 
 const snapshot = () => ({
   configured: true,
   verified: signedIn,
   hardware: HW,
   user: signedIn ? { id: "user-1", email: "demo@rustsale.test" } : null,
-  verification: signedIn
-    ? { allowed: true, reason: "existing_device", plan_id: "pro", expires_at: "2027-01-15T00:00:00Z", max_devices: 3 }
-    : { allowed: false, reason: "unauthenticated" },
+  verification: connectionError
+    ? { allowed: false, reason: "error" }
+    : signedIn
+      ? { allowed: true, reason: "existing_device", plan_id: "pro", expires_at: "2027-01-15T00:00:00Z", max_devices: 3 }
+      : { allowed: false, reason: "unauthenticated" },
   devices: signedIn ? devices : [],
   active_payment: tx,
   polling,
 });
 
 useEngineCaller(async (op, args) => {
+  await ensureScenario();
   log.set([...log(), op]);
   switch (op) {
     case "license.status":
+      return snapshot();
     case "license.refresh":
+      if (connectionError) {
+        if (remainingErrorRefreshes > 0) {
+          remainingErrorRefreshes -= 1;
+        } else {
+          connectionError = false;
+          signedIn = true;
+        }
+      }
       return snapshot();
     case "license.plans":
       return { plans: PLANS, fallback: false };

@@ -251,6 +251,7 @@ proof auto rule=func_sig target=baked::url_len lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=baked::url_byte lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=baked::key_len lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=baked::key_byte lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=117 lo=1 hi=i64 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
 func_region_effect func=base64::decode_url slots=0,1 pre=owned post=owned
@@ -369,6 +370,7 @@ func_region_effect func=baked::url_len slots=none pre=owned post=owned
 func_region_effect func=baked::url_byte slots=none pre=owned post=owned
 func_region_effect func=baked::key_len slots=none pre=owned post=owned
 func_region_effect func=baked::key_byte slots=none pre=owned post=owned
+func_region_effect func=117 slots=2,3 pre=owned post=owned
 
 # func 41: now_unix_sec()
 Func 41
@@ -4325,7 +4327,7 @@ local %chk = 20
                 If $f76_lt_318
                   Br 5
                 End
-                Br 0
+                Br 1
               End
               $f76_eq_319 = CmpEq $f76_call_303 -1
               If $f76_eq_319
@@ -5603,12 +5605,8 @@ local %meth = 0
 local %plen = 1
 local %blen = 2
 local %eflags = 3
-$f87_call_1 = Call 86()
-$f87_lt_2 = CmpLt $f87_call_1 0
-If $f87_lt_2
-  Return $f87_call_1
-End
 local %_cr_i = 4
+local %_z_i = 5
 %_cr_i = 0
 Block
   Loop
@@ -5646,11 +5644,66 @@ If $f87_gt_11
     End
   End
 End
+$f87_call_1 = Call 86()
+$f87_lt_2 = CmpLt $f87_call_1 0
+If $f87_lt_2
+  %_z_i = 0
+  Block
+    Loop
+      $f87_lt_2z = CmpLt %_z_i %blen
+      $f87_not_2z = MaskNot $f87_lt_2z
+      BrIf $f87_not_2z 1
+      $f87_add_2z = Add 404928 %_z_i
+      $f87_u8_2z = Cast u8x1 0
+      RegionStore u8x1 24 $f87_add_2z $f87_u8_2z
+      $f87_inc_2z = Add %_z_i 1
+      %_z_i = $f87_inc_2z
+      Br 0
+    End
+  End
+  Return $f87_call_1
+End
+%_cr_i = 0
+Block
+  Loop
+    $f87_lt_r1 = CmpLt %_cr_i %plen
+    $f87_not_r1 = MaskNot $f87_lt_r1
+    BrIf $f87_not_r1 1
+    $f87_add_r2 = Add 396736 %_cr_i
+    $f87_b_r3 = RegionLoad u8x1 24 $f87_add_r2
+    $f87_i_r4 = Cast i64x1 $f87_b_r3
+    $f87_add_r5 = Add 8192 %_cr_i
+    $f87_u8_r6 = Cast u8x1 $f87_i_r4
+    RegionStore u8x1 23 $f87_add_r5 $f87_u8_r6
+    $f87_inc_r7 = Add %_cr_i 1
+    %_cr_i = $f87_inc_r7
+    Br 0
+  End
+End
+$f87_gt_rb = CmpGt %blen 0
+If $f87_gt_rb
+  %_cr_i = 0
+  Block
+    Loop
+      $f87_lt_rb1 = CmpLt %_cr_i %blen
+      $f87_not_rb1 = MaskNot $f87_lt_rb1
+      BrIf $f87_not_rb1 1
+      $f87_add_rb2 = Add 404928 %_cr_i
+      $f87_b_rb3 = RegionLoad u8x1 24 $f87_add_rb2
+      $f87_i_rb4 = Cast i64x1 $f87_b_rb3
+      $f87_add_rb5 = Add 16384 %_cr_i
+      $f87_u8_rb6 = Cast u8x1 $f87_i_rb4
+      RegionStore u8x1 23 $f87_add_rb5 $f87_u8_rb6
+      $f87_inc_rb7 = Add %_cr_i 1
+      %_cr_i = $f87_inc_rb7
+      Br 0
+    End
+  End
+End
 $f87_or_20 = BitOr %eflags 1
 $f87_call_21 = Call 76(%meth, %plen, %blen, $f87_or_20)
 $f87_lt_22 = CmpLt $f87_call_21 0
 If $f87_lt_22
-local %_z_i = 5
   %_z_i = 0
   Block
     Loop
@@ -6137,12 +6190,14 @@ local %pr = 4
         $f89_not_31 = MaskNot $f89_lt_30
         $f89_call_32 = Call json::node_kind($f89_call_29)
         $f89_eq_33 = CmpEq $f89_call_32 4
-        $f89_mand_34 = MaskAnd $f89_not_31 $f89_eq_33
+        $f89_eq_33s = CmpEq $f89_call_32 5
+        $f89_mor_33 = MaskOr $f89_eq_33 $f89_eq_33s
+        $f89_mand_34 = MaskAnd $f89_not_31 $f89_mor_33
         If $f89_mand_34
-          $f89_call_35 = Call json::read_i64($f89_call_29)
-          $f89_call_36 = Call json::last_status()
-          $f89_eq_37 = CmpEq $f89_call_36 0
-          If $f89_eq_37
+          $f89_call_35 = Call 117($f89_call_29)
+          $f89_lt_37 = CmpLt $f89_call_35 0
+          $f89_not_37 = MaskNot $f89_lt_37
+          If $f89_not_37
             %pr = $f89_call_35
           End
         End
@@ -6569,12 +6624,14 @@ $f90_lt_70 = CmpLt $f90_call_69 0
 $f90_not_71 = MaskNot $f90_lt_70
 $f90_call_72 = Call json::node_kind($f90_call_69)
 $f90_eq_73 = CmpEq $f90_call_72 4
-$f90_mand_74 = MaskAnd $f90_not_71 $f90_eq_73
+$f90_eq_73s = CmpEq $f90_call_72 5
+$f90_mor_73 = MaskOr $f90_eq_73 $f90_eq_73s
+$f90_mand_74 = MaskAnd $f90_not_71 $f90_mor_73
 If $f90_mand_74
-  $f90_call_75 = Call json::read_i64($f90_call_69)
-  $f90_call_76 = Call json::last_status()
-  $f90_eq_77 = CmpEq $f90_call_76 0
-  If $f90_eq_77
+  $f90_call_75 = Call 117($f90_call_69)
+  $f90_lt_77 = CmpLt $f90_call_75 0
+  $f90_not_77 = MaskNot $f90_lt_77
+  If $f90_not_77
     %amt = $f90_call_75
   End
 End
@@ -10375,4 +10432,121 @@ If $f112_not_21
   _ = Call tls::ctx_free($f112_w_19)
 End
 End 0
+
+# func 117: parse_nonneg_currency_i64(idx) -> non-negative integer currency or -1 on error
+# Accepts KIND_NUMBER (4) and KIND_STRING (5) matching ^[0-9]+(\.[0-9]+)?$, returning the integer part.
+Func 117
+local %idx = 0
+$f117_lt_1 = CmpLt %idx 0
+If $f117_lt_1
+  Return -1
+End
+$f117_kind = Call json::node_kind(%idx)
+$f117_is_num = CmpEq $f117_kind 4
+$f117_is_str = CmpEq $f117_kind 5
+$f117_ok_kind = MaskOr $f117_is_num $f117_is_str
+$f117_bad_kind = MaskNot $f117_ok_kind
+If $f117_bad_kind
+  Return -1
+End
+If $f117_is_num
+  $f117_fast_v = Call json::read_i64(%idx)
+  $f117_fast_st = Call json::last_status()
+  $f117_st_ok = CmpEq $f117_fast_st 0
+  $f117_neg = CmpLt $f117_fast_v 0
+  $f117_nonneg = MaskNot $f117_neg
+  $f117_fast_ok = MaskAnd $f117_st_ok $f117_nonneg
+  If $f117_fast_ok
+    Return $f117_fast_v
+  End
+End
+$f117_off = Call json::node_off(%idx)
+$f117_ln = Call json::node_len(%idx)
+$f117_rlen = RegionLen 2
+$f117_off_neg = CmpLt $f117_off 0
+$f117_ln_pos = CmpGt $f117_ln 0
+$f117_ln_bad = MaskNot $f117_ln_pos
+$f117_end = Add $f117_off $f117_ln
+$f117_oob = CmpGt $f117_end $f117_rlen
+$f117_bad1 = MaskOr $f117_off_neg $f117_ln_bad
+$f117_bad2 = MaskOr $f117_bad1 $f117_oob
+If $f117_bad2
+  Return -1
+End
+local %pos = 1
+%pos = $f117_off
+local %val = 2
+%val = 0
+local %idig = 3
+%idig = 0
+$f117_maxdiv = ConstI64 922337203685477580
+Block
+  Loop
+    $f117_lt_end1 = CmpLt %pos $f117_end
+    $f117_done1 = MaskNot $f117_lt_end1
+    BrIf $f117_done1 1
+    $f117_b1 = RegionLoad u8x1 2 %pos
+    $f117_ch1 = Cast i64x1 $f117_b1
+    $f117_is_dot = CmpEq $f117_ch1 46
+    If $f117_is_dot
+      Br 2
+    End
+    $f117_lt0 = CmpLt $f117_ch1 48
+    $f117_gt9 = CmpGt $f117_ch1 57
+    $f117_ndig1 = MaskOr $f117_lt0 $f117_gt9
+    If $f117_ndig1
+      Return -1
+    End
+    $f117_d = Sub $f117_ch1 48
+    $f117_ov1 = CmpGt %val $f117_maxdiv
+    $f117_eqm = CmpEq %val $f117_maxdiv
+    $f117_gt7 = CmpGt $f117_d 7
+    $f117_ov2 = MaskAnd $f117_eqm $f117_gt7
+    $f117_ov = MaskOr $f117_ov1 $f117_ov2
+    If $f117_ov
+      Return -1
+    End
+    $f117_v10 = Mul %val 10
+    $f117_vnew = Add $f117_v10 $f117_d
+    %val = $f117_vnew
+    $f117_idn = Add %idig 1
+    %idig = $f117_idn
+    $f117_p1 = Add %pos 1
+    %pos = $f117_p1
+    Br 0
+  End
+End
+$f117_no_int = CmpEq %idig 0
+If $f117_no_int
+  Return -1
+End
+$f117_has_dot = CmpLt %pos $f117_end
+If $f117_has_dot
+  $f117_p2 = Add %pos 1
+  %pos = $f117_p2
+  $f117_has_frac = CmpLt %pos $f117_end
+  $f117_no_frac = MaskNot $f117_has_frac
+  If $f117_no_frac
+    Return -1
+  End
+  Block
+    Loop
+      $f117_lt_end2 = CmpLt %pos $f117_end
+      $f117_done2 = MaskNot $f117_lt_end2
+      BrIf $f117_done2 1
+      $f117_b2 = RegionLoad u8x1 2 %pos
+      $f117_ch2 = Cast i64x1 $f117_b2
+      $f117_lt0_2 = CmpLt $f117_ch2 48
+      $f117_gt9_2 = CmpGt $f117_ch2 57
+      $f117_ndig2 = MaskOr $f117_lt0_2 $f117_gt9_2
+      If $f117_ndig2
+        Return -1
+      End
+      $f117_p3 = Add %pos 1
+      %pos = $f117_p3
+      Br 0
+    End
+  End
+End
+End %val
 

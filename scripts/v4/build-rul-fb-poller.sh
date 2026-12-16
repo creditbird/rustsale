@@ -18,9 +18,11 @@ case "$out" in
   "$root"|"$root"/*) echo "refusing to write build output inside the repo: $out" >&2; exit 2 ;;
 esac
 [ -x "$rul_bin" ] || command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
-for mod in io.rul json_tape.rul tls.rul; do
+for mod in io.rul json_tape.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
+vendor_tls="$root/rul-core/vendor/stdlib/tls.rul"
+[ -f "$vendor_tls" ] || { echo "missing vendored Rul stdlib module: $vendor_tls" >&2; exit 2; }
 
 exe=rustsale-fb-poller
 case "$target" in x86_64-windows) exe=rustsale-fb-poller.exe ;; esac
@@ -43,7 +45,7 @@ done
 "$rul_bin" link \
   "$stdlib/io.rul" \
   "$stdlib/json_tape.rul" \
-  "$stdlib/tls.rul" \
+  "$vendor_tls" \
   "$root/rul-core/facebook/fb_vault.rul" \
   "$root/rul-core/facebook/fb_graph_http.rul" \
   "$root/rul-core/facebook/fb_automations.rul" \
