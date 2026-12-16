@@ -650,6 +650,9 @@ def record_descendants(root_pids, tracked, infos, children):
             continue
         bins = extract_bin_names(info["argv"], info["exe"])
         key = str(pid)
+        existing = tracked.get(key)
+        if existing and existing.get("starttime") == info["starttime"] and not bins:
+            bins = existing.get("bins") or []
         tracked[key] = {
             "pid": pid,
             "starttime": info["starttime"],
@@ -880,7 +883,8 @@ DESC_BINS_JSON="[]"
 CAPTURED_ENV=0
 SNI_READY=0
 SETTLE_TICKS=0
-# Allow a short settle window (4 * 0.5s = 2.0s) after core child env + SNI tray menu are ready
+# Allow a short settle window (4 * 0.5s = 2.0s) after core child env, SNI tray menu,
+# and rustsale-zalo-worker are ready (checkEnabledWhatsapp() runs after startZaloWorker())
 # so any delayed cold-boot spawn (e.g. an accidental eager rustsale-engine regression) is caught.
 SETTLE_TARGET=4
 APP_ALIVE_AT_END="no"
@@ -921,14 +925,14 @@ PYPARSE
       || [[ "$CAPTURED_ENV" == "0" && ! -r "/proc/$CHILD_PID/environ" ]]; then
       CHILD_PID="$s_child_pid"
       CHILD_BIN="$s_child_bin"
+      rm -f "$ENV_FILE"
       CAPTURED_ENV=0
       SETTLE_TICKS=0
     fi
   fi
 }
 
-for _ in $(seq 1 "$STEPS"); do
-  run_scan
+capture_child_env() {
   if [[ -n "$CHILD_PID" && "$CAPTURED_ENV" == "0" && -r "/proc/$CHILD_PID/environ" ]]; then
     tr '\0' '\n' < "/proc/$CHILD_PID/environ" | sort > "$ENV_FILE.tmp" 2>/dev/null || true
     if [[ -s "$ENV_FILE.tmp" ]]; then
@@ -938,6 +942,11 @@ for _ in $(seq 1 "$STEPS"); do
       rm -f "$ENV_FILE.tmp"
     fi
   fi
+}
+
+for _ in $(seq 1 "$STEPS"); do
+  run_scan
+  capture_child_env
   if [[ "$SNI_READY" == "0" && -f "$STATE_FILE" ]]; then
     if python3 - "$STATE_FILE" <<'PYCHK'
 import json, sys
@@ -949,10 +958,14 @@ PYCHK
       SNI_READY=1
     fi
   fi
-  # Early exit once preferred rustsale-rul-worker environ + SNI menu inspection succeed and the settle window passes.
-  # If only a fallback child (e.g. rustsale-zalo-worker) has been seen so far, keep polling until STARTUP_WAIT
-  # so rustsale-rul-worker still gets priority if it starts slightly later.
-  if [[ "$CHILD_BIN" == "rustsale-rul-worker" && "$CAPTURED_ENV" == "1" && "$SNI_READY" == "1" ]]; then
+  # Early exit once preferred rustsale-rul-worker environ + SNI menu inspection succeed,
+  # rustsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
+  # and the 2.0s settle window passes. If rustsale-zalo-worker has not been seen yet (or is absent),
+  # keep polling until STARTUP_WAIT so late spawns are caught without causing a false failure.
+  if [[ "$CHILD_BIN" == "rustsale-rul-worker" \
+     && "$CAPTURED_ENV" == "1" \
+     && "$SNI_READY" == "1" \
+     && "$DESC_BINS_JSON" == *'"rustsale-zalo-worker"'* ]]; then
     SETTLE_TICKS=$(( SETTLE_TICKS + 1 ))
     if [[ "$SETTLE_TICKS" -ge "$SETTLE_TARGET" ]]; then
       break
@@ -968,8 +981,10 @@ if kill -0 "$APP_PID" 2>/dev/null; then
   APP_ALIVE_AT_END="yes"
 fi
 
-# Final descendant scan right before shutdown to capture any late-spawning processes.
+# Final descendant scan right before shutdown to capture any late-spawning processes
+# and refresh child environ if CHILD_PID was discovered or upgraded on this final scan.
 run_scan
+capture_child_env
 
 # Clean shutdown of APP_PID, its entire descendant tree, and the D-Bus watcher.
 cleanup_probe
@@ -1196,7 +1211,7 @@ if not app_ok:
         "SKIP",
         "skipped because app/core child did not reach steady state",
     )
-elif engine_pid is None:
+elif engine_pid is None and "rustsale-engine" not in desc_bins:
     report(
         "shell.lazy_engine_cold_boot",
         "PASS",
@@ -1206,7 +1221,7 @@ else:
     report(
         "shell.lazy_engine_cold_boot",
         "FAIL",
-        f"rustsale-engine was eagerly spawned at pid={engine_pid} on clean isolated HOME (regression of #392)",
+        f"rustsale-engine was eagerly spawned (pid={engine_pid}, descendants={desc_bins}) on clean isolated HOME (regression of #392)",
         hard_fail=True,
     )
 
