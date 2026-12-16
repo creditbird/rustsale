@@ -649,5 +649,7 @@ func sup_node(n) {
   let t = tp_tag(L_WA);
   if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(L_WA); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(L_WA); }
   return 0;
 }

@@ -111,6 +111,7 @@ func sup_zero_state() {
 
 // Drops the connection and clears the key material.
 func sup_stop() {
+  ob_conn_lost(1);
   wa_ws::ws_disconnect();
   wa_pair::pair_cancel();
   wa_pair::pair_zero_secrets();
@@ -191,6 +192,7 @@ func sup_upload_prekeys() {
 
 // Reconnect schedule: SUP_BO doubles 1s..60s.
 func sup_backoff(now) {
+  ob_conn_lost(0);
   let bo = ld64le(SUP_BO);
   if (bo < 1000) { bo = 1000; } else if (bo < 60000) { bo = bo * 2; }
   if (bo > 60000) { bo = 60000; }
@@ -264,16 +266,18 @@ func sup_tick(now) {
   if (n < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
   if (n == 0) {
     if (ev == 6) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
+    ob_tick(now);
     return 1;
   }
   if (ev == 2) {
     let sc = wa_ws::ws_last_stream_error();
     if (sc == 401) { sup_logged_out(); return 0; }
     wa_ws::ws_disconnect();
-    if (sc == 515) { st64le(SUP_UPL, 1); st64le(SUP_NEXT, now); st64le(SUP_PH, 2); return 0; }
+    if (sc == 515) { ob_conn_lost(0); st64le(SUP_UPL, 1); st64le(SUP_NEXT, now); st64le(SUP_PH, 2); return 0; }
     sup_backoff(now);
     return 0;
   }
   sup_node(n);
+  ob_tick(now);
   return 1;
 }

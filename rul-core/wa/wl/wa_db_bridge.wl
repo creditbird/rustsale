@@ -450,3 +450,4 @@ export func db_logged_out(acct_id) {
 }
 
 include "wa_ingest.wl";
+include "wa_outdb.wl";

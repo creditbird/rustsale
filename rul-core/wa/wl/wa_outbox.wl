@@ -1,0 +1,1038 @@
+// RS #385 M4a step 5: outbound message_outbox_jobs drain + Media CDN upload (B2) (textually included into wa_domain_ops after wa_msg.wl).
+// Parity: crates/rustsale-core/src/conversation/service.rs (outbound dispatch), whatsapp/client.rs (send_media_message).
+// State machine driven by ob_tick(now) from the supervisor tick (online connection only):
+//   OB_ST 0 idle | 1 wait media_conn IQ | 2 wait prekey bundle IQ | 3 wait server ack | 4 ready to resume (IQ answered)
+// The heavy work of one stage (file read, encryption, Signal, node build) runs inside ONE tick so the inbound handler
+// (which reuses M_* / L_WA / L_WB) cannot corrupt the outbox state between ticks.
+// Limits (reported): 1:1 chats only (no SenderKey group fan-out), single device (no usync), media <= 15 MiB over a plain-HTTP IPv4
+// CDN endpoint (RUSTSALE_WA_CDN_BASE_URL or the media_conn host when it is an ip:port literal), HTTPS CDN not supported.
+
+data O_MC_ID str "ob-mc-";
+data O_PK_ID str "ob-pk-";
+data O_XMLNS_MC str "w:m";
+data O_MEDIA_CONN str "media_conn";
+data O_USER str "user";
+data O_V str "v";
+data O_V2 str "2";
+data O_MEDIA str "media";
+data O_MEDIATYPE str "mediatype";
+data O_ERROR str "error";
+data O_AUTH str "auth";
+data O_TTL str "ttl";
+data O_HOST str "host";
+data O_HOSTNAME str "hostname";
+data O_JID str "jid";
+data O_T_IMG str "image";
+data O_T_VID str "video";
+data O_T_AUD str "audio";
+data O_T_DOC str "document";
+data O_T_TXT str "text";
+data O_HK_IMG str "WhatsApp Image Keys";
+data O_HK_VID str "WhatsApp Video Keys";
+data O_HK_AUD str "WhatsApp Audio Keys";
+data O_HK_DOC str "WhatsApp Document Keys";
+data O_MIME_IMG str "image/jpeg";
+data O_MIME_VID str "video/mp4";
+data O_MIME_AUD str "audio/ogg; codecs=opus";
+data O_MIME_DOC str "application/octet-stream";
+data O_J_LP str "local_path";
+data O_J_PATH str "path";
+data O_J_FURL str "file_url";
+data O_J_URL str "url";
+data O_J_CAP str "caption";
+data O_J_DP str "direct_path";
+data O_HEXU str "0123456789ABCDEF";
+data O_PMID_P str "3EB0";
+data O_ENV_CDN str "RUSTSALE_WA_CDN_BASE_URL";
+data O_FILE_P str "file://";
+data O_HTTP_P str "http://";
+data O_HTTPS_P str "https://";
+data O_MMG str "https://mmg.whatsapp.net";
+data OE_NOTHREAD str "conversation has no recipient";
+data OE_UNSUP str "group, broadcast and newsletter sending is not supported";
+data OE_EMPTY str "empty message";
+data OE_LONG str "text too long";
+data OE_BUILD str "failed to build message";
+data OE_PAD str "failed to pad message";
+data OE_SESS str "session store unavailable";
+data OE_SESSR str "session read failed";
+data OE_SESSW str "session write failed";
+data OE_BNDL str "invalid prekey bundle";
+data OE_ENC str "encryption failed";
+data OE_SEND str "send failed";
+data OE_MCF str "media_conn request failed";
+data OE_MCI str "invalid media_conn response";
+data OE_PKF str "prekey request failed";
+data OE_PKE str "recipient has no usable prekey bundle";
+data OE_FOPEN str "cannot read attachment file";
+data OE_FBIG str "attachment too large";
+data OE_FEMPTY str "attachment is empty";
+data OE_FURL str "remote attachment URLs are not supported";
+data OE_FPATH str "attachment path missing";
+data OE_MENC str "media encryption failed";
+data OE_CDN str "CDN host unsupported";
+data OE_UP str "media upload failed";
+data OE_UPR str "invalid upload response";
+data OE_LOST str "connection lost";
+data OE_LOSTA str "connection lost before the server acknowledged the message";
+data OE_TMO str "timeout waiting for the server";
+data OE_TMOA str "acknowledgement timeout";
+data OE_A401 str "authentication failure";
+data OE_ACKE str "message rejected by server";
+data OE_MAXR str "Max retries exceeded: ";
+data O_MJ_DP hex "7b226469726563745f70617468223a";
+data O_MJ_MK hex "2c226d656469615f6b6579223a22";
+data O_MJ_SH hex "222c2266696c655f736861323536223a22";
+data O_MJ_ES hex "222c2266696c655f656e635f736861323536223a22";
+data O_MJ_FL hex "222c2266696c655f6c656e677468223a";
+data O_HDR1 hex "20485454502f312e310d0a486f73743a20";
+data O_HDR2 hex "0d0a436f6e74656e742d547970653a206170706c69636174696f6e2f6f637465742d73747265616d0d0a436f6e74656e742d4c656e6774683a20";
+data O_HDR3 hex "0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a";
+data O_Q_AUTH hex "3f617574683d";
+data O_Q_TOK hex "26746f6b656e3d";
+data O_MMS hex "504f5354202f6d6d732f";
+
+// libc (plain-HTTP IPv4 media upload + attachment file read)
+ffi oc_open "libc.so.6" "open" (nul, i, i) -> i32;
+ffi oc_read "libc.so.6" "read" (i, mut, i) -> i64;
+ffi oc_close "libc.so.6" "close" (i) -> i32;
+ffi oc_sock "libc.so.6" "socket" (i, i, i) -> i32;
+ffi oc_conn "libc.so.6" "connect" (i, ro, i) -> i32;
+ffi oc_send "libc.so.6" "send" (i, ro, i, i) -> i64;
+ffi oc_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
+ffi oc_poll "libc.so.6" "poll" (mut, i, i) -> i32;
+
+// extra scratch slots (inside the OB_SOCK / OB_BODY pages)
+const OB_RSTART = 0x007B0040;  // start of the JSON object of the upload response
+const OB_RLEN   = 0x007B0048;
+const OB_CAPL   = 0x007B0050;  // caption length (bytes at OB_CAP_B)
+const OB_FNL    = 0x007B0058;  // file name length (bytes at OB_FN_B)
+const OB_MIML   = 0x007B0060;  // mime length (bytes at OB_MIME_B)
+const OB_HEAD   = 0x007B0100;  // http request head (<= 1792 B)
+const OB_JO     = 0x007B0800;  // js_next out (40 B)
+const OB_CAP_B  = 0x007C0000;  // caption (<= 0x4000)
+const OB_FN_B   = 0x007C4000;  // file name (<= 255)
+const OB_MIME_B = 0x007C4400;  // mime (<= 200)
+
+// ======================= small helpers =======================
+func ob_i32(v) {
+  let x = v & 0xFFFFFFFF;
+  if (x >= 0x80000000) { return x - 0x100000000; }
+  return x;
+}
+
+func ob_err(d, n) {
+  if (n > 200) { n = 200; }
+  ap_cd(OB_ERRB, d, n);
+  st64le(OB_ERRSP, sp_mk(OB_ERRB, n));
+  return 0;
+}
+
+// error class: 0 transient, 1 permanent, 2 invalid recipient, 3 ambiguous, 4 auth
+func ob_fail(cls, d, n) {
+  ob_err(d, n);
+  return ob_finish(cls);
+}
+
+// Ends the current job (retry / failure), releases the machine. Always returns -1.
+func ob_finish(cls) {
+  let es = ld64le(OB_ERRSP);
+  let acc = ld64le(OB_ACC);
+  let att = ld64le(OB_ATTEMPT);
+  if (cls == 0) {
+    if (att < 3) { wa_db_bridge::db_ob_retry(es, 5 << att); }
+    else {
+      let p = ap_cd(OB_ERRB2, OE_MAXR.off, OE_MAXR.len);
+      p = ap_mem(p, sp_off(es), sp_len(es));
+      wa_db_bridge::db_ob_fail(0, sp_mk(OB_ERRB2, p - OB_ERRB2), 0);
+    }
+  } else if (cls == 1) { wa_db_bridge::db_ob_fail(0, es, 0); }
+  else if (cls == 2) { wa_db_bridge::db_ob_fail(0, es, 1); }
+  else if (cls == 3) { wa_db_bridge::db_ob_fail(1, es, 0); }
+  else {
+    wa_db_bridge::db_ob_fail(2, es, 0);
+    wa_db_bridge::db_ob_auth_invalid(acc, es);
+    st64le(OB_HALT, 1);
+  }
+  wa_db_bridge::db_close();
+  zero(OB_KEYS, 256);
+  st64le(OB_ST, 0);
+  st64le(OB_NC, now_ms());
+  return 0 - 1;
+}
+
+// ======================= JSON =======================
+// raw value span of a key of the object mem[o..o+n), or 0
+func ob_jget(o, n, kd, kn) {
+  let e = o + n;
+  let p = js_ws(o, e);
+  if (p >= e || mem[p] != 123) { return 0; }
+  p = js_ws(p + 1, e);
+  while (1) {
+    let r = js_next(p, e, OB_JO);
+    if (r <= 0) { return 0; }
+    if (eq_cd(ld64le(OB_JO), ld64le(OB_JO + 8), kd, kn)) { return sp_mk(ld64le(OB_JO + 16), ld64le(OB_JO + 24)); }
+    p = ld64le(OB_JO + 32);
+  }
+  return 0;
+}
+
+func ob_hex4(p) {
+  let v = 0;
+  let i = 0;
+  while (i < 4) {
+    let h = hexv(mem[p + i]);
+    if (h < 0) { return 0 - 1; }
+    v = (v << 4) | h;
+    i += 1;
+  }
+  return v;
+}
+
+func ob_utf8(dst, cp) {
+  if (cp < 0x80) { mem[dst] = cp; return 1; }
+  if (cp < 0x800) { mem[dst] = 0xC0 | (cp >> 6); mem[dst + 1] = 0x80 | (cp & 63); return 2; }
+  if (cp < 0x10000) {
+    mem[dst] = 0xE0 | (cp >> 12); mem[dst + 1] = 0x80 | ((cp >> 6) & 63); mem[dst + 2] = 0x80 | (cp & 63);
+    return 3;
+  }
+  mem[dst] = 0xF0 | (cp >> 18); mem[dst + 1] = 0x80 | ((cp >> 12) & 63);
+  mem[dst + 2] = 0x80 | ((cp >> 6) & 63); mem[dst + 3] = 0x80 | (cp & 63);
+  return 4;
+}
+
+// JSON string content (no quotes) mem[src..src+n) -> raw bytes at dst (cap). Returns the length or -1.
+func ob_unesc(src, n, dst, cap) {
+  let i = 0;
+  let o = 0;
+  while (i < n) {
+    let c = mem[src + i];
+    if (c != 92) {
+      if (o >= cap) { return 0 - 1; }
+      mem[dst + o] = c;
+      o += 1;
+      i += 1;
+    } else {
+      if (i + 1 >= n) { return 0 - 1; }
+      let d = mem[src + i + 1];
+      let v = 0 - 1;
+      if (d == 110) { v = 10; }
+      else if (d == 116) { v = 9; }
+      else if (d == 114) { v = 13; }
+      else if (d == 98) { v = 8; }
+      else if (d == 102) { v = 12; }
+      else if (d == 34 || d == 92 || d == 47) { v = d; }
+      if (v >= 0) {
+        if (o >= cap) { return 0 - 1; }
+        mem[dst + o] = v;
+        o += 1;
+        i += 2;
+      } else if (d == 117) {
+        if (i + 6 > n) { return 0 - 1; }
+        let cp = ob_hex4(src + i + 2);
+        if (cp < 0) { return 0 - 1; }
+        i += 6;
+        if (cp >= 0xD800 && cp < 0xDC00) {
+          if (i + 6 > n || mem[src + i] != 92 || mem[src + i + 1] != 117) { return 0 - 1; }
+          let lo = ob_hex4(src + i + 2);
+          if (lo < 0xDC00 || lo > 0xDFFF) { return 0 - 1; }
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+          i += 6;
+        } else if (cp >= 0xDC00 && cp < 0xE000) { return 0 - 1; }
+        if (o + 4 > cap) { return 0 - 1; }
+        o += ob_utf8(dst + o, cp);
+      } else { return 0 - 1; }
+    }
+  }
+  return o;
+}
+
+// raw JSON string value span (with quotes) -> unescaped bytes at dst. Length or -1 (not a string / bad escape / too long).
+func ob_jstr_unesc(vs, dst, cap) {
+  let o = sp_off(vs);
+  let n = sp_len(vs);
+  if (n < 2 || mem[o] != 34 || mem[o + n - 1] != 34) { return 0 - 1; }
+  return ob_unesc(o + 1, n - 2, dst, cap);
+}
+
+// unescaped copy of a JSON string value into the job arena (bump allocation); span or 0
+func ob_arena_jstr(vs) {
+  let sp = ld64le(OB_SP);
+  let cap = OB_STR_END - sp;
+  if (cap <= 0) { return 0; }
+  let n = ob_jstr_unesc(vs, sp, cap);
+  if (n < 0) { return 0; }
+  st64le(OB_SP, sp + n);
+  return sp_mk(sp, n);
+}
+
+// ======================= media kind / path / file =======================
+func ob_span_is(s, d, n) {
+  if (s == 0) { return 0; }
+  return eq_mem_cd(sp_off(s), sp_len(s), d, n);
+}
+
+// 0 text, 1 image, 2 video, 3 audio, 4 document
+func ob_mkind() {
+  let ct = ld64le(OB_CTYPE);
+  let at = ld64le(OB_ATYPE);
+  let has = ld64le(OB_HASATT);
+  let nm = ct;
+  if (has != 0 && at != 0 && sp_len(at) > 0) { nm = at; }
+  let k = 0;
+  if (nm != 0 && sp_len(nm) > 0) {
+    if (ob_span_is(nm, O_T_IMG.off, O_T_IMG.len)) { k = 1; }
+    else if (ob_span_is(nm, O_T_VID.off, O_T_VID.len)) { k = 2; }
+    else if (ob_span_is(nm, O_T_AUD.off, O_T_AUD.len)) { k = 3; }
+    else if (ob_span_is(nm, O_T_TXT.off, O_T_TXT.len)) { k = 0; }
+    else { k = 4; }
+  }
+  if (k == 0 && has != 0) { k = 4; }
+  return k;
+}
+
+// content_json string value -> L_TMP1 (<= 3900 B). Length or -1.
+func ob_pj(cj, d, n) {
+  let v = ob_jget(sp_off(cj), sp_len(cj), d, n);
+  if (v == 0) { return 0 - 1; }
+  let l = ob_jstr_unesc(v, L_TMP1, 3900);
+  if (l <= 0) { return 0 - 1; }
+  return l;
+}
+
+// Local path of the attachment into L_TMP1 (nul terminated). Length, -1 absent, -2 remote URL (unsupported).
+func ob_path() {
+  let l = 0 - 1;
+  let cj = ld64le(OB_CJSON);
+  if (cj != 0 && sp_len(cj) > 1) {
+    l = ob_pj(cj, O_J_LP.off, O_J_LP.len);
+    if (l < 0) { l = ob_pj(cj, O_J_PATH.off, O_J_PATH.len); }
+    if (l < 0) { l = ob_pj(cj, O_J_FURL.off, O_J_FURL.len); }
+    if (l < 0) { l = ob_pj(cj, O_J_URL.off, O_J_URL.len); }
+  }
+  if (l < 0) {
+    let ap = ld64le(OB_APATH);
+    if (ap != 0 && sp_len(ap) > 0 && sp_len(ap) <= 3900) {
+      l = sp_len(ap);
+      cpy(L_TMP1, sp_off(ap), l);
+    }
+  }
+  if (l < 0) { return 0 - 1; }
+  if (l > 7 && eq_mem_cd(L_TMP1, 7, O_FILE_P.off, O_FILE_P.len)) {
+    cpy(L_TMP1, L_TMP1 + 7, l - 7);
+    l -= 7;
+  }
+  if ((l > 7 && eq_mem_cd(L_TMP1, 7, O_HTTP_P.off, O_HTTP_P.len)) || (l > 8 && eq_mem_cd(L_TMP1, 8, O_HTTPS_P.off, O_HTTPS_P.len))) { return 0 - 2; }
+  mem[L_TMP1 + l] = 0;
+  return l;
+}
+
+// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path.
+func ob_readfile() {
+  if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
+  let l = ob_path();
+  if (l == 0 - 2) { return 0 - 4; }
+  if (l < 0) { return 0 - 5; }
+  let fd = ob_i32(oc_open(@mem(L_TMP1, l + 1), 0x80000, 0));
+  if (fd < 0) { return 0 - 1; }
+  let tot = 0;
+  while (1) {
+    let want = MB_CAP + 1 - tot;
+    if (want <= 0) { break; }
+    if (want > 0x100000) { want = 0x100000; }
+    let r = oc_read(fd, @mem(MB_PLAIN + tot, want), want);
+    if (r < 0) { oc_close(fd); return 0 - 1; }
+    if (r == 0) { break; }
+    tot += r;
+  }
+  oc_close(fd);
+  if (tot > MB_CAP) { return 0 - 2; }
+  if (tot == 0) { return 0 - 3; }
+  return tot;
+}
+
+// ======================= media encryption (WhatsApp media v2) =======================
+// OB_KEYS: +0 media key | +32 iv | +48 cipher key | +80 mac key | +112 ref key | +144 sha256(plain) | +176 sha256(enc||mac) | +208 hmac
+func ob_encrypt(kind, plen) {
+  if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
+  if (wa_crypto::rand(OB_KEYS, 32, 0, 0) < 0) { return 0 - 1; }
+  let il = 0;
+  if (kind == 1) { il = O_HK_IMG.len; ap_cd(OB_INFO, O_HK_IMG.off, il); }
+  else if (kind == 2) { il = O_HK_VID.len; ap_cd(OB_INFO, O_HK_VID.off, il); }
+  else if (kind == 3) { il = O_HK_AUD.len; ap_cd(OB_INFO, O_HK_AUD.off, il); }
+  else { il = O_HK_DOC.len; ap_cd(OB_INFO, O_HK_DOC.off, il); }
+  if (wa_crypto::hkdf(sp_mk(OB_KEYS, 32), sp_mk(OB_KEYS, 0), sp_mk(OB_INFO, il), sp_mk(OB_KEYS + 32, 112)) < 0) { return 0 - 1; }
+  if (wa_crypto::sha256(MB_PLAIN, plen, OB_KEYS + 144, 0) < 0) { return 0 - 1; }
+  cpy(MB_ENC, OB_KEYS + 32, 16);
+  let tot = wa_crypto::aes_cbc_encrypt(sp_mk(OB_KEYS + 48, OB_KEYS + 32), sp_mk(MB_PLAIN, plen), MB_ENC + 16, 0);
+  zero(MB_PLAIN, plen);
+  if (tot <= 0) { return 0 - 1; }
+  if (wa_crypto::hmac_sha256(sp_mk(OB_KEYS + 80, 32), sp_mk(MB_ENC, 16 + tot), OB_KEYS + 208, 0) < 0) { return 0 - 1; }
+  cpy(MB_ENC + 16 + tot, OB_KEYS + 208, 10);
+  if (wa_crypto::sha256(MB_ENC + 16, tot + 10, OB_KEYS + 176, 0) < 0) { return 0 - 1; }
+  zero(OB_KEYS + 32, 112);
+  zero(OB_KEYS + 208, 32);
+  st64le(OB_MBLEN, plen);
+  st64le(OB_MELEN, tot + 10);
+  return 0;
+}
+
+// ======================= CDN upload over plain HTTP/1.1 (IPv4 literal host) =======================
+// target: env RUSTSALE_WA_CDN_BASE_URL (http://a.b.c.d[:port][/..]) else the media_conn host when it is an ip[:port] literal.
+// Fills OB_TOK (+56 length) with host[:port] and the sockaddr_in at OB_SOCK. 0 or -1 (unsupported).
+func ob_cdn_target() {
+  let n = env_get(O_ENV_CDN.off, O_ENV_CDN.len, OB_CDNB, 120);
+  let src = OB_CDNB;
+  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); }
+  if (n > 7 && eq_mem_cd(src, 7, O_HTTP_P.off, O_HTTP_P.len)) { src += 7; n -= 7; }
+  else if (n > 8 && eq_mem_cd(src, 8, O_HTTPS_P.off, O_HTTPS_P.len)) { return 0 - 1; }
+  let i = 0;
+  while (i < n && mem[src + i] != 47) { i += 1; }
+  n = i;
+  if (n <= 0 || n > 55) { return 0 - 1; }
+  cpy(OB_TOK, src, n);
+  st64le(OB_TOK + 56, n);
+  zero(OB_SOCK, 16);
+  mem[OB_SOCK] = 2;
+  let p = 0;
+  let oct = 0;
+  let val = 0;
+  let dg = 0;
+  while (p <= n) {
+    let c = 0 - 1;
+    if (p < n) { c = mem[OB_TOK + p]; }
+    if (c >= 48 && c <= 57) {
+      val = val * 10 + (c - 48);
+      dg += 1;
+      if (val > 255 || dg > 3) { return 0 - 1; }
+    } else if (c == 46 || c == 58 || c < 0) {
+      if (dg == 0 || oct >= 4) { return 0 - 1; }
+      mem[OB_SOCK + 4 + oct] = val;
+      oct += 1;
+      val = 0;
+      dg = 0;
+      if (c == 58) { p += 1; break; }
+      if (c < 0) { break; }
+    } else { return 0 - 1; }
+    p += 1;
+  }
+  if (oct != 4) { return 0 - 1; }
+  let port = 80;
+  if (p < n) {
+    port = 0;
+    dg = 0;
+    while (p < n) {
+      let c = mem[OB_TOK + p];
+      if (c < 48 || c > 57) { return 0 - 1; }
+      port = port * 10 + (c - 48);
+      dg += 1;
+      if (port > 65535) { return 0 - 1; }
+      p += 1;
+    }
+    if (dg == 0 || port == 0) { return 0 - 1; }
+  }
+  st16be(OB_SOCK + 2, port);
+  return 0;
+}
+
+// base64url (no padding) of sha256(enc||mac) into OB_NUMB. Length (43).
+func ob_tokb64() {
+  let e = b64e(OB_KEYS + 176, 32, OB_NUMB);
+  let n = e - OB_NUMB;
+  let i = 0;
+  while (i < n) {
+    let c = mem[OB_NUMB + i];
+    if (c == 43) { mem[OB_NUMB + i] = 45; }
+    else if (c == 47) { mem[OB_NUMB + i] = 95; }
+    i += 1;
+  }
+  while (n > 0 && mem[OB_NUMB + n - 1] == 61) { n -= 1; }
+  return n;
+}
+
+// polls one fd. Returns revents (bit0 IN, bit2 OUT, bit3 ERR, bit4 HUP), 0 on timeout, -1 on error.
+func ob_wait(fd, ev, ms) {
+  st32le(OB_SOCK + 32, fd);
+  mem[OB_SOCK + 36] = ev & 255;
+  mem[OB_SOCK + 37] = 0;
+  mem[OB_SOCK + 38] = 0;
+  mem[OB_SOCK + 39] = 0;
+  let r = ob_i32(oc_poll(@mem(OB_SOCK + 32, 8), 1, ms));
+  if (r < 0) { return 0 - 1; }
+  if (r == 0) { return 0; }
+  return mem[OB_SOCK + 38] | (mem[OB_SOCK + 39] << 8);
+}
+
+func ob_send_all(fd, off, n) {
+  let done = 0;
+  let dl = now_ms() + 30000;
+  while (done < n) {
+    let w = oc_send(fd, @mem(off + done, n - done), n - done, 0x4000);
+    if (w > 0) { done += w; }
+    else {
+      if (now_ms() > dl) { return 0 - 1; }
+      let r = ob_wait(fd, 4, 1000);
+      if (r < 0 || (r & 24) != 0) { return 0 - 1; }
+    }
+  }
+  return 0;
+}
+
+// 1 when the response holds a complete JSON object after the headers (position saved in OB_RSTART/OB_RLEN)
+func ob_resp_done(rn) {
+  let i = 0;
+  while (i + 3 < rn) {
+    if (mem[OB_HTTP + i] == 13 && mem[OB_HTTP + i + 1] == 10 && mem[OB_HTTP + i + 2] == 13 && mem[OB_HTTP + i + 3] == 10) {
+      let j = i + 4;
+      while (j < rn && mem[OB_HTTP + j] != 123) { j += 1; }
+      if (j >= rn) { return 0; }
+      let e = js_skip(OB_HTTP + j, OB_HTTP + rn);
+      if (e < 0) { return 0; }
+      st64le(OB_RSTART, OB_HTTP + j);
+      st64le(OB_RLEN, e - (OB_HTTP + j));
+      return 1;
+    }
+    i += 1;
+  }
+  return 0;
+}
+
+// POST head (OB_HEAD, hl bytes) + body. 0 when a 2xx response with a JSON object arrived, else -1.
+func ob_http_post(hl, body, bl) {
+  let fd = ob_i32(oc_sock(2, 0x80801, 0));
+  if (fd < 0) { return 0 - 1; }
+  let r = ob_i32(oc_conn(fd, @mem(OB_SOCK, 16), 16));
+  if (r < 0) {
+    let w = ob_wait(fd, 4, 10000);
+    if (w <= 0 || (w & 24) != 0) { oc_close(fd); return 0 - 1; }
+  }
+  if (ob_send_all(fd, OB_HEAD, hl) < 0) { oc_close(fd); return 0 - 1; }
+  if (ob_send_all(fd, body, bl) < 0) { oc_close(fd); return 0 - 1; }
+  let rn = 0;
+  let dl = now_ms() + 30000;
+  let done = 0;
+  while (done == 0) {
+    if (now_ms() > dl) { break; }
+    let room = OB_HTTP_CAP - rn;
+    if (room <= 0) { break; }
+    let n = oc_recv(fd, @mem(OB_HTTP + rn, room), room, 0);
+    if (n > 0) {
+      rn += n;
+      if (ob_resp_done(rn) != 0) { done = 1; }
+    } else if (n == 0) { break; }
+    else {
+      let w = ob_wait(fd, 1, 1000);
+      if (w < 0 || (w & 8) != 0) { break; }
+    }
+  }
+  oc_close(fd);
+  if (rn < 12) { return 0 - 1; }
+  if (mem[OB_HTTP + 9] != 50) { return 0 - 1; }
+  if (ob_resp_done(rn) == 0) { return 0 - 1; }
+  return 0;
+}
+
+// Uploads MB_ENC+16 (enc||mac). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN host, -3 bad response.
+func ob_upload(kind) {
+  if (ob_cdn_target() < 0) { return 0 - 2; }
+  let tn = ob_tokb64();
+  let p = ap_cd(OB_HEAD, O_MMS.off, O_MMS.len);
+  if (kind == 1) { p = ap_cd(p, O_T_IMG.off, O_T_IMG.len); }
+  else if (kind == 2) { p = ap_cd(p, O_T_VID.off, O_T_VID.len); }
+  else if (kind == 3) { p = ap_cd(p, O_T_AUD.off, O_T_AUD.len); }
+  else { p = ap_cd(p, O_T_DOC.off, O_T_DOC.len); }
+  mem[p] = 47;
+  p += 1;
+  p = ap_mem(p, OB_NUMB, tn);
+  p = ap_cd(p, O_Q_AUTH.off, O_Q_AUTH.len);
+  p = ap_mem(p, OB_MCAUTH, ld64le(OB_MCAL));
+  p = ap_cd(p, O_Q_TOK.off, O_Q_TOK.len);
+  p = ap_mem(p, OB_NUMB, tn);
+  p = ap_cd(p, O_HDR1.off, O_HDR1.len);
+  p = ap_mem(p, OB_TOK, ld64le(OB_TOK + 56));
+  p = ap_cd(p, O_HDR2.off, O_HDR2.len);
+  p = ap_i(p, ld64le(OB_MELEN));
+  p = ap_cd(p, O_HDR3.off, O_HDR3.len);
+  if (ob_http_post(p - OB_HEAD, MB_ENC + 16, ld64le(OB_MELEN)) < 0) { return 0 - 1; }
+  let os = ld64le(OB_RSTART);
+  let ol = ld64le(OB_RLEN);
+  let d = ob_jget(os, ol, O_J_DP.off, O_J_DP.len);
+  if (d == 0) { return 0 - 3; }
+  let ds = ob_arena_jstr(d);
+  if (ds == 0 || sp_len(ds) == 0 || sp_len(ds) > 2000) { return 0 - 3; }
+  st64le(OB_DPATH, ds);
+  let u = ob_jget(os, ol, O_J_URL.off, O_J_URL.len);
+  let us = 0;
+  if (u != 0) { us = ob_arena_jstr(u); }
+  if (us == 0 || sp_len(us) == 0) {
+    let sp = ld64le(OB_SP);
+    let need = O_MMG.len + sp_len(ds);
+    if (sp + need > OB_STR_END) { return 0 - 3; }
+    let q = ap_cd(sp, O_MMG.off, O_MMG.len);
+    q = ap_mem(q, sp_off(ds), sp_len(ds));
+    st64le(OB_SP, q);
+    us = sp_mk(sp, q - sp);
+  }
+  st64le(OB_MURL, us);
+  return 0;
+}
+
+// metadata json of the attachment (OB_MMETA)
+func ob_meta() {
+  let dp = ld64le(OB_DPATH);
+  let p = ap_cd(OB_JSON, O_MJ_DP.off, O_MJ_DP.len);
+  p = ap_jstr(p, sp_off(dp), sp_len(dp));
+  p = ap_cd(p, O_MJ_MK.off, O_MJ_MK.len);
+  p = b64e(OB_KEYS, 32, p);
+  p = ap_cd(p, O_MJ_SH.off, O_MJ_SH.len);
+  p = b64e(OB_KEYS + 144, 32, p);
+  p = ap_cd(p, O_MJ_ES.off, O_MJ_ES.len);
+  p = b64e(OB_KEYS + 176, 32, p);
+  p = ap_cd(p, O_MJ_FL.off, O_MJ_FL.len);
+  p = ap_i(p, ld64le(OB_MBLEN));
+  mem[p] = 125;
+  p += 1;
+  st64le(OB_MMETA, sp_mk(OB_JSON, p - OB_JSON));
+  return 0;
+}
+
+// ======================= IQs =======================
+func ob_newid(d, n) {
+  let p = ap_cd(OB_IQID, d, n);
+  st64le(OB_IQ, ld64le(OB_IQ) + 1);
+  p = ap_i(p, ld64le(OB_IQ));
+  st64le(OB_IQL, p - OB_IQID);
+  return 0;
+}
+
+// <iq id type="set" xmlns="w:m" to="s.whatsapp.net"><media_conn/></iq>. 0 waiting / -1 finished.
+func ob_send_mc(now) {
+  ob_newid(O_MC_ID.off, O_MC_ID.len);
+  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_SET.off, T_SET.len));
+  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(O_XMLNS_MC.off, O_XMLNS_MC.len));
+  p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, O_MEDIA_CONN.off, O_MEDIA_CONN.len, 0);
+  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_MCF.off, OE_MCF.len); }
+  st64le(OB_ST, 1);
+  st64le(OB_DL, now + 20000);
+  return 0;
+}
+
+// <iq id type="get" xmlns="encrypt" to="s.whatsapp.net"><key><user jid=THREAD/></key></iq>. 0 waiting / -1 finished.
+func ob_send_pk(now) {
+  ob_newid(O_PK_ID.off, O_PK_ID.len);
+  let p = tp_node(L_WB, T_IQ.off, T_IQ.len, (4 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_IQID, ld64le(OB_IQL)));
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(T_GET.off, T_GET.len));
+  p = tp_a_cc(p, sp_mk(T_XMLNS.off, T_XMLNS.len), sp_mk(T_ENCRYPT.off, T_ENCRYPT.len));
+  p = tp_a_cc(p, sp_mk(T_TO.off, T_TO.len), sp_mk(T_SWA.off, T_SWA.len));
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, T_KEY.off, T_KEY.len, 3);
+  p = tp_body_cnt(p, 1);
+  p = tp_node(p, O_USER.off, O_USER.len, (1 << 8) | 0);
+  p = tp_a_cm(p, sp_mk(O_JID.off, O_JID.len), ld64le(OB_THREAD));
+  if (wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB)) < 0) { return ob_fail(0, OE_PKF.off, OE_PKF.len); }
+  st64le(OB_ST, 2);
+  st64le(OB_DL, now + 20000);
+  return 0;
+}
+
+func ob_leaf(par, kd, kn, wl) {
+  let c = tp_child(par, kd, kn);
+  if (c < 0) { return 0 - 1; }
+  let s = tp_content(c);
+  if (s < 0 || sp_len(s) != wl) { return 0 - 1; }
+  return s;
+}
+
+// <media_conn auth ttl><host hostname/></media_conn> under the iq n. 0 / -1
+func ob_parse_mc(n) {
+  let mc = tp_child(n, O_MEDIA_CONN.off, O_MEDIA_CONN.len);
+  if (mc < 0) { return 0 - 1; }
+  let au = tp_attr(mc, O_AUTH.off, O_AUTH.len);
+  if (au < 0 || sp_len(au) == 0 || sp_len(au) > 255) { return 0 - 1; }
+  let h = tp_child(mc, O_HOST.off, O_HOST.len);
+  if (h < 0) { return 0 - 1; }
+  let hn = tp_attr(h, O_HOSTNAME.off, O_HOSTNAME.len);
+  if (hn < 0 || sp_len(hn) == 0 || sp_len(hn) > 255) { return 0 - 1; }
+  cpy(OB_MCAUTH, sp_off(au), sp_len(au));
+  st64le(OB_MCAL, sp_len(au));
+  cpy(OB_MCHOST, sp_off(hn), sp_len(hn));
+  st64le(OB_MCHL, sp_len(hn));
+  let ttl = 300;
+  let tv = tp_attr(mc, O_TTL.off, O_TTL.len);
+  if (tv >= 0) {
+    let t = js_int(sp_off(tv), sp_len(tv));
+    if (t > 0) { ttl = t; }
+  }
+  if (ttl > 3600) { ttl = 3600; }
+  st64le(OB_MCEXP, now_ms() + ttl * 1000);
+  return 0;
+}
+
+// <list><user jid><registration/><identity/><skey>..</skey><key>..</key></user></list> -> OB_BNDL. 0 / -1
+func ob_parse_bundle(n) {
+  zero(OB_BNDL, 256);
+  st64le(OB_BOK, 0);
+  let lst = tp_child(n, T_LIST.off, T_LIST.len);
+  if (lst < 0) { return 0 - 1; }
+  let u = tp_child(lst, O_USER.off, O_USER.len);
+  if (u < 0) { return 0 - 1; }
+  if (tp_child(u, O_ERROR.off, O_ERROR.len) >= 0) { return 0 - 1; }
+  let rg = ob_leaf(u, T_REGISTRATION.off, T_REGISTRATION.len, 4);
+  let idn = ob_leaf(u, T_IDENTITY.off, T_IDENTITY.len, 32);
+  let sk = tp_child(u, T_SKEY.off, T_SKEY.len);
+  if (rg < 0 || idn < 0 || sk < 0) { return 0 - 1; }
+  let sid = ob_leaf(sk, T_ID.off, T_ID.len, 3);
+  let sv = ob_leaf(sk, T_VALUE.off, T_VALUE.len, 32);
+  let sg = ob_leaf(sk, T_SIGNATURE.off, T_SIGNATURE.len, 64);
+  if (sid < 0 || sv < 0 || sg < 0) { return 0 - 1; }
+  st32le(OB_BNDL, be_int(sp_off(rg), 4));
+  cpy(OB_BNDL + 16, sp_off(idn), 32);
+  st32le(OB_BNDL + 4, be_int(sp_off(sid), 3));
+  cpy(OB_BNDL + 48, sp_off(sv), 32);
+  cpy(OB_BNDL + 80, sp_off(sg), 64);
+  let ky = tp_child(u, T_KEY.off, T_KEY.len);
+  if (ky >= 0) {
+    let kid = ob_leaf(ky, T_ID.off, T_ID.len, 3);
+    let kv = ob_leaf(ky, T_VALUE.off, T_VALUE.len, 32);
+    if (kid >= 0 && kv >= 0) {
+      st32le(OB_BNDL + 8, be_int(sp_off(kid), 3));
+      cpy(OB_BNDL + 144, sp_off(kv), 32);
+      st32le(OB_BNDL + 12, 1);
+    }
+  }
+  st64le(OB_BOK, 1);
+  return 0;
+}
+
+// ======================= media orchestration =======================
+// 1 uploaded (OB_MURL / OB_DPATH / OB_MMETA set) / 0 waiting for media_conn / -1 finished (failed)
+func ob_media(now) {
+  let kind = ld64le(OB_MKIND);
+  if (ld64le(OB_MCAL) == 0 || now >= ld64le(OB_MCEXP)) { return ob_send_mc(now); }
+  let plen = ob_readfile();
+  if (plen < 0) {
+    if (plen == 0 - 2) { return ob_fail(1, OE_FBIG.off, OE_FBIG.len); }
+    if (plen == 0 - 3) { return ob_fail(1, OE_FEMPTY.off, OE_FEMPTY.len); }
+    if (plen == 0 - 4) { return ob_fail(1, OE_FURL.off, OE_FURL.len); }
+    if (plen == 0 - 5) { return ob_fail(1, OE_FPATH.off, OE_FPATH.len); }
+    return ob_fail(1, OE_FOPEN.off, OE_FOPEN.len);
+  }
+  if (ob_encrypt(kind, plen) < 0) { return ob_fail(0, OE_MENC.off, OE_MENC.len); }
+  let ur = ob_upload(kind);
+  if (ur == 0 - 2) { return ob_fail(1, OE_CDN.off, OE_CDN.len); }
+  if (ur == 0 - 3) { return ob_fail(0, OE_UPR.off, OE_UPR.len); }
+  if (ur < 0) { return ob_fail(0, OE_UP.off, OE_UP.len); }
+  ob_meta();
+  return 1;
+}
+
+// caption / file name / mime of the media message (OB_CAP_B / OB_FN_B / OB_MIME_B)
+func ob_prep() {
+  let kind = ld64le(OB_MKIND);
+  let cl = 0;
+  let tx = ld64le(OB_TEXT);
+  if (tx != 0 && sp_len(tx) > 0) {
+    cl = sp_len(tx);
+    if (cl > 0x4000) { cl = 0x4000; }
+    cpy(OB_CAP_B, sp_off(tx), cl);
+  } else {
+    let cj = ld64le(OB_CJSON);
+    if (cj != 0 && sp_len(cj) > 1) {
+      let v = ob_jget(sp_off(cj), sp_len(cj), O_J_CAP.off, O_J_CAP.len);
+      if (v != 0) {
+        let u = ob_jstr_unesc(v, OB_CAP_B, 0x4000);
+        if (u > 0) { cl = u; }
+      }
+    }
+  }
+  st64le(OB_CAPL, cl);
+  let fl = 0;
+  let af = ld64le(OB_AFNAME);
+  if (af != 0 && sp_len(af) > 0) {
+    fl = sp_len(af);
+    if (fl > 255) { fl = 255; }
+    cpy(OB_FN_B, sp_off(af), fl);
+  } else {
+    let l = ob_path();
+    if (l > 0) {
+      let i = l;
+      while (i > 0 && mem[L_TMP1 + i - 1] != 47) { i -= 1; }
+      fl = l - i;
+      if (fl > 255) { fl = 255; }
+      cpy(OB_FN_B, L_TMP1 + i, fl);
+    }
+  }
+  st64le(OB_FNL, fl);
+  let ml = 0;
+  let am = ld64le(OB_AMIME);
+  if (am != 0 && sp_len(am) > 0 && sp_len(am) <= 200) {
+    ml = sp_len(am);
+    cpy(OB_MIME_B, sp_off(am), ml);
+  } else if (kind == 1) { ml = O_MIME_IMG.len; ap_cd(OB_MIME_B, O_MIME_IMG.off, ml); }
+  else if (kind == 2) { ml = O_MIME_VID.len; ap_cd(OB_MIME_B, O_MIME_VID.off, ml); }
+  else if (kind == 3) { ml = O_MIME_AUD.len; ap_cd(OB_MIME_B, O_MIME_AUD.off, ml); }
+  else { ml = O_MIME_DOC.len; ap_cd(OB_MIME_B, O_MIME_DOC.off, ml); }
+  st64le(OB_MIML, ml);
+  return 0;
+}
+
+// Message protobuf into OB_PB (OB_PBLEN). 0 / -2 text too long / -3 empty / -4 build error
+func ob_build() {
+  let kind = ld64le(OB_MKIND);
+  wa_proto::pbw_init(OB_PW, OB_PB, OB_BUF_CAP, 0);
+  if (kind == 0) {
+    let tx = ld64le(OB_TEXT);
+    if (tx == 0 || sp_len(tx) == 0) { return 0 - 3; }
+    if (sp_len(tx) > 50000) { return 0 - 2; }
+    if (wa_proto::pbw_bytes(OB_PW, 1, sp_off(tx), sp_len(tx)) < 0) { return 0 - 4; }
+  } else {
+    wa_proto::pbw_init(OB_PW2, OB_PB2, OB_BUF_CAP, 0);
+    let murl = ld64le(OB_MURL);
+    let dp = ld64le(OB_DPATH);
+    let tsf = 12;
+    let top = 3;
+    if (kind == 2) { tsf = 14; top = 9; }
+    else if (kind == 3) { tsf = 10; top = 8; }
+    else if (kind == 4) { tsf = 11; top = 7; }
+    let t = kind - 1;
+    let f = 1;
+    let r = 0;
+    while (f <= 20 && r >= 0) {
+      let role = cd[X_ROLES.off + t * 32 + f];
+      if (f == tsf) { r = wa_proto::pbw_u(OB_PW2, f, now_s()); }
+      else if (role == 1) { if (murl != 0 && sp_len(murl) > 0) { r = wa_proto::pbw_bytes(OB_PW2, f, sp_off(murl), sp_len(murl)); } }
+      else if (role == 2) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_MIME_B, ld64le(OB_MIML)); }
+      else if (role == 3) { if (ld64le(OB_CAPL) > 0) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_CAP_B, ld64le(OB_CAPL)); } }
+      else if (role == 4) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_KEYS + 144, 32); }
+      else if (role == 5) { r = wa_proto::pbw_u(OB_PW2, f, ld64le(OB_MBLEN)); }
+      else if (role == 8) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_KEYS, 32); }
+      else if (role == 9) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_KEYS + 176, 32); }
+      else if (role == 10) { r = wa_proto::pbw_bytes(OB_PW2, f, sp_off(dp), sp_len(dp)); }
+      else if (role == 12 || role == 14) { if (ld64le(OB_FNL) > 0) { r = wa_proto::pbw_bytes(OB_PW2, f, OB_FN_B, ld64le(OB_FNL)); } }
+      f += 1;
+    }
+    let nl = wa_proto::pbw_pos(OB_PW2) - OB_PB2;
+    if (r >= 0) { r = wa_proto::pbw_bytes(OB_PW, top, OB_PB2, nl); }
+    zero(OB_PB2, nl);
+    if (r < 0) { return 0 - 4; }
+  }
+  st64le(OB_PBLEN, wa_proto::pbw_pos(OB_PW) - OB_PB);
+  return 0;
+}
+
+// provider message id "3EB0" + 20 hex chars
+func ob_pmid_new() {
+  wa_crypto::rand(OB_NUMB, 10, 0, 0);
+  ap_cd(OB_PMID, O_PMID_P.off, O_PMID_P.len);
+  let i = 0;
+  while (i < 10) {
+    let b = mem[OB_NUMB + i];
+    mem[OB_PMID + 4 + i * 2] = cd[O_HEXU.off + (b >> 4)];
+    mem[OB_PMID + 5 + i * 2] = cd[O_HEXU.off + (b & 15)];
+    i += 1;
+  }
+  st64le(OB_PMIDL, 24);
+  return 0;
+}
+
+// Alice X3DH from OB_BNDL -> session into M_SESS. Length / -1 invalid bundle / -2 store error
+func ob_session_new(th) {
+  zero(M_PRM, 352);
+  cpy(M_PRM, K_ID_PRIV, 32);
+  cpy(M_PRM + 0x20, K_IDPUB, 32);
+  cpy(M_PRM + 0xA0, OB_BNDL + 16, 32);
+  cpy(M_PRM + 0xC0, OB_BNDL + 48, 32);
+  cpy(M_PRM + 0xE0, OB_BNDL + 80, 64);
+  let flags = 0;
+  if (ld32le(OB_BNDL + 12) != 0) { flags = 1; cpy(M_PRM + 0x120, OB_BNDL + 144, 32); }
+  st32le(M_PRM + 0x140, flags);
+  st32le(M_PRM + 0x144, ld32le(K_CFG));
+  st32le(M_PRM + 0x148, ld32le(OB_BNDL));
+  st32le(M_PRM + 0x14C, ld32le(OB_BNDL + 8));
+  st32le(M_PRM + 0x150, ld32le(OB_BNDL + 4));
+  let sl = wa_signal::sig_alice_init(M_PRM, M_SESS, M_SESS_CAP, 0);
+  zero(M_PRM, 352);
+  if (sl <= 0) { return 0 - 1; }
+  if (wa_store::store_identity_put(th, sp_mk(OB_BNDL + 16, 32), now_s()) < 0) { return 0 - 2; }
+  return sl;
+}
+
+func ob_wipe(pl, sl) {
+  zero(OB_PAD, pl);
+  if (sl > 0) { zero(M_SESS, sl); }
+  zero(M_PRM, 352);
+  return 0;
+}
+
+// Builds, encrypts and sends the message. 0 sent (waiting for ack or for the prekey bundle) / -1 finished (failed)
+func ob_send(now) {
+  let kind = ld64le(OB_MKIND);
+  let th = ld64le(OB_THREAD);
+  if (kind != 0) { ob_prep(); }
+  let br = ob_build();
+  if (br == 0 - 2) { return ob_fail(1, OE_LONG.off, OE_LONG.len); }
+  if (br == 0 - 3) { return ob_fail(1, OE_EMPTY.off, OE_EMPTY.len); }
+  if (br < 0) { return ob_fail(1, OE_BUILD.off, OE_BUILD.len); }
+  let pbl = ld64le(OB_PBLEN);
+  let pl = wa_signal::sig_wa_pad(sp_mk(OB_PB, pbl), OB_PAD, OB_BUF_CAP, 0);
+  zero(OB_PB, pbl);
+  if (pl <= 0) { return ob_fail(0, OE_PAD.off, OE_PAD.len); }
+  if (sess_open() < 0) { ob_wipe(pl, 0); return ob_fail(0, OE_SESS.off, OE_SESS.len); }
+  let sl = wa_store::store_session_get(th, M_SESS, M_SESS_CAP);
+  if (sl == 0 - 42) {
+    if (ld64le(OB_BOK) == 0) {
+      wa_store::store_close();
+      ob_wipe(pl, 0);
+      return ob_send_pk(now);
+    }
+    sl = ob_session_new(th);
+    if (sl == 0 - 2) { wa_store::store_close(); ob_wipe(pl, 0); return ob_fail(0, OE_SESSW.off, OE_SESSW.len); }
+    if (sl <= 0) { wa_store::store_close(); ob_wipe(pl, 0); return ob_fail(2, OE_BNDL.off, OE_BNDL.len); }
+  } else if (sl <= 0) {
+    wa_store::store_close();
+    ob_wipe(pl, 0);
+    return ob_fail(0, OE_SESSR.off, OE_SESSR.len);
+  }
+  let er = wa_signal::sig_encrypt(sp_mk(M_SESS, sl), sp_mk(OB_PAD, pl), sp_mk(M_SESS2, M_SESS_CAP), sp_mk(OB_ENC, OB_BUF_CAP));
+  if (er < 0) { wa_store::store_close(); ob_wipe(pl, sl); return ob_fail(0, OE_ENC.off, OE_ENC.len); }
+  let mt = er >> 32;
+  let cl = er & 0xFFFFFFFF;
+  let nl = wa_signal::sig_last_sess_len();
+  let pr = wa_store::store_session_put(th, sp_mk(M_SESS2, nl), now_s());
+  wa_store::store_close();
+  ob_wipe(pl, sl);
+  zero(M_SESS2, nl);
+  if (pr < 0) { zero(OB_ENC, cl); return ob_fail(0, OE_SESSW.off, OE_SESSW.len); }
+  ob_pmid_new();
+  let p = tp_node(L_WB, T_MESSAGE.off, T_MESSAGE.len, (3 << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_PMID, 24));
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), th);
+  if (kind == 0) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_TXT.off, O_T_TXT.len)); }
+  else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_MEDIA.off, O_MEDIA.len)); }
+  p = tp_body_cnt(p, 1);
+  let na = 2;
+  if (kind != 0) { na = 3; }
+  p = tp_node(p, X_ENC.off, X_ENC.len, (na << 8) | 2);
+  p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
+  if (mt == 3) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_PKMSG.off, X_PKMSG.len)); }
+  else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_MSGT.off, X_MSGT.len)); }
+  if (kind == 1) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_IMG.off, O_T_IMG.len)); }
+  else if (kind == 2) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_VID.off, O_T_VID.len)); }
+  else if (kind == 3) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_AUD.off, O_T_AUD.len)); }
+  else if (kind == 4) { p = tp_a_cc(p, sp_mk(O_MEDIATYPE.off, O_MEDIATYPE.len), sp_mk(O_T_DOC.off, O_T_DOC.len)); }
+  p = tp_body_b(p, OB_ENC, cl);
+  let sr = wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+  zero(OB_ENC, cl);
+  if (sr < 0) { return ob_fail(0, OE_SEND.off, OE_SEND.len); }
+  st64le(OB_ST, 3);
+  st64le(OB_DL, now + 30000);
+  return 0;
+}
+
+// Runs the claimed job as far as it can go without waiting. 0 waiting / -1 finished
+func ob_run(now) {
+  let th = ld64le(OB_THREAD);
+  if (th == 0 || sp_len(th) == 0) { return ob_fail(1, OE_NOTHREAD.off, OE_NOTHREAD.len); }
+  if (jid_is(sp_off(th), sp_len(th), X_GJ.off, X_GJ.len) || jid_is(sp_off(th), sp_len(th), X_BC.off, X_BC.len) || jid_is(sp_off(th), sp_len(th), X_NL.off, X_NL.len)) {
+    return ob_fail(1, OE_UNSUP.off, OE_UNSUP.len);
+  }
+  let kind = ob_mkind();
+  st64le(OB_MKIND, kind);
+  if (kind != 0 && ld64le(OB_DPATH) == 0) {
+    let m = ob_media(now);
+    if (m <= 0) { return 0; }
+  }
+  return ob_send(now);
+}
+
+// ======================= stanza handlers =======================
+// <iq> answer for the media_conn / prekey request in flight
+func ob_on_iq(n) {
+  let st = ld64le(OB_ST);
+  if (st != 1 && st != 2) { return 0; }
+  let iv = tp_attr(n, T_ID.off, T_ID.len);
+  if (iv < 0) { return 0; }
+  let il = ld64le(OB_IQL);
+  if (sp_len(iv) != il || ceq(sp_off(iv), OB_IQID, il) == 0) { return 0; }
+  let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
+  if (ty >= 0 && eq_mem_cd(sp_off(ty), sp_len(ty), O_ERROR.off, O_ERROR.len)) {
+    if (st == 2) { ob_fail(2, OE_PKE.off, OE_PKE.len); } else { ob_fail(0, OE_MCF.off, OE_MCF.len); }
+    return 0;
+  }
+  if (st == 1) {
+    if (ob_parse_mc(n) < 0) { ob_fail(0, OE_MCI.off, OE_MCI.len); return 0; }
+  } else {
+    if (ob_parse_bundle(n) < 0) { ob_fail(2, OE_PKE.off, OE_PKE.len); return 0; }
+  }
+  st64le(OB_ST, 4);
+  return 0;
+}
+
+// <ack id class="message" [error]/> for the message in flight
+func ob_on_ack(n) {
+  if (ld64le(OB_ST) != 3) { return 0; }
+  let iv = tp_attr(n, T_ID.off, T_ID.len);
+  if (iv < 0 || sp_len(iv) != 24 || ceq(sp_off(iv), OB_PMID, 24) == 0) { return 0; }
+  let cl = tp_attr(n, X_CLASS.off, X_CLASS.len);
+  if (cl >= 0 && eq_mem_cd(sp_off(cl), sp_len(cl), T_MESSAGE.off, T_MESSAGE.len) == 0) { return 0; }
+  let er = tp_attr(n, O_ERROR.off, O_ERROR.len);
+  if (er >= 0) {
+    let code = js_int(sp_off(er), sp_len(er));
+    if (code == 401 || code == 403) { ob_fail(4, OE_A401.off, OE_A401.len); }
+    else { ob_fail(1, OE_ACKE.off, OE_ACKE.len); }
+    return 0;
+  }
+  wa_db_bridge::db_ob_complete(sp_mk(OB_PMID, 24));
+  wa_db_bridge::db_close();
+  zero(OB_KEYS, 256);
+  st64le(OB_ST, 0);
+  st64le(OB_NC, now_ms());
+  return 0;
+}
+
+// the connection went away: the job in flight is released (transient) or marked ambiguous when it may have been sent
+func ob_conn_lost(hard) {
+  st64le(OB_MCEXP, 0);
+  let st = ld64le(OB_ST);
+  if (st == 0) { return 0; }
+  if (st == 3) { ob_fail(3, OE_LOSTA.off, OE_LOSTA.len); }
+  else { ob_fail(0, OE_LOST.off, OE_LOST.len); }
+  return 0;
+}
+
+// driven by the supervisor on every online tick (now = monotonic ms)
+func ob_tick(now) {
+  if (ld64le(OB_HALT) != 0) { return 0; }
+  if (ld64le(OB_BOOT) == 0) {
+    st64le(OB_BOOT, 1);
+    wa_db_bridge::db_ob_recover();
+    wa_db_bridge::db_close();
+  }
+  let st = ld64le(OB_ST);
+  if (st == 0) {
+    if (now < ld64le(OB_NC)) { return 0; }
+    st64le(OB_NC, now + 200);
+    let acc = ld64le(SUP_ACC);
+    if (acc <= 0) { return 0; }
+    let r = wa_db_bridge::db_ob_peek(acc);
+    if (r <= 0) { wa_db_bridge::db_close(); return 0; }
+    r = wa_db_bridge::db_ob_claim(acc);
+    wa_db_bridge::db_close();
+    if (r <= 0) { return 0; }
+    st64le(OB_BOK, 0);
+    st64le(OB_PBLEN, 0);
+    st64le(OB_DPATH, 0);
+    return ob_run(now);
+  }
+  if (st == 4) { return ob_run(now); }
+  if (now > ld64le(OB_DL)) {
+    if (st == 3) { ob_fail(3, OE_TMOA.off, OE_TMOA.len); }
+    else { ob_fail(0, OE_TMO.off, OE_TMO.len); }
+  }
+  return 0;
+}

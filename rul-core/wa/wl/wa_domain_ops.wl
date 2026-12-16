@@ -60,6 +60,26 @@ import wa_store::store_prekey_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_identity_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_proto::pbw_init(4) @mem,io,aux;
+import wa_proto::pbw_u(3) @mem,io,aux;
+import wa_proto::pbw_bytes(4) @mem,io,aux;
+import wa_proto::pbw_pos(1) @mem,io,aux;
+import wa_crypto::sha256(4) @mem,io,aux;
+import wa_crypto::hmac_sha256(4) @mem,io,aux;
+import wa_crypto::hkdf(4) @mem,io,aux;
+import wa_crypto::aes_cbc_encrypt(4) @mem,io,aux;
+import wa_crypto::ensure(1) @mem,io,aux;
+import wa_signal::sig_alice_init(4) @mem,io,aux;
+import wa_signal::sig_encrypt(4) @mem,io,aux;
+import wa_signal::sig_wa_pad(4) @mem,io,aux;
+import wa_db_bridge::db_ob_peek(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_claim(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_complete(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_retry(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_fail(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_auth_invalid(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ob_attempts(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_del(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -192,6 +212,7 @@ include "wa_json.wl";
 include "wa_tape.wl";
 include "wa_sup.wl";
 include "wa_msg.wl";
+include "wa_outbox.wl";
 
 // ---- login state (L_LG) ----
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
