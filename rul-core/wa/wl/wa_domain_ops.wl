@@ -55,10 +55,15 @@ import wa_pair::pair_zero_secrets(0) @mem,io,aux,b64_in,b64_out;
 import wa_store::store_open(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_device_save(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_device_load(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_prekey_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import sqlitx::exec(1) @sql_h,sql_s,sql_n;
 
 import wa_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_login_upsert(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_pick_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_logged_out(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_disconnect_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::unlink_family(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::fs_exists(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -164,6 +169,8 @@ data ENV_ROOT2 str "RUSTSALE_WA_NOISE_ROOT_PUB";
 include "prelude.wl";
 include "wa_layout.wl";
 include "wa_json.wl";
+include "wa_tape.wl";
+include "wa_sup.wl";
 
 // ---- login state (L_LG) ----
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
@@ -358,6 +365,7 @@ func lg_cleanup(remove_temp) {
   st64le(LG_TMPLEN, 0);
   st64le(LG_ATTLEN, 0);
   st64le(LG_PHASE, PH_IDLE);
+  st64le(SUP_WANT, 1);
   return 0;
 }
 
@@ -424,8 +432,8 @@ func lg_keys() {
   return 0;
 }
 
-// phase 1: endpoint (+ loopback-only env override for tests), keys, registration payload, connect.
-func lg_connect() {
+// Endpoint + TLS options (loopback-only env overrides for tests). 0 ok, -1000 invalid env, else a wa_ws error code.
+func ep_setup() {
   wa_ws::ws_init(0, 0);
   wa_pair::pair_init(0, 0);
   let host = L_WC; let port = L_WC + 256; let ca = L_WC + 512; let root = L_WC + 800;
@@ -436,7 +444,7 @@ func lg_connect() {
   if (eh <= 0) { eh = env_get(ENV_HOST2.off, ENV_HOST2.len, host, 200); }
   if (eh > 0) {
     hl = eh;
-    if (!is_loopback(host, hl)) { return lg_fail(T_ENV.off, T_ENV.len, 0, 0); }
+    if (!is_loopback(host, hl)) { return -1000; }
     let ep = env_get(ENV_PORT.off, ENV_PORT.len, port, 8);
     if (ep <= 0) { ep = env_get(ENV_PORT2.off, ENV_PORT2.len, port, 8); }
     if (ep > 0) { pl = ep; }
@@ -455,7 +463,7 @@ func lg_connect() {
         mem[root + i] = (hi << 4) | lo;
         i += 1;
       }
-      if (bad) { return lg_fail(T_ENV.off, T_ENV.len, 0, 0); }
+      if (bad) { return -1000; }
       rootp = root;
     }
     let et = env_get(ENV_TTL1.off, ENV_TTL1.len, L_WC + 1100, 9);
@@ -470,9 +478,18 @@ func lg_connect() {
     }
   }
   let r = wa_ws::ws_set_endpoint(sp_mk(host, hl), sp_mk(port, pl), sp_mk(0, 0), sp_mk(0, 0));
-  if (r < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, r, 1); }
+  if (r < 0) { return r; }
   r = wa_ws::ws_set_tls_options(sp_mk(ca, cl), flags, rootp, now_s());
-  if (r < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, r, 1); }
+  if (r < 0) { return r; }
+  return 0;
+}
+
+// phase 1: endpoint, keys, registration payload, connect.
+func lg_connect() {
+  let e = ep_setup();
+  if (e == -1000) { return lg_fail(T_ENV.off, T_ENV.len, 0, 0); }
+  if (e < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, e, 1); }
+  let r = 0;
   if (lg_keys() < 0) { return lg_fail(T_KEYS.off, T_KEYS.len, 0, 0); }
   r = wa_pair::pair_set_keys(K_NOISE, K_ID_PRIV, K_ADV, 0);
   if (r < 0) { return lg_fail(T_KEYS.off, T_KEYS.len, r, 1); }
@@ -516,7 +533,6 @@ func lg_finish() {
   let r = wa_ws::ws_connect(0, K_NOISE, sp_mk(L_WE, pl), 10000);
   zero(L_WE, pl);
   if (r < 0) { return lg_fail(T_RELOGIN.off, T_RELOGIN.len, r, 1); }
-  wa_ws::ws_disconnect();
 
   // Device record (own format v1; secrets stay inside the 0600 session db).
   let b = L_WB;
@@ -587,12 +603,28 @@ func lg_finish() {
   }
   p = ap_cd(p, R_ERR_END.off, R_ERR_END.len);
   wa_db_bridge::emit_line(L_RPL, p - L_RPL);
-  lg_cleanup(0);
+  // hand the live login-mode connection and the device keys over to the supervisor (no disconnect, keys stay in K_*)
+  wa_pair::pair_cancel();
+  wa_pair::pair_zero_secrets();
+  st64le(LG_TMPLEN, 0);
+  st64le(LG_ATTLEN, 0);
+  st64le(LG_PHASE, PH_IDLE);
+  st64le(SUP_ACC, acc);
+  st64le(SUP_USER, user);
+  st64le(SUP_DEV, dev_id);
+  cpy(SUP_FN, fnb, fl);
+  st64le(SUP_FNL, fl);
+  st64le(SUP_BO, 0);
+  st64le(SUP_UPL, 0);
+  st64le(SUP_WANT, 0);
+  st64le(SUP_PH, 1);
+  let ur = sup_upload_prekeys();
+  if (ur < 0) { wa_ws::ws_disconnect(); sup_backoff(now_ms()); } else { st64le(SUP_UPL, 1); }
   return 0;
 }
 
 // Drives the login state machine one step. Returns 1 while a login is active (caller should poll with a short timeout).
-export func tick(now) {
+func lg_tick(now) {
   let ph = ld64le(LG_PHASE);
   if (ph == PH_IDLE) { return 0; }
   if (now > ld64le(LG_DEADLINE)) { lg_fail(T_EXPIRED.off, T_EXPIRED.len, 0, 0); return 0; }
@@ -654,20 +686,28 @@ export func tick(now) {
   return 1;
 }
 
+export func tick(now) {
+  if (ld64le(LG_PHASE) != PH_IDLE) { return lg_tick(now); }
+  return sup_tick(now);
+}
+
 // fd of the active WhatsApp socket, or -1 (main polls it together with stdin).
 export func ws_fd() {
   if (ld64le(LG_PHASE) >= PH_PAIRDEV) { return wa_ws::ws_get_fd(); }
+  if (ld64le(SUP_PH) == 1) { return wa_ws::ws_get_fd(); }
   return -1;
 }
 
 // stdin EOF / shutdown: cancel the QR attempt (deletes temp db), release the socket.
 export func shutdown() {
   if (ld64le(LG_PHASE) != PH_IDLE) { lg_cleanup(1); }
+  if (ld64le(SUP_PH) != 0) { sup_stop(); }
   return 0;
 }
 
 export func init() {
   zero(LG_PHASE, 0x400);
+  st64le(SUP_WANT, 1);
   lg_zero_keys();
   wa_ws::ws_init(0, 0);
   wa_pair::pair_init(0, 0);
@@ -687,6 +727,7 @@ func op_start_qr(io_, il, att_o, att_l) {
   }
   let tl = temp_path(att_o, att_l, L_LGP);
   if (tl <= 0) { return reply_code(io_, il, ERR_INVALID, sp_mk(M_BAD_ARGS.off, M_BAD_ARGS.len)); }
+  sup_suspend(1);   // wa_ws is a single connection: the persistent session pauses while a QR login runs
   wa_db_bridge::unlink_family(L_LGP, tl);
   let r = wa_store::store_open(sp_mk(L_LGP, tl), 0);
   if (r < 0) { return reply_domain(io_, il, M_STORE_FAIL.off, M_STORE_FAIL.len); }
@@ -723,6 +764,7 @@ func op_qr_image(io_, il, c_o, c_l) {
 }
 
 func op_disconnect(io_, il, acct) {
+  if (acct == ld64le(SUP_ACC) && ld64le(SUP_PH) != 0) { sup_suspend(1); }
   let r = wa_db_bridge::db_disconnect_account(acct);
   if (r < 0) { return reply_domain(io_, il, M_DISC_FAIL.off, M_DISC_FAIL.len); }
   reply_null(io_, il);
