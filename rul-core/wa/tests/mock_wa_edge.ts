@@ -1885,8 +1885,8 @@ export class MockWaEdgeServer {
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
   private readonly connDone: Promise<void>[] = [];
-  private readonly connWaiters: Array<(c: MockWaEdgeConn) => void> = [];
-  private readonly outboundWaiters: Array<(m: RecordedOutboundMessage) => void> = [];
+  private readonly connWaiters: Array<{ fn: (c: MockWaEdgeConn) => void; timer: ReturnType<typeof setTimeout> }> = [];
+  private readonly outboundWaiters: Array<{ fn: (m: RecordedOutboundMessage) => void; timer: ReturnType<typeof setTimeout> }> = [];
   private closed = false;
 
   private constructor(
@@ -1959,18 +1959,22 @@ export class MockWaEdgeServer {
   waitForConnection(index = 0, timeoutMs = 10000): Promise<MockWaEdgeConn> {
     if (this.connections[index]) return Promise.resolve(this.connections[index]!);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error(`Timeout waiting for mock WA edge connection #${index}`));
-      }, timeoutMs);
-      const check = (conn: MockWaEdgeConn) => {
-        if (conn.index === index) {
-          clearTimeout(timer);
-          resolve(conn);
-        } else {
-          this.connWaiters.push(check);
-        }
+      const entry = {
+        timer: setTimeout(() => {
+          const i = this.connWaiters.indexOf(entry);
+          if (i >= 0) this.connWaiters.splice(i, 1);
+          reject(new Error(`Timeout waiting for mock WA edge connection #${index}`));
+        }, timeoutMs),
+        fn: (conn: MockWaEdgeConn) => {
+          if (conn.index === index) {
+            clearTimeout(entry.timer);
+            resolve(conn);
+          } else {
+            this.connWaiters.push(entry);
+          }
+        },
       };
-      this.connWaiters.push(check);
+      this.connWaiters.push(entry);
     });
   }
 
@@ -1979,22 +1983,26 @@ export class MockWaEdgeServer {
       return Promise.resolve(this.outboundMessages[minCount - 1]!);
     }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(
-          new Error(
-            `Timeout waiting for outbound message #${minCount} (have ${this.outboundMessages.length})`,
-          ),
-        );
-      }, timeoutMs);
-      const check = () => {
-        if (this.outboundMessages.length >= minCount) {
-          clearTimeout(timer);
-          resolve(this.outboundMessages[minCount - 1]!);
-        } else {
-          this.outboundWaiters.push(check);
-        }
+      const entry = {
+        timer: setTimeout(() => {
+          const i = this.outboundWaiters.indexOf(entry);
+          if (i >= 0) this.outboundWaiters.splice(i, 1);
+          reject(
+            new Error(
+              `Timeout waiting for outbound message #${minCount} (have ${this.outboundMessages.length})`,
+            ),
+          );
+        }, timeoutMs),
+        fn: () => {
+          if (this.outboundMessages.length >= minCount) {
+            clearTimeout(entry.timer);
+            resolve(this.outboundMessages[minCount - 1]!);
+          } else {
+            this.outboundWaiters.push(entry);
+          }
+        },
       };
-      this.outboundWaiters.push(check);
+      this.outboundWaiters.push(entry);
     });
   }
 
@@ -2005,6 +2013,12 @@ export class MockWaEdgeServer {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    while (this.connWaiters.length) {
+      clearTimeout(this.connWaiters.shift()!.timer);
+    }
+    while (this.outboundWaiters.length) {
+      clearTimeout(this.outboundWaiters.shift()!.timer);
+    }
     for (const c of this.connections) {
       try {
         c.socket.destroy();
@@ -2091,7 +2105,7 @@ export class MockWaEdgeServer {
     const server = tls.createServer(
       { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) },
       (socket) => {
-        const idx = connCounter++;
+        socket.on("error", () => {});
         let rx = Buffer.alloc(0);
         let upgraded = false;
         let upgradeReq = "";
@@ -2130,10 +2144,15 @@ export class MockWaEdgeServer {
         };
 
         const nodeQueue: WaNode[] = [];
-        const nodeWaiters: Array<(n: WaNode) => void> = [];
+        const nodeWaiters: Array<{ resolve: (n: WaNode) => void; timer: ReturnType<typeof setTimeout> }> = [];
         const pongQueue: Buffer[] = [];
-        const pongWaiters: Array<(b: Buffer) => void> = [];
+        const pongWaiters: Array<{ resolve: (b: Buffer) => void; timer: ReturnType<typeof setTimeout> }> = [];
         let activeConn: MockWaEdgeConn | null = null;
+
+        socket.on("close", () => {
+          while (nodeWaiters.length) clearTimeout(nodeWaiters.shift()!.timer);
+          while (pongWaiters.length) clearTimeout(pongWaiters.shift()!.timer);
+        });
 
         const pushNode = (n: WaNode) => {
           // Optional automatic handling for keepalive ping / media_conn / outbound ack+receipt
@@ -2227,7 +2246,7 @@ export class MockWaEdgeServer {
             const rec: RecordedOutboundMessage = { node: n, receivedAtMs: Date.now() };
             instanceRef.outboundMessages.push(rec);
             const ow = instanceRef.outboundWaiters.shift();
-            if (ow) ow(rec);
+            if (ow) ow.fn(rec);
             if (opts.autoAckOutbound && activeConn && n.attrs.id) {
               activeConn.sendAck(n.attrs.id, n.attrs.to ?? "s.whatsapp.net");
               if (opts.autoDeliveryReceiptOutbound && n.attrs.to) {
@@ -2236,14 +2255,18 @@ export class MockWaEdgeServer {
             }
           }
           const w = nodeWaiters.shift();
-          if (w) w(n);
-          else nodeQueue.push(n);
+          if (w) {
+            clearTimeout(w.timer);
+            w.resolve(n);
+          } else nodeQueue.push(n);
         };
 
         const pushPong = (b: Buffer) => {
           const w = pongWaiters.shift();
-          if (w) w(b);
-          else pongQueue.push(b);
+          if (w) {
+            clearTimeout(w.timer);
+            w.resolve(b);
+          } else pongQueue.push(b);
         };
 
         const sendFramed = (payload: Buffer) => {
@@ -2300,6 +2323,9 @@ export class MockWaEdgeServer {
               txReadKey = cliWrite;
               txWriteKey = cliRead;
               noisePhase = 2;
+              // Assign connection index ONLY after WS upgrade + full Noise_XX handshake succeed,
+              // avoiding TLS 1.3 rejected-probe drift (e.g. Bun 1.3.11 CI).
+              const idx = connCounter++;
 
               const cpFields = pbMap(clientPayload);
               const isRegistration = cpFields.has(19);
@@ -2338,32 +2364,30 @@ export class MockWaEdgeServer {
               const nextNode = (timeoutMs = 10000): Promise<WaNode> => {
                 if (nodeQueue.length > 0) return Promise.resolve(nodeQueue.shift()!);
                 return new Promise((resolve, reject) => {
-                  const timer = setTimeout(() => {
-                    const i = nodeWaiters.indexOf(onN);
-                    if (i >= 0) nodeWaiters.splice(i, 1);
-                    reject(new Error(`MockWaEdgeConn#${idx}: timeout waiting for client node`));
-                  }, timeoutMs);
-                  const onN = (n: WaNode) => {
-                    clearTimeout(timer);
-                    resolve(n);
+                  const entry = {
+                    resolve,
+                    timer: setTimeout(() => {
+                      const i = nodeWaiters.indexOf(entry);
+                      if (i >= 0) nodeWaiters.splice(i, 1);
+                      reject(new Error(`MockWaEdgeConn#${idx}: timeout waiting for client node`));
+                    }, timeoutMs),
                   };
-                  nodeWaiters.push(onN);
+                  nodeWaiters.push(entry);
                 });
               };
 
               const nextPong = (timeoutMs = 5000): Promise<Buffer> => {
                 if (pongQueue.length > 0) return Promise.resolve(pongQueue.shift()!);
                 return new Promise((resolve, reject) => {
-                  const timer = setTimeout(() => {
-                    const i = pongWaiters.indexOf(onP);
-                    if (i >= 0) pongWaiters.splice(i, 1);
-                    reject(new Error(`MockWaEdgeConn#${idx}: timeout waiting for WS pong`));
-                  }, timeoutMs);
-                  const onP = (b: Buffer) => {
-                    clearTimeout(timer);
-                    resolve(b);
+                  const entry = {
+                    resolve,
+                    timer: setTimeout(() => {
+                      const i = pongWaiters.indexOf(entry);
+                      if (i >= 0) pongWaiters.splice(i, 1);
+                      reject(new Error(`MockWaEdgeConn#${idx}: timeout waiting for WS pong`));
+                    }, timeoutMs),
                   };
-                  pongWaiters.push(onP);
+                  pongWaiters.push(entry);
                 });
               };
 
@@ -2706,7 +2730,7 @@ export class MockWaEdgeServer {
               if (instanceRef) {
                 instanceRef.connections.push(conn);
                 const cw = instanceRef.connWaiters.shift();
-                if (cw) cw(conn);
+                if (cw) cw.fn(conn);
                 if (opts.onConn) {
                   instanceRef.connDone.push(
                     opts.onConn(conn).catch((e) => {
@@ -2767,6 +2791,8 @@ export class MockWaEdgeServer {
       },
     );
 
+    server.on("tlsClientError", () => {});
+
     const port = await new Promise<number>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => {
@@ -2802,9 +2828,20 @@ export class MockWaEdgeClient {
   private rx = Buffer.alloc(0);
   private nfRx = Buffer.alloc(0);
   private readonly nodeQueue: WaNode[] = [];
-  private readonly nodeWaiters: Array<(n: WaNode) => void> = [];
-  private readonly closeWaiters: Array<() => void> = [];
+  private readonly nodeWaiters: Array<{ resolve: (n: WaNode) => void; timer: ReturnType<typeof setTimeout> }> = [];
+  private readonly closeWaiters: Array<{ resolve: () => void; timer: ReturnType<typeof setTimeout> }> = [];
   closed = false;
+
+  private clearAllWaiters(): void {
+    while (this.nodeWaiters.length) {
+      clearTimeout(this.nodeWaiters.shift()!.timer);
+    }
+    while (this.closeWaiters.length) {
+      const cw = this.closeWaiters.shift()!;
+      clearTimeout(cw.timer);
+      cw.resolve();
+    }
+  }
 
   private constructor(socket: tls.TLSSocket) {
     this.socket = socket;
@@ -2970,8 +3007,10 @@ export class MockWaEdgeClient {
             const wire = aesGcmDec(client.txReadKey, client.txReadCtr++, Buffer.alloc(0), frame);
             const node = wbDecodePacket(wire);
             const w = client.nodeWaiters.shift();
-            if (w) w(node);
-            else client.nodeQueue.push(node);
+            if (w) {
+              clearTimeout(w.timer);
+              w.resolve(node);
+            } else client.nodeQueue.push(node);
           }
         } else if (fr.opcode === 9) {
           socket.write(wsEncodeFrame(10, fr.payload, true));
@@ -2990,7 +3029,7 @@ export class MockWaEdgeClient {
     socket.on("data", processChunk);
     socket.on("close", () => {
       client.closed = true;
-      while (client.closeWaiters.length) client.closeWaiters.shift()!();
+      client.clearAllWaiters();
     });
 
     return client;
@@ -3005,32 +3044,36 @@ export class MockWaEdgeClient {
   nextNode(timeoutMs = 5000): Promise<WaNode> {
     if (this.nodeQueue.length > 0) return Promise.resolve(this.nodeQueue.shift()!);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const i = this.nodeWaiters.indexOf(onN);
-        if (i >= 0) this.nodeWaiters.splice(i, 1);
-        reject(new Error("MockWaEdgeClient: timeout waiting for server node"));
-      }, timeoutMs);
-      const onN = (n: WaNode) => {
-        clearTimeout(timer);
-        resolve(n);
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const i = this.nodeWaiters.indexOf(entry);
+          if (i >= 0) this.nodeWaiters.splice(i, 1);
+          reject(new Error("MockWaEdgeClient: timeout waiting for server node"));
+        }, timeoutMs),
       };
-      this.nodeWaiters.push(onN);
+      this.nodeWaiters.push(entry);
     });
   }
 
   waitClose(timeoutMs = 3000): Promise<void> {
     if (this.closed) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("MockWaEdgeClient: waitClose timeout")), timeoutMs);
-      this.closeWaiters.push(() => {
-        clearTimeout(timer);
-        resolve();
-      });
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const i = this.closeWaiters.indexOf(entry);
+          if (i >= 0) this.closeWaiters.splice(i, 1);
+          reject(new Error("MockWaEdgeClient: waitClose timeout"));
+        }, timeoutMs),
+      };
+      this.closeWaiters.push(entry);
     });
   }
 
   close(): void {
     this.closed = true;
+    this.clearAllWaiters();
     try {
       this.socket.write(wsEncodeFrame(8, Buffer.from([0x03, 0xe8]), true));
       this.socket.end();
@@ -3099,14 +3142,16 @@ export function spawnWaWorker(
 
   const queue: any[] = [];
   const all: any[] = [];
-  const waiters: Array<(obj: any) => void> = [];
+  const waiters: Array<{ resolve: (obj: any) => void; timer: ReturnType<typeof setTimeout> }> = [];
   let stdoutRaw = "";
   let stderrRaw = "";
 
   const pushObj = (obj: any) => {
     all.push(obj);
     if (waiters.length > 0) {
-      waiters.shift()!(obj);
+      const w = waiters.shift()!;
+      clearTimeout(w.timer);
+      w.resolve(obj);
     } else {
       queue.push(obj);
     }
@@ -3155,20 +3200,19 @@ export function spawnWaWorker(
   const nextLine = (timeoutMs = 10000): Promise<any> => {
     if (queue.length > 0) return Promise.resolve(queue.shift()!);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const i = waiters.indexOf(onMsg);
-        if (i >= 0) waiters.splice(i, 1);
-        reject(
-          new Error(
-            `Timeout waiting for wa-worker NDJSON line. Received=${JSON.stringify(all)} stderr=${stderrRaw}`,
-          ),
-        );
-      }, timeoutMs);
-      const onMsg = (obj: any) => {
-        clearTimeout(timer);
-        resolve(obj);
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const i = waiters.indexOf(entry);
+          if (i >= 0) waiters.splice(i, 1);
+          reject(
+            new Error(
+              `Timeout waiting for wa-worker NDJSON line. Received=${JSON.stringify(all)} stderr=${stderrRaw}`,
+            ),
+          );
+        }, timeoutMs),
       };
-      waiters.push(onMsg);
+      waiters.push(entry);
     });
   };
 
@@ -3205,12 +3249,20 @@ export function spawnWaWorker(
     rawStdout: () => stdoutRaw,
     rawStderr: () => stderrRaw,
     close: async () => {
+      while (waiters.length) clearTimeout(waiters.shift()!.timer);
       try {
         sink.end();
       } catch {}
       return await proc.exited;
     },
   };
+}
+
+/** Opens SQLite with `PRAGMA busy_timeout = 5000;` applied immediately (both read & write). */
+export function openSqlite(dbPath: string, opts?: { readonly?: boolean }): Database {
+  const db = opts ? new Database(dbPath, opts) : new Database(dbPath);
+  db.exec("PRAGMA busy_timeout = 5000;");
+  return db;
 }
 
 /** Initializes `rustsale.db` from `rul-core/db/legacy_schema.sql` (exact Rul worker schema). */
@@ -3223,8 +3275,8 @@ export function initLegacyDb(dataDir: string): string {
     .split(/--\s*@@/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const db = new Database(dbPath);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  const db = openSqlite(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
   for (const s of stmts) {
     db.exec(s);
   }
