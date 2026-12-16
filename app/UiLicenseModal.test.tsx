@@ -17,6 +17,9 @@ test("startup gate blocks dismiss until sign in succeeds, then unlocks and copie
   await app.waitFor("id:license-gate-banner");
   await app.waitFor("id:license-auth-email");
   expect(app.shows("id:license-close")).toBe(false);
+  expect(app.shows("id:license-gate-recheck")).toBe(false);
+  expect(has(app, "Yêu cầu đăng nhập & kích hoạt bản quyền")).toBe(true);
+  expect(has(app, "Cần kích hoạt")).toBe(true);
   expect(opsOf(app)).toContain("license.status");
 
   // Escape cannot bypass the startup gate.
@@ -120,6 +123,44 @@ test("sign out goes to the engine and keeps the gate; register mode submits a si
   await app.waitFor("id:license-success");
   expect(opsOf(app)).toContain("license.register");
   expect(has(app, "Đăng ký thành công")).toBe(true);
+});
+
+test("connection error shows connection-error copy and inline recheck from every tab, then unlocks on recovery", async () => {
+  const app = await open("./harness/LicenseHarness.tsx", {
+    storage: { license_harness_error_refreshes: "1" },
+  });
+  await app.setViewport(1280, 800);
+
+  // Startup verification fails with reason === "error": shows connection-error copy, not activation prompt.
+  await app.waitFor("id:license-gate-banner");
+  await app.waitFor("id:license-gate-recheck");
+  expect(app.shows("id:license-close")).toBe(false);
+  expect(has(app, "Không thể kết nối máy chủ xác thực bản quyền")).toBe(true);
+  expect(has(app, "Vui lòng kiểm tra kết nối mạng và thử lại.")).toBe(true);
+  expect(has(app, "Yêu cầu đăng nhập & kích hoạt bản quyền")).toBe(false);
+  expect(has(app, "Lỗi kết nối")).toBe(true);
+  expect(has(app, "Cần kích hoạt")).toBe(false);
+
+  // Status tab invalid box shows the connection-error title and hint.
+  await app.waitFor("id:license-status-invalid");
+  expect(has(app, "Vui lòng kiểm tra kết nối mạng và bấm Kiểm tra lại.")).toBe(true);
+  expect(has(app, "Vui lòng đăng nhập, gia hạn gói bản quyền hoặc thu hồi thiết bị cũ trong tab Thiết bị.")).toBe(false);
+
+  // Switch to the Auth tab: inline recheck button on the gate banner remains visible and actionable.
+  await app.press("id:license-tab-auth");
+  await app.waitFor("id:license-auth-email");
+  expect(app.shows("id:license-gate-banner")).toBe(true);
+  expect(app.shows("id:license-gate-recheck")).toBe(true);
+  expect(has(app, "Yêu cầu đăng nhập & kích hoạt bản quyền")).toBe(false);
+
+  // Pressing the inline recheck button sends license.refresh and unlocks once the server recovers.
+  const refreshesBefore = opsOf(app).filter((o) => o === "license.refresh").length;
+  await app.press("id:license-gate-recheck");
+  await app.waitFor("id:license-close");
+  expect(opsOf(app).filter((o) => o === "license.refresh")).toHaveLength(refreshesBefore + 1);
+  expect(app.shows("id:license-gate-banner")).toBe(false);
+  expect(app.shows("id:license-gate-recheck")).toBe(false);
+  expect(app.shows("id:license-gate-badge")).toBe(false);
 });
 
 test("license format helpers format VND, dates, memo and initials safely", () => {

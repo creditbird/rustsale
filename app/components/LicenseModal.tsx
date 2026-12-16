@@ -43,9 +43,14 @@ const TABS: { id: LicenseTab; label: string }[] = [
   { id: "auth", label: "Tài khoản" },
 ];
 
+function isConnectionError(): boolean {
+  return licenseVerification()?.reason === "error";
+}
+
 function invalidReasonTitle(): string {
   const v = licenseVerification();
   if (!v) return "Bản quyền chưa được xác thực";
+  if (v.reason === "error") return "Không thể kết nối máy chủ xác thực bản quyền";
   if (v.reason === "subscription_expired") return "Gói bản quyền đã hết hạn";
   if (v.reason === "device_limit_exceeded") {
     return `Đã vượt giới hạn thiết bị (${v.current_devices ?? 0}/${v.max_devices ?? 0} thiết bị)`;
@@ -111,7 +116,10 @@ export function LicenseModal() {
           </Text>
           <If when={licensePreventClose()}>
             <View testID="license-gate-badge">
-              <Badge label="Cần kích hoạt" tone="warning" />
+              <Badge
+                label={isConnectionError() ? "Lỗi kết nối" : "Cần kích hoạt"}
+                tone="warning"
+              />
             </View>
           </If>
           <If when={!licensePreventClose()}>
@@ -140,14 +148,32 @@ export function LicenseModal() {
             <If when={licensePreventClose()}>
               <View
                 testID="license-gate-banner"
-                class="gap-1 rounded-[8px] border border-warning/30 bg-warning/10 p-3"
+                class="gap-2 rounded-[8px] border border-warning/30 bg-warning/10 p-3"
               >
-                <Text class="text-xs font-semibold text-warning">
-                  Yêu cầu đăng nhập & kích hoạt bản quyền
-                </Text>
-                <Text class="text-xs text-ink-secondary">
-                  Vui lòng đăng nhập hoặc gia hạn gói thiết bị để tiếp tục sử dụng RustSale.
-                </Text>
+                <View class="flex-row items-center justify-between gap-3">
+                  <View class="min-w-0 flex-1 gap-1">
+                    <Text class="text-xs font-semibold text-warning">
+                      {isConnectionError()
+                        ? "Không thể kết nối máy chủ xác thực bản quyền"
+                        : "Yêu cầu đăng nhập & kích hoạt bản quyền"}
+                    </Text>
+                    <Text class="text-xs text-ink-secondary">
+                      {isConnectionError()
+                        ? "Vui lòng kiểm tra kết nối mạng và thử lại."
+                        : "Vui lòng đăng nhập hoặc gia hạn gói thiết bị để tiếp tục sử dụng RustSale."}
+                    </Text>
+                  </View>
+                  <If when={isConnectionError()}>
+                    <Button
+                      testID="license-gate-recheck"
+                      size="sm"
+                      variant="primary"
+                      label={licenseLoading() ? "Đang kiểm tra…" : "Kiểm tra lại"}
+                      disabled={licenseLoading()}
+                      onPress={() => { void refreshLicenseVerification(); }}
+                    />
+                  </If>
+                </View>
               </View>
             </If>
 
@@ -245,7 +271,9 @@ export function LicenseModal() {
                       {invalidReasonTitle()}
                     </Text>
                     <Text class="text-xs text-ink-secondary">
-                      Vui lòng đăng nhập, gia hạn gói bản quyền hoặc thu hồi thiết bị cũ trong tab Thiết bị.
+                      {isConnectionError()
+                        ? "Vui lòng kiểm tra kết nối mạng và bấm Kiểm tra lại."
+                        : "Vui lòng đăng nhập, gia hạn gói bản quyền hoặc thu hồi thiết bị cũ trong tab Thiết bị."}
                     </Text>
                   </View>
                 </If>
