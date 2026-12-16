@@ -40,6 +40,19 @@ import wa_ws::ws_get_fd(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_p
 import wa_ws::ws_last_event(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 import wa_ws::ws_last_stream_error(0) @mem,io,aux,b64_in,b64_out,tls_slots,tls_cipher,tls_plain,tls_str,ws_rx,ws_tx,ws_pay,ws_meta;
 
+// linked tls.rul (outbound Media CDN client session, parallel to the wa_ws WSS session; scratch regions are call-local)
+import tls::ctx_client_new(1) @tls_slots;
+import tls::ctx_load_ca_file(3) @tls_slots,tls_str;
+import tls::ctx_free(1) @tls_slots;
+import tls::session_new(4) @tls_slots,tls_str;
+import tls::feed_ciphertext(3) @tls_slots,tls_cipher;
+import tls::drain_ciphertext(3) @tls_slots,tls_cipher;
+import tls::handshake_step(1) @tls_slots;
+import tls::write_plain(3) @tls_slots,tls_plain;
+import tls::read_plain(3) @tls_slots,tls_plain;
+import tls::shutdown(1) @tls_slots;
+import tls::session_free(1) @tls_slots;
+
 import wa_pair::pair_init(2) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_set_keys(4) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_set_ttls(2) @mem,io,aux,b64_in,b64_out;
