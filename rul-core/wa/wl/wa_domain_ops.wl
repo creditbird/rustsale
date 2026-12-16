@@ -57,12 +57,12 @@ import wa_store::store_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_device_save(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import sqlitx::exec(1) @sql_h,sql_s,sql_n;
 
-import wa_db_bridge::emit_line(2) @mem;
-import wa_db_bridge::db_login_upsert(1) @mem,sql_h,sql_s,sql_b,sql_n;
-import wa_db_bridge::db_disconnect_account(1) @mem,sql_h,sql_s,sql_b,sql_n;
-import wa_db_bridge::unlink_family(2) @mem;
-import wa_db_bridge::fs_exists(2) @mem;
-import wa_db_bridge::fs_rename(2) @mem;
+import wa_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_login_upsert(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_disconnect_account(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::unlink_family(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::fs_exists(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::fs_rename(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 
 ffi c_getenv "libc.so.6" "getenv" (nul) -> i64;
 ffi c_strlen "libc.so.6" "strlen" (i) -> i64;
@@ -571,7 +571,7 @@ export func tick(now) {
   if (ph == PH_IDLE) { return 0; }
   if (now > ld64le(LG_DEADLINE)) { lg_fail(T_EXPIRED.off, T_EXPIRED.len, 0, 0); return 0; }
   if (ph == PH_CONNECT) { lg_connect(); return ld64le(LG_PHASE) != PH_IDLE; }
-  let n = wa_ws::ws_poll_step(0, L_WA, 32768);
+  let n = wa_ws::ws_poll_step(5, L_WA, 32768);   // timeout must be >0: ws_poll_step only reads the socket when time remains
   if (n < 0) { lg_fail(T_WSERR.off, T_WSERR.len, n, 1); return 0; }
   if (ph == PH_QR) {
     let ql = wa_pair::pair_poll_qr(0, L_WC, 1024, 0);

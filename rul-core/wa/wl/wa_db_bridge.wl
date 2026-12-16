@@ -47,7 +47,7 @@ data Q_REAUTH_CA str "UPDATE channel_accounts SET connection_status = 'disconnec
 data Q_REAUTH_WS str "UPDATE whatsapp_sessions SET is_valid = 0, last_error = 'legacy_store_v1_reauth_required' WHERE channel_account_id = ?1;";
 
 // Gate 0 B1 user-facing message (UTF-8, kept verbatim from the decision record).
-data M_REAUTH str "Cần quét lại mã QR 1 lần sau khi nâng cấp hệ thống (toàn bộ tin nhắn & khách hàng được giữ nguyên).";
+data M_REAUTH hex "43e1baa76e207175c3a974206ce1baa169206dc3a32051522031206ce1baa76e20736175206b6869206ec3a26e672063e1baa5702068e1bb87207468e1bb916e672028746fc3a06e2062e1bb992074696e206e68e1baaf6e2026206b68c3a163682068c3a06e6720c491c6b0e1bba363206769e1bbaf206e677579c3aa6e292e";
 // ConversationCapabilities::whatsapp() serialized (serde camelCase, struct order).
 data J_CAPS str "{\"maxTextLength\":65536,\"maxAttachmentsPerBatch\":30,\"maxFileSizeBytes\":104857600,\"supportedImageTypes\":[\"image/jpeg\",\"image/png\",\"image/webp\",\"image/gif\"],\"supportedVideoTypes\":[\"video/mp4\",\"video/3gpp\",\"video/quicktime\"],\"supportedAudioTypes\":[\"audio/ogg\",\"audio/mp3\",\"audio/aac\",\"audio/m4a\",\"audio/opus\"],\"supportedDocTypes\":[\"application/vnd.openxmlformats-officedocument.wordprocessingml.document\",\"application/msword\",\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"application/vnd.ms-excel\",\"application/vnd.openxmlformats-officedocument.presentationml.presentation\",\"application/vnd.ms-powerpoint\",\"application/pdf\",\"text/plain\",\"text/csv\",\"application/rtf\",\"text/rtf\",\"application/json\",\"application/xml\",\"text/xml\",\"application/zip\",\"application/x-zip-compressed\",\"application/vnd.rar\",\"application/x-rar\",\"application/x-rar-compressed\",\"application/x-7z-compressed\",\"application/x-tar\",\"application/gzip\",\"application/octet-stream\"],\"supportsStickers\":true,\"supportsQuoteReply\":true,\"supportsRecall\":true,\"recallWindowSeconds\":172800,\"supportsReactions\":true,\"reactions\":{\"read\":true,\"write\":true,\"supported\":[\"heart\",\"like\",\"haha\",\"wow\",\"cry\",\"angry\"]},\"forward\":{\"enabled\":true,\"maxTargets\":5},\"mentions\":{\"enabled\":true,\"maxPerMessage\":50,\"supportsAllMention\":false},\"quickTemplates\":{\"enabled\":true,\"maxTemplates\":500}}";
 data E_INV_HEAD str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":0,\"channel\":\"whatsapp\",\"reason\":\"account_status\"}}";
@@ -280,6 +280,7 @@ export func boot_check_sessions() {
         wa_store::store_close();
         if (rc == -40) {
           if (reauth_account(id, row + 16, fl) == 0) { moved += 1; }
+          db_close();   // sqlitx has a single connection: release rustsale.db before the next store_open
         }
       }
     }
