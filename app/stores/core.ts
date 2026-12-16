@@ -114,17 +114,18 @@ export function startCore(): Promise<void> {
     setRulSidecarDataDir(dataDir ?? null);
     const boot = Promise.resolve()
       .then(() => {
-        if (enabled && dataDir !== undefined) {
-          if (legacyEagerEngine) {
-            runStartEngine({ dataDir });
-          }
-          runStartZaloWorker?.({ dataDir });
-          runStartRulSidecars?.({ dataDir });
+        if (enabled && dataDir !== undefined && legacyEagerEngine) {
+          runStartEngine({ dataDir });
         }
       })
       .then(() => runConnectWorker())
       .then(async () => {
-        if (!legacyEagerEngine && enabled && dataDir !== undefined) {
+        if (!enabled || dataDir === undefined || started !== boot) return;
+        // Start `rustsale-zalo-worker` (and any injected sidecars) strictly AFTER `connectWorker()` finishes
+        // initializing `rustsale.db` so a fresh `--data-dir` never races DB schema creation (#392 B1).
+        runStartZaloWorker?.({ dataDir });
+        runStartRulSidecars?.({ dataDir });
+        if (!legacyEagerEngine) {
           const hasWa = await checkEnabledWhatsapp().catch(() => false);
           if (hasWa && started === boot) {
             runStartEngine({ dataDir });
