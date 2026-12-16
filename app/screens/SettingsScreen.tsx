@@ -1,6 +1,6 @@
-import { Image, Scroll, cleanup, signal, Text, View } from "nsh";
+import { computed, Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
+import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
@@ -83,6 +83,13 @@ interface WhatsAppAccount {
   provider_account_key: string;
   display_name: string | null;
   phone_number: string | null;
+}
+
+interface DirectChatAccount {
+  id: number;
+  channel: string;
+  displayName?: string | null;
+  connectionStatus?: string | null;
 }
 
 const SECURITY = ["STARTTLS", "TLS", "NONE"] as const;
@@ -1131,6 +1138,7 @@ function FacebookAccounts() {
 /** WhatsApp accounts: list, QR pairing dialog and disconnect. */
 function WhatsAppAccounts() {
   const accounts = signal<WhatsAppAccount[]>([]);
+  const directAccounts = signal<DirectChatAccount[]>([]);
   const ready = signal(false);
   const failed = signal(false);
   const qrOpen = signal(false);
@@ -1144,10 +1152,37 @@ function WhatsAppAccounts() {
   const attemptId = signal<string | null>(null);
   const removing = signal<WhatsAppAccount | null>(null);
 
+  // Gate 0 B1 (RS #385): `ConversationNetwork.whatsappAccounts()` intentionally returns only
+  // `connected`/`synced` rows (preserving outreach safety and #392/#394 lazy-spawn). Combine
+  // with `Conversations.directChatAccounts()` (all enabled=1 Zalo/WA accounts) to surface
+  // disconnected accounts that need a 1-time QR re-scan after upgrade or phone unlink.
+  const reauthAccounts = computed<WhatsAppAccount[]>(() => {
+    const connectedIds = new Set(accounts().map((a) => a.id));
+    return directAccounts()
+      .filter((a) => {
+        if (a.channel !== "whatsapp") return false;
+        if (connectedIds.has(a.id)) return false;
+        const st = (a.connectionStatus ?? "").toLowerCase();
+        return st !== "connected" && st !== "synced";
+      })
+      .map((a) => ({
+        id: a.id,
+        provider_account_key: `wa_${a.id}`,
+        display_name: a.displayName ?? null,
+        phone_number: null,
+      }));
+  });
+  const hasAnyAccount = computed(() => accounts().length > 0 || reauthAccounts().length > 0);
+
   const load = async () => {
     try {
       await startCore();
-      accounts.set((await ConversationNetwork.whatsappAccounts()) as WhatsAppAccount[]);
+      const [connected, direct] = await Promise.all([
+        ConversationNetwork.whatsappAccounts() as Promise<WhatsAppAccount[]>,
+        Conversations.directChatAccounts().catch(() => []) as Promise<DirectChatAccount[]>,
+      ]);
+      accounts.set(Array.isArray(connected) ? connected : []);
+      directAccounts.set(Array.isArray(direct) ? direct : []);
       ready.set(true);
       failed.set(false);
     } catch (e) {
@@ -1202,6 +1237,13 @@ function WhatsAppAccounts() {
   };
 
   const stop = subscribeCoreEvents((name, payload) => {
+    if (name === "conversation-invalidated") {
+      const p = payload as { channel?: string; reason?: string };
+      if (p.channel === "whatsapp" && p.reason === "account_status") {
+        void load();
+      }
+      return;
+    }
     const attempt = attemptId();
     if (!attempt || !qrOpen()) return;
     if (name === "whatsapp-qr-code") {
@@ -1240,10 +1282,11 @@ function WhatsAppAccounts() {
       notify("Đã kết nối WhatsApp", "success");
       void load();
     } else if (name === "whatsapp-login-error") {
-      const p = payload as { attemptId?: string; attempt_id?: string };
+      const p = payload as { attemptId?: string; attempt_id?: string; error?: string };
       const incoming = p.attemptId ?? p.attempt_id;
       if (incoming && incoming !== attempt) return;
-      qrError.set("Kết nối WhatsApp thất bại. Thử lại.");
+      const detail = typeof p.error === "string" ? p.error.trim() : "";
+      qrError.set(detail ? `Kết nối WhatsApp thất bại. Thử lại. (${detail})` : "Kết nối WhatsApp thất bại. Thử lại.");
       qrStatus.set("");
     }
   });
@@ -1267,8 +1310,45 @@ function WhatsAppAccounts() {
 
       <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
       <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
-      <If when={ready() && accounts().length === 0}>
+      <If when={ready() && !hasAnyAccount()}>
         <EmptyState title="Chưa có tài khoản WhatsApp" hint="Bấm “Thêm tài khoản WhatsApp” rồi quét mã trên điện thoại." />
+      </If>
+      <If when={reauthAccounts().length > 0}>
+        <View testID="settings-wa-reauth-list" class="gap-2">
+          <Each of={reauthAccounts()} key={(a) => String(a.id)}>
+            {(a) => (
+              <View testID={`settings-wa-reauth-${a().id}`} class={`gap-2 border-warning/40 p-3 ${CARD}`}>
+                <View class="flex-row items-center gap-2">
+                  <View class="min-w-0 flex-1 gap-1">
+                    <Text class="truncate text-[13px] font-medium text-ink">
+                      {a().display_name?.trim() || `WhatsApp #${a().id}`}
+                    </Text>
+                    <Text class="text-xs text-ink-secondary">
+                      Quét lại mã QR 1 lần để tiếp tục gửi/nhận — toàn bộ tin nhắn & khách hàng được giữ nguyên.
+                    </Text>
+                  </View>
+                  <Badge label="Cần quét lại QR" tone="warning" />
+                </View>
+                <View class="flex-row justify-end gap-2">
+                  <Button
+                    testID={`settings-wa-reauth-del-${a().id}`}
+                    variant="secondary"
+                    size="sm"
+                    label="Ngắt"
+                    onPress={() => removing.set(a())}
+                  />
+                  <Button
+                    testID={`settings-wa-reauth-qr-${a().id}`}
+                    variant="primary"
+                    size="sm"
+                    label="Quét lại mã QR"
+                    onPress={() => { void startLogin(); }}
+                  />
+                </View>
+              </View>
+            )}
+          </Each>
+        </View>
       </If>
       <View class="gap-2">
         <Each of={accounts()} key={(a) => String(a.id)}>

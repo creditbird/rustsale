@@ -252,3 +252,54 @@ test("a camelCase whatsapp-login-error event shows the error in the dialog", asy
   await app.waitFor("id:settings-wa-qr-error");
   await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại."));
 });
+
+test("RS #385 B1: disconnected enabled WhatsApp account shows re-auth QR warning card with 1-tap rescan & disconnect", async () => {
+  await startTestCore(dir);
+  let qrStarted = 0;
+  const disconnected: number[] = [];
+  let directRows = [
+    { id: 101, channel: "whatsapp", displayName: "Sales WA 0901", connectionStatus: "disconnected" },
+    { id: 102, channel: "zalo", displayName: "Zalo Ignored", connectionStatus: "disconnected" },
+  ];
+  const app = await openTestApp({
+    overrides: {
+      "ConversationNetwork.whatsappAccounts": () => [],
+      "Conversations.directChatAccounts": () => directRows,
+      "ConversationNetwork.startWhatsappQr": () => { qrStarted += 1; return null; },
+      "ConversationNetwork.cancelWhatsappQr": () => null,
+      "ConversationNetwork.disconnectWhatsappAccount": (id: unknown) => {
+        const n = Number(id);
+        disconnected.push(n);
+        directRows = directRows.filter((r) => r.id !== n);
+        return null;
+      },
+    },
+  });
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-whatsapp");
+  await app.press("id:settings-tab-whatsapp");
+
+  await app.waitFor("id:settings-wa-reauth-101");
+  expect(app.shows("id:settings-wa-reauth-102")).toBe(false);
+  expect(has(app, "Cần quét lại QR")).toBe(true);
+  expect(has(app, "toàn bộ tin nhắn & khách hàng được giữ nguyên")).toBe(true);
+  expect(has(app, "Chưa có tài khoản WhatsApp")).toBe(false);
+
+  // 1-tap "Quét lại mã QR" triggers startWhatsappQr and opens QR modal
+  await app.press("id:settings-wa-reauth-qr-101");
+  await app.waitFor("id:settings-wa-qr");
+  await eventually(async () => qrStarted === 1);
+  await app.press("id:settings-wa-qr >> Đóng");
+  await app.waitUntil(() => !app.shows("id:settings-wa-qr"));
+
+  // "Ngắt" opens confirm modal and calls disconnectWhatsappAccount(101)
+  await app.press("id:settings-wa-reauth-del-101");
+  await app.waitFor("id:settings-wa-confirm-del");
+  await app.press("id:settings-wa-confirm-del");
+  await eventually(async () => disconnected.includes(101));
+  await app.waitUntil(() => !app.shows("id:settings-wa-reauth-101"));
+  await app.waitUntil(() => has(app, "Chưa có tài khoản WhatsApp"));
+});
