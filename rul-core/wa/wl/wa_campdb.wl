@@ -1,0 +1,170 @@
+// RS #385 M4a step 6: WhatsApp campaign persistence (textually included at the end of wa_db_bridge, after wa_outdb.wl).
+// Parity: crates/rustsale-core/src/conversation/whatsapp/campaign.rs (start_campaign, claim_next_recipients, suppression skip,
+// refresh_campaign_counters, recover_interrupted_campaigns_all). One recipient is turned into conversation + identity + participant +
+// queued message + outbox job per step; the outbox drain does the sending and updates the recipient via message_id.
+
+data QC_PICK str "SELECT c.id, c.status, c.rate_limit_min_delay_secs, c.rate_limit_max_delay_secs, c.burst_limit_per_batch, c.burst_pause_secs, CASE WHEN c.quiet_hours_enabled = 1 AND c.quiet_hours_start <> c.quiet_hours_end AND (CASE WHEN c.quiet_hours_start < c.quiet_hours_end THEN strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start AND strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end ELSE strftime('%H:%M', 'now', 'localtime') >= c.quiet_hours_start OR strftime('%H:%M', 'now', 'localtime') < c.quiet_hours_end END) THEN 1 ELSE 0 END FROM whatsapp_outreach_campaigns c WHERE c.status IN ('queued', 'running') AND EXISTS (SELECT 1 FROM json_each(c.assigned_account_ids_json) j WHERE j.value = ?1) ORDER BY c.id LIMIT 1;";
+data QC_RUN str "UPDATE whatsapp_outreach_campaigns SET status = 'running', started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status = 'queued';";
+data QC_BUSY str "SELECT 1 FROM whatsapp_campaign_recipients r JOIN message_outbox_jobs j ON j.id = r.outbox_job_id WHERE r.campaign_id = ?1 AND r.status = 'running' AND j.status IN ('pending', 'running', 'retry_wait') LIMIT 1;";
+data QC_NEXT str "SELECT r.id, EXISTS (SELECT 1 FROM contact_suppression_list s WHERE s.channel = 'whatsapp' AND s.phone_or_email IN (r.recipient_phone_e164, '+' || r.recipient_phone_e164)) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status = 'pending' ORDER BY r.id LIMIT 1;";
+data QC_SKIP str "UPDATE whatsapp_campaign_recipients SET status = 'skipped', skip_reason = 'opt_out_suppressed', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1;";
+data QC_CNT str "UPDATE whatsapp_outreach_campaigns SET sent_count = (SELECT COUNT(*) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status IN ('sent', 'delivered', 'read')), delivered_count = (SELECT COUNT(*) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status IN ('delivered', 'read')), read_count = (SELECT COUNT(*) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status = 'read'), failed_count = (SELECT COUNT(*) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status IN ('failed', 'blocked', 'delivery_unknown')), skipped_count = (SELECT COUNT(*) FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status = 'skipped'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1;";
+data QC_DONE str "UPDATE whatsapp_outreach_campaigns SET status = 'completed', completed_at = COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status IN ('running', 'queued') AND total_recipients > 0 AND NOT EXISTS (SELECT 1 FROM whatsapp_campaign_recipients r WHERE r.campaign_id = ?1 AND r.status IN ('pending', 'running'));";
+data QE_CONV str "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) SELECT ?2, r.recipient_jid, 'direct', COALESCE((SELECT l.name FROM leads l WHERE l.id = r.lead_id), '+' || r.recipient_phone_e164), 'active', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM whatsapp_campaign_recipients r WHERE r.id = ?1 ON CONFLICT(channel_account_id, external_thread_id, kind) DO NOTHING;";
+data QE_IDENT str "INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, normalized_address, display_name, link_source, created_at, updated_at) SELECT r.lead_id, 'whatsapp', ?2, 'phone', r.recipient_phone_e164, r.recipient_phone_e164, COALESCE((SELECT l.name FROM leads l WHERE l.id = r.lead_id), '+' || r.recipient_phone_e164), 'campaign', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM whatsapp_campaign_recipients r WHERE r.id = ?1 ON CONFLICT(channel, channel_account_id, identity_namespace, external_id) WHERE channel_account_id IS NOT NULL DO UPDATE SET lead_id = COALESCE(excluded.lead_id, channel_identities.lead_id), updated_at = excluded.updated_at;";
+data QE_PART str "INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT c.id, i.id, 'member', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM whatsapp_campaign_recipients r JOIN channel_conversations c ON c.channel_account_id = ?2 AND c.external_thread_id = r.recipient_jid AND c.kind = 'direct' JOIN channel_identities i ON i.channel = 'whatsapp' AND i.channel_account_id = ?2 AND i.identity_namespace = 'phone' AND i.external_id = r.recipient_phone_e164 WHERE r.id = ?1 ON CONFLICT(conversation_id, identity_id) DO NOTHING;";
+data QE_MSG str "INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, ingested_at, status) SELECT c.id, 'outbound', 'text', r.rendered_text, '{}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'queued' FROM whatsapp_campaign_recipients r JOIN channel_conversations c ON c.channel_account_id = ?2 AND c.external_thread_id = r.recipient_jid AND c.kind = 'direct' WHERE r.id = ?1;";
+data QE_LINK str "UPDATE whatsapp_campaign_recipients SET status = 'running', assigned_channel_account_id = ?2, message_id = last_insert_rowid(), attempt_count = attempt_count + 1, last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1;";
+data QE_JOB str "INSERT INTO message_outbox_jobs (id, message_id, channel_account_id, status, attempt_count, created_at, updated_at) SELECT 'camp-' || lower(hex(randomblob(8))), r.message_id, ?2, 'pending', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM whatsapp_campaign_recipients r WHERE r.id = ?1 AND r.message_id IS NOT NULL;";
+data QE_JLINK str "UPDATE whatsapp_campaign_recipients SET outbox_job_id = (SELECT j.id FROM message_outbox_jobs j WHERE j.message_id = whatsapp_campaign_recipients.message_id ORDER BY j.created_at DESC LIMIT 1) WHERE id = ?1;";
+data QE_CID str "SELECT m.conversation_id FROM whatsapp_campaign_recipients r JOIN messages m ON m.id = r.message_id WHERE r.id = ?1;";
+data QC_OK str "SELECT 1 FROM whatsapp_outreach_campaigns WHERE id = ?1 AND status IN ('draft', 'paused', 'queued') AND json_array_length(assigned_account_ids_json) > 0;";
+data QC_START str "UPDATE whatsapp_outreach_campaigns SET status = 'queued', started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1 AND status IN ('draft', 'paused', 'queued');";
+data QC_REC str "UPDATE whatsapp_campaign_recipients SET status = 'pending', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status = 'running' AND message_id IS NULL AND outbox_job_id IS NULL AND campaign_id IN (SELECT id FROM whatsapp_outreach_campaigns WHERE status IN ('running', 'queued', 'pausing'));";
+
+func cp_run_i(q_o, q_n, a) { return ob_run_i(q_o, q_n, a); }
+// two integer parameters ?1 ?2
+func cp_run_ii(q_o, q_n, a, b) {
+  if (prep_cd(q_o, q_n, 2) < 0) { return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(2, 1, a) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) { r = sqlitx::bind_int64(2, 2, b) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(2);
+  return r;
+}
+// 1 when the prepared one-integer query returns a row, 0 none, <0 error
+func cp_exists_i(q_o, q_n, a) {
+  if (prep_cd(q_o, q_n, 2) < 0) { return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(2, 1, a) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) {
+    let s = sqlitx::step(2);
+    if (s == SQLITE_ROW) { r = 1; } else if (s != SQLITE_DONE) { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(2);
+  return r;
+}
+func cp_refresh(cid) {
+  let r = cp_run_i(QC_CNT.off, QC_CNT.len, cid);
+  if (r >= 0) { r = cp_run_i(QC_DONE.off, QC_DONE.len, cid); }
+  return r;
+}
+
+// Validates and queues a campaign (draft|paused|queued with assigned accounts). 1 queued / 0 not startable / <0 error
+export func db_camp_start(cid) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  let ok = cp_exists_i(QC_OK.off, QC_OK.len, cid);
+  if (ok <= 0) { return ok; }
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = cp_run_i(QC_START.off, QC_START.len, cid);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  return 1;
+}
+
+// Boot: recipients left 'running' without any message/job by an interrupted run go back to 'pending'. 0 / <0
+export func db_camp_recover() {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = exec_cd(QC_REC.off, QC_REC.len);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  return 0;
+}
+
+// Enqueues one pending recipient of `rid` for the account in one transaction. 0 / <0
+func cp_enqueue(rid, acc) {
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = cp_run_ii(QE_CONV.off, QE_CONV.len, rid, acc);
+  if (r >= 0) { r = cp_run_ii(QE_IDENT.off, QE_IDENT.len, rid, acc); }
+  if (r >= 0) { r = cp_run_ii(QE_PART.off, QE_PART.len, rid, acc); }
+  if (r >= 0) { r = cp_run_ii(QE_MSG.off, QE_MSG.len, rid, acc); }
+  if (r >= 0) { r = cp_run_ii(QE_LINK.off, QE_LINK.len, rid, acc); }
+  if (r >= 0) { r = cp_run_ii(QE_JOB.off, QE_JOB.len, rid, acc); }
+  if (r >= 0) { r = cp_run_i(QE_JLINK.off, QE_JLINK.len, rid); }
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  return 0;
+}
+
+// conversation id of the message created for recipient `rid` (0 when unknown)
+func cp_conv_of(rid) {
+  if (prep_cd(QE_CID.off, QE_CID.len, 2) < 0) { return 0; }
+  let c = 0;
+  if (sqlitx::bind_int64(2, 1, rid) == SQLITE_OK && sqlitx::step(2) == SQLITE_ROW) { c = sqlitx::column_int64(2, 0); }
+  sqlitx::finalize(2);
+  return c;
+}
+
+// One step of the campaign engine for the account: 0 nothing to do / 1 a recipient was queued (pacing values in CP_*) /
+// 2 a recipient was skipped (suppression) / 3 waiting (quiet hours or a send in flight) / <0 error
+export func db_camp_step(acc) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  if (prep_cd(QC_PICK.off, QC_PICK.len, 1) < 0) { return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(1, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  let cid = 0;
+  let queued = 0;
+  let quiet = 0;
+  if (r >= 0) {
+    let s = sqlitx::step(1);
+    if (s == SQLITE_ROW) {
+      cid = sqlitx::column_int64(1, 0);
+      let st = sqlitx::column_int64(1, 1);
+      st64le(CP_MIN, sqlitx::column_int64(1, 2));
+      st64le(CP_MAX, sqlitx::column_int64(1, 3));
+      st64le(CP_BURST, sqlitx::column_int64(1, 4));
+      st64le(CP_PAUSE, sqlitx::column_int64(1, 5));
+      quiet = sqlitx::column_int64(1, 6);
+      queued = 0;
+    } else if (s != SQLITE_DONE) { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(1);
+  if (r < 0) { return r; }
+  if (cid == 0) { return 0; }
+  if (ld64le(CP_CID) != cid) { st64le(CP_CID, cid); st64le(CP_CNT, 0); }
+  // queued -> running
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  r = cp_run_i(QC_RUN.off, QC_RUN.len, cid);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  if (quiet != 0) { return 3; }
+  let busy = cp_exists_i(QC_BUSY.off, QC_BUSY.len, cid);
+  if (busy < 0) { return busy; }
+  if (busy > 0) { return 3; }
+  // next pending recipient
+  let rid = 0;
+  let supp = 0;
+  if (prep_cd(QC_NEXT.off, QC_NEXT.len, 1) < 0) { return WADB_ERR_SQL; }
+  r = sqlitx::bind_int64(1, 1, cid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) {
+    let s = sqlitx::step(1);
+    if (s == SQLITE_ROW) { rid = sqlitx::column_int64(1, 0); supp = sqlitx::column_int64(1, 1); }
+    else if (s != SQLITE_DONE) { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(1);
+  if (r < 0) { return r; }
+  if (rid == 0) {
+    ing_settle();
+    if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+    r = cp_refresh(cid);
+    if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+    if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+    return 0;
+  }
+  if (supp != 0) {
+    ing_settle();
+    if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+    r = cp_run_i(QC_SKIP.off, QC_SKIP.len, rid);
+    if (r >= 0) { r = cp_refresh(cid); }
+    if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+    if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+    return 2;
+  }
+  r = cp_enqueue(rid, acc);
+  if (r < 0) { return r; }
+  ing_emit_inv(cp_conv_of(rid), XI_R_MSG.off, XI_R_MSG.len);
+  return 1;
+}

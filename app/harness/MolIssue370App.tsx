@@ -2,7 +2,7 @@
  * RS-V4 #370 (M4-UI): headless NSH molecular harness with separate `worker`, `engine`, and `zalo` RPC buses.
  * Proves at the live UI boundary that Zalo ops (including `sendZaloFriendRequest` from GroupMemberProfileModal
  * and Zalo-channel Outbox sends) strictly cross the `zalo` bus (`rustsale-zalo-worker`), while WhatsApp/Messenger/Email
- * outbox ops cross the `engine` bus (`rustsale-engine`).
+ * outbox ops cross the `engine` bus (`rustsale-wa-worker`).
  */
 import "../assets/fonts/Inter-Regular.ttf";
 import "../assets/fonts/Inter-Medium.ttf";

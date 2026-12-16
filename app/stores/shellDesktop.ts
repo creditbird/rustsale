@@ -15,7 +15,7 @@
  */
 import { effect, Notifications, signal } from "nsh";
 import { Application, currentWindow, isAvailable, Tray } from "nsh/desktop";
-import trayIcon from "../assets/tray-icon.svg";
+import trayIcon from "../assets/tray-icon.png";
 import { Conversations, Settings } from "./coreBridge";
 import { startCore } from "./core";
 import { subscribeCoreEvents } from "./coreEventSource";

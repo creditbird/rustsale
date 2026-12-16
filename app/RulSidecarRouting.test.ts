@@ -1,5 +1,5 @@
 // RS-V4 #380 (M4): verifies app/ TSX routes all 4 non-WA clusters to the 4 pure-Rul sidecars
-// (`rustsale-{license,util,scraper,media}-worker`), leaving ONLY the 5 WA ops on `rustsale-engine`.
+// (`rustsale-{license,util,scraper,media}-worker`), leaving ONLY the 5 WA ops on `rustsale-wa-worker`.
 import { expect, test } from "nsh/test";
 import {
   RUL_SIDECAR_KINDS,
@@ -95,7 +95,7 @@ test("resolveRulSidecarCommand supports packaged defaults, env map override, exp
   }
 });
 
-test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 5 WA ops on rustsale-engine", async () => {
+test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 5 WA ops on rustsale-wa-worker", async () => {
   cleanup();
   try {
     const calls: Record<RulSidecarKind | "engine" | "zalo", string[]> = {
@@ -212,7 +212,7 @@ test("routes all 4 non-WA clusters to dedicated pure-Rul sidecars, leaving ONLY 
     ]);
     expect(calls.zalo).toEqual(["conversationActions.sendMessage"]);
 
-    // 5. WhatsApp cluster: ONLY these 5 ops hit rustsale-engine!
+    // 5. WhatsApp cluster: ONLY these 5 ops hit rustsale-wa-worker!
     await handlers["Campaigns.startWhatsappCampaign"]([7]);
     await handlers["ConversationNetwork.startWhatsappQr"](["att-1"]);
     await handlers["ConversationNetwork.cancelWhatsappQr"](["att-1"]);

@@ -13,11 +13,9 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/root" "$WORK/rpmbuild/SOURCES" "$OUT"
 stage_tree "$SRC" "$WORK/root"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#380: license auth and Supabase config move to rustsale-license-worker (Rul).
+# Post-#380/#385: license auth and Supabase config live in rustsale-license-worker (pure Rul).
 if [[ -x "$SRC/rustsale-license-worker" ]]; then
   assert_supabase_baked "$SRC/rustsale-license-worker"
-elif [[ -x "$SRC/rustsale-engine" ]]; then
-  echo "note: skipping assert_supabase_baked (rustsale-license-worker not staged on this ref yet)" >&2
 else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi

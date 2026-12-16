@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-11) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-12) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
@@ -76,9 +76,10 @@ stage_tree() {
     chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
     ln -s "$INSTALL_DIR/rustsale-rul-worker" "$root/usr/bin/rustsale-rul-worker"
   fi
-  # RS-V4 #182: the engine sidecar sits next to the runner and is started by this absolute path only (no /usr/bin link).
-  if [[ -f "$src/rustsale-engine" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-engine"
+  # RS-V4 #385: pure-Rul WhatsApp worker (wa-rl, 0 Rust, 0 GTK4/X11) sits next to the runner and links into /usr/bin.
+  if [[ -f "$src/rustsale-wa-worker" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rustsale-wa-worker"
+    ln -s "$INSTALL_DIR/rustsale-wa-worker" "$root/usr/bin/rustsale-wa-worker"
   fi
   # RS-V4 #348 (Phase 3): pure-Rul CLI, daemon, and MCP binaries sit next to the GUI runner in /opt/rustsale-v4/
   # without colliding with /opt/rustsale-v4/RustSale or /usr/bin/rustsale-v4 (find_runner()).
@@ -244,7 +245,7 @@ assert_supabase_baked() {
 
 # Exports validated Supabase settings for downstream build steps without copying `.env` into containers:
 # - VITE_SUPABASE_* for assert_supabase_baked inside build-deb.sh/build-tarball.sh/build-rpm.sh;
-# - RUSTSALE_SUPABASE_* for rustsale-engine's compile-time option_env! (post-#318/#230 license ownership).
+# - RUSTSALE_SUPABASE_* for rustsale-license-worker's build-time config (post-#380 pure-Rul license ownership).
 # Always call after assert_supabase_settings and generate_build_config so a non-public key can never be exported.
 export_supabase_env() {
   local url key
@@ -288,7 +289,8 @@ stage_p3_rul_binaries() {
     "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
     "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
     "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
-    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+    "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker" \
+    "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rustsale-wa-worker"; do
     IFS=':' read -r env_var script_rel bin_name <<< "$spec"
     prebuilt="${!env_var:-}"
     if [[ -n "$prebuilt" ]]; then

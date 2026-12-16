@@ -6,7 +6,7 @@
  * Enforces `routeAll = false` + `enableWorker(true)` through the real `workerWire.ts` /
  * `*Worker.ts` / `engineBridge.ts` routing tables (zero `routeAll = true` bypass in the
  * wire-contract tests), replays exact wire shapes verified against real
- * `/opt/rustsale-v4/rustsale-rul-worker` and `/opt/rustsale-v4/rustsale-engine`, and
+ * `/opt/rustsale-v4/rustsale-rul-worker` and `/opt/rustsale-v4/rustsale-wa-worker`, and
  * exercises every UI molecule (tabs, filters, inputs, selects, checkboxes, chips, modals,
  * buttons, badges, counters, pagination, cross-page select-all, error & retry paths)
  * across all 7 screens.

@@ -1,5 +1,5 @@
 /**
- * RS-V4 #230 / #232 cut-over: the one way the screens' stores call an op of `rustsale-engine`.
+ * RS-V4 #230 / #232 cut-over: the one way the screens' stores call an op of `rustsale-wa-worker`.
  *
  * `callEngine` starts the sidecar on first use (nothing else starts it for the license gate or the NET-1 screens),
  * waits a bounded time for it to be `running`, then sends the op through the app's `EngineClient` (#183).

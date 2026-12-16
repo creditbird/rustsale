@@ -37,5 +37,7 @@ runs:
         set -euo pipefail
         src="$RUNNER_TEMP/rul-src"
         git clone --quiet --depth 1 --branch "$RUL_VERSION" https://github.com/rul-lang/rul "$src"
-        test -f "$src/stdlib/json_tape.rul"
+        for mod in json_tape.rul base64.rul ws_frame.rul sqlite_stmt.rul http_client.rul; do
+          test -f "$src/stdlib/$mod" || { echo "missing Rul stdlib module: $src/stdlib/$mod" >&2; exit 1; }
+        done
         echo "RUL_STDLIB_DIR=$src/stdlib" >> "$GITHUB_ENV"

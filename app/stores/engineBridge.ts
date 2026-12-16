@@ -1,14 +1,14 @@
 /**
  * RS-V4 #190a + #370 (M4-UI): pure-TSX bridge from the 40 domain commands of Engine Train 1 (#322) +
- * Zalo Rul Cutover (#370) to `callEngine` (`rustsale-engine`) and `callZaloWorker` (`rustsale-zalo-worker`).
+ * Zalo Rul Cutover (#370) to `callEngine` (`rustsale-wa-worker`) and `callZaloWorker` (`rustsale-zalo-worker`).
  *
  * Pure TSX with zero native-module import:
  * - All 12 `ZALO_WORKER_KEYS` (the 11 legacy Zalo ops + `ConversationNetwork.sendZaloFriendRequest`) route to
  *   `rustsale-zalo-worker` (`callZaloWorker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
- *   `rustsale-zalo-worker` when the target conversation/account is Zalo, and to `rustsale-engine` for
+ *   `rustsale-zalo-worker` when the target conversation/account is Zalo, and to `rustsale-wa-worker` for
  *   WhatsApp, Facebook Messenger, and Email.
- * - `ConversationNetwork.importGroupMembers` writes SQLite CRM only (no Zalo network) and stays on `rustsale-engine`.
+ * - `ConversationNetwork.importGroupMembers` writes SQLite CRM only (no Zalo network) and stays on `rustsale-wa-worker`.
  * - Legacy tests that only install `useEngineCaller(fake)` without `useZaloWorkerCaller` / `useZaloWorkerFactory`
  *   transparently fall back to `callEngine` so zero existing tests break.
  *
@@ -46,7 +46,7 @@ export interface SendZaloFriendRequestResult {
   channelAccountId: number;
 }
 
-/** Lookup context used to decide whether an outbox op targets Zalo (`rustsale-zalo-worker`) or another channel (`rustsale-engine`). */
+/** Lookup context used to decide whether an outbox op targets Zalo (`rustsale-zalo-worker`) or another channel (`rustsale-wa-worker`). */
 export interface OutboxChannelLookup {
   conversationId?: number | null;
   channelAccountId?: number | null;
@@ -85,7 +85,7 @@ export const ENGINE_OUTBOX_KEYS: readonly string[] = [
   "ConversationNetwork.importGroupMembers",
 ];
 
-/** The 4 network outbox ops whose Zalo branch routes to `rustsale-zalo-worker` (non-Zalo stays on `rustsale-engine`). */
+/** The 4 network outbox ops whose Zalo branch routes to `rustsale-zalo-worker` (non-Zalo stays on `rustsale-wa-worker`). */
 export const ZALO_OUTBOX_KEYS: readonly string[] = [
   "ConversationActions.sendMessage",
   "ConversationActions.sendBatch",
@@ -166,7 +166,7 @@ export const ENGINE_BRIDGE_KEYS: readonly string[] = [
   ...ENGINE_UTIL_KEYS,
 ];
 
-/** Map from `Module.command` to the exact NDJSON op name on `rustsale-engine` / `rustsale-zalo-worker`. */
+/** Map from `Module.command` to the exact NDJSON op name on `rustsale-wa-worker` / `rustsale-zalo-worker`. */
 export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   // Outbox (5; 4 network ops split by channel, importGroupMembers stays on engine)
   "ConversationActions.sendMessage": "conversationActions.sendMessage",
@@ -399,7 +399,7 @@ export function cachedChannelForOutbox(lookup: OutboxChannelLookup): string | nu
 
 /**
  * Resolves whether an outbox request targets Zalo (`true` -> `rustsale-zalo-worker`) or another channel
- * (`false` -> `rustsale-engine`). Checks explicit hints, structural clues (sticker/messageTag), the
+ * (`false` -> `rustsale-wa-worker`). Checks explicit hints, structural clues (sticker/messageTag), the
  * in-memory channel cache, and finally an optional async fallback resolver.
  */
 export async function isZaloOutboxRequest(
@@ -469,7 +469,7 @@ const KNOWN_CONVERSATION_CODES: ReadonlySet<string> = new Set(Object.values(CONV
 const CODE_PREFIX = /^([a-z][a-z0-9_]*): ([\s\S]*)$/u;
 
 /**
- * Maps a `WorkerError` from `rustsale-engine` or `rustsale-zalo-worker` to a `CoreError` with the native string code.
+ * Maps a `WorkerError` from `rustsale-wa-worker` or `rustsale-zalo-worker` to a `CoreError` with the native string code.
  * Numeric codes (`-300..-327`, `-100..-109`) map by table. A domain error carries its code as a text prefix
  * (`account_disconnected: ...`): when the prefix is a known conversation code it becomes `CoreError.code`, so the
  * screen offers the right retry instead of a generic failure. An unknown prefix is left in the message.
@@ -611,8 +611,8 @@ async function invoke(
  *
  * - All 12 `ZALO_WORKER_KEYS` call `zaloCall` (`rustsale-zalo-worker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
- *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-engine`) otherwise.
- * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-engine`).
+ *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-wa-worker`) otherwise.
+ * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-wa-worker`).
  */
 function defaultSidecarCaller(kind: "util" | "scraper" | "media", live: RulSidecarCall): RulSidecarCall {
   if (hasRulSidecarOverride(kind)) return live;

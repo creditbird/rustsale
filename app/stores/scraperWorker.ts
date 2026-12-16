@@ -19,11 +19,11 @@
  * Boundary (#182 / #232 / #288 / #312 / #314):
  * - The 10 scraper engine commands — the 8 browser/runtime job commands plus `GoogleMaps.resultsPage`
  *   and `GoogleMapsMore.planGrid` (float trigonometry, Unicode folding, 25-column keyset cursor;
- *   PR #314) — stay on the native core / `rustsale-engine` sidecar (`SCRAPER_ENGINE_FALLBACK`) and
+ *   PR #314) — stay on the native core / `rustsale-wa-worker` sidecar (`SCRAPER_ENGINE_FALLBACK`) and
  *   are never routed to the Rul worker.
  * - The 3 HTTP/network catalog commands (`GoogleMapsMore.loadCountry` GeoNames ZIP download,
  *   plus `GoogleMapsMore.resolveBounds` and `GoogleMapsMore.geocodeBbox` which call Nominatim
- *   over HTTP in v3 `bounds.rs`) stay on the native core / `rustsale-engine` sidecar
+ *   over HTTP in v3) stay on the native core / `rustsale-wa-worker` sidecar
  *   (`SCRAPER_NET_FALLBACK`) and are never routed to the offline SQLite Rul worker.
  *
  * 1 MB reply cap (`WORKER_PROTOCOL.md` §4):
@@ -61,7 +61,7 @@ export const SCRAPER_CATALOG_KEYS: readonly string[] = [
 /** All 8 W7 data-side commands answered by the worker. */
 export const SCRAPER_KEYS: readonly string[] = [...SCRAPER_JOB_KEYS, ...SCRAPER_CATALOG_KEYS];
 
-/** The 10 scraper engine commands belonging to `rustsale-engine` sidecar (#182 / #314); never wired to Rul. */
+/** The 10 scraper engine commands belonging to `rustsale-wa-worker` sidecar (#182 / #314); never wired to Rul. */
 export const SCRAPER_ENGINE_FALLBACK: readonly string[] = [
   "GoogleMaps.runtimeStatus",
   "GoogleMaps.createJob",
@@ -75,7 +75,7 @@ export const SCRAPER_ENGINE_FALLBACK: readonly string[] = [
   "GoogleMapsMore.planGrid",
 ];
 
-/** The 3 HTTP/network catalog commands (GeoNames ZIP download + Nominatim geocoding/bounds) kept on native / `rustsale-engine` (#182/#232/#288). */
+/** The 3 HTTP/network catalog commands (GeoNames ZIP download + Nominatim geocoding/bounds) kept on native / `rustsale-wa-worker` (#182/#232/#288). */
 export const SCRAPER_NET_FALLBACK: readonly string[] = [
   "GoogleMapsMore.loadCountry",
   "GoogleMapsMore.resolveBounds",

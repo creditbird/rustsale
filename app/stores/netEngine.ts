@@ -1,6 +1,6 @@
 /**
  * RS-V4 #232 cut-over (decisions Q1-Q4 of `docs/v4/net1-move-to-engine.md`): the three NET-1 calls the Settings and
- * area-picker screens make, now ops of `rustsale-engine` instead of `fetch` in the TSX bundle.
+ * area-picker screens make, now ops of `rustsale-wa-worker` instead of `fetch` in the TSX bundle.
  *
  * - `facebook.discoverPages {token}` -> `{pages: [{id, name, category, avatarUrl, permissions, pageRef}], notice}`.
  *   The Page access tokens stay in the engine's RAM (15 minutes); TSX only holds the opaque `pageRef` (Q2).

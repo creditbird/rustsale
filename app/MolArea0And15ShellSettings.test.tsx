@@ -7,7 +7,7 @@
 //  B. app VM, `harness/MolShellApp.tsx`: the real `Shell` + `SettingsScreen`, same wiring, `routeAll = false`.
 //  C. the OS shims (CSV export, autostart, clipboard) on a fake disk under `/tmp/rs-mol-ishar-*`.
 //
-// The real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-engine` cannot be spawned from `nsh test` (headless NSH has no
+// The real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-wa-worker` cannot be spawned from `nsh test` (headless NSH has no
 // `process.spawn`), and `nsh test --target tui` was seen to attach to the owner's live app, so nothing here starts them
 // and nothing here touches `~/.local/share/rustsale-v4` or `~/.config/autostart`. The real-binary proof is the packaged
 // app on a throw-away HOME (see the PR notes).
@@ -131,7 +131,7 @@ function recorder(opts: { desktop?: boolean; hasWin?: boolean } = {}): Recorder 
       requestPermission: async () => permission.value,
       show: async (n) => { notes.push(n); return true; },
     },
-    icon: "tray-icon.svg",
+    icon: "tray-icon.png",
     // The real, routed commands: coreBridge -> coreRoute -> workerWire -> settingsWorker -> FakeWorker rows.
     settings: {
       tray: () => Settings.tray() as Promise<unknown>,
@@ -185,7 +185,7 @@ test("A1 the tray comes up with Mở / DND / Thoát from the SQLite rows, quit m
   expect(r.calls).toContain('win.set {"closeOnPress":false}');
   const tray = r.lastTray();
   expect(tray.tooltip).toBe("RustSale");
-  expect(tray.icon).toBe("tray-icon.svg");
+  expect(tray.icon).toBe("tray-icon.png");
   expect(tray.menu.map((m) => m.type ?? m.label)).toEqual(["Mở RustSale", "Không làm phiền (DND)", "separator", "Thoát RustSale"]);
   expect(tray.menu[1]?.checked).toBe(true);
   expect(trayReady()).toBe(true);

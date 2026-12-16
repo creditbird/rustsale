@@ -93,21 +93,6 @@ jobs:
         env:
           BASE: ${{ matrix.base }}
         run: echo "tag=$(printf '%s' "$BASE" | tr ':/' '--')" >> "$GITHUB_OUTPUT"
-      - name: Restore cargo/target cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/deb-cache/${{ steps.tag.outputs.tag }}
-          key: deb-cache-${{ steps.tag.outputs.tag }}-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.deb') }}
-          restore-keys: |
-            deb-cache-${{ steps.tag.outputs.tag }}-
-      - name: Cache volume for the build container
-        # build-deb-container.sh mounts the docker volume rustsale-deb-cache-<tag>; bind it to the cached directory.
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          mkdir -p "$HOME/deb-cache/$TAG"
-          docker volume create --driver local --opt type=none --opt o=bind \
-            --opt device="$HOME/deb-cache/$TAG" "rustsale-deb-cache-$TAG"
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
       - name: Build the Rul worker for linux-x86_64 (installed next to the runner by the container script)
@@ -137,7 +122,8 @@ jobs:
             "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
             "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
             "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
-            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker" \
+            "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rustsale-wa-worker"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -157,8 +143,7 @@ jobs:
               echo "skip $bin_name ($script not present on this ref yet)"
             fi
           done
-      # The engine sidecar (RS-V4 #182) is built and verified inside the ${{ matrix.base }} container by
-      # build-deb-container.sh (using Containerfile.deb's pinned Rust 1.98.1 and the target distro's own glibc/libs).
+      # RS-V4 #385: rustsale-wa-worker is built above with pure Rul (0 Rust/Cargo).
       - name: Install nsh (sha256 pinned)
         run: |
           tmp="$(mktemp -d)"
@@ -175,15 +160,11 @@ jobs:
           SKIP_CLEAN_ROOM_SMOKE: '1'
           CONTAINER_CLI: docker
           NSH_HOME: ${{ github.workspace }}/../.nsh-home
-          CARGO_BUILD_JOBS: '4'
           BASE: ${{ matrix.base }}
         run: |
           cp -a "$HOME/.nsh" "$NSH_HOME"
           packaging/linux/build-deb-container.sh "$BASE" "$RUNNER_TEMP/out"
-      - name: Hand the cache back to the runner user
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Smoke check rustsale-v4 (install, ldd, worker/engine/OS-shell E2E, xvfb+dbus, purge) in a clean ${{ matrix.base }}
+      - name: Smoke check rustsale-v4 (install, ldd, worker/wa-worker/OS-shell E2E, xvfb+dbus, purge) in a clean ${{ matrix.base }}
         env:
           BASE: ${{ matrix.base }}
         run: |
@@ -191,8 +172,6 @@ jobs:
           deb="$(ls "$RUNNER_TEMP"/out/*.deb | head -n1)"
           test "$(basename "$deb")" = "rustsale-v4_${expected_ver}_amd64.deb"
           sha256sum "$deb" | tee -a "$GITHUB_STEP_SUMMARY"
-          engine_kind=stub
-          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
           has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
           has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
           has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
@@ -203,7 +182,7 @@ jobs:
           has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
           has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
           has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
-          docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+          docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
             -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
@@ -292,35 +271,35 @@ jobs:
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
-            test -x /opt/rustsale-v4/rustsale-engine
-            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
-            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
-            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
-            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
-            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
-              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
-              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              info_reply=""
-              n=0
-              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
-                n=$((n + 1))
-                case "$line" in
-                  *\"id\":*) info_reply="$line"; break ;;
-                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
-                  *) info_reply="$line"; break ;;
-                esac
-              done
-              echo "engine info: $info_reply"
-              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
-              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
-              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
-              eng_in="${ENG[1]}"; exec {eng_in}>&-
-              wait "$ENG_PID"
-              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
-              [ "$rc_missing" = 64 ]
-              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
-              [ "$rc_nodir" = 78 ]
-            fi
+            test -x /opt/rustsale-v4/rustsale-wa-worker
+            test "$(readlink /usr/bin/rustsale-wa-worker)" = /opt/rustsale-v4/rustsale-wa-worker
+            if ldd /opt/rustsale-v4/rustsale-wa-worker | grep "not found"; then echo "wa-worker has missing libs"; exit 1; fi
+            if ldd /opt/rustsale-v4/rustsale-wa-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "wa-worker links GUI libs"; exit 1; fi
+            echo "wa-worker max glibc: $(readelf -V /opt/rustsale-v4/rustsale-wa-worker 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d")"
+            echo "wa-worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            coproc WA { /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d"; }
+            printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${WA[1]}"
+            info_reply=""
+            n=0
+            while IFS= read -r -t 10 line <&"${WA[0]}"; do
+              n=$((n + 1))
+              case "$line" in
+                *\"id\":*) info_reply="$line"; break ;;
+                *\"event\":*) echo "wa-worker event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                *) info_reply="$line"; break ;;
+              esac
+            done
+            echo "wa-worker info: $info_reply"
+            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+            rc_lock=0; /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+            echo "wa-worker lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+            wa_in="${WA[1]}"; exec {wa_in}>&-
+            wait "$WA_PID"
+            rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-wa-worker </dev/null >/dev/null 2>&1 || rc_missing=$?
+            [ "$rc_missing" = 64 ]
+            rc_nodir=0; /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+            [ "$rc_nodir" = 78 ]
             cd /
             start /usr/bin/rustsale-v4
             xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
@@ -330,7 +309,7 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
-              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-zalo-worker && test ! -e /usr/bin/rustsale-wa-worker \
               && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
               && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -361,18 +340,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
-      - name: Cache volume for the build container
-        run: |
-          mkdir -p "$HOME/deb-cache/archlinux"
-          docker volume create --driver local --opt type=none --opt o=bind \
-            --opt device="$HOME/deb-cache/archlinux" rustsale-arch-cache
-      - name: Restore cargo/target cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/deb-cache/archlinux
-          key: arch-cache-${{ hashFiles('Cargo.lock', 'packaging/linux/container/Containerfile.arch') }}
-          restore-keys: |
-            arch-cache-
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
       - name: Build the Rul worker for linux-x86_64
@@ -402,7 +369,8 @@ jobs:
             "RUSTSALE_LICENSE_WORKER:scripts/v4/build-rul-license-worker.sh:rustsale-license-worker" \
             "RUSTSALE_UTIL_WORKER:scripts/v4/build-rul-util-worker.sh:rustsale-util-worker" \
             "RUSTSALE_SCRAPER_WORKER:scripts/v4/build-rul-scraper-worker.sh:rustsale-scraper-worker" \
-            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker"; do
+            "RUSTSALE_MEDIA_WORKER:scripts/v4/build-rul-media-worker.sh:rustsale-media-worker" \
+            "RUSTSALE_WA_WORKER:scripts/v4/build-rul-wa-worker.sh:rustsale-wa-worker"; do
             IFS=':' read -r env_var script bin_name <<< "$spec"
             if [ -x "$script" ]; then
               sub="$p3_out/$bin_name"
@@ -437,21 +405,15 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           CONTAINER_CLI: docker
           NSH_HOME: ${{ github.workspace }}/../.nsh-home
-          CARGO_BUILD_JOBS: '4'
         run: |
           cp -a "$HOME/.nsh" "$NSH_HOME"
           packaging/linux/build-arch-container.sh "$RUNNER_TEMP/out-arch"
-      - name: Hand the cache back to the runner user
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" ~/deb-cache || true
-      - name: Smoke check (install with pacman, ldd, worker/engine/OS-shell E2E, xvfb+dbus, remove) in a clean archlinux
+      - name: Smoke check (install with pacman, ldd, worker/wa-worker/OS-shell E2E, xvfb+dbus, remove) in a clean archlinux
         run: |
           expected_ver="$(source packaging/linux/common.sh && deb_version)"
           pkg="$(ls "$RUNNER_TEMP"/out-arch/*.pkg.tar.zst | head -n1)"
           test "$(basename "$pkg")" = "rustsale-v4-${expected_ver}-x86_64.pkg.tar.zst"
           sha256sum "$pkg" | tee -a "$GITHUB_STEP_SUMMARY"
-          engine_kind=stub
-          [ -f crates/rustsale-engine/Cargo.toml ] && engine_kind=real
           has_daemon=0; [ -n "${RUSTSALE_DAEMON:-}" ] && has_daemon=1
           has_mcp=0; [ -n "${RUSTSALE_MCP:-}" ] && has_mcp=1
           has_cli=0; [ -n "${RUSTSALE_CLI:-}" ] && has_cli=1
@@ -462,7 +424,7 @@ jobs:
           has_util_worker=0; [ -n "${RUSTSALE_UTIL_WORKER:-}" ] && has_util_worker=1
           has_scraper_worker=0; [ -n "${RUSTSALE_SCRAPER_WORKER:-}" ] && has_scraper_worker=1
           has_media_worker=0; [ -n "${RUSTSALE_MEDIA_WORKER:-}" ] && has_media_worker=1
-          docker run --rm -e ENGINE_KIND="$engine_kind" -e EXPECTED_VER="$expected_ver" \
+          docker run --rm -e EXPECTED_VER="$expected_ver" \
             -e HAS_P3_DAEMON="$has_daemon" -e HAS_P3_MCP="$has_mcp" -e HAS_P3_CLI="$has_cli" \
             -e HAS_P3_FB_POLLER="$has_fb_poller" -e HAS_P3_CAMPAIGN_SCHEDULER="$has_camp_sched" \
             -e HAS_P3_ZALO_WORKER="$has_zalo_worker" \
@@ -539,35 +501,35 @@ jobs:
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
-            test -x /opt/rustsale-v4/rustsale-engine
-            if ldd /opt/rustsale-v4/rustsale-engine | grep "not found"; then echo "engine has missing libs"; exit 1; fi
-            echo "engine max glibc: $(readelf -V /opt/rustsale-v4/rustsale-engine 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
-            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-engine --data-dir "$d")"
-            echo "engine ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
-            if [ "${ENGINE_KIND:-stub}" = "real" ]; then
-              coproc ENG { /opt/rustsale-v4/rustsale-engine --data-dir "$d"; }
-              printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${ENG[1]}"
-              info_reply=""
-              n=0
-              while IFS= read -r -t 10 line <&"${ENG[0]}"; do
-                n=$((n + 1))
-                case "$line" in
-                  *\"id\":*) info_reply="$line"; break ;;
-                  *\"event\":*) echo "engine event: $line"; [ "$n" -lt 32 ] || break; continue ;;
-                  *) info_reply="$line"; break ;;
-                esac
-              done
-              echo "engine info: $info_reply"
-              case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-engine\"*) ;; *) exit 1 ;; esac
-              rc_lock=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
-              echo "engine lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
-              eng_in="${ENG[1]}"; exec {eng_in}>&-
-              wait "$ENG_PID"
-              rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-engine </dev/null >/dev/null 2>&1 || rc_missing=$?
-              [ "$rc_missing" = 64 ]
-              rc_nodir=0; /opt/rustsale-v4/rustsale-engine --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
-              [ "$rc_nodir" = 78 ]
-            fi
+            test -x /opt/rustsale-v4/rustsale-wa-worker
+            test "$(readlink /usr/bin/rustsale-wa-worker)" = /opt/rustsale-v4/rustsale-wa-worker
+            if ldd /opt/rustsale-v4/rustsale-wa-worker | grep "not found"; then echo "wa-worker has missing libs"; exit 1; fi
+            if ldd /opt/rustsale-v4/rustsale-wa-worker | grep -iE "libgtk-4|libwebkit|libX11"; then echo "wa-worker links GUI libs"; exit 1; fi
+            echo "wa-worker max glibc: $(readelf -V /opt/rustsale-v4/rustsale-wa-worker 2>/dev/null | grep -o "GLIBC_[0-9.]*" | sort -V | tail -n1 || echo static)"
+            reply="$(printf "{\"id\":\"sup-1\",\"op\":\"ping\"}\n" | timeout 10 /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d")"
+            echo "wa-worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
+            coproc WA { /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d"; }
+            printf "{\"id\":\"info-1\",\"op\":\"engine.info\"}\n" >&"${WA[1]}"
+            info_reply=""
+            n=0
+            while IFS= read -r -t 10 line <&"${WA[0]}"; do
+              n=$((n + 1))
+              case "$line" in
+                *\"id\":*) info_reply="$line"; break ;;
+                *\"event\":*) echo "wa-worker event: $line"; [ "$n" -lt 32 ] || break; continue ;;
+                *) info_reply="$line"; break ;;
+              esac
+            done
+            echo "wa-worker info: $info_reply"
+            case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+            rc_lock=0; /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+            echo "wa-worker lock contention rc=$rc_lock"; [ "$rc_lock" = 75 ]
+            wa_in="${WA[1]}"; exec {wa_in}>&-
+            wait "$WA_PID"
+            rc_missing=0; env -u RUSTSALE_DATA_DIR /opt/rustsale-v4/rustsale-wa-worker </dev/null >/dev/null 2>&1 || rc_missing=$?
+            [ "$rc_missing" = 64 ]
+            rc_nodir=0; /opt/rustsale-v4/rustsale-wa-worker --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+            [ "$rc_nodir" = 78 ]
             cd /
             rc=0; (cd / && timeout 12 xvfb-run -a /usr/bin/rustsale-v4) || rc=$?
             echo "xvfb-run rc=$rc (124 = still running = started)"; [ "$rc" = 124 ]
@@ -577,7 +539,7 @@ jobs:
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
-              && test ! -e /usr/bin/rustsale-zalo-worker \
+              && test ! -e /usr/bin/rustsale-zalo-worker && test ! -e /usr/bin/rustsale-wa-worker \
               && test ! -e /usr/bin/rustsale-license-worker && test ! -e /usr/bin/rustsale-util-worker \
               && test ! -e /usr/bin/rustsale-scraper-worker && test ! -e /usr/bin/rustsale-media-worker'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

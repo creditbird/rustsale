@@ -1,6 +1,6 @@
 /**
  * RS-V4 P2 W1-wire (#171) + Engine Cut-over (#190a): connects the Rul worker pool (#166) and the
- * `rustsale-engine` sidecar bridge (`engineBridge.ts`) directly to `coreRoute.ts`.
+ * `rustsale-wa-worker` sidecar bridge (`engineBridge.ts`) directly to `coreRoute.ts`.
  *
  * `startCore()` calls `connectWorker()` once. It starts the pool, opens the app database, probes which
  * Rul op groups the worker binary has, merges the 39 `ENGINE_BRIDGE_KEYS` backed by `EngineClient`, and
@@ -124,7 +124,7 @@ export { FACEBOOK_KEYS };
 /** Answered by the scraper data-side ops of W7 (#181): jobs on `rustsale.db` (`SCRAPER_JOB_KEYS`) and catalog/presets on `administrative-catalog/catalog.db` (`SCRAPER_CATALOG_KEYS`). */
 export { SCRAPER_CATALOG_KEYS, SCRAPER_JOB_KEYS, SCRAPER_KEYS };
 
-/** Answered directly by `rustsale-engine` and `rustsale-zalo-worker` (`engineBridge.ts`, 40 ops). */
+/** Answered directly by `rustsale-wa-worker` and `rustsale-zalo-worker` (`engineBridge.ts`, 40 ops). */
 export { ENGINE_BRIDGE_KEYS, ZALO_WORKER_KEYS };
 
 /** The worker answers an op it does not have with protocol error -104 (`WORKER_PROTOCOL.md` §6). */

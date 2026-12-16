@@ -2,7 +2,7 @@
  * RS-V4 #184 (NSH-1): `ImportLeads.pickFile` in TSX, as a narrow spool.
  *
  * `Picker.pickFiles` hands the app the picked file's BYTES (a `File`), never its path, while the import ops
- * (`ImportLeads.inspectFile` / `execute`, and later the `rustsale-engine` NDJSON ops, whose request line is capped
+ * (`ImportLeads.inspectFile` / `execute`, and later the `rustsale-wa-worker` NDJSON ops, whose request line is capped
  * at 512 KiB) take a local file path. So the picked bytes are staged in one dedicated folder and the path of that
  * copy goes to the importer:
  *
