@@ -249,11 +249,6 @@ func sup_suspend(wants) {
   return 0;
 }
 
-// Handles one decoded stanza (tape at L_WA, length n).
-func sup_node(n) {
-  return 0;
-}
-
 func sup_tick(now) {
   let ph = ld64le(SUP_PH);
   if (ph == 0) {
@@ -264,7 +259,7 @@ func sup_tick(now) {
     if (now < ld64le(SUP_NEXT)) { return 0; }
     return sup_go_online(now);
   }
-  let n = wa_ws::ws_poll_step(5, L_WA, 32768);
+  let n = wa_ws::ws_poll_step(5, L_WA, 65536);
   let ev = wa_ws::ws_last_event();
   if (n < 0) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
   if (n == 0) {

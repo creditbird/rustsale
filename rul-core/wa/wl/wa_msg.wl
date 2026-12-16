@@ -1,0 +1,653 @@
+// RS #385 M4a step 4: inbound messaging layer (textually included into wa_domain_ops, after wa_sup.wl).
+// <message> stanza -> Signal decrypt (pkmsg / msg / skmsg + SenderKey SKDM) -> unpad -> waproto unwrap/decode ->
+// normalized record (M_REC) -> wa_db_bridge::db_ingest_msg(); <receipt> stanza -> wa_db_bridge::db_ingest_receipt().
+// Parity: crates/rustsale-core/src/conversation/whatsapp/{phone.rs,normalizer.rs}.
+
+data X_ENC str "enc";
+data X_PKMSG str "pkmsg";
+data X_MSGT str "msg";
+data X_SKMSG str "skmsg";
+data X_FROM str "from";
+data X_PART str "participant";
+data X_NOTIFY str "notify";
+data X_TT str "t";
+data X_ITEM str "item";
+data X_GJ str "@g.us";
+data X_BC str "@broadcast";
+data X_NL str "@newsletter";
+data X_CUS str "@c.us";
+data X_SWAJ str "@s.whatsapp.net";
+data X_CLASS str "class";
+data X_TEXTT str "text";
+data X_B64T str "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+// top-level Message field numbers of the scan slots 0..19 (conv, skdm, ext, image, video, audio, doc, sticker, reaction, protocol, 10 wrappers)
+data X_SLOTF hex "010206030908071a2e0c2825373b353a1f3e4368";
+// media role table: type_idx(0 image,1 video,2 audio,3 doc,4 sticker) * 32 + field -> role
+data X_ROLES hex "00010203040506070809000a000000000b0d0000000000000000000000000000000102040500080300060709000a00000b0d00000000000000000000000000000001020405000008090a000000000000000d00000000000000000000000000000001020e040500080c090a00000000000b0d000003000000000000000000000000010409080206070a050000000000000b0d0000000000000000000000000000";
+data X_TNAMES str "imagevideoaudiofilesticker";
+data X_TOFF hex "00050a0f13";
+data X_TLEN hex "0505050407";
+data X_MIMES str "image/jpegvideo/mp4audio/oggapplication/octet-streamimage/webp";
+data X_MOFF hex "000a131c34";
+data X_MLEN hex "0a0909180a";
+data X_DJPG str "data:image/jpeg;base64,";
+data X_DPNG str "data:image/png;base64,";
+data X_M1 str "{\"media_type\":\"";
+data X_M_MIME str ",\"mime_type\":";
+data X_M_DP str ",\"direct_path\":";
+data X_M_KEY str ",\"media_key\":\"";
+data X_M_SHA str ",\"file_sha256\":\"";
+data X_M_ESHA str ",\"file_enc_sha256\":\"";
+data X_M_W str ",\"width\":";
+data X_M_H str ",\"height\":";
+
+const G_GRP = 0x006B0310;    // span: SenderKey group id (from) or 0
+const G_SND = 0x006B0318;    // span: SenderKey sender (participant, or from for a DM)
+const G_ADDR = 0x006B0320;   // span: Signal address (participant if present else from)
+const MSG_MAX_TEXT = 60000;
+const MSG_MAX_THUMB = 36000;
+
+// ---------- string arena ----------
+func str_alloc(n) {
+  let p = ld64le(G_SP);
+  if (n < 0 || p + n > M_STR_END) { st64le(G_ERR, 1); return 0; }
+  st64le(G_SP, p + n);
+  return p;
+}
+func str_keep(o, n) {
+  let d = str_alloc(n + 1);
+  if (d == 0) { return 0; }
+  if (n > 0) { cpy(d, o, n); }
+  mem[d + n] = 0;
+  return sp_mk(d, n);
+}
+func str_cd(d, n) {
+  let p = str_alloc(n + 1);
+  if (p == 0) { return 0; }
+  ap_cd(p, d, n);
+  mem[p + n] = 0;
+  return sp_mk(p, n);
+}
+func keep_text(sp) {
+  let n = sp_len(sp);
+  if (n > MSG_MAX_TEXT) { n = MSG_MAX_TEXT; }
+  return str_keep(sp_off(sp), n);
+}
+
+// ---------- base64 (standard, padded) ----------
+func b64e(src, n, dst) {
+  let i = 0; let p = dst;
+  while (i + 3 <= n) {
+    let v = (mem[src + i] << 16) | (mem[src + i + 1] << 8) | mem[src + i + 2];
+    mem[p] = cd[X_B64T.off + ((v >> 18) & 63)];
+    mem[p + 1] = cd[X_B64T.off + ((v >> 12) & 63)];
+    mem[p + 2] = cd[X_B64T.off + ((v >> 6) & 63)];
+    mem[p + 3] = cd[X_B64T.off + (v & 63)];
+    p += 4; i += 3;
+  }
+  let rem = n - i;
+  if (rem == 1) {
+    let v1 = mem[src + i] << 16;
+    mem[p] = cd[X_B64T.off + ((v1 >> 18) & 63)];
+    mem[p + 1] = cd[X_B64T.off + ((v1 >> 12) & 63)];
+    mem[p + 2] = 61; mem[p + 3] = 61;
+    p += 4;
+  }
+  if (rem == 2) {
+    let v2 = (mem[src + i] << 16) | (mem[src + i + 1] << 8);
+    mem[p] = cd[X_B64T.off + ((v2 >> 18) & 63)];
+    mem[p + 1] = cd[X_B64T.off + ((v2 >> 12) & 63)];
+    mem[p + 2] = cd[X_B64T.off + ((v2 >> 6) & 63)];
+    mem[p + 3] = 61;
+    p += 4;
+  }
+  return p;
+}
+
+// ---------- JIDs ----------
+func jid_is(o, n, d, dn) {
+  if (n < dn) { return 0; }
+  return eq_mem_cd(o + n - dn, dn, d, dn);
+}
+// user@server with ':device' / '.agent' cut from the user part, '@c.us' -> '@s.whatsapp.net'. Returns an arena span or 0.
+func jid_norm(o, n) {
+  let at = 0; let found = 0;
+  while (at < n) {
+    if (mem[o + at] == 64) { found = 1; break; }
+    at += 1;
+  }
+  if (found == 0) { return str_keep(o, n); }
+  let ul = 0;
+  while (ul < at) {
+    let c = mem[o + ul];
+    if (c == 58 || c == 46) { break; }
+    ul += 1;
+  }
+  let sl = n - at;
+  let dst = str_alloc(ul + sl + 24);
+  if (dst == 0) { return 0; }
+  cpy(dst, o, ul);
+  let p = dst + ul;
+  if (eq_mem_cd(o + at, sl, X_CUS.off, X_CUS.len)) { p = ap_cd(p, X_SWAJ.off, X_SWAJ.len); }
+  else { cpy(p, o + at, sl); p += sl; }
+  mem[p] = 0;
+  st64le(G_SP, p + 1);
+  return sp_mk(dst, p - dst);
+}
+// digits of a normalized user JID on s.whatsapp.net with 7..15 digits, else 0
+func jid_phone(js) {
+  let o = sp_off(js); let n = sp_len(js);
+  let ul = jid_digits(o, n);
+  if (ul < 7 || ul > 15) { return 0; }
+  if (!eq_mem_cd(o + ul, n - ul, X_SWAJ.off, X_SWAJ.len)) { return 0; }
+  return sp_mk(o, ul);
+}
+// numeric user part of a JID or -1
+func jid_user_num(o, n) {
+  let dl = jid_digits(o, n);
+  if (dl < 5 || dl > 18) { return 0 - 1; }
+  let v = 0; let i = 0;
+  while (i < dl) { v = v * 10 + (mem[o + i] - 48); i += 1; }
+  return v;
+}
+
+// ---------- protobuf helpers ----------
+// first LEN field `fno` of the message at span sp: its span or 0
+func pb_find(sp, fno, cur) {
+  pb_init(cur, sp_off(sp), sp_len(sp), 0);
+  while (1) {
+    let r = pb_next(cur, 0, 0, 0);
+    if (r <= 0) { return 0; }
+    if (ld64le(cur + 24) == fno && ld64le(cur + 32) == 2) { return sp_mk(ld64le(cur + 40), ld64le(cur + 48)); }
+  }
+  return 0;
+}
+// first varint field `fno` or -1
+func pb_getv(sp, fno, cur) {
+  pb_init(cur, sp_off(sp), sp_len(sp), 0);
+  while (1) {
+    let r = pb_next(cur, 0, 0, 0);
+    if (r <= 0) { return 0 - 1; }
+    if (ld64le(cur + 24) == fno && ld64le(cur + 32) == 0) { return ld64le(cur + 16); }
+  }
+  return 0 - 1;
+}
+
+// records the first LEN field of every interesting top-level Message field in M_SC (u64 span slots)
+func msg_scan(sp) {
+  zero(M_SC, 256);
+  let c = M_CUR;
+  pb_init(c, sp_off(sp), sp_len(sp), 0);
+  while (1) {
+    let r = pb_next(c, 0, 0, 0);
+    if (r <= 0) { break; }
+    if (ld64le(c + 32) == 2) {
+      let f = ld64le(c + 24);
+      let i = 0;
+      while (i < 20) {
+        if (cd[X_SLOTF.off + i] == f) {
+          if (ld64le(M_SC + i * 8) == 0) { st64le(M_SC + i * 8, sp_mk(ld64le(c + 40), ld64le(c + 48))); }
+          break;
+        }
+        i += 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// SenderKeyDistributionMessage {1 groupId, 2 axolotlBytes} -> sender key store
+func skdm_store(ssp) {
+  let ax = pb_find(ssp, 2, M_CUR + 64);
+  if (ax == 0 || sp_len(ax) == 0) { return 0; }
+  let grp = ld64le(G_GRP);
+  if (grp == 0) { grp = pb_find(ssp, 1, M_CUR + 64); }
+  if (grp == 0 || sp_len(grp) == 0) { return 0; }
+  let sl = wa_signal::sig_group_process_skdm(ax, sp_mk(M_SESS2, M_SESS_CAP), 0, 0);
+  if (sl <= 0) { return 0; }
+  wa_store::store_sender_key_put(grp, ld64le(G_SND), sp_mk(M_SESS2, sl), now_s());
+  zero(M_SESS2, sl);
+  return 1;
+}
+
+// strips up to 10 wrapper layers (ephemeral, viewOnce*, documentWithCaption, edited, deviceSent, ...), storing every SKDM on the way.
+// Returns the innermost layer; M_SC holds the scan of that layer.
+func msg_unwrap(sp) {
+  let depth = 0;
+  while (1) {
+    msg_scan(sp);
+    let sk = ld64le(M_SC + 8);
+    if (sk != 0) { skdm_store(sk); }
+    let w = 10; let found = 0;
+    while (w < 20) {
+      if (ld64le(M_SC + w * 8) != 0) { found = 1; break; }
+      w += 1;
+    }
+    if (found == 0 || depth >= 10) { return sp; }
+    let ifn = 1;
+    if (w == 16) { ifn = 2; }
+    let inner = pb_find(ld64le(M_SC + w * 8), ifn, M_CUR + 128);
+    if (inner == 0) { return sp; }
+    sp = inner;
+    depth += 1;
+  }
+  return sp;
+}
+
+// ---------- record builders ----------
+func rec_ctx(cx) {
+  if (cx == 0) { return 0; }
+  let q = pb_find(cx, 1, M_CUR + 64);
+  if (q != 0 && sp_len(q) > 0) { st64le(RC_QID, str_keep(sp_off(q), sp_len(q))); }
+  let q2 = pb_find(cx, 2, M_CUR + 64);
+  if (q2 != 0 && sp_len(q2) > 0) { st64le(RC_QPART, str_keep(sp_off(q2), sp_len(q2))); }
+  return 0;
+}
+
+func rec_text(tx) {
+  st64le(RC_KIND, 0);
+  st64le(RC_TEXT, keep_text(tx));
+  st64le(RC_CTYPE, str_cd(X_TEXTT.off, X_TEXTT.len));
+  return 1;
+}
+
+// optional string member of the media metadata JSON
+func meta_s(p, kd, kn, v) {
+  if (v == 0 || sp_len(v) == 0 || sp_len(v) > 500) { return p; }
+  p = ap_cd(p, kd, kn);
+  return ap_jstr(p, sp_off(v), sp_len(v));
+}
+func meta_b(p, kd, kn, v) {
+  if (v == 0 || sp_len(v) == 0 || sp_len(v) > 128) { return p; }
+  p = ap_cd(p, kd, kn);
+  p = b64e(sp_off(v), sp_len(v), p);
+  mem[p] = 34;
+  return p + 1;
+}
+func meta_n(p, kd, kn, v) {
+  if (v <= 0) { return p; }
+  p = ap_cd(p, kd, kn);
+  return ap_i(p, v - 1);
+}
+
+// collects the media field roles of a media message into M_ROLE (role r at +r*8; roles 5..7 hold value+1)
+func media_parse(sp, t) {
+  zero(M_ROLE, 128);
+  let c = M_CUR + 192;
+  pb_init(c, sp_off(sp), sp_len(sp), 0);
+  while (1) {
+    let r = pb_next(c, 0, 0, 0);
+    if (r <= 0) { break; }
+    let f = ld64le(c + 24);
+    if (f < 32) {
+      let role = cd[X_ROLES.off + t * 32 + f];
+      if (role != 0 && ld64le(M_ROLE + role * 8) == 0) {
+        let wt = ld64le(c + 32);
+        if (role >= 5 && role <= 7) {
+          if (wt == 0) { st64le(M_ROLE + role * 8, ld64le(c + 16) + 1); }
+        } else {
+          if (wt == 2) { st64le(M_ROLE + role * 8, sp_mk(ld64le(c + 40), ld64le(c + 48))); }
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+func rec_thumb(t) {
+  let th = ld64le(M_ROLE + 88);
+  if (th == 0 || sp_len(th) == 0 || sp_len(th) > MSG_MAX_THUMB) { return 0; }
+  let n = sp_len(th);
+  let dst = str_alloc(n * 2 + 64);
+  if (dst == 0) { return 0; }
+  let p = 0;
+  if (t == 4) { p = ap_cd(dst, X_DPNG.off, X_DPNG.len); }
+  else { p = ap_cd(dst, X_DJPG.off, X_DJPG.len); }
+  p = b64e(sp_off(th), n, p);
+  mem[p] = 0;
+  st64le(G_SP, p + 1);
+  st64le(RC_THUMB, sp_mk(dst, p - dst));
+  return 1;
+}
+
+func rec_meta(t) {
+  let m = str_alloc(8192);
+  if (m == 0) { return 0; }
+  let tl = cd[X_TLEN.off + t];
+  let p = ap_cd(m, X_M1.off, X_M1.len);
+  p = ap_cd(p, X_TNAMES.off + cd[X_TOFF.off + t], tl);
+  mem[p] = 34; p += 1;
+  p = meta_s(p, X_M_MIME.off, X_M_MIME.len, ld64le(RC_MIME));
+  p = meta_s(p, X_M_DP.off, X_M_DP.len, ld64le(M_ROLE + 80));
+  p = meta_b(p, X_M_KEY.off, X_M_KEY.len, ld64le(M_ROLE + 64));
+  p = meta_b(p, X_M_SHA.off, X_M_SHA.len, ld64le(M_ROLE + 32));
+  p = meta_b(p, X_M_ESHA.off, X_M_ESHA.len, ld64le(M_ROLE + 72));
+  p = meta_n(p, X_M_W.off, X_M_W.len, ld64le(M_ROLE + 56));
+  p = meta_n(p, X_M_H.off, X_M_H.len, ld64le(M_ROLE + 48));
+  mem[p] = 125; p += 1;
+  mem[p] = 0;
+  st64le(G_SP, p + 1);
+  st64le(RC_META, sp_mk(m, p - m));
+  return 1;
+}
+
+func rec_media(t, sp) {
+  media_parse(sp, t);
+  st64le(RC_KIND, 1);
+  let tn = str_cd(X_TNAMES.off + cd[X_TOFF.off + t], cd[X_TLEN.off + t]);
+  st64le(RC_ATYPE, tn);
+  st64le(RC_CTYPE, tn);
+  let mm = ld64le(M_ROLE + 16);
+  if (mm != 0 && sp_len(mm) > 0 && sp_len(mm) <= 200) { st64le(RC_MIME, str_keep(sp_off(mm), sp_len(mm))); }
+  else { st64le(RC_MIME, str_cd(X_MIMES.off + cd[X_MOFF.off + t], cd[X_MLEN.off + t])); }
+  let cap = ld64le(M_ROLE + 24);
+  if (cap != 0 && sp_len(cap) > 0) { st64le(RC_TEXT, keep_text(cap)); }
+  if (t == 3) {
+    let fnm = ld64le(M_ROLE + 96);
+    if (fnm == 0 || sp_len(fnm) == 0) { fnm = ld64le(M_ROLE + 112); }
+    if (fnm != 0 && sp_len(fnm) > 0 && sp_len(fnm) <= 500) { st64le(RC_FNAME, str_keep(sp_off(fnm), sp_len(fnm))); }
+  }
+  let sz = ld64le(M_ROLE + 40);
+  if (sz > 1) { st64le(RC_SIZE, sz - 1); }
+  let ur = ld64le(M_ROLE + 8);
+  if (ur != 0 && sp_len(ur) > 0 && sp_len(ur) <= 2000) { st64le(RC_URL, str_keep(sp_off(ur), sp_len(ur))); }
+  rec_thumb(t);
+  rec_meta(t);
+  rec_ctx(ld64le(M_ROLE + 104));
+  return 1;
+}
+
+func rec_proto(ps) {
+  let ty = pb_getv(ps, 2, M_CUR);
+  if (ty > 0) { return 0; }
+  let key = pb_find(ps, 1, M_CUR);
+  if (key == 0) { return 0; }
+  let tid = pb_find(key, 3, M_CUR);
+  if (tid == 0 || sp_len(tid) == 0) { return 0; }
+  st64le(RC_KIND, 3);
+  st64le(RC_TGT, str_keep(sp_off(tid), sp_len(tid)));
+  return 1;
+}
+
+func rec_react(rs) {
+  let key = pb_find(rs, 1, M_CUR);
+  if (key == 0) { return 0; }
+  let tid = pb_find(key, 3, M_CUR);
+  if (tid == 0 || sp_len(tid) == 0) { return 0; }
+  st64le(RC_KIND, 2);
+  st64le(RC_TGT, str_keep(sp_off(tid), sp_len(tid)));
+  let em = pb_find(rs, 2, M_CUR);
+  if (em != 0 && sp_len(em) > 0 && sp_len(em) <= 64) { st64le(RC_EMOJI, str_keep(sp_off(em), sp_len(em))); }
+  return 1;
+}
+
+// builds the content part of the record from the innermost layer (M_SC). 1 if something to ingest was found.
+func rec_content() {
+  let ps = ld64le(M_SC + 72);
+  if (ps != 0) { return rec_proto(ps); }
+  let rs = ld64le(M_SC + 64);
+  if (rs != 0) { return rec_react(rs); }
+  let t = 0;
+  while (t < 5) {
+    let ms = ld64le(M_SC + (3 + t) * 8);
+    if (ms != 0) { return rec_media(t, ms); }
+    t += 1;
+  }
+  let es = ld64le(M_SC + 16);
+  if (es != 0) {
+    let tx = pb_find(es, 1, M_CUR);
+    if (tx == 0 || sp_len(tx) == 0) { return 0; }
+    rec_text(tx);
+    rec_ctx(pb_find(es, 17, M_CUR + 128));
+    return 1;
+  }
+  let cs = ld64le(M_SC);
+  if (cs != 0 && sp_len(cs) > 0) { return rec_text(cs); }
+  return 0;
+}
+
+// ---------- Signal decrypt ----------
+// decrypts with the stored 1:1 session; the new session state is persisted. Plaintext length (padded) at M_PT or <0.
+func dec_msg(cs) {
+  let sl = wa_store::store_session_get(ld64le(G_ADDR), M_SESS, M_SESS_CAP);
+  if (sl <= 0) { return 0 - 1; }
+  let pt = wa_signal::sig_decrypt(sp_mk(M_SESS, sl), cs, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
+  zero(M_SESS, sl);
+  if (pt < 0) { return 0 - 1; }
+  let nl = wa_signal::sig_last_sess_len();
+  wa_store::store_session_put(ld64le(G_ADDR), sp_mk(M_SESS2, nl), now_s());
+  zero(M_SESS2, nl);
+  return pt;
+}
+
+func dec_pkmsg(cs) {
+  let ir = wa_signal::sig_parse_prekey(cs, M_META, 96, 0);
+  if (ir < 0) { return 0 - 1; }
+  // an existing session (repeated pkmsg of the same sender session) is tried first
+  let sl = wa_store::store_session_get(ld64le(G_ADDR), M_SESS, M_SESS_CAP);
+  if (sl > 0) {
+    let pt = wa_signal::sig_decrypt(sp_mk(M_SESS, sl), ir, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
+    zero(M_SESS, sl);
+    if (pt >= 0) {
+      let nl = wa_signal::sig_last_sess_len();
+      wa_store::store_session_put(ld64le(G_ADDR), sp_mk(M_SESS2, nl), now_s());
+      zero(M_SESS2, nl);
+      return pt;
+    }
+  }
+  if (ld32le(M_META + 0xC) != ld32le(K_CFG + 4)) { return 0 - 1; }
+  zero(M_PRM, 256);
+  cpy(M_PRM, K_ID_PRIV, 32);
+  cpy(M_PRM + 0x20, K_IDPUB, 32);
+  cpy(M_PRM + 0x40, K_SKP, 32);
+  cpy(M_PRM + 0x60, K_SKPUB, 32);
+  let flags = 0;
+  let opk = ld32le(M_META + 8);
+  if (ld32le(M_META + 4) != 0) {
+    let pr = wa_store::store_prekey_get(0, opk, M_SESS, 64);
+    if (pr < 32) { zero(M_PRM, 256); zero(M_SESS, 64); return 0 - 1; }
+    cpy(M_PRM + 0x80, M_SESS, 32);
+    zero(M_SESS, 64);
+    flags = 1;
+  }
+  cpy(M_PRM + 0xA0, M_META + 0x40, 32);
+  cpy(M_PRM + 0xC0, M_META + 0x20, 32);
+  st32le(M_PRM + 0xE0, flags);
+  st32le(M_PRM + 0xE4, ld32le(K_CFG));
+  st32le(M_PRM + 0xE8, ld32le(M_META));
+  let sl2 = wa_signal::sig_bob_init(M_PRM, M_SESS, M_SESS_CAP, 0);
+  zero(M_PRM, 256);
+  if (sl2 <= 0) { return 0 - 1; }
+  let pt2 = wa_signal::sig_decrypt(sp_mk(M_SESS, sl2), ir, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
+  zero(M_SESS, sl2);
+  if (pt2 < 0) { return 0 - 1; }
+  let nl2 = wa_signal::sig_last_sess_len();
+  wa_store::store_session_put(ld64le(G_ADDR), sp_mk(M_SESS2, nl2), now_s());
+  zero(M_SESS2, nl2);
+  wa_store::store_identity_put(ld64le(G_ADDR), sp_mk(M_META + 0x40, 32), now_s());
+  if (flags != 0) { wa_store::store_prekey_del(0, opk); }
+  return pt2;
+}
+
+func dec_skmsg(cs) {
+  let grp = ld64le(G_GRP); let snd = ld64le(G_SND);
+  if (grp == 0 || snd == 0) { return 0 - 1; }
+  let sl = wa_store::store_sender_key_get(grp, snd, M_SESS, M_SESS_CAP);
+  if (sl <= 0) { return 0 - 1; }
+  let pt = wa_signal::sig_group_decrypt(sp_mk(M_SESS, sl), cs, sp_mk(M_SESS2, M_SESS_CAP), sp_mk(M_PT, M_PT_CAP));
+  zero(M_SESS, sl);
+  if (pt < 0) { return 0 - 1; }
+  let nl = wa_signal::sig_last_sess_len();
+  wa_store::store_sender_key_put(grp, snd, sp_mk(M_SESS2, nl), now_s());
+  zero(M_SESS2, nl);
+  return pt;
+}
+
+// decrypts + unpads one <enc>. Returns the span of the Message protobuf (M_PT2) or -1.
+func dec_enc(e) {
+  let ty = tp_attr(e, T_TYPE.off, T_TYPE.len);
+  let cs = tp_content(e);
+  if (ty < 0 || cs < 0) { return 0 - 1; }
+  let to = sp_off(ty); let tl = sp_len(ty);
+  let pl = 0 - 1;
+  if (eq_mem_cd(to, tl, X_PKMSG.off, X_PKMSG.len)) { pl = dec_pkmsg(cs); }
+  else if (eq_mem_cd(to, tl, X_MSGT.off, X_MSGT.len)) { pl = dec_msg(cs); }
+  else if (eq_mem_cd(to, tl, X_SKMSG.off, X_SKMSG.len)) { pl = dec_skmsg(cs); }
+  if (pl < 0) { return 0 - 1; }
+  let ul = wa_signal::sig_wa_unpad(sp_mk(M_PT, pl), M_PT2, M_PT_CAP, 0);
+  zero(M_PT, pl);
+  if (ul < 0) { return 0 - 1; }
+  return sp_mk(M_PT2, ul);
+}
+
+// ---------- stanza senders ----------
+// <receipt id to [participant]/>
+func send_receipt(idv, to, part) {
+  let na = 2;
+  if (part >= 0) { na = 3; }
+  let p = tp_node(L_WB, T_RECEIPT.off, T_RECEIPT.len, na << 8);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), to);
+  if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
+  return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+}
+
+// <ack id to class="receipt" [type] [participant]/>
+func send_ack(idv, to, ty, part) {
+  let na = 3;
+  if (ty >= 0) { na += 1; }
+  if (part >= 0) { na += 1; }
+  let p = tp_node(L_WB, T_ACK.off, T_ACK.len, na << 8);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), to);
+  p = tp_a_cc(p, sp_mk(X_CLASS.off, X_CLASS.len), sp_mk(T_RECEIPT.off, T_RECEIPT.len));
+  if (ty >= 0) { p = tp_a_cm(p, sp_mk(T_TYPE.off, T_TYPE.len), ty); }
+  if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
+  return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+}
+
+// ---------- header fields shared by message and receipt records ----------
+func rec_reset() {
+  st64le(G_SP, M_STR);
+  st64le(G_ERR, 0);
+  zero(M_REC, 0xC0);
+  st64le(RC_KIND, 0 - 1);
+  return 0;
+}
+
+// chat/sender/phone/ts of the stanza at n (from / participant / t)
+func rec_header(n, fr, part) {
+  st64le(RC_ACC, ld64le(SUP_ACC));
+  let fo = sp_off(fr); let fl = sp_len(fr);
+  let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
+  st64le(RC_GRP, isg);
+  let chat = jid_norm(fo, fl);
+  st64le(RC_CHAT, chat);
+  let snd = chat;
+  if (part >= 0) { snd = jid_norm(sp_off(part), sp_len(part)); }
+  st64le(RC_SENDER, snd);
+  st64le(RC_PHONE, jid_phone(snd));
+  let tv = tp_attr(n, X_TT.off, X_TT.len);
+  let ts = 0 - 1;
+  if (tv >= 0) { ts = js_int(sp_off(tv), sp_len(tv)); }
+  if (ts <= 0) { ts = now_s(); }
+  st64le(RC_TS, ts);
+  return 0;
+}
+
+// ---------- <message> ----------
+func node_message(n) {
+  let idv = tp_attr(n, T_ID.off, T_ID.len);
+  let fr = tp_attr(n, X_FROM.off, X_FROM.len);
+  if (idv < 0 || fr < 0) { return 0; }
+  let part = tp_attr(n, X_PART.off, X_PART.len);
+  let fo = sp_off(fr); let fl = sp_len(fr);
+  if (jid_is(fo, fl, X_BC.off, X_BC.len) || jid_is(fo, fl, X_NL.off, X_NL.len)) { send_receipt(idv, fr, part); return 0; }
+  let isg = jid_is(fo, fl, X_GJ.off, X_GJ.len);
+  if (isg && part < 0) { send_receipt(idv, fr, part); return 0; }
+  let who = fr;
+  if (isg) { who = part; }
+  if (jid_user_num(sp_off(who), sp_len(who)) == ld64le(SUP_USER)) { send_receipt(idv, fr, part); return 0; }
+  rec_reset();
+  if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
+  else { st64le(G_GRP, 0); st64le(G_SND, fr); st64le(G_ADDR, fr); }
+  if (sess_open() < 0) { return 0; }
+  let oks = 0;
+  let cnt = tp_nchild(n);
+  let q = tp_child0(n);
+  let i = 0;
+  while (i < cnt) {
+    if (tp_is_tag(q, X_ENC.off, X_ENC.len)) {
+      let r = dec_enc(q);
+      if (r >= 0) {
+        oks += 1;
+        msg_unwrap(r);
+        if (ld64le(RC_KIND) < 0) { rec_content(); }
+      }
+    }
+    q = tp_skip(q);
+    i += 1;
+  }
+  wa_store::store_close();
+  zero(M_PT2, M_PT_CAP);
+  if (oks > 0 && ld64le(RC_KIND) >= 0) {
+    rec_header(n, fr, part);
+    st64le(RC_PMID, str_keep(sp_off(idv), sp_len(idv)));
+    let nm = tp_attr(n, X_NOTIFY.off, X_NOTIFY.len);
+    if (nm >= 0 && sp_len(nm) > 0 && sp_len(nm) <= 200) { st64le(RC_NAME, str_keep(sp_off(nm), sp_len(nm))); }
+    if (ld64le(G_ERR) == 0) { wa_db_bridge::db_ingest_msg(); }
+    wa_db_bridge::db_close();
+  }
+  if (oks > 0) { send_receipt(idv, fr, part); }
+  return 0;
+}
+
+// ---------- <receipt> ----------
+func ingest_receipt_id(idsp) {
+  let mark = ld64le(G_SP);
+  st64le(RC_PMID, str_keep(sp_off(idsp), sp_len(idsp)));
+  wa_db_bridge::db_ingest_receipt();
+  st64le(G_SP, mark);
+  return 0;
+}
+
+func node_receipt(n) {
+  let idv = tp_attr(n, T_ID.off, T_ID.len);
+  let fr = tp_attr(n, X_FROM.off, X_FROM.len);
+  if (idv < 0 || fr < 0) { return 0; }
+  let part = tp_attr(n, X_PART.off, X_PART.len);
+  let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
+  rec_reset();
+  rec_header(n, fr, part);
+  st64le(RC_KIND, 4);
+  if (ty >= 0 && sp_len(ty) > 0 && sp_len(ty) <= 32) { st64le(RC_RCPT, str_keep(sp_off(ty), sp_len(ty))); }
+  if (ld64le(G_ERR) == 0 && ld64le(SUP_ACC) > 0) {
+    ingest_receipt_id(idv);
+    let lst = tp_child(n, T_LIST.off, T_LIST.len);
+    if (lst >= 0) {
+      let cnt = tp_nchild(lst);
+      if (cnt > 256) { cnt = 256; }
+      let q = tp_child0(lst);
+      let i = 0;
+      while (i < cnt) {
+        if (tp_is_tag(q, X_ITEM.off, X_ITEM.len)) {
+          let iv = tp_attr(q, T_ID.off, T_ID.len);
+          if (iv >= 0 && sp_len(iv) > 0) { ingest_receipt_id(iv); }
+        }
+        q = tp_skip(q);
+        i += 1;
+      }
+    }
+    wa_db_bridge::db_close();
+  }
+  send_ack(idv, fr, ty, part);
+  return 0;
+}
+
+// Handles one decoded stanza (tape root at L_WA).
+func sup_node(n) {
+  let t = tp_tag(L_WA);
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_MESSAGE.off, T_MESSAGE.len)) { return node_message(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
+  return 0;
+}

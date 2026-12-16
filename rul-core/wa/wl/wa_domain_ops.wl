@@ -57,6 +57,26 @@ import wa_store::store_close(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_device_save(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_device_load(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_identity_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_session_get(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_session_put(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_session_del(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_sender_key_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_store::store_sender_key_put(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_signal::sig_init(2) @mem,io,aux;
+import wa_signal::sig_parse_prekey(4) @mem,io,aux;
+import wa_signal::sig_bob_init(4) @mem,io,aux;
+import wa_signal::sig_decrypt(4) @mem,io,aux;
+import wa_signal::sig_group_process_skdm(4) @mem,io,aux;
+import wa_signal::sig_group_decrypt(4) @mem,io,aux;
+import wa_signal::sig_wa_unpad(4) @mem,io,aux;
+import wa_signal::sig_last_sess_len(0) @mem,io,aux;
+import wa_proto::pb_init(4) @mem,io,aux;
+import wa_proto::pb_next(4) @mem,io,aux;
+import wa_db_bridge::db_ingest_msg(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_ingest_receipt(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import sqlitx::exec(1) @sql_h,sql_s,sql_n;
 
 import wa_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -171,6 +191,7 @@ include "wa_layout.wl";
 include "wa_json.wl";
 include "wa_tape.wl";
 include "wa_sup.wl";
+include "wa_msg.wl";
 
 // ---- login state (L_LG) ----
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
@@ -711,6 +732,7 @@ export func init() {
   lg_zero_keys();
   wa_ws::ws_init(0, 0);
   wa_pair::pair_init(0, 0);
+  wa_signal::sig_init(0, 0);
   return 0;
 }
 

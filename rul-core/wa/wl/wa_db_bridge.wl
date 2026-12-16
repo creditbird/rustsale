@@ -66,6 +66,7 @@ data S_SHM str "-shm";
 
 include "prelude.wl";
 include "wa_layout.wl";
+include "wa_json.wl";
 
 const WADB_ERR_STATE = -80;
 const WADB_ERR_PATH = -81;
@@ -447,3 +448,5 @@ export func db_logged_out(acct_id) {
   emit_line(L_EVT, el);
   return 0;
 }
+
+include "wa_ingest.wl";
