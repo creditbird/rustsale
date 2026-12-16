@@ -1,8 +1,8 @@
 /**
  * RS-V4 #230: TSX adapter and reactive store for `license.*` ops on `rustsale-wa-worker`.
  *
- * Mirrors the exact NDJSON contract implemented in `crates/rustsale-wa-worker/src/license/`
- * (`docs/v4/license-move-to-engine.md`, Q1–Q4 locked 13/12/2026):
+ * Mirrors the NDJSON contract of the `license.*` ops written down in
+ * `docs/v4/license-move-to-engine.md` (Q1–Q4 locked 13/12/2026):
  * - All 10 `license.*` ops (read-only Fast `license.status`, Slow effect `license.refresh`,
  *   `license.plans`, `license.paymentStatus`, `license.signIn`, `license.register`,
  *   `license.signOut`, `license.revokeDevice`, `license.createPayment`,
@@ -203,7 +203,7 @@ export interface LicensePaymentUpdatedEvent {
   transfer_memo: string;
 }
 
-/** Offline fallback plans (exact parity with `app/stores/license.ts` and `rustsale-wa-worker`). */
+/** Offline fallback plans (exact parity with `app/stores/license.ts`). */
 export const DEFAULT_LICENSE_PLANS: readonly SubscriptionPlan[] = [
   {
     id: "pro",
@@ -229,7 +229,7 @@ export const DEFAULT_LICENSE_PLANS: readonly SubscriptionPlan[] = [
   },
 ];
 
-/** Stable numeric and string error codes emitted by `rustsale-wa-worker` (`license/types.rs` + `proto.rs`). */
+/** Stable numeric and string error codes of the `license.*` ops (`docs/v4/license-move-to-engine.md`). */
 export const LICENSE_ERROR_CODES = {
   UNCONFIGURED: -230,
   UNAUTHENTICATED: -231,

@@ -48,7 +48,7 @@ const has = (app: App, text: string): boolean => app.texts().some((t) => t.inclu
 
 // ---------------------------------------------------------------------------
 // Pure-TS minimal valid ZIP/XLSX builder (store method 0 + IEEE CRC-32)
-// Produces real multi-sheet `.xlsx` files readable by `rustsale-wa-worker` (`calamine`).
+// Produces real multi-sheet `.xlsx` files readable by the import ops (no spreadsheet library needed in TSX).
 // ---------------------------------------------------------------------------
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -218,9 +218,9 @@ function buildTwoSheetXlsx(): Uint8Array {
 
 /**
  * Opens the real `./App.tsx` (`routeAll = false`, `enableWorker()`, ZERO fake DB mocks).
- * Returns `{ app, live: true }` when real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-wa-worker`
- * started (e.g. `nsh test --target tui`), or `{ app, live: false }` when the headless test runner
- * cannot spawn desktop binaries (CI without `/opt/rustsale-v4`).
+ * Returns `{ app, live: true }` when the real `/opt/rustsale-v4/rustsale-rul-worker` started (e.g. `nsh test --target tui`;
+ * `rustsale-wa-worker` is started lazily and no live test here needs it), or `{ app, live: false }` when the
+ * headless test runner cannot spawn desktop binaries (CI without `/opt/rustsale-v4`): the live tests then skip, never fail.
  */
 async function openRealApp(): Promise<{ app: App; live: boolean }> {
   const app = await open("./App.tsx", { width: 1600, height: 1000 });

@@ -23,7 +23,7 @@
  *   are never routed to the Rul worker.
  * - The 3 HTTP/network catalog commands (`GoogleMapsMore.loadCountry` GeoNames ZIP download,
  *   plus `GoogleMapsMore.resolveBounds` and `GoogleMapsMore.geocodeBbox` which call Nominatim
- *   over HTTP in v3 `bounds.rs`) stay on the native core / `rustsale-wa-worker` sidecar
+ *   over HTTP in v3) stay on the native core / `rustsale-wa-worker` sidecar
  *   (`SCRAPER_NET_FALLBACK`) and are never routed to the offline SQLite Rul worker.
  *
  * 1 MB reply cap (`WORKER_PROTOCOL.md` §4):

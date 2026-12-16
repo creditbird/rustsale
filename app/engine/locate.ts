@@ -1,6 +1,6 @@
 /**
- * RS-V4 #182 (P2-8) / RS #385 M4b: where the app finds the WhatsApp worker sidecar (`rustsale-wa-worker`, the pure-Rul
- * successor of the Rust `rustsale-wa-worker`; it answers the same NDJSON ping/op wire). Same rule as the Rul worker
+ * RS-V4 #182 (P2-8) / RS #385 M4b: where the app finds the WhatsApp worker sidecar (`rustsale-wa-worker`, pure Rul; it
+ * replaces the old Rust `rustsale-engine` and answers the same NDJSON ping/op wire). Same rule as the Rul worker
  * (`app/worker/locate.ts`, #241): the worker ships in the package and is started by its absolute path, never looked up
  * in PATH. TSX never reads `process.env` (`check-env-reads.ts`), so `RUSTSALE_WA_WORKER_BIN` (and the legacy
  * `RUSTSALE_ENGINE_BIN`) are honoured by the daemon and the e2e harness, which hand the app an absolute `command`.
