@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335).
+# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #394).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -7,7 +7,7 @@
 #   - Runs inside an isolated `dbus-run-session` bus (real OS keyring is unreachable).
 #   - Uses `xvfb-run -a` (preferred, mandatory in CI via --require-xvfb) or falls back to an
 #     isolated off-screen `gtk4-broadwayd` session when xvfb-run is absent on a dev machine.
-#   - Cleans up child processes, FUSE mounts (gvfs/doc), and the temp HOME on EXIT.
+#   - Cleans up the entire child process tree, FUSE mounts (gvfs/doc), and temp HOME on EXIT.
 #
 # Checks:
 #   (a) D-Bus System Tray & Notifications watcher:
@@ -16,9 +16,11 @@
 #       bus, launches RustSale, verifies `RegisterStatusNotifierItem`, reads
 #       `org.kde.StatusNotifierItem` properties and `com.canonical.dbusmenu.GetLayout` items
 #       ("Mở RustSale", "Không làm phiền (DND)", "Thoát RustSale").
-#   (b) Child environment `/proc/<engine_pid>/environ`:
-#       Verifies the `rustsale-engine` child spawned by RustSale inherits `DISPLAY=` and
-#       `DBUS_SESSION_BUS_ADDRESS=`.
+#   (b) Core child environment `/proc/<child_pid>/environ` & lazy-engine guard (#392, #394):
+#       Verifies a core cold-boot child spawned by RustSale (`rustsale-rul-worker` preferred;
+#       fallback `rustsale-zalo-worker` / `rustsale-engine`) inherits `DISPLAY=` and
+#       `DBUS_SESSION_BUS_ADDRESS=`, and verifies `rustsale-engine` is NOT eagerly spawned on
+#       a clean isolated HOME with 0 WhatsApp accounts.
 #   (c) `cloak-runtime` headless & no-display guard:
 #       Verifies `runtime_status` under `env -i`, verifies `launch(headless:false)` without
 #       DISPLAY/WAYLAND_DISPLAY returns PR #339's typed `browser_startup` Vietnamese error, and
@@ -30,9 +32,9 @@
 #     --app-bin <path>         Path to RustSale runner (default: /opt/rustsale-v4/RustSale)
 #     --cloak-bin <path>       Path to cloak-runtime (default: <dir of app-bin>/cloak-runtime)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
-#     --startup-wait <sec>     Seconds to wait for engine + tray registration (default: 12)
+#     --startup-wait <sec>     Seconds to wait for core child + tray registration (default: 12)
 #     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels are verified
-#     --expect-child-env       Fail unless rustsale-engine inherits DISPLAY + DBUS_SESSION_BUS_ADDRESS
+#     --expect-child-env       Fail unless the core child inherits DISPLAY + DBUS_SESSION_BUS_ADDRESS
 #     --expect-headed-guard    Fail unless cloak-runtime headless:false without DISPLAY returns
 #                              typed browser_startup Vietnamese error (PR #339)
 #     --strict-0-1-0-3         Enable --expect-tray --expect-child-env --expect-headed-guard
@@ -50,7 +52,7 @@ EXPECT_HEADED_GUARD=0
 REQUIRE_XVFB=0
 
 usage() {
-  sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -476,6 +478,348 @@ if __name__ == "__main__":
 PYEOF
 chmod 0755 "$FAKE_HOME/dbus_watcher.py"
 
+# Write pure-/proc descendant probe & process-tree cleanup helper (no procps dependency in minimal containers).
+cat > "$FAKE_HOME/proc_probe.py" <<'PYEOF'
+#!/usr/bin/env python3
+import json
+import os
+import signal
+import sys
+import time
+
+CORE_CHILD_PRIORITY = (
+    "rustsale-rul-worker",
+    "rustsale-zalo-worker",
+    "rustsale-engine",
+)
+INTERPRETERS = ("sh", "bash", "dash", "zsh", "env", "python", "python3", "node", "bun")
+
+
+def read_proc_info(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as f:
+            stat = f.read()
+        rparen = stat.rfind(")")
+        if rparen < 0:
+            return None
+        fields = stat[rparen + 2:].split()
+        if len(fields) < 20:
+            return None
+        state = fields[0]
+        ppid = int(fields[1])
+        starttime = fields[19]
+    except (OSError, ValueError):
+        return None
+
+    argv = []
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+        if raw:
+            argv = [tok.decode("utf-8", errors="replace") for tok in raw.split(b"\x00") if tok]
+    except OSError:
+        pass
+
+    exe = ""
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        pass
+
+    return {
+        "pid": pid,
+        "ppid": ppid,
+        "state": state,
+        "starttime": starttime,
+        "argv": argv,
+        "exe": exe,
+    }
+
+
+def extract_bin_names(argv, exe):
+    names = []
+    if exe:
+        clean = exe[:-10] if exe.endswith(" (deleted)") else exe
+        b = os.path.basename(clean)
+        if b and b not in names:
+            names.append(b)
+    if argv:
+        b0 = os.path.basename(argv[0])
+        if b0 and b0 not in names:
+            names.append(b0)
+        if b0 in INTERPRETERS:
+            for tok in argv[1:]:
+                if not tok or tok.startswith("-"):
+                    continue
+                if "=" in tok and os.path.sep not in tok.split("=", 1)[0]:
+                    continue
+                bs = os.path.basename(tok)
+                if bs and bs not in names:
+                    names.append(bs)
+                break
+    return names
+
+
+def snapshot_proc_table():
+    children = {}
+    infos = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        info = read_proc_info(pid)
+        if info is None:
+            continue
+        infos[pid] = info
+        children.setdefault(info["ppid"], []).append(pid)
+    return infos, children
+
+
+def bfs_descendants(roots, children):
+    ordered = []
+    seen = set()
+    queue = []
+    for r in roots:
+        queue.extend(children.get(r, []))
+    while queue:
+        p = queue.pop(0)
+        if p in seen:
+            continue
+        seen.add(p)
+        ordered.append(p)
+        queue.extend(children.get(p, []))
+    return ordered
+
+
+def load_tracked(path):
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_tracked(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def is_live_process(pid, expected_starttime=None):
+    info = read_proc_info(pid)
+    if info is None:
+        return False
+    if info["state"] in ("Z", "X", "x"):
+        return False
+    if expected_starttime is not None and info["starttime"] != expected_starttime:
+        return False
+    return True
+
+
+def has_fake_home(pid, fake_home):
+    needle = f"HOME={fake_home}".encode("utf-8")
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            raw = f.read()
+        return needle in raw.split(b"\x00")
+    except OSError:
+        return False
+
+
+def ancestor_pids(pid, infos):
+    anc = {pid}
+    cur = pid
+    for _ in range(64):
+        info = infos.get(cur)
+        if info is None or info["ppid"] <= 1 or info["ppid"] in anc:
+            break
+        cur = info["ppid"]
+        anc.add(cur)
+    return anc
+
+
+def record_descendants(root_pids, tracked, infos, children):
+    desc = bfs_descendants(root_pids, children)
+    for pid in desc:
+        info = infos.get(pid)
+        if info is None:
+            continue
+        bins = extract_bin_names(info["argv"], info["exe"])
+        key = str(pid)
+        tracked[key] = {
+            "pid": pid,
+            "starttime": info["starttime"],
+            "bins": bins,
+        }
+    return desc
+
+
+def cmd_scan(app_pid, track_file):
+    infos, children = snapshot_proc_table()
+    tracked = load_tracked(track_file)
+    desc = record_descendants([app_pid], tracked, infos, children)
+    save_tracked(track_file, tracked)
+
+    # Match descendants by priority for core cold-boot child and independently check for rustsale-engine.
+    matched_by_name = {}
+    engine_pid = None
+    observed_bins = set()
+
+    for pid in desc:
+        info = infos.get(pid)
+        if info is None or info["state"] in ("Z", "X", "x"):
+            continue
+        bins = extract_bin_names(info["argv"], info["exe"])
+        for b in bins:
+            if b.startswith("rustsale-") or b == "cloak-runtime":
+                observed_bins.add(b)
+            if b in CORE_CHILD_PRIORITY and b not in matched_by_name:
+                matched_by_name[b] = pid
+            if b == "rustsale-engine" and engine_pid is None:
+                engine_pid = pid
+
+    child_pid = None
+    child_bin = None
+    for candidate in CORE_CHILD_PRIORITY:
+        if candidate in matched_by_name:
+            child_pid = matched_by_name[candidate]
+            child_bin = candidate
+            break
+
+    # Include any historically tracked rustsale-* binaries in observed_bins for diagnostics.
+    for entry in tracked.values():
+        for b in entry.get("bins") or []:
+            if b.startswith("rustsale-") or b == "cloak-runtime":
+                observed_bins.add(b)
+
+    print(
+        json.dumps(
+            {
+                "child_pid": child_pid,
+                "child_bin": child_bin,
+                "engine_pid": engine_pid,
+                "descendant_bins": sorted(observed_bins),
+            }
+        )
+    )
+
+
+def collect_cleanup_targets(app_pid, tracked, fake_home, protected_pids):
+    infos, children = snapshot_proc_table()
+    # Expand from app_pid plus any already-tracked live PIDs so grandchildren spawned mid-shutdown are caught.
+    roots = [app_pid]
+    for entry in list(tracked.values()):
+        p = entry.get("pid")
+        st = entry.get("starttime")
+        if p and p in infos and infos[p]["starttime"] == st:
+            roots.append(p)
+    record_descendants(roots, tracked, infos, children)
+
+    targets = {}
+    for entry in tracked.values():
+        p = entry.get("pid")
+        st = entry.get("starttime")
+        if not p or p in protected_pids or p == app_pid:
+            continue
+        info = infos.get(p)
+        if info is not None and info["starttime"] == st and info["state"] not in ("Z", "X", "x"):
+            targets[p] = st
+
+    # Belt-and-suspenders sweep: catch any reparented rustsale-* or cloak-runtime worker still carrying HOME=FAKE_HOME.
+    if fake_home:
+        for p, info in infos.items():
+            if p in protected_pids or p == app_pid or p in targets:
+                continue
+            if info["state"] in ("Z", "X", "x"):
+                continue
+            bins = extract_bin_names(info["argv"], info["exe"])
+            if not any(b.startswith("rustsale-") or b == "cloak-runtime" for b in bins):
+                continue
+            if has_fake_home(p, fake_home):
+                targets[p] = info["starttime"]
+
+    return targets
+
+
+def signal_targets(targets, sig):
+    for pid, st in list(targets.items()):
+        if not is_live_process(pid, st):
+            continue
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def cmd_cleanup(app_pid, track_file, fake_home, watcher_pid):
+    infos, children = snapshot_proc_table()
+    protected = ancestor_pids(os.getpid(), infos)
+    if watcher_pid > 0:
+        protected.add(watcher_pid)
+
+    tracked = load_tracked(track_file)
+    # Snapshot descendants while APP_PID is still alive (before reparenting to PID 1 can happen).
+    record_descendants([app_pid], tracked, infos, children)
+
+    app_info = infos.get(app_pid)
+    app_st = app_info["starttime"] if app_info is not None else None
+
+    if app_st is not None and is_live_process(app_pid, app_st):
+        try:
+            os.kill(app_pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(20):
+            if not is_live_process(app_pid, app_st):
+                break
+            time.sleep(0.1)
+        if is_live_process(app_pid, app_st):
+            # Capture any late descendants before SIGKILL.
+            infos2, children2 = snapshot_proc_table()
+            record_descendants([app_pid], tracked, infos2, children2)
+            try:
+                os.kill(app_pid, signal.SIGKILL)
+            except OSError:
+                pass
+            for _ in range(10):
+                if not is_live_process(app_pid, app_st):
+                    break
+                time.sleep(0.05)
+
+    # Terminate any surviving descendants (rustsale-rul-worker, rustsale-zalo-worker, etc.).
+    targets = collect_cleanup_targets(app_pid, tracked, fake_home, protected)
+    if targets:
+        signal_targets(targets, signal.SIGTERM)
+        for _ in range(10):
+            if not any(is_live_process(p, st) for p, st in targets.items()):
+                break
+            time.sleep(0.1)
+        # Re-scan once more before SIGKILL in case a dying child spawned a helper.
+        targets.update(collect_cleanup_targets(app_pid, tracked, fake_home, protected))
+        signal_targets(targets, signal.SIGKILL)
+
+    save_tracked(track_file, tracked)
+
+
+def main():
+    action = sys.argv[1]
+    if action == "scan":
+        cmd_scan(int(sys.argv[2]), sys.argv[3])
+    elif action == "cleanup":
+        cmd_cleanup(int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5]))
+    else:
+        raise SystemExit(f"unknown action: {action}")
+
+
+if __name__ == "__main__":
+    main()
+PYEOF
+chmod 0755 "$FAKE_HOME/proc_probe.py"
+
 # Write inner runner executed inside (xvfb-run|broadwayd) + dbus-run-session.
 cat > "$FAKE_HOME/run_shell_probe.sh" <<'SHEOF'
 #!/usr/bin/env bash
@@ -487,10 +831,31 @@ STARTUP_WAIT="$3"
 
 READY_FILE="$FAKE_HOME/watcher.ready"
 STATE_FILE="$FAKE_HOME/dbus_state.json"
-ENV_FILE="$FAKE_HOME/engine_environ.txt"
+ENV_FILE="$FAKE_HOME/child_environ.txt"
 META_FILE="$FAKE_HOME/shell_meta.json"
+TRACK_FILE="$FAKE_HOME/tracked_descendants.json"
 APP_LOG="$FAKE_HOME/app.log"
 WATCHER_LOG="$FAKE_HOME/watcher.log"
+
+APP_PID=""
+WATCHER_PID=""
+CLEANED_UP=0
+
+cleanup_probe() {
+  if [[ "$CLEANED_UP" == "1" ]]; then
+    return
+  fi
+  CLEANED_UP=1
+  if [[ -n "$APP_PID" ]]; then
+    python3 "$FAKE_HOME/proc_probe.py" cleanup "$APP_PID" "$TRACK_FILE" "$FAKE_HOME" "${WATCHER_PID:-0}" >/dev/null 2>&1 || true
+    wait "$APP_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$WATCHER_PID" ]]; then
+    kill -TERM "$WATCHER_PID" 2>/dev/null || true
+    wait "$WATCHER_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup_probe EXIT
 
 python3 "$FAKE_HOME/dbus_watcher.py" "$READY_FILE" "$STATE_FILE" >"$WATCHER_LOG" 2>&1 &
 WATCHER_PID=$!
@@ -502,67 +867,78 @@ done
 if [[ ! -f "$READY_FILE" ]]; then
   echo "ERROR: D-Bus watcher failed to initialize" >&2
   cat "$WATCHER_LOG" >&2 || true
-  kill "$WATCHER_PID" 2>/dev/null || true
   exit 1
 fi
 
 "$APP_BIN" >"$APP_LOG" 2>&1 &
 APP_PID=$!
 
-# Find descendant rustsale-engine PID of APP_PID via pure /proc scan (no procps dependency in minimal containers).
-find_engine_pid() {
-  python3 - "$1" <<'PYFIND'
-import os, sys
-root = int(sys.argv[1])
-children = {}
-cmd_map = {}
-for entry in os.listdir("/proc"):
-    if not entry.isdigit():
-        continue
-    pid = int(entry)
-    try:
-        stat = open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace").read()
-        rparen = stat.rfind(")")
-        if rparen < 0:
-            continue
-        fields = stat[rparen + 2:].split()
-        ppid = int(fields[1])
-        cmdline = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", errors="replace")
-    except OSError:
-        continue
-    children.setdefault(ppid, []).append(pid)
-    cmd_map[pid] = cmdline
-stack = list(children.get(root, []))
-seen = set()
-while stack:
-    p = stack.pop(0)
-    if p in seen:
-        continue
-    seen.add(p)
-    if "rustsale-engine" in cmd_map.get(p, ""):
-        print(p)
-        sys.exit(0)
-    stack.extend(children.get(p, []))
-PYFIND
-}
-
+CHILD_PID=""
+CHILD_BIN=""
 ENG_PID=""
+DESC_BINS_JSON="[]"
 CAPTURED_ENV=0
+SNI_READY=0
+SETTLE_TICKS=0
+# Allow a short settle window (4 * 0.5s = 2.0s) after core child env + SNI tray menu are ready
+# so any delayed cold-boot spawn (e.g. an accidental eager rustsale-engine regression) is caught.
+SETTLE_TARGET=4
 APP_ALIVE_AT_END="no"
 STEPS=$(( STARTUP_WAIT * 2 ))
 
-for _ in $(seq 1 "$STEPS"); do
-  if [[ -z "$ENG_PID" ]]; then
-    ENG_PID="$(find_engine_pid "$APP_PID" || true)"
+run_scan() {
+  local scan_json
+  scan_json="$(python3 "$FAKE_HOME/proc_probe.py" scan "$APP_PID" "$TRACK_FILE" 2>/dev/null || true)"
+  [[ -n "$scan_json" ]] || return 0
+  local parsed
+  parsed="$(python3 - "$scan_json" <<'PYPARSE'
+import json, sys
+d = json.loads(sys.argv[1])
+print(d.get("child_pid") or "")
+print(d.get("child_bin") or "")
+print(d.get("engine_pid") or "")
+print(json.dumps(d.get("descendant_bins") or []))
+PYPARSE
+  )"
+  [[ -n "$parsed" ]] || return 0
+  local s_child_pid="" s_child_bin="" s_eng_pid="" s_desc_bins=""
+  {
+    IFS= read -r s_child_pid || true
+    IFS= read -r s_child_bin || true
+    IFS= read -r s_eng_pid || true
+    IFS= read -r s_desc_bins || true
+  } <<< "$parsed"
+
+  if [[ -n "$s_desc_bins" ]]; then
+    DESC_BINS_JSON="$s_desc_bins"
   fi
-  if [[ -n "$ENG_PID" && "$CAPTURED_ENV" == "0" && -r "/proc/$ENG_PID/environ" ]]; then
-    tr '\0' '\n' < "/proc/$ENG_PID/environ" | sort > "$ENV_FILE" || true
-    if [[ -s "$ENV_FILE" ]]; then
-      CAPTURED_ENV=1
+  if [[ -z "$ENG_PID" && -n "$s_eng_pid" ]]; then
+    ENG_PID="$s_eng_pid"
+  fi
+  if [[ -n "$s_child_pid" ]]; then
+    if [[ -z "$CHILD_PID" ]] \
+      || [[ "$CHILD_BIN" != "rustsale-rul-worker" && "$s_child_bin" == "rustsale-rul-worker" ]] \
+      || [[ "$CAPTURED_ENV" == "0" && ! -r "/proc/$CHILD_PID/environ" ]]; then
+      CHILD_PID="$s_child_pid"
+      CHILD_BIN="$s_child_bin"
+      CAPTURED_ENV=0
+      SETTLE_TICKS=0
     fi
   fi
-  # Early exit once BOTH engine environ AND at least one SNI menu inspection succeeded.
-  if [[ "$CAPTURED_ENV" == "1" && -f "$STATE_FILE" ]]; then
+}
+
+for _ in $(seq 1 "$STEPS"); do
+  run_scan
+  if [[ -n "$CHILD_PID" && "$CAPTURED_ENV" == "0" && -r "/proc/$CHILD_PID/environ" ]]; then
+    tr '\0' '\n' < "/proc/$CHILD_PID/environ" | sort > "$ENV_FILE.tmp" 2>/dev/null || true
+    if [[ -s "$ENV_FILE.tmp" ]]; then
+      mv -f "$ENV_FILE.tmp" "$ENV_FILE"
+      CAPTURED_ENV=1
+    else
+      rm -f "$ENV_FILE.tmp"
+    fi
+  fi
+  if [[ "$SNI_READY" == "0" && -f "$STATE_FILE" ]]; then
     if python3 - "$STATE_FILE" <<'PYCHK'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -570,6 +946,15 @@ items = d.get("inspected_items") or []
 sys.exit(0 if any(it.get("menu_labels") for it in items) else 1)
 PYCHK
     then
+      SNI_READY=1
+    fi
+  fi
+  # Early exit once preferred rustsale-rul-worker environ + SNI menu inspection succeed and the settle window passes.
+  # If only a fallback child (e.g. rustsale-zalo-worker) has been seen so far, keep polling until STARTUP_WAIT
+  # so rustsale-rul-worker still gets priority if it starts slightly later.
+  if [[ "$CHILD_BIN" == "rustsale-rul-worker" && "$CAPTURED_ENV" == "1" && "$SNI_READY" == "1" ]]; then
+    SETTLE_TICKS=$(( SETTLE_TICKS + 1 ))
+    if [[ "$SETTLE_TICKS" -ge "$SETTLE_TARGET" ]]; then
       break
     fi
   fi
@@ -583,32 +968,32 @@ if kill -0 "$APP_PID" 2>/dev/null; then
   APP_ALIVE_AT_END="yes"
 fi
 
-# Clean shutdown of app + engine children + watcher.
-kill -TERM "$APP_PID" 2>/dev/null || true
-for _ in $(seq 1 20); do
-  kill -0 "$APP_PID" 2>/dev/null || break
-  sleep 0.1
-done
-kill -KILL "$APP_PID" 2>/dev/null || true
-wait "$APP_PID" 2>/dev/null || true
+# Final descendant scan right before shutdown to capture any late-spawning processes.
+run_scan
 
-if [[ -n "$ENG_PID" ]] && kill -0 "$ENG_PID" 2>/dev/null; then
-  kill -TERM "$ENG_PID" 2>/dev/null || true
-  sleep 0.2
-  kill -KILL "$ENG_PID" 2>/dev/null || true
-fi
+# Clean shutdown of APP_PID, its entire descendant tree, and the D-Bus watcher.
+cleanup_probe
 
-kill -TERM "$WATCHER_PID" 2>/dev/null || true
-wait "$WATCHER_PID" 2>/dev/null || true
-
-python3 - "$META_FILE" "$APP_PID" "$APP_ALIVE_AT_END" "${ENG_PID:-}" "${DISPLAY:-}" "${DBUS_SESSION_BUS_ADDRESS:-}" <<'PYMETA'
+python3 - \
+  "$META_FILE" \
+  "$APP_PID" \
+  "$APP_ALIVE_AT_END" \
+  "${CHILD_PID:-}" \
+  "${CHILD_BIN:-}" \
+  "${ENG_PID:-}" \
+  "$DESC_BINS_JSON" \
+  "${DISPLAY:-}" \
+  "${DBUS_SESSION_BUS_ADDRESS:-}" <<'PYMETA'
 import json, sys
 out = {
     "app_pid": int(sys.argv[2]),
     "app_alive_at_end": sys.argv[3] == "yes",
-    "engine_pid": int(sys.argv[4]) if sys.argv[4] else None,
-    "parent_display": sys.argv[5],
-    "parent_dbus": sys.argv[6],
+    "child_pid": int(sys.argv[4]) if sys.argv[4] else None,
+    "child_bin": sys.argv[5] or None,
+    "engine_pid": int(sys.argv[6]) if sys.argv[6] else None,
+    "descendant_bins": json.loads(sys.argv[7]) if sys.argv[7] else [],
+    "parent_display": sys.argv[8],
+    "parent_dbus": sys.argv[9],
 }
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=2)
@@ -733,7 +1118,7 @@ fi
 python3 - \
   "$FAKE_HOME/shell_meta.json" \
   "$FAKE_HOME/dbus_state.json" \
-  "$FAKE_HOME/engine_environ.txt" \
+  "$FAKE_HOME/child_environ.txt" \
   "$EXPECT_TRAY" \
   "$EXPECT_CHILD_ENV" \
   "$EXPECT_HEADED_GUARD" \
@@ -783,19 +1168,45 @@ def report(check_id, status, detail, hard_fail=False):
     if hard_fail:
         failures.append(f"{check_id}: {detail}")
 
-# 1. App launch & engine spawn
-app_ok = bool(meta.get("app_alive_at_end")) and meta.get("engine_pid") is not None
+# 1. App launch & core cold-boot child spawn (rustsale-rul-worker preferred; fallback rustsale-zalo-worker / rustsale-engine)
+child_pid = meta.get("child_pid")
+child_bin = meta.get("child_bin")
+engine_pid = meta.get("engine_pid")
+desc_bins = meta.get("descendant_bins") or []
+app_ok = bool(meta.get("app_alive_at_end")) and child_pid is not None
 if app_ok:
     report(
-        "shell.launch_and_engine",
+        "shell.launch_and_core_child",
         "PASS",
-        f"RustSale pid={meta['app_pid']} stayed alive and spawned rustsale-engine pid={meta['engine_pid']}",
+        f"RustSale pid={meta['app_pid']} stayed alive and spawned {child_bin} pid={child_pid} (descendants={desc_bins})",
     )
 else:
     report(
-        "shell.launch_and_engine",
+        "shell.launch_and_core_child",
         "FAIL",
-        f"app_alive_at_end={meta.get('app_alive_at_end')} engine_pid={meta.get('engine_pid')}",
+        f"app_alive_at_end={meta.get('app_alive_at_end')} child_bin={child_bin} child_pid={child_pid} descendants={desc_bins}",
+        hard_fail=True,
+    )
+
+# 1b. Lazy-engine cold-boot regression guard (#392): isolated clean HOME has 0 WhatsApp accounts,
+# so rustsale-engine must NOT be eagerly spawned at startup.
+if not app_ok:
+    report(
+        "shell.lazy_engine_cold_boot",
+        "SKIP",
+        "skipped because app/core child did not reach steady state",
+    )
+elif engine_pid is None:
+    report(
+        "shell.lazy_engine_cold_boot",
+        "PASS",
+        "rustsale-engine was not eagerly spawned on clean isolated HOME (0 WhatsApp accounts; #392 verified)",
+    )
+else:
+    report(
+        "shell.lazy_engine_cold_boot",
+        "FAIL",
+        f"rustsale-engine was eagerly spawned at pid={engine_pid} on clean isolated HOME (regression of #392)",
         hard_fail=True,
     )
 
@@ -835,30 +1246,31 @@ else:
         hard_fail=expect_tray,
     )
 
-# 4. Child /proc/<engine_pid>/environ check
+# 4. Child /proc/<child_pid>/environ check
 parent_display = meta.get("parent_display", "")
 parent_dbus = meta.get("parent_dbus", "")
 got_display = env_map.get("DISPLAY")
 got_dbus = env_map.get("DBUS_SESSION_BUS_ADDRESS")
 env_keys = sorted(env_map.keys())
 child_env_ok = (
-    bool(got_display)
+    child_pid is not None
+    and bool(got_display)
     and got_display == parent_display
     and bool(got_dbus)
     and got_dbus == parent_dbus
 )
 if child_env_ok:
     report(
-        "proc.engine_environ",
+        "proc.child_environ",
         "PASS",
-        f"DISPLAY={got_display!r} DBUS_SESSION_BUS_ADDRESS={got_dbus!r} keys={env_keys}",
+        f"child={child_bin}({child_pid}) DISPLAY={got_display!r} DBUS_SESSION_BUS_ADDRESS={got_dbus!r} keys={env_keys}",
     )
 else:
     status = "FAIL" if expect_env else "OBSERVED-FAIL"
     report(
-        "proc.engine_environ",
+        "proc.child_environ",
         status,
-        f"DISPLAY={got_display!r} (expected {parent_display!r}), DBUS_SESSION_BUS_ADDRESS={got_dbus!r} (expected {parent_dbus!r}), actual_keys={env_keys}",
+        f"child={child_bin}({child_pid}) DISPLAY={got_display!r} (expected {parent_display!r}), DBUS_SESSION_BUS_ADDRESS={got_dbus!r} (expected {parent_dbus!r}), actual_keys={env_keys}",
         hard_fail=expect_env,
     )
 
