@@ -1,8 +1,8 @@
 /**
- * RS-V4 #230: TSX adapter and reactive store for `license.*` ops on `rustsale-engine`.
+ * RS-V4 #230: TSX adapter and reactive store for `license.*` ops on `rustsale-wa-worker`.
  *
- * Mirrors the exact NDJSON contract implemented in `crates/rustsale-engine/src/license/`
- * (`docs/v4/license-move-to-engine.md`, Q1–Q4 locked 13/12/2026):
+ * Mirrors the NDJSON contract of the `license.*` ops written down in
+ * `docs/v4/license-move-to-engine.md` (Q1–Q4 locked 13/12/2026):
  * - All 10 `license.*` ops (read-only Fast `license.status`, Slow effect `license.refresh`,
  *   `license.plans`, `license.paymentStatus`, `license.signIn`, `license.register`,
  *   `license.signOut`, `license.revokeDevice`, `license.createPayment`,
@@ -203,7 +203,7 @@ export interface LicensePaymentUpdatedEvent {
   transfer_memo: string;
 }
 
-/** Offline fallback plans (exact parity with `app/stores/license.ts` and `rustsale-engine`). */
+/** Offline fallback plans (exact parity with `app/stores/license.ts`). */
 export const DEFAULT_LICENSE_PLANS: readonly SubscriptionPlan[] = [
   {
     id: "pro",
@@ -229,7 +229,7 @@ export const DEFAULT_LICENSE_PLANS: readonly SubscriptionPlan[] = [
   },
 ];
 
-/** Stable numeric and string error codes emitted by `rustsale-engine` (`license/types.rs` + `proto.rs`). */
+/** Stable numeric and string error codes of the `license.*` ops (`docs/v4/license-move-to-engine.md`). */
 export const LICENSE_ERROR_CODES = {
   UNCONFIGURED: -230,
   UNAUTHENTICATED: -231,
@@ -586,7 +586,7 @@ export interface LicenseEngineClient {
 export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClient {
   return {
     async status(): Promise<LicenseSnapshot> {
-      // `license.status` is Fast read-only in `rustsale-engine`; never pass `refresh: true`.
+      // `license.status` is Fast read-only in `rustsale-wa-worker`; never pass `refresh: true`.
       const raw = await call("license.status", {});
       return sanitizeSnapshot(raw);
     },
@@ -665,7 +665,7 @@ export function createLicenseEngineClient(call: EngineCaller): LicenseEngineClie
 }
 
 export interface LicenseEngineStoreOptions {
-  /** Calls a single NDJSON op on `rustsale-engine`. */
+  /** Calls a single NDJSON op on `rustsale-wa-worker`. */
   call: EngineCaller;
   /** Optional event subscription wiring `license-changed` and `license-payment-updated`. */
   subscribe?: EngineEventSubscribe;
@@ -713,7 +713,7 @@ export interface LicenseEngineStore {
   openModal(): void;
   /** Closes the modal unless `preventClose` is active; stops polling without canceling the order. */
   closeModal(): void;
-  /** Authenticates via `license.signIn` (tokens stay inside `rustsale-engine`). */
+  /** Authenticates via `license.signIn` (tokens stay inside `rustsale-wa-worker`). */
   signIn(email: string, password: string): Promise<void>;
   /** Registers an account via `license.register`; leaves current session untouched. */
   register(email: string, password: string): Promise<boolean>;
@@ -732,7 +732,7 @@ export interface LicenseEngineStore {
 }
 
 /**
- * Creates a reactive license store backed entirely by `rustsale-engine` ops and events.
+ * Creates a reactive license store backed entirely by `rustsale-wa-worker` ops and events.
  * Contains no outbound HTTP calls, no polling timers, and never persists tokens in TSX `Storage`.
  */
 export function createLicenseEngineStore(options: LicenseEngineStoreOptions): LicenseEngineStore {

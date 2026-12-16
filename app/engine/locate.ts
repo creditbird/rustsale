@@ -1,19 +1,23 @@
 /**
- * RS-V4 #182 (P2-8): where the app finds the engine sidecar. Same rule as the Rul worker (`app/worker/locate.ts`,
- * #241): the engine ships in the package and is started by its absolute path, never looked up in PATH.
+ * RS-V4 #182 (P2-8) / RS #385 M4b: where the app finds the WhatsApp worker sidecar (`rustsale-wa-worker`, pure Rul; it
+ * replaces the old Rust `rustsale-engine` and answers the same NDJSON ping/op wire). Same rule as the Rul worker
+ * (`app/worker/locate.ts`, #241): the worker ships in the package and is started by its absolute path, never looked up
+ * in PATH. TSX never reads `process.env` (`check-env-reads.ts`), so `RUSTSALE_WA_WORKER_BIN` (and the legacy
+ * `RUSTSALE_ENGINE_BIN`) are honoured by the daemon and the e2e harness, which hand the app an absolute `command`.
  */
 import { isAbsolutePath } from "../worker/locate";
 
-/** The file name of the engine, as `nsh package` and the .deb install it. */
-export const ENGINE_FILE = "rustsale-engine";
+/** The file name of the WhatsApp worker, as `nsh package` and the .deb install it. */
+export const ENGINE_FILE = "rustsale-wa-worker";
 
 /**
- * Where the Linux package installs the engine: next to the runner in the install folder (packaging/linux/common.sh).
- * `capabilities.process.execute` in app/nsh.json lists exactly this path (NSH matches the command string exactly).
+ * Where the Linux package installs the WhatsApp worker: next to the runner in the install folder
+ * (packaging/linux/common.sh). `capabilities.process.execute` in app/nsh.json lists exactly this path (NSH matches the
+ * command string exactly).
  */
-export const ENGINE_PROGRAM = "/opt/rustsale-v4/rustsale-engine";
+export const ENGINE_PROGRAM = "/opt/rustsale-v4/rustsale-wa-worker";
 
-/** Why the engine cannot start. `retry: false` means starting again cannot help (a missing or unusable file). */
+/** Why the worker cannot start. `retry: false` means starting again cannot help (a missing or unusable file). */
 export class EngineError extends Error {
   constructor(
     readonly code: "SPAWN_FAILED" | "ENGINE_DEAD" | "ENGINE_STOPPED" | "ENGINE_NOT_RUNNING",
@@ -25,11 +29,11 @@ export class EngineError extends Error {
   }
 }
 
-/** The caller's own absolute command (tests, development builds), or the engine of the installed package. */
+/** The caller's own absolute command (tests, development builds), or the worker of the installed package. */
 export function resolveEngineCommand(command: string | undefined, platform: string): string {
   if (command !== undefined) {
     if (!isAbsolutePath(command)) {
-      throw new EngineError("SPAWN_FAILED", `the engine command "${command}" is not an absolute path; the app does not look engines up in PATH`, false);
+      throw new EngineError("SPAWN_FAILED", `the worker command "${command}" is not an absolute path; the app does not look engines up in PATH`, false);
     }
     return command;
   }
@@ -44,7 +48,7 @@ export function engineSpawnMessage(command: string, err: unknown): { message: st
   const code = (err as { code?: unknown } | null)?.code;
   const text = String(err);
   if (code === "ENOENT" || text.includes("ENOENT")) {
-    return { message: `${ENGINE_FILE} is missing: nothing at ${command} (reinstall the package, or pass the path of a built engine)`, retry: false };
+    return { message: `${ENGINE_FILE} is missing: nothing at ${command} (reinstall the package, or pass the path of a built worker)`, retry: false };
   }
   if (code === "EACCES" || text.includes("EACCES") || code === "ERR_ACCESS_DENIED") {
     return { message: `${command} cannot be run (${text})`, retry: false };

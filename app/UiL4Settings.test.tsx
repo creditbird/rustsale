@@ -181,7 +181,7 @@ test("the core bridge draws a WhatsApp QR code as a PNG image", async () => {
 
 // The core serialises the three WhatsApp login events in camelCase (`WhatsAppQrCodePayload`, `WhatsAppLoginSuccessPayload`,
 // `WhatsAppLoginErrorPayload` in `crates/rustsale-core/src/conversation/whatsapp/login.rs`, `#[serde(rename_all = "camelCase")]`);
-// `rustsale-engine` forwards them unchanged. These tests feed the exact wire shape (#332).
+// `rustsale-wa-worker` forwards them unchanged. These tests feed the exact wire shape (#332).
 const WA_QR = "2@qr-wire-content";
 const WA_STATUS = "Mở WhatsApp → Thiết bị liên kết";
 
@@ -251,4 +251,102 @@ test("a camelCase whatsapp-login-error event shows the error in the dialog", asy
   await app.press("id:emit-wa-error");
   await app.waitFor("id:settings-wa-qr-error");
   await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại."));
+});
+
+test("RS #385 B1: disconnected enabled WhatsApp account shows re-auth QR warning card with 1-tap rescan & disconnect", async () => {
+  await startTestCore(dir);
+  let qrStarted = 0;
+  const disconnected: number[] = [];
+  let directRows = [
+    { id: 101, channel: "whatsapp", displayName: "Sales WA 0901", connectionStatus: "disconnected" },
+    { id: 102, channel: "zalo", displayName: "Zalo Ignored", connectionStatus: "disconnected" },
+  ];
+  const app = await openTestApp({
+    overrides: {
+      "ConversationNetwork.whatsappAccounts": () => [],
+      "Conversations.directChatAccounts": () => directRows,
+      "ConversationNetwork.startWhatsappQr": () => { qrStarted += 1; return null; },
+      "ConversationNetwork.cancelWhatsappQr": () => null,
+      "ConversationNetwork.disconnectWhatsappAccount": (id: unknown) => {
+        const n = Number(id);
+        disconnected.push(n);
+        directRows = directRows.filter((r) => r.id !== n);
+        return null;
+      },
+    },
+  });
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-whatsapp");
+  await app.press("id:settings-tab-whatsapp");
+
+  await app.waitFor("id:settings-wa-reauth-101");
+  expect(app.shows("id:settings-wa-reauth-102")).toBe(false);
+  expect(has(app, "Cần quét lại QR")).toBe(true);
+  expect(has(app, "toàn bộ tin nhắn & khách hàng được giữ nguyên")).toBe(true);
+  expect(has(app, "Chưa có tài khoản WhatsApp")).toBe(false);
+
+  // 1-tap "Quét lại mã QR" triggers startWhatsappQr and opens QR modal
+  await app.press("id:settings-wa-reauth-qr-101");
+  await app.waitFor("id:settings-wa-qr");
+  await eventually(async () => qrStarted === 1);
+  await app.press("id:settings-wa-qr >> Đóng");
+  await app.waitUntil(() => !app.shows("id:settings-wa-qr"));
+
+  // "Ngắt" opens confirm modal and calls disconnectWhatsappAccount(101)
+  await app.press("id:settings-wa-reauth-del-101");
+  await app.waitFor("id:settings-wa-confirm-del");
+  await app.press("id:settings-wa-confirm-del");
+  await eventually(async () => disconnected.includes(101));
+  await app.waitUntil(() => !app.shows("id:settings-wa-reauth-101"));
+  await app.waitUntil(() => has(app, "Chưa có tài khoản WhatsApp"));
+});
+
+test("RS #385 B5: whatsapp-login-error shows the worker's short reason, keeps the dialog open and retry re-arms a new attempt", async () => {
+  const app = await openWhatsappDialog();
+  await app.press("id:emit-wa-qr");
+  await app.waitUntil(() => has(app, WA_STATUS));
+  await app.press("id:emit-wa-error");
+  await app.waitFor("id:settings-wa-qr-error");
+  await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại. (pairing failed)"));
+  // The QR dialog stays open (the person can close or retry), and the status line is cleared.
+  expect(app.shows("id:settings-wa-qr")).toBe(true);
+  expect(has(app, WA_STATUS)).toBe(false);
+});
+
+test("RS #385 B1: conversation-invalidated reason=account_status reloads the re-auth cards; other reasons do not", async () => {
+  await Demo.prepare(dir);
+  await startTestCore(dir);
+  let directCalls = 0;
+  let directRows = [{ id: 201, channel: "whatsapp", displayName: "WA cũ", connectionStatus: "disconnected" }];
+  const app = await openTestApp({
+    entry: "./harness/EventApp.tsx",
+    overrides: {
+      "ConversationNetwork.whatsappAccounts": () => [],
+      "Conversations.directChatAccounts": () => { directCalls += 1; return directRows; },
+    },
+  });
+  await app.setViewport(1280, 800);
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-tab-accounts");
+  await app.press("id:settings-tab-accounts");
+  await app.waitFor("id:settings-tab-whatsapp");
+  await app.press("id:settings-tab-whatsapp");
+  await app.waitFor("id:settings-wa-reauth-201");
+  const base = directCalls;
+
+  // A WhatsApp message delta is not an account status change: no reload, the second card does not appear.
+  directRows = [...directRows, { id: 202, channel: "whatsapp", displayName: "WA mới", connectionStatus: "disconnected" }];
+  await app.press("id:emit-wa-message-invalidated");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(directCalls).toBe(base);
+  expect(app.shows("id:settings-wa-reauth-202")).toBe(false);
+
+  // account_status (worker cleans up after the upgrade, or the phone unlinks): the cards are reloaded.
+  await app.press("id:emit-wa-account-status");
+  await app.waitFor("id:settings-wa-reauth-202");
+  expect(directCalls).toBeGreaterThan(base);
+  expect(app.shows("id:settings-wa-reauth-201")).toBe(true);
 });

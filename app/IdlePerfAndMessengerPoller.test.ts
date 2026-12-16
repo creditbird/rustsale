@@ -1,7 +1,7 @@
 // RS-V4 #392 (0.1.0-11): idle CPU/RAM optimization + Facebook Messenger sync poller events.
 // Covers:
 //   1. WorkerPool default readers=0 (1 writer at boot) + lazy scale-up of reader1 on concurrent read contention.
-//   2. startCore() production path: zero eager util/scraper/media/license sidecars + conditional rustsale-engine boot on >=1 enabled WA account.
+//   2. startCore() production path: zero eager util/scraper/media/license sidecars + conditional rustsale-wa-worker boot on >=1 enabled WA account.
 //   3. Default pingIntervalMs === 60_000 in EngineSupervisor, ZaloWorkerSupervisor, and RulSidecarClient.
 //   4. Zero fork/exec idle gates + 120s backoff + instant wake in unifiedCampaignScheduler & facebookPoller.
 //   5. Messenger sync JSON fields & conversation-invalidated fan-out in facebookPoller.ts (contract with #390).
@@ -14,6 +14,7 @@ import { registerRulPort } from "./stores/coreBridge";
 import { emitCoreEvent } from "./stores/coreEventSource";
 import { resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import { engineState, stopEngine, useEngineFactory } from "./stores/engine";
+import { callEngine } from "./stores/engineOps";
 import { saveDiscoveredPage } from "./stores/netEngine";
 import {
   FB_ACCOUNT_UPDATED_EVENT,
@@ -444,9 +445,9 @@ test("B1: startCore() spawns 0 zalo-worker, sidecars, or engine when connectWork
   }
 });
 
-// ---- 2. Lazy-start pure-Rul sidecars + conditional rustsale-engine boot ----
+// ---- 2. Lazy-start pure-Rul sidecars + conditional rustsale-wa-worker boot ----
 
-test("startCore() leaves util/scraper/media/license lazy and skips rustsale-engine when 0 enabled WA accounts exist", async () => {
+test("startCore() leaves util/scraper/media/license lazy and skips rustsale-wa-worker when 0 enabled WA accounts exist", async () => {
   let engineSpawns = 0;
   const sidecarSpawns: Record<RulSidecarKind, number> = { license: 0, util: 0, scraper: 0, media: 0 };
   let waRows: unknown[] = [];
@@ -455,7 +456,7 @@ test("startCore() leaves util/scraper/media/license lazy and skips rustsale-engi
     (opts) =>
       new EngineClient({
         ...opts,
-        command: "/opt/rustsale-v4/rustsale-engine",
+        command: "/opt/rustsale-v4/rustsale-wa-worker",
         spawn: () => {
           engineSpawns += 1;
           return new SyncPongChild(2000 + engineSpawns);
@@ -511,7 +512,7 @@ test("startCore() leaves util/scraper/media/license lazy and skips rustsale-engi
     await startCore();
     expect(engineSpawns).toBe(0);
 
-    // >= 1 enabled WA account -> spawns rustsale-engine once, still 0 eager pure-Rul sidecars.
+    // >= 1 enabled WA account -> spawns rustsale-wa-worker once, still 0 eager pure-Rul sidecars.
     await switchDataDir("/tmp/rs-392-with-wa");
     waRows = [{ id: 7, provider_account_key: "wa-7", display_name: "Shop WA", phone_number: "+84901234567" }];
     await startCore();
@@ -538,6 +539,78 @@ test("startCore() leaves util/scraper/media/license lazy and skips rustsale-engi
   }
 });
 
+// RS #385 M4b (Gate 0 B1): after the upgrade the worker flips old WA accounts to `disconnected` (enabled stays 1), so
+// `whatsappAccounts()` (connected/synced only) returns [] and the next boot must NOT spawn `rustsale-wa-worker` again.
+test("RS #385 B1: upgrade boot spawns rustsale-wa-worker once for connected rows; after cleanup the next boots spawn 0; a WA op spawns it lazily", async () => {
+  let engineSpawns = 0;
+  const commands: string[] = [];
+  const ops: string[] = [];
+  let waRows: unknown[] = [];
+  useEngineFactory(
+    (opts) =>
+      new EngineClient({
+        ...opts,
+        command: "/opt/rustsale-v4/rustsale-wa-worker",
+        spawn: (command) => {
+          engineSpawns += 1;
+          commands.push(command);
+          return new SyncPongChild(5000 + engineSpawns, (msg) => {
+            ops.push(String(msg.op));
+            return { ok: true };
+          });
+        },
+      }),
+  );
+  resetRoute();
+  registerRulPort({
+    call: async (mod, cmd) => {
+      if (mod === "ConversationNetwork" && cmd === "whatsappAccounts") return waRows;
+      return [];
+    },
+  });
+  setRouteAllForTests(true);
+  // Same lifecycle deps for every boot (a real `disconnectWorker` would also drop the registered Rul port).
+  configureCoreRuntime({
+    readProcessDataDir: () => "/tmp/rs-385-boot",
+    isWorkerEnabled: () => true,
+    connectWorker: async () => ({ keys: [], notes: [] }),
+    disconnectWorker: async () => undefined,
+  });
+  const boot = async (dir: string) => {
+    await switchDataDir(dir);
+    await startCore();
+  };
+  try {
+    // Upgrade boot: a legacy account is enabled=1 and still reported connected -> exactly one spawn (B1 cleanup runs in it).
+    waRows = [{ id: 7, enabled: 1, connection_status: "connected", provider_account_key: "wa-7", display_name: "Shop WA", phone_number: null }];
+    await boot("/tmp/rs-385-upgrade");
+    expect(engineSpawns).toBe(1);
+    expect(commands[0]).toBe("/opt/rustsale-v4/rustsale-wa-worker");
+    expect(engineState()).toBe("running");
+
+    // The worker flipped it to `disconnected`: the connected/synced-only list is empty -> next boots spawn nothing.
+    waRows = [];
+    await switchDataDir("/tmp/rs-385-after-cleanup-a");
+    expect(engineState()).toBe("stopped");
+    await boot("/tmp/rs-385-after-cleanup-b");
+    await boot("/tmp/rs-385-after-cleanup-c");
+    expect(engineSpawns).toBe(1);
+    expect(engineState()).toBe("stopped");
+
+    // The person opens the WA flow (Quét lại mã QR / Thêm tài khoản): the first WA op starts the worker on demand.
+    await callEngine("conversationNetwork.startWhatsappQr", { attemptId: "wa-settings-test" });
+    expect(engineSpawns).toBe(2);
+    expect(ops.includes("conversationNetwork.startWhatsappQr")).toBe(true);
+    expect(engineState()).toBe("running");
+  } finally {
+    await stopEngine();
+    useEngineFactory(null);
+    configureCoreRuntime(null);
+    registerRulPort(null);
+    resetRoute();
+  }
+});
+
 // ---- 3. Default pingIntervalMs === 60_000 in EngineSupervisor, ZaloWorkerSupervisor, RulSidecarClient ----
 
 test("EngineSupervisor, ZaloWorkerSupervisor, and RulSidecarClient default pingIntervalMs to 60_000 ms", async () => {
@@ -546,7 +619,7 @@ test("EngineSupervisor, ZaloWorkerSupervisor, and RulSidecarClient default pingI
   let engChild: SyncPongChild | null = null;
   const engSup = new EngineSupervisor({
     dataDir: "/tmp/rs-392-ping",
-    command: "/opt/rustsale-v4/rustsale-engine",
+    command: "/opt/rustsale-v4/rustsale-wa-worker",
     timers: engClock,
     spawn: () => {
       engChild = new SyncPongChild(4001);

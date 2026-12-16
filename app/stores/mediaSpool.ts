@@ -4,7 +4,7 @@
  * Why this exists: the native `ConversationNetwork.pickAndStageAttachments`, `stageClipboardImageFromSystem`,
  * `attachmentMediaDataUrl`, `readStagedImageDataUrl` and `whatsappQrImage` opened a dialog, read the clipboard and
  * built `data:` URLs inside `native/`. When `native/` goes away the shell does the file work and the engine
- * (`rustsale-engine`, request line capped at 512 KiB) only ever sees PATHS:
+ * (`rustsale-wa-worker`, request line capped at 512 KiB) only ever sees PATHS:
  *
  *   - pick / paste: the bytes are written to `<dataDir>/attachment-spool/<uuid>.<ext>` (singular, flat; the folder the
  *     engine's `media_spool` validates and sweeps for orphans at start), then the engine op

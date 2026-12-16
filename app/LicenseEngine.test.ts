@@ -1,4 +1,4 @@
-// RS-V4 #230: pure-TSX tests for the `rustsale-engine` license adapter (`app/stores/licenseEngine.ts`).
+// RS-V4 #230: pure-TSX tests for the `rustsale-wa-worker` license adapter (`app/stores/licenseEngine.ts`).
 // Runs in the Rust-free `app TSX tests (no Rust)` job (`nsh test`, zero native imports, zero network).
 import { expect, test } from "nsh/test";
 import { WorkerError } from "./worker/errors";
