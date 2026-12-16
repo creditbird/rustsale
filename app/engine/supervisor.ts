@@ -1,5 +1,5 @@
 /**
- * RS-V4 #182 (P2-8), option A (decided 12/12/2026): the app starts `rustsale-engine` as ONE child process and talks
+ * RS-V4 #182 (P2-8), option A (decided 12/12/2026): the app starts `rustsale-wa-worker` as ONE child process and talks
  * NDJSON over stdio (docs/v4/WORKER_PROTOCOL.md framing). This file is only the **lifecycle**:
  *
  * - start, and readiness = first `ping` -> `pong` within `startupTimeoutMs` (default 30 s, so opening SQLite /

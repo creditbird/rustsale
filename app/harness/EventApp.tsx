@@ -59,6 +59,8 @@ function EventApp() {
         <Button testID="emit-scrape" size="sm" label="scrape" onPress={() => emitCoreEvent("google-maps-scrape-job-event", {})} />
       </View>
       <View class="absolute bottom-8 left-0 flex-row gap-1">
+        <Button testID="emit-wa-account-status" size="sm" label="wa-account-status" onPress={() => emitCoreEvent("conversation-invalidated", { conversationId: 0, channel: "whatsapp", reason: "account_status" })} />
+        <Button testID="emit-wa-message-invalidated" size="sm" label="wa-message-invalidated" onPress={() => emitCoreEvent("conversation-invalidated", { conversationId: 1, channel: "whatsapp", reason: "message" })} />
         <Button testID="emit-job-completed" size="sm" label="job-completed" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "completed" })} />
         <Button testID="emit-job-failed" size="sm" label="job-failed" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "failed" })} />
         <Button testID="emit-job-cancelled" size="sm" label="job-cancelled" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "cancelled" })} />

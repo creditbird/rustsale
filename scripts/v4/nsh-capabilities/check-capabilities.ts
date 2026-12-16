@@ -135,8 +135,9 @@ const PROGRAM_LITERALS: RegExp[] = [
 
 /** The worker the package ships (#241): started by absolute path only, so PATH never picks another program. */
 const WORKER_FILE_NAME = "rustsale-rul-worker";
-/** The engine sidecar (#182) follows the same rule. */
+/** The engine sidecar (#182) follows the same rule; since RS #385 M4b its file is the pure-Rul `rustsale-wa-worker`. */
 const ENGINE_FILE_NAME = "rustsale-engine";
+const WA_WORKER_FILE_NAME = "rustsale-wa-worker";
 const isAbsoluteProgram = (program: string): boolean => program.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(program);
 
 /** Everything in the app's non-test code that needs a capability. */
@@ -311,7 +312,7 @@ export function check(
   }
   // The worker is a program NSH would otherwise find through PATH; a same-named file earlier in PATH would run instead.
   const bareWorkers = [...programs.map((u) => u.program as string), ...execute].filter(
-    (p) => (p.endsWith(WORKER_FILE_NAME) || p.endsWith(ENGINE_FILE_NAME)) && !isAbsoluteProgram(p),
+    (p) => (p.endsWith(WORKER_FILE_NAME) || p.endsWith(ENGINE_FILE_NAME) || p.endsWith(WA_WORKER_FILE_NAME)) && !isAbsoluteProgram(p),
   );
   for (const p of new Set(bareWorkers)) {
     problems.push({ where: "nsh.json", rule: `the worker is named \`${p}\`, which resolves through PATH; use its absolute install path (#241)` });

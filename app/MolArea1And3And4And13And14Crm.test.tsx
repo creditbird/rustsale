@@ -9,9 +9,9 @@
  * Execution modes:
  *   1. Real-binary full-stack E2E (`nsh test --target tui MolArea1And3And4And13And14Crm.test.tsx`):
  *      Opens the real `./App.tsx` (`routeAll = false`, `enableWorker()`, ZERO fake DB mocks) against the
- *      real `/opt/rustsale-v4/rustsale-rul-worker` + `/opt/rustsale-v4/rustsale-engine` on NSH's isolated
+ *      real `/opt/rustsale-v4/rustsale-rul-worker` + `/opt/rustsale-v4/rustsale-wa-worker` on NSH's isolated
  *      temp dataDir (never touching `~/.local/share/rustsale-v4`). Drives every UI molecule across all
- *      5 areas, including real CSV export and real CSV + 2-sheet XLSX import through `rustsale-engine`.
+ *      5 areas, including real CSV export and real CSV + 2-sheet XLSX import through `rustsale-wa-worker`.
  *   2. Headless CI mode (`nsh test MolArea1And3And4And13And14Crm.test.tsx`):
  *      Runs all `routeAll = false` wire-contract assertions, bug regression locks, and headless UI
  *      molecular tests; skips only the live-binary spawn blocks where the headless runner has no desktop
@@ -48,7 +48,7 @@ const has = (app: App, text: string): boolean => app.texts().some((t) => t.inclu
 
 // ---------------------------------------------------------------------------
 // Pure-TS minimal valid ZIP/XLSX builder (store method 0 + IEEE CRC-32)
-// Produces real multi-sheet `.xlsx` files readable by `rustsale-engine` (`calamine`).
+// Produces real multi-sheet `.xlsx` files readable by `rustsale-wa-worker` (`calamine`).
 // ---------------------------------------------------------------------------
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -218,7 +218,7 @@ function buildTwoSheetXlsx(): Uint8Array {
 
 /**
  * Opens the real `./App.tsx` (`routeAll = false`, `enableWorker()`, ZERO fake DB mocks).
- * Returns `{ app, live: true }` when real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-engine`
+ * Returns `{ app, live: true }` when real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-wa-worker`
  * started (e.g. `nsh test --target tui`), or `{ app, live: false }` when the headless test runner
  * cannot spawn desktop binaries (CI without `/opt/rustsale-v4`).
  */
@@ -234,7 +234,7 @@ async function openRealApp(): Promise<{ app: App; live: boolean }> {
   const live = !has(app, "Chưa tải được danh sách khách") && (has(app, "0 / 0 khách") || has(app, "Không có khách phù hợp"));
   if (!live) return { app, live: false };
 
-  // Wait for background `runStartupLicenseGate()` against real rustsale-engine to finish settling.
+  // Wait for background `runStartupLicenseGate()` against real rustsale-wa-worker to finish settling.
   await app.waitUntil(
     () => has(app, "Đã kích hoạt") || (has(app, "HWID & Bản quyền") && !app.shows("id:license-modal")),
     { timeout: 10_000 },
@@ -880,7 +880,7 @@ test("headless regression BUG-6 (LeadDetail): lead-send-zalo reads camelCase Zal
 // ===========================================================================
 // SECTION 3: 100% REAL BINARY MOLECULAR E2E (routeAll=false, ZERO MOCKS)
 // Runs full stack through real `/opt/rustsale-v4/rustsale-rul-worker` &
-// `/opt/rustsale-v4/rustsale-engine` under `nsh test --target tui`.
+// `/opt/rustsale-v4/rustsale-wa-worker` under `nsh test --target tui`.
 // ===========================================================================
 
 test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rustsale-rul-worker", async () => {
@@ -1019,7 +1019,7 @@ test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rus
   await app.waitUntil(() => has(app, "Đã lưu 2 khách tại ") && has(app, "/exports/RustSale_Leads_"), { timeout: 10_000 });
 }, 60_000);
 
-test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine readiness) on real rustsale-engine + rustsale-rul-worker", async () => {
+test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine readiness) on real rustsale-wa-worker + rustsale-rul-worker", async () => {
   const { app, live } = await openRealApp();
   if (!live) {
     console.log("SKIP: live-binary E2E requires --target tui with /opt/rustsale-v4 binaries");
@@ -1027,9 +1027,9 @@ test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine re
   }
 
   // Note: `app.onPick` is headless-only in NSH 0.8 (`Picker.pickFiles` has no GUI chooser in TUI).
-  // Here we verify the real-binary modal opens/renders/closes cleanly alongside live rustsale-engine +
+  // Here we verify the real-binary modal opens/renders/closes cleanly alongside live rustsale-wa-worker +
   // rustsale-rul-worker; full CSV + 2-sheet XLSX picker flows run in the headless molecular test above,
-  // and live engine importLeads.* binary execution is verified directly against /opt/rustsale-v4/rustsale-engine.
+  // and live engine importLeads.* binary execution is verified directly against /opt/rustsale-v4/rustsale-wa-worker.
   await app.press("id:lead-import-open");
   await app.waitFor("id:import-pick", { timeout: 10_000 });
   expect(has(app, "Nhập khách từ tệp")).toBe(true);

@@ -91,7 +91,7 @@
         "open",
         "explorer.exe",
         "/opt/rustsale-v4/rustsale-rul-worker",
-        "/opt/rustsale-v4/rustsale-engine",
+        "/opt/rustsale-v4/rustsale-wa-worker",
         "/opt/rustsale-v4/rustsale-zalo-worker",
         "/opt/rustsale-v4/rustsale-fb-poller",
         "/opt/rustsale-v4/rustsale-campaign-scheduler",

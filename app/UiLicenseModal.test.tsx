@@ -1,5 +1,5 @@
 // Headless UI-46 tests for the license modal after the #230 cut-over: the real `LicenseModal` + `license.ts` facade on
-// `harness/LicenseHarness.tsx`, whose fake `rustsale-engine` answers the `license.*` ops. Pure TSX: no native module,
+// `harness/LicenseHarness.tsx`, whose fake `rustsale-wa-worker` answers the `license.*` ops. Pure TSX: no native module,
 // no HTTP stub (the TSX bundle makes no request any more), no stored session, so it runs in the Rust-free
 // `app TSX tests (no Rust)` job. The adapter itself is covered by `LicenseEngine.test.ts`.
 import { expect, open, test } from "nsh/test";

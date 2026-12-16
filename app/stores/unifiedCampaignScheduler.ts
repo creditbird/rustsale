@@ -7,7 +7,7 @@
  * - First tick passes `--recover-stale-seconds 60` so any `RUNNING` execution orphaned by a crash is
  *   recovered cleanly back to `PENDING` (up to 3 times) or `CANCELLED` if its step was retired.
  * - Claims due `PENDING` executions via `--claim`, dispatches each claimed item to the real channel op
- *   on `rustsale-engine` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
+ *   on `rustsale-wa-worker` (`callEngine(item.dispatch_op, item.dispatch_args)`), then commits the result
  *   atomically via `--complete` (`SENT` / `RETRY` / `FAILED`).
  * - Emits `unified-campaign-updated` through `emitCoreEvent` whenever state advances so
  *   `CampaignCenterScreen.tsx` refreshes both the campaign list and any open analytics modal.

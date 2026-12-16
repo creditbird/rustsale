@@ -255,7 +255,7 @@ test("ZaloWorkerClient spawns with --data-dir, matches replies by id, handles re
 // 2. Full 12 Zalo Ops + Zalo Outbox Routing vs WhatsApp / Messenger / Email Engine Routing
 // =============================================================================
 
-test("all 12 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zalo-worker while WA/Messenger/Email/CRM stay on rustsale-engine", async () => {
+test("all 12 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zalo-worker while WA/Messenger/Email/CRM stay on rustsale-wa-worker", async () => {
   expect(ZALO_WORKER_KEYS).toHaveLength(12);
   expect(ZALO_OUTBOX_KEYS).toHaveLength(4);
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
@@ -276,7 +276,7 @@ test("all 12 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zal
   clearChannelRoutingCache();
 
   try {
-    // 1) All 12 dedicated Zalo ops -> 100% rustsale-zalo-worker, 0 rustsale-engine
+    // 1) All 12 dedicated Zalo ops -> 100% rustsale-zalo-worker, 0 rustsale-wa-worker
     await EngineCampaigns.startZaloOutreach(["imei-1"], 5, [101, 102], true, 10, 30, 2);
     await EngineConversationNetwork.searchStickers(501, "hello", 20);
     await EngineConversationNetwork.stickerDetail(501, 77);
@@ -368,7 +368,7 @@ test("all 12 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zal
     ]);
     expect(engineCalls).toHaveLength(0);
 
-    // Non-Zalo outbox (WhatsApp / Messenger / Email) + importGroupMembers + non-Zalo ops -> rustsale-engine
+    // Non-Zalo outbox (WhatsApp / Messenger / Email) + importGroupMembers + non-Zalo ops -> rustsale-wa-worker
     zaloCalls.length = 0;
     await EngineConversationActions.sendMessage({ conversationId: 502, channelAccountId: 22, text: "Hi WA" });
     await EngineConversationActions.sendBatch({
@@ -853,7 +853,7 @@ test("RS-V4 #370 UI E2E: GroupMemberProfileModal 'Kết bạn Zalo' handles mult
   await app.press("id:group-member-profile-modal-close");
   await app.waitFor("id:group-member-profile-modal", { state: "gone", timeout: 4000 });
 
-  // 6. Live composer send in Zalo group -> routes to rustsale-zalo-worker (not rustsale-engine)
+  // 6. Live composer send in Zalo group -> routes to rustsale-zalo-worker (not rustsale-wa-worker)
   await app.type("id:composer", "Chào cả nhóm Zalo!");
   await app.press("id:send");
   await app.waitUntil(
@@ -864,7 +864,7 @@ test("RS-V4 #370 UI E2E: GroupMemberProfileModal 'Kết bạn Zalo' handles mult
     false,
   );
 
-  // 7. Switch to WhatsApp group -> GroupMemberProfileModal hides "Kết bạn Zalo" & composer send routes to rustsale-engine
+  // 7. Switch to WhatsApp group -> GroupMemberProfileModal hides "Kết bạn Zalo" & composer send routes to rustsale-wa-worker
   await app.press("id:inbox-conversation:502");
   await app.waitFor("id:msg-sender-5021", { timeout: 6000 });
   await app.press("id:msg-sender-5021");

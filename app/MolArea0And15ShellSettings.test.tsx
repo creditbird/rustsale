@@ -7,7 +7,7 @@
 //  B. app VM, `harness/MolShellApp.tsx`: the real `Shell` + `SettingsScreen`, same wiring, `routeAll = false`.
 //  C. the OS shims (CSV export, autostart, clipboard) on a fake disk under `/tmp/rs-mol-ishar-*`.
 //
-// The real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-engine` cannot be spawned from `nsh test` (headless NSH has no
+// The real `/opt/rustsale-v4/rustsale-rul-worker` + `rustsale-wa-worker` cannot be spawned from `nsh test` (headless NSH has no
 // `process.spawn`), and `nsh test --target tui` was seen to attach to the owner's live app, so nothing here starts them
 // and nothing here touches `~/.local/share/rustsale-v4` or `~/.config/autostart`. The real-binary proof is the packaged
 // app on a throw-away HOME (see the PR notes).
