@@ -8,6 +8,12 @@ import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTa
 import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
+import {
+  createMediaLoadController,
+  dataUrlToBlobUrl,
+  MAX_RESOLVED_MEDIA,
+  revokeMediaUrl,
+} from "../stores/mediaSpool";
 import { pager } from "../stores/paged";
 import {
   canFilterConversationChannels,
@@ -102,6 +108,8 @@ const SEND_SAYS = {
   mention_direct_conversation_unsupported: `Chưa gửi được: chỉ nhóm mới @nhắc tên được. ${KEPT}; xoá @tên rồi gửi lại.`,
 };
 
+export { MAX_RESOLVED_MEDIA };
+
 /**
  * Conversations: the inbox (cursor paged in the core) on the left, the chosen timeline on the right.
  * Full v2 parity on OpenMausBot design language: ChannelBadge in 3 places, inline media + lightbox,
@@ -155,10 +163,19 @@ export function ConversationScreen() {
   const attachments = signal<ComposerAttachmentItem[]>([]);
   const pickingFiles = signal(false);
   const emojiPickerOpen = signal(false);
+  // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
+  const activeReactionMessageId = signal<number | null>(null);
 
-  // Inline media cache & ImageGalleryModal lightbox (reactive across thread)
+  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 24, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
+  const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
+    fetchMedia: (attId) =>
+      ConversationNetwork.attachmentMediaDataUrl(attId) as Promise<AttachmentMediaPayload | null>,
+    onResolvedChange: (entries) => resolvedMedia.set(entries),
+    onFailedChange: (failedIds) => mediaFailedIds.set(failedIds),
+    maxEntries: MAX_RESOLVED_MEDIA,
+  });
   const galleryOpen = signal(false);
   const galleryFallback = signal<GalleryImageItem | null>(null);
   const galleryIndex = signal(0);
@@ -180,7 +197,56 @@ export function ConversationScreen() {
   let jumpEpoch = 0;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let attachmentSeq = 0;
-  const inFlightMedia = new Set<number>();
+
+  const closeQuickPicker = () => {
+    quickPickerOpen.set(false);
+    quickPickerSlashDriven.set(false);
+    activeSlashToken.set(null);
+  };
+
+  const closeAllPopovers = () => {
+    activeReactionMessageId.set(null);
+    emojiPickerOpen.set(false);
+    closeQuickPicker();
+  };
+
+  const setReactionPickerOpen = (messageId: number, open: boolean) => {
+    if (open) {
+      emojiPickerOpen.set(false);
+      closeQuickPicker();
+      activeReactionMessageId.set(messageId);
+    } else if (activeReactionMessageId() === messageId) {
+      activeReactionMessageId.set(null);
+    }
+  };
+
+  const setEmojiPickerOpen = (open: boolean) => {
+    if (open) {
+      activeReactionMessageId.set(null);
+      closeQuickPicker();
+    }
+    emojiPickerOpen.set(open);
+  };
+
+  const setQuickPickerOpen = (open: boolean, opts?: { resetQuery?: boolean }) => {
+    if (open) {
+      activeReactionMessageId.set(null);
+      emojiPickerOpen.set(false);
+      if (opts?.resetQuery) {
+        quickPickerSlashDriven.set(false);
+        activeSlashToken.set(null);
+        quickPickerQuery.set("");
+      }
+      quickPickerOpen.set(true);
+      void loadQuickTemplates();
+    } else {
+      closeQuickPicker();
+    }
+  };
+
+  const clearMediaCache = () => {
+    mediaCache.clear();
+  };
 
   const resolveActiveTarget = (c: InboxItem | null): InboxReplyTarget | null => {
     if (!c || c.replyTargets.length === 0) return null;
@@ -383,6 +449,7 @@ export function ConversationScreen() {
     const prev = attachments();
     attachments.set([]);
     for (const item of prev) {
+      revokeMediaUrl(item.thumbnailDataUrl);
       if (item.stagedAttachmentId !== null) {
         void ConversationNetwork.discardStagedAttachment(item.stagedAttachmentId).catch(() => {});
       }
@@ -533,12 +600,12 @@ export function ConversationScreen() {
   const choose = (c: InboxItem) => {
     const prevKey = current()?.key ?? null;
     const nextChannels = syncActiveChannelsForItem(c);
+    closeAllPopovers();
     if (prevKey !== c.key) {
       dismiss();
       clearStagedAttachments();
+      clearMediaCache();
       replyingTo.set(null);
-      emojiPickerOpen.set(false);
-      quickPickerOpen.set(false);
       threadSearchOpen.set(false);
       threadSearchQuery.set("");
       threadMatchIndex.set(0);
@@ -567,56 +634,25 @@ export function ConversationScreen() {
   // ---- Inline Media & Lightbox handlers ----
 
   const ensureAttachmentMedia = (att: ConversationAttachment) => {
-    if (att.id <= 0) return;
-    if (resolvedMedia()[att.id] || inFlightMedia.has(att.id)) return;
-    inFlightMedia.add(att.id);
-    void (ConversationNetwork.attachmentMediaDataUrl(att.id) as Promise<AttachmentMediaPayload | null>)
-      .then((res) => {
-        if (res && typeof res.dataUrl === "string" && res.dataUrl !== "") {
-          resolvedMedia.set({ ...resolvedMedia(), [att.id]: res });
-          if (mediaFailedIds().has(att.id)) {
-            const next = new Set(mediaFailedIds());
-            next.delete(att.id);
-            mediaFailedIds.set(next);
-          }
-        } else {
-          const next = new Set(mediaFailedIds());
-          next.add(att.id);
-          mediaFailedIds.set(next);
-        }
-      })
-      .catch(() => {
-        const next = new Set(mediaFailedIds());
-        next.add(att.id);
-        mediaFailedIds.set(next);
-      })
-      .finally(() => {
-        inFlightMedia.delete(att.id);
-      });
+    mediaCache.ensure(att.id);
   };
 
   const ensureAttachmentMediaById = (attId: number) => {
-    if (attId <= 0) return;
-    for (const m of messages()) {
-      const found = (m.attachments ?? []).find((a) => a.id === attId);
-      if (found) {
-        ensureAttachmentMedia(found);
-        return;
-      }
-    }
-    ensureAttachmentMedia({ id: attId, mediaType: "image", mimeType: "image/jpeg" });
+    mediaCache.ensure(attId);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
-    const next = new Set(mediaFailedIds());
-    next.delete(att.id);
-    mediaFailedIds.set(next);
-    ensureAttachmentMedia(att);
+    mediaCache.retry(att.id);
   };
 
   const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
-    if (att.id > 0 && !resolvedMedia()[att.id]) {
-      ensureAttachmentMedia(att);
+    closeAllPopovers();
+    if (att.id > 0) {
+      if (mediaCache.get(att.id)) {
+        mediaCache.touch(att.id);
+      } else {
+        mediaCache.ensure(att.id);
+      }
     }
     const list = collectGalleryImages(messages(), resolvedMedia());
     const targetKey = `${messageId}-${att.id}`;
@@ -881,7 +917,11 @@ export function ConversationScreen() {
       next = list.find((i) => itemConversationIds(i).some((id) => idSet.has(id)));
     }
     if (next) choose(next);
-    else current.set(null);
+    else {
+      closeAllPopovers();
+      clearMediaCache();
+      current.set(null);
+    }
   };
 
   // ---- Composer handlers (OS picker, clipboard, quick templates, emoji/sticker, send) ----
@@ -923,6 +963,7 @@ export function ConversationScreen() {
     if (isActiveGroup() && activeMentionQuery(val) !== null) void loadMentionMembers();
     const token = findSlashToken(val, val.length);
     if (token) {
+      activeReactionMessageId.set(null);
       activeSlashToken.set(token);
       quickPickerQuery.set(token.query);
       quickPickerSlashDriven.set(true);
@@ -930,9 +971,7 @@ export function ConversationScreen() {
       emojiPickerOpen.set(false);
       if (quickTemplates().length === 0) void loadQuickTemplates();
     } else if (quickPickerSlashDriven()) {
-      activeSlashToken.set(null);
-      quickPickerSlashDriven.set(false);
-      quickPickerOpen.set(false);
+      closeQuickPicker();
     }
   };
 
@@ -959,9 +998,16 @@ export function ConversationScreen() {
     void (ConversationNetwork.readStagedImageDataUrl(staged.stagedAttachmentId) as Promise<{ dataUrl?: string } | null>)
       .then((res) => {
         if (!res?.dataUrl) return;
+        const stillPresent = attachments().some((item) => item.localId === localId);
+        if (!stillPresent) {
+          revokeMediaUrl(res.dataUrl);
+          return;
+        }
+        const blobUrl = res.dataUrl.startsWith("data:image/") ? dataUrlToBlobUrl(res.dataUrl) : null;
+        const thumbUrl = blobUrl ?? res.dataUrl;
         attachments.set(
           attachments().map((item) =>
-            item.localId === localId ? { ...item, thumbnailDataUrl: res.dataUrl } : item,
+            item.localId === localId ? { ...item, thumbnailDataUrl: thumbUrl } : item,
           ),
         );
       })
@@ -1034,16 +1080,19 @@ export function ConversationScreen() {
 
   const removeAttachment = async (item: ComposerAttachmentItem) => {
     if (item.stagedAttachmentId === null) {
+      revokeMediaUrl(item.thumbnailDataUrl);
       attachments.set(attachments().filter((a) => a.localId !== item.localId));
       return;
     }
     attachments.set(attachments().map((a) => (a.localId === item.localId ? { ...a, status: "removing" } : a)));
     try {
       await ConversationNetwork.discardStagedAttachment(item.stagedAttachmentId);
+      revokeMediaUrl(item.thumbnailDataUrl);
       attachments.set(attachments().filter((a) => a.localId !== item.localId));
     } catch (e) {
       const f = report(e, { retry: () => { void removeAttachment(item); } });
       if (f.code === "not_found") {
+        revokeMediaUrl(item.thumbnailDataUrl);
         attachments.set(attachments().filter((a) => a.localId !== item.localId));
       } else {
         attachments.set(attachments().map((a) => (a.localId === item.localId ? { ...a, status: "ready" } : a)));
@@ -1075,7 +1124,7 @@ export function ConversationScreen() {
         messageTag: null,
       });
       replyingTo.set(null);
-      emojiPickerOpen.set(false);
+      closeAllPopovers();
       await refreshTimeline(c);
     } catch (e) {
       report(e, { say: SEND_SAYS, retry: () => { void sendSticker(sticker); } });
@@ -1152,9 +1201,12 @@ export function ConversationScreen() {
     }
     draft.set("");
     pickedMentions.set([]);
+    for (const item of attachments()) {
+      revokeMediaUrl(item.thumbnailDataUrl);
+    }
     attachments.set([]);
     replyingTo.set(null);
-    emojiPickerOpen.set(false);
+    closeAllPopovers();
     fbSelectedTag.set(null);
     sending.set(false);
     await refreshTimeline(c);
@@ -1201,6 +1253,8 @@ export function ConversationScreen() {
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);
     if (highlightTimer !== null) clearTimeout(highlightTimer);
+    closeAllPopovers();
+    clearMediaCache();
     clearStagedAttachments();
   });
 
@@ -1407,6 +1461,7 @@ export function ConversationScreen() {
                     keyExtractor={(r) => r.key}
                     estimatedItemSize={76}
                     initialScrollAtEnd
+                    onScrollDragStart={closeAllPopovers}
                     onLoadMoreAtStart={() => { void older(); }}
                     class="min-h-0 flex-1"
                   >
@@ -1428,19 +1483,45 @@ export function ConversationScreen() {
                         ensureAttachmentMedia={ensureAttachmentMedia}
                         onRetryAttachmentMedia={retryAttachmentMedia}
                         onOpenGallery={openGallery}
-                        onOpenAttachmentFile={(att) => { void openAttachmentFileById(att.id, att.localPath); }}
-                        onSaveAttachment={(att) => { void saveAttachmentById(att.id, att.localPath); }}
-                        onReply={(m) => {
-                          replyingTo.set(m);
-                          emojiPickerOpen.set(false);
+                        onOpenAttachmentFile={(att) => {
+                          closeAllPopovers();
+                          void openAttachmentFileById(att.id, att.localPath);
                         }}
+                        onSaveAttachment={(att) => {
+                          closeAllPopovers();
+                          void saveAttachmentById(att.id, att.localPath);
+                        }}
+                        onReply={(m) => {
+                          closeAllPopovers();
+                          replyingTo.set(m);
+                        }}
+                        reactionPickerOpen={() => activeReactionMessageId() === displayRow().message.id}
+                        onReactionPickerOpenChange={setReactionPickerOpen}
                         onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
-                        onTogglePin={(m) => { void togglePin(m); }}
-                        onForward={(m) => forwardTargetMsg.set(m)}
-                        onRecall={(m) => recallTargetMsg.set(m)}
-                        onCopy={(m) => { void copyMessage(m); }}
-                        onOpenMemberProfile={openMemberProfile}
-                        onJumpToMessage={(targetId) => { void jumpToMessage(targetId); }}
+                        onTogglePin={(m) => {
+                          closeAllPopovers();
+                          void togglePin(m);
+                        }}
+                        onForward={(m) => {
+                          closeAllPopovers();
+                          forwardTargetMsg.set(m);
+                        }}
+                        onRecall={(m) => {
+                          closeAllPopovers();
+                          recallTargetMsg.set(m);
+                        }}
+                        onCopy={(m) => {
+                          closeAllPopovers();
+                          void copyMessage(m);
+                        }}
+                        onOpenMemberProfile={(target) => {
+                          closeAllPopovers();
+                          openMemberProfile(target);
+                        }}
+                        onJumpToMessage={(targetId) => {
+                          closeAllPopovers();
+                          void jumpToMessage(targetId);
+                        }}
                       />
                     )}
                   </List>
@@ -1459,39 +1540,7 @@ export function ConversationScreen() {
                 }}
               />
 
-              {/* Emoji & Zalo Sticker Popover */}
-              <EmojiStickerPopover
-                open={emojiPickerOpen}
-                conversationId={() => activeTarget()?.conversationId ?? null}
-                channel={() => activeTarget()?.channel ?? ""}
-                sending={sending}
-                onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
-                onSendSticker={(sticker) => { void sendSticker(sticker); }}
-                onClose={() => emojiPickerOpen.set(false)}
-              />
-
-              {/* Quick Reply Templates Picker */}
-              <QuickTemplatesPicker
-                open={quickPickerOpen}
-                templates={quickTemplates}
-                query={quickPickerQuery}
-                onQuery={(q) => quickPickerQuery.set(q)}
-                onSelect={selectQuickTemplate}
-                onOpenManager={() => {
-                  quickPickerOpen.set(false);
-                  quickPickerSlashDriven.set(false);
-                  activeSlashToken.set(null);
-                  quickManagerOpen.set(true);
-                  void loadQuickTemplates();
-                }}
-                onClose={() => {
-                  quickPickerOpen.set(false);
-                  quickPickerSlashDriven.set(false);
-                  activeSlashToken.set(null);
-                }}
-              />
-
-              {/* OpenMausBot 22px Floating Composer */}
+              {/* OpenMausBot 22px Floating Composer with native anchored Popovers (Emoji/Sticker & Quick Templates) */}
               <ComposerBox
                 draft={draft}
                 sending={sending}
@@ -1508,26 +1557,69 @@ export function ConversationScreen() {
                 mentionAll={isZaloGroup}
                 onSend={() => { void send(); }}
                 onCancelReply={() => replyingTo.set(null)}
-                onPickAttachments={() => { void pickAttachments(); }}
-                onPasteImage={() => { void pasteClipboardImage(); }}
+                onPickAttachments={() => {
+                  closeAllPopovers();
+                  void pickAttachments();
+                }}
+                onPasteImage={() => {
+                  closeAllPopovers();
+                  void pasteClipboardImage();
+                }}
                 onRemoveAttachment={(item) => { void removeAttachment(item); }}
-                onToggleEmoji={() => {
-                  const next = !emojiPickerOpen();
-                  emojiPickerOpen.set(next);
-                  if (next) quickPickerOpen.set(false);
-                }}
-                onToggleTemplates={() => {
-                  const next = !quickPickerOpen();
-                  quickPickerSlashDriven.set(false);
-                  activeSlashToken.set(null);
-                  quickPickerQuery.set("");
-                  quickPickerOpen.set(next);
-                  if (next) {
-                    emojiPickerOpen.set(false);
-                    void loadQuickTemplates();
-                  }
-                }}
+                onToggleEmoji={() => setEmojiPickerOpen(!emojiPickerOpen())}
+                onToggleTemplates={() => setQuickPickerOpen(!quickPickerOpen(), { resetQuery: !quickPickerOpen() })}
+                emojiControl={
+                  <EmojiStickerPopover
+                    open={emojiPickerOpen}
+                    onOpenChange={setEmojiPickerOpen}
+                    conversationId={() => activeTarget()?.conversationId ?? null}
+                    channel={() => activeTarget()?.channel ?? ""}
+                    sending={sending}
+                    onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
+                    onSendSticker={(sticker) => { void sendSticker(sticker); }}
+                    onClose={() => setEmojiPickerOpen(false)}
+                    trigger={
+                      <IconButton
+                        testID="composer-emoji-btn"
+                        icon="smile"
+                        label="Biểu tượng & Sticker Zalo"
+                        tooltip="Biểu tượng & Sticker Zalo"
+                        class={`h-7 w-7 rounded-full ${emojiPickerOpen() ? "bg-ink/10" : ""}`}
+                        iconClass={emojiPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
+                        onPress={() => {}}
+                      />
+                    }
+                  />
+                }
+                templatesControl={
+                  <QuickTemplatesPicker
+                    open={quickPickerOpen}
+                    onOpenChange={(next) => setQuickPickerOpen(next, { resetQuery: next })}
+                    templates={quickTemplates}
+                    query={quickPickerQuery}
+                    onQuery={(q) => quickPickerQuery.set(q)}
+                    onSelect={selectQuickTemplate}
+                    onOpenManager={() => {
+                      closeQuickPicker();
+                      quickManagerOpen.set(true);
+                      void loadQuickTemplates();
+                    }}
+                    onClose={closeQuickPicker}
+                    trigger={
+                      <IconButton
+                        testID="composer-templates-btn"
+                        icon="zap"
+                        label="Mẫu trả lời nhanh"
+                        tooltip="Mẫu trả lời nhanh"
+                        class={`h-7 w-7 rounded-full ${quickPickerOpen() ? "bg-ink/10" : ""}`}
+                        iconClass={quickPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
+                        onPress={() => {}}
+                      />
+                    }
+                  />
+                }
                 onSelectTarget={(convId) => {
+                  closeAllPopovers();
                   selectedTargetId.set(convId);
                   fbSelectedTag.set(null);
                 }}
@@ -1604,6 +1696,8 @@ export function ConversationScreen() {
         onDeleted={(deletedKey) => {
           activeChannelsPerKey.delete(deletedKey);
           if (current()?.key === deletedKey) {
+            closeAllPopovers();
+            clearMediaCache();
             current.set(null);
             activeChannels.set([]);
           }

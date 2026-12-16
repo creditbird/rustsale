@@ -1,5 +1,5 @@
-import { cleanup, effect, Image, Scroll, signal, Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
+import { cleanup, effect, Image, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { Chip, FOCUS, IconButton, Input, PRESS } from "../../ui";
 import { normalizeChannelKey, safeMediaUrl, type ZaloStickerRef } from "../../stores/conversationAdv";
@@ -41,6 +41,10 @@ export interface EmojiStickerPopoverProps {
   onInsertEmoji: (emoji: string) => void;
   onSendSticker: (sticker: ZaloStickerRef) => Promise<void> | void;
   onClose: () => void;
+  /** Optional trigger element anchored by native NSH `<Popover>` (click-outside & Escape auto-close). */
+  trigger?: JSX.Element;
+  /** Controlled open/close callback from native `<Popover>` (`triggerPress`, `pressOutside`, `cancel`). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -107,134 +111,159 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
     if (timer !== null) clearTimeout(timer);
   });
 
-  return (
-    <If when={props.open()}>
-      <View
-        testID="emoji-sticker-popover"
-        class="mx-4 mb-1 gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg"
-      >
-        {/* Header tabs + close */}
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="flex-row items-center gap-1.5">
-            <Chip
-              testID="picker-tab-emoji"
-              label="Emoji"
-              selected={activeTab() === "emoji"}
-              onPress={() => activeTab.set("emoji")}
-            />
-            <Chip
-              testID="picker-tab-sticker"
-              label="Sticker Zalo"
-              selected={activeTab() === "sticker"}
-              onPress={() => activeTab.set("sticker")}
-            />
-          </View>
-          <IconButton
-            testID="emoji-picker-close"
-            icon="x"
-            label="Đóng"
-            tooltip="Đóng"
-            iconSize={14}
-            onPress={props.onClose}
+  const renderPanel = (anchored: boolean) => (
+    <View
+      testID="emoji-sticker-popover"
+      class={`${anchored ? "w-[360px] max-w-[420px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg`}
+    >
+      {/* Header tabs + close */}
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row items-center gap-1.5">
+          <Chip
+            testID="picker-tab-emoji"
+            label="Emoji"
+            selected={activeTab() === "emoji"}
+            onPress={() => activeTab.set("emoji")}
+          />
+          <Chip
+            testID="picker-tab-sticker"
+            label="Sticker Zalo"
+            selected={activeTab() === "sticker"}
+            onPress={() => activeTab.set("sticker")}
           />
         </View>
+        <IconButton
+          testID="emoji-picker-close"
+          icon="x"
+          label="Đóng"
+          tooltip="Đóng"
+          iconSize={14}
+          onPress={props.onClose}
+        />
+      </View>
 
-        {/* Tab 1: Emoji */}
-        <If when={activeTab() === "emoji"}>
-          <View class="gap-2">
-            <View class="flex-row flex-wrap gap-1">
-              <Each of={EMOJI_GROUPS} key={(g) => g.id}>
-                {(g) => (
-                  <Chip
-                    testID={`emoji-group-${g().id}`}
-                    label={g().label}
-                    selected={emojiGroupId() === g().id}
-                    onPress={() => emojiGroupId.set(g().id)}
-                  />
-                )}
-              </Each>
-            </View>
-            <View class="flex-row flex-wrap gap-1">
-              <Each of={activeEmojis()} key={(e) => e}>
-                {(em, idx) => (
-                  <Base
-                    testID={`emoji-item-${idx()}`}
-                    accessibilityLabel={`Chèn ${em()}`}
-                    onPress={() => props.onInsertEmoji(em())}
-                    class={`h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
-                  >
-                    <Text class="text-[16px]">{em()}</Text>
-                  </Base>
-                )}
-              </Each>
-            </View>
+      {/* Tab 1: Emoji */}
+      <If when={activeTab() === "emoji"}>
+        <View class="gap-2">
+          <View class="flex-row flex-wrap gap-1">
+            <Each of={EMOJI_GROUPS} key={(g) => g.id}>
+              {(g) => (
+                <Chip
+                  testID={`emoji-group-${g().id}`}
+                  label={g().label}
+                  selected={emojiGroupId() === g().id}
+                  onPress={() => emojiGroupId.set(g().id)}
+                />
+              )}
+            </Each>
           </View>
-        </If>
+          <View class="flex-row flex-wrap gap-1">
+            <Each of={activeEmojis()} key={(e) => e}>
+              {(em, idx) => (
+                <Base
+                  testID={`emoji-item-${idx()}`}
+                  accessibilityLabel={`Chèn ${em()}`}
+                  onPress={() => props.onInsertEmoji(em())}
+                  class={`h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default ${PRESS} ${FOCUS}`}
+                >
+                  <Text class="text-[16px]">{em()}</Text>
+                </Base>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
 
-        {/* Tab 2: Sticker Zalo */}
-        <If when={activeTab() === "sticker"}>
-          <View class="gap-2">
-            <If when={!isZalo()}>
-              <Text testID="sticker-non-zalo" class="py-4 text-center text-xs text-ink-secondary">
-                Sticker Zalo chỉ hỗ trợ cho hội thoại trên kênh Zalo.
+      {/* Tab 2: Sticker Zalo */}
+      <If when={activeTab() === "sticker"}>
+        <View class="gap-2">
+          <If when={!isZalo()}>
+            <Text testID="sticker-non-zalo" class="py-4 text-center text-xs text-ink-secondary">
+              Sticker Zalo chỉ hỗ trợ cho hội thoại trên kênh Zalo.
+            </Text>
+          </If>
+
+          <If when={isZalo()}>
+            <Input
+              testID="sticker-search-input"
+              variant="search"
+              value={stickerQuery()}
+              onValue={handleStickerQuery}
+              onSubmit={() => { void runStickerSearch(stickerQuery()); }}
+              placeholder="Tìm sticker Zalo (vd: hello, cảm ơn, ok)…"
+            />
+
+            <If when={stickerLoading()}>
+              <Text testID="sticker-loading" class="py-4 text-center text-xs text-ink-secondary">
+                Đang tìm sticker…
               </Text>
             </If>
 
-            <If when={isZalo()}>
-              <Input
-                testID="sticker-search-input"
-                variant="search"
-                value={stickerQuery()}
-                onValue={handleStickerQuery}
-                onSubmit={() => { void runStickerSearch(stickerQuery()); }}
-                placeholder="Tìm sticker Zalo (vd: hello, cảm ơn, ok)…"
-              />
-
-              <If when={stickerLoading()}>
-                <Text testID="sticker-loading" class="py-4 text-center text-xs text-ink-secondary">
-                  Đang tìm sticker…
-                </Text>
-              </If>
-
-              <If when={!stickerLoading() && stickerError() !== null}>
-                <Text testID="sticker-error" class="py-3 text-center text-xs text-danger">
-                  {stickerError() ?? ""}
-                </Text>
-              </If>
-
-              <If when={!stickerLoading() && stickerError() === null && stickers().length === 0}>
-                <Text testID="sticker-empty" class="py-4 text-center text-xs text-ink-secondary">
-                  Không tìm thấy sticker phù hợp.
-                </Text>
-              </If>
-
-              <If when={!stickerLoading() && stickers().length > 0}>
-                <Scroll class="max-h-[176px]">
-                  <View class="flex-row flex-wrap gap-1.5">
-                    <Each of={stickers()} key={(s) => String(s.stickerId)}>
-                      {(s) => (
-                        <Base
-                          testID={`sticker-item-${s().stickerId}`}
-                          accessibilityLabel={`Gửi sticker ${s().stickerId}`}
-                          disabled={props.sending()}
-                          onPress={() => { void props.onSendSticker(s()); }}
-                          class={`h-16 w-16 items-center justify-center rounded-[10px] cursor-pointer disabled:cursor-default disabled:opacity-40 ${PRESS} ${FOCUS}`}
-                        >
-                          <Image
-                            src={s().url}
-                            style={{ width: 52, height: 52, objectFit: "contain" }}
-                            class="rounded-[6px]"
-                          />
-                        </Base>
-                      )}
-                    </Each>
-                  </View>
-                </Scroll>
-              </If>
+            <If when={!stickerLoading() && stickerError() !== null}>
+              <Text testID="sticker-error" class="py-3 text-center text-xs text-danger">
+                {stickerError() ?? ""}
+              </Text>
             </If>
-          </View>
-        </If>
-      </View>
+
+            <If when={!stickerLoading() && stickerError() === null && stickers().length === 0}>
+              <Text testID="sticker-empty" class="py-4 text-center text-xs text-ink-secondary">
+                Không tìm thấy sticker phù hợp.
+              </Text>
+            </If>
+
+            <If when={!stickerLoading() && stickers().length > 0}>
+              <Scroll class="max-h-[176px]">
+                <View class="flex-row flex-wrap gap-1.5">
+                  <Each of={stickers()} key={(s) => String(s.stickerId)}>
+                    {(s) => (
+                      <Base
+                        testID={`sticker-item-${s().stickerId}`}
+                        accessibilityLabel={`Gửi sticker ${s().stickerId}`}
+                        disabled={props.sending()}
+                        onPress={() => { void props.onSendSticker(s()); }}
+                        class={`h-16 w-16 items-center justify-center rounded-[10px] cursor-pointer disabled:cursor-default disabled:opacity-40 ${PRESS} ${FOCUS}`}
+                      >
+                        <Image
+                          src={s().url}
+                          style={{ width: 52, height: 52, objectFit: "contain" }}
+                          class="rounded-[6px]"
+                        />
+                      </Base>
+                    )}
+                  </Each>
+                </View>
+              </Scroll>
+            </If>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+
+  if (props.trigger) {
+    return (
+      <Popover
+        open={props.open()}
+        placement="top"
+        align="start"
+        offset={8}
+        margin={12}
+        closeOnEscape
+        closeOnPressOutside
+        onOpenChange={(e) => {
+          if (props.onOpenChange) props.onOpenChange(e.open);
+          else if (!e.open) props.onClose();
+        }}
+        trigger={props.trigger}
+      >
+        {renderPanel(true)}
+      </Popover>
+    );
+  }
+
+  return (
+    <If when={props.open()}>
+      {renderPanel(false)}
     </If>
   );
 }

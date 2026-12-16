@@ -1,4 +1,4 @@
-import { Image, signal, Text, View } from "nsh";
+import { Image, signal, Text, View, type JSX } from "nsh";
 import { Button as Base, Input as BaseInput } from "nsh/base";
 import { FOCUS, Icon, IconButton, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
@@ -36,6 +36,10 @@ export interface ComposerBoxProps {
   onPickMention?: (member: GroupMemberDetail) => void;
   /** `@All` is offered (Zalo groups only). */
   mentionAll?: () => boolean;
+  /** Optional anchored `<Popover>` wrapping the emoji toolbar trigger (`composer-emoji-btn`). */
+  emojiControl?: JSX.Element;
+  /** Optional anchored `<Popover>` wrapping the quick-templates toolbar trigger (`composer-templates-btn`). */
+  templatesControl?: JSX.Element;
 }
 
 /**
@@ -205,24 +209,28 @@ export function ComposerBox(props: ComposerBoxProps) {
               class="h-7 w-7 rounded-full"
               onPress={props.onPasteImage}
             />
-            <IconButton
-              testID="composer-emoji-btn"
-              icon="smile"
-              label="Biểu tượng & Sticker Zalo"
-              tooltip="Biểu tượng & Sticker Zalo"
-              class={`h-7 w-7 rounded-full ${props.emojiOpen() ? "bg-ink/10" : ""}`}
-              iconClass={props.emojiOpen() ? "tint-ink" : "tint-ink-secondary"}
-              onPress={props.onToggleEmoji}
-            />
-            <IconButton
-              testID="composer-templates-btn"
-              icon="zap"
-              label="Mẫu trả lời nhanh"
-              tooltip="Mẫu trả lời nhanh"
-              class={`h-7 w-7 rounded-full ${props.templatesOpen() ? "bg-ink/10" : ""}`}
-              iconClass={props.templatesOpen() ? "tint-ink" : "tint-ink-secondary"}
-              onPress={props.onToggleTemplates}
-            />
+            {props.emojiControl ?? (
+              <IconButton
+                testID="composer-emoji-btn"
+                icon="smile"
+                label="Biểu tượng & Sticker Zalo"
+                tooltip="Biểu tượng & Sticker Zalo"
+                class={`h-7 w-7 rounded-full ${props.emojiOpen() ? "bg-ink/10" : ""}`}
+                iconClass={props.emojiOpen() ? "tint-ink" : "tint-ink-secondary"}
+                onPress={props.onToggleEmoji}
+              />
+            )}
+            {props.templatesControl ?? (
+              <IconButton
+                testID="composer-templates-btn"
+                icon="zap"
+                label="Mẫu trả lời nhanh"
+                tooltip="Mẫu trả lời nhanh"
+                class={`h-7 w-7 rounded-full ${props.templatesOpen() ? "bg-ink/10" : ""}`}
+                iconClass={props.templatesOpen() ? "tint-ink" : "tint-ink-secondary"}
+                onPress={props.onToggleTemplates}
+              />
+            )}
           </View>
 
           {/* Right: Multi-channel target selector + Round send button */}
