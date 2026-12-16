@@ -15,6 +15,7 @@
  * how to show through `report(e, { say: sayFor(e) })`.
  */
 import { onEngineEvent } from "./engineOps";
+import { wakeFacebookPoller } from "./facebookPoller";
 import { callScraperWorker } from "./rulSidecars";
 
 /** Codes match `failure()` in core.ts: invalid_request is the person's to fix, the rest is retried. */
@@ -149,6 +150,7 @@ export async function saveDiscoveredPage(page: Pick<DiscoveredPage, "pageRef" | 
     throw toNetError(e);
   }
   if (!isRecord(raw) || raw.ok !== true) throw toNetError(null);
+  wakeFacebookPoller();
 }
 
 /**

@@ -98,7 +98,7 @@ function emptyPollStats(): FacebookPollStats {
 
 /**
  * Lightweight DB pre-check through `rustsale-rul-worker` (`Facebook.accounts()`) so background ticks
- * never fork/exec `rustsale-fb-poller` when no active (non-expired, non-revoked) Fanpage exists (#392).
+ * never fork/exec `rustsale-fb-poller` when no active (`tokenStatus === "valid"`) Fanpage exists (#392).
  */
 async function defaultHasActiveFacebookPages(): Promise<boolean> {
   try {
@@ -114,7 +114,7 @@ async function defaultHasActiveFacebookPages(): Promise<boolean> {
             ? r.token_status
             : "";
       const lower = st.trim().toLowerCase();
-      return lower !== "expired" && lower !== "revoked";
+      return lower === "valid";
     });
   } catch {
     return false;
@@ -352,6 +352,8 @@ export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): 
   const subscribe = resolved.subscribe ?? subscribeCoreEvents;
 
   let stopped = false;
+  let tickRunning = false;
+  let wakePending = false;
   let currentDelay = intervalMs;
   let handle: unknown = null;
 
@@ -364,8 +366,16 @@ export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): 
 
   const onTick = (): void => {
     if (stopped || inFlight !== null) return;
+    tickRunning = true;
     void pollFacebookCommentsOnce({ silent: true, deps }).then((res) => {
+      tickRunning = false;
       if (stopped) return;
+      if (wakePending) {
+        wakePending = false;
+        reschedule(intervalMs);
+        onTick();
+        return;
+      }
       if (res.ok && res.skippedIdle) {
         reschedule(idleIntervalMs);
       } else {
@@ -377,7 +387,21 @@ export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): 
   const wake = (): void => {
     if (stopped) return;
     reschedule(intervalMs);
-    if (inFlight === null) onTick();
+    if (inFlight !== null) {
+      const pending = inFlight;
+      const alreadyPending = wakePending;
+      wakePending = true;
+      if (!tickRunning && !alreadyPending) {
+        void pending.then(() => {
+          if (stopped || !wakePending) return;
+          wakePending = false;
+          reschedule(intervalMs);
+          onTick();
+        });
+      }
+      return;
+    }
+    onTick();
   };
 
   const resetToActive = (): void => {
@@ -396,6 +420,7 @@ export function startFacebookCommentPoller(deps?: Partial<FacebookPollerDeps>): 
 
   return () => {
     stopped = true;
+    wakePending = false;
     activeWakers.delete(wake);
     activeResetters.delete(resetToActive);
     unsubscribe();

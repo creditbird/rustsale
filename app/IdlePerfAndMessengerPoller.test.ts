@@ -8,11 +8,13 @@
 import { expect, test } from "nsh/test";
 import { EngineClient, EngineSupervisor, type Timers } from "./engine";
 import { RUL_SIDECAR_KINDS, RulSidecarClient, type RulSidecarKind } from "./sidecars/rulSidecar";
+import { campaignHandlers } from "./stores/campaignsWorker";
 import { configureCoreRuntime, startCore, switchDataDir } from "./stores/core";
 import { registerRulPort } from "./stores/coreBridge";
 import { emitCoreEvent } from "./stores/coreEventSource";
 import { resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import { engineState, stopEngine, useEngineFactory } from "./stores/engine";
+import { saveDiscoveredPage } from "./stores/netEngine";
 import {
   FB_ACCOUNT_UPDATED_EVENT,
   FB_POLLER_EVENT,
@@ -33,6 +35,7 @@ import {
   resetAllRulSidecarOverrides,
   scraperWorkerState,
   stopAllRulSidecars,
+  useRulSidecarCaller,
   useRulSidecarFactory,
   utilWorkerState,
 } from "./stores/rulSidecars";
@@ -637,7 +640,7 @@ test("facebookPoller does 0 fork/exec when 0 active Fanpages exist, backs off to
   }
 });
 
-test("realFacebookPollerDeps().hasActiveFacebookPages ignores expired and revoked Fanpages", async () => {
+test("realFacebookPollerDeps().hasActiveFacebookPages uses strict allowlist tokenStatus === 'valid'", async () => {
   let accounts: unknown[] = [];
   resetRoute();
   registerRulPort({
@@ -655,17 +658,248 @@ test("realFacebookPollerDeps().hasActiveFacebookPages ignores expired and revoke
     accounts = [
       { channelAccountId: 1, pageId: "p1", tokenStatus: "expired" },
       { channelAccountId: 2, pageId: "p2", tokenStatus: "revoked" },
+      { channelAccountId: 3, pageId: "p3", tokenStatus: "invalid" },
+      { channelAccountId: 4, pageId: "p4", tokenStatus: "" },
+      { channelAccountId: 5, pageId: "p5" },
     ];
     expect(await check()).toBe(false);
 
     accounts = [
-      { channelAccountId: 1, pageId: "p1", tokenStatus: "expired" },
-      { channelAccountId: 3, pageId: "p3", tokenStatus: "valid" },
+      { channelAccountId: 3, pageId: "p3", tokenStatus: "invalid" },
+      { channelAccountId: 6, pageId: "p6", tokenStatus: "valid" },
     ];
     expect(await check()).toBe(true);
   } finally {
     registerRulPort(null);
     resetRoute();
+  }
+});
+
+test("wakePending race: wakeFacebookPoller() while idle check is inFlight triggers immediate re-check and never overwrites to 120s", async () => {
+  let active = false;
+  let runCount = 0;
+  let releaseFirstGate: ((v: boolean) => void) | null = null;
+  let gateCalls = 0;
+  const registeredIntervals: number[] = [];
+  let currentTick: (() => void) | null = null;
+  let nextHandle = 1;
+
+  const stop = startFacebookCommentPoller({
+    dataDir: () => "/tmp/rs-392-fb-race",
+    emit: () => undefined,
+    hasActiveFacebookPages: () => {
+      gateCalls += 1;
+      if (gateCalls === 1) {
+        return new Promise<boolean>((resolve) => {
+          releaseFirstGate = resolve;
+        });
+      }
+      return Promise.resolve(active);
+    },
+    run: async (): Promise<PollerRunOutput> => {
+      runCount += 1;
+      return {
+        code: 0,
+        signal: null,
+        stdout: '{"ok":{"pages_polled":1,"posts_scanned":0,"comments_seen":0,"matched":0,"liked":0,"public_replied":0,"private_replied":0,"skipped":0,"failed":0}}\n',
+        stderr: "",
+      };
+    },
+    setIntervalFn: (fn, ms) => {
+      currentTick = fn;
+      registeredIntervals.push(ms);
+      return nextHandle++;
+    },
+    clearIntervalFn: () => undefined,
+  });
+
+  try {
+    // Tick 1 starts and blocks inside hasActiveFacebookPages() (inFlight !== null).
+    currentTick!();
+    expect(gateCalls).toBe(1);
+    expect(runCount).toBe(0);
+
+    // User connects a Fanpage while tick 1 is still inFlight -> wakeFacebookPoller() queues wakePending.
+    active = true;
+    wakeFacebookPoller();
+    expect(runCount).toBe(0);
+
+    // Stale tick 1 resolves false -> must NOT back off to 120s and must immediately re-tick and invoke run().
+    releaseFirstGate!(false);
+    await eventually(async () => runCount === 1);
+    expect(gateCalls).toBe(2);
+    expect(registeredIntervals).toEqual([FB_POLLER_INTERVAL_MS]);
+    expect(registeredIntervals).not.toContain(FB_POLLER_IDLE_INTERVAL_MS);
+  } finally {
+    stop();
+    useFacebookPollerDeps(null);
+  }
+});
+
+test("wakePending race: wakeUnifiedCampaignScheduler() while idle check is inFlight triggers immediate re-check and never overwrites to 120s", async () => {
+  let active = false;
+  let runCount = 0;
+  let releaseIdleTickGate: ((v: boolean) => void) | null = null;
+  let gateCalls = 0;
+  const registeredIntervals: number[] = [];
+  let currentTick: (() => void) | null = null;
+  let nextHandle = 1;
+
+  const stop = startUnifiedCampaignScheduler({
+    dataDir: () => "/tmp/rs-392-uc-race",
+    emit: () => undefined,
+    callEngine: async () => ({}),
+    hasActiveCampaigns: () => {
+      gateCalls += 1;
+      // Call 1 puts scheduler into 120s idle backoff; Call 2 stalls mid-flight while wake() arrives.
+      if (gateCalls === 2) {
+        return new Promise<boolean>((resolve) => {
+          releaseIdleTickGate = resolve;
+        });
+      }
+      return Promise.resolve(active);
+    },
+    run: async (): Promise<SchedulerRunOutput> => {
+      runCount += 1;
+      return {
+        code: 0,
+        signal: null,
+        stdout: '{"ok":{"claimed":[],"skipped":0,"cancelled":0,"failed":0,"recovered":0}}\n',
+        stderr: "",
+      };
+    },
+    setIntervalFn: (fn, ms) => {
+      currentTick = fn;
+      registeredIntervals.push(ms);
+      return nextHandle++;
+    },
+    clearIntervalFn: () => undefined,
+  });
+
+  try {
+    // First idle tick backs off from 10s -> 120s.
+    currentTick!();
+    await eventually(async () => registeredIntervals.at(-1) === CAMPAIGN_SCHEDULER_IDLE_INTERVAL_MS);
+    expect(runCount).toBe(0);
+
+    // Second tick (at 120s) enters hasActiveCampaigns() and stalls mid-flight.
+    currentTick!();
+    expect(gateCalls).toBe(2);
+
+    // User starts a campaign mid-flight -> wake() resets interval to 10s and sets wakePending.
+    active = true;
+    wakeUnifiedCampaignScheduler();
+    expect(registeredIntervals.at(-1)).toBe(CAMPAIGN_SCHEDULER_INTERVAL_MS);
+
+    // Stale tick 2 resolves false -> must NOT revert to 120s; immediately re-ticks and runs!
+    releaseIdleTickGate!(false);
+    await eventually(async () => runCount === 1);
+    expect(gateCalls).toBe(3);
+    expect(registeredIntervals.at(-1)).toBe(CAMPAIGN_SCHEDULER_INTERVAL_MS);
+  } finally {
+    stop();
+    useUnifiedCampaignSchedulerDeps(null);
+  }
+});
+
+test("production wake hooks: saveDiscoveredPage() wakes facebookPoller and campaignHandlers writes wake unifiedCampaignScheduler", async () => {
+  // 1. netEngine.saveDiscoveredPage -> wakeFacebookPoller()
+  let fbActive = false;
+  let fbRuns = 0;
+  const fbIntervals: number[] = [];
+  let fbTick: (() => void) | null = null;
+  const stopFb = startFacebookCommentPoller({
+    dataDir: () => "/tmp/rs-392-hook-fb",
+    emit: () => undefined,
+    hasActiveFacebookPages: async () => fbActive,
+    run: async () => {
+      fbRuns += 1;
+      return {
+        code: 0,
+        signal: null,
+        stdout: '{"ok":{"pages_polled":1,"posts_scanned":0,"comments_seen":0,"matched":0,"liked":0,"public_replied":0,"private_replied":0,"skipped":0,"failed":0}}\n',
+        stderr: "",
+      };
+    },
+    setIntervalFn: (fn, ms) => {
+      fbTick = fn;
+      fbIntervals.push(ms);
+      return fbIntervals.length;
+    },
+    clearIntervalFn: () => undefined,
+  });
+
+  useRulSidecarCaller("scraper", async (op) => {
+    if (op === "facebook.saveAccount") return { ok: true };
+    return {};
+  });
+
+  try {
+    fbTick!();
+    await eventually(async () => fbIntervals.at(-1) === FB_POLLER_IDLE_INTERVAL_MS);
+    expect(fbRuns).toBe(0);
+
+    fbActive = true;
+    await saveDiscoveredPage({ pageRef: "ref-392", name: "Page 392", avatarUrl: null });
+    await eventually(async () => fbRuns === 1);
+    expect(fbIntervals.at(-1)).toBe(FB_POLLER_INTERVAL_MS);
+  } finally {
+    stopFb();
+    useFacebookPollerDeps(null);
+    resetAllRulSidecarOverrides();
+  }
+
+  // 2. campaignsWorker.ts (startUnifiedCampaign, saveUnifiedCampaign, enrollLeadsIntoCampaign) -> wakeUnifiedCampaignScheduler()
+  let ucActive = false;
+  let ucRuns = 0;
+  const ucIntervals: number[] = [];
+  let ucTick: (() => void) | null = null;
+  const stopUc = startUnifiedCampaignScheduler({
+    dataDir: () => "/tmp/rs-392-hook-uc",
+    emit: () => undefined,
+    callEngine: async () => ({}),
+    hasActiveCampaigns: async () => ucActive,
+    run: async () => {
+      ucRuns += 1;
+      return {
+        code: 0,
+        signal: null,
+        stdout: '{"ok":{"claimed":[],"skipped":0,"cancelled":0,"failed":0,"recovered":0}}\n',
+        stderr: "",
+      };
+    },
+    setIntervalFn: (fn, ms) => {
+      ucTick = fn;
+      ucIntervals.push(ms);
+      return ucIntervals.length;
+    },
+    clearIntervalFn: () => undefined,
+  });
+
+  const handlers = campaignHandlers({
+    call: async () => 1,
+  });
+
+  try {
+    for (const invoke of [
+      () => handlers["Campaigns.startUnifiedCampaign"]([42]),
+      () => handlers["Campaigns.saveUnifiedCampaign"]([{ name: "C1" }, []]),
+      () => handlers["Campaigns.enrollLeadsIntoCampaign"]([42, [1, 2]]),
+    ]) {
+      ucActive = false;
+      ucTick!();
+      await eventually(async () => ucIntervals.at(-1) === CAMPAIGN_SCHEDULER_IDLE_INTERVAL_MS);
+      const before = ucRuns;
+
+      ucActive = true;
+      await invoke();
+      await eventually(async () => ucRuns === before + 1);
+      expect(ucIntervals.at(-1)).toBe(CAMPAIGN_SCHEDULER_INTERVAL_MS);
+    }
+    expect(ucRuns).toBe(3);
+  } finally {
+    stopUc();
+    useUnifiedCampaignSchedulerDeps(null);
   }
 });
 

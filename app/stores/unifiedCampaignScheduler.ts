@@ -514,6 +514,8 @@ export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSche
   const subscribe = resolved.subscribe ?? subscribeCoreEvents;
 
   let stopped = false;
+  let tickRunning = false;
+  let wakePending = false;
   let currentDelay = intervalMs;
   let handle: unknown = null;
 
@@ -526,8 +528,16 @@ export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSche
 
   const onTick = (): void => {
     if (stopped || inFlight !== null) return;
+    tickRunning = true;
     void tickUnifiedCampaignsOnce({ silent: true, deps }).then((res) => {
+      tickRunning = false;
       if (stopped) return;
+      if (wakePending) {
+        wakePending = false;
+        reschedule(intervalMs);
+        onTick();
+        return;
+      }
       if (res.ok && res.skippedIdle) {
         reschedule(idleIntervalMs);
       } else {
@@ -539,7 +549,21 @@ export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSche
   const wake = (): void => {
     if (stopped) return;
     reschedule(intervalMs);
-    if (inFlight === null) onTick();
+    if (inFlight !== null) {
+      const pending = inFlight;
+      const alreadyPending = wakePending;
+      wakePending = true;
+      if (!tickRunning && !alreadyPending) {
+        void pending.then(() => {
+          if (stopped || !wakePending) return;
+          wakePending = false;
+          reschedule(intervalMs);
+          onTick();
+        });
+      }
+      return;
+    }
+    onTick();
   };
 
   const resetToActive = (): void => {
@@ -558,6 +582,7 @@ export function startUnifiedCampaignScheduler(deps?: Partial<UnifiedCampaignSche
 
   return () => {
     stopped = true;
+    wakePending = false;
     activeWakers.delete(wake);
     activeResetters.delete(resetToActive);
     unsubscribe();

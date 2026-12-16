@@ -15,6 +15,7 @@
  */
 import type { CrmHandler, CrmWorker } from "./crmWorker";
 import { readAllPages } from "./pagedWorker";
+import { wakeUnifiedCampaignScheduler } from "./unifiedCampaignScheduler";
 
 /** The 21 commands the worker answers once its probe passes. */
 export const CAMPAIGN_KEYS: readonly string[] = [
@@ -106,19 +107,30 @@ export function campaignHandlers(worker: CrmWorker): Readonly<Record<string, Crm
     "Campaigns.whatsappCampaignRecipients": ([id, limit, offset]) =>
       call("campaigns.whatsappCampaignRecipients", { campaign_id: id, ...window(limit, offset) }),
 
-    "Campaigns.startUnifiedCampaign": ([id]) => done("campaigns.startUnifiedCampaign", { id }),
+    "Campaigns.startUnifiedCampaign": async ([id]) => {
+      await call("campaigns.startUnifiedCampaign", { id });
+      wakeUnifiedCampaignScheduler();
+      return null;
+    },
     "Campaigns.pauseUnifiedCampaign": ([id]) => done("campaigns.pauseUnifiedCampaign", { id }),
-    "Campaigns.enrollLeadsIntoCampaign": ([id, leadIds]) => call("campaigns.enrollLeadsIntoCampaign", { campaign_id: id, lead_ids: leadIds }),
+    "Campaigns.enrollLeadsIntoCampaign": async ([id, leadIds]) => {
+      const enrolled = await call("campaigns.enrollLeadsIntoCampaign", { campaign_id: id, lead_ids: leadIds });
+      wakeUnifiedCampaignScheduler();
+      return enrolled;
+    },
     "Campaigns.unifiedCampaignAnalytics": ([id]) => call("campaigns.unifiedCampaignAnalytics", { campaign_id: id }),
     "Campaigns.unifiedCampaignSteps": ([id]) => call("campaigns.unifiedCampaignSteps", { campaign_id: id }),
     "Campaigns.unifiedCampaignSaveImpact": ([id, steps]) => call("campaigns.unifiedCampaignSaveImpact", { campaign_id: id, steps }),
     "Campaigns.unifiedCampaigns": () => read("campaigns.unifiedCampaigns"),
-    "Campaigns.saveUnifiedCampaign": ([campaign, steps, confirmRemovePending]) =>
-      call("campaigns.saveUnifiedCampaign", {
+    "Campaigns.saveUnifiedCampaign": async ([campaign, steps, confirmRemovePending]) => {
+      const saved = await call("campaigns.saveUnifiedCampaign", {
         campaign,
         steps,
         ...(typeof confirmRemovePending === "boolean" ? { confirm_remove_pending: confirmRemovePending } : {}),
-      }),
+      });
+      wakeUnifiedCampaignScheduler();
+      return saved;
+    },
     "Campaigns.deleteUnifiedCampaign": ([id]) => done("campaigns.deleteUnifiedCampaign", { id }),
     "Campaigns.populateWhatsappCampaignRecipients": ([id, recipients, template]) =>
       call("campaigns.populateWhatsappCampaignRecipients", {
