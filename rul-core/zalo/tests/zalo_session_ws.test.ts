@@ -8,6 +8,8 @@ import zlib from "node:zlib";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/v4/build-rul-zalo-worker.sh");
+const RUL_WORKER_BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/v4/build-rul-worker.sh");
+const LEGACY_SCHEMA_PATH = path.join(REPO_ROOT, "rul-core/db/legacy_schema.sql");
 
 // Valid minimal 1x1 transparent PNG (67 bytes)
 const SAMPLE_PNG_B64 =
@@ -15,6 +17,7 @@ const SAMPLE_PNG_B64 =
 
 let workTmpDir = "";
 let workerBin = "";
+let rulWorkerBin = "";
 
 // Canonical zca-js getSignKey("getlogininfo", params) for strict GA-B4 audit
 function computeZcaJsSignKey(type: string, params: Record<string, string | number>): string {
@@ -93,11 +96,17 @@ interface WorkerProc {
   close: () => Promise<number>;
 }
 
-function spawnWorker(args: string[], envExtra: Record<string, string> = {}): WorkerProc {
-  const proc = Bun.spawn([workerBin, ...args], {
+function spawnBinary(
+  binPath: string,
+  args: string[],
+  envExtra: Record<string, string> = {},
+  cwd?: string,
+): WorkerProc {
+  const proc = Bun.spawn([binPath, ...args], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
+    cwd,
     env: { ...process.env, ...envExtra },
   });
 
@@ -213,6 +222,10 @@ function spawnWorker(args: string[], envExtra: Record<string, string> = {}): Wor
   };
 }
 
+function spawnWorker(args: string[], envExtra: Record<string, string> = {}): WorkerProc {
+  return spawnBinary(workerBin, args, envExtra);
+}
+
 beforeAll(async () => {
   workTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsv4-zalo-e2e-"));
   const binDir = path.join(workTmpDir, "bin");
@@ -232,6 +245,24 @@ beforeAll(async () => {
   workerBin = bldOut.trim().split("\n").pop()!.trim();
   if (!fs.existsSync(workerBin)) {
     throw new Error(`Expected worker binary not found at ${workerBin}`);
+  }
+
+  const rulBinDir = path.join(workTmpDir, "bin-rul");
+  fs.mkdirSync(rulBinDir, { recursive: true, mode: 0o700 });
+  const rulBld = Bun.spawn(["bash", RUL_WORKER_BUILD_SCRIPT, rulBinDir], {
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const rulOut = await new Response(rulBld.stdout).text();
+  const rulErr = await new Response(rulBld.stderr).text();
+  const rulCode = await rulBld.exited;
+  if (rulCode !== 0) {
+    throw new Error(`build-rul-worker.sh failed (exit ${rulCode}): ${rulErr}`);
+  }
+  rulWorkerBin = rulOut.trim().split("\n").pop()!.trim();
+  if (!fs.existsSync(rulWorkerBin)) {
+    throw new Error(`Expected rul worker binary not found at ${rulWorkerBin}`);
   }
 });
 
@@ -1255,6 +1286,118 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       await w.close();
       httpServer.stop(true);
       wsServer.stop(true);
+    }
+  });
+
+  test("9. RS #389 B1 E2E: zalo-worker opens empty dataDir before rul-worker db.open + self-heal old partial DB", async () => {
+    // Reference expected columns directly from rul-core/db/legacy_schema.sql
+    const refDb = new Database(":memory:");
+    const legacySql = fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8");
+    refDb.exec("PRAGMA foreign_keys=OFF;");
+    for (const stmt of legacySql.split("-- @@").map((s) => s.trim()).filter(Boolean)) {
+      refDb.exec(stmt);
+    }
+    const refColsMap: Record<string, string[]> = {};
+    for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+      refColsMap[tbl] = (refDb.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name);
+    }
+    const refCols = (tbl: string) => refColsMap[tbl]!;
+    const refTables = (
+      refDb.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    refDb.close();
+
+    // Part A: Fresh empty dataDir -> rustsale-zalo-worker FIRST (creates rustsale.db), THEN rustsale-rul-worker db.open
+    const emptyDir = path.join(workTmpDir, "b1_empty_dir");
+    fs.mkdirSync(emptyDir, { recursive: true, mode: 0o700 });
+
+    const zw = spawnWorker(["--stdio", "--data-dir", emptyDir]);
+    try {
+      zw.send({ id: 1, op: "ping" });
+      expect(await zw.waitFor((m) => m.id === 1)).toEqual({ id: 1, ok: "pong" });
+      expect(fs.existsSync(path.join(emptyDir, "rustsale.db"))).toBe(true);
+    } finally {
+      await zw.close();
+    }
+
+    const rw = spawnBinary(rulWorkerBin, [], {}, emptyDir);
+    try {
+      rw.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      const openRes = await rw.waitFor((m) => m.id === 1);
+      expect(openRes.err).toBeUndefined();
+      expect(typeof openRes.ok?.h).toBe("number");
+      expect(openRes.ok.h).toBeGreaterThanOrEqual(0);
+    } finally {
+      await rw.close();
+    }
+
+    const dbA = new Database(path.join(emptyDir, "rustsale.db"), { readonly: true });
+    try {
+      const actualTables = new Set(
+        (dbA.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(
+          (r) => r.name,
+        ),
+      );
+      expect(actualTables.has("leads")).toBe(true);
+      for (const tbl of refTables) {
+        expect(actualTables.has(tbl)).toBe(true);
+      }
+
+      for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+        const cols = (dbA.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name);
+        expect(cols).toEqual(refCols(tbl));
+      }
+
+      const idxCleanup = dbA
+        .query("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_staged_attachments_cleanup'")
+        .get() as any;
+      expect(idxCleanup?.name).toBe("idx_staged_attachments_cleanup");
+    } finally {
+      dbA.close();
+    }
+
+    // Part B: Pre-existing old 0.1.0-10 partial DB (missing 14 columns across 3 tables, no leads table) -> rul-worker self-heals!
+    const partialDir = path.join(workTmpDir, "b1_old_partial_dir");
+    fs.mkdirSync(partialDir, { recursive: true, mode: 0o700 });
+    const partialDbPath = path.join(partialDir, "rustsale.db");
+    const seedOld = new Database(partialDbPath);
+    seedOld.exec(`
+      CREATE TABLE channel_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, provider_account_key TEXT NOT NULL, display_name TEXT, avatar_url TEXT, enabled INTEGER NOT NULL DEFAULT 1, connection_status TEXT NOT NULL DEFAULT 'disconnected', last_connected_at TEXT, last_error TEXT, capabilities_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, self_external_id TEXT, UNIQUE(channel, provider_account_key));
+      CREATE TABLE channel_identities (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, channel TEXT NOT NULL, channel_account_id INTEGER, identity_namespace TEXT NOT NULL, external_id TEXT NOT NULL, normalized_address TEXT, display_name TEXT, avatar_url TEXT, link_source TEXT NOT NULL DEFAULT 'unlinked', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE message_send_batches (id TEXT PRIMARY KEY, conversation_id INTEGER NOT NULL, channel_account_id INTEGER NOT NULL, client_batch_id TEXT, reply_to_message_id INTEGER, part_count INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'sending', completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE conversation_staged_attachments (staged_attachment_id TEXT PRIMARY KEY, conversation_id INTEGER NOT NULL, local_path TEXT NOT NULL, file_name TEXT, media_type TEXT, mime_type TEXT, file_size_bytes INTEGER, status TEXT NOT NULL DEFAULT 'staged', claimed_at TEXT, created_at TEXT NOT NULL);
+    `);
+    seedOld.close();
+
+    const rwPartial = spawnBinary(rulWorkerBin, [], {}, partialDir);
+    try {
+      rwPartial.send({ id: 1, op: "db.open", args: { path: "rustsale.db", mode: "rw" } });
+      const openPartialRes = await rwPartial.waitFor((m) => m.id === 1);
+      expect(openPartialRes.err).toBeUndefined();
+      expect(typeof openPartialRes.ok?.h).toBe("number");
+      expect(openPartialRes.ok.h).toBeGreaterThanOrEqual(0);
+    } finally {
+      await rwPartial.close();
+    }
+
+    const dbB = new Database(partialDbPath, { readonly: true });
+    try {
+      const hasLeads = dbB.query("SELECT count(*) as c FROM sqlite_master WHERE type='table' AND name='leads'").get() as any;
+      expect(hasLeads.c).toBe(1);
+      for (const tbl of ["channel_identities", "conversation_staged_attachments", "message_send_batches"]) {
+        const actualColSet = new Set(
+          (dbB.query(`PRAGMA table_info(${tbl})`).all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        for (const col of refCols(tbl)) {
+          expect(actualColSet.has(col)).toBe(true);
+        }
+      }
+      const idxCleanupB = dbB
+        .query("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_staged_attachments_cleanup'")
+        .get() as any;
+      expect(idxCleanupB?.name).toBe("idx_staged_attachments_cleanup");
+    } finally {
+      dbB.close();
     }
   });
 });
