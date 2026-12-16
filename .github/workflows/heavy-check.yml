@@ -4,22 +4,18 @@ name: Heavy check (manual)
 # Manual only: Actions > "Heavy check (manual)" > Run workflow, or
 #   gh workflow run heavy-check.yml --ref master -f task=qa-full -f ref=<branch>
 #   gh workflow run heavy-check.yml --ref master -f task=app-nsh -f ref=<branch>
-# The helper actions (rust-pinned, rul-core) come from the workflow's own commit (.ci/), so any ref can be tested,
+# The helper actions (rul-core) come from the workflow's own commit (.ci/), so any ref can be tested,
 # including old branches that predate them.
 # SECURITY: the repo is public, so this workflow takes NO free-form command. `task` is a fixed choice; the other inputs
 # are validated against strict patterns in the `plan` job and only ever reach a step through an env var (never `${{ }}`
 # inside a script). No secrets are used, the token is read-only, and every job runs `permissions: contents: read`.
-# Also runs `qa-full` automatically on every push to master or v4/main that touches Rust inputs, so a main-line
-# regression (e.g. parity_golden #265) shows up on master/v4/main immediately, not first on a feature branch.
+# Also runs `qa-full` automatically on every push to master or v4/main that touches rul-core/ or scripts/v4/ (0 Rust).
 on:
   push:
     branches: ['master', 'v4/main']
     paths:
-      - 'crates/**'
       - 'rul-core/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'vendor/**'
+      - 'scripts/v4/**'
       - '.github/workflows/heavy-check.yml'
   workflow_dispatch:
     inputs:
@@ -33,12 +29,12 @@ on:
         required: false
         default: ''
       package:
-        description: 'flaky-loop: cargo package of the test'
+        description: 'flaky-loop: rul-core worker test suite to loop'
         type: choice
-        options: [rustsale-core, rustsale-engine]
-        default: rustsale-core
+        options: [wa, zalo, daemon, media, license, util, scraper, campaigns, facebook, cli]
+        default: wa
       test_filter:
-        description: 'flaky-loop: cargo test name filter (letters, digits, _ and :: only), e.g. task15_test'
+        description: 'flaky-loop: bun test name filter (letters, digits, _ and :: only)'
         required: false
         default: ''
       loops:
@@ -61,15 +57,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' || inputs.task != 'flaky-loop' }}
 
 env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: '0'
-  CARGO_NET_RETRY: '10'
-  RUST_VERSION: '1.98.1'   # same pin as nsh-v4-core.yml and Containerfile.deb
   NSH_VERSION: 'v0.8.1'
   NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
   NSH_MACOS_ARM64_SHA256: '9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55'
   DEBIAN_FRONTEND: noninteractive
-  SYS_DEPS: lld pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
+  SYS_DEPS: pkg-config libssl-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libclang-dev cmake libsqlite3-dev libxkbcommon-dev libwayland-dev libx11-dev
 
 jobs:
   # ---- plan: validate every input before any other job uses it ----
@@ -119,7 +111,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           printf 'task `%s`, ref `%s`\n' "$IN_TASK" "${IN_REF:-$GITHUB_REF_NAME}" >> "$GITHUB_STEP_SUMMARY"
 
-  # ---- flaky-loop: one named test, N rounds, stop at the first failure ----
+  # ---- flaky-loop: one pure-Rul worker test suite, N rounds, stop at the first failure (0 Rust) ----
   flaky-loop:
     name: flaky-loop
     needs: [plan]
@@ -127,7 +119,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
       LOOP_PACKAGE: ${{ inputs.package }}
       LOOP_FILTER: ${{ needs.plan.outputs.filter }}
       LOOP_COUNT: ${{ needs.plan.outputs.loops }}
@@ -145,33 +136,19 @@ jobs:
           path: .ci
           sparse-checkout: .github/actions
           persist-credentials: false
-      - uses: ./.ci/.github/actions/rust-pinned
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: heavy-v4-core-lld
-          workspaces: '. -> target'
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
-      - name: Build the test binary once
-        run: cargo test -p "$LOOP_PACKAGE" --no-run
+          bun-version: 1.3.11
+      - uses: ./.ci/.github/actions/rul-core
       - name: Loop
         run: |
           set -uo pipefail
-          pass=0; fail=0; zero=0; matched=0
+          test_dir="rul-core/${LOOP_PACKAGE}/tests"
+          [ -d "$test_dir" ] || test_dir="rul-core/${LOOP_PACKAGE}"
+          pass=0; fail=0
           for i in $(seq 1 "$LOOP_COUNT"); do
-            if cargo test -p "$LOOP_PACKAGE" "$LOOP_FILTER" -- --nocapture > "$RUNNER_TEMP/round.log" 2>&1; then
-              # Tests that really ran this round: sum of every "running N test(s)" line (one per test binary + doc-tests).
-              n="$(grep -E '^running [0-9]+ tests?$' "$RUNNER_TEMP/round.log" | awk '{s+=$2} END{print s+0}')"
-              echo "round $i: $n test(s) matched filter '$LOOP_FILTER' in $LOOP_PACKAGE"
-              if [ "$n" -eq 0 ]; then
-                # #209: a mistyped filter runs 0 tests and cargo still exits 0, so this must be an error.
-                zero=1
-                echo "::error::round $i: filter '$LOOP_FILTER' matched 0 tests in $LOOP_PACKAGE (typo?). Nothing was tested."
-                break
-              fi
-              matched="$n"
+            if bun test "$test_dir" --test-name-pattern "$LOOP_FILTER" > "$RUNNER_TEMP/round.log" 2>&1; then
+              echo "round $i: passed ($test_dir filter '$LOOP_FILTER')"
               pass=$((pass+1))
             else
               fail=$((fail+1))
@@ -181,8 +158,8 @@ jobs:
               break
             fi
           done
-          printf '### flaky-loop\n`%s` filter `%s`: %s/%s rounds passed, %s failed, %s test(s) matched per round, zero-match: %s\n' "$LOOP_PACKAGE" "$LOOP_FILTER" "$pass" "$LOOP_COUNT" "$fail" "$matched" "$zero" >> "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ] && [ "$zero" -eq 0 ] && [ "$pass" -eq "$LOOP_COUNT" ]
+          printf '### flaky-loop\n`%s` filter `%s`: %s/%s rounds passed, %s failed\n' "$test_dir" "$LOOP_FILTER" "$pass" "$LOOP_COUNT" "$fail" >> "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ] && [ "$pass" -eq "$LOOP_COUNT" ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
@@ -191,19 +168,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- qa-full: every Rust gate of v4 in one run (fmt, clippy -D warnings, all workspace tests) ----
+  # ---- qa-full: pure-Rul full gate (zero-Rust check, rustsale-wa-worker build/smoke, rul-core/wa/tests/) ----
   qa-full:
     name: qa-full
     needs: [plan]
     if: (inputs.task || 'qa-full') == 'qa-full'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.plan.outputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
@@ -214,45 +190,60 @@ jobs:
           path: .ci
           sparse-checkout: .github/actions
           persist-credentials: false
-      - uses: ./.ci/.github/actions/rust-pinned
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: heavy-v4-qa-lld
-          workspaces: '. -> target'
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS
-      - name: workspace fmt + clippy + tests
+          bun-version: 1.3.11
+      - uses: ./.ci/.github/actions/rul-core
+      - name: Zero Rust repo check
+        run: scripts/v4/check-zero-new-rust.sh HEAD
+      - name: Build & verify rustsale-wa-worker + run rul-core/wa/tests/
         run: |
           set -euo pipefail
-          cargo fmt -p rustsale-core -p rustsale-engine --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace -- --nocapture 2>&1 | tee "$RUNNER_TEMP/ws-test.log"
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          coproc WA { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${WA[1]}"
+          info_reply=""
+          n=0
+          while IFS= read -r -t 10 line <&"${WA[0]}"; do
+            n=$((n + 1))
+            case "$line" in
+              *\"id\":*) info_reply="$line"; break ;;
+              *\"event\":*) [ "$n" -lt 32 ] || break; continue ;;
+              *) info_reply="$line"; break ;;
+            esac
+          done
+          echo "wa-worker info: $info_reply"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+          wa_in="${WA[1]}"; exec {wa_in}>&-
+          wait "$WA_PID"
+          bun test rul-core/wa/tests/ 2>&1 | tee "$RUNNER_TEMP/wa-test.log"
       - name: Result lines
         if: always()
         run: |
           {
-            echo '### qa-full: workspace tests'; echo '```'; grep -E '^test result|FAILED|panicked' "$RUNNER_TEMP/ws-test.log" 2>/dev/null | tail -n 40 || echo "no log"; echo '```'
+            echo '### qa-full: wa-worker & rul-core/wa/tests'; echo '```'; tail -n 40 "$RUNNER_TEMP/wa-test.log" 2>/dev/null || echo "no log"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: qa-full-logs
-          path: ${{ runner.temp }}/ws-test.log
+          path: ${{ runner.temp }}/wa-test.log
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- nsh-package: `nsh package --target <platform>` of app/ (Rust-free post-#190) ----
+  # ---- nsh-package: `nsh package --target <platform>` of app/ (Rust-free post-#190/#385) ----
   nsh-package:
     name: nsh-package (${{ inputs.platform }})
     needs: [plan]
     if: inputs.task == 'nsh-package'
     runs-on: ${{ inputs.platform == 'macos' && 'macos-14' || 'ubuntu-24.04' }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.nsh-target
       PKG_PLATFORM: ${{ inputs.platform }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -268,17 +259,6 @@ jobs:
           path: .ci
           sparse-checkout: .github/actions
           persist-credentials: false
-      - uses: ./.ci/.github/actions/rust-pinned
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            .nsh-target
-          key: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: heavy-pkg-${{ inputs.platform }}-${{ env.RUST_VERSION }}-
       - name: System deps (linux)
         if: inputs.platform == 'linux'
         run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends $SYS_DEPS

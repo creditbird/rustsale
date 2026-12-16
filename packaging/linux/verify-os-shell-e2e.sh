@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #394).
+# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #385, #394).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -16,11 +16,13 @@
 #       bus, launches RustSale, verifies `RegisterStatusNotifierItem`, reads
 #       `org.kde.StatusNotifierItem` properties and `com.canonical.dbusmenu.GetLayout` items
 #       ("Mở RustSale", "Không làm phiền (DND)", "Thoát RustSale").
-#   (b) Core child environment `/proc/<child_pid>/environ` & lazy-engine guard (#392, #394):
+#   (b) Core child environment `/proc/<child_pid>/environ` & lazy-wa-worker guard (#385, #392, #394):
 #       Verifies a core cold-boot child spawned by RustSale (`rustsale-rul-worker` preferred;
-#       fallback `rustsale-zalo-worker` / `rustsale-engine`) inherits `DISPLAY=` and
-#       `DBUS_SESSION_BUS_ADDRESS=`, and verifies `rustsale-engine` is NOT eagerly spawned on
-#       a clean isolated HOME with 0 WhatsApp accounts.
+#       fallback `rustsale-zalo-worker` / `rustsale-wa-worker`) inherits `DISPLAY=` and
+#       `DBUS_SESSION_BUS_ADDRESS=`, verifies `rustsale-wa-worker` is NOT eagerly spawned on
+#       a clean isolated HOME with 0 WhatsApp accounts, and verifies the packaged
+#       `/opt/rustsale-v4/rustsale-wa-worker` binary exists, is executable, links 0 GUI libs (`ldd`),
+#       and answers `engine.info` with `"name":"rustsale-wa-worker"`.
 #   (c) `cloak-runtime` headless & no-display guard:
 #       Verifies `runtime_status` under `env -i`, verifies `launch(headless:false)` without
 #       DISPLAY/WAYLAND_DISPLAY returns PR #339's typed `browser_startup` Vietnamese error, and
@@ -31,6 +33,7 @@
 #   packaging/linux/verify-os-shell-e2e.sh [options]
 #     --app-bin <path>         Path to RustSale runner (default: /opt/rustsale-v4/RustSale)
 #     --cloak-bin <path>       Path to cloak-runtime (default: <dir of app-bin>/cloak-runtime)
+#     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <dir of app-bin>/rustsale-wa-worker)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
 #     --startup-wait <sec>     Seconds to wait for core child + tray registration (default: 12)
 #     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels are verified
@@ -44,6 +47,7 @@ set -euo pipefail
 
 APP_BIN="/opt/rustsale-v4/RustSale"
 CLOAK_BIN=""
+WA_WORKER_BIN=""
 CACHE_DIR="${CLOAKBROWSER_CACHE_DIR:-}"
 STARTUP_WAIT=12
 EXPECT_TRAY=0
@@ -59,6 +63,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --app-bin) APP_BIN="${2:?missing value for --app-bin}"; shift 2 ;;
     --cloak-bin) CLOAK_BIN="${2:?missing value for --cloak-bin}"; shift 2 ;;
+    --wa-worker-bin) WA_WORKER_BIN="${2:?missing value for --wa-worker-bin}"; shift 2 ;;
     --cache-dir) CACHE_DIR="${2:?missing value for --cache-dir}"; shift 2 ;;
     --startup-wait) STARTUP_WAIT="${2:?missing value for --startup-wait}"; shift 2 ;;
     --expect-tray) EXPECT_TRAY=1; shift ;;
@@ -79,10 +84,14 @@ done
 if [[ -z "$CLOAK_BIN" ]]; then
   CLOAK_BIN="$(dirname "$APP_BIN")/cloak-runtime"
 fi
+if [[ -z "$WA_WORKER_BIN" ]]; then
+  WA_WORKER_BIN="$(dirname "$APP_BIN")/rustsale-wa-worker"
+fi
 
 # ---- Pre-flight checks ----
 [[ -x "$APP_BIN" ]] || { echo "FAIL: app binary not executable: $APP_BIN" >&2; exit 1; }
 [[ -x "$CLOAK_BIN" ]] || { echo "FAIL: cloak-runtime binary not executable: $CLOAK_BIN" >&2; exit 1; }
+[[ -x "$WA_WORKER_BIN" ]] || { echo "FAIL: rustsale-wa-worker binary not executable: $WA_WORKER_BIN" >&2; exit 1; }
 command -v dbus-run-session >/dev/null 2>&1 || { echo "FAIL: dbus-run-session not found" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 1; }
 python3 -c 'import gi; gi.require_version("Gio", "2.0"); from gi.repository import Gio, GLib' 2>/dev/null || {
@@ -490,7 +499,7 @@ import time
 CORE_CHILD_PRIORITY = (
     "rustsale-rul-worker",
     "rustsale-zalo-worker",
-    "rustsale-engine",
+    "rustsale-wa-worker",
 )
 INTERPRETERS = ("sh", "bash", "dash", "zsh", "env", "python", "python3", "node", "bun")
 
@@ -667,9 +676,9 @@ def cmd_scan(app_pid, track_file):
     desc = record_descendants([app_pid], tracked, infos, children)
     save_tracked(track_file, tracked)
 
-    # Match descendants by priority for core cold-boot child and independently check for rustsale-engine.
+    # Match descendants by priority for core cold-boot child and independently check for rustsale-wa-worker.
     matched_by_name = {}
-    engine_pid = None
+    wa_worker_pid = None
     observed_bins = set()
 
     for pid in desc:
@@ -682,8 +691,8 @@ def cmd_scan(app_pid, track_file):
                 observed_bins.add(b)
             if b in CORE_CHILD_PRIORITY and b not in matched_by_name:
                 matched_by_name[b] = pid
-            if b == "rustsale-engine" and engine_pid is None:
-                engine_pid = pid
+            if b == "rustsale-wa-worker" and wa_worker_pid is None:
+                wa_worker_pid = pid
 
     child_pid = None
     child_bin = None
@@ -704,7 +713,7 @@ def cmd_scan(app_pid, track_file):
             {
                 "child_pid": child_pid,
                 "child_bin": child_bin,
-                "engine_pid": engine_pid,
+                "wa_worker_pid": wa_worker_pid,
                 "descendant_bins": sorted(observed_bins),
             }
         )
@@ -878,14 +887,14 @@ APP_PID=$!
 
 CHILD_PID=""
 CHILD_BIN=""
-ENG_PID=""
+WA_PID=""
 DESC_BINS_JSON="[]"
 CAPTURED_ENV=0
 SNI_READY=0
 SETTLE_TICKS=0
 # Allow a short settle window (4 * 0.5s = 2.0s) after core child env, SNI tray menu,
 # and rustsale-zalo-worker are ready (checkEnabledWhatsapp() runs after startZaloWorker())
-# so any delayed cold-boot spawn (e.g. an accidental eager rustsale-engine regression) is caught.
+# so any delayed cold-boot spawn (e.g. an accidental eager rustsale-wa-worker regression) is caught.
 SETTLE_TARGET=4
 APP_ALIVE_AT_END="no"
 STEPS=$(( STARTUP_WAIT * 2 ))
@@ -900,24 +909,24 @@ import json, sys
 d = json.loads(sys.argv[1])
 print(d.get("child_pid") or "")
 print(d.get("child_bin") or "")
-print(d.get("engine_pid") or "")
+print(d.get("wa_worker_pid") or "")
 print(json.dumps(d.get("descendant_bins") or []))
 PYPARSE
   )"
   [[ -n "$parsed" ]] || return 0
-  local s_child_pid="" s_child_bin="" s_eng_pid="" s_desc_bins=""
+  local s_child_pid="" s_child_bin="" s_wa_pid="" s_desc_bins=""
   {
     IFS= read -r s_child_pid || true
     IFS= read -r s_child_bin || true
-    IFS= read -r s_eng_pid || true
+    IFS= read -r s_wa_pid || true
     IFS= read -r s_desc_bins || true
   } <<< "$parsed"
 
   if [[ -n "$s_desc_bins" ]]; then
     DESC_BINS_JSON="$s_desc_bins"
   fi
-  if [[ -z "$ENG_PID" && -n "$s_eng_pid" ]]; then
-    ENG_PID="$s_eng_pid"
+  if [[ -z "$WA_PID" && -n "$s_wa_pid" ]]; then
+    WA_PID="$s_wa_pid"
   fi
   if [[ -n "$s_child_pid" ]]; then
     if [[ -z "$CHILD_PID" ]] \
@@ -995,7 +1004,7 @@ python3 - \
   "$APP_ALIVE_AT_END" \
   "${CHILD_PID:-}" \
   "${CHILD_BIN:-}" \
-  "${ENG_PID:-}" \
+  "${WA_PID:-}" \
   "$DESC_BINS_JSON" \
   "${DISPLAY:-}" \
   "${DBUS_SESSION_BUS_ADDRESS:-}" <<'PYMETA'
@@ -1005,7 +1014,7 @@ out = {
     "app_alive_at_end": sys.argv[3] == "yes",
     "child_pid": int(sys.argv[4]) if sys.argv[4] else None,
     "child_bin": sys.argv[5] or None,
-    "engine_pid": int(sys.argv[6]) if sys.argv[6] else None,
+    "wa_worker_pid": int(sys.argv[6]) if sys.argv[6] else None,
     "descendant_bins": json.loads(sys.argv[7]) if sys.argv[7] else [],
     "parent_display": sys.argv[8],
     "parent_dbus": sys.argv[9],
@@ -1019,6 +1028,7 @@ chmod 0755 "$FAKE_HOME/run_shell_probe.sh"
 echo "=== RustSale v4 Molecular OS/Shell E2E Verification ==="
 echo "app_bin        : $APP_BIN"
 echo "cloak_bin      : $CLOAK_BIN"
+echo "wa_worker_bin  : $WA_WORKER_BIN"
 echo "isolated_home  : $FAKE_HOME"
 echo "display_backend: $DISPLAY_BACKEND"
 echo "strict_gates   : expect_tray=$EXPECT_TRAY expect_child_env=$EXPECT_CHILD_ENV expect_headed_guard=$EXPECT_HEADED_GUARD"
@@ -1129,6 +1139,44 @@ if [[ -n "$CACHE_DIR" && -d "$CACHE_DIR" ]] && find "$CACHE_DIR" -maxdepth 3 -na
   )"
 fi
 
+# ---- Phase 2b: rustsale-wa-worker binary check (ldd 0 GUI libs + engine.info -> name=rustsale-wa-worker) ----
+mkdir -p "$FAKE_HOME/wa-worker-probe"
+WA_LDD_OUT="$(ldd "$WA_WORKER_BIN" 2>&1 || true)"
+WA_INFO_OUT="$(
+  env -i PATH="$SAFE_PATH" HOME="$FAKE_HOME" WA_WORKER_BIN="$WA_WORKER_BIN" WA_DATA_DIR="$FAKE_HOME/wa-worker-probe" \
+    timeout 15 python3 -I - <<'PYWA' 2>"$FAKE_HOME/wa-worker.err" || true
+import json, os, subprocess, sys
+p = subprocess.Popen(
+    [os.environ["WA_WORKER_BIN"], "--data-dir", os.environ["WA_DATA_DIR"]],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+)
+try:
+    assert p.stdin is not None and p.stdout is not None
+    p.stdin.write('{"id":"e2e-wa-info","op":"engine.info"}\n')
+    p.stdin.flush()
+    for _ in range(32):
+        line = p.stdout.readline()
+        if not line:
+            break
+        print(line.rstrip("\r\n"))
+        try:
+            msg = json.loads(line)
+        except Exception:
+            break
+        if isinstance(msg, dict) and msg.get("id") == "e2e-wa-info":
+            break
+    p.stdin.close()
+    p.wait(timeout=5)
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait(timeout=5)
+PYWA
+)"
+
 # ---- Phase 3: Evaluate all assertions & print structured evidence ----
 python3 - \
   "$FAKE_HOME/shell_meta.json" \
@@ -1141,9 +1189,13 @@ python3 - \
   "$CLOAK_HEADED_OUT" \
   "$HAS_CHROMIUM_CACHE" \
   "$CLOAK_HL_NODISP_OUT" \
-  "$CLOAK_HL_D99_OUT" <<'PYEVAL'
+  "$CLOAK_HL_D99_OUT" \
+  "$WA_WORKER_BIN" \
+  "$WA_LDD_OUT" \
+  "$WA_INFO_OUT" <<'PYEVAL'
 import json
 import os
+import re
 import sys
 
 (
@@ -1158,7 +1210,10 @@ import sys
     has_cache_s,
     cloak_hl_nodisp_raw,
     cloak_hl_d99_raw,
-) = sys.argv[1:12]
+    wa_worker_bin,
+    wa_ldd_out,
+    wa_info_raw,
+) = sys.argv[1:15]
 
 expect_tray = expect_tray_s == "1"
 expect_env = expect_env_s == "1"
@@ -1183,10 +1238,10 @@ def report(check_id, status, detail, hard_fail=False):
     if hard_fail:
         failures.append(f"{check_id}: {detail}")
 
-# 1. App launch & core cold-boot child spawn (rustsale-rul-worker preferred; fallback rustsale-zalo-worker / rustsale-engine)
+# 1. App launch & core cold-boot child spawn (rustsale-rul-worker preferred; fallback rustsale-zalo-worker / rustsale-wa-worker)
 child_pid = meta.get("child_pid")
 child_bin = meta.get("child_bin")
-engine_pid = meta.get("engine_pid")
+wa_worker_pid = meta.get("wa_worker_pid")
 desc_bins = meta.get("descendant_bins") or []
 app_ok = bool(meta.get("app_alive_at_end")) and child_pid is not None
 if app_ok:
@@ -1203,27 +1258,55 @@ else:
         hard_fail=True,
     )
 
-# 1b. Lazy-engine cold-boot regression guard (#392): isolated clean HOME has 0 WhatsApp accounts,
-# so rustsale-engine must NOT be eagerly spawned at startup.
+# 1b. Lazy-wa-worker cold-boot regression guard (#385, #392, #394): isolated clean HOME has 0 WhatsApp accounts,
+# so rustsale-wa-worker (and legacy rustsale-engine) must NOT be eagerly spawned at startup.
 if not app_ok:
     report(
-        "shell.lazy_engine_cold_boot",
+        "shell.lazy_wa_worker_cold_boot",
         "SKIP",
         "skipped because app/core child did not reach steady state",
     )
-elif engine_pid is None and "rustsale-engine" not in desc_bins:
+elif wa_worker_pid is None and "rustsale-wa-worker" not in desc_bins and "rustsale-engine" not in desc_bins:
     report(
-        "shell.lazy_engine_cold_boot",
+        "shell.lazy_wa_worker_cold_boot",
         "PASS",
-        "rustsale-engine was not eagerly spawned on clean isolated HOME (0 WhatsApp accounts; #392 verified)",
+        "rustsale-wa-worker was not eagerly spawned on clean isolated HOME (0 WhatsApp accounts; #385/#392/#394 verified)",
     )
 else:
     report(
-        "shell.lazy_engine_cold_boot",
+        "shell.lazy_wa_worker_cold_boot",
         "FAIL",
-        f"rustsale-engine was eagerly spawned (pid={engine_pid}, descendants={desc_bins}) on clean isolated HOME (regression of #392)",
+        f"rustsale-wa-worker was eagerly spawned (pid={wa_worker_pid}, descendants={desc_bins}) on clean isolated HOME (regression of #392/#394)",
         hard_fail=True,
     )
+
+# 1c. Packaged rustsale-wa-worker binary verification (#385): executable, 0 missing libs, 0 GUI libs, engine.info -> name=rustsale-wa-worker
+wa_missing_libs = [ln.strip() for ln in wa_ldd_out.splitlines() if "not found" in ln]
+wa_gui_libs = [ln.strip() for ln in wa_ldd_out.splitlines() if re.search(r"libgtk-4|libwebkit|libX11", ln, re.I)]
+wa_info_reply = None
+for ln in (wa_info_raw or "").splitlines():
+    ln = ln.strip()
+    if not ln:
+        continue
+    try:
+        obj = json.loads(ln)
+    except Exception:
+        continue
+    if obj.get("id") == "e2e-wa-info":
+        wa_info_reply = obj
+        break
+wa_info_ok_payload = wa_info_reply.get("ok") if isinstance(wa_info_reply, dict) else None
+wa_info_ok = (
+    isinstance(wa_info_ok_payload, dict)
+    and wa_info_ok_payload.get("name") == "rustsale-wa-worker"
+)
+wa_bin_ok = os.access(wa_worker_bin, os.X_OK) and not wa_missing_libs and not wa_gui_libs and wa_info_ok
+report(
+    "wa_worker.binary_ldd_and_info",
+    "PASS" if wa_bin_ok else "FAIL",
+    f"bin={wa_worker_bin} missing_libs={wa_missing_libs} gui_libs={wa_gui_libs} engine_info={wa_info_reply!r}",
+    hard_fail=not wa_bin_ok,
+)
 
 # 2. D-Bus watcher & notifications availability
 watcher_ok = bool(dbus.get("watcher_owned")) and bool(dbus.get("notifications_owned"))

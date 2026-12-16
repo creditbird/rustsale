@@ -18,8 +18,8 @@ These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`,
 ## Build
 
 ```sh
-# one machine, heavy job (about 18 minutes cold): nsh package, then .deb + tarball (+ .rpm if rpmbuild exists)
-CARGO_TARGET_DIR=... heavy-job <you> "RS: linux package" -- packaging/linux/build.sh [out-dir]
+# one machine, heavy job: nsh package (prebuilt runtime, 0 Rust), pure-Rul workers, then .deb + tarball (+ .rpm if rpmbuild exists)
+heavy-job <you> "RS: linux package" -- packaging/linux/build.sh [out-dir]
 
 # or from an nsh output you already have:
 packaging/linux/build-deb.sh     <nsh-output-dir> <out-dir>
@@ -32,9 +32,9 @@ Without `dpkg-deb` (Arch, for example) `build-deb.sh` assembles the archive with
 
 ## The scraper sidecar (issue #111)
 
-Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The runner finds it
-at `<dir of the runner>/cloak-runtime` (`default_sidecar_path()` in `crates/rustsale-core/src/scrapers/browser.rs`), so every package puts it at
-`/opt/rustsale-v4/cloak-runtime`; without it the path falls back to `/untrusted_sidecar_not_found/cloak-runtime` and no job can start.
+Google Maps scraping runs in a compiled sidecar, `cloak-runtime` (CloakBrowser, version pinned in `package.json`). The scraper worker finds it
+at `<dir of the runner>/cloak-runtime`, so every package puts it at
+`/opt/rustsale-v4/cloak-runtime`; without it no scrape job can start.
 
 - `build-sidecar.sh <app-dir>` compiles it (`bun`, about 10 s, 83 MB) through `scripts/build-cloak-runtime.ts`, which runs
   `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
@@ -60,13 +60,13 @@ A runner is only installable on a distro at least as new as the machine that bui
 (issue #57):
 
 ```sh
-# one distro at a time, about 20-30 minutes cold; the cargo cache lives in a podman volume per distro
+# one distro at a time (0 Rust toolchain; uses prebuilt nsh runtime + pure-Rul workers)
 HEAVY_JOB_WAIT=5400 heavy-job <you> "RS: deb debian13" -- packaging/linux/build-deb-container.sh debian:13 [out-dir]
 HEAVY_JOB_WAIT=5400 heavy-job <you> "RS: deb ubuntu2404" -- packaging/linux/build-deb-container.sh ubuntu:24.04 [out-dir]
 ```
 
 The script builds `container/Containerfile.deb` (the distro's `libwebkitgtk-6.0-dev`, `libgtk-4-dev`, `libssl-dev`, GStreamer dev
-packages, Rust via rustup), copies the committed tree and the host `nsh` home in, runs `nsh package --target linux`, then
+packages, 0 Rust), copies the committed tree, host `nsh` home, and pure-Rul workers (`rustsale-wa-worker`, etc.) in, runs `nsh package --target linux`, then
 `build-deb.sh`. With `dpkg-shlibdeps` present `build-deb.sh` takes `Depends` from the distro (so `libssl3t64`, not a hand-written
 OpenSSL name); without it (Arch) it keeps the hand-written list. Commit first: only `HEAD` is built, not uncommitted edits.
 
@@ -85,8 +85,7 @@ present, is read before the repo-root `.env` (both `scripts/v4/build-config/buil
 use the same search order). Neither `.env` file is copied into build containers; the host packaging scripts run
 `generate_build_config` (`build-config.ts --release`) to validate and block secret keys (`sb_secret_*` or non-`anon` JWTs),
 then `export_supabase_env` exports validated `VITE_SUPABASE_*` and `RUSTSALE_SUPABASE_*` by env-var name only.
-`crates/rustsale-engine/src/license/config.rs` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` at compile
-time via `option_env!`.
+`scripts/v4/build-rul-license-worker.sh` bakes `RUSTSALE_SUPABASE_URL` and `RUSTSALE_SUPABASE_ANON_KEY` into `rustsale-license-worker` at build time.
 
 A release package must be able to log in (issue #88, after the v2 deploy of PR #84 shipped without `.env`), so a
 build without usable values stops instead of producing a package:
@@ -95,10 +94,10 @@ build without usable values stops instead of producing a package:
 |---|---|---|
 | `build-config.ts --release` (`generate_build_config`, run by `build.sh`, `build-deb-container.sh`, `build-arch-container.sh`) | URL is `https://`, key is non-empty, not a secret key (`sb_secret_*` / non-`anon` JWT), no line break; deletes stale `buildConfig.generated.ts` on error | build stops with missing/rejected variable names |
 | `build.sh`, `build-deb-container.sh`, `build-arch-container.sh` (`assert_supabase_settings`, before container build) | URL is `https://`, key not empty or placeholder | `refusing to package: the Supabase settings are not usable` |
-| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rustsale-engine` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
+| `build-deb.sh`, `build-tarball.sh`, `build-rpm.sh` (`assert_supabase_baked`, after build) | `rustsale-license-worker` (when staged, else runner) contains the exact URL and anon key given to the build | `refusing to package: ... does not contain the build's VITE_SUPABASE_URL` |
 
-On success they print only `supabase settings: baked into rustsale-engine (url + anon key found, values not shown)`; no
-value is ever printed. `nsh check`, `nsh test`, and `cargo test` run without release secrets, so CI stays green.
+On success they print only `supabase settings: baked into rustsale-license-worker (url + anon key found, values not shown)`; no
+value is ever printed. `nsh check`, `nsh test`, and `bun test` run without release secrets, so CI stays green.
 A deliberate demo package (CI artifacts) sets `RUSTSALE_DEV_BUILD=1`: every check then only warns, and the package cannot log in.
 Do not commit real values; the anon key is public by design but still belongs to the release configuration, not the source.
 

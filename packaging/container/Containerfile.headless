@@ -1,20 +1,20 @@
-# RustSale v4 — Headless Server Container Image (RS-V4 #348 / #380)
+# RustSale v4 — Headless Server Container Image (RS-V4 #348 / #380 / #385)
 # Minimal Debian 13 slim runtime with ZERO GTK4, WebKitGTK, X11 server, or Wayland compositor.
-# Bundles the 13 headless binaries in /opt/rustsale-v4/ and runs rootless (UID/GID 1000, --userns=keep-id).
+# Bundles the 13 headless binaries in /opt/rustsale-v4/ (12 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
 #
 # Build (pass a staging directory containing the 13 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
-#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-11 <staged-bin-dir>
+#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-12 <staged-bin-dir>
 # Or from repo root with a subdirectory:
-#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-11 .
+#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-12 .
 
 ARG BASE=debian:13-slim
 FROM ${BASE}
 
 ARG BIN_DIR=.
-ARG APP_VERSION=0.1.0-11
+ARG APP_VERSION=0.1.0-12
 
 LABEL org.opencontainers.image.title="RustSale v4 Headless Server" \
-      org.opencontainers.image.description="Headless RustSale v4 daemon, CLI, MCP server, Rul worker, engine, and Chromium scraper runtime (0 GTK4/WebKitGTK/X11)" \
+      org.opencontainers.image.description="Headless RustSale v4 daemon, CLI, MCP server, pure-Rul workers (including wa-worker), and Chromium scraper runtime (0 GTK4/WebKitGTK/X11, 0 Rust)" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.source="https://github.com/creditbird/rustsale"
 
@@ -23,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install minimal headless runtime dependencies only:
 # - chromium: native Debian Chromium for cloak-runtime headless Google Maps scraping (no snap)
 # - libsqlite3-0: required by Rul binaries (rustsale-rul-worker, rustsale-daemon, rustsale-zalo-worker, etc.)
-# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rustsale-engine, rustsale-fb-poller, rustsale-zalo-worker
+# - libssl3: OpenSSL 3 runtime (provided by libssl3t64 on Debian 13 / Ubuntu 24.04) for rustsale-wa-worker, rustsale-fb-poller, rustsale-zalo-worker, rustsale-license-worker
 # - zlib1g: zlib runtime (libz.so.1) explicitly required by rustsale-zalo-worker (zca-rl gzip/deflate)
 # - ca-certificates: TLS root certificates
 # - curl: lightweight HTTP probe for HEALTHCHECK (/healthz)
@@ -81,7 +81,7 @@ COPY --chmod=0755 \
   ${BIN_DIR}/rustsale-scraper-worker \
   ${BIN_DIR}/rustsale-media-worker \
   ${BIN_DIR}/rustsale-rul-worker \
-  ${BIN_DIR}/rustsale-engine \
+  ${BIN_DIR}/rustsale-wa-worker \
   ${BIN_DIR}/cloak-runtime \
   /opt/rustsale-v4/
 
@@ -99,8 +99,9 @@ RUN set -eu; \
     ln -sf /opt/rustsale-v4/rustsale-scraper-worker     /usr/bin/rustsale-scraper-worker; \
     ln -sf /opt/rustsale-v4/rustsale-media-worker       /usr/bin/rustsale-media-worker; \
     ln -sf /opt/rustsale-v4/rustsale-rul-worker         /usr/bin/rustsale-rul-worker; \
+    ln -sf /opt/rustsale-v4/rustsale-wa-worker          /usr/bin/rustsale-wa-worker; \
     # Build-time gate: verify every binary is a valid ELF with zero missing shared libraries and zero GTK4/WebKit/X11 links.
-    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker rustsale-rul-worker rustsale-engine cloak-runtime; do \
+    for bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker rustsale-rul-worker rustsale-wa-worker cloak-runtime; do \
       path="/opt/rustsale-v4/$bin"; \
       test -x "$path"; \
       magic="$(head -c 4 "$path" | od -An -tx1 | tr -d ' \n')"; \
@@ -134,7 +135,7 @@ SECRET_STORE="${RUSTSALE_SECRET_STORE:-env}"
 SECRETS_DIR="${RUSTSALE_SECRETS_DIR:-}"
 PORT="${RUSTSALE_LOCAL_API_PORT:-8787}"
 WORKER_BIN="${RUSTSALE_WORKER_BIN:-/opt/rustsale-v4/rustsale-rul-worker}"
-ENGINE_BIN="${RUSTSALE_ENGINE_BIN:-/opt/rustsale-v4/rustsale-engine}"
+WA_WORKER_BIN="${RUSTSALE_WA_WORKER_BIN:-${RUSTSALE_ENGINE_BIN:-/opt/rustsale-v4/rustsale-wa-worker}}"
 ZALO_WORKER_BIN="${RUSTSALE_ZALO_WORKER_BIN:-/opt/rustsale-v4/rustsale-zalo-worker}"
 FB_POLLER_BIN="${RUSTSALE_FB_POLLER_BIN:-/opt/rustsale-v4/rustsale-fb-poller}"
 
@@ -149,7 +150,7 @@ has_secret_store=0
 has_secrets_dir=0
 has_port=0
 has_worker_bin=0
-has_engine_bin=0
+has_wa_worker_bin=0
 has_zalo_worker_bin=0
 prev=""
 for arg in "$@"; do
@@ -183,7 +184,7 @@ for arg in "$@"; do
     --port)                          has_port=1; prev="--port" ;;
     --port=*)                        has_port=1; PORT="${arg#--port=}" ;;
     --worker-bin|--worker-bin=*)           has_worker_bin=1 ;;
-    --engine-bin|--engine-bin=*)           has_engine_bin=1 ;;
+    --wa-worker-bin|--wa-worker-bin=*|--engine-bin|--engine-bin=*) has_wa_worker_bin=1 ;;
     --zalo-worker-bin|--zalo-worker-bin=*) has_zalo_worker_bin=1 ;;
     *)                               prev="" ;;
   esac
@@ -209,7 +210,7 @@ if [[ "$has_secrets_dir" -eq 0 && -n "${RUSTSALE_SECRETS_DIR:-}" ]]; then
 fi
 if [[ "$has_port" -eq 0 ]]; then daemon_args+=(--port "$PORT"); fi
 if [[ "$has_worker_bin" -eq 0 ]]; then daemon_args+=(--worker-bin "$WORKER_BIN"); fi
-if [[ "$has_engine_bin" -eq 0 ]]; then daemon_args+=(--engine-bin "$ENGINE_BIN"); fi
+if [[ "$has_wa_worker_bin" -eq 0 ]]; then daemon_args+=(--wa-worker-bin "$WA_WORKER_BIN"); fi
 if [[ "$has_zalo_worker_bin" -eq 0 && -x "$ZALO_WORKER_BIN" ]]; then
   daemon_args+=(--zalo-worker-bin "$ZALO_WORKER_BIN")
 fi
@@ -244,7 +245,7 @@ ENV CHROME_BIN=/usr/bin/chromium \
     RUSTSALE_SECRET_STORE=env \
     RUSTSALE_LOCAL_API_PORT=8787 \
     RUSTSALE_WORKER_BIN=/opt/rustsale-v4/rustsale-rul-worker \
-    RUSTSALE_ENGINE_BIN=/opt/rustsale-v4/rustsale-engine \
+    RUSTSALE_WA_WORKER_BIN=/opt/rustsale-v4/rustsale-wa-worker \
     RUSTSALE_ZALO_WORKER_BIN=/opt/rustsale-v4/rustsale-zalo-worker \
     RUSTSALE_LICENSE_WORKER_BIN=/opt/rustsale-v4/rustsale-license-worker \
     RUSTSALE_UTIL_WORKER_BIN=/opt/rustsale-v4/rustsale-util-worker \

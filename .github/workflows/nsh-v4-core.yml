@@ -1,12 +1,10 @@
-name: NSH v4 core (Rust crates)
+name: NSH v4 core (Rul workers & zero-Rust gates)
 run-name: "NSH v4 core (${{ inputs.ref || github.head_ref || github.ref_name }})"
 
-# RS-V4 #248 + #190 + #380 + #381: active Rust gate for master and v4/main:
-# fmt + clippy + test of the WhatsApp-only rustsale-core and rustsale-engine (#182 sidecar transport +
-# package-engine.sh/verify-engine.sh). Phase-1 rul-core Rust crates were retired in #380.
-# Runs on GitHub runners only, never on the dev machine. Path-filtered on Rust inputs, so PRs that only touch app/ TSX,
-# docs or the Rust-free worker skip it. Also holds the light checks:
-# `secret-guard` (build fails on a secret key) and `worker-rls` (rustsale_worker.rul + pure-Rul workers).
+# RS-V4 #248 + #190 + #380 + #381 + #385: active core gate for master and v4/main (100% Rust-free):
+# builds pure-Rul rustsale-wa-worker (wa-rl), verifies ldd (0 GUI libs) + engine.info + exit codes,
+# runs rul-core/wa/tests/, verifies rustsale_worker.rul + all pure-Rul workers, checks secret-guard,
+# and enforces 0 tracked *.rs / Cargo.toml / Cargo.lock files repo-wide (zero-new-rust).
 # Manual: gh workflow run nsh-v4-core.yml --ref <branch>   (or heavy-check.yml for flaky loops)
 on:
   workflow_dispatch:
@@ -20,22 +18,19 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'fix/rsv4-*']
+    branches: ['master', 'v4/main', 'spike/rsv4-*', 'feat/rsv4-*', 'feat/rs385-*', 'fix/rsv4-*']
     paths:
       - '**/*.rs'
       - '*.rs'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
-      - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'vendor/**'
       - 'scripts/v4/**'
       - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
-      - '.github/actions/rust-pinned/**'
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
   push:
@@ -45,16 +40,13 @@ on:
       - '*.rs'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
-      - 'crates/**'
       - 'rul-core/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'vendor/**'
       - 'scripts/v4/**'
       - 'scripts/v4/check-zero-new-rust.sh'
       - 'packaging/**'
       - 'app/stores/**'
-      - '.github/actions/rust-pinned/**'
       - '.github/actions/rul-core/**'
       - '.github/workflows/nsh-v4-core.yml'
 
@@ -66,51 +58,62 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: '0'
-  CARGO_NET_RETRY: '10'
-  RUST_VERSION: '1.98.1'   # same pin as heavy-check.yml and Containerfile.deb
   DEBIAN_FRONTEND: noninteractive
 
 jobs:
   core:
-    name: core (fmt, clippy, test, engine verify)
+    name: core (rustsale-wa-worker build, ldd, smoke & wa tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      RUSTFLAGS: '-C debuginfo=0 -C strip=debuginfo -C link-arg=-fuse-ld=lld'
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.status_sha || inputs.ref }}
       - name: Tested commit
         run: git log -1 --format='tested %H %s' | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/rust-pinned
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: nsh-v4-core-lld
-          workspaces: '. -> target'
-      - name: System deps
-        run: sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y --no-install-recommends lld pkg-config libssl-dev libclang-dev cmake libsqlite3-dev
-      - name: rustsale-engine (fmt, clippy, test)
-        run: |
-          cargo fmt -p rustsale-engine --check
-          cargo clippy -p rustsale-engine --all-targets -- -D warnings
-          cargo test -p rustsale-engine
-      - name: rustsale-engine package + verify (kind=real)
+          bun-version: 1.3.11
+      - name: Rul core (install rul, stdlib)
+        uses: ./.github/actions/rul-core
+      - name: Build & verify rustsale-wa-worker (0 GUI libs, ping, engine.info, exit codes)
         run: |
           set -euo pipefail
-          dir="$(env -u RUSTFLAGS CARGO_TARGET_DIR="$PWD/target" scripts/v4/package-engine.sh "$RUNNER_TEMP/engine")"
-          scripts/v4/verify-engine.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: cargo fmt
-        run: cargo fmt -p rustsale-core --check
-      - name: cargo clippy
-        run: cargo clippy -p rustsale-core --all-targets -- -D warnings
-      - name: cargo test (lib)
-        run: cargo test -p rustsale-core --lib
+          bin="$(RUL_TARGET=x86_64 scripts/v4/build-rul-wa-worker.sh "$RUNNER_TEMP/wa-worker" | tail -n 1)"
+          test -x "$bin"
+          if ldd "$bin" | grep "not found"; then echo "rustsale-wa-worker has missing libs" >&2; exit 1; fi
+          if ldd "$bin" | grep -iE "libgtk-4|libwebkit|libX11"; then echo "rustsale-wa-worker links GUI libs" >&2; exit 1; fi
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          reply="$(printf '{"id":"sup-1","op":"ping"}\n' | timeout 10 "$bin" --data-dir "$d")"
+          echo "wa-worker ping: $reply"
+          case "$reply" in *pong*) ;; *) echo "unexpected wa-worker ping reply: $reply" >&2; exit 1 ;; esac
+          coproc WA { "$bin" --data-dir "$d"; }
+          printf '{"id":"info-1","op":"engine.info"}\n' >&"${WA[1]}"
+          info_reply=""
+          n=0
+          while IFS= read -r -t 10 line <&"${WA[0]}"; do
+            n=$((n + 1))
+            case "$line" in
+              *\"id\":*) info_reply="$line"; break ;;
+              *\"event\":*) [ "$n" -lt 32 ] || break; continue ;;
+              *) info_reply="$line"; break ;;
+            esac
+          done
+          echo "wa-worker info: $info_reply" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$info_reply" in *\"id\":\"info-1\"*\"name\":\"rustsale-wa-worker\"*) ;; *) exit 1 ;; esac
+          rc_lock=0; "$bin" --data-dir "$d" </dev/null >/dev/null 2>&1 || rc_lock=$?
+          [ "$rc_lock" = 75 ]
+          wa_in="${WA[1]}"; exec {wa_in}>&-
+          wait "$WA_PID"
+          rc_missing=0; env -u RUSTSALE_DATA_DIR "$bin" </dev/null >/dev/null 2>&1 || rc_missing=$?
+          [ "$rc_missing" = 64 ]
+          rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
+          [ "$rc_nodir" = 78 ]
+      - name: Run rul-core/wa/tests/
+        run: |
+          set -euo pipefail
+          bun test rul-core/wa/tests/ 2>&1 | tee "$RUNNER_TEMP/wa-tests.log"
 
   # Light job (moved from retired nsh-v3-gates): the build path must fail on a secret key.
   secret-guard:
@@ -174,14 +177,15 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.status_sha || inputs.ref }}
-      - name: No new .rs, no codegen edits, no new Cargo dependency vs the base branch
+      - name: Enforce 0 tracked .rs / Cargo.toml / Cargo.lock files repo-wide (and zero new Rust vs base)
         env:
           BASE_REF: ${{ github.base_ref || 'master' }}
           EVENT_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "push" ]; then
-            echo "push event: guard only checks pull requests"; exit 0
+            scripts/v4/check-zero-new-rust.sh HEAD
+            exit 0
           fi
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           if [ -z "$EVENT_BASE_REF" ] && ! git cat-file -e "origin/${BASE_REF}:scripts/v4/check-zero-new-rust.sh" 2>/dev/null; then

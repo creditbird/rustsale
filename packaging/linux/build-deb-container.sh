@@ -21,8 +21,8 @@ assert_supabase_settings
 IMG="rustsale-deb-build:$TAG"
 "$CTR" build -q --build-arg "BASE=$BASE" -t "$IMG" -f "$HERE/container/Containerfile.deb" "$HERE/container"
 
-# A clean copy of the committed files (HEAD; the container builds rustsale-engine and runs nsh package), a copy of nsh's home,
-# and a cache volume for cargo's registry and the build output (one per distro, never shared between distros).
+# A clean copy of the committed files (HEAD; the container runs nsh package with prebuilt runtime — 0 Rust)
+# and a copy of nsh's home. All pure-Rul workers (including rustsale-wa-worker) are staged on the host.
 WORK="$(mktemp -d)"; # Files written by the container run as root; on a CI runner fall back to sudo, and never let cleanup change the exit code.
 trap 'rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/src" "$OUT"
@@ -41,43 +41,25 @@ if [[ -n "${RUSTSALE_WORKER:-}" ]]; then
   [[ -x "$RUSTSALE_WORKER" ]] || { echo "RUSTSALE_WORKER=$RUSTSALE_WORKER is not an executable file" >&2; exit 1; }
   install -m 0755 "$RUSTSALE_WORKER" "$WORK/worker/rustsale-rul-worker"
 fi
-# Phase 3 Rul binaries (RS-V4 #348): rustsale-daemon, rustsale-mcp, rustsale-cli (prebuilt via env or built with rul).
+# Phase 3/4 pure-Rul binaries (RS-V4 #348/#380/#385): daemon, mcp, cli, pollers, workers, and rustsale-wa-worker
+# (prebuilt via env or built with rul via scripts/v4/build-rul-*.sh).
 stage_p3_rul_binaries "$WORK/p3"
-# The engine sidecar (RS-V4 #182): when RUSTSALE_ENGINE is pre-supplied, copy it in; otherwise build and verify
-# it inside the $BASE container so it uses Containerfile.deb's pinned Rust toolchain (1.98.1) and links strictly
-# against $BASE's own glibc and system libraries (never inheriting host glibc symbols).
-mkdir -p "$WORK/engine"
-if [[ -n "${RUSTSALE_ENGINE:-}" ]]; then
-  [[ -x "$RUSTSALE_ENGINE" ]] || { echo "RUSTSALE_ENGINE=$RUSTSALE_ENGINE is not an executable file" >&2; exit 1; }
-  install -m 0755 "$RUSTSALE_ENGINE" "$WORK/engine/rustsale-engine"
-fi
 RUSTSALE_GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 mkdir -p "$WORK/sidecar"
 "$HERE/build-sidecar.sh" "$WORK/sidecar"
-VOL="rustsale-deb-cache-$TAG"
-"$CTR" volume exists "$VOL" 2>/dev/null || "$CTR" volume create "$VOL" >/dev/null
 
-"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/p3:/p3:ro" -v "$WORK/engine:/engine:ro" -v "$VOL:/cache" -v "$(cd "$OUT" && pwd):/out" \
-  -e CARGO_TARGET_DIR=/cache/target -e CARGO_HOME=/cache/cargo -e RUSTUP_HOME=/opt/rustup -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
-  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+"$CTR" run --rm -v "$WORK/src:/src" -v "$WORK/nsh:/root/.nsh" -v "$WORK/sidecar:/sidecar:ro" -v "$WORK/worker:/worker:ro" -v "$WORK/p3:/p3:ro" -v "$(cd "$OUT" && pwd):/out" \
+  -e RUSTSALE_GIT_COMMIT="$RUSTSALE_GIT_COMMIT" \
+  -e VITE_SUPABASE_URL -e VITE_SUPABASE_ANON_KEY -e RUSTSALE_SUPABASE_URL -e RUSTSALE_SUPABASE_ANON_KEY -e RUSTSALE_DEV_BUILD \
   -w /src "$IMG" bash -euo pipefail -c '
-    export PATH=/root/.nsh/bin:/opt/cargo/bin:$PATH
-    ENGINE_BIN=""
-    if [ -f /engine/rustsale-engine ]; then
-      ENGINE_BIN=/engine/rustsale-engine
-    elif [ -x scripts/v4/package-engine.sh ]; then
-      ENGINE_DIR="$(CARGO_TARGET_DIR=/cache/engine-target scripts/v4/package-engine.sh /tmp/engine-pkg)"
-      scripts/v4/verify-engine.sh "$ENGINE_DIR"
-      ENGINE_BIN="$ENGINE_DIR/linux-x86_64/rustsale-engine"
-    fi
+    export PATH=/root/.nsh/bin:$PATH
     rm -rf /out/nsh && (cd app && nsh package --target linux -o /out/nsh)
     APP_DIR="$(find /out/nsh -mindepth 1 -maxdepth 1 -type d | head -n1)"
     install -m 0755 /sidecar/cloak-runtime "$APP_DIR/cloak-runtime"
     if [ -f /worker/rustsale-rul-worker ]; then install -m 0755 /worker/rustsale-rul-worker "$APP_DIR/rustsale-rul-worker"; fi
-    for p3bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker; do
+    for p3bin in rustsale-daemon rustsale-mcp rustsale-cli rustsale-fb-poller rustsale-campaign-scheduler rustsale-zalo-worker rustsale-license-worker rustsale-util-worker rustsale-scraper-worker rustsale-media-worker rustsale-wa-worker; do
       if [ -f "/p3/$p3bin" ]; then install -m 0755 "/p3/$p3bin" "$APP_DIR/$p3bin"; fi
     done
-    if [ -n "$ENGINE_BIN" ]; then install -m 0755 "$ENGINE_BIN" "$APP_DIR/rustsale-engine"; fi
     packaging/linux/build-deb.sh "$APP_DIR" /out
     chmod -R a+rX /out'
 echo "done: $OUT"

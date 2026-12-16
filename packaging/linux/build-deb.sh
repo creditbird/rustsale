@@ -16,11 +16,9 @@ ROOT="$WORK/root"
 mkdir -p "$ROOT" "$OUT"
 stage_tree "$SRC" "$ROOT"
 assert_no_demo "$(find_runner "$SRC")"
-# Post-#380: license auth and Supabase config move to rustsale-license-worker (Rul).
+# Post-#380/#385: license auth and Supabase config live in rustsale-license-worker (pure Rul).
 if [[ -x "$SRC/rustsale-license-worker" ]]; then
   assert_supabase_baked "$SRC/rustsale-license-worker"
-elif [[ -x "$SRC/rustsale-engine" ]]; then
-  echo "note: skipping assert_supabase_baked (rustsale-license-worker not staged on this ref yet)" >&2
 else
   assert_supabase_baked "$(find_runner "$SRC")"
 fi
@@ -31,7 +29,7 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   # own shlibs data: libc6 (>= <the glibc that built it>), libssl3t64, libgtk-4-1, ...
   DEPENDS="$(shlibs_depends "$RUNNER" "$WORK" \
     "$SRC/rustsale-rul-worker" \
-    "$SRC/rustsale-engine" \
+    "$SRC/rustsale-wa-worker" \
     "$SRC/rustsale-daemon" \
     "$SRC/rustsale-mcp" \
     "$SRC/rustsale-cli" \
