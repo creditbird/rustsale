@@ -1,7 +1,8 @@
 import process from "process";
+import { ConversationNetwork } from "./coreBridge";
 import { CoreError } from "./coreError";
 import { startEngine, stopEngine } from "./engine";
-import { startAllRulSidecars, stopAllRulSidecars } from "./rulSidecars";
+import { setRulSidecarDataDir, stopAllRulSidecars } from "./rulSidecars";
 import { connectWorker, disconnectWorker, isWorkerEnabled } from "./workerWire";
 import { startZaloWorker, stopZaloWorker } from "./zaloWorker";
 
@@ -33,6 +34,7 @@ export interface CoreRuntimeDeps {
   stopZaloWorker?: () => Promise<void>;
   startRulSidecars?: (opts?: { dataDir?: string }) => void;
   stopRulSidecars?: () => Promise<void>;
+  hasEnabledWhatsappAccount?: () => Promise<boolean>;
   isWorkerEnabled?: () => boolean;
 }
 
@@ -45,6 +47,7 @@ export function configureCoreRuntime(deps: CoreRuntimeDeps | null): void {
   runtimeDeps = deps ?? {};
   started = null;
   customDataDir = null;
+  setRulSidecarDataDir(null);
 }
 
 /**
@@ -62,37 +65,78 @@ function activeDataDir(): string | undefined {
   return customDataDir ?? nshDataDir();
 }
 
+function isWhatsappAccountEnabled(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  if (r.enabled !== undefined && r.enabled !== null) {
+    return r.enabled === true || r.enabled === 1;
+  }
+  if (r.is_enabled !== undefined && r.is_enabled !== null) {
+    return r.is_enabled === true || r.is_enabled === 1;
+  }
+  if (typeof r.status === "string") {
+    const s = r.status.trim().toLowerCase();
+    if (s === "disabled" || s === "disconnected" || s === "deleted" || s === "revoked") return false;
+  }
+  return typeof r.id === "number" ? r.id > 0 : true;
+}
+
+async function hasEnabledWhatsappAccountFromWorker(): Promise<boolean> {
+  try {
+    const rows = await ConversationNetwork.whatsappAccounts();
+    return Array.isArray(rows) && rows.some(isWhatsappAccountEnabled);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Starts the v4 runtime once (`WorkerPool` + `EngineClient`) against the active data directory
- * (`switchDataDir` override or `process.dataDir`), without calling `Host.start`. A failed start can be retried.
+ * Starts the v4 runtime once (`WorkerPool`, `rustsale-zalo-worker`, and conditional `EngineClient` when at least
+ * one WhatsApp account is enabled) against the active data directory (`switchDataDir` override or `process.dataDir`),
+ * without calling `Host.start`. Pure-Rul sidecars (`license`, `util`, `scraper`, `media`) stay lazy-started on
+ * first op (#392). A failed start can be retried.
  */
 export function startCore(): Promise<void> {
   if (started === null) {
     const enabled = (runtimeDeps.isWorkerEnabled ?? isWorkerEnabled)();
     const runConnectWorker = runtimeDeps.connectWorker ?? (() => connectWorker({ dataDir: () => importDataDir() }));
+    const legacyEagerEngine =
+      runtimeDeps.startEngine !== undefined && runtimeDeps.hasEnabledWhatsappAccount === undefined;
     const runStartEngine = runtimeDeps.startEngine ?? ((opts?: { dataDir?: string }) => startEngine(opts));
-    // Start `rustsale-zalo-worker` + 4 new pure-Rul sidecars in the real app (no runtimeDeps mock) or when explicitly mocked.
+    const checkEnabledWhatsapp = runtimeDeps.hasEnabledWhatsappAccount ?? hasEnabledWhatsappAccountFromWorker;
+    // Start `rustsale-zalo-worker` in the real app (no runtimeDeps mock) or when explicitly mocked.
+    // The 4 pure-Rul sidecars (`license`/`util`/`scraper`/`media`) are lazy-started on demand (#392).
     const runStartZaloWorker =
       runtimeDeps.startZaloWorker ??
       (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startZaloWorker(opts)) : undefined);
-    const runStartRulSidecars =
-      runtimeDeps.startRulSidecars ??
-      (Object.keys(runtimeDeps).length === 0 ? ((opts?: { dataDir?: string }) => startAllRulSidecars(opts)) : undefined);
+    const runStartRulSidecars = runtimeDeps.startRulSidecars;
     const dataDir = activeDataDir();
-    started = Promise.resolve()
+    setRulSidecarDataDir(dataDir ?? null);
+    const boot = Promise.resolve()
       .then(() => {
         if (enabled && dataDir !== undefined) {
-          runStartEngine({ dataDir });
+          if (legacyEagerEngine) {
+            runStartEngine({ dataDir });
+          }
           runStartZaloWorker?.({ dataDir });
           runStartRulSidecars?.({ dataDir });
         }
       })
       .then(() => runConnectWorker())
+      .then(async () => {
+        if (!legacyEagerEngine && enabled && dataDir !== undefined) {
+          const hasWa = await checkEnabledWhatsapp().catch(() => false);
+          if (hasWa && started === boot) {
+            runStartEngine({ dataDir });
+          }
+        }
+      })
       .then(() => undefined)
       .catch((e: unknown) => {
-        started = null;
+        if (started === boot) started = null;
         throw e;
       });
+    started = boot;
   }
   return started;
 }
@@ -126,6 +170,7 @@ export async function switchDataDir(dir: string | null): Promise<void> {
   const next = dir !== null && dir.trim() !== "" ? dir.trim() : null;
   customDataDir = next;
   started = null;
+  setRulSidecarDataDir(next);
   const runDisconnect = runtimeDeps.disconnectWorker ?? (() => disconnectWorker());
   const runStopEngine = runtimeDeps.stopEngine ?? (() => stopEngine());
   const runStopZaloWorker = runtimeDeps.stopZaloWorker ?? (() => stopZaloWorker());

@@ -64,6 +64,12 @@ const slots: Record<RulSidecarKind, SidecarSlot> = {
   scraper: makeSlot(),
   media: makeSlot(),
 };
+let defaultDataDir: string | null = null;
+
+/** Sets the fallback data directory used when a pure-Rul sidecar lazily starts on first op (#392). */
+export function setRulSidecarDataDir(dir: string | null): void {
+  defaultDataDir = dir !== null && dir.trim() !== "" ? dir.trim() : null;
+}
 
 /** Reactive status signals for each pure-Rul sidecar. */
 export const licenseWorkerState = slots.license.state;
@@ -125,7 +131,7 @@ export function rulSidecarClient(
 ): RulSidecarClient {
   const s = slots[kind];
   if (s.client !== null) return s.client;
-  const dataDir = opts.dataDir ?? process.dataDir;
+  const dataDir = opts.dataDir ?? defaultDataDir ?? process.dataDir;
   if (dataDir === null || dataDir === undefined) {
     throw new Error(`this host has no data directory, so the ${kind} worker cannot start`);
   }
@@ -171,7 +177,11 @@ export async function stopRulSidecar(kind: RulSidecarKind): Promise<void> {
   syncSlot(kind, c, null);
 }
 
-/** Starts all 4 pure-Rul sidecars (`license`, `util`, `scraper`, `media`) against `opts.dataDir`. */
+/**
+ * Starts all 4 pure-Rul sidecars (`license`, `util`, `scraper`, `media`) against `opts.dataDir`.
+ * Kept exported for backwards compatibility; production boot (`app/stores/core.ts`) leaves all 4
+ * sidecars lazy-started via `callRulSidecar()` -> `readySidecar(kind)` on first op (#392).
+ */
 export function startAllRulSidecars(opts: { dataDir?: string } = {}): void {
   for (const kind of RUL_SIDECAR_KINDS) {
     startRulSidecar(kind, opts);
