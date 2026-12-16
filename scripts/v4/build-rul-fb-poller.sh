@@ -36,6 +36,7 @@ for m in \
   fb_vault.rul \
   fb_graph_http.rul \
   fb_automations.rul \
+  fb_messenger_sync.rul \
   fb_poller_main.rul
 do
   "$rul_bin" check --module "$root/rul-core/facebook/$m" >&2
@@ -49,6 +50,7 @@ done
   "$root/rul-core/facebook/fb_vault.rul" \
   "$root/rul-core/facebook/fb_graph_http.rul" \
   "$root/rul-core/facebook/fb_automations.rul" \
+  "$root/rul-core/facebook/fb_messenger_sync.rul" \
   "$root/rul-core/facebook/fb_poller_main.rul" \
   --entry fb_poller::main \
   -o "$out/rustsale-fb-poller.rl" >&2
