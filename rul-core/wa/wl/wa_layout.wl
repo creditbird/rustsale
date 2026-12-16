@@ -161,3 +161,12 @@ const MB_PLAIN   = 0x00800000;   // media plaintext (grown on demand)
 const MB_CAP     = 0x00F00000;   // 15 MiB
 const MB_ENC     = 0x01800000;   // media enc||mac
 const MB_END     = 0x02800000;
+
+// campaign engine scratch (OB_CAMP block, 0x7000A8..0x7000FF)
+const CP_NEXT    = 0x007000A8;   // next campaign step (monotonic ms)
+const CP_MIN     = 0x007000B0;   // rate_limit_min_delay_secs of the active campaign
+const CP_MAX     = 0x007000B8;   // rate_limit_max_delay_secs
+const CP_BURST   = 0x007000C0;   // burst_limit_per_batch (1..100)
+const CP_PAUSE   = 0x007000C8;   // burst_pause_secs
+const CP_CNT     = 0x007000D0;   // recipients enqueued in the current burst
+const CP_CID     = 0x007000D8;   // id of the active campaign

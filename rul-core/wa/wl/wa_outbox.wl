@@ -1005,12 +1005,51 @@ func ob_conn_lost(hard) {
   return 0;
 }
 
+
+// ======================= campaigns (B4) =======================
+// Idle step of the outbox: lets the campaign engine queue the next recipient (pacing: random delay between messages, pause after a burst).
+func camp_tick(now) {
+  if (now < ld64le(CP_NEXT)) { return 0; }
+  let acc = ld64le(SUP_ACC);
+  if (acc <= 0) { return 0; }
+  let r = wa_db_bridge::db_camp_step(acc);
+  wa_db_bridge::db_close();
+  if (r == 0 || r == 3 || r < 0) { st64le(CP_NEXT, now + 1000); return 0; }
+  if (r == 2) { return 0; }
+  let mn = ld64le(CP_MIN);
+  if (mn < 1) { mn = 1; }
+  let mx = ld64le(CP_MAX);
+  if (mx < mn) { mx = mn; }
+  if (mx > 3600) { mx = 3600; }
+  if (mn > mx) { mn = mx; }
+  let d = mn;
+  if (mx > mn) {
+    wa_crypto::rand(OB_NUMB, 4, 0, 0);
+    d = mn + ld32le(OB_NUMB) % (mx - mn + 1);
+  }
+  let bl = ld64le(CP_BURST);
+  if (bl < 1) { bl = 1; }
+  if (bl > 100) { bl = 100; }
+  let cnt = ld64le(CP_CNT) + 1;
+  if (cnt >= bl) {
+    cnt = 0;
+    let ps = ld64le(CP_PAUSE);
+    if (ps > d) { d = ps; }
+    if (d > 86400) { d = 86400; }
+  }
+  st64le(CP_CNT, cnt);
+  st64le(CP_NEXT, now + d * 1000);
+  return 0;
+}
+
 // driven by the supervisor on every online tick (now = monotonic ms)
 func ob_tick(now) {
   if (ld64le(OB_HALT) != 0) { return 0; }
   if (ld64le(OB_BOOT) == 0) {
     st64le(OB_BOOT, 1);
     wa_db_bridge::db_ob_recover();
+    wa_db_bridge::db_close();
+    wa_db_bridge::db_camp_recover();
     wa_db_bridge::db_close();
   }
   let st = ld64le(OB_ST);
@@ -1020,7 +1059,7 @@ func ob_tick(now) {
     let acc = ld64le(SUP_ACC);
     if (acc <= 0) { return 0; }
     let r = wa_db_bridge::db_ob_peek(acc);
-    if (r <= 0) { wa_db_bridge::db_close(); return 0; }
+    if (r <= 0) { wa_db_bridge::db_close(); return camp_tick(now); }
     r = wa_db_bridge::db_ob_claim(acc);
     wa_db_bridge::db_close();
     if (r <= 0) { return 0; }

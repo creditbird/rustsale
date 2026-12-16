@@ -80,6 +80,9 @@ import wa_db_bridge::db_ob_fail(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ob_auth_invalid(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ob_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ob_attempts(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_camp_start(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_camp_step(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_camp_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_del(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -153,7 +156,8 @@ data M_UNSUPPORTED str "unsupported op";
 data M_LINE_LONG str "request line of 1048576 bytes or more";
 data M_BAD_ID str "id must be a number, string or null (max 128 bytes)";
 data M_BAD_ARGS str "invalid arguments for ";
-data M_CAMP_UNAVAIL str "WhatsApp campaign sending is not available in rustsale-wa-worker yet (messaging engine pending)";
+data M_CAMP_NOSTART str "Campaign cannot be started (unknown, already finished, or no assigned account)";
+data M_CAMP_DBERR str "Campaign database error";
 data M_STORE_FAIL str "failed to create the temporary WhatsApp session store";
 data M_DISC_FAIL str "failed to disconnect the WhatsApp account";
 data M_NOT_READY str "worker data directory is not initialised";
@@ -872,7 +876,12 @@ export func handle_line(off, len) {
     let v = args_one(ar_o, ar_l, 2);
     let a = v < 0 ? -1 : id_value(v);
     if (a < 0) { return reply_bad_args(id_o, id_l, op_o, op_l); }
-    return reply_domain(id_o, id_l, M_CAMP_UNAVAIL.off, M_CAMP_UNAVAIL.len);
+    let cr = wa_db_bridge::db_camp_start(a);
+    wa_db_bridge::db_close();
+    if (cr < 0) { return reply_domain(id_o, id_l, M_CAMP_DBERR.off, M_CAMP_DBERR.len); }
+    if (cr == 0) { return reply_domain(id_o, id_l, M_CAMP_NOSTART.off, M_CAMP_NOSTART.len); }
+    st64le(CP_NEXT, 0);
+    return reply_null(id_o, id_l);
   }
   return reply_code(id_o, id_l, ERR_UNSUPPORTED, sp_mk(M_UNSUPPORTED.off, M_UNSUPPORTED.len));
 }
