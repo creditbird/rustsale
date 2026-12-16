@@ -1002,6 +1002,438 @@ exit 2
     }
   });
 
+  test("RS-V4 #386: real TLS 1.3 multi-record (>4 KiB) burst + immediate close, OpenSSL err-queue recovery, and Postgres numeric(12,2) decimal parsing", async () => {
+    const certPath = join(tempRoot, "tls13-multi-cert.pem");
+    const keyPath = join(tempRoot, "tls13-multi-key.pem");
+    const statsPath = join(tempRoot, "tls13-multi-stats.json");
+    const serverScriptPath = join(tempRoot, "tls13_multirecord_server.py");
+
+    const gen = Bun.spawnSync([
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      certPath,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+    ]);
+    expect(gen.exitCode).toBe(0);
+
+    const EXPIRED_TOKEN = "tok_expired_rs386_initial_000";
+    const REFRESH_TOKEN = "tok_refresh_rs386_secret_111";
+    const ROTATED_TOKEN = "tok_rotated_rs386_" + "a".repeat(900);
+    const USER_ID = "user-rs386-uuid-0001";
+    const USER_EMAIL = "rs386@rustsale.test";
+    const ANON_KEY = "tls13_rs386_anon_key";
+
+    const pyServer = `import json, os, socket, ssl, sys, threading
+
+cert_path = sys.argv[1]
+key_path = sys.argv[2]
+stats_path = sys.argv[3]
+
+EXPIRED_TOKEN = ${JSON.stringify(EXPIRED_TOKEN)}
+REFRESH_TOKEN = ${JSON.stringify(REFRESH_TOKEN)}
+ROTATED_TOKEN = ${JSON.stringify(ROTATED_TOKEN)}
+USER_ID = ${JSON.stringify(USER_ID)}
+USER_EMAIL = ${JSON.stringify(USER_EMAIL)}
+
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+
+stats = {
+    "tls_versions": [],
+    "records_by_path": {},
+    "refresh_hits": 0,
+    "devices_hits": 0,
+    "poison_injected": 0,
+    "create_payment_hits": 0,
+    "payment_status_hits": 0,
+}
+lock = threading.Lock()
+state = {"poison_once": True, "order_code": 0, "payment_status_calls": 0}
+
+def save_stats():
+    with open(stats_path, "w", encoding="utf-8") as f:
+        json.dump(stats, f)
+
+def build_plans_raw_json():
+    pad = "P" * 520
+    # Construct raw JSON text literally preserving .00 decimals (no float normalization).
+    items = [
+        f'{{"id":"starter","name":"Starter 2K","price":2000.00,"duration_days":7,"max_devices":1,"description":"Starter {pad}","badge_text":"TEST","is_active":true,"sort_order":1}}',
+        f'{{"id":"enterprise","name":"Enterprise 499K","price":499000.00,"duration_days":30,"max_devices":10,"description":"Enterprise {pad}","badge_text":"PRO","is_active":true,"sort_order":2}}',
+        f'{{"id":"pro_str","name":"Pro String Decimal","price":"199000.00","duration_days":30,"max_devices":3,"description":"String price {pad}","badge_text":"STR","is_active":true,"sort_order":3}}',
+        f'{{"id":"free_zero","name":"Zero Decimal","price":0.00,"duration_days":30,"max_devices":1,"description":"Zero price {pad}","is_active":true,"sort_order":4}}',
+        f'{{"id":"bad_neg","name":"Negative Price","price":-500.00,"duration_days":30,"max_devices":1,"description":"Bad negative {pad}","is_active":true,"sort_order":5}}',
+        f'{{"id":"bad_fmt","name":"Malformed Price","price":"199000.00abc","duration_days":30,"max_devices":1,"description":"Bad fmt {pad}","is_active":true,"sort_order":6}}',
+        f'{{"id":"bad_dot","name":"Trailing Dot","price":"123.","duration_days":30,"max_devices":1,"description":"Trailing dot {pad}","is_active":true,"sort_order":7}}',
+        f'{{"id":"bad_lead","name":"Leading Dot","price":".50","duration_days":30,"max_devices":1,"description":"Leading dot {pad}","is_active":true,"sort_order":8}}',
+    ]
+    raw = "[" + ",".join(items) + "]"
+    assert len(raw.encode("utf-8")) > 4096
+    return raw
+
+def build_refresh_raw_json():
+    meta_pad = "M" * 1600
+    obj = {
+        "access_token": ROTATED_TOKEN,
+        "token_type": "bearer",
+        "expires_in": 3600,
+        "expires_at": 4102444800,
+        "refresh_token": REFRESH_TOKEN,
+        "user": {
+            "id": USER_ID,
+            "email": USER_EMAIL,
+            "app_metadata": {"provider": "email", "providers": ["email"], "padding": meta_pad},
+        },
+    }
+    raw = json.dumps(obj)
+    assert len(raw.encode("utf-8")) > 2048
+    return raw
+
+def build_devices_raw_json():
+    pad = "D" * 620
+    devs = []
+    for i in range(1, 5):
+        devs.append({
+            "id": f"550e8400-e29b-41d4-a716-44665544000{i}",
+            "user_id": USER_ID,
+            "hardware_id": f"HWID-000{i}-AAAA-BBBB-CCCC",
+            "device_name": f"tls13-host-{i}",
+            "os_info": f"linux (x86_64) {pad}",
+            "status": "active",
+            "last_active": "2026-12-16T04:00:00Z",
+            "created_at": f"2026-12-0{i}T00:00:00Z",
+        })
+    raw = json.dumps(devs)
+    assert len(raw.encode("utf-8")) > 2048
+    return raw
+
+def read_http_request(tls_sock):
+    buf = b""
+    while b"\\r\\n\\r\\n" not in buf:
+        chunk = tls_sock.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    if b"\\r\\n\\r\\n" not in buf:
+        return None, None, {}, b""
+    head, rest = buf.split(b"\\r\\n\\r\\n", 1)
+    lines = head.decode("iso-8859-1").split("\\r\\n")
+    parts = lines[0].split(" ")
+    method = parts[0]
+    target = parts[1] if len(parts) > 1 else "/"
+    headers = {}
+    for ln in lines[1:]:
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    clen = int(headers.get("content-length", "0"))
+    while len(rest) < clen:
+        chunk = tls_sock.recv(4096)
+        if not chunk:
+            break
+        rest += chunk
+    return method, target, headers, rest[:clen]
+
+def send_multirecord_burst(tls_sock, status_line, body_str, chunk_size=750):
+    body = body_str.encode("utf-8")
+    hdr = (
+        f"HTTP/1.1 {status_line}\\r\\n"
+        "Content-Type: application/json\\r\\n"
+        f"Content-Length: {len(body)}\\r\\n"
+        "Connection: close\\r\\n"
+        "\\r\\n"
+    ).encode("ascii")
+    payload = hdr + body
+    # Coalesce multiple distinct TLS 1.3 records into one TCP burst, then immediately close.
+    tls_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+    records = 0
+    for i in range(0, len(payload), chunk_size):
+        tls_sock.sendall(payload[i:i + chunk_size])
+        records += 1
+    tls_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+    return records
+
+def handle(conn):
+    try:
+        with lock:
+            do_poison = state["poison_once"]
+            if do_poison:
+                state["poison_once"] = False
+                stats["poison_injected"] += 1
+                save_stats()
+        if do_poison:
+            # Deliberately send invalid non-TLS bytes so OpenSSL client SSL_do_handshake fails
+            # and pushes SSL_R_WRONG_VERSION_NUMBER onto its thread error queue.
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 400 Bad TLS Record For Queue Test\\r\\n\\r\\n")
+            conn.close()
+            return
+
+        tls_sock = ctx.wrap_socket(conn, server_side=True)
+        ver = tls_sock.version()
+        method, target, headers, body = read_http_request(tls_sock)
+        if not method:
+            tls_sock.close()
+            return
+        path = target.split("?", 1)[0]
+        query = target.split("?", 1)[1] if "?" in target else ""
+        auth = headers.get("authorization", "")
+
+        status_line = "404 Not Found"
+        resp_body = '{"error":"not_found"}'
+        chunk_size = 750
+
+        if method == "GET" and path == "/rest/v1/subscription_plans":
+            status_line = "200 OK"
+            resp_body = build_plans_raw_json()
+            chunk_size = 900
+        elif method == "POST" and path == "/auth/v1/token" and "grant_type=refresh_token" in query:
+            req_obj = json.loads(body.decode("utf-8"))
+            if req_obj.get("refresh_token") == REFRESH_TOKEN:
+                status_line = "200 OK"
+                resp_body = build_refresh_raw_json()
+                chunk_size = 650
+                with lock:
+                    stats["refresh_hits"] += 1
+            else:
+                status_line = "401 Unauthorized"
+                resp_body = '{"error":"invalid_grant"}'
+        elif method == "GET" and path == "/auth/v1/user":
+            if auth == f"Bearer {ROTATED_TOKEN}":
+                status_line = "200 OK"
+                resp_body = json.dumps({"id": USER_ID, "email": USER_EMAIL})
+            else:
+                status_line = "401 Unauthorized"
+                resp_body = '{"error":"expired"}'
+        elif method == "POST" and path == "/rest/v1/rpc/check_or_register_device":
+            if auth == f"Bearer {ROTATED_TOKEN}":
+                status_line = "200 OK"
+                resp_body = json.dumps({
+                    "allowed": True,
+                    "reason": "existing_device",
+                    "device_id": "550e8400-e29b-41d4-a716-446655440001",
+                    "plan_id": "enterprise",
+                    "expires_at": "2027-12-31T23:59:59Z",
+                    "max_devices": 10,
+                })
+            else:
+                status_line = "401 Unauthorized"
+                resp_body = '{"error":"unauthorized"}'
+        elif method == "GET" and path == "/rest/v1/user_devices":
+            if auth == f"Bearer {ROTATED_TOKEN}":
+                status_line = "200 OK"
+                resp_body = build_devices_raw_json()
+                chunk_size = 650
+                with lock:
+                    stats["devices_hits"] += 1
+            else:
+                status_line = "401 Unauthorized"
+                resp_body = '{"error":"unauthorized"}'
+        elif path == "/rest/v1/payment_transactions":
+            if auth != f"Bearer {ROTATED_TOKEN}":
+                status_line = "401 Unauthorized"
+                resp_body = '{"error":"unauthorized"}'
+            elif method == "POST":
+                req_obj = json.loads(body.decode("utf-8"))
+                oc = int(req_obj["order_code"])
+                with lock:
+                    state["order_code"] = oc
+                    stats["create_payment_hits"] += 1
+                pad = "X" * 1800
+                status_line = "201 Created"
+                # Literal Postgres numeric(12,2) amount: 499000.00 + >2 KiB multi-record payload
+                resp_body = (
+                    f'[{{"id":"pay-rs386-1","order_code":{oc},"user_id":"{USER_ID}",'
+                    f'"amount":499000.00,"provider":"sepay","plan_id":"enterprise",'
+                    f'"duration_days":30,"status":"pending",'
+                    f'"qr_code_url":"https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=499000&addInfo=RS%20SEVQR%20TKPRS%20{oc}",'
+                    f'"created_at":"2026-12-16T04:00:00Z","meta_pad":"{pad}"}}]'
+                )
+                chunk_size = 650
+            elif method == "GET":
+                with lock:
+                    oc = state["order_code"]
+                    state["payment_status_calls"] += 1
+                    call_no = state["payment_status_calls"]
+                    stats["payment_status_hits"] += 1
+                pad = "Y" * 1800
+                amt_lit = '499000.00' if call_no == 1 else '"499000.00"'
+                status_line = "200 OK"
+                resp_body = (
+                    f'[{{"id":"pay-rs386-1","order_code":{oc},"user_id":"{USER_ID}",'
+                    f'"amount":{amt_lit},"provider":"sepay","plan_id":"enterprise",'
+                    f'"duration_days":30,"status":"pending",'
+                    f'"qr_code_url":"https://img.vietqr.io/image/ICB-101874355801-compact2.png?amount=499000&addInfo=RS%20SEVQR%20TKPRS%20{oc}",'
+                    f'"created_at":"2026-12-16T04:00:00Z","meta_pad":"{pad}"}}]'
+                )
+                chunk_size = 650
+
+        rec_count = send_multirecord_burst(tls_sock, status_line, resp_body, chunk_size=chunk_size)
+        with lock:
+            stats["tls_versions"].append(ver)
+            stats["records_by_path"].setdefault(f"{method} {path}", []).append(rec_count)
+            save_stats()
+        tls_sock.close()
+    except Exception as e:
+        sys.stderr.write(f"server error: {e}\\n")
+        sys.stderr.flush()
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 0))
+port = srv.getsockname()[1]
+srv.listen(32)
+print(f"READY {port}", flush=True)
+
+while True:
+    c, _ = srv.accept()
+    threading.Thread(target=handle, args=(c,), daemon=True).start()
+`;
+    writeFileSync(serverScriptPath, pyServer, "utf8");
+
+    const pyProc = Bun.spawn(["python3", "-u", serverScriptPath, certPath, keyPath, statsPath], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    // Wait for "READY <port>"
+    const reader = pyProc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let readyLine = "";
+    while (!readyLine.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      readyLine += decoder.decode(value, { stream: true });
+    }
+    reader.releaseLock();
+    const m = /^READY (\d+)/.exec(readyLine.trim());
+    expect(m).not.toBeNull();
+    const port = Number(m![1]);
+
+    const expiredSessionJson = JSON.stringify({
+      access_token: EXPIRED_TOKEN,
+      refresh_token: REFRESH_TOKEN,
+      expires_at: 1000, // expired in 1970 -> forces POST /auth/v1/token?grant_type=refresh_token
+      user: { id: USER_ID, email: USER_EMAIL },
+    });
+
+    const w = new LicenseWorkerHarness(["--secret-store", "env"], {
+      RUSTSALE_LICENSE_BASE_URL: `https://127.0.0.1:${port}`,
+      RUSTSALE_SUPABASE_ANON_KEY: ANON_KEY,
+      RUSTSALE_SECRET_LICENSE_SESSION: expiredSessionJson,
+    });
+
+    try {
+      // 1. license.plans with an expired session:
+      //    - Connection #1 (proactive refresh_token) hits intentional non-TLS garbage -> OpenSSL
+      //      SSL_do_handshake fails and pushes SSL_R_WRONG_VERSION_NUMBER onto thread error queue;
+      //      stdlib/tls.rul drain_err_queue() clears it immediately.
+      //    - Connection #2 (GET /rest/v1/subscription_plans on the SAME worker process) succeeds
+      //      over real TLS 1.3 multi-record (>4 KiB, >=4 records in 1 TCP burst + immediate close)
+      //      and parses literal Postgres numeric(12,2) decimals & rejects malformed prices.
+      const plansRes = await w.call(1, "license.plans", {});
+      const plansOk = plansRes.ok as {
+        plans: Array<{ id: string; price: number }>;
+        fallback: boolean;
+      };
+      expect(plansOk.fallback).toBe(false);
+      const priceById = Object.fromEntries(plansOk.plans.map((p) => [p.id, p.price]));
+      expect(priceById.starter).toBe(2000);
+      expect(priceById.enterprise).toBe(499000);
+      expect(priceById.pro_str).toBe(199000);
+      expect(priceById.free_zero).toBe(0);
+      expect(priceById.bad_neg).toBe(0);
+      expect(priceById.bad_fmt).toBe(0);
+      expect(priceById.bad_dot).toBe(0);
+      expect(priceById.bad_lead).toBe(0);
+
+      // 2. license.refresh with still-expired access_token -> forces multi-record TLS 1.3
+      //    POST /auth/v1/token?grant_type=refresh_token (>2 KiB) + GET /rest/v1/user_devices (>2 KiB, 4 devices)
+      //    in 1 TCP burst + immediate close.
+      const refRes = await w.call(2, "license.refresh", {});
+      const refOk = refRes.ok as {
+        verified: boolean;
+        devices: Array<{ id: string }>;
+        verification: { allowed: boolean; plan_id: string };
+      };
+      expect(refOk.verified).toBe(true);
+      expect(refOk.verification.allowed).toBe(true);
+      expect(refOk.verification.plan_id).toBe("enterprise");
+      expect(refOk.devices.length).toBeGreaterThanOrEqual(3);
+
+      // 3. license.createPayment & license.paymentStatus with literal "amount": 499000.00 (and "499000.00")
+      const cpRes = await w.call(3, "license.createPayment", { plan_id: "enterprise" });
+      const cpOk = cpRes.ok as {
+        transaction: { order_code: number; amount: number; status: string };
+        polling: boolean;
+      };
+      expect(cpOk.polling).toBe(true);
+      expect(cpOk.transaction.order_code).toBeGreaterThan(0);
+      expect(cpOk.transaction.amount).toBe(499000);
+
+      const ps1 = await w.call(4, "license.paymentStatus", {
+        order_code: cpOk.transaction.order_code,
+      });
+      expect((ps1.ok as { transaction: { amount: number } }).transaction.amount).toBe(499000);
+
+      // Second paymentStatus returns string "amount": "499000.00"
+      const ps2 = await w.call(5, "license.paymentStatus", {
+        order_code: cpOk.transaction.order_code,
+      });
+      expect((ps2.ok as { transaction: { amount: number } }).transaction.amount).toBe(499000);
+
+      await w.call(6, "license.stopPaymentPolling", { cancel_order: false });
+      expect(await w.close()).toBe(0);
+
+      // Verify server-side telemetry: true TLSv1.3, >=3 records on multi-record endpoints, refresh + devices hit!
+      const stats = JSON.parse(await Bun.file(statsPath).text()) as {
+        tls_versions: string[];
+        records_by_path: Record<string, number[]>;
+        refresh_hits: number;
+        devices_hits: number;
+        poison_injected: number;
+        create_payment_hits: number;
+        payment_status_hits: number;
+      };
+      expect(stats.poison_injected).toBe(1);
+      expect(stats.tls_versions.length).toBeGreaterThanOrEqual(6);
+      for (const v of stats.tls_versions) {
+        expect(v).toBe("TLSv1.3");
+      }
+      expect(stats.records_by_path["GET /rest/v1/subscription_plans"]?.[0]).toBeGreaterThanOrEqual(4);
+      expect(stats.records_by_path["POST /auth/v1/token"]?.[0]).toBeGreaterThanOrEqual(3);
+      expect(stats.records_by_path["GET /rest/v1/user_devices"]?.[0]).toBeGreaterThanOrEqual(3);
+      expect(stats.records_by_path["POST /rest/v1/payment_transactions"]?.[0]).toBeGreaterThanOrEqual(3);
+      expect(stats.records_by_path["GET /rest/v1/payment_transactions"]?.[0]).toBeGreaterThanOrEqual(3);
+      expect(stats.refresh_hits).toBeGreaterThanOrEqual(1);
+      expect(stats.devices_hits).toBeGreaterThanOrEqual(1);
+      expect(stats.create_payment_hits).toBe(1);
+      expect(stats.payment_status_hits).toBeGreaterThanOrEqual(2);
+    } finally {
+      pyProc.kill();
+      await pyProc.exited;
+    }
+  }, 20000);
+
   test("compile-time Supabase baking: grep -aqF parity, clean-env configured:true, fail-closed rejections, and runtime env override", async () => {
     const bakedOutDir = join(tempRoot, "baked-prod-bin");
     const bakedBin = join(bakedOutDir, "rustsale-license-worker");

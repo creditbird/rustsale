@@ -34,7 +34,7 @@ stdlib_mods=(
   "$stdlib/sha256.rul"
   "$stdlib/base64.rul"
   "$stdlib/json_tape.rul"
-  "$stdlib/tls.rul"
+  "$vendor_stdlib/tls.rul"
   "$stdlib/sqlite_stmt.rul"
   "$vendor_stdlib/csv.rul"
   "$vendor_stdlib/zip.rul"
