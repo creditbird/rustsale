@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-10) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-11) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
