@@ -4,8 +4,9 @@
 //   OB_ST 0 idle | 1 wait media_conn IQ | 2 wait prekey bundle IQ | 3 wait server ack | 4 ready to resume (IQ answered)
 // The heavy work of one stage (file read, encryption, Signal, node build) runs inside ONE tick so the inbound handler
 // (which reuses M_* / L_WA / L_WB) cannot corrupt the outbox state between ticks.
-// Limits (reported): 1:1 chats only (no SenderKey group fan-out), single device (no usync), media <= 15 MiB over a plain-HTTP IPv4
-// CDN endpoint (RUSTSALE_WA_CDN_BASE_URL or the media_conn host when it is an ip:port literal), HTTPS CDN not supported.
+// Limits (reported): 1:1 chats only (no SenderKey group fan-out), single device (no usync), media <= 15 MiB.
+// CDN endpoint (RUSTSALE_WA_CDN_BASE_URL or the media_conn host): https://<dns-or-ip>[:port] over the linked tls.rul (strict verify,
+// default CA + RUSTSALE_WA_CA_CERT / RUSTSALE_WA_WS_CA); plain http:// only for loopback (127.0.0.1 / localhost) test servers.
 
 data O_MC_ID str "ob-mc-";
 data O_PK_ID str "ob-pk-";
@@ -70,7 +71,7 @@ data OE_FEMPTY str "attachment is empty";
 data OE_FURL str "remote attachment URLs are not supported";
 data OE_FPATH str "attachment path missing";
 data OE_MENC str "media encryption failed";
-data OE_CDN str "CDN host unsupported";
+data OE_CDN str "CDN endpoint unsupported";
 data OE_UP str "media upload failed";
 data OE_UPR str "invalid upload response";
 data OE_LOST str "connection lost";
@@ -87,20 +88,26 @@ data O_MJ_ES hex "222c2266696c655f656e635f736861323536223a22";
 data O_MJ_FL hex "222c2266696c655f6c656e677468223a";
 data O_HDR1 hex "20485454502f312e310d0a486f73743a20";
 data O_HDR2 hex "0d0a436f6e74656e742d547970653a206170706c69636174696f6e2f6f637465742d73747265616d0d0a436f6e74656e742d4c656e6774683a20";
+data O_ORIGIN hex "0d0a4f726967696e3a2068747470733a2f2f7765622e77686174736170702e636f6d";
 data O_HDR3 hex "0d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a";
 data O_Q_AUTH hex "3f617574683d";
 data O_Q_TOK hex "26746f6b656e3d";
+data O_SPOOL str "/attachments-spool";
 data O_MMS hex "504f5354202f6d6d732f";
 
 // libc (plain-HTTP IPv4 media upload + attachment file read)
 ffi oc_open "libc.so.6" "open" (nul, i, i) -> i32;
 ffi oc_read "libc.so.6" "read" (i, mut, i) -> i64;
 ffi oc_close "libc.so.6" "close" (i) -> i32;
+ffi oc_rpath "libc.so.6" "realpath" (nul, mut) -> i64;
+ffi oc_fstat "libc.so.6" "fstat" (i, mut) -> i32;
 ffi oc_sock "libc.so.6" "socket" (i, i, i) -> i32;
 ffi oc_conn "libc.so.6" "connect" (i, ro, i) -> i32;
 ffi oc_send "libc.so.6" "send" (i, ro, i, i) -> i64;
 ffi oc_recv "libc.so.6" "recv" (i, mut, i, i) -> i64;
 ffi oc_poll "libc.so.6" "poll" (mut, i, i) -> i32;
+ffi oc_gai "libc.so.6" "getaddrinfo" (nul, nul, ro, mut) -> i32;
+ffi oc_freeai "libc.so.6" "freeaddrinfo" (i) -> void;
 
 // extra scratch slots (inside the OB_SOCK / OB_BODY pages)
 const OB_RSTART = 0x007B0040;  // start of the JSON object of the upload response
@@ -108,8 +115,28 @@ const OB_RLEN   = 0x007B0048;
 const OB_CAPL   = 0x007B0050;  // caption length (bytes at OB_CAP_B)
 const OB_FNL    = 0x007B0058;  // file name length (bytes at OB_FN_B)
 const OB_MIML   = 0x007B0060;  // mime length (bytes at OB_MIME_B)
+// CDN target + connection state (inside the OB_SOCK page; +0x00..+0x60 slots/pollfd above)
+const OB_UTLS   = 0x007B0070;  // 1 = https (TLS), 0 = plain http (loopback only)
+const OB_UHL    = 0x007B0078;  // host length (bytes at OB_UHOST, NUL terminated)
+const OB_UPORT  = 0x007B0080;
+const OB_UFD    = 0x007B0088;  // socket fd or -1
+const OB_UCTX   = 0x007B0090;  // tls ctx slot or -1
+const OB_USESS  = 0x007B0098;  // tls session slot or -1
+const OB_UVER   = 0x007B00A0;  // 1 = verify peer (fail-closed), 0 = loopback test mode
+const OB_UCAL   = 0x007B00A8;  // CA path length (bytes at OB_UCA)
+const OB_UAI    = 0x007B00B0;  // 48 B copy of struct addrinfo
+const OB_UENV   = 0x007B00F0;  // 8 B env scratch
+const OB_UHOST  = 0x007B0900;  // 256 B host (NUL terminated)
+const OB_UPORTS = 0x007B0A00;  // 8 B port string (NUL terminated)
+const OB_UHINT  = 0x007B0A10;  // 48 B addrinfo hints
+const OB_UADDR  = 0x007B0B00;  // 128 B sockaddr of the candidate being dialed
+const OB_UCA    = 0x007B0C00;  // 256 B CA file path
+const OB_USSRF  = 0x007B00F8;  // 1 = destination host comes from the (untrusted) media_conn stanza: internal IPs are refused
 const OB_HEAD   = 0x007B0100;  // http request head (<= 1792 B)
 const OB_JO     = 0x007B0800;  // js_next out (40 B)
+const OB_RPT    = 0x007B2000;  // 4 KiB realpath of the attachment
+const OB_RPS    = 0x007B3000;  // 4 KiB realpath of <dataDir>/attachments-spool
+const OB_STAT   = 0x007B4000;  // 160 B struct stat copy
 const OB_CAP_B  = 0x007C0000;  // caption (<= 0x4000)
 const OB_FN_B   = 0x007C4000;  // file name (<= 255)
 const OB_MIME_B = 0x007C4400;  // mime (<= 200)
@@ -327,14 +354,70 @@ func ob_path() {
   return l;
 }
 
-// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path.
+// realpath(mem[src..src+n)) -> mem[dst..). Resolved length, or -1. (glibc realpath writes <= 4096 B into aux.)
+func ob_realpath(src, n, dst) {
+  if (n <= 0 || n > 3900) { return 0 - 1; }
+  mem[src + n] = 0;
+  zaux(0, 4096);
+  let rp = oc_rpath(@mem(src, n + 1), @aux(0, 4096));
+  if (rp == 0) { zaux(0, 4096); return 0 - 1; }
+  let k = 0;
+  while (k < 4095 && aux[k] != 0) { k += 1; }
+  if (k <= 0 || k >= 4095) { zaux(0, 4096); return 0 - 1; }
+  aux2mem(dst, 0, k);
+  mem[dst + k] = 0;
+  zaux(0, 4096);
+  return k;
+}
+
+// Containment check of the attachment path in L_TMP1 (length l): absolute, no NUL / ".." segment, and its realpath must be
+// strictly inside realpath(<dataDir>/attachments-spool) (so symlinks cannot escape). Resolved path -> OB_RPT; returns its length or -1.
+func ob_spool_check(l) {
+  if (l <= 1 || l > 3900 || mem[L_TMP1] != 47) { return 0 - 1; }
+  let i = 0;
+  while (i < l) {
+    if (mem[L_TMP1 + i] == 0) { return 0 - 1; }
+    if (mem[L_TMP1 + i] == 46 && mem[L_TMP1 + i + 1] == 46 && (i == 0 || mem[L_TMP1 + i - 1] == 47) && (i + 2 >= l || mem[L_TMP1 + i + 2] == 47)) { return 0 - 1; }
+    i += 1;
+  }
+  let dd = ld64le(ST_DD_LEN);
+  if (dd <= 0 || dd + O_SPOOL.len > 3800) { return 0 - 1; }
+  cpy(OB_RPT, L_DATA_DIR, dd);
+  let q = ap_cd(OB_RPT + dd, O_SPOOL.off, O_SPOOL.len);
+  let sl = ob_realpath(OB_RPT, q - OB_RPT, OB_RPS);
+  if (sl <= 1) { return 0 - 1; }
+  let tl = ob_realpath(L_TMP1, l, OB_RPT);
+  if (tl <= sl + 1) { return 0 - 1; }
+  if (mem[OB_RPT + sl] != 47) { return 0 - 1; }
+  let j = 0;
+  while (j < sl) {
+    if (mem[OB_RPT + j] != mem[OB_RPS + j]) { return 0 - 1; }
+    j += 1;
+  }
+  return tl;
+}
+
+// Reads the attachment into MB_PLAIN. Length, or -1 io, -2 too big, -3 empty, -4 remote url, -5 no path / rejected path.
+// Only regular files that resolve inside <dataDir>/attachments-spool are read (O_NOFOLLOW + fstat S_ISREG).
 func ob_readfile() {
   if (wa_crypto::ensure(MB_END) < 0) { return 0 - 1; }
   let l = ob_path();
   if (l == 0 - 2) { return 0 - 4; }
   if (l < 0) { return 0 - 5; }
-  let fd = ob_i32(oc_open(@mem(L_TMP1, l + 1), 0x80000, 0));
+  let tl = ob_spool_check(l);
+  if (tl < 0) { return 0 - 5; }
+  // O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK (a FIFO cannot block the open)
+  let fd = ob_i32(oc_open(@mem(OB_RPT, tl + 1), 0xA0800, 0));
   if (fd < 0) { return 0 - 1; }
+  zaux(0, 160);
+  if (ob_i32(oc_fstat(fd, @aux(0, 160))) != 0) { oc_close(fd); return 0 - 1; }
+  aux2mem(OB_STAT, 0, 160);
+  zaux(0, 160);
+  let mode = ld32le(OB_STAT + 24);
+  if ((mode & 0xF000) != 0x8000) { oc_close(fd); return 0 - 5; }
+  let sz = ld64le(OB_STAT + 48);
+  if (sz > MB_CAP) { oc_close(fd); return 0 - 2; }
+  if (sz <= 0) { oc_close(fd); return 0 - 3; }
   let tot = 0;
   while (1) {
     let want = MB_CAP + 1 - tot;
@@ -377,52 +460,50 @@ func ob_encrypt(kind, plen) {
   return 0;
 }
 
-// ======================= CDN upload over plain HTTP/1.1 (IPv4 literal host) =======================
-// target: env RUSTSALE_WA_CDN_BASE_URL (http://a.b.c.d[:port][/..]) else the media_conn host when it is an ip[:port] literal.
-// Fills OB_TOK (+56 length) with host[:port] and the sockaddr_in at OB_SOCK. 0 or -1 (unsupported).
+// ======================= CDN upload over HTTP/1.1 (TLS via tls.rul, DNS via getaddrinfo) =======================
+// target: env RUSTSALE_WA_CDN_BASE_URL else the media_conn host. Forms: https://host[:port] (default 443), http://host[:port]
+// (loopback only), or scheme-less host[:port] (loopback -> http, anything else -> https).
+// Fills OB_UTLS/OB_UHL/OB_UPORT/OB_UVER/OB_UCAL + OB_UHOST/OB_UCA. 0 or -1 (unsupported / unsafe).
+// Host bytes are limited to [A-Za-z0-9._-] so CR/LF/control bytes, '@', '\\', '?', '#', spaces can never reach the request head.
 func ob_cdn_target() {
   let n = env_get(O_ENV_CDN.off, O_ENV_CDN.len, OB_CDNB, 120);
   let src = OB_CDNB;
-  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); }
-  if (n > 7 && eq_mem_cd(src, 7, O_HTTP_P.off, O_HTTP_P.len)) { src += 7; n -= 7; }
-  else if (n > 8 && eq_mem_cd(src, 8, O_HTTPS_P.off, O_HTTPS_P.len)) { return 0 - 1; }
+  st64le(OB_USSRF, 0);
+  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); st64le(OB_USSRF, 1); }
+  let sch = 2;
+  if (n > 7 && eq_mem_cd(src, 7, O_HTTP_P.off, O_HTTP_P.len)) { src += 7; n -= 7; sch = 0; }
+  else if (n > 8 && eq_mem_cd(src, 8, O_HTTPS_P.off, O_HTTPS_P.len)) { src += 8; n -= 8; sch = 1; }
   let i = 0;
   while (i < n && mem[src + i] != 47) { i += 1; }
   n = i;
-  if (n <= 0 || n > 55) { return 0 - 1; }
-  cpy(OB_TOK, src, n);
-  st64le(OB_TOK + 56, n);
-  zero(OB_SOCK, 16);
-  mem[OB_SOCK] = 2;
-  let p = 0;
-  let oct = 0;
-  let val = 0;
-  let dg = 0;
-  while (p <= n) {
-    let c = 0 - 1;
-    if (p < n) { c = mem[OB_TOK + p]; }
-    if (c >= 48 && c <= 57) {
-      val = val * 10 + (c - 48);
-      dg += 1;
-      if (val > 255 || dg > 3) { return 0 - 1; }
-    } else if (c == 46 || c == 58 || c < 0) {
-      if (dg == 0 || oct >= 4) { return 0 - 1; }
-      mem[OB_SOCK + 4 + oct] = val;
-      oct += 1;
-      val = 0;
-      dg = 0;
-      if (c == 58) { p += 1; break; }
-      if (c < 0) { break; }
-    } else { return 0 - 1; }
-    p += 1;
+  if (n <= 0 || n > 260) { return 0 - 1; }
+  let hl = n;
+  i = 0;
+  while (i < n) {
+    let c = mem[src + i];
+    if (c == 58) { hl = i; break; }
+    let ok = 0;
+    if ((c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 46 || c == 45 || c == 95) { ok = 1; }
+    if (ok == 0) { return 0 - 1; }
+    i += 1;
   }
-  if (oct != 4) { return 0 - 1; }
+  if (hl <= 0 || hl > 253) { return 0 - 1; }
+  if (mem[src] == 46 || mem[src] == 45) { return 0 - 1; }
+  cpy(OB_UHOST, src, hl);
+  mem[OB_UHOST + hl] = 0;
+  st64le(OB_UHL, hl);
+  let lb = is_loopback(OB_UHOST, hl);
+  if (sch == 2) { sch = 1; if (lb) { sch = 0; } }
+  if (sch == 0 && lb == 0) { return 0 - 1; }
+  st64le(OB_UTLS, sch);
   let port = 80;
-  if (p < n) {
+  if (sch == 1) { port = 443; }
+  if (hl < n) {
+    let p = hl + 1;
     port = 0;
-    dg = 0;
+    let dg = 0;
     while (p < n) {
-      let c = mem[OB_TOK + p];
+      let c = mem[src + p];
       if (c < 48 || c > 57) { return 0 - 1; }
       port = port * 10 + (c - 48);
       dg += 1;
@@ -431,7 +512,19 @@ func ob_cdn_target() {
     }
     if (dg == 0 || port == 0) { return 0 - 1; }
   }
-  st16be(OB_SOCK + 2, port);
+  st64le(OB_UPORT, port);
+  let ver = 1;
+  let cal = 0;
+  if (sch == 1) {
+    let ei = env_get(ENV_INSEC.off, ENV_INSEC.len, OB_UENV, 4);
+    if (ei == 1 && mem[OB_UENV] == 49 && lb) { ver = 0; }
+    cal = env_get(ENV_CA2.off, ENV_CA2.len, OB_UCA, 250);
+    if (cal <= 0) { cal = env_get(ENV_CA.off, ENV_CA.len, OB_UCA, 250); }
+    if (cal < 0) { cal = 0; }
+    mem[OB_UCA + cal] = 0;
+  }
+  st64le(OB_UVER, ver);
+  st64le(OB_UCAL, cal);
   return 0;
 }
 
@@ -497,44 +590,288 @@ func ob_resp_done(rn) {
   return 0;
 }
 
-// POST head (OB_HEAD, hl bytes) + body. 0 when a 2xx response with a JSON object arrived, else -1.
-func ob_http_post(hl, body, bl) {
-  let fd = ob_i32(oc_sock(2, 0x80801, 0));
-  if (fd < 0) { return 0 - 1; }
-  let r = ob_i32(oc_conn(fd, @mem(OB_SOCK, 16), 16));
-  if (r < 0) {
-    let w = ob_wait(fd, 4, 10000);
-    if (w <= 0 || (w & 24) != 0) { oc_close(fd); return 0 - 1; }
+// ======================= CDN connection (DNS + TCP + TLS) =======================
+// Every open path ends in ob_net_close(): TLS session, TLS ctx and socket are released on success and on every error.
+func ob_net_reset() {
+  st64le(OB_UFD, 0 - 1);
+  st64le(OB_UCTX, 0 - 1);
+  st64le(OB_USESS, 0 - 1);
+  return 0;
+}
+
+func ob_net_close() {
+  let sess = ld64le(OB_USESS);
+  let ctx = ld64le(OB_UCTX);
+  let fd = ld64le(OB_UFD);
+  if (sess >= 0) {
+    tls::shutdown(sess);
+    tls::session_free(sess);
   }
-  if (ob_send_all(fd, OB_HEAD, hl) < 0) { oc_close(fd); return 0 - 1; }
-  if (ob_send_all(fd, body, bl) < 0) { oc_close(fd); return 0 - 1; }
+  if (ctx >= 0) { tls::ctx_free(ctx); }
+  if (fd >= 0) { oc_close(fd); }
+  ob_net_reset();
+  return 0;
+}
+
+// non-blocking connect of the sockaddr in OB_UADDR (alen bytes) until deadline dl. fd or -1.
+func ob_dial(fam, alen, dl) {
+  let fd = ob_i32(oc_sock(fam, 0x80801, 0));
+  if (fd < 0) { return 0 - 1; }
+  let r = ob_i32(oc_conn(fd, @mem(OB_UADDR, alen), alen));
+  if (r < 0) {
+    let rem = dl - now_ms();
+    if (rem <= 0) { oc_close(fd); return 0 - 1; }
+    let w = ob_wait(fd, 4, rem);
+    if (w <= 0 || (w & 56) != 0) { oc_close(fd); return 0 - 1; }
+  }
+  return fd;
+}
+
+// SSRF guard: 1 when the candidate address in OB_UADDR (family fam) is loopback / private / link-local / unspecified / CGNAT / multicast.
+func ob_ip_internal(fam) {
+  let a = 0 - 1; let b = 0;
+  if (fam == 2) { a = mem[OB_UADDR + 4]; b = mem[OB_UADDR + 5]; }
+  else if (fam == 10) {
+    let z = 1; let k = 0;
+    while (k < 10) { if (mem[OB_UADDR + 8 + k] != 0) { z = 0; } k += 1; }
+    if (z == 1 && mem[OB_UADDR + 18] == 255 && mem[OB_UADDR + 19] == 255) { a = mem[OB_UADDR + 20]; b = mem[OB_UADDR + 21]; }
+    else {
+      let h = mem[OB_UADDR + 8]; let h1 = mem[OB_UADDR + 9];
+      if (h == 255) { return 1; }
+      if (h == 254 && (h1 & 192) >= 128) { return 1; }
+      if ((h & 254) == 252) { return 1; }
+      let allz = 1; k = 0;
+      while (k < 15) { if (mem[OB_UADDR + 8 + k] != 0) { allz = 0; } k += 1; }
+      if (allz == 1 && mem[OB_UADDR + 23] <= 1) { return 1; }
+      return 0;
+    }
+  } else { return 1; }
+  if (a == 0 || a == 10 || a == 127 || a >= 224) { return 1; }
+  if (a == 169 && b == 254) { return 1; }
+  if (a == 172 && b >= 16 && b <= 31) { return 1; }
+  if (a == 192 && b == 168) { return 1; }
+  if (a == 100 && b >= 64 && b <= 127) { return 1; }
+  return 0;
+}
+
+// resolves OB_UHOST:OB_UPORT (getaddrinfo, numeric or DNS) and connects to the first reachable candidate. fd or -1.
+func ob_net_open(dl) {
+  let hl = ld64le(OB_UHL);
+  let pe = ap_i(OB_UPORTS, ld64le(OB_UPORT));
+  mem[pe] = 0;
+  zero(OB_UHINT, 48);
+  st32le(OB_UHINT + 8, 1);
+  st32le(OB_UHINT + 12, 6);
+  zaux(0, 64);
+  let rc = ob_i32(oc_gai(@mem(OB_UHOST, hl + 1), @mem(OB_UPORTS, pe - OB_UPORTS + 1), @mem(OB_UHINT, 48), @aux(0, 8)));
+  aux2mem(OB_UAI, 0, 8);
+  zaux(0, 64);
+  let ai = ld64le(OB_UAI);
+  if (rc != 0 || ai == 0) { return 0 - 1; }
+  let cur = ai;
+  let fd = 0 - 1;
+  let tries = 0;
+  while (cur != 0 && tries < 8 && fd < 0) {
+    c_memcpy(@aux(0, 48), cur, 48);
+    aux2mem(OB_UAI, 0, 48);
+    zaux(0, 64);
+    let fam = ld32le(OB_UAI + 4);
+    let alen = ld32le(OB_UAI + 16);
+    let ap = ld64le(OB_UAI + 24);
+    let nx = ld64le(OB_UAI + 40);
+    if ((fam == 2 || fam == 10) && alen > 0 && alen <= 128 && ap != 0) {
+      c_memcpy(@aux(0, alen), ap, alen);
+      aux2mem(OB_UADDR, 0, alen);
+      zaux(0, 128);
+      if (ld64le(OB_USSRF) == 0 || ob_ip_internal(fam) == 0) { fd = ob_dial(fam, alen, dl); }
+    }
+    cur = nx;
+    tries += 1;
+  }
+  oc_freeai(ai);
+  return fd;
+}
+
+// writes the pending TLS ciphertext of sess to fd. 0 or -1.
+func ob_tls_drain(fd, sess, dl) {
+  while (1) {
+    let n = tls::drain_ciphertext(sess, 0, 65536);
+    if (n < 0) { return 0 - 1; }
+    if (n == 0) { return 0; }
+    let sent = 0;
+    while (sent < n) {
+      let rem = n - sent;
+      let w = oc_send(fd, @tls_cipher(sent, rem), rem, 0x4000);
+      if (w > 0) { sent += w; }
+      else {
+        if (now_ms() > dl) { return 0 - 1; }
+        let r = ob_wait(fd, 4, 1000);
+        if (r < 0 || (r & 56) != 0) { return 0 - 1; }
+      }
+    }
+  }
+  return 0;
+}
+
+// reads once from the socket and feeds the TLS read BIO. bytes fed (>0), 0 would block, -1 EOF/error.
+func ob_tls_pump(fd, sess) {
+  let n = oc_recv(fd, @tls_cipher(0, 65536), 65536, 0);
+  if (n > 0) {
+    if (tls::feed_ciphertext(sess, 0, n) < 0) { return 0 - 1; }
+    return n;
+  }
+  if (n == 0) { return 0 - 1; }
+  return 0;
+}
+
+// waits up to ms for socket input and feeds it to TLS. 0 ok (or timeout), -1 closed/error.
+func ob_tls_wait_in(fd, sess, ms) {
+  let w = ob_wait(fd, 1, ms);
+  if (w < 0) { return 0 - 1; }
+  if ((w & 1) != 0) {
+    if (ob_tls_pump(fd, sess) < 0) { return 0 - 1; }
+    return 0;
+  }
+  if ((w & 56) != 0) { return 0 - 1; }
+  return 0;
+}
+
+// TLS client handshake on fd (SNI + hostname verification + optional CA). 0 or -1; caller always runs ob_net_close().
+func ob_tls_open(fd, dl) {
+  let ctx = tls::ctx_client_new(ld64le(OB_UVER));
+  if (ctx < 0) { return 0 - 1; }
+  st64le(OB_UCTX, ctx);
+  let cal = ld64le(OB_UCAL);
+  if (cal > 0) {
+    let i = 0;
+    while (i < cal) { tls_str[i] = mem[OB_UCA + i]; i += 1; }
+    if (tls::ctx_load_ca_file(ctx, 0, cal) < 0) { return 0 - 1; }
+  }
+  let hl = ld64le(OB_UHL);
+  let j = 0;
+  while (j < hl) { tls_str[j] = mem[OB_UHOST + j]; j += 1; }
+  let sess = tls::session_new(ctx, 0, 0, hl);
+  if (sess < 0) { return 0 - 1; }
+  st64le(OB_USESS, sess);
+  while (1) {
+    let hs = tls::handshake_step(sess);
+    if (ob_tls_drain(fd, sess, dl) < 0) { return 0 - 1; }
+    if (hs == 1) { return 0; }
+    if (hs < 0) { return 0 - 1; }
+    if (now_ms() > dl) { return 0 - 1; }
+    if (ob_tls_wait_in(fd, sess, 1000) < 0) { return 0 - 1; }
+  }
+  return 0 - 1;
+}
+
+// sends mem[off..off+n) over the open connection (TLS records of <= 16 KiB, or plain). 0 or -1.
+func ob_io_send(fd, off, n) {
+  if (ld64le(OB_UTLS) == 0) { return ob_send_all(fd, off, n); }
+  let sess = ld64le(OB_USESS);
+  let dl = now_ms() + 30000;
+  let sent = 0;
+  while (sent < n) {
+    let chunk = n - sent;
+    if (chunk > 16384) { chunk = 16384; }
+    let i = 0;
+    while (i < chunk) { tls_plain[i] = mem[off + sent + i]; i += 1; }
+    let w = tls::write_plain(sess, 0, chunk);
+    if (w < 0) { return 0 - 1; }
+    if (ob_tls_drain(fd, sess, dl) < 0) { return 0 - 1; }
+    if (w > 0) { sent += w; }
+    else {
+      if (now_ms() > dl) { return 0 - 1; }
+      if (ob_tls_wait_in(fd, sess, 100) < 0) { return 0 - 1; }
+    }
+  }
+  return 0;
+}
+
+// reads the HTTP response into OB_HTTP until a complete JSON object follows the headers. rn (bytes) or -1.
+func ob_io_recv(fd) {
   let rn = 0;
   let dl = now_ms() + 30000;
+  let tl = ld64le(OB_UTLS);
+  let sess = ld64le(OB_USESS);
   let done = 0;
   while (done == 0) {
     if (now_ms() > dl) { break; }
     let room = OB_HTTP_CAP - rn;
     if (room <= 0) { break; }
-    let n = oc_recv(fd, @mem(OB_HTTP + rn, room), room, 0);
-    if (n > 0) {
-      rn += n;
-      if (ob_resp_done(rn) != 0) { done = 1; }
-    } else if (n == 0) { break; }
-    else {
-      let w = ob_wait(fd, 1, 1000);
-      if (w < 0 || (w & 8) != 0) { break; }
+    if (tl == 0) {
+      let n = oc_recv(fd, @mem(OB_HTTP + rn, room), room, 0);
+      if (n > 0) {
+        rn += n;
+        if (ob_resp_done(rn) != 0) { done = 1; }
+      } else if (n == 0) { break; }
+      else {
+        let w = ob_wait(fd, 1, 1000);
+        if (w < 0 || (w & 8) != 0) { break; }
+      }
+    } else {
+      let want = room;
+      if (want > 16384) { want = 16384; }
+      let n = tls::read_plain(sess, 0, want);
+      if (n > 0) {
+        let k = 0;
+        while (k < n) { mem[OB_HTTP + rn + k] = tls_plain[k]; k += 1; }
+        rn += n;
+        ob_tls_drain(fd, sess, dl);
+        if (ob_resp_done(rn) != 0) { done = 1; }
+      } else if (n == 0) {
+        if (ob_tls_wait_in(fd, sess, 1000) < 0) { break; }
+      } else { break; }
     }
   }
-  oc_close(fd);
   if (rn < 12) { return 0 - 1; }
   if (mem[OB_HTTP + 9] != 50) { return 0 - 1; }
   if (ob_resp_done(rn) == 0) { return 0 - 1; }
+  return rn;
+}
+
+// POST head (OB_HEAD, hl bytes) + body. 0 when a 2xx response with a JSON object arrived, else -1.
+func ob_http_post(hl, body, bl) {
+  ob_net_reset();
+  let fd = ob_net_open(now_ms() + 15000);
+  if (fd < 0) { return 0 - 1; }
+  st64le(OB_UFD, fd);
+  if (ld64le(OB_UTLS) == 1) {
+    if (ob_tls_open(fd, now_ms() + 20000) < 0) { ob_net_close(); return 0 - 1; }
+  }
+  if (ob_io_send(fd, OB_HEAD, hl) < 0) { ob_net_close(); return 0 - 1; }
+  if (ob_io_send(fd, body, bl) < 0) { ob_net_close(); return 0 - 1; }
+  let rn = ob_io_recv(fd);
+  ob_net_close();
+  if (rn < 0) { return 0 - 1; }
   return 0;
 }
 
-// Uploads MB_ENC+16 (enc||mac). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN host, -3 bad response.
+// Host header value: host[:port] (port only when not the scheme default). Returns the new end.
+func ob_ap_host(p) {
+  p = ap_mem(p, OB_UHOST, ld64le(OB_UHL));
+  let port = ld64le(OB_UPORT);
+  let dp = 80;
+  if (ld64le(OB_UTLS) == 1) { dp = 443; }
+  if (port != dp) {
+    mem[p] = 58;
+    p = ap_i(p + 1, port);
+  }
+  return p;
+}
+
+// Uploads MB_ENC+16 (enc||mac). 0 ok (OB_MURL / OB_DPATH set), -1 transient, -2 unsupported CDN endpoint, -3 bad response.
 func ob_upload(kind) {
   if (ob_cdn_target() < 0) { return 0 - 2; }
+  // auth comes from the server's media_conn stanza: only URL-safe token bytes may reach the request line
+  let ml = ld64le(OB_MCAL);
+  if (ml <= 0 || ml > 255) { return 0 - 2; }
+  let ai = 0;
+  while (ai < ml) {
+    let c = mem[OB_MCAUTH + ai];
+    let aok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
+    if (!aok) { return 0 - 2; }
+    ai += 1;
+  }
   let tn = ob_tokb64();
   let p = ap_cd(OB_HEAD, O_MMS.off, O_MMS.len);
   if (kind == 1) { p = ap_cd(p, O_T_IMG.off, O_T_IMG.len); }
@@ -549,9 +886,10 @@ func ob_upload(kind) {
   p = ap_cd(p, O_Q_TOK.off, O_Q_TOK.len);
   p = ap_mem(p, OB_NUMB, tn);
   p = ap_cd(p, O_HDR1.off, O_HDR1.len);
-  p = ap_mem(p, OB_TOK, ld64le(OB_TOK + 56));
+  p = ob_ap_host(p);
   p = ap_cd(p, O_HDR2.off, O_HDR2.len);
   p = ap_i(p, ld64le(OB_MELEN));
+  p = ap_cd(p, O_ORIGIN.off, O_ORIGIN.len);
   p = ap_cd(p, O_HDR3.off, O_HDR3.len);
   if (ob_http_post(p - OB_HEAD, MB_ENC + 16, ld64le(OB_MELEN)) < 0) { return 0 - 1; }
   let os = ld64le(OB_RSTART);
