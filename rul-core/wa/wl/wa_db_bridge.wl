@@ -30,10 +30,12 @@ import sqlitx::finalize(1) @sql_h;
 import sqlitx::column_text(2) @sql_h,sql_b;
 import sqlitx::column_int64(2) @sql_h;
 import sqlitx::busy_timeout(1) @sql_h;
+import sqlitx::bind_null(2) @sql_h;
 
 ffi c_write "libc.so.6" "write" (i, ro, i) -> i64;
 ffi c_unlink "libc.so.6" "unlink" (nul) -> i32;
 ffi c_access "libc.so.6" "access" (nul, i) -> i32;
+ffi c_rename "libc.so.6" "rename" (nul, nul) -> i32;
 
 // ---- static SQL (all values bound; no interpolation) ----
 data Q_BEGIN str "BEGIN IMMEDIATE;";
@@ -49,6 +51,12 @@ data M_REAUTH str "Cần quét lại mã QR 1 lần sau khi nâng cấp hệ th�
 // ConversationCapabilities::whatsapp() serialized (serde camelCase, struct order).
 data J_CAPS str "{\"maxTextLength\":65536,\"maxAttachmentsPerBatch\":30,\"maxFileSizeBytes\":104857600,\"supportedImageTypes\":[\"image/jpeg\",\"image/png\",\"image/webp\",\"image/gif\"],\"supportedVideoTypes\":[\"video/mp4\",\"video/3gpp\",\"video/quicktime\"],\"supportedAudioTypes\":[\"audio/ogg\",\"audio/mp3\",\"audio/aac\",\"audio/m4a\",\"audio/opus\"],\"supportedDocTypes\":[\"application/vnd.openxmlformats-officedocument.wordprocessingml.document\",\"application/msword\",\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"application/vnd.ms-excel\",\"application/vnd.openxmlformats-officedocument.presentationml.presentation\",\"application/vnd.ms-powerpoint\",\"application/pdf\",\"text/plain\",\"text/csv\",\"application/rtf\",\"text/rtf\",\"application/json\",\"application/xml\",\"text/xml\",\"application/zip\",\"application/x-zip-compressed\",\"application/vnd.rar\",\"application/x-rar\",\"application/x-rar-compressed\",\"application/x-7z-compressed\",\"application/x-tar\",\"application/gzip\",\"application/octet-stream\"],\"supportsStickers\":true,\"supportsQuoteReply\":true,\"supportsRecall\":true,\"recallWindowSeconds\":172800,\"supportsReactions\":true,\"reactions\":{\"read\":true,\"write\":true,\"supported\":[\"heart\",\"like\",\"haha\",\"wow\",\"cry\",\"angry\"]},\"forward\":{\"enabled\":true,\"maxTargets\":5},\"mentions\":{\"enabled\":true,\"maxPerMessage\":50,\"supportsAllMention\":false},\"quickTemplates\":{\"enabled\":true,\"maxTemplates\":500}}";
 data E_INV_HEAD str "{\"event\":\"conversation-invalidated\",\"data\":{\"conversationId\":0,\"channel\":\"whatsapp\",\"reason\":\"account_status\"}}";
+data Q_UPS_CA str "INSERT INTO channel_accounts (channel, provider_account_key, display_name, avatar_url, enabled, connection_status, last_connected_at, last_error, capabilities_json, created_at, updated_at) VALUES ('whatsapp', ?1, ?2, NULL, 1, 'connected', strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel, provider_account_key) DO UPDATE SET display_name = COALESCE(excluded.display_name, channel_accounts.display_name), enabled = 1, connection_status = 'connected', last_connected_at = excluded.last_connected_at, last_error = NULL, capabilities_json = ?3, updated_at = excluded.updated_at;";
+data Q_SEL_CA str "SELECT id FROM channel_accounts WHERE channel = 'whatsapp' AND provider_account_key = ?1;";
+data Q_UPS_WS str "INSERT INTO whatsapp_sessions (channel_account_id, account_key, phone_number, lid, push_name, avatar_url, session_db_filename, is_valid, last_connected_at, last_error, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel_account_id) DO UPDATE SET account_key = excluded.account_key, phone_number = excluded.phone_number, lid = COALESCE(excluded.lid, whatsapp_sessions.lid), push_name = COALESCE(excluded.push_name, whatsapp_sessions.push_name), session_db_filename = excluded.session_db_filename, is_valid = 1, last_connected_at = excluded.last_connected_at, last_error = NULL, updated_at = excluded.updated_at;";
+data Q_SEL_FN str "SELECT session_db_filename FROM whatsapp_sessions WHERE channel_account_id = ?1;";
+data Q_DIS_CA str "UPDATE channel_accounts SET connection_status = 'disconnected', enabled = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND channel = 'whatsapp';";
+data Q_DIS_WS str "UPDATE whatsapp_sessions SET is_valid = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel_account_id = ?1;";
 data S_DB_EXT str ".db";
 data S_WAL str "-wal";
 data S_SHM str "-shm";
@@ -280,4 +288,117 @@ export func boot_check_sessions() {
   db_close();
   st64le(ST_REAUTH, moved);
   return moved;
+}
+
+// ======================= step (b): login upsert / disconnect / fs helpers =======================
+
+// Bind text span (mem off,len) to slot/idx via sqlitx.buf; len 0 -> NULL. 0 ok / WADB_ERR_SQL.
+func bind_span(slot, idx, off, len) {
+  if (len <= 0) { return sqlitx::bind_null(slot, idx) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (len > 60000) { return WADB_ERR_SQL; }
+  let i = 0;
+  while (i < len) { sql_b[i] = mem[off + i]; i += 1; }
+  let rc = sqlitx::bind_text(slot, idx, len);
+  sqlb_wipe(len);
+  return rc == SQLITE_OK ? 0 : WADB_ERR_SQL;
+}
+
+// rec (L_REC): +0 key span, +8 phone span, +16 lid span, +24 push span, +32 session filename span (offset<<32|len).
+// Upserts channel_accounts + whatsapp_sessions in one BEGIN IMMEDIATE (login.rs:482-545 parity). Returns account id / <0.
+export func db_login_upsert(rec) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  let ks = ld64le(rec); let ps = ld64le(rec + 8); let ls = ld64le(rec + 16);
+  let ns = ld64le(rec + 24); let fs = ld64le(rec + 32);
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  let r = prep_cd(Q_UPS_CA.off, Q_UPS_CA.len, 1);
+  if (r >= 0) { r = bind_span(1, 1, sp_off(ks), sp_len(ks)); }
+  if (r >= 0) { r = bind_span(1, 2, sp_off(ns), sp_len(ns)); }
+  if (r >= 0) {
+    cd2sqlb(J_CAPS.off, J_CAPS.len);
+    r = sqlitx::bind_text(1, 3, J_CAPS.len) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+    sqlb_wipe(J_CAPS.len);
+  }
+  if (r >= 0) { r = sqlitx::step(1) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(1);
+  let id = 0 - 1;
+  if (r >= 0) { r = prep_cd(Q_SEL_CA.off, Q_SEL_CA.len, 2); }
+  if (r >= 0) { r = bind_span(2, 1, sp_off(ks), sp_len(ks)); }
+  if (r >= 0) {
+    if (sqlitx::step(2) == SQLITE_ROW) { id = sqlitx::column_int64(2, 0); } else { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(2);
+  if (r >= 0) { r = prep_cd(Q_UPS_WS.off, Q_UPS_WS.len, 3); }
+  if (r >= 0) { r = sqlitx::bind_int64(3, 1, id) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = bind_span(3, 2, sp_off(ks), sp_len(ks)); }
+  if (r >= 0) { r = bind_span(3, 3, sp_off(ps), sp_len(ps)); }
+  if (r >= 0) { r = bind_span(3, 4, sp_off(ls), sp_len(ls)); }
+  if (r >= 0) { r = bind_span(3, 5, sp_off(ns), sp_len(ns)); }
+  if (r >= 0) { r = bind_span(3, 6, sp_off(fs), sp_len(fs)); }
+  if (r >= 0) { r = sqlitx::step(3) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(3);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
+  return id;
+}
+
+// supervisor.disconnect_account parity: delete session db (+wal/shm), enabled=0 + disconnected, is_valid=0. 0 / <0.
+export func db_disconnect_account(acct_id) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  let fl = 0;
+  let r = prep_cd(Q_SEL_FN.off, Q_SEL_FN.len, 1);
+  if (r >= 0) { r = sqlitx::bind_int64(1, 1, acct_id) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) {
+    if (sqlitx::step(1) == SQLITE_ROW) {
+      fl = sqlitx::column_text(1, 0);
+      if (fl < 0 || fl > 255) { fl = 0; }
+      cpy_sqlb(L_TMP2 + 2048, fl);
+    }
+  }
+  sqlitx::finalize(1);
+  if (r < 0) { return r; }
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  r = prep_cd(Q_DIS_CA.off, Q_DIS_CA.len, 1);
+  if (r >= 0) { r = sqlitx::bind_int64(1, 1, acct_id) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = sqlitx::step(1) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(1);
+  if (r >= 0) { r = prep_cd(Q_DIS_WS.off, Q_DIS_WS.len, 2); }
+  if (r >= 0) { r = sqlitx::bind_int64(2, 1, acct_id) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(2);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { return WADB_ERR_SQL; }
+  if (fl > 0 && fname_ok(L_TMP2 + 2048, fl)) {
+    let pl = session_path(L_TMP2 + 2048, fl);
+    if (pl > 0) { unlink_family(L_TMP1, pl); }
+  }
+  return 0;
+}
+
+// Delete <path>, <path>-wal, <path>-shm. Path bytes at p (copied to L_TMP2 scratch internally).
+// Caller must not pass p inside L_TMP2[0..4096).
+export func unlink_family(p, n) {
+  if (n <= 0 || n > 1000) { return WADB_ERR_PATH; }
+  unlink_path(p, n);
+  cpy(L_TMP2 + 3000, p, n);
+  append_str(L_TMP2 + 3000 + n, S_WAL.off, S_WAL.len);
+  unlink_path(L_TMP2 + 3000, n + 4);
+  append_str(L_TMP2 + 3000 + n, S_SHM.off, S_SHM.len);
+  unlink_path(L_TMP2 + 3000, n + 4);
+  return 0;
+}
+
+export func fs_exists(p, n) {
+  if (n <= 0 || n > 3900) { return 0; }
+  return file_exists(p, n);
+}
+
+// rename(a, b) for two plain paths of lengths an/bn stored at L_TMP1 and L_TMP2+? : both passed as spans.
+export func fs_rename(a_span, b_span) {
+  let ao = sp_off(a_span); let al = sp_len(a_span);
+  let bo = sp_off(b_span); let bl = sp_len(b_span);
+  if (!path_ok(ao, al) || !path_ok(bo, bl)) { return WADB_ERR_PATH; }
+  path_z(L_TMP2 + 1024, ao, al);
+  path_z(L_TMP2 + 2048, bo, bl);
+  if (al > 1000 || bl > 1000) { return WADB_ERR_PATH; }
+  return c_rename(@mem(L_TMP2 + 1024, al + 1), @mem(L_TMP2 + 2048, bl + 1)) == 0 ? 0 : WADB_ERR_IO;
 }
