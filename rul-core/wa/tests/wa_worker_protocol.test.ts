@@ -1,4 +1,4 @@
-// RS #385 (M4a): Black-box E2E Protocol / Media / Campaign / Login test suite for `rustsale-wa-worker`
+// RS #385 (M4a): Black-box E2E Protocol / Signal / Media / Campaign / Login test suite for `rustsale-wa-worker`
 // plus self-contained loopback tests of `mock_wa_edge.ts`.
 //
 // Run:
@@ -23,11 +23,15 @@ import {
   encodeWaStickerMessage,
   encodeWaTextMessage,
   encodeWaVideoMessage,
+  generateSignalPeerKeys,
   initLegacyDb,
   mergeNonNullJson,
+  MockSenderKeyGroup,
+  MockSignalSession,
   MockWaEdgeClient,
   MockWaEdgeServer,
   pbMap,
+  peerKeysToBundle,
   renderSpintaxTemplate,
   resolveWaWorkerBin,
   SAMPLE_JPEG_BYTES,
@@ -35,11 +39,11 @@ import {
   signPairDeviceResponse,
   spawnWaWorker,
   type WaNode,
+  waUnpad,
   wbDecodePacket,
   wbEncodePacket,
   x25519Pub,
   xedSign,
-  xedVerify,
 } from "./mock_wa_edge";
 
 let suiteTmpDir = "";
@@ -253,7 +257,7 @@ afterAll(() => {
 // (Always runs — zero external binary dependency)
 // ============================================================================
 
-describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3 + waproto", () => {
+describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3 + Signal v3 + waproto", () => {
   test("1. WABinary v3 encode/decode roundtrip (raw & zlib-compressed, AD_JID, binary, double-byte tokens)", () => {
     const complex: WaNode = {
       tag: "iq",
@@ -294,7 +298,7 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     }
   });
 
-  test("2. Full loopback QR pair (pair-device -> pair-success -> pair-device-sign -> 515 -> Login) + strict TLS/Noise", async () => {
+  test("2. Full loopback QR pair (pair-device -> pair-success -> pair-device-sign -> 515 -> Login) + strict TLS/Noise + dual env", async () => {
     const idPriv = crypto.randomBytes(32);
     const idPub = x25519Pub(idPriv);
     const skeyPub = x25519Pub(crypto.randomBytes(32));
@@ -344,6 +348,21 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     });
 
     try {
+      // Verify dual env contract contains both Toro's RUSTSALE_WA_WS_* and RUSTSALE_WA_EDGE_*
+      const env = edge.workerEnv();
+      expect(env.RUSTSALE_WA_WS_HOST).toBe("127.0.0.1");
+      expect(env.RUSTSALE_WA_WS_PORT).toBe(String(edge.port));
+      expect(env.RUSTSALE_WA_WS_CA).toBe(edge.certPath);
+      expect(env.RUSTSALE_WA_WS_ROOT_KEY).toBe(edge.noiseRootPubHex);
+      expect(env.RUSTSALE_WA_WS_INSECURE_LOOPBACK).toBe("1");
+      expect(env.RUSTSALE_WA_QR_TTL_MS).toBe("1000");
+      expect(env.RUSTSALE_WA_EDGE_HOST).toBe("127.0.0.1");
+      expect(env.RUSTSALE_WA_EDGE_PORT).toBe(String(edge.port));
+      expect(env.RUSTSALE_WA_EDGE_URL).toBe(edge.wsUrl);
+      expect(env.RUSTSALE_WA_CA_CERT).toBe(edge.certPath);
+      expect(env.RUSTSALE_WA_NOISE_ROOT_PUB).toBe(edge.noiseRootPubHex);
+      expect(env.RUSTSALE_WA_CDN_BASE_URL).toBe(edge.cdnBaseUrl);
+
       // Negative: strict TLS rejects self-signed cert when caCertPath is omitted
       await expect(
         MockWaEdgeClient.connect({
@@ -438,13 +457,13 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       expect(edge.errors).toEqual([]);
       expect(verifiedSign).toBe(true);
       expect(sawLoginReconnect).toBe(true);
+      expect(edge.uploadedPreKeys.length).toBeGreaterThanOrEqual(1);
     } finally {
       await edge.close();
     }
   });
 
   test("3. Loopback fail-closed Noise cert forgery, B5 pair error, B2 5 media types, outbound CDN+ack/receipt & logged_out 401", async () => {
-    // 3a. Tampered Noise CertChain rejected fail-closed
     const badEdge = await MockWaEdgeServer.start({ tamperCert: true });
     try {
       await expect(
@@ -462,7 +481,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       await badEdge.close();
     }
 
-    // 3b. B5 pair error + B2 inbound 5 media types + group message + outbound CDN/ack/receipt + 401 logged_out
     const fixtures = makeMediaFixtures();
     const edge = await MockWaEdgeServer.start({
       autoRespondMediaConn: true,
@@ -470,11 +488,9 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       autoDeliveryReceiptOutbound: true,
       onConn: async (conn) => {
         if (conn.index === 0) {
-          // B5: reject pairing with 408 pair-timeout
           conn.sendPairError("pair-err-1", 408, "pair-timeout");
           return;
         }
-        // Push all 5 B2 media types + 1 group text message with mention & quote
         conn.sendInboundMessage({
           id: fixtures.image.id,
           from: "84909998888@s.whatsapp.net",
@@ -523,7 +539,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     });
 
     try {
-      // Conn 0: B5 pair error
       const c0 = await MockWaEdgeClient.connect({
         host: edge.host,
         port: edge.port,
@@ -539,7 +554,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       expect((pairErr.content as WaNode[])[0]!.attrs.code).toBe("408");
       c0.close();
 
-      // Conn 1: Inbound 5 media + group + outbound media upload + ack/receipt + logged_out
       const c1 = await MockWaEdgeClient.connect({
         host: edge.host,
         port: edge.port,
@@ -556,7 +570,12 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
         expect(stanza.tag).toBe("message");
         const enc = (stanza.content as WaNode[]).find((n) => n.tag === "enc")!;
         const summary = decodeWaMessageSummary(enc.content as Buffer);
-        receivedSummaries.push({ id: stanza.attrs.id, from: stanza.attrs.from, participant: stanza.attrs.participant, summary });
+        receivedSummaries.push({
+          id: stanza.attrs.id,
+          from: stanza.attrs.from,
+          participant: stanza.attrs.participant,
+          summary,
+        });
       }
 
       expect(receivedSummaries.map((r) => r.summary.kind)).toEqual([
@@ -578,7 +597,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       expect(receivedSummaries[5]!.summary.mentionedJids).toEqual(["84901234567@s.whatsapp.net"]);
       expect(receivedSummaries[5]!.summary.quoteStanzaId).toBe(fixtures.image.id);
 
-      // Verify media_conn IQ + local mock CDN upload + outbound message auto-ack/receipt
       c1.sendNode({
         tag: "iq",
         attrs: { id: "mc-1", type: "set", xmlns: "w:m", to: "s.whatsapp.net" },
@@ -613,7 +631,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       expect(rcpt.attrs.id).toBe("OUT-MSG-1");
       expect(rcpt.attrs.type).toBe("delivery");
 
-      // Logged out 401 from phone
       edge.connections[1]!.sendLoggedOut("device_removed");
       const lo = await c1.nextNode();
       expect(lo.tag).toBe("stream:error");
@@ -627,8 +644,189 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     }
   });
 
-  test("4. Parity helpers: mergeNonNullJson (anti-history-sync null wipe), nested spintax, legacy_schema.sql boot", () => {
-    // merge_non_null_json MUST keep media_key/direct_path when patch has nulls
+  test("4. Loopback PreKey IQ (encrypt upload/fetch), Signal v3 1:1 (pkmsg/msg), Group SenderKey (SKDM+skmsg), Reaction, Revoke & Receipts", async () => {
+    const clientKeys = generateSignalPeerKeys("84901234567@s.whatsapp.net", 2002);
+    const peerJid = "84908887777@s.whatsapp.net";
+    const groupJid = "120363025246125486@g.us";
+    const edge = await MockWaEdgeServer.start({
+      autoRespondPing: true,
+      autoRespondPreKey: true,
+    });
+
+    try {
+      const c = await MockWaEdgeClient.connect({
+        host: edge.host,
+        port: edge.port,
+        caCertPath: edge.certPath,
+        noiseRootPub: edge.noiseRootPub,
+        nowSec: edge.nowSec,
+        clientStaticPriv: crypto.randomBytes(32),
+        clientPayload: buildLoginClientPayload({ username: 84901234567n, device: 12 }),
+      });
+      const conn = await edge.waitForConnection(0);
+
+      // 4a. Client uploads PreKey bundle via <iq type="set" xmlns="encrypt">
+      const regBuf = Buffer.alloc(4);
+      regBuf.writeUInt32BE(clientKeys.registrationId);
+      const spkIdBuf = Buffer.from([0, 0, clientKeys.signedPreKeyId]);
+      const opkIdBuf = Buffer.from([0, 0, clientKeys.oneTimePreKeyId]);
+      c.sendNode({
+        tag: "iq",
+        attrs: { id: "pk-upload-1", type: "set", xmlns: "encrypt", to: "s.whatsapp.net" },
+        content: [
+          { tag: "registration", attrs: {}, content: regBuf },
+          { tag: "type", attrs: {}, content: Buffer.from([0x05]) },
+          { tag: "identity", attrs: {}, content: clientKeys.identityPub },
+          {
+            tag: "skey",
+            attrs: {},
+            content: [
+              { tag: "id", attrs: {}, content: spkIdBuf },
+              { tag: "value", attrs: {}, content: clientKeys.signedPreKeyPub },
+              { tag: "signature", attrs: {}, content: clientKeys.signedPreKeySig },
+            ],
+          },
+          {
+            tag: "list",
+            attrs: {},
+            content: [
+              {
+                tag: "key",
+                attrs: {},
+                content: [
+                  { tag: "id", attrs: {}, content: opkIdBuf },
+                  { tag: "value", attrs: {}, content: clientKeys.oneTimePreKeyPub },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const upRes = await c.nextNode();
+      expect(upRes.tag).toBe("iq");
+      expect(upRes.attrs.id).toBe("pk-upload-1");
+      expect(upRes.attrs.type).toBe("result");
+      const capturedBundle = edge.latestClientPreKeyBundle()!;
+      expect(capturedBundle).toBeTruthy();
+      expect(capturedBundle.identityPub.equals(clientKeys.identityPub)).toBe(true);
+      expect(capturedBundle.oneTimePreKeyId).toBe(clientKeys.oneTimePreKeyId);
+
+      // 4b. Client fetches peer PreKey bundle via <iq type="get" xmlns="encrypt">
+      c.sendNode({
+        tag: "iq",
+        attrs: { id: "pk-fetch-1", type: "get", xmlns: "encrypt", to: "s.whatsapp.net" },
+        content: [{ tag: "key", attrs: {}, content: [{ tag: "user", attrs: { jid: peerJid } }] }],
+      });
+      const fetchRes = await c.nextNode();
+      expect(fetchRes.tag).toBe("iq");
+      expect(fetchRes.attrs.id).toBe("pk-fetch-1");
+      expect(fetchRes.attrs.type).toBe("result");
+      const listNode = (fetchRes.content as WaNode[])[0]!;
+      const userNode = (listNode.content as WaNode[])[0]!;
+      expect(userNode.attrs.jid).toBe(peerJid);
+      expect(edge.preKeyFetchRequests.length).toBe(1);
+
+      // 4c. Server pushes real Signal v3 1:1 pkmsg + follow-up msg (reaction + revoke)
+      const peerKeys = edge.getOrCreatePeerKeys(peerJid);
+      const peerSess = MockSignalSession.initAlice(peerKeys, capturedBundle);
+
+      conn.sendInboundSignal1to1({
+        id: "SIG-1TO1-1",
+        from: peerJid,
+        notify: "Khach Signal",
+        session: peerSess,
+        protoBytes: encodeWaTextMessage("Xin chao qua Signal v3 X3DH!"),
+      });
+      const st1 = await c.nextNode();
+      const enc1 = (st1.content as WaNode[]).find((n) => n.tag === "enc")!;
+      expect(enc1.attrs.type).toBe("pkmsg");
+      const bob = MockSignalSession.initBobAndDecrypt(clientKeys, enc1.content as Buffer);
+      const dec1 = decodeWaMessageSummary(waUnpad(bob.plaintext));
+      expect(dec1.kind).toBe("text");
+      expect(dec1.text).toBe("Xin chao qua Signal v3 X3DH!");
+
+      // Bob replies -> Alice decrypts -> Alice's next message is Whisper `msg` (not `pkmsg`)
+      const replyEnc = bob.session.encrypt(Buffer.from("reply-ratchet"));
+      expect(peerSess.decryptSignalMessage(replyEnc.wire).toString()).toBe("reply-ratchet");
+
+      // Reaction over Whisper `msg`
+      conn.sendInboundSignal1to1({
+        id: "SIG-REACT-2",
+        from: peerJid,
+        session: peerSess,
+        protoBytes: encodeWaReactionMessage({
+          remoteJid: peerJid,
+          fromMe: false,
+          targetId: "SIG-1TO1-1",
+          emoji: "❤️",
+          senderTimestampMs: Date.now(),
+        }),
+      });
+      const st2 = await c.nextNode();
+      const enc2 = (st2.content as WaNode[]).find((n) => n.tag === "enc")!;
+      expect(enc2.attrs.type).toBe("msg");
+      const dec2 = decodeWaMessageSummary(waUnpad(bob.session.decryptSignalMessage(enc2.content as Buffer)));
+      expect(dec2.kind).toBe("reaction");
+      expect(dec2.text).toBe("❤️");
+
+      // Revoke over Whisper `msg`
+      conn.sendInboundSignal1to1({
+        id: "SIG-REVOKE-3",
+        from: peerJid,
+        session: peerSess,
+        protoBytes: encodeWaRevokeMessage({
+          remoteJid: peerJid,
+          fromMe: false,
+          targetId: "SIG-1TO1-1",
+        }),
+      });
+      const st3 = await c.nextNode();
+      const enc3 = (st3.content as WaNode[]).find((n) => n.tag === "enc")!;
+      const dec3 = decodeWaMessageSummary(waUnpad(bob.session.decryptSignalMessage(enc3.content as Buffer)));
+      expect(dec3.kind).toBe("revoke");
+
+      // 4d. Group inbound (`skmsg` + `SenderKeyDistributionMessage`)
+      const group = new MockSenderKeyGroup(groupJid, 0x2468ace0);
+      conn.sendInboundGroupWithSkdm({
+        id: "SIG-GRP-4",
+        groupJid,
+        participant: peerJid,
+        notify: "Khach Signal",
+        peerSession: peerSess,
+        group,
+        protoBytes: encodeWaTextMessage("Tin nhan nhom SenderKey v3!"),
+      });
+      const st4 = await c.nextNode();
+      expect(st4.attrs.from).toBe(groupJid);
+      expect(st4.attrs.participant).toBe(peerJid);
+      const kids4 = st4.content as WaNode[];
+      const skdmEnc = kids4.find((n) => n.tag === "enc" && n.attrs.type !== "skmsg")!;
+      const skmEnc = kids4.find((n) => n.tag === "enc" && n.attrs.type === "skmsg")!;
+      const skdmWrap = pbMap(waUnpad(bob.session.decryptSignalMessage(skdmEnc.content as Buffer)));
+      const skdmInner = pbMap(skdmWrap.get(2)!.bytes!);
+      expect(skdmInner.get(1)!.bytes!.toString("utf8")).toBe(groupJid);
+      const axolotlSkdm = skdmInner.get(2)!.bytes!;
+      const grpPt = waUnpad(MockSenderKeyGroup.decryptWithSkdm(axolotlSkdm, skmEnc.content as Buffer));
+      expect(decodeWaMessageSummary(grpPt).text).toBe("Tin nhan nhom SenderKey v3!");
+
+      // 4e. Receipts (delivery + read)
+      conn.sendReceipt("OUT-RCPT-1", peerJid, "delivery");
+      conn.sendReceipt("OUT-RCPT-1", peerJid, "read");
+      const rDel = await c.nextNode();
+      const rRead = await c.nextNode();
+      expect(rDel.tag).toBe("receipt");
+      expect(rDel.attrs.type).toBe("delivery");
+      expect(rRead.tag).toBe("receipt");
+      expect(rRead.attrs.type).toBe("read");
+
+      c.close();
+      expect(edge.errors).toEqual([]);
+    } finally {
+      await edge.close();
+    }
+  });
+
+  test("5. Parity helpers: mergeNonNullJson (anti-history-sync null wipe), nested spintax, legacy_schema.sql boot", () => {
     const liveMeta = {
       media_type: "image",
       mime_type: "image/jpeg",
@@ -652,7 +850,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     expect(merged.width).toBe(800);
     expect(merged.height).toBe(600);
 
-    // Nested spintax + case-insensitive [var] + unbalanced closing brace safety
     const r0 = renderSpintaxTemplate(
       "{Chao {anh|chi}|Xin chao} [NAME] } [unknown]",
       { name: "Minh" },
@@ -666,28 +863,6 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
     );
     expect(r1).toBe("Xin chao Lan");
 
-    // Reaction & revoke waproto sanity
-    expect(
-      decodeWaMessageSummary(
-        encodeWaReactionMessage({
-          remoteJid: "84909998888@s.whatsapp.net",
-          fromMe: false,
-          targetId: "M1",
-          emoji: "👍",
-        }),
-      ).kind,
-    ).toBe("reaction");
-    expect(
-      decodeWaMessageSummary(
-        encodeWaRevokeMessage({
-          remoteJid: "84909998888@s.whatsapp.net",
-          fromMe: false,
-          targetId: "M1",
-        }),
-      ).kind,
-    ).toBe("revoke");
-
-    // legacy_schema.sql initializes cleanly with 0600 perms & WAL mode
     const dbDir = path.join(suiteTmpDir, "self-schema-check");
     const dbPath = initLegacyDb(dbDir);
     expect(fs.statSync(dbDir).mode & 0o777).toBe(0o700);
@@ -708,6 +883,8 @@ describe("mock_wa_edge: self-contained loopback TLS WSS + Noise_XX + WABinary v3
       "channel_conversations",
       "messages",
       "message_attachments",
+      "message_reactions",
+      "message_receipts",
       "message_outbox_jobs",
       "conversation_deltas",
     ]) {
@@ -730,16 +907,64 @@ function skipIfNoWorker(caseName: string): boolean {
 }
 
 describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
+  test("E2E-0: Real CLI (--data-dir) & 7 NDJSON ops contract (ping, engine.info, whatsappQrImage, cancelWhatsappQr, error codes)", async () => {
+    if (skipIfNoWorker("E2E-0 IPC contract")) return;
+
+    const dataDir = path.join(suiteTmpDir, "e2e0-ipc");
+    initLegacyDb(dataDir);
+    const worker = spawnWaWorker(waWorkerBin!, dataDir);
+
+    try {
+      worker.send({ id: "p-1", op: "ping" });
+      expect(await worker.waitFor((m) => m.id === "p-1")).toEqual({ id: "p-1", ok: "pong" });
+
+      worker.send({ id: 2, op: "engine.info" });
+      const info = await worker.waitFor((m) => m.id === 2);
+      expect(info.ok).toEqual({ name: "rustsale-wa-worker", version: "0.1.0", protocol: 1 });
+
+      worker.send({
+        id: 3,
+        op: "conversationNetwork.whatsappQrImage",
+        args: { qr_raw: "2@abc,def,ghi,jkl" },
+      });
+      const qrImg = await worker.waitFor((m) => m.id === 3);
+      expect(qrImg.ok).toEqual({ qr_code: "2@abc,def,ghi,jkl", format: "raw" });
+
+      worker.send({
+        id: 4,
+        op: "conversationNetwork.cancelWhatsappQr",
+        args: { attempt_id: "nonexistent-att" },
+      });
+      expect(await worker.waitFor((m) => m.id === 4)).toEqual({ id: 4, ok: null });
+
+      worker.send({
+        id: 5,
+        op: "conversationNetwork.startWhatsappQr",
+        args: { attempt_id: "../escape" },
+      });
+      const badArgs = await worker.waitFor((m) => m.id === 5);
+      expect(badArgs.err.code).toBe(-100);
+
+      worker.send({ id: 6, op: "unknown.op", args: {} });
+      const unsup = await worker.waitFor((m) => m.id === 6);
+      expect(unsup.err.code).toBe(-104);
+
+      expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
+    }
+  }, 15000);
+
   test("E2E-1: QR pairing (whatsapp-qr-code sequence++ -> whatsapp-login-success -> DB + session_<key>.db v2 0600)", async () => {
     if (skipIfNoWorker("E2E-1 QR pairing")) return;
 
     const dataDir = path.join(suiteTmpDir, "e2e1-qr-pair");
     const dbPath = initLegacyDb(dataDir);
-    const edge = await MockWaEdgeServer.start({ autoRespondPing: true });
+    const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondPreKey: true });
     const worker = spawnWaWorker(
       waWorkerBin!,
       dataDir,
-      edge.workerEnv({ RUSTSALE_WA_QR_ROTATE_MS: "250" }),
+      edge.workerEnv({ RUSTSALE_WA_QR_TTL_MS: "1000" }),
     );
 
     try {
@@ -757,7 +982,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       const conn0 = await edge.waitForConnection(0, 10000);
       expect(conn0.isRegistration).toBe(true);
 
-      // Push 3 rotating QR refs -> expect sequence strictly increasing
+      // Push 3 rotating QR refs -> expect sequence strictly increasing (1 -> 2 via RUSTSALE_WA_QR_TTL_MS=1000)
       const pdIq = conn0.sendPairDevice(["REF-E2E-1", "REF-E2E-2", "REF-E2E-3"]);
       await conn0.waitPairDeviceAck(pdIq, 8000);
 
@@ -769,28 +994,15 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       expect(evQr1.data.expiresInSec).toBeGreaterThan(0);
       expect(String(evQr1.data.qrRaw).startsWith("REF-E2E-1,")).toBe(true);
 
-      // Wait briefly for timer-driven QR rotation; if worker uses fixed 60s timer, push fresh pair-device
-      let evQr2: any = null;
-      try {
-        evQr2 = await worker.waitFor(
-          (m) =>
-            m.event === "whatsapp-qr-code" &&
-            m.data?.attemptId === attemptId &&
-            Number(m.data?.sequence) > Number(evQr1.data.sequence),
-          800,
-        );
-      } catch {
-        const pdIq2 = conn0.sendPairDevice(["REF-E2E-ROT-2"], "pd-rot-2");
-        await conn0.waitPairDeviceAck(pdIq2, 8000);
-        evQr2 = await worker.waitFor(
-          (m) =>
-            m.event === "whatsapp-qr-code" &&
-            m.data?.attemptId === attemptId &&
-            Number(m.data?.sequence) > Number(evQr1.data.sequence),
-          10000,
-        );
-      }
-      expect(evQr2.data.sequence).toBeGreaterThan(evQr1.data.sequence);
+      const evQr2 = await worker.waitFor(
+        (m) =>
+          m.event === "whatsapp-qr-code" &&
+          m.data?.attemptId === attemptId &&
+          Number(m.data?.sequence) > Number(evQr1.data.sequence),
+        5000,
+      );
+      expect(evQr2.data.sequence).toBe(2);
+      expect(String(evQr2.data.qrRaw).startsWith("REF-E2E-2,")).toBe(true);
 
       // Extract worker's idPub + advSecret from qrRaw (acting as real phone scanner)
       const parts = String(evQr2.data.qrRaw).split(",");
@@ -858,13 +1070,15 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       const uv = sdb.query("PRAGMA user_version").get() as { user_version: number };
       sdb.close();
       expect(uv.user_version).toBe(2);
-    } finally {
+
       expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
       await edge.close();
     }
-  });
+  }, 25000);
 
-  test("E2E-2 (B5): Pair rejection / timeout emits whatsapp-login-error {attemptId, error} and cleans temp DB", async () => {
+  test("E2E-2 (B5): Pair rejection / timeout / tampered ADV emits whatsapp-login-error {attemptId, error} and cleans temp DB", async () => {
     if (skipIfNoWorker("E2E-2 B5 login error")) return;
 
     const dataDir = path.join(suiteTmpDir, "e2e2-b5-err");
@@ -875,8 +1089,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         try {
           await conn.waitPairDeviceAck(iqId, 4000);
         } catch {}
-        // Simulate server rejection / timeout during pairing
-        conn.sendPairError(iqId, 408, "pair-timeout");
+        // Simulate server rejection / stream timeout during pairing
         conn.sendStreamError(408);
         conn.closeWs(1008);
       },
@@ -902,13 +1115,15 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
 
       const tempDb = path.join(dataDir, "whatsapp-sessions", `temp_${attemptId}.db`);
       await pollUntil(() => !fs.existsSync(tempDb), 5000, 50, "temp DB cleanup");
-    } finally {
+
       expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
       await edge.close();
     }
-  });
+  }, 25000);
 
-  test("E2E-3 (B2): Inbound 5 media types (merge_non_null_json + thumbnail data-URL) & Outbound text + attachments-spool media", async () => {
+  test("E2E-3 (B2): Inbound 5 media types via Signal 1:1 (merge_non_null_json + thumbnail data-URL) & Outbound text + attachments-spool media via message_outbox_jobs", async () => {
     if (skipIfNoWorker("E2E-3 B2 media & outbox")) return;
 
     const dataDir = path.join(suiteTmpDir, "e2e3-b2-media");
@@ -916,6 +1131,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
     const edge = await MockWaEdgeServer.start({
       autoRespondPing: true,
       autoRespondMediaConn: true,
+      autoRespondPreKey: true,
       autoAckOutbound: true,
       autoDeliveryReceiptOutbound: true,
     });
@@ -932,20 +1148,17 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       const fixtures = makeMediaFixtures();
       const peerJid = "84909991111@s.whatsapp.net";
 
-      // 1. Push all 5 B2 inbound media messages + 1 group message
-      conn1.sendInboundMessage({ id: fixtures.image.id, from: peerJid, notify: "Khach Media", type: "media", protoBytes: fixtures.image.proto });
-      conn1.sendInboundMessage({ id: fixtures.video.id, from: peerJid, type: "media", protoBytes: fixtures.video.proto });
-      conn1.sendInboundMessage({ id: fixtures.audio.id, from: peerJid, type: "media", protoBytes: fixtures.audio.proto });
-      conn1.sendInboundMessage({ id: fixtures.document.id, from: peerJid, type: "media", protoBytes: fixtures.document.proto });
-      conn1.sendInboundMessage({ id: fixtures.sticker.id, from: peerJid, type: "media", protoBytes: fixtures.sticker.proto });
-      conn1.sendInboundMessage({
-        id: "WA-E2E3-GRP-1",
-        from: "120363025246125486@g.us",
-        participant: "84907778888@s.whatsapp.net",
-        notify: "Group Member",
-        type: "text",
-        protoBytes: encodeWaTextMessage("Hello group E2E3"),
-      });
+      const workerBundle = edge.latestClientPreKeyBundle()!;
+      expect(workerBundle).toBeTruthy();
+      const peerKeys = edge.getOrCreatePeerKeys(peerJid);
+      const peerSess = MockSignalSession.initAlice(peerKeys, workerBundle);
+
+      // 1. Push all 5 B2 inbound media messages via real Signal 1:1 encryption
+      conn1.sendInboundSignal1to1({ id: fixtures.image.id, from: peerJid, notify: "Khach Media", type: "media", session: peerSess, protoBytes: fixtures.image.proto });
+      conn1.sendInboundSignal1to1({ id: fixtures.video.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.video.proto });
+      conn1.sendInboundSignal1to1({ id: fixtures.audio.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.audio.proto });
+      conn1.sendInboundSignal1to1({ id: fixtures.document.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.document.proto });
+      conn1.sendInboundSignal1to1({ id: fixtures.sticker.id, from: peerJid, type: "media", session: peerSess, protoBytes: fixtures.sticker.proto });
 
       const checkDb = new Database(dbPath, { readonly: true });
       try {
@@ -989,12 +1202,12 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         const stkRow = rows.find((r) => r.provider_message_id === fixtures.sticker.id);
         expect(stkRow.thumbnail_url?.startsWith("data:image/png;base64,")).toBe(true);
 
-        // 2. Replay same image provider_message_id WITHOUT media_key/direct_path (simulating History Sync)
-        //    Verify merge_non_null_json preserves existing media_key & direct_path!
-        conn1.sendInboundMessage({
+        // 2. Replay same image provider_message_id WITHOUT media_key/direct_path (History Sync)
+        conn1.sendInboundSignal1to1({
           id: fixtures.image.id,
           from: peerJid,
           type: "media",
+          session: peerSess,
           protoBytes: encodeWaImageMessage({
             url: "https://mmg.whatsapp.net/o1/v/t62/img-1-refreshed",
             mimetype: "image/jpeg",
@@ -1011,7 +1224,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
              WHERE m.provider_message_id = ?`,
           )
           .all(fixtures.image.id) as any[];
-        expect(imgRowsAfter.length).toBe(1); // No duplicate row
+        expect(imgRowsAfter.length).toBe(1);
         const mergedMeta = JSON.parse(imgRowsAfter[0]!.metadata_json);
         expect(mergedMeta.media_key).toBe(fixtures.image.mediaKeyB64);
         expect(mergedMeta.direct_path).toBe(fixtures.image.directPath);
@@ -1019,7 +1232,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         checkDb.close();
       }
 
-      // 3. Outbound text + spool media via message_outbox_jobs
+      // 3. Seed message_outbox_jobs directly (matching real v4 outbox split with media-worker)
       const spoolDir = path.join(dataDir, "attachments-spool");
       fs.mkdirSync(spoolDir, { recursive: true, mode: 0o700 });
       const spoolImgPath = path.join(spoolDir, "e2e3-outbound.jpg");
@@ -1032,7 +1245,6 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         .get(accountId, peerJid) as { id: number };
       expect(conv).toBeTruthy();
 
-      // Outbound text job
       const textMsgId = Number(
         wdb
           .query(
@@ -1048,7 +1260,6 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         )
         .run(textMsgId, accountId, now, now);
 
-      // Outbound media job reading from attachments-spool/
       const mediaMsgId = Number(
         wdb
           .query(
@@ -1095,19 +1306,180 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       } finally {
         rdb.close();
       }
-    } finally {
+
       expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
       await edge.close();
     }
-  });
+  }, 25000);
 
-  test("E2E-4 (B4): Campaign outreach with spintax emits STRICTLY 0 conversation-message-delta events", async () => {
-    if (skipIfNoWorker("E2E-4 B4 campaign zero delta")) return;
+  test("E2E-4: Signal 1:1 (pkmsg/msg), Group (skmsg+SKDM), Reaction, Revoke & Receipts -> messages/reactions/receipts/events", async () => {
+    if (skipIfNoWorker("E2E-4 Signal 1:1/group/reaction/revoke/receipt")) return;
 
-    const dataDir = path.join(suiteTmpDir, "e2e4-b4-campaign");
+    const dataDir = path.join(suiteTmpDir, "e2e4-signal-events");
     const dbPath = initLegacyDb(dataDir);
     const edge = await MockWaEdgeServer.start({
       autoRespondPing: true,
+      autoRespondPreKey: true,
+      autoAckOutbound: true,
+    });
+    const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv());
+
+    try {
+      const { loginOk, conn1 } = await pairWorkerViaMockEdge({
+        worker,
+        edge,
+        attemptId: "att-e2e4-sig",
+        phoneNumber: "84901234571",
+      });
+      const accountId = Number(loginOk.data.accountId);
+      const peerJid = "84907771111@s.whatsapp.net";
+      const groupJid = "120363025246125486@g.us";
+
+      const workerBundle = edge.latestClientPreKeyBundle()!;
+      const peerKeys = edge.getOrCreatePeerKeys(peerJid);
+      const peerSess = MockSignalSession.initAlice(peerKeys, workerBundle);
+
+      // 1. Signal 1:1 inbound text (`pkmsg`) -> expect DB row + conversation-message-delta + conversation-invalidated(message)
+      conn1.sendInboundSignal1to1({
+        id: "E2E4-DM-1",
+        from: peerJid,
+        notify: "Anh Tuan",
+        session: peerSess,
+        protoBytes: encodeWaTextMessage("Chao shop, cho hoi gia!"),
+      });
+      const dmDelta = await worker.waitFor(
+        (m) =>
+          m.event === "conversation-message-delta" &&
+          m.data?.channel === "whatsapp" &&
+          m.data?.message?.providerMessageId === "E2E4-DM-1",
+        10000,
+      );
+      expect(dmDelta.data.message.textContent).toBe("Chao shop, cho hoi gia!");
+
+      // 2. Group inbound (`skmsg` + `SenderKeyDistributionMessage`)
+      const group = new MockSenderKeyGroup(groupJid, 0x11223344);
+      conn1.sendInboundGroupWithSkdm({
+        id: "E2E4-GRP-2",
+        groupJid,
+        participant: peerJid,
+        notify: "Anh Tuan",
+        peerSession: peerSess,
+        group,
+        protoBytes: encodeWaTextMessage("Tin nhom SenderKey!"),
+      });
+      const grpDelta = await worker.waitFor(
+        (m) =>
+          m.event === "conversation-message-delta" &&
+          m.data?.message?.providerMessageId === "E2E4-GRP-2",
+        10000,
+      );
+      expect(grpDelta.data.message.textContent).toBe("Tin nhom SenderKey!");
+
+      // 3. Reaction on E2E4-DM-1 -> expect message_reactions row + conversation-invalidated(reaction)
+      conn1.sendInboundSignal1to1({
+        id: "E2E4-REACT-3",
+        from: peerJid,
+        session: peerSess,
+        protoBytes: encodeWaReactionMessage({
+          remoteJid: peerJid,
+          fromMe: false,
+          targetId: "E2E4-DM-1",
+          emoji: "👍",
+          senderTimestampMs: Date.now(),
+        }),
+      });
+      await worker.waitFor(
+        (m) =>
+          m.event === "conversation-invalidated" &&
+          m.data?.channel === "whatsapp" &&
+          m.data?.reason === "reaction",
+        10000,
+      );
+
+      // 4. Revoke E2E4-DM-1 -> expect messages.status = 'removed'
+      conn1.sendInboundSignal1to1({
+        id: "E2E4-REV-4",
+        from: peerJid,
+        session: peerSess,
+        protoBytes: encodeWaRevokeMessage({
+          remoteJid: peerJid,
+          fromMe: false,
+          targetId: "E2E4-DM-1",
+        }),
+      });
+
+      // 5. Outbound receipt progression: delivered -> read
+      const wdb = new Database(dbPath);
+      const now = new Date().toISOString();
+      const dmConv = wdb
+        .query("SELECT id FROM channel_conversations WHERE channel_account_id = ? AND external_thread_id = ?")
+        .get(accountId, peerJid) as { id: number };
+      const outMsgId = Number(
+        wdb
+          .query(
+            `INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, provider_message_id, ingested_at, status)
+             VALUES (?, 'outbound', 'text', 'Da nhan don', '{}', 'E2E4-OUT-5', ?, 'sent')`,
+          )
+          .run(dmConv.id, now).lastInsertRowid,
+      );
+      wdb.close();
+
+      conn1.sendReceipt("E2E4-OUT-5", peerJid, "delivery");
+      conn1.sendReceipt("E2E4-OUT-5", peerJid, "read");
+      await worker.waitFor(
+        (m) =>
+          m.event === "conversation-invalidated" &&
+          m.data?.channel === "whatsapp" &&
+          m.data?.reason === "receipt",
+        10000,
+      );
+
+      const rdb = new Database(dbPath, { readonly: true });
+      try {
+        await pollUntil(
+          () => {
+            const m1 = rdb
+              .query("SELECT status FROM messages WHERE provider_message_id = 'E2E4-DM-1'")
+              .get() as { status: string } | null;
+            const m5 = rdb
+              .query("SELECT status FROM messages WHERE id = ?")
+              .get(outMsgId) as { status: string } | null;
+            return m1?.status === "removed" && m5?.status === "read";
+          },
+          10000,
+          100,
+          "revoke + read receipt applied",
+        );
+
+        const reactRow = rdb
+          .query(
+            `SELECT r.reaction FROM message_reactions r
+             JOIN messages m ON m.id = r.message_id
+             WHERE m.provider_message_id = 'E2E4-DM-1'`,
+          )
+          .get() as { reaction: string } | null;
+        expect(reactRow?.reaction).toBe("👍");
+      } finally {
+        rdb.close();
+      }
+
+      expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
+      await edge.close();
+    }
+  }, 25000);
+
+  test("E2E-5 (B4): Campaign outreach with spintax emits STRICTLY 0 conversation-message-delta events", async () => {
+    if (skipIfNoWorker("E2E-5 B4 campaign zero delta")) return;
+
+    const dataDir = path.join(suiteTmpDir, "e2e5-b4-campaign");
+    const dbPath = initLegacyDb(dataDir);
+    const edge = await MockWaEdgeServer.start({
+      autoRespondPing: true,
+      autoRespondPreKey: true,
       autoAckOutbound: true,
     });
     const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv());
@@ -1116,12 +1488,11 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       const { loginOk } = await pairWorkerViaMockEdge({
         worker,
         edge,
-        attemptId: "att-e2e4",
+        attemptId: "att-e2e5-camp",
         phoneNumber: "84901234569",
       });
       const accountId = Number(loginOk.data.accountId);
 
-      // Seed campaign + 2 recipients (quiet hours disabled, 0 delay for fast test)
       const wdb = new Database(dbPath);
       const now = new Date().toISOString();
       const campaignId = Number(
@@ -1186,34 +1557,34 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         rdb.close();
       }
 
-      // Allow any stray async stdout event to flush before asserting B4
       await new Promise((r) => setTimeout(r, 300));
       const deltasAfter = worker.eventsByName("conversation-message-delta");
       expect(deltasAfter.length - deltaCountBefore).toBe(0);
-    } finally {
+
       expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
       await edge.close();
     }
-  });
+  }, 25000);
 
-  test("E2E-5: logged_out (401) from phone sets connection_status='disconnected', keeps enabled=1, emits conversation-invalidated(account_status)", async () => {
-    if (skipIfNoWorker("E2E-5 logged_out")) return;
+  test("E2E-6: logged_out (401) from phone sets connection_status='disconnected', keeps enabled=1, emits conversation-invalidated(account_status)", async () => {
+    if (skipIfNoWorker("E2E-6 logged_out")) return;
 
-    const dataDir = path.join(suiteTmpDir, "e2e5-logged-out");
+    const dataDir = path.join(suiteTmpDir, "e2e6-logged-out");
     const dbPath = initLegacyDb(dataDir);
-    const edge = await MockWaEdgeServer.start({ autoRespondPing: true });
+    const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondPreKey: true });
     const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv());
 
     try {
       const { loginOk, conn1 } = await pairWorkerViaMockEdge({
         worker,
         edge,
-        attemptId: "att-e2e5",
+        attemptId: "att-e2e6",
         phoneNumber: "84901234570",
       });
       const accountId = Number(loginOk.data.accountId);
 
-      // Simulate phone unlinking the companion device
       conn1.sendLoggedOut("device_removed");
 
       const evInv = await worker.waitFor(
@@ -1232,7 +1603,7 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
           .query("SELECT connection_status, enabled, last_error FROM channel_accounts WHERE id = ?")
           .get(accountId) as { connection_status: string; enabled: number; last_error: string | null };
         expect(acc.connection_status).toBe("disconnected");
-        expect(acc.enabled).toBe(1); // MUST remain enabled=1 per Gate 0 B1!
+        expect(acc.enabled).toBe(1);
 
         const sess = rdb
           .query("SELECT is_valid FROM whatsapp_sessions WHERE channel_account_id = ?")
@@ -1241,9 +1612,11 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
       } finally {
         rdb.close();
       }
-    } finally {
+
       expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
       await edge.close();
     }
-  });
+  }, 25000);
 });

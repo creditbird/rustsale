@@ -195,9 +195,25 @@ export function x25519Dh(priv: Buffer, pub: Buffer): Buffer {
   return crypto.diffieHellman({ privateKey: pk, publicKey: pb });
 }
 
+export function hkdfSha256(ikm: Buffer, salt: Buffer | null, info: Buffer | string, len: number): Buffer {
+  const s = salt && salt.length > 0 ? salt : Buffer.alloc(32, 0);
+  const inf = typeof info === "string" ? Buffer.from(info, "utf8") : info;
+  return Buffer.from(crypto.hkdfSync("sha256", ikm, s, inf, len));
+}
+
 export function hkdf64(ikm: Buffer, salt: Buffer): [Buffer, Buffer] {
   const out = Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.alloc(0), 64));
   return [out.subarray(0, 32), out.subarray(32, 64)];
+}
+
+export function aesCbcEnc(key: Buffer, iv: Buffer, pt: Buffer): Buffer {
+  const c = crypto.createCipheriv("aes-256-cbc", key, iv);
+  return Buffer.concat([c.update(pt), c.final()]);
+}
+
+export function aesCbcDec(key: Buffer, iv: Buffer, ct: Buffer): Buffer {
+  const d = crypto.createDecipheriv("aes-256-cbc", key, iv);
+  return Buffer.concat([d.update(ct), d.final()]);
 }
 
 export function aesGcmEnc(key: Buffer, ctr: number, aad: Buffer, pt: Buffer): Buffer {
@@ -677,6 +693,424 @@ export function encodeWaRevokeMessage(opts: {
     pbBytes(3, opts.targetId),
   ]);
   return pbBytes(12, Buffer.concat([pbBytes(1, key), pbU(2, 0)])); // Type::REVOKE = 0
+}
+
+export function encodeWaSenderKeyDistributionMessage(groupId: string, axolotlSkdm: Buffer): Buffer {
+  return pbBytes(2, Buffer.concat([pbBytes(1, groupId), pbBytes(2, axolotlSkdm)]));
+}
+
+// ============================================================================
+// 2b. Signal Protocol v3 (X3DH + Double Ratchet 1:1 + Group SenderKey + WA Padding)
+//     Byte-exact parity with wa-rl M2 (`wa_signal.rul`)
+// ============================================================================
+
+export function waPad(plain: Buffer, padLen?: number): Buffer {
+  const n = padLen ?? ((crypto.randomBytes(1)[0]! & 0x0f) + 1);
+  if (n < 1 || n > 16) throw new Error(`invalid WA padLen ${n}`);
+  return Buffer.concat([plain, Buffer.alloc(n, n)]);
+}
+
+export function waUnpad(padded: Buffer): Buffer {
+  if (padded.length === 0) throw new Error("empty padded buffer");
+  const n = padded[padded.length - 1]!;
+  if (n < 1 || n > 16 || n > padded.length) throw new Error(`invalid WA padding byte ${n}`);
+  for (let i = padded.length - n; i < padded.length; i++) {
+    if (padded[i] !== n) throw new Error("corrupt WA padding bytes");
+  }
+  return padded.subarray(0, padded.length - n);
+}
+
+export interface SignalPreKeyBundle {
+  registrationId: number;
+  identityPub: Buffer; // 32 B raw X25519
+  signedPreKeyId: number;
+  signedPreKeyPub: Buffer; // 32 B
+  signedPreKeySig: Buffer; // 64 B XEdDSA over [0x05 || signedPreKeyPub]
+  oneTimePreKeyId?: number;
+  oneTimePreKeyPub?: Buffer; // 32 B
+}
+
+export interface SignalPeerKeys {
+  jid: string;
+  registrationId: number;
+  identityPriv: Buffer;
+  identityPub: Buffer;
+  signedPreKeyId: number;
+  signedPreKeyPriv: Buffer;
+  signedPreKeyPub: Buffer;
+  signedPreKeySig: Buffer;
+  oneTimePreKeyId: number;
+  oneTimePreKeyPriv: Buffer;
+  oneTimePreKeyPub: Buffer;
+}
+
+export function generateSignalPeerKeys(jid: string, regId?: number): SignalPeerKeys {
+  const identityPriv = crypto.randomBytes(32);
+  const identityPub = x25519Pub(identityPriv);
+  const signedPreKeyPriv = crypto.randomBytes(32);
+  const signedPreKeyPub = x25519Pub(signedPreKeyPriv);
+  const signedPreKeySig = xedSign(identityPriv, Buffer.concat([Buffer.from([0x05]), signedPreKeyPub]));
+  const oneTimePreKeyPriv = crypto.randomBytes(32);
+  const oneTimePreKeyPub = x25519Pub(oneTimePreKeyPriv);
+  return {
+    jid,
+    registrationId: regId ?? (crypto.randomBytes(2).readUInt16BE(0) & 0x3fff) + 1,
+    identityPriv,
+    identityPub,
+    signedPreKeyId: 1,
+    signedPreKeyPriv,
+    signedPreKeyPub,
+    signedPreKeySig,
+    oneTimePreKeyId: 101,
+    oneTimePreKeyPriv,
+    oneTimePreKeyPub,
+  };
+}
+
+export function peerKeysToBundle(k: SignalPeerKeys): SignalPreKeyBundle {
+  return {
+    registrationId: k.registrationId,
+    identityPub: k.identityPub,
+    signedPreKeyId: k.signedPreKeyId,
+    signedPreKeyPub: k.signedPreKeyPub,
+    signedPreKeySig: k.signedPreKeySig,
+    oneTimePreKeyId: k.oneTimePreKeyId,
+    oneTimePreKeyPub: k.oneTimePreKeyPub,
+  };
+}
+
+export class MockSignalSession {
+  readonly ourIdPriv: Buffer;
+  readonly ourIdPub: Buffer;
+  readonly theirIdPub: Buffer;
+  readonly localRegId: number;
+  readonly remoteRegId: number;
+  private rootKey: Buffer;
+  private sendRatchetPriv: Buffer;
+  private sendRatchetPub: Buffer;
+  private recvRatchetPub: Buffer;
+  private sendChainKey: Buffer;
+  private recvChainKey: Buffer | null;
+  private sendCounter = 0;
+  private recvCounter = 0;
+  private prevCounter = 0;
+  private pendingPreKey: {
+    basePub: Buffer;
+    signedPreKeyId: number;
+    oneTimePreKeyId?: number;
+  } | null = null;
+
+  private constructor(opts: {
+    ourIdPriv: Buffer;
+    ourIdPub: Buffer;
+    theirIdPub: Buffer;
+    localRegId: number;
+    remoteRegId: number;
+    rootKey: Buffer;
+    sendRatchetPriv: Buffer;
+    sendRatchetPub: Buffer;
+    recvRatchetPub: Buffer;
+    sendChainKey: Buffer;
+    recvChainKey: Buffer | null;
+    pendingPreKey: MockSignalSession["pendingPreKey"];
+  }) {
+    this.ourIdPriv = opts.ourIdPriv;
+    this.ourIdPub = opts.ourIdPub;
+    this.theirIdPub = opts.theirIdPub;
+    this.localRegId = opts.localRegId;
+    this.remoteRegId = opts.remoteRegId;
+    this.rootKey = opts.rootKey;
+    this.sendRatchetPriv = opts.sendRatchetPriv;
+    this.sendRatchetPub = opts.sendRatchetPub;
+    this.recvRatchetPub = opts.recvRatchetPub;
+    this.sendChainKey = opts.sendChainKey;
+    this.recvChainKey = opts.recvChainKey;
+    this.pendingPreKey = opts.pendingPreKey;
+  }
+
+  /** Initiator (Alice) X3DH session setup from recipient's PreKeyBundle. */
+  static initAlice(ourKeys: Pick<SignalPeerKeys, "identityPriv" | "identityPub" | "registrationId">, theirBundle: SignalPreKeyBundle): MockSignalSession {
+    if (
+      !xedVerify(
+        theirBundle.identityPub,
+        Buffer.concat([Buffer.from([0x05]), theirBundle.signedPreKeyPub]),
+        theirBundle.signedPreKeySig,
+      )
+    ) {
+      throw new Error("WA_ERR_SIG_SIG: invalid signed prekey signature");
+    }
+    const basePriv = crypto.randomBytes(32);
+    const basePub = x25519Pub(basePriv);
+    const ratchPriv = crypto.randomBytes(32);
+    const ratchPub = x25519Pub(ratchPriv);
+
+    const dhParts = [
+      Buffer.alloc(32, 0xff),
+      x25519Dh(ourKeys.identityPriv, theirBundle.signedPreKeyPub),
+      x25519Dh(basePriv, theirBundle.identityPub),
+      x25519Dh(basePriv, theirBundle.signedPreKeyPub),
+    ];
+    if (theirBundle.oneTimePreKeyPub) {
+      dhParts.push(x25519Dh(basePriv, theirBundle.oneTimePreKeyPub));
+    }
+    const wt = hkdfSha256(Buffer.concat(dhParts), null, "WhisperText", 96);
+    const rk0 = wt.subarray(0, 32);
+    const dhRatch = x25519Dh(ratchPriv, theirBundle.signedPreKeyPub);
+    const wr = hkdfSha256(dhRatch, rk0, "WhisperRatchet", 64);
+
+    return new MockSignalSession({
+      ourIdPriv: ourKeys.identityPriv,
+      ourIdPub: ourKeys.identityPub,
+      theirIdPub: theirBundle.identityPub,
+      localRegId: ourKeys.registrationId,
+      remoteRegId: theirBundle.registrationId,
+      rootKey: wr.subarray(0, 32),
+      sendRatchetPriv: ratchPriv,
+      sendRatchetPub: ratchPub,
+      recvRatchetPub: theirBundle.signedPreKeyPub,
+      sendChainKey: wr.subarray(32, 64),
+      recvChainKey: null,
+      pendingPreKey: {
+        basePub,
+        signedPreKeyId: theirBundle.signedPreKeyId,
+        oneTimePreKeyId: theirBundle.oneTimePreKeyId,
+      },
+    });
+  }
+
+  /** Responder (Bob) X3DH session setup + decrypt first PreKeySignalMessage (`pkmsg`). */
+  static initBobAndDecrypt(
+    ourKeys: SignalPeerKeys,
+    pkWire: Buffer,
+  ): { session: MockSignalSession; plaintext: Buffer } {
+    if (pkWire.length < 2 || pkWire[0] !== 0x33) {
+      throw new Error("Invalid PreKeySignalMessage version byte");
+    }
+    const f = pbMap(pkWire.subarray(1));
+    const hasOpk = f.has(1);
+    const basePub33 = f.get(2)!.bytes!;
+    const theirId33 = f.get(3)!.bytes!;
+    const innerSm = f.get(4)!.bytes!;
+    const remoteRegId = Number(f.get(5)?.val ?? 0n);
+    const basePub = basePub33.length === 33 && basePub33[0] === 0x05 ? basePub33.subarray(1) : basePub33;
+    const theirIdPub = theirId33.length === 33 && theirId33[0] === 0x05 ? theirId33.subarray(1) : theirId33;
+
+    const dhParts = [
+      Buffer.alloc(32, 0xff),
+      x25519Dh(ourKeys.signedPreKeyPriv, theirIdPub),
+      x25519Dh(ourKeys.identityPriv, basePub),
+      x25519Dh(ourKeys.signedPreKeyPriv, basePub),
+    ];
+    if (hasOpk) {
+      dhParts.push(x25519Dh(ourKeys.oneTimePreKeyPriv, basePub));
+    }
+    const wt = hkdfSha256(Buffer.concat(dhParts), null, "WhisperText", 96);
+    const rk0 = wt.subarray(0, 32);
+
+    const sess = new MockSignalSession({
+      ourIdPriv: ourKeys.identityPriv,
+      ourIdPub: ourKeys.identityPub,
+      theirIdPub,
+      localRegId: ourKeys.registrationId,
+      remoteRegId,
+      rootKey: rk0,
+      sendRatchetPriv: ourKeys.signedPreKeyPriv,
+      sendRatchetPub: ourKeys.signedPreKeyPub,
+      recvRatchetPub: Buffer.alloc(32),
+      sendChainKey: wt.subarray(32, 64),
+      recvChainKey: null,
+      pendingPreKey: null,
+    });
+    const plaintext = sess.decryptSignalMessage(innerSm);
+    return { session: sess, plaintext };
+  }
+
+  encrypt(plaintext: Buffer): { type: "pkmsg" | "msg"; wire: Buffer } {
+    const msgSeed = hmacSha256(this.sendChainKey, Buffer.from([0x01]));
+    this.sendChainKey = hmacSha256(this.sendChainKey, Buffer.from([0x02]));
+    const mk = hkdfSha256(msgSeed, null, "WhisperMessageKeys", 80);
+    const cKey = mk.subarray(0, 32);
+    const mKey = mk.subarray(32, 64);
+    const iv = mk.subarray(64, 80);
+
+    const ct = aesCbcEnc(cKey, iv, plaintext);
+    const smProto = Buffer.concat([
+      pbBytes(1, Buffer.concat([Buffer.from([0x05]), this.sendRatchetPub])),
+      pbU(2, this.sendCounter),
+      pbU(3, this.prevCounter),
+      pbBytes(4, ct),
+    ]);
+    this.sendCounter++;
+    const smBody = Buffer.concat([Buffer.from([0x33]), smProto]);
+    const mac = hmacSha256(
+      mKey,
+      Buffer.from([0x05]),
+      this.ourIdPub,
+      Buffer.from([0x05]),
+      this.theirIdPub,
+      smBody,
+    ).subarray(0, 8);
+    const smWire = Buffer.concat([smBody, mac]);
+
+    if (this.pendingPreKey) {
+      const pkParts: Buffer[] = [];
+      if (this.pendingPreKey.oneTimePreKeyId !== undefined) {
+        pkParts.push(pbU(1, this.pendingPreKey.oneTimePreKeyId));
+      }
+      pkParts.push(
+        pbBytes(2, Buffer.concat([Buffer.from([0x05]), this.pendingPreKey.basePub])),
+        pbBytes(3, Buffer.concat([Buffer.from([0x05]), this.ourIdPub])),
+        pbBytes(4, smWire),
+        pbU(5, this.localRegId),
+        pbU(6, this.pendingPreKey.signedPreKeyId),
+      );
+      return { type: "pkmsg", wire: Buffer.concat([Buffer.from([0x33]), ...pkParts]) };
+    }
+    return { type: "msg", wire: smWire };
+  }
+
+  decryptSignalMessage(smWire: Buffer): Buffer {
+    if (smWire.length < 10 || smWire[0] !== 0x33) {
+      throw new Error("Invalid SignalMessage version byte");
+    }
+    const smBody = smWire.subarray(0, smWire.length - 8);
+    const smMac = smWire.subarray(smWire.length - 8);
+    const f = pbMap(smBody.subarray(1));
+    const rKey33 = f.get(1)!.bytes!;
+    const theirRatchPub = rKey33.length === 33 && rKey33[0] === 0x05 ? rKey33.subarray(1) : rKey33;
+    const counter = Number(f.get(2)?.val ?? 0n);
+    const ct = f.get(4)!.bytes!;
+
+    if (!this.recvChainKey || !theirRatchPub.equals(this.recvRatchetPub)) {
+      // DH ratchet step on receive
+      const dhRecv = x25519Dh(this.sendRatchetPriv, theirRatchPub);
+      const wrRecv = hkdfSha256(dhRecv, this.rootKey, "WhisperRatchet", 64);
+      this.rootKey = wrRecv.subarray(0, 32);
+      this.recvChainKey = wrRecv.subarray(32, 64);
+      this.recvRatchetPub = theirRatchPub;
+      this.recvCounter = 0;
+
+      // Advance send ratchet too so our next reply ratchets cleanly
+      this.prevCounter = this.sendCounter;
+      this.sendCounter = 0;
+      this.sendRatchetPriv = crypto.randomBytes(32);
+      this.sendRatchetPub = x25519Pub(this.sendRatchetPriv);
+      const dhSend = x25519Dh(this.sendRatchetPriv, theirRatchPub);
+      const wrSend = hkdfSha256(dhSend, this.rootKey, "WhisperRatchet", 64);
+      this.rootKey = wrSend.subarray(0, 32);
+      this.sendChainKey = wrSend.subarray(32, 64);
+    }
+
+    let ck = this.recvChainKey;
+    let c = this.recvCounter;
+    if (counter < c) throw new Error("WA_ERR_SIG_DUP: duplicate/old Signal counter");
+    while (c < counter) {
+      ck = hmacSha256(ck, Buffer.from([0x02]));
+      c++;
+    }
+    const msgSeed = hmacSha256(ck, Buffer.from([0x01]));
+    this.recvChainKey = hmacSha256(ck, Buffer.from([0x02]));
+    this.recvCounter = counter + 1;
+    this.pendingPreKey = null;
+
+    const mk = hkdfSha256(msgSeed, null, "WhisperMessageKeys", 80);
+    const cKey = mk.subarray(0, 32);
+    const mKey = mk.subarray(32, 64);
+    const iv = mk.subarray(64, 80);
+
+    const expectedMac = hmacSha256(
+      mKey,
+      Buffer.from([0x05]),
+      this.theirIdPub,
+      Buffer.from([0x05]),
+      this.ourIdPub,
+      smBody,
+    ).subarray(0, 8);
+    if (!crypto.timingSafeEqual(smMac, expectedMac)) {
+      throw new Error("WA_ERR_SIG_MAC: SignalMessage MAC mismatch");
+    }
+    return aesCbcDec(cKey, iv, ct);
+  }
+}
+
+export class MockSenderKeyGroup {
+  readonly groupId: string;
+  readonly chainId: number;
+  readonly signPriv: Buffer;
+  readonly signPub: Buffer;
+  private chainKey: Buffer;
+  private iteration = 0;
+
+  constructor(groupId: string, chainId = 0x12345678, signPriv = crypto.randomBytes(32)) {
+    this.groupId = groupId;
+    this.chainId = chainId >>> 0;
+    this.signPriv = signPriv;
+    this.signPub = x25519Pub(signPriv);
+    this.chainKey = crypto.randomBytes(32);
+  }
+
+  /** Serializes SenderKeyDistributionMessage (`[0x33] || proto`) matching wa_signal.rul. */
+  exportSkdm(): Buffer {
+    const body = Buffer.concat([
+      pbU(1, this.chainId),
+      pbU(2, this.iteration),
+      pbBytes(3, this.chainKey),
+      pbBytes(4, Buffer.concat([Buffer.from([0x05]), this.signPub])),
+    ]);
+    return Buffer.concat([Buffer.from([0x33]), body]);
+  }
+
+  /** Encrypts plaintext into `SenderKeyMessage` (`skmsg`) with XEdDSA signature. */
+  encrypt(plaintext: Buffer): Buffer {
+    const msgSeed = hmacSha256(this.chainKey, Buffer.from([0x01]));
+    const iter = this.iteration;
+    this.chainKey = hmacSha256(this.chainKey, Buffer.from([0x02]));
+    this.iteration++;
+    const okm = hkdfSha256(msgSeed, null, "WhisperGroup", 48);
+    const iv = okm.subarray(0, 16);
+    const key = okm.subarray(16, 48);
+    const ct = aesCbcEnc(key, iv, plaintext);
+    const body = Buffer.concat([
+      Buffer.from([0x33]),
+      pbU(1, this.chainId),
+      pbU(2, iter),
+      pbBytes(3, ct),
+    ]);
+    const sig = xedSign(this.signPriv, body);
+    return Buffer.concat([body, sig]);
+  }
+
+  /** Independent verifier/decryptor for `SenderKeyMessage` given a `SenderKeyDistributionMessage`. */
+  static decryptWithSkdm(skdm: Buffer, skm: Buffer): Buffer {
+    if (skdm[0] !== 0x33 || skm[0] !== 0x33 || skm.length < 66) {
+      throw new Error("Invalid SenderKey version/length");
+    }
+    const sf = pbMap(skdm.subarray(1));
+    const skdmChainId = Number(sf.get(1)!.val!);
+    let iter = Number(sf.get(2)!.val!);
+    let ck = sf.get(3)!.bytes!;
+    const pub33 = sf.get(4)!.bytes!;
+    const signPub = pub33.length === 33 && pub33[0] === 0x05 ? pub33.subarray(1) : pub33;
+
+    const body = skm.subarray(0, skm.length - 64);
+    const sig = skm.subarray(skm.length - 64);
+    if (!xedVerify(signPub, body, sig)) {
+      throw new Error("WA_ERR_SIG_SIG: invalid SenderKeyMessage XEdDSA signature");
+    }
+    const mf = pbMap(body.subarray(1));
+    const msgChainId = Number(mf.get(1)!.val!);
+    const msgIter = Number(mf.get(2)!.val!);
+    const ct = mf.get(3)!.bytes!;
+    if (msgChainId !== skdmChainId) throw new Error("SenderKey chainId mismatch");
+    if (msgIter < iter) throw new Error("WA_ERR_SIG_DUP: SenderKey replay");
+    while (iter < msgIter) {
+      ck = hmacSha256(ck, Buffer.from([0x02]));
+      iter++;
+    }
+    const msgSeed = hmacSha256(ck, Buffer.from([0x01]));
+    const okm = hkdfSha256(msgSeed, null, "WhisperGroup", 48);
+    return aesCbcDec(okm.subarray(16, 48), okm.subarray(0, 16), ct);
+  }
 }
 
 export interface DecodedWaMessageSummary {
@@ -1383,6 +1817,29 @@ export interface MockWaEdgeConn {
   sendStreamError: (code: number | string, children?: WaNode[]) => void;
   sendLoggedOut: (reason?: "device_removed" | "401") => void;
   sendInboundMessage: (opts: InboundMessageOpts) => void;
+  sendInboundSignal1to1: (opts: {
+    id: string;
+    from: string;
+    notify?: string;
+    t?: number;
+    type?: "text" | "media";
+    session: MockSignalSession;
+    protoBytes: Buffer;
+    padLen?: number;
+  }) => { encType: "pkmsg" | "msg"; wire: Buffer };
+  sendInboundGroupWithSkdm: (opts: {
+    id: string;
+    groupJid: string;
+    participant: string;
+    notify?: string;
+    t?: number;
+    type?: "text" | "media";
+    peerSession?: MockSignalSession;
+    group: MockSenderKeyGroup;
+    protoBytes: Buffer;
+    includeSkdm?: boolean;
+    padLen?: number;
+  }) => { skmWire: Buffer; skdmEncWire?: Buffer };
   sendAck: (msgId: string, to?: string, errorCode?: string) => void;
   sendReceipt: (
     msgId: string,
@@ -1392,6 +1849,8 @@ export interface MockWaEdgeConn {
   ) => void;
   sendPingResult: (iqId: string) => void;
   sendMediaConnResult: (iqId: string, cdnHost: string, auth?: string) => void;
+  sendPreKeyUploadResult: (iqId: string) => void;
+  sendPreKeyFetchResult: (iqId: string, jids: string[]) => void;
 }
 
 export interface MockWaEdgeOptions {
@@ -1399,6 +1858,7 @@ export interface MockWaEdgeOptions {
   nowSec?: number;
   autoRespondPing?: boolean;
   autoRespondMediaConn?: boolean;
+  autoRespondPreKey?: boolean;
   autoAckOutbound?: boolean;
   autoDeliveryReceiptOutbound?: boolean;
   onConn?: (conn: MockWaEdgeConn) => Promise<void>;
@@ -1419,6 +1879,9 @@ export class MockWaEdgeServer {
   readonly connections: MockWaEdgeConn[] = [];
   readonly outboundMessages: RecordedOutboundMessage[] = [];
   readonly cdnUploads: RecordedCdnUpload[] = [];
+  readonly uploadedPreKeys: SignalPreKeyBundle[] = [];
+  readonly peerBundles = new Map<string, SignalPeerKeys>();
+  readonly preKeyFetchRequests: Array<{ iqId: string; jids: string[] }> = [];
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
   private readonly connDone: Promise<void>[] = [];
@@ -1459,6 +1922,14 @@ export class MockWaEdgeServer {
 
   workerEnv(extra: Record<string, string> = {}): Record<string, string> {
     return {
+      // Toro wa_domain_ops.wl loopback env contract (RUSTSALE_WA_WS_*)
+      RUSTSALE_WA_WS_HOST: this.host,
+      RUSTSALE_WA_WS_PORT: String(this.port),
+      RUSTSALE_WA_WS_CA: this.certPath,
+      RUSTSALE_WA_WS_ROOT_KEY: this.noiseRootPubHex,
+      RUSTSALE_WA_WS_INSECURE_LOOPBACK: "1",
+      RUSTSALE_WA_QR_TTL_MS: "1000",
+      // Dual-compatible edge env contract (RUSTSALE_WA_EDGE_* + SSL_CERT_FILE + CDN)
       RUSTSALE_WA_EDGE_HOST: this.host,
       RUSTSALE_WA_EDGE_PORT: String(this.port),
       RUSTSALE_WA_EDGE_URL: this.wsUrl,
@@ -1468,6 +1939,21 @@ export class MockWaEdgeServer {
       RUSTSALE_WA_CDN_BASE_URL: this.cdnBaseUrl,
       ...extra,
     };
+  }
+
+  getOrCreatePeerKeys(jid: string): SignalPeerKeys {
+    const clean = jid.trim();
+    let existing = this.peerBundles.get(clean);
+    if (!existing) {
+      existing = generateSignalPeerKeys(clean);
+      this.peerBundles.set(clean, existing);
+    }
+    return existing;
+  }
+
+  /** Returns the latest Signal PreKeyBundle captured from client Registration or encrypt IQ upload. */
+  latestClientPreKeyBundle(): SignalPreKeyBundle | undefined {
+    return this.uploadedPreKeys[this.uploadedPreKeys.length - 1];
   }
 
   waitForConnection(index = 0, timeoutMs = 10000): Promise<MockWaEdgeConn> {
@@ -1673,6 +2159,70 @@ export class MockWaEdgeServer {
             );
             return;
           }
+          if (n.tag === "iq" && n.attrs.xmlns === "encrypt" && activeConn && instanceRef) {
+            const kids = Array.isArray(n.content) ? n.content : [];
+            if (n.attrs.type === "set") {
+              // PreKey upload IQ (<registration>, <identity>, <skey>, <list><key>...)
+              const regNode = kids.find((c) => c.tag === "registration");
+              const idNode = kids.find((c) => c.tag === "identity");
+              const skeyNode = kids.find((c) => c.tag === "skey");
+              const listNode = kids.find((c) => c.tag === "list");
+              if (Buffer.isBuffer(idNode?.content) && Array.isArray(skeyNode?.content)) {
+                const sKids = skeyNode.content;
+                const sIdBuf = sKids.find((c) => c.tag === "id")?.content;
+                const sValBuf = sKids.find((c) => c.tag === "value")?.content;
+                const sSigBuf = sKids.find((c) => c.tag === "signature")?.content;
+                let opkId: number | undefined;
+                let opkPub: Buffer | undefined;
+                if (Array.isArray(listNode?.content)) {
+                  const firstKey = listNode.content.find((c) => c.tag === "key");
+                  if (Array.isArray(firstKey?.content)) {
+                    const kId = firstKey.content.find((c) => c.tag === "id")?.content;
+                    const kVal = firstKey.content.find((c) => c.tag === "value")?.content;
+                    if (Buffer.isBuffer(kId) && Buffer.isBuffer(kVal)) {
+                      opkId = kId.length >= 3 ? (kId[0]! << 16) | (kId[1]! << 8) | kId[2]! : kId[0]!;
+                      opkPub = Buffer.from(kVal);
+                    }
+                  }
+                }
+                if (Buffer.isBuffer(sIdBuf) && Buffer.isBuffer(sValBuf) && Buffer.isBuffer(sSigBuf)) {
+                  const regId =
+                    Buffer.isBuffer(regNode?.content) && regNode.content.length === 4
+                      ? regNode.content.readUInt32BE(0)
+                      : 1;
+                  const spkId =
+                    sIdBuf.length >= 3
+                      ? (sIdBuf[0]! << 16) | (sIdBuf[1]! << 8) | sIdBuf[2]!
+                      : sIdBuf[0]!;
+                  instanceRef.uploadedPreKeys.push({
+                    registrationId: regId,
+                    identityPub: Buffer.from(idNode.content),
+                    signedPreKeyId: spkId,
+                    signedPreKeyPub: Buffer.from(sValBuf),
+                    signedPreKeySig: Buffer.from(sSigBuf),
+                    oneTimePreKeyId: opkId,
+                    oneTimePreKeyPub: opkPub,
+                  });
+                }
+              }
+              if (opts.autoRespondPreKey !== false) {
+                activeConn.sendPreKeyUploadResult(n.attrs.id ?? "pk-up");
+                return;
+              }
+            } else if (n.attrs.type === "get") {
+              // PreKey fetch IQ (<key><user jid="..."/></key>)
+              const keyNode = kids.find((c) => c.tag === "key");
+              const users = Array.isArray(keyNode?.content)
+                ? keyNode.content.filter((c) => c.tag === "user" && c.attrs.jid)
+                : [];
+              const jids = users.map((u) => u.attrs.jid!);
+              instanceRef.preKeyFetchRequests.push({ iqId: n.attrs.id ?? "pk-get", jids });
+              if (opts.autoRespondPreKey !== false) {
+                activeConn.sendPreKeyFetchResult(n.attrs.id ?? "pk-get", jids);
+                return;
+              }
+            }
+          }
           if (n.tag === "message" && instanceRef) {
             const rec: RecordedOutboundMessage = { node: n, receivedAtMs: Date.now() };
             instanceRef.outboundMessages.push(rec);
@@ -1753,6 +2303,31 @@ export class MockWaEdgeServer {
 
               const cpFields = pbMap(clientPayload);
               const isRegistration = cpFields.has(19);
+              // Capture initial identity + signed prekey from Registration ClientPayload (DevicePairingData)
+              if (isRegistration && instanceRef) {
+                try {
+                  const rd = pbMap(cpFields.get(19)!.bytes!);
+                  const regBuf = rd.get(1)?.bytes;
+                  const idPub = rd.get(3)?.bytes;
+                  const skeyIdBuf = rd.get(4)?.bytes;
+                  const skeyPub = rd.get(5)?.bytes;
+                  const skeySig = rd.get(6)?.bytes;
+                  if (idPub?.length === 32 && skeyPub?.length === 32 && skeySig?.length === 64) {
+                    const regId = regBuf?.length === 4 ? regBuf.readUInt32BE(0) : 1;
+                    const spkId =
+                      skeyIdBuf && skeyIdBuf.length >= 3
+                        ? (skeyIdBuf[0]! << 16) | (skeyIdBuf[1]! << 8) | skeyIdBuf[2]!
+                        : 1;
+                    instanceRef.uploadedPreKeys.push({
+                      registrationId: regId,
+                      identityPub: Buffer.from(idPub),
+                      signedPreKeyId: spkId,
+                      signedPreKeyPub: Buffer.from(skeyPub),
+                      signedPreKeySig: Buffer.from(skeySig),
+                    });
+                  }
+                } catch {}
+              }
 
               const sendNode = (node: WaNode, compress = false) => {
                 const wire = wbEncodePacket(node, compress);
@@ -1976,6 +2551,62 @@ export class MockWaEdgeServer {
                     ],
                   });
                 },
+                sendInboundSignal1to1: (m) => {
+                  const padded = waPad(m.protoBytes, m.padLen);
+                  const enc = m.session.encrypt(padded);
+                  const attrs: Record<string, string> = {
+                    id: m.id,
+                    from: m.from,
+                    type: m.type ?? "text",
+                    t: String(m.t ?? Math.floor(Date.now() / 1000)),
+                  };
+                  if (m.notify) attrs.notify = m.notify;
+                  sendNode({
+                    tag: "message",
+                    attrs,
+                    content: [
+                      {
+                        tag: "enc",
+                        attrs: { v: "2", type: enc.type },
+                        content: enc.wire,
+                      },
+                    ],
+                  });
+                  return { encType: enc.type, wire: enc.wire };
+                },
+                sendInboundGroupWithSkdm: (m) => {
+                  const children: WaNode[] = [];
+                  let skdmEncWire: Buffer | undefined;
+                  if (m.includeSkdm !== false && m.peerSession) {
+                    const skdmProto = encodeWaSenderKeyDistributionMessage(
+                      m.groupJid,
+                      m.group.exportSkdm(),
+                    );
+                    const skdmEnc = m.peerSession.encrypt(waPad(skdmProto, m.padLen));
+                    skdmEncWire = skdmEnc.wire;
+                    children.push({
+                      tag: "enc",
+                      attrs: { v: "2", type: skdmEnc.type },
+                      content: skdmEnc.wire,
+                    });
+                  }
+                  const skmWire = m.group.encrypt(waPad(m.protoBytes, m.padLen));
+                  children.push({
+                    tag: "enc",
+                    attrs: { v: "2", type: "skmsg" },
+                    content: skmWire,
+                  });
+                  const attrs: Record<string, string> = {
+                    id: m.id,
+                    from: m.groupJid,
+                    participant: m.participant,
+                    type: m.type ?? "text",
+                    t: String(m.t ?? Math.floor(Date.now() / 1000)),
+                  };
+                  if (m.notify) attrs.notify = m.notify;
+                  sendNode({ tag: "message", attrs, content: children });
+                  return { skmWire, skdmEncWire };
+                },
                 sendAck: (msgId, from = "s.whatsapp.net", errorCode) => {
                   const attrs: Record<string, string> = {
                     id: msgId,
@@ -2013,6 +2644,60 @@ export class MockWaEdgeServer {
                         content: [{ tag: "host", attrs: { hostname: cdnHost } }],
                       },
                     ],
+                  });
+                },
+                sendPreKeyUploadResult: (iqId) => {
+                  sendNode({
+                    tag: "iq",
+                    attrs: { id: iqId, type: "result", from: "s.whatsapp.net" },
+                  });
+                },
+                sendPreKeyFetchResult: (iqId, jids) => {
+                  const userNodes: WaNode[] = jids.map((jid) => {
+                    const peer = instanceRef!.getOrCreatePeerKeys(jid);
+                    const regBuf = Buffer.alloc(4);
+                    regBuf.writeUInt32BE(peer.registrationId >>> 0);
+                    const spkIdBuf = Buffer.from([
+                      (peer.signedPreKeyId >> 16) & 0xff,
+                      (peer.signedPreKeyId >> 8) & 0xff,
+                      peer.signedPreKeyId & 0xff,
+                    ]);
+                    const opkIdBuf = Buffer.from([
+                      (peer.oneTimePreKeyId >> 16) & 0xff,
+                      (peer.oneTimePreKeyId >> 8) & 0xff,
+                      peer.oneTimePreKeyId & 0xff,
+                    ]);
+                    return {
+                      tag: "user",
+                      attrs: { jid },
+                      content: [
+                        { tag: "registration", attrs: {}, content: regBuf },
+                        { tag: "type", attrs: {}, content: Buffer.from([0x05]) },
+                        { tag: "identity", attrs: {}, content: peer.identityPub },
+                        {
+                          tag: "skey",
+                          attrs: {},
+                          content: [
+                            { tag: "id", attrs: {}, content: spkIdBuf },
+                            { tag: "value", attrs: {}, content: peer.signedPreKeyPub },
+                            { tag: "signature", attrs: {}, content: peer.signedPreKeySig },
+                          ],
+                        },
+                        {
+                          tag: "key",
+                          attrs: {},
+                          content: [
+                            { tag: "id", attrs: {}, content: opkIdBuf },
+                            { tag: "value", attrs: {}, content: peer.oneTimePreKeyPub },
+                          ],
+                        },
+                      ],
+                    };
+                  });
+                  sendNode({
+                    tag: "iq",
+                    attrs: { id: iqId, type: "result", from: "s.whatsapp.net" },
+                    content: [{ tag: "list", attrs: {}, content: userNodes }],
                   });
                 },
               };
