@@ -56,6 +56,7 @@ async function startDaemon(opts: {
   dataDir: string;
   env?: Record<string, string>;
   extraArgs?: string[];
+  omitEngineBin?: boolean;
 }): Promise<DaemonHandle> {
   const stderrPath = join(opts.dataDir + ".stderr.log");
   const proc = Bun.spawn(
@@ -69,8 +70,7 @@ async function startDaemon(opts: {
       "0",
       "--worker-bin",
       WORKER_BIN,
-      "--engine-bin",
-      ENGINE_BIN,
+      ...(opts.omitEngineBin ? [] : ["--engine-bin", ENGINE_BIN]),
       ...(opts.extraArgs ?? []),
     ],
     {
@@ -1271,7 +1271,7 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(evNames).toContain("license-payment-updated");
       expect(evNames).toContain("google-maps-scrape-job-event");
 
-      // 5. WhatsApp op -> MUST still hit rustsale-engine (spy_engine)
+      // 5. WhatsApp op -> MUST still hit rustsale-engine (spy_engine), via both target:"engine" and target:"wa"
       const rWa = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
         target: "engine",
         op: "conversationNetwork.startWhatsappQr",
@@ -1283,12 +1283,35 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
         op: "conversationNetwork.startWhatsappQr",
       });
 
+      const rWaAlias = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "wa",
+        op: "conversationNetwork.whatsappQrImage",
+        args: { qr_raw: "2@TargetWaAlias" },
+      });
+      expect(rWaAlias.status).toBe(200);
+      expect(rWaAlias.json.result).toEqual({
+        handledBy: "spy_engine",
+        op: "conversationNetwork.whatsappQrImage",
+      });
+
+      // 5b. RS #385 Gate 0 bugfix: media.info MUST route to slot 6 (media-worker), NEVER spy_engine
+      const rMediaInfo = await postRpc(m4Daemon.baseUrl, TOK_FULL, {
+        target: "media",
+        op: "media.info",
+        args: {},
+      });
+      expect(rMediaInfo.status).toBe(200);
+      expect(rMediaInfo.json.result).toBeDefined();
+      expect((rMediaInfo.json.result as Record<string, unknown>).handledBy).not.toBe("spy_engine");
+
       // Verify spy_engine NEVER received any non-WA op from the 4 pure-Rul clusters
       const engineOps = existsSync(spyEngine.logPath)
         ? readFileSync(spyEngine.logPath, "utf8").trim().split("\n").filter(Boolean)
         : [];
       expect(engineOps).toContain("conversationNetwork.startWhatsappQr");
+      expect(engineOps).toContain("conversationNetwork.whatsappQrImage");
       for (const forbidden of [
+        "media.info",
         "license.status",
         "license.plans",
         "util.hardwareId",
@@ -1366,6 +1389,74 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(existsSync(String(eMed.json.result.qrPath))).toBe(true);
     } finally {
       await m4EnvDaemon.stop();
+    }
+
+    // 7. RS #385 Gate 0: --wa-worker-bin CLI flag and RUSTSALE_WA_WORKER_BIN env override
+    //    (taking precedence over RUSTSALE_ENGINE_BIN)
+    const spyWaWorker = makeSpyWorker("spy_wa_worker");
+    const waCliDataDir = join(tmpRoot, "m4-wa-cli-data");
+    mkdirSync(waCliDataDir, { recursive: true, mode: 0o700 });
+    {
+      const srcDb = new Database(m4DbPath, { readonly: true });
+      const dstPath = join(waCliDataDir, "rustsale.db");
+      srcDb.run(`VACUUM INTO '${dstPath.replace(/'/g, "''")}'`);
+      srcDb.close();
+    }
+    const waCliDaemon = await startDaemon({
+      daemonBin,
+      dataDir: waCliDataDir,
+      extraArgs: ["--wa-worker-bin", spyWaWorker.bin],
+      env: {
+        RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+        RUSTSALE_ENGINE_BIN: spyEngine.bin,
+      },
+    });
+    try {
+      const rCli = await postRpc(waCliDaemon.baseUrl, TOK_FULL, {
+        target: "wa",
+        op: "engine.info",
+        args: {},
+      });
+      expect(rCli.status).toBe(200);
+      expect(rCli.json.result).toEqual({
+        role: "spy_wa_worker",
+        version: "0.1.0-spy",
+      });
+    } finally {
+      await waCliDaemon.stop();
+    }
+
+    const waEnvDataDir = join(tmpRoot, "m4-wa-env-data");
+    mkdirSync(waEnvDataDir, { recursive: true, mode: 0o700 });
+    {
+      const srcDb = new Database(m4DbPath, { readonly: true });
+      const dstPath = join(waEnvDataDir, "rustsale.db");
+      srcDb.run(`VACUUM INTO '${dstPath.replace(/'/g, "''")}'`);
+      srcDb.close();
+    }
+    const waEnvDaemon = await startDaemon({
+      daemonBin,
+      dataDir: waEnvDataDir,
+      omitEngineBin: true,
+      env: {
+        RUSTSALE_LOCAL_API_CLIENTS_FILE: clientsFile,
+        RUSTSALE_ENGINE_BIN: spyEngine.bin,
+        RUSTSALE_WA_WORKER_BIN: spyWaWorker.bin,
+      },
+    });
+    try {
+      const rEnv = await postRpc(waEnvDaemon.baseUrl, TOK_FULL, {
+        target: "engine",
+        op: "conversationNetwork.startWhatsappQr",
+        args: {},
+      });
+      expect(rEnv.status).toBe(200);
+      expect(rEnv.json.result).toEqual({
+        handledBy: "spy_wa_worker",
+        op: "conversationNetwork.startWhatsappQr",
+      });
+    } finally {
+      await waEnvDaemon.stop();
     }
   });
 });
