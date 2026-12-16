@@ -245,6 +245,11 @@ export interface PoolOptions {
    * scales up to at most 1 reader `reader1` only on concurrent read contention while the writer is busy).
    */
   readers?: number;
+  /**
+   * Idle timeout (ms) before a lazily-spawned reader (`opts.readers === undefined`) closes itself to free RAM/threads.
+   * Default 15 000 ms. Ignored when `opts.readers` is explicitly passed; 0 disables idle reaping.
+   */
+  lazyReaderIdleMs?: number;
   /** Default per-call timeout. Default 30 000 ms. */
   timeoutMs?: number;
   /** Restarts in a row per worker without a good reply before it is marked dead. Default 3. */
@@ -298,6 +303,9 @@ const MAX_READ_ATTEMPTS = 4;
  */
 const MAX_READ_CRASHES = 2;
 
+/** Default idle duration before a lazily-spawned reader closes itself (#392 N1). */
+const DEFAULT_LAZY_READER_IDLE_MS = 15_000;
+
 function now(): number {
   return Date.now();
 }
@@ -325,10 +333,13 @@ export class WorkerPool {
   private readonly readerList: WorkerProcess[];
   private readonly baseOpts: WorkerProcessOptions;
   private readonly maxLazyReaders: number;
+  private readonly lazyReaderIdleMs: number;
   private readonly timeoutMs: number;
   private readonly dbs = new Map<number, string>();
   /** Per worker: logical h → that process's handle. */
   private readonly handles = new Map<WorkerProcess, Map<number, Mapped>>();
+  private readonly lazyReaderPending = new Map<WorkerProcess, number>();
+  private readonly lazyReaderIdleTimers = new Map<WorkerProcess, ReturnType<typeof setTimeout>>();
   private writerPending = 0;
   private nextH = 1;
   private closed = false;
@@ -349,6 +360,7 @@ export class WorkerPool {
     const explicitReaders = opts.readers !== undefined;
     const readers = explicitReaders ? Math.max(0, Math.floor(opts.readers ?? 0)) : 0;
     this.maxLazyReaders = explicitReaders ? 0 : 1;
+    this.lazyReaderIdleMs = explicitReaders ? 0 : (opts.lazyReaderIdleMs ?? DEFAULT_LAZY_READER_IDLE_MS);
     this.writer = new WorkerProcess("writer", base);
     this.readerList = [];
     for (let i = 0; i < readers; i++) this.readerList.push(new WorkerProcess(`reader${i + 1}`, base));
@@ -409,6 +421,11 @@ export class WorkerPool {
       if (deadline !== Infinity && left <= 0) throw new WorkerError("TIMEOUT", `no reply in ${timeoutMs} ms`, false);
       const w = this.pick(lane, tried, crashes > 0);
       if (w === null) throw last ?? new WorkerError("WORKER_DEAD", "no reader could take the call", false);
+      const lazyReader = this.isLazyReader(w);
+      if (lazyReader) {
+        this.clearIdleTimer(w);
+        this.lazyReaderPending.set(w, (this.lazyReaderPending.get(w) ?? 0) + 1);
+      }
       try {
         if (logical === null) return await w.call<T>(op, args, { timeoutMs: left, signal: opts.signal });
         const generation = w.generation;
@@ -435,6 +452,13 @@ export class WorkerPool {
         tried.add(w);
         last = err;
         if (err.maybeRan && ++crashes >= MAX_READ_CRASHES) throw err;
+      } finally {
+        if (lazyReader) {
+          const leftPending = (this.lazyReaderPending.get(w) ?? 1) - 1;
+          if (leftPending <= 0) this.lazyReaderPending.delete(w);
+          else this.lazyReaderPending.set(w, leftPending);
+          this.scheduleIdleReap(w);
+        }
       }
     }
     if (last !== null && key !== null) last.idempotencyKey = key;
@@ -486,6 +510,9 @@ export class WorkerPool {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    for (const timer of this.lazyReaderIdleTimers.values()) clearTimeout(timer);
+    this.lazyReaderIdleTimers.clear();
+    this.lazyReaderPending.clear();
     this.dbs.clear();
     await Promise.all(this.all().map((w) => w.close()));
   }
@@ -513,6 +540,37 @@ export class WorkerPool {
 
   private all(): WorkerProcess[] {
     return [this.writer, ...this.readerList];
+  }
+
+  private isLazyReader(w: WorkerProcess): boolean {
+    return this.maxLazyReaders > 0 && w !== this.writer;
+  }
+
+  private clearIdleTimer(w: WorkerProcess): void {
+    const timer = this.lazyReaderIdleTimers.get(w);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.lazyReaderIdleTimers.delete(w);
+    }
+  }
+
+  private scheduleIdleReap(w: WorkerProcess): void {
+    if (this.closed || !this.isLazyReader(w)) return;
+    if (!(this.lazyReaderIdleMs > 0) || !Number.isFinite(this.lazyReaderIdleMs)) return;
+    if (!this.readerList.includes(w)) return;
+    if (w.inFlight > 0 || w.queued > 0 || (this.lazyReaderPending.get(w) ?? 0) > 0) return;
+    this.clearIdleTimer(w);
+    const timer = setTimeout(() => {
+      this.lazyReaderIdleTimers.delete(w);
+      if (this.closed || w.inFlight > 0 || w.queued > 0 || (this.lazyReaderPending.get(w) ?? 0) > 0) return;
+      const idx = this.readerList.indexOf(w);
+      if (idx < 0) return;
+      this.readerList.splice(idx, 1);
+      this.handles.delete(w);
+      this.lazyReaderPending.delete(w);
+      void w.close().catch(() => undefined);
+    }, this.lazyReaderIdleMs);
+    this.lazyReaderIdleTimers.set(w, timer);
   }
 
   /**

@@ -184,7 +184,7 @@ class PoolFakeChild implements ChildLike {
   }
 }
 
-function makePoolRig(opts: { readers?: number; delayMs?: number } = {}) {
+function makePoolRig(opts: { readers?: number; delayMs?: number; lazyReaderIdleMs?: number } = {}) {
   const children: PoolFakeChild[] = [];
   const spawn = (): ChildLike => {
     const idx = children.length;
@@ -197,6 +197,7 @@ function makePoolRig(opts: { readers?: number; delayMs?: number } = {}) {
     platform: "linux",
     spawn,
     ...(opts.readers !== undefined ? { readers: opts.readers } : {}),
+    ...(opts.lazyReaderIdleMs !== undefined ? { lazyReaderIdleMs: opts.lazyReaderIdleMs } : {}),
   });
   return { pool, children };
 }
@@ -268,6 +269,178 @@ test("WorkerPool respects explicit opts.readers (0 never lazy-scales; 2 spawns 3
     expect(two.pool.stats().workers.map((w) => w.name)).toEqual(["writer", "reader1", "reader2"]);
   } finally {
     await two.pool.close();
+  }
+});
+
+test("N1: lazy reader1 reaps itself after lazyReaderIdleMs, respawns cleanly on next burst, and explicit readers never reap", async () => {
+  const { pool, children } = makePoolRig({ delayMs: 25, lazyReaderIdleMs: 40 });
+  try {
+    await pool.ready();
+    const db = await pool.openDb("/tmp/rs-392-reap.db");
+
+    // Burst 1 lazily spawns reader1 (workers.length === 2).
+    const [w1, r1] = await Promise.all([
+      pool.call<{ worker: string }>("leads.create", { h: db.h }),
+      pool.call<{ worker: string }>("leads.page", { h: db.h }),
+    ]);
+    expect(w1.worker).toBe("writer");
+    expect(r1.worker).toBe("reader1");
+    expect(children.length).toBe(2);
+    expect(pool.stats().workers.map((w) => w.name)).toEqual(["writer", "reader1"]);
+
+    // After lazyReaderIdleMs with no traffic, reader1 closes itself back down to 1 worker.
+    await eventually(async () => pool.stats().workers.length === 1 && children[1].ended === true, 2000);
+    expect(pool.stats().workers.map((w) => w.name)).toEqual(["writer"]);
+    expect(children[1].ended).toBe(true);
+
+    // Burst 2 after reaping lazily spawns a fresh reader1 (children.length === 3) and reopens db seamlessly.
+    const [w2, r2] = await Promise.all([
+      pool.call<{ worker: string; op: string }>("leads.create", { h: db.h }),
+      pool.call<{ worker: string; op: string }>("leads.page", { h: db.h }),
+    ]);
+    expect(w2.worker).toBe("writer");
+    expect(r2.worker).toBe("reader2"); // 3rd spawned child in fake rig; pool names it reader1
+    expect(r2.op).toBe("leads.page");
+    expect(children.length).toBe(3);
+    expect(pool.stats().workers.map((w) => w.name)).toEqual(["writer", "reader1"]);
+    expect([...children[2].openDbs.values()]).toEqual([{ path: "/tmp/rs-392-reap.db", mode: "ro" }]);
+  } finally {
+    await pool.close();
+  }
+  expect(children.every((c) => c.ended)).toBe(true);
+
+  // Explicit opts.readers: 1 NEVER reaps even when lazyReaderIdleMs is set.
+  const explicit = makePoolRig({ readers: 1, delayMs: 10, lazyReaderIdleMs: 40 });
+  try {
+    await explicit.pool.ready();
+    await explicit.pool.call("leads.page");
+    await new Promise((r) => setTimeout(r, 90));
+    expect(explicit.pool.stats().workers.length).toBe(2);
+    expect(explicit.children[1].ended).toBe(false);
+  } finally {
+    await explicit.pool.close();
+  }
+  expect(explicit.children.every((c) => c.ended)).toBe(true);
+});
+
+test("B1: startCore() waits for connectWorker to finish before starting zalo-worker, sidecars, and engine", async () => {
+  const order: string[] = [];
+  configureCoreRuntime({
+    readProcessDataDir: () => "/tmp/rs-392-order",
+    isWorkerEnabled: () => true,
+    connectWorker: async () => {
+      order.push("connectWorker:start");
+      await new Promise((r) => setTimeout(r, 15));
+      order.push("connectWorker:end");
+      return { keys: [], notes: [] };
+    },
+    startZaloWorker: () => {
+      order.push("startZaloWorker");
+    },
+    startRulSidecars: () => {
+      order.push("startRulSidecars");
+    },
+    hasEnabledWhatsappAccount: async () => {
+      order.push("checkWa");
+      return true;
+    },
+    startEngine: () => {
+      order.push("startEngine");
+    },
+    disconnectWorker: async () => undefined,
+    stopEngine: async () => undefined,
+    stopZaloWorker: async () => undefined,
+    stopRulSidecars: async () => undefined,
+  });
+
+  try {
+    await startCore();
+    expect(order).toEqual([
+      "connectWorker:start",
+      "connectWorker:end",
+      "startZaloWorker",
+      "startRulSidecars",
+      "checkWa",
+      "startEngine",
+    ]);
+    const endIdx = order.indexOf("connectWorker:end");
+    expect(endIdx).toBeLessThan(order.indexOf("startZaloWorker"));
+    expect(endIdx).toBeLessThan(order.indexOf("startRulSidecars"));
+    expect(endIdx).toBeLessThan(order.indexOf("startEngine"));
+  } finally {
+    configureCoreRuntime(null);
+  }
+});
+
+test("B1: startCore() spawns 0 zalo-worker, sidecars, or engine when connectWorker rejects or switchDataDir interrupts", async () => {
+  let zaloStarts = 0;
+  let sidecarStarts = 0;
+  let engineStarts = 0;
+
+  // Case 1: connectWorker rejects
+  configureCoreRuntime({
+    readProcessDataDir: () => "/tmp/rs-392-fail",
+    isWorkerEnabled: () => true,
+    connectWorker: async () => {
+      throw new Error("db.open failed");
+    },
+    startZaloWorker: () => {
+      zaloStarts += 1;
+    },
+    startRulSidecars: () => {
+      sidecarStarts += 1;
+    },
+    hasEnabledWhatsappAccount: async () => true,
+    startEngine: () => {
+      engineStarts += 1;
+    },
+    disconnectWorker: async () => undefined,
+    stopEngine: async () => undefined,
+    stopZaloWorker: async () => undefined,
+    stopRulSidecars: async () => undefined,
+  });
+
+  try {
+    await expect(startCore()).rejects.toThrow("db.open failed");
+    expect(zaloStarts).toBe(0);
+    expect(sidecarStarts).toBe(0);
+    expect(engineStarts).toBe(0);
+
+    // Case 2: switchDataDir interrupts while connectWorker is in flight
+    let releaseConnect: (() => void) | null = null;
+    configureCoreRuntime({
+      readProcessDataDir: () => "/tmp/rs-392-race-dir",
+      isWorkerEnabled: () => true,
+      connectWorker: () =>
+        new Promise<unknown>((resolve) => {
+          releaseConnect = () => resolve({ keys: [], notes: [] });
+        }),
+      startZaloWorker: () => {
+        zaloStarts += 1;
+      },
+      startRulSidecars: () => {
+        sidecarStarts += 1;
+      },
+      hasEnabledWhatsappAccount: async () => true,
+      startEngine: () => {
+        engineStarts += 1;
+      },
+      disconnectWorker: async () => undefined,
+      stopEngine: async () => undefined,
+      stopZaloWorker: async () => undefined,
+      stopRulSidecars: async () => undefined,
+    });
+
+    const staleBoot = startCore();
+    await eventually(async () => releaseConnect !== null);
+    await switchDataDir("/tmp/rs-392-other-dir");
+    releaseConnect!();
+    await staleBoot;
+    expect(zaloStarts).toBe(0);
+    expect(sidecarStarts).toBe(0);
+    expect(engineStarts).toBe(0);
+  } finally {
+    configureCoreRuntime(null);
   }
 });
 
