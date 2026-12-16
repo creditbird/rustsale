@@ -146,6 +146,10 @@ data seg 0 {
   ENV_ROOT = hex "5255535453414c455f57415f57535f524f4f545f4b4559"
   ENV_INSEC = hex "5255535453414c455f57415f57535f494e5345435552455f4c4f4f504241434b"
   ENV_TTL1 = hex "5255535453414c455f57415f51525f54544c5f4d53"
+  ENV_HOST2 = hex "5255535453414c455f57415f454447455f484f5354"
+  ENV_PORT2 = hex "5255535453414c455f57415f454447455f504f5254"
+  ENV_CA2 = hex "5255535453414c455f57415f43415f43455254"
+  ENV_ROOT2 = hex "5255535453414c455f57415f4e4f4953455f524f4f545f505542"
 }
 
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
@@ -3362,10 +3366,18 @@ local %s_7_4 = 7
 local %e_8_5 = 8
 local %t_9_6 = 9
 local %t_10_7 = 10
-local %n_11_8 = 11
-local %i_12_9 = 12
-local %c_13_10 = 13
-local %t_14_11 = 14
+local %t_11_8 = 11
+local %t_12_9 = 12
+local %t_9_10 = 9
+local %t_10_11 = 10
+local %t_11_12 = 11
+local %t_12_13 = 12
+local %t_13_14 = 13
+local %t_14_15 = 14
+local %n_9_16 = 9
+local %i_10_17 = 10
+local %c_11_18 = 11
+local %t_12_19 = 12
 $f84_1 = Call 34(%vsp_0)
 %vo_3_0 = $f84_1
 $f84_2 = Call 35(%vsp_0)
@@ -3409,115 +3421,240 @@ $f84_18 = Sub $f84_17 1
 %e_8_5 = $f84_18
 Block
 Loop proof=0
-%t_9_6 = 0
 $f84_19 = CmpLt %s_7_4 %e_8_5
-If $f84_19
-$f84_20 = RegionLoad u8x1 0 %s_7_4
-$f84_21 = Cast $f84_20
-$f84_22 = Call 82($f84_21)
-$f84_23 = CmpEq $f84_22 0
-$f84_24 = MaskNot $f84_23
-If $f84_24
-%t_9_6 = 1
-End
-End
-$f84_25 = CmpEq %t_9_6 1
-$f84_26 = MaskNot $f84_25
-BrIf $f84_26 1
+$f84_20 = MaskNot $f84_19
+BrIf $f84_20 1
 Block
+$f84_21 = RegionLoad u8x1 0 %s_7_4
+$f84_22 = Cast $f84_21
+$f84_23 = Call 82($f84_22)
+$f84_24 = CmpEq $f84_23 0
+$f84_25 = MaskNot $f84_24
+If $f84_25
 %s_7_4 = Add %s_7_4 1
-End
-Br 0
-End
-End
-Block
-Loop proof=0
+Else
+%t_9_6 = 0
 %t_10_7 = 0
-$f84_27 = CmpGt %e_8_5 %s_7_4
-If $f84_27
-$f84_28 = Sub %e_8_5 1
-$f84_29 = RegionLoad u8x1 0 $f84_28
-$f84_30 = Cast $f84_29
-$f84_31 = Call 82($f84_30)
-$f84_32 = CmpEq $f84_31 0
-$f84_33 = MaskNot $f84_32
-If $f84_33
+$f84_26 = RegionLoad u8x1 0 %s_7_4
+$f84_27 = Cast $f84_26
+$f84_28 = CmpEq $f84_27 92
+If $f84_28
+$f84_29 = Add %s_7_4 1
+$f84_30 = CmpLt $f84_29 %e_8_5
+If $f84_30
 %t_10_7 = 1
 End
 End
-$f84_34 = CmpEq %t_10_7 1
-$f84_35 = MaskNot $f84_34
-BrIf $f84_35 1
-Block
-%e_8_5 = Sub %e_8_5 1
+$f84_31 = CmpEq %t_10_7 1
+If $f84_31
+%t_11_8 = 0
+%t_12_9 = 0
+$f84_32 = Add %s_7_4 1
+$f84_33 = RegionLoad u8x1 0 $f84_32
+$f84_34 = Cast $f84_33
+$f84_35 = CmpEq $f84_34 116
+If $f84_35
+%t_12_9 = 1
+Else
+$f84_36 = Add %s_7_4 1
+$f84_37 = RegionLoad u8x1 0 $f84_36
+$f84_38 = Cast $f84_37
+$f84_39 = CmpEq $f84_38 110
+If $f84_39
+%t_12_9 = 1
+End
+End
+$f84_40 = CmpEq %t_12_9 1
+If $f84_40
+%t_11_8 = 1
+Else
+$f84_41 = Add %s_7_4 1
+$f84_42 = RegionLoad u8x1 0 $f84_41
+$f84_43 = Cast $f84_42
+$f84_44 = CmpEq $f84_43 114
+If $f84_44
+%t_11_8 = 1
+End
+End
+$f84_45 = CmpEq %t_11_8 1
+If $f84_45
+%t_9_6 = 1
+End
+End
+$f84_46 = CmpEq %t_9_6 1
+If $f84_46
+%s_7_4 = Add %s_7_4 2
+Else
+Br 4
+End
+End
 End
 Br 0
 End
 End
-$f84_36 = Sub %e_8_5 %s_7_4
-%n_11_8 = $f84_36
-$f84_38 = CmpGt %n_11_8 0
-$f84_37 = MaskNot $f84_38
-$f84_39 = CmpGt %n_11_8 %maxlen_1
-$f84_40 = MaskOr $f84_37 $f84_39
-If $f84_40
-Return -1
-End
-%i_12_9 = 0
 Block
 Loop proof=0
-$f84_41 = CmpLt %i_12_9 %n_11_8
-$f84_42 = MaskNot $f84_41
-BrIf $f84_42 1
+$f84_47 = CmpGt %e_8_5 %s_7_4
+$f84_48 = MaskNot $f84_47
+BrIf $f84_48 1
 Block
-$f84_43 = Add %s_7_4 %i_12_9
-$f84_44 = RegionLoad u8x1 0 $f84_43
-$f84_45 = Cast $f84_44
-%c_13_10 = $f84_45
-$f84_46 = CmpLt %c_13_10 32
-$f84_47 = CmpEq %c_13_10 127
-$f84_48 = MaskOr $f84_46 $f84_47
-If $f84_48
-Return -1
-End
-$f84_49 = CmpEq %strict_2 0
-$f84_50 = MaskNot $f84_49
-If $f84_50
-$f84_51 = CmpEq %c_13_10 92
-$f84_52 = CmpEq %c_13_10 47
-$f84_53 = MaskOr $f84_51 $f84_52
-$f84_54 = CmpEq %c_13_10 34
-$f84_55 = MaskOr $f84_53 $f84_54
-If $f84_55
-Return -1
-End
-%t_14_11 = 0
-$f84_56 = CmpEq %c_13_10 46
-$f84_57 = Add %i_12_9 1
-$f84_58 = CmpLt $f84_57 %n_11_8
-$f84_59 = MaskAnd $f84_56 $f84_58
-If $f84_59
-$f84_60 = Add %s_7_4 %i_12_9
-$f84_61 = Add $f84_60 1
-$f84_62 = RegionLoad u8x1 0 $f84_61
-$f84_63 = Cast $f84_62
-$f84_64 = CmpEq $f84_63 46
-If $f84_64
-%t_14_11 = 1
+$f84_49 = Sub %e_8_5 1
+$f84_50 = RegionLoad u8x1 0 $f84_49
+$f84_51 = Cast $f84_50
+$f84_52 = Call 82($f84_51)
+$f84_53 = CmpEq $f84_52 0
+$f84_54 = MaskNot $f84_53
+If $f84_54
+%e_8_5 = Sub %e_8_5 1
+Else
+%t_9_10 = 0
+%t_10_11 = 0
+%t_11_12 = 0
+$f84_55 = Sub %e_8_5 %s_7_4
+$f84_57 = CmpLt $f84_55 2
+$f84_56 = MaskNot $f84_57
+If $f84_56
+$f84_58 = Sub %e_8_5 2
+$f84_59 = RegionLoad u8x1 0 $f84_58
+$f84_60 = Cast $f84_59
+$f84_61 = CmpEq $f84_60 92
+If $f84_61
+%t_11_12 = 1
 End
 End
-$f84_65 = CmpEq %t_14_11 1
-If $f84_65
-Return -1
+$f84_62 = CmpEq %t_11_12 1
+If $f84_62
+%t_12_13 = 0
+%t_13_14 = 0
+$f84_63 = Sub %e_8_5 1
+$f84_64 = RegionLoad u8x1 0 $f84_63
+$f84_65 = Cast $f84_64
+$f84_66 = CmpEq $f84_65 116
+If $f84_66
+%t_13_14 = 1
+Else
+$f84_67 = Sub %e_8_5 1
+$f84_68 = RegionLoad u8x1 0 $f84_67
+$f84_69 = Cast $f84_68
+$f84_70 = CmpEq $f84_69 110
+If $f84_70
+%t_13_14 = 1
 End
 End
-%i_12_9 = Add %i_12_9 1
+$f84_71 = CmpEq %t_13_14 1
+If $f84_71
+%t_12_13 = 1
+Else
+$f84_72 = Sub %e_8_5 1
+$f84_73 = RegionLoad u8x1 0 $f84_72
+$f84_74 = Cast $f84_73
+$f84_75 = CmpEq $f84_74 114
+If $f84_75
+%t_12_13 = 1
+End
+End
+$f84_76 = CmpEq %t_12_13 1
+If $f84_76
+%t_10_11 = 1
+End
+End
+$f84_77 = CmpEq %t_10_11 1
+If $f84_77
+%t_14_15 = 0
+$f84_78 = Sub %e_8_5 %s_7_4
+$f84_79 = CmpLt $f84_78 3
+If $f84_79
+%t_14_15 = 1
+Else
+$f84_80 = Sub %e_8_5 3
+$f84_81 = RegionLoad u8x1 0 $f84_80
+$f84_82 = Cast $f84_81
+$f84_84 = CmpEq $f84_82 92
+$f84_83 = MaskNot $f84_84
+If $f84_83
+%t_14_15 = 1
+End
+End
+$f84_85 = CmpEq %t_14_15 1
+If $f84_85
+%t_9_10 = 1
+End
+End
+$f84_86 = CmpEq %t_9_10 1
+If $f84_86
+%e_8_5 = Sub %e_8_5 2
+Else
+Br 4
+End
+End
 End
 Br 0
 End
 End
-$f84_66 = Call 36(%s_7_4, %n_11_8)
-Return $f84_66
+$f84_87 = Sub %e_8_5 %s_7_4
+%n_9_16 = $f84_87
+$f84_89 = CmpGt %n_9_16 0
+$f84_88 = MaskNot $f84_89
+$f84_90 = CmpGt %n_9_16 %maxlen_1
+$f84_91 = MaskOr $f84_88 $f84_90
+If $f84_91
+Return -1
+End
+%i_10_17 = 0
+Block
+Loop proof=0
+$f84_92 = CmpLt %i_10_17 %n_9_16
+$f84_93 = MaskNot $f84_92
+BrIf $f84_93 1
+Block
+$f84_94 = Add %s_7_4 %i_10_17
+$f84_95 = RegionLoad u8x1 0 $f84_94
+$f84_96 = Cast $f84_95
+%c_11_18 = $f84_96
+$f84_97 = CmpLt %c_11_18 32
+$f84_98 = CmpEq %c_11_18 127
+$f84_99 = MaskOr $f84_97 $f84_98
+If $f84_99
+Return -1
+End
+$f84_100 = CmpEq %strict_2 0
+$f84_101 = MaskNot $f84_100
+If $f84_101
+$f84_102 = CmpEq %c_11_18 92
+$f84_103 = CmpEq %c_11_18 47
+$f84_104 = MaskOr $f84_102 $f84_103
+$f84_105 = CmpEq %c_11_18 34
+$f84_106 = MaskOr $f84_104 $f84_105
+If $f84_106
+Return -1
+End
+%t_12_19 = 0
+$f84_107 = CmpEq %c_11_18 46
+$f84_108 = Add %i_10_17 1
+$f84_109 = CmpLt $f84_108 %n_9_16
+$f84_110 = MaskAnd $f84_107 $f84_109
+If $f84_110
+$f84_111 = Add %s_7_4 %i_10_17
+$f84_112 = Add $f84_111 1
+$f84_113 = RegionLoad u8x1 0 $f84_112
+$f84_114 = Cast $f84_113
+$f84_115 = CmpEq $f84_114 46
+If $f84_115
+%t_12_19 = 1
+End
+End
+$f84_116 = CmpEq %t_12_19 1
+If $f84_116
+Return -1
+End
+End
+%i_10_17 = Add %i_10_17 1
+End
+Br 0
+End
+End
+$f84_117 = Call 36(%s_7_4, %n_9_16)
+Return $f84_117
 End 0
 
 # func 85: id_value
@@ -3861,170 +3998,194 @@ $f94_6 = Sub $f94_5 %port_1_1
 %rootp_8_8 = 0
 $f94_7 = Call 80(ENV_HOST.off, ENV_HOST.len, %host_0_0, 200)
 %eh_9_9 = $f94_7
-$f94_8 = CmpGt %eh_9_9 0
+$f94_9 = CmpGt %eh_9_9 0
+$f94_8 = MaskNot $f94_9
 If $f94_8
-%hl_4_4 = %eh_9_9
-$f94_9 = Call 92(%host_0_0, %hl_4_4)
-$f94_10 = CmpEq $f94_9 0
-$f94_11 = MaskNot $f94_10
-$f94_12 = MaskNot $f94_11
-If $f94_12
-$f94_13 = Call 90(T_ENV.off, T_ENV.len, 0, 0)
-Return $f94_13
+$f94_10 = Call 80(ENV_HOST2.off, ENV_HOST2.len, %host_0_0, 200)
+%eh_9_9 = $f94_10
 End
-$f94_14 = Call 80(ENV_PORT.off, ENV_PORT.len, %port_1_1, 8)
-%ep_10_10 = $f94_14
-$f94_15 = CmpGt %ep_10_10 0
+$f94_11 = CmpGt %eh_9_9 0
+If $f94_11
+%hl_4_4 = %eh_9_9
+$f94_12 = Call 92(%host_0_0, %hl_4_4)
+$f94_13 = CmpEq $f94_12 0
+$f94_14 = MaskNot $f94_13
+$f94_15 = MaskNot $f94_14
 If $f94_15
+$f94_16 = Call 90(T_ENV.off, T_ENV.len, 0, 0)
+Return $f94_16
+End
+$f94_17 = Call 80(ENV_PORT.off, ENV_PORT.len, %port_1_1, 8)
+%ep_10_10 = $f94_17
+$f94_19 = CmpGt %ep_10_10 0
+$f94_18 = MaskNot $f94_19
+If $f94_18
+$f94_20 = Call 80(ENV_PORT2.off, ENV_PORT2.len, %port_1_1, 8)
+%ep_10_10 = $f94_20
+End
+$f94_21 = CmpGt %ep_10_10 0
+If $f94_21
 %pl_5_5 = %ep_10_10
 End
-$f94_16 = Call 80(ENV_CA.off, ENV_CA.len, %ca_2_2, 250)
-%ec_11_11 = $f94_16
-$f94_17 = CmpGt %ec_11_11 0
-If $f94_17
+$f94_22 = Call 80(ENV_CA.off, ENV_CA.len, %ca_2_2, 250)
+%ec_11_11 = $f94_22
+$f94_24 = CmpGt %ec_11_11 0
+$f94_23 = MaskNot $f94_24
+If $f94_23
+$f94_25 = Call 80(ENV_CA2.off, ENV_CA2.len, %ca_2_2, 250)
+%ec_11_11 = $f94_25
+End
+$f94_26 = CmpGt %ec_11_11 0
+If $f94_26
 %cl_6_6 = %ec_11_11
 End
-$f94_18 = Call 80(ENV_INSEC.off, ENV_INSEC.len, 4653956, 4)
-%ei_12_12 = $f94_18
+$f94_27 = Call 80(ENV_INSEC.off, ENV_INSEC.len, 4653956, 4)
+%ei_12_12 = $f94_27
 %t_13_13 = 0
-$f94_19 = CmpEq %ei_12_12 1
-If $f94_19
-$f94_20 = RegionLoad u8x1 0 4653956
-$f94_21 = Cast $f94_20
-$f94_22 = CmpEq $f94_21 49
-If $f94_22
+$f94_28 = CmpEq %ei_12_12 1
+If $f94_28
+$f94_29 = RegionLoad u8x1 0 4653956
+$f94_30 = Cast $f94_29
+$f94_31 = CmpEq $f94_30 49
+If $f94_31
 %t_13_13 = 1
 End
 End
-$f94_23 = CmpEq %t_13_13 1
-If $f94_23
+$f94_32 = CmpEq %t_13_13 1
+If $f94_32
 %flags_7_7 = 1
 End
-$f94_24 = Call 80(ENV_ROOT.off, ENV_ROOT.len, 4654056, 64)
-%er_14_14 = $f94_24
-$f94_25 = CmpEq %er_14_14 64
-If $f94_25
+$f94_33 = Call 80(ENV_ROOT.off, ENV_ROOT.len, 4654056, 64)
+%er_14_14 = $f94_33
+$f94_35 = CmpGt %er_14_14 0
+$f94_34 = MaskNot $f94_35
+If $f94_34
+$f94_36 = Call 80(ENV_ROOT2.off, ENV_ROOT2.len, 4654056, 64)
+%er_14_14 = $f94_36
+End
+$f94_37 = CmpEq %er_14_14 64
+If $f94_37
 %i_15_15 = 0
 %bad_16_16 = 0
 Block
 Loop proof=0
-$f94_26 = CmpLt %i_15_15 32
-$f94_27 = MaskNot $f94_26
-BrIf $f94_27 1
+$f94_38 = CmpLt %i_15_15 32
+$f94_39 = MaskNot $f94_38
+BrIf $f94_39 1
 Block
-$f94_28 = Mul 2 %i_15_15
-$f94_29 = Add 4654056 $f94_28
-$f94_30 = RegionLoad u8x1 0 $f94_29
-$f94_31 = Cast $f94_30
-$f94_32 = Call 81($f94_31)
-%hi_17_17 = $f94_32
-$f94_33 = Mul 2 %i_15_15
-$f94_34 = Add 4654057 $f94_33
-$f94_35 = RegionLoad u8x1 0 $f94_34
-$f94_36 = Cast $f94_35
-$f94_37 = Call 81($f94_36)
-%lo_18_18 = $f94_37
-$f94_38 = CmpLt %hi_17_17 0
-$f94_39 = CmpLt %lo_18_18 0
-$f94_40 = MaskOr $f94_38 $f94_39
-If $f94_40
+$f94_40 = Mul 2 %i_15_15
+$f94_41 = Add 4654056 $f94_40
+$f94_42 = RegionLoad u8x1 0 $f94_41
+$f94_43 = Cast $f94_42
+$f94_44 = Call 81($f94_43)
+%hi_17_17 = $f94_44
+$f94_45 = Mul 2 %i_15_15
+$f94_46 = Add 4654057 $f94_45
+$f94_47 = RegionLoad u8x1 0 $f94_46
+$f94_48 = Cast $f94_47
+$f94_49 = Call 81($f94_48)
+%lo_18_18 = $f94_49
+$f94_50 = CmpLt %hi_17_17 0
+$f94_51 = CmpLt %lo_18_18 0
+$f94_52 = MaskOr $f94_50 $f94_51
+If $f94_52
 %bad_16_16 = 1
 End
-$f94_41 = Add %root_3_3 %i_15_15
-$f94_42 = Shl %hi_17_17 4
-$f94_43 = BitOr $f94_42 %lo_18_18
-$f94_44 = Cast u8x1 $f94_43
-_ = RegionStore u8x1 0 $f94_41 $f94_44
+$f94_53 = Add %root_3_3 %i_15_15
+$f94_54 = Shl %hi_17_17 4
+$f94_55 = BitOr $f94_54 %lo_18_18
+$f94_56 = Cast u8x1 $f94_55
+_ = RegionStore u8x1 0 $f94_53 $f94_56
 %i_15_15 = Add %i_15_15 1
 End
 Br 0
 End
 End
-$f94_45 = CmpEq %bad_16_16 0
-$f94_46 = MaskNot $f94_45
-If $f94_46
-$f94_47 = Call 90(T_ENV.off, T_ENV.len, 0, 0)
-Return $f94_47
+$f94_57 = CmpEq %bad_16_16 0
+$f94_58 = MaskNot $f94_57
+If $f94_58
+$f94_59 = Call 90(T_ENV.off, T_ENV.len, 0, 0)
+Return $f94_59
 End
 %rootp_8_8 = %root_3_3
 End
-$f94_48 = Call 80(ENV_TTL1.off, ENV_TTL1.len, 4654156, 9)
-%et_15_19 = $f94_48
-$f94_49 = CmpGt %et_15_19 0
-If $f94_49
-$f94_50 = Call 65(4654156, %et_15_19)
-%t_16_20 = $f94_50
-$f94_52 = CmpLt %t_16_20 50
-$f94_51 = MaskNot $f94_52
-If $f94_51
-$f94_53 = Call 45(4395192, %t_16_20)
+$f94_60 = Call 80(ENV_TTL1.off, ENV_TTL1.len, 4654156, 9)
+%et_15_19 = $f94_60
+$f94_61 = CmpGt %et_15_19 0
+If $f94_61
+$f94_62 = Call 65(4654156, %et_15_19)
+%t_16_20 = $f94_62
+$f94_64 = CmpLt %t_16_20 50
+$f94_63 = MaskNot $f94_64
+If $f94_63
+$f94_65 = Call 45(4395192, %t_16_20)
 End
 End
 End
-$f94_54 = Call 36(%host_0_0, %hl_4_4)
-$f94_55 = Call 36(%port_1_1, %pl_5_5)
-$f94_56 = Call 36(0, 0)
-$f94_57 = Call 36(0, 0)
-$f94_58 = Call 4($f94_54, $f94_55, $f94_56, $f94_57)
-%r_10_21 = $f94_58
-$f94_59 = CmpLt %r_10_21 0
-If $f94_59
-$f94_60 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_60
+$f94_66 = Call 36(%host_0_0, %hl_4_4)
+$f94_67 = Call 36(%port_1_1, %pl_5_5)
+$f94_68 = Call 36(0, 0)
+$f94_69 = Call 36(0, 0)
+$f94_70 = Call 4($f94_66, $f94_67, $f94_68, $f94_69)
+%r_10_21 = $f94_70
+$f94_71 = CmpLt %r_10_21 0
+If $f94_71
+$f94_72 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
+Return $f94_72
 End
-$f94_61 = Call 36(%ca_2_2, %cl_6_6)
-$f94_62 = Call 71()
-$f94_63 = Call 5($f94_61, %flags_7_7, %rootp_8_8, $f94_62)
-%r_10_21 = $f94_63
-$f94_64 = CmpLt %r_10_21 0
-If $f94_64
-$f94_65 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_65
+$f94_73 = Call 36(%ca_2_2, %cl_6_6)
+$f94_74 = Call 71()
+$f94_75 = Call 5($f94_73, %flags_7_7, %rootp_8_8, $f94_74)
+%r_10_21 = $f94_75
+$f94_76 = CmpLt %r_10_21 0
+If $f94_76
+$f94_77 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
+Return $f94_77
 End
-$f94_66 = Call 93()
-$f94_67 = CmpLt $f94_66 0
-If $f94_67
-$f94_68 = Call 90(T_KEYS.off, T_KEYS.len, 0, 0)
-Return $f94_68
+$f94_78 = Call 93()
+$f94_79 = CmpLt $f94_78 0
+If $f94_79
+$f94_80 = Call 90(T_KEYS.off, T_KEYS.len, 0, 0)
+Return $f94_80
 End
-$f94_69 = Call 14(4396032, 4396064, 4396096, 0)
-%r_10_21 = $f94_69
-$f94_70 = CmpLt %r_10_21 0
-If $f94_70
-$f94_71 = Call 90(T_KEYS.off, T_KEYS.len, %r_10_21, 1)
-Return $f94_71
+$f94_81 = Call 14(4396032, 4396064, 4396096, 0)
+%r_10_21 = $f94_81
+$f94_82 = CmpLt %r_10_21 0
+If $f94_82
+$f94_83 = Call 90(T_KEYS.off, T_KEYS.len, %r_10_21, 1)
+Return $f94_83
 End
-$f94_72 = Call 40(4395192)
-%t1_11_22 = $f94_72
-$f94_74 = CmpGt %t1_11_22 0
-$f94_73 = MaskNot $f94_74
-If $f94_73
+$f94_84 = Call 40(4395192)
+%t1_11_22 = $f94_84
+$f94_86 = CmpGt %t1_11_22 0
+$f94_85 = MaskNot $f94_86
+If $f94_85
 %t1_11_22 = 60000
 End
-$f94_75 = CmpGt %t1_11_22 20000
-If $f94_75
+$f94_87 = CmpGt %t1_11_22 20000
+If $f94_87
 %t_12_23 = 20000
 Else
 %t_12_23 = %t1_11_22
 End
-$f94_76 = Call 15(%t1_11_22, %t_12_23)
-$f94_77 = Call 16(4396288, 4718592, 32768, 0)
-%n_13_24 = $f94_77
-$f94_78 = CmpLt %n_13_24 0
-If $f94_78
-$f94_79 = Call 90(T_CONNECT.off, T_CONNECT.len, %n_13_24, 1)
-Return $f94_79
+$f94_88 = Call 15(%t1_11_22, %t_12_23)
+$f94_89 = Call 16(4396288, 4718592, 32768, 0)
+%n_13_24 = $f94_89
+$f94_90 = CmpLt %n_13_24 0
+If $f94_90
+$f94_91 = Call 90(T_CONNECT.off, T_CONNECT.len, %n_13_24, 1)
+Return $f94_91
 End
-$f94_80 = Call 36(4718592, %n_13_24)
-$f94_81 = Call 6(0, 4396032, $f94_80, 10000)
-%r_10_21 = $f94_81
-$f94_82 = Call 49(4718592, %n_13_24)
-$f94_83 = CmpLt %r_10_21 0
-If $f94_83
-$f94_84 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
-Return $f94_84
+$f94_92 = Call 36(4718592, %n_13_24)
+$f94_93 = Call 6(0, 4396032, $f94_92, 10000)
+%r_10_21 = $f94_93
+$f94_94 = Call 49(4718592, %n_13_24)
+$f94_95 = CmpLt %r_10_21 0
+If $f94_95
+$f94_96 = Call 90(T_CONNECT.off, T_CONNECT.len, %r_10_21, 1)
+Return $f94_96
 End
-$f94_85 = Call 45(4395008, 2)
+$f94_97 = Call 45(4395008, 2)
 Return 0
 End 0
 

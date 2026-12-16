@@ -155,6 +155,10 @@ data ENV_CA str "RUSTSALE_WA_WS_CA";
 data ENV_ROOT str "RUSTSALE_WA_WS_ROOT_KEY";
 data ENV_INSEC str "RUSTSALE_WA_WS_INSECURE_LOOPBACK";
 data ENV_TTL1 str "RUSTSALE_WA_QR_TTL_MS";
+data ENV_HOST2 str "RUSTSALE_WA_EDGE_HOST";
+data ENV_PORT2 str "RUSTSALE_WA_EDGE_PORT";
+data ENV_CA2 str "RUSTSALE_WA_CA_CERT";
+data ENV_ROOT2 str "RUSTSALE_WA_NOISE_ROOT_PUB";
 
 include "prelude.wl";
 include "wa_layout.wl";
@@ -289,8 +293,17 @@ func str_content(vsp, maxlen, strict) {
   let vo = sp_off(vsp); let vl = sp_len(vsp);
   if (vl < 2 || mem[vo] != 34 || mem[vo + vl - 1] != 34) { return -1; }
   let s = vo + 1; let e = vo + vl - 1;
-  while (s < e && ws_char(mem[s])) { s += 1; }
-  while (e > s && ws_char(mem[e - 1])) { e -= 1; }
+  // trim ASCII whitespace, including the JSON escapes \t \n \r (a value of only escaped whitespace is empty)
+  while (s < e) {
+    if (ws_char(mem[s])) { s += 1; }
+    else if (mem[s] == 92 && s + 1 < e && (mem[s + 1] == 116 || mem[s + 1] == 110 || mem[s + 1] == 114)) { s += 2; }
+    else { break; }
+  }
+  while (e > s) {
+    if (ws_char(mem[e - 1])) { e -= 1; }
+    else if (e - s >= 2 && mem[e - 2] == 92 && (mem[e - 1] == 116 || mem[e - 1] == 110 || mem[e - 1] == 114) && (e - s < 3 || mem[e - 3] != 92)) { e -= 2; }
+    else { break; }
+  }
   let n = e - s;
   if (n <= 0 || n > maxlen) { return -1; }
   let i = 0;
@@ -418,16 +431,20 @@ func lg_connect() {
   let pl = ap_cd(port, S_443.off, S_443.len) - port;
   let cl = 0; let flags = 0; let rootp = 0;
   let eh = env_get(ENV_HOST.off, ENV_HOST.len, host, 200);
+  if (eh <= 0) { eh = env_get(ENV_HOST2.off, ENV_HOST2.len, host, 200); }
   if (eh > 0) {
     hl = eh;
     if (!is_loopback(host, hl)) { return lg_fail(T_ENV.off, T_ENV.len, 0, 0); }
     let ep = env_get(ENV_PORT.off, ENV_PORT.len, port, 8);
+    if (ep <= 0) { ep = env_get(ENV_PORT2.off, ENV_PORT2.len, port, 8); }
     if (ep > 0) { pl = ep; }
     let ec = env_get(ENV_CA.off, ENV_CA.len, ca, 250);
+    if (ec <= 0) { ec = env_get(ENV_CA2.off, ENV_CA2.len, ca, 250); }
     if (ec > 0) { cl = ec; }
     let ei = env_get(ENV_INSEC.off, ENV_INSEC.len, L_WC + 900, 4);
     if (ei == 1 && mem[L_WC + 900] == 49) { flags = 1; }
     let er = env_get(ENV_ROOT.off, ENV_ROOT.len, L_WC + 1000, 64);
+    if (er <= 0) { er = env_get(ENV_ROOT2.off, ENV_ROOT2.len, L_WC + 1000, 64); }
     if (er == 64) {
       let i = 0; let bad = 0;
       while (i < 32) {

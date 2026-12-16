@@ -213,6 +213,17 @@ func ensure_dir(dd, d, dn) {
   return 0;
 }
 
+// whitespace-only lines are ignored (no reply), like the engine's NDJSON reader.
+func is_blank(o, n) {
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    if (c != 32 && c != 9 && c != 13 && c != 10) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+
 // ---------- main loop ----------
 func pump_stdin(fill, over) {
   // returns: new state packed (fill<<1 | over), or -1 on EOF/error
@@ -230,7 +241,7 @@ func pump_stdin(fill, over) {
         let len = i - start;
         if (len > 0 && mem[L_REQ + start + len - 1] == 13) { len -= 1; }
         if (len >= 1048576) { wa_domain_ops::line_too_long(); }
-        else if (len > 0) { wa_domain_ops::handle_line(L_REQ + start, len); }
+        else if (len > 0 && !is_blank(L_REQ + start, len)) { wa_domain_ops::handle_line(L_REQ + start, len); }
       }
       start = i + 1;
     }

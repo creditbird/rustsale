@@ -2608,9 +2608,11 @@ local %mr_31_45 = 31
 local %mac_ok_32_46 = 32
 local %cur_sz_33_47 = 33
 local %pt_tmp_33_48 = 33
-local %pt_len_34_49 = 34
-local %cur_sz_35_50 = 35
-local %new_slen_35_51 = 35
+local %cur_sz_34_49 = 34
+local %pt_len_34_50 = 34
+local %cur_sz_35_51 = 35
+local %cur_sz_35_52 = 35
+local %new_slen_35_53 = 35
 $f72_1 = Call 49()
 %ar_4_0 = $f72_1
 $f72_2 = CmpEq %ar_4_0 0
@@ -3012,59 +3014,79 @@ $f72_209 = Add %ar_4_0 262144
 $f72_210 = Call 23(%inner_ct_22_18)
 $f72_211 = CmpGt $f72_210 131072
 If $f72_211
-$f72_212 = Call 37(768, 512)
+$f72_212 = Add %sb_27_26 228
+$f72_213 = Call 27($f72_212)
+$f72_214 = Mul $f72_213 72
+$f72_215 = Add 288 $f72_214
+$f72_216 = Add %sb_27_26 232
+$f72_217 = Call 27($f72_216)
+$f72_218 = Mul $f72_217 68
+$f72_219 = Add $f72_215 $f72_218
+%cur_sz_34_49 = $f72_219
+$f72_220 = Call 37(%sb_27_26, %cur_sz_34_49)
+$f72_221 = Call 37(768, 512)
 Return -7
 End
-$f72_213 = Call 6(3985729651680, %inner_ct_22_18, %pt_tmp_33_48, 0)
-%pt_len_34_49 = $f72_213
-$f72_214 = CmpLt %pt_len_34_49 0
-If $f72_214
-$f72_215 = Add %sb_27_26 228
-$f72_216 = Call 27($f72_215)
-$f72_217 = Mul $f72_216 72
-$f72_218 = Add 288 $f72_217
-$f72_219 = Add %sb_27_26 232
-$f72_220 = Call 27($f72_219)
-$f72_221 = Mul $f72_220 68
-$f72_222 = Add $f72_218 $f72_221
-%cur_sz_35_50 = $f72_222
-$f72_223 = Call 37(%sb_27_26, %cur_sz_35_50)
-$f72_224 = Call 37(768, 512)
-Return %pt_len_34_49
+$f72_222 = Call 6(3985729651680, %inner_ct_22_18, %pt_tmp_33_48, 0)
+%pt_len_34_50 = $f72_222
+$f72_223 = CmpLt %pt_len_34_50 0
+If $f72_223
+$f72_224 = Add %sb_27_26 228
+$f72_225 = Call 27($f72_224)
+$f72_226 = Mul $f72_225 72
+$f72_227 = Add 288 $f72_226
+$f72_228 = Add %sb_27_26 232
+$f72_229 = Call 27($f72_228)
+$f72_230 = Mul $f72_229 68
+$f72_231 = Add $f72_227 $f72_230
+%cur_sz_35_51 = $f72_231
+$f72_232 = Call 37(%sb_27_26, %cur_sz_35_51)
+$f72_233 = Call 37(768, 512)
+Return %pt_len_34_50
 End
-$f72_225 = CmpGt %pt_len_34_49 %opc_12_8
-If $f72_225
-$f72_226 = Call 37(%pt_tmp_33_48, %pt_len_34_49)
-$f72_227 = Call 37(768, 512)
+$f72_234 = CmpGt %pt_len_34_50 %opc_12_8
+If $f72_234
+$f72_235 = Add %sb_27_26 228
+$f72_236 = Call 27($f72_235)
+$f72_237 = Mul $f72_236 72
+$f72_238 = Add 288 $f72_237
+$f72_239 = Add %sb_27_26 232
+$f72_240 = Call 27($f72_239)
+$f72_241 = Mul $f72_240 68
+$f72_242 = Add $f72_238 $f72_241
+%cur_sz_35_52 = $f72_242
+$f72_243 = Call 37(%pt_tmp_33_48, %pt_len_34_50)
+$f72_244 = Call 37(%sb_27_26, %cur_sz_35_52)
+$f72_245 = Call 37(768, 512)
 Return -7
 End
-$f72_228 = Add %sb_27_26 20
-$f72_229 = Call 32($f72_228, 0)
-$f72_230 = Add %sb_27_26 240
-$f72_231 = Call 37($f72_230, 32)
-$f72_232 = Add %sb_27_26 228
-$f72_233 = Call 27($f72_232)
-$f72_234 = Mul $f72_233 72
-$f72_235 = Add 288 $f72_234
-$f72_236 = Add %sb_27_26 232
-$f72_237 = Call 27($f72_236)
-$f72_238 = Mul $f72_237 68
-$f72_239 = Add $f72_235 $f72_238
-%new_slen_35_51 = $f72_239
-$f72_240 = CmpGt %new_slen_35_51 %osc_10_6
-If $f72_240
-$f72_241 = Call 37(%pt_tmp_33_48, %pt_len_34_49)
-$f72_242 = Call 37(%sb_27_26, %new_slen_35_51)
-$f72_243 = Call 37(768, 512)
+$f72_246 = Add %sb_27_26 20
+$f72_247 = Call 32($f72_246, 0)
+$f72_248 = Add %sb_27_26 240
+$f72_249 = Call 37($f72_248, 32)
+$f72_250 = Add %sb_27_26 228
+$f72_251 = Call 27($f72_250)
+$f72_252 = Mul $f72_251 72
+$f72_253 = Add 288 $f72_252
+$f72_254 = Add %sb_27_26 232
+$f72_255 = Call 27($f72_254)
+$f72_256 = Mul $f72_255 68
+$f72_257 = Add $f72_253 $f72_256
+%new_slen_35_53 = $f72_257
+$f72_258 = CmpGt %new_slen_35_53 %osc_10_6
+If $f72_258
+$f72_259 = Call 37(%pt_tmp_33_48, %pt_len_34_50)
+$f72_260 = Call 37(%sb_27_26, %new_slen_35_53)
+$f72_261 = Call 37(768, 512)
 Return -7
 End
-$f72_244 = Call 35(%opo_11_7, %pt_tmp_33_48, %pt_len_34_49)
-$f72_245 = Call 37(%pt_tmp_33_48, %pt_len_34_49)
-$f72_246 = Call 35(%oso_9_5, %sb_27_26, %new_slen_35_51)
-$f72_247 = Call 37(%sb_27_26, %new_slen_35_51)
-$f72_248 = Call 37(768, 512)
-$f72_249 = Call 33(16400, %new_slen_35_51)
-Return %pt_len_34_49
+$f72_262 = Call 35(%opo_11_7, %pt_tmp_33_48, %pt_len_34_50)
+$f72_263 = Call 37(%pt_tmp_33_48, %pt_len_34_50)
+$f72_264 = Call 35(%oso_9_5, %sb_27_26, %new_slen_35_53)
+$f72_265 = Call 37(%sb_27_26, %new_slen_35_53)
+$f72_266 = Call 37(768, 512)
+$f72_267 = Call 33(16400, %new_slen_35_53)
+Return %pt_len_34_50
 End 0
 
 # func 73: sig_group_create
@@ -3706,9 +3728,10 @@ local %t_32_34 = 32
 local %rh2_33_35 = 33
 local %dr_29_36 = 29
 local %pt_tmp_30_37 = 30
-local %pt_len_31_38 = 31
-local %csz_32_39 = 32
-local %new_slen_32_40 = 32
+local %csz_31_38 = 31
+local %pt_len_31_39 = 31
+local %csz_32_40 = 32
+local %new_slen_32_41 = 32
 $f76_1 = Call 49()
 %ar_4_0 = $f76_1
 $f76_2 = CmpEq %ar_4_0 0
@@ -3986,43 +4009,49 @@ $f76_129 = Add %ar_4_0 262144
 $f76_130 = Call 23(%ct_sp_23_19)
 $f76_131 = CmpGt $f76_130 131072
 If $f76_131
-$f76_132 = Call 37(768, 512)
+$f76_132 = Add %gb_26_25 20
+$f76_133 = Call 27($f76_132)
+$f76_134 = Mul $f76_133 36
+$f76_135 = Add 128 $f76_134
+%csz_31_38 = $f76_135
+$f76_136 = Call 37(%gb_26_25, %csz_31_38)
+$f76_137 = Call 37(768, 512)
 Return -7
 End
-$f76_133 = Call 6(4054449128352, %ct_sp_23_19, %pt_tmp_30_37, 0)
-%pt_len_31_38 = $f76_133
-$f76_134 = CmpLt %pt_len_31_38 0
-If $f76_134
-$f76_135 = Add %gb_26_25 20
-$f76_136 = Call 27($f76_135)
-$f76_137 = Mul $f76_136 36
-$f76_138 = Add 128 $f76_137
-%csz_32_39 = $f76_138
-$f76_139 = Call 37(%gb_26_25, %csz_32_39)
-$f76_140 = Call 37(768, 512)
-Return %pt_len_31_38
+$f76_138 = Call 6(4054449128352, %ct_sp_23_19, %pt_tmp_30_37, 0)
+%pt_len_31_39 = $f76_138
+$f76_139 = CmpLt %pt_len_31_39 0
+If $f76_139
+$f76_140 = Add %gb_26_25 20
+$f76_141 = Call 27($f76_140)
+$f76_142 = Mul $f76_141 36
+$f76_143 = Add 128 $f76_142
+%csz_32_40 = $f76_143
+$f76_144 = Call 37(%gb_26_25, %csz_32_40)
+$f76_145 = Call 37(768, 512)
+Return %pt_len_31_39
 End
-$f76_141 = Add %gb_26_25 20
-$f76_142 = Call 27($f76_141)
-$f76_143 = Mul $f76_142 36
-$f76_144 = Add 128 $f76_143
-%new_slen_32_40 = $f76_144
-$f76_145 = CmpGt %pt_len_31_38 %opc_12_8
-$f76_146 = CmpGt %new_slen_32_40 %osc_10_6
-$f76_147 = MaskOr $f76_145 $f76_146
-If $f76_147
-$f76_148 = Call 37(%pt_tmp_30_37, %pt_len_31_38)
-$f76_149 = Call 37(%gb_26_25, %new_slen_32_40)
-$f76_150 = Call 37(768, 512)
-Return -7
-End
-$f76_151 = Call 35(%opo_11_7, %pt_tmp_30_37, %pt_len_31_38)
-$f76_152 = Call 37(%pt_tmp_30_37, %pt_len_31_38)
-$f76_153 = Call 35(%oso_9_5, %gb_26_25, %new_slen_32_40)
-$f76_154 = Call 37(%gb_26_25, %new_slen_32_40)
+$f76_146 = Add %gb_26_25 20
+$f76_147 = Call 27($f76_146)
+$f76_148 = Mul $f76_147 36
+$f76_149 = Add 128 $f76_148
+%new_slen_32_41 = $f76_149
+$f76_150 = CmpGt %pt_len_31_39 %opc_12_8
+$f76_151 = CmpGt %new_slen_32_41 %osc_10_6
+$f76_152 = MaskOr $f76_150 $f76_151
+If $f76_152
+$f76_153 = Call 37(%pt_tmp_30_37, %pt_len_31_39)
+$f76_154 = Call 37(%gb_26_25, %new_slen_32_41)
 $f76_155 = Call 37(768, 512)
-$f76_156 = Call 33(16400, %new_slen_32_40)
-Return %pt_len_31_38
+Return -7
+End
+$f76_156 = Call 35(%opo_11_7, %pt_tmp_30_37, %pt_len_31_39)
+$f76_157 = Call 37(%pt_tmp_30_37, %pt_len_31_39)
+$f76_158 = Call 35(%oso_9_5, %gb_26_25, %new_slen_32_41)
+$f76_159 = Call 37(%gb_26_25, %new_slen_32_41)
+$f76_160 = Call 37(768, 512)
+$f76_161 = Call 33(16400, %new_slen_32_41)
+Return %pt_len_31_39
 End 0
 
 # func 77: sig_wa_pad

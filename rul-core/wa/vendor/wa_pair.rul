@@ -3436,8 +3436,12 @@ local %t_28_24 = 28
 local %bl_29_25 = 29
 local %ao_23_26 = 23
 local %ac_24_27 = 24
-local %p_25_28 = 25
+local %t_25_28 = 25
 local %t_26_29 = 26
+local %to_l_27_30 = 27
+local %t_28_31 = 28
+local %p_29_32 = 29
+local %t_30_33 = 30
 $f77_1 = Call 47()
 %ar_4_0 = $f77_1
 $f77_2 = CmpEq %ar_4_0 0
@@ -3688,78 +3692,110 @@ $f77_110 = CmpEq %rcnt_21_17 0
 If $f77_110
 Return -67
 End
-$f77_111 = Call 30(18968, %rcnt_21_17)
-$f77_112 = Call 30(18976, 0)
-$f77_113 = Call 48()
-$f77_114 = Call 30(18984, $f77_113)
-$f77_115 = Call 30(18944, 1)
-$f77_116 = Call 30(19016, 0)
-$f77_117 = Call 19(%ack_out_span_1)
-%ao_23_26 = $f77_117
-$f77_118 = Call 20(%ack_out_span_1)
-%ac_24_27 = $f77_118
-$f77_120 = CmpLt %ac_24_27 128
-$f77_119 = MaskNot $f77_120
-If $f77_119
-%p_25_28 = %ao_23_26
-$f77_121 = Cast u8x1 78
-_ = RegionStore u8x1 0 %p_25_28 $f77_121
-%p_25_28 = Add %p_25_28 1
-$f77_122 = Call 58(%p_25_28, S_IQ.off, S_IQ.len)
-%p_25_28 = $f77_122
-$f77_123 = Call 27(%p_25_28, 3)
-%p_25_28 = Add %p_25_28 2
-$f77_124 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_25_28 $f77_124
-%p_25_28 = Add %p_25_28 1
-$f77_125 = Call 58(%p_25_28, S_TO.off, S_TO.len)
-%p_25_28 = $f77_125
-$f77_126 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_25_28 $f77_126
-%p_25_28 = Add %p_25_28 1
+$f77_111 = Call 19(%ack_out_span_1)
+%ao_23_26 = $f77_111
+$f77_112 = Call 20(%ack_out_span_1)
+%ac_24_27 = $f77_112
 %t_26_29 = 0
-$f77_128 = CmpEq %from_sp_14_10 0
-$f77_127 = MaskNot $f77_128
-If $f77_127
-$f77_129 = Call 20(%from_sp_14_10)
-$f77_130 = CmpGt $f77_129 0
-If $f77_130
+$f77_114 = CmpEq %from_sp_14_10 0
+$f77_113 = MaskNot $f77_114
+If $f77_113
+$f77_115 = Call 20(%from_sp_14_10)
+$f77_116 = CmpGt $f77_115 0
+If $f77_116
 %t_26_29 = 1
 End
 End
-$f77_131 = CmpEq %t_26_29 1
-If $f77_131
-$f77_132 = Call 19(%from_sp_14_10)
-$f77_133 = Call 20(%from_sp_14_10)
-$f77_134 = Call 59(%p_25_28, $f77_132, $f77_133)
-%p_25_28 = $f77_134
+$f77_117 = CmpEq %t_26_29 1
+If $f77_117
+$f77_118 = Call 20(%from_sp_14_10)
+%t_25_28 = $f77_118
 Else
-$f77_135 = Call 58(%p_25_28, S_SWA.off, S_SWA.len)
-%p_25_28 = $f77_135
+%t_25_28 = S_SWA.len
 End
-$f77_136 = Call 58(%p_25_28, S_ID.off, S_ID.len)
-%p_25_28 = $f77_136
+%to_l_27_30 = %t_25_28
+%t_28_31 = 0
+$f77_119 = CmpGt %ac_24_27 0
+If $f77_119
+$f77_120 = Add 51 %to_l_27_30
+$f77_121 = Call 20(%id_sp_13_9)
+$f77_122 = Add $f77_120 $f77_121
+$f77_123 = CmpLt %ac_24_27 $f77_122
+If $f77_123
+%t_28_31 = 1
+End
+End
+$f77_124 = CmpEq %t_28_31 1
+If $f77_124
+Return -7
+End
+$f77_125 = Call 30(18968, %rcnt_21_17)
+$f77_126 = Call 30(18976, 0)
+$f77_127 = Call 48()
+$f77_128 = Call 30(18984, $f77_127)
+$f77_129 = Call 30(18944, 1)
+$f77_130 = Call 30(19016, 0)
+$f77_131 = CmpGt %ac_24_27 0
+If $f77_131
+%p_29_32 = %ao_23_26
+$f77_132 = Cast u8x1 78
+_ = RegionStore u8x1 0 %p_29_32 $f77_132
+%p_29_32 = Add %p_29_32 1
+$f77_133 = Call 58(%p_29_32, S_IQ.off, S_IQ.len)
+%p_29_32 = $f77_133
+$f77_134 = Call 27(%p_29_32, 3)
+%p_29_32 = Add %p_29_32 2
+$f77_135 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_29_32 $f77_135
+%p_29_32 = Add %p_29_32 1
+$f77_136 = Call 58(%p_29_32, S_TO.off, S_TO.len)
+%p_29_32 = $f77_136
 $f77_137 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_25_28 $f77_137
-%p_25_28 = Add %p_25_28 1
-$f77_138 = Call 19(%id_sp_13_9)
-$f77_139 = Call 20(%id_sp_13_9)
-$f77_140 = Call 59(%p_25_28, $f77_138, $f77_139)
-%p_25_28 = $f77_140
-$f77_141 = Call 58(%p_25_28, S_TYPE.off, S_TYPE.len)
-%p_25_28 = $f77_141
-$f77_142 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_25_28 $f77_142
-%p_25_28 = Add %p_25_28 1
-$f77_143 = Call 58(%p_25_28, S_RESULT.off, S_RESULT.len)
-%p_25_28 = $f77_143
-$f77_144 = Sub %p_25_28 %ao_23_26
-$f77_145 = Call 30(19016, $f77_144)
+_ = RegionStore u8x1 0 %p_29_32 $f77_137
+%p_29_32 = Add %p_29_32 1
+%t_30_33 = 0
+$f77_139 = CmpEq %from_sp_14_10 0
+$f77_138 = MaskNot $f77_139
+If $f77_138
+$f77_140 = Call 20(%from_sp_14_10)
+$f77_141 = CmpGt $f77_140 0
+If $f77_141
+%t_30_33 = 1
 End
-$f77_146 = Call 19(%qr_out_span_2)
-$f77_147 = Call 20(%qr_out_span_2)
-$f77_148 = Call 66(0, $f77_146, $f77_147)
-Return $f77_148
+End
+$f77_142 = CmpEq %t_30_33 1
+If $f77_142
+$f77_143 = Call 19(%from_sp_14_10)
+$f77_144 = Call 20(%from_sp_14_10)
+$f77_145 = Call 59(%p_29_32, $f77_143, $f77_144)
+%p_29_32 = $f77_145
+Else
+$f77_146 = Call 58(%p_29_32, S_SWA.off, S_SWA.len)
+%p_29_32 = $f77_146
+End
+$f77_147 = Call 58(%p_29_32, S_ID.off, S_ID.len)
+%p_29_32 = $f77_147
+$f77_148 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_29_32 $f77_148
+%p_29_32 = Add %p_29_32 1
+$f77_149 = Call 19(%id_sp_13_9)
+$f77_150 = Call 20(%id_sp_13_9)
+$f77_151 = Call 59(%p_29_32, $f77_149, $f77_150)
+%p_29_32 = $f77_151
+$f77_152 = Call 58(%p_29_32, S_TYPE.off, S_TYPE.len)
+%p_29_32 = $f77_152
+$f77_153 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_29_32 $f77_153
+%p_29_32 = Add %p_29_32 1
+$f77_154 = Call 58(%p_29_32, S_RESULT.off, S_RESULT.len)
+%p_29_32 = $f77_154
+$f77_155 = Sub %p_29_32 %ao_23_26
+$f77_156 = Call 30(19016, $f77_155)
+End
+$f77_157 = Call 19(%qr_out_span_2)
+$f77_158 = Call 20(%qr_out_span_2)
+$f77_159 = Call 66(0, $f77_157, $f77_158)
+Return $f77_159
 End 0
 
 # func 78: pair_poll_qr
@@ -4428,83 +4464,85 @@ $f81_18 = Call 19(%resp_out_span_1)
 $f81_19 = Call 20(%resp_out_span_1)
 %rc_11_9 = $f81_19
 $f81_20 = Add %resp_pb_len_9_7 256
-$f81_21 = CmpLt %rc_11_9 $f81_20
-If $f81_21
+$f81_21 = Call 20(%req_id_sp_0)
+$f81_22 = Add $f81_20 $f81_21
+$f81_23 = CmpLt %rc_11_9 $f81_22
+If $f81_23
 Return -7
 End
-$f81_22 = Call 49(19648, %key_idx_5_3)
-%ki_len_12_10 = $f81_22
+$f81_24 = Call 49(19648, %key_idx_5_3)
+%ki_len_12_10 = $f81_24
 %p_13_11 = %ro_10_8
-$f81_23 = Cast u8x1 78
-_ = RegionStore u8x1 0 %p_13_11 $f81_23
+$f81_25 = Cast u8x1 78
+_ = RegionStore u8x1 0 %p_13_11 $f81_25
 %p_13_11 = Add %p_13_11 1
-$f81_24 = Call 58(%p_13_11, S_IQ.off, S_IQ.len)
-%p_13_11 = $f81_24
-$f81_25 = Call 27(%p_13_11, 3)
+$f81_26 = Call 58(%p_13_11, S_IQ.off, S_IQ.len)
+%p_13_11 = $f81_26
+$f81_27 = Call 27(%p_13_11, 3)
 %p_13_11 = Add %p_13_11 2
-$f81_26 = Cast u8x1 3
-_ = RegionStore u8x1 0 %p_13_11 $f81_26
-%p_13_11 = Add %p_13_11 1
-$f81_27 = Call 58(%p_13_11, S_TO.off, S_TO.len)
-%p_13_11 = $f81_27
-$f81_28 = Cast u8x1 0
+$f81_28 = Cast u8x1 3
 _ = RegionStore u8x1 0 %p_13_11 $f81_28
 %p_13_11 = Add %p_13_11 1
-$f81_29 = Call 58(%p_13_11, S_SWA.off, S_SWA.len)
+$f81_29 = Call 58(%p_13_11, S_TO.off, S_TO.len)
 %p_13_11 = $f81_29
-$f81_30 = Call 58(%p_13_11, S_ID.off, S_ID.len)
-%p_13_11 = $f81_30
-$f81_31 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_13_11 $f81_31
+$f81_30 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_13_11 $f81_30
 %p_13_11 = Add %p_13_11 1
-$f81_32 = Call 19(%req_id_sp_0)
-$f81_33 = Call 20(%req_id_sp_0)
-$f81_34 = Call 59(%p_13_11, $f81_32, $f81_33)
-%p_13_11 = $f81_34
-$f81_35 = Call 58(%p_13_11, S_TYPE.off, S_TYPE.len)
-%p_13_11 = $f81_35
-$f81_36 = Cast u8x1 0
-_ = RegionStore u8x1 0 %p_13_11 $f81_36
+$f81_31 = Call 58(%p_13_11, S_SWA.off, S_SWA.len)
+%p_13_11 = $f81_31
+$f81_32 = Call 58(%p_13_11, S_ID.off, S_ID.len)
+%p_13_11 = $f81_32
+$f81_33 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_13_11 $f81_33
 %p_13_11 = Add %p_13_11 1
-$f81_37 = Call 58(%p_13_11, S_RESULT.off, S_RESULT.len)
+$f81_34 = Call 19(%req_id_sp_0)
+$f81_35 = Call 20(%req_id_sp_0)
+$f81_36 = Call 59(%p_13_11, $f81_34, $f81_35)
+%p_13_11 = $f81_36
+$f81_37 = Call 58(%p_13_11, S_TYPE.off, S_TYPE.len)
 %p_13_11 = $f81_37
-$f81_38 = Call 28(%p_13_11, 1)
-%p_13_11 = Add %p_13_11 4
-$f81_39 = Cast u8x1 78
-_ = RegionStore u8x1 0 %p_13_11 $f81_39
+$f81_38 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_13_11 $f81_38
 %p_13_11 = Add %p_13_11 1
-$f81_40 = Call 58(%p_13_11, S_PAIR_SIGN.off, S_PAIR_SIGN.len)
-%p_13_11 = $f81_40
-$f81_41 = Call 27(%p_13_11, 0)
+$f81_39 = Call 58(%p_13_11, S_RESULT.off, S_RESULT.len)
+%p_13_11 = $f81_39
+$f81_40 = Call 28(%p_13_11, 1)
+%p_13_11 = Add %p_13_11 4
+$f81_41 = Cast u8x1 78
+_ = RegionStore u8x1 0 %p_13_11 $f81_41
+%p_13_11 = Add %p_13_11 1
+$f81_42 = Call 58(%p_13_11, S_PAIR_SIGN.off, S_PAIR_SIGN.len)
+%p_13_11 = $f81_42
+$f81_43 = Call 27(%p_13_11, 0)
 %p_13_11 = Add %p_13_11 2
-$f81_42 = Cast u8x1 3
-_ = RegionStore u8x1 0 %p_13_11 $f81_42
-%p_13_11 = Add %p_13_11 1
-$f81_43 = Call 28(%p_13_11, 1)
-%p_13_11 = Add %p_13_11 4
-$f81_44 = Cast u8x1 78
+$f81_44 = Cast u8x1 3
 _ = RegionStore u8x1 0 %p_13_11 $f81_44
 %p_13_11 = Add %p_13_11 1
-$f81_45 = Call 58(%p_13_11, S_DEV_ID.off, S_DEV_ID.len)
-%p_13_11 = $f81_45
-$f81_46 = Call 27(%p_13_11, 1)
-%p_13_11 = Add %p_13_11 2
-$f81_47 = Cast u8x1 2
-_ = RegionStore u8x1 0 %p_13_11 $f81_47
+$f81_45 = Call 28(%p_13_11, 1)
+%p_13_11 = Add %p_13_11 4
+$f81_46 = Cast u8x1 78
+_ = RegionStore u8x1 0 %p_13_11 $f81_46
 %p_13_11 = Add %p_13_11 1
-$f81_48 = Call 58(%p_13_11, S_KEY_IDX.off, S_KEY_IDX.len)
-%p_13_11 = $f81_48
-$f81_49 = Cast u8x1 0
+$f81_47 = Call 58(%p_13_11, S_DEV_ID.off, S_DEV_ID.len)
+%p_13_11 = $f81_47
+$f81_48 = Call 27(%p_13_11, 1)
+%p_13_11 = Add %p_13_11 2
+$f81_49 = Cast u8x1 2
 _ = RegionStore u8x1 0 %p_13_11 $f81_49
 %p_13_11 = Add %p_13_11 1
-$f81_50 = Call 59(%p_13_11, 19648, %ki_len_12_10)
+$f81_50 = Call 58(%p_13_11, S_KEY_IDX.off, S_KEY_IDX.len)
 %p_13_11 = $f81_50
-$f81_51 = Call 28(%p_13_11, %resp_pb_len_9_7)
+$f81_51 = Cast u8x1 0
+_ = RegionStore u8x1 0 %p_13_11 $f81_51
+%p_13_11 = Add %p_13_11 1
+$f81_52 = Call 59(%p_13_11, 19648, %ki_len_12_10)
+%p_13_11 = $f81_52
+$f81_53 = Call 28(%p_13_11, %resp_pb_len_9_7)
 %p_13_11 = Add %p_13_11 4
-$f81_52 = Call 32(%p_13_11, %resp_pb_7_5, %resp_pb_len_9_7)
+$f81_54 = Call 32(%p_13_11, %resp_pb_7_5, %resp_pb_len_9_7)
 %p_13_11 = Add %p_13_11 %resp_pb_len_9_7
-$f81_53 = Sub %p_13_11 %ro_10_8
-Return $f81_53
+$f81_55 = Sub %p_13_11 %ro_10_8
+Return $f81_55
 End 0
 
 # func 82: write_pair_result
@@ -4862,16 +4900,22 @@ $f83_71 = Call 81(%req_id_sp_11_7, %resp_out_span_1)
 %resp_tape_len_24_20 = $f83_71
 $f83_72 = CmpLt %resp_tape_len_24_20 0
 If $f83_72
+$f83_73 = Call 34(1792, 96)
+$f83_74 = Add %ar_4_0 16384
+$f83_75 = Call 34($f83_74, 49152)
 Return %resp_tape_len_24_20
 End
-$f83_73 = Call 82(%res_out_off_2, %res_out_cap_3)
-%rr_25_21 = $f83_73
-$f83_74 = CmpLt %rr_25_21 0
-If $f83_74
+$f83_76 = Call 82(%res_out_off_2, %res_out_cap_3)
+%rr_25_21 = $f83_76
+$f83_77 = CmpLt %rr_25_21 0
+If $f83_77
+$f83_78 = Call 34(1792, 96)
+$f83_79 = Add %ar_4_0 16384
+$f83_80 = Call 34($f83_79, 49152)
 Return %rr_25_21
 End
-$f83_75 = Call 30(18944, 2)
-$f83_76 = Call 71()
+$f83_81 = Call 30(18944, 2)
+$f83_82 = Call 71()
 Return %resp_tape_len_24_20
 End 0
 
