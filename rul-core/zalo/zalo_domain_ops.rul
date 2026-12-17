@@ -254,6 +254,8 @@ proof 123 rule=func_sig target=103 lo=0 hi=0 witness=i64
 proof 124 rule=func_sig target=104 lo=0 hi=0 witness=i64
 proof 125 rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
 proof 126 rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=107 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=108 lo=0 hi=0 witness=i64
 proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
 proof 128 rule=func_region_effect func=79 slot=none pre=owned post=owned
 proof 129 rule=func_region_effect func=81 slot=none pre=owned post=owned
@@ -361,6 +363,8 @@ func_region_effect func=103 slots=0..=35 pre=owned post=owned
 func_region_effect func=104 slots=0..=35 pre=owned post=owned
 func_region_effect func=zdom::init slots=0,1,2 pre=owned post=owned
 func_region_effect func=zdom::dispatch_op slots=0..=35 pre=owned post=owned
+func_region_effect func=107 slots=0 pre=owned post=owned
+func_region_effect func=108 slots=0..=35 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -599,6 +603,17 @@ data seg 0 {
   S_232 = "fullAvt"
   S_233 = "avt"
   S_234 = "UPDATE channel_conversations SET avatar_url = COALESCE(NULLIF(?1,''), avatar_url), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?2"
+  S_235 = "zalo.syncDirectAvatars"
+  S_236 = "get_user_info"
+  S_237 = "userIds"
+  S_238 = "changed_profiles"
+  S_239 = "dName"
+  S_240 = "SELECT id, external_id FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id IS NOT NULL AND TRIM(external_id) != '' AND (avatar_url IS NULL OR TRIM(avatar_url) = '') AND (profile_synced_at IS NULL OR TRIM(profile_synced_at) = '' OR datetime(profile_synced_at) IS NULL OR datetime(profile_synced_at) <= datetime('now', '-24 hours')) ORDER BY CASE WHEN profile_synced_at IS NULL THEN 0 ELSE 1 END, id ASC LIMIT ?2"
+  S_241 = "UPDATE channel_identities SET avatar_url = COALESCE(NULLIF(TRIM(?1),''), avatar_url), display_name = CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN COALESCE(NULLIF(TRIM(?2),''), display_name) ELSE display_name END, profile_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?3 AND channel = 'zalo' AND channel_account_id = ?4 AND identity_namespace = 'zalo_uid'"
+  S_242 = "https://"
+  S_243 = "checked"
+  S_244 = "updated"
+  S_245 = "softError"
 }
 
 # func 15: pack_span
@@ -4668,6 +4683,7 @@ End
 RegionStore i64x1 2 0 0
 RegionStore i64x1 2 1 0
 RegionStore i64x1 2 21 0
+RegionStore i64x1 2 22 0
 RegionStore i64x1 2 3 %out_off
 $f106_db = Call zdb::get_handle()
 $f106_db0 = CmpEq $f106_db 0
@@ -4760,7 +4776,505 @@ If $f106_m_11
   $f106_r_11 = Call 104()
   Return $f106_r_11
 End
+$f106_eq_12 = Call 29(%op_off, %op_len, S_235.off, S_235.len)
+$f106_m_12 = CmpEq $f106_eq_12 1
+If $f106_m_12
+  $f106_r_12 = Call 108()
+  Return $f106_r_12
+End
 $f106_eu = Call 16(ERR_INVALID_REQUEST, S_207.off, S_207.len)
 End $f106_eu
+
+# func 107: sanitize_https_url(in_off, len) -> clean_len (0 if invalid/unsafe)
+# Trims ASCII whitespace in-place in zdom.in[in_off..in_off+len), enforces strict
+# https://<host>... with valid hostname (contains '.', no '@', no whitespace/control/quotes/<>/\/`).
+$fn_107 = Func 107
+local %off = 0
+local %len = 1
+local %start = 2
+local %end = 3
+local %clen = 4
+local %i = 5
+local %in_auth = 6
+local %in_host = 7
+local %host_len = 8
+local %has_dot = 9
+local %last_hch = 10
+local %ch = 11
+$f107_le0 = CmpLt %len 1
+If $f107_le0
+  Return 0
+End
+%start = 0
+%end = %len
+Block
+  Loop
+    $f107_slt = CmpLt %start %end
+    $f107_sdn = MaskNot $f107_slt
+    BrIf $f107_sdn 1
+    $f107_sp = Add %off %start
+    $f107_sb = RegionLoad u8x1 0 $f107_sp
+    $f107_si = Cast $f107_sb
+    $f107_sws = CmpLt $f107_si 33
+    $f107_snws = MaskNot $f107_sws
+    BrIf $f107_snws 1
+    %start = Add %start 1
+    Br 0
+  End
+End
+Block
+  Loop
+    $f107_elt = CmpLt %start %end
+    $f107_edn = MaskNot $f107_elt
+    BrIf $f107_edn 1
+    $f107_em1 = Sub %end 1
+    $f107_ep = Add %off $f107_em1
+    $f107_eb = RegionLoad u8x1 0 $f107_ep
+    $f107_ei = Cast $f107_eb
+    $f107_ews = CmpLt $f107_ei 33
+    $f107_enws = MaskNot $f107_ews
+    BrIf $f107_enws 1
+    %end = $f107_em1
+    Br 0
+  End
+End
+%clen = Sub %end %start
+$f107_too_short = CmpLt %clen 10
+$f107_too_long = CmpGt %clen 2048
+$f107_bad_len = MaskOr $f107_too_short $f107_too_long
+If $f107_bad_len
+  Return 0
+End
+$f107_need_shift = CmpGt %start 0
+If $f107_need_shift
+  %i = 0
+  Block
+    Loop
+      $f107_mlt = CmpLt %i %clen
+      $f107_mdn = MaskNot $f107_mlt
+      BrIf $f107_mdn 1
+      $f107_ms0 = Add %off %start
+      $f107_ms = Add $f107_ms0 %i
+      $f107_mb = RegionLoad u8x1 0 $f107_ms
+      $f107_md = Add %off %i
+      RegionStore u8x1 0 $f107_md $f107_mb
+      %i = Add %i 1
+      Br 0
+    End
+  End
+End
+%i = 0
+Block
+  Loop
+    $f107_plt = CmpLt %i 8
+    $f107_pdn = MaskNot $f107_plt
+    BrIf $f107_pdn 1
+    $f107_pa = Add %off %i
+    $f107_pbu = RegionLoad u8x1 0 $f107_pa
+    $f107_pbi = Cast $f107_pbu
+    $f107_ps = Add S_242.off %i
+    $f107_psu = ConstDataLoad u8x1 0 $f107_ps
+    $f107_psi = Cast $f107_psu
+    $f107_peq = CmpEq $f107_pbi $f107_psi
+    $f107_pne = MaskNot $f107_peq
+    If $f107_pne
+      Return 0
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+%in_auth = 1
+%in_host = 1
+%host_len = 0
+%has_dot = 0
+%last_hch = 0
+%i = 8
+Block
+  Loop
+    $f107_clt = CmpLt %i %clen
+    $f107_cdn = MaskNot $f107_clt
+    BrIf $f107_cdn 1
+    $f107_cp = Add %off %i
+    $f107_cbu = RegionLoad u8x1 0 $f107_cp
+    %ch = Cast $f107_cbu
+    $f107_c_lo = CmpLt %ch 33
+    $f107_c_hi = CmpGt %ch 126
+    $f107_c_q1 = CmpEq %ch 34
+    $f107_c_q2 = CmpEq %ch 39
+    $f107_c_lt = CmpEq %ch 60
+    $f107_c_gt = CmpEq %ch 62
+    $f107_c_bs = CmpEq %ch 92
+    $f107_c_bt = CmpEq %ch 96
+    $f107_b1 = MaskOr $f107_c_lo $f107_c_hi
+    $f107_b2 = MaskOr $f107_c_q1 $f107_c_q2
+    $f107_b3 = MaskOr $f107_c_lt $f107_c_gt
+    $f107_b4 = MaskOr $f107_c_bs $f107_c_bt
+    $f107_b12 = MaskOr $f107_b1 $f107_b2
+    $f107_b34 = MaskOr $f107_b3 $f107_b4
+    $f107_badc = MaskOr $f107_b12 $f107_b34
+    If $f107_badc
+      Return 0
+    End
+    $f107_isa = CmpEq %in_auth 1
+    If $f107_isa
+      $f107_is_at = CmpEq %ch 64
+      If $f107_is_at
+        Return 0
+      End
+      $f107_is_sl = CmpEq %ch 47
+      $f107_is_qm = CmpEq %ch 63
+      $f107_is_hs = CmpEq %ch 35
+      $f107_end_a1 = MaskOr $f107_is_sl $f107_is_qm
+      $f107_end_a = MaskOr $f107_end_a1 $f107_is_hs
+      If $f107_end_a
+        %in_auth = 0
+        %in_host = 0
+      Else
+        $f107_is_cl = CmpEq %ch 58
+        If $f107_is_cl
+          %in_host = 0
+        Else
+          $f107_ish = CmpEq %in_host 1
+          If $f107_ish
+            $f107_is_dot = CmpEq %ch 46
+            $f107_is_hyp = CmpEq %ch 45
+            $f107_is_d0 = CmpGt %ch 47
+            $f107_is_d9 = CmpLt %ch 58
+            $f107_is_dig = MaskAnd $f107_is_d0 $f107_is_d9
+            $f107_is_u0 = CmpGt %ch 64
+            $f107_is_u9 = CmpLt %ch 91
+            $f107_is_up = MaskAnd $f107_is_u0 $f107_is_u9
+            $f107_is_l0 = CmpGt %ch 96
+            $f107_is_l9 = CmpLt %ch 123
+            $f107_is_lo = MaskAnd $f107_is_l0 $f107_is_l9
+            $f107_h1 = MaskOr $f107_is_dig $f107_is_up
+            $f107_h2 = MaskOr $f107_is_lo $f107_is_dot
+            $f107_h3 = MaskOr $f107_h1 $f107_h2
+            $f107_hok = MaskOr $f107_h3 $f107_is_hyp
+            $f107_hbad = MaskNot $f107_hok
+            If $f107_hbad
+              Return 0
+            End
+            $f107_first_h = CmpEq %host_len 0
+            $f107_dh = MaskOr $f107_is_dot $f107_is_hyp
+            $f107_bad_first = MaskAnd $f107_first_h $f107_dh
+            If $f107_bad_first
+              Return 0
+            End
+            If $f107_is_dot
+              %has_dot = 1
+            End
+            %last_hch = %ch
+            %host_len = Add %host_len 1
+          Else
+            $f107_p0 = CmpGt %ch 47
+            $f107_p9 = CmpLt %ch 58
+            $f107_pdig = MaskAnd $f107_p0 $f107_p9
+            $f107_pbad = MaskNot $f107_pdig
+            If $f107_pbad
+              Return 0
+            End
+          End
+        End
+      End
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+$f107_hshort = CmpLt %host_len 3
+$f107_nodot = CmpEq %has_dot 0
+$f107_enddot = CmpEq %last_hch 46
+$f107_endhyp = CmpEq %last_hch 45
+$f107_f1 = MaskOr $f107_hshort $f107_nodot
+$f107_f2 = MaskOr $f107_enddot $f107_endhyp
+$f107_fail = MaskOr $f107_f1 $f107_f2
+If $f107_fail
+  Return 0
+End
+End %clen
+
+# func 108: op_sync_direct_avatars
+# Syncs up to 10 missing 1:1 Zalo contact avatars for the active channel_account_id
+# via op_get_user_info (/api/social/friend/getprofiles/v2), validating strict https:// URLs
+# and always updating profile_synced_at (24h TTL negative cache) on attempted UIDs.
+# Sets zdom.meta[22]: 0=idle (0 candidates), 1=synced ok, 2=upstream soft error, 3=auth/context unready.
+$fn_108 = Func 108
+local %acc_id = 0
+local %max_b = 1
+local %stmt = 2
+local %n = 3
+local %cursor = 4
+local %i = 5
+local %uoff = 6
+local %ulen = 7
+local %rc = 8
+local %prof_obj = 9
+local %soft_err = 10
+local %updated = 11
+local %ident_id = 12
+local %j = 13
+local %pentry = 14
+local %av_len = 15
+local %dn_len = 16
+local %ai = 17
+RegionStore i64x1 2 22 0
+%ai = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
+$f108_am = CmpLt %ai 0
+If $f108_am
+  %ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
+End
+%acc_id = Call 76(%ai, 0)
+$f108_ab = CmpLt %acc_id 1
+If $f108_ab
+  $f108_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
+  Return $f108_e
+End
+$f108_li = Call 73(S_144.off, S_144.len)
+%max_b = Call 76($f108_li, 10)
+$f108_lb = CmpLt %max_b 1
+If $f108_lb
+  %max_b = 10
+End
+$f108_lh = CmpGt %max_b 10
+If $f108_lh
+  %max_b = 10
+End
+%n = 0
+%cursor = 0
+%stmt = Call 78(S_240.off, S_240.len)
+$f108_sok = CmpGt %stmt 0
+If $f108_sok
+  _ = Call 79(%stmt, 1, %acc_id)
+  _ = Call 79(%stmt, 2, %max_b)
+  Block
+    Loop
+      $f108_nlt = CmpLt %n %max_b
+      $f108_ndn = MaskNot $f108_nlt
+      BrIf $f108_ndn 1
+      $f108_sr = Call 81(%stmt)
+      $f108_isrow = CmpEq $f108_sr SQLITE_ROW
+      $f108_norow = MaskNot $f108_isrow
+      BrIf $f108_norow 1
+      %ident_id = Call 83(%stmt, 0)
+      $f108_dst = Add LIST_SCR %cursor
+      %ulen = Call 84(%stmt, 1, $f108_dst, 128)
+      $f108_uok = CmpGt %ulen 0
+      If $f108_uok
+        $f108_sp = Call 15($f108_dst, %ulen)
+        $f108_ms_sp = Add 24 %n
+        RegionStore i64x1 2 $f108_ms_sp $f108_sp
+        $f108_ms_id = Add 36 %n
+        RegionStore i64x1 2 $f108_ms_id %ident_id
+        %cursor = Add %cursor %ulen
+        %n = Add %n 1
+      End
+      Br 0
+    End
+  End
+  _ = Call 82(%stmt)
+End
+$f108_n0 = CmpLt %n 1
+If $f108_n0
+  RegionStore i64x1 2 22 0
+  _ = Call 31()
+  _ = Call 36(S_243.off, S_243.len)
+  _ = Call 37(0)
+  _ = Call 36(S_244.off, S_244.len)
+  _ = Call 37(0)
+  _ = Call 36(S_245.off, S_245.len)
+  _ = Call 38(0)
+  $f108_ol0 = Call 43()
+  Return $f108_ol0
+End
+$f108_cli = RegionLoad i64x1 12 2
+$f108_ncli = CmpEq $f108_cli 0
+If $f108_ncli
+  RegionStore i64x1 2 22 3
+  $f108_ea0 = Call 16(ERR_PROVIDER_AUTH, S_1.off, S_1.len)
+  Return $f108_ea0
+End
+$f108_la = Call 87(%acc_id)
+$f108_lab = CmpLt $f108_la 0
+If $f108_lab
+  RegionStore i64x1 2 22 3
+  Return $f108_la
+End
+_ = Call 44()
+_ = Call 49(S_237.off, S_237.len)
+_ = Call 46(91)
+%i = 0
+Block
+  Loop
+    $f108_lt1 = CmpLt %i %n
+    $f108_dn1 = MaskNot $f108_lt1
+    BrIf $f108_dn1 1
+    $f108_ms1 = Add 24 %i
+    $f108_sp1 = RegionLoad i64x1 2 $f108_ms1
+    $f108_mo1 = ShrU $f108_sp1 32
+    %uoff = BitAnd $f108_mo1 0xFFFFFFFF
+    %ulen = BitAnd $f108_sp1 0xFFFFFFFF
+    _ = Call 47()
+    _ = Call 52(%uoff, %ulen)
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = Call 46(93)
+$f108_zl = Call 56()
+%rc = Call 86(S_236.off, S_236.len, $f108_zl)
+$f108_is_auth = CmpEq %rc ERR_PROVIDER_AUTH
+If $f108_is_auth
+  RegionStore i64x1 2 22 3
+  Return %rc
+End
+%prof_obj = -1
+%soft_err = 0
+$f108_rc_neg = CmpLt %rc 0
+If $f108_rc_neg
+  %soft_err = 1
+  RegionStore i64x1 2 22 2
+Else
+  RegionStore i64x1 2 22 1
+  $f108_nc = Call 71(%rc)
+  $f108_nok = CmpGt $f108_nc 0
+  If $f108_nok
+    $f108_cp = Call 72(0, S_238.off, S_238.len)
+    $f108_hcp = CmpGt $f108_cp -1
+    If $f108_hcp
+      $f108_cpk = Call json::node_kind($f108_cp)
+      $f108_cpo = CmpEq $f108_cpk KIND_OBJECT
+      If $f108_cpo
+        %prof_obj = $f108_cp
+      End
+    End
+    $f108_nop = CmpLt %prof_obj 0
+    If $f108_nop
+      $f108_pr = Call 72(0, S_159.off, S_159.len)
+      $f108_hpr = CmpGt $f108_pr -1
+      If $f108_hpr
+        $f108_prk = Call json::node_kind($f108_pr)
+        $f108_pro = CmpEq $f108_prk KIND_OBJECT
+        If $f108_pro
+          %prof_obj = $f108_pr
+        End
+      End
+    End
+  End
+End
+%updated = 0
+%i = 0
+Block
+  Loop
+    $f108_lt2 = CmpLt %i %n
+    $f108_dn2 = MaskNot $f108_lt2
+    BrIf $f108_dn2 1
+    $f108_ms2 = Add 24 %i
+    $f108_sp2 = RegionLoad i64x1 2 $f108_ms2
+    $f108_mo2 = ShrU $f108_sp2 32
+    %uoff = BitAnd $f108_mo2 0xFFFFFFFF
+    %ulen = BitAnd $f108_sp2 0xFFFFFFFF
+    $f108_id_slot = Add 36 %i
+    %ident_id = RegionLoad i64x1 2 $f108_id_slot
+    %av_len = 0
+    %dn_len = 0
+    $f108_has_po = CmpGt %prof_obj -1
+    If $f108_has_po
+      %j = 0
+      Block
+        Loop
+          $f108_jlt = CmpLt %j %ulen
+          $f108_jdn = MaskNot $f108_jlt
+          BrIf $f108_jdn 1
+          $f108_js = Add %uoff %j
+          $f108_jb = RegionLoad u8x1 0 $f108_js
+          RegionStore u8x1 6 %j $f108_jb
+          %j = Add %j 1
+          Br 0
+        End
+      End
+      $f108_u95 = Cast u8x1 95
+      $f108_u48 = Cast u8x1 48
+      RegionStore u8x1 6 %ulen $f108_u95
+      $f108_ul1 = Add %ulen 1
+      RegionStore u8x1 6 $f108_ul1 $f108_u48
+      $f108_ul2 = Add %ulen 2
+      %pentry = Call json::obj_find_key(%prof_obj, 0, $f108_ul2)
+      $f108_miss_v = CmpLt %pentry 0
+      If $f108_miss_v
+        %pentry = Call json::obj_find_key(%prof_obj, 0, %ulen)
+      End
+      $f108_hpe = CmpGt %pentry -1
+      If $f108_hpe
+        $f108_pek = Call json::node_kind(%pentry)
+        $f108_peo = CmpEq $f108_pek KIND_OBJECT
+        If $f108_peo
+          $f108_fa = Call 72(%pentry, S_232.off, S_232.len)
+          $f108_fal = Call 75($f108_fa, COL_C)
+          %av_len = Call 107(COL_C, $f108_fal)
+          $f108_noav1 = CmpEq %av_len 0
+          If $f108_noav1
+            $f108_av = Call 72(%pentry, S_160.off, S_160.len)
+            $f108_avl = Call 75($f108_av, COL_C)
+            %av_len = Call 107(COL_C, $f108_avl)
+          End
+          $f108_noav2 = CmpEq %av_len 0
+          If $f108_noav2
+            $f108_avt = Call 72(%pentry, S_233.off, S_233.len)
+            $f108_avtl = Call 75($f108_avt, COL_C)
+            %av_len = Call 107(COL_C, $f108_avtl)
+          End
+          $f108_dn1n = Call 72(%pentry, S_103.off, S_103.len)
+          %dn_len = Call 75($f108_dn1n, COL_B)
+          $f108_nodn1 = CmpLt %dn_len 1
+          If $f108_nodn1
+            $f108_dn2n = Call 72(%pentry, S_161.off, S_161.len)
+            %dn_len = Call 75($f108_dn2n, COL_B)
+          End
+          $f108_nodn2 = CmpLt %dn_len 1
+          If $f108_nodn2
+            $f108_dn3n = Call 72(%pentry, S_239.off, S_239.len)
+            %dn_len = Call 75($f108_dn3n, COL_B)
+          End
+          $f108_nodn3 = CmpLt %dn_len 1
+          If $f108_nodn3
+            $f108_dn4n = Call 72(%pentry, S_104.off, S_104.len)
+            %dn_len = Call 75($f108_dn4n, COL_B)
+          End
+          $f108_dn_neg = CmpLt %dn_len 0
+          If $f108_dn_neg
+            %dn_len = 0
+          End
+        End
+      End
+    End
+    %stmt = Call 78(S_241.off, S_241.len)
+    $f108_uok2 = CmpGt %stmt 0
+    If $f108_uok2
+      _ = Call 80(%stmt, 1, COL_C, %av_len)
+      _ = Call 80(%stmt, 2, COL_B, %dn_len)
+      _ = Call 79(%stmt, 3, %ident_id)
+      _ = Call 79(%stmt, 4, %acc_id)
+      _ = Call 81(%stmt)
+      _ = Call 82(%stmt)
+    End
+    $f108_did_av = CmpGt %av_len 0
+    If $f108_did_av
+      %updated = Add %updated 1
+    End
+    %i = Add %i 1
+    Br 0
+  End
+End
+_ = Call 31()
+_ = Call 36(S_243.off, S_243.len)
+_ = Call 37(%n)
+_ = Call 36(S_244.off, S_244.len)
+_ = Call 37(%updated)
+_ = Call 36(S_245.off, S_245.len)
+_ = Call 38(%soft_err)
+$f108_ol = Call 43()
+End $f108_ol
 
 output $fn_106
