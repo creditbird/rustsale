@@ -75,6 +75,7 @@ import { ConversationAvatar } from "../components/conversation/ConversationAvata
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
+import { ChatWallpaper } from "../components/conversation/ChatWallpaper";
 import { ForwardConversationDialog } from "../components/conversation/ForwardConversationDialog";
 import { GroupMembersModal } from "../components/conversation/GroupMembersModal";
 import {
@@ -1507,241 +1508,249 @@ export function ConversationScreen() {
                 }}
               />
 
-              <If when={!timelineReady() && !timelineFailed()}><LoadingState rows={5} /></If>
-              <If when={timelineFailed()}>
-                <ErrorState message="Chưa tải được tin nhắn của hội thoại này." onRetry={() => { void loadTimeline(c()); }} />
-              </If>
-              <If when={timelineReady() && messages().length === 0}>
-                <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
-              </If>
-
-              {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
-              <If when={timelineReady() && displayRows().length > 0}>
-                <View class="relative min-h-0 flex-1">
-                <View selectable testID="chat-timeline-selectable" class="min-h-0 flex-1">
-                  <List
-                    ref={(el) => { chatListRef = el; }}
-                    testID="chat-list"
-                    each={displayRows()}
-                    keyExtractor={(r) => r.key}
-                    estimatedItemSize={76}
-                    initialScrollAtEnd
-                    maintainVisibleContentPosition={{ autoscrollToBottomThreshold: SCROLL_BOTTOM_THRESHOLD, animated: true }}
-                    onViewableItemsChange={({ viewableItems }) => {
-                      const rows = displayRows();
-                      const last = rows[rows.length - 1];
-                      if (last && viewableItems.some((t) => t.isViewable && t.key === last.key)) reachedBottom();
-                      else if (viewableItems.length > 0) isAtBottom.set(false);
-                    }}
-                    onScroll={(e) => {
-                      const gap = e.contentSize.height - (e.offset.y + e.size.height);
-                      if (gap <= SCROLL_BOTTOM_THRESHOLD) reachedBottom();
-                      else if (isAtBottom()) isAtBottom.set(false);
-                    }}
-                    onScrollDragStart={closeAllPopovers}
-                    onLoadMoreAtStart={() => { void older(); }}
-                    class="min-h-0 flex-1"
-                  >
-                    {(displayRow) => (
-                      <>
-                      <If when={displayRow().kind === "date_separator"}>
-                        <View class="items-center py-2">
-                          <View
-                            testID={`chat-date-sep-${displayRow().dateKey ?? ""}`}
-                            class="rounded-full bg-inset/80 px-3 py-1"
-                          >
-                            <Text class="text-[11px] font-medium text-ink-secondary">{displayRow().dateLabel ?? ""}</Text>
-                          </View>
-                        </View>
-                      </If>
-                      <If when={displayRow().kind === "message"}>
-                      <MessageBubble
-                        isClusterContinuation={() => displayRow().isClusterContinuation}
-                        row={() => displayRow().message}
-                        collageImages={() => displayRow().collageImages}
-                        displayTimestamp={() => displayRow().occurredAt}
-                        fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
-                        isGroup={isActiveGroup}
-                        isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
-                        isHighlighted={() =>
-                          displayRow().messages.some(
-                            (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
-                          )
-                        }
-                        resolvedMedia={resolvedMedia}
-                        mediaFailedIds={mediaFailedIds}
-                        ensureAttachmentMedia={ensureAttachmentMedia}
-                        onRetryAttachmentMedia={retryAttachmentMedia}
-                        onOpenGallery={openGallery}
-                        onOpenAttachmentFile={(att) => {
-                          closeAllPopovers();
-                          void openAttachmentFileById(att.id, att.localPath);
-                        }}
-                        onSaveAttachment={(att) => {
-                          closeAllPopovers();
-                          void saveAttachmentById(att.id, att.localPath);
-                        }}
-                        onReply={(m) => {
-                          closeAllPopovers();
-                          replyingTo.set(m);
-                        }}
-                        reactionPickerOpen={() => activeReactionMessageId() === displayRow().message.id}
-                        onReactionPickerOpenChange={setReactionPickerOpen}
-                        onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
-                        onTogglePin={(m) => {
-                          closeAllPopovers();
-                          void togglePin(m);
-                        }}
-                        onForward={(m) => {
-                          closeAllPopovers();
-                          forwardTargetMsg.set(m);
-                        }}
-                        onRecall={(m) => {
-                          closeAllPopovers();
-                          recallTargetMsg.set(m);
-                        }}
-                        onCopy={(m) => {
-                          closeAllPopovers();
-                          void copyMessage(m);
-                        }}
-                        onOpenMemberProfile={(target) => {
-                          closeAllPopovers();
-                          openMemberProfile(target);
-                        }}
-                        onJumpToMessage={(targetId) => {
-                          closeAllPopovers();
-                          void jumpToMessage(targetId);
-                        }}
-                      />
-                      </If>
-                      </>
-                    )}
-                  </List>
-                </View>
-                <If when={!isAtBottom() || unreadBelowCount() > 0}>
-                  <View class="absolute bottom-3 right-4">
-                    <Base
-                      testID="chat-scroll-bottom-btn"
-                      accessibilityLabel="Cuộn xuống tin mới nhất"
-                      tooltip={<Tooltip text="Cuộn xuống tin mới nhất" placement="left" />}
-                      onPress={() => {
-                        scrollToBottom(true);
-                        const cur = current();
-                        if (cur) markRead(cur, true);
-                      }}
-                      class={unreadBelowCount() > 0
-                        ? "cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-unread-pill bg-unread-pill px-3 py-2 shadow-md transition-opacity duration-150 ease-out hover:opacity-90 active:opacity-80"
-                        : `cursor-pointer h-9 w-9 flex-row items-center justify-center gap-1.5 rounded-full border-[0.5px] border-edge bg-panel shadow-md ${PRESS}`}
-                    >
-                      <If when={unreadBelowCount() > 0}>
-                        <Text testID="chat-scroll-bottom-badge" class="text-xs font-semibold tabular-nums text-unread-pill-ink">{formatUnreadBelow(unreadBelowCount())}</Text>
-                        <Icon name="arrow-down" size={16} class="tint-unread-pill-ink" />
-                      </If>
-                      <If when={unreadBelowCount() === 0}>
-                        <Icon name="arrow-down" size={16} class="tint-ink" />
-                      </If>
-                    </Base>
+              {/* RS #412: static B2B doodle wallpaper under the whole chat area (empty state, list, scroll button, composer). */}
+              <View testID="chat-area" class="relative min-h-0 flex-1">
+                <ChatWallpaper />
+                <If when={!timelineReady() && !timelineFailed()}><LoadingState rows={5} /></If>
+                <If when={timelineFailed()}>
+                  <ErrorState message="Chưa tải được tin nhắn của hội thoại này." onRetry={() => { void loadTimeline(c()); }} />
+                </If>
+                <If when={timelineReady() && messages().length === 0}>
+                  <View testID="chat-empty-card" class="flex-1 items-center justify-center p-8">
+                    <View class="rounded-2xl border border-edge bg-menu/90">
+                      <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
+                    </View>
                   </View>
                 </If>
-                </View>
-              </If>
 
-              {/* Facebook 24h Policy Banner */}
-              <Facebook24hPolicyBanner
-                visible={isFacebookThread}
-                lastInboundAt={facebookLastInbound}
-                nowMs={fbNow}
-                selectedTag={fbSelectedTag}
-                onSelectTag={(tag) => {
-                  fbSelectedTag.set(tag);
-                  dismiss();
-                }}
-              />
+                {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
+                <If when={timelineReady() && displayRows().length > 0}>
+                  <View class="relative min-h-0 flex-1">
+                  <View selectable testID="chat-timeline-selectable" class="min-h-0 flex-1">
+                    <List
+                      ref={(el) => { chatListRef = el; }}
+                      testID="chat-list"
+                      each={displayRows()}
+                      keyExtractor={(r) => r.key}
+                      estimatedItemSize={76}
+                      initialScrollAtEnd
+                      maintainVisibleContentPosition={{ autoscrollToBottomThreshold: SCROLL_BOTTOM_THRESHOLD, animated: true }}
+                      onViewableItemsChange={({ viewableItems }) => {
+                        const rows = displayRows();
+                        const last = rows[rows.length - 1];
+                        if (last && viewableItems.some((t) => t.isViewable && t.key === last.key)) reachedBottom();
+                        else if (viewableItems.length > 0) isAtBottom.set(false);
+                      }}
+                      onScroll={(e) => {
+                        const gap = e.contentSize.height - (e.offset.y + e.size.height);
+                        if (gap <= SCROLL_BOTTOM_THRESHOLD) reachedBottom();
+                        else if (isAtBottom()) isAtBottom.set(false);
+                      }}
+                      onScrollDragStart={closeAllPopovers}
+                      onLoadMoreAtStart={() => { void older(); }}
+                      class="min-h-0 flex-1"
+                    >
+                      {(displayRow) => (
+                        <>
+                        <If when={displayRow().kind === "date_separator"}>
+                          <View class="items-center py-2">
+                            <View
+                              testID={`chat-date-sep-${displayRow().dateKey ?? ""}`}
+                              class="rounded-full border border-edge bg-menu/90 px-3 py-1"
+                            >
+                              <Text class="text-[11px] font-medium text-ink-secondary">{displayRow().dateLabel ?? ""}</Text>
+                            </View>
+                          </View>
+                        </If>
+                        <If when={displayRow().kind === "message"}>
+                        <MessageBubble
+                          isClusterContinuation={() => displayRow().isClusterContinuation}
+                          row={() => displayRow().message}
+                          collageImages={() => displayRow().collageImages}
+                          displayTimestamp={() => displayRow().occurredAt}
+                          fallbackChannel={() => activeTarget()?.channel ?? c().channels?.[0]?.channel ?? ""}
+                          isGroup={isActiveGroup}
+                          isPinned={() => displayRow().messages.some((m) => pinnedIdSet().has(m.id))}
+                          isHighlighted={() =>
+                            displayRow().messages.some(
+                              (m) => highlightedMessageId() === m.id || activeMatchId() === m.id,
+                            )
+                          }
+                          resolvedMedia={resolvedMedia}
+                          mediaFailedIds={mediaFailedIds}
+                          ensureAttachmentMedia={ensureAttachmentMedia}
+                          onRetryAttachmentMedia={retryAttachmentMedia}
+                          onOpenGallery={openGallery}
+                          onOpenAttachmentFile={(att) => {
+                            closeAllPopovers();
+                            void openAttachmentFileById(att.id, att.localPath);
+                          }}
+                          onSaveAttachment={(att) => {
+                            closeAllPopovers();
+                            void saveAttachmentById(att.id, att.localPath);
+                          }}
+                          onReply={(m) => {
+                            closeAllPopovers();
+                            replyingTo.set(m);
+                          }}
+                          reactionPickerOpen={() => activeReactionMessageId() === displayRow().message.id}
+                          onReactionPickerOpenChange={setReactionPickerOpen}
+                          onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
+                          onTogglePin={(m) => {
+                            closeAllPopovers();
+                            void togglePin(m);
+                          }}
+                          onForward={(m) => {
+                            closeAllPopovers();
+                            forwardTargetMsg.set(m);
+                          }}
+                          onRecall={(m) => {
+                            closeAllPopovers();
+                            recallTargetMsg.set(m);
+                          }}
+                          onCopy={(m) => {
+                            closeAllPopovers();
+                            void copyMessage(m);
+                          }}
+                          onOpenMemberProfile={(target) => {
+                            closeAllPopovers();
+                            openMemberProfile(target);
+                          }}
+                          onJumpToMessage={(targetId) => {
+                            closeAllPopovers();
+                            void jumpToMessage(targetId);
+                          }}
+                        />
+                        </If>
+                        </>
+                      )}
+                    </List>
+                  </View>
+                  <If when={!isAtBottom() || unreadBelowCount() > 0}>
+                    <View class="absolute bottom-3 right-4">
+                      <Base
+                        testID="chat-scroll-bottom-btn"
+                        accessibilityLabel="Cuộn xuống tin mới nhất"
+                        tooltip={<Tooltip text="Cuộn xuống tin mới nhất" placement="left" />}
+                        onPress={() => {
+                          scrollToBottom(true);
+                          const cur = current();
+                          if (cur) markRead(cur, true);
+                        }}
+                        class={unreadBelowCount() > 0
+                          ? "cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-unread-pill bg-unread-pill px-3 py-2 shadow-md transition-opacity duration-150 ease-out hover:opacity-90 active:opacity-80"
+                          : `cursor-pointer h-9 w-9 flex-row items-center justify-center gap-1.5 rounded-full border-[0.5px] border-edge bg-panel shadow-md ${PRESS}`}
+                      >
+                        <If when={unreadBelowCount() > 0}>
+                          <Text testID="chat-scroll-bottom-badge" class="text-xs font-semibold tabular-nums text-unread-pill-ink">{formatUnreadBelow(unreadBelowCount())}</Text>
+                          <Icon name="arrow-down" size={16} class="tint-unread-pill-ink" />
+                        </If>
+                        <If when={unreadBelowCount() === 0}>
+                          <Icon name="arrow-down" size={16} class="tint-ink" />
+                        </If>
+                      </Base>
+                    </View>
+                  </If>
+                  </View>
+                </If>
 
-              {/* OpenMausBot 22px Floating Composer with native anchored Popovers (Emoji/Sticker & Quick Templates) */}
-              <ComposerBox
-                draft={draft}
-                sending={sending}
-                pickingFiles={pickingFiles}
-                replyingTo={replyingToFormatted}
-                attachments={attachments}
-                replyTargets={() => c().replyTargets}
-                selectedTargetId={() => activeTarget()?.conversationId ?? null}
-                emojiOpen={emojiPickerOpen}
-                templatesOpen={quickPickerOpen}
-                onDraftChange={handleDraftChange}
-                mentionMembers={() => (isActiveGroup() ? mentionMembers() : [])}
-                onPickMention={pickMention}
-                mentionAll={isZaloGroup}
-                onSend={() => { void send(); }}
-                onCancelReply={() => replyingTo.set(null)}
-                onPickAttachments={() => {
-                  closeAllPopovers();
-                  void pickAttachments();
-                }}
-                onPasteImage={() => {
-                  closeAllPopovers();
-                  void pasteClipboardImage();
-                }}
-                onRemoveAttachment={(item) => { void removeAttachment(item); }}
-                onToggleEmoji={() => setEmojiPickerOpen(!emojiPickerOpen())}
-                onToggleTemplates={() => setQuickPickerOpen(!quickPickerOpen(), { resetQuery: !quickPickerOpen() })}
-                emojiControl={
-                  <EmojiStickerPopover
-                    open={emojiPickerOpen}
-                    onOpenChange={setEmojiPickerOpen}
-                    conversationId={() => activeTarget()?.conversationId ?? null}
-                    channel={() => activeTarget()?.channel ?? ""}
-                    sending={sending}
-                    onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
-                    onSendSticker={(sticker) => { void sendSticker(sticker); }}
-                    onClose={() => setEmojiPickerOpen(false)}
-                    trigger={
-                      <IconButton
-                        testID="composer-emoji-btn"
-                        icon="smile"
-                        label="Biểu tượng & Sticker Zalo"
-                        tooltip="Biểu tượng & Sticker Zalo"
-                        class={`h-7 w-7 rounded-full ${emojiPickerOpen() ? "bg-ink/10" : ""}`}
-                        iconClass={emojiPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
-                        onPress={() => {}}
-                      />
-                    }
-                  />
-                }
-                templatesControl={
-                  <QuickTemplatesPicker
-                    open={quickPickerOpen}
-                    onOpenChange={(next) => setQuickPickerOpen(next, { resetQuery: next })}
-                    templates={quickTemplates}
-                    query={quickPickerQuery}
-                    onQuery={(q) => quickPickerQuery.set(q)}
-                    onSelect={selectQuickTemplate}
-                    onOpenManager={() => {
-                      closeQuickPicker();
-                      quickManagerOpen.set(true);
-                      void loadQuickTemplates();
-                    }}
-                    onClose={closeQuickPicker}
-                    trigger={
-                      <IconButton
-                        testID="composer-templates-btn"
-                        icon="zap"
-                        label="Mẫu trả lời nhanh"
-                        tooltip="Mẫu trả lời nhanh"
-                        class={`h-7 w-7 rounded-full ${quickPickerOpen() ? "bg-ink/10" : ""}`}
-                        iconClass={quickPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
-                        onPress={() => {}}
-                      />
-                    }
-                  />
-                }
-                onSelectTarget={(convId) => {
-                  closeAllPopovers();
-                  selectedTargetId.set(convId);
-                  fbSelectedTag.set(null);
-                }}
-              />
+                {/* Facebook 24h Policy Banner */}
+                <Facebook24hPolicyBanner
+                  visible={isFacebookThread}
+                  lastInboundAt={facebookLastInbound}
+                  nowMs={fbNow}
+                  selectedTag={fbSelectedTag}
+                  onSelectTag={(tag) => {
+                    fbSelectedTag.set(tag);
+                    dismiss();
+                  }}
+                />
+
+                {/* OpenMausBot 22px Floating Composer with native anchored Popovers (Emoji/Sticker & Quick Templates) */}
+                <ComposerBox
+                  draft={draft}
+                  sending={sending}
+                  pickingFiles={pickingFiles}
+                  replyingTo={replyingToFormatted}
+                  attachments={attachments}
+                  replyTargets={() => c().replyTargets}
+                  selectedTargetId={() => activeTarget()?.conversationId ?? null}
+                  emojiOpen={emojiPickerOpen}
+                  templatesOpen={quickPickerOpen}
+                  onDraftChange={handleDraftChange}
+                  mentionMembers={() => (isActiveGroup() ? mentionMembers() : [])}
+                  onPickMention={pickMention}
+                  mentionAll={isZaloGroup}
+                  onSend={() => { void send(); }}
+                  onCancelReply={() => replyingTo.set(null)}
+                  onPickAttachments={() => {
+                    closeAllPopovers();
+                    void pickAttachments();
+                  }}
+                  onPasteImage={() => {
+                    closeAllPopovers();
+                    void pasteClipboardImage();
+                  }}
+                  onRemoveAttachment={(item) => { void removeAttachment(item); }}
+                  onToggleEmoji={() => setEmojiPickerOpen(!emojiPickerOpen())}
+                  onToggleTemplates={() => setQuickPickerOpen(!quickPickerOpen(), { resetQuery: !quickPickerOpen() })}
+                  emojiControl={
+                    <EmojiStickerPopover
+                      open={emojiPickerOpen}
+                      onOpenChange={setEmojiPickerOpen}
+                      conversationId={() => activeTarget()?.conversationId ?? null}
+                      channel={() => activeTarget()?.channel ?? ""}
+                      sending={sending}
+                      onInsertEmoji={(emoji) => draft.set(`${draft()}${emoji}`)}
+                      onSendSticker={(sticker) => { void sendSticker(sticker); }}
+                      onClose={() => setEmojiPickerOpen(false)}
+                      trigger={
+                        <IconButton
+                          testID="composer-emoji-btn"
+                          icon="smile"
+                          label="Biểu tượng & Sticker Zalo"
+                          tooltip="Biểu tượng & Sticker Zalo"
+                          class={`h-7 w-7 rounded-full ${emojiPickerOpen() ? "bg-ink/10" : ""}`}
+                          iconClass={emojiPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
+                          onPress={() => {}}
+                        />
+                      }
+                    />
+                  }
+                  templatesControl={
+                    <QuickTemplatesPicker
+                      open={quickPickerOpen}
+                      onOpenChange={(next) => setQuickPickerOpen(next, { resetQuery: next })}
+                      templates={quickTemplates}
+                      query={quickPickerQuery}
+                      onQuery={(q) => quickPickerQuery.set(q)}
+                      onSelect={selectQuickTemplate}
+                      onOpenManager={() => {
+                        closeQuickPicker();
+                        quickManagerOpen.set(true);
+                        void loadQuickTemplates();
+                      }}
+                      onClose={closeQuickPicker}
+                      trigger={
+                        <IconButton
+                          testID="composer-templates-btn"
+                          icon="zap"
+                          label="Mẫu trả lời nhanh"
+                          tooltip="Mẫu trả lời nhanh"
+                          class={`h-7 w-7 rounded-full ${quickPickerOpen() ? "bg-ink/10" : ""}`}
+                          iconClass={quickPickerOpen() ? "tint-ink" : "tint-ink-secondary"}
+                          onPress={() => {}}
+                        />
+                      }
+                    />
+                  }
+                  onSelectTarget={(convId) => {
+                    closeAllPopovers();
+                    selectedTargetId.set(convId);
+                    fbSelectedTag.set(null);
+                  }}
+                />
+              </View>
             </View>
           )}
         </If>

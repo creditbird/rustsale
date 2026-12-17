@@ -336,7 +336,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   await app.press("id:gallery-save-btn");
   await app.waitUntil(() => sys.writes.some((w) => w.path.endsWith("/exports/san-pham-501.png")), { timeout: 4000 });
 
-  await app.press("id:image-gallery-modal-close");
+  await app.press("id:gallery-close-btn");
   await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
 
   // Multi-channel target switcher in composer

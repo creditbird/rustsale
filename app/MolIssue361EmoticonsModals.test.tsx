@@ -5,7 +5,7 @@
  *   2. `app/stores/mentions.ts` (`mentionSegments` preserving `identityId`, `externalId`, `displayName`,
  *      `isAll` across camelCase & snake_case wire shapes for 4 channels)
  *   3. `app/components/conversation/ImageGalleryModal.tsx` (headless NSH UI via `openTestApp`: zoom toolbar
- *      50%..400%, click image toggle 100% <-> 200%, keyboard shortcuts ArrowLeft/ArrowRight/+/-/0,
+ *      50%..500%, click image toggle 100% <-> 200%, keyboard shortcuts ArrowLeft/ArrowRight/+/-/0,
  *      slide zoom reset, thumbnails, save/open; plus `galleryPreloadTargets` current + neighbor preload)
  *   4. `app/components/conversation/GroupMembersModal.tsx` (headless NSH UI via `openTestApp`:
  *      `group-select-all-checkbox`, `group-selected-counter`, `group-clear-selection-btn` over `filtered()`,
@@ -249,7 +249,7 @@ test("ImageGalleryModal galleryPreloadTargets selects current + neighbors (idx-1
   expect(galleryPreloadTargets([], 0)).toEqual([]);
 });
 
-test("ImageGalleryModal (headless NSH): zoom toolbar 50%..400%, click toggle 100%<->200%, keyboard + slide reset", async () => {
+test("ImageGalleryModal (headless NSH): zoom toolbar 50%..500%, click toggle 100%<->200%, keyboard + slide reset", async () => {
   const sys = fakeSystem();
   const img1Path = `${sys.dataDir}/attachments-spool/mol361-1.png`;
   const img2Path = `${sys.dataDir}/attachments-spool/mol361-2.png`;
@@ -394,7 +394,7 @@ test("ImageGalleryModal (headless NSH): zoom toolbar 50%..400%, click toggle 100
   await app.press("id:gallery-thumb-2");
   await app.waitUntil(() => has(app, "3 / 3"), { timeout: 3000 });
 
-  await app.press("id:image-gallery-modal-close");
+  await app.press("id:gallery-close-btn");
   await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
 });
 

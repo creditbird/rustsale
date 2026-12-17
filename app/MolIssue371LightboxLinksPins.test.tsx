@@ -220,19 +220,19 @@ async function openIssue371App(rig: Issue371Rig, colorScheme: "light" | "dark" =
 // =============================================================================
 
 test("RS-V4 #371 (Item 1 unit): clampPanOffset, computeThumbScrollOffset (23 photos), and magnifying glass contract", () => {
-  expect(BASE_WIDTH).toBe(960);
-  expect(BASE_HEIGHT).toBe(680);
+  expect(BASE_WIDTH).toBe(1280);
+  expect(BASE_HEIGHT).toBe(800);
   expect(GALLERY_DRAG_THRESHOLD_PX).toBe(4);
 
   // Pan is always reset to (0, 0) at zoom <= 1
-  expect(clampPanOffset(200, -150, 1, 960, 680)).toEqual({ x: 0, y: 0 });
-  expect(clampPanOffset(200, -150, 0.5, 960, 680)).toEqual({ x: 0, y: 0 });
+  expect(clampPanOffset(200, -150, 1, 1280, 800)).toEqual({ x: 0, y: 0 });
+  expect(clampPanOffset(200, -150, 0.5, 1280, 800)).toEqual({ x: 0, y: 0 });
 
-  // At zoom = 2.0 on 960x680 stage, maxPanX = 480, maxPanY = 340
-  expect(clampPanOffset(120, -80, 2, 960, 680)).toEqual({ x: 120, y: -80 });
-  expect(clampPanOffset(9999, -9999, 2, 960, 680)).toEqual({ x: 480, y: -340 });
-  expect(clampPanOffset(-9999, 9999, 2, 960, 680)).toEqual({ x: -480, y: 340 });
-  expect(clampPanOffset(Number.NaN, Number.POSITIVE_INFINITY, 2, 960, 680)).toEqual({ x: 0, y: 0 });
+  // At zoom = 2.0 on a 1280x800 stage with a 1280x800 base, maxPanX = 640, maxPanY = 400
+  expect(clampPanOffset(120, -80, 2, 1280, 800)).toEqual({ x: 120, y: -80 });
+  expect(clampPanOffset(9999, -9999, 2, 1280, 800)).toEqual({ x: 640, y: -400 });
+  expect(clampPanOffset(-9999, 9999, 2, 1280, 800)).toEqual({ x: -640, y: 400 });
+  expect(clampPanOffset(Number.NaN, Number.POSITIVE_INFINITY, 2, 1280, 800)).toEqual({ x: 0, y: 0 });
 
   // 23-photo overflowing strip (thumbWidth=52, gap=8 -> contentWidth = 23*52 + 22*8 = 1372; viewport=600 -> maxScroll=772)
   expect(computeThumbScrollOffset(0, 23, 600)).toBe(0);
@@ -252,7 +252,8 @@ test("RS-V4 #371 (Item 1 unit): clampPanOffset, computeThumbScrollOffset (23 pho
   expect(gallerySrc).toContain("maximize-2");
   expect(gallerySrc).toContain("cursor-grab");
   expect(gallerySrc).toContain("cursor-grabbing");
-  expect(gallerySrc).toContain("w-[1220px]");
+  expect(gallerySrc).toContain("fullScreen");
+  expect(gallerySrc).not.toContain("w-[1220px]");
 
   const badgeSrc = ChannelBadge.toString();
   expect(badgeSrc).toContain("select-none");
@@ -572,10 +573,10 @@ test("RS-V4 #371 (Item 1 E2E): spacious lightbox, 2D drag-pan >=4px without zoom
   await app.waitFor("id:image-gallery-modal", { timeout: 4000 });
   await app.waitFor("id:gallery-active-image", { timeout: 4000 });
 
-  // 1. Spacious modal dimensions (~95% of 1280 = ~1216px wide, >= 1000px)
+  // 1. Fullscreen lightbox: the dialog covers the whole 1280x800 window (no 960x680 / 1220px cap)
   const modalBox = app.layout("id:image-gallery-modal");
   expect(modalBox).not.toBeNull();
-  expect(modalBox!.width).toBeGreaterThanOrEqual(1000);
+  expect(modalBox!.width).toBeGreaterThanOrEqual(1200);
   expect(has(app, "1 / 23")).toBe(true);
   expect(has(app, "100% · Vừa khung")).toBe(true);
 
@@ -616,7 +617,7 @@ test("RS-V4 #371 (Item 1 E2E): spacious lightbox, 2D drag-pan >=4px without zoom
   await app.waitUntil(() => has(app, "1 / 23"), { timeout: 3000 });
   await app.waitUntil(() => Number(app.accessibility("id:gallery-thumb-scroll")?.value ?? "-1") === 0, { timeout: 3000 });
 
-  await app.press("id:image-gallery-modal-close");
+  await app.press("id:gallery-close-btn");
   await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
 });
 

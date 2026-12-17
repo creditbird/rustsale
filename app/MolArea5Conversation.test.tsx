@@ -1729,7 +1729,7 @@ test("Area 5 · Attachments, mediaSpool/mediaBridge, File Save/Open & ImageGalle
     () => rig.sys.runs.some((r) => r.program === "xdg-open" && r.args[0] === img2Path),
     { timeout: 4000 },
   );
-  await app.press("id:image-gallery-modal-close");
+  await app.press("id:gallery-close-btn");
   await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
 
   // Composer attachment picker (>10 files guard via `composer-attach-btn`)

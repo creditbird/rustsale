@@ -56,7 +56,18 @@
       "avatar-6-bg": "#e6dcfa",
       "avatar-6-fg": "#5b2fb3",
       "unread-pill": "#126fd4",
-      "unread-pill-ink": "#ffffff"
+      "unread-pill-ink": "#ffffff",
+      "lightbox-backdrop": "#090c12eb",
+      "lightbox-glass": "#141a24d9",
+      "lightbox-glass-hover": "#222b3be6",
+      "lightbox-edge": "#ffffff24",
+      "lightbox-ink": "#f8fafc",
+      "lightbox-ink-muted": "#94a3b8",
+      "chat-wall-start": "#f2f6fb",
+      "chat-wall-mid": "#eef4f8",
+      "chat-wall-end": "#f2f6f2",
+      "chat-doodle-ink": "#12407616",
+      "chat-doodle-accent": "#0d6b4b14"
     },
     "dark": {
       "app": "#121212",
@@ -108,7 +119,18 @@
       "avatar-6-bg": "#382a5a",
       "avatar-6-fg": "#cdbcfa",
       "unread-pill": "#0f6bc4",
-      "unread-pill-ink": "#ffffff"
+      "unread-pill-ink": "#ffffff",
+      "lightbox-backdrop": "#090c12eb",
+      "lightbox-glass": "#141a24d9",
+      "lightbox-glass-hover": "#222b3be6",
+      "lightbox-edge": "#ffffff24",
+      "lightbox-ink": "#f8fafc",
+      "lightbox-ink-muted": "#94a3b8",
+      "chat-wall-start": "#0e1218",
+      "chat-wall-mid": "#111722",
+      "chat-wall-end": "#0e1518",
+      "chat-doodle-ink": "#9ec5ff13",
+      "chat-doodle-accent": "#6ee7b711"
     }
   }
 }
