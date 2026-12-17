@@ -533,15 +533,10 @@ interface RenderMentionPart {
  * inline media/sticker/file rendering, recalled state, reactions and Lucide IconButton actions.
  */
 export function MessageBubble(props: MessageBubbleProps) {
-  const localReactOpen = signal(false);
   const r = props.row;
-  const reactOpen = () => (props.reactionPickerOpen ? props.reactionPickerOpen() : localReactOpen());
+  const reactOpen = () => props.reactionPickerOpen?.() ?? false;
   const setReactOpen = (next: boolean) => {
-    if (props.onReactionPickerOpenChange) {
-      props.onReactionPickerOpenChange(r().id, next);
-    } else {
-      localReactOpen.set(next);
-    }
+    props.onReactionPickerOpenChange?.(r().id, next);
   };
   const out = () => r().direction === "outbound";
   const recalled = () => isRecalledMessage(r());
@@ -668,7 +663,10 @@ export function MessageBubble(props: MessageBubbleProps) {
   };
 
   return (
-    <View class={`px-4 ${continuation() ? "pt-0.5 pb-1" : "pt-2.5 pb-1"}`}>
+    <View
+      testID={`msg-row-${r().id}`}
+      class={`group/msg px-4 ${continuation() ? "pt-0.5 pb-0.5" : "pt-2.5 pb-0.5"}`}
+    >
      <View class={`flex-row gap-2 ${out() ? "justify-end" : "justify-start"}`}>
       {/* Left column of incoming group messages: sender avatar once per cluster, else a 28px spacer so bubbles align */}
       <If when={showAvatarColumn()}>
@@ -700,6 +698,8 @@ export function MessageBubble(props: MessageBubbleProps) {
         </Base>
       </If>
 
+      {/* Bubble + hover/focus/popover action bar in one horizontal row (0 extra vertical height) */}
+      <View class={`relative w-full items-center gap-1.5 justify-start ${out() ? "flex-row-reverse" : "flex-row"}`}>
       <View
         testID={`msg-bubble-${r().id}`}
         class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
@@ -961,33 +961,16 @@ export function MessageBubble(props: MessageBubbleProps) {
         </View>
       </View>
 
-      {/* Reaction summary pills */}
-      <If when={!recalled() && reactions().length > 0}>
-        <View
-          testID={`msg-reactions-${r().id}`}
-          class={`select-none mt-1 flex-row flex-wrap items-center gap-1 ${out() ? "justify-end" : "justify-start"}`}
-        >
-          <Each of={reactions()} key={(g, idx) => `${g.reactionIcon}-${idx}`}>
-            {(g, idx) => (
-              <Base
-                testID={`msg-reaction-${r().id}-${idx()}`}
-                accessibilityLabel={`Cảm xúc ${normalizeReactionEmoji(g().reactionIcon)} (${g().count})`}
-                onPress={() => props.onToggleReaction(r(), reactionIconToCode(g().reactionIcon), !g().includesMe)}
-                class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${g().includesMe ? "border-accent bg-accent/15" : "border-edge bg-card hover:bg-ink/6"}`}
-              >
-                <Text class="select-none text-xs">{normalizeReactionEmoji(g().reactionIcon)}</Text>
-                <Text class={`select-none text-[11px] font-medium tabular-nums ${g().includesMe ? "text-accent-text" : "text-ink-secondary"}`}>
-                  {String(g().count)}
-                </Text>
-              </Base>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      {/* Compact Lucide IconButton actions row + anchored native reaction Popover */}
+      {/* Compact Lucide IconButton actions pill: hidden by default, revealed on hover/focus-within or active popover */}
       <If when={!recalled()}>
-        <View class={`select-none mt-0.5 flex-row items-center gap-0.5 ${out() ? "justify-end" : "justify-start"}`}>
+        <View
+          testID={`msg-actions-${r().id}`}
+          class={`select-none shrink-0 flex-row items-center gap-0.5 rounded-[8px] border border-edge bg-menu px-0.5 py-0.5 shadow-sm transition-opacity duration-150 ease-out absolute top-0.5 xl:static ${out() ? "left-0" : "right-0"} ${
+            reactOpen()
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-focus-within/msg:pointer-events-auto"
+          }`}
+        >
           <IconButton
             testID={`msg-reply-${r().id}`}
             icon="reply"
@@ -1082,6 +1065,31 @@ export function MessageBubble(props: MessageBubbleProps) {
             class="h-6 w-6 rounded-[6px]"
             onPress={() => props.onCopy(r())}
           />
+        </View>
+      </If>
+      </View>
+
+      {/* Reaction summary pills */}
+      <If when={!recalled() && reactions().length > 0}>
+        <View
+          testID={`msg-reactions-${r().id}`}
+          class={`select-none mt-1 flex-row flex-wrap items-center gap-1 ${out() ? "justify-end" : "justify-start"}`}
+        >
+          <Each of={reactions()} key={(g, idx) => `${g.reactionIcon}-${idx}`}>
+            {(g, idx) => (
+              <Base
+                testID={`msg-reaction-${r().id}-${idx()}`}
+                accessibilityLabel={`Cảm xúc ${normalizeReactionEmoji(g().reactionIcon)} (${g().count})`}
+                onPress={() => props.onToggleReaction(r(), reactionIconToCode(g().reactionIcon), !g().includesMe)}
+                class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${g().includesMe ? "border-accent bg-accent/15" : "border-edge bg-card hover:bg-ink/6"}`}
+              >
+                <Text class="select-none text-xs">{normalizeReactionEmoji(g().reactionIcon)}</Text>
+                <Text class={`select-none text-[11px] font-medium tabular-nums ${g().includesMe ? "text-accent-text" : "text-ink-secondary"}`}>
+                  {String(g().count)}
+                </Text>
+              </Base>
+            )}
+          </Each>
         </View>
       </If>
       </View>
