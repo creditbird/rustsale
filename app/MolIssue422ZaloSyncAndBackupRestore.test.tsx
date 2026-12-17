@@ -5,9 +5,11 @@ import { expect, test } from "nsh/test";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
 import { fakeSystem } from "./gapFakes";
-import { BACKUP_CHUNK_BYTES, formatBytes, hasBackupExtension, pickAndStageBackup, type BackupStageDeps } from "./stores/backupRestore";
+import { BACKUP_CHUNK_BYTES, BACKUP_SAY, formatBytes, hasBackupExtension, pickAndStageBackup, type BackupStageDeps } from "./stores/backupRestore";
 import { parentFolderOf } from "./stores/gapShims";
 import { ENGINE_BRIDGE_OPS, ZALO_WORKER_KEYS, engineHandlers } from "./stores/engineBridge";
+import { WorkerError } from "./worker/errors";
+import { failure } from "./stores/core";
 import type { InboxItem } from "./stores/conversationAdv";
 import type { TimelineMessage } from "./stores/format";
 
@@ -90,6 +92,79 @@ test("RS #422 bridge: Zalo.syncGroupHistory and the 7 backup keys map to their w
   expect(byOp("backup.stageChunk")[0]?.args).toEqual({ stageId: "s1", dataBase64: "AAAA" });
   expect(byOp("backup.stageFinish")[0]?.args).toEqual({ stageId: "s1" });
   expect(byOp("backup.stageDiscard")[0]?.args).toEqual({ stageId: "s1" });
+});
+
+// The numeric codes of `rul-core/util/backup_restore.rul`, as `[code, expected CoreError.code, expected action]`.
+const BACKUP_CODES: [number, string, string][] = [
+  [-100, "invalid_request", "fix"],
+  [-101, "not_found", "refresh"],
+  [-102, "invalid_request", "fix"],
+  [-103, "conflict", "refresh"],
+  [-104, "internal", "retry"],
+  [-105, "internal", "retry"],
+  [-106, "internal", "retry"],
+  [-107, "invalid_request", "fix"],
+  [-108, "invalid_request", "fix"],
+  [-109, "file_too_large", "fix"],
+  [-110, "invalid_request", "fix"],
+  [-111, "invalid_request", "fix"],
+  [-112, "internal", "retry"],
+  [-113, "not_found", "refresh"],
+];
+
+async function backupFailure(op: "Settings.inspectBackup" | "Settings.restoreBackup", thrown: WorkerError): Promise<unknown> {
+  const h = engineHandlers(async () => {
+    throw thrown;
+  });
+  try {
+    await h[op]?.(["/tmp/x.rsbak"]);
+  } catch (e) {
+    return e;
+  }
+  return undefined;
+}
+
+test("RS #422 errors: every backup.* code -100..-113 reaches the screen as its own CoreError.code and Vietnamese sentence (never 'chưa sẵn sàng' for a bad file)", async () => {
+  for (const op of ["Settings.inspectBackup", "Settings.restoreBackup"] as const) {
+    for (const [code, expected, action] of BACKUP_CODES) {
+      const err = await backupFailure(op, new WorkerError(code, `backup failed ${code}`, true));
+      expect((err as { code?: string }).code).toBe(expected);
+      expect((err as Error).message).toBe(`backup failed ${code}`);
+      const f = failure(err, BACKUP_SAY);
+      expect(f.code).toBe(expected);
+      expect(f.action).toBe(action);
+      expect(f.message).toBe(BACKUP_SAY[expected]);
+      expect(f.message).not.toBe(BACKUP_SAY.unavailable);
+      expect(f.message).toMatch(/[ăâđêôơưáàạảãéèẹẻẽíìịỉĩóòọỏõúùụủũýỳỵỷỹ]/u);
+    }
+  }
+  // The three codes that the shared table sent to "unavailable" are the bad-file ones now.
+  for (const code of [-102, -103, -108]) {
+    const err = await backupFailure("Settings.inspectBackup", new WorkerError(code, "x", true));
+    expect(failure(err, BACKUP_SAY).message).not.toBe(BACKUP_SAY.unavailable);
+  }
+});
+
+test("RS #422 errors: a dead/exited/timed-out worker and a transient lock stay 'unavailable' (retry); other ops keep the shared table", async () => {
+  for (const code of ["WORKER_DEAD", "WORKER_EXITED", "TIMEOUT", "SPAWN_FAILED"] as const) {
+    const err = await backupFailure("Settings.restoreBackup", new WorkerError(code, `worker ${code}`, false));
+    const f = failure(err, BACKUP_SAY);
+    expect(f.message).toBe(BACKUP_SAY.unavailable);
+  }
+  const lock = await backupFailure("Settings.restoreBackup", new WorkerError(-106, "database is locked", true));
+  expect((lock as { code?: string }).code).toBe("unavailable");
+  expect(failure(lock, BACKUP_SAY).action).toBe("retry");
+  // Unchanged elsewhere: -108 on a non-backup util op is still "unavailable" and -100 still "invalid_request".
+  const other = engineHandlers(async () => {
+    throw new WorkerError(-108, "busy", true);
+  });
+  let thrown: unknown;
+  try {
+    await other["Util.hardwareId"]?.([]);
+  } catch (e) {
+    thrown = e;
+  }
+  expect((thrown as { code?: string }).code).toBe("unavailable");
 });
 
 // ---------------------------------------------------------------------------

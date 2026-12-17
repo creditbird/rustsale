@@ -586,6 +586,42 @@ export function mapEngineError(e: unknown): unknown {
   return asCoreError(e);
 }
 
+/**
+ * RS #422: the numeric codes `backup.*` ops of `rustsale-util-worker` (`rul-core/util/backup_restore.rul`) answer with.
+ * They share the number line with the shared table above (-102/-103/-108/-109 mean other things there), so only the
+ * 7 `backup.*` handlers use this table, through `invokeBackup`.
+ */
+const BACKUP_ERROR_CODES: Readonly<Record<number, string>> = {
+  [-100]: "invalid_request", // invalid path or arguments
+  [-101]: "not_found", // input file not found or unreadable
+  [-102]: "invalid_request", // unrecognized file format (expected .rsbak or SQLite database)
+  [-103]: "conflict", // input and target database resolve to the same file
+  [-104]: "internal", // cannot snapshot the database
+  [-105]: "internal", // cannot create the pre-restore backup of the target database
+  [-106]: "internal", // database or SQL operation failed
+  [-107]: "invalid_request", // backup archive is invalid or corrupt
+  [-108]: "invalid_request", // backup archive contains an unsafe entry
+  [-109]: "file_too_large", // backup archive exceeds the size or compression limits
+  [-110]: "invalid_request", // backup integrity check failed (checksum mismatch)
+  [-111]: "invalid_request", // invalid staging request
+  [-112]: "internal", // file read or write failed
+  [-113]: "not_found", // target database not found
+};
+
+/**
+ * Maps a `WorkerError` of a `backup.*` op to a `CoreError`. A numeric `-100..-113` is the op's own code
+ * (`BACKUP_ERROR_CODES`); a transient SQLite lock and every transport failure (`WORKER_DEAD`, `WORKER_EXITED`, `TIMEOUT`,
+ * `SPAWN_FAILED`, ...) go to `mapEngineError`, so they stay `unavailable` and the person can retry. Other ops are not touched.
+ */
+export function mapBackupError(e: unknown): unknown {
+  if (e instanceof CoreError) return e;
+  if (e instanceof WorkerError && typeof e.code === "number" && !isTransientLock(e.message)) {
+    const code = BACKUP_ERROR_CODES[e.code];
+    if (code !== undefined) return new CoreError(code, e.message);
+  }
+  return mapEngineError(e);
+}
+
 function asRecord(v: unknown): Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
@@ -744,6 +780,13 @@ export function engineHandlers(
     invoke(resolveZalo(), op, args, opts);
   const invokeUtil = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveUtil(), op, args, opts);
+  const invokeBackup = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+    try {
+      return await resolveUtil()(op, args, opts);
+    } catch (e) {
+      throw mapBackupError(e);
+    }
+  };
   const invokeScraper = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveScraper(), op, args, opts);
   const invokeMedia = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
@@ -921,19 +964,19 @@ export function engineHandlers(
 
     // ---- RS #422: Backup & Restore (pure-Rul rustsale-util-worker `backup.*`) ----
     "Settings.createBackup": ([outputPath]) =>
-      invokeUtil("backup.create", typeof outputPath === "string" && outputPath !== "" ? { outputPath } : {}, {
+      invokeBackup("backup.create", typeof outputPath === "string" && outputPath !== "" ? { outputPath } : {}, {
         timeoutMs: 300_000,
       }),
     "Settings.inspectBackup": ([inputPath]) =>
-      invokeUtil("backup.inspect", { inputPath }, { timeoutMs: 120_000 }),
+      invokeBackup("backup.inspect", { inputPath }, { timeoutMs: 120_000 }),
     "Settings.restoreBackup": ([inputPath]) =>
-      invokeUtil("backup.restore", { inputPath }, { timeoutMs: 300_000 }),
+      invokeBackup("backup.restore", { inputPath }, { timeoutMs: 300_000 }),
     "Settings.stageBackupBegin": ([fileName, totalBytes]) =>
-      invokeUtil("backup.stageBegin", compact({ fileName, totalBytes: totalBytes == null ? undefined : totalBytes })),
+      invokeBackup("backup.stageBegin", compact({ fileName, totalBytes: totalBytes == null ? undefined : totalBytes })),
     "Settings.stageBackupChunk": ([stageId, dataBase64]) =>
-      invokeUtil("backup.stageChunk", { stageId, dataBase64 }),
-    "Settings.stageBackupFinish": ([stageId]) => invokeUtil("backup.stageFinish", { stageId }),
-    "Settings.stageBackupDiscard": ([opts]) => invokeUtil("backup.stageDiscard", asRecord(opts)),
+      invokeBackup("backup.stageChunk", { stageId, dataBase64 }),
+    "Settings.stageBackupFinish": ([stageId]) => invokeBackup("backup.stageFinish", { stageId }),
+    "Settings.stageBackupDiscard": ([opts]) => invokeBackup("backup.stageDiscard", asRecord(opts)),
   };
 }
 

@@ -156,4 +156,7 @@ export const BACKUP_SAY: Partial<Record<string, string>> = {
   not_found: "Không tìm thấy tệp sao lưu. Kiểm tra lại đường dẫn rồi thử lại.",
   invalid_request: "Tệp sao lưu không hợp lệ hoặc đã bị hỏng. Hãy chọn tệp .rsbak khác.",
   unavailable: "Dịch vụ sao lưu chưa sẵn sàng. Thử lại sau ít phút.",
+  conflict: "Tệp này đang trùng với chính cơ sở dữ liệu hiện tại nên không thể khôi phục. Hãy chọn tệp sao lưu khác.",
+  file_too_large: "Tệp sao lưu vượt quá giới hạn dung lượng cho phép. Hãy chọn tệp .rsbak nhỏ hơn.",
+  internal: "Thao tác sao lưu gặp lỗi khi đọc hoặc ghi dữ liệu. Thử lại; nếu vẫn lỗi, hãy báo bộ phận hỗ trợ.",
 };
