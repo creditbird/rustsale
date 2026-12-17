@@ -68,8 +68,17 @@ export interface PickFilesRequest {
   maxSize: number;
 }
 
+export interface MediaFsStat {
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+  size: number;
+  /** Set by `realMediaDeps()` when `fs/promises` is replaced by a JSON-serialized in-memory test stub (`gapFakes.ts`). */
+  inMemoryFake?: boolean;
+}
+
 /** The part of `fs/promises` this module uses (a superset of what `resolveContainedFile` needs). */
 export interface MediaFs extends GapFs {
+  lstat(path: string): Promise<MediaFsStat>;
   unlink(path: string): Promise<void>;
 }
 
@@ -109,8 +118,14 @@ export function realMediaDeps(): MediaDeps {
     fs: {
       async lstat(path) {
         const raw = (await fsPromises.lstat(path)) as unknown as Record<string, unknown>;
+        const isNativeStats = typeof raw.isFile === "function";
         const flag = (v: unknown): boolean => (typeof v === "function" ? Boolean((v as () => unknown).call(raw)) : v === true);
-        return { isFile: () => flag(raw.isFile), isSymbolicLink: () => flag(raw.isSymbolicLink), size: typeof raw.size === "number" ? raw.size : 0 };
+        return {
+          isFile: () => flag(raw.isFile),
+          isSymbolicLink: () => flag(raw.isSymbolicLink),
+          size: typeof raw.size === "number" ? raw.size : 0,
+          inMemoryFake: !isNativeStats,
+        };
       },
       async readFile(path) {
         const raw = (await fsPromises.readFile(path)) as unknown;
@@ -609,7 +624,7 @@ async function readImageUnder(
   knownMimeType?: string | null,
 ): Promise<ImageDataUrl> {
   const path = await resolveContainedFile(localPath, root, deps.fs);
-  let stat: { isFile(): boolean; isSymbolicLink(): boolean; size: number };
+  let stat: MediaFsStat;
   try {
     stat = await deps.fs.lstat(path);
   } catch (e) {
@@ -620,7 +635,7 @@ async function readImageUnder(
   }
   if (stat.size > limit) throw new GapError("invalid_request", "Ảnh quá lớn để hiển thị.");
 
-  if (allowBlob && deps.preferFileUrl === true) {
+  if (allowBlob && deps.preferFileUrl === true && stat.inMemoryFake !== true) {
     if (stat.size <= 0) throw new GapError("invalid_request", "Tệp trống.");
     const mime = inferSpoolImageMime(path, knownMimeType);
     if (mime === null) throw new GapError("invalid_request", "Tệp không phải ảnh được hỗ trợ.");
