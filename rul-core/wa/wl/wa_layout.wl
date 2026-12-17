@@ -170,3 +170,29 @@ const CP_BURST   = 0x007000C0;   // burst_limit_per_batch (1..100)
 const CP_PAUSE   = 0x007000C8;   // burst_pause_secs
 const CP_CNT     = 0x007000D0;   // recipients enqueued in the current burst
 const CP_CID     = 0x007000D8;   // id of the active campaign
+
+// ---- RS #403: WhatsApp profile-picture (w:profile:picture) fetcher; 0x007E0000..0x007E3FFF (inside WB_END, after OB_BODY) ----
+const AV_CTL     = 0x007E0000;   // 4 KiB state words
+const AV_ST      = 0x007E0000;   // 0 idle, 1 waiting for the IQ answer
+const AV_DL      = 0x007E0008;   // deadline of the IQ in flight (monotonic ms)
+const AV_NEXT    = 0x007E0010;   // earliest time of the next action (monotonic ms)
+const AV_CYC_T   = 0x007E0018;   // start of the current rate window (monotonic ms)
+const AV_CNT     = 0x007E0020;   // IQs sent in the current window
+const AV_IQN     = 0x007E0028;   // iq counter
+const AV_IQL     = 0x007E0030;   // length of AV_IQID
+const AV_JL      = 0x007E0038;   // length of AV_JID
+const AV_CURL    = 0x007E0040;   // length of AV_CUR (pass cursor)
+const AV_WARM    = 0x007E0048;   // 1 once the post-connect warm-up delay was armed
+const AV_CFG_OK  = 0x007E0050;   // 1 once the env config was read
+const AV_C_OFF   = 0x007E0058;   // 1 = fetcher disabled (RUSTSALE_WA_AVATAR_FETCH=0)
+const AV_C_WARM  = 0x007E0060;   // ms to wait after (re)connect before the first query
+const AV_C_GAP   = 0x007E0068;   // ms between two queries
+const AV_C_CYC   = 0x007E0070;   // rate window (ms)
+const AV_C_MAX   = 0x007E0078;   // max queries per window
+const AV_C_PASS  = 0x007E0080;   // ms between two full passes over the candidate list
+const AV_IQID    = 0x007E0100;   // 32 B iq id
+const AV_JID     = 0x007E0200;   // 128 B target jid of the IQ in flight
+const AV_CUR     = 0x007E0300;   // 128 B pass cursor (last jid examined)
+const AV_ENVB    = 0x007E0400;   // 32 B env scratch
+const AV_RING    = 0x007E0800;   // 64 x 16 B cooldown ring: +0 fnv32 of the jid, +8 expiry (monotonic ms)
+const AV_RING_N  = 64;

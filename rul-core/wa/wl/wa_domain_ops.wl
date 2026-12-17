@@ -96,6 +96,9 @@ import wa_db_bridge::db_ob_attempts(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_start(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_step(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_av_pick(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_av_store(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_av_mark(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_session_del(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_get(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_store::store_prekey_del(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -230,6 +233,7 @@ include "wa_tape.wl";
 include "wa_sup.wl";
 include "wa_msg.wl";
 include "wa_outbox.wl";
+include "wa_avatar.wl";
 
 // ---- login state (L_LG) ----
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
