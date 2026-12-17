@@ -17,6 +17,11 @@ export const zaloWorkerRestarts = signal(0);
 /** The last problem worth telling the user (missing binary, dead process). `null` while healthy. */
 export const zaloWorkerProblem = signal<string | null>(null);
 
+/** RS #424: the last non-sensitive diagnostic (error codes / phase / exit code / signal only). Never message text or secrets. */
+/** `true` while `dead` is final (fatal exit code, missing binary, explicit stop): no automatic recovery is coming. */
+export const zaloWorkerPermanent = signal(false);
+export const zaloWorkerDiagnostic = signal<string | null>(null);
+
 let client: ZaloWorkerClient | null = null;
 let customFactory: ((opts: ZaloWorkerClientOptions) => ZaloWorkerClient) | null = null;
 
@@ -27,6 +32,8 @@ export function useZaloWorkerFactory(f: ((opts: ZaloWorkerClientOptions) => Zalo
   zaloWorkerState.set("stopped");
   zaloWorkerRestarts.set(0);
   zaloWorkerProblem.set(null);
+  zaloWorkerDiagnostic.set(null);
+  zaloWorkerPermanent.set(false);
 }
 
 /** True while a test has installed a custom `ZaloWorkerClient` factory via `useZaloWorkerFactory`. */
@@ -37,8 +44,10 @@ export function hasZaloWorkerFactoryOverride(): boolean {
 function sync(c: ZaloWorkerClient, e: ZaloWorkerEvent | null): void {
   zaloWorkerState.set(c.state);
   zaloWorkerRestarts.set(c.restarts);
+  zaloWorkerPermanent.set(c.deadIsPermanent);
   if (e?.type === "dead") zaloWorkerProblem.set(e.reason);
   else if (e?.type === "ready") zaloWorkerProblem.set(null);
+  else if (e?.type === "diag") zaloWorkerDiagnostic.set(`${e.source}: ${e.detail}`);
 }
 
 /** Returns (or lazily builds) the app's single `ZaloWorkerClient`. */
@@ -73,6 +82,22 @@ export function startZaloWorker(opts: Partial<ZaloWorkerClientOptions> = {}): vo
   }
 }
 
+/**
+ * RS #424: called when the user opens Hội thoại or Cài đặt. A worker that died of a transient failure is revived
+ * (never after fatal exit 75/64/78 or an explicit stop); a running one gets a liveness ping. Cheap and never throws.
+ * Returns `true` when it did something.
+ */
+export function recoverZaloWorkerOnScreenOpen(): boolean {
+  if (client === null) return false;
+  try {
+    const did = client.nudge();
+    sync(client, null);
+    return did;
+  } catch {
+    return false;
+  }
+}
+
 /** Stops `rustsale-zalo-worker` cleanly and waits for exit. */
 export async function stopZaloWorker(): Promise<void> {
   if (client === null) return;
@@ -100,4 +125,18 @@ export function zaloWorkerStateLabel(s: ZaloWorkerState): string {
     case "stopping": return "Đang dừng…";
     case "dead": return "Không chạy được";
   }
+}
+
+/**
+ * RS #424: one natural Vietnamese line for the screens, or `null` while healthy (so nothing flickers in and out).
+ * `backoff` and a recovering `dead` say RSale is retrying; a permanent `dead` says what the user can do.
+ */
+export function zaloWorkerNotice(s: ZaloWorkerState, permanent: boolean): string | null {
+  if (s === "backoff") return "Kết nối Zalo bị gián đoạn, RSale đang tự kết nối lại…";
+  if (s === "dead") {
+    return permanent
+      ? "Zalo chưa chạy được. Hãy đóng cửa sổ RSale khác đang mở (nếu có) rồi mở lại ứng dụng."
+      : "Zalo tạm thời không chạy được, RSale sẽ tự thử lại sau ít phút.";
+  }
+  return null;
 }

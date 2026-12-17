@@ -17,11 +17,12 @@ const TEXT: Record<BadgeTone, string> = {
 };
 
 /** A small status pill; neutral unless the status carries meaning. One line only: a label that does not fit is cut with an ellipsis (the full text is the accessibility label). */
-export function Badge(props: { label: string; tone?: BadgeTone }) {
-  const tone = props.tone ?? "neutral";
+export function Badge(props: { label: string; tone?: BadgeTone; testID?: string }) {
+  // RS #424: `props.tone` is read inside the class bindings, never in the body. The body runs once, so a tone read there froze
+  // the first colour: a badge that went from "Đã kết nối" to "Đã ngắt" kept its green fill.
   return (
-    <View accessibilityLabel={props.label} class={`min-w-0 max-w-full self-start rounded-full px-2 py-0.5 ${TONE[tone]}`}>
-      <Text class={`truncate text-xs font-medium ${TEXT[tone]}`}>{props.label}</Text>
+    <View testID={props.testID} accessibilityLabel={props.label} class={`min-w-0 max-w-full self-start rounded-full px-2 py-0.5 ${TONE[props.tone ?? "neutral"]}`}>
+      <Text testID={props.testID === undefined ? undefined : `${props.testID}-text`} class={`truncate text-xs font-medium ${TEXT[props.tone ?? "neutral"]}`}>{props.label}</Text>
     </View>
   );
 }
