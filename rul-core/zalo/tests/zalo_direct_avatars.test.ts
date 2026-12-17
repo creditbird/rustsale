@@ -1,17 +1,19 @@
 /**
- * RS-V4 #403 (Mũi C — Zalo 1:1): Pure-Rul 1:1 Zalo Avatar Sync via `op_get_user_info`
+ * RS-V4 #403 (Workstream C - Zalo 1:1): Pure-Rul 1:1 Zalo Avatar Sync via `op_get_user_info`
  *
  * End-to-end test suite against the real 0-stub ELF64 `rustsale-zalo-worker` binary
  * (`scripts/v4/build-rul-zalo-worker.sh`) with encrypted Zalo HTTP + WSS loopback server:
  *   (a) Missing 1:1 Zalo contact avatars -> calls POST /api/social/friend/getprofiles/v2,
  *       extracts fullAvt/avatar/avt (both `<uid>_0` and `<uid>` keys), fills blank display_name
  *       (displayName/zaloName/dName without overwriting existing names), persists avatar_url
- *       + profile_synced_at, and also triggers on new inbound 1:1 WS messages.
+ *       + profile_synced_at, rejects public NDJSON RPC `zalo.syncDirectAvatars`, and also
+ *       triggers on new inbound 1:1 WS messages.
  *   (b) Contacts that already have avatar_url or were synced within the 24h TTL window are
  *       not re-queried; stale (>24h) negative-cached rows ARE retried.
  *   (c) Batch cap of 10 UIDs/cycle + anti-ban 30s rate-limit (no second burst request);
- *       upstream HTTP 429 / 500 / empty JSON / unchanged_profiles never block WS message
- *       sync or NDJSON RPCs and still stamp profile_synced_at (no infinite retry loop).
+ *       upstream HTTP 429 / 500 back off via Func 75 without stamping profile_synced_at
+ *       (avoiding a 24h lockout while preventing immediate retry bursts), while empty JSON /
+ *       unchanged_profiles stamp profile_synced_at; none block WS message sync or NDJSON RPCs.
  *   (d) Unsafe URLs (javascript:, file://, data:, http://, credential-in-URL, blank) are
  *       rejected while stamping profile_synced_at (negative cache); safe fallback field wins
  *       when primary field is unsafe.
@@ -369,7 +371,7 @@ function seedBaseDb(dbPath: string, extraSql: string): void {
   db.close();
 }
 
-describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_info", () => {
+describe("RS #403 (Workstream C - Zalo 1:1): background avatar sync via op_get_user_info", () => {
   let buildDir = "";
   let workDir = "";
   let binPath = "";
@@ -497,6 +499,10 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
       } finally {
         db.close();
       }
+      // Internal op `zalo.syncDirectAvatars` must NOT be exposed through the public NDJSON allowlist (Func 62)
+      const pubDenied = await worker.rpc("zalo.syncDirectAvatars", { accountId: 1, limit: 10 });
+      expect(pubDenied.err).toBeDefined();
+      expect(mock.profileCalls).toHaveLength(1);
     } finally {
       await worker.close();
       mock.stop();
@@ -614,8 +620,9 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
       mock1.stop();
     }
 
-    // Part 2: HTTP 429, HTTP 500, and empty `{}` responses must stamp profile_synced_at
-    // (negative cache) and NEVER block live WS message ingest or NDJSON RPCs.
+    // Part 2: HTTP 429 / 500 soft errors must NOT lock rows for 24h (profile_synced_at stays NULL)
+    // while Func 75 backoff prevents an immediate retry burst; empty JSON / unchanged_profiles still
+    // stamp profile_synced_at (negative cache); none block live WS message ingest or NDJSON RPCs.
     for (const mode of ["http429", "http500", "emptyJson"] as const) {
       const caseDir2 = join(workDir, `case-c-${mode}`);
       mkdirSync(caseDir2, { recursive: true, mode: 0o700 });
@@ -644,17 +651,19 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
       try {
         expect((await w2.rpc("ping")).ok).toBe("pong");
         await waitUntil(() => mock2.profileCalls.length >= 1, 5000);
-        await waitUntil(() => {
-          const db = new Database(dbPath2, { readonly: true });
-          try {
-            const c = db
-              .query("SELECT COUNT(*) AS c FROM channel_identities WHERE external_id IN ('u_err_1','u_err_2') AND profile_synced_at IS NOT NULL")
-              .get() as any;
-            return c.c === 2;
-          } finally {
-            db.close();
-          }
-        }, 4000);
+        if (mode === "emptyJson") {
+          await waitUntil(() => {
+            const db = new Database(dbPath2, { readonly: true });
+            try {
+              const c = db
+                .query("SELECT COUNT(*) AS c FROM channel_identities WHERE external_id IN ('u_err_1','u_err_2') AND profile_synced_at IS NOT NULL")
+                .get() as any;
+              return c.c === 2;
+            } finally {
+              db.close();
+            }
+          }, 4000);
+        }
 
         // Live WS message ingest + NDJSON RPC remain completely unblocked after upstream error!
         mock2.pushDirectMessage({
@@ -672,7 +681,15 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
         expect(delta.data.message.textContent).toBe(`hello after ${mode}`);
         expect((await w2.rpc("ping")).ok).toBe("pong");
 
-        // Verify negative cache stamped profile_synced_at and kept avatar_url NULL
+        if (mode !== "emptyJson") {
+          // Wait past both the 200ms poll cadence and the 1000ms WS nudge window to confirm
+          // Func 75 backoff suppresses any immediate retry burst on 429/500
+          await Bun.sleep(1150);
+          expect(mock2.profileCalls).toHaveLength(1);
+        }
+
+        // Verify soft errors keep profile_synced_at NULL (retryable after backoff),
+        // whereas empty JSON / unchanged_profiles stamp profile_synced_at (negative cache)
         const db = new Database(dbPath2, { readonly: true });
         try {
           const rows = db
@@ -681,7 +698,11 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
           expect(rows).toHaveLength(2);
           for (const r of rows) {
             expect(r.avatar_url).toBeNull();
-            expect(r.profile_synced_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+            if (mode === "emptyJson") {
+              expect(r.profile_synced_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+            } else {
+              expect(r.profile_synced_at).toBeNull();
+            }
           }
         } finally {
           db.close();
@@ -691,7 +712,7 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
         mock2.stop();
       }
     }
-  });
+  }, 15000);
 
   test("(d) blocks unsafe URLs (javascript:, file://, data:, http://, credential-in-URL, blank) with negative cache, and falls back to safe field", async () => {
     const caseDir = join(workDir, "case-d");
@@ -791,7 +812,7 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
         changed_profiles: {
           "77901_0": {
             userId: "77901",
-            displayName: "Khach Moi WS",
+            displayName: "New WS Contact",
             avatar: "https://s120-ava-talk.zadn.vn/77901.jpg",
           },
         },
@@ -807,8 +828,8 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
         cliMsgId: "cli_live_1",
         uidFrom: "77901",
         idTo: "90001",
-        dName: "Khach Moi WS",
-        content: "Xin chao lan 1",
+        dName: "New WS Contact",
+        content: "Hello message 1",
       });
       const d1 = await worker.waitFor(
         (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "ws_live_1",
@@ -835,8 +856,8 @@ describe("RS #403 (Mũi C — Zalo 1:1): background avatar sync via op_get_user_
         cliMsgId: "cli_live_2",
         uidFrom: "77901",
         idTo: "90001",
-        dName: "Khach Moi WS",
-        content: "Xin chao lan 2",
+        dName: "New WS Contact",
+        content: "Hello message 2",
       });
       const d2 = await worker.waitFor(
         (m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === "ws_live_2",

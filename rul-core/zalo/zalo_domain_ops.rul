@@ -609,7 +609,7 @@ data seg 0 {
   S_238 = "changed_profiles"
   S_239 = "dName"
   S_240 = "SELECT id, external_id FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id IS NOT NULL AND TRIM(external_id) != '' AND (avatar_url IS NULL OR TRIM(avatar_url) = '') AND (profile_synced_at IS NULL OR TRIM(profile_synced_at) = '' OR datetime(profile_synced_at) IS NULL OR datetime(profile_synced_at) <= datetime('now', '-24 hours')) ORDER BY CASE WHEN profile_synced_at IS NULL THEN 0 ELSE 1 END, id ASC LIMIT ?2"
-  S_241 = "UPDATE channel_identities SET avatar_url = COALESCE(NULLIF(TRIM(?1),''), avatar_url), display_name = CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN COALESCE(NULLIF(TRIM(?2),''), display_name) ELSE display_name END, profile_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?3 AND channel = 'zalo' AND channel_account_id = ?4 AND identity_namespace = 'zalo_uid'"
+  S_241 = "UPDATE channel_identities SET avatar_url = COALESCE(NULLIF(TRIM(?1),''), avatar_url), display_name = CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN COALESCE(NULLIF(TRIM(?2),''), display_name) ELSE display_name END, profile_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?3 AND channel = 'zalo' AND channel_account_id = ?4 AND identity_namespace = 'zalo_uid' AND (avatar_url IS NULL OR TRIM(avatar_url) = '')"
   S_242 = "https://"
   S_243 = "checked"
   S_244 = "updated"
@@ -5164,107 +5164,110 @@ Else
   End
 End
 %updated = 0
-%i = 0
-Block
-  Loop
-    $f108_lt2 = CmpLt %i %n
-    $f108_dn2 = MaskNot $f108_lt2
-    BrIf $f108_dn2 1
-    $f108_ms2 = Add 24 %i
-    $f108_sp2 = RegionLoad i64x1 2 $f108_ms2
-    $f108_mo2 = ShrU $f108_sp2 32
-    %uoff = BitAnd $f108_mo2 0xFFFFFFFF
-    %ulen = BitAnd $f108_sp2 0xFFFFFFFF
-    $f108_id_slot = Add 36 %i
-    %ident_id = RegionLoad i64x1 2 $f108_id_slot
-    %av_len = 0
-    %dn_len = 0
-    $f108_has_po = CmpGt %prof_obj -1
-    If $f108_has_po
-      %j = 0
-      Block
-        Loop
-          $f108_jlt = CmpLt %j %ulen
-          $f108_jdn = MaskNot $f108_jlt
-          BrIf $f108_jdn 1
-          $f108_js = Add %uoff %j
-          $f108_jb = RegionLoad u8x1 0 $f108_js
-          RegionStore u8x1 6 %j $f108_jb
-          %j = Add %j 1
-          Br 0
-        End
-      End
-      $f108_u95 = Cast u8x1 95
-      $f108_u48 = Cast u8x1 48
-      RegionStore u8x1 6 %ulen $f108_u95
-      $f108_ul1 = Add %ulen 1
-      RegionStore u8x1 6 $f108_ul1 $f108_u48
-      $f108_ul2 = Add %ulen 2
-      %pentry = Call json::obj_find_key(%prof_obj, 0, $f108_ul2)
-      $f108_miss_v = CmpLt %pentry 0
-      If $f108_miss_v
-        %pentry = Call json::obj_find_key(%prof_obj, 0, %ulen)
-      End
-      $f108_hpe = CmpGt %pentry -1
-      If $f108_hpe
-        $f108_pek = Call json::node_kind(%pentry)
-        $f108_peo = CmpEq $f108_pek KIND_OBJECT
-        If $f108_peo
-          $f108_fa = Call 72(%pentry, S_232.off, S_232.len)
-          $f108_fal = Call 75($f108_fa, COL_C)
-          %av_len = Call 107(COL_C, $f108_fal)
-          $f108_noav1 = CmpEq %av_len 0
-          If $f108_noav1
-            $f108_av = Call 72(%pentry, S_160.off, S_160.len)
-            $f108_avl = Call 75($f108_av, COL_C)
-            %av_len = Call 107(COL_C, $f108_avl)
-          End
-          $f108_noav2 = CmpEq %av_len 0
-          If $f108_noav2
-            $f108_avt = Call 72(%pentry, S_233.off, S_233.len)
-            $f108_avtl = Call 75($f108_avt, COL_C)
-            %av_len = Call 107(COL_C, $f108_avtl)
-          End
-          $f108_dn1n = Call 72(%pentry, S_103.off, S_103.len)
-          %dn_len = Call 75($f108_dn1n, COL_B)
-          $f108_nodn1 = CmpLt %dn_len 1
-          If $f108_nodn1
-            $f108_dn2n = Call 72(%pentry, S_161.off, S_161.len)
-            %dn_len = Call 75($f108_dn2n, COL_B)
-          End
-          $f108_nodn2 = CmpLt %dn_len 1
-          If $f108_nodn2
-            $f108_dn3n = Call 72(%pentry, S_239.off, S_239.len)
-            %dn_len = Call 75($f108_dn3n, COL_B)
-          End
-          $f108_nodn3 = CmpLt %dn_len 1
-          If $f108_nodn3
-            $f108_dn4n = Call 72(%pentry, S_104.off, S_104.len)
-            %dn_len = Call 75($f108_dn4n, COL_B)
-          End
-          $f108_dn_neg = CmpLt %dn_len 0
-          If $f108_dn_neg
-            %dn_len = 0
+$f108_not_soft = CmpEq %soft_err 0
+If $f108_not_soft
+  %i = 0
+  Block
+    Loop
+      $f108_lt2 = CmpLt %i %n
+      $f108_dn2 = MaskNot $f108_lt2
+      BrIf $f108_dn2 1
+      $f108_ms2 = Add 24 %i
+      $f108_sp2 = RegionLoad i64x1 2 $f108_ms2
+      $f108_mo2 = ShrU $f108_sp2 32
+      %uoff = BitAnd $f108_mo2 0xFFFFFFFF
+      %ulen = BitAnd $f108_sp2 0xFFFFFFFF
+      $f108_id_slot = Add 36 %i
+      %ident_id = RegionLoad i64x1 2 $f108_id_slot
+      %av_len = 0
+      %dn_len = 0
+      $f108_has_po = CmpGt %prof_obj -1
+      If $f108_has_po
+        %j = 0
+        Block
+          Loop
+            $f108_jlt = CmpLt %j %ulen
+            $f108_jdn = MaskNot $f108_jlt
+            BrIf $f108_jdn 1
+            $f108_js = Add %uoff %j
+            $f108_jb = RegionLoad u8x1 0 $f108_js
+            RegionStore u8x1 6 %j $f108_jb
+            %j = Add %j 1
+            Br 0
           End
         End
+        $f108_u95 = Cast u8x1 95
+        $f108_u48 = Cast u8x1 48
+        RegionStore u8x1 6 %ulen $f108_u95
+        $f108_ul1 = Add %ulen 1
+        RegionStore u8x1 6 $f108_ul1 $f108_u48
+        $f108_ul2 = Add %ulen 2
+        %pentry = Call json::obj_find_key(%prof_obj, 0, $f108_ul2)
+        $f108_miss_v = CmpLt %pentry 0
+        If $f108_miss_v
+          %pentry = Call json::obj_find_key(%prof_obj, 0, %ulen)
+        End
+        $f108_hpe = CmpGt %pentry -1
+        If $f108_hpe
+          $f108_pek = Call json::node_kind(%pentry)
+          $f108_peo = CmpEq $f108_pek KIND_OBJECT
+          If $f108_peo
+            $f108_fa = Call 72(%pentry, S_232.off, S_232.len)
+            $f108_fal = Call 75($f108_fa, COL_C)
+            %av_len = Call 107(COL_C, $f108_fal)
+            $f108_noav1 = CmpEq %av_len 0
+            If $f108_noav1
+              $f108_av = Call 72(%pentry, S_160.off, S_160.len)
+              $f108_avl = Call 75($f108_av, COL_C)
+              %av_len = Call 107(COL_C, $f108_avl)
+            End
+            $f108_noav2 = CmpEq %av_len 0
+            If $f108_noav2
+              $f108_avt = Call 72(%pentry, S_233.off, S_233.len)
+              $f108_avtl = Call 75($f108_avt, COL_C)
+              %av_len = Call 107(COL_C, $f108_avtl)
+            End
+            $f108_dn1n = Call 72(%pentry, S_103.off, S_103.len)
+            %dn_len = Call 75($f108_dn1n, COL_B)
+            $f108_nodn1 = CmpLt %dn_len 1
+            If $f108_nodn1
+              $f108_dn2n = Call 72(%pentry, S_161.off, S_161.len)
+              %dn_len = Call 75($f108_dn2n, COL_B)
+            End
+            $f108_nodn2 = CmpLt %dn_len 1
+            If $f108_nodn2
+              $f108_dn3n = Call 72(%pentry, S_239.off, S_239.len)
+              %dn_len = Call 75($f108_dn3n, COL_B)
+            End
+            $f108_nodn3 = CmpLt %dn_len 1
+            If $f108_nodn3
+              $f108_dn4n = Call 72(%pentry, S_104.off, S_104.len)
+              %dn_len = Call 75($f108_dn4n, COL_B)
+            End
+            $f108_dn_neg = CmpLt %dn_len 0
+            If $f108_dn_neg
+              %dn_len = 0
+            End
+          End
+        End
       End
+      %stmt = Call 78(S_241.off, S_241.len)
+      $f108_uok2 = CmpGt %stmt 0
+      If $f108_uok2
+        _ = Call 80(%stmt, 1, COL_C, %av_len)
+        _ = Call 80(%stmt, 2, COL_B, %dn_len)
+        _ = Call 79(%stmt, 3, %ident_id)
+        _ = Call 79(%stmt, 4, %acc_id)
+        _ = Call 81(%stmt)
+        _ = Call 82(%stmt)
+      End
+      $f108_did_av = CmpGt %av_len 0
+      If $f108_did_av
+        %updated = Add %updated 1
+      End
+      %i = Add %i 1
+      Br 0
     End
-    %stmt = Call 78(S_241.off, S_241.len)
-    $f108_uok2 = CmpGt %stmt 0
-    If $f108_uok2
-      _ = Call 80(%stmt, 1, COL_C, %av_len)
-      _ = Call 80(%stmt, 2, COL_B, %dn_len)
-      _ = Call 79(%stmt, 3, %ident_id)
-      _ = Call 79(%stmt, 4, %acc_id)
-      _ = Call 81(%stmt)
-      _ = Call 82(%stmt)
-    End
-    $f108_did_av = CmpGt %av_len 0
-    If $f108_did_av
-      %updated = Add %updated 1
-    End
-    %i = Add %i 1
-    Br 0
   End
 End
 _ = Call 31()

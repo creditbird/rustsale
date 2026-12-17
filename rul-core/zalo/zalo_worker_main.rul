@@ -1957,7 +1957,7 @@ If $w64_live
             $w64_av_past = MaskNot $w64_av_lt_bo
             $w64_av_can = MaskOr $w64_av_no_lh $w64_av_past
             If $w64_av_can
-              $w64_av_tgt = Add $w64_av_now 250
+              $w64_av_tgt = Add $w64_av_now 1000
               $w64_av_due = RegionLoad i64x1 48 52
               $w64_av_d0 = CmpEq $w64_av_due 0
               $w64_av_dgt = CmpGt $w64_av_due $w64_av_tgt
@@ -3205,6 +3205,8 @@ If $f75_st2
 End
 $f75_st3 = CmpEq %st 3
 If $f75_st3
+  RegionStore i64x1 48 53 %now2
+  RegionStore i64x1 48 54 15000
   $f75_d3 = Add %now2 15000
   RegionStore i64x1 48 52 $f75_d3
   Return 0
