@@ -46,6 +46,25 @@ export function localizeChannelError(raw: string | null | undefined): string | n
   return GENERIC;
 }
 
+/** The sentence the Zalo QR dialog shows when the worker gives no usable diagnostic (or one that fails the allowlist below). */
+export const ZALO_QR_ERROR_FALLBACK = "Đăng nhập Zalo thất bại. Thử lại.";
+
+/**
+ * RS #420: the only shapes of `zalo-qr-error`'s `message` the dialog may show, as the Rul worker writes them:
+ * `Đăng nhập Zalo thất bại (mã -9 / HTTP 200 / API 18022). Thử lại.` (HTTP and API parts optional, in that order).
+ * Everything else (English, a URL, a token, a cookie, free text) is dropped by the allowlist, not by a blocklist.
+ */
+const ZALO_QR_ERROR_SHAPE = /^(?:Đăng nhập Zalo thất bại|Không đăng nhập được Zalo) \(mã -?\d{1,6}(?: \/ HTTP \d{3})?(?: \/ API -?\d{1,9})?\)\. Thử lại\.$/u;
+const ZALO_QR_ERROR_MAX = 140;
+
+/** The diagnostic sentence from a `zalo-qr-error` payload when it is safe to show, otherwise `ZALO_QR_ERROR_FALLBACK`. */
+export function zaloQrErrorMessage(payload: unknown): string {
+  if (typeof payload !== "object" || payload === null) return ZALO_QR_ERROR_FALLBACK;
+  const raw = (payload as { message?: unknown }).message;
+  if (typeof raw !== "string" || raw.length > ZALO_QR_ERROR_MAX) return ZALO_QR_ERROR_FALLBACK;
+  return ZALO_QR_ERROR_SHAPE.test(raw) ? raw : ZALO_QR_ERROR_FALLBACK;
+}
+
 /** True when `Zalo.startQrLogin()` failed only because the QR code expired (worker `-311` / `invalid_request` carrying `qr_expired`): the dialog asks for a new code instead of showing an error. */
 export function isZaloQrExpiredError(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;

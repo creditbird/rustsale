@@ -78,6 +78,18 @@ function EventApp() {
         <Button testID="emit-zalo-qr-success" size="sm" label="zalo-success" onPress={() => emitCoreEvent("zalo-qr-success", {})} />
         <Button testID="emit-zalo-qr-declined" size="sm" label="zalo-declined" onPress={() => emitCoreEvent("zalo-qr-declined", {})} />
       </View>
+      <View class="absolute bottom-24 left-0 flex-row gap-1">
+        <Button testID="emit-zalo-qr-error-code" size="sm" label="zalo-err-code" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -9 / API 18022). Thử lại." })} />
+        <Button testID="emit-zalo-qr-error-http" size="sm" label="zalo-err-http" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -9 / HTTP 200 / API 18022). Thử lại." })} />
+        <Button testID="emit-zalo-qr-error-bare" size="sm" label="zalo-err-bare" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -6). Thử lại." })} />
+        <Button testID="emit-zalo-qr-error-english" size="sm" label="zalo-err-en" onPress={() => emitCoreEvent("zalo-qr-error", { message: "login failed: unexpected response" })} />
+        <Button testID="emit-zalo-qr-error-token" size="sm" label="zalo-err-token" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -9) zpw_sek=AbCdEf123. Thử lại." })} />
+        <Button testID="emit-zalo-qr-error-url" size="sm" label="zalo-err-url" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -9 / http://evil.example/x?imei=1). Thử lại." })} />
+        <Button testID="emit-zalo-qr-error-long" size="sm" label="zalo-err-long" onPress={() => emitCoreEvent("zalo-qr-error", { message: `Đăng nhập Zalo thất bại (mã -9 / API ${"1".repeat(200)}). Thử lại.` })} />
+        <Button testID="emit-zalo-qr-error-newline" size="sm" label="zalo-err-nl" onPress={() => emitCoreEvent("zalo-qr-error", { message: "Đăng nhập Zalo thất bại (mã -9).\nThử lại." })} />
+        <Button testID="emit-zalo-qr-error-empty" size="sm" label="zalo-err-empty" onPress={() => emitCoreEvent("zalo-qr-error", { message: "" })} />
+        <Button testID="emit-zalo-qr-error-nomsg" size="sm" label="zalo-err-nomsg" onPress={() => emitCoreEvent("zalo-qr-error", {})} />
+      </View>
     </View>
   );
 }

@@ -2,7 +2,7 @@ import { computed, Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
 import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
-import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, shouldShowRuntimeBadge } from "../stores/channelAccountStatus";
+import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, shouldShowRuntimeBadge, zaloQrErrorMessage } from "../stores/channelAccountStatus";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { importDataDir, startCore } from "../stores/core";
@@ -686,7 +686,8 @@ function ZaloAccounts() {
       void load();
     } else if (name === "zalo-qr-error" && live) {
       qrImage.set(null);
-      qrError.set("Đăng nhập Zalo thất bại. Thử lại.");
+      // RS #420: the worker's diagnostic code ("mã -9 / API 18022") passes only through the allowlist; anything else becomes the generic sentence.
+      qrError.set(zaloQrErrorMessage(payload));
       qrStatus.set("");
     } else if (name === "zalo-qr-expired" && live) {
       // The worker ends the login on expiry and answers -311: `startLogin` requests the fresh code once that call returns.
