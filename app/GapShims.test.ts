@@ -12,6 +12,7 @@ import {
   isRunnableName,
   openAttachmentFile,
   openCommand,
+  overWriteLimit,
   resolveContainedFile,
   sanitizeFileName,
   saveAttachmentAs,
@@ -274,11 +275,81 @@ test("export of a device name or a name with a colon lands under a safe name (#2
   expect(await exportCsv("sales\u202Egnp", "x", DATA, sys.deps)).toBe(`${exportsDir(DATA)}/salesgnp.csv`);
 });
 
+const MiB8 = 8 * 1024 * 1024;
+
+/** A system whose `writeFile` only counts the chunks: the fake one turns an 8 MiB string into a byte array (heap limit 256 MB). */
+function countingSystem() {
+  const sys = fakeSystem();
+  const written: string[] = [];
+  const deps = {
+    ...sys.deps,
+    fs: {
+      ...sys.deps.fs,
+      writeFile: async (path: string, data: string | Uint8Array) => {
+        written.push(`${path}:${data.length}`);
+      },
+    },
+  };
+  return { deps, written };
+}
+
 test("export refuses a CSV over 8 MiB", async () => {
   const sys = fakeSystem();
-  const big = "a".repeat(8 * 1024 * 1024 + 1);
+  const big = "a".repeat(MiB8 + 1);
   expect(await codeOfFailure(exportCsv("x.csv", big, DATA, sys.deps))).toBe("invalid_request");
   expect(sys.writes.length).toBe(0);
+});
+
+test("export takes a CSV of exactly 8 MiB and refuses one more byte (ASCII)", async () => {
+  const { deps, written } = countingSystem();
+  const exact = "a".repeat(MiB8);
+  expect(await exportCsv("x.csv", exact, DATA, deps)).toBe(`${exportsDir(DATA)}/x.csv`);
+  expect(written).toEqual([`${exportsDir(DATA)}/x.csv:${MiB8}`]);
+  expect(await codeOfFailure(exportCsv("y.csv", `${exact}a`, DATA, deps))).toBe("invalid_request");
+  expect(written.length).toBe(1);
+});
+
+// 8 MiB = 3 * 2_796_202 + 2: far fewer than 8 MiB characters, so only a byte count tells them apart. Each case
+// scans ~2.8M code units on QuickJS (~0.25 s alone, ~1 s under a loaded full suite), so it is a test of its own.
+const EXACT_3BYTE = "\u20ac".repeat(2_796_202) + "aa";
+
+test("export counts UTF-8 bytes, not characters: 3-byte text of exactly 8 MiB is taken", async () => {
+  const { deps, written } = countingSystem();
+  expect(EXACT_3BYTE.length).toBeLessThan(MiB8);
+  await exportCsv("x.csv", EXACT_3BYTE, DATA, deps);
+  expect(written).toEqual([`${exportsDir(DATA)}/x.csv:${EXACT_3BYTE.length}`]);
+});
+
+test("export counts UTF-8 bytes, not characters: 3-byte text of 8 MiB + 1 is refused", async () => {
+  const { deps, written } = countingSystem();
+  expect(await codeOfFailure(exportCsv("y.csv", `${EXACT_3BYTE}a`, DATA, deps))).toBe("invalid_request");
+  expect(written.length).toBe(0);
+});
+
+test("overWriteLimit is exact at the limit for 1, 2, 3 and 4-byte text, Vietnamese and emoji included (#409 N2)", () => {
+  const max = 24;
+  const kinds: Array<[string, string, number]> = [
+    ["ASCII", "a", 1],
+    ["Vietnamese 2-byte (\u00e0)", "\u00e0", 2],
+    ["3-byte (\u1ebf, \u20ac)", "\u1ebf", 3],
+    ["emoji 4-byte (surrogate pair)", "\u{1F600}", 4],
+  ];
+  for (const [label, unit, width] of kinds) {
+    const exact = unit.repeat(max / width);
+    expect([label, overWriteLimit(exact, max)]).toEqual([label, false]);
+    expect([label, overWriteLimit(`${exact}a`, max)]).toEqual([label, true]);
+    expect([label, overWriteLimit(unit.repeat(max / width + 1), max)]).toEqual([label, true]);
+    expect([label, overWriteLimit(unit.repeat(max / width - 1), max)]).toEqual([label, false]);
+  }
+  // Mixed widths: 4 + 3 + 2 + 1 = 10 bytes, 4 code units for a pair counted as 2.
+  const mixed = "\u{1F600}\u20ac\u00e0a";
+  expect(overWriteLimit(mixed, 10)).toBe(false);
+  expect(overWriteLimit(mixed, 9)).toBe(true);
+  // A lone surrogate counts as 3 bytes (U+FFFD), as the worker's utf8Length does.
+  expect(overWriteLimit("\ud83d", 3)).toBe(false);
+  expect(overWriteLimit("\ud83d", 2)).toBe(true);
+  expect(overWriteLimit("\ude00x", 3)).toBe(true);
+  expect(overWriteLimit("", 0)).toBe(false);
 });
 
 // ---- notification ----
