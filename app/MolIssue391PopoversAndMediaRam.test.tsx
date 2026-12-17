@@ -634,7 +634,7 @@ test("RS-V4 #391 (Mũi 3A): live ConversationScreen choose() clears resolvedMedi
   expect(countCalls(9201)).toBe(2);
 });
 
-test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at LRU-8 (oldest evicted, recent cached, zero thrash)", async () => {
+test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped (bubbles LRU-8, lightbox LRU-2: oldest evicted, recent cached, zero thrash)", async () => {
   const TOTAL_IMAGES = 30;
   const BASE_ATT_ID = 9501;
   const mediaCalls: number[] = [];
@@ -712,14 +712,19 @@ test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at 
   expect(countCalls(lastAttId)).toBe(1);
   expect(mediaCalls.length).toBe(TOTAL_IMAGES);
 
-  // Jump to slide 28 (`9529`, within the 8 most-recent entries `9523..9530`) -> CACHE HIT (still 1 call)!
+  // Jump to slide 28 (`9529`, within the 2 most-recent lightbox entries `9529..9530`) -> CACHE HIT (still 1 call)!
   await app.press("id:gallery-thumb-28");
   await app.wait(100);
   expect(countCalls(BASE_ATT_ID + 28)).toBe(1);
 
-  // Jump back to slide 0 (`9501`, evicted because > 8 images were loaded after it) -> CACHE MISS (re-fetches)!
+  // Jump back to slide 0 (`9501`): the collage bubble still holds it in the BUBBLE cache (the lightbox never evicts it) -> HIT.
   await app.press("id:gallery-thumb-0");
-  await app.waitUntil(() => countCalls(BASE_ATT_ID) === 2, { timeout: 4000 });
+  await app.wait(100);
+  expect(countCalls(BASE_ATT_ID)).toBe(1);
+
+  // Jump to slide 10 (`9511`): not in a bubble, evicted from the 2-entry lightbox cache -> CACHE MISS (re-fetches)!
+  await app.press("id:gallery-thumb-10");
+  await app.waitUntil(() => countCalls(BASE_ATT_ID + 10) === 2, { timeout: 4000 });
   expect(app.shows("id:gallery-active-image")).toBe(true);
 });
 

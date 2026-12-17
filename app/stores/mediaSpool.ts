@@ -48,6 +48,11 @@ export const MAX_FILES_PER_PICK = 10;
 export const MAX_QR_BYTES = 1024 * 1024;
 /** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`, 16 in `#399`, 8 in `#414`). */
 export const MAX_RESOLVED_MEDIA = 8;
+/**
+ * Separate, tiny LRU for the lightbox only (`RS-V4 #414` B1): paging through many photos must never evict the images of
+ * the chat bubbles that are still on screen. Cleared when the lightbox closes and on thread switch.
+ */
+export const MAX_GALLERY_RESOLVED_MEDIA = 2;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const INCOMING_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,8}$/u;

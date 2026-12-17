@@ -21,7 +21,7 @@ import {
   thumbSrcOf,
 } from "./components/conversation/ImageGalleryModal";
 import { collectGalleryImages, type GalleryImageItem } from "./stores/conversationAdv";
-import { MAX_RESOLVED_MEDIA } from "./stores/mediaSpool";
+import { MAX_GALLERY_RESOLVED_MEDIA, MAX_RESOLVED_MEDIA } from "./stores/mediaSpool";
 
 const MOL_AREA5_RPC = "__rs_mol_area5_rpc__";
 const TINY_PNG_B64 =
@@ -230,6 +230,8 @@ interface AlbumOptions {
   remoteUrl?: string | null;
   /** Give each photo a spooled `localPath` (the full-size file the engine can hand back). */
   withLocalPath?: boolean;
+  /** One message per photo, 10 minutes apart (no collage coalescing), instead of one album message. */
+  perMessage?: boolean;
 }
 
 function seedAlbum(rig: Issue414Rig, n: number, opts: AlbumOptions = {}, convId = 7401): void {
@@ -261,20 +263,35 @@ function seedAlbum(rig: Issue414Rig, n: number, opts: AlbumOptions = {}, convId 
       replyTargets: [{ conversationId: convId, channelAccountId: 1, channel: "zalo", conversationKind: "group" }],
     },
   ];
-  rig.timelinePagesByConv[convId] = [[
-    {
-      id: convId * 10,
-      conversationId: convId,
-      channel: "zalo",
-      direction: "inbound",
-      senderDisplayName: "An",
-      contentType: "image",
-      textContent: `${n} ảnh`,
-      occurredAt: "2026-12-17T01:00:00Z",
-      status: "received",
-      attachments: photos,
-    },
-  ]];
+  rig.timelinePagesByConv[convId] = [
+    opts.perMessage
+      ? photos.map((ph, i) => ({
+          id: convId * 100 + i,
+          conversationId: convId,
+          channel: "zalo",
+          direction: "inbound",
+          senderDisplayName: "An",
+          contentType: "image",
+          textContent: `Ảnh số ${i + 1}`,
+          occurredAt: new Date(Date.UTC(2026, 11, 17, 1, i * 10)).toISOString(),
+          status: "received",
+          attachments: [ph],
+        }))
+      : [
+          {
+            id: convId * 10,
+            conversationId: convId,
+            channel: "zalo",
+            direction: "inbound",
+            senderDisplayName: "An",
+            contentType: "image",
+            textContent: `${n} ảnh`,
+            occurredAt: "2026-12-17T01:00:00Z",
+            status: "received",
+            attachments: photos,
+          },
+        ],
+  ];
 }
 
 async function openConversation(app: App, convId = 7401): Promise<void> {
@@ -310,6 +327,7 @@ test("RS-V4 #414 (unit): decode-box constants, LRU cap 8 and the rotate-fit scal
   expect(GALLERY_MAX_DECODE_HEIGHT).toBe(1080);
   expect(GALLERY_THUMB_WINDOW).toBe(8);
   expect(MAX_RESOLVED_MEDIA).toBe(8);
+  expect(MAX_GALLERY_RESOLVED_MEDIA).toBe(2);
 
   // 0 / 180 degrees never need a correction.
   expect(computeRotateFitScale({ width: 2000, height: 1000 }, 1000, 700, 1000, 700, 0)).toBe(1);
@@ -619,4 +637,73 @@ test("RS-V4 #414 (Mũi 2 E2E): a bubble without thumbnailUrl keeps the old path 
   await app.press("id:msg-img-4001");
   await app.waitFor("id:gallery-active-image", { timeout: 4000 });
   expect(app.shows("id:image-gallery-modal")).toBe(true);
+});
+
+// =============================================================================
+// 5. B1 regression: paging the lightbox must not evict the bubbles' images (Lightbox LRU-2)
+// =============================================================================
+
+test("RS-V4 #414 B1 (E2E): browsing >= 10 no-thumbnail photos in the lightbox and closing leaves 0 stuck `Đang tải ảnh…` bubbles", async () => {
+  const rig = createRig();
+  const N = 12;
+  seedAlbum(rig, N, { remoteUrl: null, withLocalPath: true, perMessage: true });
+  // The list mounts the 9 newest rows. Two tall trailing text rows keep the mounted image bubbles under the LRU-8 cap,
+  // so every mounted bubble is expected to be resolved (more image rows than the cap is a different, older limit).
+  for (let k = 0; k < 2; k += 1) {
+    rig.timelinePagesByConv[7401][0].push({
+      id: 740100 + 50 + k,
+      conversationId: 7401,
+      channel: "zalo",
+      direction: "outbound",
+      senderDisplayName: "Sales",
+      contentType: "text",
+      textContent: Array.from({ length: 14 }, (_, ln) => `Đã nhận ảnh ${k + 1} dòng ${ln + 1}`).join("\n"),
+      occurredAt: new Date(Date.UTC(2026, 11, 17, 4, k)).toISOString(),
+      status: "sent",
+    });
+  }
+  const app = await openIssue414App(rig, "light");
+  await app.press("id:inbox-conversation:7401");
+
+  const visibleBubbles = () => {
+    const ids: number[] = [];
+    for (let i = 1; i <= N; i += 1) if (app.count(`id:msg-img-${4000 + i}`) > 0) ids.push(4000 + i);
+    return ids;
+  };
+  const loadingBubbles = () => {
+    const ids: number[] = [];
+    for (let i = 1; i <= N; i += 1) if (app.count(`id:msg-img-loading-${4000 + i}`) > 0) ids.push(4000 + i);
+    return ids;
+  };
+
+  // Every mounted bubble resolved its image through the bubble cache.
+  await app.waitUntil(() => visibleBubbles().length > 0 && loadingBubbles().length === 0, { timeout: 6000 });
+  const before = visibleBubbles();
+  expect(before.length).toBeGreaterThan(0);
+  expect(before.length).toBeLessThanOrEqual(MAX_RESOLVED_MEDIA);
+
+  // Open on the first visible photo, then page through every slide (more than the bubble LRU and the gallery LRU).
+  const first = before[0];
+  await app.press(`id:msg-img-${first}`);
+  await app.waitFor("id:image-gallery-modal", { timeout: 4000 });
+  await app.waitFor("id:gallery-active-image", { timeout: 4000 });
+  const startSlide = first - 4000;
+  for (let step = 0; step < N; step += 1) {
+    await app.keyboard.press("right");
+    await app.waitFor("id:gallery-active-image", { timeout: 4000 });
+  }
+  // Jump back to slide 1 after the 2-entry gallery cache evicted it: it must reload.
+  await app.press("id:gallery-thumb-0");
+  await app.waitUntil(() => has(app, `1 / ${N}`), { timeout: 3000 });
+  await app.waitFor("id:gallery-active-image", { timeout: 4000 });
+  expect(startSlide).toBeGreaterThan(0);
+
+  await app.press("id:gallery-close-btn");
+  await app.waitFor("id:image-gallery-modal", { state: "gone", timeout: 4000 });
+
+  // The bubbles that were on screen are still there and none is stuck loading.
+  await new Promise((r) => setTimeout(r, 1500));
+  expect(loadingBubbles()).toEqual([]);
+  const after = visibleBubbles();
+  for (const id of before) expect(after.includes(id)).toBe(true);
 });
