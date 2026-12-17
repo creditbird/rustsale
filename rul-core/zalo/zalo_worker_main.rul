@@ -156,7 +156,7 @@ proof auto rule=region_decl target=36 lo=0 hi=16777216 witness=u8:plain
 proof auto rule=region_decl target=37 lo=0 hi=16777216 witness=u8:plain
 proof auto rule=region_decl target=38 lo=0 hi=64 witness=i64:plain
 proof auto rule=region_decl target=39 lo=0 hi=65536 witness=u8:plain
-proof auto rule=region_decl target=40 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=40 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=41 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=42 lo=0 hi=128 witness=i64:plain
 proof auto rule=region_decl target=43 lo=0 hi=8388608 witness=u8:plain
@@ -256,6 +256,7 @@ proof auto rule=func_sig target=86 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=87 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=88 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=89 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=90 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
 func_region_effect func=base64::decode slots=0,1 pre=owned post=owned
@@ -347,6 +348,7 @@ func_region_effect func=86 slots=6..=8,16..=18,27,28,34,35,48 pre=owned post=own
 func_region_effect func=87 slots=48 pre=owned post=owned
 func_region_effect func=88 slots=0..=48 pre=owned post=owned
 func_region_effect func=89 slots=0..=48 pre=owned post=owned
+func_region_effect func=90 slots=0..=48 pre=owned post=owned
 
 Func 42
 local %v = 0
@@ -1808,6 +1810,17 @@ $h63_emp = CmpLt %len 1
 If $h63_emp
   Return 0
 End
+$h63_big = CmpGt %len 524288
+If $h63_big
+  _ = Call 57(-100, 1326, 22)
+  Return 0
+End
+$h63_rl = RegionLen 2
+$h63_rg = CmpLt $h63_rl %len
+If $h63_rg
+  $h63_rd = Sub %len $h63_rl
+  _ = RegionGrow 2 $h63_rd
+End
 RegionStore i64x1 48 5 0
 RegionStore i64x1 48 6 0
 RegionStore i64x1 48 7 0
@@ -2115,9 +2128,10 @@ If $w64_live
         $w64_ap = CmpGt %aid 0
         If $w64_ap
           %clen = $w64_evl
-          $w64_cap = CmpGt %clen 260000
+          $w64_cap = CmpGt %clen 524288
           If $w64_cap
-            %clen = 260000
+            _ = Call 90(1, %clen)
+            %clen = 0
           End
           %i = 0
           Block
@@ -2173,6 +2187,13 @@ If $w64_live
         Br 1
       End
       $w64_isc = CmpEq $w64_evl -14
+      $w64_ngv = CmpLt $w64_evl 0
+      $w64_nisc = MaskNot $w64_isc
+      $w64_ngd = MaskAnd $w64_ngv $w64_nisc
+      If $w64_ngd
+        $w64_ngc = Sub 0 $w64_evl
+        _ = Call 90(2, $w64_ngc)
+      End
       If $w64_isc
         RegionStore i64x1 48 32 0
         RegionStore i64x1 48 34 0
@@ -3915,6 +3936,45 @@ If $f89_dcap
 End
 $f89_dn2 = Add %now2 %delay
 RegionStore i64x1 48 55 $f89_dn2
+End 0
+
+# func 90: diag(code, val) -> 0  (RS #424: non-sensitive numeric diagnostic line "zw diag <code> <val>" on stderr)
+Func 90
+local %code = 0
+local %val = 1
+local %p = 2
+local %n = 3
+$d90_base = ConstI64 3670016
+$d90_c1 = Cast u8x1 122
+RegionStore u8x1 47 3670016 $d90_c1
+$d90_c2 = Cast u8x1 119
+RegionStore u8x1 47 3670017 $d90_c2
+$d90_c3 = Cast u8x1 32
+RegionStore u8x1 47 3670018 $d90_c3
+$d90_c4 = Cast u8x1 100
+RegionStore u8x1 47 3670019 $d90_c4
+$d90_c5 = Cast u8x1 105
+RegionStore u8x1 47 3670020 $d90_c5
+$d90_c6 = Cast u8x1 97
+RegionStore u8x1 47 3670021 $d90_c6
+$d90_c7 = Cast u8x1 103
+RegionStore u8x1 47 3670022 $d90_c7
+$d90_c8 = Cast u8x1 32
+RegionStore u8x1 47 3670023 $d90_c8
+%p = Call 48(%code, 3670024)
+$d90_sp = Cast u8x1 32
+RegionStore u8x1 47 %p $d90_sp
+%p = Add %p 1
+%p = Call 48(%val, %p)
+$d90_nl = Cast u8x1 10
+RegionStore u8x1 47 %p $d90_nl
+%p = Add %p 1
+%n = Sub %p 3670016
+RegionLease u8x1 47
+$d90_fd = ConstI64 2
+$d90_buf = FfiBuf 47 ptr_ro 3670016 %n
+_ = FfiCall 1 $d90_fd $d90_buf %n
+RegionEndLease u8x1 47
 End 0
 
 output $fn_entry
