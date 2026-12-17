@@ -57,12 +57,21 @@ export async function markUnread(item: InboxItem): Promise<void> {
 
 export interface BatchSummary { count: number; ids: number[] }
 
-/** Batch delete; an older worker without the op deletes one by one. */
+const BATCH_CHUNK_SIZE = 200;
+
+/** Batch delete; chunks at 200 (worker cap), and an older worker without the op deletes one by one. */
 export async function batchDelete(items: InboxItem[]): Promise<BatchSummary> {
   const targets = items.map(targetOf);
   try {
-    const r = (await ConversationActions.batchDeleteConversations(targets)) as { deletedCount?: number } | null;
-    return { count: typeof r?.deletedCount === "number" ? r.deletedCount : items.length, ids: ids(r) };
+    let totalCount = 0;
+    const allIds: number[] = [];
+    for (let i = 0; i < targets.length; i += BATCH_CHUNK_SIZE) {
+      const slice = targets.slice(i, i + BATCH_CHUNK_SIZE);
+      const r = (await ConversationActions.batchDeleteConversations(slice)) as { deletedCount?: number } | null;
+      totalCount += typeof r?.deletedCount === "number" ? r.deletedCount : slice.length;
+      allIds.push(...ids(r));
+    }
+    return { count: totalCount, ids: allIds };
   } catch (e) {
     if (!isUnavailable(e)) throw e;
   }
@@ -74,11 +83,19 @@ export async function batchDelete(items: InboxItem[]): Promise<BatchSummary> {
   return { count, ids: [] };
 }
 
-/** Batch mark read; an older worker marks one by one. */
+/** Batch mark read; chunks at 200 (worker cap), and an older worker marks one by one. */
 export async function batchRead(items: InboxItem[]): Promise<BatchSummary> {
+  const targets = items.map(targetOf);
   try {
-    const r = (await ConversationActions.batchMarkRead(items.map(targetOf))) as { changed?: number } | null;
-    return { count: typeof r?.changed === "number" ? r.changed : items.length, ids: ids(r) };
+    let totalCount = 0;
+    const allIds: number[] = [];
+    for (let i = 0; i < targets.length; i += BATCH_CHUNK_SIZE) {
+      const slice = targets.slice(i, i + BATCH_CHUNK_SIZE);
+      const r = (await ConversationActions.batchMarkRead(slice)) as { changed?: number } | null;
+      totalCount += typeof r?.changed === "number" ? r.changed : slice.length;
+      allIds.push(...ids(r));
+    }
+    return { count: totalCount, ids: allIds };
   } catch (e) {
     if (!isUnavailable(e)) throw e;
   }
@@ -87,8 +104,16 @@ export async function batchRead(items: InboxItem[]): Promise<BatchSummary> {
 }
 
 export async function batchPin(items: InboxItem[], pinned: boolean): Promise<BatchSummary> {
-  const r = (await ConversationActions.batchSetPinned(items.map(targetOf), pinned)) as { updatedCount?: number } | null;
-  return { count: typeof r?.updatedCount === "number" ? r.updatedCount : items.length, ids: ids(r) };
+  const targets = items.map(targetOf);
+  let totalCount = 0;
+  const allIds: number[] = [];
+  for (let i = 0; i < targets.length; i += BATCH_CHUNK_SIZE) {
+    const slice = targets.slice(i, i + BATCH_CHUNK_SIZE);
+    const r = (await ConversationActions.batchSetPinned(slice, pinned)) as { updatedCount?: number } | null;
+    totalCount += typeof r?.updatedCount === "number" ? r.updatedCount : slice.length;
+    allIds.push(...ids(r));
+  }
+  return { count: totalCount, ids: allIds };
 }
 
 export type SharedKind = "media" | "file" | "link";
@@ -98,6 +123,7 @@ export interface SharedMediaItem {
   messageId?: number | null;
   kind?: string;
   url?: string | null;
+  remoteUrl?: string | null;
   thumbnailUrl?: string | null;
   fileName?: string | null;
   sizeBytes?: number | null;
@@ -107,6 +133,7 @@ export interface SharedMediaItem {
   title?: string | null;
   occurredAt?: string | null;
   mediaType?: string | null;
+  senderDisplayName?: string | null;
 }
 
 export interface SharedMediaPage { kind: SharedKind; items: SharedMediaItem[]; total: number; hasMore: boolean; nextOffset: number }
@@ -115,13 +142,42 @@ export interface SharedMediaPage { kind: SharedKind; items: SharedMediaItem[]; t
 export async function sharedMedia(req: { conversationIds: number[]; kind: SharedKind; limit?: number; offset?: number }): Promise<SharedMediaPage | null> {
   try {
     const r = (await ConversationActions.sharedMedia(req)) as Partial<SharedMediaPage> | null;
-    const items = Array.isArray(r?.items) ? (r!.items as SharedMediaItem[]) : [];
+    const rawItems = Array.isArray(r?.items) ? (r!.items as unknown as Record<string, unknown>[]) : [];
+    const baseOffset = req.offset ?? 0;
+    const items: SharedMediaItem[] = rawItems.map((raw, idx) => {
+      const attId = typeof raw.attachmentId === "number" ? raw.attachmentId : null;
+      const msgId = typeof raw.messageId === "number" ? raw.messageId : null;
+      const existingId = raw.id;
+      const id =
+        typeof existingId === "number" || (typeof existingId === "string" && existingId !== "")
+          ? existingId
+          : attId !== null
+            ? attId
+            : msgId !== null
+              ? `${msgId}:${baseOffset + idx}`
+              : `idx:${baseOffset + idx}`;
+      const url =
+        typeof raw.url === "string" && raw.url !== ""
+          ? raw.url
+          : typeof raw.remoteUrl === "string" && raw.remoteUrl !== ""
+            ? raw.remoteUrl
+            : null;
+      return {
+        ...(raw as Partial<SharedMediaItem>),
+        id,
+        attachmentId: attId,
+        messageId: msgId,
+        kind: typeof raw.kind === "string" && raw.kind !== "" ? raw.kind : req.kind,
+        url,
+        remoteUrl: typeof raw.remoteUrl === "string" && raw.remoteUrl !== "" ? raw.remoteUrl : url,
+      };
+    });
     return {
       kind: req.kind,
       items,
       total: typeof r?.total === "number" ? r.total : items.length,
       hasMore: r?.hasMore === true,
-      nextOffset: typeof r?.nextOffset === "number" ? r.nextOffset : (req.offset ?? 0) + items.length,
+      nextOffset: typeof r?.nextOffset === "number" ? r.nextOffset : baseOffset + items.length,
     };
   } catch (e) {
     if (isUnavailable(e)) return null;

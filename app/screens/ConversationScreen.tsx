@@ -2299,6 +2299,9 @@ export function ConversationScreen() {
               onOpenFile={(it) => {
                 void openAttachmentFileById(it.attachmentId ?? (typeof it.id === "number" ? it.id : null), it.localPath);
               }}
+              onSaveFile={(it) => {
+                void saveAttachmentById(it.attachmentId ?? (typeof it.id === "number" ? it.id : null), it.localPath);
+              }}
             />
           )}
         </If>

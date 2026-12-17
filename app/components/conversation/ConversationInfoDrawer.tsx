@@ -1,4 +1,4 @@
-import { computed, effect, Image, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Clipboard, computed, effect, Image, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
@@ -12,7 +12,7 @@ import {
   type PinnedMessage,
 } from "../../stores/conversationAdv";
 import { hhmm, type TimelineMessage } from "../../stores/format";
-import { report } from "../../stores/toast";
+import { notify, report } from "../../stores/toast";
 import { ChannelBadgeRow } from "./ChannelBadge";
 import { ConversationAvatar } from "./ConversationAvatar";
 import { ImageGalleryModal } from "./ImageGalleryModal";
@@ -58,6 +58,7 @@ export interface ConversationInfoDrawerProps {
   onEnsureMedia: (attachmentId: number) => void;
   onSaveImage: (item: GalleryImageItem) => void;
   onOpenFile: (item: SharedMediaItem) => void;
+  onSaveFile?: (item: SharedMediaItem) => void;
 }
 
 const isVideoItem = (it: SharedMediaItem): boolean => `${it.mimeType ?? ""} ${it.mediaType ?? ""} ${it.kind ?? ""}`.toLowerCase().includes("video");
@@ -66,7 +67,7 @@ const isVideoItem = (it: SharedMediaItem): boolean => `${it.mimeType ?? ""} ${it
 export function toGalleryItem(it: SharedMediaItem, resolved: string | null): GalleryImageItem {
   const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
   const thumb = safeMediaUrl(it.thumbnailUrl);
-  const remote = safeMediaUrl(it.url);
+  const remote = safeMediaUrl(it.remoteUrl ?? it.url);
   return {
     key: `shared-${it.id}`,
     attachmentId: attId > 0 ? attId : null,
@@ -368,10 +369,10 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                 <Each of={shared()} key={(it) => String(it.id)}>
                   {(it) => (
                     <Base testID={`drawer-shared-media-${it().id}`} accessibilityLabel={it().fileName ?? "Ảnh"} onPress={() => openShared(it())} class="h-[92px] w-[92px] cursor-pointer overflow-hidden rounded-[8px] bg-inset transition-opacity duration-150 ease-out hover:opacity-90">
-                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().url) !== null}>
-                        <Image src={safeMediaUrl(it().thumbnailUrl ?? it().url) ?? ""} style={{ width: 92, height: 92, objectFit: "cover" }} />
+                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) !== null}>
+                        <Image src={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) ?? ""} style={{ width: 92, height: 92, objectFit: "cover" }} />
                       </If>
-                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().url) === null}>
+                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) === null}>
                         <View class="h-full w-full items-center justify-center"><Icon name={isVideoItem(it()) ? "video" : "image"} size={22} class="tint-ink-secondary" /></View>
                       </If>
                       <If when={isVideoItem(it())}>
@@ -386,13 +387,25 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
               <View testID="drawer-shared-files" class="gap-0.5 px-2">
                 <Each of={shared()} key={(it) => String(it.id)}>
                   {(it) => (
-                    <Base testID={`drawer-shared-file-${it().id}`} accessibilityLabel={it().fileName ?? "Tệp"} onPress={() => props.onOpenFile(it())} class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
-                      <Icon name="file-text" size={16} class="tint-ink-secondary" />
-                      <View class="min-w-0 flex-1">
-                        <Text class="truncate text-[13px] text-ink">{it().fileName ?? "Tệp đính kèm"}</Text>
-                        <Text class="truncate text-xs text-ink-secondary">{formatSize(it().sizeBytes)}</Text>
-                      </View>
-                    </Base>
+                    <View class="flex-row items-center gap-1">
+                      <Base testID={`drawer-shared-file-${it().id}`} accessibilityLabel={it().fileName ?? "Tệp"} onPress={() => props.onOpenFile(it())} class={`min-w-0 flex-1 flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
+                        <Icon name="file-text" size={16} class="tint-ink-secondary" />
+                        <View class="min-w-0 flex-1">
+                          <Text class="truncate text-[13px] text-ink">{it().fileName ?? "Tệp đính kèm"}</Text>
+                          <Text class="truncate text-xs text-ink-secondary">{formatSize(it().sizeBytes)}</Text>
+                        </View>
+                      </Base>
+                      <If when={props.onSaveFile !== undefined}>
+                        <IconButton
+                          testID={`drawer-shared-file-save-${it().id}`}
+                          icon="download"
+                          label="Lưu tệp"
+                          tooltip="Lưu tệp"
+                          iconSize={14}
+                          onPress={() => props.onSaveFile?.(it())}
+                        />
+                      </If>
+                    </View>
                   )}
                 </Each>
               </View>
@@ -401,13 +414,28 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
               <View testID="drawer-shared-links" class="gap-0.5 px-2">
                 <Each of={shared()} key={(it) => String(it.id)}>
                   {(it) => (
-                    <Base testID={`drawer-shared-link-${it().id}`} accessibilityLabel={it().title ?? it().url ?? "Liên kết"} onPress={() => { const u = safeMediaUrl(it().url); if (u !== null) openUrl(u); }} class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
-                      <Icon name="link" size={16} class="tint-accent" />
-                      <View class="min-w-0 flex-1">
-                        <Text class="truncate text-[13px] text-ink">{it().title ?? it().url ?? ""}</Text>
-                        <Text class="truncate text-xs text-ink-secondary">{it().url ?? ""}</Text>
-                      </View>
-                    </Base>
+                    <View class="flex-row items-center gap-1">
+                      <Base testID={`drawer-shared-link-${it().id}`} accessibilityLabel={it().title ?? it().url ?? "Liên kết"} onPress={() => { const u = safeMediaUrl(it().url); if (u !== null) openUrl(u); }} class={`min-w-0 flex-1 flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
+                        <Icon name="link" size={16} class="tint-accent" />
+                        <View class="min-w-0 flex-1">
+                          <Text class="truncate text-[13px] text-ink">{it().title ?? it().url ?? ""}</Text>
+                          <Text class="truncate text-xs text-ink-secondary">{it().url ?? ""}</Text>
+                        </View>
+                      </Base>
+                      <IconButton
+                        testID={`drawer-shared-link-copy-${it().id}`}
+                        icon="copy"
+                        label="Sao chép liên kết"
+                        tooltip="Sao chép liên kết"
+                        iconSize={14}
+                        onPress={() => {
+                          const u = (it().url ?? "").trim();
+                          if (u !== "") {
+                            void Clipboard.writeText(u).then(() => notify("Đã sao chép liên kết.", "success")).catch((e) => report(e));
+                          }
+                        }}
+                      />
+                    </View>
                   )}
                 </Each>
               </View>
