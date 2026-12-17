@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RSale (rustsale-v4) Linux packages (RS #335, #385, #394, #400, #406).
+# Molecular-level OS/Shell E2E verifier for RSale (rustsale-v4) Linux packages (RS #335, #385, #394, #400, #406, #409).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -14,8 +14,9 @@
 #       Registers `org.kde.StatusNotifierWatcher` (/StatusNotifierWatcher) and
 #       `org.freedesktop.Notifications` (/org/freedesktop/Notifications) on the isolated session
 #       bus, launches RSale, verifies `RegisterStatusNotifierItem`, reads
-#       `org.kde.StatusNotifierItem` properties and `com.canonical.dbusmenu.GetLayout` items
-#       ("Mở RSale", "Không làm phiền (DND)", "Thoát RSale").
+#       `org.kde.StatusNotifierItem` properties (retrying boundedly and listening for `NewIcon`
+#       until `IconPixmap` publishes `count > 0` with non-black visible pixels) and
+#       `com.canonical.dbusmenu.GetLayout` items ("Mở RSale", "Không làm phiền (DND)", "Thoát RSale").
 #   (b) Core child environment `/proc/<child_pid>/environ` & lazy-wa-worker guard (#385, #392, #394):
 #       Verifies a core cold-boot child spawned by RSale (`rustsale-rul-worker` preferred;
 #       fallback `rustsale-zalo-worker` / `rustsale-wa-worker`) inherits `DISPLAY=` and
@@ -44,7 +45,7 @@
 #     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <runner dir>/rustsale-wa-worker)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
 #     --startup-wait <sec>     Seconds to wait for core child + tray registration (default: 12)
-#     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels are verified
+#     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels + non-empty non-black IconPixmap are verified
 #     --expect-child-env       Fail unless the core child inherits DISPLAY + DBUS_SESSION_BUS_ADDRESS
 #     --expect-headed-guard    Fail unless cloak-runtime headless:false without DISPLAY returns
 #                              typed browser_startup Vietnamese error (PR #339)
@@ -304,6 +305,10 @@ def main():
     state_file = sys.argv[2]
 
     conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    SNI_INITIAL_DELAY_MS = max(10, int(os.environ.get("RS_SNI_INITIAL_DELAY_MS", "150")))
+    SNI_RETRY_INTERVAL_MS = max(20, int(os.environ.get("RS_SNI_RETRY_INTERVAL_MS", "150")))
+    SNI_MAX_WAIT_SEC = max(0.1, float(os.environ.get("RS_SNI_MAX_WAIT_MS", "5000")) / 1000.0)
+
     state = {
         "bus_address": os.environ.get("DBUS_SESSION_BUS_ADDRESS", ""),
         "watcher_owned": False,
@@ -312,9 +317,16 @@ def main():
         "inspected_items": [],
         "notifications": [],
         "sni_bus_names_seen": [],
+        "new_icon_signals": 0,
+        "sni_retry_config": {
+            "initial_delay_ms": SNI_INITIAL_DELAY_MS,
+            "retry_interval_ms": SNI_RETRY_INTERVAL_MS,
+            "max_wait_ms": int(round(SNI_MAX_WAIT_SEC * 1000)),
+        },
         "errors": [],
     }
     next_notif_id = [1]
+    sni_trackers = {}
 
     def flush():
         tmp = state_file + ".tmp"
@@ -322,16 +334,41 @@ def main():
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp, state_file)
 
-    def inspect_sni(sender, service, attempt=1):
+    def resolve_sni_target(sender, service):
         if service.startswith("/"):
-            bus_name = sender
-            obj_path = service
-        elif "/" in service:
+            return sender, service
+        if "/" in service:
             bus_name, rest = service.split("/", 1)
-            obj_path = "/" + rest
-        else:
-            bus_name = service
-            obj_path = "/StatusNotifierItem"
+            return bus_name, "/" + rest
+        return service, "/StatusNotifierItem"
+
+    def ensure_tracker(sender, service):
+        key = (sender, service)
+        tr = sni_trackers.get(key)
+        if tr is None:
+            bus_name, obj_path = resolve_sni_target(sender, service)
+            tr = {
+                "sender": sender,
+                "service": service,
+                "bus_name": bus_name,
+                "object_path": obj_path,
+                "started_at": time.monotonic(),
+                "attempts": 0,
+                "new_icon_signals": 0,
+                "timer_id": None,
+                "complete": False,
+                "ready": False,
+            }
+            sni_trackers[key] = tr
+        return tr
+
+    def inspect_sni(sender, service, trigger="poll"):
+        tr = ensure_tracker(sender, service)
+        if trigger == "poll":
+            tr["timer_id"] = None
+        tr["attempts"] += 1
+        bus_name = tr["bus_name"]
+        obj_path = tr["object_path"]
 
         record = {
             "sender": sender,
@@ -339,7 +376,18 @@ def main():
             "bus_name": bus_name,
             "object_path": obj_path,
             "timestamp": time.time(),
+            "attempts": tr["attempts"],
+            "wait_ms": int(round((time.monotonic() - tr["started_at"]) * 1000)),
+            "new_icon_signals": tr["new_icon_signals"],
+            "last_trigger": trigger,
+            "inspection_complete": False,
+            "complete_reason": None,
             "properties": {},
+            "icon_pixmap_info": {
+                "count": 0,
+                "sizes": [],
+                "non_black_visible_pixels": 0,
+            },
             "menu_path": None,
             "menu_items": [],
             "menu_labels": [],
@@ -400,9 +448,43 @@ def main():
                 ]
         except Exception as exc:
             record["error"] = str(exc)
-            if attempt < 3:
-                GLib.timeout_add(300, inspect_sni, sender, service, attempt + 1)
-                return False
+
+        elapsed = time.monotonic() - tr["started_at"]
+        record["wait_ms"] = int(round(elapsed * 1000))
+        pm_info = record["icon_pixmap_info"]
+        has_pixmap = (pm_info.get("count") or 0) > 0
+        has_visible_pixmap = has_pixmap and (pm_info.get("non_black_visible_pixels") or 0) > 0
+        has_menu = len(record["menu_labels"]) > 0
+        ready = (record["error"] is None) and has_visible_pixmap and has_menu
+
+        if ready:
+            tr["ready"] = True
+            tr["complete"] = True
+            if tr["timer_id"] is not None:
+                GLib.source_remove(tr["timer_id"])
+                tr["timer_id"] = None
+            record["inspection_complete"] = True
+            record["complete_reason"] = "ready"
+        elif elapsed < SNI_MAX_WAIT_SEC:
+            record["inspection_complete"] = False
+            record["complete_reason"] = None
+            if tr["timer_id"] is None:
+                remaining_ms = max(20, int(round((SNI_MAX_WAIT_SEC - elapsed) * 1000)))
+                delay_ms = min(SNI_RETRY_INTERVAL_MS, remaining_ms)
+                tr["timer_id"] = GLib.timeout_add(delay_ms, inspect_sni, sender, service, "poll")
+        else:
+            tr["complete"] = True
+            record["inspection_complete"] = True
+            if record["error"]:
+                record["complete_reason"] = "timeout_error"
+            elif not has_pixmap:
+                record["complete_reason"] = "timeout_pixmap_missing"
+            elif not has_visible_pixmap:
+                record["complete_reason"] = "timeout_pixmap_all_black"
+            elif not has_menu:
+                record["complete_reason"] = "timeout_menu_missing"
+            else:
+                record["complete_reason"] = "timeout"
 
         # Replace any earlier inspection of the same sender+service
         state["inspected_items"] = [
@@ -413,12 +495,28 @@ def main():
         flush()
         return False
 
+    def on_new_icon(_conn, sig_sender, _obj_path, _iface, _signal_name, _params, *_extra):
+        state["new_icon_signals"] = state.get("new_icon_signals", 0) + 1
+        for tr in list(sni_trackers.values()):
+            if tr["sender"] == sig_sender or tr["bus_name"] == sig_sender:
+                tr["new_icon_signals"] += 1
+                if not tr["ready"]:
+                    if tr["timer_id"] is not None:
+                        GLib.source_remove(tr["timer_id"])
+                        tr["timer_id"] = None
+                    GLib.idle_add(inspect_sni, tr["sender"], tr["service"], "NewIcon")
+        flush()
+
     def handle_snw_method(_conn, sender, _path, _iface, method, params, invocation):
         if method == "RegisterStatusNotifierItem":
             service = params.unpack()[0]
             entry = f"{sender}:{service}"
             if entry not in state["registered_items"]:
                 state["registered_items"].append(entry)
+            tr = ensure_tracker(sender, service)
+            if tr["timer_id"] is not None:
+                GLib.source_remove(tr["timer_id"])
+                tr["timer_id"] = None
             invocation.return_value(None)
             conn.emit_signal(
                 None,
@@ -428,7 +526,7 @@ def main():
                 GLib.Variant("(s)", (service,)),
             )
             flush()
-            GLib.timeout_add(150, inspect_sni, sender, service, 1)
+            tr["timer_id"] = GLib.timeout_add(SNI_INITIAL_DELAY_MS, inspect_sni, sender, service, "poll")
         elif method == "RegisterStatusNotifierHost":
             invocation.return_value(None)
             conn.emit_signal(
@@ -493,6 +591,17 @@ def main():
         notif_info,
         handle_notif_method,
         None,
+        None,
+    )
+
+    conn.signal_subscribe(
+        None,
+        "org.kde.StatusNotifierItem",
+        "NewIcon",
+        None,
+        None,
+        Gio.DBusSignalFlags.NONE,
+        on_new_icon,
         None,
     )
 
@@ -1033,13 +1142,19 @@ for _ in $(seq 1 "$STEPS"); do
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 items = d.get("inspected_items") or []
-sys.exit(0 if any(it.get("menu_labels") for it in items) else 1)
+sys.exit(0 if any(
+    it.get("menu_labels")
+    and isinstance(it.get("icon_pixmap_info"), dict)
+    and (it["icon_pixmap_info"].get("count") or 0) > 0
+    and (it["icon_pixmap_info"].get("non_black_visible_pixels") or 0) > 0
+    for it in items
+) else 1)
 PYCHK
     then
       SNI_READY=1
     fi
   fi
-  # Early exit once preferred rustsale-rul-worker environ + SNI menu inspection succeed,
+  # Early exit once preferred rustsale-rul-worker environ + SNI menu + IconPixmap inspection succeed,
   # rustsale-zalo-worker has been observed (checkEnabledWhatsapp() runs after startZaloWorker()),
   # and the 2.0s settle window passes. If rustsale-zalo-worker has not been seen yet (or is absent),
   # keep polling until STARTUP_WAIT so late spawns are caught without causing a false failure.
@@ -1057,6 +1172,34 @@ PYCHK
   fi
   sleep 0.5
 done
+
+# If RSale registered an SNI item late in STARTUP_WAIT and dbus_watcher.py is still inside its
+# bounded IconPixmap retry window, keep APP_PID alive briefly (max 6.0s) until inspection completes.
+if [[ "$SNI_READY" == "0" && -f "$STATE_FILE" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+  for _ in $(seq 1 24); do
+    if python3 - "$STATE_FILE" <<'PYWAIT'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+regs = d.get("registered_items") or []
+if not regs:
+    sys.exit(0)
+items = d.get("inspected_items") or []
+by_key = {f"{it.get('sender')}:{it.get('service')}": it for it in items}
+all_done = all(
+    (entry in by_key) and bool(by_key[entry].get("inspection_complete"))
+    for entry in regs
+)
+sys.exit(0 if all_done else 1)
+PYWAIT
+    then
+      break
+    fi
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.25
+  done
+fi
 
 APP_EXE=""
 APP_MALLOC_ARENA_MAX=""
@@ -1577,12 +1720,13 @@ report(
     hard_fail=not watcher_ok,
 )
 
-# 3. D-Bus System Tray registration + DbusMenu labels + non-black IconPixmap (tray-icon.png guard #385)
+# 3. D-Bus System Tray registration + DbusMenu labels + fail-closed non-black IconPixmap (tray-icon.png guard #385, #409)
 expected_labels = ["Mở RSale", "Không làm phiền (DND)", "Thoát RSale"]
 reg_items = dbus.get("registered_items") or []
 inspected = dbus.get("inspected_items") or []
 all_labels = []
 pixmap_infos = []
+sni_probes = []
 for it in inspected:
     for lbl in it.get("menu_labels") or []:
         if lbl not in all_labels:
@@ -1590,25 +1734,49 @@ for it in inspected:
     pm = it.get("icon_pixmap_info")
     if isinstance(pm, dict):
         pixmap_infos.append(pm)
+    sni_probes.append({
+        "service": it.get("service"),
+        "attempts": it.get("attempts"),
+        "wait_ms": it.get("wait_ms"),
+        "new_icon_signals": it.get("new_icon_signals"),
+        "complete_reason": it.get("complete_reason"),
+    })
 missing_labels = [lbl for lbl in expected_labels if lbl not in all_labels]
-pixmap_bad = any(
-    pm.get("count", 0) > 0 and pm.get("non_black_visible_pixels", 0) == 0
+pixmap_missing = len(pixmap_infos) == 0 or not any(
+    (pm.get("count") or 0) > 0 for pm in pixmap_infos
+)
+pixmap_all_black = (not pixmap_missing) and any(
+    (pm.get("count") or 0) > 0 and (pm.get("non_black_visible_pixels") or 0) == 0
     for pm in pixmap_infos
 )
-tray_ok = len(reg_items) > 0 and len(missing_labels) == 0 and not pixmap_bad
+tray_ok = (
+    len(reg_items) > 0
+    and len(missing_labels) == 0
+    and not pixmap_missing
+    and not pixmap_all_black
+)
 
 if tray_ok:
     report(
         "dbus.tray_sni_and_menu",
         "PASS",
-        f"registered={reg_items} menu_labels={all_labels} icon_pixmap={pixmap_infos}",
+        f"registered={reg_items} menu_labels={all_labels} icon_pixmap={pixmap_infos} sni_probe={sni_probes}",
     )
 else:
+    tray_reasons = []
+    if len(reg_items) == 0:
+        tray_reasons.append("sni_not_registered")
+    if missing_labels:
+        tray_reasons.append("menu_labels_missing")
+    if pixmap_missing:
+        tray_reasons.append("pixmap_missing")
+    if pixmap_all_black:
+        tray_reasons.append("pixmap_all_black")
     status = "FAIL" if expect_tray else "OBSERVED-FAIL"
     report(
         "dbus.tray_sni_and_menu",
         status,
-        f"registered={len(reg_items)} sni_names={dbus.get('sni_bus_names_seen')} menu_labels={all_labels} missing={missing_labels} icon_pixmap={pixmap_infos} pixmap_all_black={pixmap_bad}",
+        f"reasons={tray_reasons} registered={len(reg_items)} sni_names={dbus.get('sni_bus_names_seen')} menu_labels={all_labels} missing={missing_labels} icon_pixmap={pixmap_infos} pixmap_missing={pixmap_missing} pixmap_all_black={pixmap_all_black} sni_probe={sni_probes}",
         hard_fail=expect_tray,
     )
 
