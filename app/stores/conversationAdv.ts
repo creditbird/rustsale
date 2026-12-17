@@ -1,10 +1,13 @@
 import {
   bodyOf,
+  dateSeparatorLabel,
   isRecalledMessage,
+  localDateKey,
   type ConversationAttachment,
   type TimelineMessage,
 } from "./format";
 import { formatEmoticons } from "./emoticons";
+import { channelLabel, normalizeChannel, type ChannelId } from "./channelRegistry";
 
 export interface ChannelBadgeSummary {
   channel: string;
@@ -30,6 +33,11 @@ export interface ConversationParticipantSummary {
   participantRole: string;
 }
 
+export interface ConversationMemberAvatar {
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
+
 export interface InboxItem {
   key: string;
   kind?: "customer" | "unknown" | "group";
@@ -45,6 +53,10 @@ export interface InboxItem {
   replyTargets: InboxReplyTarget[];
   participantCount?: number;
   participants?: ConversationParticipantSummary[];
+  /** Up to a few member avatars for the group collage (`.rul` core contract of #402); falls back to `participants`. */
+  memberAvatars?: ConversationMemberAvatar[];
+  /** Total group members (`memberAvatars` is only a sample); falls back to `participantCount` then the sample size. */
+  memberCount?: number;
 }
 
 export interface PinnedMessage {
@@ -162,24 +174,15 @@ export interface ForwardTargetOption {
 
 // ---- Channel helpers (RS #124) ----
 
-export type NormalizedChannel = "zalo" | "messenger" | "whatsapp" | "email" | "other";
+export type NormalizedChannel = ChannelId;
 
+/** Channel key via the registry (`fb`/`facebook` -> messenger, `wa` -> whatsapp, `tg` -> telegram, `mail` -> email). */
 export function normalizeChannelKey(raw: string | null | undefined): NormalizedChannel {
-  const s = (raw ?? "").trim().toLowerCase();
-  if (s === "zalo") return "zalo";
-  if (s === "messenger" || s === "facebook" || s === "fb") return "messenger";
-  if (s === "whatsapp" || s === "wa") return "whatsapp";
-  if (s === "email" || s === "mail") return "email";
-  return "other";
+  return normalizeChannel(raw);
 }
 
 export function channelDisplayLabel(raw: string | null | undefined): string {
-  const k = normalizeChannelKey(raw);
-  if (k === "zalo") return "Zalo";
-  if (k === "messenger") return "Messenger";
-  if (k === "whatsapp") return "WhatsApp";
-  if (k === "email") return "Email";
-  return (raw ?? "Kênh").trim() || "Kênh";
+  return channelLabel(raw);
 }
 
 /** Resolves unique channel keys for an inbox item (preferring `channels`, falling back to `replyTargets`). */
@@ -506,6 +509,8 @@ export function collectGalleryImages(
 // ---- Multi-image collage grouping & jump-index helpers (RS-V4 #362) ----
 
 export const COLLAGE_MAX_GAP_MS = 90_000;
+/** Consecutive messages of one sender within this gap form a cluster (name/avatar once, tighter spacing). */
+export const CLUSTER_MAX_GAP_MS = 180_000;
 
 export type TimelineMessageWithSender = TimelineMessage & {
   senderIdentityId?: number | null;
@@ -532,6 +537,16 @@ export interface TimelineDisplayRow {
   occurredAt: string;
   /** True when >= 2 consecutive image-only messages were coalesced into a single album bubble. */
   isCoalescedAlbum: boolean;
+  /** `date_separator` rows carry no bubble: only `dateKey`/`dateLabel` (`message` is the day's first message). */
+  kind: "message" | "date_separator";
+  /** `YYYY-MM-DD` of the day (machine time zone) for `date_separator` rows. */
+  dateKey?: string;
+  /** "Hôm nay" / "Hôm qua" / "dd/MM/yyyy" for `date_separator` rows. */
+  dateLabel?: string;
+  /** First bubble of a same-sender cluster (3-minute rule): shows name and avatar. */
+  isClusterStart: boolean;
+  /** Later bubble of a cluster: hides the repeated name/avatar and tightens the gap above. */
+  isClusterContinuation: boolean;
 }
 
 export type CollageLayoutKind = "none" | "single" | "two_col" | "one_plus_two" | "grid_2x2" | "grid_2x2_more";
@@ -587,20 +602,41 @@ function canCoalesceImageMessages(
   return Math.abs(nextMs - prevMs) <= maxGapMs;
 }
 
+function canClusterMessages(prev: TimelineMessage, next: TimelineMessage, fallbackChannel: string): boolean {
+  if (isRecalledMessage(prev) || isRecalledMessage(next)) return false;
+  if ((prev.direction ?? "").toLowerCase() !== (next.direction ?? "").toLowerCase()) return false;
+  if (normalizeChannelKey(prev.channel || fallbackChannel) !== normalizeChannelKey(next.channel || fallbackChannel)) {
+    return false;
+  }
+  if (collageSenderKey(prev) !== collageSenderKey(next)) return false;
+  const prevMs = Date.parse(prev.occurredAt);
+  const nextMs = Date.parse(next.occurredAt);
+  if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) return false;
+  if (localDateKey(prevMs) !== localDateKey(nextMs)) return false;
+  return Math.abs(nextMs - prevMs) <= CLUSTER_MAX_GAP_MS;
+}
+
 /**
- * Groups timeline messages into display rows for Zalo, WhatsApp, Messenger and Email:
+ * Groups timeline messages into display rows for Zalo, WhatsApp, Messenger, Email and Telegram:
  * - Single messages with `>= 2` images keep their own row with `collageImages.length >= 2`.
  * - Consecutive image-only messages (no text, no files, no reply quote, not recalled/sticker)
  *   from the same sender, direction and channel within `maxGapMs` (default 90s) coalesce into
  *   one album row.
+ * - Consecutive rows of the same sender, direction, channel and day within 3 minutes are a cluster:
+ *   `isClusterStart` on the first, `isClusterContinuation` on the rest.
+ * - With `nowMs`, a `date_separator` row ("Hôm nay", "Hôm qua", "dd/MM/yyyy" in the machine's time zone)
+ *   precedes the first message of every day. Without it the rows are bubbles only.
  */
 export function groupTimelineDisplayRows(
   messages: readonly TimelineMessage[],
-  opts?: { fallbackChannel?: string; maxGapMs?: number },
+  opts?: { fallbackChannel?: string; maxGapMs?: number; nowMs?: number },
 ): TimelineDisplayRow[] {
   const fallbackChannel = opts?.fallbackChannel ?? "";
   const maxGapMs = opts?.maxGapMs ?? COLLAGE_MAX_GAP_MS;
+  const nowMs = opts?.nowMs;
   const rows: TimelineDisplayRow[] = [];
+  let lastDateKey = "";
+  let prevBubble: TimelineDisplayRow | null = null;
 
   for (const m of messages) {
     const imgs = messageImageAttachments(m).map((att) => ({
@@ -609,24 +645,89 @@ export function groupTimelineDisplayRows(
       occurredAt: m.occurredAt,
     }));
     const prevRow = rows[rows.length - 1];
-    const prevLastMsg = prevRow ? prevRow.messages[prevRow.messages.length - 1] : null;
+    const prevLastMsg = prevRow && prevRow.kind === "message" ? prevRow.messages[prevRow.messages.length - 1] : null;
     if (prevRow && prevLastMsg && canCoalesceImageMessages(prevLastMsg, m, fallbackChannel, maxGapMs)) {
       prevRow.messages.push(m);
       prevRow.collageImages.push(...imgs);
       prevRow.occurredAt = m.occurredAt;
       prevRow.isCoalescedAlbum = true;
-    } else {
+      continue;
+    }
+
+    const dateKey = localDateKey(Date.parse(m.occurredAt));
+    if (nowMs !== undefined && dateKey !== "" && dateKey !== lastDateKey) {
       rows.push({
-        key: String(m.id),
+        key: `sep-${dateKey}`,
         message: m,
-        messages: [m],
-        collageImages: imgs,
+        messages: [],
+        collageImages: [],
         occurredAt: m.occurredAt,
         isCoalescedAlbum: false,
+        kind: "date_separator",
+        dateKey,
+        dateLabel: dateSeparatorLabel(m.occurredAt, nowMs),
+        isClusterStart: false,
+        isClusterContinuation: false,
       });
+      prevBubble = null;
     }
+    if (dateKey !== "") lastDateKey = dateKey;
+
+    const continues =
+      prevBubble !== null && canClusterMessages(prevBubble.messages[prevBubble.messages.length - 1], m, fallbackChannel);
+    const row: TimelineDisplayRow = {
+      key: String(m.id),
+      message: m,
+      messages: [m],
+      collageImages: imgs,
+      occurredAt: m.occurredAt,
+      isCoalescedAlbum: false,
+      kind: "message",
+      isClusterStart: !continues,
+      isClusterContinuation: continues,
+    };
+    rows.push(row);
+    prevBubble = row;
   }
   return rows;
+}
+
+// ---- Chat bubble UX helpers (RS-V4 #402): outbound status, "new messages below" counting ----
+
+export type OutboundStatusKind = "sending" | "sent" | "delivered" | "failed";
+
+/** The footer status of an outbound message, or `null` (inbound, recalled, or a status the core has not set). */
+export function outboundStatusKind(m: Pick<TimelineMessage, "direction" | "status"> & Partial<TimelineMessage>): OutboundStatusKind | null {
+  if ((m.direction ?? "").toLowerCase() !== "outbound" || isRecalledMessage(m)) return null;
+  const st = (m.status ?? "").trim().toLowerCase();
+  if (st === "sending" || st === "queued" || st === "pending") return "sending";
+  if (st === "sent") return "sent";
+  if (st === "delivered" || st === "read" || st === "seen") return "delivered";
+  if (st === "failed" || st === "error") return "failed";
+  return null;
+}
+
+/** How far from the end (points) the chat still counts as "at the bottom" (follows new messages). */
+export const SCROLL_BOTTOM_THRESHOLD = 96;
+
+/** Incoming (not mine) messages in `incoming` that `known` does not hold yet: the "N tin mới" count. */
+export function countNewInboundMessages(
+  known: readonly Pick<TimelineMessage, "id">[],
+  incoming: readonly TimelineMessage[],
+): number {
+  const seen = new Set<number>(known.map((m) => m.id));
+  let n = 0;
+  for (const m of incoming) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    if ((m.direction ?? "").toLowerCase() !== "outbound") n += 1;
+  }
+  return n;
+}
+
+/** "5 tin mới", "99+ tin mới" for the floating scroll button's badge. */
+export function formatUnreadBelow(count: number): string {
+  return `${count > 99 ? "99+" : String(Math.max(0, Math.trunc(count)))} tin mới`;
 }
 
 /** Resolves the virtualized `<List>` index containing `targetMessageId` (including messages coalesced inside a collage). */
@@ -636,6 +737,7 @@ export function findDisplayRowIndexForMessageId(
 ): number {
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
+    if (row.kind !== "message") continue;
     if (row.message.id === targetMessageId || row.messages.some((m) => m.id === targetMessageId)) {
       return i;
     }

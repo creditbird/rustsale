@@ -39,7 +39,22 @@
       "bubble-user-ink": "#162019",
       "messenger": "#6d28d9",
       "messenger-text": "#6d28d9",
-      "messenger-ink": "#ffffff"
+      "messenger-ink": "#ffffff",
+      "telegram": "#0a79b0",
+      "telegram-text": "#096ea0",
+      "telegram-ink": "#ffffff",
+      "avatar-1-bg": "#fde2e4",
+      "avatar-1-fg": "#9b1c2e",
+      "avatar-2-bg": "#fde8d0",
+      "avatar-2-fg": "#8a4300",
+      "avatar-3-bg": "#fff3c4",
+      "avatar-3-fg": "#6e5400",
+      "avatar-4-bg": "#d9f2dd",
+      "avatar-4-fg": "#176b34",
+      "avatar-5-bg": "#d6ebfb",
+      "avatar-5-fg": "#0f548f",
+      "avatar-6-bg": "#e6dcfa",
+      "avatar-6-fg": "#5b2fb3"
     },
     "dark": {
       "app": "#121212",
@@ -74,7 +89,22 @@
       "bubble-user-ink": "#ecf5ee",
       "messenger": "#7c3aed",
       "messenger-text": "#c4b5fd",
-      "messenger-ink": "#ffffff"
+      "messenger-ink": "#ffffff",
+      "telegram": "#1779b3",
+      "telegram-text": "#7cc8ee",
+      "telegram-ink": "#ffffff",
+      "avatar-1-bg": "#4a2229",
+      "avatar-1-fg": "#ffb3bd",
+      "avatar-2-bg": "#4a3220",
+      "avatar-2-fg": "#ffc896",
+      "avatar-3-bg": "#453b17",
+      "avatar-3-fg": "#ffe27a",
+      "avatar-4-bg": "#1f4128",
+      "avatar-4-fg": "#9fe3b0",
+      "avatar-5-bg": "#1c3a54",
+      "avatar-5-fg": "#a6d4fa",
+      "avatar-6-bg": "#382a5a",
+      "avatar-6-fg": "#cdbcfa"
     }
   }
 }
