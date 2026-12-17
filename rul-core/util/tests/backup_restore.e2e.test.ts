@@ -198,6 +198,76 @@ describe("backup.inspect / backup.restore", () => {
     } finally { chmodSync(roDir, 0o700); }
   });
 
+  test("RS #426: backup & restore preserves is_pinned, pinned_at, is_muted, muted_until, is_manual_unread; old .db/.rsbak missing the 5 columns restores cleanly with defaults", async () => {
+    // Part A: New DB with pin, mute, manual_unread -> backup .rsbak -> restore into fresh DB -> exact state preserved!
+    const src = dataDir(true);
+    const sdb = new Database(join(src, "rustsale.db"));
+    sdb.run(
+      "UPDATE channel_conversations SET is_pinned=1, pinned_at='2026-12-17T08:00:00.000Z', is_muted=1, muted_until='2099-01-01T00:00:00.000Z', is_manual_unread=1 WHERE external_thread_id='thread-zalo'",
+    );
+    sdb.run(
+      "UPDATE channel_conversations SET is_pinned=1, pinned_at='2026-12-17T09:00:00.000Z', is_muted=1, muted_until=NULL, is_manual_unread=0 WHERE external_thread_id='thread-whatsapp'",
+    );
+    sdb.close();
+
+    const bak: string = (await once(src, "backup.create", { outputPath: join(src, "v21.rsbak") })).ok.outputPath;
+    const dst = dataDir(false);
+    const r = await once(dst, "backup.restore", { inputPath: bak });
+    expect(r.err).toBeUndefined();
+    expect(r.ok.importedConversations).toBe(4);
+
+    const ddb = new Database(join(dst, "rustsale.db"), { readonly: true });
+    const zRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-zalo'").get() as any;
+    const wRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-whatsapp'").get() as any;
+    const mRow = ddb.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations WHERE external_thread_id='thread-messenger'").get() as any;
+    ddb.close();
+    expect(zRow).toEqual({
+      is_pinned: 1,
+      pinned_at: "2026-12-17T08:00:00.000Z",
+      is_muted: 1,
+      muted_until: "2099-01-01T00:00:00.000Z",
+      is_manual_unread: 1,
+    });
+    expect(wRow).toEqual({
+      is_pinned: 1,
+      pinned_at: "2026-12-17T09:00:00.000Z",
+      is_muted: 1,
+      muted_until: null,
+      is_manual_unread: 0,
+    });
+    expect(mRow).toEqual({ is_pinned: 0, pinned_at: null, is_muted: 0, muted_until: null, is_manual_unread: 0 });
+
+    // Part B: Old .db AND old .rsbak missing the 5 channel_conversations columns restore with 0 errors and clean defaults!
+    const oldDir = join(tmp, `old20-${++n}`);
+    mkdirSync(oldDir, { mode: 0o700 });
+    const oldDbPath = join(oldDir, "rustsale.db");
+    const oldDb = createSchema(oldDbPath);
+    seedFull(oldDb, { secrets: false });
+    oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN is_pinned");
+    oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN pinned_at");
+    oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN is_muted");
+    oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN muted_until");
+    oldDb.exec("ALTER TABLE channel_conversations DROP COLUMN is_manual_unread");
+    oldDb.close();
+
+    // Create an .rsbak from that pre-0.1.0-21 DB and restore BOTH the raw old .db and the old .rsbak
+    const oldBak: string = (await once(oldDir, "backup.create", { outputPath: join(oldDir, "old20.rsbak") })).ok.outputPath;
+    for (const inputPath of [oldDbPath, oldBak]) {
+      const dstOld = dataDir(false);
+      const res = await once(dstOld, "backup.restore", { inputPath });
+      expect(res.err).toBeUndefined();
+      expect(res.ok.importedConversations).toBe(4);
+      expect(res.ok.importedMessages).toBe(12);
+      const check = new Database(join(dstOld, "rustsale.db"), { readonly: true });
+      const rows = check.query("SELECT is_pinned, pinned_at, is_muted, muted_until, is_manual_unread FROM channel_conversations").all() as any[];
+      check.close();
+      expect(rows).toHaveLength(4);
+      for (const row of rows) {
+        expect(row).toEqual({ is_pinned: 0, pinned_at: null, is_muted: 0, muted_until: null, is_manual_unread: 0 });
+      }
+    }
+  });
+
   test("restore --dry-run style inspect changes nothing and makes no pre-restore backup", async () => {
     const src = dataDir(true);
     const bak: string = (await once(src, "backup.create", { outputPath: join(src, "b.rsbak") })).ok.outputPath;
