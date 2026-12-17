@@ -46,8 +46,8 @@ export const MAX_DATA_URL_BYTES = 15 * 1024 * 1024;
 export const MAX_FILES_PER_PICK = 10;
 /** A QR PNG is a few KiB; anything bigger is not one. */
 export const MAX_QR_BYTES = 1024 * 1024;
-/** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`, tightened to 16 in `#399`). */
-export const MAX_RESOLVED_MEDIA = 16;
+/** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`, 16 in `#399`, 8 in `#414`). */
+export const MAX_RESOLVED_MEDIA = 8;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const INCOMING_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,8}$/u;

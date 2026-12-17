@@ -38,6 +38,7 @@ import {
   reconcileActiveChannels,
   replaceSlashToken,
   resolveChannelFilterOptions,
+  safeMediaUrl,
   resolveComposerTargetForActiveChannels,
   resolveFacebookLastInboundAt,
   resolveMessageChannel,
@@ -174,7 +175,7 @@ export function ConversationScreen() {
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
 
-  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 16, epoch-fenced & cleared on thread switch)
+  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 8, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
@@ -717,6 +718,8 @@ export function ConversationScreen() {
         attachmentId: att.id,
         messageId,
         src,
+        thumbnailSrc: safeMediaUrl(att.thumbnailUrl),
+        needsFullMedia: !mediaCache.get(att.id)?.dataUrl && !!(localPath ?? att.localPath) && (src === "" || src === safeMediaUrl(att.thumbnailUrl)),
         localPath: localPath ?? att.localPath ?? null,
         remoteUrl: att.remoteUrl ?? null,
         fileName: att.fileName ?? `anh-${att.id}.jpg`,

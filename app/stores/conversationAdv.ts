@@ -119,6 +119,10 @@ export interface GalleryImageItem {
   attachmentId: number | null;
   messageId: number;
   src: string;
+  /** Small preview for the 48x48 filmstrip (RS #414); the lightbox stage keeps using `src`. */
+  thumbnailSrc?: string | null;
+  /** `src` is still empty or only the thumbnail while a local file can be loaded: the lightbox asks for it (RS #414). */
+  needsFullMedia?: boolean;
   localPath?: string | null;
   remoteUrl?: string | null;
   fileName?: string | null;
@@ -485,16 +489,19 @@ export function collectGalleryImages(
     for (const att of m.attachments ?? []) {
       if (!isImageAttachment(att)) continue;
       const cached = resolvedMedia[att.id];
-      const src =
-        cached?.dataUrl ??
-        safeMediaUrl(att.thumbnailUrl) ??
-        safeMediaUrl(att.remoteUrl) ??
-        "";
+      const thumbnailSrc = safeMediaUrl(att.thumbnailUrl);
+      // Sharp copy first: the lightbox must not stay stuck on the small thumbnail (RS #414).
+      const src = cached?.dataUrl ?? safeMediaUrl(att.remoteUrl) ?? thumbnailSrc ?? "";
+      const localPath = cached?.localPath ?? att.localPath ?? null;
+      const needsFullMedia =
+        !cached?.dataUrl && !!att.localPath && (src === "" || (thumbnailSrc !== null && src === thumbnailSrc));
       items.push({
         key: `${m.id}-${att.id}`,
         attachmentId: att.id,
         messageId: m.id,
         src,
+        thumbnailSrc,
+        needsFullMedia,
         localPath: cached?.localPath ?? att.localPath ?? null,
         remoteUrl: safeMediaUrl(att.remoteUrl),
         fileName: cached?.fileName ?? att.fileName ?? `anh-${att.id}.jpg`,

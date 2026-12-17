@@ -94,8 +94,13 @@ function InlineImageAttachment(props: {
   moreTestID?: () => string;
 }) {
   const imgDecodeError = signal(false);
+  // RS #414: the small bubble preview shows the (already small) `thumbnailUrl`; the full-size file is only loaded when
+  // there is no usable thumbnail, when it fails to decode, or when the lightbox opens.
+  const thumbDecodeError = signal(false);
   let lastAttId = props.att().id;
   let requestedAttId: number | null = null;
+  const thumbUrl = () => safeMediaUrl(props.att().thumbnailUrl);
+  const useThumb = () => thumbUrl() !== null && !thumbDecodeError();
 
   effect(() => {
     const a = props.att();
@@ -103,8 +108,9 @@ function InlineImageAttachment(props: {
       lastAttId = a.id;
       requestedAttId = null;
       imgDecodeError.set(false);
+      thumbDecodeError.set(false);
     }
-    if (a.id > 0 && requestedAttId !== a.id) {
+    if (a.id > 0 && !useThumb() && requestedAttId !== a.id) {
       requestedAttId = a.id;
       props.ensureAttachmentMedia(a);
     }
@@ -114,8 +120,8 @@ function InlineImageAttachment(props: {
   const height = props.height ?? 165;
   const radius = props.roundedClass ?? "rounded-[12px]";
   const cached = () => props.resolvedMedia()[props.att().id] ?? null;
-  const fallbackUrl = () => safeMediaUrl(props.att().thumbnailUrl) ?? safeMediaUrl(props.att().remoteUrl);
-  const src = () => cached()?.dataUrl ?? fallbackUrl();
+  const src = () =>
+    useThumb() ? thumbUrl() : (cached()?.dataUrl ?? safeMediaUrl(props.att().remoteUrl));
   const failed = () => imgDecodeError() || (!src() && props.mediaFailedIds().has(props.att().id));
   const loading = () => !src() && !failed();
   const extraCount = () => props.moreCount?.() ?? 0;
@@ -138,7 +144,10 @@ function InlineImageAttachment(props: {
             src={src() ?? ""}
             style={{ width, height, objectFit: "cover" }}
             class={`${radius} cursor-pointer`}
-            onError={() => imgDecodeError.set(true)}
+            onError={() => {
+              if (useThumb()) thumbDecodeError.set(true);
+              else imgDecodeError.set(true);
+            }}
           />
         </Base>
       </If>

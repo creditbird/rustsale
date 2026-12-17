@@ -27,6 +27,14 @@ export const GALLERY_STAGE_PADDING = 24;
 export const GALLERY_DRAG_THRESHOLD_PX = 4;
 export const GALLERY_THUMB_WIDTH = 52;
 export const GALLERY_THUMB_GAP = 8;
+/**
+ * The active `<Image>` is decoded ONCE at a fixed box no bigger than this (RS #414): NSH caches the decoded bitmap by
+ * `(src, style.width x style.height)`, so the box never follows `onLoad`, zoom or rotation (those run on the GPU).
+ */
+export const GALLERY_MAX_DECODE_WIDTH = 1440;
+export const GALLERY_MAX_DECODE_HEIGHT = 1080;
+/** Filmstrip thumbnails `<Image>` are only mounted within this many slides of the active one (RS #414). */
+export const GALLERY_THUMB_WINDOW = 8;
 
 export function clampZoom(value: number): number {
   return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(value * 100) / 100));
@@ -91,6 +99,24 @@ export function computeContainBox(
 }
 
 /**
+ * GPU factor that turns the fixed-box picture back into the stage after a 90°/270° turn: the painted `contain` rect
+ * (unrotated) shows as `(painted.height, painted.width)`, scaled to fit `fitWidth x fitHeight`. `1` at 0°/180°.
+ */
+export function computeRotateFitScale(
+  natural: GalleryNaturalSize | null,
+  decodeWidth: number,
+  decodeHeight: number,
+  fitWidth: number,
+  fitHeight: number,
+  rotationDeg: number,
+): number {
+  if (!rotationSwapsAxes(rotationDeg)) return 1;
+  const painted = computeContainBox(natural, decodeWidth, decodeHeight, 0);
+  const fit = Math.min(Math.max(1, fitWidth) / painted.height, Math.max(1, fitHeight) / painted.width);
+  return Number.isFinite(fit) && fit > 0 ? fit : 1;
+}
+
+/**
  * Computes the horizontal scroll offset needed to keep the active thumbnail centered in the thumbnail strip,
  * clamped to `[0, maxScroll]` so overflowing albums (e.g. 23 photos) stay smoothly in view on ArrowLeft/ArrowRight.
  */
@@ -112,22 +138,44 @@ export function computeThumbScrollOffset(
   return Math.round(Math.max(0, Math.min(maxScroll, ideal)));
 }
 
+/** The 48x48 filmstrip source: the small thumbnail when there is one, else the slide's own `src`. */
+export function thumbSrcOf(item: GalleryImageItem): string {
+  const t = item.thumbnailSrc;
+  return typeof t === "string" && t !== "" ? t : item.src;
+}
+
 /**
- * Returns unique positive attachment IDs needing `onEnsureMedia` for the active slide and its
- * immediate neighbors (`safeIndex - 1` and `safeIndex + 1`) when their `src` is still empty.
+ * A press on the active `<Image>` that lands outside the painted contain rect (the letterbox inside the fixed decode
+ * box) counts as a press on the dark stage. Only when the natural size is known, the zoom is <= 100% and the press knows
+ * its local position (`PressEvent.position`, transforms undone); otherwise it is a normal press on the photo.
+ */
+export function isPressOutsidePaintedImage(
+  pos: { x: number; y: number } | undefined,
+  natural: GalleryNaturalSize | null,
+  zoomValue: number,
+  decodeW: number,
+  decodeH: number,
+  painted: { width: number; height: number },
+): boolean {
+  if (!natural || zoomValue > 1 || !pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return false;
+  const left = (decodeW - painted.width) / 2;
+  const top = (decodeH - painted.height) / 2;
+  return pos.x < left || pos.x > left + painted.width || pos.y < top || pos.y > top + painted.height;
+}
+
+/**
+ * Attachment IDs that need `onEnsureMedia`: ONLY the slide being viewed (RS #414 drops the idx-1 / idx+1 preload that
+ * kept two extra full-size bitmaps alive). It needs media while its `src` is still empty, or while `needsFullMedia`
+ * says it only has a thumbnail so far.
  */
 export function galleryPreloadTargets(images: GalleryImageItem[], activeIndex: number): number[] {
   const len = images.length;
   if (len === 0) return [];
-  const idx = stepMatchIndex(activeIndex, 0, len);
-  const candidates = [images[idx], idx - 1 >= 0 ? images[idx - 1] : null, idx + 1 < len ? images[idx + 1] : null];
-  const ids: number[] = [];
-  for (const item of candidates) {
-    if (!item || item.src !== "") continue;
-    if (typeof item.attachmentId !== "number" || item.attachmentId <= 0) continue;
-    if (!ids.includes(item.attachmentId)) ids.push(item.attachmentId);
-  }
-  return ids;
+  const item = images[stepMatchIndex(activeIndex, 0, len)];
+  if (!item) return [];
+  if (typeof item.attachmentId !== "number" || item.attachmentId <= 0) return [];
+  if (item.src !== "" && item.needsFullMedia !== true) return [];
+  return [item.attachmentId];
 }
 
 interface GlassButtonProps {
@@ -173,6 +221,8 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   const isDragging = signal(false);
   const stageSize = signal<{ width: number; height: number }>({ width: 0, height: 0 });
   const naturalSize = signal<GalleryNaturalSize | null>(null);
+  // Headless/first-frame guard: `<Image>` waits for the first `onLayout` (one decode at the final box) but never forever.
+  const stageFallback = signal(false);
   const imageShown = signal(false);
   const isOsFullscreen = signal(false);
   const thumbViewportW = signal(0);
@@ -220,15 +270,26 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   const stageWidth = () => (stageSize().width > 0 ? stageSize().width : fitWidth() + GALLERY_STAGE_PADDING);
   const stageHeight = () => (stageSize().height > 0 ? stageSize().height : fitHeight() + GALLERY_STAGE_PADDING);
 
-  /** The painted box of the image at 100% (its natural aspect `contain`ed in the stage, rotation applied). */
-  const containBox = () => computeContainBox(naturalSize(), fitWidth(), fitHeight(), rotationDeg());
-  /** The layout box of the `<Image>` itself: swapped for 90°/270° because the CSS rotation turns it afterwards. */
-  const layoutBox = () => {
-    const box = containBox();
-    const z = zoom();
-    const w = Math.round(box.width * z);
-    const h = Math.round(box.height * z);
-    return rotationSwapsAxes(rotationDeg()) ? { width: h, height: w } : { width: w, height: h };
+  /**
+   * The `<Image>` layout box: FIXED. It never reads `naturalSize`, `zoom` or `rotationDeg`, so NSH decodes one bitmap
+   * per slide (cache key = src + width x height). Zoom and rotation are GPU `scale`/`rotate` on the layers above it.
+   */
+  const decodeWidth = () => Math.min(GALLERY_MAX_DECODE_WIDTH, fitWidth());
+  const decodeHeight = () => Math.min(GALLERY_MAX_DECODE_HEIGHT, fitHeight());
+  const stageReady = () => stageSize().width > 0 || stageFallback();
+
+  /** The painted `contain` rect of the picture inside the fixed decode box (unrotated). */
+  const paintedBox = () => computeContainBox(naturalSize(), decodeWidth(), decodeHeight(), 0);
+  /** GPU factor that fits the picture back into the stage after a 90°/270° turn (1 at 0°/180°). */
+  const rotateFitScale = () =>
+    computeRotateFitScale(naturalSize(), decodeWidth(), decodeHeight(), fitWidth(), fitHeight(), rotationDeg());
+  const effectiveScale = () => zoom() * rotateFitScale();
+  /** The painted box at zoom 100% as the user sees it (rotation + fit applied): what the pan clamp works with. */
+  const containBox = () => {
+    const painted = paintedBox();
+    if (!rotationSwapsAxes(rotationDeg())) return painted;
+    const k = rotateFitScale();
+    return { width: Math.max(1, Math.round(painted.height * k)), height: Math.max(1, Math.round(painted.width * k)) };
   };
 
   const clampPan = (x: number, y: number, z: number) => {
@@ -295,7 +356,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   let wasOpen = false;
   const requestedAttachments = new Set<number>();
 
-  // Reset zoom, pan, rotation & error on open or slide change; ensure current + neighbor media.
+  // Reset zoom, pan, rotation & error on open or slide change; ensure the viewed slide's full-size media.
   effect(() => {
     const open = props.open();
     if (!open) {
@@ -336,7 +397,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     // Clear loaded IDs from `requestedAttachments` so if an image is later evicted by LRU-24
     // and the user navigates back to it, it smoothly re-fetches on demand.
     for (const item of list) {
-      if (item.src !== "" && typeof item.attachmentId === "number") {
+      if (item.src !== "" && item.needsFullMedia !== true && typeof item.attachmentId === "number") {
         requestedAttachments.delete(item.attachmentId);
       }
     }
@@ -353,6 +414,16 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   effect(() => {
     if (!props.open() || !isLoaded() || imageShown()) return;
     const timer = setTimeout(() => imageShown.set(true), 350);
+    return () => clearTimeout(timer);
+  });
+
+  // If the stage never reports a layout (headless), mount the image on the fallback box after a short grace.
+  effect(() => {
+    if (!props.open() || stageSize().width > 0) {
+      stageFallback.set(false);
+      return;
+    }
+    const timer = setTimeout(() => stageFallback.set(true), 250);
     return () => clearTimeout(timer);
   });
 
@@ -446,10 +517,21 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     if (isDragging()) isDragging.set(false);
   };
 
+  /**
+   * The fixed `<Image>` box is the letterbox/pillarbox too, so a press on its empty dark margin (at zoom <= 1, once the
+   * natural size is known and the press knows its local position) counts as a press on the dark area: it closes.
+   */
+  const isOutsidePaintedImage = (pos: { x: number; y: number } | undefined): boolean =>
+    isPressOutsidePaintedImage(pos, naturalSize(), zoom(), decodeWidth(), decodeHeight(), paintedBox());
+
   /** A press on the image body toggles 100% <-> 200%; it never closes the lightbox (the image is the innermost pressable). */
-  const handleImagePress = () => {
+  const handleImagePress = (e?: { position?: { x: number; y: number } }) => {
     if (suppressNextClick) {
       suppressNextClick = false;
+      return;
+    }
+    if (isOutsidePaintedImage(e?.position)) {
+      handleClose();
       return;
     }
     toggleZoom();
@@ -532,6 +614,8 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       }}
       class="h-full w-full flex-1 flex-col bg-lightbox-backdrop"
     >
+      {/* Closed = nothing mounted: no stage, no decoded bitmap, no filmstrip thumbnails stay alive (RS #414). */}
+      <If when={props.open()}>
       <View class="h-full w-full min-h-0 flex-1 flex-col">
         {/* Floating glass top bar: counter + name on the left, zoom / rotate / fullscreen / actions on the right. */}
         <View class="shrink-0 flex-row items-center justify-between gap-3 px-4 pt-3 pb-1">
@@ -642,8 +726,13 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           accessibilityLabel="Vùng xem ảnh có thể kéo"
           accessibilityValue={{ text: `${panOffset().x},${panOffset().y}` }}
           onLayout={({ bounds }) => {
-            if (bounds.size.width > 0 && bounds.size.height > 0) {
-              stageSize.set({ width: bounds.size.width, height: bounds.size.height });
+            const w = bounds.size.width;
+            const h = bounds.size.height;
+            if (!(w > 0 && h > 0)) return;
+            const prev = stageSize();
+            // Sub-2pt jitter must not re-box (and so re-decode) the image.
+            if (Math.abs(w - prev.width) >= 2 || Math.abs(h - prev.height) >= 2) {
+              stageSize.set({ width: w, height: h });
             }
           }}
           onWheel={handleWheel}
@@ -681,44 +770,51 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
               class="items-center justify-center"
             >
               <View
-                testID="gallery-rotate-layer"
-                accessibilityValue={{ text: String(rotationDeg()) }}
-                style={{ rotate: `${rotationDeg()}deg` }}
+                testID="gallery-zoom-layer"
+                accessibilityValue={{ text: String(zoom()) }}
+                style={{ scale: effectiveScale() }}
                 class={`items-center justify-center ${motion()}`}
               >
-                <Each
-                  of={current() && current()!.src !== "" ? [current()!] : []}
-                  key={(img) => `${img.key}:${img.src}`}
+                <View
+                  testID="gallery-rotate-layer"
+                  accessibilityValue={{ text: String(rotationDeg()) }}
+                  style={{ rotate: `${rotationDeg()}deg` }}
+                  class={`items-center justify-center ${motion()}`}
                 >
-                  {(img) => (
-                    <Image
-                      testID="gallery-active-image"
-                      src={img().src}
-                      accessibilityLabel={img().fileName || "Ảnh đang xem"}
-                      onLoad={({ size }) => {
-                        if (size.width > 0 && size.height > 0) {
-                          naturalSize.set({ width: size.width, height: size.height });
-                          applyZoom(zoom());
-                        }
-                        imageShown.set(true);
-                      }}
-                      onPressDown={(e) => beginDrag(e.pagePosition.x, e.pagePosition.y)}
-                      onPressUp={endDrag}
-                      onPress={handleImagePress}
-                      style={{
-                        width: layoutBox().width,
-                        height: layoutBox().height,
-                        objectFit: "contain",
-                        opacity: imageShown() ? 1 : 0,
-                        scale: imageShown() ? 1 : 0.97,
-                      }}
-                      class={`rounded-[6px] ${motion()} ${
-                        zoom() > 1 ? (isDragging() ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
-                      }`}
-                      onError={() => imageError.set(true)}
-                    />
-                  )}
-                </Each>
+                  <Each
+                    of={current() && current()!.src !== "" && stageReady() ? [current()!] : []}
+                    key={(img) => `${img.key}:${img.src}`}
+                  >
+                    {(img) => (
+                      <Image
+                        testID="gallery-active-image"
+                        src={img().src}
+                        accessibilityLabel={img().fileName || "Ảnh đang xem"}
+                        onLoad={({ size }) => {
+                          if (size.width > 0 && size.height > 0) {
+                            naturalSize.set({ width: size.width, height: size.height });
+                            applyZoom(zoom());
+                          }
+                          imageShown.set(true);
+                        }}
+                        onPressDown={(e) => beginDrag(e.pagePosition.x, e.pagePosition.y)}
+                        onPressUp={endDrag}
+                        onPress={handleImagePress}
+                        style={{
+                          width: decodeWidth(),
+                          height: decodeHeight(),
+                          objectFit: "contain",
+                          opacity: imageShown() ? 1 : 0,
+                          scale: imageShown() ? 1 : 0.97,
+                        }}
+                        class={`rounded-[6px] ${motion()} ${
+                          zoom() > 1 ? (isDragging() ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
+                        }`}
+                        onError={() => imageError.set(true)}
+                      />
+                    )}
+                  </Each>
+                </View>
               </View>
             </View>
           </If>
@@ -764,6 +860,8 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
               <Scroll
                 ref={(r) => {
                   thumbScrollRef = r;
+                  // The strip mounts with the open dialog: re-centre the active thumb once it exists (outside tracking).
+                  queueMicrotask(() => r.scrollTo({ x: thumbScrollX(), animated: false }));
                 }}
                 testID="gallery-thumb-scroll"
                 accessibilityLabel="Danh sách ảnh thu nhỏ"
@@ -775,7 +873,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                 class="max-h-[60px] max-w-[880px]"
               >
                 <View class="flex-row items-center gap-2">
-                  <Each of={props.images()} key={(img) => `${img.key}:${img.src}`}>
+                  <Each of={props.images()} key={(img) => `${img.key}:${thumbSrcOf(img)}`}>
                     {(img, idx) => (
                       <Base
                         testID={`gallery-thumb-${idx()}`}
@@ -783,15 +881,20 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                         onPress={() => props.onChangeIndex(idx())}
                         class={`h-[52px] w-[52px] shrink-0 overflow-hidden rounded-[10px] border-2 cursor-pointer disabled:cursor-default transition duration-150 ease-out ${FOCUS} ${safeIndex() === idx() ? "border-lightbox-ink opacity-100" : "border-transparent opacity-60 hover:opacity-100"}`}
                       >
-                        <If when={img().src !== ""}>
+                        {/* Only slides within +-GALLERY_THUMB_WINDOW of the active one mount a decoded `<Image>`. */}
+                        <If when={Math.abs(idx() - safeIndex()) <= GALLERY_THUMB_WINDOW && thumbSrcOf(img()) !== ""}>
                           <Image
-                            src={img().src}
+                            testID={`gallery-thumb-img-${idx()}`}
+                            src={thumbSrcOf(img())}
                             style={{ width: 48, height: 48, objectFit: "cover" }}
                             class="rounded-[7px]"
                           />
                         </If>
-                        <If when={img().src === ""}>
-                          <View class="h-12 w-12 items-center justify-center rounded-[7px] bg-lightbox-glass-hover">
+                        <If when={Math.abs(idx() - safeIndex()) > GALLERY_THUMB_WINDOW || thumbSrcOf(img()) === ""}>
+                          <View
+                            testID={`gallery-thumb-ph-${idx()}`}
+                            class="h-12 w-12 items-center justify-center rounded-[7px] bg-lightbox-glass-hover"
+                          >
                             <Icon name="image" size={16} class="tint-lightbox-ink-muted" />
                           </View>
                         </If>
@@ -804,6 +907,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           </View>
         </If>
       </View>
+      </If>
     </Dialog>
   );
 }

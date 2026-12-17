@@ -6,7 +6,7 @@
  *   2. Mũi 3A — Eliminate `+180 MB` Base64 media RAM leak in `ConversationScreen.tsx` & `mediaSpool.ts`:
  *      - `choose()` & `cleanup()` clear `resolvedMedia`, `mediaFailedIds`, `inFlightMedia`, revoke `blob:` URLs,
  *        and advance `mediaEpoch` so late in-flight promises from a previous thread are dropped & revoked.
- *      - Hard `MAX_RESOLVED_MEDIA = 16` LRU cap inside an open conversation evicts least-recently-used images (tightened from 24 in RS-V4 #399).
+ *      - Hard `MAX_RESOLVED_MEDIA = 8` LRU cap inside an open conversation evicts least-recently-used images (24 -> 16 in RS-V4 #399, 16 -> 8 in RS #414).
  *      - `file://` URL path (with `blob:` / `data:` fallbacks) keeps image bytes out of QuickJS heap (`RS-V4 #399`).
  */
 import { expect, test } from "nsh/test";
@@ -96,17 +96,17 @@ const SAMPLE_TEMPLATES: QuickTemplate[] = [
 ];
 
 // =============================================================================
-// 1. Unit Tests: LRU-16 Cap, Touch Promotion, Clear, file:// & Blob URL Optimization
+// 1. Unit Tests: LRU-8 Cap, Touch Promotion, Clear, file:// & Blob URL Optimization
 // =============================================================================
 
-test("RS-V4 #391/#399: MAX_RESOLVED_MEDIA === 16, LRU evicts strictly oldest and respects touchResolvedMedia", () => {
-  expect(MAX_RESOLVED_MEDIA).toBe(16);
-  expect(SCREEN_MAX_RESOLVED_MEDIA).toBe(16);
+test("RS-V4 #391/#399/#414: MAX_RESOLVED_MEDIA === 8, LRU evicts strictly oldest and respects touchResolvedMedia", () => {
+  expect(MAX_RESOLVED_MEDIA).toBe(8);
+  expect(SCREEN_MAX_RESOLVED_MEDIA).toBe(8);
 
   let state = createResolvedMediaLru<AttachmentMediaPayload>();
   const allEvictedIds: number[] = [];
 
-  // Load 35 images -> size never exceeds 16, oldest 1..19 evicted in order.
+  // Load 35 images -> size never exceeds 8, oldest 1..27 evicted in order.
   for (let id = 1; id <= 35; id += 1) {
     const res = putResolvedMedia(
       state,
@@ -120,31 +120,31 @@ test("RS-V4 #391/#399: MAX_RESOLVED_MEDIA === 16, LRU evicts strictly oldest and
     for (const ev of res.evicted) allEvictedIds.push(ev.id);
   }
 
-  expect(Object.keys(state.entries).length).toBe(16);
-  expect(allEvictedIds).toEqual(Array.from({ length: 19 }, (_, i) => i + 1));
-  expect(state.order[0]).toBe(20);
+  expect(Object.keys(state.entries).length).toBe(8);
+  expect(allEvictedIds).toEqual(Array.from({ length: 27 }, (_, i) => i + 1));
+  expect(state.order[0]).toBe(28);
   expect(state.order[state.order.length - 1]).toBe(35);
 
-  // Touching oldest entry (20) promotes it to MRU so next insert (36) evicts 21 instead of 20.
-  state = touchResolvedMedia(state, 20);
-  expect(state.order[state.order.length - 1]).toBe(20);
+  // Touching oldest entry (28) promotes it to MRU so next insert (36) evicts 29 instead of 28.
+  state = touchResolvedMedia(state, 28);
+  expect(state.order[state.order.length - 1]).toBe(28);
   const after36 = putResolvedMedia(state, 36, { dataUrl: "blob:nsh/img-36", mimeType: "image/png" });
   state = after36.state;
-  expect(after36.evicted.map((e) => e.id)).toEqual([21]);
-  expect(state.entries[20]?.dataUrl).toBe("blob:nsh/img-20");
-  expect(state.entries[21]).toBeUndefined();
+  expect(after36.evicted.map((e) => e.id)).toEqual([29]);
+  expect(state.entries[28]?.dataUrl).toBe("blob:nsh/img-28");
+  expect(state.entries[29]).toBeUndefined();
 
   // Replacing an existing entry returns its previous payload for revocation.
-  const replaced = putResolvedMedia(state, 20, { dataUrl: "blob:nsh/img-20-v2", mimeType: "image/png" });
+  const replaced = putResolvedMedia(state, 28, { dataUrl: "blob:nsh/img-28-v2", mimeType: "image/png" });
   state = replaced.state;
-  expect(replaced.evicted).toEqual([{ id: 20, payload: { dataUrl: "blob:nsh/img-20", mimeType: "image/png" } }]);
-  expect(state.entries[20]?.dataUrl).toBe("blob:nsh/img-20-v2");
+  expect(replaced.evicted).toEqual([{ id: 28, payload: { dataUrl: "blob:nsh/img-28", mimeType: "image/png" } }]);
+  expect(state.entries[28]?.dataUrl).toBe("blob:nsh/img-28-v2");
 
-  // Clearing empties cache and yields all 16 payloads for revocation.
+  // Clearing empties cache and yields all 8 payloads for revocation.
   const cleared = clearResolvedMedia(state);
   expect(Object.keys(cleared.state.entries).length).toBe(0);
   expect(cleared.state.order).toEqual([]);
-  expect(cleared.evicted.length).toBe(16);
+  expect(cleared.evicted.length).toBe(8);
 });
 
 test("RS-V4 #391: blob: URL creation/revocation works natively on NSH 0.8 and mediaSpool uses blob: when preferBlobUrl=true", async () => {
@@ -447,10 +447,10 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
 });
 
 // =============================================================================
-// 3. E2E Mũi 3A: choose() Clear, mediaEpoch Stale Promise Drop & LRU-16 Cap
+// 3. E2E Mũi 3A: choose() Clear, mediaEpoch Stale Promise Drop & LRU-8 Cap
 // =============================================================================
 
-test("RS-V4 #391/#399 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes stale late resolves/rejects and caps at LRU-16", async () => {
+test("RS-V4 #391/#399 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes stale late resolves/rejects and caps at LRU-8", async () => {
   let latestEntries: Record<number, AttachmentMediaPayload> = {};
   let latestFailed = new Set<number>();
   const revoked: string[] = [];
@@ -496,7 +496,7 @@ test("RS-V4 #391/#399 (Mũi 3A): createMediaLoadController mediaEpoch drops & re
   expect(latestFailed.has(102)).toBe(false);
   expect(revoked).toContain("blob:nsh/stale-101");
 
-  // Load 30 images in epoch 1 -> size never exceeds 16 and evicted blob URLs are revoked immediately!
+  // Load 30 images in epoch 1 -> size never exceeds 8 and evicted blob URLs are revoked immediately!
   for (let id = 1; id <= 30; id += 1) {
     ctrl.ensure(id);
     pending.get(id)!.resolve({ dataUrl: `blob:nsh/img-${id}`, mimeType: "image/png" });
@@ -504,15 +504,15 @@ test("RS-V4 #391/#399 (Mũi 3A): createMediaLoadController mediaEpoch drops & re
     await Promise.resolve();
     expect(ctrl.size()).toBeLessThanOrEqual(MAX_RESOLVED_MEDIA);
   }
-  expect(ctrl.size()).toBe(16);
-  for (let evictedId = 1; evictedId <= 14; evictedId += 1) {
+  expect(ctrl.size()).toBe(8);
+  for (let evictedId = 1; evictedId <= 22; evictedId += 1) {
     expect(latestEntries[evictedId]).toBeUndefined();
     expect(revoked).toContain(`blob:nsh/img-${evictedId}`);
   }
-  expect(latestEntries[15]?.dataUrl).toBe("blob:nsh/img-15");
+  expect(latestEntries[23]?.dataUrl).toBe("blob:nsh/img-23");
   expect(latestEntries[30]?.dataUrl).toBe("blob:nsh/img-30");
 
-  // Clear on next thread switch / unmount revokes all remaining 16 blob URLs
+  // Clear on next thread switch / unmount revokes all remaining 8 blob URLs
   ctrl.clear();
   expect(ctrl.size()).toBe(0);
   expect(Object.keys(latestEntries).length).toBe(0);
@@ -634,7 +634,7 @@ test("RS-V4 #391 (Mũi 3A): live ConversationScreen choose() clears resolvedMedi
   expect(countCalls(9201)).toBe(2);
 });
 
-test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at LRU-16 (oldest evicted, recent cached, zero thrash)", async () => {
+test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at LRU-8 (oldest evicted, recent cached, zero thrash)", async () => {
   const TOTAL_IMAGES = 30;
   const BASE_ATT_ID = 9501;
   const mediaCalls: number[] = [];
@@ -712,12 +712,12 @@ test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at 
   expect(countCalls(lastAttId)).toBe(1);
   expect(mediaCalls.length).toBe(TOTAL_IMAGES);
 
-  // Jump to slide 20 (`9521`, within the 16 most-recent entries `9515..9530`) -> CACHE HIT (still 1 call)!
-  await app.press("id:gallery-thumb-20");
+  // Jump to slide 28 (`9529`, within the 8 most-recent entries `9523..9530`) -> CACHE HIT (still 1 call)!
+  await app.press("id:gallery-thumb-28");
   await app.wait(100);
-  expect(countCalls(BASE_ATT_ID + 20)).toBe(1);
+  expect(countCalls(BASE_ATT_ID + 28)).toBe(1);
 
-  // Jump back to slide 0 (`9501`, evicted because > 16 images were loaded after it) -> CACHE MISS (re-fetches)!
+  // Jump back to slide 0 (`9501`, evicted because > 8 images were loaded after it) -> CACHE MISS (re-fetches)!
   await app.press("id:gallery-thumb-0");
   await app.waitUntil(() => countCalls(BASE_ATT_ID) === 2, { timeout: 4000 });
   expect(app.shows("id:gallery-active-image")).toBe(true);
