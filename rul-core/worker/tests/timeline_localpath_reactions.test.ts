@@ -176,10 +176,30 @@ describe("B2: reactions", () => {
       expect(find(ids.m1).reactions).toEqual([]);
       const r2 = find(ids.m2).reactions as Json[];
       expect(r2).toHaveLength(2); // the removed 😂 is skipped
-      expect(r2.find((g) => g.reactionIcon === "👍")).toEqual({ reactionIcon: "👍", count: 2, includesMe: true, actors: [] });
-      expect(r2.find((g) => g.reactionIcon === "❤")).toEqual({ reactionIcon: "❤", count: 1, includesMe: false, actors: [] });
+      expect(r2.find((g) => g.reactionIcon === "👍")).toEqual({
+        reactionIcon: "👍",
+        count: 2,
+        includesMe: true,
+        actors: [
+          { identityId: ids.ident, externalId: "ext-khach", displayName: "Khach", avatarUrl: null },
+          { identityId: null, externalId: SELF, displayName: "Bạn", avatarUrl: null },
+        ],
+      });
+      expect(r2.find((g) => g.reactionIcon === "❤")).toEqual({
+        reactionIcon: "❤",
+        count: 1,
+        includesMe: false,
+        actors: [{ identityId: ids.ident, externalId: "ext-khach", displayName: "Khach", avatarUrl: null }],
+      });
       expect(r2.map((g) => g.reactionIcon)).toEqual(["❤", "👍"]); // reaction ASC (byte order)
-      expect(find(ids.m3).reactions).toEqual([{ reactionIcon: "👍", count: 3, includesMe: false, actors: [] }]);
+      expect(find(ids.m3).reactions).toEqual([
+        {
+          reactionIcon: "👍",
+          count: 3,
+          includesMe: false,
+          actors: [{ identityId: ids.ident, externalId: "ext-khach", displayName: "Khach", avatarUrl: null }],
+        },
+      ]);
     });
   }
 });

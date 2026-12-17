@@ -29,6 +29,7 @@ import {
 } from "../../stores/conversationAdv";
 import { formatEmoticons } from "../../stores/emoticons";
 import {
+  canReactMessage,
   extractMessageLinkCard,
   extractZaloCallInfo,
   openExternalUrl,
@@ -39,7 +40,7 @@ import {
   type InlineMessageToken,
 } from "../../stores/linkParser";
 import { ChannelBadge } from "./ChannelBadge";
-import { SenderAvatar } from "./ConversationAvatar";
+import { AvatarCircle, SenderAvatar } from "./ConversationAvatar";
 import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
 
 export interface MessageBubbleProps {
@@ -75,6 +76,14 @@ export interface MessageBubbleProps {
   reactionPickerOpen?: () => boolean;
   /** Controlled reaction-picker toggle/close handler (trigger press, pressOutside, Escape, or pick). */
   onReactionPickerOpenChange?: (messageId: number, open: boolean) => void;
+  /**
+   * Single "who reacted" popover key across the whole timeline (`ConversationScreen` owns one signal,
+   * `activeReactionActorsKey`); this bubble's key is `String(message.id)`.
+   */
+  reactionActorsKey?: () => string | null;
+  onReactionActorsKeyChange?: (key: string | null) => void;
+  /** RS #426: retry a failed outbound message; when set, the red "Lỗi gửi" status shows a "Thử lại" button. */
+  onRetryMessage?: (m: TimelineMessage) => void;
 }
 
 function InlineImageAttachment(props: {
@@ -334,7 +343,7 @@ function StickerContent(props: {
         <Image
           testID={`msg-sticker-${props.message().id}`}
           src={resolvedSrc() ?? ""}
-          style={{ width: 112, height: 112, objectFit: "contain" }}
+          style={{ width: 120, height: 120, objectFit: "contain" }}
           class="rounded-[8px]"
           onError={() => decodeError.set(true)}
         />
@@ -490,7 +499,7 @@ function ZaloCallCard(props: {
         class={`h-8 w-8 shrink-0 items-center justify-center rounded-full ${missed() ? "bg-danger/15" : props.out() ? "bg-bubble-user-ink/15" : "bg-accent/15"}`}
       >
         <Icon
-          name="phone"
+          name={missed() ? "phone-missed" : props.call().isVideo ? "video" : "phone"}
           size={15}
           class={missed() ? "tint-danger" : props.out() ? "tint-bubble-user-ink" : "tint-accent-text"}
         />
@@ -549,6 +558,9 @@ export function MessageBubble(props: MessageBubbleProps) {
   };
   const out = () => r().direction === "outbound";
   const recalled = () => isRecalledMessage(r());
+  const canReact = () => canReactMessage(r());
+  const actorsKey = () => String(r().id);
+  const actorsOpen = () => (props.reactionActorsKey?.() ?? null) === actorsKey();
   const replyObj = (): ConversationReplyTarget | null => r().replyTarget ?? r().replyTo ?? null;
   const replyTargetId = (): number | null => {
     const id = replyObj()?.messageId ?? r().replyToMessageId ?? null;
@@ -938,33 +950,45 @@ export function MessageBubble(props: MessageBubbleProps) {
           </Text>
           {/* Outbound delivery status next to the time: sending / sent / delivered / failed */}
           <If when={statusKind() === "sending"}>
-            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đang gửi" class="select-none flex-row items-center gap-1">
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đang gửi" tooltip={<Tooltip text="Đang gửi" placement="top" />} class="select-none flex-row items-center gap-1">
               <Icon name="clock" size={11} class="tint-bubble-user-ink/75" />
               <Text class="select-none text-[11px] text-bubble-user-ink/75">Đang gửi…</Text>
             </View>
           </If>
           <If when={statusKind() === "sent"}>
-            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã gửi" class="select-none flex-row items-center">
-              <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã gửi" tooltip={<Tooltip text="Đã gửi" placement="top" />} class="select-none flex-row items-center">
+              <Icon name="check" size={13} class="tint-bubble-user-ink/75" />
             </View>
           </If>
           <If when={statusKind() === "delivered"}>
-            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã nhận" class="select-none flex-row items-center">
-              <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
-              <View class="-ml-1.5">
-                <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
-              </View>
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã nhận" tooltip={<Tooltip text="Đã nhận" placement="top" />} class="select-none flex-row items-center">
+              <Icon name="check-check" size={14} class="tint-bubble-user-ink/75" />
+            </View>
+          </If>
+          <If when={statusKind() === "read"}>
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã xem" tooltip={<Tooltip text="Đã xem" placement="top" />} class="select-none flex-row items-center">
+              <Icon name="check-check" size={14} class="tint-tick-read" />
             </View>
           </If>
           <If when={statusKind() === "failed"}>
             <View
               testID={`msg-status-${r().id}`}
-              accessibilityLabel={`Lỗi gửi${r().errorMessage ? `: ${r().errorMessage}` : ""}`}
-              tooltip={<Tooltip text={r().errorMessage?.trim() || "Gửi không thành công"} placement="top" />}
+              accessibilityLabel={`Gửi lỗi${r().errorMessage ? `: ${r().errorMessage}` : ""}`}
+              tooltip={<Tooltip text={r().errorMessage?.trim() || "Gửi lỗi"} placement="top" />}
               class="select-none flex-row items-center gap-1"
             >
               <Icon name="circle-alert" size={12} class="tint-danger" />
-              <Text class="select-none text-[11px] font-medium text-danger">Lỗi gửi</Text>
+              <Text class="select-none text-[11px] font-medium text-danger">Gửi lỗi</Text>
+              <If when={props.onRetryMessage !== undefined}>
+                <Base
+                  testID={`msg-status-retry-${r().id}`}
+                  accessibilityLabel="Thử lại"
+                  onPress={() => props.onRetryMessage?.(r())}
+                  class={`rounded-[6px] px-1.5 py-0.5 cursor-pointer ${PRESS} ${FOCUS}`}
+                >
+                  <Text class="select-none text-[11px] font-medium text-danger underline">Thử lại</Text>
+                </Base>
+              </If>
             </View>
           </If>
         </View>
@@ -989,6 +1013,7 @@ export function MessageBubble(props: MessageBubbleProps) {
             class="h-6 w-6 rounded-[6px]"
             onPress={() => props.onReply(r())}
           />
+          <If when={canReact()}>
           <Popover
             open={reactOpen() && !recalled()}
             placement="top"
@@ -1035,6 +1060,7 @@ export function MessageBubble(props: MessageBubbleProps) {
               </Each>
             </View>
           </Popover>
+          </If>
           <IconButton
             testID={`msg-pin-${r().id}`}
             icon="pin"
@@ -1099,6 +1125,54 @@ export function MessageBubble(props: MessageBubbleProps) {
               </Base>
             )}
           </Each>
+          <Popover
+            open={actorsOpen()}
+            placement="top"
+            align={out() ? "end" : "start"}
+            offset={6}
+            margin={8}
+            closeOnEscape
+            closeOnPressOutside
+            onOpenChange={(e) => props.onReactionActorsKeyChange?.(e.open ? actorsKey() : null)}
+            trigger={
+              <IconButton
+                testID={`msg-reaction-actors-btn-${r().id}`}
+                icon="users"
+                label="Xem ai đã thả cảm xúc"
+                tooltip="Ai đã thả cảm xúc"
+                iconSize={12}
+                class={`h-5 w-5 rounded-full ${actorsOpen() ? "bg-ink/10" : ""}`}
+                iconClass="tint-ink-secondary"
+                onPress={() => {}}
+              />
+            }
+          >
+            <View
+              testID={`msg-reaction-actors-${r().id}`}
+              class="select-none max-h-[260px] min-w-[200px] gap-2 rounded-[10px] border border-edge bg-menu p-2 shadow-md"
+            >
+              <Each of={reactions()} key={(g, idx) => `actors-${g.reactionIcon}-${idx}`}>
+                {(g) => (
+                  <View class="gap-1">
+                    <Text class="select-none text-[11px] font-medium text-ink-secondary">
+                      {`${normalizeReactionEmoji(g().reactionIcon)} ${g().count}`}
+                    </Text>
+                    <Each of={g().actors ?? []} key={(a, i) => `${a.externalId}-${i}`}>
+                      {(a) => (
+                        <View class="flex-row items-center gap-2">
+                          <AvatarCircle size={20} name={a().displayName ?? a().externalId} url={a().avatarUrl} seed={a().externalId} />
+                          <Text class="select-none truncate text-xs text-ink">{a().displayName ?? a().externalId}</Text>
+                        </View>
+                      )}
+                    </Each>
+                    <If when={(g().actors ?? []).length === 0}>
+                      <Text class="select-none text-[11px] text-ink-tertiary">{g().includesMe ? "Bạn" : "Chưa có thông tin"}</Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Popover>
         </View>
       </If>
       </View>

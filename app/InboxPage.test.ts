@@ -131,7 +131,7 @@ test("page size and query parsing follow v3 and the native binding", () => {
   expect(inboxPageSize(0.5)).toBe(50);
   expect(inboxPageSize(2.9)).toBe(2);
   expect(inboxPageSize(10_000)).toBe(200);
-  expect(parseInboxQuery(undefined)).toEqual({ unreadOnly: false, sort: "recent", reverse: false });
+  expect(parseInboxQuery(undefined)).toEqual({ unreadOnly: false, pinnedOnly: false, waitingOnly: false, sort: "recent", reverse: false });
   const parsed = parseInboxQuery({ sort: "title", kind: null, junk: 1 });
   expect(parsed.sort).toBe("title");
   expect(parsed.kind).toBeUndefined();

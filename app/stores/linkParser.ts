@@ -218,48 +218,83 @@ export function formatCallDuration(seconds: number): string {
   return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/**
- * Extracts Zalo call event metadata (`recommened.calltime` / `recommened.misscall`) so call cards
- * render cleanly with phone icon and duration instead of `[Tin nhắn]`.
- */
-export function extractZaloCallInfo(msg: TimelineMessage): ExtractedCallInfo | null {
-  if (isRecalledMessage(msg)) return null;
-  const content = parseRecord(msg.content);
-  if (!content) return null;
-  const action = (nonEmptyString(content.action) ?? "").toLowerCase();
-  const isCallTime = action === "recommened.calltime" || action === "recommend.calltime";
-  const isMissCall = action === "recommened.misscall" || action === "recommend.misscall";
-  if (!isCallTime && !isMissCall) return null;
+const CALL_TEXTS = new Set(["cuộc gọi", "cuộc gọi thoại", "cuộc gọi video", "cuộc gọi nhỡ", "cuộc gọi video nhỡ", "cuộc gọi đến", "cuộc gọi đi"]);
+const MISSED_STATUSES = new Set(["missed", "miss", "no_answer", "noanswer", "rejected", "declined", "busy", "unanswered", "cancelled", "canceled"]);
 
-  const params = parseRecord(content.params);
-  const rawTitle = nonEmptyString(content.title) ?? nonEmptyString(params?.title);
-  const isVideo = Boolean(
-    params?.isVideo ??
-      params?.is_video ??
-      content.isVideo ??
-      content.is_video ??
-      (rawTitle ? rawTitle.toLowerCase().includes("video") : false),
-  );
-  const rawDuration = parseOptionalNumber(params?.duration ?? content.duration);
-  const durationSeconds = rawDuration !== null && rawDuration > 0 ? Math.floor(rawDuration) : null;
-
-  if (isMissCall) {
+function callCardFrom(opts: { missed: boolean; isVideo: boolean; durationSeconds: number | null; fallbackSubtitle: string | null }): ExtractedCallInfo {
+  if (opts.missed) {
     return {
       kind: "missed",
-      isVideo,
-      title: isVideo ? "Cuộc gọi video nhỡ" : "Cuộc gọi nhỡ",
+      isVideo: opts.isVideo,
+      title: opts.isVideo ? "Cuộc gọi video nhỡ" : "Cuộc gọi nhỡ",
       subtitle: "Không trả lời",
       durationSeconds: null,
     };
   }
-
   return {
     kind: "call",
-    isVideo,
-    title: isVideo ? "Cuộc gọi video" : "Cuộc gọi thoại",
-    subtitle: durationSeconds !== null ? formatCallDuration(durationSeconds) : (rawTitle ?? "Đã kết thúc"),
-    durationSeconds,
+    isVideo: opts.isVideo,
+    title: opts.isVideo ? "Cuộc gọi video" : "Cuộc gọi thoại",
+    subtitle: opts.durationSeconds !== null ? formatCallDuration(opts.durationSeconds) : (opts.fallbackSubtitle ?? "Đã kết thúc"),
+    durationSeconds: opts.durationSeconds,
   };
+}
+
+/**
+ * Extracts a call event of any channel so a call renders as a card (phone or video icon, label, duration) instead
+ * of the bare text "Cuộc gọi":
+ * - Zalo `recommened.calltime` / `recommened.misscall` actions;
+ * - a message whose `contentType` is `call` (WhatsApp, Messenger, Email-calendar bridges: `callType`/`isVideo`, `status`, `duration`);
+ * - a Zalo `rawMsgType === "chat.recommended"` whose text is "Cuộc gọi", "Cuộc gọi thoại", "Cuộc gọi video" or "Cuộc gọi nhỡ".
+ * A person typing the word "Cuộc gọi" in a plain text message is not a call.
+ */
+export function extractZaloCallInfo(msg: TimelineMessage): ExtractedCallInfo | null {
+  if (isRecalledMessage(msg)) return null;
+  const content = parseRecord(msg.content);
+  const action = (nonEmptyString(content?.action) ?? "").toLowerCase();
+  const isCallTime = action === "recommened.calltime" || action === "recommend.calltime";
+  const isMissCall = action === "recommened.misscall" || action === "recommend.misscall";
+  const kind = (msg.contentType ?? "").trim().toLowerCase();
+  const text = (msg.textContent ?? "").trim().toLowerCase();
+  const recommended = (msg.rawMsgType ?? "").trim().toLowerCase() === "chat.recommended";
+  const textIsCall = CALL_TEXTS.has(text);
+  const isCallKind = kind === "call";
+  if (!isCallTime && !isMissCall && !isCallKind && !(recommended && textIsCall)) return null;
+
+  const params = parseRecord(content?.params);
+  const rawTitle = nonEmptyString(content?.title) ?? nonEmptyString(params?.title);
+  const callType = (nonEmptyString(content?.callType) ?? nonEmptyString(content?.call_type) ?? nonEmptyString(params?.callType) ?? "").toLowerCase();
+  const isVideo = Boolean(
+    params?.isVideo ??
+      params?.is_video ??
+      content?.isVideo ??
+      content?.is_video ??
+      (callType !== "" ? callType.includes("video") : undefined) ??
+      (rawTitle ? rawTitle.toLowerCase().includes("video") : undefined) ??
+      (text.includes("video") ? true : undefined),
+  ) || text.includes("video");
+  const rawDuration = parseOptionalNumber(params?.duration ?? content?.duration ?? content?.durationSeconds);
+  const durationSeconds = rawDuration !== null && rawDuration > 0 ? Math.floor(rawDuration) : null;
+  const status = (nonEmptyString(content?.status) ?? nonEmptyString(content?.callStatus) ?? nonEmptyString(params?.status) ?? "").toLowerCase();
+  const missed = isMissCall || MISSED_STATUSES.has(status) || text.includes("nhỡ");
+  return callCardFrom({ missed, isVideo, durationSeconds, fallbackSubtitle: rawTitle });
+}
+
+/**
+ * Whether the react button shows on a bubble. Hidden on a recalled message, when the core says `actions.react` is
+ * false, on a call card or system line, and on a message with no `providerMessageId` when the core sends that field
+ * at all (a reaction is addressed to the channel's own message id; an older core that omits the field keeps it).
+ */
+export function canReactMessage(
+  m: Pick<TimelineMessage, "contentType" | "status" | "removedAt" | "isRecalled" | "recalled" | "actions" | "textContent" | "rawMsgType" | "content" | "providerMessageId">,
+): boolean {
+  if (isRecalledMessage(m)) return false;
+  if (m.actions?.react === false) return false;
+  const kind = (m.contentType ?? "").toLowerCase();
+  if (kind === "system" || kind === "call") return false;
+  if (extractZaloCallInfo(m as TimelineMessage) !== null) return false;
+  if (m.providerMessageId !== undefined && (m.providerMessageId === null || m.providerMessageId.trim() === "")) return false;
+  return true;
 }
 
 const NON_LINK_ZALO_ACTIONS = new Set([

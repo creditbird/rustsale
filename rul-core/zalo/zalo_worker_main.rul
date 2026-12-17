@@ -97,6 +97,7 @@ import func zcaws::request_old_messages_since 39
 import func zcaws::request_old_reactions_since 40
 import func zdb::get_sync_checkpoint 41
 import func zdb::update_session_cookies 76
+import func zdom::count_group_conversations 91
 
 export func zalo_worker::main 74
 
@@ -209,6 +210,7 @@ proof auto rule=func_sig target=zcaws::request_old_messages_since lo=3 hi=i64,i6
 proof auto rule=func_sig target=zcaws::request_old_reactions_since lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::get_sync_checkpoint lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::update_session_cookies lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=zdom::count_group_conversations lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=42 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=44 lo=0 hi=0 witness=i64
@@ -301,6 +303,7 @@ func_region_effect func=zcaws::request_old_messages_since slots=6..=8,16..=18,34
 func_region_effect func=zcaws::request_old_reactions_since slots=6..=8,16..=18,34,35 pre=owned post=owned
 func_region_effect func=zdb::get_sync_checkpoint slots=19..=22,39,41,42 pre=owned post=owned
 func_region_effect func=zdb::update_session_cookies slots=19..=22,27,28,39,40,42 pre=owned post=owned
+func_region_effect func=zdom::count_group_conversations slots=19,22,43,45 pre=owned post=owned
 func_region_effect func=42 slots=none pre=owned post=owned
 func_region_effect func=43 slots=none pre=owned post=owned
 func_region_effect func=44 slots=48 pre=owned post=owned
@@ -2334,6 +2337,7 @@ Block
   End
 End
 RegionStore i64x1 48 60 $c69_now
+RegionStore i64x1 48 62 0
 End 0
 
 # func 70: send_stream_request(stream_id, cur_zwin_off, cur_len) -> 0 | <0
@@ -3768,6 +3772,9 @@ local %err = 9
 local %delay = 10
 local %k = 11
 local %pend = 12
+local %prev_ph = 13
+local %gcnt = 14
+local %do_arm = 15
 %pend = RegionLoad i64x1 48 60
 $f89_hp = CmpGt %pend 0
 If $f89_hp
@@ -3784,7 +3791,20 @@ If $f89_hp
   $f89_el = Sub %pend $f89_la
   $f89_recent = CmpLt $f89_el $f89_win
   $f89_skip = MaskAnd $f89_hl $f89_recent
-  $f89_arm = MaskNot $f89_skip
+  %do_arm = 1
+  If $f89_skip
+    %do_arm = 0
+    %aid = RegionLoad i64x1 48 8
+    $f89_ha0 = CmpGt %aid 0
+    If $f89_ha0
+      %gcnt = Call zdom::count_group_conversations(%aid)
+      $f89_gz0 = CmpEq %gcnt 0
+      If $f89_gz0
+        %do_arm = 1
+      End
+    End
+  End
+  $f89_arm = CmpEq %do_arm 1
   If $f89_arm
     $f89_sec = Div %pend 1000
     RegionStore i64x1 45 46 1
@@ -3803,7 +3823,53 @@ $f89_act = RegionLoad i64x1 48 56
 $f89_na = CmpEq $f89_act 1
 $f89_nact = MaskNot $f89_na
 If $f89_nact
-  Return 0
+  # RS #426: if already connected with existing sync checkpoints but 0 group conversations in DB, auto-arm group backfill once
+  $f89_chk = RegionLoad i64x1 48 62
+  $f89_unchk = CmpEq $f89_chk 0
+  If $f89_unchk
+    $f89_qr0 = RegionLoad i64x1 48 10
+    $f89_nqr0 = CmpEq $f89_qr0 0
+    %aid = RegionLoad i64x1 48 8
+    $f89_ha1 = CmpGt %aid 0
+    $f89_li0 = RegionLoad i64x1 28 2
+    $f89_li1 = CmpEq $f89_li0 1
+    $f89_laid0 = RegionLoad i64x1 42 10
+    $f89_sm0 = CmpEq $f89_laid0 %aid
+    $f89_wfd0 = Call zcaws::get_fd()
+    $f89_ws0 = CmpGt $f89_wfd0 -1
+    $f89_cp0 = RegionLoad i64x1 48 32
+    $f89_ncp0 = CmpEq $f89_cp0 0
+    $f89_r1 = MaskAnd $f89_nqr0 $f89_ha1
+    $f89_r2 = MaskAnd $f89_li1 $f89_sm0
+    $f89_r3 = MaskAnd $f89_ws0 $f89_ncp0
+    $f89_r12 = MaskAnd $f89_r1 $f89_r2
+    $f89_rdy = MaskAnd $f89_r12 $f89_r3
+    If $f89_rdy
+      RegionStore i64x1 48 62 1
+      %gcnt = Call zdom::count_group_conversations(%aid)
+      $f89_gz1 = CmpEq %gcnt 0
+      If $f89_gz1
+        %now = Call 44()
+        $f89_sec1 = Div %now 1000
+        RegionStore i64x1 45 46 1
+        RegionStore i64x1 45 47 $f89_sec1
+        RegionStore i64x1 45 48 0
+        RegionStore i64x1 45 49 0
+        RegionStore i64x1 45 50 0
+        RegionStore i64x1 45 51 1
+        RegionStore i64x1 48 55 0
+        RegionStore i64x1 48 56 1
+        RegionStore i64x1 48 57 0
+        RegionStore i64x1 48 59 %now
+      Else
+        Return 0
+      End
+    Else
+      Return 0
+    End
+  Else
+    Return 0
+  End
 End
 $f89_qr = RegionLoad i64x1 48 10
 $f89_qrb = CmpEq $f89_qr 1
@@ -3890,6 +3956,7 @@ RegionStore i64x1 45 0 0
 RegionStore i64x1 45 1 0
 RegionStore i64x1 45 4 0
 RegionStore i64x1 45 22 0
+%prev_ph = RegionLoad i64x1 45 46
 $f89_opsp = Call 43(0, 17)
 $f89_argsp = Call 43(256, %alen)
 _ = Call zdom::dispatch_op($f89_opsp, $f89_argsp, 0)
@@ -3898,6 +3965,14 @@ _ = Call zdom::dispatch_op($f89_opsp, $f89_argsp, 0)
 $f89_st1 = CmpEq %st 1
 If $f89_st1
   RegionStore i64x1 48 57 0
+  $f89_wasp1 = CmpEq %prev_ph 1
+  If $f89_wasp1
+    $f89_gfound = RegionLoad i64x1 45 55
+    $f89_gempty = CmpLt $f89_gfound 1
+    If $f89_gempty
+      _ = Call 90(4, 0)
+    End
+  End
   $f89_ph = RegionLoad i64x1 45 46
   $f89_fin = CmpLt $f89_ph 1
   If $f89_fin
@@ -3913,8 +3988,10 @@ End
 %err = RegionLoad i64x1 48 57
 %err = Add %err 1
 RegionStore i64x1 48 57 %err
+_ = Call 90(3, %err)
 $f89_many = CmpGt %err 4
 If $f89_many
+  _ = Call 90(5, %err)
   RegionStore i64x1 48 56 0
   Return 0
 End

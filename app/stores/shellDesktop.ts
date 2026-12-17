@@ -27,6 +27,7 @@ import {
   applyNotifications,
   applyTray,
   getConversationMeta,
+  isConversationMuted,
   rememberConversationMeta,
   rememberInboxRows,
   setWindowVisible,
@@ -320,6 +321,8 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
       }
       const prefs = shellNotifications();
       if (!prefs.enabled || shellTray().dnd_enabled) return;
+      // RS #426: a muted conversation never raises a notification (no toast, no sound).
+      if (isConversationMuted(msg.conversationId, deps.now())) return;
       if (isViewingConversation(msg.conversationId)) return;
 
       void (async () => {
@@ -345,6 +348,7 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
           if (stopped) return;
           const latestPrefs = shellNotifications();
           if (!latestPrefs.enabled || shellTray().dnd_enabled) return;
+          if (isConversationMuted(msg.conversationId, deps.now())) return;
           if (latestPrefs.mute_groups && isGroup) return;
           if (isViewingConversation(msg.conversationId)) return;
 

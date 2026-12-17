@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:20}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:21}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-21
+- RS-V4 #426: fix 4 P0 Zalo bugs (_unwrap_zalo_resp inner AES data unwrap, reaction service 17/alias 18 + 7 emojis + populated reactions, outbound dedup + 100% ISO-8601 UTC timestamps + 0.1.0-20 DB self-healing, WS delivered/seen receipts + monotonic sweep, sticker metadata), port RustSale v2 & modern multi-channel Chat/Group UI/UX (pin/mute/unread + desktop mute suppression, multi-select batch ops, collapsible right Info Drawer with Shared Media, 6-state delivery ticks, active-thread unread badge fix, GTK4 modal height fix + Discord Markdown Templates editor) (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-20
 - RS-V4 #424: Zalo/WhatsApp worker supervisors tolerate a busy worker (pingTimeoutMs 15 s), non-sensitive stderr/exit/stall diagnostics, automatic recovery from a transient dead state (cooldown + screen open; fatal exits 75/64/78 and explicit stop stay dead), Facebook Messenger poller timeout 45 s, honest Zalo "Kiểm tra" toast and reactive Badge/Tabs colours (0 Rust)
 

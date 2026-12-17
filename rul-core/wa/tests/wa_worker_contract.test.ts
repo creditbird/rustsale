@@ -726,7 +726,7 @@ afterAll(() => {
 // ===========================================================================
 
 describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", () => {
-  test("legacy_schema.sql initializes exact 58 CRM tables, 68 indexes, and 4 triggers in /tmp", () => {
+  test("legacy_schema.sql initializes exact 58 CRM tables, 69 indexes, and 4 triggers in /tmp", () => {
     const dir = makeTempDir("rsv4-wa-schema-self-");
     const db = initFullCrmDb(join(dir, "rustsale.db"));
     try {
@@ -735,7 +735,7 @@ describe("wa_worker_contract: offline schema & Gate 0 B1 fixture self-checks", (
       const triggers = listTriggers(db);
 
       expect(tables.length).toBe(58);
-      expect(indexes.length).toBe(68);
+      expect(indexes.length).toBe(69);
       expect(triggers.length).toBe(4);
       expect(tables).toContain("channel_accounts");
       expect(tables).toContain("whatsapp_sessions");

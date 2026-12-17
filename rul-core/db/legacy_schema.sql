@@ -67,6 +67,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_identities_page_unique
             ON channel_identities(channel, channel_account_id, identity_namespace, external_id) 
             WHERE channel_account_id IS NOT NULL
 -- @@
+CREATE INDEX IF NOT EXISTS idx_channel_identities_ext ON channel_identities(external_id, channel, channel_account_id)
+-- @@
 CREATE TABLE IF NOT EXISTS facebook_page_tokens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 channel_account_id INTEGER NOT NULL UNIQUE,
@@ -133,6 +135,11 @@ CREATE TABLE IF NOT EXISTS channel_conversations (
     status TEXT NOT NULL DEFAULT 'active',
     last_message_at TEXT,
     last_synced_at TEXT,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    pinned_at TEXT,
+    is_muted INTEGER NOT NULL DEFAULT 0,
+    muted_until TEXT,
+    is_manual_unread INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(channel_account_id, external_thread_id, kind),

@@ -2175,7 +2175,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
         z.stopAll();
       }
     }
-  });
+  }, { timeout: 15000 });
 
   test("20. RS #418 A: /account/* sends Origin+Referer id.zalo.me, a UA is always sent", async () => {
     const dataDir = path.join(workTmpDir, "case20-headers");

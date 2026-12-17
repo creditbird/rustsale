@@ -63,6 +63,17 @@ import x from "./icons/x.svg";
 import zap from "./icons/zap.svg";
 import zoomIn from "./icons/zoom-in.svg";
 import zoomOut from "./icons/zoom-out.svg";
+import bell from "./icons/bell.svg";
+import bellOff from "./icons/bell-off.svg";
+import video from "./icons/video.svg";
+import phoneMissed from "./icons/phone-missed.svg";
+import pinOff from "./icons/pin-off.svg";
+import squareCheck from "./icons/square-check.svg";
+import square from "./icons/square.svg";
+import panelRight from "./icons/panel-right.svg";
+import mailOpen from "./icons/mail-open.svg";
+import listChecks from "./icons/list-checks.svg";
+import checkCheck from "./icons/check-check.svg";
 
 const ICONS = {
   "arrow-down": arrowDown,
@@ -129,6 +140,17 @@ const ICONS = {
   "zap": zap,
   "zoom-in": zoomIn,
   "zoom-out": zoomOut,
+  "bell": bell,
+  "bell-off": bellOff,
+  "video": video,
+  "phone-missed": phoneMissed,
+  "pin-off": pinOff,
+  "square-check": squareCheck,
+  "square": square,
+  "panel-right": panelRight,
+  "mail-open": mailOpen,
+  "list-checks": listChecks,
+  "check-check": checkCheck,
 } as const;
 
 export type IconName = keyof typeof ICONS;
