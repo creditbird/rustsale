@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, Image, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
+import { Clipboard, computed, effect, Image, List, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
@@ -12,6 +12,7 @@ import {
   type PinnedMessage,
 } from "../../stores/conversationAdv";
 import { hhmm, type TimelineMessage } from "../../stores/format";
+import { openExternalUrl } from "../../stores/linkParser";
 import { notify, report } from "../../stores/toast";
 import { ChannelBadgeRow } from "./ChannelBadge";
 import { ConversationAvatar } from "./ConversationAvatar";
@@ -326,7 +327,8 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                 <If when={!membersLoading() && filteredMembers().length === 0}>
                   <Text testID="drawer-members-empty" class="py-2 text-xs text-ink-secondary">{memberQuery().trim() === "" ? "Chưa có thông tin thành viên." : "Không có thành viên khớp."}</Text>
                 </If>
-                <List testID="drawer-member-list" each={filteredMembers()} keyExtractor={(m) => m.identity_id !== null ? `id-${m.identity_id}` : `ext-${m.external_id ?? m.display_name}`} estimatedItemSize={44} class="h-[260px]">
+                <If when={filteredMembers().length > 0}>
+                <List testID="drawer-member-list" each={filteredMembers()} keyExtractor={(m) => m.identity_id !== null ? `id-${m.identity_id}` : `ext-${m.external_id ?? m.display_name}`} estimatedItemSize={44} style={{ height: Math.min(260, Math.max(48, filteredMembers().length * 46)) }}>
                   {(m) => (
                     <Base testID={`drawer-member-${m().identity_id ?? m().external_id ?? m().display_name}`} accessibilityLabel={m().display_name} onPress={() => openMember(m())} class={`flex-row items-center gap-2 px-2 py-1.5 ${ROW}`}>
                       <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{m().display_name}</Text>
@@ -336,6 +338,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                     </Base>
                   )}
                 </List>
+                </If>
               </View>
             </View>
           </If>
@@ -415,7 +418,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                 <Each of={shared()} key={(it) => String(it.id)}>
                   {(it) => (
                     <View class="flex-row items-center gap-1">
-                      <Base testID={`drawer-shared-link-${it().id}`} accessibilityLabel={it().title ?? it().url ?? "Liên kết"} onPress={() => { const u = safeMediaUrl(it().url); if (u !== null) openUrl(u); }} class={`min-w-0 flex-1 flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
+                      <Base testID={`drawer-shared-link-${it().id}`} accessibilityLabel={it().title ?? it().url ?? "Liên kết"} onPress={() => { const u = it().url; if (u) void openExternalUrl(u); }} class={`min-w-0 flex-1 flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
                         <Icon name="link" size={16} class="tint-accent" />
                         <View class="min-w-0 flex-1">
                           <Text class="truncate text-[13px] text-ink">{it().title ?? it().url ?? ""}</Text>

@@ -9,6 +9,7 @@ import { expect, test } from "nsh/test";
 import { canReactMessage } from "./stores/linkParser";
 import { QUICK_REACTIONS } from "./stores/conversationAdv";
 import { TABS, visibleChannels } from "./stores/inboxFilter";
+import { isConversationMuted, rememberConversationMute, resetShellSettings } from "./stores/shellSettings";
 import { has, createArea5Rig, openMolArea5, type App, type Area5Rig } from "./test/area5Rig";
 
 const CHANNELS = ["zalo", "whatsapp", "messenger", "email"] as const;
@@ -233,6 +234,10 @@ test("RS #426: the info drawer shows the profile, group members with roles, shar
   await app.waitUntil(() => !app.shows("id:drawer-member-1"), { timeout: 4000 });
   expect(app.shows("id:drawer-member-2")).toBe(true);
 
+  // Alice B4: the list is as tall as its rows (3 members), not a fixed 260px.
+  const listBox = app.layout("id:drawer-member-list");
+  expect(listBox !== null && listBox.height <= 3 * 46 + 4).toBe(true);
+
   await app.press("id:drawer-shared-tab-link");
   await app.waitFor("id:drawer-shared-links", { timeout: 4000 });
   await app.press("id:drawer-shared-tab-file");
@@ -346,4 +351,11 @@ test("RS #426: another conversation's message still shows its badge while a diff
   await app.press("id:mol5-emit-events");
   await app.waitFor("id:inbox-unread-badge-lead:501", { timeout: 4000 });
   expect(app.shows("id:inbox-unread-badge-lead:500")).toBe(false);
+});
+
+test("RS #426 (Alice N1): resetShellSettings also forgets muted conversations", () => {
+  rememberConversationMute(8800, true);
+  expect(isConversationMuted(8800, Date.now())).toBe(true);
+  resetShellSettings();
+  expect(isConversationMuted(8800, Date.now())).toBe(false);
 });

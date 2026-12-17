@@ -231,4 +231,5 @@ export function resetShellSettings(): void {
   activeConversationId.set(null);
   windowVisible.set(true);
   conversationMetaCache.clear();
+  conversationMuteCache.clear();
 }
