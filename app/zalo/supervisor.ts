@@ -26,6 +26,8 @@ export type ZaloWorkerEvent =
   | { type: "exit"; code: number | null; signal: string | null; expected: boolean }
   | { type: "restart"; attempt: number; delayMs: number }
   | { type: "dead"; reason: string }
+  | { type: "diag"; pid: number | null; source: "stderr" | "exit" | "stall" | "dead" | "recover"; detail: string }
+  | { type: "recover"; attempt: number; delayMs: number }
   | { type: "stopped"; clean: boolean };
 
 export interface ZaloWorkerSupervisorOptions {
@@ -48,6 +50,10 @@ export interface ZaloWorkerSupervisorOptions {
   /** A process that stays alive this long resets the consecutive failure counter. */
   healthyMs?: number;
   shutdownGraceMs?: number;
+  /** Cooldown before an automatic revival from a transient `dead` (n-th revival, 1-based; last value repeats, so it is capped). */
+  recoverCooldownMs?: number[];
+  /** Set `false` to never revive a `dead` worker by itself (default `true`). Fatal exit codes and `stop()` never revive. */
+  autoRecover?: boolean;
   /** Every stdout line that is not the reply to a supervisor ping. */
   onLine?: (line: string) => void;
   onEvent?: (e: ZaloWorkerEvent) => void;
@@ -61,13 +67,42 @@ export const ZALO_WORKER_CONFIG_EXIT_CODE = 78;
 const DEFAULTS = {
   startupTimeoutMs: 30_000,
   pingIntervalMs: 60_000,
-  pingTimeoutMs: 3_000,
+  // RS #424: a busy worker (Zalo backfill, history decode) can take several seconds to answer a ping; 3 s killed it mid-sync.
+  pingTimeoutMs: 15_000,
   maxRestarts: 5,
   backoffMs: [200, 1_000, 5_000],
   fatalExitCodes: [ZALO_WORKER_LOCK_EXIT_CODE, ZALO_WORKER_USAGE_EXIT_CODE, ZALO_WORKER_CONFIG_EXIT_CODE],
   healthyMs: 60_000,
   shutdownGraceMs: 2_000,
+  recoverCooldownMs: [30_000, 60_000, 120_000, 300_000],
+  autoRecover: true,
 };
+
+/** Minimum gap between two revival attempts started by `nudge()` (screen opens), so a flapping screen cannot spawn in a loop. */
+export const ZALO_WORKER_NUDGE_MIN_GAP_MS = 5_000;
+const MAX_DIAG_PER_PROCESS = 8;
+const MAX_DIAG_LEN = 160;
+
+/**
+ * RS #424: turns one stderr line into a diagnostic that is safe to log. Nothing but allow-listed *shapes* survives:
+ * negative error codes (`-307`), `code=<n>`, `ERR_*` / `E<CAPS>` names and `phase=<word>`. Cookies, tokens, secrets and
+ * message text never match those shapes, so they are dropped, not masked. Returns `null` when nothing is left.
+ */
+export function sanitizeWorkerDiagnostic(line: string): string | null {
+  if (typeof line !== "string" || line === "") return null;
+  const parts: string[] = [];
+  const re = /\b(ERR_[A-Z0-9_]{2,40}|ENOENT|EACCES|EPERM|EPIPE|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENOMEM|EMFILE|ENOSPC|EADDRINUSE|EHOSTUNREACH|ENETUNREACH)\b|(?:^|[\s(\[,;:])(-\d{2,4})(?=$|[\s)\],;:.])|\bcode[=: ]+(-?\d{1,5})\b|\bphase[=: ]+([a-z][a-z0-9_]{1,24})\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line)) !== null) {
+    if (m[1] !== undefined) parts.push(m[1]);
+    else if (m[2] !== undefined) parts.push(`code=${m[2]}`);
+    else if (m[3] !== undefined) parts.push(`code=${m[3]}`);
+    else if (m[4] !== undefined) parts.push(`phase=${m[4]}`);
+    if (parts.length >= 6) break;
+  }
+  if (parts.length === 0) return null;
+  return [...new Set(parts)].join(" ").slice(0, MAX_DIAG_LEN);
+}
 
 const DEFAULT_PLATFORM = "linux";
 const MAX_OUTSTANDING_PINGS = 64;
@@ -83,6 +118,8 @@ export class ZaloWorkerSupervisor {
     fatalExitCodes: number[];
     healthyMs: number;
     shutdownGraceMs: number;
+    recoverCooldownMs: number[];
+    autoRecover: boolean;
   };
   private readonly spawnFn: ZaloWorkerSpawn;
   private readonly timers: Timers;
@@ -108,6 +145,14 @@ export class ZaloWorkerSupervisor {
   private stopPromise: Promise<void> | null = null;
   private stopResolve: (() => void) | null = null;
   private deadReason: string | null = null;
+  private deadFatal = false;
+  /** `stop()` was called explicitly: no automatic revival until the next `start()`. */
+  private userStopped = false;
+  private recoverTimer: unknown = null;
+  private recoverAttempt = 0;
+  private lastLaunchAt = Number.NEGATIVE_INFINITY;
+  private diagCount = 0;
+  private lastDiag: string | null = null;
 
   constructor(opts: ZaloWorkerSupervisorOptions) {
     if (/[\x00-\x1f\x7f]/u.test(opts.dataDir)) {
@@ -127,6 +172,9 @@ export class ZaloWorkerSupervisor {
       fatalExitCodes: opts.fatalExitCodes ?? DEFAULTS.fatalExitCodes,
       healthyMs: opts.healthyMs ?? DEFAULTS.healthyMs,
       shutdownGraceMs: opts.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs,
+      recoverCooldownMs:
+        opts.recoverCooldownMs && opts.recoverCooldownMs.length > 0 ? opts.recoverCooldownMs : DEFAULTS.recoverCooldownMs,
+      autoRecover: opts.autoRecover ?? DEFAULTS.autoRecover,
     };
     this.spawnFn = opts.spawn ?? ((c, a) => defaultSpawn(c, a));
     this.timers = opts.timers ?? realTimers;
@@ -146,6 +194,14 @@ export class ZaloWorkerSupervisor {
   get restarts(): number {
     return this.restartTotal;
   }
+  /** Last non-sensitive diagnostic (error codes / phase only), or `null`. */
+  get diagnostic(): string | null {
+    return this.lastDiag;
+  }
+  /** `true` when `dead` is permanent (fatal exit code, missing binary, explicit `stop()`), i.e. nothing will revive it. */
+  get deadIsPermanent(): boolean {
+    return this.st === "dead" && (this.deadFatal || this.userStopped || !this.o.autoRecover);
+  }
 
   start(): void {
     if (this.st === "starting" || this.st === "running" || this.st === "backoff") return;
@@ -157,7 +213,31 @@ export class ZaloWorkerSupervisor {
     this.restartAfterStop = false;
     this.failures = 0;
     this.deadReason = null;
+    this.deadFatal = false;
+    this.userStopped = false;
+    this.clearRecover();
     this.launch();
+  }
+
+  /**
+   * RS #424: a cheap "is it alive?" check for screens that depend on the worker (Hội thoại, Cài đặt).
+   * - `dead` by a transient failure (not fatal 75/64/78, not an explicit `stop()`): revives now (at most once per
+   *   `ZALO_WORKER_NUDGE_MIN_GAP_MS`) and returns `true`;
+   * - `running` with no ping in flight: sends one ping, so a silently stuck child is detected in `pingTimeoutMs`;
+   * - anything else: no-op. Returns `false` when nothing was done.
+   */
+  nudge(): boolean {
+    if (this.st === "running") {
+      if (this.pendingPing === null && this.child !== null && !this.stopping) {
+        this.sendPing(this.o.pingTimeoutMs);
+        return true;
+      }
+      return false;
+    }
+    if (this.st !== "dead" || this.deadIsPermanent) return false;
+    if (this.timers.now() - this.lastLaunchAt < ZALO_WORKER_NUDGE_MIN_GAP_MS) return false;
+    this.revive("screen");
+    return true;
   }
 
   send(line: string): void {
@@ -174,6 +254,8 @@ export class ZaloWorkerSupervisor {
   }
 
   stop(): Promise<void> {
+    this.userStopped = true;
+    this.clearRecover();
     if (this.st === "stopped" || this.st === "dead") {
       this.restartAfterStop = false;
       this.clearAll();
@@ -236,6 +318,8 @@ export class ZaloWorkerSupervisor {
 
   private launch(): void {
     this.st = "starting";
+    this.lastLaunchAt = this.timers.now();
+    this.diagCount = 0;
     this.firstPongSeen = false;
     this.pendingPing = null;
     this.outstandingPings.clear();
@@ -253,6 +337,7 @@ export class ZaloWorkerSupervisor {
     this.emit({ type: "start", pid: child.pid, generation: this.gen });
     child.on("stdout", ((line: string) => this.onLine(child, line)) as (p: never) => void);
     child.on("exit", ((info: ChildExit) => this.onExit(child, info)) as (p: never) => void);
+    child.on("stderr", ((line: string) => this.onStderr(child, line)) as (p: never) => void);
     this.sendPing(this.o.startupTimeoutMs);
   }
 
@@ -292,6 +377,7 @@ export class ZaloWorkerSupervisor {
       this.timeoutTimer = null;
       if (this.pendingPing !== id || this.child !== child || this.stopping) return;
       this.emit({ type: "stall", pid: child.pid });
+      this.diag(child.pid, "stall", `no pong in ${timeoutMs} ms, killing pid ${child.pid}`);
       try {
         child.kill();
       } catch {
@@ -347,6 +433,7 @@ export class ZaloWorkerSupervisor {
     if (!this.firstPongSeen) {
       this.firstPongSeen = true;
       this.st = "running";
+      this.recoverAttempt = 0;
       this.emit({ type: "ready", pid: child.pid, ms: t - this.startedAt });
     }
     if (t - this.startedAt >= this.o.healthyMs) this.failures = 0;
@@ -361,6 +448,10 @@ export class ZaloWorkerSupervisor {
     this.clearAll();
     const expected = this.stopping;
     this.emit({ type: "exit", code: info.code, signal: info.signal, expected });
+    if (!expected) {
+      const sig = typeof info.signal === "string" && /^SIG[A-Z0-9]{2,10}$/.test(info.signal) ? info.signal : "none";
+      this.diag(child.pid, "exit", `exit code=${String(info.code)} signal=${sig}`);
+    }
     if (expected) {
       this.finishStop(info.code === 0);
       return;
@@ -385,6 +476,8 @@ export class ZaloWorkerSupervisor {
     if (wantRestart && this.st === "stopped") {
       this.failures = 0;
       this.deadReason = null;
+      this.deadFatal = false;
+      this.userStopped = false;
       this.launch();
     }
   }
@@ -393,8 +486,11 @@ export class ZaloWorkerSupervisor {
     this.failures++;
     if (fatal || this.failures > this.o.maxRestarts) {
       this.st = "dead";
+      this.deadFatal = fatal;
       this.deadReason = fatal ? reason : `${reason}; gave up after ${this.o.maxRestarts} restarts`;
       this.emit({ type: "dead", reason: this.deadReason });
+      this.diag(null, "dead", fatal ? "dead (fatal, no automatic recovery)" : `dead after ${this.o.maxRestarts} restarts`);
+      this.scheduleRecover();
       return;
     }
     const delay = this.o.backoffMs[Math.min(this.failures, this.o.backoffMs.length) - 1] ?? 1_000;
@@ -406,6 +502,50 @@ export class ZaloWorkerSupervisor {
       if (this.stopping) return;
       this.launch();
     }, delay);
+  }
+
+  private onStderr(child: ChildLike, line: string): void {
+    if (child !== this.child || this.diagCount >= MAX_DIAG_PER_PROCESS) return;
+    const safe = sanitizeWorkerDiagnostic(line);
+    if (safe === null) return;
+    this.diagCount++;
+    this.diag(child.pid, "stderr", safe);
+  }
+
+  private diag(pid: number | null, source: "stderr" | "exit" | "stall" | "dead" | "recover", detail: string): void {
+    this.lastDiag = `${source}: ${detail}`.slice(0, MAX_DIAG_LEN + 24);
+    this.emit({ type: "diag", pid, source, detail });
+  }
+
+  /** Arms the cooldown revival after a transient `dead`. Fatal exits and an explicit `stop()` never get one. */
+  private scheduleRecover(): void {
+    if (!this.o.autoRecover || this.deadFatal || this.userStopped || this.stopping) return;
+    this.clearRecover();
+    const delay = this.o.recoverCooldownMs[Math.min(this.recoverAttempt, this.o.recoverCooldownMs.length - 1)] ?? 300_000;
+    this.recoverAttempt++;
+    this.emit({ type: "recover", attempt: this.recoverAttempt, delayMs: delay });
+    this.recoverTimer = this.timers.set(() => {
+      this.recoverTimer = null;
+      if (this.st !== "dead" || this.deadFatal || this.userStopped) return;
+      this.revive("cooldown");
+    }, delay);
+  }
+
+  private revive(why: "cooldown" | "screen"): void {
+    this.clearRecover();
+    this.diag(null, "recover", `restarting after ${why}`);
+    this.stopping = false;
+    this.restartAfterStop = false;
+    this.failures = 0;
+    this.deadReason = null;
+    this.launch();
+  }
+
+  private clearRecover(): void {
+    if (this.recoverTimer !== null) {
+      this.timers.clear(this.recoverTimer);
+      this.recoverTimer = null;
+    }
   }
 
   private clearAll(): void {

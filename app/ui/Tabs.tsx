@@ -20,13 +20,14 @@ export interface TabsProps {
 
 /** Tabs that switch the sections of one place. Arrow keys move between them; the indicator follows the chosen tab. */
 export function Tabs(props: TabsProps) {
-  const pill = props.kind === "pill";
+  // RS #424: a closure, so `props.kind` is read in the bindings below and follows changes (the body runs once).
+  const pill = () => props.kind === "pill";
   return (
     <BaseTabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class={pill ? "flex-row self-start gap-1 rounded-[8px] bg-ink/6 p-1" : "flex-row gap-4 border-b-[0.5px] border-edge"}
-      indicatorClass={pill ? "inset-y-1 rounded-[6px] bg-app" : "bottom-0 h-0.5 bg-ink"}
+      class={pill() ? "flex-row self-start gap-1 rounded-[8px] bg-ink/6 p-1" : "flex-row gap-4 border-b-[0.5px] border-edge"}
+      indicatorClass={pill() ? "inset-y-1 rounded-[6px] bg-app" : "bottom-0 h-0.5 bg-ink"}
     >
       <Each of={props.items} key={(t) => t.id}>
         {(t) => (
@@ -34,7 +35,7 @@ export function Tabs(props: TabsProps) {
             testID={t().testID}
             selected={props.value === t().id}
             onPress={() => props.onValue(t().id)}
-            class={`group cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${pill ? "rounded-[6px] px-3 py-1" : "px-1 py-2"} ${FOCUS}`}
+            class={`group cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${pill() ? "rounded-[6px] px-3 py-1" : "px-1 py-2"} ${FOCUS}`}
           >
             <Text class="text-[13px] font-medium text-ink-secondary transition-colors duration-150 ease-out group-selected:text-ink">{t().label}</Text>
           </Tab>

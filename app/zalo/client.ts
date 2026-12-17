@@ -107,6 +107,14 @@ export class ZaloWorkerClient {
   get restarts(): number {
     return this.sup.restarts;
   }
+  /** Last non-sensitive supervisor diagnostic (codes / phase only), or `null`. */
+  get diagnostic(): string | null {
+    return this.sup.diagnostic;
+  }
+  /** `true` when `dead` is final (fatal exit code, missing binary or an explicit `stop()`): nothing will revive it. */
+  get deadIsPermanent(): boolean {
+    return this.sup.deadIsPermanent;
+  }
   /** Calls currently waiting for a reply. */
   get inFlight(): number {
     return this.pending.size;
@@ -114,6 +122,11 @@ export class ZaloWorkerClient {
 
   start(): void {
     this.sup.start();
+  }
+
+  /** RS #424: cheap health check for screens: revives a transiently `dead` worker or pings a quiet one. See `ZaloWorkerSupervisor.nudge`. */
+  nudge(): boolean {
+    return this.sup.nudge();
   }
 
   /** Stops the worker; calls still in flight fail with `WORKER_EXITED` / `WORKER_CLOSED`. */

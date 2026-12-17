@@ -19,7 +19,8 @@ export const FB_POLLER_EVENT = "facebook-comments-polled";
 export const FB_ACCOUNT_UPDATED_EVENT = "facebook-accounts-updated";
 export const FB_POLLER_INTERVAL_MS = 30_000;
 export const FB_POLLER_IDLE_INTERVAL_MS = 120_000;
-const DEFAULT_RUN_TIMEOUT_MS = 25_000;
+/** RS #424: the first multi-page history sync of a freshly connected Fanpage needs more than 25 s. */
+const DEFAULT_RUN_TIMEOUT_MS = 45_000;
 const MAX_MESSENGER_UPDATED_IDS = 50;
 
 const FB_ACCOUNT_WAKE_EVENTS: ReadonlySet<string> = new Set([
