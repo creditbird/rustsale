@@ -1,7 +1,7 @@
 import { effect, Image, signal, Text, View } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { FOCUS, Icon, IconButton, PRESS } from "../../ui";
+import { FOCUS, Icon, IconButton, PRESS, Tooltip } from "../../ui";
 import {
   bodyOf,
   hhmm,
@@ -18,6 +18,7 @@ import {
   isStickerAttachment,
   isStickerMessage,
   normalizeReactionEmoji,
+  outboundStatusKind,
   QUICK_REACTIONS,
   reactionIconToCode,
   safeMediaUrl,
@@ -38,6 +39,7 @@ import {
   type InlineMessageToken,
 } from "../../stores/linkParser";
 import { ChannelBadge } from "./ChannelBadge";
+import { SenderAvatar } from "./ConversationAvatar";
 import type { GroupMemberProfileTarget } from "./GroupMemberProfileModal";
 
 export interface MessageBubbleProps {
@@ -63,6 +65,8 @@ export interface MessageBubbleProps {
   collageImages?: () => CollageImageEntry[];
   /** Optional footer timestamp override (newest message in a coalesced album). */
   displayTimestamp?: () => string;
+  /** Later bubble of a same-sender 3-minute cluster: hides the repeated name/avatar and tightens the gap above. */
+  isClusterContinuation?: () => boolean;
   /** Click handler for group sender headers and inline `@mention` tokens. */
   onOpenMemberProfile?: (member: GroupMemberProfileTarget) => void;
   /** Click handler for quoted replies (`msg-reply-quote-*`) to scroll & highlight the original message. */
@@ -625,6 +629,14 @@ export function MessageBubble(props: MessageBubbleProps) {
   const channel = () => r().channel || props.fallbackChannel();
   const reactions = () => r().reactions ?? [];
   const footerTime = () => hhmm(props.displayTimestamp?.() ?? r().occurredAt);
+  const continuation = () => props.isClusterContinuation?.() ?? false;
+  const statusKind = () => outboundStatusKind(r());
+  const senderName = () => (r().senderDisplayName ?? "").trim();
+  const showAvatarColumn = () => !out() && props.isGroup();
+  const senderSeed = () => {
+    const row = r() as TimelineMessageWithSender;
+    return typeof row.senderIdentityId === "number" ? `id:${row.senderIdentityId}` : senderName();
+  };
 
   const openSenderProfile = () => {
     const row = r() as TimelineMessageWithSender;
@@ -656,9 +668,26 @@ export function MessageBubble(props: MessageBubbleProps) {
   };
 
   return (
-    <View class={`px-4 py-1 ${out() ? "items-end" : "items-start"}`}>
-      {/* Clickable sender name for group chats (Zalo, WhatsApp, Messenger) */}
-      <If when={!out() && props.isGroup() && (r().senderDisplayName ?? "").trim() !== ""}>
+    <View class={`px-4 ${continuation() ? "pt-0.5 pb-1" : "pt-2.5 pb-1"}`}>
+     <View class={`flex-row gap-2 ${out() ? "justify-end" : "justify-start"}`}>
+      {/* Left column of incoming group messages: sender avatar once per cluster, else a 28px spacer so bubbles align */}
+      <If when={showAvatarColumn()}>
+        <View testID={`msg-avatar-col-${r().id}`} class="min-h-[1px] w-7 shrink-0 self-start">
+          <If when={!continuation() && senderName() !== ""}>
+            <SenderAvatar
+              testID={`msg-sender-avatar-${r().id}`}
+              name={senderName()}
+              url={(r() as TimelineMessageWithSender).senderAvatarUrl ?? null}
+              seed={senderSeed()}
+              size={28}
+              onPress={openSenderProfile}
+            />
+          </If>
+        </View>
+      </If>
+      <View class={`min-w-0 flex-1 ${out() ? "items-end" : "items-start"}`}>
+      {/* Clickable sender name for group chats (Zalo, WhatsApp, Messenger, Telegram) */}
+      <If when={!out() && props.isGroup() && !continuation() && senderName() !== ""}>
         <Base
           testID={`msg-sender-${r().id}`}
           accessibilityLabel={`Xem thông tin ${r().senderDisplayName ?? ""}`}
@@ -898,6 +927,37 @@ export function MessageBubble(props: MessageBubbleProps) {
           <Text class={`select-none text-[11px] tabular-nums ${out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
             {footerTime()}
           </Text>
+          {/* Outbound delivery status next to the time: sending / sent / delivered / failed */}
+          <If when={statusKind() === "sending"}>
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đang gửi" class="select-none flex-row items-center gap-1">
+              <Icon name="clock" size={11} class="tint-bubble-user-ink/75" />
+              <Text class="select-none text-[11px] text-bubble-user-ink/75">Đang gửi…</Text>
+            </View>
+          </If>
+          <If when={statusKind() === "sent"}>
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã gửi" class="select-none flex-row items-center">
+              <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
+            </View>
+          </If>
+          <If when={statusKind() === "delivered"}>
+            <View testID={`msg-status-${r().id}`} accessibilityLabel="Đã nhận" class="select-none flex-row items-center">
+              <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
+              <View class="-ml-1.5">
+                <Icon name="check" size={12} class="tint-bubble-user-ink/75" />
+              </View>
+            </View>
+          </If>
+          <If when={statusKind() === "failed"}>
+            <View
+              testID={`msg-status-${r().id}`}
+              accessibilityLabel={`Lỗi gửi${r().errorMessage ? `: ${r().errorMessage}` : ""}`}
+              tooltip={<Tooltip text={r().errorMessage?.trim() || "Gửi không thành công"} placement="top" />}
+              class="select-none flex-row items-center gap-1"
+            >
+              <Icon name="circle-alert" size={12} class="tint-danger" />
+              <Text class="select-none text-[11px] font-medium text-danger">Lỗi gửi</Text>
+            </View>
+          </If>
         </View>
       </View>
 
@@ -1024,6 +1084,8 @@ export function MessageBubble(props: MessageBubbleProps) {
           />
         </View>
       </If>
+      </View>
+     </View>
     </View>
   );
 }

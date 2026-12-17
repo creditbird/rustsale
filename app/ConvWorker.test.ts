@@ -489,3 +489,29 @@ test("A5-1: the three timelines get their reactions back from the engine, and a 
     useEngineCaller(null);
   }
 });
+
+test("RS #399/#401: a worker page that already carries `reactions` on every message asks the engine nothing (0 messageReactions, 0 media-worker spawn)", async () => {
+  const groups = [{ reactionIcon: "❤", count: 2, includesMe: false, actors: [] }];
+  const page = { items: [{ id: 21, text: "a", reactions: [] }, { id: 22, text: "b", reactions: groups }], nextBefore: null };
+  const engineCalls: { op: string; args: Record<string, unknown> | undefined }[] = [];
+  useEngineCaller(async (op, args) => {
+    engineCalls.push({ op, args });
+    return { "21": [{ reactionIcon: "STALE", count: 9, includesMe: true, actors: [] }] };
+  });
+  try {
+    const h = convHandlers(fake(() => page).worker, recorder().linked, invalidations().invalidated);
+    expect(await h["Conversations.timeline"]?.([5, null, 40])).toEqual(page);
+    expect(await h["ConversationActions.contactTimeline"]?.([8, undefined, null, 40])).toEqual(page);
+    expect(await h["ConversationActions.identityTimeline"]?.([3, null, 40])).toEqual(page);
+    expect(engineCalls).toHaveLength(0);
+
+    // Fallback for an older worker: one message without `reactions` is enough to ask the engine again.
+    const old = { items: [{ id: 21, text: "a", reactions: [] }, { id: 22, text: "b" }], nextBefore: null };
+    const hOld = convHandlers(fake(() => old).worker, recorder().linked, invalidations().invalidated);
+    await hOld["Conversations.timeline"]?.([5]);
+    expect(engineCalls).toHaveLength(1);
+    expect(engineCalls[0]).toEqual({ op: "conversationActions.messageReactions", args: { messageIds: [21, 22] } });
+  } finally {
+    useEngineCaller(null);
+  }
+});

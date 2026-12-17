@@ -17,14 +17,16 @@ import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const BUILD_SCRIPT = join(REPO_ROOT, "scripts", "v4", "build-rul-zalo-worker.sh");
-const CONV_SCHEMA_SQL = join(
-  REPO_ROOT,
-  "crates",
-  "rustsale-core",
-  "src",
-  "conversation",
-  "schema.sql",
-);
+// The Rust `rustsale-core` crate is gone (0 Rust); the production schema lives in rul-core/db/legacy_schema.sql.
+const CONV_SCHEMA_SQL = join(REPO_ROOT, "rul-core", "db", "legacy_schema.sql");
+
+/** legacy_schema.sql holds one statement per `-- @@` block (no trailing semicolons). */
+function applyConvSchema(target: Database): void {
+  for (const stmt of readFileSync(CONV_SCHEMA_SQL, "utf8").split("-- @@")) {
+    const sql = stmt.trim();
+    if (sql) target.exec(sql);
+  }
+}
 
 const ZERO_IV = Buffer.alloc(16, 0);
 const SECRET_KEY_RAW = Buffer.from("0123456789abcdef0123456789abcdef", "utf8");
@@ -456,6 +458,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
               grp_team_1: {
                 groupId: "grp_team_1",
                 name: "Nhom Ban Hang",
+                fullAvt: "https://av.mock/group-full.jpg",
+                avt: "https://av.mock/group-small.jpg",
                 creatorId: "uid_m1",
                 adminIds: ["uid_m2"],
                 memVerList: ["uid_m1_0", "uid_m2_0", "uid_m3_0"],
@@ -486,6 +490,9 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
 
     // Initialize isolated SQLite DB with full production schema + zalo_sessions + leads & templates
     db = new Database(dbPath);
+    applyConvSchema(db);
+    // Use this suite's slim leads/templates/zalo_sessions fixtures instead of the full legacy shapes.
+    db.exec("DROP TABLE IF EXISTS zalo_sessions; DROP TABLE IF EXISTS leads; DROP TABLE IF EXISTS templates;");
     db.exec(`
       CREATE TABLE IF NOT EXISTS leads (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -527,7 +534,6 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
-    db.exec(readFileSync(CONV_SCHEMA_SQL, "utf8"));
 
     // Create 3-chunk file (> 4 MiB = 2 MiB + 2 MiB + 64 KiB) to thoroughly prove GA-B6!
     const spoolFile1 = join(dataDir, "big_report.pdf");
@@ -944,6 +950,19 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
     });
     expect(calls.map((c) => c.path)).toEqual(["/api/group/getmg-v2", "/api/social/group/members"]);
 
+    // M2 (#401): group avatar from get_group_info (fullAvt preferred over avt) is persisted on the conversation,
+    // and member avatars land on channel_identities.
+    const grp = db.prepare("SELECT avatar_url FROM channel_conversations WHERE id = 20").get() as any;
+    expect(grp.avatar_url).toBe("https://av.mock/group-full.jpg");
+    const mav = db
+      .prepare("SELECT external_id, avatar_url FROM channel_identities WHERE external_id IN ('uid_m1','uid_m2','uid_m3') ORDER BY external_id")
+      .all() as any[];
+    expect(mav).toEqual([
+      { external_id: "uid_m1", avatar_url: "https://av.mock/m1.jpg" },
+      { external_id: "uid_m2", avatar_url: "https://av.mock/m2.jpg" },
+      { external_id: "uid_m3", avatar_url: "https://av.mock/m3.jpg" },
+    ]);
+
     const parts = db
       .prepare(
         `SELECT ci.external_id, ci.display_name, cp.participant_role
@@ -1141,7 +1160,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
   test("15. GB-B4: offline/seeded outbox queueing when enabled=1 & connected, strict -301 when disabled or disconnected", async () => {
     const qDir = mkdtempSync(join(tmpdir(), "rsv4-gbb4-queue-"));
     const qDb = new Database(join(qDir, "rustsale.db"));
-    qDb.exec(readFileSync(CONV_SCHEMA_SQL, "utf8"));
+    applyConvSchema(qDb);
     const now = "2026-12-15T00:00:00Z";
     const imgPath = join(qDir, "seal.png");
     writeFileSync(

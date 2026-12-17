@@ -16,8 +16,10 @@
  *   `invalid_request` for a query v3 would not deserialize.
  */
 
+import { FILTERABLE_CHANNEL_IDS, type FilterableChannelId } from "./channelRegistry";
+
 export type InboxKind = "customer" | "unknown" | "group";
-export type InboxChannelId = "zalo" | "whatsapp" | "messenger" | "email";
+export type InboxChannelId = FilterableChannelId;
 export type InboxSort = "recent" | "unread" | "title";
 
 /** The fields of a v3 `InboxItem` that paging reads; the rest pass through untouched. */
@@ -51,7 +53,7 @@ export const INBOX_DEFAULT_PAGE = 50;
 export const INBOX_MAX_PAGE = 200;
 
 const KINDS: readonly string[] = ["customer", "unknown", "group"];
-const CHANNELS: readonly string[] = ["zalo", "whatsapp", "messenger", "email"];
+const CHANNELS: readonly string[] = FILTERABLE_CHANNEL_IDS;
 const SORTS: readonly string[] = ["recent", "unread", "title"];
 
 /** Characters Rust's `str::trim` removes (Unicode `White_Space`); JS `trim` differs on U+0085 and U+FEFF. */

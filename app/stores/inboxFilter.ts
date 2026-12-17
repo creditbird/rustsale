@@ -1,7 +1,8 @@
 /** Pure helpers of the inbox filter and the new-chat form: no native calls, so they test without a core. */
+import { channelLabel, inboxChannelOptions, type FilterableChannelId } from "./channelRegistry";
 
 export type InboxTab = "all" | "unread" | "customer" | "group" | "unknown";
-export type InboxChannel = "all" | "zalo" | "whatsapp" | "messenger" | "email";
+export type InboxChannel = "all" | FilterableChannelId;
 
 export const TABS: { id: InboxTab; label: string }[] = [
   { id: "all", label: "Tất cả" },
@@ -11,13 +12,8 @@ export const TABS: { id: InboxTab; label: string }[] = [
   { id: "unknown", label: "Người lạ" },
 ];
 
-export const CHANNELS: { id: InboxChannel; label: string }[] = [
-  { id: "all", label: "Mọi kênh" },
-  { id: "zalo", label: "Zalo" },
-  { id: "whatsapp", label: "WhatsApp" },
-  { id: "messenger", label: "Messenger" },
-  { id: "email", label: "Email" },
-];
+/** "Mọi kênh" plus every channel of the registry (Zalo, WhatsApp, Messenger, Email, Telegram). */
+export const CHANNELS: { id: InboxChannel; label: string }[] = inboxChannelOptions();
 
 /** The `InboxQuery` the core takes (`kind`, `channel`, `unreadOnly` and `search` are its own filters). */
 export interface InboxQuery {
@@ -51,7 +47,7 @@ export interface DirectChatAccount {
 }
 
 export const accountLabel = (a: DirectChatAccount): string =>
-  `${a.channel === "whatsapp" ? "WhatsApp" : "Zalo"} · ${a.displayName ?? `tài khoản ${a.id}`}`;
+  `${channelLabel(a.channel)} · ${a.displayName ?? `tài khoản ${a.id}`}`;
 
 export interface DirectChatRequest {
   channelAccountId: number;

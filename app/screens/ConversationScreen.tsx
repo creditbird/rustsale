@@ -2,7 +2,7 @@ import { cleanup, Clipboard, computed, List, signal, Text, View, type ListRef } 
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations } from "../stores/coreBridge";
 import { route } from "../stores/nav";
-import { Badge, Button, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, ROW } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { coreDataDir, startCore, type Page } from "../stores/core";
@@ -17,6 +17,9 @@ import {
 import { pager } from "../stores/paged";
 import {
   canFilterConversationChannels,
+  countNewInboundMessages,
+  formatUnreadBelow,
+  SCROLL_BOTTOM_THRESHOLD,
   collectGalleryImages,
   evaluateFacebookWindow,
   filterMessagesByChannels,
@@ -68,6 +71,7 @@ import {
 } from "../components/conversation/QuickTemplatesPanel";
 import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/ChannelBadge";
 import { MessageBubble } from "../components/conversation/MessageBubble";
+import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
@@ -123,6 +127,9 @@ export function ConversationScreen() {
   const activeChannels = signal<string[]>([]);
   const messages = signal<Message[]>([]);
   const timelineReady = signal(false);
+  /** The chat list sits at (or within 96px of) its end: new messages follow it; otherwise they only raise the badge. */
+  const isAtBottom = signal(true);
+  const unreadBelowCount = signal(0);
   const timelineFailed = signal(false);
   const inboxFailed = signal(false);
   const draft = signal("");
@@ -166,12 +173,16 @@ export function ConversationScreen() {
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
 
-  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 24, epoch-fenced & cleared on thread switch)
+  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 16, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
-    fetchMedia: (attId) =>
-      ConversationNetwork.attachmentMediaDataUrl(attId) as Promise<AttachmentMediaPayload | null>,
+    fetchMedia: (attId, localPath, mimeType) =>
+      ConversationNetwork.attachmentMediaDataUrl(
+        attId,
+        localPath ?? null,
+        mimeType ?? null,
+      ) as Promise<AttachmentMediaPayload | null>,
     onResolvedChange: (entries) => resolvedMedia.set(entries),
     onFailedChange: (failedIds) => mediaFailedIds.set(failedIds),
     maxEntries: MAX_RESOLVED_MEDIA,
@@ -363,8 +374,24 @@ export function ConversationScreen() {
   const displayRows = computed<TimelineDisplayRow[]>(() =>
     groupTimelineDisplayRows(messages(), {
       fallbackChannel: activeTarget()?.channel ?? current()?.channels?.[0]?.channel ?? "",
+      nowMs: fbNow(),
     }),
   );
+
+  /** Follows the newest message: state first, then the native scroll once the rows have been laid out. */
+  let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  const scrollToBottom = (animated = true) => {
+    isAtBottom.set(true);
+    unreadBelowCount.set(0);
+    // `displayRows()` has already been recomputed by the time this runs, so the list knows its new end.
+    chatListRef?.scrollToEnd({ animated });
+    // A new row (several lines, an image) can finish measuring one frame later (GTK4): settle once more, newest timer wins.
+    if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
+    scrollSettleTimer = setTimeout(() => {
+      scrollSettleTimer = null;
+      if (isAtBottom()) chatListRef?.scrollToEnd({ animated });
+    }, 32);
+  };
 
   const reactiveGalleryImages = computed<GalleryImageItem[]>(() => {
     const list = collectGalleryImages(messages(), resolvedMedia());
@@ -457,17 +484,30 @@ export function ConversationScreen() {
   };
 
   /** Shows the badge as read at once; the core catches up (and says so with an event). */
-  const markRead = (c: InboxItem) => {
-    if (c.unreadCount <= 0) return;
+  const markRead = (c: InboxItem, force = false) => {
+    // `force`: a message arrived while this conversation was open, so the copy in `current()` still says 0 unread.
+    if (c.unreadCount <= 0 && !force) return;
     inbox.patch((rows) => rows.map((r) => (r.key === c.key ? { ...r, unreadCount: 0 } : r)));
     current.set({ ...c, unreadCount: 0 });
     void Conversations.markRead(c.key).catch(() => { void inbox.reload(); });
+  };
+
+  /** The list reached its end again: the "N tin mới" badge is spent and the conversation is read. */
+  const reachedBottom = () => {
+    isAtBottom.set(true);
+    if (unreadBelowCount() > 0) {
+      unreadBelowCount.set(0);
+      const c = current();
+      if (c) markRead(c, true);
+    }
   };
 
   const loadTimeline = async (c: InboxItem, channelsOverride?: readonly string[]) => {
     opened += 1;
     const mine = opened;
     loadingOlder = false;
+    isAtBottom.set(true);
+    unreadBelowCount.set(0);
     timelineReady.set(false);
     timelineFailed.set(false);
     messages.set([]);
@@ -496,6 +536,7 @@ export function ConversationScreen() {
     try {
       const page = await fetchTimelinePage(c, null);
       if (mine !== opened) return;
+      if (!isAtBottom()) unreadBelowCount.set(unreadBelowCount() + countNewInboundMessages(messages(), page.items));
       messages.set(mergeMessages(messages(), page.items));
     } catch {
       // Background refresh failure is non-fatal.
@@ -626,6 +667,8 @@ export function ConversationScreen() {
       syncComposerTarget(c, nextChannels);
     }
     current.set(c);
+    isAtBottom.set(true);
+    unreadBelowCount.set(0);
     if (prevKey !== c.key && isGroupConversation(c) && activeMentionQuery(draft()) !== null) void loadMentionMembers();
     void loadTimeline(c, nextChannels);
     void loadPins(c);
@@ -633,16 +676,26 @@ export function ConversationScreen() {
 
   // ---- Inline Media & Lightbox handlers ----
 
+  const findAttachmentById = (attId: number): ConversationAttachment | null => {
+    for (const m of messages()) {
+      for (const a of m.attachments ?? []) {
+        if (a.id === attId) return a;
+      }
+    }
+    return null;
+  };
+
   const ensureAttachmentMedia = (att: ConversationAttachment) => {
-    mediaCache.ensure(att.id);
+    mediaCache.ensure(att.id, att.localPath ?? null, att.mimeType ?? null);
   };
 
   const ensureAttachmentMediaById = (attId: number) => {
-    mediaCache.ensure(attId);
+    const att = findAttachmentById(attId);
+    mediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
-    mediaCache.retry(att.id);
+    mediaCache.retry(att.id, att.localPath ?? null, att.mimeType ?? null);
   };
 
   const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
@@ -651,7 +704,7 @@ export function ConversationScreen() {
       if (mediaCache.get(att.id)) {
         mediaCache.touch(att.id);
       } else {
-        mediaCache.ensure(att.id);
+        mediaCache.ensure(att.id, localPath ?? att.localPath ?? null, att.mimeType ?? null);
       }
     }
     const list = collectGalleryImages(messages(), resolvedMedia());
@@ -1125,7 +1178,9 @@ export function ConversationScreen() {
       });
       replyingTo.set(null);
       closeAllPopovers();
+      scrollToBottom(true);
       await refreshTimeline(c);
+      scrollToBottom(true);
     } catch (e) {
       report(e, { say: SEND_SAYS, retry: () => { void sendSticker(sticker); } });
     } finally {
@@ -1209,7 +1264,10 @@ export function ConversationScreen() {
     closeAllPopovers();
     fbSelectedTag.set(null);
     sending.set(false);
+    // My own message always follows to the end, even when I had scrolled up (Enter, Send, attachment, template).
+    scrollToBottom(true);
     await refreshTimeline(c);
+    scrollToBottom(true);
   };
 
   // ---- Core events & cleanup ----
@@ -1240,6 +1298,7 @@ export function ConversationScreen() {
           return;
         }
       }
+      if (!isAtBottom()) unreadBelowCount.set(unreadBelowCount() + countNewInboundMessages(messages(), [delta]));
       messages.set(mergeMessages(messages(), [delta]));
     } else {
       void refreshTimeline(c);
@@ -1253,6 +1312,7 @@ export function ConversationScreen() {
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);
     if (highlightTimer !== null) clearTimeout(highlightTimer);
+    if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
     closeAllPopovers();
     clearMediaCache();
     clearStagedAttachments();
@@ -1297,18 +1357,21 @@ export function ConversationScreen() {
           onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
           {(c) => (
             <Base testID={`inbox-${c().key}`} selected={current()?.key === c().key} accessibilityLabel={c().title} onPress={() => choose(c())}
-              class={`gap-1 px-3 py-2 ${ROW}`}>
-              <View class="flex-row items-center justify-between gap-2">
-                <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
-                <If when={c().unreadCount > 0}><Badge label={String(c().unreadCount)} tone="success" /></If>
+              class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
+              <ConversationAvatar item={c} size={40} testID={`inbox-avatar-${c().key}`} />
+              <View class="min-w-0 flex-1 gap-1">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
+                  <If when={c().unreadCount > 0}><Badge label={String(c().unreadCount)} tone="success" /></If>
+                </View>
+                <ChannelBadgeRow
+                  channels={c().channels}
+                  replyTargets={c().replyTargets}
+                  size="xs"
+                  testIDPrefix={`inbox-channel-badge-${c().key}`}
+                />
+                <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
               </View>
-              <ChannelBadgeRow
-                channels={c().channels}
-                replyTargets={c().replyTargets}
-                size="xs"
-                testIDPrefix={`inbox-channel-badge-${c().key}`}
-              />
-              <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
             </Base>
           )}
         </List>
@@ -1322,6 +1385,7 @@ export function ConversationScreen() {
             <View class="min-h-0 flex-1">
               {/* Header: title, ChannelViewFilter (multi-channel) / ChannelBadgeRow (single/group), caption, Lucide IconButton toolbar */}
               <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
+                <ConversationAvatar item={c} size={36} testID="chat-header-avatar" />
                 <View class="min-w-0 flex-1 gap-1">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
@@ -1453,6 +1517,7 @@ export function ConversationScreen() {
 
               {/* Virtualized timeline list (native selectable text across bubbles + collage-grouped display rows) */}
               <If when={timelineReady() && displayRows().length > 0}>
+                <View class="relative min-h-0 flex-1">
                 <View selectable testID="chat-timeline-selectable" class="min-h-0 flex-1">
                   <List
                     ref={(el) => { chatListRef = el; }}
@@ -1461,12 +1526,37 @@ export function ConversationScreen() {
                     keyExtractor={(r) => r.key}
                     estimatedItemSize={76}
                     initialScrollAtEnd
+                    maintainVisibleContentPosition={{ autoscrollToBottomThreshold: SCROLL_BOTTOM_THRESHOLD, animated: true }}
+                    onViewableItemsChange={({ viewableItems }) => {
+                      const rows = displayRows();
+                      const last = rows[rows.length - 1];
+                      if (last && viewableItems.some((t) => t.isViewable && t.key === last.key)) reachedBottom();
+                      else if (viewableItems.length > 0) isAtBottom.set(false);
+                    }}
+                    onScroll={(e) => {
+                      const gap = e.contentSize.height - (e.offset.y + e.size.height);
+                      if (gap <= SCROLL_BOTTOM_THRESHOLD) reachedBottom();
+                      else if (isAtBottom()) isAtBottom.set(false);
+                    }}
                     onScrollDragStart={closeAllPopovers}
                     onLoadMoreAtStart={() => { void older(); }}
                     class="min-h-0 flex-1"
                   >
                     {(displayRow) => (
+                      <>
+                      <If when={displayRow().kind === "date_separator"}>
+                        <View class="items-center py-2">
+                          <View
+                            testID={`chat-date-sep-${displayRow().dateKey ?? ""}`}
+                            class="rounded-full bg-inset/80 px-3 py-1"
+                          >
+                            <Text class="text-[11px] font-medium text-ink-secondary">{displayRow().dateLabel ?? ""}</Text>
+                          </View>
+                        </View>
+                      </If>
+                      <If when={displayRow().kind === "message"}>
                       <MessageBubble
+                        isClusterContinuation={() => displayRow().isClusterContinuation}
                         row={() => displayRow().message}
                         collageImages={() => displayRow().collageImages}
                         displayTimestamp={() => displayRow().occurredAt}
@@ -1523,8 +1613,36 @@ export function ConversationScreen() {
                           void jumpToMessage(targetId);
                         }}
                       />
+                      </If>
+                      </>
                     )}
                   </List>
+                </View>
+                <If when={!isAtBottom() || unreadBelowCount() > 0}>
+                  <View class="absolute bottom-3 right-4">
+                    <Base
+                      testID="chat-scroll-bottom-btn"
+                      accessibilityLabel="Cuộn xuống tin mới nhất"
+                      tooltip={<Tooltip text="Cuộn xuống tin mới nhất" placement="left" />}
+                      onPress={() => {
+                        scrollToBottom(true);
+                        const cur = current();
+                        if (cur) markRead(cur, true);
+                      }}
+                      class={unreadBelowCount() > 0
+                        ? "cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-unread-pill bg-unread-pill px-3 py-2 shadow-md transition-opacity duration-150 ease-out hover:opacity-90 active:opacity-80"
+                        : `cursor-pointer h-9 w-9 flex-row items-center justify-center gap-1.5 rounded-full border-[0.5px] border-edge bg-panel shadow-md ${PRESS}`}
+                    >
+                      <If when={unreadBelowCount() > 0}>
+                        <Text testID="chat-scroll-bottom-badge" class="text-xs font-semibold tabular-nums text-unread-pill-ink">{formatUnreadBelow(unreadBelowCount())}</Text>
+                        <Icon name="arrow-down" size={16} class="tint-unread-pill-ink" />
+                      </If>
+                      <If when={unreadBelowCount() === 0}>
+                        <Icon name="arrow-down" size={16} class="tint-ink" />
+                      </If>
+                    </Base>
+                  </View>
+                </If>
                 </View>
               </If>
 

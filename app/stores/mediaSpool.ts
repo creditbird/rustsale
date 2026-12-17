@@ -28,6 +28,7 @@ import { randomUUID } from "crypto";
 import fsPromises from "fs/promises";
 import { Buffer } from "buffer";
 import { isAbsolute, join, normalize } from "path";
+import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
 import { callMediaWorker } from "./rulSidecars";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
@@ -45,8 +46,8 @@ export const MAX_DATA_URL_BYTES = 15 * 1024 * 1024;
 export const MAX_FILES_PER_PICK = 10;
 /** A QR PNG is a few KiB; anything bigger is not one. */
 export const MAX_QR_BYTES = 1024 * 1024;
-/** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`). */
-export const MAX_RESOLVED_MEDIA = 24;
+/** Hard LRU cap for resolved inline images kept per open conversation (`RS-V4 #391`, tightened to 16 in `#399`). */
+export const MAX_RESOLVED_MEDIA = 16;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const INCOMING_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,8}$/u;
@@ -67,8 +68,17 @@ export interface PickFilesRequest {
   maxSize: number;
 }
 
+export interface MediaFsStat {
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+  size: number;
+  /** Set by `realMediaDeps()` when `fs/promises` is replaced by a JSON-serialized in-memory test stub (`gapFakes.ts`). */
+  inMemoryFake?: boolean;
+}
+
 /** The part of `fs/promises` this module uses (a superset of what `resolveContainedFile` needs). */
 export interface MediaFs extends GapFs {
+  lstat(path: string): Promise<MediaFsStat>;
   unlink(path: string): Promise<void>;
 }
 
@@ -86,7 +96,9 @@ export interface MediaDeps {
   fs: MediaFs;
   uuid(): string;
   engine: EngineCaller;
-  /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs to avoid multi-MB Base64 strings on the JS heap. */
+  /** When true (default in `realMediaDeps()`), inline/staged images resolve to validated `file://` URLs with 0 bytes read into QuickJS (`RS-V4 #399`). */
+  preferFileUrl?: boolean;
+  /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs (when `preferFileUrl` is off) to avoid multi-MB Base64 strings on the JS heap. */
   preferBlobUrl?: boolean;
 }
 
@@ -106,8 +118,14 @@ export function realMediaDeps(): MediaDeps {
     fs: {
       async lstat(path) {
         const raw = (await fsPromises.lstat(path)) as unknown as Record<string, unknown>;
+        const isNativeStats = typeof raw.isFile === "function";
         const flag = (v: unknown): boolean => (typeof v === "function" ? Boolean((v as () => unknown).call(raw)) : v === true);
-        return { isFile: () => flag(raw.isFile), isSymbolicLink: () => flag(raw.isSymbolicLink), size: typeof raw.size === "number" ? raw.size : 0 };
+        return {
+          isFile: () => flag(raw.isFile),
+          isSymbolicLink: () => flag(raw.isSymbolicLink),
+          size: typeof raw.size === "number" ? raw.size : 0,
+          inMemoryFake: !isNativeStats,
+        };
       },
       async readFile(path) {
         const raw = (await fsPromises.readFile(path)) as unknown;
@@ -131,6 +149,7 @@ export function realMediaDeps(): MediaDeps {
         }
       },
     },
+    preferFileUrl: true,
     preferBlobUrl: true,
   };
 }
@@ -306,6 +325,51 @@ const IMAGE_MAGIC: { mime: string; test(b: Uint8Array): boolean }[] = [
   { mime: "image/webp", test: (b) => b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50 },
 ];
 
+const IMAGE_EXT_MIME: Readonly<Record<string, string>> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  jfif: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  bmp: "image/bmp",
+  avif: "image/avif",
+};
+
+const VALID_BITMAP_IMAGE_MIME = /^image\/[a-z0-9.+-]+$/u;
+
+/**
+ * Lightweight MIME inference for validated local spool files served via `file://` (without reading bytes into JS).
+ * Rejects explicit non-image extensions (`.txt`, `.pdf`, `.exe`, `.sh`, `.html`, `.svg`, ...) and non-image MIME types;
+ * accepts known raster image extensions and opaque spool names (`.dat` or extensionless, defaulting to `image/jpeg`).
+ */
+export function inferSpoolImageMime(localPath: string, knownMimeType?: string | null): string | null {
+  const slash = Math.max(localPath.lastIndexOf("/"), localPath.lastIndexOf("\\"));
+  const base = localPath.slice(slash + 1);
+  const dot = base.lastIndexOf(".");
+  const ext = dot >= 0 ? base.slice(dot + 1).trim().toLowerCase() : "";
+
+  const extMime = ext !== "" ? IMAGE_EXT_MIME[ext] : undefined;
+  const isOpaqueSpoolExt = ext === "" || ext === "dat";
+  if (extMime === undefined && !isOpaqueSpoolExt) {
+    return null;
+  }
+
+  if (typeof knownMimeType === "string") {
+    const clean = (knownMimeType.split(";")[0] ?? "").trim().toLowerCase();
+    if (clean !== "" && clean !== "application/octet-stream") {
+      if (clean === "image/svg+xml" || clean.includes("svg") || !VALID_BITMAP_IMAGE_MIME.test(clean)) {
+        return null;
+      }
+      return clean === "image/jpg" ? "image/jpeg" : clean;
+    }
+  }
+
+  return extMime ?? "image/jpeg";
+}
+
 /** The image type the bytes say they are (not the name, not the engine's word), or `null`. */
 export function sniffImageMime(bytes: Uint8Array): string | null {
   return IMAGE_MAGIC.find((m) => m.test(bytes))?.mime ?? null;
@@ -406,7 +470,7 @@ export function clearResolvedMedia<T extends { dataUrl: string }>(
 }
 
 export interface MediaLoadControllerOptions<T extends { dataUrl: string }> {
-  fetchMedia: (attachmentId: number) => Promise<T | null>;
+  fetchMedia: (attachmentId: number, localPath?: string | null, mimeType?: string | null) => Promise<T | null>;
   onResolvedChange: (entries: Record<number, T>) => void;
   onFailedChange: (failedIds: Set<number>) => void;
   maxEntries?: number;
@@ -415,8 +479,8 @@ export interface MediaLoadControllerOptions<T extends { dataUrl: string }> {
 }
 
 export interface MediaLoadController<T extends { dataUrl: string }> {
-  ensure: (attachmentId: number) => void;
-  retry: (attachmentId: number) => void;
+  ensure: (attachmentId: number, localPath?: string | null, mimeType?: string | null) => void;
+  retry: (attachmentId: number, localPath?: string | null, mimeType?: string | null) => void;
   touch: (attachmentId: number) => void;
   clear: () => void;
   get: (attachmentId: number) => T | undefined;
@@ -464,7 +528,7 @@ export function createMediaLoadController<T extends { dataUrl: string }>(
     if (touched !== lru) lru = touched;
   };
 
-  const ensure = (attachmentId: number) => {
+  const ensure = (attachmentId: number, localPath?: string | null, mimeType?: string | null) => {
     if (attachmentId <= 0) return;
     if (lru.entries[attachmentId]) {
       touch(attachmentId);
@@ -474,7 +538,7 @@ export function createMediaLoadController<T extends { dataUrl: string }>(
     const mine = currentEpoch;
     inFlight.add(attachmentId);
     void opts
-      .fetchMedia(attachmentId)
+      .fetchMedia(attachmentId, localPath, mimeType)
       .then((res) => {
         if (mine !== currentEpoch) {
           revoke(res?.dataUrl);
@@ -505,9 +569,9 @@ export function createMediaLoadController<T extends { dataUrl: string }>(
       });
   };
 
-  const retry = (attachmentId: number) => {
+  const retry = (attachmentId: number, localPath?: string | null, mimeType?: string | null) => {
     clearFailed(attachmentId);
-    ensure(attachmentId);
+    ensure(attachmentId, localPath, mimeType);
   };
 
   const clear = () => {
@@ -540,19 +604,46 @@ export function createMediaLoadController<T extends { dataUrl: string }>(
   };
 }
 
-/** Reads one file under `root` (contained, no symlink, regular, within `limit`) and builds a `blob:` or `data:` URL. */
+/**
+ * Reads one file under `root` (contained, no symlink, regular, within `limit`) and builds a `file://`, `blob:`, or `data:` URL.
+ * When `allowBlob` (non-QR spool path) and `deps.preferFileUrl === true`, returns `pathToFileURL(path).href` directly
+ * without calling `deps.fs.readFile(path)` so QuickJS allocates 0 image bytes (`RS-V4 #399`).
+ *
+ * Security invariant (`RS-V4 #399 B2`): NSH 0.8 `fs/promises` does not expose `open`/partial-read, so the `file://`
+ * fast-path validates path containment, symlink absence, regular-file status, size cap, and raster MIME/extension
+ * allowlist with 0 bytes read in JS. The returned `file://` `dataUrl` MUST ONLY be passed to NSH `<Image src>`
+ * (which decodes/downsamples natively off-thread and emits `onError` on any non-image payload), never to
+ * `openExternalUrl` or `<Link>`.
+ */
 async function readImageUnder(
   localPath: string,
   root: string,
   limit: number,
   deps: MediaDeps,
   allowBlob = false,
+  knownMimeType?: string | null,
 ): Promise<ImageDataUrl> {
   const path = await resolveContainedFile(localPath, root, deps.fs);
+  let stat: MediaFsStat;
+  try {
+    stat = await deps.fs.lstat(path);
+  } catch (e) {
+    throw failure(e);
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new GapError("invalid_request", "attachment path must point to a regular file");
+  }
+  if (stat.size > limit) throw new GapError("invalid_request", "Ảnh quá lớn để hiển thị.");
+
+  if (allowBlob && deps.preferFileUrl === true && stat.inMemoryFake !== true) {
+    if (stat.size <= 0) throw new GapError("invalid_request", "Tệp trống.");
+    const mime = inferSpoolImageMime(path, knownMimeType);
+    if (mime === null) throw new GapError("invalid_request", "Tệp không phải ảnh được hỗ trợ.");
+    return { dataUrl: pathToFileURL(path).href, mimeType: mime, localPath: path, sizeBytes: stat.size };
+  }
+
   let bytes: Uint8Array;
   try {
-    const stat = await deps.fs.lstat(path);
-    if (stat.size > limit) throw new GapError("invalid_request", "Ảnh quá lớn để hiển thị.");
     bytes = await deps.fs.readFile(path);
   } catch (e) {
     throw failure(e);
@@ -573,12 +664,37 @@ async function readImageUnder(
   return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`, mimeType: mime, localPath: path, sizeBytes: bytes.length };
 }
 
-/** `attachmentMediaDataUrl`: downloads attachment `id` if needed and resolves its image as a `blob:` or `data:` URL. */
-export async function attachmentMediaDataUrl(attachmentId: number, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<ImageDataUrl> {
-  const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown } | null;
+/**
+ * `attachmentMediaDataUrl`: resolves attachment `id` as a `file://`, `blob:`, or `data:` URL.
+ * When `knownLocalPath` already points to a valid regular file inside `attachments-spool`, resolves it directly
+ * without calling `downloadAttachment` (avoids spawning `rustsale-media-worker`).
+ */
+export async function attachmentMediaDataUrl(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+  knownLocalPath?: string | null,
+  knownMimeType?: string | null,
+): Promise<ImageDataUrl> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  const root = spoolDir(dataDir);
+  if (typeof knownLocalPath === "string" && knownLocalPath.trim() !== "") {
+    try {
+      return await readImageUnder(knownLocalPath.trim(), root, MAX_DATA_URL_BYTES, deps, true, knownMimeType);
+    } catch (e) {
+      if (e instanceof GapError && e.code === DATA_FOLDER_DENIED) throw e;
+    }
+  }
+  const record = (await downloadAttachment(attachmentId, deps)) as { localPath?: unknown; mimeType?: unknown } | null;
   const localPath = record?.localPath;
   if (typeof localPath !== "string" || localPath === "") throw new GapError("not_found", "attachment has no local media payload available");
-  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true);
+  const effectiveMime =
+    typeof record?.mimeType === "string" && record.mimeType.trim() !== ""
+      ? record.mimeType
+      : knownMimeType;
+  return readImageUnder(localPath, root, MAX_DATA_URL_BYTES, deps, true, effectiveMime);
 }
 
 /**
@@ -588,12 +704,14 @@ export async function attachmentMediaDataUrl(attachmentId: number, dataDir: stri
 export async function readStagedImageDataUrl(idOrPath: string, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<ImageDataUrl> {
   if (typeof idOrPath !== "string" || idOrPath.trim() === "") throw new GapError("invalid_request", "staged image id or path must not be empty");
   let localPath = idOrPath.trim();
+  let knownMimeType: string | null | undefined;
   if (/^stage-[0-9a-f]{32}$/u.test(localPath)) {
-    const info = (await deps.engine.call("conversationNetwork.stagedAttachmentInfo", { stagedAttachmentId: localPath })) as { localPath?: unknown } | null;
+    const info = (await deps.engine.call("conversationNetwork.stagedAttachmentInfo", { stagedAttachmentId: localPath })) as { localPath?: unknown; mimeType?: unknown } | null;
     if (typeof info?.localPath !== "string" || info.localPath === "") throw new GapError("not_found", "staged attachment not found");
     localPath = info.localPath;
+    if (typeof info.mimeType === "string" && info.mimeType.trim() !== "") knownMimeType = info.mimeType;
   }
-  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true);
+  return readImageUnder(localPath, spoolDir(dataDir), MAX_DATA_URL_BYTES, deps, true, knownMimeType);
 }
 
 /**

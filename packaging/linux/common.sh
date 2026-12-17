@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-12) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-13) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
@@ -62,7 +62,7 @@ assert_sidecar() {
 
 # Copies the nsh output into $2$INSTALL_DIR and adds the launcher, desktop file and icon.
 stage_tree() {
-  local src="$1" root="$2" runner
+  local src="$1" root="$2" runner runner_target
   runner="$(find_runner "$src")"
   assert_sidecar "$src"
   install -d "$root$INSTALL_DIR" "$root/usr/bin" "$root/usr/share/applications" \
@@ -70,7 +70,23 @@ stage_tree() {
   cp -a "$src"/. "$root$INSTALL_DIR/"
   # The nsh-made .desktop is replaced by ours (it names a path that only exists in the build folder).
   find "$root$INSTALL_DIR" -maxdepth 1 -name '*.desktop' -delete
-  ln -s "$INSTALL_DIR/$(basename "$runner")" "$root/usr/bin/$BIN_NAME"
+  runner_target="$INSTALL_DIR/$(basename "$runner")"
+  case "$runner_target" in
+    *[!A-Za-z0-9._/+:-]*)
+      echo "refusing to package: unexpected characters in runner target: $runner_target" >&2
+      return 1
+      ;;
+  esac
+  # RS-V4 #400 (M1b): POSIX sh wrapper limits glibc malloc arena fragmentation while exec'ing
+  # the real runner directly (no extra shell process; /proc/self/exe stays /opt/rustsale-v4/RustSale).
+  rm -f "$root/usr/bin/$BIN_NAME"
+  cat > "$root/usr/bin/$BIN_NAME" <<EOF
+#!/bin/sh
+export MALLOC_ARENA_MAX="\${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="\${MALLOC_TRIM_THRESHOLD_:-131072}"
+exec $runner_target "\$@"
+EOF
+  chmod 0755 "$root/usr/bin/$BIN_NAME"
   # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
   if [[ -f "$src/rustsale-rul-worker" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"

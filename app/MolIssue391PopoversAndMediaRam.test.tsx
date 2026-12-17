@@ -6,8 +6,8 @@
  *   2. Mũi 3A — Eliminate `+180 MB` Base64 media RAM leak in `ConversationScreen.tsx` & `mediaSpool.ts`:
  *      - `choose()` & `cleanup()` clear `resolvedMedia`, `mediaFailedIds`, `inFlightMedia`, revoke `blob:` URLs,
  *        and advance `mediaEpoch` so late in-flight promises from a previous thread are dropped & revoked.
- *      - Hard `MAX_RESOLVED_MEDIA = 24` LRU cap inside an open conversation evicts least-recently-used images.
- *      - `blob:` URL optimization via `Blob` + `URL.createObjectURL` + `URL.revokeObjectURL` (with clean `data:` fallback).
+ *      - Hard `MAX_RESOLVED_MEDIA = 16` LRU cap inside an open conversation evicts least-recently-used images (tightened from 24 in RS-V4 #399).
+ *      - `file://` URL path (with `blob:` / `data:` fallbacks) keeps image bytes out of QuickJS heap (`RS-V4 #399`).
  */
 import { expect, test } from "nsh/test";
 import { Image } from "nsh";
@@ -96,17 +96,17 @@ const SAMPLE_TEMPLATES: QuickTemplate[] = [
 ];
 
 // =============================================================================
-// 1. Unit Tests: LRU-24 Cap, Touch Promotion, Clear & Blob URL Optimization
+// 1. Unit Tests: LRU-16 Cap, Touch Promotion, Clear, file:// & Blob URL Optimization
 // =============================================================================
 
-test("RS-V4 #391: MAX_RESOLVED_MEDIA === 24, LRU evicts strictly oldest and respects touchResolvedMedia", () => {
-  expect(MAX_RESOLVED_MEDIA).toBe(24);
-  expect(SCREEN_MAX_RESOLVED_MEDIA).toBe(24);
+test("RS-V4 #391/#399: MAX_RESOLVED_MEDIA === 16, LRU evicts strictly oldest and respects touchResolvedMedia", () => {
+  expect(MAX_RESOLVED_MEDIA).toBe(16);
+  expect(SCREEN_MAX_RESOLVED_MEDIA).toBe(16);
 
   let state = createResolvedMediaLru<AttachmentMediaPayload>();
   const allEvictedIds: number[] = [];
 
-  // Load 35 images -> size never exceeds 24, oldest 1..11 evicted in order.
+  // Load 35 images -> size never exceeds 16, oldest 1..19 evicted in order.
   for (let id = 1; id <= 35; id += 1) {
     const res = putResolvedMedia(
       state,
@@ -120,31 +120,31 @@ test("RS-V4 #391: MAX_RESOLVED_MEDIA === 24, LRU evicts strictly oldest and resp
     for (const ev of res.evicted) allEvictedIds.push(ev.id);
   }
 
-  expect(Object.keys(state.entries).length).toBe(24);
-  expect(allEvictedIds).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  expect(state.order[0]).toBe(12);
+  expect(Object.keys(state.entries).length).toBe(16);
+  expect(allEvictedIds).toEqual(Array.from({ length: 19 }, (_, i) => i + 1));
+  expect(state.order[0]).toBe(20);
   expect(state.order[state.order.length - 1]).toBe(35);
 
-  // Touching oldest entry (12) promotes it to MRU so next insert (36) evicts 13 instead of 12.
-  state = touchResolvedMedia(state, 12);
-  expect(state.order[state.order.length - 1]).toBe(12);
+  // Touching oldest entry (20) promotes it to MRU so next insert (36) evicts 21 instead of 20.
+  state = touchResolvedMedia(state, 20);
+  expect(state.order[state.order.length - 1]).toBe(20);
   const after36 = putResolvedMedia(state, 36, { dataUrl: "blob:nsh/img-36", mimeType: "image/png" });
   state = after36.state;
-  expect(after36.evicted.map((e) => e.id)).toEqual([13]);
-  expect(state.entries[12]?.dataUrl).toBe("blob:nsh/img-12");
-  expect(state.entries[13]).toBeUndefined();
+  expect(after36.evicted.map((e) => e.id)).toEqual([21]);
+  expect(state.entries[20]?.dataUrl).toBe("blob:nsh/img-20");
+  expect(state.entries[21]).toBeUndefined();
 
   // Replacing an existing entry returns its previous payload for revocation.
-  const replaced = putResolvedMedia(state, 12, { dataUrl: "blob:nsh/img-12-v2", mimeType: "image/png" });
+  const replaced = putResolvedMedia(state, 20, { dataUrl: "blob:nsh/img-20-v2", mimeType: "image/png" });
   state = replaced.state;
-  expect(replaced.evicted).toEqual([{ id: 12, payload: { dataUrl: "blob:nsh/img-12", mimeType: "image/png" } }]);
-  expect(state.entries[12]?.dataUrl).toBe("blob:nsh/img-12-v2");
+  expect(replaced.evicted).toEqual([{ id: 20, payload: { dataUrl: "blob:nsh/img-20", mimeType: "image/png" } }]);
+  expect(state.entries[20]?.dataUrl).toBe("blob:nsh/img-20-v2");
 
-  // Clearing empties cache and yields all 24 payloads for revocation.
+  // Clearing empties cache and yields all 16 payloads for revocation.
   const cleared = clearResolvedMedia(state);
   expect(Object.keys(cleared.state.entries).length).toBe(0);
   expect(cleared.state.order).toEqual([]);
-  expect(cleared.evicted.length).toBe(24);
+  expect(cleared.evicted.length).toBe(16);
 });
 
 test("RS-V4 #391: blob: URL creation/revocation works natively on NSH 0.8 and mediaSpool uses blob: when preferBlobUrl=true", async () => {
@@ -210,6 +210,68 @@ test("RS-V4 #391: blob: URL creation/revocation works natively on NSH 0.8 and me
   // QR PNG stays data: URL for Settings/QR consumers
   const qr = await qrPngDataUrl(qrPath, dataDir, deps);
   expect(qr.startsWith("data:image/png;base64,")).toBe(true);
+});
+
+test("RS-V4 #399: preferFileUrl=true returns file:// URLs with 0 fs.readFile and skips downloadAttachment when knownLocalPath exists", async () => {
+  const dataDir = "/data/rs399";
+  const imgPath = `${dataDir}/attachments-spool/att-399.jpg`;
+  const qrPath = `${qrSpoolDir(dataDir)}/qr-399.png`;
+  const readCalls: string[] = [];
+  const engineCalls: string[] = [];
+  const files = new Map<string, Uint8Array>([
+    [imgPath, TINY_PNG_BYTES],
+    [qrPath, TINY_PNG_BYTES],
+  ]);
+  const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  const deps: MediaDeps = {
+    pickFiles: async () => [],
+    readClipboardImage: async () => null,
+    fetchBytes: async () => TINY_PNG_BYTES,
+    fs: {
+      lstat: async (p) => {
+        const b = files.get(p);
+        if (!b) throw missing();
+        return { isFile: () => true, isSymbolicLink: () => false, size: b.length };
+      },
+      readFile: async (p) => {
+        readCalls.push(p);
+        const b = files.get(p);
+        if (!b) throw missing();
+        return b;
+      },
+      writeFile: async () => undefined,
+      mkdir: async () => undefined,
+      exists: async (p) => files.has(p),
+      unlink: async () => undefined,
+    },
+    uuid: () => "0b9a5f3c-1d2e-4f60-8a7b-9c0d1e2f3a4b",
+    engine: {
+      call: async (op) => {
+        engineCalls.push(op);
+        return { localPath: imgPath };
+      },
+    },
+    preferFileUrl: true,
+    preferBlobUrl: true,
+  };
+
+  // Known localPath -> resolves file:// directly, 0 downloadAttachment, 0 readFile
+  const att = await attachmentMediaDataUrl(399, dataDir, deps, imgPath, "image/jpeg");
+  expect(att.dataUrl).toBe(`file://${imgPath}`);
+  expect(att.mimeType).toBe("image/jpeg");
+  expect(engineCalls).toEqual([]);
+  expect(readCalls).toEqual([]);
+  revokeMediaUrl(att.dataUrl);
+
+  // Staged localPath -> resolves file:// directly, 0 readFile
+  const staged = await readStagedImageDataUrl(imgPath, dataDir, deps);
+  expect(staged.dataUrl).toBe(`file://${imgPath}`);
+  expect(readCalls).toEqual([]);
+
+  // QR stays data:image/png;base64,... (reads bytes to verify PNG magic header)
+  const qr = await qrPngDataUrl(qrPath, dataDir, deps);
+  expect(qr.startsWith("data:image/png;base64,")).toBe(true);
+  expect(readCalls).toEqual([qrPath]);
 });
 
 test("RS-V4 #391: OpenMausBot UI/UX rules preserved on Popovers & Composer", () => {
@@ -385,10 +447,10 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
 });
 
 // =============================================================================
-// 3. E2E Mũi 3A: choose() Clear, mediaEpoch Stale Promise Drop & LRU-24 Cap
+// 3. E2E Mũi 3A: choose() Clear, mediaEpoch Stale Promise Drop & LRU-16 Cap
 // =============================================================================
 
-test("RS-V4 #391 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes stale late resolves/rejects and caps at LRU-24", async () => {
+test("RS-V4 #391/#399 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes stale late resolves/rejects and caps at LRU-16", async () => {
   let latestEntries: Record<number, AttachmentMediaPayload> = {};
   let latestFailed = new Set<number>();
   const revoked: string[] = [];
@@ -434,7 +496,7 @@ test("RS-V4 #391 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes
   expect(latestFailed.has(102)).toBe(false);
   expect(revoked).toContain("blob:nsh/stale-101");
 
-  // Load 30 images in epoch 1 -> size never exceeds 24 and evicted blob URLs are revoked immediately!
+  // Load 30 images in epoch 1 -> size never exceeds 16 and evicted blob URLs are revoked immediately!
   for (let id = 1; id <= 30; id += 1) {
     ctrl.ensure(id);
     pending.get(id)!.resolve({ dataUrl: `blob:nsh/img-${id}`, mimeType: "image/png" });
@@ -442,15 +504,15 @@ test("RS-V4 #391 (Mũi 3A): createMediaLoadController mediaEpoch drops & revokes
     await Promise.resolve();
     expect(ctrl.size()).toBeLessThanOrEqual(MAX_RESOLVED_MEDIA);
   }
-  expect(ctrl.size()).toBe(24);
-  for (let evictedId = 1; evictedId <= 6; evictedId += 1) {
+  expect(ctrl.size()).toBe(16);
+  for (let evictedId = 1; evictedId <= 14; evictedId += 1) {
     expect(latestEntries[evictedId]).toBeUndefined();
     expect(revoked).toContain(`blob:nsh/img-${evictedId}`);
   }
-  expect(latestEntries[7]?.dataUrl).toBe("blob:nsh/img-7");
+  expect(latestEntries[15]?.dataUrl).toBe("blob:nsh/img-15");
   expect(latestEntries[30]?.dataUrl).toBe("blob:nsh/img-30");
 
-  // Clear on next thread switch / unmount revokes all remaining 24 blob URLs
+  // Clear on next thread switch / unmount revokes all remaining 16 blob URLs
   ctrl.clear();
   expect(ctrl.size()).toBe(0);
   expect(Object.keys(latestEntries).length).toBe(0);
@@ -572,7 +634,7 @@ test("RS-V4 #391 (Mũi 3A): live ConversationScreen choose() clears resolvedMedi
   expect(countCalls(9201)).toBe(2);
 });
 
-test("RS-V4 #391 (Mũi 3A): >30 images in one conversation stays capped at LRU-24 (oldest evicted, recent cached, zero thrash)", async () => {
+test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at LRU-16 (oldest evicted, recent cached, zero thrash)", async () => {
   const TOTAL_IMAGES = 30;
   const BASE_ATT_ID = 9501;
   const mediaCalls: number[] = [];
@@ -650,13 +712,121 @@ test("RS-V4 #391 (Mũi 3A): >30 images in one conversation stays capped at LRU-2
   expect(countCalls(lastAttId)).toBe(1);
   expect(mediaCalls.length).toBe(TOTAL_IMAGES);
 
-  // Jump to slide 20 (`9521`, within the 24 most-recent entries `9507..9530`) -> CACHE HIT (still 1 call)!
+  // Jump to slide 20 (`9521`, within the 16 most-recent entries `9515..9530`) -> CACHE HIT (still 1 call)!
   await app.press("id:gallery-thumb-20");
   await app.wait(100);
   expect(countCalls(BASE_ATT_ID + 20)).toBe(1);
 
-  // Jump back to slide 0 (`9501`, evicted because > 24 images were loaded after it) -> CACHE MISS (re-fetches)!
+  // Jump back to slide 0 (`9501`, evicted because > 16 images were loaded after it) -> CACHE MISS (re-fetches)!
   await app.press("id:gallery-thumb-0");
   await app.waitUntil(() => countCalls(BASE_ATT_ID) === 2, { timeout: 4000 });
   expect(app.shows("id:gallery-active-image")).toBe(true);
+});
+
+test("RS-V4 #399 B1: ConversationScreen forwards att.localPath & att.mimeType to attachmentMediaDataUrl so local spool images skip downloadAttachment", async () => {
+  const localSpoolPath = "/tmp/rs-data/attachments-spool/photo-399.jpg";
+  const forwardedCalls: Array<{ attId: unknown; localPath: unknown; mimeType: unknown }> = [];
+  const engineCalls: string[] = [];
+
+  const inboxItem: InboxItem = {
+    key: "lead:3991",
+    kind: "customer",
+    leadId: 3991,
+    title: "Khách 399 FastPath",
+    lastMessagePreview: "[Ảnh]",
+    lastMessageAt: "2026-12-17T01:00:00Z",
+    unreadCount: 0,
+    channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [
+      {
+        conversationId: 3991,
+        channelAccountId: 1,
+        channel: "zalo",
+        accountDisplayName: "Zalo Shop",
+        conversationKind: "direct",
+      },
+    ],
+  };
+
+  const { app } = await openConversation({
+    "Conversations.inboxPage": () => ({ items: [inboxItem], total: 1, nextCursor: null }),
+    "ConversationActions.contactTimeline": () => ({
+      items: [
+        {
+          id: 9601,
+          conversationId: 3991,
+          channel: "zalo",
+          direction: "inbound",
+          contentType: "image",
+          textContent: null,
+          occurredAt: "2026-12-17T01:00:00Z",
+          status: "received",
+          attachments: [
+            {
+              id: 96010,
+              mediaType: "image",
+              mimeType: "image/jpeg",
+              fileName: "photo-399.jpg",
+              localPath: localSpoolPath,
+            },
+          ],
+        },
+      ],
+      nextCursor: null,
+    }),
+    "ConversationActions.pinnedMessages": () => [],
+    "ConversationActions.quickTemplates": () => [],
+    "ConversationNetwork.attachmentMediaDataUrl": async (
+      attId: unknown,
+      knownLocalPath?: unknown,
+      knownMimeType?: unknown,
+    ) => {
+      forwardedCalls.push({ attId, localPath: knownLocalPath, mimeType: knownMimeType });
+      const fakeDeps: MediaDeps = {
+        pickFiles: async () => [],
+        readClipboardImage: async () => null,
+        fetchBytes: async () => new Uint8Array(),
+        uuid: () => "00000000-0000-4000-8000-000000000000",
+        preferFileUrl: true,
+        preferBlobUrl: true,
+        fs: {
+          lstat: async (p) => {
+            if (p === localSpoolPath) {
+              return { isFile: () => true, isSymbolicLink: () => false, size: 12345 };
+            }
+            return { isFile: () => false, isSymbolicLink: () => false, size: 0 };
+          },
+          readFile: async () => {
+            throw new Error("readFile must not be called on file:// fast-path");
+          },
+          writeFile: async () => {},
+          mkdir: async () => {},
+          exists: async (p) => p === localSpoolPath,
+          unlink: async () => {},
+        },
+        engine: {
+          call: async (op) => {
+            engineCalls.push(op);
+            throw new Error("downloadAttachment must not be called when localPath exists");
+          },
+        },
+      };
+      return attachmentMediaDataUrl(
+        attId as number,
+        "/tmp/rs-data",
+        fakeDeps,
+        typeof knownLocalPath === "string" ? knownLocalPath : null,
+        typeof knownMimeType === "string" ? knownMimeType : null,
+      );
+    },
+  });
+
+  await app.press("id:inbox-lead:3991");
+  await app.waitUntil(() => forwardedCalls.length >= 1, { timeout: 5000 });
+  expect(forwardedCalls[0]).toEqual({
+    attId: 96010,
+    localPath: localSpoolPath,
+    mimeType: "image/jpeg",
+  });
+  expect(engineCalls).toEqual([]);
 });
