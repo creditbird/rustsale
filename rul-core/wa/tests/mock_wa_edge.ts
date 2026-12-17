@@ -1853,7 +1853,26 @@ export interface MockWaEdgeConn {
   sendPreKeyFetchResult: (iqId: string, jids: string[]) => void;
 }
 
+/** RS #403: one `w:profile:picture` IQ received from the worker. */
+export interface RecordedProfilePicRequest {
+  iqId: string;
+  to: string;
+  iqType: string;
+  pictureType: string;
+  query: string;
+  atMs: number;
+}
+
+/** RS #403: scripted answer to a profile-picture IQ. */
+export type MockProfilePicReply =
+  | { url: string }
+  | { error: number }
+  | "nopic"
+  | "ignore";
+
 export interface MockWaEdgeOptions {
+  /** RS #403: answers every `w:profile:picture` IQ (requests are recorded in `profilePicRequests` either way). */
+  profilePicture?: (req: RecordedProfilePicRequest) => MockProfilePicReply;
   tamperCert?: boolean;
   nowSec?: number;
   autoRespondPing?: boolean;
@@ -1882,6 +1901,7 @@ export class MockWaEdgeServer {
   readonly uploadedPreKeys: SignalPreKeyBundle[] = [];
   readonly peerBundles = new Map<string, SignalPeerKeys>();
   readonly preKeyFetchRequests: Array<{ iqId: string; jids: string[] }> = [];
+  readonly profilePicRequests: RecordedProfilePicRequest[] = [];
   private readonly server: tls.Server;
   private readonly cdnServer: ReturnType<typeof Bun.serve>;
   private readonly connDone: Promise<void>[] = [];
@@ -2176,6 +2196,49 @@ export class MockWaEdgeServer {
               n.attrs.id ?? "mc",
               `127.0.0.1:${cdnServer.port}`,
             );
+            return;
+          }
+          if (n.tag === "iq" && n.attrs.xmlns === "w:profile:picture" && instanceRef) {
+            const kids = Array.isArray(n.content) ? n.content : [];
+            const pic = kids.find((c) => c.tag === "picture");
+            const req: RecordedProfilePicRequest = {
+              iqId: n.attrs.id ?? "",
+              to: n.attrs.to ?? "",
+              iqType: n.attrs.type ?? "",
+              pictureType: pic?.attrs.type ?? "",
+              query: pic?.attrs.query ?? "",
+              atMs: Date.now(),
+            };
+            instanceRef.profilePicRequests.push(req);
+            const reply = opts.profilePicture ? opts.profilePicture(req) : "ignore";
+            if (activeConn && reply !== "ignore") {
+              const base = { id: req.iqId, from: "s.whatsapp.net" };
+              if (reply === "nopic") {
+                activeConn.sendNode({ tag: "iq", attrs: { ...base, type: "result" } });
+              } else if ("error" in reply) {
+                activeConn.sendNode({
+                  tag: "iq",
+                  attrs: { ...base, type: "error" },
+                  content: [
+                    {
+                      tag: "error",
+                      attrs: {
+                        code: String(reply.error),
+                        text: reply.error === 404 ? "item-not-found" : "not-authorized",
+                      },
+                    },
+                  ],
+                });
+              } else {
+                activeConn.sendNode({
+                  tag: "iq",
+                  attrs: { ...base, type: "result" },
+                  content: [
+                    { tag: "picture", attrs: { url: reply.url, id: "1700000000", type: "preview" } },
+                  ],
+                });
+              }
+            }
             return;
           }
           if (n.tag === "iq" && n.attrs.xmlns === "encrypt" && activeConn && instanceRef) {
