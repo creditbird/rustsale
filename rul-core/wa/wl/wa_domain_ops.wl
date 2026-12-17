@@ -81,6 +81,8 @@ import wa_crypto::sha256(4) @mem,io,aux;
 import wa_crypto::hmac_sha256(4) @mem,io,aux;
 import wa_crypto::hkdf(4) @mem,io,aux;
 import wa_crypto::aes_cbc_encrypt(4) @mem,io,aux;
+import wa_crypto::aes_cbc_decrypt(4) @mem,io,aux;
+import wa_crypto::zlib_inflate(4) @mem,io,aux;
 import wa_crypto::ensure(1) @mem,io,aux;
 import wa_signal::sig_alice_init(4) @mem,io,aux;
 import wa_signal::sig_encrypt(4) @mem,io,aux;
@@ -116,6 +118,9 @@ import wa_proto::pb_init(4) @mem,io,aux;
 import wa_proto::pb_next(4) @mem,io,aux;
 import wa_db_bridge::db_ingest_msg(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_ingest_receipt(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_hist_commit(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_hist_abort(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_hist_invalidate(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import sqlitx::exec(1) @sql_h,sql_s,sql_n;
 
 import wa_db_bridge::emit_line(2) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -233,6 +238,7 @@ include "wa_tape.wl";
 include "wa_sup.wl";
 include "wa_msg.wl";
 include "wa_outbox.wl";
+include "wa_hist.wl";
 include "wa_avatar.wl";
 
 // ---- login state (L_LG) ----

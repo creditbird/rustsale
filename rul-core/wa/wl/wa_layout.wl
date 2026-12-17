@@ -82,7 +82,9 @@ const RC_META = 0x006B1098;
 const RC_EMOJI = 0x006B10A0;
 const RC_TGT = 0x006B10A8;
 const RC_RCPT = 0x006B10B0;
-const RC_END = 0x006B10C0;
+const RC_FME = 0x006B10B8;    // int flags: bit0 fromMe (outbound), bit1 history sync (read, no live delta)
+const RC_GNAME = 0x006B10C0;  // span group subject (history sync conversation name) or 0
+const RC_END = 0x006B10D0;
 
 // ---- M4a step 5: outbox / media layer (0x00700000..WB_END is eager; MB_* is grown on demand with wa_crypto::ensure) ----
 const OB_CTL     = 0x00700000;   // 4 KiB outbox state
@@ -196,3 +198,59 @@ const AV_CUR     = 0x007E0300;   // 128 B pass cursor (last jid examined)
 const AV_ENVB    = 0x007E0400;   // 32 B env scratch
 const AV_RING    = 0x007E0800;   // 64 x 16 B cooldown ring: +0 fnv32 of the jid, +8 expiry (monotonic ms)
 const AV_RING_N  = 64;
+
+// ---- RS #424: HistorySync (WhatsApp history download + ingest); 0x007E4000..0x007EFFFF + eager-grown 0x02800000..0x03FFFFFF ----
+const G_HIST     = 0x006B0328;   // 1 while a history message is being turned into a record (skips SKDM store, live-only effects)
+const HS_CTL     = 0x007E4000;   // 4 KiB state words
+const HS_ST      = 0x007E4000;   // 0 idle, 1 download pending, 2 ingesting
+const HS_NEW     = 0x007E4008;   // 1 when rec_proto staged a notification (HS_S*)
+const HS_SLEN    = 0x007E4010;   // staged inline payload length (bytes at HS_INL)
+const HS_SDPL    = 0x007E4018;   // staged directPath length
+const HS_STYPE   = 0x007E4020;   // staged syncType
+const HS_SFLEN   = 0x007E4028;   // staged fileLength
+const HS_SHAS    = 0x007E4030;   // staged flags: bit0 sha, bit1 encsha, bit2 key
+const HS_POS     = 0x007E4038;   // ingest cursor (absolute offset into HS_RAW)
+const HS_END     = 0x007E4040;   // end of the decoded HistorySync
+const HS_NCONV   = 0x007E4048;   // conversations ingested (current blob)
+const HS_NMSG    = 0x007E4050;   // messages ingested (current blob)
+const HS_DPL     = 0x007E4058;   // active directPath length
+const HS_ATYPE   = 0x007E4060;   // active syncType
+const HS_AFLEN   = 0x007E4068;   // active fileLength (declared)
+const HS_TX      = 0x007E4070;   // 1 while a history write transaction is open
+const HS_NB      = 0x007E4078;   // messages in the open transaction
+const HS_NSKIP   = 0x007E4080;   // messages skipped (not renderable) in the current blob
+const HS_NTOT    = 0x007E4088;   // messages ingested over all blobs (diagnostic)
+const HS_AFL     = 0x007E4090;   // active flags (as HS_SHAS)
+const HS_SSHA    = 0x007E4100;   // 32 B staged fileSha256
+const HS_SESHA   = 0x007E4120;   // 32 B staged fileEncSha256
+const HS_SKEY    = 0x007E4140;   // 32 B staged mediaKey
+const HS_ASHA    = 0x007E4160;   // 32 B active fileSha256
+const HS_AESHA   = 0x007E4180;   // 32 B active fileEncSha256
+const HS_AKEY    = 0x007E41A0;   // 32 B active mediaKey
+const HS_DER     = 0x007E4200;   // 128 B derived keys (iv 16 | cipher key 32 | mac key 32 | ref 32)
+const HS_MAC     = 0x007E4280;   // 32 B hmac scratch
+const HS_HASH    = 0x007E42A0;   // 32 B sha256 scratch
+const HS_INFO    = 0x007E42C0;   // 32 B hkdf info
+const HS_FB      = 0x007E4300;   // 64 B fallback CDN base url (https://mmg.whatsapp.net)
+const HS_NUM     = 0x007E4340;   // 64 B number scratch
+const HS_C0      = 0x007E4400;   // pb cursors: 0 HistorySync, 1 Conversation, 2 HistorySyncMsg, 3 WebMessageInfo, 4 key, 5 misc
+const HS_C1      = 0x007E4440;
+const HS_C2      = 0x007E4480;
+const HS_C3      = 0x007E44C0;
+const HS_C4      = 0x007E4500;
+const HS_C5      = 0x007E4540;
+const HS_SDP     = 0x007E5000;   // 4 KiB staged directPath
+const HS_ADP     = 0x007E6000;   // 4 KiB active directPath
+const HS_REQ     = 0x007E7000;   // 4 KiB GET request head
+const HS_RSP     = 0x007E8000;   // 16 KiB response head
+const HS_RSP_CAP = 0x00004000;
+const HS_INL     = 0x007F0000;   // 64 KiB staged inline bootstrap payload (zlib)
+const HS_INL_CAP = 0x00010000;
+const HS_IVP     = 0x02800000;   // 16 B: iv written in front of the downloaded blob (the MAC covers iv||ciphertext)
+const HS_ENC     = 0x02800010;   // downloaded enc||mac (<= 6 MiB)
+const HS_ENC_CAP = 0x00600000;
+const HS_RAW     = 0x02800000;   // inflated HistorySync (<= 16 MiB), overlays HS_ENC once the download was decrypted
+const HS_RAW_CAP = 0x01000000;
+const HS_DEC     = 0x03A00000;   // decrypted (compressed) HistorySync (<= 6 MiB)
+const HS_DEC_CAP = 0x00600000;
+const HS_END_MEM = 0x04000000;

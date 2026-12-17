@@ -1846,6 +1846,62 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
     }
   });
 
+  test("14e. RS #424: verifySession với cookie hợp lệ + WS đang rớt phản ánh đúng trạng thái thật; kết nối lại thì last_error = NULL", async () => {
+    // --- (1) tài khoản đang lỗi cũ (last_error đặt sẵn), cookie hợp lệ, WS chưa chạy -> verify nối lại và xoá last_error
+    {
+      const { dataDir, dbPath } = rs415Dir("case14e-verify-clear-error");
+      seedRs415Db(dbPath, { uid: "91024", imei: "imei-rs424-24", connection: "disconnected", auth: "expired" });
+      const seed = new Database(dbPath);
+      seed.query("UPDATE channel_accounts SET connection_status='error', last_error='Không kết nối được Zalo do lỗi mạng. Hệ thống sẽ tự thử lại.' WHERE id=1").run();
+      seed.close();
+      const z = startRs415Zalo("91024");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await sleep(300);
+        expect(z.wsOpens()).toBe(0);
+        expect(queryRs415(dbPath).acc.last_error).not.toBeNull();
+        w.send({ id: 240, op: "zalo.verifySession", args: { imei: "imei-rs424-24" } });
+        const r = await w.waitFor((m) => m.id === 240);
+        expect(r.ok.is_valid).toBe(true);
+        const db = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+        expect(db.acc.last_error).toBeNull();
+        expect(db.sess.auth_status).toBe("valid");
+        expect(z.wsOpens()).toBe(1);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+    // --- (2) đang connected, mạng/HTTP rớt: verify phải báo trạng thái thật (không "connected" ảo, có last_error), rồi tự nối lại và xoá lỗi
+    {
+      const { dataDir, dbPath } = rs415Dir("case14e-verify-down-then-up");
+      seedRs415Db(dbPath, { uid: "91025", imei: "imei-rs424-25", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91025");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+        z.stopHttp();
+        w.send({ id: 241, op: "zalo.verifySession", args: { imei: "imei-rs424-25" } });
+        const r = await w.waitFor((m) => m.id === 241);
+        expect(r.ok.is_valid).toBe(false);
+        const down = await waitRs415(dbPath, (x) => x.acc.connection_status !== "connected");
+        expect(down.acc.last_error).toContain("lỗi mạng");
+        expect(down.sess.auth_status).toBe("valid");
+        z.startHttp();
+        const up = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.acc.last_error === null, 15000);
+        expect(up.sess.auth_status).toBe("valid");
+        w.send({ id: 242, op: "zalo.verifySession", args: { imei: "imei-rs424-25" } });
+        expect((await w.waitFor((m) => m.id === 242)).ok.is_valid).toBe(true);
+        const fin = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.acc.last_error === null);
+        expect(fin.acc.last_error).toBeNull();
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+  });
+
   test("15. RS #415 C: zalo.reconnect success from expired, expired -> -307, network error -> -314", async () => {
     const { dataDir, dbPath } = rs415Dir("case15-reconnect");
     seedRs415Db(dbPath, { uid: "91018", imei: "imei-rs415-18", connection: "disconnected", auth: "expired" });
