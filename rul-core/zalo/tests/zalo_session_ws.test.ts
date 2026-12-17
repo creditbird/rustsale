@@ -2008,4 +2008,116 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       z.stopAll();
     }
   });
+  test("19. RS #415 A4: restart after a boot network error auto-reconnects (disconnected+valid); expired/unknown+disconnected, enabled=0 and a removed session never auto-boot", async () => {
+    // Boot #1: server down -> disconnected + valid (+ VI error). Worker stops. Boot #2 (fresh worker, server up) re-logins, saves the rotated cookie, connects.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-restart-after-net");
+      seedRs415Db(dbPath, { uid: "91019", imei: "imei-rs415-19", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91019");
+      z.setCookie.v = "zpw_sek=rotated_tok_19; Domain=chat.zalo.me; Path=/";
+      z.stopHttp();
+      const w1 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const down = await waitRs415(dbPath, (x) => x.acc.connection_status === "disconnected" && x.acc.last_error !== null);
+        expect(down.sess.auth_status).toBe("valid");
+        expect(z.wsOpens()).toBe(0);
+      } finally {
+        await w1.close();
+      }
+      const frozen = queryRs415(dbPath);
+      expect(frozen.acc.connection_status).toBe("disconnected");
+      expect(frozen.sess.auth_status).toBe("valid");
+      expect(frozen.sess.cookies_json).not.toContain("rotated_tok_19");
+
+      z.startHttp();
+      const w2 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const up = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.cookies_json.includes("rotated_tok_19"), 15000);
+        expect(up.sess.auth_status).toBe("valid");
+        expect(up.acc.last_error).toBeNull();
+        expect(up.acc.enabled).toBe(1);
+        expect(z.logins()).toBeGreaterThanOrEqual(1);
+        expect(z.wsOpens()).toBeGreaterThanOrEqual(1);
+      } finally {
+        await w2.close();
+        z.stopAll();
+      }
+    }
+
+    // Boundary rows that must NOT auto-boot: getLoginInfo is never called, DB untouched, no WS.
+    const noBoot: { name: string; conn: string; auth: string; enabled: number }[] = [
+      { name: "expired-disc", conn: "disconnected", auth: "expired", enabled: 1 },
+      { name: "unknown-disc", conn: "disconnected", auth: "unknown", enabled: 1 },
+      { name: "valid-disabled", conn: "disconnected", auth: "valid", enabled: 0 },
+      { name: "connected-disabled", conn: "connected", auth: "valid", enabled: 0 },
+    ];
+    for (const c of noBoot) {
+      const { dataDir, dbPath } = rs415Dir(`case19-noboot-${c.name}`);
+      seedRs415Db(dbPath, { uid: "91020", imei: "imei-rs415-20", connection: c.conn, auth: c.auth, enabled: c.enabled });
+      const z = startRs415Zalo("91020");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        w.send({ id: 190, op: "zalo.info", args: {} });
+        await w.waitFor((m) => m.id === 190);
+        await sleep(900);
+        expect(z.logins()).toBe(0);
+        expect(z.wsOpens()).toBe(0);
+        const r = queryRs415(dbPath);
+        expect(`${r.sess.auth_status}/${r.acc.connection_status}/${r.acc.enabled}`).toBe(`${c.auth}/${c.conn}/${c.enabled}`);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+
+    // A removed session (deleteSession => enabled=0 + zalo_sessions row gone) is not auto-booted after restart.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-noboot-removed");
+      seedRs415Db(dbPath, { uid: "91021", imei: "imei-rs415-21", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91021");
+      const w1 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        w1.send({ id: 191, op: "zalo.deleteSession", args: { imei: "imei-rs415-21" } });
+        expect(await w1.waitFor((m) => m.id === 191)).toEqual({ id: 191, ok: null });
+      } finally {
+        await w1.close();
+      }
+      const logins0 = z.logins();
+      const opens0 = z.wsOpens();
+      const w2 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        w2.send({ id: 192, op: "zalo.info", args: {} });
+        await w2.waitFor((m) => m.id === 192);
+        await sleep(900);
+        expect(z.logins()).toBe(logins0);
+        expect(z.wsOpens()).toBe(opens0);
+        const chk = new Database(dbPath, { readonly: true });
+        expect(chk.query("SELECT enabled, connection_status FROM channel_accounts WHERE id=1").get()).toEqual({ enabled: 0, connection_status: "disconnected" });
+        expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 0 });
+        chk.close();
+      } finally {
+        await w2.close();
+        z.stopAll();
+      }
+    }
+
+    // Stale DB from 0.1.0-15 (connected + expired cookie): boot still runs and self-heals to expired + disconnected.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-stale-connected-expired");
+      seedRs415Db(dbPath, { uid: "91022", imei: "imei-rs415-22", connection: "connected", auth: "expired" });
+      const z = startRs415Zalo("91022");
+      z.mode.v = "auth";
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const r = await waitRs415(dbPath, (x) => x.acc.connection_status === "disconnected" && x.sess.auth_status === "expired");
+        expect(r.sess.auth_error).toBe(EXPIRED_VI);
+        expect(z.logins()).toBeGreaterThanOrEqual(1);
+        expect(z.wsOpens()).toBe(0);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+  });
 });
