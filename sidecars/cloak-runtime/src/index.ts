@@ -4,11 +4,13 @@ import {
   parseRuntimeRequest,
   RuntimeFault,
   runtimeError,
+  type EnrichEmailPayload,
   type EvaluatePayload,
   type LaunchPayload,
   type NavigatePayload,
   type RuntimeRequest,
   type RuntimeResponse,
+  type ScrapeUnitPayload,
   type ScreenshotPayload,
 } from './protocol';
 
@@ -22,6 +24,8 @@ export interface RuntimeAdapter {
   evaluate(payload: EvaluatePayload): Promise<unknown>;
   screenshot(payload: ScreenshotPayload): Promise<unknown>;
   healthCheck(): Promise<unknown>;
+  scrapeUnit(payload: ScrapeUnitPayload): Promise<unknown>;
+  enrichEmail(payload: EnrichEmailPayload): Promise<unknown>;
   shutdown(): Promise<unknown>;
 }
 
@@ -52,6 +56,12 @@ export async function dispatch(
         break;
       case 'health_check':
         result = await runtime.healthCheck();
+        break;
+      case 'scrape_unit':
+        result = await runtime.scrapeUnit(request.payload as unknown as ScrapeUnitPayload);
+        break;
+      case 'enrich_email':
+        result = await runtime.enrichEmail(request.payload as unknown as EnrichEmailPayload);
         break;
       case 'shutdown':
         result = await runtime.shutdown();

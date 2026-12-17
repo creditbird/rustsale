@@ -153,7 +153,7 @@ proof auto rule=region_decl target=29 lo=0 hi=1048576 witness=u8:plain
 proof auto rule=region_decl target=30 lo=0 hi=67108864 witness=u8:plain
 proof auto rule=region_decl target=31 lo=0 hi=16 witness=u8:plain
 proof auto rule=region_decl target=32 lo=0 hi=65536 witness=u8:plain
-proof auto rule=region_decl target=33 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=33 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=34 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=35 lo=0 hi=128 witness=i64:plain
 proof 20 rule=func_sig target=json::init lo=0 hi=0 witness=i64
@@ -693,6 +693,8 @@ data seg 0 {
   S_283 = "username"
   S_284 = "data"
   S_285 = "SELECT CAST(strftime('%s','now') AS INTEGER)"
+  S_286 = "INSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT cc.id, ci.id, 'member', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM channel_conversations cc JOIN channel_identities ci ON ci.channel = 'zalo' AND ci.channel_account_id = cc.channel_account_id AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = cc.external_thread_id WHERE cc.id = ?1 AND cc.kind = 'direct' AND cc.external_thread_id NOT IN ('', '0')"
+  S_287 = "INSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT DISTINCT ?1, m.sender_identity_id, 'member', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM messages m WHERE m.conversation_id = ?1 AND m.sender_identity_id IS NOT NULL"
 }
 
 # func 15: pack_span
@@ -3327,6 +3329,26 @@ If $f96_sf
 End
 _ = Call 82(%stmt)
 RegionStore i64x1 2 19 %conv_id
+# RS #424: peer identity + participant, otherwise the 1:1 chat is invisible in conversations.inboxTop
+$f96_cvok = CmpGt %conv_id 0
+If $f96_cvok
+  %stmt = Call 78(S_264.off, S_264.len)
+  $f96_iok = CmpGt %stmt 0
+  If $f96_iok
+    _ = Call 79(%stmt, 1, %acc_id)
+    _ = Call 80(%stmt, 2, COL_A, %uid_l)
+    _ = Call 80(%stmt, 3, COL_B, %dn_l)
+    _ = Call 81(%stmt)
+    _ = Call 82(%stmt)
+  End
+  %stmt = Call 78(S_286.off, S_286.len)
+  $f96_pok = CmpGt %stmt 0
+  If $f96_pok
+    _ = Call 79(%stmt, 1, %conv_id)
+    _ = Call 81(%stmt)
+    _ = Call 82(%stmt)
+  End
+End
 %mid = 0
 $f96_has_im = CmpGt %im_l 0
 If $f96_has_im
@@ -5619,6 +5641,13 @@ If $f110_ok_s
   _ = Call 81(%stmt)
   _ = Call 82(%stmt)
 End
+%stmt = Call 78(S_287.off, S_287.len)
+$f110_pk = CmpGt %stmt 0
+If $f110_pk
+  _ = Call 79(%stmt, 1, %conv_id)
+  _ = Call 81(%stmt)
+  _ = Call 82(%stmt)
+End
 %has_more = 0
 $f110_m1 = CmpGt %more 0
 $f110_m2 = CmpGt %nx_l 0
@@ -5840,6 +5869,11 @@ End
 %cur = 0
 $f117_nc = Call 71(%rc)
 $f117_nok = CmpGt $f117_nc 0
+$f117_nbad = MaskNot $f117_nok
+If $f117_nbad
+  $f117_pe = Call 16(ERR_PROVIDER_FAILURE, S_2.off, S_2.len)
+  Return $f117_pe
+End
 If $f117_nok
   %g = Call 72(0, S_272.off, S_272.len)
   $f117_hg = CmpGt %g -1
@@ -6140,7 +6174,7 @@ If $f119_bad
 End
 End 0
 
-# func 120: bf_friends() -> 0 | <0   (backfill phase 4: get_all_friends, <=500/page, <=10 pages; fill missing name/avatar, inherit lead_id)
+# func 120: bf_friends() -> 0 | <0   (backfill phase 4: get_all_friends, <=100/page, <=50 pages (RS #424: a 500-friend page can exceed json_tape MAX_SRC_PARSE 512 KiB); fill missing name/avatar, inherit lead_id)
 $fn_120 = Func 120
 local %acc = 0
 local %page = 1
@@ -6162,7 +6196,7 @@ If $f120_p0
 End
 _ = Call 44()
 _ = Call 49(S_181.off, S_181.len)
-_ = Call 50(500)
+_ = Call 50(100)
 _ = Call 49(S_276.off, S_276.len)
 _ = Call 50(%page)
 $f120_zl = Call 56()
@@ -6175,6 +6209,11 @@ End
 %arr = -1
 $f120_nc = Call 71(%rc)
 $f120_nok = CmpGt $f120_nc 0
+$f120_nbad = MaskNot $f120_nok
+If $f120_nbad
+  $f120_pe = Call 16(ERR_PROVIDER_FAILURE, S_2.off, S_2.len)
+  Return $f120_pe
+End
 If $f120_nok
   $f120_rk = Call json::node_kind(0)
   $f120_rka = CmpEq $f120_rk KIND_ARRAY
@@ -6195,9 +6234,9 @@ End
 $f120_ha = CmpGt %arr -1
 If $f120_ha
   %n = Call json::node_size(%arr)
-  $f120_ncap = CmpGt %n 500
+  $f120_ncap = CmpGt %n 100
   If $f120_ncap
-    %n = 500
+    %n = 100
   End
   %i = 0
   Block
@@ -6259,8 +6298,8 @@ If $f120_ha
     End
   End
 End
-$f120_full = CmpGt %n 499
-$f120_more = CmpLt %page 10
+$f120_full = CmpGt %n 99
+$f120_more = CmpLt %page 50
 $f120_next = MaskAnd $f120_full $f120_more
 If $f120_next
   %x = Add %page 1

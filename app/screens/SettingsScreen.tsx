@@ -6,6 +6,7 @@ import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, sho
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { failure, importDataDir, startCore } from "../stores/core";
+import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
 import { qrPngDataUrl } from "../stores/mediaSpool";
 import { facebookTokenFromInput } from "../stores/facebookToken";
 import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
@@ -814,6 +815,28 @@ const QR_LOGIN_FAILED = "Không đăng nhập được Zalo. Thử lại.";
 const QR_REFRESHING = "Mã QR cũ đã hết hạn, đang tạo mã mới…";
 
 /** Zalo accounts: list, verify, delete and the QR login dialog. */
+/** What `zalo.verify_session` answers. `runtime_status` is optional: older workers only send `is_valid` + `error_message`. */
+type ZaloVerifyResult = { is_valid?: boolean; error_message?: string | null; runtime_status?: string | null };
+
+/**
+ * RS #424: the "đang hoạt động bình thường" toast is allowed only when the check and the card agree: login valid, runtime
+ * connected and no error left on the card or in the answer. Anything else must not show a green success.
+ */
+export function zaloVerifyIsHealthy(
+  res: ZaloVerifyResult | null | undefined,
+  latest: { authStatus?: string | null; runtimeStatus?: string | null; lastError?: string | null; authError?: string | null } | undefined,
+): boolean {
+  if (res?.is_valid === false) return false;
+  if (latest?.authStatus !== "valid") return false;
+  const runtime = latest?.runtimeStatus ?? res?.runtime_status ?? null;
+  if (runtime !== "connected") return false;
+  for (const err of [latest?.authError, latest?.lastError]) {
+    if (typeof err === "string" && err.trim() !== "") return false;
+  }
+  const resErr = res?.error_message;
+  return !(typeof resErr === "string" && resErr.trim() !== "");
+}
+
 function ZaloAccounts() {
   const accounts = signal<ZaloAccount[]>([]);
   const ready = signal(false);
@@ -842,7 +865,7 @@ function ZaloAccounts() {
   const verify = async (account: ZaloAccount) => {
     if (busy()) return;
     busy.set(true);
-    let res: { is_valid?: boolean; error_message?: string | null } | null | undefined;
+    let res: ZaloVerifyResult | null | undefined;
     let ok = false;
     try {
       res = (await Zalo.verifySession(account.accountKey)) as typeof res;
@@ -864,8 +887,17 @@ function ZaloAccounts() {
       notify("Phiên Zalo đã hết hạn — bấm Kết nối lại để quét mã QR", "warning");
     } else if (res?.is_valid === false) {
       notify(errText ?? "Không kiểm tra được phiên Zalo. Kiểm tra mạng và thử lại.", "warning");
-    } else {
+    } else if (zaloVerifyIsHealthy(res, latest)) {
       notify("Phiên Zalo đang hoạt động bình thường", "success");
+    } else {
+      // RS #424: the login is still valid but the card says "Đã ngắt" / shows a red error: never a green toast over it.
+      const detail = localizeChannelError(latest?.lastError ?? res?.error_message);
+      notify(
+        detail !== null
+          ? `Phiên Zalo còn hiệu lực nhưng kết nối đang bị ngắt — bấm Kết nối lại. ${detail}`
+          : "Phiên Zalo còn hiệu lực nhưng kết nối đang bị ngắt — bấm Kết nối lại.",
+        "warning",
+      );
     }
   };
 
@@ -1048,6 +1080,9 @@ function ZaloAccounts() {
   cleanup(() => { disposed = true; stop(); });
 
   void load();
+  // RS #424: opening Cài đặt revives a Zalo worker that died of a transient failure (never after fatal exit / explicit stop).
+  recoverZaloWorkerOnScreenOpen();
+  const workerNotice = computed(() => zaloWorkerNotice(zaloWorkerState(), zaloWorkerPermanent()));
 
   return (
     <View class="gap-3">
@@ -1063,6 +1098,9 @@ function ZaloAccounts() {
         </View>
       </View>
 
+      <If when={workerNotice() !== null}>
+        <Text testID="settings-zalo-worker-notice" class="text-xs text-warning">{workerNotice() ?? ""}</Text>
+      </If>
       <If when={!ready() && !failed()}><LoadingState rows={2} /></If>
       <If when={!ready() && failed()}><ErrorState message="Chưa tải được danh sách. Kiểm tra kết nối rồi thử lại." onRetry={() => { void load(); }} /></If>
       <If when={ready() && accounts().length === 0}>

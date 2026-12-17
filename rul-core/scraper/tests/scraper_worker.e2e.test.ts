@@ -21,6 +21,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -337,7 +338,7 @@ echo $$ >> "${mockPidFile}"
 while IFS= read -r line; do
   if [[ "$line" == *'"runtime_status"'* ]] || [[ "$line" == *'"ensure_runtime"'* ]]; then
     echo '{"id":"rt-1","ok":true,"result":{"installed":true,"version":"146.0.7680.177.5","bundledVersion":"146.0.7680.177.5","tier":"free","platform":"linux-x64","binaryPath":"/mock/chromium","cacheDir":"/mock/cache","downloadUrl":null,"wrapperVersion":"0.5.1"}}'
-  elif [[ "$line" == *'"evaluate"'* ]]; then
+  elif [[ "$line" == *'"scrape_unit"'* ]]; then
     echo '{"event":"result","name":"Nha Khoa Sai Gon","phone":"0901234567","email":"info@nhakhoa.vn","address":"123 Le Loi, Q1","website":"https://nhakhoa.vn","place_id":"ChIJ_NK_01"}'
     echo '{"event":"result","name":"Cafe Highlands Q1","phone":"","email":"hi@highlands.vn","address":"45 Nguyen Hue, Q1","website":"https://highlands.vn","place_id":"ChIJ_CF_02"}'
     echo '{"event":"result","name":"Nha Khoa Kim","phone":"0909888777","email":"","address":"88 Dong Khoi, Q1","website":"","place_id":"ChIJ_NK_03"}'
@@ -1026,7 +1027,7 @@ for (let idx = 0; idx < 169; idx++) {
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     const ut = req.payload.unitType;
     if (ut === "grid_cell" || ut === "grid") {
       process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: true, raw_listing_count: urls.length } }) + "\\n");
@@ -1111,7 +1112,7 @@ for (let idx = 0; idx < 40; idx++) {
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     const ut = req.payload.unitType;
     const depth = req.payload.unitPayload?.depth ?? 0;
     if ((ut === "grid_cell" || ut === "grid") && depth === 0) {
@@ -1187,7 +1188,7 @@ const urls = ${JSON.stringify(allUrls)};
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     const ut = req.payload.unitType;
     if (ut === "grid_cell" || ut === "grid") {
       // Emit streaming listing event + streaming result events (1 in-bbox, 2 out-of-bbox) + unit_done
@@ -1253,7 +1254,7 @@ for (let idx = 0; idx < 80; idx++) {
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     const ut = req.payload.unitType;
     if (ut === "grid" || ut === "grid_cell") {
       // reached_end=false, 81 raw listings, 1 in-cell (already known) -> novelty=0.0 -> low_yield 1->2 -> NO subdivision!
@@ -1340,7 +1341,7 @@ for await (const line of rl) {
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     if (req.payload.unitType === "keyword_search") {
       process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: [${JSON.stringify(inBbox)}, ${JSON.stringify(outBbox)}], reached_end: true } }) + "\\n");
     } else {
@@ -1403,7 +1404,7 @@ const urls = ${JSON.stringify(urls)};
 for await (const line of rl) {
   if (!line.trim()) continue;
   const req = JSON.parse(line);
-  if (req.command === "evaluate") {
+  if (req.command === "scrape_unit") {
     const ut = req.payload.unitType;
     if (ut === "grid_cell" || ut === "grid") {
       process.stdout.write(JSON.stringify({ id: req.id, ok: true, result: { place_urls: urls, reached_end: true, raw_listing_count: urls.length } }) + "\\n");
@@ -1445,4 +1446,410 @@ for await (const line of rl) {
       expect(gridUnits).toHaveLength(1); // 54 unique < 55 -> 0 subdivisions!
     }
   });
+
+  test("RS #424 REAL-BINARY E2E: real rustsale-scraper-worker + compiled cloak-runtime + real Chromium fixture (keyword, grid, leads auto-import, captcha/consent pause, error/stderr persistence & 0 orphan Chromium)", async () => {
+    const findChromiumPidsForProfile = (profileDir: string): number[] => {
+      if (process.platform !== "linux") return [];
+      const pids: number[] = [];
+      for (const entry of readdirSync("/proc")) {
+        if (!/^\d+$/.test(entry)) continue;
+        try {
+          const cmd = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+          if (cmd.includes(`--user-data-dir=${profileDir}`)) {
+            pids.push(Number.parseInt(entry, 10));
+          }
+        } catch {}
+      }
+      return pids;
+    };
+
+    const waitForNoProfileProcs = async (profileDir: string) => {
+      for (let i = 0; i < 40; i++) {
+        if (findChromiumPidsForProfile(profileDir).length === 0) return;
+        await Bun.sleep(50);
+      }
+      expect(findChromiumPidsForProfile(profileDir)).toEqual([]);
+    };
+
+    // Resolve or compile the REAL cloak-runtime ELF64 binary
+    let realSidecarPath = process.env.RUSTSALE_REAL_SIDECAR_PATH || "";
+    if (!realSidecarPath || !existsSync(realSidecarPath)) {
+      const prebuilt = "/tmp/rs424-sidecar-check/cloak-runtime";
+      if (existsSync(prebuilt)) {
+        realSidecarPath = prebuilt;
+      } else {
+        const sidecarOutDir = join(tmpRoot, "real-sidecar-bin");
+        const buildSidecar = Bun.spawnSync({
+          cmd: [join(REPO_ROOT, "packaging", "linux", "build-sidecar.sh"), sidecarOutDir],
+          cwd: REPO_ROOT,
+          env: { ...process.env, SKIP_CLEAN_ROOM_SMOKE: "1" },
+        });
+        if (buildSidecar.exitCode !== 0) {
+          throw new Error(`Failed to build real cloak-runtime:\n${buildSidecar.stderr.toString()}`);
+        }
+        realSidecarPath = join(sidecarOutDir, "cloak-runtime");
+      }
+    }
+    expect(existsSync(realSidecarPath)).toBe(true);
+
+    // Local HTTP Google Maps HTML fixture server (no external network needed!)
+    let modeBehavior: "single_redirect" | "feed_two" | "captcha" | "consent" = "single_redirect";
+    const gmapsServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        const origin = `http://127.0.0.1:${gmapsServer.port}`;
+
+        if (url.pathname.startsWith("/maps/search/")) {
+          if (modeBehavior === "captcha") {
+            return new Response(
+              `<!doctype html><html><head><title>Sorry</title></head><body>
+                <form id="captcha-form"><iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe></form>
+                <p>Our systems have detected unusual traffic from your computer network.</p>
+              </body></html>`,
+              { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          }
+          if (modeBehavior === "consent") {
+            return new Response(
+              `<!doctype html><html><head><title>Before you continue to Google</title></head><body>
+                <form action="https://consent.google.com/save"><button type="submit">Accept all</button></form>
+                <p>Before you continue to Google</p>
+              </body></html>`,
+              { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          }
+          if (modeBehavior === "single_redirect") {
+            return new Response(null, {
+              status: 302,
+              headers: {
+                Location: `${origin}/maps/place/Cong+Ty+Van+Tai+Sai+Gon/data=!4m7!3m6!1s0xvt_sg_01!8m2!3d10.7769!4d106.7009?hl=en`,
+              },
+            });
+          }
+          return new Response(
+            `<!doctype html><html><head><title>Google Maps</title></head><body>
+              <div role="feed" style="height:600px;overflow:auto">
+                <a href="${origin}/maps/place/Van+Tai+Alpha/data=!4m7!3m6!1s0xgrid_01!8m2!3d10.7710!4d106.6950">Van Tai Alpha</a>
+                <a href="${origin}/maps/place/Van+Tai+Beta/data=!4m7!3m6!1s0xgrid_02!8m2!3d10.7820!4d106.7050">Van Tai Beta</a>
+                <div>You've reached the end of the list.</div>
+              </div>
+            </body></html>`,
+            { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+
+        if (url.pathname.includes("Cong+Ty+Van+Tai+Sai+Gon")) {
+          return new Response(
+            `<!doctype html><html><head><title>Công Ty Vận Tải Sài Gòn - Google Maps</title></head><body>
+              <div role="main">
+                <h1>Công Ty Vận Tải Sài Gòn</h1>
+                <button data-item-id="phone:tel:0901234567" aria-label="Phone: 0901 234 567">0901 234 567</button>
+                <button data-item-id="address" aria-label="Address: 123 Lê Lợi, Q1, TP.HCM">\uE0C8 123 Lê Lợi, Q1, TP.HCM</button>
+                <a data-item-id="authority" href="https://vantaisaigon.vn">vantaisaigon.vn</a>
+                <a href="https://facebook.com/vantaisaigon">Facebook</a>
+                <a href="https://zalo.me/0901234567">Zalo</a>
+              </div>
+            </body></html>`,
+            { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+
+        if (url.pathname.includes("Van+Tai+Alpha")) {
+          return new Response(
+            `<!doctype html><html><head><title>Vận Tải Alpha - Google Maps</title></head><body>
+              <div role="main">
+                <h1>Vận Tải Alpha</h1>
+                <button data-item-id="phone:tel:0912345678">0912 345 678</button>
+                <button data-item-id="address" aria-label="Address: 10 Hàm Nghi, Q1, TP.HCM">10 Hàm Nghi, Q1, TP.HCM</button>
+                <a data-item-id="authority" href="https://vantaialpha.vn">vantaialpha.vn</a>
+              </div>
+            </body></html>`,
+            { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+
+        if (url.pathname.includes("Van+Tai+Beta")) {
+          return new Response(
+            `<!doctype html><html><head><title>Vận Tải Beta - Google Maps</title></head><body>
+              <div role="main">
+                <h1>Vận Tải Beta</h1>
+                <button data-item-id="phone:tel:0987654321">0987 654 321</button>
+                <button data-item-id="address" aria-label="Address: 20 Pasteur, Q1, TP.HCM">20 Pasteur, Q1, TP.HCM</button>
+                <a data-item-id="authority" href="https://vantaibeta.vn">vantaibeta.vn</a>
+              </div>
+            </body></html>`,
+            { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+    const fixtureMapsBase = `http://127.0.0.1:${gmapsServer.port}/maps`;
+
+    try {
+      // --- Case 1: Keyword mode single-place direct match -> processed_units=1, failed_units=0, real Chromium profile non-empty, leads auto-imported! ---
+      {
+        modeBehavior = "single_redirect";
+        const dataDir = join(tmpRoot, "real-e2e-kw");
+        mkdirSync(dataDir, { recursive: true });
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: realSidecarPath,
+          RUSTSALE_GMAPS_BASE_URL: fixtureMapsBase,
+        });
+
+        const created = await w.call("googleMaps.createJob", {
+          mode: "keyword",
+          keyword: "vận tải",
+          location: "TP.HCM",
+          headless: true,
+        });
+        expect(created.err).toBeUndefined();
+        const jobId = created.ok.id as string;
+        const profileDir = created.ok.profile_dir as string;
+
+        const resumed = await w.call("googleMaps.resumeJob", { job_id: jobId });
+        expect(resumed.err).toBeUndefined();
+        expect(resumed.ok.status).toBe("running");
+
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+          45_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        // Verify Chromium created real profile files (NOT empty!)
+        expect(existsSync(profileDir)).toBe(true);
+        expect(readdirSync(profileDir).length).toBeGreaterThan(0);
+
+        // Verify DB job, results, and auto-imported lead
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, processed_units, failed_units, businesses_discovered, leads_created, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const results = db.query("SELECT place_id, canonical_url, name, phone, address, website, facebook, zalo, import_status FROM google_maps_scrape_results WHERE job_id=?").all(jobId) as any[];
+        const leads = db.query("SELECT name, phone, address, owner, status FROM leads").all() as any[];
+        db.close();
+
+        expect(jobRow.status).toBe("completed");
+        expect(jobRow.processed_units).toBe(1);
+        expect(jobRow.failed_units).toBe(0);
+        expect(jobRow.businesses_discovered).toBe(1);
+        expect(jobRow.leads_created).toBe(1);
+        expect(jobRow.last_error_kind).toBeNull();
+        expect(jobRow.last_error_message).toBeNull();
+
+        expect(results).toHaveLength(1);
+        expect(results[0]).toMatchObject({
+          place_id: "0xvt_sg_01",
+          name: "Công Ty Vận Tải Sài Gòn",
+          phone: "0901234567",
+          address: "123 Lê Lợi, Q1, TP.HCM",
+          website: "https://vantaisaigon.vn",
+          facebook: "https://facebook.com/vantaisaigon",
+          zalo: "https://zalo.me/0901234567",
+          import_status: "imported",
+        });
+
+        expect(leads).toHaveLength(1);
+        expect(leads[0]).toMatchObject({
+          name: "Công Ty Vận Tải Sài Gòn",
+          phone: "0901234567",
+          address: "123 Lê Lợi, Q1, TP.HCM",
+          owner: "Google Maps",
+          status: "New",
+        });
+
+        // Verify 0 orphan Chromium processes!
+        await waitForNoProfileProcs(profileDir);
+      }
+
+      // --- Case 2: Grid mode feed scroll (2 places in div[role="feed"]) -> 3 units processed, 0 failed, 2 results & 2 leads auto-imported! ---
+      {
+        modeBehavior = "feed_two";
+        const dataDir = join(tmpRoot, "real-e2e-grid");
+        mkdirSync(dataDir, { recursive: true });
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: realSidecarPath,
+          RUSTSALE_GMAPS_BASE_URL: fixtureMapsBase,
+        });
+
+        const created = await w.call("googleMaps.createJob", {
+          mode: "grid",
+          keyword: "vận tải",
+          bbox: [10.75, 10.80, 106.68, 106.72],
+          step_km: 10.0,
+          headless: true,
+        });
+        const jobId = created.ok.id as string;
+        const profileDir = created.ok.profile_dir as string;
+
+        await w.call("googleMaps.resumeJob", { job_id: jobId });
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "completed",
+          45_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        expect(existsSync(profileDir)).toBe(true);
+        expect(readdirSync(profileDir).length).toBeGreaterThan(0);
+
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, total_units, processed_units, failed_units, businesses_discovered, leads_created FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const results = db.query("SELECT place_id, name, phone, website, import_status FROM google_maps_scrape_results WHERE job_id=? ORDER BY place_id").all(jobId) as any[];
+        const leads = db.query("SELECT name, phone FROM leads ORDER BY phone").all() as any[];
+        db.close();
+
+        expect(jobRow).toMatchObject({
+          status: "completed",
+          total_units: 3,
+          processed_units: 3,
+          failed_units: 0,
+          businesses_discovered: 2,
+          leads_created: 2,
+        });
+        expect(results).toHaveLength(2);
+        expect(results[0]).toMatchObject({ place_id: "0xgrid_01", name: "Vận Tải Alpha", phone: "0912345678", website: "https://vantaialpha.vn", import_status: "imported" });
+        expect(results[1]).toMatchObject({ place_id: "0xgrid_02", name: "Vận Tải Beta", phone: "0987654321", website: "https://vantaibeta.vn", import_status: "imported" });
+        expect(leads).toHaveLength(2);
+        await waitForNoProfileProcs(profileDir);
+      }
+
+      // --- Case 3: CAPTCHA & Consent blocks -> paused_requires_action + blocked_url + action_required + non-empty errors + 0 orphan Chromium ---
+      for (const [behavior, expectedKind] of [
+        ["captcha", "captcha"],
+        ["consent", "consent_required"],
+      ] as const) {
+        modeBehavior = behavior;
+        const dataDir = join(tmpRoot, `real-e2e-${behavior}`);
+        mkdirSync(dataDir, { recursive: true });
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: realSidecarPath,
+          RUSTSALE_GMAPS_BASE_URL: fixtureMapsBase,
+        });
+
+        const created = await w.call("googleMaps.createJob", {
+          mode: "keyword",
+          keyword: "vận tải",
+          location: "TP.HCM",
+          headless: true,
+        });
+        const jobId = created.ok.id as string;
+        const profileDir = created.ok.profile_dir as string;
+
+        await w.call("googleMaps.resumeJob", { job_id: jobId });
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "paused_requires_action",
+          45_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, action_required, blocked_url, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
+        db.close();
+
+        expect(jobRow.status).toBe("paused_requires_action");
+        expect(jobRow.action_required).toBe(expectedKind);
+        expect(jobRow.blocked_url).toContain(`http://127.0.0.1:${gmapsServer.port}/maps/search/`);
+        expect(jobRow.last_error_kind).toBe(expectedKind);
+        expect(typeof jobRow.last_error_message).toBe("string");
+        expect(jobRow.last_error_message.length).toBeGreaterThan(10);
+
+        expect(unitRow.status).toBe("pending");
+        expect(unitRow.last_error_kind).toBe(expectedKind);
+        expect(unitRow.last_error_message.length).toBeGreaterThan(10);
+
+        await waitForNoProfileProcs(profileDir);
+      }
+
+      // --- Case 4: Network failure (unreachable port) -> last_error_kind & last_error_message NEVER empty + 0 orphan Chromium ---
+      {
+        const dataDir = join(tmpRoot, "real-e2e-netfail");
+        mkdirSync(dataDir, { recursive: true });
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: realSidecarPath,
+          RUSTSALE_GMAPS_BASE_URL: "http://127.0.0.1:1/maps",
+        });
+
+        const created = await w.call("googleMaps.createJob", {
+          mode: "keyword",
+          keyword: "vận tải",
+          location: "TP.HCM",
+          headless: true,
+        });
+        const jobId = created.ok.id as string;
+        const profileDir = created.ok.profile_dir as string;
+
+        await w.call("googleMaps.resumeJob", { job_id: jobId });
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && (ev.data.status === "failed" || ev.data.status === "partial"),
+          45_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, failed_units, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
+        db.close();
+
+        expect(jobRow.status).toBe("failed");
+        expect(jobRow.failed_units).toBe(1);
+        expect(typeof jobRow.last_error_kind).toBe("string");
+        expect(jobRow.last_error_kind.length).toBeGreaterThan(0);
+        expect(typeof jobRow.last_error_message).toBe("string");
+        expect(jobRow.last_error_message.length).toBeGreaterThan(0);
+
+        expect(unitRow.status).toBe("failed");
+        expect(unitRow.last_error_kind).toBe(jobRow.last_error_kind);
+        expect(unitRow.last_error_message).toBe(jobRow.last_error_message);
+        await waitForNoProfileProcs(profileDir);
+      }
+
+      // --- Case 5: Sidecar crash captures stderr into last_error_kind & last_error_message (NEVER empty!) ---
+      {
+        const dataDir = join(tmpRoot, "real-e2e-crash");
+        mkdirSync(dataDir, { recursive: true });
+        const crashSidecar = join(tmpRoot, "crash-sidecar.sh");
+        writeFileSync(
+          crashSidecar,
+          `#!/usr/bin/env bash\nread -r _line\necho "boom: fatal chromium crash" >&2\nexit 1\n`,
+          "utf8",
+        );
+        chmodSync(crashSidecar, 0o755);
+
+        const w = new ScraperWorkerClient(BIN_PATH, ["--stdio", "--data-dir", dataDir], {
+          RUSTSALE_SIDECAR_PATH: crashSidecar,
+        });
+        const created = await w.call("googleMaps.createJob", {
+          mode: "keyword",
+          keyword: "vận tải",
+          location: "TP.HCM",
+          headless: true,
+        });
+        const jobId = created.ok.id as string;
+        await w.call("googleMaps.resumeJob", { job_id: jobId });
+        await w.waitForEvent(
+          (ev) => ev.event === "google-maps-scrape-job-event" && ev.data.job_id === jobId && ev.data.status === "failed",
+          10_000,
+        );
+        expect(await w.close()).toBe(0);
+
+        const db = new Database(join(dataDir, "rustsale.db"), { readonly: true });
+        const jobRow = db.query("SELECT status, failed_units, last_error_kind, last_error_message FROM google_maps_scrape_jobs WHERE id=?").get(jobId) as any;
+        const unitRow = db.query("SELECT status, last_error_kind, last_error_message FROM google_maps_scrape_units WHERE job_id=?").get(jobId) as any;
+        db.close();
+
+        expect(jobRow.status).toBe("failed");
+        expect(jobRow.failed_units).toBe(1);
+        expect(jobRow.last_error_kind).toBe("disconnected");
+        expect(jobRow.last_error_message).toContain("boom: fatal chromium crash");
+        expect(unitRow.status).toBe("failed");
+        expect(unitRow.last_error_kind).toBe("disconnected");
+        expect(unitRow.last_error_message).toContain("boom: fatal chromium crash");
+      }
+    } finally {
+      gmapsServer.stop(true);
+    }
+  }, 180_000);
 });

@@ -18,6 +18,8 @@ data X_NL str "@newsletter";
 data X_CUS str "@c.us";
 data X_SWAJ str "@s.whatsapp.net";
 data X_CLASS str "class";
+data X_CATEGORY str "category";
+data X_PEER str "peer";
 data X_TEXTT str "text";
 data X_B64T str "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 // top-level Message field numbers of the scan slots 0..19 (conv, skdm, ext, image, video, audio, doc, sticker, reaction, protocol, 10 wrappers)
@@ -217,7 +219,7 @@ func msg_unwrap(sp) {
   while (1) {
     msg_scan(sp);
     let sk = ld64le(M_SC + 8);
-    if (sk != 0) { skdm_store(sk); }
+    if (sk != 0 && ld64le(G_HIST) == 0) { skdm_store(sk); }
     let w = 10; let found = 0;
     while (w < 20) {
       if (ld64le(M_SC + w * 8) != 0) { found = 1; break; }
@@ -359,6 +361,7 @@ func rec_media(t, sp) {
 
 func rec_proto(ps) {
   let ty = pb_getv(ps, 2, M_CUR);
+  if (ty == 5) { hs_stage(ps); return 0; }
   if (ty > 0) { return 0; }
   let key = pb_find(ps, 1, M_CUR);
   if (key == 0) { return 0; }
@@ -530,7 +533,7 @@ func send_ack(idv, to, ty, part) {
 func rec_reset() {
   st64le(G_SP, M_STR);
   st64le(G_ERR, 0);
-  zero(M_REC, 0xC0);
+  zero(M_REC, 0xD0);
   st64le(RC_KIND, 0 - 1);
   return 0;
 }
@@ -567,7 +570,13 @@ func node_message(n) {
   if (isg && part < 0) { send_receipt(idv, fr, part); return 0; }
   let who = fr;
   if (isg) { who = part; }
-  if (jid_user_num(sp_off(who), sp_len(who)) == ld64le(SUP_USER)) { send_receipt(idv, fr, part); return 0; }
+  // own JID: only the phone's category="peer" stanzas (HistorySync notifications) are decrypted; their records are never ingested
+  let peer = 0;
+  if (jid_user_num(sp_off(who), sp_len(who)) == ld64le(SUP_USER)) {
+    let cat = tp_attr(n, X_CATEGORY.off, X_CATEGORY.len);
+    if (isg == 0 && cat >= 0 && eq_mem_cd(sp_off(cat), sp_len(cat), X_PEER.off, X_PEER.len)) { peer = 1; }
+    if (peer == 0) { send_receipt(idv, fr, part); return 0; }
+  }
   rec_reset();
   if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
   else { st64le(G_GRP, 0); st64le(G_SND, fr); st64le(G_ADDR, fr); }
@@ -590,6 +599,7 @@ func node_message(n) {
   }
   wa_store::store_close();
   zero(M_PT2, M_PT_CAP);
+  if (peer != 0) { st64le(RC_KIND, 0 - 1); }
   if (oks > 0 && ld64le(RC_KIND) >= 0) {
     rec_header(n, fr, part);
     st64le(RC_PMID, str_keep(sp_off(idv), sp_len(idv)));
@@ -599,6 +609,7 @@ func node_message(n) {
     wa_db_bridge::db_close();
   }
   if (oks > 0) { send_receipt(idv, fr, part); }
+  if (peer != 0) { hs_accept(); }
   return 0;
 }
 

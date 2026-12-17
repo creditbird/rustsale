@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:19}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:20}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-20
+- RS-V4 #424: Zalo/WhatsApp worker supervisors tolerate a busy worker (pingTimeoutMs 15 s), non-sensitive stderr/exit/stall diagnostics, automatic recovery from a transient dead state (cooldown + screen open; fatal exits 75/64/78 and explicit stop stay dead), Facebook Messenger poller timeout 45 s, honest Zalo "Kiểm tra" toast and reactive Badge/Tabs colours (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-19
 - RS-V4 #422: Zalo post-connect backfill (groups, top-20 active group history, friends/profiles with lead inheritance), cursor-based zalo.sync_group_history RPC + ConversationScreen pagination, WS self_listen hardening, and version-agnostic single-file Backup & Restore (.rsbak streaming ZIP + raw SQLite, cloud-safe sanitization + VACUUM scrub, pre-restore 0600 backup, idempotent smart merge preserving live sessions, CLI + Settings UI) (0 Rust)
 

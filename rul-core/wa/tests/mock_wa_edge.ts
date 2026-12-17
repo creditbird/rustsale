@@ -1826,6 +1826,8 @@ export interface MockWaEdgeConn {
     session: MockSignalSession;
     protoBytes: Buffer;
     padLen?: number;
+    /** RS #424: stanza `category` attribute (e.g. "peer" for phone -> companion HistorySync notifications). */
+    category?: string;
   }) => { encType: "pkmsg" | "msg"; wire: Buffer };
   sendInboundGroupWithSkdm: (opts: {
     id: string;
@@ -2648,6 +2650,7 @@ export class MockWaEdgeServer {
                     t: String(m.t ?? Math.floor(Date.now() / 1000)),
                   };
                   if (m.notify) attrs.notify = m.notify;
+                  if (m.category) attrs.category = m.category;
                   sendNode({
                     tag: "message",
                     attrs,

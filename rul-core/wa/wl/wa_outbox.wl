@@ -465,11 +465,13 @@ func ob_encrypt(kind, plen) {
 // (loopback only), or scheme-less host[:port] (loopback -> http, anything else -> https).
 // Fills OB_UTLS/OB_UHL/OB_UPORT/OB_UVER/OB_UCAL + OB_UHOST/OB_UCA. 0 or -1 (unsupported / unsafe).
 // Host bytes are limited to [A-Za-z0-9._-] so CR/LF/control bytes, '@', '\\', '?', '#', spaces can never reach the request head.
-func ob_cdn_target() {
+func ob_cdn_target() { return ob_cdn_target2(OB_MCHOST, ld64le(OB_MCHL)); }
+// same, with the fallback base (fo, fn) used when the env override is unset (RS #424: history download falls back to mmg.whatsapp.net)
+func ob_cdn_target2(fo, fn) {
   let n = env_get(O_ENV_CDN.off, O_ENV_CDN.len, OB_CDNB, 120);
   let src = OB_CDNB;
   st64le(OB_USSRF, 0);
-  if (n <= 0) { src = OB_MCHOST; n = ld64le(OB_MCHL); st64le(OB_USSRF, 1); }
+  if (n <= 0) { src = fo; n = fn; st64le(OB_USSRF, 1); }
   let sch = 2;
   if (n > 7 && eq_mem_cd(src, 7, O_HTTP_P.off, O_HTTP_P.len)) { src += 7; n -= 7; sch = 0; }
   else if (n > 8 && eq_mem_cd(src, 8, O_HTTPS_P.off, O_HTTPS_P.len)) { src += 8; n -= 8; sch = 1; }

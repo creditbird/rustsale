@@ -10,7 +10,24 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  enrichEmailFromWebsite,
+  extractPrimaryEmail,
+  isDisallowedIp,
+  normalizeEmail,
+} from './emailEnricher';
 import { classifyGoogleMapsPageState, inspectGoogleMapsPage } from './googleMaps';
+import {
+  buildSearchRegionUrl,
+  buildSearchUrl,
+  canonicalizePlaceUrl,
+  cleanPlaceName,
+  coordinatesFromUrl,
+  placeIdFromUrl,
+  radiusToZoom,
+  resolveGridCellTarget,
+  scrapeUnitOnPage,
+} from './googleMapsScraper';
 import { dispatch, redirectConsoleToStderr, RuntimeFault, type RuntimeAdapter } from './index';
 import {
   CloakRuntime,
@@ -37,6 +54,8 @@ function runtime(overrides: Partial<RuntimeAdapter> = {}): RuntimeAdapter {
     evaluate: async () => ({ value: null }),
     screenshot: async () => ({ path: '/tmp/screenshot.png' }),
     healthCheck: async () => ({ state: 'ready' }),
+    scrapeUnit: async () => ({ place_urls: [], reached_end: true, raw_listing_count: 0, subdivide_recommended: false }),
+    enrichEmail: async () => ({ status: 'not_found', email: null, finalUrl: 'https://example.test' }),
     shutdown: async () => ({ stopped: true }),
     ...overrides,
   };
@@ -1023,4 +1042,285 @@ describe('compiled cloak-runtime binary display environments (RS #335)', () => {
     },
     60_000,
   );
+});
+
+describe('RS #424: scrape_unit & enrich_email handlers', () => {
+  test('dispatches scrape_unit and enrich_email through RuntimeAdapter and preserves blockedUrl', async () => {
+    const okScrape = await dispatch(
+      {
+        id: 'su-1',
+        command: 'scrape_unit',
+        payload: {
+          profileDir: '/tmp/p',
+          headless: true,
+          unitType: 'keyword_search',
+          keyword: 'van tai',
+          location: 'TP.HCM',
+        },
+      },
+      runtime({
+        scrapeUnit: async (p) => ({
+          place_urls: [`https://www.google.com/maps/place/${p.keyword}/data=!1s0x1`],
+          reached_end: true,
+          raw_listing_count: 1,
+          subdivide_recommended: false,
+        }),
+      }),
+    );
+    expect(okScrape).toEqual({
+      id: 'su-1',
+      ok: true,
+      result: {
+        place_urls: ['https://www.google.com/maps/place/van tai/data=!1s0x1'],
+        reached_end: true,
+        raw_listing_count: 1,
+        subdivide_recommended: false,
+      },
+    });
+
+    const captchaResp = await dispatch(
+      {
+        id: 'su-cap',
+        command: 'scrape_unit',
+        payload: { profileDir: '/tmp/p', unitType: 'keyword_search', keyword: 'van tai' },
+      },
+      runtime({
+        scrapeUnit: async () => {
+          throw new RuntimeFault(
+            'captcha',
+            'Google Maps requested CAPTCHA verification',
+            false,
+            'https://www.google.com/sorry/index?continue=maps',
+          );
+        },
+      }),
+    );
+    expect(captchaResp).toEqual({
+      id: 'su-cap',
+      ok: false,
+      error: {
+        kind: 'captcha',
+        message: 'Google Maps requested CAPTCHA verification',
+        retryable: false,
+        blockedUrl: 'https://www.google.com/sorry/index?continue=maps',
+      },
+    });
+
+    const emailResp = await dispatch(
+      { id: 'em-1', command: 'enrich_email', payload: { url: 'https://company.vn' } },
+      runtime({
+        enrichEmail: async () => ({
+          status: 'found',
+          email: 'sales@company.vn',
+          finalUrl: 'https://company.vn/lien-he',
+        }),
+      }),
+    );
+    expect(emailResp).toEqual({
+      id: 'em-1',
+      ok: true,
+      result: {
+        status: 'found',
+        email: 'sales@company.vn',
+        finalUrl: 'https://company.vn/lien-he',
+      },
+    });
+  });
+
+  test('URL builders, grid zoom, coordinate & name cleaning match v3 parity', () => {
+    expect(buildSearchUrl('https://www.google.com/maps', 'vận tải', 'TP.HCM')).toBe(
+      'https://www.google.com/maps/search/v%E1%BA%ADn%20t%E1%BA%A3i%20TP.HCM/?hl=en',
+    );
+    expect(buildSearchRegionUrl('https://www.google.com/maps', 'cafe', 10.7769, 106.7009, 14)).toBe(
+      'https://www.google.com/maps/search/cafe/@10.776900,106.700900,14z?hl=en',
+    );
+    expect(radiusToZoom(15_000)).toBe(12);
+    expect(radiusToZoom(5_000)).toBe(13);
+    expect(radiusToZoom(2_500)).toBe(14);
+    expect(radiusToZoom(1_200)).toBe(15);
+    expect(radiusToZoom(600)).toBe(16);
+    expect(radiusToZoom(300)).toBe(17);
+    expect(radiusToZoom(150)).toBe(18);
+
+    const gridTarget = resolveGridCellTarget({
+      profileDir: '/tmp/p',
+      unitType: 'grid_cell',
+      keyword: 'cafe',
+      unitPayload: {
+        bbox: { lat_min: 10.75, lat_max: 10.79, lng_min: 106.68, lng_max: 106.72 },
+        center_lat: 10.77,
+        center_lng: 106.7,
+        radius_m: 3100,
+      },
+    });
+    expect(gridTarget).toEqual({ lat: 10.77, lng: 106.7, zoom: 14 });
+
+    const url = 'https://www.google.com/maps/place/Van+Tai/@10.7,106.6,14z/data=!1s0xabc123!8m2!3d10.7769!4d106.7009?hl=en';
+    expect(canonicalizePlaceUrl(url)).toBe(
+      'https://www.google.com/maps/place/Van+Tai/@10.7,106.6,14z/data=!1s0xabc123!8m2!3d10.7769!4d106.7009',
+    );
+    expect(placeIdFromUrl(url)).toBe('0xabc123');
+    expect(coordinatesFromUrl(url)).toEqual({ latitude: 10.7769, longitude: 106.7009 });
+    expect(cleanPlaceName('\uE55F Phúc Long   Coffee & Tea')).toBe('Phúc Long Coffee & Tea');
+    expect(cleanPlaceName('r ê u . c o f f e e')).toBe('rêu.coffee');
+  });
+
+  test('scrapeUnitOnPage surfaces captcha, consent_required, and rate_limited with blockedUrl', async () => {
+    const fakePage = {} as never;
+    for (const [state, expectedRetryable] of [
+      ['captcha', false],
+      ['consent_required', false],
+      ['rate_limited', true],
+    ] as const) {
+      let caught: unknown;
+      try {
+        await scrapeUnitOnPage(
+          fakePage,
+          {
+            profileDir: '/tmp/p',
+            unitType: 'keyword_search',
+            keyword: 'van tai',
+            location: 'TP.HCM',
+            baseUrl: 'http://127.0.0.1:19999/maps',
+          },
+          async (url) => ({ url, title: 'Blocked' }),
+          async () => ({ state, url: 'http://127.0.0.1:19999/sorry/index', title: 'Blocked' }),
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(RuntimeFault);
+      const fault = caught as RuntimeFault;
+      expect(fault.kind).toBe(state);
+      expect(fault.retryable).toBe(expectedRetryable);
+      expect(fault.blockedUrl).toBe('http://127.0.0.1:19999/sorry/index');
+    }
+  });
+
+  test('enrichEmailFromWebsite SSRF guard blocks loopback, RFC1918, metadata, and IPv6 private destinations', async () => {
+    for (const badIp of [
+      '127.0.0.1',
+      '10.0.0.1',
+      '172.16.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '100.64.0.1',
+      '0.0.0.0',
+      '::1',
+      '::ffff:127.0.0.1',
+      '::ffff:169.254.169.254',
+      'fc00::1',
+      'fe80::1',
+    ]) {
+      expect(isDisallowedIp(badIp)).toBe(true);
+    }
+    expect(isDisallowedIp('93.184.216.34')).toBe(false);
+    expect(isDisallowedIp('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
+
+    for (const forbiddenUrl of [
+      'http://127.0.0.1:8080/',
+      'http://localhost/admin',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.5/',
+      'http://192.168.1.10/',
+      'http://[::1]/',
+      'file:///etc/passwd',
+      'https://user:pass@company.vn/',
+    ]) {
+      await expect(enrichEmailFromWebsite({ url: forbiddenUrl })).rejects.toMatchObject({
+        kind: 'invalid_input',
+        retryable: false,
+      });
+    }
+
+    // DNS rebinding to metadata IP must also be rejected before fetch is ever called
+    let fetchCalled = false;
+    await expect(
+      enrichEmailFromWebsite(
+        { url: 'https://rebind.company.vn/' },
+        {
+          dnsLookup: async () => ['169.254.169.254'],
+          fetchFn: async () => {
+            fetchCalled = true;
+            return new Response('should not run');
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ kind: 'invalid_input', retryable: false });
+    expect(fetchCalled).toBe(false);
+  });
+
+  test('enrichEmailFromWebsite extracts mailto/visible emails, follows same-site contact link, and enforces body/redirect caps', async () => {
+    expect(normalizeEmail('Sales@VanTai.VN')).toBe('sales@vantai.vn');
+    expect(normalizeEmail('logo@2x.png')).toBeNull();
+    expect(normalizeEmail('noreply@vantai.vn')).toBeNull();
+    expect(normalizeEmail('test@example.com')).toBeNull();
+    expect(
+      extractPrimaryEmail(
+        '<html><script>const x="hidden@vantai.vn";</script><body><a href="mailto:info%40vantai.vn?subject=hi">Mail</a></body></html>',
+      ),
+    ).toBe('info@vantai.vn');
+
+    const pages: Record<string, Response> = {
+      'https://vantai.vn/robots.txt': new Response('User-agent: *\nAllow: /\n', {
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+      }),
+      'https://vantai.vn/': new Response(
+        '<html><body><h1>Van Tai</h1><a href="/lien-he">Lien he</a></body></html>',
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+      ),
+      'https://vantai.vn/lien-he': new Response(
+        '<html><body>Contact us at contact@vantai.vn or logo@2x.png</body></html>',
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+      ),
+    };
+
+    const res = await enrichEmailFromWebsite(
+      { url: 'https://vantai.vn/' },
+      {
+        dnsLookup: async () => ['93.184.216.34'],
+        fetchFn: async (input) => pages[input] ?? new Response('Not found', { status: 404 }),
+      },
+    );
+    expect(res).toEqual({
+      status: 'found',
+      email: 'contact@vantai.vn',
+      finalUrl: 'https://vantai.vn/lien-he',
+    });
+
+    // Cross-domain redirect must be blocked
+    await expect(
+      enrichEmailFromWebsite(
+        { url: 'https://vantai.vn/' },
+        {
+          dnsLookup: async () => ['93.184.216.34'],
+          fetchFn: async (input) => {
+            if (input.endsWith('/robots.txt')) return new Response('', { status: 404 });
+            return new Response(null, {
+              status: 302,
+              headers: { location: 'https://evil.otherdomain.com/steal' },
+            });
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ kind: 'invalid_input', retryable: false });
+
+    // Oversized body must be blocked
+    await expect(
+      enrichEmailFromWebsite(
+        { url: 'https://vantai.vn/', maxBodyBytes: 1024 },
+        {
+          dnsLookup: async () => ['93.184.216.34'],
+          fetchFn: async (input) => {
+            if (input.endsWith('/robots.txt')) return new Response('', { status: 404 });
+            return new Response('a'.repeat(4096), {
+              status: 200,
+              headers: { 'content-type': 'text/html' },
+            });
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ kind: 'invalid_response', retryable: false });
+  });
 });

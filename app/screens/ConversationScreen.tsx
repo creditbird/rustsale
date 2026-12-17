@@ -7,6 +7,7 @@ import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, 
 import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
+import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
 import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import {
   createMediaLoadController,
@@ -1450,6 +1451,12 @@ export function ConversationScreen() {
 
   void inbox.reload();
   void loadQuickTemplates();
+  // RS #424: opening Hội thoại revives a Zalo worker that died of a transient failure (never after fatal exit / explicit stop).
+  recoverZaloWorkerOnScreenOpen();
+  const zaloWorkerNoticeText = computed(() => zaloWorkerNotice(zaloWorkerState(), zaloWorkerPermanent()));
+  const showZaloWorkerNotice = computed(
+    () => zaloWorkerNoticeText() !== null && (current()?.channels ?? []).some((b) => normalizeChannelKey(b.channel) === "zalo"),
+  );
 
   return (
     <View class="min-h-0 flex-1 flex-row bg-app">
@@ -1545,6 +1552,9 @@ export function ConversationScreen() {
                         )
                       : `${messages().length} tin đã tải`}
                   </Text>
+                  <If when={showZaloWorkerNotice()}>
+                    <Text testID="chat-zalo-worker-notice" class="truncate text-xs text-warning">{zaloWorkerNoticeText() ?? ""}</Text>
+                  </If>
                 </View>
 
                 <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-1">
