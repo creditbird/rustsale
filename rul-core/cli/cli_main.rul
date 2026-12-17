@@ -1,5 +1,6 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
-cap STDIO|FS_READ|FS_WRITE|NET|FFI|DIVERGE
+# RS-V4 #422: groups 15 `backup` and 16 `restore` dispatch to clibk::run(group) (import slot 10, formerly the unused cli_http::data_dir).
+cap STDIO|FS_READ|FS_WRITE|NET|CLOCK|FFI|DIVERGE
 ffi 0 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="usleep" params=i64 ret=i64
@@ -22,7 +23,7 @@ import func cli_http::flag_nth 6
 import func cli_http::flag 7
 import func cli_http::env_get 8
 import func cli_http::has_flag 9
-import func cli_http::data_dir 10
+import func clibk::run 10
 import func cli_http::req_int 11
 import func cli_http::req_str 12
 import func cli_http::val_int 13
@@ -99,6 +100,14 @@ import region cli_token.tl 45
 import region cli_token.tmp 46
 import region cli.help_buf 47
 import region cli.help_in 48
+import region sqlitx.handles 49
+import region sqlitx.sql 50
+import region sqlitx.buf 51
+import region sqlitx.null 52
+import region bk.io 53
+import region bk.buf 54
+import region bk.out 55
+import region bk.state 56
 proof 1 rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
 proof 2 rule=region_decl target=1 lo=0 hi=4096 witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=1600 witness=u8:plain
@@ -158,7 +167,7 @@ proof 56 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
 proof 57 rule=func_sig target=7 lo=1 hi=i64 witness=i64
 proof 58 rule=func_sig target=8 lo=1 hi=i64 witness=i64
 proof 59 rule=func_sig target=9 lo=1 hi=i64 witness=i64
-proof 60 rule=func_sig target=10 lo=0 hi=0 witness=i64
+proof 60 rule=func_sig target=10 lo=1 hi=i64 witness=i64
 proof 61 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
 proof 62 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
 proof 63 rule=func_sig target=13 lo=1 hi=i64 witness=i64
@@ -324,9 +333,9 @@ proof 222 rule=func_region_effect func=9 slot=11 pre=owned post=owned
 proof 223 rule=func_region_effect func=10 slot=8 pre=owned post=owned
 proof 224 rule=func_region_effect func=10 slot=9 pre=owned post=owned
 proof 225 rule=func_region_effect func=10 slot=10 pre=owned post=owned
-proof 226 rule=func_region_effect func=10 slot=14 pre=owned post=owned
+proof 226 rule=func_region_effect func=10 slot=11 pre=owned post=owned
 proof 227 rule=func_region_effect func=10 slot=16 pre=owned post=owned
-proof 228 rule=func_region_effect func=10 slot=11 pre=owned post=owned
+proof 228 rule=func_region_effect func=10 slot=49 pre=owned post=owned
 proof 229 rule=func_region_effect func=11 slot=18 pre=owned post=owned
 proof 230 rule=func_region_effect func=12 slot=18 pre=owned post=owned
 proof 231 rule=func_region_effect func=12 slot=11 pre=owned post=owned
@@ -717,6 +726,29 @@ proof 615 rule=func_region_effect func=127 slot=24 pre=owned post=owned
 proof 616 rule=func_region_effect func=127 slot=25 pre=owned post=owned
 proof 617 rule=func_region_effect func=127 slot=26 pre=owned post=owned
 proof 618 rule=func_region_effect func=127 slot=27 pre=owned post=owned
+proof 619 rule=func_region_effect func=10 slot=50 pre=owned post=owned
+proof 620 rule=func_region_effect func=10 slot=51 pre=owned post=owned
+proof 621 rule=func_region_effect func=10 slot=52 pre=owned post=owned
+proof 622 rule=func_region_effect func=10 slot=53 pre=owned post=owned
+proof 623 rule=func_region_effect func=10 slot=54 pre=owned post=owned
+proof 624 rule=func_region_effect func=10 slot=55 pre=owned post=owned
+proof 625 rule=func_region_effect func=10 slot=56 pre=owned post=owned
+proof 626 rule=region_decl target=49 lo=0 hi=64 witness=i64:plain
+proof 627 rule=region_decl target=50 lo=0 hi=1048576 witness=u8:plain
+proof 628 rule=region_decl target=51 lo=0 hi=67108864 witness=u8:plain
+proof 629 rule=region_decl target=52 lo=0 hi=16 witness=u8:plain
+proof 630 rule=region_decl target=53 lo=0 hi=65536 witness=u8:plain
+proof 631 rule=region_decl target=54 lo=0 hi=262144 witness=u8:plain
+proof 632 rule=region_decl target=55 lo=0 hi=1310720 witness=u8:plain
+proof 633 rule=region_decl target=56 lo=0 hi=64 witness=i64:plain
+proof 634 rule=func_region_effect func=127 slot=49 pre=owned post=owned
+proof 635 rule=func_region_effect func=127 slot=50 pre=owned post=owned
+proof 636 rule=func_region_effect func=127 slot=51 pre=owned post=owned
+proof 637 rule=func_region_effect func=127 slot=52 pre=owned post=owned
+proof 638 rule=func_region_effect func=127 slot=53 pre=owned post=owned
+proof 639 rule=func_region_effect func=127 slot=54 pre=owned post=owned
+proof 640 rule=func_region_effect func=127 slot=55 pre=owned post=owned
+proof 641 rule=func_region_effect func=127 slot=56 pre=owned post=owned
 data seg 0 hex "7b226f6b223a66616c73652c226572726f72223a7b22636f6465223a2255534147455f4552524f52222c226d657373616765223a22756e6b6e6f776e20636f6d6d616e642067726f75703b2072756e20607275737473616c65202d2d68656c7060227d7d0a"
 data seg 1 hex "7b226f6b223a66616c73652c226572726f72223a7b22636f6465223a2255534147455f4552524f52222c226d657373616765223a2275736167653a207275737473616c652061757468203c7374617475737c7a616c6f2d71727c77686174736170702d71723e205b2d2d776169742d736563204e5d205b2d2d617474656d70742d69642049445d205b2d2d61736369695d227d7d0a"
 data seg 2 hex "7b226f6b223a66616c73652c226572726f72223a7b22636f6465223a2255534147455f4552524f52222c226d657373616765223a22696e76616c696420636f6d6d616e64206c696e65227d7d0a"
@@ -5797,6 +5829,20 @@ node $main_60_2211 = If i64x1 a=$main_60_2210 b=0
 node $main_60_2212 = Call i64x1 a=59 b=none c=none
 node $main_60_2213 = SysExit i64x1 a=$main_60_2212 b=0
 node $main_60_2214 = End i64x1 a=0 b=0
+node $main_60_mg1 = LocalGet i64x1 a=2 b=0
+node $main_60_mg2 = ConstI64 i64x1 const_i64=15
+node $main_60_mg3 = CmpEq maskx1 a=$main_60_mg1 b=$main_60_mg2
+node $main_60_mg4 = If i64x1 a=$main_60_mg3 b=0
+node $main_60_mg5 = Call i64x1 a=10 b=$main_60_mg1 c=none
+node $main_60_mg6 = SysExit i64x1 a=$main_60_mg5 b=0
+node $main_60_mg7 = End i64x1 a=0 b=0
+node $main_60_mh1 = LocalGet i64x1 a=2 b=0
+node $main_60_mh2 = ConstI64 i64x1 const_i64=16
+node $main_60_mh3 = CmpEq maskx1 a=$main_60_mh1 b=$main_60_mh2
+node $main_60_mh4 = If i64x1 a=$main_60_mh3 b=0
+node $main_60_mh5 = Call i64x1 a=10 b=$main_60_mh1 c=none
+node $main_60_mh6 = SysExit i64x1 a=$main_60_mh5 b=0
+node $main_60_mh7 = End i64x1 a=0 b=0
 node $main_60_2215 = LocalGet i64x1 a=2 b=0
 node $main_60_2216 = Call i64x1 a=45 b=$main_60_2215 c=none
 node $main_60_2217 = SysExit i64x1 a=$main_60_2216 b=0

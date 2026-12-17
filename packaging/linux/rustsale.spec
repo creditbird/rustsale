@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:18}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:19}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-19
+- RS-V4 #422: Zalo post-connect backfill (groups, top-20 active group history, friends/profiles with lead inheritance), cursor-based zalo.sync_group_history RPC + ConversationScreen pagination, WS self_listen hardening, and version-agnostic single-file Backup & Restore (.rsbak streaming ZIP + raw SQLite, cloud-safe sanitization + VACUUM scrub, pre-restore 0600 backup, idempotent smart merge preserving live sessions, CLI + Settings UI) (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-18
 - RS-V4 #420: hotfix post-confirm Zalo QR handshake (getServerInfo FLAGS_NO_ZPW fixing 18022, RFC 6265 Max-Age<=0/Expires eviction, multi-domain zpw_sek specificity & 102 retry, 16 KiB Cookie header cap, and sanitized Vietnamese diagnostic codes) (0 Rust)
 

@@ -48,6 +48,7 @@ util_dir="$root/rul-core/util"
 util_mods=(
   "$util_dir/hardware_id.rul"
   "$util_dir/xlsx_import.rul"
+  "$util_dir/backup_restore.rul"
   "$util_dir/smtp_outreach.rul"
   "$util_dir/util_worker_main.rul"
 )

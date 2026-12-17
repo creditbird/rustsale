@@ -17,9 +17,10 @@ function sh(cmd: string[], opts: { stdin?: string | Uint8Array; env?: Record<str
   const p = Bun.spawnSync(cmd, { stdin: typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...opts.env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString(), raw: p.stdout };
 }
-function build(out: string, mods: string[]) {
+const STDLIB = process.env.RUL_STDLIB_DIR ?? [join(homedir(), "Project/rul/stdlib"), join(ROOT, "../rul/stdlib"), join(ROOT, "../../rul/stdlib")].find((d) => existsSync(join(d, "sqlite_stmt.rul"))) ?? "";
+function build(out: string, mods: string[], opt = false) {
   const rl = `${out}.rl`;
-  const l = sh([RUL, "link", ...mods.map((m) => join(HERE, m)), "-o", rl]);
+  const l = sh([RUL, "link", ...(opt ? ["-O"] : []), ...mods.map((m) => (m.startsWith("/") ? m : join(HERE, m))), "-o", rl]);
   if (l.code !== 0) throw new Error(`link failed: ${l.err || l.out}`);
   const b = sh([RUL, "build", rl, "-o", out]);
   if (b.code !== 0) throw new Error(`build failed: ${b.err || b.out}`);
@@ -60,7 +61,7 @@ function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
 
 beforeAll(() => {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
-  build(BIN, ["cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"]);
+  build(BIN, [join(STDLIB, "sqlite_stmt.rul"), "../util/backup_restore.rul", "cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_backup.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"], true);
   build(join(TMP, "sha_main"), ["sha256_hex.rul", "test/sha_main.rul"]);
   build(join(TMP, "qr_main"), ["qr_ascii.rul", "test/qr_main.rul"]);
 });
@@ -114,7 +115,7 @@ describe("rustsale-cli: help / usage", () => {
   test("tiered help sizes and exit codes", () => {
     const top = run(["--help"]); expect(top.code).toBe(0);
     expect(top.out.trimEnd().split("\n").length).toBeLessThanOrEqual(20);
-    for (const g of ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai"]) {
+    for (const g of ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore"]) {
       const h = run([g, "--help"]); expect(h.code).toBe(0);
       expect(h.out.trimEnd().split("\n").length).toBeLessThanOrEqual(15);
     }
@@ -240,7 +241,7 @@ describe("pure-.rul repo + no empty-shell flags", () => {
     expect(existsSync(join(ROOT, "scripts/v4/rulgen"))).toBe(false);
   });
   test("--help (top + every group) lists no --pretty/--raw", () => {
-    const groups = ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai"];
+    const groups = ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore"];
     for (const g of [[], ...groups.map((x) => [x, "--help"])]) {
       const r = sh([BIN, ...(g.length ? g : ["--help"])]);
       expect(r.code).toBe(0);

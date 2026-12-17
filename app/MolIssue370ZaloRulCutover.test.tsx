@@ -255,11 +255,11 @@ test("ZaloWorkerClient spawns with --data-dir, matches replies by id, handles re
 // 2. Full 12 Zalo Ops + Zalo Outbox Routing vs WhatsApp / Messenger / Email Engine Routing
 // =============================================================================
 
-test("all 12 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zalo-worker while WA/Messenger/Email/CRM stay on rustsale-wa-worker", async () => {
-  expect(ZALO_WORKER_KEYS).toHaveLength(12);
+test("all 13 ZALO_WORKER_KEYS and Zalo outbox ops route strictly to rustsale-zalo-worker while WA/Messenger/Email/CRM stay on rustsale-wa-worker", async () => {
+  expect(ZALO_WORKER_KEYS).toHaveLength(13);
   expect(ZALO_OUTBOX_KEYS).toHaveLength(4);
   expect(ENGINE_OUTBOX_KEYS).toHaveLength(5);
-  expect(Object.keys(ZALO_WORKER_OPS)).toHaveLength(16);
+  expect(Object.keys(ZALO_WORKER_OPS)).toHaveLength(17);
   expect(ENGINE_BRIDGE_KEYS).toContain("ConversationNetwork.sendZaloFriendRequest");
 
   const engineCalls: Array<{ op: string; args: Record<string, unknown> | undefined }> = [];
