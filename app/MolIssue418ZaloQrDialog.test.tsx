@@ -3,6 +3,8 @@
 import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
 import { isZaloQrExpiredError } from "./stores/channelAccountStatus";
+import { mapEngineError } from "./stores/engineBridge";
+import { WorkerError } from "./worker/errors";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore } from "./test/testCore";
 
@@ -212,4 +214,22 @@ test("Zalo QR (g): a decline keeps its own message instead of the generic failur
   expect(has(app, "Bạn đã từ chối đăng nhập trên điện thoại.")).toBe(true);
   expect(has(app, "Không đăng nhập được Zalo")).toBe(false);
   await t.settle();
+});
+
+test("Zalo QR (h): a worker -310 on startQrLogin never reads as a message-recall failure; the dialog shows the login error and no stale status", async () => {
+  let qrStarts = 0;
+  const app = await openZalo({
+    "Zalo.startQrLogin": () => {
+      qrStarts += 1;
+      // The real mapping of the shared table: -310 is `recall_not_allowed`.
+      throw mapEngineError(new WorkerError(-310, "Không đăng nhập được Zalo. Vui lòng thử lại.", true));
+    },
+  });
+  await app.press("id:settings-zalo-add");
+  await app.waitFor("id:settings-zalo-qr-error");
+  expect(qrStarts).toBe(1);
+  expect(app.texts().filter((t) => t === "Không đăng nhập được Zalo. Thử lại.").length).toBeGreaterThanOrEqual(1);
+  expect(has(app, "thu hồi")).toBe(false);
+  expect(has(app, "Đang kết nối Zalo…")).toBe(false);
+  expect(app.shows("id:settings-zalo-qr-retry")).toBe(true);
 });

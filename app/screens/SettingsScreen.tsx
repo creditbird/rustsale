@@ -467,6 +467,7 @@ function GeneralSettings() {
 }
 
 const QR_MAX_AUTO_REFRESH = 3;
+const QR_LOGIN_FAILED = "Không đăng nhập được Zalo. Thử lại.";
 const QR_REFRESHING = "Mã QR cũ đã hết hạn, đang tạo mã mới…";
 
 /** Zalo accounts: list, verify, delete and the QR login dialog. */
@@ -598,8 +599,10 @@ function ZaloAccounts() {
         // The worker answers an expired code with -311 right after `zalo-qr-expired`: that is not a failure, so no red text and no toast.
         again = onQrExpired();
       } else {
-        if (qrError() === null) qrError.set("Không đăng nhập được Zalo. Thử lại.");
-        if (!declinedSeen) report(e, { retry: () => { void startLogin(); } });
+        if (qrError() === null) qrError.set(QR_LOGIN_FAILED);
+        qrStatus.set("");
+        // The worker's `-310` maps to `recall_not_allowed` (message recall) in the shared table; for a login it must never read as a recall failure.
+        if (!declinedSeen) report(e, { retry: () => { void startLogin(); }, say: { recall_not_allowed: QR_LOGIN_FAILED } });
       }
     } finally {
       starting.set(false);
