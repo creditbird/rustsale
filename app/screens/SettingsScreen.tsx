@@ -2,6 +2,7 @@ import { computed, Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
 import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
+import { isZaloAuthExpiredError, localizeChannelError, shouldShowRuntimeBadge } from "../stores/channelAccountStatus";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { importDataDir, startCore } from "../stores/core";
@@ -98,6 +99,8 @@ const LANGUAGES = [
   { id: "vi", label: "Tiếng Việt" },
   { id: "en", label: "English" },
 ] as const;
+
+export { localizeChannelError, shouldShowRuntimeBadge };
 
 function authTone(status: string): BadgeTone {
   if (status === "valid" || status === "connected") return "success";
@@ -492,29 +495,60 @@ function ZaloAccounts() {
   const verify = async (account: ZaloAccount) => {
     if (busy()) return;
     busy.set(true);
+    let res: { is_valid?: boolean; error_message?: string | null } | null | undefined;
+    let ok = false;
     try {
-      await Zalo.verifySession(account.accountKey);
-      notify("Đã kiểm tra phiên Zalo", "success");
+      res = (await Zalo.verifySession(account.accountKey)) as typeof res;
+      ok = true;
     } catch (e) {
       report(e, { refresh: () => { void load(); } });
     } finally {
       busy.set(false);
     }
     await load();
+    if (!ok) return;
+    const latest = accounts().find((x) => x.accountKey === account.accountKey);
+    const errText = localizeChannelError(res?.error_message);
+    // A failed check is "expired" only when the login says so; a network drop keeps `authStatus` valid and carries its own message.
+    const isExpired =
+      latest?.authStatus === "expired" ||
+      (res?.is_valid === false && (errText === null || errText.toLowerCase().includes("hết hạn")));
+    if (isExpired) {
+      notify("Phiên Zalo đã hết hạn — bấm Kết nối lại để quét mã QR", "warning");
+    } else if (res?.is_valid === false) {
+      notify(errText ?? "Không kiểm tra được phiên Zalo. Kiểm tra mạng và thử lại.", "warning");
+    } else {
+      notify("Phiên Zalo đang hoạt động bình thường", "success");
+    }
   };
 
   const reconnect = async (account: ZaloAccount) => {
     if (reconnecting() !== null) return;
+    // An expired login cannot be revived by the worker: one press goes straight to the QR dialog.
+    if (account.authStatus === "expired") {
+      notify("Phiên Zalo đã hết hạn — vui lòng quét mã QR để đăng nhập lại", "warning");
+      void startLogin();
+      return;
+    }
     reconnecting.set(account.accountKey);
+    let expired = false;
     try {
       await Zalo.reconnect(account.accountKey);
       notify("Đã kết nối lại Zalo", "success");
     } catch (e) {
-      report(e, { refresh: () => { void load(); } });
+      if (isZaloAuthExpiredError(e)) {
+        expired = true;
+      } else {
+        report(e, { refresh: () => { void load(); } });
+      }
     } finally {
       reconnecting.set(null);
     }
     await load();
+    if (expired) {
+      notify("Phiên Zalo đã hết hạn — vui lòng quét mã QR để đăng nhập lại", "warning");
+      void startLogin();
+    }
   };
 
   const confirmRemove = async () => {
@@ -523,7 +557,7 @@ function ZaloAccounts() {
     if (!account) return;
     try {
       await Zalo.deleteSession(account.accountKey);
-      notify("Đã xoá tài khoản Zalo", "success");
+      notify("Đã gỡ phiên Zalo (lịch sử hội thoại vẫn được giữ nguyên)", "success");
     } catch (e) {
       report(e, { retry: () => { removing.set(account); } });
     }
@@ -555,7 +589,11 @@ function ZaloAccounts() {
   };
 
   const stop = subscribeCoreEvents((name, payload) => {
-    if (name === "zalo-qr-code" && qrOpen()) {
+    if (name === "conversation-invalidated") {
+      // The worker saw the session expire or the socket drop: the cards refresh by themselves.
+      const p = payload as { channel?: string; reason?: string };
+      if (p.channel === "zalo" && p.reason === "account_status") void load();
+    } else if (name === "zalo-qr-code" && qrOpen()) {
       const p = payload as { image_base64?: string; qr_path?: string };
       qrError.set(null);
       const inline = () => {
@@ -630,10 +668,12 @@ function ZaloAccounts() {
                   <Text class="truncate font-mono text-xs text-ink-secondary">{a().accountKey}</Text>
                 </View>
                 <Badge label={authLabel(a().authStatus)} tone={authTone(a().authStatus)} />
-                <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
+                <If when={shouldShowRuntimeBadge(a().authStatus)}>
+                  <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
+                </If>
               </View>
-              <If when={a().authError !== null || a().lastError !== null}>
-                <Text class="text-xs text-danger">{a().authError ?? a().lastError ?? ""}</Text>
+              <If when={localizeChannelError(a().authError ?? a().lastError) !== null}>
+                <Text testID={`settings-zalo-error-${a().accountKey}`} class="text-xs text-danger">{localizeChannelError(a().authError ?? a().lastError) ?? ""}</Text>
               </If>
               <View class="flex-row justify-end gap-2">
                 <Button testID={`settings-zalo-reconnect-${a().accountKey}`} size="sm" label="Kết nối lại"
@@ -650,7 +690,7 @@ function ZaloAccounts() {
 
       <Modal open={removing() !== null} title="Xoá tài khoản Zalo?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-[13px] text-ink-secondary">{`Phiên “${removing()?.displayName ?? removing()?.accountKey ?? ""}” sẽ bị xoá khỏi máy này.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`Phiên “${removing()?.displayName ?? removing()?.accountKey ?? ""}” sẽ được gỡ khỏi máy này (lịch sử hội thoại và khách hàng vẫn được giữ nguyên).`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-zalo-confirm-del" variant="destructive" label="Xoá"
@@ -1062,10 +1102,12 @@ function FacebookAccounts() {
                   <Text class="truncate text-xs text-ink-secondary">{`ID: ${a().pageId}`}</Text>
                 </View>
                 <Badge label={tokenLabel(a().tokenStatus)} tone={authTone(a().tokenStatus)} />
-                <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
+                <If when={shouldShowRuntimeBadge(a().tokenStatus)}>
+                  <Badge label={runtimeLabel(a().runtimeStatus)} tone={authTone(a().runtimeStatus)} />
+                </If>
               </View>
-              <If when={a().lastError !== null}>
-                <Text class="text-xs text-danger">{a().lastError ?? ""}</Text>
+              <If when={localizeChannelError(a().lastError) !== null}>
+                <Text testID={`settings-fb-error-${a().pageId}`} class="text-xs text-danger">{localizeChannelError(a().lastError) ?? ""}</Text>
               </If>
               <View class="flex-row justify-end gap-2">
                 <IconButton testID={`settings-fb-del-${a().pageId}`} icon="trash-2" label="Xoá trang Facebook"
@@ -1285,7 +1327,7 @@ function WhatsAppAccounts() {
       const p = payload as { attemptId?: string; attempt_id?: string; error?: string };
       const incoming = p.attemptId ?? p.attempt_id;
       if (incoming && incoming !== attempt) return;
-      const detail = typeof p.error === "string" ? p.error.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      const detail = (localizeChannelError(typeof p.error === "string" ? p.error : null) ?? "").slice(0, 120);
       qrError.set(detail ? `Kết nối WhatsApp thất bại. Thử lại. (${detail})` : "Kết nối WhatsApp thất bại. Thử lại.");
       qrStatus.set("");
     }
