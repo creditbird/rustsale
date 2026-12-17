@@ -226,6 +226,159 @@ function spawnWorker(args: string[], envExtra: Record<string, string> = {}): Wor
   return spawnBinary(workerBin, args, envExtra);
 }
 
+// ---------------------------------------------------------------------------
+// RS #415 helpers: Zalo session state machine (boot / verifySession / reconnect / deleteSession)
+// ---------------------------------------------------------------------------
+const EXPIRED_VI = "Phiên Zalo đã hết hạn. Bấm Kết nối lại để quét mã QR.";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function waitUntil(cond: () => boolean, timeoutMs = 10000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > timeoutMs) throw new Error("waitUntil timeout");
+    await sleep(40);
+  }
+}
+
+function seedRs415Db(
+  dbPath: string,
+  o: { uid: string; imei: string; connection: string; auth: string; cookie?: string; enabled?: number },
+): void {
+  const db = new Database(dbPath);
+  db.exec("PRAGMA foreign_keys=OFF;");
+  for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((x) => x.trim()).filter(Boolean)) {
+    db.exec(stmt);
+  }
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));",
+  );
+  db.query(
+    "INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', ?1, 'RS415 User', ?2, ?3, '{}', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', ?1)",
+  ).run(o.uid, o.enabled ?? 1, o.connection);
+  const cookies = JSON.stringify([{ name: "zpw_sek", value: o.cookie ?? "old_tok", domain: "chat.zalo.me", path: "/" }]);
+  db.query(
+    "INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES (?1, 'zca-rl-test/1.0', ?2, 'vi', 'RS415 User', ?3, ?4, 1)",
+  ).run(o.imei, cookies, o.auth, o.uid);
+  db.close();
+  fs.chmodSync(dbPath, 0o600);
+}
+
+function queryRs415(dbPath: string): { acc: any; sess: any } {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    const acc = db.query("SELECT id, enabled, connection_status, last_error FROM channel_accounts ORDER BY id LIMIT 1").get() as any;
+    const sess = db.query("SELECT imei, auth_status, auth_error, cookies_json, channel_account_id FROM zalo_sessions LIMIT 1").get() as any;
+    return { acc, sess };
+  } finally {
+    db.close();
+  }
+}
+
+async function waitRs415(dbPath: string, pred: (r: { acc: any; sess: any }) => boolean, timeoutMs = 10000): Promise<{ acc: any; sess: any }> {
+  const t0 = Date.now();
+  let last = queryRs415(dbPath);
+  while (Date.now() - t0 < timeoutMs) {
+    last = queryRs415(dbPath);
+    if (pred(last)) return last;
+    await sleep(60);
+  }
+  throw new Error(`waitRs415 timeout; last=${JSON.stringify({ acc: last.acc, sess: { ...last.sess, cookies_json: "…" } })}`);
+}
+
+interface Rs415Zalo {
+  mode: { v: "ok" | "auth" };
+  setCookie: { v: string | null };
+  wsOpens: () => number;
+  wsCloses: () => number;
+  logins: () => number;
+  httpPort: number;
+  startHttp: () => void;
+  stopHttp: () => void;
+  stopAll: () => void;
+}
+
+// Mock Zalo: getLoginInfo (ok / auth-rejected / server down = network error) + a WSS endpoint.
+function startRs415Zalo(uid: string): Rs415Zalo {
+  const cipherKeyBytes = crypto.randomBytes(32);
+  const cipherKeyB64 = cipherKeyBytes.toString("base64");
+  const secretKeyB64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString("base64");
+  let opens = 0;
+  let closes = 0;
+  let logins = 0;
+  const mode: { v: "ok" | "auth" } = { v: "ok" };
+  const setCookie: { v: string | null } = { v: null };
+  const wsServer = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(req, srv) {
+      if (srv.upgrade(req, { data: {} })) return;
+      return new Response("ws", { status: 400 });
+    },
+    websocket: {
+      open(ws) {
+        opens++;
+        ws.send(encodeZaloWsFrame(1, 1, 1, { key: cipherKeyB64 }));
+      },
+      close() {
+        closes++;
+      },
+      message(ws, raw) {
+        if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+        const f = decodeZaloWsFrame(Buffer.from(raw));
+        if (f.cmd === 510) ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { msgs: [] } })));
+        else if (f.cmd === 511) ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { groupMsgs: [] } })));
+        else if (f.cmd === 610) ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reacts: [] } })));
+        else if (f.cmd === 611) ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+      },
+    },
+  });
+  const handler = (req: Request): Response => {
+    const u = new URL(req.url);
+    if (u.pathname.includes("getLoginInfo")) {
+      logins++;
+      if (mode.v === "auth") return Response.json({ error_code: -1, error_message: "session expired" });
+      const key = deriveZcidEncryptKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+      const payload = { uid, zpw_enk: secretKeyB64, zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws1`], zpw_service_map_v3: {} };
+      const headers: Record<string, string> = {};
+      if (setCookie.v) headers["Set-Cookie"] = setCookie.v;
+      return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify(payload)) }, { headers });
+    }
+    if (u.pathname === "/account" || u.pathname === "/") {
+      return new Response('<script src="main.645.js"></script>', {
+        headers: { "content-type": "text/html", "set-cookie": "zpw_sek=qr_tok; Path=/; Domain=chat.zalo.me" },
+      });
+    }
+    if (u.pathname.includes("generate")) {
+      return Response.json({ error_code: 0, data: { code: "QR_RS415", image: `data:image/png;base64,${SAMPLE_PNG_B64}`, token: "tok" } });
+    }
+    if (u.pathname.includes("waiting-scan")) return Response.json({ error_code: 0, data: { avatar: "https://av.test/z.png", display_name: "RS415 User" } });
+    if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: 0, data: { confirmed: true } });
+    if (u.pathname.includes("verify-client") || u.pathname.includes("verifyClient")) return Response.json({ error_code: 0, data: { verified: true } });
+    return Response.json({ error_code: 0, data: { settings: {} } });
+  };
+  let http: ReturnType<typeof Bun.serve> | null = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
+  const httpPort = http.port as number;
+  return {
+    mode,
+    setCookie,
+    wsOpens: () => opens,
+    wsCloses: () => closes,
+    logins: () => logins,
+    httpPort,
+    // stop => connection refused => network error on the worker side
+    stopHttp: () => {
+      http?.stop(true);
+      http = null;
+    },
+    startHttp: () => {
+      http = Bun.serve({ port: httpPort, hostname: "127.0.0.1", fetch: handler });
+    },
+    stopAll: () => {
+      http?.stop(true);
+      wsServer.stop(true);
+    },
+  };
+}
+
 beforeAll(async () => {
   workTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rsv4-zalo-e2e-"));
   const binDir = path.join(workTmpDir, "bin");
@@ -643,10 +796,14 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       w.send({ id: 21, op: "zalo.verifySession", args: { imei: "imei-verify-01" } });
       const r2 = await w.waitFor((m) => m.id === 21);
       expect(r2.ok.is_valid).toBe(false);
-      expect(typeof r2.ok.error_message).toBe("string");
+      expect(r2.ok.error_message).toBe("Phiên Zalo đã hết hạn. Bấm Kết nối lại để quét mã QR.");
+      expect(JSON.stringify(r2)).not.toContain("Session expired or invalid");
 
       const checkDb1 = new Database(dbPath, { readonly: true });
-      expect((checkDb1.query("SELECT auth_status FROM zalo_sessions WHERE imei='imei-verify-01'").get() as any).auth_status).toBe("expired");
+      const expSess = checkDb1.query("SELECT auth_status, auth_error FROM zalo_sessions WHERE imei='imei-verify-01'").get() as any;
+      expect(expSess.auth_status).toBe("expired");
+      expect(expSess.auth_error).toBe("Phiên Zalo đã hết hạn. Bấm Kết nối lại để quét mã QR.");
+      expect(checkDb1.query("SELECT connection_status FROM channel_accounts WHERE id=1").get()).toEqual({ connection_status: "disconnected" });
       checkDb1.close();
 
       w.send({ id: 22, op: "zalo.deleteSession", args: { imei: "imei-verify-01" } });
@@ -654,7 +811,13 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       const checkDb2 = new Database(dbPath, { readonly: true });
       expect(checkDb2.query("SELECT COUNT(*) as c FROM zalo_sessions").get()).toEqual({ c: 0 });
-      expect(checkDb2.query("SELECT COUNT(*) as c FROM channel_accounts").get()).toEqual({ c: 0 });
+      // RS #415 Bug D: removing a session must keep the channel account (and so its conversation history).
+      expect(checkDb2.query("SELECT COUNT(*) as c FROM channel_accounts").get()).toEqual({ c: 1 });
+      expect(checkDb2.query("SELECT enabled, connection_status, last_error FROM channel_accounts WHERE id=1").get()).toEqual({
+        enabled: 0,
+        connection_status: "disconnected",
+        last_error: null,
+      });
       checkDb2.close();
     } finally {
       await w.close();
@@ -1501,6 +1664,460 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       expect(idxCleanupB?.name).toBe("idx_staged_attachments_cleanup");
     } finally {
       dbB.close();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // RS #415: Zalo session state machine + history preservation
+  // ---------------------------------------------------------------------------
+  const rs415Env = (z: Rs415Zalo) => ({ RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${z.httpPort}` });
+  const rs415Dir = (name: string) => {
+    const dataDir = path.join(workTmpDir, name);
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    return { dataDir, dbPath: path.join(dataDir, "rustsale.db") };
+  };
+
+  test("11. RS #415 A1: boot with a valid cookie saves the rotated Set-Cookie, marks valid + connected", async () => {
+    const { dataDir, dbPath } = rs415Dir("case11-boot-ok");
+    seedRs415Db(dbPath, { uid: "91011", imei: "imei-rs415-11", connection: "connected", auth: "unknown" });
+    const z = startRs415Zalo("91011");
+    z.setCookie.v = "zpw_sek=rotated_tok_11; Domain=chat.zalo.me; Path=/";
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      const r = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.auth_status === "valid" && x.sess.cookies_json.includes("rotated_tok_11"));
+      expect(r.sess.cookies_json).not.toContain("old_tok");
+      expect(z.wsOpens()).toBe(1);
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("12. RS #415 A2: boot with an expired cookie -> expired + disconnected (never expired+connected), no WS, invalidated event", async () => {
+    const { dataDir, dbPath } = rs415Dir("case12-boot-expired");
+    seedRs415Db(dbPath, { uid: "91012", imei: "imei-rs415-12", connection: "connected", auth: "valid" });
+    const z = startRs415Zalo("91012");
+    z.mode.v = "auth";
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      const seen: string[] = [];
+      const t0 = Date.now();
+      let r = queryRs415(dbPath);
+      while (Date.now() - t0 < 8000 && r.sess.auth_status !== "expired") {
+        seen.push(`${r.sess.auth_status}/${r.acc.connection_status}`);
+        await sleep(40);
+        r = queryRs415(dbPath);
+      }
+      await w.waitFor((m) => m.event === "conversation-invalidated" && m.data?.reason === "account_status", 5000);
+      r = queryRs415(dbPath);
+      expect(r.sess.auth_status).toBe("expired");
+      expect(r.sess.auth_error).toBe(EXPIRED_VI);
+      expect(r.acc.connection_status).toBe("disconnected");
+      for (let i = 0; i < 6; i++) {
+        await sleep(100);
+        const x = queryRs415(dbPath);
+        expect(`${x.sess.auth_status}/${x.acc.connection_status}`).toBe("expired/disconnected");
+      }
+      expect(seen.includes("expired/connected")).toBe(false);
+      expect(z.wsOpens()).toBe(0);
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("13. RS #415 A3: boot network error keeps auth_status, goes disconnected with a VI message, retry re-logins and connects once the server is up", async () => {
+    const { dataDir, dbPath } = rs415Dir("case13-boot-net");
+    seedRs415Db(dbPath, { uid: "91013", imei: "imei-rs415-13", connection: "connected", auth: "valid" });
+    const z = startRs415Zalo("91013");
+    z.stopHttp();
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      const down = await waitRs415(dbPath, (x) => x.acc.connection_status === "disconnected" && x.acc.last_error !== null);
+      expect(down.sess.auth_status).toBe("valid");
+      expect(down.acc.last_error).toContain("lỗi mạng");
+      expect(z.wsOpens()).toBe(0);
+
+      z.startHttp();
+      const up = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected", 15000);
+      expect(up.sess.auth_status).toBe("valid");
+      expect(z.wsOpens()).toBeGreaterThanOrEqual(1);
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("14. RS #415 B: zalo.verifySession valid (WS live + WS down), expired (VI text, WS closed) and network error (never expired)", async () => {
+    // --- valid with a live WS: forced reconnect with the fresh key
+    {
+      const { dataDir, dbPath } = rs415Dir("case14a-verify-live");
+      seedRs415Db(dbPath, { uid: "91014", imei: "imei-rs415-14", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91014");
+      z.setCookie.v = "zpw_sek=rotated_tok_14; Domain=chat.zalo.me; Path=/";
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+        expect(z.wsOpens()).toBe(1);
+        w.send({ id: 140, op: "zalo.verifySession", args: { imei: "imei-rs415-14" } });
+        const r = await w.waitFor((m) => m.id === 140);
+        expect(r.ok.is_valid).toBe(true);
+        expect(r.ok.error_message).toBeNull();
+        const db = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.cookies_json.includes("rotated_tok_14"));
+        expect(db.sess.auth_status).toBe("valid");
+        expect(z.wsOpens()).toBeGreaterThanOrEqual(2);
+        expect(z.wsCloses()).toBeGreaterThanOrEqual(1);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+    // --- valid with no WS running: verifySession brings the account online
+    {
+      const { dataDir, dbPath } = rs415Dir("case14b-verify-down");
+      seedRs415Db(dbPath, { uid: "91015", imei: "imei-rs415-15", connection: "disconnected", auth: "expired" });
+      const z = startRs415Zalo("91015");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await sleep(300);
+        expect(z.wsOpens()).toBe(0);
+        w.send({ id: 141, op: "zalo.verifySession", args: { imei: "imei-rs415-15" } });
+        const r = await w.waitFor((m) => m.id === 141);
+        expect(r.ok.is_valid).toBe(true);
+        const db = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.auth_status === "valid");
+        expect(db.sess.auth_error).toBeNull();
+        expect(z.wsOpens()).toBe(1);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+    // --- expired: VI text everywhere, WS closed and no reconnect loop
+    {
+      const { dataDir, dbPath } = rs415Dir("case14c-verify-expired");
+      seedRs415Db(dbPath, { uid: "91016", imei: "imei-rs415-16", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91016");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+        z.mode.v = "auth";
+        w.send({ id: 142, op: "zalo.verifySession", args: { imei: "imei-rs415-16" } });
+        const r = await w.waitFor((m) => m.id === 142);
+        expect(r.ok.is_valid).toBe(false);
+        expect(r.ok.error_message).toBe(EXPIRED_VI);
+        const db = await waitRs415(dbPath, (x) => x.sess.auth_status === "expired" && x.acc.connection_status === "disconnected");
+        expect(db.sess.auth_error).toBe(EXPIRED_VI);
+        const opens = z.wsOpens();
+        await sleep(1200);
+        expect(z.wsOpens()).toBe(opens);
+        expect(z.wsCloses()).toBeGreaterThanOrEqual(1);
+        expect(w.rawStdout()).not.toContain("Session expired or invalid");
+        expect(JSON.stringify(queryRs415(dbPath))).not.toContain("Session expired or invalid");
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+    // --- network error: not expired, VI network message
+    {
+      const { dataDir, dbPath } = rs415Dir("case14d-verify-net");
+      seedRs415Db(dbPath, { uid: "91017", imei: "imei-rs415-17", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91017");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+        z.stopHttp();
+        w.send({ id: 143, op: "zalo.verifySession", args: { imei: "imei-rs415-17" } });
+        const r = await w.waitFor((m) => m.id === 143);
+        expect(r.ok.is_valid).toBe(false);
+        expect(r.ok.error_message).toContain("lỗi mạng");
+        expect(queryRs415(dbPath).sess.auth_status).toBe("valid");
+        // the running account recovers through the retry loop once the network is back
+        z.startHttp();
+        const up = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected", 15000);
+        expect(up.sess.auth_status).toBe("valid");
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+  });
+
+  test("15. RS #415 C: zalo.reconnect success from expired, expired -> -307, network error -> -314", async () => {
+    const { dataDir, dbPath } = rs415Dir("case15-reconnect");
+    seedRs415Db(dbPath, { uid: "91018", imei: "imei-rs415-18", connection: "disconnected", auth: "expired" });
+    const z = startRs415Zalo("91018");
+    z.setCookie.v = "zpw_sek=rotated_tok_15; Domain=chat.zalo.me; Path=/";
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      w.send({ id: 150, op: "zalo.reconnect", args: { accountKey: "imei-rs415-18" } });
+      expect(await w.waitFor((m) => m.id === 150)).toEqual({ id: 150, ok: null });
+      const ok = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.auth_status === "valid");
+      expect(ok.sess.cookies_json).toContain("rotated_tok_15");
+      expect(ok.sess.auth_error).toBeNull();
+      expect(w.allLines().some((m) => m.event === "conversation-invalidated" && m.data?.reason === "account_status")).toBe(true);
+
+      // expired -> -307 (provider_auth) + expired/disconnected
+      z.mode.v = "auth";
+      w.send({ id: 151, op: "zalo.reconnect", args: { accountKey: "imei-rs415-18" } });
+      const e1 = await w.waitFor((m) => m.id === 151);
+      expect(e1.err.code).toBe(-307);
+      expect(e1.err.message).toBe(EXPIRED_VI);
+      const exp = await waitRs415(dbPath, (x) => x.sess.auth_status === "expired" && x.acc.connection_status === "disconnected");
+      expect(exp.sess.auth_error).toBe(EXPIRED_VI);
+
+      // network error -> -314, auth_status untouched
+      z.mode.v = "ok";
+      z.stopHttp();
+      w.send({ id: 152, op: "zalo.reconnect", args: { accountKey: "imei-rs415-18" } });
+      const e2 = await w.waitFor((m) => m.id === 152);
+      expect(e2.err.code).toBe(-314);
+      expect(e2.err.message).toContain("lỗi mạng");
+      const net = queryRs415(dbPath);
+      expect(net.acc.connection_status).toBe("disconnected");
+      expect(net.sess.auth_status).toBe("expired");
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("16. RS #415 D: zalo.deleteSession keeps the channel account + 100% of conversation history; re-scan reuses the same account id", async () => {
+    const { dataDir, dbPath } = rs415Dir("case16-history");
+    seedRs415Db(dbPath, { uid: "91019", imei: "imei-rs415-19", connection: "disconnected", auth: "valid" });
+    const seed = new Database(dbPath);
+    seed.exec("PRAGMA foreign_keys=ON;");
+    seed.exec(`
+      INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES (1, 'thr-1', 'direct', 'Khach A', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');
+      INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES (1, 'grp-1', 'group', 'Nhom B', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');
+    `);
+    for (let i = 0; i < 7; i++) {
+      seed.query("INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, ingested_at) VALUES (?1, 'inbound', ?2, 'text', ?3, '2026-12-17T00:00:00Z')").run(i % 2 === 0 ? 1 : 2, `pm-${i}`, `tin nhan ${i}`);
+    }
+    seed.close();
+
+    const z = startRs415Zalo("91019");
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      w.send({ id: 160, op: "zalo.deleteSession", args: { imei: "imei-rs415-19" } });
+      expect(await w.waitFor((m) => m.id === 160)).toEqual({ id: 160, ok: null });
+
+      // Verify with FK enforcement ON: nothing cascaded away.
+      const chk = new Database(dbPath);
+      chk.exec("PRAGMA foreign_keys=ON;");
+      expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 0 });
+      expect(chk.query("SELECT COUNT(*) AS c FROM channel_accounts").get()).toEqual({ c: 1 });
+      expect(chk.query("SELECT id, enabled, connection_status, last_error FROM channel_accounts").get()).toEqual({
+        id: 1,
+        enabled: 0,
+        connection_status: "disconnected",
+        last_error: null,
+      });
+      expect(chk.query("SELECT COUNT(*) AS c FROM channel_conversations").get()).toEqual({ c: 2 });
+      expect(chk.query("SELECT COUNT(*) AS c FROM messages").get()).toEqual({ c: 7 });
+      expect(
+        chk.query("SELECT COUNT(*) AS c FROM messages m JOIN channel_conversations c ON c.id=m.conversation_id JOIN channel_accounts a ON a.id=c.channel_account_id").get(),
+      ).toEqual({ c: 7 });
+      expect(chk.query("PRAGMA foreign_key_check").all()).toEqual([]);
+      chk.close();
+      expect(w.allLines().some((m) => m.event === "conversation-invalidated" && m.data?.reason === "account_status")).toBe(true);
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("17. RS #415 D2: re-scan QR for a removed account re-enables the same channel_accounts row (same id), 0 messages lost", async () => {
+    const { dataDir, dbPath } = rs415Dir("case17-rescan");
+    seedRs415Db(dbPath, { uid: "91020", imei: "imei-rs415-20", connection: "disconnected", auth: "valid" });
+    const seed = new Database(dbPath);
+    seed.exec("PRAGMA foreign_keys=ON;");
+    seed.exec(`INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, created_at, updated_at) VALUES (1, 'thr-9', 'direct', 'Khach Z', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');`);
+    for (let i = 0; i < 5; i++) {
+      seed.query("INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, ingested_at) VALUES (1, 'inbound', ?1, 'text', 'hi', '2026-12-17T00:00:00Z')").run(`pm9-${i}`);
+    }
+    seed.close();
+    const z = startRs415Zalo("91020");
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      w.send({ id: 170, op: "zalo.deleteSession", args: { imei: "imei-rs415-20" } });
+      expect(await w.waitFor((m) => m.id === 170)).toEqual({ id: 170, ok: null });
+      expect(queryRs415(dbPath).acc.enabled).toBe(0);
+      expect(queryRs415(dbPath).sess).toBeNull();
+
+      w.send({ id: 171, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-success", 15000);
+      expect(await w.waitFor((m) => m.id === 171)).toEqual({ id: 171, ok: null });
+
+      const chk = new Database(dbPath);
+      chk.exec("PRAGMA foreign_keys=ON;");
+      expect(chk.query("SELECT COUNT(*) AS c FROM channel_accounts").get()).toEqual({ c: 1 });
+      const acc = chk.query("SELECT id, enabled, connection_status FROM channel_accounts").get() as any;
+      expect(acc).toEqual({ id: 1, enabled: 1, connection_status: "connected" });
+      const sess = chk.query("SELECT zalo_uid, channel_account_id, auth_status FROM zalo_sessions").get() as any;
+      expect(sess).toEqual({ zalo_uid: "91020", channel_account_id: 1, auth_status: "valid" });
+      expect(chk.query("SELECT COUNT(*) AS c FROM channel_conversations").get()).toEqual({ c: 1 });
+      expect(chk.query("SELECT COUNT(*) AS c FROM messages").get()).toEqual({ c: 5 });
+      chk.close();
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+
+  test("18. RS #415 D3: deleteSession of another account never cuts the running account's WS", async () => {
+    const { dataDir, dbPath } = rs415Dir("case18-multi");
+    seedRs415Db(dbPath, { uid: "91031", imei: "imei-rs415-31", connection: "connected", auth: "valid" });
+    const seed = new Database(dbPath);
+    seed.exec(`
+      INSERT INTO channel_accounts (channel, provider_account_key, display_name, enabled, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', '91032', 'Other', 1, 'disconnected', '{}', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', '91032');
+      INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-rs415-32', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"other_tok","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Other', 'valid', '91032', 2);
+    `);
+    seed.close();
+    const z = startRs415Zalo("91031");
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+    try {
+      await waitUntil(() => z.wsOpens() >= 1);
+        await waitRs415(dbPath, (x) => x.acc.connection_status === "connected");
+      expect(z.wsOpens()).toBe(1);
+      w.send({ id: 180, op: "zalo.deleteSession", args: { imei: "imei-rs415-32" } });
+      expect(await w.waitFor((m) => m.id === 180)).toEqual({ id: 180, ok: null });
+      await sleep(700);
+      expect(z.wsCloses()).toBe(0);
+      expect(z.wsOpens()).toBe(1);
+      const chk = new Database(dbPath, { readonly: true });
+      expect(chk.query("SELECT connection_status, enabled FROM channel_accounts WHERE id=1").get()).toEqual({ connection_status: "connected", enabled: 1 });
+      expect(chk.query("SELECT connection_status, enabled FROM channel_accounts WHERE id=2").get()).toEqual({ connection_status: "disconnected", enabled: 0 });
+      expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 1 });
+      chk.close();
+
+      // deleting the running account does cut its WS
+      w.send({ id: 181, op: "zalo.deleteSession", args: { imei: "imei-rs415-31" } });
+      expect(await w.waitFor((m) => m.id === 181)).toEqual({ id: 181, ok: null });
+      const t0 = Date.now();
+      while (z.wsCloses() < 1 && Date.now() - t0 < 4000) await sleep(50);
+      expect(z.wsCloses()).toBeGreaterThanOrEqual(1);
+      const opens = z.wsOpens();
+      await sleep(800);
+      expect(z.wsOpens()).toBe(opens);
+    } finally {
+      await w.close();
+      z.stopAll();
+    }
+  });
+  test("19. RS #415 A4: restart after a boot network error auto-reconnects (disconnected+valid); expired/unknown+disconnected, enabled=0 and a removed session never auto-boot", async () => {
+    // Boot #1: server down -> disconnected + valid (+ VI error). Worker stops. Boot #2 (fresh worker, server up) re-logins, saves the rotated cookie, connects.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-restart-after-net");
+      seedRs415Db(dbPath, { uid: "91019", imei: "imei-rs415-19", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91019");
+      z.setCookie.v = "zpw_sek=rotated_tok_19; Domain=chat.zalo.me; Path=/";
+      z.stopHttp();
+      const w1 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const down = await waitRs415(dbPath, (x) => x.acc.connection_status === "disconnected" && x.acc.last_error !== null);
+        expect(down.sess.auth_status).toBe("valid");
+        expect(z.wsOpens()).toBe(0);
+      } finally {
+        await w1.close();
+      }
+      const frozen = queryRs415(dbPath);
+      expect(frozen.acc.connection_status).toBe("disconnected");
+      expect(frozen.sess.auth_status).toBe("valid");
+      expect(frozen.sess.cookies_json).not.toContain("rotated_tok_19");
+
+      z.startHttp();
+      const w2 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const up = await waitRs415(dbPath, (x) => x.acc.connection_status === "connected" && x.sess.cookies_json.includes("rotated_tok_19"), 15000);
+        expect(up.sess.auth_status).toBe("valid");
+        expect(up.acc.last_error).toBeNull();
+        expect(up.acc.enabled).toBe(1);
+        expect(z.logins()).toBeGreaterThanOrEqual(1);
+        expect(z.wsOpens()).toBeGreaterThanOrEqual(1);
+      } finally {
+        await w2.close();
+        z.stopAll();
+      }
+    }
+
+    // Boundary rows that must NOT auto-boot: getLoginInfo is never called, DB untouched, no WS.
+    const noBoot: { name: string; conn: string; auth: string; enabled: number }[] = [
+      { name: "expired-disc", conn: "disconnected", auth: "expired", enabled: 1 },
+      { name: "unknown-disc", conn: "disconnected", auth: "unknown", enabled: 1 },
+      { name: "valid-disabled", conn: "disconnected", auth: "valid", enabled: 0 },
+      { name: "connected-disabled", conn: "connected", auth: "valid", enabled: 0 },
+    ];
+    for (const c of noBoot) {
+      const { dataDir, dbPath } = rs415Dir(`case19-noboot-${c.name}`);
+      seedRs415Db(dbPath, { uid: "91020", imei: "imei-rs415-20", connection: c.conn, auth: c.auth, enabled: c.enabled });
+      const z = startRs415Zalo("91020");
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        w.send({ id: 190, op: "zalo.info", args: {} });
+        await w.waitFor((m) => m.id === 190);
+        await sleep(900);
+        expect(z.logins()).toBe(0);
+        expect(z.wsOpens()).toBe(0);
+        const r = queryRs415(dbPath);
+        expect(`${r.sess.auth_status}/${r.acc.connection_status}/${r.acc.enabled}`).toBe(`${c.auth}/${c.conn}/${c.enabled}`);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
+    }
+
+    // A removed session (deleteSession => enabled=0 + zalo_sessions row gone) is not auto-booted after restart.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-noboot-removed");
+      seedRs415Db(dbPath, { uid: "91021", imei: "imei-rs415-21", connection: "connected", auth: "valid" });
+      const z = startRs415Zalo("91021");
+      const w1 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        await waitUntil(() => z.wsOpens() >= 1);
+        w1.send({ id: 191, op: "zalo.deleteSession", args: { imei: "imei-rs415-21" } });
+        expect(await w1.waitFor((m) => m.id === 191)).toEqual({ id: 191, ok: null });
+      } finally {
+        await w1.close();
+      }
+      const logins0 = z.logins();
+      const opens0 = z.wsOpens();
+      const w2 = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        w2.send({ id: 192, op: "zalo.info", args: {} });
+        await w2.waitFor((m) => m.id === 192);
+        await sleep(900);
+        expect(z.logins()).toBe(logins0);
+        expect(z.wsOpens()).toBe(opens0);
+        const chk = new Database(dbPath, { readonly: true });
+        expect(chk.query("SELECT enabled, connection_status FROM channel_accounts WHERE id=1").get()).toEqual({ enabled: 0, connection_status: "disconnected" });
+        expect(chk.query("SELECT COUNT(*) AS c FROM zalo_sessions").get()).toEqual({ c: 0 });
+        chk.close();
+      } finally {
+        await w2.close();
+        z.stopAll();
+      }
+    }
+
+    // Stale DB from 0.1.0-15 (connected + expired cookie): boot still runs and self-heals to expired + disconnected.
+    {
+      const { dataDir, dbPath } = rs415Dir("case19-stale-connected-expired");
+      seedRs415Db(dbPath, { uid: "91022", imei: "imei-rs415-22", connection: "connected", auth: "expired" });
+      const z = startRs415Zalo("91022");
+      z.mode.v = "auth";
+      const w = spawnWorker(["--stdio", "--data-dir", dataDir], rs415Env(z));
+      try {
+        const r = await waitRs415(dbPath, (x) => x.acc.connection_status === "disconnected" && x.sess.auth_status === "expired");
+        expect(r.sess.auth_error).toBe(EXPIRED_VI);
+        expect(z.logins()).toBeGreaterThanOrEqual(1);
+        expect(z.wsOpens()).toBe(0);
+      } finally {
+        await w.close();
+        z.stopAll();
+      }
     }
   });
 });

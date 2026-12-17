@@ -96,6 +96,7 @@ import func zdom::dispatch_op 38
 import func zcaws::request_old_messages_since 39
 import func zcaws::request_old_reactions_since 40
 import func zdb::get_sync_checkpoint 41
+import func zdb::update_session_cookies 76
 
 export func zalo_worker::main 74
 
@@ -113,7 +114,7 @@ ffi 10 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64 worker_safe=true
 ffi 11 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 12 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 
-data seg 0 hex "7275737473616c652d7a616c6f2d776f726b657220302e312e300a7275737473616c652d7a616c6f2d776f726b657220302e312e302028707572652052756c205a616c6f20776f726b6572290a55736167653a0a20207275737473616c652d7a616c6f2d776f726b6572205b2d2d737464696f5d205b2d2d646174612d646972203c6162735f706174683e5d205b2d2d7365637265742d73746f726520656e767c66696c657c6b657972696e675d205b2d2d736563726574732d646972203c706174683e5d205b2d2d7a616c6f2d626173652d75726c203c75726c3e5d0a20207275737473616c652d7a616c6f2d776f726b6572202d2d76657273696f6e0a2d2d76657273696f6e2d562d2d68656c702d682d2d737464696f2d2d646174612d6469722d2d646174612d6469723d2d2d7365637265742d73746f72652d2d7365637265742d73746f72653d2d2d736563726574732d6469722d2d736563726574732d6469723d2d2d7a616c6f2d626173652d75726c2d2d7a616c6f2d626173652d75726c3d5255535453414c455f444154415f444952005255535453414c455f5345435245545f53544f5245005255535453414c455f534543524554535f444952005255535453414c455f5a414c4f5f424153455f55524c00656e7666696c656b657972696e67687474703a2f2f3132372e302e302e313a68747470733a2f2f3132372e302e302e313a687474703a2f2f6c6f63616c686f73743a68747470733a2f2f6c6f63616c686f73743a687474703a2f2f5b3a3a315d3a68747470733a2f2f5b3a3a315d3a2f7275737473616c652e64622f71722d73706f6f6c2f7a616c6f2d71722d2e706e6769646f7061726773696d65696163636f756e744b65796163636f756e745f6b6579636f6465617661746172646973706c61795f6e616d65646973706c61794e616d6570696e677a616c6f2e696e666f656e67696e652e696e666f7a616c6f2e737461727451724c6f67696e7a616c6f2e76657269667953657373696f6e7a616c6f2e7265636f6e6e6563747a616c6f2e64656c65746553657373696f6e636f6e766572736174696f6e416374696f6e732e73656e644d657373616765636f6e766572736174696f6e416374696f6e732e73656e644261746368636f6e766572736174696f6e4e6574776f726b2e7374617274446972656374636f6e766572736174696f6e4e6574776f726b2e666f72776172644d65737361676563616d706169676e732e73746172745a616c6f4f75747265616368636f6e766572736174696f6e4e6574776f726b2e736561726368537469636b657273636f6e766572736174696f6e4e6574776f726b2e737469636b657244657461696c636f6e766572736174696f6e4e6574776f726b2e726563616c6c4d657373616765636f6e766572736174696f6e4e6574776f726b2e7365745265616374696f6e636f6e766572736174696f6e4e6574776f726b2e646565705363616e47726f75704d656d62657273636f6e766572736174696f6e4e6574776f726b2e73796e635a616c6f47726f7570486973746f7279636f6e766572736174696f6e4e6574776f726b2e73656e645a616c6f467269656e64526571756573747b226964223a6e756c6c2c226f6b223a22706f6e67227d0a2c226f6b223a6e756c6c7d0a2c226f6b223a2c226f6b223a7b226e616d65223a227275737473616c652d7a616c6f2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275657d7d0a7d0a2c22657272223a7b22636f6465223a2c226d657373616765223a22227d7d0a696e76616c6964204e444a534f4e2072657175657374756e737570706f72746564206f706461746162617365206e6f7420696e697469616c697a65646d697373696e6720696d6569206f72206163636f756e744b65795a616c6f2073657373696f6e206e6f7420666f756e6461205a616c6f205152206c6f67696e20697320616c726561647920696e2070726f67726573735a616c6f20636f756c64206e6f7420636f6d706c65746520746865206c6f67696e2073657373696f6e5a616c6f20515220636f6465206578706972656453657373696f6e2065787069726564206f7220696e76616c69644661696c656420746f207265636f6e6e656374205a616c6f2073657373696f6e6475706c696361746520636f6e6e656374696f6e646f6d61696e206f7065726174696f6e206661696c65642c226f6b223a7b22696d6569223a2c2269735f76616c6964223a747275652c22646973706c61795f6e616d65223a2c2269735f76616c6964223a66616c73652c22646973706c61795f6e616d65223a2c22617661746172223a2c226572726f725f6d657373616765223a6e756c6c7d7d0a2c226572726f725f6d657373616765223a2253657373696f6e2065787069726564206f7220696e76616c6964227d7d0a7b226576656e74223a227a616c6f2d71722d636f6465222c2264617461223a7b2271725f726177223a2c2271725f70617468223a2c22636f6465223a7d7d0a7b226576656e74223a227a616c6f2d71722d7363616e6e6564222c2264617461223a7b22617661746172223a2c22646973706c61795f6e616d65223a7b226576656e74223a227a616c6f2d71722d73756363657373222c2264617461223a7b22696d6569223a7b226576656e74223a227a616c6f2d71722d65787069726564222c2264617461223a7b7d7d0a7b226576656e74223a227a616c6f2d71722d6465636c696e6564222c2264617461223a7b7d7d0a7b226576656e74223a227a616c6f2d71722d6572726f72222c2264617461223a7b226d657373616765223a227b226576656e74223a22636f6e766572736174696f6e2d696e76616c696461746564222c2264617461223a7b22636f6e766572736174696f6e4964223a302c226c6561644964223a6e756c6c2c226368616e6e656c223a227a616c6f222c22726561736f6e223a226163636f756e745f737461747573222c226d6573736167654964223a6e756c6c7d7d0a7a616c6f2e73796e63446972656374417661746172737b226163636f756e744964223a2c226c696d6974223a31307d"
+data seg 0 hex "7275737473616c652d7a616c6f2d776f726b657220302e312e300a7275737473616c652d7a616c6f2d776f726b657220302e312e302028707572652052756c205a616c6f20776f726b6572290a55736167653a0a20207275737473616c652d7a616c6f2d776f726b6572205b2d2d737464696f5d205b2d2d646174612d646972203c6162735f706174683e5d205b2d2d7365637265742d73746f726520656e767c66696c657c6b657972696e675d205b2d2d736563726574732d646972203c706174683e5d205b2d2d7a616c6f2d626173652d75726c203c75726c3e5d0a20207275737473616c652d7a616c6f2d776f726b6572202d2d76657273696f6e0a2d2d76657273696f6e2d562d2d68656c702d682d2d737464696f2d2d646174612d6469722d2d646174612d6469723d2d2d7365637265742d73746f72652d2d7365637265742d73746f72653d2d2d736563726574732d6469722d2d736563726574732d6469723d2d2d7a616c6f2d626173652d75726c2d2d7a616c6f2d626173652d75726c3d5255535453414c455f444154415f444952005255535453414c455f5345435245545f53544f5245005255535453414c455f534543524554535f444952005255535453414c455f5a414c4f5f424153455f55524c00656e7666696c656b657972696e67687474703a2f2f3132372e302e302e313a68747470733a2f2f3132372e302e302e313a687474703a2f2f6c6f63616c686f73743a68747470733a2f2f6c6f63616c686f73743a687474703a2f2f5b3a3a315d3a68747470733a2f2f5b3a3a315d3a2f7275737473616c652e64622f71722d73706f6f6c2f7a616c6f2d71722d2e706e6769646f7061726773696d65696163636f756e744b65796163636f756e745f6b6579636f6465617661746172646973706c61795f6e616d65646973706c61794e616d6570696e677a616c6f2e696e666f656e67696e652e696e666f7a616c6f2e737461727451724c6f67696e7a616c6f2e76657269667953657373696f6e7a616c6f2e7265636f6e6e6563747a616c6f2e64656c65746553657373696f6e636f6e766572736174696f6e416374696f6e732e73656e644d657373616765636f6e766572736174696f6e416374696f6e732e73656e644261746368636f6e766572736174696f6e4e6574776f726b2e7374617274446972656374636f6e766572736174696f6e4e6574776f726b2e666f72776172644d65737361676563616d706169676e732e73746172745a616c6f4f75747265616368636f6e766572736174696f6e4e6574776f726b2e736561726368537469636b657273636f6e766572736174696f6e4e6574776f726b2e737469636b657244657461696c636f6e766572736174696f6e4e6574776f726b2e726563616c6c4d657373616765636f6e766572736174696f6e4e6574776f726b2e7365745265616374696f6e636f6e766572736174696f6e4e6574776f726b2e646565705363616e47726f75704d656d62657273636f6e766572736174696f6e4e6574776f726b2e73796e635a616c6f47726f7570486973746f7279636f6e766572736174696f6e4e6574776f726b2e73656e645a616c6f467269656e64526571756573747b226964223a6e756c6c2c226f6b223a22706f6e67227d0a2c226f6b223a6e756c6c7d0a2c226f6b223a2c226f6b223a7b226e616d65223a227275737473616c652d7a616c6f2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275657d7d0a7d0a2c22657272223a7b22636f6465223a2c226d657373616765223a22227d7d0a696e76616c6964204e444a534f4e2072657175657374756e737570706f72746564206f706461746162617365206e6f7420696e697469616c697a65646d697373696e6720696d6569206f72206163636f756e744b65795a616c6f2073657373696f6e206e6f7420666f756e6461205a616c6f205152206c6f67696e20697320616c726561647920696e2070726f67726573735a616c6f20636f756c64206e6f7420636f6d706c65746520746865206c6f67696e2073657373696f6e5a616c6f20515220636f6465206578706972656453657373696f6e2065787069726564206f7220696e76616c69644661696c656420746f207265636f6e6e656374205a616c6f2073657373696f6e6475706c696361746520636f6e6e656374696f6e646f6d61696e206f7065726174696f6e206661696c65642c226f6b223a7b22696d6569223a2c2269735f76616c6964223a747275652c22646973706c61795f6e616d65223a2c2269735f76616c6964223a66616c73652c22646973706c61795f6e616d65223a2c22617661746172223a2c226572726f725f6d657373616765223a6e756c6c7d7d0a2c226572726f725f6d657373616765223a2253657373696f6e2065787069726564206f7220696e76616c6964227d7d0a7b226576656e74223a227a616c6f2d71722d636f6465222c2264617461223a7b2271725f726177223a2c2271725f70617468223a2c22636f6465223a7d7d0a7b226576656e74223a227a616c6f2d71722d7363616e6e6564222c2264617461223a7b22617661746172223a2c22646973706c61795f6e616d65223a7b226576656e74223a227a616c6f2d71722d73756363657373222c2264617461223a7b22696d6569223a7b226576656e74223a227a616c6f2d71722d65787069726564222c2264617461223a7b7d7d0a7b226576656e74223a227a616c6f2d71722d6465636c696e6564222c2264617461223a7b7d7d0a7b226576656e74223a227a616c6f2d71722d6572726f72222c2264617461223a7b226d657373616765223a227b226576656e74223a22636f6e766572736174696f6e2d696e76616c696461746564222c2264617461223a7b22636f6e766572736174696f6e4964223a302c226c6561644964223a6e756c6c2c226368616e6e656c223a227a616c6f222c22726561736f6e223a226163636f756e745f737461747573222c226d6573736167654964223a6e756c6c7d7d0a7a616c6f2e73796e63446972656374417661746172737b226163636f756e744964223a2c226c696d6974223a31307d506869c3aa6e205a616c6f20c491c3a32068e1babf742068e1baa16e2e2042e1baa56d204be1babf74206ee1bb9169206ce1baa16920c491e1bb83207175c3a974206dc3a32051522e4b68c3b46e67206be1babf74206ee1bb916920c491c6b0e1bba363205a616c6f20646f206ce1bb9769206de1baa16e672e2048e1bb87207468e1bb916e672073e1babd2074e1bbb1207468e1bbad206ce1baa1692e4b68c3b46e67207468e1bb83206be1babf74206ee1bb9169206ce1baa169205a616c6f20646f206ce1bb9769206de1baa16e672e20567569206cc3b26e67207468e1bbad206ce1baa169207361752e506869c3aa6e205a616c6f2062e1bb8b206e67e1baaf7420646f20c491c4836e67206e68e1baad70207472c3b96e6720e1bb9f20746869e1babf742062e1bb8b206b68c3a1632e2c226572726f725f6d657373616765223a22506869c3aa6e205a616c6f20c491c3a32068e1babf742068e1baa16e2e2042e1baa56d204be1babf74206ee1bb9169206ce1baa16920c491e1bb83207175c3a974206dc3a32051522e227d7d0a2c226572726f725f6d657373616765223a224b68c3b46e67206b69e1bb836d2074726120c491c6b0e1bba36320706869c3aa6e205a616c6f20646f206ce1bb9769206de1baa16e672e20567569206cc3b26e67207468e1bbad206ce1baa1692e227d7d0a"
 
 proof auto rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof auto rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
@@ -207,6 +208,7 @@ proof auto rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i6
 proof auto rule=func_sig target=zcaws::request_old_messages_since lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zcaws::request_old_reactions_since lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::get_sync_checkpoint lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=zdb::update_session_cookies lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=42 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=44 lo=0 hi=0 witness=i64
@@ -241,6 +243,17 @@ proof auto rule=func_sig target=72 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=73 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zalo_worker::main lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=75 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=77 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=78 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=79 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=80 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=81 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=82 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=83 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=84 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=85 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=86 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=87 lo=0 hi=0 witness=i64
 
 func_region_effect func=base64::init slots=0,1 pre=owned post=owned
 func_region_effect func=base64::decode slots=0,1 pre=owned post=owned
@@ -284,6 +297,7 @@ func_region_effect func=zdom::dispatch_op slots=2..=14,19..=31,36..=45 pre=owned
 func_region_effect func=zcaws::request_old_messages_since slots=6..=8,16..=18,34,35 pre=owned post=owned
 func_region_effect func=zcaws::request_old_reactions_since slots=6..=8,16..=18,34,35 pre=owned post=owned
 func_region_effect func=zdb::get_sync_checkpoint slots=19..=22,39,41,42 pre=owned post=owned
+func_region_effect func=zdb::update_session_cookies slots=19..=22,27,28,39,40,42 pre=owned post=owned
 func_region_effect func=42 slots=none pre=owned post=owned
 func_region_effect func=43 slots=none pre=owned post=owned
 func_region_effect func=44 slots=48 pre=owned post=owned
@@ -306,11 +320,11 @@ func_region_effect func=60 slots=46,48 pre=owned post=owned
 func_region_effect func=61 slots=0,1,32,46,47,48 pre=owned post=owned
 func_region_effect func=62 slots=46,48 pre=owned post=owned
 func_region_effect func=63 slots=0..=35,39..=42,46..=48 pre=owned post=owned
-func_region_effect func=64 slots=2..=14,19..=33,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=64 slots=0..=48 pre=owned post=owned
 func_region_effect func=65 slots=0..=35,39..=42,46..=48 pre=owned post=owned
-func_region_effect func=66 slots=6..=8,16..=22,25..=28,34,35,39,40,46..=48 pre=owned post=owned
+func_region_effect func=66 slots=0..=48 pre=owned post=owned
 func_region_effect func=67 slots=0..=48 pre=owned post=owned
-func_region_effect func=68 slots=0..=35,39..=42,46..=48 pre=owned post=owned
+func_region_effect func=68 slots=0..=48 pre=owned post=owned
 func_region_effect func=69 slots=48 pre=owned post=owned
 func_region_effect func=70 slots=6..=8,16..=18,34,35,46,48 pre=owned post=owned
 func_region_effect func=71 slots=6..=8,16..=22,34,35,39,41,42,46,48 pre=owned post=owned
@@ -318,6 +332,17 @@ func_region_effect func=72 slots=39,46 pre=owned post=owned
 func_region_effect func=73 slots=6..=8,16..=18,34,35,39,42,46,48 pre=owned post=owned
 func_region_effect func=zalo_worker::main slots=0..=48 pre=owned post=owned
 func_region_effect func=75 slots=0..=48 pre=owned post=owned
+func_region_effect func=77 slots=none pre=owned post=owned
+func_region_effect func=78 slots=40 pre=owned post=owned
+func_region_effect func=79 slots=27,28,40 pre=owned post=owned
+func_region_effect func=80 slots=19..=22,27,28,39,40,42 pre=owned post=owned
+func_region_effect func=81 slots=19..=22,39,40,47 pre=owned post=owned
+func_region_effect func=82 slots=19..=22,39,40 pre=owned post=owned
+func_region_effect func=83 slots=48 pre=owned post=owned
+func_region_effect func=84 slots=27,28,40,46,48 pre=owned post=owned
+func_region_effect func=85 slots=19..=22,27,28,39,40,42,46,48 pre=owned post=owned
+func_region_effect func=86 slots=6..=8,16..=18,27,28,34,35,48 pre=owned post=owned
+func_region_effect func=87 slots=48 pre=owned post=owned
 
 Func 42
 local %v = 0
@@ -1303,6 +1328,7 @@ Block
       $q59_aidok = CmpGt $q59_aid 0
       If $q59_aidok
         RegionStore i64x1 48 8 $q59_aid
+        _ = Call 84()
         $q59_wsc = Call zcaws::connect()
         $q59_wsok = CmpGt $q59_wsc -1
         If $q59_wsok
@@ -1420,8 +1446,63 @@ $v60_valid = CmpGt $v60_lr -1
 $v60_iml = RegionLoad i64x1 42 5
 $v60_dnl = RegionLoad i64x1 42 7
 $v60_avl = RegionLoad i64x1 42 8
+local %act = 4
+local %same = 5
+local %tof = 6
+local %tlen = 7
+local %isau = 8
+%act = 0
+$v60_wfd = Call zcaws::get_fd()
+$v60_live = CmpGt $v60_wfd -1
+If $v60_live
+  %act = 1
+End
+$v60_wnt = RegionLoad i64x1 48 9
+$v60_w1 = CmpEq $v60_wnt 1
+If $v60_w1
+  %act = 1
+End
+$v60_sid = RegionLoad i64x1 48 8
+%same = 0
+$v60_sm = CmpEq $v60_aid $v60_sid
+If $v60_sm
+  %same = 1
+End
+%tof = 2575
+%tlen = 95
 If $v60_valid
+  _ = Call zdb::update_session_cookies($v60_ksp)
   _ = Call zdb::update_auth_status($v60_ksp, 1, 0, 0)
+  $v60_foreign = CmpEq %act 1
+  $v60_nsame = CmpEq %same 0
+  $v60_kick = MaskAnd $v60_foreign $v60_nsame
+  If $v60_kick
+    _ = Call 86()
+  Else
+# _consumed_else
+    $v60_wfd2 = Call zcaws::get_fd()
+    $v60_live2 = CmpGt $v60_wfd2 -1
+    If $v60_live2
+      _ = Call zcaws::disconnect(1000)
+    End
+    RegionStore i64x1 48 32 0
+    RegionStore i64x1 48 34 0
+    RegionStore i64x1 48 8 $v60_aid
+    _ = Call 84()
+    $v60_wsc = Call zcaws::connect()
+    $v60_wsok = CmpGt $v60_wsc -1
+    If $v60_wsok
+      RegionStore i64x1 48 9 1
+      RegionStore i64x1 48 12 100
+      RegionStore i64x1 48 52 0
+      _ = Call 69()
+      _ = Call zdb::set_conn_status($v60_aid, 1, 0)
+    Else
+# _consumed_else
+      _ = Call 83()
+      _ = Call 82($v60_aid, 2340, 85)
+    End
+  End
   %p = Call 47(1179, 6, 0)
   $v60_idl = RegionLoad i64x1 48 5
   $v60_hid = CmpGt $v60_idl 0
@@ -1441,22 +1522,37 @@ If $v60_valid
   _ = Call 45(0, %p)
 Else
 # _consumed_else
-  %ei = 0
-  Block
-    Loop
-      $v60_elt = CmpLt %ei 26
-      $v60_enot = MaskNot $v60_elt
-      BrIf $v60_enot 1
-      $v60_es = Add 1533 %ei
-      $v60_eb = ConstDataLoad u8x1 0 $v60_es
-      $v60_ed = Add 2048 %ei
-      RegionStore u8x1 40 $v60_ed $v60_eb
-      %ei = Add %ei 1
-      Br 0
+  %isau = Call 77($v60_lr)
+  $v60_isa = CmpEq %isau 1
+  $v60_foreign2 = CmpEq %act 1
+  $v60_same2 = CmpEq %same 1
+  If $v60_isa
+    _ = Call 81($v60_aid, $v60_ksp)
+    $v60_cut = MaskAnd $v60_foreign2 $v60_same2
+    If $v60_cut
+      $v60_wfd3 = Call zcaws::get_fd()
+      $v60_live3 = CmpGt $v60_wfd3 -1
+      If $v60_live3
+        _ = Call zcaws::disconnect(1000)
+      End
+      RegionStore i64x1 48 9 0
+      RegionStore i64x1 48 8 0
+      RegionStore i64x1 48 32 0
+      RegionStore i64x1 48 34 0
+    Else
+# _consumed_else
+      _ = Call 86()
     End
+  Else
+# _consumed_else
+    %tof = 2670
+    %tlen = 100
+    $v60_cutn = MaskAnd $v60_foreign2 $v60_same2
+    If $v60_cutn
+      _ = Call 82($v60_aid, 2340, 85)
+    End
+    _ = Call 86()
   End
-  $v60_esp = Call 43(2048, 26)
-  _ = Call zdb::update_auth_status($v60_ksp, 0, 0, $v60_esp)
   %p2 = Call 47(1179, 6, 0)
   $v60_idl2 = RegionLoad i64x1 48 5
   $v60_hid2 = CmpGt $v60_idl2 0
@@ -1472,7 +1568,7 @@ Else
   %p2 = Call 51(57856, $v60_dnl, %p2, 1)
   %p2 = Call 47(1713, 10, %p2)
   %p2 = Call 51(58368, $v60_avl, %p2, 1)
-  %p2 = Call 47(1747, 48, %p2)
+  %p2 = Call 47(%tof, %tlen, %p2)
   _ = Call 45(0, %p2)
 End
 End 0
@@ -1520,13 +1616,26 @@ End
 $r61_lr = Call zcaa::login_cookie(1048576)
 $r61_lbad = CmpLt $r61_lr 0
 If $r61_lbad
-  _ = Call 57(-310, 1559, 32)
+  $r61_isa = Call 77($r61_lr)
+  $r61_isau = CmpEq $r61_isa 1
+  If $r61_isau
+    $r61_isp = Call 79()
+    _ = Call 81(%aid, $r61_isp)
+    RegionStore i64x1 48 9 0
+    RegionStore i64x1 48 8 0
+    _ = Call 57(-307, 2267, 73)
+    Return 0
+  End
+  _ = Call 82(%aid, 2425, 79)
+  _ = Call 57(-314, 2425, 79)
   Return 0
 End
+_ = Call 80()
 $r61_wsc = Call zcaws::connect()
 $r61_wbad = CmpLt $r61_wsc 0
 If $r61_wbad
-  _ = Call 57(-310, 1559, 32)
+  _ = Call 82(%aid, 2425, 79)
+  _ = Call 57(-314, 2425, 79)
   Return 0
 End
 RegionStore i64x1 48 8 %aid
@@ -1534,7 +1643,9 @@ RegionStore i64x1 48 9 1
 RegionStore i64x1 48 12 100
 RegionStore i64x1 48 52 0
 _ = Call 69()
+_ = Call 84()
 _ = Call zdb::set_conn_status(%aid, 1, 0)
+_ = Call 46(2081, 139)
 _ = Call 56(1203, 12)
 End 0
 
@@ -1546,21 +1657,7 @@ If $d62_k0
   _ = Call 57(-102, 1386, 26)
   Return 0
 End
-$d62_fd = Call zcaws::get_fd()
-$d62_isop = CmpGt $d62_fd -1
-If $d62_isop
-  _ = Call zcaws::disconnect(1000)
-End
-RegionStore i64x1 48 9 0
-RegionStore i64x1 48 8 0
-RegionStore i64x1 48 32 0
-RegionStore i64x1 48 34 0
-RegionStore i64x1 48 52 0
-RegionStore i64x1 48 53 0
-RegionStore i64x1 48 54 0
-_ = Call zcac::zero_keys()
-_ = Call zcactx::reset()
-_ = Call 59()
+local %rid = 2
 %i = 0
 Block
   Loop
@@ -1575,7 +1672,30 @@ Block
   End
 End
 $d62_ksp = Call 43(0, $d62_kl)
-_ = Call zdb::delete_session_by_imei($d62_ksp)
+%rid = Call zdb::delete_session_by_imei($d62_ksp)
+$d62_act = RegionLoad i64x1 48 8
+$d62_pos = CmpGt %rid 0
+$d62_eq = CmpEq %rid $d62_act
+$d62_kill = MaskAnd $d62_pos $d62_eq
+If $d62_kill
+  $d62_fd = Call zcaws::get_fd()
+  $d62_isop = CmpGt $d62_fd -1
+  If $d62_isop
+    _ = Call zcaws::disconnect(1000)
+  End
+  RegionStore i64x1 48 9 0
+  RegionStore i64x1 48 8 0
+  RegionStore i64x1 48 32 0
+  RegionStore i64x1 48 34 0
+  RegionStore i64x1 48 52 0
+  RegionStore i64x1 48 53 0
+  RegionStore i64x1 48 54 0
+  RegionStore i64x1 48 61 0
+  _ = Call zcac::zero_keys()
+  _ = Call zcactx::reset()
+  _ = Call 59()
+End
+_ = Call 46(2081, 139)
 _ = Call 56(1203, 12)
 End 0
 
@@ -1793,7 +1913,11 @@ If $h63_isdom1
     $h63_laid = Call zdb::load_account_into_zcactx(-1)
     $h63_lpos = CmpGt $h63_laid 0
     If $h63_lpos
-      _ = Call zcaa::login_cookie(1048576)
+      $h63_llr = Call zcaa::login_cookie(1048576)
+      $h63_llok = CmpGt $h63_llr -1
+      If $h63_llok
+        _ = Call 80()
+      End
     End
   End
   $h63_opsp = Call 43(0, $h63_opl)
@@ -1889,6 +2013,8 @@ local %bo2 = 8
 local %aid3 = 9
 local %bo3 = 10
 local %bo4 = 11
+local %lok = 12
+local %isp = 13
 $w64_fd = Call zcaws::get_fd()
 $w64_live = CmpGt $w64_fd -1
 If $w64_live
@@ -1981,20 +2107,7 @@ If $w64_live
         If $w64_is3000
           RegionStore i64x1 48 9 0
           %aid2 = RegionLoad i64x1 48 8
-          %ei = 0
-          Block
-            Loop
-              $w64_elt = CmpLt %ei 20
-              $w64_enot = MaskNot $w64_elt
-              BrIf $w64_enot 1
-              $w64_es = Add 1591 %ei
-              $w64_eb = ConstDataLoad u8x1 0 $w64_es
-              RegionStore u8x1 40 %ei $w64_eb
-              %ei = Add %ei 1
-              Br 0
-            End
-          End
-          $w64_dsp = Call 43(0, 20)
+          $w64_dsp = Call 78(2504, 71, 0)
           _ = Call zdb::set_conn_status(%aid2, 0, $w64_dsp)
           _ = Call 46(2081, 139)
         Else
@@ -2053,29 +2166,48 @@ If $w64_w1
   $w64_rdy = CmpLt $w64_now2 $w64_due
   $w64_go = MaskNot $w64_rdy
   If $w64_go
-    $w64_crc = Call zcaws::connect()
-    $w64_cok = CmpGt $w64_crc -1
-    If $w64_cok
-      RegionStore i64x1 48 12 100
-      _ = Call 69()
-      %aid3 = RegionLoad i64x1 48 8
-      _ = Call zdb::set_conn_status(%aid3, 1, 0)
-    Else
+    %lok = 1
+    $w64_li = RegionLoad i64x1 28 2
+    $w64_lin = CmpEq $w64_li 1
+    $w64_lout = MaskNot $w64_lin
+    If $w64_lout
+      $w64_ra = Call 85()
+      $w64_lr = Call zcaa::login_cookie(1048576)
+      $w64_lrok = CmpGt $w64_lr -1
+      If $w64_lrok
+        _ = Call 80()
+      Else
 # _consumed_else
-      $w64_bo3 = RegionLoad i64x1 48 12
-      %bo3 = $w64_bo3
-      $w64_b3l = CmpLt %bo3 100
-      If $w64_b3l
-        %bo3 = 200
+        %lok = 0
+        %aid3 = RegionLoad i64x1 48 8
+        $w64_isa = Call 77($w64_lr)
+        $w64_isau = CmpEq $w64_isa 1
+        If $w64_isau
+          %isp = Call 79()
+          _ = Call 81(%aid3, %isp)
+          RegionStore i64x1 48 9 0
+          RegionStore i64x1 48 8 0
+        Else
+# _consumed_else
+          _ = Call 82(%aid3, 2340, 85)
+          _ = Call 87()
+        End
       End
-      $w64_nxt2 = Add $w64_now2 %bo3
-      RegionStore i64x1 48 11 $w64_nxt2
-      %bo4 = Mul %bo3 2
-      $w64_bc4 = CmpGt %bo4 15000
-      If $w64_bc4
-        %bo4 = 15000
+    End
+    $w64_lokc = CmpEq %lok 1
+    If $w64_lokc
+      $w64_crc = Call zcaws::connect()
+      $w64_cok = CmpGt $w64_crc -1
+      If $w64_cok
+        RegionStore i64x1 48 12 100
+        _ = Call 69()
+        %aid3 = RegionLoad i64x1 48 8
+        _ = Call zdb::set_conn_status(%aid3, 1, 0)
+      Else
+# _consumed_else
+        RegionStore i64x1 28 2 0
+        _ = Call 87()
       End
-      RegionStore i64x1 48 12 %bo4
     End
   End
 End
@@ -2926,19 +3058,33 @@ If $m65_hasdd
       $m65_lr = Call zcaa::login_cookie(1048576)
       $m65_lrok = CmpGt $m65_lr -1
       If $m65_lrok
+        _ = Call 80()
+        _ = Call 84()
         $m65_wsc = Call zcaws::connect()
         $m65_wsok = CmpGt $m65_wsc -1
         If $m65_wsok
           RegionStore i64x1 48 9 1
           RegionStore i64x1 48 12 100
           _ = Call 69()
+          _ = Call zdb::set_conn_status($m65_caid, 1, 0)
         Else
 # _consumed_else
-          RegionStore i64x1 48 9 1
-          $m65_n0 = Call 44()
-          $m65_d0 = Add $m65_n0 200
-          RegionStore i64x1 48 11 $m65_d0
-          RegionStore i64x1 48 12 200
+          _ = Call 82($m65_caid, 2340, 85)
+          _ = Call 83()
+        End
+      Else
+# _consumed_else
+        $m65_isa = Call 77($m65_lr)
+        $m65_isau = CmpEq $m65_isa 1
+        If $m65_isau
+          $m65_isp = Call 79()
+          _ = Call 81($m65_caid, $m65_isp)
+          RegionStore i64x1 48 8 0
+        Else
+# _consumed_else
+          _ = Call 84()
+          _ = Call 82($m65_caid, 2340, 85)
+          _ = Call 83()
         End
       End
     End
@@ -3213,6 +3359,224 @@ If $f75_st3
 End
 $f75_d0n = Add %now2 5000
 RegionStore i64x1 48 52 $f75_d0n
+End 0
+
+# func 77: login_err_is_auth(rc) -> 1 when rc is an auth/API rejection (-10/-9), else 0
+Func 77
+local %rc = 0
+$a77_1 = CmpEq %rc -10
+$a77_2 = CmpEq %rc -9
+$a77_3 = MaskOr $a77_1 $a77_2
+If $a77_3
+  Return 1
+End
+End 0
+
+# func 78: zbuf_const(src_off, len, dst_off) -> span of const copied into zdb.buf
+Func 78
+local %so = 0
+local %sl = 1
+local %do = 2
+local %i = 3
+local %sp = 4
+%i = 0
+Block
+  Loop
+    $a78_lt = CmpLt %i %sl
+    $a78_n = MaskNot $a78_lt
+    BrIf $a78_n 1
+    $a78_s = Add %so %i
+    $a78_b = ConstDataLoad u8x1 0 $a78_s
+    $a78_d = Add %do %i
+    RegionStore u8x1 40 $a78_d $a78_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+%sp = Call 43(%do, %sl)
+End %sp
+
+# func 79: ctx_imei_span() -> span of the zcactx imei copied to zdb.buf@0, or 0
+Func 79
+local %len = 0
+local %i = 1
+local %sp = 2
+%len = Call zcactx::get_field(1, 393216)
+$a79_bad = CmpLt %len 1
+If $a79_bad
+  Return 0
+End
+$a79_big = CmpGt %len 256
+If $a79_big
+  Return 0
+End
+%i = 0
+Block
+  Loop
+    $a79_lt = CmpLt %i %len
+    $a79_n = MaskNot $a79_lt
+    BrIf $a79_n 1
+    $a79_s = Add 393216 %i
+    $a79_b = RegionLoad u8x1 27 $a79_s
+    RegionStore u8x1 40 %i $a79_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+%sp = Call 43(0, %len)
+End %sp
+
+# func 80: persist_valid() -> 0. Save rotated cookies and mark auth valid for the zcactx account.
+Func 80
+local %sp = 0
+%sp = Call 79()
+$a80_has = CmpGt %sp 0
+If $a80_has
+  _ = Call zdb::update_session_cookies(%sp)
+  _ = Call zdb::update_auth_status(%sp, 1, 0, 0)
+End
+End 0
+
+# func 81: mark_expired(aid, imei_span) -> 0. auth expired + disconnected + VI message + invalidated event.
+Func 81
+local %aid = 0
+local %isp = 1
+local %msp = 2
+%msp = Call 78(2267, 73, 2048)
+$a81_hi = CmpGt %isp 0
+If $a81_hi
+  _ = Call zdb::update_auth_status(%isp, 0, 0, %msp)
+End
+$a81_ha = CmpGt %aid 0
+If $a81_ha
+  _ = Call zdb::set_conn_status(%aid, 0, %msp)
+End
+_ = Call 46(2081, 139)
+End 0
+
+# func 82: mark_disc(aid, msg_off, msg_len) -> 0. connection_status=disconnected with a VI message only.
+Func 82
+local %aid = 0
+local %mo = 1
+local %ml = 2
+local %msp = 3
+$a82_ha = CmpGt %aid 0
+If $a82_ha
+  %msp = Call 78(%mo, %ml, 2048)
+  _ = Call zdb::set_conn_status(%aid, 0, %msp)
+End
+End 0
+
+# func 83: arm_retry() -> 0. Ask the poll loop to retry the connection shortly.
+Func 83
+$a83_now = Call 44()
+$a83_due = Add $a83_now 200
+RegionStore i64x1 48 9 1
+RegionStore i64x1 48 11 $a83_due
+RegionStore i64x1 48 12 200
+End 0
+
+# func 84: remember_active() -> 0. Keep the running account imei (zw.in@1900544, len in state 61).
+Func 84
+local %sp = 0
+local %len = 1
+local %i = 2
+%sp = Call 79()
+$a84_no = CmpLt %sp 1
+If $a84_no
+  Return 0
+End
+%len = BitAnd %sp 4294967295
+%i = 0
+Block
+  Loop
+    $a84_lt = CmpLt %i %len
+    $a84_n = MaskNot $a84_lt
+    BrIf $a84_n 1
+    $a84_b = RegionLoad u8x1 40 %i
+    $a84_d = Add 1900544 %i
+    RegionStore u8x1 46 $a84_d $a84_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+RegionStore i64x1 48 61 %len
+End 0
+
+# func 85: restore_active_ctx() -> account id | <0. Reload the running account into zcactx.
+Func 85
+local %kl = 0
+local %i = 1
+local %sp = 2
+local %aid = 3
+%kl = RegionLoad i64x1 48 61
+$a85_no = CmpLt %kl 1
+If $a85_no
+  Return -1
+End
+_ = Call zcactx::reset()
+_ = Call 59()
+%i = 0
+Block
+  Loop
+    $a85_lt = CmpLt %i %kl
+    $a85_n = MaskNot $a85_lt
+    BrIf $a85_n 1
+    $a85_s = Add 1900544 %i
+    $a85_b = RegionLoad u8x1 46 $a85_s
+    RegionStore u8x1 40 %i $a85_b
+    %i = Add %i 1
+    Br 0
+  End
+End
+%sp = Call 43(0, %kl)
+%aid = Call zdb::load_imei_into_zcactx(%sp)
+End %aid
+
+# func 86: kick_active_retry() -> 0. A foreign login replaced zcactx: drop the WS and re-login the running account via the retry loop.
+Func 86
+local %aid = 0
+%aid = RegionLoad i64x1 48 8
+$a86_has = CmpGt %aid 0
+If $a86_has
+  $a86_fd = Call zcaws::get_fd()
+  $a86_live = CmpGt $a86_fd -1
+  $a86_want = RegionLoad i64x1 48 9
+  $a86_w1 = CmpEq $a86_want 1
+  $a86_act = MaskOr $a86_live $a86_w1
+  If $a86_act
+    If $a86_live
+      _ = Call zcaws::disconnect(1000)
+    End
+    _ = Call zcactx::reset()
+    $a86_now = Call 44()
+    RegionStore i64x1 48 9 1
+    RegionStore i64x1 48 11 $a86_now
+    RegionStore i64x1 48 12 100
+    RegionStore i64x1 48 32 0
+    RegionStore i64x1 48 34 0
+  End
+End
+End 0
+
+# func 87: bump_backoff() -> 0. Schedule the next retry and double the backoff (cap 15s).
+Func 87
+local %bo = 0
+local %bo2 = 1
+$a87_now = Call 44()
+%bo = RegionLoad i64x1 48 12
+$a87_l = CmpLt %bo 100
+If $a87_l
+  %bo = 200
+End
+$a87_nx = Add $a87_now %bo
+RegionStore i64x1 48 11 $a87_nx
+%bo2 = Mul %bo 2
+$a87_c = CmpGt %bo2 15000
+If $a87_c
+  %bo2 = 15000
+End
+RegionStore i64x1 48 12 %bo2
 End 0
 
 output $fn_entry

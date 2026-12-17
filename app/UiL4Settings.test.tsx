@@ -310,7 +310,7 @@ test("RS #385 B5: whatsapp-login-error shows the worker's short reason, keeps th
   await app.waitUntil(() => has(app, WA_STATUS));
   await app.press("id:emit-wa-error");
   await app.waitFor("id:settings-wa-qr-error");
-  await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại. (pairing failed)"));
+  await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại. (Ghép đôi WhatsApp thất bại. Quét lại mã QR.)"));
   // The QR dialog stays open (the person can close or retry), and the status line is cleared.
   expect(app.shows("id:settings-wa-qr")).toBe(true);
   expect(has(app, WA_STATUS)).toBe(false);
