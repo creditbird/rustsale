@@ -1356,7 +1356,10 @@ If $m49_cbad
 End
 RegionStore i64x1 13 3 %conv_id
 %sender_id = 0
-$m49_huid = CmpGt %uidfrom_len 0
+# RS #422: self_listen sends uidFrom "0" (own outgoing echo) -> no sender identity (was a junk external_id '0' row)
+$m49_huid0 = CmpGt %uidfrom_len 0
+$m49_uznot = MaskNot $m49_uz1
+$m49_huid = MaskAnd $m49_huid0 $m49_uznot
 If $m49_huid
   $m49_p3 = Call 44(10, 13046, 508)
   $m49_p3ok = CmpEq $m49_p3 0
