@@ -6,7 +6,16 @@
  *
  * Kept apart from `engineBridge.ts` on purpose: `mediaSpool.ts` imports `mapEngineError` from there.
  */
-import { discardStagedAttachment, downloadAttachment, attachmentMediaDataUrl, pickAndStageAttachments, readStagedImageDataUrl, stageClipboardImageFromSystem, whatsappQrImage } from "./mediaSpool";
+import {
+  discardStagedAttachment,
+  downloadAttachment,
+  attachmentMediaDataUrl,
+  pickAndStageAttachments,
+  readStagedImageDataUrl,
+  stageClipboardImageFromSystem,
+  whatsappQrImage,
+  type MediaDeps,
+} from "./mediaSpool";
 
 /** One bridged handler: legacy positional arguments in, the answer out. */
 export type MediaHandler = (args: unknown[]) => Promise<unknown>;
@@ -23,19 +32,30 @@ export const MEDIA_BRIDGE_KEYS: readonly string[] = [
 ];
 
 /** `dataDir` is the folder the spools live under (`importDataDir()` in the app). */
-export function mediaHandlers(dataDir: () => Promise<string>): Record<string, MediaHandler> {
+export function mediaHandlers(
+  dataDir: () => Promise<string>,
+  deps?: MediaDeps,
+): Record<string, MediaHandler> {
   return {
     "ConversationNetwork.pickAndStageAttachments": async ([conversationId]) =>
-      pickAndStageAttachments(conversationId as number, await dataDir()),
+      pickAndStageAttachments(conversationId as number, await dataDir(), deps),
     "ConversationNetwork.stageClipboardImageFromSystem": async ([conversationId]) =>
-      stageClipboardImageFromSystem(conversationId as number, await dataDir()),
+      stageClipboardImageFromSystem(conversationId as number, await dataDir(), deps),
     "ConversationNetwork.discardStagedAttachment": async ([stagedAttachmentId]) =>
-      discardStagedAttachment(stagedAttachmentId as string),
+      discardStagedAttachment(stagedAttachmentId as string, deps),
     "ConversationNetwork.readStagedImageDataUrl": async ([idOrPath]) =>
-      readStagedImageDataUrl(idOrPath as string, await dataDir()),
-    "ConversationNetwork.attachmentMediaDataUrl": async ([attachmentId]) =>
-      attachmentMediaDataUrl(attachmentId as number, await dataDir()),
-    "ConversationNetwork.downloadAttachment": async ([attachmentId]) => downloadAttachment(attachmentId as number),
-    "ConversationNetwork.whatsappQrImage": async ([qrRaw]) => whatsappQrImage(qrRaw as string, await dataDir()),
+      readStagedImageDataUrl(idOrPath as string, await dataDir(), deps),
+    "ConversationNetwork.attachmentMediaDataUrl": async ([attachmentId, knownLocalPath, knownMimeType]) =>
+      attachmentMediaDataUrl(
+        attachmentId as number,
+        await dataDir(),
+        deps,
+        typeof knownLocalPath === "string" ? knownLocalPath : null,
+        typeof knownMimeType === "string" ? knownMimeType : null,
+      ),
+    "ConversationNetwork.downloadAttachment": async ([attachmentId]) =>
+      downloadAttachment(attachmentId as number, deps),
+    "ConversationNetwork.whatsappQrImage": async ([qrRaw]) =>
+      whatsappQrImage(qrRaw as string, await dataDir(), deps),
   };
 }

@@ -5,18 +5,24 @@ import { Buffer } from "buffer";
 import { GapError } from "./stores/gapShims";
 import {
   attachmentMediaDataUrl,
+  createMediaLoadController,
   discardIncoming,
   discardStagedAttachment,
   downloadAttachment,
   incomingDir,
   incomingExtensionOf,
+  inferSpoolImageMime,
   isIncomingPath,
+  MAX_DATA_URL_BYTES,
+  MAX_RESOLVED_MEDIA,
   MAX_STAGE_BYTES,
   parseImageDataUrl,
   pickAndStageAttachments,
   qrPngDataUrl,
   qrSpoolDir,
   readStagedImageDataUrl,
+  realMediaDeps,
+  revokeMediaUrl,
   sniffImageMime,
   stageClipboardImageFromSystem,
   whatsappQrImage,
@@ -38,6 +44,8 @@ const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 1, 2]);
 interface Entry {
   bytes: Uint8Array;
   symlink?: boolean;
+  /** Optional explicit size override for lstat (avoids allocating >15 MiB buffers in unit tests). */
+  size?: number;
 }
 
 interface Fake {
@@ -46,6 +54,7 @@ interface Fake {
   engineCalls: { op: string; args: Record<string, unknown> | undefined }[];
   /** What the folder held at the moment the engine was called. */
   seenAtEngine: string[][];
+  readFileCalls: string[];
   requests: unknown[];
   fetched: string[];
 }
@@ -57,12 +66,15 @@ interface Options {
   engine?: (op: string, args: Record<string, unknown> | undefined) => unknown;
   files?: Record<string, Entry>;
   ids?: string[];
+  preferFileUrl?: boolean;
+  preferBlobUrl?: boolean;
 }
 
 function fake(opts: Options = {}): Fake {
   const files = new Map<string, Entry>(Object.entries(opts.files ?? {}));
   const engineCalls: Fake["engineCalls"] = [];
   const seenAtEngine: string[][] = [];
+  const readFileCalls: string[] = [];
   const requests: unknown[] = [];
   const fetched: string[] = [];
   const queue = [...(opts.ids ?? [UUID_A, UUID_B])];
@@ -81,9 +93,14 @@ function fake(opts: Options = {}): Fake {
       lstat: async (path) => {
         const e = files.get(path);
         if (e === undefined) throw missing();
-        return { isFile: () => e.symlink !== true, isSymbolicLink: () => e.symlink === true, size: e.bytes.length };
+        return {
+          isFile: () => e.symlink !== true,
+          isSymbolicLink: () => e.symlink === true,
+          size: e.size ?? e.bytes.length,
+        };
       },
       readFile: async (path) => {
+        readFileCalls.push(path);
         const e = files.get(path);
         if (e === undefined) throw missing();
         return e.bytes;
@@ -107,8 +124,10 @@ function fake(opts: Options = {}): Fake {
         return reply ?? [];
       },
     },
+    ...(opts.preferFileUrl !== undefined ? { preferFileUrl: opts.preferFileUrl } : {}),
+    ...(opts.preferBlobUrl !== undefined ? { preferBlobUrl: opts.preferBlobUrl } : {}),
   };
-  return { deps, files, engineCalls, seenAtEngine, requests, fetched };
+  return { deps, files, engineCalls, seenAtEngine, readFileCalls, requests, fetched };
 }
 
 function pickedFile(name: string, bytes: Uint8Array, status = "read", size = bytes.length): PickedFileLike {
@@ -418,4 +437,209 @@ test("a blank qrRaw, or an engine answer with no path or a path elsewhere, is re
   expect((await failureOf(whatsappQrImage("x", DATA, none.deps))).code).toBe("internal");
   const away = fake({ files: { "/etc/passwd.png": { bytes: PNG } }, engine: () => ({ qrPath: "/etc/passwd.png" }) });
   expect((await failureOf(whatsappQrImage("x", DATA, away.deps))).code).toBe("invalid_request");
+});
+
+// ---- RS-V4 #399: file:// URLs, localPath fast-path & MAX_RESOLVED_MEDIA = 16 ----
+
+test("RS-V4 #399: realMediaDeps enables preferFileUrl and MAX_RESOLVED_MEDIA is 16", () => {
+  expect(realMediaDeps().preferFileUrl).toBe(true);
+  expect(MAX_RESOLVED_MEDIA).toBe(16);
+});
+
+test("RS-V4 #399: inferSpoolImageMime handles knownMimeType, image extensions, spool .dat/no-ext, and rejects non-images", () => {
+  expect(inferSpoolImageMime(`${SPOOL}/a.jpg`)).toBe("image/jpeg");
+  expect(inferSpoolImageMime(`${SPOOL}/a.JPEG`)).toBe("image/jpeg");
+  expect(inferSpoolImageMime(`${SPOOL}/a.png`)).toBe("image/png");
+  expect(inferSpoolImageMime(`${SPOOL}/a.webp`)).toBe("image/webp");
+  expect(inferSpoolImageMime(`${SPOOL}/a.gif`)).toBe("image/gif");
+  expect(inferSpoolImageMime(`${SPOOL}/a.heic`)).toBe("image/heic");
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`)).toBe("image/jpeg");
+  expect(inferSpoolImageMime(`${SPOOL}/stage-noext`)).toBe("image/jpeg");
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "image/png")).toBe("image/png");
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "IMAGE/WEBP; charset=binary")).toBe("image/webp");
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "application/octet-stream")).toBe("image/jpeg");
+  // Explicit non-image extensions are always rejected, even if metadata claims image/*
+  for (const bad of ["note.txt", "doc.pdf", "run.exe", "script.sh", "page.html", "vec.svg"]) {
+    expect(inferSpoolImageMime(`${SPOOL}/${bad}`)).toBeNull();
+    expect(inferSpoolImageMime(`${SPOOL}/${bad}`, "image/png")).toBeNull();
+  }
+  // Explicit non-image or SVG MIME on .dat is also rejected
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "application/pdf")).toBeNull();
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "text/plain")).toBeNull();
+  expect(inferSpoolImageMime(`${SPOOL}/stage-1234.dat`, "image/svg+xml")).toBeNull();
+});
+
+test("RS-V4 #399: preferFileUrl=true resolves attachmentMediaDataUrl to file:// without calling fs.readFile", async () => {
+  const path = `${SPOOL}/photo #1.png`;
+  const f = fake({
+    preferFileUrl: true,
+    files: { [path]: { bytes: PNG, size: 2_500_000 } },
+    engine: () => ({ localPath: path }),
+  });
+  const image = await attachmentMediaDataUrl(12, DATA, f.deps);
+  expect(f.engineCalls).toEqual([{ op: "conversationNetwork.downloadAttachment", args: { attachmentId: 12 } }]);
+  expect(f.readFileCalls).toEqual([]);
+  expect(image.dataUrl).toBe("file:///data/rustsale/attachments-spool/photo%20%231.png");
+  expect(image.mimeType).toBe("image/png");
+  expect(image.localPath).toBe(path);
+  expect(image.sizeBytes).toBe(2_500_000);
+});
+
+test("RS-V4 #399: attachmentMediaDataUrl with valid knownLocalPath skips downloadAttachment and fs.readFile", async () => {
+  const path = `${SPOOL}/stage-cached.dat`;
+  const f = fake({
+    preferFileUrl: true,
+    files: { [path]: { bytes: PNG, size: 123_456 } },
+    engine: () => {
+      throw new Error("downloadAttachment must not be called when localPath exists");
+    },
+  });
+  const image = await attachmentMediaDataUrl(42, DATA, f.deps, path, "image/webp");
+  expect(f.engineCalls).toEqual([]);
+  expect(f.readFileCalls).toEqual([]);
+  expect(image.dataUrl).toBe(`file://${path}`);
+  expect(image.mimeType).toBe("image/webp");
+  expect(image.localPath).toBe(path);
+  expect(image.sizeBytes).toBe(123_456);
+});
+
+test("RS-V4 #399: attachmentMediaDataUrl validates attachmentId even when knownLocalPath is given", async () => {
+  const path = `${SPOOL}/stage-cached.png`;
+  const f = fake({ preferFileUrl: true, files: { [path]: { bytes: PNG } } });
+  for (const badId of [0, -5, 1.5, Number.NaN]) {
+    expect((await failureOf(attachmentMediaDataUrl(badId, DATA, f.deps, path, "image/png"))).code).toBe("invalid_request");
+  }
+  expect(f.engineCalls).toEqual([]);
+  expect(f.readFileCalls).toEqual([]);
+});
+
+test("RS-V4 #399: stale, outside, symlink, empty, or non-image knownLocalPath falls back to downloadAttachment", async () => {
+  const fresh = `${SPOOL}/fresh-downloaded.jpg`;
+  const outside = `${DATA}/rustsale.db`;
+  const link = `${SPOOL}/stale-link.png`;
+  const empty = `${SPOOL}/empty.png`;
+  const badExt = `${SPOOL}/stale.pdf`;
+  const files: Record<string, Entry> = {
+    [fresh]: { bytes: JPEG, size: 4096 },
+    [outside]: { bytes: PNG },
+    [link]: { bytes: PNG, symlink: true },
+    [empty]: { bytes: new Uint8Array(0), size: 0 },
+    [badExt]: { bytes: PNG },
+  };
+  for (const stalePath of [`${SPOOL}/missing.png`, outside, link, empty, badExt, `${SPOOL}/../rustsale.db`]) {
+    const f = fake({
+      preferFileUrl: true,
+      files,
+      engine: () => ({ localPath: fresh, mimeType: "image/jpeg" }),
+    });
+    const image = await attachmentMediaDataUrl(88, DATA, f.deps, stalePath, "image/png");
+    expect(f.engineCalls).toEqual([{ op: "conversationNetwork.downloadAttachment", args: { attachmentId: 88 } }]);
+    expect(f.readFileCalls).toEqual([]);
+    expect(image.dataUrl).toBe(`file://${fresh}`);
+    expect(image.mimeType).toBe("image/jpeg");
+    expect(image.localPath).toBe(fresh);
+  }
+});
+
+test("RS-V4 #399: preferFileUrl refuses containment violations, symlinks, empty/oversized files, and non-image extensions without readFile", async () => {
+  const files: Record<string, Entry> = {
+    [`${DATA}/outside.png`]: { bytes: PNG },
+    [`${SPOOL}/link.png`]: { bytes: PNG, symlink: true },
+    [`${SPOOL}/empty.png`]: { bytes: new Uint8Array(0), size: 0 },
+    [`${SPOOL}/huge.jpg`]: { bytes: PNG, size: MAX_DATA_URL_BYTES + 1 },
+    [`${SPOOL}/doc.pdf`]: { bytes: PNG, size: 128 },
+    [`${SPOOL}/evil.svg`]: { bytes: PNG, size: 128 },
+    [`${SPOOL}/script.sh`]: { bytes: PNG, size: 128 },
+  };
+  for (const target of [
+    `${DATA}/outside.png`,
+    `${SPOOL}/link.png`,
+    `${SPOOL}/empty.png`,
+    `${SPOOL}/huge.jpg`,
+    `${SPOOL}/doc.pdf`,
+    `${SPOOL}/evil.svg`,
+    `${SPOOL}/script.sh`,
+    `${SPOOL}/missing.png`,
+  ]) {
+    const f = fake({ preferFileUrl: true, files, engine: () => ({ localPath: target }) });
+    expect((await failureOf(attachmentMediaDataUrl(9, DATA, f.deps))).code).toBe("invalid_request");
+    expect(f.readFileCalls).toEqual([]);
+  }
+});
+
+test("RS-V4 #399: readStagedImageDataUrl uses file:// with 0 readFile calls when preferFileUrl=true; QR stays data: PNG bytes", async () => {
+  const stagedPath = `${SPOOL}/stage-preview.webp`;
+  const qrPath = `${QR}/wa-qr.png`;
+  const fakeQrJpeg = `${QR}/not-a-png.png`;
+  const f = fake({
+    preferFileUrl: true,
+    files: {
+      [stagedPath]: { bytes: PNG, size: 512_000 },
+      [qrPath]: { bytes: PNG },
+      [fakeQrJpeg]: { bytes: JPEG },
+    },
+    engine: (op) => {
+      if (op === "conversationNetwork.stagedAttachmentInfo") return { localPath: stagedPath, mimeType: "image/webp" };
+      if (op === "conversationNetwork.whatsappQrPngPath") return { qrPath };
+      return null;
+    },
+  });
+
+  const byId = await readStagedImageDataUrl(STAGE_ID, DATA, f.deps);
+  expect(byId.dataUrl).toBe(`file://${stagedPath}`);
+  expect(byId.mimeType).toBe("image/webp");
+  expect(byId.sizeBytes).toBe(512_000);
+  expect(f.readFileCalls).toEqual([]);
+
+  const byPath = await readStagedImageDataUrl(stagedPath, DATA, f.deps);
+  expect(byPath.dataUrl).toBe(`file://${stagedPath}`);
+  expect(f.readFileCalls).toEqual([]);
+
+  // QR MUST still read bytes and verify PNG magic header even when preferFileUrl=true
+  const qr = await whatsappQrImage("2@qr-payload", DATA, f.deps);
+  expect(qr.startsWith("data:image/png;base64,")).toBe(true);
+  expect(f.readFileCalls).toEqual([qrPath]);
+  expect((await failureOf(qrPngDataUrl(fakeQrJpeg, DATA, f.deps))).code).toBe("invalid_request");
+});
+
+test("RS-V4 #399: createMediaLoadController forwards localPath/mimeType on ensure & retry and keeps file:// URLs intact", async () => {
+  const calls: Array<{ id: number; localPath?: string | null; mimeType?: string | null }> = [];
+  let latest: Record<number, { dataUrl: string; mimeType: string }> = {};
+  let toBlobCalls = 0;
+
+  const ctrl = createMediaLoadController<{ dataUrl: string; mimeType: string }>({
+    fetchMedia: async (id, localPath, mimeType) => {
+      calls.push({ id, localPath, mimeType });
+      if (calls.length === 1) return null; // force failure on first attempt to test retry
+      return { dataUrl: `file://${SPOOL}/att-${id}.jpg`, mimeType: mimeType ?? "image/jpeg" };
+    },
+    onResolvedChange: (entries) => {
+      latest = entries;
+    },
+    onFailedChange: () => undefined,
+    toBlobUrl: () => {
+      toBlobCalls += 1;
+      return "blob:should-not-run";
+    },
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+
+  ctrl.ensure(7, `${SPOOL}/att-7.jpg`, "image/jpeg");
+  await flush();
+  expect(ctrl.inFlightSize()).toBe(0);
+  expect(calls[0]).toEqual({ id: 7, localPath: `${SPOOL}/att-7.jpg`, mimeType: "image/jpeg" });
+
+  ctrl.retry(7, `${SPOOL}/att-7.jpg`, "image/jpeg");
+  await flush();
+  expect(calls[1]).toEqual({ id: 7, localPath: `${SPOOL}/att-7.jpg`, mimeType: "image/jpeg" });
+  expect(latest[7]?.dataUrl).toBe(`file://${SPOOL}/att-7.jpg`);
+  expect(toBlobCalls).toBe(0);
+
+  // revokeMediaUrl and clear() are safe no-ops on file:// URLs
+  revokeMediaUrl(latest[7]?.dataUrl);
+  ctrl.clear();
+  expect(ctrl.size()).toBe(0);
 });
