@@ -1,6 +1,6 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 cap STDIO|FS_READ|FS_WRITE|NET|FFI|DIVERGE
-ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64
+ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64
 export region cli_token.nf 0

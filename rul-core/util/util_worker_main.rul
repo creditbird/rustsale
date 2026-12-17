@@ -3,7 +3,10 @@
 #   ping, worker.info, util.hardwareId,
 #   importLeads.inspectFile, importLeads.execute, importLeads.discardFile,
 #   templates.testSmtpConnection, campaigns.sendEmailOutreach.
-# Total unique regions across linked binary: 33 stdlib + 14 util = 47 <= 64.
+#   backup.create, backup.inspect, backup.restore, backup.stageBegin/stageChunk/stageFinish/stageDiscard
+#   (general Backup & Restore of the CRM database `.rsbak`, see backup_restore.rul).
+#   stageChunk: one NDJSON request line is capped at ~520000 bytes, so `dataBase64` must be <= ~500000 chars (<= ~360 KB raw).
+# Total unique regions across linked binary: 33 stdlib + 14 util + 4 bk = 51 <= 64.
 
 cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
 default fg=1 pol=simd
@@ -72,6 +75,10 @@ import region smtpo.state 43
 export region uw.in 44
 export region uw.out 45
 export region uw.state 46
+import region bk.io 47
+import region bk.out 48
+import region bk.state 49
+import region bk.buf 50
 
 import func json::init 0
 import func json::parse 1
@@ -91,8 +98,16 @@ import func smtpo::init 14
 import func smtpo::set_data_dir 15
 import func smtpo::test_smtp_connection 16
 import func smtpo::send_email_outreach 17
+import func bk::init 18
+import func bk::backup_create 19
+import func bk::inspect 20
+import func bk::restore 21
+import func bk::stage_begin 22
+import func bk::stage_chunk 23
+import func bk::stage_finish 24
+import func bk::stage_discard 25
 
-export func util_worker::main 28
+export func util_worker::main 38
 
 ffi 0 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -126,10 +141,25 @@ data seg 0 {
   K_OP_DISC = "importLeads.discardFile"
   K_OP_TSMTP = "templates.testSmtpConnection"
   K_OP_OUTR = "campaigns.sendEmailOutreach"
+  K_OP_BKC = "backup.create"
+  K_OP_BKSB = "backup.stageBegin"
+  K_OP_BKSC = "backup.stageChunk"
+  K_OP_BKSF = "backup.stageFinish"
+  K_OP_BKSD = "backup.stageDiscard"
+  K_OP_BKI = "backup.inspect"
+  K_OP_BKR = "backup.restore"
+  K_KEY_INP = "inputPath"
+  K_KEY_OUTP = "outputPath"
+  K_KEY_FN = "fileName"
+  K_KEY_SID = "stageId"
+  K_KEY_SPATH = "stagePath"
+  K_KEY_B64 = "dataBase64"
+  K_KEY_TOT = "totalBytes"
+  K_SUF_DB = "/rustsale.db"
   K_RESP_ID = hex "7b226964223a"
   K_RESP_OK = hex "2c226f6b223a"
   K_RESP_PONG = hex "2c226f6b223a22706f6e67227d0a"
-  K_RESP_INFO = hex "2c226f6b223a7b226e616d65223a227275737473616c652d7574696c2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275652c226f7073223a5b2270696e67222c22776f726b65722e696e666f222c227574696c2e68617264776172654964222c22696d706f72744c656164732e696e737065637446696c65222c22696d706f72744c656164732e65786563757465222c22696d706f72744c656164732e6469736361726446696c65222c2274656d706c617465732e74657374536d7470436f6e6e656374696f6e222c2263616d706169676e732e73656e64456d61696c4f75747265616368225d7d7d0a"
+  K_RESP_INFO = hex "2c226f6b223a7b226e616d65223a227275737473616c652d7574696c2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275652c226f7073223a5b2270696e67222c22776f726b65722e696e666f222c227574696c2e68617264776172654964222c22696d706f72744c656164732e696e737065637446696c65222c22696d706f72744c656164732e65786563757465222c22696d706f72744c656164732e6469736361726446696c65222c2274656d706c617465732e74657374536d7470436f6e6e656374696f6e222c2263616d706169676e732e73656e64456d61696c4f75747265616368222c226261636b75702e637265617465222c226261636b75702e7374616765426567696e222c226261636b75702e73746167654368756e6b222c226261636b75702e737461676546696e697368222c226261636b75702e737461676544697363617264222c226261636b75702e696e7370656374222c226261636b75702e726573746f7265225d7d7d0a"
   K_RESP_ERR_STR = hex "2c22657272223a"
   K_RESP_ERR_CODE = hex "2c22657272223a7b22636f6465223a"
   K_RESP_ERR_MSG = hex "2c226d657373616765223a"
@@ -141,6 +171,7 @@ data seg 0 {
   K_ERR_BAD_ARGS = "args must be an object"
   K_ERR_UNSUP = "unsupported op"
   K_ERR_HWID = "hardware id computation failed"
+  K_ERR_BKARGS = "invalid backup arguments"
 }
 
 proof auto rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
@@ -190,6 +221,10 @@ proof auto rule=region_decl target=43 lo=0 hi=4096 witness=i64:plain
 proof auto rule=region_decl target=44 lo=0 hi=UW_IN_MAX witness=u8:plain
 proof auto rule=region_decl target=45 lo=0 hi=UW_OUT_MAX witness=u8:plain
 proof auto rule=region_decl target=46 lo=0 hi=UW_STATE_MAX witness=i64:plain
+proof auto rule=region_decl target=47 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=48 lo=0 hi=1310720 witness=u8:plain
+proof auto rule=region_decl target=49 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=50 lo=0 hi=262144 witness=u8:plain
 
 proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
@@ -209,17 +244,27 @@ proof auto rule=func_sig target=14 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=17 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=18 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=20 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=21 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=19 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=22 lo=0 hi=0 witness=i64
-proof auto rule=func_sig target=23 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=24 lo=2 hi=i64,i64 witness=i64
-proof auto rule=func_sig target=25 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof auto rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
-proof auto rule=func_sig target=27 lo=1 hi=i64 witness=i64
-proof auto rule=func_sig target=28 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=23 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=24 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=25 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=26 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=27 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=28 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=29 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=30 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=31 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=32 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=33 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=34 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=35 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=36 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=37 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=38 lo=0 hi=0 witness=i64
 
 func_region_effect func=0 slots=6,7,8,9 pre=owned post=owned
 func_region_effect func=1 slots=6,7,8 pre=owned post=owned
@@ -239,20 +284,30 @@ func_region_effect func=14 slots=4,5,10,11,12,13,14,15,16,17,28,29,30,31,32,41,4
 func_region_effect func=15 slots=43 pre=owned post=owned
 func_region_effect func=16 slots=6,7,9,41,42,43 pre=owned post=owned
 func_region_effect func=17 slots=4,5,6,7,9,10,11,12,13,14,15,16,17,28,29,30,31,32,41,42,43 pre=owned post=owned
-func_region_effect func=18 slots=45 pre=owned post=owned
-func_region_effect func=19 slots=45 pre=owned post=owned
-func_region_effect func=20 slots=44,45 pre=owned post=owned
-func_region_effect func=21 slots=36,41,45,46 pre=owned post=owned
-func_region_effect func=22 slots=44,45,46 pre=owned post=owned
-func_region_effect func=23 slots=36,41,44,45,46 pre=owned post=owned
-func_region_effect func=24 slots=33,36,41,44,45,46 pre=owned post=owned
-func_region_effect func=25 slots=44 pre=owned post=owned
-func_region_effect func=26 slots=6,7,9 pre=owned post=owned
-func_region_effect func=27 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46 pre=owned post=owned
-func_region_effect func=28 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46 pre=owned post=owned
+func_region_effect func=18 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=19 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=20 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=21 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=22 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=23 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=24 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=25 slots=14,15,16,17,47,48,49,50 pre=owned post=owned
+func_region_effect func=26 slots=45 pre=owned post=owned
+func_region_effect func=27 slots=45 pre=owned post=owned
+func_region_effect func=28 slots=44,45 pre=owned post=owned
+func_region_effect func=29 slots=36,41,45,46,48 pre=owned post=owned
+func_region_effect func=30 slots=44,45,46 pre=owned post=owned
+func_region_effect func=31 slots=36,41,44,45,46,48 pre=owned post=owned
+func_region_effect func=32 slots=33,36,41,44,45,46,48 pre=owned post=owned
+func_region_effect func=33 slots=44 pre=owned post=owned
+func_region_effect func=34 slots=6,7,9 pre=owned post=owned
+func_region_effect func=35 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50 pre=owned post=owned
+func_region_effect func=36 slots=6,7,9,47 pre=owned post=owned
+func_region_effect func=37 slots=6,7,9,44,46,47,48,49 pre=owned post=owned
+func_region_effect func=38 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50 pre=owned post=owned
 
-# func 18: internal — write uw.out bytes to stdout
-$fn_18 = Func 18
+# func 23: internal — write uw.out bytes to stdout
+$fn_23 = Func 26
 local %off = 0
 local %ln = 1
 local %sent = 2
@@ -260,27 +315,27 @@ local %sent = 2
 %sent = 0
 Block
 Loop proof=0
-  $f18_t_1 = CmpLt %sent %ln
-  $f18_t_2 = MaskNot $f18_t_1
-  BrIf $f18_t_2 1
-  $f18_t_3 = Sub %ln %sent
+  $f23_t_1 = CmpLt %sent %ln
+  $f23_t_2 = MaskNot $f23_t_1
+  BrIf $f23_t_2 1
+  $f23_t_3 = Sub %ln %sent
   RegionLease u8x1 45
-  $f18_t_4 = Add %off %sent
-  $f18_fb_5 = FfiBuf i64x1 a=45 b=ptr_ro c=$f18_t_4 d=$f18_t_3
-  $f18_c_6 = ConstI64 i64x1 const_i64=1
-  $f18_fc_7 = FfiCall i64x1 a=1 b=$f18_c_6 c=$f18_fb_5 d=$f18_t_3
+  $f23_t_4 = Add %off %sent
+  $f23_fb_5 = FfiBuf i64x1 a=45 b=ptr_ro c=$f23_t_4 d=$f23_t_3
+  $f23_c_6 = ConstI64 i64x1 const_i64=1
+  $f23_fc_7 = FfiCall i64x1 a=1 b=$f23_c_6 c=$f23_fb_5 d=$f23_t_3
   RegionEndLease u8x1 45
-  $f18_t_8 = CmpLt $f18_fc_7 1
-  BrIf $f18_t_8 1
-  $f18_t_9 = Add %sent $f18_fc_7
-  %sent = $f18_t_9
+  $f23_t_8 = CmpLt $f23_fc_7 1
+  BrIf $f23_t_8 1
+  $f23_t_9 = Add %sent $f23_fc_7
+  %sent = $f23_t_9
   Br 0
 End
 End
 End 0
 
-# func 19: internal — append data seg 0 into uw.out
-$fn_19 = Func 19
+# func 24: internal — append data seg 0 into uw.out
+$fn_24 = Func 27
 local %pos = 0
 local %koff = 1
 local %klen = 2
@@ -289,22 +344,22 @@ local %i = 3
 %i = 0
 Block
 Loop proof=0
-  $f19_t_1 = CmpLt %i %klen
-  $f19_t_2 = MaskNot $f19_t_1
-  BrIf $f19_t_2 1
-  $f19_t_3 = Add %pos %i
-  $f19_t_4 = Add %koff %i
-  $f19_db_5 = ConstDataLoad u8x1 0 $f19_t_4
-  _ = RegionStore u8x1 45 $f19_t_3 $f19_db_5
+  $f24_t_1 = CmpLt %i %klen
+  $f24_t_2 = MaskNot $f24_t_1
+  BrIf $f24_t_2 1
+  $f24_t_3 = Add %pos %i
+  $f24_t_4 = Add %koff %i
+  $f24_db_5 = ConstDataLoad u8x1 0 $f24_t_4
+  _ = RegionStore u8x1 45 $f24_t_3 $f24_db_5
   %i = Add %i 1
   Br 0
 End
 End
-$f19_t_6 = Add %pos %klen
-End $f19_t_6
+$f24_t_6 = Add %pos %klen
+End $f24_t_6
 
-# func 20: internal — append signed decimal i64 into uw.out
-$fn_20 = Func 20
+# func 25: internal — append signed decimal i64 into uw.out
+$fn_25 = Func 28
 local %pos = 0
 local %val = 1
 local %v = 2
@@ -313,32 +368,32 @@ local %i = 4
 %v = 0
 %n = 0
 %i = 0
-$f20_t_1 = CmpEq %val 0
-If $f20_t_1
-  $f20_iu8_2 = Cast u8x1 48
-  _ = RegionStore u8x1 45 %pos $f20_iu8_2
-  $f20_t_3 = Add %pos 1
-  Return $f20_t_3
+$f25_t_1 = CmpEq %val 0
+If $f25_t_1
+  $f25_iu8_2 = Cast u8x1 48
+  _ = RegionStore u8x1 45 %pos $f25_iu8_2
+  $f25_t_3 = Add %pos 1
+  Return $f25_t_3
 End
 %v = %val
-$f20_t_4 = CmpLt %v 0
-If $f20_t_4
-  $f20_iu8_5 = Cast u8x1 45
-  _ = RegionStore u8x1 45 %pos $f20_iu8_5
+$f25_t_4 = CmpLt %v 0
+If $f25_t_4
+  $f25_iu8_5 = Cast u8x1 45
+  _ = RegionStore u8x1 45 %pos $f25_iu8_5
   %pos = Add %pos 1
   %v = Sub 0 %v
 End
 %n = 0
 Block
 Loop proof=0
-  $f20_t_6 = CmpGt %v 0
-  $f20_t_7 = MaskNot $f20_t_6
-  BrIf $f20_t_7 1
-  $f20_t_8 = Rem %v 10
-  $f20_t_9 = Add IN_ARG_TMP %n
-  $f20_t_10 = Add $f20_t_8 48
-  $f20_iu8_11 = Cast u8x1 $f20_t_10
-  _ = RegionStore u8x1 44 $f20_t_9 $f20_iu8_11
+  $f25_t_6 = CmpGt %v 0
+  $f25_t_7 = MaskNot $f25_t_6
+  BrIf $f25_t_7 1
+  $f25_t_8 = Rem %v 10
+  $f25_t_9 = Add IN_ARG_TMP %n
+  $f25_t_10 = Add $f25_t_8 48
+  $f25_iu8_11 = Cast u8x1 $f25_t_10
+  _ = RegionStore u8x1 44 $f25_t_9 $f25_iu8_11
   %v = Div %v 10
   %n = Add %n 1
   Br 0
@@ -347,14 +402,14 @@ End
 %i = Sub %n 1
 Block
 Loop proof=0
-  $f20_t_12 = CmpGt %i -1
-  $f20_t_13 = MaskNot $f20_t_12
-  BrIf $f20_t_13 1
-  $f20_t_14 = Add IN_ARG_TMP %i
-  $f20_ld_15 = RegionLoad u8x1 44 $f20_t_14
-  $f20_u8i_16 = Cast i64x1 $f20_ld_15
-  $f20_iu8_17 = Cast u8x1 $f20_u8i_16
-  _ = RegionStore u8x1 45 %pos $f20_iu8_17
+  $f25_t_12 = CmpGt %i -1
+  $f25_t_13 = MaskNot $f25_t_12
+  BrIf $f25_t_13 1
+  $f25_t_14 = Add IN_ARG_TMP %i
+  $f25_ld_15 = RegionLoad u8x1 44 $f25_t_14
+  $f25_u8i_16 = Cast i64x1 $f25_ld_15
+  $f25_iu8_17 = Cast u8x1 $f25_u8i_16
+  _ = RegionStore u8x1 45 %pos $f25_iu8_17
   %pos = Add %pos 1
   %i = Sub %i 1
   Br 0
@@ -362,8 +417,8 @@ End
 End
 End %pos
 
-# func 21: internal — append quoted JSON-escaped string into uw.out
-$fn_21 = Func 21
+# func 26: internal — append quoted JSON-escaped string into uw.out
+$fn_26 = Func 29
 local %pos = 0
 local %sk = 1
 local %slen = 2
@@ -371,89 +426,96 @@ local %i = 3
 local %b = 4
 %i = 0
 %b = 0
-$f21_iu8_1 = Cast u8x1 34
-_ = RegionStore u8x1 45 %pos $f21_iu8_1
+$f26_iu8_1 = Cast u8x1 34
+_ = RegionStore u8x1 45 %pos $f26_iu8_1
 %pos = Add %pos 1
-$f21_ld_2 = RegionLoad i64x1 46 10
+$f26_ld_2 = RegionLoad i64x1 46 10
 %i = 0
 Block
 Loop proof=0
-  $f21_t_3 = CmpLt %i %slen
-  $f21_t_4 = MaskNot $f21_t_3
-  BrIf $f21_t_4 1
-  $f21_t_5 = CmpEq %sk 0
-  If $f21_t_5
-    $f21_t_6 = Add $f21_ld_2 %i
-    $f21_db_7 = ConstDataLoad u8x1 0 $f21_t_6
-    $f21_t_8 = Cast i64x1 $f21_db_7
-    %b = $f21_t_8
+  $f26_t_3 = CmpLt %i %slen
+  $f26_t_4 = MaskNot $f26_t_3
+  BrIf $f26_t_4 1
+  $f26_t_5 = CmpEq %sk 0
+  If $f26_t_5
+    $f26_t_6 = Add $f26_ld_2 %i
+    $f26_db_7 = ConstDataLoad u8x1 0 $f26_t_6
+    $f26_t_8 = Cast i64x1 $f26_db_7
+    %b = $f26_t_8
   Else
-    $f21_t_9 = CmpEq %sk 1
-    If $f21_t_9
-      $f21_ld_10 = RegionLoad u8x1 36 %i
-      $f21_u8i_11 = Cast i64x1 $f21_ld_10
-      %b = $f21_u8i_11
+    $f26_t_9 = CmpEq %sk 1
+    If $f26_t_9
+      $f26_ld_10 = RegionLoad u8x1 36 %i
+      $f26_u8i_11 = Cast i64x1 $f26_ld_10
+      %b = $f26_u8i_11
     Else
-      $f21_ld_12 = RegionLoad u8x1 41 %i
-      $f21_u8i_13 = Cast i64x1 $f21_ld_12
-      %b = $f21_u8i_13
+      $f26_t_m1 = CmpEq %sk 2
+      If $f26_t_m1
+        $f26_ld_12 = RegionLoad u8x1 41 %i
+        $f26_u8i_13 = Cast i64x1 $f26_ld_12
+        %b = $f26_u8i_13
+      Else
+        $f26_ld_m2 = RegionLoad u8x1 48 %i
+        $f26_u8i_m3 = Cast i64x1 $f26_ld_m2
+        %b = $f26_u8i_m3
+      End
     End
   End
-  $f21_t_14 = CmpEq %b 34
-  $f21_t_15 = CmpEq %b 92
-  $f21_t_16 = MaskOr $f21_t_14 $f21_t_15
-  If $f21_t_16
-    $f21_iu8_17 = Cast u8x1 92
-    _ = RegionStore u8x1 45 %pos $f21_iu8_17
-    $f21_t_18 = Add %pos 1
-    $f21_iu8_19 = Cast u8x1 %b
-    _ = RegionStore u8x1 45 $f21_t_18 $f21_iu8_19
+  $f26_t_14 = CmpEq %b 34
+  $f26_t_15 = CmpEq %b 92
+  $f26_t_16 = MaskOr $f26_t_14 $f26_t_15
+  If $f26_t_16
+    $f26_iu8_17 = Cast u8x1 92
+    _ = RegionStore u8x1 45 %pos $f26_iu8_17
+    $f26_t_18 = Add %pos 1
+    $f26_iu8_19 = Cast u8x1 %b
+    _ = RegionStore u8x1 45 $f26_t_18 $f26_iu8_19
     %pos = Add %pos 2
   Else
-    $f21_t_20 = CmpEq %b 10
-    If $f21_t_20
-      $f21_iu8_21 = Cast u8x1 92
-      _ = RegionStore u8x1 45 %pos $f21_iu8_21
-      $f21_t_22 = Add %pos 1
-      $f21_iu8_23 = Cast u8x1 110
-      _ = RegionStore u8x1 45 $f21_t_22 $f21_iu8_23
+    $f26_t_20 = CmpEq %b 10
+    If $f26_t_20
+      $f26_iu8_21 = Cast u8x1 92
+      _ = RegionStore u8x1 45 %pos $f26_iu8_21
+      $f26_t_22 = Add %pos 1
+      $f26_iu8_23 = Cast u8x1 110
+      _ = RegionStore u8x1 45 $f26_t_22 $f26_iu8_23
       %pos = Add %pos 2
     Else
-      $f21_t_24 = CmpEq %b 13
-      If $f21_t_24
-        $f21_iu8_25 = Cast u8x1 92
-        _ = RegionStore u8x1 45 %pos $f21_iu8_25
-        $f21_t_26 = Add %pos 1
-        $f21_iu8_27 = Cast u8x1 114
-        _ = RegionStore u8x1 45 $f21_t_26 $f21_iu8_27
+      $f26_t_24 = CmpEq %b 13
+      If $f26_t_24
+        $f26_iu8_25 = Cast u8x1 92
+        _ = RegionStore u8x1 45 %pos $f26_iu8_25
+        $f26_t_26 = Add %pos 1
+        $f26_iu8_27 = Cast u8x1 114
+        _ = RegionStore u8x1 45 $f26_t_26 $f26_iu8_27
         %pos = Add %pos 2
       Else
-        $f21_t_28 = CmpEq %b 9
-        If $f21_t_28
-          $f21_iu8_29 = Cast u8x1 92
-          _ = RegionStore u8x1 45 %pos $f21_iu8_29
-          $f21_t_30 = Add %pos 1
-          $f21_iu8_31 = Cast u8x1 116
-          _ = RegionStore u8x1 45 $f21_t_30 $f21_iu8_31
+        $f26_t_28 = CmpEq %b 9
+        If $f26_t_28
+          $f26_iu8_29 = Cast u8x1 92
+          _ = RegionStore u8x1 45 %pos $f26_iu8_29
+          $f26_t_30 = Add %pos 1
+          $f26_iu8_31 = Cast u8x1 116
+          _ = RegionStore u8x1 45 $f26_t_30 $f26_iu8_31
           %pos = Add %pos 2
         Else
-          $f21_t_32 = CmpLt %b 32
-          If $f21_t_32
-            $f21_cr_33 = Call 19(%pos, K_U00.off, K_U00.len)
-            %pos = $f21_cr_33
-            $f21_t_34 = ShrU %b 4
-            $f21_t_35 = Add K_HEX_LO.off $f21_t_34
-            $f21_db_36 = ConstDataLoad u8x1 0 $f21_t_35
-            $f21_t_37 = BitAnd %b 15
-            $f21_t_38 = Add K_HEX_LO.off $f21_t_37
-            $f21_db_39 = ConstDataLoad u8x1 0 $f21_t_38
-            _ = RegionStore u8x1 45 %pos $f21_db_36
-            $f21_t_40 = Add %pos 1
-            _ = RegionStore u8x1 45 $f21_t_40 $f21_db_39
+          $f26_t_32 = CmpLt %b 32
+          If $f26_t_32
+            $f26_cr_33 = Call 27(%pos, K_U00.off, K_U00.len)
+            %pos = $f26_cr_33
+            $f26_t_34 = ShrU %b 4
+            $f26_t_35 = Add K_HEX_LO.off $f26_t_34
+            $f26_db_36 = ConstDataLoad u8x1 0 $f26_t_35
+            $f26_t_37 = BitAnd %b 15
+            $f26_t_38 = Add K_HEX_LO.off $f26_t_37
+            $f26_db_39 = ConstDataLoad u8x1 0 $f26_t_38
+            _ = RegionStore u8x1 45 %pos $f26_db_36
+            $f26_t_40 = Add %pos 1
+            _ = RegionStore u8x1 45 $f26_t_40 $f26_db_39
             %pos = Add %pos 2
           Else
-            $f21_iu8_41 = Cast u8x1 %b
-            _ = RegionStore u8x1 45 %pos $f21_iu8_41
+            $f26_iu8_41 = Cast u8x1 %b
+            _ = RegionStore u8x1 45 %pos $f26_iu8_41
             %pos = Add %pos 1
           End
         End
@@ -464,134 +526,142 @@ Loop proof=0
   Br 0
 End
 End
-$f21_iu8_42 = Cast u8x1 34
-_ = RegionStore u8x1 45 %pos $f21_iu8_42
-$f21_t_43 = Add %pos 1
-End $f21_t_43
+$f26_iu8_42 = Cast u8x1 34
+_ = RegionStore u8x1 45 %pos $f26_iu8_42
+$f26_t_43 = Add %pos 1
+End $f26_t_43
 
-# func 22: internal — write {"id":<raw_id> into uw.out[0..]
-$fn_22 = Func 22
+# func 27: internal — write {"id":<raw_id> into uw.out[0..]
+$fn_27 = Func 30
 local %i = 0
 %i = 0
-$f22_cr_1 = Call 19(0, K_RESP_ID.off, K_RESP_ID.len)
-$f22_ld_2 = RegionLoad i64x1 46 UWS_ID_LEN
+$f27_cr_1 = Call 27(0, K_RESP_ID.off, K_RESP_ID.len)
+$f27_ld_2 = RegionLoad i64x1 46 UWS_ID_LEN
 %i = 0
 Block
 Loop proof=0
-  $f22_t_3 = CmpLt %i $f22_ld_2
-  $f22_t_4 = MaskNot $f22_t_3
-  BrIf $f22_t_4 1
-  $f22_t_5 = Add $f22_cr_1 %i
-  $f22_t_6 = Add IN_RAW_ID %i
-  $f22_ld_7 = RegionLoad u8x1 44 $f22_t_6
-  _ = RegionStore u8x1 45 $f22_t_5 $f22_ld_7
+  $f27_t_3 = CmpLt %i $f27_ld_2
+  $f27_t_4 = MaskNot $f27_t_3
+  BrIf $f27_t_4 1
+  $f27_t_5 = Add $f27_cr_1 %i
+  $f27_t_6 = Add IN_RAW_ID %i
+  $f27_ld_7 = RegionLoad u8x1 44 $f27_t_6
+  _ = RegionStore u8x1 45 $f27_t_5 $f27_ld_7
   %i = Add %i 1
   Br 0
 End
 End
-$f22_t_8 = Add $f22_cr_1 $f22_ld_2
-End $f22_t_8
+$f27_t_8 = Add $f27_cr_1 $f27_ld_2
+End $f27_t_8
 
-# func 23: internal — write domain (code==0) or coded (code<0) error response line
-$fn_23 = Func 23
+# func 28: internal — write domain (code==0) or coded (code<0) error response line
+$fn_28 = Func 31
 local %code = 0
 local %sk = 1
 local %slen = 2
 local %p = 3
 %p = 0
-$f23_cr_1 = Call 22()
-%p = $f23_cr_1
-$f23_t_2 = CmpLt %code 0
-If $f23_t_2
-  $f23_cr_3 = Call 19(%p, K_RESP_ERR_CODE.off, K_RESP_ERR_CODE.len)
-  %p = $f23_cr_3
-  $f23_cr_4 = Call 20(%p, %code)
-  %p = $f23_cr_4
-  $f23_cr_5 = Call 19(%p, K_RESP_ERR_MSG.off, K_RESP_ERR_MSG.len)
-  %p = $f23_cr_5
-  $f23_cr_6 = Call 21(%p, %sk, %slen)
-  %p = $f23_cr_6
-  $f23_cr_7 = Call 19(%p, K_RESP_END_CODE.off, K_RESP_END_CODE.len)
-  %p = $f23_cr_7
+$f28_cr_1 = Call 30()
+%p = $f28_cr_1
+$f28_t_2 = CmpLt %code 0
+If $f28_t_2
+  $f28_cr_3 = Call 27(%p, K_RESP_ERR_CODE.off, K_RESP_ERR_CODE.len)
+  %p = $f28_cr_3
+  $f28_cr_4 = Call 28(%p, %code)
+  %p = $f28_cr_4
+  $f28_cr_5 = Call 27(%p, K_RESP_ERR_MSG.off, K_RESP_ERR_MSG.len)
+  %p = $f28_cr_5
+  $f28_cr_6 = Call 29(%p, %sk, %slen)
+  %p = $f28_cr_6
+  $f28_cr_7 = Call 27(%p, K_RESP_END_CODE.off, K_RESP_END_CODE.len)
+  %p = $f28_cr_7
 Else
-  $f23_cr_8 = Call 19(%p, K_RESP_ERR_STR.off, K_RESP_ERR_STR.len)
-  %p = $f23_cr_8
-  $f23_cr_9 = Call 21(%p, %sk, %slen)
-  %p = $f23_cr_9
-  $f23_cr_10 = Call 19(%p, K_RESP_END_OBJ.off, K_RESP_END_OBJ.len)
-  %p = $f23_cr_10
+  $f28_cr_8 = Call 27(%p, K_RESP_ERR_STR.off, K_RESP_ERR_STR.len)
+  %p = $f28_cr_8
+  $f28_cr_9 = Call 29(%p, %sk, %slen)
+  %p = $f28_cr_9
+  $f28_cr_10 = Call 27(%p, K_RESP_END_OBJ.off, K_RESP_END_OBJ.len)
+  %p = $f28_cr_10
 End
-_ = Call 18(0, %p)
+_ = Call 26(0, %p)
 End 0
 
-# func 24: internal — write {"id":...,"ok":<raw json>}\n
-$fn_24 = Func 24
+# func 29: internal — write {"id":...,"ok":<raw json>}\n
+$fn_29 = Func 32
 local %sk = 0
 local %slen = 1
 local %i = 2
 %i = 0
-$f24_cr_1 = Call 22()
-$f24_cr_2 = Call 19($f24_cr_1, K_RESP_OK.off, K_RESP_OK.len)
+$f29_cr_1 = Call 30()
+$f29_cr_2 = Call 27($f29_cr_1, K_RESP_OK.off, K_RESP_OK.len)
 %i = 0
 Block
 Loop proof=0
-  $f24_t_3 = CmpLt %i %slen
-  $f24_t_4 = MaskNot $f24_t_3
-  BrIf $f24_t_4 1
-  $f24_t_5 = CmpEq %sk 0
-  If $f24_t_5
-    $f24_t_6 = Add $f24_cr_2 %i
-    $f24_ld_7 = RegionLoad u8x1 33 %i
-    _ = RegionStore u8x1 45 $f24_t_6 $f24_ld_7
+  $f29_t_3 = CmpLt %i %slen
+  $f29_t_4 = MaskNot $f29_t_3
+  BrIf $f29_t_4 1
+  $f29_t_5 = CmpEq %sk 0
+  If $f29_t_5
+    $f29_t_6 = Add $f29_cr_2 %i
+    $f29_ld_7 = RegionLoad u8x1 33 %i
+    _ = RegionStore u8x1 45 $f29_t_6 $f29_ld_7
   Else
-    $f24_t_8 = CmpEq %sk 1
-    If $f24_t_8
-      $f24_t_9 = Add $f24_cr_2 %i
-      $f24_ld_10 = RegionLoad u8x1 36 %i
-      _ = RegionStore u8x1 45 $f24_t_9 $f24_ld_10
+    $f29_t_8 = CmpEq %sk 1
+    If $f29_t_8
+      $f29_t_9 = Add $f29_cr_2 %i
+      $f29_ld_10 = RegionLoad u8x1 36 %i
+      _ = RegionStore u8x1 45 $f29_t_9 $f29_ld_10
     Else
-      $f24_t_11 = Add $f24_cr_2 %i
-      $f24_ld_12 = RegionLoad u8x1 41 %i
-      _ = RegionStore u8x1 45 $f24_t_11 $f24_ld_12
+      $f29_t_m1 = CmpEq %sk 2
+      If $f29_t_m1
+        $f29_t_11 = Add $f29_cr_2 %i
+        $f29_ld_12 = RegionLoad u8x1 41 %i
+        _ = RegionStore u8x1 45 $f29_t_11 $f29_ld_12
+      Else
+        $f29_t_m2 = Add $f29_cr_2 %i
+        $f29_t_m4 = Add 65536 %i
+        $f29_ld_m3 = RegionLoad u8x1 48 $f29_t_m4
+        _ = RegionStore u8x1 45 $f29_t_m2 $f29_ld_m3
+      End
     End
   End
   %i = Add %i 1
   Br 0
 End
 End
-$f24_t_13 = Add $f24_cr_2 %slen
-$f24_cr_14 = Call 19($f24_t_13, K_RESP_END_OBJ.off, K_RESP_END_OBJ.len)
-_ = Call 18(0, $f24_cr_14)
+$f29_t_13 = Add $f29_cr_2 %slen
+$f29_cr_14 = Call 27($f29_t_13, K_RESP_END_OBJ.off, K_RESP_END_OBJ.len)
+_ = Call 26(0, $f29_cr_14)
 End 0
 
-# func 25: internal — compare uw.in slice with data seg 0
-$fn_25 = Func 25
+# func 30: internal — compare uw.in slice with data seg 0
+$fn_30 = Func 33
 local %off = 0
 local %ln = 1
 local %koff = 2
 local %klen = 3
 local %i = 4
 %i = 0
-$f25_t_1 = CmpEq %ln %klen
-$f25_t_2 = MaskNot $f25_t_1
-If $f25_t_2
+$f30_t_1 = CmpEq %ln %klen
+$f30_t_2 = MaskNot $f30_t_1
+If $f30_t_2
   Return 0
 End
 %i = 0
 Block
 Loop proof=0
-  $f25_t_3 = CmpLt %i %ln
-  $f25_t_4 = MaskNot $f25_t_3
-  BrIf $f25_t_4 1
-  $f25_t_5 = Add %off %i
-  $f25_ld_6 = RegionLoad u8x1 44 $f25_t_5
-  $f25_u8i_7 = Cast i64x1 $f25_ld_6
-  $f25_t_8 = Add %koff %i
-  $f25_db_9 = ConstDataLoad u8x1 0 $f25_t_8
-  $f25_t_10 = Cast i64x1 $f25_db_9
-  $f25_t_11 = CmpEq $f25_u8i_7 $f25_t_10
-  $f25_t_12 = MaskNot $f25_t_11
-  If $f25_t_12
+  $f30_t_3 = CmpLt %i %ln
+  $f30_t_4 = MaskNot $f30_t_3
+  BrIf $f30_t_4 1
+  $f30_t_5 = Add %off %i
+  $f30_ld_6 = RegionLoad u8x1 44 $f30_t_5
+  $f30_u8i_7 = Cast i64x1 $f30_ld_6
+  $f30_t_8 = Add %koff %i
+  $f30_db_9 = ConstDataLoad u8x1 0 $f30_t_8
+  $f30_t_10 = Cast i64x1 $f30_db_9
+  $f30_t_11 = CmpEq $f30_u8i_7 $f30_t_10
+  $f30_t_12 = MaskNot $f30_t_11
+  If $f30_t_12
     Return 0
   End
   %i = Add %i 1
@@ -600,8 +670,8 @@ End
 End
 End 1
 
-# func 26: internal — find JSON key from data seg 0
-$fn_26 = Func 26
+# func 31: internal — find JSON key from data seg 0
+$fn_31 = Func 34
 local %obj = 0
 local %koff = 1
 local %klen = 2
@@ -610,21 +680,21 @@ local %i = 3
 %i = 0
 Block
 Loop proof=0
-  $f26_t_1 = CmpLt %i %klen
-  $f26_t_2 = MaskNot $f26_t_1
-  BrIf $f26_t_2 1
-  $f26_t_3 = Add %koff %i
-  $f26_db_4 = ConstDataLoad u8x1 0 $f26_t_3
-  _ = RegionStore u8x1 9 %i $f26_db_4
+  $f31_t_1 = CmpLt %i %klen
+  $f31_t_2 = MaskNot $f31_t_1
+  BrIf $f31_t_2 1
+  $f31_t_3 = Add %koff %i
+  $f31_db_4 = ConstDataLoad u8x1 0 $f31_t_3
+  _ = RegionStore u8x1 9 %i $f31_db_4
   %i = Add %i 1
   Br 0
 End
 End
-$f26_cr_5 = Call json::obj_find_key(%obj, 0, %klen)
-End $f26_cr_5
+$f31_cr_5 = Call json::obj_find_key(%obj, 0, %klen)
+End $f31_cr_5
 
-# func 27: internal — parse and dispatch one NDJSON request line from uw.in[0..llen]
-$fn_27 = Func 27
+# func 32: internal — parse and dispatch one NDJSON request line from uw.in[0..llen]
+$fn_32 = Func 35
 local %llen = 0
 local %ln = 1
 local %nonws = 2
@@ -635,13 +705,13 @@ local %aidx = 4
 %i = 0
 %aidx = 0
 %ln = %llen
-$f27_t_1 = CmpGt %ln 0
-If $f27_t_1
-  $f27_t_2 = Sub %ln 1
-  $f27_ld_3 = RegionLoad u8x1 44 $f27_t_2
-  $f27_u8i_4 = Cast i64x1 $f27_ld_3
-  $f27_t_5 = CmpEq $f27_u8i_4 13
-  If $f27_t_5
+$f32_t_1 = CmpGt %ln 0
+If $f32_t_1
+  $f32_t_2 = Sub %ln 1
+  $f32_ld_3 = RegionLoad u8x1 44 $f32_t_2
+  $f32_u8i_4 = Cast i64x1 $f32_ld_3
+  $f32_t_5 = CmpEq $f32_u8i_4 13
+  If $f32_t_5
     %ln = Sub %ln 1
   End
 End
@@ -649,307 +719,695 @@ End
 %i = 0
 Block
 Loop proof=0
-  $f27_t_6 = CmpLt %i %ln
-  $f27_t_7 = MaskNot $f27_t_6
-  BrIf $f27_t_7 1
-  $f27_ld_8 = RegionLoad u8x1 44 %i
-  $f27_u8i_9 = Cast i64x1 $f27_ld_8
-  $f27_t_10 = CmpGt $f27_u8i_9 32
-  If $f27_t_10
+  $f32_t_6 = CmpLt %i %ln
+  $f32_t_7 = MaskNot $f32_t_6
+  BrIf $f32_t_7 1
+  $f32_ld_8 = RegionLoad u8x1 44 %i
+  $f32_u8i_9 = Cast i64x1 $f32_ld_8
+  $f32_t_10 = CmpGt $f32_u8i_9 32
+  If $f32_t_10
     %nonws = 1
-    $f27_t_11 = CmpEq 1 1
-    BrIf $f27_t_11 2
+    $f32_t_11 = CmpEq 1 1
+    BrIf $f32_t_11 2
   End
   %i = Add %i 1
   Br 0
 End
 End
-$f27_t_12 = CmpEq %nonws 0
-If $f27_t_12
+$f32_t_12 = CmpEq %nonws 0
+If $f32_t_12
   Return 0
 End
-$f27_t_13 = CmpGt %ln 520000
-If $f27_t_13
-  $f27_cr_14 = Call 19(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
-  _ = Call 18(0, $f27_cr_14)
+$f32_t_13 = CmpGt %ln 520000
+If $f32_t_13
+  $f32_cr_14 = Call 27(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
+  _ = Call 26(0, $f32_cr_14)
   Return 0
 End
-$f27_rl_15 = RegionLen 6
-$f27_t_16 = CmpLt $f27_rl_15 %ln
-If $f27_t_16
-  $f27_t_17 = Sub %ln $f27_rl_15
-  _ = RegionGrow i64x1 6 $f27_t_17
+$f32_rl_15 = RegionLen 6
+$f32_t_16 = CmpLt $f32_rl_15 %ln
+If $f32_t_16
+  $f32_t_17 = Sub %ln $f32_rl_15
+  _ = RegionGrow i64x1 6 $f32_t_17
 End
 %i = 0
 Block
 Loop proof=0
-  $f27_t_18 = CmpLt %i %ln
-  $f27_t_19 = MaskNot $f27_t_18
-  BrIf $f27_t_19 1
-  $f27_ld_20 = RegionLoad u8x1 44 %i
-  _ = RegionStore u8x1 6 %i $f27_ld_20
+  $f32_t_18 = CmpLt %i %ln
+  $f32_t_19 = MaskNot $f32_t_18
+  BrIf $f32_t_19 1
+  $f32_ld_20 = RegionLoad u8x1 44 %i
+  _ = RegionStore u8x1 6 %i $f32_ld_20
   %i = Add %i 1
   Br 0
 End
 End
-$f27_cr_21 = Call json::parse(%ln)
-$f27_t_22 = CmpLt $f27_cr_21 1
-$f27_cr_23 = Call json::node_kind(0)
-$f27_t_24 = CmpEq $f27_cr_23 J_OBJECT
-$f27_t_25 = MaskNot $f27_t_24
-$f27_t_26 = MaskOr $f27_t_22 $f27_t_25
-If $f27_t_26
-  $f27_cr_27 = Call 19(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
-  _ = Call 18(0, $f27_cr_27)
+$f32_cr_21 = Call json::parse(%ln)
+$f32_t_22 = CmpLt $f32_cr_21 1
+$f32_cr_23 = Call json::node_kind(0)
+$f32_t_24 = CmpEq $f32_cr_23 J_OBJECT
+$f32_t_25 = MaskNot $f32_t_24
+$f32_t_26 = MaskOr $f32_t_22 $f32_t_25
+If $f32_t_26
+  $f32_cr_27 = Call 27(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
+  _ = Call 26(0, $f32_cr_27)
   Return 0
 End
-$f27_cr_28 = Call 26(0, K_KEY_ID.off, K_KEY_ID.len)
-$f27_t_29 = CmpLt $f27_cr_28 0
-If $f27_t_29
+$f32_cr_28 = Call 34(0, K_KEY_ID.off, K_KEY_ID.len)
+$f32_t_29 = CmpLt $f32_cr_28 0
+If $f32_t_29
   %i = 0
   Block
   Loop proof=0
-    $f27_t_30 = CmpLt %i K_NULL.len
-    $f27_t_31 = MaskNot $f27_t_30
-    BrIf $f27_t_31 1
-    $f27_t_32 = Add IN_RAW_ID %i
-    $f27_t_33 = Add K_NULL.off %i
-    $f27_db_34 = ConstDataLoad u8x1 0 $f27_t_33
-    _ = RegionStore u8x1 44 $f27_t_32 $f27_db_34
+    $f32_t_30 = CmpLt %i K_NULL.len
+    $f32_t_31 = MaskNot $f32_t_30
+    BrIf $f32_t_31 1
+    $f32_t_32 = Add IN_RAW_ID %i
+    $f32_t_33 = Add K_NULL.off %i
+    $f32_db_34 = ConstDataLoad u8x1 0 $f32_t_33
+    _ = RegionStore u8x1 44 $f32_t_32 $f32_db_34
     %i = Add %i 1
     Br 0
   End
   End
   _ = RegionStore i64x1 46 UWS_ID_LEN K_NULL.len
 Else
-  $f27_cr_35 = Call json::node_kind($f27_cr_28)
-  $f27_t_36 = CmpEq $f27_cr_35 J_STRING
-  If $f27_t_36
-    $f27_cr_37 = Call json::node_off($f27_cr_28)
-    $f27_cr_38 = Call json::node_len($f27_cr_28)
-    $f27_t_39 = Add $f27_cr_38 2
-    $f27_t_40 = CmpGt $f27_t_39 128
-    If $f27_t_40
-      $f27_cr_41 = Call 19(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
-      _ = Call 18(0, $f27_cr_41)
+  $f32_cr_35 = Call json::node_kind($f32_cr_28)
+  $f32_t_36 = CmpEq $f32_cr_35 J_STRING
+  If $f32_t_36
+    $f32_cr_37 = Call json::node_off($f32_cr_28)
+    $f32_cr_38 = Call json::node_len($f32_cr_28)
+    $f32_t_39 = Add $f32_cr_38 2
+    $f32_t_40 = CmpGt $f32_t_39 128
+    If $f32_t_40
+      $f32_cr_41 = Call 27(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
+      _ = Call 26(0, $f32_cr_41)
       Return 0
     End
-    $f27_iu8_42 = Cast u8x1 34
-    _ = RegionStore u8x1 44 IN_RAW_ID $f27_iu8_42
+    $f32_iu8_42 = Cast u8x1 34
+    _ = RegionStore u8x1 44 IN_RAW_ID $f32_iu8_42
     %i = 0
     Block
     Loop proof=0
-      $f27_t_43 = CmpLt %i $f27_cr_38
-      $f27_t_44 = MaskNot $f27_t_43
-      BrIf $f27_t_44 1
-      $f27_t_45 = Add 1 %i
-      $f27_t_46 = Add IN_RAW_ID $f27_t_45
-      $f27_t_47 = Add $f27_cr_37 %i
-      $f27_ld_48 = RegionLoad u8x1 6 $f27_t_47
-      _ = RegionStore u8x1 44 $f27_t_46 $f27_ld_48
+      $f32_t_43 = CmpLt %i $f32_cr_38
+      $f32_t_44 = MaskNot $f32_t_43
+      BrIf $f32_t_44 1
+      $f32_t_45 = Add 1 %i
+      $f32_t_46 = Add IN_RAW_ID $f32_t_45
+      $f32_t_47 = Add $f32_cr_37 %i
+      $f32_ld_48 = RegionLoad u8x1 6 $f32_t_47
+      _ = RegionStore u8x1 44 $f32_t_46 $f32_ld_48
       %i = Add %i 1
       Br 0
     End
     End
-    $f27_t_49 = Add 1 $f27_cr_38
-    $f27_t_50 = Add IN_RAW_ID $f27_t_49
-    $f27_iu8_51 = Cast u8x1 34
-    _ = RegionStore u8x1 44 $f27_t_50 $f27_iu8_51
-    _ = RegionStore i64x1 46 UWS_ID_LEN $f27_t_39
+    $f32_t_49 = Add 1 $f32_cr_38
+    $f32_t_50 = Add IN_RAW_ID $f32_t_49
+    $f32_iu8_51 = Cast u8x1 34
+    _ = RegionStore u8x1 44 $f32_t_50 $f32_iu8_51
+    _ = RegionStore i64x1 46 UWS_ID_LEN $f32_t_39
   Else
-    $f27_t_52 = CmpEq $f27_cr_35 J_NUMBER
-    $f27_t_53 = CmpEq $f27_cr_35 J_NULL
-    $f27_t_54 = MaskOr $f27_t_52 $f27_t_53
-    If $f27_t_54
-      $f27_cr_55 = Call json::node_off($f27_cr_28)
-      $f27_cr_56 = Call json::node_len($f27_cr_28)
-      $f27_t_57 = CmpGt $f27_cr_56 128
-      If $f27_t_57
-        $f27_cr_58 = Call 19(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
-        _ = Call 18(0, $f27_cr_58)
+    $f32_t_52 = CmpEq $f32_cr_35 J_NUMBER
+    $f32_t_53 = CmpEq $f32_cr_35 J_NULL
+    $f32_t_54 = MaskOr $f32_t_52 $f32_t_53
+    If $f32_t_54
+      $f32_cr_55 = Call json::node_off($f32_cr_28)
+      $f32_cr_56 = Call json::node_len($f32_cr_28)
+      $f32_t_57 = CmpGt $f32_cr_56 128
+      If $f32_t_57
+        $f32_cr_58 = Call 27(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
+        _ = Call 26(0, $f32_cr_58)
         Return 0
       End
       %i = 0
       Block
       Loop proof=0
-        $f27_t_59 = CmpLt %i $f27_cr_56
-        $f27_t_60 = MaskNot $f27_t_59
-        BrIf $f27_t_60 1
-        $f27_t_61 = Add IN_RAW_ID %i
-        $f27_t_62 = Add $f27_cr_55 %i
-        $f27_ld_63 = RegionLoad u8x1 6 $f27_t_62
-        _ = RegionStore u8x1 44 $f27_t_61 $f27_ld_63
+        $f32_t_59 = CmpLt %i $f32_cr_56
+        $f32_t_60 = MaskNot $f32_t_59
+        BrIf $f32_t_60 1
+        $f32_t_61 = Add IN_RAW_ID %i
+        $f32_t_62 = Add $f32_cr_55 %i
+        $f32_ld_63 = RegionLoad u8x1 6 $f32_t_62
+        _ = RegionStore u8x1 44 $f32_t_61 $f32_ld_63
         %i = Add %i 1
         Br 0
       End
       End
-      _ = RegionStore i64x1 46 UWS_ID_LEN $f27_cr_56
+      _ = RegionStore i64x1 46 UWS_ID_LEN $f32_cr_56
     Else
-      $f27_cr_64 = Call 19(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
-      _ = Call 18(0, $f27_cr_64)
+      $f32_cr_64 = Call 27(0, K_ERR_BAD_ID.off, K_ERR_BAD_ID.len)
+      _ = Call 26(0, $f32_cr_64)
       Return 0
     End
   End
 End
-$f27_cr_65 = Call 26(0, K_KEY_OP.off, K_KEY_OP.len)
-$f27_t_66 = CmpLt $f27_cr_65 0
-$f27_cr_67 = Call json::node_kind($f27_cr_65)
-$f27_t_68 = CmpEq $f27_cr_67 J_STRING
-$f27_t_69 = MaskNot $f27_t_68
-$f27_t_70 = MaskOr $f27_t_66 $f27_t_69
-If $f27_t_70
+$f32_cr_65 = Call 34(0, K_KEY_OP.off, K_KEY_OP.len)
+$f32_t_66 = CmpLt $f32_cr_65 0
+$f32_cr_67 = Call json::node_kind($f32_cr_65)
+$f32_t_68 = CmpEq $f32_cr_67 J_STRING
+$f32_t_69 = MaskNot $f32_t_68
+$f32_t_70 = MaskOr $f32_t_66 $f32_t_69
+If $f32_t_70
   _ = RegionStore i64x1 46 10 K_ERR_NO_OP.off
-  _ = Call 23(-100, 0, K_ERR_NO_OP.len)
+  _ = Call 31(-100, 0, K_ERR_NO_OP.len)
   Return 0
 End
-$f27_cr_71 = Call json::unescape_str($f27_cr_65, 0)
-$f27_t_72 = CmpLt $f27_cr_71 1
-$f27_t_73 = CmpGt $f27_cr_71 256
-$f27_t_74 = MaskOr $f27_t_72 $f27_t_73
-If $f27_t_74
+$f32_cr_71 = Call json::unescape_str($f32_cr_65, 0)
+$f32_t_72 = CmpLt $f32_cr_71 1
+$f32_t_73 = CmpGt $f32_cr_71 256
+$f32_t_74 = MaskOr $f32_t_72 $f32_t_73
+If $f32_t_74
   _ = RegionStore i64x1 46 10 K_ERR_NO_OP.off
-  _ = Call 23(-100, 0, K_ERR_NO_OP.len)
+  _ = Call 31(-100, 0, K_ERR_NO_OP.len)
   Return 0
 End
 %i = 0
 Block
 Loop proof=0
-  $f27_t_75 = CmpLt %i $f27_cr_71
-  $f27_t_76 = MaskNot $f27_t_75
-  BrIf $f27_t_76 1
-  $f27_t_77 = Add IN_OP_STR %i
-  $f27_ld_78 = RegionLoad u8x1 9 %i
-  _ = RegionStore u8x1 44 $f27_t_77 $f27_ld_78
+  $f32_t_75 = CmpLt %i $f32_cr_71
+  $f32_t_76 = MaskNot $f32_t_75
+  BrIf $f32_t_76 1
+  $f32_t_77 = Add IN_OP_STR %i
+  $f32_ld_78 = RegionLoad u8x1 9 %i
+  _ = RegionStore u8x1 44 $f32_t_77 $f32_ld_78
   %i = Add %i 1
   Br 0
 End
 End
-$f27_cr_79 = Call 26(0, K_KEY_ARGS.off, K_KEY_ARGS.len)
-$f27_t_80 = CmpGt $f27_cr_79 -1
-If $f27_t_80
-  $f27_cr_81 = Call json::node_kind($f27_cr_79)
-  $f27_t_82 = CmpEq $f27_cr_81 J_OBJECT
-  $f27_t_83 = MaskNot $f27_t_82
-  If $f27_t_83
+$f32_cr_79 = Call 34(0, K_KEY_ARGS.off, K_KEY_ARGS.len)
+$f32_t_80 = CmpGt $f32_cr_79 -1
+If $f32_t_80
+  $f32_cr_81 = Call json::node_kind($f32_cr_79)
+  $f32_t_82 = CmpEq $f32_cr_81 J_OBJECT
+  $f32_t_83 = MaskNot $f32_t_82
+  If $f32_t_83
     _ = RegionStore i64x1 46 10 K_ERR_BAD_ARGS.off
-    _ = Call 23(-100, 0, K_ERR_BAD_ARGS.len)
+    _ = Call 31(-100, 0, K_ERR_BAD_ARGS.len)
     Return 0
   End
 End
-$f27_cr_84 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_PING.off, K_OP_PING.len)
-$f27_t_85 = CmpEq $f27_cr_84 1
-If $f27_t_85
-  $f27_cr_86 = Call 22()
-  $f27_cr_87 = Call 19($f27_cr_86, K_RESP_PONG.off, K_RESP_PONG.len)
-  _ = Call 18(0, $f27_cr_87)
+$f32_cr_84 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_PING.off, K_OP_PING.len)
+$f32_t_85 = CmpEq $f32_cr_84 1
+If $f32_t_85
+  $f32_cr_86 = Call 30()
+  $f32_cr_87 = Call 27($f32_cr_86, K_RESP_PONG.off, K_RESP_PONG.len)
+  _ = Call 26(0, $f32_cr_87)
   Return 0
 End
-$f27_cr_88 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_INFO.off, K_OP_INFO.len)
-$f27_t_89 = CmpEq $f27_cr_88 1
-If $f27_t_89
-  $f27_cr_90 = Call 22()
-  $f27_cr_91 = Call 19($f27_cr_90, K_RESP_INFO.off, K_RESP_INFO.len)
-  _ = Call 18(0, $f27_cr_91)
+$f32_cr_88 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_INFO.off, K_OP_INFO.len)
+$f32_t_89 = CmpEq $f32_cr_88 1
+If $f32_t_89
+  $f32_cr_90 = Call 30()
+  $f32_cr_91 = Call 27($f32_cr_90, K_RESP_INFO.off, K_RESP_INFO.len)
+  _ = Call 26(0, $f32_cr_91)
   Return 0
 End
-$f27_cr_92 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_HWID.off, K_OP_HWID.len)
-$f27_t_93 = CmpEq $f27_cr_92 1
-If $f27_t_93
-  $f27_cr_94 = Call hwid::get_hardware_id()
-  $f27_t_95 = CmpLt $f27_cr_94 0
-  If $f27_t_95
+$f32_cr_92 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_HWID.off, K_OP_HWID.len)
+$f32_t_93 = CmpEq $f32_cr_92 1
+If $f32_t_93
+  $f32_cr_94 = Call hwid::get_hardware_id()
+  $f32_t_95 = CmpLt $f32_cr_94 0
+  If $f32_t_95
     _ = RegionStore i64x1 46 10 K_ERR_HWID.off
-    _ = Call 23(0, 0, K_ERR_HWID.len)
+    _ = Call 31(0, 0, K_ERR_HWID.len)
   Else
-    _ = Call 24(0, $f27_cr_94)
+    _ = Call 32(0, $f32_cr_94)
   End
   Return 0
 End
-%aidx = $f27_cr_79
-$f27_t_96 = CmpLt %aidx 0
-If $f27_t_96
-  $f27_iu8_97 = Cast u8x1 123
-  _ = RegionStore u8x1 6 0 $f27_iu8_97
-  $f27_iu8_98 = Cast u8x1 125
-  _ = RegionStore u8x1 6 1 $f27_iu8_98
+%aidx = $f32_cr_79
+$f32_t_96 = CmpLt %aidx 0
+If $f32_t_96
+  $f32_iu8_97 = Cast u8x1 123
+  _ = RegionStore u8x1 6 0 $f32_iu8_97
+  $f32_iu8_98 = Cast u8x1 125
+  _ = RegionStore u8x1 6 1 $f32_iu8_98
   _ = Call json::parse(2)
   %aidx = 0
 End
-$f27_cr_99 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_INSP.off, K_OP_INSP.len)
-$f27_t_100 = CmpEq $f27_cr_99 1
-If $f27_t_100
-  $f27_cr_101 = Call imp::inspect_file(%aidx)
-  $f27_t_102 = CmpLt $f27_cr_101 0
-  If $f27_t_102
-    $f27_ld_103 = RegionLoad i64x1 40 8
-    $f27_ld_104 = RegionLoad i64x1 40 9
-    _ = Call 23($f27_ld_103, 1, $f27_ld_104)
+$f32_cr_99 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_INSP.off, K_OP_INSP.len)
+$f32_t_100 = CmpEq $f32_cr_99 1
+If $f32_t_100
+  $f32_cr_101 = Call imp::inspect_file(%aidx)
+  $f32_t_102 = CmpLt $f32_cr_101 0
+  If $f32_t_102
+    $f32_ld_103 = RegionLoad i64x1 40 8
+    $f32_ld_104 = RegionLoad i64x1 40 9
+    _ = Call 31($f32_ld_103, 1, $f32_ld_104)
   Else
-    _ = Call 24(1, $f27_cr_101)
+    _ = Call 32(1, $f32_cr_101)
   End
   Return 0
 End
-$f27_cr_105 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_EXEC.off, K_OP_EXEC.len)
-$f27_t_106 = CmpEq $f27_cr_105 1
-If $f27_t_106
-  $f27_cr_107 = Call imp::execute(%aidx)
-  $f27_t_108 = CmpLt $f27_cr_107 0
-  If $f27_t_108
-    $f27_ld_109 = RegionLoad i64x1 40 8
-    $f27_ld_110 = RegionLoad i64x1 40 9
-    _ = Call 23($f27_ld_109, 1, $f27_ld_110)
+$f32_cr_105 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_EXEC.off, K_OP_EXEC.len)
+$f32_t_106 = CmpEq $f32_cr_105 1
+If $f32_t_106
+  $f32_cr_107 = Call imp::execute(%aidx)
+  $f32_t_108 = CmpLt $f32_cr_107 0
+  If $f32_t_108
+    $f32_ld_109 = RegionLoad i64x1 40 8
+    $f32_ld_110 = RegionLoad i64x1 40 9
+    _ = Call 31($f32_ld_109, 1, $f32_ld_110)
   Else
-    _ = Call 24(1, $f27_cr_107)
+    _ = Call 32(1, $f32_cr_107)
   End
   Return 0
 End
-$f27_cr_111 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_DISC.off, K_OP_DISC.len)
-$f27_t_112 = CmpEq $f27_cr_111 1
-If $f27_t_112
-  $f27_cr_113 = Call imp::discard_file(%aidx)
-  $f27_t_114 = CmpLt $f27_cr_113 0
-  If $f27_t_114
-    $f27_ld_115 = RegionLoad i64x1 40 8
-    $f27_ld_116 = RegionLoad i64x1 40 9
-    _ = Call 23($f27_ld_115, 1, $f27_ld_116)
+$f32_cr_111 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_DISC.off, K_OP_DISC.len)
+$f32_t_112 = CmpEq $f32_cr_111 1
+If $f32_t_112
+  $f32_cr_113 = Call imp::discard_file(%aidx)
+  $f32_t_114 = CmpLt $f32_cr_113 0
+  If $f32_t_114
+    $f32_ld_115 = RegionLoad i64x1 40 8
+    $f32_ld_116 = RegionLoad i64x1 40 9
+    _ = Call 31($f32_ld_115, 1, $f32_ld_116)
   Else
-    _ = Call 24(1, $f27_cr_113)
+    _ = Call 32(1, $f32_cr_113)
   End
   Return 0
 End
-$f27_cr_117 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_TSMTP.off, K_OP_TSMTP.len)
-$f27_t_118 = CmpEq $f27_cr_117 1
-If $f27_t_118
-  $f27_cr_119 = Call smtpo::test_smtp_connection(%aidx)
-  $f27_t_120 = CmpLt $f27_cr_119 0
-  If $f27_t_120
-    $f27_ld_121 = RegionLoad i64x1 43 1
-    $f27_ld_122 = RegionLoad i64x1 43 2
-    _ = Call 23($f27_ld_121, 2, $f27_ld_122)
+$f32_cr_117 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_TSMTP.off, K_OP_TSMTP.len)
+$f32_t_118 = CmpEq $f32_cr_117 1
+If $f32_t_118
+  $f32_cr_119 = Call smtpo::test_smtp_connection(%aidx)
+  $f32_t_120 = CmpLt $f32_cr_119 0
+  If $f32_t_120
+    $f32_ld_121 = RegionLoad i64x1 43 1
+    $f32_ld_122 = RegionLoad i64x1 43 2
+    _ = Call 31($f32_ld_121, 2, $f32_ld_122)
   Else
-    _ = Call 24(2, $f27_cr_119)
+    _ = Call 32(2, $f32_cr_119)
   End
   Return 0
 End
-$f27_cr_123 = Call 25(IN_OP_STR, $f27_cr_71, K_OP_OUTR.off, K_OP_OUTR.len)
-$f27_t_124 = CmpEq $f27_cr_123 1
-If $f27_t_124
-  $f27_cr_125 = Call smtpo::send_email_outreach(%aidx)
-  $f27_t_126 = CmpLt $f27_cr_125 0
-  If $f27_t_126
-    $f27_ld_127 = RegionLoad i64x1 43 1
-    $f27_ld_128 = RegionLoad i64x1 43 2
-    _ = Call 23($f27_ld_127, 2, $f27_ld_128)
+$f32_cr_123 = Call 33(IN_OP_STR, $f32_cr_71, K_OP_OUTR.off, K_OP_OUTR.len)
+$f32_t_124 = CmpEq $f32_cr_123 1
+If $f32_t_124
+  $f32_cr_125 = Call smtpo::send_email_outreach(%aidx)
+  $f32_t_126 = CmpLt $f32_cr_125 0
+  If $f32_t_126
+    $f32_ld_127 = RegionLoad i64x1 43 1
+    $f32_ld_128 = RegionLoad i64x1 43 2
+    _ = Call 31($f32_ld_127, 2, $f32_ld_128)
   Else
-    _ = Call 24(2, $f27_cr_125)
+    _ = Call 32(2, $f32_cr_125)
+  End
+  Return 0
+End
+$f32_cr_b0a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKC.off, K_OP_BKC.len)
+$f32_t_b0b = CmpEq $f32_cr_b0a 1
+If $f32_t_b0b
+  $f32_cr_b0c = Call 37(%aidx)
+  $f32_t_b0d = CmpLt $f32_cr_b0c 0
+  If $f32_t_b0d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b0e = Call 19()
+  $f32_t_b0f = CmpLt $f32_cr_b0e 0
+  If $f32_t_b0f
+    $f32_cr_b0g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b0e, 3, $f32_cr_b0g)
+  Else
+    $f32_cr_b0h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b0h)
+  End
+  Return 0
+End
+$f32_cr_b1a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKSB.off, K_OP_BKSB.len)
+$f32_t_b1b = CmpEq $f32_cr_b1a 1
+If $f32_t_b1b
+  $f32_cr_b1c = Call 37(%aidx)
+  $f32_t_b1d = CmpLt $f32_cr_b1c 0
+  If $f32_t_b1d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b1e = Call 22()
+  $f32_t_b1f = CmpLt $f32_cr_b1e 0
+  If $f32_t_b1f
+    $f32_cr_b1g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b1e, 3, $f32_cr_b1g)
+  Else
+    $f32_cr_b1h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b1h)
+  End
+  Return 0
+End
+$f32_cr_b2a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKSC.off, K_OP_BKSC.len)
+$f32_t_b2b = CmpEq $f32_cr_b2a 1
+If $f32_t_b2b
+  $f32_cr_b2c = Call 37(%aidx)
+  $f32_t_b2d = CmpLt $f32_cr_b2c 0
+  If $f32_t_b2d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b2e = Call 23()
+  $f32_t_b2f = CmpLt $f32_cr_b2e 0
+  If $f32_t_b2f
+    $f32_cr_b2g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b2e, 3, $f32_cr_b2g)
+  Else
+    $f32_cr_b2h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b2h)
+  End
+  Return 0
+End
+$f32_cr_b3a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKSF.off, K_OP_BKSF.len)
+$f32_t_b3b = CmpEq $f32_cr_b3a 1
+If $f32_t_b3b
+  $f32_cr_b3c = Call 37(%aidx)
+  $f32_t_b3d = CmpLt $f32_cr_b3c 0
+  If $f32_t_b3d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b3e = Call 24()
+  $f32_t_b3f = CmpLt $f32_cr_b3e 0
+  If $f32_t_b3f
+    $f32_cr_b3g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b3e, 3, $f32_cr_b3g)
+  Else
+    $f32_cr_b3h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b3h)
+  End
+  Return 0
+End
+$f32_cr_b4a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKSD.off, K_OP_BKSD.len)
+$f32_t_b4b = CmpEq $f32_cr_b4a 1
+If $f32_t_b4b
+  $f32_cr_b4c = Call 37(%aidx)
+  $f32_t_b4d = CmpLt $f32_cr_b4c 0
+  If $f32_t_b4d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b4e = Call 25()
+  $f32_t_b4f = CmpLt $f32_cr_b4e 0
+  If $f32_t_b4f
+    $f32_cr_b4g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b4e, 3, $f32_cr_b4g)
+  Else
+    $f32_cr_b4h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b4h)
+  End
+  Return 0
+End
+$f32_cr_b5a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKI.off, K_OP_BKI.len)
+$f32_t_b5b = CmpEq $f32_cr_b5a 1
+If $f32_t_b5b
+  $f32_cr_b5c = Call 37(%aidx)
+  $f32_t_b5d = CmpLt $f32_cr_b5c 0
+  If $f32_t_b5d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b5e = Call 20()
+  $f32_t_b5f = CmpLt $f32_cr_b5e 0
+  If $f32_t_b5f
+    $f32_cr_b5g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b5e, 3, $f32_cr_b5g)
+  Else
+    $f32_cr_b5h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b5h)
+  End
+  Return 0
+End
+$f32_cr_b6a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_BKR.off, K_OP_BKR.len)
+$f32_t_b6b = CmpEq $f32_cr_b6a 1
+If $f32_t_b6b
+  $f32_cr_b6c = Call 37(%aidx)
+  $f32_t_b6d = CmpLt $f32_cr_b6c 0
+  If $f32_t_b6d
+    _ = RegionStore i64x1 46 10 K_ERR_BKARGS.off
+    _ = Call 31(-100, 0, K_ERR_BKARGS.len)
+    Return 0
+  End
+  $f32_cr_b6e = Call 21()
+  $f32_t_b6f = CmpLt $f32_cr_b6e 0
+  If $f32_t_b6f
+    $f32_cr_b6g = RegionLoad i64x1 49 1
+    _ = Call 31($f32_cr_b6e, 3, $f32_cr_b6g)
+  Else
+    $f32_cr_b6h = RegionLoad i64x1 49 17
+    _ = Call 32(3, $f32_cr_b6h)
   End
   Return 0
 End
 _ = RegionStore i64x1 46 10 K_ERR_UNSUP.off
-_ = Call 23(-104, 0, K_ERR_UNSUP.len)
+_ = Call 31(-104, 0, K_ERR_UNSUP.len)
 End 0
 
-# func 28: util_worker::main — rustsale-util-worker entry point
+# func 41: internal — copy JSON string arg (key in data seg 0) into bk.io[dst..] NUL-terminated; returns length (0 if absent/null) or <0
+$fn_41 = Func 36
+local %aidx = 0
+local %koff = 1
+local %klen = 2
+local %dst = 3
+local %i = 4
+local %kidx = 5
+local %n = 6
+%i = 0
+%n = 0
+%kidx = 0
+$f41_z = Cast u8x1 0
+_ = RegionStore u8x1 47 %dst $f41_z
+$f41_cr_1 = Call 34(%aidx, %koff, %klen)
+%kidx = $f41_cr_1
+$f41_t_2 = CmpGt %kidx -1
+If $f41_t_2
+  $f41_cr_3 = Call json::node_kind(%kidx)
+  $f41_t_4 = CmpEq $f41_cr_3 J_STRING
+  $f41_t_5 = CmpEq $f41_cr_3 J_NULL
+  $f41_t_6 = MaskOr $f41_t_4 $f41_t_5
+  $f41_t_7 = MaskNot $f41_t_6
+  If $f41_t_7
+    Return -1
+  End
+  If $f41_t_4
+    $f41_cr_8 = Call json::unescape_str(%kidx, 0)
+    $f41_t_9 = CmpLt $f41_cr_8 0
+    $f41_t_10 = CmpGt $f41_cr_8 3500
+    $f41_t_11 = MaskOr $f41_t_9 $f41_t_10
+    If $f41_t_11
+      Return -1
+    End
+    %i = 0
+    Block
+    Loop proof=0
+      $f41_t_12 = CmpLt %i $f41_cr_8
+      $f41_t_13 = MaskNot $f41_t_12
+      BrIf $f41_t_13 1
+      $f41_ld_14 = RegionLoad u8x1 9 %i
+      $f41_t_15 = Add %dst %i
+      _ = RegionStore u8x1 47 $f41_t_15 $f41_ld_14
+      %i = Add %i 1
+      Br 0
+    End
+    End
+    $f41_t_16 = Add %dst $f41_cr_8
+    _ = RegionStore u8x1 47 $f41_t_16 $f41_z
+    %n = $f41_cr_8
+  End
+End
+End %n
+
+# func 33: internal — marshal backup.* args into bk.io / bk.out (OUT_MAN) / bk.state opts; returns 0 or <0
+$fn_33 = Func 37
+local %aidx = 0
+local %i = 1
+local %dl = 2
+local %kidx = 3
+local %n = 4
+local %v = 5
+local %c = 6
+local %off = 7
+local %len = 8
+%i = 0
+%dl = 0
+%kidx = 0
+%n = 0
+%v = 0
+%c = 0
+%off = 0
+%len = 0
+$f33_cr_k1 = Call 36(%aidx, K_KEY_INP.off, K_KEY_INP.len, 0)
+$f33_t_k1 = CmpLt $f33_cr_k1 0
+If $f33_t_k1
+  Return -1
+End
+$f33_cr_k2 = Call 36(%aidx, K_KEY_OUTP.off, K_KEY_OUTP.len, 4096)
+$f33_t_k2 = CmpLt $f33_cr_k2 0
+If $f33_t_k2
+  Return -1
+End
+$f33_cr_k3 = Call 36(%aidx, K_KEY_FN.off, K_KEY_FN.len, 49152)
+$f33_t_k3 = CmpLt $f33_cr_k3 0
+If $f33_t_k3
+  Return -1
+End
+$f33_cr_k4 = Call 36(%aidx, K_KEY_SID.off, K_KEY_SID.len, 24576)
+$f33_t_k4 = CmpLt $f33_cr_k4 0
+If $f33_t_k4
+  Return -1
+End
+$f33_cr_k5 = Call 36(%aidx, K_KEY_SPATH.off, K_KEY_SPATH.len, 28672)
+$f33_t_k5 = CmpLt $f33_cr_k5 0
+If $f33_t_k5
+  Return -1
+End
+$f33_ld_d1 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+%dl = $f33_ld_d1
+$f33_t_d2 = CmpGt %dl 0
+$f33_t_d3 = CmpLt %dl 3500
+$f33_t_d4 = MaskAnd $f33_t_d2 $f33_t_d3
+$f33_t_d5 = MaskNot $f33_t_d4
+If $f33_t_d5
+  Return -2
+End
+%i = 0
+Block
+Loop proof=0
+  $f33_t_e1 = CmpLt %i %dl
+  $f33_t_e2 = MaskNot $f33_t_e1
+  BrIf $f33_t_e2 1
+  $f33_t_e3 = Add IN_DATA_DIR %i
+  $f33_ld_e4 = RegionLoad u8x1 44 $f33_t_e3
+  $f33_t_e5 = Add 8192 %i
+  _ = RegionStore u8x1 47 $f33_t_e5 $f33_ld_e4
+  %i = Add %i 1
+  Br 0
+End
+End
+%i = 0
+Block
+Loop proof=0
+  $f33_t_f1 = CmpLt %i K_SUF_DB.len
+  $f33_t_f2 = MaskNot $f33_t_f1
+  BrIf $f33_t_f2 1
+  $f33_t_f3 = Add K_SUF_DB.off %i
+  $f33_db_f4 = ConstDataLoad u8x1 0 $f33_t_f3
+  $f33_t_f5 = Add 8192 %dl
+  $f33_t_f6 = Add $f33_t_f5 %i
+  _ = RegionStore u8x1 47 $f33_t_f6 $f33_db_f4
+  %i = Add %i 1
+  Br 0
+End
+End
+$f33_z = Cast u8x1 0
+$f33_t_f7 = Add 8192 %dl
+$f33_t_f8 = Add $f33_t_f7 K_SUF_DB.len
+_ = RegionStore u8x1 47 $f33_t_f8 $f33_z
+$f33_cr_g1 = Call 34(%aidx, K_KEY_B64.off, K_KEY_B64.len)
+%kidx = $f33_cr_g1
+$f33_t_g2 = CmpGt %kidx -1
+If $f33_t_g2
+  $f33_cr_g3 = Call json::node_kind(%kidx)
+  $f33_t_g4 = CmpEq $f33_cr_g3 J_STRING
+  If $f33_t_g4
+    $f33_cr_g5 = Call json::node_off(%kidx)
+    %off = $f33_cr_g5
+    $f33_cr_g6 = Call json::node_len(%kidx)
+    %len = $f33_cr_g6
+    $f33_t_g7 = CmpLt %len 0
+    $f33_t_g8 = CmpGt %len 600000
+    $f33_t_g9 = MaskOr $f33_t_g7 $f33_t_g8
+    If $f33_t_g9
+      Return -1
+    End
+    %i = 0
+    %n = 0
+    Block
+    Loop proof=0
+      $f33_t_h1 = CmpLt %i %len
+      $f33_t_h2 = MaskNot $f33_t_h1
+      BrIf $f33_t_h2 1
+      $f33_t_h3 = Add %off %i
+      $f33_ld_h4 = RegionLoad u8x1 6 $f33_t_h3
+      $f33_u8i_h5 = Cast i64x1 $f33_ld_h4
+      %c = $f33_u8i_h5
+      $f33_t_h6 = CmpEq %c 92
+      If $f33_t_h6
+        $f33_t_h7 = Add %i 1
+        $f33_t_h8 = CmpLt $f33_t_h7 %len
+        If $f33_t_h8
+          $f33_t_h9 = Add %off $f33_t_h7
+          $f33_ld_h10 = RegionLoad u8x1 6 $f33_t_h9
+          $f33_u8i_h11 = Cast i64x1 $f33_ld_h10
+          $f33_t_h12 = CmpEq $f33_u8i_h11 47
+          If $f33_t_h12
+            %i = Add %i 1
+            %c = 47
+          End
+        End
+      End
+      $f33_t_h13 = Add 196608 %n
+      $f33_cb_h14 = Cast u8x1 %c
+      _ = RegionStore u8x1 48 $f33_t_h13 $f33_cb_h14
+      %n = Add %n 1
+      %i = Add %i 1
+      Br 0
+    End
+    End
+  End
+End
+%v = 0
+$f33_cr_i1 = Call 34(%aidx, K_KEY_TOT.off, K_KEY_TOT.len)
+%kidx = $f33_cr_i1
+$f33_t_i2 = CmpGt %kidx -1
+If $f33_t_i2
+  $f33_cr_i3 = Call json::node_kind(%kidx)
+  $f33_t_i4 = CmpEq $f33_cr_i3 J_NUMBER
+  If $f33_t_i4
+    $f33_cr_i5 = Call json::node_off(%kidx)
+    %off = $f33_cr_i5
+    $f33_cr_i6 = Call json::node_len(%kidx)
+    %len = $f33_cr_i6
+    $f33_t_i7 = CmpLt %len 1
+    $f33_t_i8 = CmpGt %len 15
+    $f33_t_i9 = MaskOr $f33_t_i7 $f33_t_i8
+    If $f33_t_i9
+      Return -1
+    End
+    %i = 0
+    Block
+    Loop proof=0
+      $f33_t_j1 = CmpLt %i %len
+      $f33_t_j2 = MaskNot $f33_t_j1
+      BrIf $f33_t_j2 1
+      $f33_t_j3 = Add %off %i
+      $f33_ld_j4 = RegionLoad u8x1 6 $f33_t_j3
+      $f33_u8i_j5 = Cast i64x1 $f33_ld_j4
+      %c = Sub $f33_u8i_j5 48
+      $f33_t_j6 = CmpLt %c 0
+      $f33_t_j7 = CmpGt %c 9
+      $f33_t_j8 = MaskOr $f33_t_j6 $f33_t_j7
+      If $f33_t_j8
+        Return -1
+      End
+      $f33_t_j9 = Mul %v 10
+      %v = Add $f33_t_j9 %c
+      %i = Add %i 1
+      Br 0
+    End
+    End
+  End
+End
+$f33_zz = Add 0 0
+_ = RegionStore i64x1 49 33 $f33_zz
+_ = RegionStore i64x1 49 9 %v
+_ = RegionStore i64x1 49 18 %n
+End 0
+
+# func 34: util_worker::main — rustsale-util-worker entry point
 $fn_entry = Func util_worker::main
 local %argi = 0
 local %ci = 1
@@ -973,67 +1431,68 @@ _ = RegionNew i64x1 46 UW_STATE_MAX
 _ = Call json::init()
 _ = Call hwid::init()
 _ = Call imp::init()
+_ = Call bk::init()
 _ = Call smtpo::init()
-$f28_t_1 = SysArgc
+$f34_t_1 = SysArgc
 %argi = 0
 Block
 Loop proof=0
-  $f28_t_2 = CmpLt %argi $f28_t_1
-  $f28_t_3 = MaskNot $f28_t_2
-  BrIf $f28_t_3 1
-  $f28_t_4 = SysArgv %argi 44 IN_ARG_TMP 4000
-  $f28_cr_5 = Call 25(IN_ARG_TMP, $f28_t_4, K_FL_VER1.off, K_FL_VER1.len)
-  $f28_cr_6 = Call 25(IN_ARG_TMP, $f28_t_4, K_FL_VER2.off, K_FL_VER2.len)
-  $f28_t_7 = BitOr $f28_cr_5 $f28_cr_6
-  $f28_t_8 = CmpGt $f28_t_7 0
-  If $f28_t_8
-    $f28_cr_9 = Call 19(0, K_VER_OUT.off, K_VER_OUT.len)
-    _ = Call 18(0, $f28_cr_9)
+  $f34_t_2 = CmpLt %argi $f34_t_1
+  $f34_t_3 = MaskNot $f34_t_2
+  BrIf $f34_t_3 1
+  $f34_t_4 = SysArgv %argi 44 IN_ARG_TMP 4000
+  $f34_cr_5 = Call 33(IN_ARG_TMP, $f34_t_4, K_FL_VER1.off, K_FL_VER1.len)
+  $f34_cr_6 = Call 33(IN_ARG_TMP, $f34_t_4, K_FL_VER2.off, K_FL_VER2.len)
+  $f34_t_7 = BitOr $f34_cr_5 $f34_cr_6
+  $f34_t_8 = CmpGt $f34_t_7 0
+  If $f34_t_8
+    $f34_cr_9 = Call 27(0, K_VER_OUT.off, K_VER_OUT.len)
+    _ = Call 26(0, $f34_cr_9)
     SysExit 0
     Return 0
   End
-  $f28_cr_10 = Call 25(IN_ARG_TMP, $f28_t_4, K_FL_HLP1.off, K_FL_HLP1.len)
-  $f28_cr_11 = Call 25(IN_ARG_TMP, $f28_t_4, K_FL_HLP2.off, K_FL_HLP2.len)
-  $f28_t_12 = BitOr $f28_cr_10 $f28_cr_11
-  $f28_t_13 = CmpGt $f28_t_12 0
-  If $f28_t_13
-    $f28_cr_14 = Call 19(0, K_HELP_OUT.off, K_HELP_OUT.len)
-    _ = Call 18(0, $f28_cr_14)
+  $f34_cr_10 = Call 33(IN_ARG_TMP, $f34_t_4, K_FL_HLP1.off, K_FL_HLP1.len)
+  $f34_cr_11 = Call 33(IN_ARG_TMP, $f34_t_4, K_FL_HLP2.off, K_FL_HLP2.len)
+  $f34_t_12 = BitOr $f34_cr_10 $f34_cr_11
+  $f34_t_13 = CmpGt $f34_t_12 0
+  If $f34_t_13
+    $f34_cr_14 = Call 27(0, K_HELP_OUT.off, K_HELP_OUT.len)
+    _ = Call 26(0, $f34_cr_14)
     SysExit 0
     Return 0
   End
-  $f28_cr_15 = Call 25(IN_ARG_TMP, $f28_t_4, K_FL_DD.off, K_FL_DD.len)
-  $f28_t_16 = CmpEq $f28_cr_15 1
-  If $f28_t_16
+  $f34_cr_15 = Call 33(IN_ARG_TMP, $f34_t_4, K_FL_DD.off, K_FL_DD.len)
+  $f34_t_16 = CmpEq $f34_cr_15 1
+  If $f34_t_16
     %argi = Add %argi 1
-    $f28_t_17 = CmpLt %argi $f28_t_1
-    If $f28_t_17
-      $f28_t_18 = SysArgv %argi 44 IN_DATA_DIR 4000
-      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f28_t_18
+    $f34_t_17 = CmpLt %argi $f34_t_1
+    If $f34_t_17
+      $f34_t_18 = SysArgv %argi 44 IN_DATA_DIR 4000
+      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f34_t_18
     End
   Else
-    $f28_t_19 = CmpGt $f28_t_4 11
-    If $f28_t_19
-      $f28_cr_20 = Call 25(IN_ARG_TMP, 11, K_FL_DDEQ.off, K_FL_DDEQ.len)
-      $f28_t_21 = CmpEq $f28_cr_20 1
-      If $f28_t_21
-        $f28_t_22 = Sub $f28_t_4 11
+    $f34_t_19 = CmpGt $f34_t_4 11
+    If $f34_t_19
+      $f34_cr_20 = Call 33(IN_ARG_TMP, 11, K_FL_DDEQ.off, K_FL_DDEQ.len)
+      $f34_t_21 = CmpEq $f34_cr_20 1
+      If $f34_t_21
+        $f34_t_22 = Sub $f34_t_4 11
         %ci = 0
         Block
         Loop proof=0
-          $f28_t_23 = CmpLt %ci $f28_t_22
-          $f28_t_24 = MaskNot $f28_t_23
-          BrIf $f28_t_24 1
-          $f28_t_25 = Add IN_DATA_DIR %ci
-          $f28_t_26 = Add IN_ARG_TMP 11
-          $f28_t_27 = Add $f28_t_26 %ci
-          $f28_ld_28 = RegionLoad u8x1 44 $f28_t_27
-          _ = RegionStore u8x1 44 $f28_t_25 $f28_ld_28
+          $f34_t_23 = CmpLt %ci $f34_t_22
+          $f34_t_24 = MaskNot $f34_t_23
+          BrIf $f34_t_24 1
+          $f34_t_25 = Add IN_DATA_DIR %ci
+          $f34_t_26 = Add IN_ARG_TMP 11
+          $f34_t_27 = Add $f34_t_26 %ci
+          $f34_ld_28 = RegionLoad u8x1 44 $f34_t_27
+          _ = RegionStore u8x1 44 $f34_t_25 $f34_ld_28
           %ci = Add %ci 1
           Br 0
         End
         End
-        _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f28_t_22
+        _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f34_t_22
       End
     End
   End
@@ -1041,79 +1500,79 @@ Loop proof=0
   Br 0
 End
 End
-$f28_ld_29 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
-$f28_t_30 = CmpLt $f28_ld_29 1
-If $f28_t_30
+$f34_ld_29 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+$f34_t_30 = CmpLt $f34_ld_29 1
+If $f34_t_30
   %i = 0
   Block
   Loop proof=0
-    $f28_t_31 = CmpLt %i K_ENV_DD.len
-    $f28_t_32 = MaskNot $f28_t_31
-    BrIf $f28_t_32 1
-    $f28_t_33 = Add IN_ARG_TMP %i
-    $f28_t_34 = Add K_ENV_DD.off %i
-    $f28_db_35 = ConstDataLoad u8x1 0 $f28_t_34
-    _ = RegionStore u8x1 44 $f28_t_33 $f28_db_35
+    $f34_t_31 = CmpLt %i K_ENV_DD.len
+    $f34_t_32 = MaskNot $f34_t_31
+    BrIf $f34_t_32 1
+    $f34_t_33 = Add IN_ARG_TMP %i
+    $f34_t_34 = Add K_ENV_DD.off %i
+    $f34_db_35 = ConstDataLoad u8x1 0 $f34_t_34
+    _ = RegionStore u8x1 44 $f34_t_33 $f34_db_35
     %i = Add %i 1
     Br 0
   End
   End
-  $f28_t_36 = Add IN_ARG_TMP K_ENV_DD.len
-  $f28_iu8_37 = Cast u8x1 0
-  _ = RegionStore u8x1 44 $f28_t_36 $f28_iu8_37
+  $f34_t_36 = Add IN_ARG_TMP K_ENV_DD.len
+  $f34_iu8_37 = Cast u8x1 0
+  _ = RegionStore u8x1 44 $f34_t_36 $f34_iu8_37
   RegionLease u8x1 44
-  $f28_t_38 = Add K_ENV_DD.len 1
-  $f28_c_39 = ConstI64 i64x1 const_i64=IN_ARG_TMP
-  $f28_fb_40 = FfiBuf i64x1 a=44 b=ptr_nul c=$f28_c_39 d=$f28_t_38
-  $f28_fc_41 = FfiCall i64x1 a=2 b=$f28_fb_40 c=none d=none
+  $f34_t_38 = Add K_ENV_DD.len 1
+  $f34_c_39 = ConstI64 i64x1 const_i64=IN_ARG_TMP
+  $f34_fb_40 = FfiBuf i64x1 a=44 b=ptr_nul c=$f34_c_39 d=$f34_t_38
+  $f34_fc_41 = FfiCall i64x1 a=2 b=$f34_fb_40 c=none d=none
   RegionEndLease u8x1 44
-  $f28_t_42 = CmpGt $f28_fc_41 0
-  If $f28_t_42
-    $f28_fc_43 = FfiCall i64x1 a=4 b=$f28_fc_41 c=none d=none
-    $f28_t_44 = CmpGt $f28_fc_43 0
-    $f28_t_45 = CmpLt $f28_fc_43 4000
-    $f28_t_46 = MaskAnd $f28_t_44 $f28_t_45
-    If $f28_t_46
-      $f28_c_47 = ConstI64 i64x1 const_i64=IN_DATA_DIR
-      $f28_fb_48 = FfiBuf i64x1 a=44 b=ptr_mut c=$f28_c_47 d=$f28_fc_43
-      _ = FfiCall i64x1 a=5 b=$f28_fb_48 c=$f28_fc_41 d=$f28_fc_43
-      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f28_fc_43
+  $f34_t_42 = CmpGt $f34_fc_41 0
+  If $f34_t_42
+    $f34_fc_43 = FfiCall i64x1 a=4 b=$f34_fc_41 c=none d=none
+    $f34_t_44 = CmpGt $f34_fc_43 0
+    $f34_t_45 = CmpLt $f34_fc_43 4000
+    $f34_t_46 = MaskAnd $f34_t_44 $f34_t_45
+    If $f34_t_46
+      $f34_c_47 = ConstI64 i64x1 const_i64=IN_DATA_DIR
+      $f34_fb_48 = FfiBuf i64x1 a=44 b=ptr_mut c=$f34_c_47 d=$f34_fc_43
+      _ = FfiCall i64x1 a=5 b=$f34_fb_48 c=$f34_fc_41 d=$f34_fc_43
+      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f34_fc_43
     End
   End
 End
-$f28_ld_49 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
-$f28_t_50 = CmpLt $f28_ld_49 1
-If $f28_t_50
-  $f28_c_51 = ConstI64 i64x1 const_i64=IN_DATA_DIR
-  $f28_c_52 = ConstI64 i64x1 const_i64=4000
-  $f28_fb_53 = FfiBuf i64x1 a=44 b=ptr_mut c=$f28_c_51 d=$f28_c_52
-  $f28_c_54 = ConstI64 i64x1 const_i64=4000
-  $f28_fc_55 = FfiCall i64x1 a=3 b=$f28_fb_53 c=$f28_c_54 d=none
-  $f28_t_56 = CmpGt $f28_fc_55 0
-  If $f28_t_56
-    $f28_fc_57 = FfiCall i64x1 a=4 b=$f28_fc_55 c=none d=none
-    $f28_t_58 = CmpGt $f28_fc_57 0
-    $f28_t_59 = CmpLt $f28_fc_57 4000
-    $f28_t_60 = MaskAnd $f28_t_58 $f28_t_59
-    If $f28_t_60
-      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f28_fc_57
+$f34_ld_49 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+$f34_t_50 = CmpLt $f34_ld_49 1
+If $f34_t_50
+  $f34_c_51 = ConstI64 i64x1 const_i64=IN_DATA_DIR
+  $f34_c_52 = ConstI64 i64x1 const_i64=4000
+  $f34_fb_53 = FfiBuf i64x1 a=44 b=ptr_mut c=$f34_c_51 d=$f34_c_52
+  $f34_c_54 = ConstI64 i64x1 const_i64=4000
+  $f34_fc_55 = FfiCall i64x1 a=3 b=$f34_fb_53 c=$f34_c_54 d=none
+  $f34_t_56 = CmpGt $f34_fc_55 0
+  If $f34_t_56
+    $f34_fc_57 = FfiCall i64x1 a=4 b=$f34_fc_55 c=none d=none
+    $f34_t_58 = CmpGt $f34_fc_57 0
+    $f34_t_59 = CmpLt $f34_fc_57 4000
+    $f34_t_60 = MaskAnd $f34_t_58 $f34_t_59
+    If $f34_t_60
+      _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN $f34_fc_57
     End
   End
 End
-$f28_ld_61 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
-%dlen = $f28_ld_61
+$f34_ld_61 = RegionLoad i64x1 46 UWS_DATA_DIR_LEN
+%dlen = $f34_ld_61
 Block
 Loop proof=0
-  $f28_t_62 = CmpGt %dlen 1
-  $f28_t_63 = MaskNot $f28_t_62
-  BrIf $f28_t_63 1
-  $f28_t_64 = Sub %dlen 1
-  $f28_t_65 = Add IN_DATA_DIR $f28_t_64
-  $f28_ld_66 = RegionLoad u8x1 44 $f28_t_65
-  $f28_u8i_67 = Cast i64x1 $f28_ld_66
-  $f28_t_68 = CmpEq $f28_u8i_67 47
-  $f28_t_69 = MaskNot $f28_t_68
-  BrIf $f28_t_69 1
+  $f34_t_62 = CmpGt %dlen 1
+  $f34_t_63 = MaskNot $f34_t_62
+  BrIf $f34_t_63 1
+  $f34_t_64 = Sub %dlen 1
+  $f34_t_65 = Add IN_DATA_DIR $f34_t_64
+  $f34_ld_66 = RegionLoad u8x1 44 $f34_t_65
+  $f34_u8i_67 = Cast i64x1 $f34_ld_66
+  $f34_t_68 = CmpEq $f34_u8i_67 47
+  $f34_t_69 = MaskNot $f34_t_68
+  BrIf $f34_t_69 1
   %dlen = Sub %dlen 1
   Br 0
 End
@@ -1122,13 +1581,13 @@ _ = RegionStore i64x1 46 UWS_DATA_DIR_LEN %dlen
 %i = 0
 Block
 Loop proof=0
-  $f28_t_70 = CmpLt %i %dlen
-  $f28_t_71 = MaskNot $f28_t_70
-  BrIf $f28_t_71 1
-  $f28_t_72 = Add IN_DATA_DIR %i
-  $f28_ld_73 = RegionLoad u8x1 44 $f28_t_72
-  _ = RegionStore u8x1 35 %i $f28_ld_73
-  _ = RegionStore u8x1 42 %i $f28_ld_73
+  $f34_t_70 = CmpLt %i %dlen
+  $f34_t_71 = MaskNot $f34_t_70
+  BrIf $f34_t_71 1
+  $f34_t_72 = Add IN_DATA_DIR %i
+  $f34_ld_73 = RegionLoad u8x1 44 $f34_t_72
+  _ = RegionStore u8x1 35 %i $f34_ld_73
+  _ = RegionStore u8x1 42 %i $f34_ld_73
   %i = Add %i 1
   Br 0
 End
@@ -1138,71 +1597,71 @@ _ = Call smtpo::set_data_dir(%dlen)
 _ = RegionStore i64x1 46 UWS_BUF_LEN 0
 Block
 Loop proof=0
-  $f28_ld_74 = RegionLoad i64x1 46 UWS_BUF_LEN
-  $f28_t_75 = Sub IN_LINE_CAP $f28_ld_74
-  $f28_t_76 = CmpLt $f28_t_75 1
-  If $f28_t_76
+  $f34_ld_74 = RegionLoad i64x1 46 UWS_BUF_LEN
+  $f34_t_75 = Sub IN_LINE_CAP $f34_ld_74
+  $f34_t_76 = CmpLt $f34_t_75 1
+  If $f34_t_76
     _ = RegionStore i64x1 46 UWS_BUF_LEN 0
-    $f28_cr_77 = Call 19(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
-    _ = Call 18(0, $f28_cr_77)
+    $f34_cr_77 = Call 27(0, K_ERR_INV_JSON.off, K_ERR_INV_JSON.len)
+    _ = Call 26(0, $f34_cr_77)
     Br 1
   End
-  %rdcap = $f28_t_75
-  $f28_t_78 = CmpGt %rdcap 65536
-  If $f28_t_78
+  %rdcap = $f34_t_75
+  $f34_t_78 = CmpGt %rdcap 65536
+  If $f34_t_78
     %rdcap = 65536
   End
-  $f28_bl_79 = Add %rdcap 0
-  $f28_fb_80 = FfiBuf i64x1 a=44 b=ptr_mut c=$f28_ld_74 d=$f28_bl_79
-  $f28_c_81 = ConstI64 i64x1 const_i64=0
-  $f28_av_82 = Add %rdcap 0
-  $f28_fc_83 = FfiCall i64x1 a=0 b=$f28_c_81 c=$f28_fb_80 d=$f28_av_82
-  $f28_t_84 = CmpLt $f28_fc_83 1
-  BrIf $f28_t_84 1
-  $f28_t_85 = Add $f28_ld_74 $f28_fc_83
-  _ = RegionStore i64x1 46 UWS_BUF_LEN $f28_t_85
+  $f34_bl_79 = Add %rdcap 0
+  $f34_fb_80 = FfiBuf i64x1 a=44 b=ptr_mut c=$f34_ld_74 d=$f34_bl_79
+  $f34_c_81 = ConstI64 i64x1 const_i64=0
+  $f34_av_82 = Add %rdcap 0
+  $f34_fc_83 = FfiCall i64x1 a=0 b=$f34_c_81 c=$f34_fb_80 d=$f34_av_82
+  $f34_t_84 = CmpLt $f34_fc_83 1
+  BrIf $f34_t_84 1
+  $f34_t_85 = Add $f34_ld_74 $f34_fc_83
+  _ = RegionStore i64x1 46 UWS_BUF_LEN $f34_t_85
   Block
   Loop proof=0
-    $f28_ld_86 = RegionLoad i64x1 46 UWS_BUF_LEN
+    $f34_ld_86 = RegionLoad i64x1 46 UWS_BUF_LEN
     %nlpos = -1
     %si = 0
     Block
     Loop proof=0
-      $f28_t_87 = CmpLt %si $f28_ld_86
-      $f28_t_88 = MaskNot $f28_t_87
-      BrIf $f28_t_88 1
-      $f28_ld_89 = RegionLoad u8x1 44 %si
-      $f28_u8i_90 = Cast i64x1 $f28_ld_89
-      $f28_t_91 = CmpEq $f28_u8i_90 10
-      If $f28_t_91
+      $f34_t_87 = CmpLt %si $f34_ld_86
+      $f34_t_88 = MaskNot $f34_t_87
+      BrIf $f34_t_88 1
+      $f34_ld_89 = RegionLoad u8x1 44 %si
+      $f34_u8i_90 = Cast i64x1 $f34_ld_89
+      $f34_t_91 = CmpEq $f34_u8i_90 10
+      If $f34_t_91
         %nlpos = %si
-        $f28_t_92 = CmpEq 1 1
-        BrIf $f28_t_92 2
+        $f34_t_92 = CmpEq 1 1
+        BrIf $f34_t_92 2
       End
       %si = Add %si 1
       Br 0
     End
     End
-    $f28_t_93 = CmpLt %nlpos 0
-    BrIf $f28_t_93 1
-    _ = Call 27(%nlpos)
-    $f28_t_94 = Add %nlpos 1
-    $f28_ld_95 = RegionLoad i64x1 46 UWS_BUF_LEN
-    $f28_t_96 = Sub $f28_ld_95 $f28_t_94
+    $f34_t_93 = CmpLt %nlpos 0
+    BrIf $f34_t_93 1
+    _ = Call 35(%nlpos)
+    $f34_t_94 = Add %nlpos 1
+    $f34_ld_95 = RegionLoad i64x1 46 UWS_BUF_LEN
+    $f34_t_96 = Sub $f34_ld_95 $f34_t_94
     %sh = 0
     Block
     Loop proof=0
-      $f28_t_97 = CmpLt %sh $f28_t_96
-      $f28_t_98 = MaskNot $f28_t_97
-      BrIf $f28_t_98 1
-      $f28_t_99 = Add $f28_t_94 %sh
-      $f28_ld_100 = RegionLoad u8x1 44 $f28_t_99
-      _ = RegionStore u8x1 44 %sh $f28_ld_100
+      $f34_t_97 = CmpLt %sh $f34_t_96
+      $f34_t_98 = MaskNot $f34_t_97
+      BrIf $f34_t_98 1
+      $f34_t_99 = Add $f34_t_94 %sh
+      $f34_ld_100 = RegionLoad u8x1 44 $f34_t_99
+      _ = RegionStore u8x1 44 %sh $f34_ld_100
       %sh = Add %sh 1
       Br 0
     End
     End
-    _ = RegionStore i64x1 46 UWS_BUF_LEN $f28_t_96
+    _ = RegionStore i64x1 46 UWS_BUF_LEN $f34_t_96
     Br 0
   End
   End
