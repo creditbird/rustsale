@@ -135,6 +135,20 @@ test("Zalo (e): Kiểm tra on an expired session warns, never the old green toas
   expect(has(app, "đang hoạt động bình thường")).toBe(false);
 });
 
+test("Zalo (e2): Kiểm tra during a network drop shows the network warning, neither 'hết hạn' nor 'hoạt động bình thường'", async () => {
+  const net = "Không kiểm tra được phiên Zalo do lỗi mạng. Vui lòng thử lại.";
+  const app = await openAccounts("zalo", {
+    "Zalo.accounts": () => [zalo("z1", "valid", "connected")],
+    "Zalo.verifySession": () => ({ is_valid: false, error_message: net }),
+  });
+  await app.waitFor("id:settings-zalo-verify-z1");
+  await app.press("id:settings-zalo-verify-z1");
+  await app.waitUntil(() => app.texts().some((t) => t === net));
+  expect(has(app, "Phiên Zalo đã hết hạn")).toBe(false);
+  expect(has(app, "đang hoạt động bình thường")).toBe(false);
+  expect(has(app, "Hợp lệ")).toBe(true);
+});
+
 test("Zalo (f): Kết nối lại on an expired account opens the QR dialog in one tap, without calling the worker", async () => {
   let reconnects = 0;
   let qrStarts = 0;

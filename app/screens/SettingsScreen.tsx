@@ -508,8 +508,15 @@ function ZaloAccounts() {
     await load();
     if (!ok) return;
     const latest = accounts().find((x) => x.accountKey === account.accountKey);
-    if (res?.is_valid === false || latest?.authStatus === "expired") {
+    const errText = localizeChannelError(res?.error_message);
+    // A failed check is "expired" only when the login says so; a network drop keeps `authStatus` valid and carries its own message.
+    const isExpired =
+      latest?.authStatus === "expired" ||
+      (res?.is_valid === false && (errText === null || errText.toLowerCase().includes("hết hạn")));
+    if (isExpired) {
       notify("Phiên Zalo đã hết hạn — bấm Kết nối lại để quét mã QR", "warning");
+    } else if (res?.is_valid === false) {
+      notify(errText ?? "Không kiểm tra được phiên Zalo. Kiểm tra mạng và thử lại.", "warning");
     } else {
       notify("Phiên Zalo đang hoạt động bình thường", "success");
     }
