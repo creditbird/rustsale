@@ -326,6 +326,26 @@ async function startMockSmtpServer(opts: MockSmtpOpts = {}): Promise<{
   close: () => Promise<void>;
 }> {
   const mails: ReceivedMail[] = [];
+  // Bun 1.3.11 hangs on in-place `new tls.TLSSocket(rawSock, { isServer: true })` upgrades,
+  // so terminate server-side TLS on an internal loopback `tls.createServer` bridged after
+  // `220 2.0.0 Ready to start TLS` is flushed. The worker still performs a real end-to-end
+  // OpenSSL STARTTLS handshake and certificate verification against this server.
+  let tlsInnerServer: tls.Server | null = null;
+  let tlsInnerPort = 0;
+  const pendingTlsHandlers: Array<(tlsSock: tls.TLSSocket) => void> = [];
+  if (opts.starttls) {
+    tlsInnerServer = tls.createServer(
+      { key: opts.starttls.key, cert: opts.starttls.cert },
+      (tlsSock) => {
+        const handler = pendingTlsHandlers.shift();
+        if (handler) handler(tlsSock);
+        else tlsSock.end();
+      },
+    );
+    await new Promise<void>((res) => tlsInnerServer!.listen(0, "127.0.0.1", res));
+    tlsInnerPort = (tlsInnerServer.address() as net.AddressInfo).port;
+  }
+
   const server = net.createServer((rawSock) => {
     let sock: net.Socket | tls.TLSSocket = rawSock;
     let buf = "";
@@ -369,16 +389,23 @@ async function startMockSmtpServer(opts: MockSmtpOpts = {}): Promise<{
         }
         send("250 AUTH PLAIN LOGIN");
       } else if (upper === "STARTTLS" && opts.starttls && !usedTls) {
-        send("220 2.0.0 Ready to start TLS");
-        rawSock.removeAllListeners("data");
-        const tlsSock = new tls.TLSSocket(rawSock, {
-          isServer: true,
-          key: opts.starttls.key,
-          cert: opts.starttls.cert,
-        });
         usedTls = true;
-        sock = tlsSock;
-        attachDataHandler(tlsSock);
+        rawSock.pause();
+        rawSock.removeAllListeners("data");
+        buf = "";
+        rawSock.write("220 2.0.0 Ready to start TLS\r\n", () => {
+          pendingTlsHandlers.push((tlsSock) => {
+            sock = tlsSock;
+            attachDataHandler(tlsSock);
+          });
+          const bridge = net.connect(tlsInnerPort, "127.0.0.1");
+          bridge.on("error", () => rawSock.destroy());
+          rawSock.on("error", () => bridge.destroy());
+          rawSock.on("close", () => bridge.destroy());
+          bridge.on("close", () => rawSock.destroy());
+          rawSock.pipe(bridge);
+          bridge.pipe(rawSock);
+        });
       } else if (upper.startsWith("AUTH PLAIN")) {
         authSeen.push(line);
         if (opts.rejectAuthWith) {
@@ -413,7 +440,7 @@ async function startMockSmtpServer(opts: MockSmtpOpts = {}): Promise<{
           const line = buf.slice(0, idx);
           buf = buf.slice(idx + 2);
           handleLine(line);
-          if (sock !== s) break; // upgraded to TLS
+          if (usedTls && s === rawSock) break; // upgraded to TLS
         }
       });
       s.on("error", () => {});
@@ -428,7 +455,12 @@ async function startMockSmtpServer(opts: MockSmtpOpts = {}): Promise<{
   return {
     port: addr.port,
     mails,
-    close: () => new Promise<void>((res) => server.close(() => res())),
+    close: async () => {
+      await new Promise<void>((res) => server.close(() => res()));
+      if (tlsInnerServer) {
+        await new Promise<void>((res) => tlsInnerServer!.close(() => res()));
+      }
+    },
   };
 }
 
