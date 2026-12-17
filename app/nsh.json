@@ -64,6 +64,51 @@
           "methods": [
             "GET"
           ]
+        },
+        {
+          "host": "*.whatsapp.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "pps.whatsapp.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "mmg.whatsapp.net",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.telegram.org",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
+        },
+        {
+          "host": "*.telesco.pe",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ]
         }
       ]
     },

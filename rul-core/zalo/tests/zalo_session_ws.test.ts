@@ -1289,6 +1289,109 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
     }
   });
 
+  test("10. RS #401 M2: conversation-message-delta carries senderAvatarUrl (stored avatar, else null - never an empty string)", async () => {
+    const dataDir = path.join(workTmpDir, "case10-sender-avatar");
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(dataDir, "rustsale.db");
+    const seedDb = new Database(dbPath);
+    seedDb.exec("PRAGMA foreign_keys=OFF;");
+    for (const stmt of fs.readFileSync(LEGACY_SCHEMA_PATH, "utf8").split("-- @@").map((x) => x.trim()).filter(Boolean)) {
+      seedDb.exec(stmt);
+    }
+    seedDb.exec(`
+      CREATE TABLE IF NOT EXISTS zalo_sync_checkpoints (channel_account_id INTEGER NOT NULL, stream TEXT NOT NULL, last_action_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (channel_account_id, stream));
+      INSERT INTO channel_accounts (channel, provider_account_key, display_name, connection_status, capabilities_json, created_at, updated_at, self_external_id) VALUES ('zalo', '90010', 'Avatar Owner', 'connected', '{}', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z', '90010');
+      INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, auth_status, zalo_uid, channel_account_id) VALUES ('imei-ws-10', 'zca-rl-test/1.0', '[{"name":"zpw_sek","value":"ws_tok_10","domain":"chat.zalo.me","path":"/"}]', 'vi', 'Avatar Owner', 'valid', '90010', 1);
+      INSERT INTO zalo_sync_checkpoints (channel_account_id, stream, last_action_id, updated_at) VALUES (1, 'user_msg', '7000', '2026-12-16T00:00:00Z');
+      INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at) VALUES ('zalo', 1, 'zalo_uid', '77101', 'Co Avatar', 'https://av.test/77101.jpg', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
+      INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at) VALUES ('zalo', 1, 'zalo_uid', '77102', 'Avatar Rong', '', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
+    `);
+    seedDb.close();
+    fs.chmodSync(dbPath, 0o600);
+
+    const cipherKeyBytes = crypto.randomBytes(32);
+    const cipherKeyB64 = cipherKeyBytes.toString("base64");
+    const secretKeyB64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString("base64");
+
+    const wsServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, srv) {
+        if (srv.upgrade(req, { data: {} })) return;
+        return new Response("ws", { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          ws.send(encodeZaloWsFrame(1, 1, 1, { key: cipherKeyB64 }));
+        },
+        message(ws, raw) {
+          if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+          const f = decodeZaloWsFrame(Buffer.from(raw));
+          if (f.cmd === 510 && f.json.lastId === "7000") {
+            ws.send(
+              encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, {
+                data: {
+                  msgs: [
+                    { msgId: "7001", cliMsgId: "c7001", uidFrom: "77101", idTo: "90010", dName: "Co Avatar", ts: "1734300001000", msgType: "webchat", content: "Co avatar" },
+                    { msgId: "7002", cliMsgId: "c7002", uidFrom: "77102", idTo: "90010", dName: "Avatar Rong", ts: "1734300002000", msgType: "webchat", content: "Avatar rong" },
+                    { msgId: "7003", cliMsgId: "c7003", uidFrom: "77103", idTo: "90010", dName: "Nguoi Moi", ts: "1734300003000", msgType: "webchat", content: "Nguoi moi" },
+                  ],
+                },
+              })),
+            );
+          } else if (f.cmd === 510) {
+            ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { msgs: [] } })));
+          } else if (f.cmd === 511) {
+            ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { groupMsgs: [] } })));
+          } else if (f.cmd === 610) {
+            ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reacts: [] } })));
+          } else if (f.cmd === 611) {
+            ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+          }
+        },
+      },
+    });
+
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname.includes("getLoginInfo")) {
+          const key = deriveZcidEncryptKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+          const payload = {
+            uid: "90010",
+            zpw_enk: secretKeyB64,
+            zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws1`],
+            zpw_service_map_v3: {},
+          };
+          return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify(payload)) });
+        }
+        return Response.json({ error_code: 0, data: { settings: {} } });
+      },
+    });
+
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir], { RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}` });
+    try {
+      const pick = (id: string) =>
+        w.waitFor((m) => m.event === "conversation-message-delta" && m.data?.message?.providerMessageId === id, 10000);
+      const d1 = await pick("7001");
+      const d2 = await pick("7002");
+      const d3 = await pick("7003");
+      expect(d1.data.message.senderName).toBe("Co Avatar");
+      expect(d1.data.message.senderAvatarUrl).toBe("https://av.test/77101.jpg");
+      // blank stored avatar and brand-new sender (no stored avatar) -> JSON null, never ""
+      expect(d2.data.message.senderAvatarUrl).toBeNull();
+      expect(d3.data.message.senderAvatarUrl).toBeNull();
+      expect("senderAvatarUrl" in d2.data.message).toBe(true);
+      expect(w.rawStdout()).not.toContain('"senderAvatarUrl":""');
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+      wsServer.stop(true);
+    }
+  });
+
   test("9. RS #389 B1 E2E: zalo-worker opens empty dataDir before rul-worker db.open + self-heal old partial DB", async () => {
     // Reference expected columns directly from rul-core/db/legacy_schema.sql
     const refDb = new Database(":memory:");
