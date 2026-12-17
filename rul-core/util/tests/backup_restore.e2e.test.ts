@@ -321,6 +321,7 @@ describe("staging (backup.stage*)", () => {
     expect(readFileSync(p).equals(bytes)).toBe(true);
     expect(mode(p)).toBe(0o600);
     expect(mode(join(p, ".."))).toBe(0o700);
+    expect(p.startsWith(join(dst, "backup-spool") + "/")).toBe(true); // NOT import-spool (boot sweep of the CSV/XLSX importer wipes that one)
     const r = await w.call("backup.restore", { inputPath: p });
     expect(r.err).toBeUndefined();
     expect(r.ok.importedMessages).toBe(12);
@@ -334,19 +335,109 @@ describe("staging (backup.stage*)", () => {
     expect((await w.call("backup.stageChunk", { stageId: b2.ok.stageId, dataBase64: "@@@not-base64@@@" })).err).toBeDefined();
     expect((await w.call("backup.stageDiscard", { stageId: b2.ok.stageId })).err).toBeUndefined();
     expect((await w.call("backup.stageDiscard", { stagePath: "/etc/passwd" })).err).toBeDefined();
-    expect((await w.call("backup.stageDiscard", { stagePath: join(dst, "import-spool", "..", "rustsale.db") })).err).toBeDefined();
+    expect((await w.call("backup.stageDiscard", { stagePath: join(dst, "backup-spool", "..", "rustsale.db") })).err).toBeDefined();
     await w.stop();
     expect(existsSync(join(dst, "rustsale.db"))).toBe(true);
     // regression: a hostile stagePath must never delete anything (sentinel outside the spool survives)
     const w2 = new Worker(bin, dst);
     const sentinel = join(dst, "sentinel.txt"); writeFileSync(sentinel, "keep");
-    for (const sp of [sentinel, join(dst, "import-spool", "..", "sentinel.txt"), join(dst, "rustsale.db")]) {
+    for (const sp of [sentinel, join(dst, "backup-spool", "..", "sentinel.txt"), join(dst, "rustsale.db")]) {
       await w2.call("backup.stageDiscard", { stagePath: sp });
       await w2.call("backup.stageDiscard", {});
     }
     await w2.stop();
     expect(existsSync(sentinel)).toBe(true);
     expect(existsSync(join(dst, "rustsale.db"))).toBe(true);
+  });
+});
+
+describe("staging survives worker respawn (45s idle-reap) and never collides with the importer's boot sweep", () => {
+  test("stageBegin→chunk→finish→inspect → worker restarted → restore OK → stageDiscard({stagePath}) cleans backup-spool; import-spool is still swept", async () => {
+    const src = dataDir(true);
+    const bytes = readFileSync((await once(src, "backup.create", { outputPath: join(src, "s.rsbak") })).ok.outputPath);
+    const dst = dataDir(false);
+    const w1 = new Worker(bin, dst);
+    const b = await w1.call("backup.stageBegin", { fileName: "mine.rsbak", totalBytes: bytes.length });
+    const id = b.ok.stageId as string;
+    expect((await w1.call("backup.stageChunk", { stageId: id, dataBase64: bytes.toString("base64") })).err).toBeUndefined();
+    const fin = await w1.call("backup.stageFinish", { stageId: id });
+    const p: string = fin.ok.stagePath;
+    expect((await w1.call("backup.inspect", { inputPath: p })).ok.format).toBe("rsbak");
+    await w1.stop(); // == rulSidecars idle-reap
+    // orphan in the importer's own spool: the respawned worker's imp::boot_sweep must still wipe THAT one
+    mkdirSync(join(dst, "import-spool"), { recursive: true, mode: 0o700 });
+    const orphan = join(dst, "import-spool", "orphan.csv"); writeFileSync(orphan, "x");
+    const w2 = new Worker(bin, dst); // respawn → boot sweep runs
+    const r = await w2.call("backup.restore", { inputPath: p });
+    expect(r.err).toBeUndefined();
+    expect(r.ok.importedMessages).toBe(12);
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(p)).toBe(true);
+    // stageId is also resolvable after the respawn
+    const w2b = await w2.call("backup.stageDiscard", { stagePath: p });
+    expect(w2b.err).toBeUndefined();
+    expect(existsSync(p)).toBe(false);
+    expect(readdirSync(join(dst, "backup-spool"))).toEqual([]);
+    await w2.stop();
+  });
+
+  test("stageDiscard by stagePath after respawn accepts ONLY <backup-spool>/<32hex>.(rsbak|zip|db|sqlite); everything else is refused and nothing is deleted", async () => {
+    const dst = dataDir(false);
+    const w0 = new Worker(bin, dst);
+    const id = (await w0.call("backup.stageBegin", { fileName: "a.db" })).ok.stageId as string;
+    await w0.stop();
+    const spool = join(dst, "backup-spool");
+    const good = join(spool, `${id}.db`);
+    expect(existsSync(good)).toBe(true);
+    const keep = [
+      join(spool, "notes.rsbak"),                     // not hex
+      join(spool, `${id}.exe`),                       // wrong extension
+      join(spool, `${id}.extra.rsbak`),               // extra dot segment
+      join(spool, `${id.toUpperCase()}.rsbak`),       // not lowercase hex
+      join(spool, `${id.slice(1)}.rsbak`),            // 31 hex
+    ];
+    for (const k of keep) writeFileSync(k, "keep");
+    const outside = join(dst, "outside.rsbak"); writeFileSync(outside, "keep");
+    const w = new Worker(bin, dst);
+    await w.call("worker.info", {}); // boot sweep (import-spool) done; plant the lookalike afterwards
+    const imp = join(dst, "import-spool"); mkdirSync(imp, { recursive: true, mode: 0o700 }); writeFileSync(join(imp, `${id}.rsbak`), "keep");
+    const bad = [...keep, outside, join(imp, `${id}.rsbak`), join(spool, "..", "rustsale.db"), join(spool, "sub", `${id}.rsbak`), `${spool}/./${id}.db`, "/etc/passwd", ""];
+    for (const sp of bad) {
+      const r = await w.call("backup.stageDiscard", sp === "" ? {} : { stagePath: sp });
+      expect(r.err).toBeDefined();
+    }
+    for (const k of [...keep, outside, join(imp, `${id}.rsbak`), join(dst, "rustsale.db")]) expect(existsSync(k)).toBe(true);
+    expect(existsSync(good)).toBe(true);
+    expect((await w.call("backup.stageDiscard", { stagePath: good })).err).toBeUndefined();
+    expect(existsSync(good)).toBe(false);
+    await w.stop();
+  });
+});
+
+describe("same-second collisions", () => {
+  test("two default-name backups in one second get distinct files (no overwrite) ", async () => {
+    const d = dataDir(true);
+    const [a, b] = await Promise.all([once(d, "backup.create", {}), once(d, "backup.create", {})]);
+    expect(a.err).toBeUndefined(); expect(b.err).toBeUndefined();
+    expect(a.ok.outputPath).not.toBe(b.ok.outputPath);
+    expect(existsSync(a.ok.outputPath) && existsSync(b.ok.outputPath)).toBe(true);
+    expect(a.ok.outputPath).toMatch(/rsale-backup-\d{8}-\d{6}-[0-9a-f]{8}\.rsbak$/);
+    expect(readdirSync(join(d, "exports")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("two restores in one second never fail and keep separate 0600 .pre-restore backups", async () => {
+    const src = dataDir(true);
+    const bak: string = (await once(src, "backup.create", { outputPath: join(src, "s.rsbak") })).ok.outputPath;
+    const dst = dataDir(false);
+    // pre-occupy every pre-restore name the current second could pick, so the retry path is exercised deterministically
+    const t0 = Math.floor(Date.now() / 1000);
+    for (let t = t0 - 2; t <= t0 + 8; t++) writeFileSync(join(dst, `rustsale.db.pre-restore-${t}.bak`), "taken", { mode: 0o600 });
+    const r1 = await once(dst, "backup.restore", { inputPath: bak });
+    const r2 = await once(dst, "backup.restore", { inputPath: bak });
+    expect(r1.err).toBeUndefined(); expect(r2.err).toBeUndefined();
+    expect(r1.ok.backupPath).not.toBe(r2.ok.backupPath);
+    for (const r of [r1, r2]) { expect(existsSync(r.ok.backupPath)).toBe(true); expect(mode(r.ok.backupPath)).toBe(0o600); }
+    for (let t = t0 - 2; t <= t0 + 8; t++) expect(readFileSync(join(dst, `rustsale.db.pre-restore-${t}.bak`)).toString()).toBe("taken");
   });
 });
 

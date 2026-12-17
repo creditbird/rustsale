@@ -269,7 +269,7 @@ data seg 0 {
   K_COMMIT = "COMMIT;"
   K_ROLLBACK = "ROLLBACK;"
   K_SLASH_EXPORTS = "/exports"
-  K_SLASH_SPOOL = "/import-spool"
+  K_SLASH_SPOOL = "/backup-spool"
   K_SL_NAME_MAN = "/manifest.json"
   K_TMPDIR = "/.rsbak-XXXXXX"
   K_SL_SNAP = "/snapshot.sqlite"
@@ -451,6 +451,7 @@ proof auto rule=func_sig target=134 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=135 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=136 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=137 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=138 lo=2 hi=i64,i64 witness=i64
 
 func_region_effect func=0 slots=0,1,3 pre=owned post=owned
 func_region_effect func=1 slots=0 pre=owned post=owned
@@ -590,6 +591,7 @@ func_region_effect func=134 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=135 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=136 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=137 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
+func_region_effect func=138 slots=4,5,7 pre=owned post=owned
 
 # func 13: c_open
 $fn_13 = Func 13
@@ -4484,6 +4486,17 @@ If $f102_t14
   %p = $f102_t22
   $f102_t23 = Add 4096 %p
   $f102_t24 = Call 92($f102_t23)
+  # unique default name: 8 random hex after the timestamp so two backups in the same second never overwrite each other
+  $f102_u1 = Call 45(4096, K_DASH.off, K_DASH.len)
+  $f102_u2 = Call 43(4096)
+  $f102_u3 = Add 4096 $f102_u2
+  $f102_u4 = Call 138($f102_u3, 4)
+  $f102_u5 = CmpLt $f102_u4 0
+  If $f102_u5
+    $f102_u6 = Add 112 0
+    $f102_u7 = Sub 0 $f102_u6
+    Return $f102_u7
+  End
   $f102_t25 = Call 45(4096, K_RSBAK.off, K_RSBAK.len)
 End
 $f102_t26 = Call 94(4096)
@@ -6616,11 +6629,46 @@ Else
     End
   End
   $f132_t73 = Call 117(28672)
-  $f132_t74 = CmpEq $f132_t73 0
+  %e = $f132_t73
+  $f132_t74 = CmpEq %e 0
   If $f132_t74
     $f132_t75 = Add 111 0
     $f132_t76 = Sub 0 $f132_t75
     Return $f132_t76
+  End
+  # canonical-name gate: <backup-spool>/<32 lowercase hex>.<rsbak|zip|db|sqlite> exactly (no extra dots, no subdirs)
+  $f132_u1 = Add 28672 %np
+  $f132_u2 = Add $f132_u1 32
+  $f132_u3 = RegionLoad u8x1 4 $f132_u2
+  $f132_u4 = Cast i64x1 $f132_u3
+  $f132_u5 = CmpEq $f132_u4 46
+  $f132_u6 = MaskNot $f132_u5
+  If $f132_u6
+    $f132_u7 = Add 111 0
+    $f132_u8 = Sub 0 $f132_u7
+    Return $f132_u8
+  End
+  $f132_u9 = Add 0 0
+  $f132_u10 = Cast u8x1 $f132_u9
+  _ = RegionStore u8x1 4 $f132_u2 $f132_u10
+  $f132_u11 = Call 120($f132_u1)
+  $f132_u12 = Add 46 0
+  $f132_u13 = Cast u8x1 $f132_u12
+  _ = RegionStore u8x1 4 $f132_u2 $f132_u13
+  $f132_u14 = CmpEq $f132_u11 0
+  If $f132_u14
+    $f132_u15 = Add 111 0
+    $f132_u16 = Sub 0 $f132_u15
+    Return $f132_u16
+  End
+  $f132_u17 = Call 121($f132_u1, %e, 57344)
+  $f132_u18 = Call 110(28672, 57344)
+  $f132_u19 = CmpEq $f132_u18 1
+  $f132_u20 = MaskNot $f132_u19
+  If $f132_u20
+    $f132_u21 = Add 111 0
+    $f132_u22 = Sub 0 $f132_u21
+    Return $f132_u22
   End
   $f132_t77 = Call 59(28672)
 End
@@ -7006,3 +7054,70 @@ $f137_t9 = FfiCall i64x1 a=3 b=$f137_t4 c=$f137_t7 d=$f137_t8
 Return 0
 End 0
 
+# func 138: rand_hex — write 2*nb lowercase hex chars (+NUL) of getrandom bytes at region-4 offset dst; <0 on failure
+$fn_138 = Func 138
+local %dst = 0
+local %nb = 1
+local %n = 2
+local %i = 3
+local %b = 4
+%n = 0
+%i = 0
+%b = 0
+$f138_t1 = CmpGt %nb 16
+If $f138_t1
+  $f138_t2 = Add 1 0
+  $f138_t3 = Sub 0 $f138_t2
+  Return $f138_t3
+End
+$f138_t4 = Add 13 0
+$f138_t5 = RegionLoad i64x1 7 $f138_t4
+$f138_t6 = Add $f138_t5 132736
+$f138_t7 = Add %nb 0
+$f138_t8 = Add 0 0
+$f138_t9 = FfiCall i64x1 a=15 b=$f138_t6 c=$f138_t7 d=$f138_t8
+%n = $f138_t9
+$f138_t10 = CmpEq %n %nb
+$f138_t11 = MaskNot $f138_t10
+If $f138_t11
+  $f138_t12 = Add 1 0
+  $f138_t13 = Sub 0 $f138_t12
+  Return $f138_t13
+End
+%i = 0
+Block
+  Loop proof=0
+    $f138_t14 = CmpLt %i %nb
+    $f138_t15 = MaskNot $f138_t14
+    BrIf $f138_t15 1
+    $f138_t16 = Add 132736 %i
+    $f138_t17 = RegionLoad u8x1 5 $f138_t16
+    $f138_t18 = Cast i64x1 $f138_t17
+    %b = $f138_t18
+    $f138_t19 = Mul %i 2
+    $f138_t20 = Add %dst $f138_t19
+    $f138_t21 = ShrU %b 4
+    $f138_t22 = Add K_HEXD.off $f138_t21
+    $f138_t23 = ConstDataLoad u8x1 0 $f138_t22
+    $f138_t24 = Cast i64x1 $f138_t23
+    $f138_t25 = Cast u8x1 $f138_t24
+    _ = RegionStore u8x1 4 $f138_t20 $f138_t25
+    $f138_t26 = Add $f138_t20 1
+    $f138_t27 = BitAnd %b 15
+    $f138_t28 = Add K_HEXD.off $f138_t27
+    $f138_t29 = ConstDataLoad u8x1 0 $f138_t28
+    $f138_t30 = Cast i64x1 $f138_t29
+    $f138_t31 = Cast u8x1 $f138_t30
+    _ = RegionStore u8x1 4 $f138_t26 $f138_t31
+    $f138_t32 = Add %i 1
+    %i = $f138_t32
+    Br 0
+  End
+End
+$f138_t33 = Mul %nb 2
+$f138_t34 = Add %dst $f138_t33
+$f138_t35 = Add 0 0
+$f138_t36 = Cast u8x1 $f138_t35
+_ = RegionStore u8x1 4 $f138_t34 $f138_t36
+Return %n
+End 0
