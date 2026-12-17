@@ -1016,12 +1016,23 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
       VALUES (1, 'zalo', 'imei_heal', 'Heal Shop', 1, 'connected', '{}', '${nowIso}', '${nowIso}', '${SELF_UID}');
       INSERT INTO zalo_sessions (imei, user_agent, cookies_json, language, display_name, avatar, auth_status, zalo_uid, channel_account_id)
       VALUES ('imei_heal', 'Mozilla/5.0', '[{"name":"zpw_sek","value":"tok_h","domain":".zalo.me","path":"/"}]', 'vi', 'Heal Shop', '', 'valid', '${SELF_UID}', 1);
-      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at)
-      VALUES (20, 1, '${PEER_UID}', 'direct', 'Khach Heal', 'active', '1797523314823', '${nowIso}', '${nowIso}');
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, last_message_at, created_at, updated_at) VALUES
+        (20, 1, '${PEER_UID}', 'direct', 'Khach Heal', 'active', '1797523314823', '${nowIso}', '${nowIso}'),
+        (21, 1, '84900555666', 'direct', 'Khach 20 Digits', 'active', '12345678901234567890', '${nowIso}', '${nowIso}');
       INSERT INTO messages (id, conversation_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status) VALUES
         (201, 20, 'outbound', NULL, 'text', 'Tin bi trung 0.1.0-20', '{}', '2026-12-17T16:01:50.000Z', '2026-12-17T16:01:50.000Z', '2026-12-17T16:01:50.000Z', 'sent'),
         (202, 20, 'outbound', 'legacy_pm202', 'text', 'Tin bi trung 0.1.0-20', '{}', '1797523314823', '2026-12-17T16:01:55.000Z', NULL, 'received'),
-        (203, 20, 'inbound', 'legacy_pm203', 'text', 'Tin den numeric ms', '{}', '1797523310000', '2026-12-17T16:01:51.000Z', NULL, 'received');
+        (203, 20, 'inbound', 'legacy_pm203', 'text', 'Tin den numeric ms', '{}', '1797523310000', '2026-12-17T16:01:51.000Z', NULL, 'received'),
+        (204, 20, 'outbound', NULL, 'text', 'Tin bi trung 0.1.0-20', '{}', '2026-12-17T16:01:52.000Z', '2026-12-17T16:01:52.000Z', NULL, 'queued'),
+        (205, 20, 'outbound', NULL, 'text', 'Tin bi trung 0.1.0-20', '{}', '2026-12-17T16:01:53.000Z', '2026-12-17T16:01:53.000Z', NULL, 'sending'),
+        (206, 20, 'outbound', NULL, 'text', 'Tin bi trung 0.1.0-20', '{}', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', NULL, 'failed'),
+        (207, 20, 'outbound', 'legacy_pm207_img', 'image', NULL, '{}', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', 'sent'),
+        (208, 20, 'outbound', NULL, 'image', NULL, '{}', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', 'sent'),
+        (209, 20, 'outbound', NULL, 'image', 'Tin bi trung 0.1.0-20', '{}', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', '2026-12-17T16:01:54.000Z', 'sent'),
+        (210, 21, 'inbound', 'legacy_pm210_20d', 'text', 'Tin 20 chu so', '{}', '12345678901234567890', '2026-12-17T16:01:56.000Z', NULL, 'received');
+      INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, remote_url, created_at) VALUES
+        (208, 'image', 'only-img.jpg', 'image/jpeg', 'https://cdn.zalo.test/only-img.jpg', '${nowIso}'),
+        (209, 'image', 'captioned-img.jpg', 'image/jpeg', 'https://cdn.zalo.test/captioned-img.jpg', '${nowIso}');
     `);
     db.close();
     chmodSync(dbPath, 0o600);
@@ -1081,15 +1092,17 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
       RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}`,
       RS_ZALO_BACKFILL_GAP_MS: "50",
     });
+    let worker2: ZaloWorker | null = null;
     try {
       expect((await worker.rpc("ping")).reply.ok).toBe("pong");
       await waitUntil(() => sawEmptyGroups && worker.stderr.includes("zw diag 4 0"), 10000, "zw diag 4 0 on 0 groups");
 
       const rdb = new Database(dbPath, { readonly: true });
       const msgs = rdb.query("SELECT id, direction, provider_message_id, provider_timestamp, sent_at, status FROM messages ORDER BY id").all() as any[];
-      // Orphan duplicate 201 deleted; 202 and 203 healed cleanly!
-      expect(msgs.length).toBe(2);
-      expect(msgs[0]).toEqual({
+      // Only orphan text duplicate 201 is deleted; 202..210 (9 rows) are ALL preserved!
+      expect(msgs.map((m) => m.id)).toEqual([202, 203, 204, 205, 206, 207, 208, 209, 210]);
+      const byId = new Map(msgs.map((m) => [m.id, m]));
+      expect(byId.get(202)).toEqual({
         id: 202,
         direction: "outbound",
         provider_message_id: "legacy_pm202",
@@ -1097,7 +1110,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
         sent_at: "2026-12-17T16:01:54.823Z",
         status: "sent",
       });
-      expect(msgs[1]).toEqual({
+      expect(byId.get(203)).toEqual({
         id: 203,
         direction: "inbound",
         provider_message_id: "legacy_pm203",
@@ -1105,11 +1118,50 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
         sent_at: null,
         status: "received",
       });
-      const convLma = (rdb.query("SELECT last_message_at FROM channel_conversations WHERE id=20").get() as any).last_message_at;
-      expect(convLma).toBe("2026-12-17T16:01:54.823Z");
+      // Toro T1: queued / sending / failed and attachment messages are NEVER deleted or mutated
+      expect(byId.get(204)).toMatchObject({ id: 204, status: "queued", sent_at: null, provider_message_id: null });
+      expect(byId.get(205)).toMatchObject({ id: 205, status: "sending", sent_at: null, provider_message_id: null });
+      expect(byId.get(206)).toMatchObject({ id: 206, status: "failed", sent_at: null, provider_message_id: null });
+      expect(byId.get(207)).toMatchObject({ id: 207, status: "sent", provider_message_id: "legacy_pm207_img" });
+      expect(byId.get(208)).toMatchObject({ id: 208, status: "sent", provider_message_id: null });
+      expect(byId.get(209)).toMatchObject({ id: 209, status: "sent", provider_message_id: null });
+      // Toro T4: 20-digit numeric timestamps MUST NOT become NULL
+      expect(byId.get(210)).toEqual({
+        id: 210,
+        direction: "inbound",
+        provider_message_id: "legacy_pm210_20d",
+        provider_timestamp: "12345678901234567890",
+        sent_at: null,
+        status: "received",
+      });
+      const conv20Lma = (rdb.query("SELECT last_message_at FROM channel_conversations WHERE id=20").get() as any).last_message_at;
+      const conv21Lma = (rdb.query("SELECT last_message_at FROM channel_conversations WHERE id=21").get() as any).last_message_at;
+      expect(conv20Lma).toBe("2026-12-17T16:01:54.823Z");
+      expect(conv21Lma).toBe("12345678901234567890");
+      const metaRow = rdb.query("SELECT value FROM app_metadata WHERE key='rs426_zalo_heal_v1'").get() as any;
+      expect(metaRow?.value).toBe("1");
       rdb.close();
+
+      // One-time app_metadata gate check: reopening DB skips re-scanning messages
+      await worker.close();
+      const wdb = new Database(dbPath);
+      wdb.exec(
+        "INSERT INTO messages (id, conversation_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status) " +
+          "VALUES (211, 20, 'outbound', 'legacy_pm211', 'text', 'Sentinel', '{}', '1797523399000', '2026-12-17T16:03:00.000Z', NULL, 'received');",
+      );
+      wdb.close();
+      worker2 = new ZaloWorker(zaloBin, ["--stdio", "--data-dir", dataDir], {
+        RUSTSALE_ZALO_BASE_URL: `http://127.0.0.1:${httpServer.port}`,
+        RS_ZALO_BACKFILL_GAP_MS: "50",
+      });
+      expect((await worker2.rpc("ping")).reply.ok).toBe("pong");
+      const rdb2 = new Database(dbPath, { readonly: true });
+      const sentinel = rdb2.query("SELECT provider_timestamp, sent_at, status FROM messages WHERE id=211").get() as any;
+      expect(sentinel).toEqual({ provider_timestamp: "1797523399000", sent_at: null, status: "received" });
+      rdb2.close();
     } finally {
       await worker.close();
+      if (worker2) await worker2.close();
       httpServer.stop(true);
       wsServer.stop(true);
       rmSync(dataDir, { recursive: true, force: true });
