@@ -491,7 +491,7 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
     }
   });
 
-  test("(d) isolates HTTP 400/403/429/500 & unsafe non-HTTPS URLs (javascript:, data:, file://, http://, empty), preserves main sync, and enforces negative-cache cooldown", async () => {
+  test("(d) isolates HTTP 400/403/429/500 & unsafe URLs (non-HTTPS, userinfo @, quotes/backtick, non-ASCII, empty), preserves main sync, and enforces negative-cache cooldown", async () => {
     const masterKey = randomBytes(32);
     const pageToken = "EAA_AVATAR_NEGATIVE_SECRET_404";
     const pageId = "404001122";
@@ -502,8 +502,9 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
 
     seedMessengerPage(db, masterKey, 404, pageId, pageToken, "Shop Negative");
 
-    // Seed 8 negative cases (all fit in 1 tick):
-    // 400, 403, 429, javascript:, data:, file://, http://, and traversal PSID
+    // Seed 13 negative cases (spans 2 ticks at 8/tick):
+    // Tick 1 (8): 400, 403, 429, javascript:, data:, file://, http://, empty
+    // Tick 2 (5): host@evil userinfo, user:pass@host userinfo, single quote, backtick, non-ASCII (>126)
     const cases = [
       { psid: "psid_err_400", name: "Err 400" },
       { psid: "psid_err_403", name: "Err 403" },
@@ -513,6 +514,11 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       { psid: "psid_xss_file", name: "XSS File" },
       { psid: "psid_http_plain", name: "HTTP Plain" },
       { psid: "psid_empty_pic", name: "Empty Pic" },
+      { psid: "psid_at_host_spoof", name: "At Host Spoof" },
+      { psid: "psid_at_userpass", name: "At UserPass" },
+      { psid: "psid_single_quote", name: "Single Quote" },
+      { psid: "psid_backtick", name: "Backtick" },
+      { psid: "psid_non_ascii", name: "Non ASCII" },
     ];
     const ins = db.query(
       `INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at)
@@ -582,6 +588,16 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
             return Response.json({ profile_pic: "http://cdn.insecure.test/pic.jpg" });
           case "/v21.0/psid_empty_pic":
             return Response.json({ profile_pic: "   " });
+          case "/v21.0/psid_at_host_spoof":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net@evil.example/a.jpg" });
+          case "/v21.0/psid_at_userpass":
+            return Response.json({ profile_pic: "https://user:pass@scontent.fbcdn.net/a.jpg" });
+          case "/v21.0/psid_single_quote":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/a'b.jpg" });
+          case "/v21.0/psid_backtick":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/a`b.jpg" });
+          case "/v21.0/psid_non_ascii":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/a\u00e1b.jpg" });
           default:
             return Response.json({ data: [] });
         }
@@ -600,7 +616,7 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
         `http://127.0.0.1:${server.port}/v21.0`,
       ];
 
-      // Tick 1: main message ingest MUST succeed; all 8 negative cases recorded cleanly
+      // Tick 1: main message ingest MUST succeed; first 8 negative cases recorded cleanly
       const r1 = await runPoller(args, env);
       expect(r1.exitCode).toBe(0);
       expect(r1.stdout).not.toContain(pageToken);
@@ -610,6 +626,12 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       expect(j1.failed).toBe(0);
       expect(j1.messenger_messages_ingested).toBe(1);
       expect(avatarReqs.length).toBe(8);
+
+      // Tick 2: remaining 5 security URL payloads (userinfo @, ', `, non-ASCII) processed & rejected
+      avatarReqs.length = 0;
+      const r2 = await runPoller(args, env);
+      expect(r2.exitCode).toBe(0);
+      expect(avatarReqs.length).toBe(5);
 
       // Page token must remain 'valid' (400 code 100 / 403 / 429 are NOT token expiry)
       const tokStatus = (
@@ -624,7 +646,7 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
            FROM channel_identities WHERE channel = 'messenger' AND channel_account_id = 404 ORDER BY id ASC`,
         )
         .all() as any[];
-      expect(rows.length).toBe(8);
+      expect(rows.length).toBe(13);
 
       const byPsid = new Map(rows.map((r) => [r.external_id, r]));
       for (const r of rows) {
@@ -644,11 +666,16 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       expect(byPsid.get("psid_xss_file").profile_sync_error).toBe("invalid_avatar_url");
       expect(byPsid.get("psid_http_plain").profile_sync_error).toBe("invalid_avatar_url");
       expect(byPsid.get("psid_empty_pic").profile_sync_error).toBe("invalid_avatar_url");
+      expect(byPsid.get("psid_at_host_spoof").profile_sync_error).toBe("invalid_avatar_url");
+      expect(byPsid.get("psid_at_userpass").profile_sync_error).toBe("invalid_avatar_url");
+      expect(byPsid.get("psid_single_quote").profile_sync_error).toBe("invalid_avatar_url");
+      expect(byPsid.get("psid_backtick").profile_sync_error).toBe("invalid_avatar_url");
+      expect(byPsid.get("psid_non_ascii").profile_sync_error).toBe("invalid_avatar_url");
 
-      // Tick 2 immediately after: negative cache MUST suppress all 8 retries (0 HTTP calls)
+      // Tick 3 immediately after: negative cache MUST suppress all 13 retries (0 HTTP calls)
       avatarReqs.length = 0;
-      const r2 = await runPoller(args, env);
-      expect(r2.exitCode).toBe(0);
+      const r3 = await runPoller(args, env);
+      expect(r3.exitCode).toBe(0);
       expect(avatarReqs).toEqual([]);
     } finally {
       server.stop(true);
@@ -847,6 +874,225 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       expect(byPsid.get("psid_hostless").profile_sync_error).toBe("invalid_avatar_url");
       expect(byPsid.get("psid_spaced").profile_sync_error).toBe("invalid_avatar_url");
       expect(byPsid.get("psid_huge_url").profile_sync_error).toBe("invalid_avatar_url");
+    } finally {
+      server.stop(true);
+      db.close();
+    }
+  });
+
+  test(
+    "(g) hanging avatar server trips network_error breaker after 2 consecutive timeouts (~10s default cap), leaves remaining PSIDs untouched, and keeps main sync healthy",
+    async () => {
+      const masterKey = randomBytes(32);
+      const pageToken = "EAA_AVATAR_HANG_BREAKER_707";
+      const pageId = "707001122";
+      const dataDir = join(tmpRoot, "hanging_server");
+      mkdirSync(dataDir, { recursive: true });
+      const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+      const seedTs = "2026-12-10T00:00:00Z";
+
+      seedMessengerPage(db, masterKey, 707, pageId, pageToken, "Page Hang");
+      const ins = db.query(
+        `INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at)
+         VALUES ('messenger', 707, 'facebook_psid', ?, ?, ?, ?)`,
+      );
+      for (let i = 1; i <= 6; i++) {
+        ins.run(`psid_hang_${i}`, `Hang User ${i}`, seedTs, seedTs);
+      }
+
+      const avatarReqs: string[] = [];
+      const pendingResolvers: Array<() => void> = [];
+      const server = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(req) {
+          const url = new URL(req.url);
+          if (url.pathname === `/v21.0/${pageId}/conversations`) {
+            return Response.json({
+              data: [
+                {
+                  id: "t_hang_main",
+                  updated_time: "2026-12-17T01:10:00+0000",
+                  participants: {
+                    data: [
+                      { id: pageId, name: "Page Hang" },
+                      { id: "psid_hang_1", name: "Hang User 1" },
+                    ],
+                  },
+                  messages: {
+                    data: [
+                      {
+                        id: "m_hang_main",
+                        message: "Main sync succeeds despite hanging avatar endpoint",
+                        created_time: "2026-12-17T01:10:00+0000",
+                        from: { id: "psid_hang_1", name: "Hang User 1" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            });
+          }
+
+          if (url.pathname.startsWith("/v21.0/psid_hang_")) {
+            avatarReqs.push(url.pathname);
+            await new Promise<void>((resolve) => {
+              pendingResolvers.push(resolve);
+            });
+            return new Response("", { status: 504 });
+          }
+          return Response.json({ data: [] });
+        },
+      });
+
+      try {
+        // Run WITHOUT --timeout-ms so production default (5s avatar cap x 2-strike breaker ~= 10s) is measured directly.
+        const t0 = performance.now();
+        const res = await runPoller(
+          [
+            "--data-dir",
+            dataDir,
+            "--secret-store",
+            "env",
+            "--once",
+            "--graph-base-url",
+            `http://127.0.0.1:${server.port}/v21.0`,
+          ],
+          cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") }),
+        );
+        const elapsedMs = performance.now() - t0;
+
+        expect(res.exitCode).toBe(0);
+        expect(res.stdout).not.toContain(pageToken);
+        expect(res.stderr).not.toContain(pageToken);
+
+        const ok = JSON.parse(res.stdout.trim()).ok;
+        expect(ok.failed).toBe(0);
+        expect(ok.messenger_pages_synced).toBe(1);
+        expect(ok.messenger_messages_ingested).toBe(1);
+
+        // Circuit breaker MUST stop strictly after 2 consecutive network_error hits (never call PSIDs 3..6)
+        expect(avatarReqs).toEqual(["/v21.0/psid_hang_1", "/v21.0/psid_hang_2"]);
+        // Real wall-clock with default timeout cap: ~10s (2 x 5s), strictly bounded below 15s
+        expect(elapsedMs).toBeGreaterThanOrEqual(8_500);
+        expect(elapsedMs).toBeLessThan(15_000);
+
+        const rows = db
+          .query(
+            `SELECT external_id, avatar_url, profile_synced_at, profile_sync_error, profile_sync_attempts, next_profile_retry_at
+             FROM channel_identities WHERE channel = 'messenger' AND channel_account_id = 707 ORDER BY id ASC`,
+          )
+          .all() as any[];
+        expect(rows.length).toBe(6);
+
+        // First 2 PSIDs recorded network_error + cooldown
+        for (const r of rows.slice(0, 2)) {
+          expect(r.avatar_url).toBeNull();
+          expect(r.profile_sync_error).toBe("network_error");
+          expect(r.profile_sync_attempts).toBe(1);
+          expect(r.profile_synced_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+          expect(r.next_profile_retry_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+          expect(r.next_profile_retry_at > r.profile_synced_at).toBe(true);
+        }
+
+        // Remaining 4 PSIDs MUST remain completely untouched (not falsely flagged with errors)
+        for (const r of rows.slice(2)) {
+          expect(r.avatar_url).toBeNull();
+          expect(r.profile_sync_error).toBeNull();
+          expect(r.profile_sync_attempts).toBe(0);
+          expect(r.profile_synced_at).toBeNull();
+          expect(r.next_profile_retry_at).toBeNull();
+        }
+      } finally {
+        for (const resolve of pendingResolvers) resolve();
+        server.stop(true);
+        db.close();
+      }
+    },
+    30_000,
+  );
+
+  test("(h) resets network_error streak on HTTP response and still permits '@' inside URL path after authority", async () => {
+    const masterKey = randomBytes(32);
+    const pageToken = "EAA_AVATAR_STREAK_RESET_808";
+    const pageId = "808001122";
+    const dataDir = join(tmpRoot, "streak_reset");
+    mkdirSync(dataDir, { recursive: true });
+    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const seedTs = "2026-12-10T00:00:00Z";
+
+    seedMessengerPage(db, masterKey, 808, pageId, pageToken, "Page Streak Reset");
+    const ins = db.query(
+      `INSERT INTO channel_identities (channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at)
+       VALUES ('messenger', 808, 'facebook_psid', ?, ?, ?, ?)`,
+    );
+    for (const psid of ["psid_sr_1_to", "psid_sr_2_ok", "psid_sr_3_to", "psid_sr_4_at_path"]) {
+      ins.run(psid, `User ${psid}`, seedTs, seedTs);
+    }
+
+    const avatarReqs: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === `/v21.0/${pageId}/conversations`) {
+          return Response.json({ data: [] });
+        }
+        avatarReqs.push(url.pathname);
+        switch (url.pathname) {
+          case "/v21.0/psid_sr_1_to":
+          case "/v21.0/psid_sr_3_to":
+            await Bun.sleep(450);
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/late.jpg" });
+          case "/v21.0/psid_sr_2_ok":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/v/ok2.jpg" });
+          case "/v21.0/psid_sr_4_at_path":
+            return Response.json({ profile_pic: "https://scontent.fbcdn.net/v/@handle/ok4.jpg" });
+          default:
+            return Response.json({ data: [] });
+        }
+      },
+    });
+
+    try {
+      const res = await runPoller(
+        [
+          "--data-dir",
+          dataDir,
+          "--secret-store",
+          "env",
+          "--once",
+          "--timeout-ms",
+          "180",
+          "--graph-base-url",
+          `http://127.0.0.1:${server.port}/v21.0`,
+        ],
+        cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") }),
+      );
+
+      expect(res.exitCode).toBe(0);
+      // All 4 PSIDs must be processed because HTTP 200 on psid_sr_2_ok resets the consecutive network_error streak
+      expect(avatarReqs).toEqual([
+        "/v21.0/psid_sr_1_to",
+        "/v21.0/psid_sr_2_ok",
+        "/v21.0/psid_sr_3_to",
+        "/v21.0/psid_sr_4_at_path",
+      ]);
+
+      const rows = db
+        .query(
+          `SELECT external_id, avatar_url, profile_sync_error
+           FROM channel_identities WHERE channel = 'messenger' AND channel_account_id = 808 ORDER BY id ASC`,
+        )
+        .all() as any[];
+      const byPsid = new Map(rows.map((r) => [r.external_id, r]));
+
+      expect(byPsid.get("psid_sr_1_to").profile_sync_error).toBe("network_error");
+      expect(byPsid.get("psid_sr_2_ok").avatar_url).toBe("https://scontent.fbcdn.net/v/ok2.jpg");
+      expect(byPsid.get("psid_sr_3_to").profile_sync_error).toBe("network_error");
+      expect(byPsid.get("psid_sr_4_at_path").avatar_url).toBe("https://scontent.fbcdn.net/v/@handle/ok4.jpg");
+      expect(byPsid.get("psid_sr_4_at_path").profile_sync_error).toBeNull();
     } finally {
       server.stop(true);
       db.close();
