@@ -48,15 +48,19 @@ function compact(o: Record<string, unknown>): Record<string, unknown> {
 const REACTION_IDS_PER_CALL = 500;
 
 /**
- * The Rul timeline ops do not read `message_reactions`, so a reopened or refreshed timeline would wipe the
- * reactions the screen shows (A5-1). The engine answers them for a page of messages; they are put back as
- * `reactions` on each message. Best effort: when the engine is not there or fails, the page is returned as the
- * worker gave it.
+ * The Rul timeline ops now read `message_reactions` themselves (`reactions: [...]` on every message, #401), so a
+ * page where every message already carries that array is returned untouched. Fallback for an older worker
+ * (messages without `reactions`): the engine answers them for the page and they are put back as `reactions`
+ * on each message, so a reopened or refreshed timeline does not wipe them (A5-1). Best effort: when the engine
+ * is not there or fails, the page is returned as the worker gave it.
  */
 async function withReactions(page: unknown): Promise<unknown> {
   const o = asObject(page);
   const items = o.items;
   if (!Array.isArray(items) || items.length === 0) return page;
+  // The Rul worker answers `reactions: [...]` on every message itself: nothing to put back, so no
+  // `messageReactions` command and no `rustsale-media-worker` spawn just to open a conversation.
+  if (items.every((m) => Array.isArray(asObject(m).reactions))) return page;
   const ids: number[] = [];
   for (const m of items) {
     const id = asObject(m).id;
