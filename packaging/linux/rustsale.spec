@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:16}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:17}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-17
+- RS-V4 #418: hotfix live Zalo QR login against id.zalo.me (Origin/Referer headers, Chrome 131 UA, relative Location redirects, TLS EOF parsing, 15s long-poll tolerance, Vietnamese worker errors, and QR modal temp-close + 3x auto-refresh UX) (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-16
 - RS-V4 #412/#414: fullscreen lightbox GPU zoom/fixed decode box + filmstrip +-8 windowing + B2B chat wallpaper, LRU-8 media cache with thumbnail-first previews, startup scraper-worker race fix, and 45s idle auto-stop for auxiliary Rul sidecars (0 Rust)
 
