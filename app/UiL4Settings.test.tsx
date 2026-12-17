@@ -145,7 +145,7 @@ test("the test notification button shows a notification through the shim", async
   await app.waitFor("id:settings-test-notify");
   await app.press("id:settings-test-notify");
   await eventually(async () => sys.notes.length === 1);
-  expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
+  expect(sys.notes[0].title).toBe("[RSale] Thông báo thử nghiệm");
 });
 
 test("a Zalo account offers reconnect, and a missing account is refused", async () => {

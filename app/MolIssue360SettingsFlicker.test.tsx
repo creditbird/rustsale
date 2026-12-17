@@ -521,7 +521,7 @@ test("1C.4 100% molecular Settings walkthrough: General tab + Channel Accounts t
 
   await app.press("id:settings-test-notify");
   await eventually(async () => sys.notes.length === 1);
-  expect(sys.notes[0]?.title).toContain("RustSale");
+  expect(sys.notes[0]?.title).toContain("RSale");
 
   await app.press("id:settings-notif-enabled");
   await app.waitUntil(() => !app.enabled("id:settings-test-notify"));

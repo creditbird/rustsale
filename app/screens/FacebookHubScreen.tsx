@@ -1395,7 +1395,7 @@ export function FacebookHubScreen() {
                         Tuân thủ Xóa dữ liệu Meta & Kiến trúc Đa thiết bị
                       </Text>
                       <Text class="text-xs text-ink-secondary">
-                        RustSale tuân thủ chính sách Xóa Dữ Liệu Người Dùng (Data Deletion Callback) của Meta trên các triển khai đa thiết bị cục bộ.
+                        RSale tuân thủ chính sách Xóa Dữ Liệu Người Dùng (Data Deletion Callback) của Meta trên các triển khai đa thiết bị cục bộ.
                       </Text>
                     </View>
 

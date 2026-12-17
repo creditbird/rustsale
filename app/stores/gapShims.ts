@@ -212,7 +212,7 @@ export async function resolveContainedFile(candidate: string, root: string, fs: 
   const rel = relative(base, target);
   // `path` has no `sep` export in nsh 0.8.x (it is `undefined`), so both separators are named here.
   if (rel === "" || rel === ".." || /^\.\.[/\\]/.test(rel) || isAbsolute(rel)) {
-    throw new GapError("invalid_request", "file path is outside RustSale's attachment spool directory");
+    throw new GapError("invalid_request", "file path is outside RSale's attachment spool directory");
   }
   let current = base;
   const parts = rel.split(/[/\\]/).filter((part) => part !== "");
@@ -387,17 +387,17 @@ export async function testNotification(prefs: NotificationPrefs, deps: GapDeps =
   if (permission !== "granted") throw new GapError("unavailable", "desktop notifications are not allowed here");
   const body = prefs.privacy_mode
     ? "Bạn có tin nhắn mới (Chế độ riêng tư)"
-    : "Đây là thông báo thử nghiệm từ RustSale CRM. Tính năng hoạt động hoàn hảo!";
+    : "Đây là thông báo thử nghiệm từ RSale CRM. Tính năng hoạt động hoàn hảo!";
   const shown = await deps.notifications.show({
     id: "rustsale-test",
-    title: "[RustSale] Thông báo thử nghiệm",
+    title: "[RSale] Thông báo thử nghiệm",
     body,
     silent: !prefs.sound_enabled,
   });
   if (!shown) throw new GapError("unavailable", "the system did not show the notification");
 }
 
-/** Whether RustSale opens at login, and whether this system can do it. The shape the Settings screen reads. */
+/** Whether RSale opens at login, and whether this system can do it. The shape the Settings screen reads. */
 export async function autostartState(deps: GapDeps = realDeps()): Promise<{ enabled: boolean; supported: boolean }> {
   const supported = deps.platform === "linux" || deps.platform === "macos" || deps.platform === "windows";
   if (!supported) return { enabled: false, supported: false };

@@ -1014,9 +1014,9 @@ test("real-binary E2E Area 3 (LeadsScreen + LeadDetail + CSV Export) on real rus
   await app.press("id:lead-refresh");
   await app.waitUntil(() => has(app, "2 / 2 khách"), { timeout: 10_000 });
 
-  // Real CSV Export -> writes physical file into <tempDataDir>/exports/RustSale_Leads_*.csv
+  // Real CSV Export -> writes physical file into <tempDataDir>/exports/RSale_Leads_*.csv
   await app.press("id:lead-export");
-  await app.waitUntil(() => has(app, "Đã lưu 2 khách tại ") && has(app, "/exports/RustSale_Leads_"), { timeout: 10_000 });
+  await app.waitUntil(() => has(app, "Đã lưu 2 khách tại ") && has(app, "/exports/RSale_Leads_"), { timeout: 10_000 });
 }, 60_000);
 
 test("real-binary E2E Area 3 (LeadImportDialog modal open/close & real engine readiness) on real rustsale-wa-worker + rustsale-rul-worker", async () => {

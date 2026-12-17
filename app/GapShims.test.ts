@@ -252,8 +252,8 @@ test("save refuses a missing local file, a path outside the spool, a symlink and
 
 test("export writes the CSV into exports and returns the path", async () => {
   const sys = fakeSystem();
-  const path = await exportCsv("RustSale_Leads_2026.csv", '"Name"\r\n"An"', DATA, sys.deps);
-  expect(path).toBe(`${exportsDir(DATA)}/RustSale_Leads_2026.csv`);
+  const path = await exportCsv("RSale_Leads_2026.csv", '"Name"\r\n"An"', DATA, sys.deps);
+  expect(path).toBe(`${exportsDir(DATA)}/RSale_Leads_2026.csv`);
   expect(sys.writes[0].data).toBe('"Name"\r\n"An"');
 });
 
@@ -287,8 +287,8 @@ test("the test notification shows the full text with sound when allowed", async 
   const sys = fakeSystem();
   await testNotification({ sound_enabled: true, privacy_mode: false }, sys.deps);
   expect(sys.notes.length).toBe(1);
-  expect(sys.notes[0].title).toBe("[RustSale] Thông báo thử nghiệm");
-  expect(sys.notes[0].body.includes("RustSale CRM")).toBe(true);
+  expect(sys.notes[0].title).toBe("[RSale] Thông báo thử nghiệm");
+  expect(sys.notes[0].body.includes("RSale CRM")).toBe(true);
   expect(sys.notes[0].silent).toBe(false);
 });
 

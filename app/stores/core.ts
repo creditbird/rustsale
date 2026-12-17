@@ -195,7 +195,7 @@ export const MESSAGE_FOR_CODE: Record<string, string> = {
   conflict: "Trạng thái tác vụ vừa thay đổi. Đã cập nhật lại danh sách.",
   unavailable: "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sau ít giây.",
   internal: "Có lỗi khi xử lý. Thử lại nhé.",
-  data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RustSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
+  data_folder_denied: "Thư mục dữ liệu nằm ngoài vùng RSale được phép đọc hoặc ghi. Khởi động lại ứng dụng; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
   // Conversation engine codes (`-300..-327`, see `engineBridge.ts`): what happened and what to do about it.
   capability_denied: "Kênh này không cho phép thao tác đó. Kiểm tra quyền của tài khoản trên kênh rồi thử lại.",
   account_disconnected: "Tài khoản kênh chưa kết nối. Vào Cài đặt để kết nối lại rồi thử lại.",

@@ -50,6 +50,10 @@ test("background update check shows sidebar badge and opens UpdateModal with rel
   expect(has(app, "v0.1.0")).toBe(true);
   expect(has(app, "v0.2.0")).toBe(true);
   expect(has(app, "Sửa lỗi đồng bộ Zalo")).toBe(true);
+  // RS #406: Nexus Pillar logo beside the RSale name in the modal header.
+  expect(app.shows("id:update-brand-logo")).toBe(true);
+  expect(has(app, "RSale CRM & Outreach Pro")).toBe(true);
+  expect(has(app, "RustSale")).toBe(false);
 });
 
 test("download finishes into downloaded state, keeps sidebar badge ready, and calls installAndRestart", async () => {

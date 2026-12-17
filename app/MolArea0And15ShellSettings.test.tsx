@@ -18,6 +18,7 @@ import { Settings } from "./stores/coreBridge";
 import { emitCoreEvent, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import { autostartState, exportCsv, exportsDir, setAutostart, testNotification } from "./stores/gapShims";
+import { applyLanguage, resetLanguage } from "./stores/i18n";
 import { NAV } from "./stores/nav";
 import {
   SETTINGS_AUTOSTART_KEYS,
@@ -184,12 +185,29 @@ test("A1 the tray comes up with Mở / DND / Thoát from the SQLite rows, quit m
   expect(r.calls).toContain("app.setQuitMode explicit");
   expect(r.calls).toContain('win.set {"closeOnPress":false}');
   const tray = r.lastTray();
-  expect(tray.tooltip).toBe("RustSale");
+  expect(tray.tooltip).toBe("RSale");
   expect(tray.icon).toBe("tray-icon.png");
-  expect(tray.menu.map((m) => m.type ?? m.label)).toEqual(["Mở RustSale", "Không làm phiền (DND)", "separator", "Thoát RustSale"]);
+  expect(tray.menu.map((m) => m.type ?? m.label)).toEqual(["Mở RSale", "Không làm phiền (DND)", "separator", "Thoát RSale"]);
   expect(tray.menu[1]?.checked).toBe(true);
   expect(trayReady()).toBe(true);
   expect(rig.db.tray).toEqual({ close_to_tray: false, dnd_enabled: true });
+  stop();
+  await disconnectWorker({ stop: async () => undefined });
+  resetRoute();
+});
+
+test("A1b RS #406 the tray menu follows the language: vi Mở/Thoát RSale, en Open/Quit RSale, tooltip stays RSale", async () => {
+  await wire();
+  const r = recorder();
+  const stop = await started(r);
+  expect(r.lastTray().tooltip).toBe("RSale");
+  expect(r.lastTray().menu.map((m) => m.type ?? m.label)).toEqual(["Mở RSale", "Không làm phiền (DND)", "separator", "Thoát RSale"]);
+  applyLanguage("en");
+  await eventually(async () => r.lastTray().menu[0]?.label === "Open RSale");
+  expect(r.lastTray().tooltip).toBe("RSale");
+  expect(r.lastTray().menu.map((m) => m.type ?? m.label)).toEqual(["Open RSale", "Do Not Disturb (DND)", "separator", "Quit RSale"]);
+  resetLanguage();
+  await eventually(async () => r.lastTray().menu[0]?.label === "Mở RSale");
   stop();
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -496,6 +514,10 @@ test("B1 the shell is wired by the worker (routeAll=false), the sidebar has 14 m
     expect(has(app, n.label)).toBe(true);
   }
   expect(app.shows("id:sidebar-version")).toBe(true);
+  // RS #406: the Nexus Pillar logo sits beside the RSale wordmark and the version.
+  expect(app.shows("id:sidebar-brand-logo")).toBe(true);
+  expect(has(app, "RSale")).toBe(true);
+  expect(has(app, "RustSale")).toBe(false);
   expect(app.shows("id:sidebar-license-btn")).toBe(true);
   expect(app.shows("id:sidebar-license-status")).toBe(true);
 });

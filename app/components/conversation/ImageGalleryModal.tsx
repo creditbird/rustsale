@@ -94,7 +94,7 @@ export function galleryPreloadTargets(images: GalleryImageItem[], activeIndex: n
 }
 
 /**
- * Spacious OpenMausBot / RustSale v2 lightbox modal for browsing images across the open conversation.
+ * Spacious OpenMausBot / RSale v2 lightbox modal for browsing images across the open conversation.
  * Supports prev/next navigation, magnifying glass zoom controls (50%..400%), mouse wheel zoom,
  * 2D click-and-drag grab panning when zoomed in (> 100%) with click-vs-drag guard (>= 4px),
  * auto-scrolling horizontal thumbnail strip, keyboard shortcuts (ArrowLeft, ArrowRight, +/=, -, 0),

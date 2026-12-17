@@ -1,6 +1,7 @@
-import { Scroll, cleanup, Text, View } from "nsh";
+import { Image, Scroll, cleanup, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { Icon, ROW, Toast, Tooltip, type IconName } from "./ui";
+import brandLogo from "./assets/tray-icon.png";
 import { UpdateModal } from "./components/UpdateModal";
 import { LicenseModal } from "./components/LicenseModal";
 import { NAV, route, type RouteId } from "./stores/nav";
@@ -135,8 +136,14 @@ export function Shell() {
   return (
     <View class="flex-1 flex-row bg-app">
       <View testID="sidebar" class="w-56 shrink-0 gap-2 border-r-[0.5px] border-edge bg-panel p-3">
-        <View class="flex-row items-baseline gap-1.5 px-2.5 py-1">
-          <Text class="text-[15px] font-semibold text-ink">RustSale</Text>
+        <View class="flex-row items-center gap-2 px-2.5 py-1">
+          <Image
+            testID="sidebar-brand-logo"
+            src={brandLogo}
+            accessibilityLabel="RSale"
+            style={{ width: 24, height: 24, borderRadius: 6 }}
+          />
+          <Text class="text-[15px] font-semibold text-ink">RSale</Text>
           <Text testID="sidebar-version" class="text-xs text-ink-tertiary">
             {`v${updaterState().currentVersion}`}
           </Text>

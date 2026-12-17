@@ -61,11 +61,11 @@ export function buildLeadsCsv(leads: readonly Lead[]): string {
   return `\uFEFF${[header, ...rows].join("\r\n")}`;
 }
 
-/** `RustSale_Leads_YYYYMMDD_HHmmss.csv` from the local clock. */
+/** `RSale_Leads_YYYYMMDD_HHmmss.csv` from the local clock. */
 export function exportFilename(now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `RustSale_Leads_${stamp}.csv`;
+  return `RSale_Leads_${stamp}.csv`;
 }
 
 /** Every row matching `query`, page by page, so an export is not limited to the first page. */

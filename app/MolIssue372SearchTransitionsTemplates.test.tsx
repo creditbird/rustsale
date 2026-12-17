@@ -218,7 +218,7 @@ for (const scheme of ["light", "dark"] as const) {
     const zaloId = (await Templates.createTemplate({
       name: `Mẫu Zalo Gốc ${stamp}`,
       channel: "zalo",
-      content: "Xin chào {{ten_khach}} từ *RustSale*",
+      content: "Xin chào {{ten_khach}} từ *RSale*",
     })) as number;
 
     const app = await openTestApp({

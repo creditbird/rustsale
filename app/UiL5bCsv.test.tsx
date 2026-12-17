@@ -199,7 +199,7 @@ test("export writes every matching lead as CSV with the lead's own fields", asyn
   expect(written.path.startsWith(`${sys.dataDir}/exports/`)).toBe(true);
   state.exported = { filename: written.path.split("/").pop() ?? "", content: textOf(written.data) };
   const saved = state.exported;
-  expect(saved.filename.startsWith("RustSale_Leads_")).toBe(true);
+  expect(saved.filename.startsWith("RSale_Leads_")).toBe(true);
   expect(saved.filename.endsWith(".csv")).toBe(true);
   assertLeadRow(saved.content, name);
 });

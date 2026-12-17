@@ -1,5 +1,5 @@
 {
-  "name": "RustSale",
+  "name": "RSale",
   "id": "com.rustsale.crm.v4",
   "dataDir": "${homeDir}/.local/share/rustsale-v4",
   "version": "0.1.0",
@@ -7,7 +7,7 @@
   "theme": "theme.json",
   "singleInstance": true,
   "window": {
-    "title": "RustSale",
+    "title": "RSale",
     "defaultSize": {
       "width": 1280,
       "height": 800
