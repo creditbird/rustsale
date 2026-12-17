@@ -424,3 +424,25 @@ export async function setAutostart(enabled: boolean, deps: GapDeps = realDeps())
   await deps.login.setLaunchAtLogin(enabled);
   return { enabled: await deps.login.launchAtLogin() };
 }
+
+/** The folder that holds `filePath` (`/a/b/c.rsbak` → `/a/b`, `C:\a\c.rsbak` → `C:\a`); `null` when there is none. */
+export function parentFolderOf(filePath: string): string | null {
+  const cut = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  if (cut <= 0) return null;
+  return filePath.slice(0, cut);
+}
+
+/** Opens the folder of a file the core wrote (a backup) in the system's file manager. The folder is one argv entry. */
+export async function openContainingFolder(filePath: string, deps: GapDeps = realDeps()): Promise<{ opened: true }> {
+  const folder = parentFolderOf(filePath);
+  if (folder === null) throw new GapError("invalid_request", "no folder to open");
+  const { program, args } = openCommand(deps.platform, folder);
+  try {
+    const result = await deps.run(program, args, { timeoutMs: 15_000 });
+    if (result.code !== 0 && deps.platform !== "windows") throw new GapError("unavailable", "cannot open folder");
+  } catch (e) {
+    if (e instanceof GapError) throw e;
+    throw new GapError("unavailable", "cannot open folder");
+  }
+  return { opened: true };
+}

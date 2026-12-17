@@ -1,17 +1,18 @@
 import { computed, Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
-import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
-import { subscribeCoreEvents } from "../stores/coreEventSource";
+import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo, type BackupCreateResult, type BackupDataSummary, type BackupInspectResult, type BackupRestoreResult } from "../stores/coreBridge";
+import { emitCoreEvent, subscribeCoreEvents } from "../stores/coreEventSource";
 import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, shouldShowRuntimeBadge, zaloQrErrorMessage } from "../stores/channelAccountStatus";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
-import { importDataDir, startCore } from "../stores/core";
+import { failure, importDataDir, startCore } from "../stores/core";
 import { qrPngDataUrl } from "../stores/mediaSpool";
 import { facebookTokenFromInput } from "../stores/facebookToken";
 import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
-import { autostartState, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { autostartState, openContainingFolder, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, normalizeChannels, normalizeSummary, pickAndStageBackup, realBackupStageDeps } from "../stores/backupRestore";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
 
@@ -156,6 +157,346 @@ export function validateFacebook(pageId: string, token: string): string | null {
   if (pageId.trim() === "") return "Cần nhập Page ID.";
   if (token.trim() === "") return "Cần nhập access token.";
   return null;
+}
+
+const BACKUP_COLUMNS = (
+  <View class="flex-row items-center gap-2">
+    <Text class="min-w-0 flex-1 text-[12px] font-medium text-ink-secondary">Dữ liệu</Text>
+    <Text class="w-[88px] text-right text-[12px] font-medium text-ink-secondary">Hội thoại</Text>
+    <Text class="w-[88px] text-right text-[12px] font-medium text-ink-secondary">Tin nhắn</Text>
+  </View>
+);
+
+/** The summary table of a backup: leads, categories, templates, then the four channels and the total. */
+function BackupSummaryTable(props: { prefix: string; summary: () => BackupDataSummary | null }) {
+  const count = (key: (typeof BACKUP_CHANNELS)[number]["key"], field: "conversations" | "messages") =>
+    String(props.summary()?.channels[key][field] ?? 0);
+  return (
+    <View testID={`${props.prefix}-summary`} class="gap-1 rounded-lg border border-edge bg-inset p-3">
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-[13px] text-ink">Khách hàng</Text>
+        <Text testID={`${props.prefix}-leads`} class="text-right text-[13px] text-ink">{String(props.summary()?.leads ?? 0)}</Text>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-[13px] text-ink">Danh mục</Text>
+        <Text testID={`${props.prefix}-categories`} class="text-right text-[13px] text-ink">{String(props.summary()?.categories ?? 0)}</Text>
+      </View>
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-[13px] text-ink">Mẫu tin nhắn</Text>
+        <Text testID={`${props.prefix}-templates`} class="text-right text-[13px] text-ink">{String(props.summary()?.templates ?? 0)}</Text>
+      </View>
+      <View class="my-1 border-t-[0.5px] border-edge" />
+      {BACKUP_COLUMNS}
+      <Each of={BACKUP_CHANNELS} key={(c) => c.key}>
+        {(c) => (
+          <View testID={`${props.prefix}-row-${c().key}`} class="flex-row items-center gap-2">
+            <Text class="min-w-0 flex-1 text-[13px] text-ink">{c().label}</Text>
+            <Text testID={`${props.prefix}-conv-${c().key}`} class="w-[88px] text-right text-[13px] text-ink">{count(c().key, "conversations")}</Text>
+            <Text testID={`${props.prefix}-msg-${c().key}`} class="w-[88px] text-right text-[13px] text-ink">{count(c().key, "messages")}</Text>
+          </View>
+        )}
+      </Each>
+      <View class="my-1 border-t-[0.5px] border-edge" />
+      <View class="flex-row items-center gap-2">
+        <Text class="min-w-0 flex-1 text-[13px] font-semibold text-ink">Tổng</Text>
+        <Text testID={`${props.prefix}-total-conv`} class="w-[88px] text-right text-[13px] font-semibold text-ink">{String(props.summary()?.totalConversations ?? 0)}</Text>
+        <Text testID={`${props.prefix}-total-msg`} class="w-[88px] text-right text-[13px] font-semibold text-ink">{String(props.summary()?.totalMessages ?? 0)}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** RS #422: "Sao lưu & Khôi phục dữ liệu": one `.rsbak` file, created here and merged back safely. */
+function BackupRestoreCard() {
+  let disposed = false;
+  // A staged copy still owned by this card (picked file); every exit path discards it.
+  let staged: { stageId?: string; stagePath?: string } | null = null;
+  const discardStaged = async () => {
+    const s = staged;
+    staged = null;
+    if (s === null) return;
+    try { await Settings.stageBackupDiscard(s); } catch { /* the worker reaps stale stages on its own */ }
+  };
+  cleanup(() => {
+    disposed = true;
+    void discardStaged();
+  });
+
+  // ---- Create ----
+  const createOpen = signal(false);
+  const creating = signal(false);
+  const createPath = signal("");
+  const created = signal<BackupCreateResult | null>(null);
+  const createError = signal<string | null>(null);
+
+  const closeCreate = () => {
+    if (creating()) return;
+    createOpen.set(false);
+    created.set(null);
+    createError.set(null);
+  };
+
+  const runCreate = async () => {
+    if (creating()) return;
+    creating.set(true);
+    createError.set(null);
+    try {
+      await startCore();
+      const out = createPath().trim();
+      const r = (await Settings.createBackup(out === "" ? undefined : out)) as BackupCreateResult;
+      if (disposed) return;
+      created.set({ ...r, summary: normalizeSummary(r?.summary) });
+      notify("Đã tạo file sao lưu", "success");
+    } catch (e) {
+      if (disposed) return;
+      createError.set(failure(e, BACKUP_SAY).message);
+    } finally {
+      if (!disposed) creating.set(false);
+    }
+  };
+
+  const openFolder = async () => {
+    const p = created()?.outputPath;
+    if (p === undefined) return;
+    try {
+      await openContainingFolder(p);
+    } catch {
+      if (!disposed) createError.set("Không mở được thư mục. Hãy mở thủ công theo đường dẫn ở trên.");
+    }
+  };
+
+  // ---- Restore ----
+  const restoreOpen = signal(false);
+  const busy = signal(false); // staging / inspecting
+  const restoring = signal(false);
+  const progress = signal("");
+  const pathInput = signal("");
+  const inspected = signal<BackupInspectResult | null>(null);
+  const restored = signal<BackupRestoreResult | null>(null);
+  const restoreError = signal<string | null>(null);
+  const tooLarge = signal(false);
+  const working = computed(() => busy() || restoring());
+
+  const resetRestore = () => {
+    inspected.set(null);
+    restored.set(null);
+    restoreError.set(null);
+    tooLarge.set(false);
+    progress.set("");
+    pathInput.set("");
+  };
+
+  const closeRestore = () => {
+    if (working()) return;
+    void discardStaged();
+    restoreOpen.set(false);
+    resetRestore();
+  };
+
+  const showInspect = (r: BackupInspectResult) => {
+    inspected.set({ ...r, summary: normalizeSummary(r?.summary) });
+  };
+
+  const pickAndInspect = async () => {
+    if (working()) return;
+    busy.set(true);
+    restoreError.set(null);
+    tooLarge.set(false);
+    try {
+      await startCore();
+      await discardStaged();
+      const out = await pickAndStageBackup(realBackupStageDeps(), {
+        onProgress: (w, total) => {
+          if (disposed) return true;
+          progress.set(`Đang sao chép ${formatBytes(w)} / ${formatBytes(total)}…`);
+        },
+      });
+      if (disposed) return;
+      progress.set("");
+      if (out.kind === "cancelled") return;
+      if (out.kind === "tooLarge") { tooLarge.set(true); return; }
+      if (out.kind === "badName") {
+        restoreError.set("Chỉ nhận tệp .rsbak, .zip, .db hoặc .sqlite.");
+        return;
+      }
+      staged = { stageId: out.stageId, stagePath: out.stagePath };
+      const r = (await Settings.inspectBackup(out.stagePath)) as BackupInspectResult;
+      if (disposed) return;
+      showInspect(r);
+    } catch (e) {
+      if (disposed) return;
+      restoreError.set(failure(e, BACKUP_SAY).message);
+      await discardStaged();
+    } finally {
+      if (!disposed) { busy.set(false); progress.set(""); }
+    }
+  };
+
+  const inspectPath = async () => {
+    if (working()) return;
+    const p = pathInput().trim();
+    if (p === "") { restoreError.set("Cần nhập đường dẫn tệp sao lưu."); return; }
+    busy.set(true);
+    restoreError.set(null);
+    try {
+      await startCore();
+      await discardStaged();
+      const r = (await Settings.inspectBackup(p)) as BackupInspectResult;
+      if (disposed) return;
+      showInspect(r);
+    } catch (e) {
+      if (disposed) return;
+      restoreError.set(failure(e, BACKUP_SAY).message);
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    const info = inspected();
+    if (restoring() || info === null) return;
+    restoring.set(true);
+    restoreError.set(null);
+    try {
+      const r = (await Settings.restoreBackup(info.inputPath)) as BackupRestoreResult;
+      if (disposed) return;
+      restored.set({ ...r, channels: normalizeChannels(r?.channels) });
+      notify(`Đã khôi phục ${asCount(r?.importedMessages)} tin nhắn mới`, "success");
+      emitCoreEvent("conversation-invalidated", {});
+      await discardStaged();
+    } catch (e) {
+      if (disposed) return;
+      restoreError.set(failure(e, BACKUP_SAY).message);
+    } finally {
+      if (!disposed) restoring.set(false);
+    }
+  };
+
+  const cancelPreview = () => {
+    if (working()) return;
+    void discardStaged();
+    inspected.set(null);
+    restoreError.set(null);
+  };
+
+  const summaryOf = computed(() => inspected()?.summary ?? null);
+  const formatLabel = computed(() => (inspected()?.format === "rsbak" ? "Tệp .rsbak (đã kiểm tra toàn vẹn)" : "Cơ sở dữ liệu SQLite (.db)"));
+
+  return (
+    <View testID="settings-backup-card" class={`gap-3 p-4 ${CARD}`}>
+      <Text class="text-[15px] font-semibold text-ink">Sao lưu & Khôi phục dữ liệu</Text>
+      <Text class="text-[13px] text-ink-secondary">
+        Tạo 1 tệp sao lưu duy nhất (.rsbak) để lưu an toàn lên Google Drive, OneDrive hoặc ổ cứng. Tệp sao lưu không chứa cookie hay mật khẩu đăng nhập.
+      </Text>
+      <View class="flex-row justify-end gap-2">
+        <Button testID="settings-backup-restore-open" label="Khôi phục từ file" onPress={() => restoreOpen.set(true)} />
+        <Button testID="settings-backup-create-open" variant="primary" label="Tạo file sao lưu" onPress={() => createOpen.set(true)} />
+      </View>
+
+      <Modal testID="settings-backup-create-modal" open={createOpen()} title="Tạo file sao lưu" onClose={closeCreate} preventClose={creating()}>
+        <View class="min-h-0 gap-3">
+          <If when={created() === null}>
+            <Text class="text-[13px] text-ink-secondary">
+              Để trống ô bên dưới để lưu vào thư mục exports của ứng dụng (rsale-backup-NGÀY-GIỜ.rsbak), hoặc nhập đường dẫn tệp .rsbak muốn lưu.
+            </Text>
+            <Input testID="settings-backup-create-path" value={createPath()} placeholder="Đường dẫn lưu (không bắt buộc)"
+              onValue={(v) => createPath.set(v)} />
+            <If when={createError() !== null}>
+              <Text testID="settings-backup-create-error" class="text-[13px] text-danger">{createError() ?? ""}</Text>
+            </If>
+            <View class="flex-row justify-end gap-2">
+              <Button testID="settings-backup-create-cancel" label="Huỷ" disabled={creating()} onPress={closeCreate} />
+              <Button testID="settings-backup-create-run" variant="primary"
+                label={creating() ? "Đang tạo…" : createError() !== null ? "Thử lại" : "Tạo file sao lưu"}
+                disabled={creating()} onPress={() => { void runCreate(); }} />
+            </View>
+          </If>
+          <If when={created() !== null}>
+            <View testID="settings-backup-created" class="gap-1 rounded-lg border border-edge bg-inset p-3">
+              <Text class="text-[13px] font-semibold text-success">Đã tạo file sao lưu.</Text>
+              <Text testID="settings-backup-created-name" class="text-[13px] text-ink">{`Tên tệp: ${created()?.fileName ?? ""}`}</Text>
+              <Text testID="settings-backup-created-size" class="text-[13px] text-ink">{`Dung lượng: ${formatBytes(created()?.sizeBytes ?? 0)}`}</Text>
+              <Text testID="settings-backup-created-path" class="text-[12px] text-ink-secondary">{`Vị trí: ${created()?.outputPath ?? ""}`}</Text>
+            </View>
+            <BackupSummaryTable prefix="settings-backup-created" summary={() => created()?.summary ?? null} />
+            <If when={createError() !== null}>
+              <Text testID="settings-backup-open-error" class="text-[13px] text-danger">{createError() ?? ""}</Text>
+            </If>
+            <View class="flex-row justify-end gap-2">
+              <Button testID="settings-backup-open-folder" label="Mở thư mục chứa file" onPress={() => { void openFolder(); }} />
+              <Button testID="settings-backup-created-done" variant="primary" label="Đóng" onPress={closeCreate} />
+            </View>
+          </If>
+        </View>
+      </Modal>
+
+      <Modal testID="settings-backup-restore-modal" open={restoreOpen()} title="Khôi phục từ file" onClose={closeRestore} preventClose={working()}>
+        <View class="min-h-0 gap-3">
+          <If when={inspected() === null && restored() === null}>
+            <Text class="text-[13px] text-ink-secondary">Bước 1/2: chọn tệp sao lưu (.rsbak, .zip hoặc .db). Dữ liệu chỉ được xem trước, chưa thay đổi gì.</Text>
+            <Button testID="settings-backup-pick" variant="primary" label={busy() ? "Đang xử lý…" : "Chọn tệp sao lưu (.rsbak, .zip, .db)"}
+              disabled={working()} onPress={() => { void pickAndInspect(); }} />
+            <If when={progress() !== ""}>
+              <Text testID="settings-backup-progress" class="text-[12px] text-ink-secondary">{progress()}</Text>
+            </If>
+            <If when={tooLarge()}>
+              <Text testID="settings-backup-too-large" class="text-[13px] text-warning">
+                Tệp lớn hơn 512 MB nên không thể chọn trực tiếp. Hãy nhập đường dẫn tệp vào ô bên dưới rồi bấm "Kiểm tra tệp".
+              </Text>
+            </If>
+            <View class="gap-2">
+              <Text class="text-[12px] text-ink-secondary">Hoặc nhập đường dẫn tệp trên máy này (không cần sao chép, dùng cho tệp lớn):</Text>
+              <Input testID="settings-backup-path" value={pathInput()} placeholder="/đường/dẫn/rsale-backup.rsbak"
+                onValue={(v) => pathInput.set(v)} onSubmit={() => { void inspectPath(); }} />
+              <View class="flex-row justify-end">
+                <Button testID="settings-backup-inspect" label="Kiểm tra tệp" disabled={working()} onPress={() => { void inspectPath(); }} />
+              </View>
+            </View>
+            <If when={restoreError() !== null}>
+              <Text testID="settings-backup-restore-error" class="text-[13px] text-danger">{restoreError() ?? ""}</Text>
+            </If>
+            <View class="flex-row justify-end">
+              <Button testID="settings-backup-restore-close" label="Huỷ" disabled={working()} onPress={closeRestore} />
+            </View>
+          </If>
+          <If when={inspected() !== null && restored() === null}>
+            <Text class="text-[13px] text-ink-secondary">Bước 2/2: xem trước và xác nhận khôi phục.</Text>
+            <View class="gap-1">
+              <Text testID="settings-backup-format" class="text-[13px] font-semibold text-ink">{formatLabel()}</Text>
+              <If when={formatBackupDate(inspected()?.createdAt ?? null) !== ""}>
+                <Text testID="settings-backup-date" class="text-[12px] text-ink-secondary">{`Tạo lúc: ${formatBackupDate(inspected()?.createdAt ?? null)}`}</Text>
+              </If>
+            </View>
+            <BackupSummaryTable prefix="settings-backup-preview" summary={summaryOf} />
+            <Text testID="settings-backup-safety" class="text-[12px] text-ink-secondary">
+              Tự động sao lưu dữ liệu hiện tại trước khi khôi phục. Chế độ gộp thông minh giữ nguyên 100% phiên đăng nhập Zalo/WhatsApp/Messenger/Email đang hoạt động và không sửa tệp sao lưu gốc.
+            </Text>
+            <If when={restoreError() !== null}>
+              <Text testID="settings-backup-restore-error" class="text-[13px] text-danger">{restoreError() ?? ""}</Text>
+            </If>
+            <View class="flex-row justify-end gap-2">
+              <Button testID="settings-backup-cancel" label="Huỷ" disabled={working()} onPress={cancelPreview} />
+              <Button testID="settings-backup-confirm" variant="primary"
+                label={restoring() ? "Đang khôi phục…" : restoreError() !== null ? "Thử lại" : "Xác nhận khôi phục"}
+                disabled={working() || inspected()?.valid === false} onPress={() => { void confirmRestore(); }} />
+            </View>
+          </If>
+          <If when={restored() !== null}>
+            <View testID="settings-backup-result" class="gap-1 rounded-lg border border-edge bg-inset p-3">
+              <Text class="text-[13px] font-semibold text-success">Đã khôi phục xong dữ liệu.</Text>
+              <Text testID="settings-backup-result-leads" class="text-[13px] text-ink">{`Khách hàng mới: ${restored()?.importedLeads ?? 0}`}</Text>
+              <Text testID="settings-backup-result-conv" class="text-[13px] text-ink">{`Hội thoại: ${restored()?.importedConversations ?? 0}`}</Text>
+              <Text testID="settings-backup-result-msg" class="text-[13px] text-ink">{`Tin nhắn mới nhập: ${restored()?.importedMessages ?? 0} (bỏ qua ${restored()?.skippedMessages ?? 0} tin trùng)`}</Text>
+              <Text class="text-[12px] text-ink-secondary">Dữ liệu trước khi khôi phục đã được sao lưu tự động.</Text>
+            </View>
+            <View class="flex-row justify-end">
+              <Button testID="settings-backup-restore-done" variant="primary" label="Đóng" onPress={closeRestore} />
+            </View>
+          </If>
+        </View>
+      </Modal>
+    </View>
+  );
 }
 
 /** Settings, part A: notifications, tray, currency and app updates. */
@@ -444,6 +785,8 @@ function GeneralSettings() {
             onPress={() => { void checkUpdates(); }} />
         </View>
       </View>
+
+      <BackupRestoreCard />
 
       <View class={`gap-3 p-4 ${CARD}`}>
         <Text class="text-[15px] font-semibold text-ink">{t("settings.engine.heading")}</Text>

@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, computed, List, signal, Text, View, type ListRef } from "nsh";
 import { Button as Base } from "nsh/base";
-import { ConversationActions, ConversationNetwork, Conversations } from "../stores/coreBridge";
+import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
 import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
@@ -215,6 +215,10 @@ export function ConversationScreen() {
   const groupMembersOpen = signal(false);
   const memberProfile = signal<GroupMemberProfileTarget | null>(null);
   const syncingGroup = signal(false);
+  // RS #422: server-side (Zalo) cursor paging of a group's history, once the local SQLite pages are exhausted.
+  const zaloHasMore = signal(false);
+  const zaloLoadingMore = signal(false);
+  const localExhausted = signal(false);
   const deleteConvOpen = signal(false);
 
   let chatListRef: ListRef | null = null;
@@ -222,6 +226,13 @@ export function ConversationScreen() {
   let loadingOlder = false;
   let olderPromise: Promise<void> | null = null;
   let opened = 0;
+  /** Bumped when another conversation is picked (or the screen closes): drops late Zalo sync answers. */
+  let zaloEpoch = 0;
+  const ZALO_SCROLL_PULL_MIN_MESSAGES = 20;
+  let zaloServerCursor: string | null = null;
+  let zaloServerBusy = false;
+  /** Zalo groups already auto-synced in this session (one `zalo.sync_group_history` per group, no API spam). */
+  const zaloAutoSynced = new Set<number>();
   let pinEpoch = 0;
   let jumpEpoch = 0;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
@@ -531,6 +542,7 @@ export function ConversationScreen() {
     timelineFailed.set(false);
     messages.set([]);
     before = null;
+    localExhausted.set(false);
     if (c.kind !== "customer" && c.kind !== "unknown" && !resolveActiveTarget(c)) {
       timelineReady.set(true);
       return;
@@ -539,6 +551,7 @@ export function ConversationScreen() {
       const page = await fetchTimelinePage(c, null, channelsOverride);
       if (mine !== opened) return;
       before = cursorOf(page);
+      localExhausted.set(before === null);
       messages.set(mergeMessages([], page.items));
       timelineReady.set(true);
       markRead(c);
@@ -564,7 +577,14 @@ export function ConversationScreen() {
 
   const older = async () => {
     const c = current();
-    if (!c || before === null) return;
+    if (!c) return;
+    if (before === null) {
+      // Local SQLite is at its bottom: a Zalo group may still have older pages on the server.
+      // A short thread fits the viewport, so "at the top" says nothing about the user's intent: it never chains server pulls
+      // by itself (the "Tải thêm tin cũ từ Zalo" button serves it); only a thread long enough to scroll does.
+      if (timelineReady() && messages().length >= ZALO_SCROLL_PULL_MIN_MESSAGES && canLoadOlderFromZalo()) await loadOlderFromZalo();
+      return;
+    }
     if (loadingOlder && olderPromise) {
       await olderPromise;
       return;
@@ -576,6 +596,7 @@ export function ConversationScreen() {
         const page = await fetchTimelinePage(c, before);
         if (mine !== opened) return;
         before = cursorOf(page);
+        localExhausted.set(before === null);
         messages.set(mergeMessages(messages(), page.items));
       } catch (e) {
         if (mine === opened) report(e, { retry: () => { void older(); } });
@@ -588,6 +609,81 @@ export function ConversationScreen() {
     })();
     olderPromise = run;
     await run;
+  };
+
+  const canLoadOlderFromZalo = () => isZaloGroup() && zaloHasMore() && localExhausted() && !zaloLoadingMore();
+
+  /** After the server added older rows to SQLite: page the local timeline deeper until they are on screen. */
+  const reloadLocalDeeper = async (c: InboxItem, added: number) => {
+    const mine = opened;
+    const target = messages().length + added;
+    let page = await fetchTimelinePage(c, null);
+    let cur = cursorOf(page);
+    let merged = mergeMessages(messages(), page.items);
+    let pages = 1;
+    while (cur !== null && pages < 20 && merged.length < target) {
+      page = await fetchTimelinePage(c, cur);
+      cur = cursorOf(page);
+      merged = mergeMessages(merged, page.items);
+      pages += 1;
+    }
+    if (mine !== opened) return;
+    before = cur;
+    localExhausted.set(cur === null);
+    messages.set(merged);
+  };
+
+  const applyZaloSync = (res: ZaloGroupHistorySyncResult | null | undefined) => {
+    zaloServerCursor = typeof res?.nextCursor === "string" && res.nextCursor !== "" ? res.nextCursor : null;
+    zaloHasMore.set(res?.hasMore === true && zaloServerCursor !== null);
+  };
+
+  /** Pulls the next older page of a Zalo group from the server by cursor (scroll to top or the explicit button). */
+  const loadOlderFromZalo = async () => {
+    const c = current();
+    const convId = activeTarget()?.conversationId;
+    if (!c || !convId || zaloServerBusy || !isZaloGroup() || !zaloHasMore()) return;
+    zaloServerBusy = true;
+    zaloLoadingMore.set(true);
+    const epoch = zaloEpoch;
+    try {
+      const res = await Zalo.syncGroupHistory(convId, zaloServerCursor ?? undefined, 50);
+      if (epoch !== zaloEpoch) return;
+      applyZaloSync(res);
+      const added = typeof res?.added === "number" ? res.added : 0;
+      if (added > 0) {
+        refreshMentionMembers();
+        await reloadLocalDeeper(c, added);
+      }
+    } catch (e) {
+      if (epoch === zaloEpoch) report(e, { retry: () => { void loadOlderFromZalo(); } });
+    } finally {
+      if (epoch === zaloEpoch) {
+        zaloServerBusy = false;
+        zaloLoadingMore.set(false);
+      }
+    }
+  };
+
+  /** Opening a Zalo group quietly asks the server for its newest history once per session; never blocks, never reports. */
+  const autoSyncZaloGroup = async (c: InboxItem) => {
+    if (!isGroupConversation(c)) return;
+    const t = resolveActiveTarget(c);
+    if (!t || normalizeChannelKey(t.channel) !== "zalo" || zaloAutoSynced.has(t.conversationId)) return;
+    zaloAutoSynced.add(t.conversationId);
+    const epoch = zaloEpoch;
+    try {
+      const res = await Zalo.syncGroupHistory(t.conversationId);
+      if (epoch !== zaloEpoch) return;
+      applyZaloSync(res);
+      if (typeof res?.added === "number" && res.added > 0) {
+        refreshMentionMembers();
+        await refreshTimeline(c);
+      }
+    } catch {
+      // Background sync is best-effort: the header button still reports errors.
+      zaloAutoSynced.delete(t.conversationId);
+    }
   };
 
   const flashHighlight = (messageId: number) => {
@@ -682,6 +778,12 @@ export function ConversationScreen() {
       mentionMembers.set([]);
       pickedMentions.set([]);
       mentionMembersFor = null;
+      // The server paging state belongs to the group that was open, never to this one.
+      zaloEpoch += 1;
+      zaloServerCursor = null;
+      zaloServerBusy = false;
+      zaloHasMore.set(false);
+      zaloLoadingMore.set(false);
     } else {
       syncComposerTarget(c, nextChannels);
     }
@@ -691,6 +793,7 @@ export function ConversationScreen() {
     if (prevKey !== c.key && isGroupConversation(c) && activeMentionQuery(draft()) !== null) void loadMentionMembers();
     void loadTimeline(c, nextChannels);
     void loadPins(c);
+    if (prevKey !== c.key) void autoSyncZaloGroup(c);
   };
 
   // ---- Inline Media & Lightbox handlers ----
@@ -1333,6 +1436,7 @@ export function ConversationScreen() {
   const stopCoreEvents = subscribeCoreEvents(onCoreEvent);
   const fbClock = setInterval(() => fbNow.set(Date.now()), 30_000);
   cleanup(() => {
+    zaloEpoch += 1;
     stopCoreEvents();
     clearInterval(fbClock);
     if (inboxTimer !== null) clearTimeout(inboxTimer);
@@ -1545,6 +1649,21 @@ export function ConversationScreen() {
                     <View class="rounded-2xl border border-edge bg-menu/90">
                       <EmptyState icon="message-circle" title="Chưa có tin nhắn" hint="Gõ vào ô bên dưới để bắt đầu." />
                     </View>
+                  </View>
+                </If>
+
+                {/* RS #422: explicit paging of a Zalo group's server history once the local timeline hit its bottom */}
+                <If when={timelineReady() && isZaloGroup() && localExhausted() && zaloHasMore()}>
+                  <View class="items-center border-b border-edge py-1.5">
+                    <Button
+                      testID="conv-zalo-load-older-btn"
+                      variant="ghost"
+                      size="sm"
+                      icon="clock"
+                      label={zaloLoadingMore() ? "Đang tải tin cũ…" : "Tải thêm tin cũ từ Zalo"}
+                      disabled={zaloLoadingMore()}
+                      onPress={() => { void loadOlderFromZalo(); }}
+                    />
                   </View>
                 </If>
 

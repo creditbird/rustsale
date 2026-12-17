@@ -1252,6 +1252,9 @@ class TestCoreState {
       case "ConversationNetwork.importGroupMembers":
       case "ConversationNetwork.discardStagedAttachment":
         return null;
+      case "Zalo.syncGroupHistory":
+        // RS #422: the worker had nothing older to add (tests that care override it).
+        return { added: 0, nextCursor: null, hasMore: false };
       case "ConversationNetwork.searchStickers":
       case "ConversationNetwork.pickAndStageAttachments":
         return [];
