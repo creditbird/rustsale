@@ -18,6 +18,7 @@ import { Application } from "nsh/desktop";
 import { isAbsolute, join, normalize, relative } from "path";
 import fsPromises from "fs/promises";
 import process from "process";
+import { overBytes } from "../worker/errors";
 
 /** A failure with the native code the screens already know (`invalid_request`, `not_found`, `unavailable`, `internal`). */
 export class GapError extends Error {
@@ -295,18 +296,27 @@ async function freeExportPath(folder: string, fileName: string, fs: GapFs): Prom
   throw new GapError("conflict", "too many files with the same name in the exports folder");
 }
 
-/** The number of bytes `text` takes in UTF-8. */
-function utf8Length(text: string): number {
-  let bytes = 0;
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
-}
-
 /** `writeFile` takes up to 8 MiB. */
 const MAX_WRITE_BYTES = 8 * 1024 * 1024;
+
+/** Any code unit above U+007F: one match means the text takes more than one byte per code unit. */
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/**
+ * Whether `text` takes more than `max` bytes in UTF-8 (exactly: `max` bytes is still allowed). Built for 8 MiB
+ * strings on QuickJS, where a `for...of` over every code point (one string per character) took ~1.4 s alone and
+ * over the 2 s test limit under a loaded full suite (#409 N2):
+ *  1. every code unit is at least 1 byte, so more than `max` units is over without a scan;
+ *  2. at most 3 bytes per unit, so `3 * units <= max` is under without a scan;
+ *  3. no code unit above U+007F (one native regex search) means bytes == units, so no per-unit scan either;
+ *  4. otherwise `overBytes` counts exactly (surrogate pairs as 4 bytes, a lone surrogate as 3, as U+FFFD).
+ */
+export function overWriteLimit(text: string, max: number = MAX_WRITE_BYTES): boolean {
+  if (text.length > max) return true;
+  if (text.length * 3 <= max) return false;
+  if (!NON_ASCII.test(text)) return false;
+  return overBytes(text, max);
+}
 
 async function writeExport(
   dataDir: string,
@@ -337,7 +347,7 @@ export async function exportCsv(
 ): Promise<string> {
   const safe = sanitizeFileName(defaultFileName, 0, "text/csv");
   const name = /\.csv$/i.test(safe) ? safe : `${safe}.csv`;
-  if (utf8Length(content) > MAX_WRITE_BYTES) {
+  if (overWriteLimit(content)) {
     throw new GapError("invalid_request", "the CSV is larger than 8 MiB");
   }
   return writeExport(dataDir, name, content, deps.fs);

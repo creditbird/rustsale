@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:14}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:15}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-15
+- RS-V4 #403/#405/#409: pure-Rul upstream avatar fetching (FB Graph, WhatsApp IQ, Zalo getUserInfo), conversation bubble hover actions, fail-closed SNI IconPixmap E2E gate and test hardening for 0.1.0-15
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-14
 - RS-V4 #406: rebrand application to RSale with Nexus Pillar 512px icon, Name=RSale desktop entry, find_runner() RSale priority, /usr/bin/rsale -> /usr/bin/rustsale-v4 GUI symlink, and updated OS-shell/CI verification for 0.1.0-14
 
