@@ -713,7 +713,7 @@ test("RS-V4 #362 (Items 4 & 7): multi-image collage coalesces 5 photos into 2x2 
   await app.press("id:gallery-zoom-in");
   await app.waitUntil(() => has(app, "125%"), { timeout: 4000 });
   await app.press("id:gallery-zoom-reset");
-  await app.press("id:image-gallery-modal-close");
+  await app.press("id:gallery-close-btn");
 });
 
 // =============================================================================

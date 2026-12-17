@@ -702,7 +702,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       <View class={`relative w-full items-center gap-1.5 justify-start ${out() ? "flex-row-reverse" : "flex-row"}`}>
       <View
         testID={`msg-bubble-${r().id}`}
-        class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-card"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
+        class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-menu"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
       >
         {/* Clickable reply quote block -> scroll & highlight original message */}
         <If when={!recalled() && replyObj() !== null}>

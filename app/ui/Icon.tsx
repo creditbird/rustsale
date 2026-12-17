@@ -29,10 +29,12 @@ import layoutDashboard from "./icons/layout-dashboard.svg";
 import link from "./icons/link.svg";
 import mail from "./icons/mail.svg";
 import mapPin from "./icons/map-pin.svg";
+import maximize from "./icons/maximize.svg";
 import maximize2 from "./icons/maximize-2.svg";
 import megaphone from "./icons/megaphone.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageSquare from "./icons/message-square.svg";
+import minimize from "./icons/minimize.svg";
 import moreHorizontal from "./icons/more-horizontal.svg";
 import paperclip from "./icons/paperclip.svg";
 import pencil from "./icons/pencil.svg";
@@ -42,6 +44,7 @@ import plus from "./icons/plus.svg";
 import refreshCw from "./icons/refresh-cw.svg";
 import reply from "./icons/reply.svg";
 import rotateCcw from "./icons/rotate-ccw.svg";
+import rotateCw from "./icons/rotate-cw.svg";
 import search from "./icons/search.svg";
 import send from "./icons/send.svg";
 import settings from "./icons/settings.svg";
@@ -92,10 +95,12 @@ const ICONS = {
   "link": link,
   "mail": mail,
   "map-pin": mapPin,
+  "maximize": maximize,
   "maximize-2": maximize2,
   "megaphone": megaphone,
   "message-circle": messageCircle,
   "message-square": messageSquare,
+  "minimize": minimize,
   "more-horizontal": moreHorizontal,
   "paperclip": paperclip,
   "pencil": pencil,
@@ -105,6 +110,7 @@ const ICONS = {
   "refresh-cw": refreshCw,
   "reply": reply,
   "rotate-ccw": rotateCcw,
+  "rotate-cw": rotateCw,
   "search": search,
   "send": send,
   "settings": settings,
