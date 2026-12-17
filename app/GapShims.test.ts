@@ -12,6 +12,8 @@ import {
   isRunnableName,
   openAttachmentFile,
   openCommand,
+  openContainingFolder,
+  parentFolderOf,
   overWriteLimit,
   resolveContainedFile,
   sanitizeFileName,
@@ -64,6 +66,31 @@ test("a spool file with a runnable extension is never handed to the system, on a
       expect(sys.runs.length).toBe(0);
     }
   }
+});
+
+test("openContainingFolder refuses an empty, NUL, relative or '..' path and never starts a program for it", async () => {
+  const bad = ["", "   ", "rel/backup.rsbak", "backup.rsbak", "./x/backup.rsbak", "/data/exports/../../etc/x.rsbak", "/data/..\\x/y.rsbak", "C:\\a\\..\\b\\x.rsbak", "/data/ex\0ports/x.rsbak"];
+  for (const platform of ["windows", "macos", "linux"]) {
+    for (const path of bad) {
+      const sys = fakeSystem(platform);
+      expect(await codeOfFailure(openContainingFolder(path, sys.deps))).toBe("invalid_request");
+      expect(sys.runs.length).toBe(0);
+    }
+    const sys = fakeSystem(platform);
+    expect(await codeOfFailure(openContainingFolder(undefined as unknown as string, sys.deps))).toBe("invalid_request");
+    expect(sys.runs.length).toBe(0);
+  }
+});
+
+test("openContainingFolder opens the parent folder of an absolute POSIX or Windows path as one argv entry", async () => {
+  expect(parentFolderOf("/data/exports/a b.rsbak")).toBe("/data/exports");
+  const linux = fakeSystem("linux");
+  expect((await openContainingFolder("/data/exports/it's \"x\".rsbak", linux.deps)).opened).toBe(true);
+  expect(linux.runs[0]).toEqual({ program: "xdg-open", args: ["/data/exports"], timeoutMs: 15_000 });
+  const win = fakeSystem("windows");
+  await openContainingFolder("C:\\Users\\an\\Downloads\\x.rsbak", win.deps);
+  expect(win.runs[0].program).toBe("explorer.exe");
+  expect(win.runs[0].args).toEqual(["C:\\Users\\an\\Downloads"]);
 });
 
 test("the names the core really writes (stage-<hex>.dat) and ordinary documents still open", async () => {
