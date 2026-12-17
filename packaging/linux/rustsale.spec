@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:17}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:18}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-18
+- RS-V4 #420: hotfix post-confirm Zalo QR handshake (getServerInfo FLAGS_NO_ZPW fixing 18022, RFC 6265 Max-Age<=0/Expires eviction, multi-domain zpw_sek specificity & 102 retry, 16 KiB Cookie header cap, and sanitized Vietnamese diagnostic codes) (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-17
 - RS-V4 #418: hotfix live Zalo QR login against id.zalo.me (Origin/Referer headers, Chrome 131 UA, relative Location redirects, TLS EOF parsing, 15s long-poll tolerance, Vietnamese worker errors, and QR modal temp-close + 3x auto-refresh UX) (0 Rust)
 
