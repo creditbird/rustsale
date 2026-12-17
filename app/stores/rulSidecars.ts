@@ -197,15 +197,28 @@ async function readySidecar(kind: RulSidecarKind): Promise<RulSidecarClient> {
   const s = slots[kind];
   let waited = 0;
   for (;;) {
-    const st = s.state();
-    if (st === "stopped" || st === "dead") startRulSidecar(kind);
     let c: RulSidecarClient;
     try {
       c = rulSidecarClient(kind);
     } catch (e) {
       throw new WorkerError("WORKER_DEAD", e instanceof Error ? e.message : String(e), false);
     }
-    if (c.state === "running") return c;
+    // RS #414: read the client's own state, not the slot signal. An idle-reaped sidecar stops itself, and the signal
+    // only catches up on `stopped`: in the `stopping` window (restartAfterStop) the next call must queue a respawn.
+    const st = c.state;
+    if (st === "stopped" || st === "dead" || st === "stopping") {
+      startRulSidecar(kind);
+      try {
+        c = rulSidecarClient(kind);
+      } catch (e) {
+        throw new WorkerError("WORKER_DEAD", e instanceof Error ? e.message : String(e), false);
+      }
+    }
+    if (c.state === "running") {
+      // Claim the worker before the call so an idle timer firing in this very millisecond cannot reap it.
+      c.cancelIdleTimer();
+      return c;
+    }
     if (c.state === "dead") throw new WorkerError("WORKER_DEAD", `${kind} worker is ${c.state}`, false);
     if (waited >= RUL_SIDECAR_READY_WAIT_MS) {
       throw new WorkerError("WORKER_EXITED", `${kind} worker is ${c.state}`, false);

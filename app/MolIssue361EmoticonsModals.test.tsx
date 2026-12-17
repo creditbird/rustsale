@@ -235,16 +235,17 @@ test("mentionSegments: preserves identityId, externalId, displayName, isAll acro
 // 3. ImageGalleryModal — Preload helper + LIVE headless NSH UI (zoom, click, keys)
 // =============================================================================
 
-test("ImageGalleryModal galleryPreloadTargets selects current + neighbors (idx-1, idx+1) with empty src", () => {
+test("ImageGalleryModal galleryPreloadTargets (RS #414) only targets the viewed slide", () => {
   const imgs: GalleryImageItem[] = [
     { key: "m1-a10", attachmentId: 10, messageId: 1, src: "" },
     { key: "m2-a11", attachmentId: 11, messageId: 2, src: "" },
     { key: "m3-a12", attachmentId: 12, messageId: 3, src: TINY_PNG },
     { key: "m4-a13", attachmentId: 13, messageId: 4, src: "" },
   ];
-  expect(galleryPreloadTargets(imgs, 0)).toEqual([10, 11]);
-  expect(galleryPreloadTargets(imgs, 1)).toEqual([11, 10]);
-  expect(galleryPreloadTargets(imgs, 2)).toEqual([11, 13]);
+  // RS #414: no idx-1 / idx+1 preload, only the viewed slide (and only while it still lacks its sharp copy).
+  expect(galleryPreloadTargets(imgs, 0)).toEqual([10]);
+  expect(galleryPreloadTargets(imgs, 1)).toEqual([11]);
+  expect(galleryPreloadTargets(imgs, 2)).toEqual([]);
   expect(galleryPreloadTargets(imgs, 3)).toEqual([13]);
   expect(galleryPreloadTargets([], 0)).toEqual([]);
 });

@@ -439,11 +439,11 @@ test("a blank qrRaw, or an engine answer with no path or a path elsewhere, is re
   expect((await failureOf(whatsappQrImage("x", DATA, away.deps))).code).toBe("invalid_request");
 });
 
-// ---- RS-V4 #399: file:// URLs, localPath fast-path & MAX_RESOLVED_MEDIA = 16 ----
+// ---- RS-V4 #399: file:// URLs, localPath fast-path & MAX_RESOLVED_MEDIA = 16 (8 since #414) ----
 
-test("RS-V4 #399: realMediaDeps enables preferFileUrl and MAX_RESOLVED_MEDIA is 16", () => {
+test("RS-V4 #399: realMediaDeps enables preferFileUrl and MAX_RESOLVED_MEDIA is 8 (RS #414)", () => {
   expect(realMediaDeps().preferFileUrl).toBe(true);
-  expect(MAX_RESOLVED_MEDIA).toBe(16);
+  expect(MAX_RESOLVED_MEDIA).toBe(8);
 });
 
 test("RS-V4 #399: inferSpoolImageMime handles knownMimeType, image extensions, spool .dat/no-ext, and rejects non-images", () => {

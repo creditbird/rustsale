@@ -170,7 +170,8 @@ export class ZaloWorkerClient {
 
   // ---- internals ----
 
-  private emitEvent(name: string, data: unknown): void {
+  /** Every unsolicited `{"event":...}` line lands here; `RulSidecarClient` overrides it to track idle/busy state. */
+  protected emitEvent(name: string, data: unknown): void {
     const payload = normalizeEventPayload(name, data);
     try {
       this.onCoreEvent(name, payload);

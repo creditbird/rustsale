@@ -17,7 +17,7 @@
  */
 import { GoogleMaps } from "./coreBridge";
 import { emitCoreEvent, subscribeCoreEvents } from "./coreEventSource";
-import { codeOf } from "./core";
+import { codeOf, startCore } from "./core";
 import { isConflictMessage } from "./coreError";
 
 export const SCRAPE_JOB_EVENT = "google-maps-scrape-job-event";
@@ -52,8 +52,16 @@ const SETTLE_MS = 300;
 export function realScraperQueueDeps(): ScraperQueueDeps {
   return {
     sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
-    listJobs: () => GoogleMaps.listJobs(),
-    resumeJob: (jobId) => GoogleMaps.resumeJob(jobId),
+    // RS #414: `Shell` starts the queue synchronously at mount, before `startCore()` has wired `SCRAPER_JOB_KEYS` onto the Rul
+    // worker. Wait for the core first, or the seed `listJobs` falls through to the engine path and spawns `rustsale-scraper-worker`.
+    listJobs: async () => {
+      await startCore();
+      return GoogleMaps.listJobs();
+    },
+    resumeJob: async (jobId) => {
+      await startCore();
+      return GoogleMaps.resumeJob(jobId);
+    },
     emit: emitCoreEvent,
     subscribe: subscribeCoreEvents,
   };

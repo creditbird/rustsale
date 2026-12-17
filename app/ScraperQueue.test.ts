@@ -2,7 +2,9 @@
 // conflict classification of a refused state transition. They lock the `S x E -> S'` matrix of the scrape queue:
 // only a job that ENDED (completed/partial/failed/cancelled) pulls the next queued one; a pause never does.
 import { expect, test } from "nsh/test";
-import { failure } from "./stores/core";
+import { configureCoreRuntime, failure } from "./stores/core";
+import { registerRulPort } from "./stores/coreBridge";
+import { resetRoute, setRouteAllForTests } from "./stores/coreRoute";
 import { CoreError, asCoreError, isConflictMessage, isStateConflict } from "./stores/coreError";
 import { mapEngineError } from "./stores/engineBridge";
 import {
@@ -13,6 +15,7 @@ import {
   eventStatus,
   fifoOrder,
   nextQueued,
+  realScraperQueueDeps,
   shouldDrain,
   startScraperQueue,
   type QueueJob,
@@ -382,4 +385,42 @@ test("Q-15: pauseQueuedJob refusals reach the caller as conflict / not_found", a
   let nf: unknown = null;
   try { await scraperHandlers(refuse("scrape job was not found"))["GoogleMaps.pauseQueuedJob"]?.(["zz"]); } catch (e) { nf = e; }
   expect((asCoreError(nf) as CoreError).code).toBe("not_found");
+});
+
+test("RS #414: realScraperQueueDeps().listJobs()/resumeJob() wait for startCore() (SCRAPER_JOB_KEYS wired) before GoogleMaps", async () => {
+  const order: string[] = [];
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  configureCoreRuntime({
+    isWorkerEnabled: () => false,
+    connectWorker: async () => {
+      order.push("connect:start");
+      await gate;
+      order.push("connect:done");
+    },
+  });
+  resetRoute();
+  registerRulPort({
+    call: async (mod, cmd) => {
+      order.push(`${mod}.${cmd}`);
+      return [];
+    },
+  });
+  setRouteAllForTests(true);
+  try {
+    const deps = realScraperQueueDeps();
+    const listing = deps.listJobs();
+    const resuming = deps.resumeJob("job-1");
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    // core is still booting: nothing may have reached GoogleMaps (that is what spawned rustsale-scraper-worker)
+    expect(order).toEqual(["connect:start"]);
+    release();
+    await listing;
+    await resuming;
+    expect(order).toEqual(["connect:start", "connect:done", "GoogleMaps.listJobs", "GoogleMaps.resumeJob"]);
+  } finally {
+    resetRoute();
+    registerRulPort(null);
+    configureCoreRuntime(null);
+  }
 });

@@ -11,6 +11,7 @@ import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from 
 import {
   createMediaLoadController,
   dataUrlToBlobUrl,
+  MAX_GALLERY_RESOLVED_MEDIA,
   MAX_RESOLVED_MEDIA,
   revokeMediaUrl,
 } from "../stores/mediaSpool";
@@ -38,6 +39,7 @@ import {
   reconcileActiveChannels,
   replaceSlashToken,
   resolveChannelFilterOptions,
+  safeMediaUrl,
   resolveComposerTargetForActiveChannels,
   resolveFacebookLastInboundAt,
   resolveMessageChannel,
@@ -174,7 +176,7 @@ export function ConversationScreen() {
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
 
-  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 16, epoch-fenced & cleared on thread switch)
+  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 8, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
@@ -188,6 +190,21 @@ export function ConversationScreen() {
     onFailedChange: (failedIds) => mediaFailedIds.set(failedIds),
     maxEntries: MAX_RESOLVED_MEDIA,
   });
+  // Lightbox-only cache (LRU capped at MAX_GALLERY_RESOLVED_MEDIA = 2, cleared on close & thread switch). Paging through
+  // photos here never evicts the bubbles' own images from `mediaCache` (RS #414 B1).
+  const galleryResolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
+  const galleryMediaCache = createMediaLoadController<AttachmentMediaPayload>({
+    fetchMedia: (attId, localPath, mimeType) =>
+      ConversationNetwork.attachmentMediaDataUrl(
+        attId,
+        localPath ?? null,
+        mimeType ?? null,
+      ) as Promise<AttachmentMediaPayload | null>,
+    onResolvedChange: (entries) => galleryResolvedMedia.set(entries),
+    onFailedChange: () => {},
+    maxEntries: MAX_GALLERY_RESOLVED_MEDIA,
+  });
+  const galleryMedia = () => ({ ...resolvedMedia(), ...galleryResolvedMedia() });
   const galleryOpen = signal(false);
   const galleryFallback = signal<GalleryImageItem | null>(null);
   const galleryIndex = signal(0);
@@ -258,6 +275,7 @@ export function ConversationScreen() {
 
   const clearMediaCache = () => {
     mediaCache.clear();
+    galleryMediaCache.clear();
   };
 
   const resolveActiveTarget = (c: InboxItem | null): InboxReplyTarget | null => {
@@ -395,7 +413,7 @@ export function ConversationScreen() {
   };
 
   const reactiveGalleryImages = computed<GalleryImageItem[]>(() => {
-    const list = collectGalleryImages(messages(), resolvedMedia());
+    const list = collectGalleryImages(messages(), galleryMedia());
     const fb = galleryFallback();
     if (fb && !list.some((item) => item.key === fb.key)) {
       return [...list, fb];
@@ -690,9 +708,14 @@ export function ConversationScreen() {
     mediaCache.ensure(att.id, att.localPath ?? null, att.mimeType ?? null);
   };
 
-  const ensureAttachmentMediaById = (attId: number) => {
+  /** Lightbox loader: reuse the bubble cache when it already holds the photo, else load into the small gallery cache. */
+  const ensureGalleryMediaById = (attId: number) => {
+    if (mediaCache.get(attId)) {
+      mediaCache.touch(attId);
+      return;
+    }
     const att = findAttachmentById(attId);
-    mediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
+    galleryMediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
@@ -705,10 +728,10 @@ export function ConversationScreen() {
       if (mediaCache.get(att.id)) {
         mediaCache.touch(att.id);
       } else {
-        mediaCache.ensure(att.id, localPath ?? att.localPath ?? null, att.mimeType ?? null);
+        galleryMediaCache.ensure(att.id, localPath ?? att.localPath ?? null, att.mimeType ?? null);
       }
     }
-    const list = collectGalleryImages(messages(), resolvedMedia());
+    const list = collectGalleryImages(messages(), galleryMedia());
     const targetKey = `${messageId}-${att.id}`;
     let idx = list.findIndex((item) => item.key === targetKey);
     if (idx < 0) {
@@ -717,6 +740,8 @@ export function ConversationScreen() {
         attachmentId: att.id,
         messageId,
         src,
+        thumbnailSrc: safeMediaUrl(att.thumbnailUrl),
+        needsFullMedia: !galleryMedia()[att.id]?.dataUrl && !!(localPath ?? att.localPath) && (src === "" || src === safeMediaUrl(att.thumbnailUrl)),
         localPath: localPath ?? att.localPath ?? null,
         remoteUrl: att.remoteUrl ?? null,
         fileName: att.fileName ?? `anh-${att.id}.jpg`,
@@ -1769,10 +1794,10 @@ export function ConversationScreen() {
         images={reactiveGalleryImages}
         activeIndex={galleryIndex}
         onChangeIndex={(idx) => galleryIndex.set(idx)}
-        onClose={() => { galleryOpen.set(false); galleryFallback.set(null); }}
+        onClose={() => { galleryOpen.set(false); galleryFallback.set(null); galleryMediaCache.clear(); }}
         onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
         onOpenImageFile={(img) => { void openAttachmentFileById(img.attachmentId, img.localPath); }}
-        onEnsureMedia={ensureAttachmentMediaById}
+        onEnsureMedia={ensureGalleryMediaById}
       />
       <GroupMemberProfileModal
         open={() => memberProfile() !== null}
