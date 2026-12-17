@@ -1359,6 +1359,9 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
         10000,
       );
       expect(dmDelta.data.message.textContent).toBe("Chao shop, cho hoi gia!");
+      // RS #401 M2: avatar key is always present on the delta; unknown avatar is null, never "".
+      expect("senderAvatarUrl" in dmDelta.data.message).toBe(true);
+      expect(dmDelta.data.message.senderAvatarUrl).toBeNull();
 
       // 2. Group inbound (`skmsg` + `SenderKeyDistributionMessage`)
       const group = new MockSenderKeyGroup(groupJid, 0x11223344);

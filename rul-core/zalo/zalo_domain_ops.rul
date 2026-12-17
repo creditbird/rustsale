@@ -596,6 +596,9 @@ data seg 0 {
   S_229 = "deliveryStatus"
   S_230 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), NULL, 'queued', NULLIF(?6, 0))"
   S_231 = "UPDATE message_send_batches SET status = 'queued', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1"
+  S_232 = "fullAvt"
+  S_233 = "avt"
+  S_234 = "UPDATE channel_conversations SET avatar_url = COALESCE(NULLIF(?1,''), avatar_url), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?2"
 }
 
 # func 15: pack_span
@@ -3925,6 +3928,8 @@ local %prof_obj = 10
 local %stmt = 11
 local %ident_id = 12
 local %j = 13
+local %gnode = 14
+local %gav_l = 15
 $f102_ci = Call 74(S_11.off, S_11.len, S_35.off, S_35.len)
 %conv_id = Call 76($f102_ci, 0)
 $f102_cb = CmpLt %conv_id 1
@@ -3961,6 +3966,7 @@ If $f102_rb
   Return %rc
 End
 %n_mem = 0
+%gnode = -1
 $f102_nc = Call 71(%rc)
 $f102_nok = CmpGt $f102_nc 0
 If $f102_nok
@@ -3987,6 +3993,7 @@ If $f102_nok
       $f102_gobj = Call json::obj_find_key($f102_gim, 0, $f102_gi_k)
       $f102_hg = CmpGt $f102_gobj -1
       If $f102_hg
+        %gnode = $f102_gobj
         $f102_mvl2 = Call 72($f102_gobj, S_158.off, S_158.len)
         $f102_mvl2_m = CmpLt $f102_mvl2 0
         If $f102_mvl2_m
@@ -4002,6 +4009,7 @@ If $f102_nok
       RegionStore i64x1 2 10 -1
     End
   Else
+    %gnode = 0
     RegionStore i64x1 2 10 $f102_mvl
   End
   $f102_marr = RegionLoad i64x1 2 10
@@ -4047,6 +4055,34 @@ If $f102_nok
         %i = Add %i 1
         Br 0
       End
+    End
+  End
+End
+$f102_gn_ok = CmpGt %gnode -1
+If $f102_gn_ok
+  $f102_gk1 = Call 72(%gnode, S_232.off, S_232.len)
+  %gav_l = Call 75($f102_gk1, COL_D)
+  $f102_gl1 = CmpGt %gav_l 0
+  $f102_gl1n = MaskNot $f102_gl1
+  If $f102_gl1n
+    $f102_gk2 = Call 72(%gnode, S_233.off, S_233.len)
+    %gav_l = Call 75($f102_gk2, COL_D)
+  End
+  $f102_gl2 = CmpGt %gav_l 0
+  $f102_gl2n = MaskNot $f102_gl2
+  If $f102_gl2n
+    $f102_gk3 = Call 72(%gnode, S_160.off, S_160.len)
+    %gav_l = Call 75($f102_gk3, COL_D)
+  End
+  $f102_gl3 = CmpGt %gav_l 0
+  If $f102_gl3
+    %stmt = Call 78(S_234.off, S_234.len)
+    $f102_ok_ga = CmpGt %stmt 0
+    If $f102_ok_ga
+      _ = Call 80(%stmt, 1, COL_D, %gav_l)
+      _ = Call 79(%stmt, 2, %conv_id)
+      _ = Call 81(%stmt)
+      _ = Call 82(%stmt)
     End
   End
 End
