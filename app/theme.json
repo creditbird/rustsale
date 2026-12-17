@@ -54,7 +54,9 @@
       "avatar-5-bg": "#d6ebfb",
       "avatar-5-fg": "#0f548f",
       "avatar-6-bg": "#e6dcfa",
-      "avatar-6-fg": "#5b2fb3"
+      "avatar-6-fg": "#5b2fb3",
+      "unread-pill": "#126fd4",
+      "unread-pill-ink": "#ffffff"
     },
     "dark": {
       "app": "#121212",
@@ -104,7 +106,9 @@
       "avatar-5-bg": "#1c3a54",
       "avatar-5-fg": "#a6d4fa",
       "avatar-6-bg": "#382a5a",
-      "avatar-6-fg": "#cdbcfa"
+      "avatar-6-fg": "#cdbcfa",
+      "unread-pill": "#0f6bc4",
+      "unread-pill-ink": "#ffffff"
     }
   }
 }

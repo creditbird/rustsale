@@ -375,11 +375,18 @@ export function ConversationScreen() {
   );
 
   /** Follows the newest message: state first, then the native scroll once the rows have been laid out. */
+  let scrollSettleTimer: ReturnType<typeof setTimeout> | null = null;
   const scrollToBottom = (animated = true) => {
     isAtBottom.set(true);
     unreadBelowCount.set(0);
     // `displayRows()` has already been recomputed by the time this runs, so the list knows its new end.
     chatListRef?.scrollToEnd({ animated });
+    // A new row (several lines, an image) can finish measuring one frame later (GTK4): settle once more, newest timer wins.
+    if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
+    scrollSettleTimer = setTimeout(() => {
+      scrollSettleTimer = null;
+      if (isAtBottom()) chatListRef?.scrollToEnd({ animated });
+    }, 32);
   };
 
   const reactiveGalleryImages = computed<GalleryImageItem[]>(() => {
@@ -1291,6 +1298,7 @@ export function ConversationScreen() {
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);
     if (highlightTimer !== null) clearTimeout(highlightTimer);
+    if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
     closeAllPopovers();
     clearMediaCache();
     clearStagedAttachments();
@@ -1607,12 +1615,17 @@ export function ConversationScreen() {
                         const cur = current();
                         if (cur) markRead(cur, true);
                       }}
-                      class={`cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-edge bg-panel shadow-md ${unreadBelowCount() > 0 ? "px-3 py-2" : "h-9 w-9 justify-center"} ${PRESS}`}
+                      class={unreadBelowCount() > 0
+                        ? "cursor-pointer flex-row items-center gap-1.5 rounded-full border-[0.5px] border-unread-pill bg-unread-pill px-3 py-2 shadow-md transition-opacity duration-150 ease-out hover:opacity-90 active:opacity-80"
+                        : `cursor-pointer h-9 w-9 flex-row items-center justify-center gap-1.5 rounded-full border-[0.5px] border-edge bg-panel shadow-md ${PRESS}`}
                     >
                       <If when={unreadBelowCount() > 0}>
-                        <Text testID="chat-scroll-bottom-badge" class="text-xs font-semibold tabular-nums text-accent">{formatUnreadBelow(unreadBelowCount())}</Text>
+                        <Text testID="chat-scroll-bottom-badge" class="text-xs font-semibold tabular-nums text-unread-pill-ink">{formatUnreadBelow(unreadBelowCount())}</Text>
+                        <Icon name="arrow-down" size={16} class="tint-unread-pill-ink" />
                       </If>
-                      <Icon name="arrow-down" size={16} class="tint-ink" />
+                      <If when={unreadBelowCount() === 0}>
+                        <Icon name="arrow-down" size={16} class="tint-ink" />
+                      </If>
                     </Base>
                   </View>
                 </If>

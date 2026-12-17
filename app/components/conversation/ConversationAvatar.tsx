@@ -227,8 +227,21 @@ export function ConversationAvatar(props: ConversationAvatarProps) {
         </View>
       </If>
 
-      {/* 3-4 members, or more: a 2x2 grid of mini circles; the 4th cell is "+N" when more than 4 */}
-      <If when={showCollage() && (layout().kind === "grid" || layout().kind === "grid_more")}>
+      {/* Exactly 3 members (Zalo Desktop): one circle centred on top, two below; no 4th cell, so no "?" placeholder */}
+      <If when={showCollage() && layout().kind === "grid" && layout().cells.length === 3}>
+        <View testID={`${tid()}-grid`} style={{ width: size(), height: size() }}>
+          <View class="items-center">
+            <AvatarCircle size={mini()} testID={`${tid()}-cell-0`} name={cellAt(0).displayName} url={cellAt(0).avatarUrl} />
+          </View>
+          <View class="flex-row">
+            <AvatarCircle size={mini()} testID={`${tid()}-cell-1`} name={cellAt(1).displayName} url={cellAt(1).avatarUrl} />
+            <AvatarCircle size={mini()} testID={`${tid()}-cell-2`} name={cellAt(2).displayName} url={cellAt(2).avatarUrl} />
+          </View>
+        </View>
+      </If>
+
+      {/* 4 members: a 2x2 grid of mini circles. More than 4: 3 circles and the 4th cell is "+N" */}
+      <If when={showCollage() && ((layout().kind === "grid" && layout().cells.length >= 4) || layout().kind === "grid_more")}>
         <View testID={`${tid()}-grid`} style={{ width: size(), height: size() }} class="flex-row flex-wrap">
           <AvatarCircle size={mini()} testID={`${tid()}-cell-0`} name={cellAt(0).displayName} url={cellAt(0).avatarUrl} />
           <AvatarCircle size={mini()} testID={`${tid()}-cell-1`} name={cellAt(1).displayName} url={cellAt(1).avatarUrl} />

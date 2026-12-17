@@ -393,6 +393,10 @@ test("RS-V4 #398 (A): theme.json has telegram + avatar-1..6 tokens in Daylight a
       expect(ratio(t[`avatar-${i}-bg`], t[`avatar-${i}-fg`])).toBeGreaterThan(4.5);
     }
     expect(ratio(t["telegram"], t["telegram-ink"])).toBeGreaterThan(4.5);
+    // Floating "N tin mới" pill: dedicated tokens (the dark accent with white is only 3.65, below AA)
+    expect(typeof t["unread-pill"]).toBe("string");
+    expect(typeof t["unread-pill-ink"]).toBe("string");
+    expect(ratio(t["unread-pill"], t["unread-pill-ink"])).toBeGreaterThanOrEqual(4.5);
   }
 });
 
@@ -532,6 +536,27 @@ test("RS-V4 #398 (B): a group row shows own-member collage (2 = pair, 4 = 2x2, >
   expect(app.shows("id:inbox-avatar-conversation:814-main-initials")).toBe(true);
 });
 
+test("RS-V4 #398 (B): a 3-member group draws exactly 3 circles (1 on top, 2 below) with no '?' placeholder cell", async () => {
+  const m = (n: number) => Array.from({ length: n }, (_, i) => ({ displayName: `Bạn ${i + 1}`, avatarUrl: i === 0 ? TINY_PNG : null }));
+  const layout = groupAvatarLayout(m(3), 3);
+  expect(layout.kind).toBe("grid");
+  expect(layout.cells.length).toBe(3);
+
+  const rig = createRig();
+  rig.inboxRows = [
+    groupRow(815, "zalo", "Nhóm ba", { memberAvatars: m(3), memberCount: 3 }),
+    groupRow(816, "whatsapp", "Nhóm bốn", { memberAvatars: m(4), memberCount: 4 }),
+  ];
+  const app = await openIssue398App(rig);
+  await app.waitFor("id:inbox-conversation:816", { timeout: 8000 });
+  expect(app.shows("id:inbox-avatar-conversation:815-grid")).toBe(true);
+  for (const i of [0, 1, 2]) expect(app.shows(`id:inbox-avatar-conversation:815-cell-${i}`)).toBe(true);
+  expect(app.shows("id:inbox-avatar-conversation:815-cell-3")).toBe(false);
+  expect(app.shows("id:inbox-avatar-conversation:815-more")).toBe(false);
+  // 4 members keep the 2x2 grid with its 4th circle
+  expect(app.shows("id:inbox-avatar-conversation:816-cell-3")).toBe(true);
+});
+
 // =============================================================================
 // 5. Screen: bubbles (sender avatar, clustering, separators, status) per channel
 // =============================================================================
@@ -668,4 +693,28 @@ test("RS-V4 #398 (C2): Send scrolls to the newest message even when the list was
     await app.waitUntil(() => !app.shows("id:chat-scroll-bottom-btn"), { timeout: 4000 });
     expect(has(app, `Trả lời ${channel}`)).toBe(true);
   }
+});
+
+test("RS-V4 #398 (C2): pressing Enter (submit) in the composer while scrolled up sends, scrolls to the newest and clears the unread badge", async () => {
+  const rig = createRig();
+  const last = longThread(rig, 835, "zalo");
+  const app = await openIssue398App(rig);
+  await app.waitFor("id:inbox-conversation:835", { timeout: 8000 });
+  await app.press("id:inbox-conversation:835");
+  await app.waitFor(`id:msg-bubble-${last}`, { timeout: 8000 });
+  await app.scroll("id:chat-list", -4000);
+  await app.waitFor("id:chat-scroll-bottom-btn", { timeout: 4000 });
+  rig.queuedEvents.push(delta(835, "zalo", 89_501));
+  await app.press("id:mol5-emit-events");
+  await app.waitUntil(() => has(app, "1 tin mới"), { timeout: 4000 });
+  expect(app.shows(`id:msg-bubble-${last}`)).toBe(false);
+
+  await app.clear("id:composer");
+  await app.type("id:composer", "Gửi bằng Enter");
+  await app.submit("id:composer");
+  await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationActions.sendMessage" && c.args.conversationId === 835), { timeout: 4000 });
+  await app.waitUntil(() => !app.shows("id:chat-scroll-bottom-btn"), { timeout: 4000 });
+  expect(app.shows("id:chat-scroll-bottom-badge")).toBe(false);
+  expect(has(app, "tin mới")).toBe(false);
+  expect(has(app, "Gửi bằng Enter")).toBe(true);
 });
