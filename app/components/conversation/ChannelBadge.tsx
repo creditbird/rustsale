@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { FOCUS, Icon, Tooltip, type IconName } from "../../ui";
+import { FOCUS, Icon, Tooltip } from "../../ui";
+import { channelSpec } from "../../stores/channelRegistry";
 import {
   channelDisplayLabel,
   channelFilterTooltip,
@@ -11,100 +12,7 @@ import {
   type ChannelBadgeSummary,
   type ChannelFilterOption,
   type InboxReplyTarget,
-  type NormalizedChannel,
 } from "../../stores/conversationAdv";
-
-interface ChannelVisual {
-  icon: IconName;
-  pill: string;
-  text: string;
-  tint: string;
-}
-
-const CHANNEL_VISUAL: Record<NormalizedChannel, ChannelVisual> = {
-  zalo: {
-    icon: "message-circle",
-    pill: "border border-accent/25 bg-accent/15",
-    text: "text-accent-text",
-    tint: "tint-accent-text",
-  },
-  messenger: {
-    icon: "message-square",
-    pill: "border border-messenger/25 bg-messenger/15",
-    text: "text-messenger-text",
-    tint: "tint-messenger-text",
-  },
-  whatsapp: {
-    icon: "phone",
-    pill: "border border-success/25 bg-success/15",
-    text: "text-success",
-    tint: "tint-success",
-  },
-  email: {
-    icon: "mail",
-    pill: "border border-warning/25 bg-warning/15",
-    text: "text-warning",
-    tint: "tint-warning",
-  },
-  other: {
-    icon: "globe",
-    pill: "border border-edge bg-ink/8",
-    text: "text-ink-secondary",
-    tint: "tint-ink-secondary",
-  },
-};
-
-interface ChannelFilterVisual {
-  icon: IconName;
-  activePill: string;
-  activeText: string;
-  activeTint: string;
-  activeCountBg: string;
-  activeCountText: string;
-}
-
-const CHANNEL_FILTER_VISUAL: Record<NormalizedChannel, ChannelFilterVisual> = {
-  zalo: {
-    icon: "message-circle",
-    activePill: "border-accent bg-accent hover:bg-accent/90 active:bg-accent/80",
-    activeText: "text-accent-ink",
-    activeTint: "tint-accent-ink",
-    activeCountBg: "bg-accent-ink/20",
-    activeCountText: "text-accent-ink",
-  },
-  messenger: {
-    icon: "message-square",
-    activePill: "border-messenger bg-messenger hover:bg-messenger/90 active:bg-messenger/80",
-    activeText: "text-messenger-ink",
-    activeTint: "tint-messenger-ink",
-    activeCountBg: "bg-messenger-ink/20",
-    activeCountText: "text-messenger-ink",
-  },
-  whatsapp: {
-    icon: "phone",
-    activePill: "border-success bg-success hover:bg-success/90 active:bg-success/80",
-    activeText: "text-success-ink",
-    activeTint: "tint-success-ink",
-    activeCountBg: "bg-success-ink/20",
-    activeCountText: "text-success-ink",
-  },
-  email: {
-    icon: "mail",
-    activePill: "border-warning bg-warning hover:bg-warning/90 active:bg-warning/80",
-    activeText: "text-warning-ink",
-    activeTint: "tint-warning-ink",
-    activeCountBg: "bg-warning-ink/20",
-    activeCountText: "text-warning-ink",
-  },
-  other: {
-    icon: "globe",
-    activePill: "border-ink bg-ink hover:bg-ink/90 active:bg-ink/80",
-    activeText: "text-app",
-    activeTint: "tint-app",
-    activeCountBg: "bg-app/20",
-    activeCountText: "text-app",
-  },
-};
 
 export const CHANNEL_FILTER_ALL_ACTIVE_PILL =
   "border-ink bg-ink hover:bg-ink/90 active:bg-ink/80";
@@ -122,7 +30,7 @@ export function channelFilterPillClass(
   if (kind === "all") {
     return `${base} gap-1 ${active ? CHANNEL_FILTER_ALL_ACTIVE_PILL : CHANNEL_FILTER_OFF_PILL}`;
   }
-  const visual = CHANNEL_FILTER_VISUAL[normalizeChannelKey(channel)];
+  const visual = channelSpec(channel).filter;
   return `${base} gap-1.5 ${active ? visual.activePill : CHANNEL_FILTER_OFF_PILL}`;
 }
 
@@ -137,7 +45,8 @@ export interface ChannelBadgeProps {
 /** Compact pill distinguishing Zalo, Messenger/Facebook, WhatsApp and Email across inbox, header and bubbles. */
 export function ChannelBadge(props: ChannelBadgeProps) {
   const key = () => normalizeChannelKey(props.channel);
-  const visual = () => CHANNEL_VISUAL[key()];
+  const spec = () => channelSpec(props.channel);
+  const visual = () => spec().badge;
   const label = () => channelDisplayLabel(props.channel);
   const compact = () => (props.size ?? "xs") === "xs";
   const onOutbound = () => Boolean(props.onDarkBubble);
@@ -152,7 +61,7 @@ export function ChannelBadge(props: ChannelBadgeProps) {
       class={`select-none self-start flex-row items-center rounded-full ${compact() ? "gap-1 px-1.5 py-0.5" : "gap-1.5 px-2 py-0.5"} ${pillClass()}`}
     >
       <Icon
-        name={visual().icon}
+        name={spec().icon}
         size={compact() ? 11 : 12}
         class={iconTint()}
       />
@@ -246,7 +155,8 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
           {(opt) => {
             const active = () => isChannelEnabled(opt().channel, props.activeChannels());
             const isLastActive = () => active() && activeCount() <= 1;
-            const visual = () => CHANNEL_FILTER_VISUAL[opt().normalized];
+            const spec = () => channelSpec(opt().channel);
+            const visual = () => spec().filter;
             const tip = () =>
               channelFilterTooltip("channel", {
                 label: opt().label,
@@ -272,7 +182,7 @@ export function ChannelViewFilter(props: ChannelViewFilterProps) {
                 class={channelFilterPillClass("channel", opt().channel, active())}
               >
                 <Icon
-                  name={visual().icon}
+                  name={spec().icon}
                   size={12}
                   class={active() ? visual().activeTint : "tint-ink-tertiary"}
                 />

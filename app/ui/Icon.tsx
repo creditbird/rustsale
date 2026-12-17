@@ -1,4 +1,5 @@
 import { Image } from "nsh";
+import arrowDown from "./icons/arrow-down.svg";
 import arrowUp from "./icons/arrow-up.svg";
 import check from "./icons/check.svg";
 import chevronDown from "./icons/chevron-down.svg";
@@ -61,6 +62,7 @@ import zoomIn from "./icons/zoom-in.svg";
 import zoomOut from "./icons/zoom-out.svg";
 
 const ICONS = {
+  "arrow-down": arrowDown,
   "arrow-up": arrowUp,
   "check": check,
   "chevron-down": chevronDown,

@@ -64,6 +64,8 @@ export interface TimelineMessage {
   recalled?: boolean;
   errorMessage?: string | null;
   senderDisplayName?: string | null;
+  /** Avatar of the sender in a group (`.rul` core contract of #402); `null`/empty falls back to initials. */
+  senderAvatarUrl?: string | null;
   replyToMessageId?: number | null;
   replyTarget?: ConversationReplyTarget | null;
   replyTo?: ConversationReplyTarget | null;
@@ -78,6 +80,26 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function hhmm(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** `YYYY-MM-DD` of an instant in the machine's own time zone ("" for an unparseable time). */
+export function localDateKey(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** "Hôm nay", "Hôm qua" or "dd/MM/yyyy" for a message time, relative to `nowMs`, in the machine's time zone. */
+export function dateSeparatorLabel(iso: string, nowMs: number): string {
+  const ms = Date.parse(iso);
+  const key = localDateKey(ms);
+  if (key === "") return "";
+  if (key === localDateKey(nowMs)) return "Hôm nay";
+  const yesterday = new Date(nowMs);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (key === localDateKey(yesterday.getTime())) return "Hôm qua";
+  const d = new Date(ms);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 }
 
 export function isRecalledMessage(
