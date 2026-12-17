@@ -2290,4 +2290,221 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       evil.stop(true);
     }
   }, 30000);
+
+  // -------------------------------------------------------------------------
+  // RS #420: post-confirm failure (getServerInfo 18022 / cookie jar RFC 6265 / zpw_sek multi-domain / diagnostic code)
+  // -------------------------------------------------------------------------
+  type Rs420Opts = {
+    // zpw_sek candidates: [domain, value]; the worker must try the most specific domain first and fall back on 102.
+    sek: Array<[string, string]>;
+    goodSek: string | null; // null => every candidate gets error_code 102
+    bigCookies?: number; // number of ~1500-byte pad cookies (header > 4096 bytes)
+    strictServerInfo?: boolean;
+  };
+  function startRs420Zalo(opts: Rs420Opts) {
+    const cipherKeyBytes = crypto.randomBytes(32);
+    const cipherKeyB64 = cipherKeyBytes.toString("base64");
+    const secretKeyB64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString("base64");
+    const wsServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req, srv) {
+        if (srv.upgrade(req, { data: {} })) return;
+        return new Response("ws", { status: 400 });
+      },
+      websocket: {
+        open(ws) {
+          ws.send(encodeZaloWsFrame(1, 1, 1, { key: cipherKeyB64 }));
+        },
+        message(ws, raw) {
+          if (!(raw instanceof Uint8Array || Buffer.isBuffer(raw))) return;
+          const f = decodeZaloWsFrame(Buffer.from(raw));
+          if (f.cmd === 510) ws.send(encodeZaloWsFrame(1, 510, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { msgs: [] } })));
+          else if (f.cmd === 511) ws.send(encodeZaloWsFrame(1, 511, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { groupMsgs: [] } })));
+          else if (f.cmd === 610) ws.send(encodeZaloWsFrame(1, 610, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reacts: [] } })));
+          else if (f.cmd === 611) ws.send(encodeZaloWsFrame(1, 611, 1, makeWsEncryptedPayload(2, cipherKeyBytes, { data: { reactGroups: [] } })));
+        },
+      },
+    });
+    const log = {
+      loginCookies: [] as string[],
+      serverInfoQueries: [] as string[],
+      serverInfoCookies: [] as string[],
+      serverInfoReplies: [] as number[],
+      redirectHit: 0,
+    };
+    const pad = (i: number) => `PAD${i}_` + "p".repeat(1480);
+    const http = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        const cookieHdr = req.headers.get("cookie") ?? "";
+        if (u.pathname === "/account" || u.pathname === "/") {
+          return new Response('<script src="main.645.js"></script>', { headers: { "content-type": "text/html" } });
+        }
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) {
+          return Response.json({ error_code: 0, data: { code: "QR_RS420", image: `data:image/png;base64,${SAMPLE_PNG_B64}`, token: "tok420" } });
+        }
+        if (u.pathname.includes("waiting-scan")) return Response.json({ error_code: 0, data: { avatar: "https://av.test/420.png", display_name: "RS420 User" } });
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: 0, data: { confirmed: true } });
+        if (u.pathname.includes("checksession")) {
+          const h = new Headers({ location: "/index.html" });
+          h.append("set-cookie", "zlogtype=EXPIRED; Path=/; Domain=127.0.0.1; Expires=Thu, 01-Jan-1970 00:00:00 GMT; Max-Age=0");
+          for (const [dom, val] of opts.sek) h.append("set-cookie", `zpw_sek=${val}; Path=/; Domain=${dom}; HttpOnly`);
+          for (let i = 0; i < (opts.bigCookies ?? 0); i++) h.append("set-cookie", `big${i}=${pad(i)}; Path=/; Domain=127.0.0.1`);
+          return new Response(null, { status: 302, headers: h });
+        }
+        if (u.pathname === "/index.html") {
+          log.redirectHit++;
+          return new Response("ok", { headers: { "content-type": "text/html" } });
+        }
+        if (u.pathname.includes("getLoginInfo")) {
+          log.loginCookies.push(cookieHdr);
+          const key = deriveZcidEncryptKey(u.searchParams.get("zcid") ?? "", u.searchParams.get("zcid_ext") ?? "");
+          const sekVals = [...cookieHdr.matchAll(/(?:^|; )zpw_sek=([^;]*)/g)].map((m) => m[1]);
+          const good = opts.goodSek !== null && sekVals.length === 1 && sekVals[0] === opts.goodSek;
+          if (!good) {
+            return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify({ error_code: 102, error_message: "Invalid session" })) });
+          }
+          const payload = {
+            uid: "90420",
+            zpw_enk: secretKeyB64,
+            zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws420`],
+            zpw_service_map_v3: {},
+          };
+          return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify({ error_code: 0, error_message: "OK", data: payload })) });
+        }
+        if (u.pathname.includes("getServerInfo")) {
+          log.serverInfoQueries.push(u.search);
+          log.serverInfoCookies.push(cookieHdr);
+          // Zalo-faithful: signed WITHOUT zpw_ver/zpw_type (zca-js makeURL(..., apiVersion=false)).
+          const params: Record<string, string> = {};
+          for (const [k, v] of u.searchParams.entries()) if (k !== "signkey") params[k] = v;
+          const hasZpw = u.searchParams.has("zpw_ver") || u.searchParams.has("zpw_type");
+          const expected = computeZcaJsSignKey("getserverinfo", params);
+          const sekVals = [...cookieHdr.matchAll(/(?:^|; )zpw_sek=([^;]*)/g)].map((m) => m[1]);
+          const cookieOk = opts.goodSek !== null && sekVals.length === 1 && sekVals[0] === opts.goodSek;
+          if ((opts.strictServerInfo ?? true) && (hasZpw || u.searchParams.get("signkey") !== expected || !cookieOk)) {
+            log.serverInfoReplies.push(18022);
+            return Response.json({ error_code: 18022, error_message: "Invalid Signature", data: null });
+          }
+          log.serverInfoReplies.push(0);
+          return Response.json({ error_code: 0, error_message: "Success", data: { settings: { features: { pad: "s".repeat(46000) } } } });
+        }
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    return {
+      http,
+      log,
+      pad,
+      stop: () => {
+        http.stop(true);
+        wsServer.stop(true);
+      },
+    };
+  }
+
+  async function runRs420Qr(z: ReturnType<typeof startRs420Zalo>, dir: string, id: number) {
+    const w = spawnWorker(["--stdio", "--data-dir", path.join(workTmpDir, dir), "--zalo-base-url", `http://127.0.0.1:${z.http.port}`]);
+    w.send({ id, op: "zalo.startQrLogin", args: {} });
+    return w;
+  }
+
+  test("24. RS #420 A: getServerInfo is signed without zpw_ver/zpw_type (Zalo 18022 'Invalid Signature' fixed), 46KB reply, zpw_sek on the longest domain first, EXPIRED cookie evicted", async () => {
+    const z = startRs420Zalo({ sek: [["0.0.1", "STALE_SEK_420"], ["127.0.0.1", "GOOD_SEK_420"]], goodSek: "GOOD_SEK_420" });
+    const w = await runRs420Qr(z, "case24-rs420-a", 240);
+    try {
+      await w.waitFor((m) => m.event === "zalo-qr-success", 15000);
+      expect((await w.waitFor((m) => m.id === 240)).ok).toBeNull();
+      // best candidate first => getLoginInfo hit exactly once with ONE zpw_sek value, the specific-domain one
+      expect(z.log.loginCookies.length).toBe(1);
+      expect(z.log.loginCookies[0]).toContain("zpw_sek=GOOD_SEK_420");
+      expect(z.log.loginCookies[0]).not.toContain("STALE_SEK_420");
+      expect(z.log.loginCookies[0]).not.toContain("zlogtype"); // Max-Age=0 / Expires 1970 => evicted
+      // getServerInfo: no zpw_ver/zpw_type, valid signature, same cookie, reply 0 (not 18022)
+      expect(z.log.serverInfoQueries.length).toBe(1);
+      expect(z.log.serverInfoQueries[0]).not.toContain("zpw_ver");
+      expect(z.log.serverInfoQueries[0]).not.toContain("zpw_type");
+      expect(z.log.serverInfoQueries[0]).toContain("?"); // separator fix: first param after the path uses '?'
+      expect(z.log.serverInfoReplies).toEqual([0]);
+      expect(z.log.redirectHit).toBe(1);
+      expect(w.allLines().some((m) => m.event === "zalo-qr-error")).toBe(false);
+    } finally {
+      await w.close();
+      z.stop();
+    }
+  }, 40000);
+
+  test("25. RS #420 B: first zpw_sek candidate returns error_code 102 -> retry with the next candidate; getServerInfo uses the winner; slot reset (next login works)", async () => {
+    // Longest domain (127.0.0.1) holds the STALE value; the shorter domain (0.0.1) holds the valid one.
+    const z = startRs420Zalo({ sek: [["127.0.0.1", "STALE_SEK_420"], ["0.0.1", "GOOD_SEK_420"]], goodSek: "GOOD_SEK_420" });
+    const w = await runRs420Qr(z, "case25-rs420-b", 250);
+    try {
+      await w.waitFor((m) => m.event === "zalo-qr-success", 15000);
+      expect((await w.waitFor((m) => m.id === 250)).ok).toBeNull();
+      expect(z.log.loginCookies.length).toBe(2);
+      expect(z.log.loginCookies[0]).toContain("zpw_sek=STALE_SEK_420");
+      expect(z.log.loginCookies[1]).toContain("zpw_sek=GOOD_SEK_420");
+      for (const c of z.log.loginCookies) expect((c.match(/zpw_sek=/g) ?? []).length).toBe(1);
+      expect(z.log.serverInfoCookies.length).toBe(1);
+      expect(z.log.serverInfoCookies[0]).toContain("zpw_sek=GOOD_SEK_420");
+      expect(z.log.serverInfoReplies).toEqual([0]);
+      expect(w.allLines().some((m) => m.event === "zalo-qr-error")).toBe(false);
+      // the winner slot is reset on every exit: a second QR login starts again from the best candidate (STALE first)
+      w.send({ id: 251, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.id === 251, 15000);
+      expect(z.log.loginCookies.length).toBe(4);
+      expect(z.log.loginCookies[2]).toContain("zpw_sek=STALE_SEK_420");
+      expect(z.log.loginCookies[3]).toContain("zpw_sek=GOOD_SEK_420");
+      expect(z.log.serverInfoReplies).toEqual([0, 0]);
+    } finally {
+      await w.close();
+      z.stop();
+    }
+  }, 40000);
+
+  test("26. RS #420 C: a Cookie header larger than 4096 bytes (~7.5KB) is sent intact to getLoginInfo and getServerInfo", async () => {
+    const z = startRs420Zalo({ sek: [["127.0.0.1", "GOOD_SEK_420"]], goodSek: "GOOD_SEK_420", bigCookies: 5 });
+    const w = await runRs420Qr(z, "case26-rs420-c", 260);
+    try {
+      await w.waitFor((m) => m.event === "zalo-qr-success", 15000);
+      expect(z.log.loginCookies.length).toBe(1);
+      const h = z.log.loginCookies[0]!;
+      expect(h.length).toBeGreaterThan(6000);
+      for (let i = 0; i < 5; i++) expect(h).toContain(z.pad(i));
+      expect(h).toContain("zpw_sek=GOOD_SEK_420");
+      expect(z.log.serverInfoCookies[0]!.length).toBeGreaterThan(6000);
+      expect(z.log.serverInfoReplies).toEqual([0]);
+    } finally {
+      await w.close();
+      z.stop();
+    }
+  }, 40000);
+
+  test("27. RS #420 D: every zpw_sek rejected (102) -> zalo-qr-error carries a non-sensitive diagnostic code, same text in the -310 response, no secret leaked", async () => {
+    const z = startRs420Zalo({ sek: [["127.0.0.1", "SECRET_SEK_AAA420"], ["0.0.1", "SECRET_SEK_BBB420"]], goodSek: null });
+    const w = await runRs420Qr(z, "case27-rs420-d", 270);
+    try {
+      const err = await w.waitFor((m) => m.event === "zalo-qr-error", 15000);
+      const msg: string = err.data.message;
+      expect(msg.startsWith("Đăng nhập Zalo thất bại (mã -9")).toBe(true);
+      expect(msg).toMatch(/API 102\)\. Thử lại\.$/);
+      const resp = await w.waitFor((m) => m.id === 270);
+      expect(resp.err.code).toBe(-310);
+      expect(resp.err.message).toBe(msg);
+      // both candidates were tried, in order, then it stopped (no endless retry)
+      expect(z.log.loginCookies.length).toBe(2);
+      expect(z.log.serverInfoQueries.length).toBe(0);
+      const everything = JSON.stringify(w.allLines()) + w.rawStderr();
+      for (const secret of ["SECRET_SEK_AAA420", "SECRET_SEK_BBB420", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY"]) {
+        expect(everything).not.toContain(secret);
+      }
+    } finally {
+      await w.close();
+      z.stop();
+    }
+  }, 40000);
 });

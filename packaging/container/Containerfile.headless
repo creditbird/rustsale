@@ -3,15 +3,15 @@
 # Bundles the 13 headless binaries in /opt/rustsale-v4/ (12 pure-Rul + cloak-runtime, 0 Rust) and runs rootless (UID/GID 1000, --userns=keep-id).
 #
 # Build (pass a staging directory containing the 13 linux-x86_64 binaries built for Debian 13 / glibc <= 2.41):
-#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-17 <staged-bin-dir>
+#   podman build --format docker -f packaging/container/Containerfile.headless -t localhost/rustsale-headless:0.1.0-18 <staged-bin-dir>
 # Or from repo root with a subdirectory:
-#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-17 .
+#   podman build --format docker -f packaging/container/Containerfile.headless --build-arg BIN_DIR=dist/headless-bin -t localhost/rustsale-headless:0.1.0-18 .
 
 ARG BASE=debian:13-slim
 FROM ${BASE}
 
 ARG BIN_DIR=.
-ARG APP_VERSION=0.1.0-17
+ARG APP_VERSION=0.1.0-18
 
 LABEL org.opencontainers.image.title="RustSale v4 Headless Server" \
       org.opencontainers.image.description="Headless RustSale v4 daemon, CLI, MCP server, pure-Rul workers (including wa-worker), and Chromium scraper runtime (0 GTK4/WebKitGTK/X11, 0 Rust)" \
