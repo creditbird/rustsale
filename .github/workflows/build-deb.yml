@@ -205,14 +205,20 @@ jobs:
             dpkg-query -W -f="Package=\${Package} Version=\${Version}\n" rustsale-v4
             test "$(dpkg-query -W -f="\${Version}" rustsale-v4)" = "$EXPECTED_VER"
             echo "Depends: $(dpkg-query -W -f="\${Depends}" rustsale-v4)"
-            test -x /usr/bin/rustsale-v4
-            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            test -f /usr/bin/rustsale-v4 && test -x /usr/bin/rustsale-v4 && test ! -L /usr/bin/rustsale-v4
+            head -n1 /usr/bin/rustsale-v4 | grep -qx "#!/bin/sh"
+            sh -n /usr/bin/rustsale-v4
+            grep -q "MALLOC_ARENA_MAX" /usr/bin/rustsale-v4
+            grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rustsale-v4
+            grep -q "exec /opt/rustsale-v4/RustSale" /usr/bin/rustsale-v4
             grep -qx "StartupWMClass=com.rustsale.crm.v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             test -f /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
             ! dpkg-query -W -f="\${Description}" rustsale-v4 | grep -i webkit
             for f in $(dpkg -L rustsale-v4 | grep -E "/bin/[^/]+$"); do
-              if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
+              if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d " \n")" = "7f454c46" ]; then
+                if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
+              fi
             done
             if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             test -x /usr/bin/rustsale-rul-worker
@@ -439,8 +445,12 @@ jobs:
             pacman -U --noconfirm /tmp/rustsale-v4.pkg.tar.zst
             pacman -Qi rustsale-v4
             test "$(pacman -Q rustsale-v4)" = "rustsale-v4 $EXPECTED_VER"
-            test -x /usr/bin/rustsale-v4
-            test "$(readlink /usr/bin/rustsale-v4)" = /opt/rustsale-v4/RustSale
+            test -f /usr/bin/rustsale-v4 && test -x /usr/bin/rustsale-v4 && test ! -L /usr/bin/rustsale-v4
+            head -n1 /usr/bin/rustsale-v4 | grep -qx "#!/bin/sh"
+            sh -n /usr/bin/rustsale-v4
+            grep -q "MALLOC_ARENA_MAX" /usr/bin/rustsale-v4
+            grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rustsale-v4
+            grep -q "exec /opt/rustsale-v4/RustSale" /usr/bin/rustsale-v4
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-daemon
               test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon

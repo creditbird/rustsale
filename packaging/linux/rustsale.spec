@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:12}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:13}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -42,6 +42,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-13
+- RS-V4 #400 (Parent #398, M1b): replace /usr/bin/rustsale-v4 symlink with POSIX sh launcher wrapper exporting MALLOC_ARENA_MAX=2 and MALLOC_TRIM_THRESHOLD_=131072 before exec /opt/rustsale-v4/RustSale, and update OS-shell/CI verification for 0.1.0-13
+
 * Wed Dec 16 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-12
 - RS-V4 #385: replace legacy Rust rustsale-engine sidecar with pure-Rul rustsale-wa-worker (wa-rl), remove all Rust crates/vendor/Cargo files, and tighten CI to 0 .rs files repo-wide
 
