@@ -38,6 +38,9 @@ async function emitFromTest(name: string, variant: string) {
   if (parsed.ok) emitCoreEvent(name, parsed.value);
 }
 
+// A 1x1 PNG: the Zalo QR dialog only needs a decodable data URL.
+const ZALO_QR_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHhIqPgAAAABJRU5ErkJggg==";
+
 function EventApp() {
   return (
     <View class="flex-1">
@@ -67,6 +70,13 @@ function EventApp() {
         <Button testID="emit-job-paused" size="sm" label="job-paused" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "paused" })} />
         <Button testID="emit-zalo-account-status" size="sm" label="zalo-status" onPress={() => emitCoreEvent("conversation-invalidated", { channel: "zalo", reason: "account_status" })} />
         <Button testID="emit-zalo-message" size="sm" label="zalo-msg" onPress={() => emitCoreEvent("conversation-invalidated", { channel: "zalo", reason: "message" })} />
+      </View>
+      <View class="absolute bottom-16 left-0 flex-row gap-1">
+        <Button testID="emit-zalo-qr-code" size="sm" label="zalo-qr" onPress={() => emitCoreEvent("zalo-qr-code", { image_base64: ZALO_QR_PNG })} />
+        <Button testID="emit-zalo-qr-scanned" size="sm" label="zalo-scanned" onPress={() => emitCoreEvent("zalo-qr-scanned", { display_name: "Nguyễn An" })} />
+        <Button testID="emit-zalo-qr-expired" size="sm" label="zalo-expired" onPress={() => emitCoreEvent("zalo-qr-expired", {})} />
+        <Button testID="emit-zalo-qr-success" size="sm" label="zalo-success" onPress={() => emitCoreEvent("zalo-qr-success", {})} />
+        <Button testID="emit-zalo-qr-declined" size="sm" label="zalo-declined" onPress={() => emitCoreEvent("zalo-qr-declined", {})} />
       </View>
     </View>
   );
