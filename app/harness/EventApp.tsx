@@ -65,6 +65,8 @@ function EventApp() {
         <Button testID="emit-job-failed" size="sm" label="job-failed" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "failed" })} />
         <Button testID="emit-job-cancelled" size="sm" label="job-cancelled" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "cancelled" })} />
         <Button testID="emit-job-paused" size="sm" label="job-paused" onPress={() => emitCoreEvent("google-maps-scrape-job-event", { job_id: "j1", sequence: 9, status: "paused" })} />
+        <Button testID="emit-zalo-account-status" size="sm" label="zalo-status" onPress={() => emitCoreEvent("conversation-invalidated", { channel: "zalo", reason: "account_status" })} />
+        <Button testID="emit-zalo-message" size="sm" label="zalo-msg" onPress={() => emitCoreEvent("conversation-invalidated", { channel: "zalo", reason: "message" })} />
       </View>
     </View>
   );
