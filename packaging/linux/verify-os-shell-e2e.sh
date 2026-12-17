@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #385, #394, #400).
+# Molecular-level OS/Shell E2E verifier for RSale (rustsale-v4) Linux packages (RS #335, #385, #394, #400, #406).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -13,11 +13,11 @@
 #   (a) D-Bus System Tray & Notifications watcher:
 #       Registers `org.kde.StatusNotifierWatcher` (/StatusNotifierWatcher) and
 #       `org.freedesktop.Notifications` (/org/freedesktop/Notifications) on the isolated session
-#       bus, launches RustSale, verifies `RegisterStatusNotifierItem`, reads
+#       bus, launches RSale, verifies `RegisterStatusNotifierItem`, reads
 #       `org.kde.StatusNotifierItem` properties and `com.canonical.dbusmenu.GetLayout` items
-#       ("Mở RustSale", "Không làm phiền (DND)", "Thoát RustSale").
+#       ("Mở RSale", "Không làm phiền (DND)", "Thoát RSale").
 #   (b) Core child environment `/proc/<child_pid>/environ` & lazy-wa-worker guard (#385, #392, #394):
-#       Verifies a core cold-boot child spawned by RustSale (`rustsale-rul-worker` preferred;
+#       Verifies a core cold-boot child spawned by RSale (`rustsale-rul-worker` preferred;
 #       fallback `rustsale-zalo-worker` / `rustsale-wa-worker`) inherits `DISPLAY=` and
 #       `DBUS_SESSION_BUS_ADDRESS=`, verifies `rustsale-wa-worker` is NOT eagerly spawned on
 #       a clean isolated HOME with 0 WhatsApp accounts, and verifies the packaged
@@ -28,17 +28,18 @@
 #       DISPLAY/WAYLAND_DISPLAY returns PR #339's typed `browser_startup` Vietnamese error, and
 #       (when `--cache-dir` / `$CLOAKBROWSER_CACHE_DIR` has Chromium cached) verifies
 #       `launch(headless:true)` succeeds under both `env -i` (no DISPLAY) and `DISPLAY=:99`.
-#   (d) `/usr/bin/rustsale-v4` POSIX launcher wrapper guard (#400):
+#   (d) `/usr/bin/rustsale-v4` POSIX launcher wrapper guard (#400, #406):
 #       When `/usr/bin/rustsale-v4` (or a wrapper passed via `--app-bin`) is present, verifies it
 #       is an executable `#!/bin/sh` regular file (not a symlink) passing `sh -n`, exports
 #       `MALLOC_ARENA_MAX` (default 2) and `MALLOC_TRIM_THRESHOLD_` (default 131072) with override
-#       support, and `exec`s `/opt/rustsale-v4/RustSale` in-place (same PID, no surviving parent
-#       shell process). Works identically with `--app-bin /opt/rustsale-v4/RustSale` or
-#       `--app-bin /usr/bin/rustsale-v4`.
+#       support, and `exec`s `/opt/rustsale-v4/RSale` in-place (same PID, no surviving parent
+#       shell process), plus desktop entry `Name=RSale` / `Exec=/usr/bin/rustsale-v4` and
+#       `/usr/bin/rsale -> /usr/bin/rustsale-v4` symlink when installed. Works identically with
+#       `--app-bin /opt/rustsale-v4/RSale`, `--app-bin /usr/bin/rustsale-v4`, or `--app-bin /usr/bin/rsale`.
 #
 # Usage:
 #   packaging/linux/verify-os-shell-e2e.sh [options]
-#     --app-bin <path>         Path to RustSale runner or POSIX wrapper (default: /opt/rustsale-v4/RustSale)
+#     --app-bin <path>         Path to RSale runner or POSIX wrapper (default: /opt/rustsale-v4/RSale, fallback /opt/rustsale-v4/RustSale)
 #     --cloak-bin <path>       Path to cloak-runtime (default: <runner dir>/cloak-runtime)
 #     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <runner dir>/rustsale-wa-worker)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
@@ -52,7 +53,7 @@
 #     -h, --help               Show this help
 set -euo pipefail
 
-APP_BIN="/opt/rustsale-v4/RustSale"
+APP_BIN=""
 CLOAK_BIN=""
 WA_WORKER_BIN=""
 CACHE_DIR="${CLOAKBROWSER_CACHE_DIR:-}"
@@ -88,17 +89,28 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "$APP_BIN" ]]; then
+  if [[ -x "/opt/rustsale-v4/RSale" || ! -x "/opt/rustsale-v4/RustSale" ]]; then
+    APP_BIN="/opt/rustsale-v4/RSale"
+  else
+    APP_BIN="/opt/rustsale-v4/RustSale"
+  fi
+fi
+
 resolve_runner_dir() {
-  local bin="$1" target=""
-  if [[ -L "$bin" ]]; then
-    target="$(readlink -f "$bin" 2>/dev/null || true)"
-  elif [[ -f "$bin" ]] && head -n1 "$bin" 2>/dev/null | grep -q '^#!'; then
-    target="$(awk '/^[[:space:]]*exec[[:space:]]+/{t=$2; gsub(/^["'\'']|["'\'']$/, "", t); print t; exit}' "$bin" 2>/dev/null || true)"
+  local bin="$1" resolved="$1" target=""
+  if [[ -L "$resolved" ]]; then
+    resolved="$(readlink -f "$resolved" 2>/dev/null || echo "$resolved")"
+  fi
+  if [[ -f "$resolved" ]] && head -n1 "$resolved" 2>/dev/null | grep -q '^#!'; then
+    target="$(awk '/^[[:space:]]*exec[[:space:]]+/{t=$2; gsub(/^["'\'']|["'\'']$/, "", t); print t; exit}' "$resolved" 2>/dev/null || true)"
+  elif [[ "$resolved" != "$bin" ]]; then
+    target="$resolved"
   fi
   if [[ -n "$target" && -e "$target" ]]; then
     dirname "$target"
   else
-    dirname "$bin"
+    dirname "$resolved"
   fi
 }
 
@@ -112,10 +124,14 @@ fi
 
 APP_IS_WRAPPER=0
 WRAPPER_BIN=""
-if [[ -f "$APP_BIN" && ! -L "$APP_BIN" ]] && head -n1 "$APP_BIN" 2>/dev/null | grep -q '^#!'; then
+APP_RESOLVED="$APP_BIN"
+if [[ -L "$APP_RESOLVED" ]]; then
+  APP_RESOLVED="$(readlink -f "$APP_RESOLVED" 2>/dev/null || echo "$APP_RESOLVED")"
+fi
+if [[ -f "$APP_RESOLVED" && ! -L "$APP_RESOLVED" ]] && head -n1 "$APP_RESOLVED" 2>/dev/null | grep -q '^#!'; then
   APP_IS_WRAPPER=1
-  WRAPPER_BIN="$APP_BIN"
-elif [[ "$APP_BIN" == /opt/rustsale-v4/* || "$APP_BIN" == /usr/bin/rustsale-v4 ]]; then
+  WRAPPER_BIN="$APP_RESOLVED"
+elif [[ "$APP_BIN" == /opt/rustsale-v4/* || "$APP_BIN" == /usr/bin/rustsale-v4 || "$APP_BIN" == /usr/bin/rsale ]]; then
   if [[ -e "/usr/bin/rustsale-v4" || -L "/usr/bin/rustsale-v4" ]]; then
     WRAPPER_BIN="/usr/bin/rustsale-v4"
   fi
@@ -1095,7 +1111,7 @@ PYMETA
 SHEOF
 chmod 0755 "$FAKE_HOME/run_shell_probe.sh"
 
-echo "=== RustSale v4 Molecular OS/Shell E2E Verification ==="
+echo "=== RSale (rustsale-v4) Molecular OS/Shell E2E Verification ==="
 echo "app_bin        : $APP_BIN"
 echo "wrapper_bin    : ${WRAPPER_BIN:-<none>}"
 echo "cloak_bin      : $CLOAK_BIN"
@@ -1105,7 +1121,7 @@ echo "display_backend: $DISPLAY_BACKEND"
 echo "strict_gates   : expect_tray=$EXPECT_TRAY expect_child_env=$EXPECT_CHILD_ENV expect_headed_guard=$EXPECT_HEADED_GUARD"
 echo ""
 
-# ---- Phase 1: Launch RustSale inside isolated HOME + dbus-run-session + display ----
+# ---- Phase 1: Launch RSale inside isolated HOME + dbus-run-session + display ----
 PHASE1_RC=0
 if [[ "$DISPLAY_BACKEND" == "xvfb" ]]; then
   env -i \
@@ -1270,6 +1286,10 @@ result = {
     "exec_same_pid_override": False,
     "desktop_checked": False,
     "desktop_exec_ok": True,
+    "desktop_name_ok": True,
+    "rsale_symlink_checked": False,
+    "rsale_symlink_ok": True,
+    "rsale_symlink_target": None,
 }
 
 if not wrapper_path:
@@ -1306,13 +1326,13 @@ if not result["errors"]:
     exec_match = None
     exec_idx = -1
     for idx, ln in enumerate(non_empty):
-        m = re.match(r'^exec\s+["\']?(/opt/rustsale-v4/RustSale)["\']?\s+"\$@"$', ln)
+        m = re.match(r'^exec\s+["\']?(/opt/rustsale-v4/RSale)["\']?\s+"\$@"$', ln)
         if m:
             exec_match = m
             exec_idx = idx
             break
     if not exec_match:
-        result["errors"].append('wrapper must end with `exec /opt/rustsale-v4/RustSale "$@"`')
+        result["errors"].append('wrapper must end with `exec /opt/rustsale-v4/RSale "$@"`')
     else:
         result["exec_target"] = exec_match.group(1)
         if exec_idx != len(non_empty) - 1:
@@ -1388,6 +1408,23 @@ if not result["errors"]:
             if "Exec=/usr/bin/rustsale-v4" not in d_lines:
                 result["desktop_exec_ok"] = False
                 result["errors"].append("desktop entry Exec= is not /usr/bin/rustsale-v4")
+            if "Name=RSale" not in d_lines:
+                result["desktop_name_ok"] = False
+                result["errors"].append("desktop entry Name= is not RSale")
+        rsale_link = "/usr/bin/rsale"
+        if os.path.lexists(rsale_link):
+            result["rsale_symlink_checked"] = True
+            if not os.path.islink(rsale_link):
+                result["rsale_symlink_ok"] = False
+                result["errors"].append("/usr/bin/rsale exists but is not a symlink")
+            else:
+                rsale_target = os.readlink(rsale_link)
+                result["rsale_symlink_target"] = rsale_target
+                if rsale_target != "/usr/bin/rustsale-v4":
+                    result["rsale_symlink_ok"] = False
+                    result["errors"].append(
+                        f"/usr/bin/rsale symlink target is {rsale_target!r}, expected '/usr/bin/rustsale-v4'"
+                    )
 
 result["ok"] = len(result["errors"]) == 0
 with open(out_path, "w", encoding="utf-8") as f:
@@ -1471,7 +1508,7 @@ if app_ok:
     report(
         "shell.launch_and_core_child",
         "PASS",
-        f"RustSale pid={meta['app_pid']} stayed alive and spawned {child_bin} pid={child_pid} (descendants={desc_bins})",
+        f"RSale pid={meta['app_pid']} stayed alive and spawned {child_bin} pid={child_pid} (descendants={desc_bins})",
     )
 else:
     report(
@@ -1541,7 +1578,7 @@ report(
 )
 
 # 3. D-Bus System Tray registration + DbusMenu labels + non-black IconPixmap (tray-icon.png guard #385)
-expected_labels = ["Mở RustSale", "Không làm phiền (DND)", "Thoát RustSale"]
+expected_labels = ["Mở RSale", "Không làm phiền (DND)", "Thoát RSale"]
 reg_items = dbus.get("registered_items") or []
 inspected = dbus.get("inspected_items") or []
 all_labels = []
@@ -1704,7 +1741,7 @@ else:
     live_detail = ""
     if app_is_wrapper and app_ok:
         app_exe = meta.get("app_exe") or ""
-        expected_target = wrapper_probe.get("exec_target") or "/opt/rustsale-v4/RustSale"
+        expected_target = wrapper_probe.get("exec_target") or "/opt/rustsale-v4/RSale"
         resolved_target = os.path.realpath(expected_target) if os.path.exists(expected_target) else expected_target
         if app_exe != resolved_target and app_exe != expected_target:
             w_errors.append(
@@ -1726,7 +1763,8 @@ else:
             "PASS",
             f"wrapper={wrapper_probe.get('wrapper_path')} shebang=#!/bin/sh exec={wrapper_probe.get('exec_target')} "
             f"same_pid={wrapper_probe.get('exec_same_pid_default')}/{wrapper_probe.get('exec_same_pid_override')} "
-            f"defaults=(arena=2,trim=131072) overrides=(4,65536) desktop_exec_ok={wrapper_probe.get('desktop_exec_ok')}{live_detail}",
+            f"defaults=(arena=2,trim=131072) overrides=(4,65536) desktop_exec_ok={wrapper_probe.get('desktop_exec_ok')} "
+            f"desktop_name_ok={wrapper_probe.get('desktop_name_ok')} rsale_symlink_ok={wrapper_probe.get('rsale_symlink_ok')}{live_detail}",
         )
     else:
         report(

@@ -13,7 +13,7 @@ bad() { echo "FAIL - $1" >&2; fail=1; }
 # stage_tree runs in its own shell, the way build-deb.sh runs it: under `set -e`, which `if` would switch off.
 stage_in_shell() { bash -c 'source "$1/common.sh"; stage_tree "$2" "$3"' _ "$HERE" "$1" "$2"; }
 mk_src() { # <dir>: an nsh output directory with a stand-in runner
-  mkdir -p "$1"; cp /bin/true "$1/RustSale"; chmod 755 "$1/RustSale"
+  mkdir -p "$1"; cp /bin/true "$1/RSale"; chmod 755 "$1/RSale"
 }
 expect_refuse() { # <name> <src>
   if stage_in_shell "$2" "$T/root-$1" >/dev/null 2>&1; then bad "$1: stage_tree accepted it"; else ok "$1: refused"; fi

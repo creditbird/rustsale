@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release Version (e.g. 0.1.0-13)'
+        description: 'Release Version (e.g. 0.1.0-14)'
         required: true
-        default: '0.1.0-13'
+        default: '0.1.0-14'
       notes:
         description: 'Changelog / Release Notes'
         required: false
-        default: 'Bản phát hành ổn định cho RustSale v4 (pure-Rul)'
+        default: 'Bản phát hành ổn định cho RSale (rustsale-v4, pure-Rul)'
   push:
     tags:
       - 'v*'

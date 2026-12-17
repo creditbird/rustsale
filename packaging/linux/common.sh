@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared by the package scripts: finds the runner in an `nsh package --target linux` output directory and
-# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, .desktop, icon).
+# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, /usr/bin/rsale, .desktop, icon).
 # shellcheck shell=bash
 set -euo pipefail
 
@@ -30,7 +30,7 @@ pkg_release() {
   printf '%s\n' "${rel:-1}"
 }
 
-# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-13) shared by .deb and Arch packages.
+# Full Linux package version (<upstream>-<pkgrel>, e.g. 0.1.0-14) shared by .deb and Arch packages.
 deb_version() {
   printf '%s-%s\n' "$(app_version)" "$(pkg_release)"
 }
@@ -38,10 +38,10 @@ deb_version() {
 # The runner binary inside the nsh output directory: the one ELF file named like the app.
 find_runner() {
   local dir="$1" f
-  for f in "$dir"/RustSale "$dir"/rustsale; do
+  for f in "$dir"/RSale "$dir"/rsale "$dir"/RustSale "$dir"/rustsale; do
     if [[ -f "$f" && -x "$f" ]]; then printf '%s\n' "$f"; return 0; fi
   done
-  echo "no RustSale runner in $dir (expected the output of: nsh package --target linux)" >&2
+  echo "no RSale runner in $dir (expected RSale from: nsh package --target linux)" >&2
   return 1
 }
 
@@ -77,9 +77,9 @@ stage_tree() {
       return 1
       ;;
   esac
-  # RS-V4 #400 (M1b): POSIX sh wrapper limits glibc malloc arena fragmentation while exec'ing
-  # the real runner directly (no extra shell process; /proc/self/exe stays /opt/rustsale-v4/RustSale).
-  rm -f "$root/usr/bin/$BIN_NAME"
+  # RS-V4 #400 (M1b) & #406 (RSale rebrand): POSIX sh wrapper limits glibc malloc arena fragmentation while exec'ing
+  # the real runner directly (no extra shell process; /proc/self/exe stays /opt/rustsale-v4/RSale).
+  rm -f "$root/usr/bin/$BIN_NAME" "$root/usr/bin/rsale"
   cat > "$root/usr/bin/$BIN_NAME" <<EOF
 #!/bin/sh
 export MALLOC_ARENA_MAX="\${MALLOC_ARENA_MAX:-2}"
@@ -87,6 +87,9 @@ export MALLOC_TRIM_THRESHOLD_="\${MALLOC_TRIM_THRESHOLD_:-131072}"
 exec $runner_target "\$@"
 EOF
   chmod 0755 "$root/usr/bin/$BIN_NAME"
+  # RS-V4 #406: GUI convenience symlink -> /usr/bin/rustsale-v4 (inherits MALLOC_ARENA_MAX wrapper;
+  # never touches /usr/bin/rustsale, which stays symlinked to /opt/rustsale-v4/rustsale-cli).
+  ln -s "/usr/bin/$BIN_NAME" "$root/usr/bin/rsale"
   # RS-V4 #188: the Rul worker sits next to the runner; /usr/bin makes the bare command name resolve through PATH.
   if [[ -f "$src/rustsale-rul-worker" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rustsale-rul-worker"
@@ -98,7 +101,7 @@ EOF
     ln -s "$INSTALL_DIR/rustsale-wa-worker" "$root/usr/bin/rustsale-wa-worker"
   fi
   # RS-V4 #348 (Phase 3): pure-Rul CLI, daemon, and MCP binaries sit next to the GUI runner in /opt/rustsale-v4/
-  # without colliding with /opt/rustsale-v4/RustSale or /usr/bin/rustsale-v4 (find_runner()).
+  # without colliding with /opt/rustsale-v4/RSale, /usr/bin/rustsale-v4, or /usr/bin/rsale (find_runner()).
   if [[ -f "$src/rustsale-cli" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rustsale-cli"
     ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale"

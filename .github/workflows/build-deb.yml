@@ -210,7 +210,9 @@ jobs:
             sh -n /usr/bin/rustsale-v4
             grep -q "MALLOC_ARENA_MAX" /usr/bin/rustsale-v4
             grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rustsale-v4
-            grep -q "exec /opt/rustsale-v4/RustSale" /usr/bin/rustsale-v4
+            grep -q "exec /opt/rustsale-v4/RSale" /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rsale)" = /usr/bin/rustsale-v4
+            grep -qx "Name=RSale" /usr/share/applications/com.rustsale.crm.v4.desktop
             grep -qx "StartupWMClass=com.rustsale.crm.v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             test -f /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
@@ -220,7 +222,7 @@ jobs:
                 if ldd "$f" | grep "not found"; then echo "missing libs in $f"; exit 1; fi
               fi
             done
-            if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            if ldd /opt/rustsale-v4/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             test -x /usr/bin/rustsale-rul-worker
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-daemon
@@ -311,7 +313,7 @@ jobs:
             xvfb-run -a /wm-class.sh /usr/bin/rustsale-v4 | sed "s/^/window class: /" || true
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             apt-get purge -y rustsale-v4
-            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 && test ! -e /usr/bin/rsale \
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
@@ -450,7 +452,8 @@ jobs:
             sh -n /usr/bin/rustsale-v4
             grep -q "MALLOC_ARENA_MAX" /usr/bin/rustsale-v4
             grep -q "MALLOC_TRIM_THRESHOLD_" /usr/bin/rustsale-v4
-            grep -q "exec /opt/rustsale-v4/RustSale" /usr/bin/rustsale-v4
+            grep -q "exec /opt/rustsale-v4/RSale" /usr/bin/rustsale-v4
+            test "$(readlink /usr/bin/rsale)" = /usr/bin/rustsale-v4
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-daemon
               test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
@@ -506,8 +509,9 @@ jobs:
                 echo "$wbin ping: $w_reply"; case "$w_reply" in *pong*) ;; *) exit 1 ;; esac
               fi
             done
+            grep -qx "Name=RSale" /usr/share/applications/com.rustsale.crm.v4.desktop
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
-            if ldd /opt/rustsale-v4/RustSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            if ldd /opt/rustsale-v4/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac
@@ -545,7 +549,7 @@ jobs:
             echo "xvfb-run rc=$rc (124 = still running = started)"; [ "$rc" = 124 ]
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             pacman -R --noconfirm rustsale-v4
-            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 \
+            test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 && test ! -e /usr/bin/rsale \
               && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
