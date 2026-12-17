@@ -641,3 +641,212 @@ describe("2. Inbox pin/mute/unread, batch ops, sharedMedia & timelines", () => {
     expect((db.query("SELECT COUNT(*) c FROM deleted_conversations").get() as any).c).toBe(4);
   });
 });
+
+describe("3. RS #426 Rework Regressions (Toro T1, T2, T3, T4)", () => {
+  test("T1: safe one-time dedup preserves queued/sending/failed & attachment-only messages, deletes only true orphan dup, and sets app_metadata.rs426_heal_v1", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "t1-"));
+    const dbPath = join(dir, "t1.db");
+    const pre = createOldDbWithout5Cols(dbPath);
+    const NOW = "2026-12-17T16:00:00.000Z";
+    const acct = Number(
+      pre
+        .prepare("INSERT INTO channel_accounts (channel, provider_account_key, display_name, created_at, updated_at) VALUES ('zalo', 't1-acc', 'Z', ?, ?)")
+        .run(NOW, NOW).lastInsertRowid,
+    );
+    const conv = Number(
+      pre
+        .prepare("INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES (?, 't1-th', 'direct', 'T1', ?, ?, ?)")
+        .run(acct, NOW, NOW, NOW).lastInsertRowid,
+    );
+    const insMsg = (pmid: string | null, ctype: string, text: string | null, status: string, ts: string) =>
+      Number(
+        pre
+          .prepare(
+            "INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?)",
+          )
+          .run(conv, pmid, ctype, text, ts, ts, status).lastInsertRowid,
+      );
+
+    // Real sent text message + 1 true orphan dup + 3 protected in-flight/failed messages with identical text "ok"
+    const mRealText = insMsg("mid-real-ok", "text", "ok", "sent", "2026-12-17T16:00:00.000Z");
+    const mTrueOrphan = insMsg(null, "text", "ok", "sent", "2026-12-17T16:00:05.000Z");
+    const mQueued = insMsg(null, "text", "ok", "queued", "2026-12-17T16:00:06.000Z");
+    const mSending = insMsg(null, "text", "ok", "sending", "2026-12-17T16:00:07.000Z");
+    const mFailed = insMsg(null, "text", "ok", "failed", "2026-12-17T16:00:08.000Z");
+
+    // Real sent image-only message + attachment-only message without pmid (must NEVER be deleted!)
+    const mRealImg = insMsg("mid-real-img", "image", null, "sent", "2026-12-17T16:00:09.000Z");
+    const mAttachOnly = insMsg(null, "image", null, "sent", "2026-12-17T16:00:10.000Z");
+    pre
+      .prepare("INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, local_path, created_at) VALUES (?, 'image', 'pic.jpg', 'image/jpeg', '/tmp/pic.jpg', ?)")
+      .run(mAttachOnly, NOW);
+    // Also an outbound message with non-empty caption AND attachment (protected by NOT EXISTS message_attachments)
+    const mCaptionedAttach = insMsg(null, "image", "ok", "sent", "2026-12-17T16:00:11.000Z");
+    pre
+      .prepare("INSERT INTO message_attachments (message_id, attachment_type, file_name, mime_type, local_path, created_at) VALUES (?, 'image', 'cap.jpg', 'image/jpeg', '/tmp/cap.jpg', ?)")
+      .run(mCaptionedAttach, NOW);
+    pre.close();
+
+    const w = new Worker(exe, dir);
+    try {
+      const h1 = (await w.call("db.open", { path: "t1.db", mode: "rw" })).h;
+      const check = new Database(dbPath, { readonly: true });
+      const survivingIds = (check.query("SELECT id FROM messages ORDER BY id ASC").all() as any[]).map((r) => r.id);
+      const flag = check.query("SELECT value FROM app_metadata WHERE key = 'rs426_heal_v1'").get() as any;
+      check.close();
+
+      expect(flag?.value).toBe("1");
+      expect(survivingIds).not.toContain(mTrueOrphan);
+      expect(survivingIds).toEqual([mRealText, mQueued, mSending, mFailed, mRealImg, mAttachOnly, mCaptionedAttach]);
+      await w.call("db.close", { h: h1 });
+
+      // Prove one-time gate: inserting a fresh orphan after rs426_heal_v1='1' is NOT scanned/deleted on 2nd open
+      const post = new Database(dbPath);
+      const mAfter = Number(
+        post
+          .prepare(
+            "INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'outbound', NULL, 'text', 'ok', '2026-12-17T16:00:12.000Z', '2026-12-17T16:00:12.000Z', 'sent')",
+          )
+          .run(conv).lastInsertRowid,
+      );
+      post.close();
+
+      const h2 = (await w.call("db.open", { path: "t1.db", mode: "rw" })).h;
+      const check2 = new Database(dbPath, { readonly: true });
+      const existsAfter = (check2.query("SELECT COUNT(*) c FROM messages WHERE id = ?").get(mAfter) as any).c;
+      check2.close();
+      expect(existsAfter).toBe(1);
+      await w.call("db.close", { h: h2 });
+    } finally {
+      w.close();
+    }
+  });
+
+  test("T2: 600 newly created empty groups never evict 3 older active groups, and inboxTop matches inboxPage 100%", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "t2-"));
+    const dbPath = join(dir, "t2.db");
+    const w = new Worker(exe, dir);
+    try {
+      const h = (await w.call("db.open", { path: "t2.db", mode: "rw" })).h;
+      const db = new Database(dbPath);
+      const acct = Number(
+        db
+          .prepare("INSERT INTO channel_accounts (channel, provider_account_key, display_name, created_at, updated_at) VALUES ('zalo', 't2-acc', 'Z', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')")
+          .run().lastInsertRowid,
+      );
+
+      // 3 active groups with older timestamps (2026-12-01)
+      const activeIds: number[] = [];
+      for (let i = 1; i <= 3; i++) {
+        const ts = `2026-12-01T00:00:0${i}.000Z`;
+        const cid = Number(
+          db
+            .prepare(
+              "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES (?, ?, 'group', ?, ?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+            )
+            .run(acct, `act-grp-${i}`, `Active Group ${i}`, ts).lastInsertRowid,
+        );
+        db.prepare(
+          "INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'inbound', ?, 'text', ?, ?, ?, 'received')",
+        ).run(cid, `pm-act-${i}`, `Hello from group ${i}`, ts, ts);
+        activeIds.push(cid);
+      }
+
+      // 600 brand-new empty groups (last_message_at = NULL, created_at = '2026-12-17T23:59:59Z')
+      const insEmpty = db.prepare(
+        "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES (?, ?, 'group', ?, NULL, '2026-12-17T23:59:59Z', '2026-12-17T23:59:59Z')",
+      );
+      db.exec("BEGIN");
+      for (let i = 1; i <= 600; i++) {
+        insEmpty.run(acct, `empty-grp-${i}`, `Empty Group ${i}`);
+      }
+      db.exec("COMMIT");
+      db.close();
+
+      const top = await w.call("conversations.inboxTop", { h, limit: 50 });
+      const page = await w.call("conversations.inboxPage", { h, limit: 50, offset: 0 });
+      const expectedTop3 = [`conversation:${activeIds[2]}`, `conversation:${activeIds[1]}`, `conversation:${activeIds[0]}`];
+
+      expect((top.items as Json[]).slice(0, 3).map((x) => x.key)).toEqual(expectedTop3);
+      expect((page as Json[]).slice(0, 3).map((x) => x.key)).toEqual(expectedTop3);
+      expect((top.items as Json[]).map((x) => x.key)).toEqual((page as Json[]).map((x) => x.key));
+      await w.call("db.close", { h });
+    } finally {
+      w.close();
+    }
+  });
+
+  test("T3: op_db_open creates idx_channel_identities_ext on old DB lacking the index", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "t3-"));
+    const dbPath = join(dir, "t3.db");
+    const pre = createOldDbWithout5Cols(dbPath);
+    pre.exec("DROP INDEX IF EXISTS idx_channel_identities_ext");
+    const before = (pre.query("PRAGMA index_list(channel_identities)").all() as any[]).map((r) => r.name);
+    expect(before).not.toContain("idx_channel_identities_ext");
+    pre.close();
+
+    const w = new Worker(exe, dir);
+    try {
+      const h = (await w.call("db.open", { path: "t3.db", mode: "rw" })).h;
+      const check = new Database(dbPath, { readonly: true });
+      const after = (check.query("PRAGMA index_list(channel_identities)").all() as any[]).map((r) => r.name);
+      check.close();
+      expect(after).toContain("idx_channel_identities_ext");
+      await w.call("db.close", { h });
+    } finally {
+      w.close();
+    }
+  });
+
+  test("T4: 20-digit numeric timestamp is preserved (never NULL), while 10-digit s and 13-digit ms heal to ISO-8601 UTC", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "t4-"));
+    const dbPath = join(dir, "t4.db");
+    const pre = createOldDbWithout5Cols(dbPath);
+    const NOW = "2026-12-17T15:00:00.000Z";
+    const acct = Number(
+      pre
+        .prepare("INSERT INTO channel_accounts (channel, provider_account_key, display_name, created_at, updated_at) VALUES ('zalo', 't4-acc', 'Z', ?, ?)")
+        .run(NOW, NOW).lastInsertRowid,
+    );
+    const conv = Number(
+      pre
+        .prepare("INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES (?, 't4-th', 'direct', 'T4', '12345678901234567890', ?, ?)")
+        .run(acct, NOW, NOW).lastInsertRowid,
+    );
+    const m20 = Number(
+      pre
+        .prepare("INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'inbound', 'pm-20', 'text', '20 digits', '12345678901234567890', ?, 'received')")
+        .run(conv, NOW).lastInsertRowid,
+    );
+    const m10 = Number(
+      pre
+        .prepare("INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'inbound', 'pm-10', 'text', '10 digits', '1797523314', ?, 'received')")
+        .run(conv, NOW).lastInsertRowid,
+    );
+    const m13 = Number(
+      pre
+        .prepare("INSERT INTO messages (conversation_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, 'inbound', 'pm-13', 'text', '13 digits', '1797523314823', ?, 'received')")
+        .run(conv, NOW).lastInsertRowid,
+    );
+    pre.close();
+
+    const w = new Worker(exe, dir);
+    try {
+      const h = (await w.call("db.open", { path: "t4.db", mode: "rw" })).h;
+      const check = new Database(dbPath, { readonly: true });
+      const r20 = check.query("SELECT provider_timestamp FROM messages WHERE id = ?").get(m20) as any;
+      const r10 = check.query("SELECT provider_timestamp FROM messages WHERE id = ?").get(m10) as any;
+      const r13 = check.query("SELECT provider_timestamp FROM messages WHERE id = ?").get(m13) as any;
+      const rConv = check.query("SELECT last_message_at FROM channel_conversations WHERE id = ?").get(conv) as any;
+      check.close();
+
+      expect(r20.provider_timestamp).toBe("12345678901234567890");
+      expect(rConv.last_message_at).toBe("12345678901234567890");
+      expect(r10.provider_timestamp).toMatch(/^2026-12-17T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(r13.provider_timestamp).toMatch(/^2026-12-17T\d{2}:\d{2}:\d{2}\.823Z$/);
+      await w.call("db.close", { h });
+    } finally {
+      w.close();
+    }
+  });
+});

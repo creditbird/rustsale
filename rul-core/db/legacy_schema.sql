@@ -67,6 +67,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_identities_page_unique
             ON channel_identities(channel, channel_account_id, identity_namespace, external_id) 
             WHERE channel_account_id IS NOT NULL
 -- @@
+CREATE INDEX IF NOT EXISTS idx_channel_identities_ext ON channel_identities(external_id, channel, channel_account_id)
+-- @@
 CREATE TABLE IF NOT EXISTS facebook_page_tokens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 channel_account_id INTEGER NOT NULL UNIQUE,
