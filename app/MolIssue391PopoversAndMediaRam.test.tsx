@@ -722,3 +722,111 @@ test("RS-V4 #391/#399 (Mũi 3A): >30 images in one conversation stays capped at 
   await app.waitUntil(() => countCalls(BASE_ATT_ID) === 2, { timeout: 4000 });
   expect(app.shows("id:gallery-active-image")).toBe(true);
 });
+
+test("RS-V4 #399 B1: ConversationScreen forwards att.localPath & att.mimeType to attachmentMediaDataUrl so local spool images skip downloadAttachment", async () => {
+  const localSpoolPath = "/tmp/rs-data/attachments-spool/photo-399.jpg";
+  const forwardedCalls: Array<{ attId: unknown; localPath: unknown; mimeType: unknown }> = [];
+  const engineCalls: string[] = [];
+
+  const inboxItem: InboxItem = {
+    key: "lead:3991",
+    kind: "customer",
+    leadId: 3991,
+    title: "Khách 399 FastPath",
+    lastMessagePreview: "[Ảnh]",
+    lastMessageAt: "2026-12-17T01:00:00Z",
+    unreadCount: 0,
+    channels: [{ channel: "zalo", messageCount: 1, unreadCount: 0 }],
+    replyTargets: [
+      {
+        conversationId: 3991,
+        channelAccountId: 1,
+        channel: "zalo",
+        accountDisplayName: "Zalo Shop",
+        conversationKind: "direct",
+      },
+    ],
+  };
+
+  const { app } = await openConversation({
+    "Conversations.inboxPage": () => ({ items: [inboxItem], total: 1, nextCursor: null }),
+    "ConversationActions.contactTimeline": () => ({
+      items: [
+        {
+          id: 9601,
+          conversationId: 3991,
+          channel: "zalo",
+          direction: "inbound",
+          contentType: "image",
+          textContent: null,
+          occurredAt: "2026-12-17T01:00:00Z",
+          status: "received",
+          attachments: [
+            {
+              id: 96010,
+              mediaType: "image",
+              mimeType: "image/jpeg",
+              fileName: "photo-399.jpg",
+              localPath: localSpoolPath,
+            },
+          ],
+        },
+      ],
+      nextCursor: null,
+    }),
+    "ConversationActions.pinnedMessages": () => [],
+    "ConversationActions.quickTemplates": () => [],
+    "ConversationNetwork.attachmentMediaDataUrl": async (
+      attId: unknown,
+      knownLocalPath?: unknown,
+      knownMimeType?: unknown,
+    ) => {
+      forwardedCalls.push({ attId, localPath: knownLocalPath, mimeType: knownMimeType });
+      const fakeDeps: MediaDeps = {
+        pickFiles: async () => [],
+        readClipboardImage: async () => null,
+        fetchBytes: async () => new Uint8Array(),
+        uuid: () => "00000000-0000-4000-8000-000000000000",
+        preferFileUrl: true,
+        preferBlobUrl: true,
+        fs: {
+          lstat: async (p) => {
+            if (p === localSpoolPath) {
+              return { isFile: () => true, isSymbolicLink: () => false, size: 12345 };
+            }
+            return { isFile: () => false, isSymbolicLink: () => false, size: 0 };
+          },
+          readFile: async () => {
+            throw new Error("readFile must not be called on file:// fast-path");
+          },
+          writeFile: async () => {},
+          mkdir: async () => {},
+          exists: async (p) => p === localSpoolPath,
+          unlink: async () => {},
+        },
+        engine: {
+          call: async (op) => {
+            engineCalls.push(op);
+            throw new Error("downloadAttachment must not be called when localPath exists");
+          },
+        },
+      };
+      return attachmentMediaDataUrl(
+        attId as number,
+        "/tmp/rs-data",
+        fakeDeps,
+        typeof knownLocalPath === "string" ? knownLocalPath : null,
+        typeof knownMimeType === "string" ? knownMimeType : null,
+      );
+    },
+  });
+
+  await app.press("id:inbox-lead:3991");
+  await app.waitUntil(() => forwardedCalls.length >= 1, { timeout: 5000 });
+  expect(forwardedCalls[0]).toEqual({
+    attId: 96010,
+    localPath: localSpoolPath,
+    mimeType: "image/jpeg",
+  });
+  expect(engineCalls).toEqual([]);
+});

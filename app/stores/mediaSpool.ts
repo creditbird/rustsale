@@ -593,6 +593,12 @@ export function createMediaLoadController<T extends { dataUrl: string }>(
  * Reads one file under `root` (contained, no symlink, regular, within `limit`) and builds a `file://`, `blob:`, or `data:` URL.
  * When `allowBlob` (non-QR spool path) and `deps.preferFileUrl === true`, returns `pathToFileURL(path).href` directly
  * without calling `deps.fs.readFile(path)` so QuickJS allocates 0 image bytes (`RS-V4 #399`).
+ *
+ * Security invariant (`RS-V4 #399 B2`): NSH 0.8 `fs/promises` does not expose `open`/partial-read, so the `file://`
+ * fast-path validates path containment, symlink absence, regular-file status, size cap, and raster MIME/extension
+ * allowlist with 0 bytes read in JS. The returned `file://` `dataUrl` MUST ONLY be passed to NSH `<Image src>`
+ * (which decodes/downsamples natively off-thread and emits `onError` on any non-image payload), never to
+ * `openExternalUrl` or `<Link>`.
  */
 async function readImageUnder(
   localPath: string,

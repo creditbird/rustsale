@@ -173,12 +173,16 @@ export function ConversationScreen() {
   // Single active message reaction picker across the entire timeline (`RS-V4 #391`).
   const activeReactionMessageId = signal<number | null>(null);
 
-  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 24, epoch-fenced & cleared on thread switch)
+  // Inline media cache (LRU capped at MAX_RESOLVED_MEDIA = 16, epoch-fenced & cleared on thread switch)
   const resolvedMedia = signal<Record<number, AttachmentMediaPayload>>({});
   const mediaFailedIds = signal<Set<number>>(new Set());
   const mediaCache = createMediaLoadController<AttachmentMediaPayload>({
-    fetchMedia: (attId) =>
-      ConversationNetwork.attachmentMediaDataUrl(attId) as Promise<AttachmentMediaPayload | null>,
+    fetchMedia: (attId, localPath, mimeType) =>
+      ConversationNetwork.attachmentMediaDataUrl(
+        attId,
+        localPath ?? null,
+        mimeType ?? null,
+      ) as Promise<AttachmentMediaPayload | null>,
     onResolvedChange: (entries) => resolvedMedia.set(entries),
     onFailedChange: (failedIds) => mediaFailedIds.set(failedIds),
     maxEntries: MAX_RESOLVED_MEDIA,
@@ -672,16 +676,26 @@ export function ConversationScreen() {
 
   // ---- Inline Media & Lightbox handlers ----
 
+  const findAttachmentById = (attId: number): ConversationAttachment | null => {
+    for (const m of messages()) {
+      for (const a of m.attachments ?? []) {
+        if (a.id === attId) return a;
+      }
+    }
+    return null;
+  };
+
   const ensureAttachmentMedia = (att: ConversationAttachment) => {
-    mediaCache.ensure(att.id);
+    mediaCache.ensure(att.id, att.localPath ?? null, att.mimeType ?? null);
   };
 
   const ensureAttachmentMediaById = (attId: number) => {
-    mediaCache.ensure(attId);
+    const att = findAttachmentById(attId);
+    mediaCache.ensure(attId, att?.localPath ?? null, att?.mimeType ?? null);
   };
 
   const retryAttachmentMedia = (att: ConversationAttachment) => {
-    mediaCache.retry(att.id);
+    mediaCache.retry(att.id, att.localPath ?? null, att.mimeType ?? null);
   };
 
   const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
@@ -690,7 +704,7 @@ export function ConversationScreen() {
       if (mediaCache.get(att.id)) {
         mediaCache.touch(att.id);
       } else {
-        mediaCache.ensure(att.id);
+        mediaCache.ensure(att.id, localPath ?? att.localPath ?? null, att.mimeType ?? null);
       }
     }
     const list = collectGalleryImages(messages(), resolvedMedia());
