@@ -1,21 +1,34 @@
-import { signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { ConversationActions, ConversationNetwork } from "../../stores/coreBridge";
 import { Button, Modal } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import { buildDeleteConversationRequest, type InboxItem } from "../../stores/conversationAdv";
+import { batchDelete } from "../../stores/convListClient";
 import { notify, report } from "../../stores/toast";
 
 export interface DeleteConversationModalProps {
   open: () => boolean;
-  item: () => InboxItem | null;
+  /** One conversation (the open one) ... */
+  item?: () => InboxItem | null;
+  /** ... or a selection (RS #426 multi-select): the names are listed and one batch call deletes them all. */
+  items?: () => InboxItem[];
   onClose: () => void;
+  /** Called once per deleted conversation. */
   onDeleted: (deletedKey: string) => void;
 }
 
-/** Confirmation dialog for deleting the active conversation from the local application database. */
+/** Confirmation dialog for deleting one conversation, or a selection of them, from the local application database. */
 export function DeleteConversationModal(props: DeleteConversationModalProps) {
   const deleting = signal(false);
   const error = signal<string | null>(null);
+
+  const targets = (): InboxItem[] => {
+    const many = props.items?.();
+    if (many && many.length > 0) return many;
+    const one = props.item?.() ?? null;
+    return one ? [one] : [];
+  };
+  const isBatch = () => (props.items?.().length ?? 0) > 0;
 
   const handleClose = () => {
     if (deleting()) return;
@@ -24,19 +37,26 @@ export function DeleteConversationModal(props: DeleteConversationModalProps) {
   };
 
   const confirmDelete = async () => {
-    const target = props.item();
-    if (!target || deleting()) return;
-    const req = buildDeleteConversationRequest(target);
-    if (!req.conversationId && !req.identityId && !req.leadId) {
-      error.set("Không xác định được hội thoại cần xoá.");
-      return;
+    const list = targets();
+    if (list.length === 0 || deleting()) return;
+    for (const t of list) {
+      const req = buildDeleteConversationRequest(t);
+      if (!req.conversationId && !req.identityId && !req.leadId) {
+        error.set("Không xác định được hội thoại cần xoá.");
+        return;
+      }
     }
     deleting.set(true);
     error.set(null);
     try {
-      await ConversationActions.deleteConversation(req);
-      notify(`Đã xoá hội thoại "${target.title}".`, "success");
-      props.onDeleted(target.key);
+      if (isBatch()) {
+        const res = await batchDelete(list);
+        notify(`Đã xoá ${res.count} hội thoại.`, "success");
+      } else {
+        await ConversationActions.deleteConversation(buildDeleteConversationRequest(list[0]));
+        notify(`Đã xoá hội thoại "${list[0].title}".`, "success");
+      }
+      for (const t of list) props.onDeleted(t.key);
       props.onClose();
     } catch (e) {
       const f = report(e, { retry: () => { void confirmDelete(); } });
@@ -50,13 +70,27 @@ export function DeleteConversationModal(props: DeleteConversationModalProps) {
     <Modal
       testID="delete-conversation-modal"
       open={props.open()}
-      title="Xoá hội thoại"
+      title={isBatch() ? `Xoá ${targets().length} hội thoại` : "Xoá hội thoại"}
       onClose={handleClose}
     >
       <View class="gap-3">
-        <Text class="text-[13px] text-ink">
-          {`Bạn có chắc muốn xoá hội thoại với "${props.item()?.title ?? ""}"? Lịch sử tin nhắn trong ứng dụng sẽ bị xoá và không thể hoàn tác.`}
-        </Text>
+        <If when={!isBatch()}>
+          <Text class="text-[13px] text-ink">
+            {`Bạn có chắc muốn xoá hội thoại với "${targets()[0]?.title ?? ""}"? Lịch sử tin nhắn trong ứng dụng sẽ bị xoá và không thể hoàn tác.`}
+          </Text>
+        </If>
+        <If when={isBatch()}>
+          <Text testID="delete-conv-batch-summary" class="text-[13px] text-ink">
+            {`Bạn có chắc muốn xoá ${targets().length} hội thoại sau? Lịch sử tin nhắn trong ứng dụng sẽ bị xoá và không thể hoàn tác.`}
+          </Text>
+          <Scroll testID="delete-conv-batch-list" class="max-h-[200px] rounded-[8px] border-[0.5px] border-edge bg-ink/4">
+            <View class="gap-1 p-2">
+              <Each of={targets()} key={(t) => t.key}>
+                {(t) => <Text class="truncate text-[13px] text-ink-secondary">{`• ${t().title}`}</Text>}
+              </Each>
+            </View>
+          </Scroll>
+        </If>
         <If when={error() !== null}>
           <Text testID="delete-conv-error" class="text-xs text-danger">{error() ?? ""}</Text>
         </If>
@@ -65,7 +99,7 @@ export function DeleteConversationModal(props: DeleteConversationModalProps) {
           <Button
             testID="delete-conv-confirm"
             variant="destructive"
-            label={deleting() ? "Đang xoá…" : "Xoá hội thoại"}
+            label={deleting() ? "Đang xoá…" : isBatch() ? `Xoá ${targets().length} hội thoại` : "Xoá hội thoại"}
             disabled={deleting()}
             onPress={() => { void confirmDelete(); }}
           />

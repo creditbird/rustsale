@@ -20,6 +20,14 @@ export interface InputProps {
   class?: string;
   /** Takes the keyboard focus once shown: a field in a dialog that opens to be typed in. */
   autoFocus?: boolean;
+  /** Receives the underlying input's ref (default and multiline fields) for `focus`, `setSelection` and `insertText`. */
+  inputRef?: (ref: InputRef) => void;
+  /** The caret or selection moved (UTF-16 units); default and multiline fields only. */
+  onSelectionChange?: (range: { start: number; end: number }) => void;
+  /** The field took the focus; default and multiline fields only. */
+  onFocus?: () => void;
+  /** The field lost the focus; default and multiline fields only. */
+  onBlur?: () => void;
 }
 
 /** A single-line text field on the OpenMausBot field recipe (no thick focus ring). */
@@ -36,6 +44,10 @@ export function Input(props: InputProps) {
           value={props.value}
           placeholder={props.placeholder}
           autoFocus={props.autoFocus}
+          ref={(r) => props.inputRef?.(r)}
+          onSelectionChange={(e) => props.onSelectionChange?.(e)}
+          onFocus={() => props.onFocus?.()}
+          onBlur={() => props.onBlur?.()}
           multiline={props.multiline}
           masked={props.masked}
           returnKeyType={props.multiline ? "default" : "search"}

@@ -5,6 +5,7 @@ import {
   localDateKey,
   type ConversationAttachment,
   type TimelineMessage,
+  parseTimestampMs,
 } from "./format";
 import { formatEmoticons } from "./emoticons";
 import { channelLabel, normalizeChannel, type ChannelId } from "./channelRegistry";
@@ -57,6 +58,11 @@ export interface InboxItem {
   memberAvatars?: ConversationMemberAvatar[];
   /** Total group members (`memberAvatars` is only a sample); falls back to `participantCount` then the sample size. */
   memberCount?: number;
+  /** RS #426 (Track 2 contract): a pinned conversation sorts first; a muted one raises no desktop notification. */
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  isMuted?: boolean;
+  mutedUntil?: string | null;
 }
 
 export interface PinnedMessage {
@@ -458,6 +464,20 @@ function pickUrlFromObj(obj: Record<string, unknown> | null | undefined): string
   return null;
 }
 
+function positiveId(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    const n = Number.parseInt(raw.trim(), 10);
+    return n > 0 ? n : null;
+  }
+  return null;
+}
+
+/**
+ * The sticker image of a message: its URL (attachment `remoteUrl`/`thumbnailUrl`, or `stickerUrl`/`url`/`href` of the
+ * content) and, when there is no URL, its id (`stickerId`/`sticker_id`/`id`/`providerAttachmentId`) so the bubble can
+ * ask `ConversationNetwork.stickerDetail` for it.
+ */
 export function extractStickerInfo(m: TimelineMessage): { url: string | null; stickerId: number | null; attachmentId: number | null } {
   const atts = m.attachments ?? [];
   const stickerAtt = atts.find((a) => isStickerAttachment(a)) ?? atts[0] ?? null;
@@ -465,17 +485,14 @@ export function extractStickerInfo(m: TimelineMessage): { url: string | null; st
     safeMediaUrl(stickerAtt?.remoteUrl) ??
     safeMediaUrl(stickerAtt?.thumbnailUrl) ??
     pickUrlFromObj(m.content);
-  const rawId =
-    m.content?.stickerId ??
-    m.content?.sticker_id ??
-    m.content?.id ??
-    null;
-  let stickerId: number | null = null;
-  if (typeof rawId === "number" && Number.isFinite(rawId) && rawId > 0) {
-    stickerId = Math.floor(rawId);
-  } else if (typeof rawId === "string" && /^\d+$/.test(rawId.trim())) {
-    stickerId = Number.parseInt(rawId.trim(), 10);
-  }
+  const attExtra = (stickerAtt ?? {}) as unknown as Record<string, unknown>;
+  const stickerId =
+    positiveId(m.content?.stickerId) ??
+    positiveId(m.content?.sticker_id) ??
+    positiveId(m.content?.id) ??
+    positiveId(m.content?.providerAttachmentId) ??
+    positiveId(attExtra.stickerId) ??
+    positiveId(attExtra.providerAttachmentId);
   return { url, stickerId, attachmentId: stickerAtt?.id ?? null };
 }
 
@@ -603,8 +620,8 @@ function canCoalesceImageMessages(
   const nextCh = normalizeChannelKey(next.channel || fallbackChannel);
   if (prevCh !== nextCh) return false;
   if (collageSenderKey(prev) !== collageSenderKey(next)) return false;
-  const prevMs = Date.parse(prev.occurredAt);
-  const nextMs = Date.parse(next.occurredAt);
+  const prevMs = parseTimestampMs(prev.occurredAt);
+  const nextMs = parseTimestampMs(next.occurredAt);
   if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) return false;
   return Math.abs(nextMs - prevMs) <= maxGapMs;
 }
@@ -616,8 +633,8 @@ function canClusterMessages(prev: TimelineMessage, next: TimelineMessage, fallba
     return false;
   }
   if (collageSenderKey(prev) !== collageSenderKey(next)) return false;
-  const prevMs = Date.parse(prev.occurredAt);
-  const nextMs = Date.parse(next.occurredAt);
+  const prevMs = parseTimestampMs(prev.occurredAt);
+  const nextMs = parseTimestampMs(next.occurredAt);
   if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) return false;
   if (localDateKey(prevMs) !== localDateKey(nextMs)) return false;
   return Math.abs(nextMs - prevMs) <= CLUSTER_MAX_GAP_MS;
@@ -661,7 +678,7 @@ export function groupTimelineDisplayRows(
       continue;
     }
 
-    const dateKey = localDateKey(Date.parse(m.occurredAt));
+    const dateKey = localDateKey(parseTimestampMs(m.occurredAt));
     if (nowMs !== undefined && dateKey !== "" && dateKey !== lastDateKey) {
       rows.push({
         key: `sep-${dateKey}`,
@@ -701,15 +718,22 @@ export function groupTimelineDisplayRows(
 
 // ---- Chat bubble UX helpers (RS-V4 #402): outbound status, "new messages below" counting ----
 
-export type OutboundStatusKind = "sending" | "sent" | "delivered" | "failed";
+/**
+ * The six footer states of an outbound message (RS #426, same on Zalo, WhatsApp, Messenger and Email):
+ * `sending` (queued/sending, clock), `sent` (one grey tick), `delivered` (two grey ticks), `read` (two blue ticks),
+ * `failed` (red alert). A recalled message has no footer status (`null`; the bubble shows "đã thu hồi").
+ */
+export type OutboundStatusKind = "sending" | "sent" | "delivered" | "read" | "failed";
 
 /** The footer status of an outbound message, or `null` (inbound, recalled, or a status the core has not set). */
 export function outboundStatusKind(m: Pick<TimelineMessage, "direction" | "status"> & Partial<TimelineMessage>): OutboundStatusKind | null {
   if ((m.direction ?? "").toLowerCase() !== "outbound" || isRecalledMessage(m)) return null;
   const st = (m.status ?? "").trim().toLowerCase();
   if (st === "sending" || st === "queued" || st === "pending") return "sending";
-  if (st === "sent") return "sent";
-  if (st === "delivered" || st === "read" || st === "seen") return "delivered";
+  // Defensive: an old outbound row that still carries the inbound `received` status shows as sent, never as nothing.
+  if (st === "sent" || st === "received") return "sent";
+  if (st === "delivered") return "delivered";
+  if (st === "read" || st === "seen") return "read";
   if (st === "failed" || st === "error") return "failed";
   return null;
 }
@@ -766,9 +790,11 @@ export const QUICK_REACTIONS: QuickReactionOption[] = [
   { code: "haha", emoji: "😂", label: "Haha" },
   { code: "wow", emoji: "😮", label: "Ngạc nhiên" },
   { code: "cry", emoji: "😢", label: "Buồn" },
-  { code: "🙏", emoji: "🙏", label: "Cảm ơn" },
+  { code: "angry", emoji: "😡", label: "Phẫn nộ" },
+  { code: "thanks", emoji: "🙏", label: "Cảm ơn" },
 ];
 
+/** Every spelling of a reaction (code, Unicode or Zalo token) -> the one emoji shown on a pill. */
 const REACTION_TO_EMOJI: Record<string, string> = {
   like: "👍",
   "👍": "👍",
@@ -786,17 +812,25 @@ const REACTION_TO_EMOJI: Record<string, string> = {
   "😮": "😮",
   ":o": "😮",
   cry: "😢",
+  sad: "😢",
   "😢": "😢",
   "😭": "😢",
+  ":-((": "😢",
   angry: "😡",
   "😡": "😡",
+  ":-h": "😡",
+  thanks: "🙏",
+  pray: "🙏",
   "🙏": "🙏",
+  "/-thanks": "🙏",
 };
 
+/** Every spelling of a reaction -> the code the core stores and the channel is sent (`like`..`thanks`). */
 const REACTION_TO_CODE: Record<string, string> = {
   like: "like",
   "👍": "like",
   "/-strong": "like",
+  "/:strong": "like",
   heart: "heart",
   "❤️": "heart",
   "❤": "heart",
@@ -804,13 +838,22 @@ const REACTION_TO_CODE: Record<string, string> = {
   haha: "haha",
   "😂": "haha",
   "😆": "haha",
+  ":>": "haha",
   wow: "wow",
   "😮": "wow",
+  ":o": "wow",
   cry: "cry",
+  sad: "cry",
   "😢": "cry",
   "😭": "cry",
+  ":-((": "cry",
   angry: "angry",
   "😡": "angry",
+  ":-h": "angry",
+  thanks: "thanks",
+  pray: "thanks",
+  "🙏": "thanks",
+  "/-thanks": "thanks",
 };
 
 export function normalizeReactionEmoji(raw: string): string {

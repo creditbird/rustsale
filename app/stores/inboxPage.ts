@@ -17,6 +17,7 @@
  */
 
 import { FILTERABLE_CHANNEL_IDS, type FilterableChannelId } from "./channelRegistry";
+import { parseTimestampMs } from "./format";
 
 export type InboxKind = "customer" | "unknown" | "group";
 export type InboxChannelId = FilterableChannelId;
@@ -31,6 +32,11 @@ export interface InboxRow {
   lastMessageAt?: string | null;
   unreadCount: number;
   channels: { channel: string; [field: string]: unknown }[];
+  /** RS #426: a pinned conversation sorts before every other one (pinned time, newest first). */
+  isPinned?: boolean;
+  pinnedAt?: string | number | null;
+  isMuted?: boolean;
+  mutedUntil?: string | number | null;
   [field: string]: unknown;
 }
 
@@ -39,6 +45,10 @@ export interface InboxPageQuery {
   kind?: InboxKind;
   channel?: InboxChannelId;
   unreadOnly: boolean;
+  /** RS #426: only pinned conversations. */
+  pinnedOnly?: boolean;
+  /** RS #426: only conversations waiting for our reply (unread, or the customer wrote last). */
+  waitingOnly?: boolean;
   sort: InboxSort;
   reverse: boolean;
 }
@@ -99,7 +109,7 @@ function bool(o: Record<string, unknown>, field: string): boolean {
 
 /** The query as v3 deserializes it (`#[serde(default)]`, camelCase, unknown fields ignored); throws `invalid_request`. */
 export function parseInboxQuery(raw: unknown): InboxPageQuery {
-  if (raw === undefined || raw === null) return { unreadOnly: false, sort: "recent", reverse: false };
+  if (raw === undefined || raw === null) return { unreadOnly: false, pinnedOnly: false, waitingOnly: false, sort: "recent", reverse: false };
   if (typeof raw !== "object" || Array.isArray(raw)) throw pageError("invalid_request", "query: expected an object");
   const o = raw as Record<string, unknown>;
   const search = o.search;
@@ -109,6 +119,8 @@ export function parseInboxQuery(raw: unknown): InboxPageQuery {
     kind: optEnum<InboxKind>(o, "kind", KINDS),
     channel: optEnum<InboxChannelId>(o, "channel", CHANNELS),
     unreadOnly: bool(o, "unreadOnly"),
+    pinnedOnly: bool(o, "pinnedOnly"),
+    waitingOnly: bool(o, "waitingOnly"),
     sort: optEnum<InboxSort>(o, "sort", SORTS) ?? "recent",
     reverse: bool(o, "reverse"),
   };
@@ -130,9 +142,34 @@ function tagOf(q: InboxPageQuery): string {
   return `inbox:${q.sort}:${descending(q) ? "desc" : "asc"}`;
 }
 
+function asObj(v: unknown): Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+/**
+ * RS #426 "Chờ trả lời": the row has unread messages, OR it has a reply target and the customer wrote last
+ * (`lastInboundAt` is at or after `lastMessageAt`, or there is no `lastMessageAt` at all).
+ */
+export function isWaitingReply(item: InboxRow): boolean {
+  if (item.unreadCount > 0) return true;
+  const targets = Array.isArray(item.replyTargets) ? (item.replyTargets as unknown[]) : [];
+  const target = asObj(targets[0] ?? item.replyTarget);
+  if (Object.keys(target).length === 0) return false;
+  const inbound = target.lastInboundAt ?? item.lastInboundAt;
+  if (inbound === undefined || inbound === null || inbound === "") return false;
+  const last = item.lastMessageAt;
+  if (last === undefined || last === null || last === "") return true;
+  const a = parseTimestampMs(inbound as string | number);
+  const b = parseTimestampMs(last);
+  if (Number.isNaN(a) || Number.isNaN(b)) return false;
+  return a >= b;
+}
+
 function matches(q: InboxPageQuery, item: InboxRow): boolean {
   if (q.kind !== undefined && q.kind !== item.kind) return false;
   if (q.unreadOnly && item.unreadCount === 0) return false;
+  if (q.pinnedOnly === true && item.isPinned !== true) return false;
+  if (q.waitingOnly === true && !isWaitingReply(item)) return false;
   if (q.channel !== undefined && !item.channels.some((b) => b.channel === q.channel)) return false;
   const text = q.search === undefined ? "" : rustTrim(q.search);
   if (text === "") return true;
@@ -141,10 +178,33 @@ function matches(q: InboxPageQuery, item: InboxRow): boolean {
   return typeof item.lastMessagePreview === "string" && item.lastMessagePreview.toLowerCase().includes(needle);
 }
 
-function sortKey(item: InboxRow, sort: InboxSort): KeyValue {
-  if (sort === "recent") return { Text: item.lastMessageAt ?? "" };
-  if (sort === "unread") return { Int: item.unreadCount };
-  return { Text: item.title.toLowerCase() };
+const PIN_TEXT_HI = "\u{10FFFF}";
+const PIN_TEXT_LO = "\u0000";
+const PIN_INT_BASE = 1e14;
+const PIN_MS_CAP = 1e15;
+
+/** Pinned time in ms (0 when absent or unreadable). */
+function pinnedMs(item: InboxRow): number {
+  const ms = parseTimestampMs(item.pinnedAt as string | number | null | undefined);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+/**
+ * The sort key of a row. A pinned row (RS #426) gets a key that sorts before every unpinned key in the direction of
+ * the query (`desc`), and among pinned rows newest pin first, so the cursor `{tag, key, id}` is unchanged and an
+ * unpinned row keeps exactly the key it had before pins existed.
+ */
+function sortKey(item: InboxRow, sort: InboxSort, desc: boolean): KeyValue {
+  const pinned = item.isPinned === true;
+  if (sort === "unread") {
+    if (!pinned) return { Int: item.unreadCount };
+    return { Int: desc ? PIN_INT_BASE + pinnedMs(item) : -(PIN_INT_BASE + pinnedMs(item)) };
+  }
+  if (!pinned) return { Text: sort === "recent" ? (item.lastMessageAt ?? "") : item.title.toLowerCase() };
+  const ms = pinnedMs(item);
+  // Newest pin first in either direction: bigger `ms` sorts first when descending, smaller key when ascending.
+  const tail = String(desc ? ms : PIN_MS_CAP - ms).padStart(16, "0");
+  return { Text: `${desc ? PIN_TEXT_HI : PIN_TEXT_LO}${tail}` };
 }
 
 function rank(k: KeyValue): number {
@@ -208,7 +268,9 @@ function encodeCursor(tag: string, key: KeyValue, id: string): string {
 /** True for the query of the first screen: no filter, no search, newest first. Only this query has a one-call page (`inboxTop`). */
 export function isDefaultInboxQuery(q: InboxPageQuery): boolean {
   const text = q.search === undefined ? "" : rustTrim(q.search);
-  return text === "" && q.kind === undefined && q.channel === undefined && !q.unreadOnly && q.sort === "recent" && !q.reverse;
+  return (
+    text === "" && q.kind === undefined && q.channel === undefined && !q.unreadOnly && q.pinnedOnly !== true && q.waitingOnly !== true && q.sort === "recent" && !q.reverse
+  );
 }
 
 /**
@@ -224,7 +286,7 @@ export function firstInboxPage<T extends InboxRow>(rows: readonly T[], total: nu
   return {
     items,
     total: all,
-    nextCursor: all > items.length && last !== undefined ? encodeCursor(tagOf(query), sortKey(last, query.sort), last.key) : null,
+    nextCursor: all > items.length && last !== undefined ? encodeCursor(tagOf(query), sortKey(last, query.sort, descending(query)), last.key) : null,
   };
 }
 
@@ -234,7 +296,7 @@ export function pageInbox<T extends InboxRow>(items: readonly T[], query: InboxP
   const tag = tagOf(query);
   const desc = descending(query);
   const after = cursor === undefined || cursor === null ? null : decodeCursor(cursor, tag);
-  const rows = items.filter((item) => matches(query, item)).map((item) => [sortKey(item, query.sort), item] as const);
+  const rows = items.filter((item) => matches(query, item)).map((item) => [sortKey(item, query.sort, desc), item] as const);
   const total = rows.length;
   rows.sort((a, b) => compare([a[0], a[1].key], [b[0], b[1].key], desc));
   const rest = after === null ? rows : rows.filter(([k, item]) => compare([k, item.key], [after.key, after.id], desc) > 0);

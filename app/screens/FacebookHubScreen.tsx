@@ -1472,7 +1472,7 @@ export function FacebookHubScreen() {
         open={ruleModalOpen()}
         title={editingRuleId() !== null ? "Chỉnh sửa Quy tắc Tự động hóa" : "Tạo Quy tắc Tự động hóa Bình luận"}
         onClose={() => ruleModalOpen.set(false)}
-        class="m-auto max-h-full w-[580px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+        class="m-auto h-[640px] max-h-full w-[580px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
         <View class="min-h-0 flex-1 gap-3">
           <Scroll class="min-h-0 flex-1">

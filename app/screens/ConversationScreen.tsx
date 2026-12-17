@@ -1,10 +1,12 @@
-import { cleanup, Clipboard, computed, List, signal, Text, View, type ListRef } from "nsh";
+import { cleanup, Clipboard, computed, List, Scroll, signal, Text, View, type ListRef } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
-import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip } from "../ui";
+import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
 import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
-import { CHANNELS, inboxQuery, isFiltered, TABS, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
+import { inboxQuery, isFiltered, TABS, visibleChannels, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
+import { rememberConversationMute } from "../stores/shellSettings";
+import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClient";
 import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
@@ -75,6 +77,7 @@ import {
 import { ChannelBadgeRow, ChannelViewFilter } from "../components/conversation/ChannelBadge";
 import { MessageBubble } from "../components/conversation/MessageBubble";
 import { ConversationAvatar } from "../components/conversation/ConversationAvatar";
+import { ConversationInfoDrawer } from "../components/conversation/ConversationInfoDrawer";
 import { ComposerBox } from "../components/conversation/ComposerBox";
 import { EmojiStickerPopover } from "../components/conversation/EmojiStickerPopover";
 import { ImageGalleryModal } from "../components/conversation/ImageGalleryModal";
@@ -221,6 +224,14 @@ export function ConversationScreen() {
   const zaloLoadingMore = signal(false);
   const localExhausted = signal(false);
   const deleteConvOpen = signal(false);
+  // RS #426: "who reacted" popover (one for the whole timeline), right info drawer, multi-select and the "Đã ghim" strip.
+  const activeReactionActorsKey = signal<string | null>(null);
+  const infoDrawerOpen = signal(false);
+  const selectMode = signal(false);
+  const selectedKeys = signal<Set<string>>(new Set());
+  const batchDeleteItems = signal<InboxItem[]>([]);
+  const batchBusy = signal(false);
+  const pinStripOpen = signal(true);
 
   let chatListRef: ListRef | null = null;
   let before: unknown | null = null;
@@ -247,6 +258,7 @@ export function ConversationScreen() {
 
   const closeAllPopovers = () => {
     activeReactionMessageId.set(null);
+    activeReactionActorsKey.set(null);
     emojiPickerOpen.set(false);
     closeQuickPicker();
   };
@@ -368,12 +380,31 @@ export function ConversationScreen() {
     }
   };
 
+  /** Keys whose `markRead` is still on its way to the core: a reload in between must not bring their badge back (RS #426). */
+  const markReadInflight = new Set<string>();
+  /** The conversation the user marked unread by hand: it keeps its badge until another one is opened or a new message is read at its end. */
+  let manualUnreadKey: string | null = null;
+
+  /** The open conversation, at its end (or being marked read): whatever unread count a reload brings for it is stale. */
+  const holdsRead = (key: string): boolean => {
+    const cur = current();
+    if (!cur || cur.key !== key || key === manualUnreadKey) return false;
+    return isAtBottom() || markReadInflight.has(key);
+  };
+  const withoutUnread = (r: InboxItem): InboxItem => {
+    const badgesUnread = (r.channels ?? []).some((b) => b.unreadCount > 0);
+    if (r.unreadCount === 0 && !badgesUnread) return r;
+    return { ...r, unreadCount: 0, channels: r.channels?.map((b) => (b.unreadCount === 0 ? b : { ...b, unreadCount: 0 })) };
+  };
+  const guardUnread = (rows: InboxItem[]): InboxItem[] => rows.map((r) => (holdsRead(r.key) ? withoutUnread(r) : r));
+
   const inbox = pager<InboxItem>(
     async (cursor) => {
       await startCore();
       const page = (await Conversations.inboxPage(inboxQuery(tab(), channel(), search()), cursor, 50)) as Page<InboxItem>;
-      if (cursor === null && Array.isArray(page.items)) {
-        reconcileAfterInboxPage(page.items);
+      if (Array.isArray(page.items)) {
+        page.items = guardUnread(page.items);
+        if (cursor === null) reconcileAfterInboxPage(page.items);
       }
       return page;
     },
@@ -518,9 +549,41 @@ export function ConversationScreen() {
   const markRead = (c: InboxItem, force = false) => {
     // `force`: a message arrived while this conversation was open, so the copy in `current()` still says 0 unread.
     if (c.unreadCount <= 0 && !force) return;
-    inbox.patch((rows) => rows.map((r) => (r.key === c.key ? { ...r, unreadCount: 0 } : r)));
-    current.set({ ...c, unreadCount: 0 });
-    void Conversations.markRead(c.key).catch(() => { void inbox.reload(); });
+    if (manualUnreadKey === c.key) manualUnreadKey = null;
+    markReadInflight.add(c.key);
+    inbox.patch((rows) => rows.map((r) => (r.key === c.key ? withoutUnread(r) : r)));
+    current.set(withoutUnread(c));
+    const done = () => { markReadInflight.delete(c.key); };
+    let call: Promise<unknown>;
+    try {
+      call = Promise.resolve(Conversations.markRead(c.key));
+    } catch (e) {
+      call = Promise.reject(e);
+    }
+    void call.then(done, () => { done(); void inbox.reload(); });
+  };
+
+  /** "Đánh dấu chưa đọc": the badge stays until the user opens another conversation or a new message is read at the end. */
+  const markUnreadManually = (c: InboxItem) => {
+    manualUnreadKey = c.key;
+    const bump = (r: InboxItem): InboxItem => (r.unreadCount > 0 ? r : { ...r, unreadCount: 1 });
+    inbox.patch((rows) => rows.map((r) => (r.key === c.key ? bump(r) : r)));
+    const cur = current();
+    if (cur && cur.key === c.key) current.set(bump(cur));
+    let call: Promise<unknown>;
+    try {
+      call = Promise.resolve(Conversations.markUnread(c.key));
+    } catch (e) {
+      call = Promise.reject(e);
+    }
+    void call.catch((e) => { if (manualUnreadKey === c.key) manualUnreadKey = null; report(e, { retry: () => markUnreadManually(c) }); void inbox.reload(); });
+  };
+
+  /** A new message of the open conversation while the user is at its end: read at once, follow it down, never leave a badge. */
+  const followNewInbound = () => {
+    const cur = current();
+    if (cur) markRead(cur, true);
+    scrollToBottom(true);
   };
 
   /** The list reached its end again: the "N tin mới" badge is spent and the conversation is read. */
@@ -555,7 +618,7 @@ export function ConversationScreen() {
       localExhausted.set(before === null);
       messages.set(mergeMessages([], page.items));
       timelineReady.set(true);
-      markRead(c);
+      if (c.key !== manualUnreadKey) markRead(c);
     } catch (e) {
       if (mine === opened) {
         timelineFailed.set(true);
@@ -569,8 +632,11 @@ export function ConversationScreen() {
     try {
       const page = await fetchTimelinePage(c, null);
       if (mine !== opened) return;
-      if (!isAtBottom()) unreadBelowCount.set(unreadBelowCount() + countNewInboundMessages(messages(), page.items));
+      const fresh = countNewInboundMessages(messages(), page.items);
+      const follow = isAtBottom();
+      if (!follow) unreadBelowCount.set(unreadBelowCount() + fresh);
       messages.set(mergeMessages(messages(), page.items));
+      if (follow && fresh > 0) followNewInbound();
     } catch {
       // Background refresh failure is non-fatal.
     }
@@ -759,6 +825,8 @@ export function ConversationScreen() {
     const nextChannels = syncActiveChannelsForItem(c);
     closeAllPopovers();
     if (prevKey !== c.key) {
+      // Opening another conversation ends a hand-made "chưa đọc" of the previous one.
+      manualUnreadKey = null;
       dismiss();
       clearStagedAttachments();
       clearMediaCache();
@@ -795,6 +863,171 @@ export function ConversationScreen() {
     void loadTimeline(c, nextChannels);
     void loadPins(c);
     if (prevKey !== c.key) void autoSyncZaloGroup(c);
+  };
+
+
+  // ---- RS #426: pin, mute, mark unread, multi-select (v2 parity) ----
+
+  /** The fresher copy of a conversation: the inbox row or the open one (a row object handed around may be stale). */
+  const latestOf = (c: InboxItem): InboxItem => {
+    const cur = current();
+    if (cur && cur.key === c.key) return cur;
+    return inbox.items().find((r) => r.key === c.key) ?? c;
+  };
+  /** Applies `f` to the rows with these keys in the list and to the open conversation. */
+  const patchRows = (keys: ReadonlySet<string>, f: (r: InboxItem) => InboxItem) => {
+    inbox.patch((rows) => rows.map((r) => (keys.has(r.key) ? f(r) : r)));
+    const cur = current();
+    if (cur && keys.has(cur.key)) current.set(f(cur));
+  };
+
+  const togglePinConversation = async (row: InboxItem) => {
+    const c = latestOf(row);
+    const next = c.isPinned !== true;
+    const keys = new Set([c.key]);
+    patchRows(keys, (r) => ({ ...r, isPinned: next, pinnedAt: next ? new Date().toISOString() : null }));
+    try {
+      await setPinned(c, next);
+      notify(next ? "Đã ghim hội thoại." : "Đã bỏ ghim hội thoại.", "success");
+      void inbox.reload();
+    } catch (e) {
+      patchRows(keys, (r) => ({ ...r, isPinned: c.isPinned === true, pinnedAt: c.pinnedAt ?? null }));
+      report(e, { retry: () => { void togglePinConversation(c); } });
+    }
+  };
+
+  const toggleMuteConversation = async (row: InboxItem) => {
+    const c = latestOf(row);
+    const next = c.isMuted !== true;
+    const keys = new Set([c.key]);
+    patchRows(keys, (r) => ({ ...r, isMuted: next, mutedUntil: null }));
+    try {
+      const res = await setMuted(c, next);
+      patchRows(keys, (r) => ({ ...r, isMuted: res.isMuted, mutedUntil: res.mutedUntil }));
+      for (const id of itemConversationIds(c)) rememberConversationMute(id, res.isMuted, res.mutedUntil);
+      notify(next ? "Đã tắt thông báo hội thoại." : "Đã bật lại thông báo hội thoại.", "success");
+    } catch (e) {
+      patchRows(keys, (r) => ({ ...r, isMuted: c.isMuted === true, mutedUntil: c.mutedUntil ?? null }));
+      report(e, { retry: () => { void toggleMuteConversation(c); } });
+    }
+  };
+
+  /** "Đánh dấu chưa đọc" on a read conversation, "Đánh dấu đã đọc" on an unread one. */
+  const toggleUnreadConversation = (row: InboxItem) => {
+    const c = latestOf(row);
+    if (c.unreadCount > 0) markRead(c, true);
+    else markUnreadManually(c);
+  };
+
+  const toggleSelected = (key: string) => {
+    const next = new Set(selectedKeys());
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    selectedKeys.set(next);
+  };
+  const selectedItems = computed(() => inbox.items().filter((r) => selectedKeys().has(r.key)));
+  const selectedCount = computed(() => selectedItems().length);
+  const allSelected = computed(() => inbox.items().length > 0 && selectedCount() === inbox.items().length);
+  const toggleSelectAll = () => {
+    selectedKeys.set(allSelected() ? new Set() : new Set(inbox.items().map((r) => r.key)));
+  };
+  const exitSelectMode = () => {
+    selectMode.set(false);
+    selectedKeys.set(new Set());
+  };
+  const toggleSelectMode = () => {
+    if (selectMode()) exitSelectMode();
+    else {
+      closeAllPopovers();
+      selectMode.set(true);
+    }
+  };
+  const onInboxRowPress = (row: InboxItem) => {
+    if (selectMode()) toggleSelected(row.key);
+    else choose(row);
+  };
+
+  const batchReadSelected = async () => {
+    const items = selectedItems();
+    if (items.length === 0 || batchBusy()) return;
+    batchBusy.set(true);
+    patchRows(new Set(items.map((r) => r.key)), withoutUnread);
+    try {
+      const res = await batchRead(items);
+      notify(`Đã đánh dấu đã đọc ${res.count} hội thoại.`, "success");
+      exitSelectMode();
+    } catch (e) {
+      report(e, { retry: () => { void batchReadSelected(); } });
+      void inbox.reload();
+    } finally {
+      batchBusy.set(false);
+    }
+  };
+
+  /** Every selected one is pinned: unpin them; otherwise pin them all. */
+  const batchPinSelected = async () => {
+    const items = selectedItems();
+    if (items.length === 0 || batchBusy()) return;
+    const next = !items.every((r) => r.isPinned === true);
+    batchBusy.set(true);
+    const keys = new Set(items.map((r) => r.key));
+    patchRows(keys, (r) => ({ ...r, isPinned: next, pinnedAt: next ? new Date().toISOString() : null }));
+    try {
+      const res = await batchPin(items, next);
+      notify(next ? `Đã ghim ${res.count} hội thoại.` : `Đã bỏ ghim ${res.count} hội thoại.`, "success");
+      exitSelectMode();
+      void inbox.reload();
+    } catch (e) {
+      report(e, { retry: () => { void batchPinSelected(); } });
+      void inbox.reload();
+    } finally {
+      batchBusy.set(false);
+    }
+  };
+
+  const askBatchDelete = () => {
+    const items = selectedItems();
+    if (items.length === 0) return;
+    batchDeleteItems.set(items);
+    deleteConvOpen.set(true);
+  };
+
+  const pinnedRows = computed(() => inbox.items().filter((r) => r.isPinned === true));
+  /** The strip shows the pinned ones above the list (except on the "Đã ghim" tab, where the list is all of them). */
+  const stripShown = computed(() => tab() !== "pinned" && pinnedRows().length > 0);
+  const listRows = computed(() => (stripShown() ? inbox.items().filter((r) => r.isPinned !== true) : inbox.items()));
+  /** The channel chips: Telegram only shows when a real Telegram channel/conversation exists. */
+  const channelChips = computed(() => {
+    const present: string[] = [channel()];
+    for (const r of inbox.items()) {
+      for (const b of r.channels ?? []) present.push(b.channel);
+      for (const t of r.replyTargets) present.push(t.channel);
+    }
+    return visibleChannels(present);
+  });
+
+  /** A failed outbound message: send its text again (a message with a file asks the user to attach it again). */
+  const retryFailedMessage = async (m: Message) => {
+    const c = current();
+    const t = activeTarget();
+    const text = (m.textContent ?? "").trim();
+    if (!c || !t) return;
+    if ((m.attachments?.length ?? 0) > 0 || text === "") {
+      if (text !== "") draft.set(text);
+      notify("Tin có tệp đính kèm: đính kèm lại tệp rồi gửi.", "warning");
+      return;
+    }
+    try {
+      await ConversationActions.sendMessage({
+        conversationId: m.conversationId ?? t.conversationId,
+        channelAccountId: m.channelAccountId ?? t.channelAccountId,
+        text,
+      });
+      scrollToBottom(true);
+      await refreshTimeline(c);
+    } catch (e) {
+      report(e, { say: SEND_SAYS, retry: () => { void retryFailedMessage(m); } });
+    }
   };
 
   // ---- Inline Media & Lightbox handlers ----
@@ -1062,8 +1295,8 @@ export function ConversationScreen() {
 
   // ---- Filters & Lead linking ----
 
-  const setTab = (next: InboxTab) => { tab.set(next); inboxFailed.set(false); void inbox.reload(); };
-  const setChannel = (next: InboxChannel) => { channel.set(next); inboxFailed.set(false); void inbox.reload(); };
+  const setTab = (next: InboxTab) => { tab.set(next); selectedKeys.set(new Set()); inboxFailed.set(false); void inbox.reload(); };
+  const setChannel = (next: InboxChannel) => { channel.set(next); selectedKeys.set(new Set()); inboxFailed.set(false); void inbox.reload(); };
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   const setSearch = (next: string) => {
@@ -1428,8 +1661,14 @@ export function ConversationScreen() {
           return;
         }
       }
-      if (!isAtBottom()) unreadBelowCount.set(unreadBelowCount() + countNewInboundMessages(messages(), [delta]));
+      const known = messages().some((m) => m.id === delta.id);
+      const fresh = countNewInboundMessages(messages(), [delta]);
+      const follow = isAtBottom();
+      if (!follow) unreadBelowCount.set(unreadBelowCount() + fresh);
+      // A status upgrade (sent -> delivered -> read) replaces the row in place, a new row (mine from another device too) is appended.
       messages.set(mergeMessages(messages(), [delta]));
+      if (follow && fresh > 0) followNewInbound();
+      else if (follow && !known) scrollToBottom(true);
     } else {
       void refreshTimeline(c);
     }
@@ -1458,6 +1697,60 @@ export function ConversationScreen() {
     () => zaloWorkerNoticeText() !== null && (current()?.channels ?? []).some((b) => normalizeChannelKey(b.channel) === "zalo"),
   );
 
+  /**
+   * One inbox row, shared by the list and the "Đã ghim" strip. Selection reads ONE signal (`selectedKeys`), the hover actions
+   * are plain buttons (no per-row signal, no per-row Tooltip), so a virtualized row stays cheap (RS #426).
+   */
+  const renderInboxRow = (c: () => InboxItem, zone: "list" | "pinned") => {
+    const picked = () => selectMode() && selectedKeys().has(c().key);
+    const muted = () => c().isMuted === true;
+    return (
+      <View class="group/row relative">
+        <Base
+          testID={zone === "pinned" ? `inbox-pinned-${c().key}` : `inbox-${c().key}`}
+          selected={selectMode() ? picked() : current()?.key === c().key}
+          accessibilityLabel={c().title}
+          onPress={() => onInboxRowPress(c())}
+          class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}
+        >
+          <If when={selectMode()}>
+            <View testID={`inbox-select-${zone === "pinned" ? "pinned-" : ""}${c().key}`} accessibilityLabel={picked() ? "Đã chọn" : "Chưa chọn"}>
+              <Icon name={picked() ? "square-check" : "square"} size={18} class={picked() ? "tint-ink" : "tint-ink-secondary"} />
+            </View>
+          </If>
+          <ConversationAvatar item={c} size={40} testID={zone === "pinned" ? `inbox-pinned-avatar-${c().key}` : `inbox-avatar-${c().key}`} />
+          <View class="min-w-0 flex-1 gap-1">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
+              <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-secondary" /></If>
+              <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-secondary" /></If>
+              <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
+            </View>
+            <ChannelBadgeRow
+              channels={c().channels}
+              replyTargets={c().replyTargets}
+              size="xs"
+              testIDPrefix={`inbox-channel-badge-${c().key}`}
+            />
+            <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
+          </View>
+        </Base>
+        <If when={!selectMode()}>
+          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+            {rowAction(`inbox-pin-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().isPinned === true ? "pin-off" : "pin"), () => (c().isPinned === true ? "Bỏ ghim" : "Ghim hội thoại"), () => { void togglePinConversation(c()); })}
+            {rowAction(`inbox-mute-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (muted() ? "bell" : "bell-off"), () => (muted() ? "Bật lại thông báo" : "Tắt thông báo"), () => { void toggleMuteConversation(c()); })}
+            {rowAction(`inbox-unread-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().unreadCount > 0 ? "check-check" : "mail-open"), () => (c().unreadCount > 0 ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"), () => toggleUnreadConversation(c()))}
+          </View>
+        </If>
+      </View>
+    );
+  };
+  const rowAction = (testID: string, icon: () => IconName, label: () => string, onPress: () => void) => (
+    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS}`}>
+      <Icon name={icon()} size={13} class="tint-ink-secondary" />
+    </Base>
+  );
+
   return (
     <View class="min-h-0 flex-1 flex-row bg-app">
       {/* Left sidebar: Inbox */}
@@ -1468,7 +1761,18 @@ export function ConversationScreen() {
               <Text class="truncate text-[20px] font-semibold text-ink">Hộp thư</Text>
               <Text testID="inbox-caption" class="truncate text-xs text-ink-secondary">{inbox.ready() ? `${inbox.total()} hội thoại` : "Đang mở hộp thư…"}</Text>
             </View>
-            <Button testID="new-chat" size="sm" label="Tin mới" icon="plus" onPress={() => newChat.set(true)} />
+            <View class="shrink-0 flex-row items-center gap-1">
+              <IconButton
+                testID="inbox-select-mode-btn"
+                icon="list-checks"
+                label={selectMode() ? "Thoát chế độ chọn nhiều" : "Chọn nhiều hội thoại"}
+                tooltip={selectMode() ? "Thoát chế độ chọn nhiều" : "Chọn nhiều hội thoại"}
+                class={selectMode() ? "bg-ink/10" : ""}
+                iconClass={selectMode() ? "tint-ink" : "tint-ink-secondary"}
+                onPress={toggleSelectMode}
+              />
+              <Button testID="new-chat" size="sm" label="Tin mới" icon="plus" onPress={() => newChat.set(true)} />
+            </View>
           </View>
           <Input testID="inbox-search" variant="search" value={search()} onValue={setSearch} placeholder="Tìm theo tên hoặc tin nhắn" />
           <View class="flex-row flex-wrap gap-1.5">
@@ -1477,10 +1781,35 @@ export function ConversationScreen() {
             </Each>
           </View>
           <View class="flex-row flex-wrap gap-1.5">
-            <Each of={CHANNELS} key={(c) => c.id}>
+            <Each of={channelChips()} key={(c) => c.id}>
               {(c) => <Chip testID={`inbox-channel-${c().id}`} label={c().label} selected={channel() === c().id} onPress={() => setChannel(c().id)} />}
             </Each>
           </View>
+          <If when={selectMode()}>
+            <View testID="inbox-batch-bar" class="gap-2 rounded-[8px] bg-ink/4 px-3 py-2">
+              <View class="flex-row items-center justify-between gap-2">
+                <Base testID="inbox-select-all" accessibilityLabel={allSelected() ? "Bỏ chọn tất cả" : "Chọn tất cả"} onPress={toggleSelectAll} class={`flex-row items-center gap-2 px-1 py-1 ${ROW}`}>
+                  <Icon name={allSelected() ? "square-check" : "square"} size={16} class="tint-ink" />
+                  <Text class="text-[13px] text-ink">{allSelected() ? "Bỏ chọn tất cả" : "Chọn tất cả"}</Text>
+                </Base>
+                <Text testID="inbox-selected-count" class="text-[13px] font-medium tabular-nums text-ink">{`Đã chọn ${selectedCount()}`}</Text>
+              </View>
+              <View class="flex-row flex-wrap items-center gap-1.5">
+                <Button testID="inbox-batch-read" size="sm" variant="secondary" icon="check-check" label="Đã đọc" disabled={selectedCount() === 0 || batchBusy()} onPress={() => { void batchReadSelected(); }} />
+                <Button
+                  testID="inbox-batch-pin"
+                  size="sm"
+                  variant="secondary"
+                  icon={selectedCount() > 0 && selectedItems().every((r) => r.isPinned === true) ? "pin-off" : "pin"}
+                  label={selectedCount() > 0 && selectedItems().every((r) => r.isPinned === true) ? "Bỏ ghim" : "Ghim"}
+                  disabled={selectedCount() === 0 || batchBusy()}
+                  onPress={() => { void batchPinSelected(); }}
+                />
+                <Button testID="inbox-batch-delete" size="sm" variant="destructive" icon="trash-2" label="Xoá" disabled={selectedCount() === 0 || batchBusy()} onPress={askBatchDelete} />
+                <Button testID="inbox-batch-cancel" size="sm" variant="ghost" label="Xong" onPress={exitSelectMode} />
+              </View>
+            </View>
+          </If>
         </View>
         <If when={!inbox.ready() && !inboxFailed()}><LoadingState rows={6} /></If>
         <If when={!inbox.ready() && inboxFailed()}>
@@ -1490,27 +1819,26 @@ export function ConversationScreen() {
         <If when={inbox.ready() && inbox.total() === 0 && isFiltered(tab(), channel(), search())}>
           <EmptyState icon="search" title="Không có hội thoại khớp" hint="Đổi bộ lọc hoặc xoá từ khoá." />
         </If>
-        <List testID="inbox-list" each={inbox.items()} keyExtractor={(c) => c.key} estimatedItemSize={68}
-          onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
-          {(c) => (
-            <Base testID={`inbox-${c().key}`} selected={current()?.key === c().key} accessibilityLabel={c().title} onPress={() => choose(c())}
-              class={`flex-row items-center gap-3 px-3 py-2 ${ROW}`}>
-              <ConversationAvatar item={c} size={40} testID={`inbox-avatar-${c().key}`} />
-              <View class="min-w-0 flex-1 gap-1">
-                <View class="flex-row items-center justify-between gap-2">
-                  <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
-                  <If when={c().unreadCount > 0}><Badge label={String(c().unreadCount)} tone="success" /></If>
-                </View>
-                <ChannelBadgeRow
-                  channels={c().channels}
-                  replyTargets={c().replyTargets}
-                  size="xs"
-                  testIDPrefix={`inbox-channel-badge-${c().key}`}
-                />
-                <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
-              </View>
+        <If when={stripShown()}>
+          <View testID="inbox-pinned-strip" class="border-b-[0.5px] border-edge px-2 pb-1">
+            <Base testID="inbox-pinned-header" accessibilityLabel={pinStripOpen() ? "Thu gọn mục đã ghim" : "Mở mục đã ghim"} onPress={() => pinStripOpen.set(!pinStripOpen())} class={`flex-row items-center gap-2 px-3 py-1.5 ${ROW}`}>
+              <Icon name="pin" size={14} class="tint-ink-secondary" />
+              <Text class="min-w-0 flex-1 text-xs font-semibold uppercase text-ink-secondary">Đã ghim</Text>
+              <Text testID="inbox-pinned-count" class="text-xs tabular-nums text-ink-secondary">{String(pinnedRows().length)}</Text>
+              <Icon name={pinStripOpen() ? "chevron-up" : "chevron-down"} size={14} class="tint-ink-secondary" />
             </Base>
-          )}
+            <If when={pinStripOpen()}>
+              <Scroll class="max-h-[190px]">
+                <Each of={pinnedRows()} key={(r) => r.key}>
+                  {(r) => renderInboxRow(r, "pinned")}
+                </Each>
+              </Scroll>
+            </If>
+          </View>
+        </If>
+        <List testID="inbox-list" each={listRows()} keyExtractor={(c) => c.key} estimatedItemSize={68}
+          onLoadMore={() => { void inbox.more(); }} class="min-h-0 flex-1 px-2 pb-2">
+          {(c) => renderInboxRow(c, "list")}
         </List>
       </View>
 
@@ -1574,6 +1902,24 @@ export function ConversationScreen() {
                       }
                     }}
                   />
+                  <IconButton
+                    testID="conv-pin-btn"
+                    icon={c().isPinned === true ? "pin-off" : "pin"}
+                    label={c().isPinned === true ? "Bỏ ghim hội thoại" : "Ghim hội thoại"}
+                    tooltip={c().isPinned === true ? "Bỏ ghim hội thoại" : "Ghim hội thoại"}
+                    class={c().isPinned === true ? "bg-ink/10" : ""}
+                    iconClass={c().isPinned === true ? "tint-ink" : "tint-ink-secondary"}
+                    onPress={() => { void togglePinConversation(c()); }}
+                  />
+                  <IconButton
+                    testID="conv-mute-btn"
+                    icon={c().isMuted === true ? "bell-off" : "bell"}
+                    label={c().isMuted === true ? "Bật lại thông báo" : "Tắt thông báo"}
+                    tooltip={c().isMuted === true ? "Bật lại thông báo" : "Tắt thông báo"}
+                    class={c().isMuted === true ? "bg-ink/10" : ""}
+                    iconClass={c().isMuted === true ? "tint-ink" : "tint-ink-secondary"}
+                    onPress={() => { void toggleMuteConversation(c()); }}
+                  />
                   <LeadLinkActions
                     item={c}
                     onChanged={(change) => { void handleLeadLinkChanged(change); }}
@@ -1603,7 +1949,16 @@ export function ConversationScreen() {
                     label="Xoá hội thoại"
                     tooltip="Xoá hội thoại"
                     iconClass="tint-danger"
-                    onPress={() => deleteConvOpen.set(true)}
+                    onPress={() => { batchDeleteItems.set([]); deleteConvOpen.set(true); }}
+                  />
+                  <IconButton
+                    testID="conv-info-drawer-toggle"
+                    icon="panel-right"
+                    label={infoDrawerOpen() ? "Đóng thông tin hội thoại" : "Thông tin hội thoại"}
+                    tooltip={infoDrawerOpen() ? "Đóng thông tin hội thoại" : "Thông tin hội thoại"}
+                    class={infoDrawerOpen() ? "bg-ink/10" : ""}
+                    iconClass={infoDrawerOpen() ? "tint-ink" : "tint-ink-secondary"}
+                    onPress={() => infoDrawerOpen.set(!infoDrawerOpen())}
                   />
                 </View>
               </View>
@@ -1750,6 +2105,12 @@ export function ConversationScreen() {
                           reactionPickerOpen={() => activeReactionMessageId() === displayRow().message.id}
                           onReactionPickerOpenChange={setReactionPickerOpen}
                           onToggleReaction={(m, code, active) => { void toggleReaction(m, code, active); }}
+                          reactionActorsKey={activeReactionActorsKey}
+                          onReactionActorsKeyChange={(k) => {
+                            if (k !== null) activeReactionMessageId.set(null);
+                            activeReactionActorsKey.set(k);
+                          }}
+                          onRetryMessage={(m) => { void retryFailedMessage(m); }}
                           onTogglePin={(m) => {
                             closeAllPopovers();
                             void togglePin(m);
@@ -1910,6 +2271,39 @@ export function ConversationScreen() {
         </If>
       </View>
 
+      {/* Right drawer: profile, members, shared media, pinned messages (closed by default) */}
+      <If when={infoDrawerOpen()}>
+        <If when={current()}>
+          {(c) => (
+            <ConversationInfoDrawer
+              item={c}
+              messages={messages}
+              pins={pins}
+              isGroup={isActiveGroup}
+              isZaloGroup={isZaloGroup}
+              conversationId={() => activeTarget()?.conversationId ?? c().conversationId ?? null}
+              conversationIds={() => itemConversationIds(c())}
+              channel={() => activeTarget()?.channel ?? ""}
+              onClose={() => infoDrawerOpen.set(false)}
+              onTogglePin={() => { void togglePinConversation(c()); }}
+              onToggleMute={() => { void toggleMuteConversation(c()); }}
+              onToggleUnread={() => toggleUnreadConversation(c())}
+              onSearch={() => threadSearchOpen.set(true)}
+              onLeadChanged={(change) => { void handleLeadLinkChanged(change); }}
+              onOpenMember={openMemberProfile}
+              onJumpToMessage={(id) => { void jumpToMessage(id); }}
+              onUnpinMessage={(id) => { void unpinById(id); }}
+              resolveMedia={(id) => galleryMedia()[id]?.dataUrl ?? null}
+              onEnsureMedia={ensureGalleryMediaById}
+              onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
+              onOpenFile={(it) => {
+                void openAttachmentFileById(it.attachmentId ?? (typeof it.id === "number" ? it.id : null), it.localPath);
+              }}
+            />
+          )}
+        </If>
+      </If>
+
       {/* Modals */}
       <NewChatDialog open={newChat()} onClose={() => newChat.set(false)} onStarted={(id) => { void openStarted(id); }} />
       <QuickTemplateManagerModal
@@ -1973,9 +2367,19 @@ export function ConversationScreen() {
       <DeleteConversationModal
         open={deleteConvOpen}
         item={current}
-        onClose={() => deleteConvOpen.set(false)}
+        items={batchDeleteItems}
+        onClose={() => {
+          deleteConvOpen.set(false);
+          batchDeleteItems.set([]);
+          if (selectMode() && selectedKeys().size === 0) exitSelectMode();
+        }}
         onDeleted={(deletedKey) => {
           activeChannelsPerKey.delete(deletedKey);
+          if (selectedKeys().has(deletedKey)) {
+            const rest = new Set(selectedKeys());
+            rest.delete(deletedKey);
+            selectedKeys.set(rest);
+          }
           if (current()?.key === deletedKey) {
             closeAllPopovers();
             clearMediaCache();

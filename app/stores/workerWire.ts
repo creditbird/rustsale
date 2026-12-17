@@ -25,6 +25,7 @@ import type { ZaloWorkerCall } from "./zaloOps";
 import { MEDIA_BRIDGE_KEYS, mediaHandlers } from "./mediaBridge";
 import { type CrmHandler as RulHandler, type CrmWorker, crmHandlers } from "./crmWorker";
 import { CAMPAIGN_KEYS, campaignHandlers } from "./campaignsWorker";
+import { CONV_LIST_KEYS, convListHandlers } from "./convListWorker";
 import { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS, CONV_TIMELINE_KEYS, CONV_WRITE_KEYS, convHandlers } from "./convWorker";
 import { FACEBOOK_KEYS, facebookHandlers } from "./facebookWorker";
 import { QUICK_KEYS, quickHandlers } from "./quickWorker";
@@ -99,6 +100,9 @@ export { CONV_ACCOUNT_KEYS, CONV_INBOX_KEYS, CONV_LINK_KEYS, CONV_PIN_KEYS };
 
 /** Answered by batch B of W2-rul (#172): the three timelines and the read mark / delete writers, each with its own probe. */
 export { CONV_TIMELINE_KEYS, CONV_WRITE_KEYS };
+
+/** RS #426 (Track 3): pin/mute, mark unread, batch writers and shared media; its own probe, so a binary without them keeps the rest routed. */
+export { CONV_LIST_KEYS };
 
 /** Answered by the quick-template ops of W3-rul (#174); its own group (`quickWorker.ts`), probed by the list read. */
 export { QUICK_KEYS };
@@ -265,6 +269,8 @@ async function connect(deps: WireDeps): Promise<Wired> {
     // Batch B (#172): conversation 0 has no messages, so the timeline read is an empty page; `markRead` with nothing given changes nothing.
     [CONV_TIMELINE_KEYS, "Timelines", "conversations.timeline", { conversationId: 0, limit: 1 }, null],
     [CONV_WRITE_KEYS, "Read marks and deletes", "conversations.markRead", {}, null],
+    // RS #426: an empty `sharedMedia` read (no conversation given) changes nothing; `-104` leaves pin/mute/batch/shared media off.
+    [CONV_LIST_KEYS, "Conversation list ops", "conversationActions.sharedMedia", { conversationIds: [], kind: "media", limit: 1 }, null],
   ];
   // W4-tsx-a (#177): the `templates.*` group, probed by a read of one row (it changes nothing).
   convProbes.push([TEMPLATE_KEYS, "Templates", "templates.folders", { limit: 1 }, null]);
@@ -328,6 +334,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
     {
       ...crmHandlers(worker),
       ...convHandlers(worker),
+      ...convListHandlers(worker),
       ...quickHandlers(worker),
       ...templateHandlers(worker),
       ...campaignHandlers(worker),

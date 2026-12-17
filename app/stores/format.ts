@@ -72,14 +72,47 @@ export interface TimelineMessage {
   attachments?: ConversationAttachment[];
   reactions?: ConversationReactionGroup[];
   actions?: ConversationMessageActions;
+  /** The channel's own id of the message (Track 2, #426); a reaction needs it, so a row without it cannot be reacted to. */
+  providerMessageId?: string | null;
+  /** The provider's raw type (`chat.recommended`, `webchat`...), set by the core next to `contentType`. */
+  rawMsgType?: string | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Epoch values below this are seconds (10^11 s is the year 5138; 10^11 ms is 1973), above it milliseconds. */
+const EPOCH_SECONDS_LIMIT = 100_000_000_000;
+
+/**
+ * A stored time as epoch milliseconds, or `NaN`. Old and new rows hold the time in different shapes, and a plain
+ * `Date.parse` drops the ones it does not know (so the bubble lost its clock and the date separator): ISO-8601
+ * (`2026-12-17T10:00:00.000Z`), SQLite `datetime()` (`2026-12-17 10:00:00`, UTC), epoch milliseconds
+ * (`"1797506209987"`) and epoch seconds (`"1797506209"`), as a string or a number.
+ */
+export function parseTimestampMs(raw: string | number | null | undefined): number {
+  if (raw === null || raw === undefined) return Number.NaN;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return Number.NaN;
+    return raw < EPOCH_SECONDS_LIMIT ? raw * 1000 : raw;
+  }
+  const text = raw.trim();
+  if (text === "") return Number.NaN;
+  if (/^\d+(\.\d+)?$/.test(text)) return parseTimestampMs(Number(text));
+  // SQLite `YYYY-MM-DD HH:MM:SS[.fff]` has no zone and is UTC: make it ISO so every engine reads it the same way.
+  const sqlite = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$/.exec(text);
+  if (sqlite !== null) {
+    const time = sqlite[2].length === 5 ? `${sqlite[2]}:00` : sqlite[2];
+    return Date.parse(`${sqlite[1]}T${time}${sqlite[3] ?? "Z"}`);
+  }
+  return Date.parse(text);
+}
+
 /** "HH:MM" in the machine's own time zone (the core stores UTC). */
-export function hhmm(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export function hhmm(iso: string | number | null | undefined): string {
+  const ms = parseTimestampMs(iso);
+  if (Number.isNaN(ms)) return "";
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** `YYYY-MM-DD` of an instant in the machine's own time zone ("" for an unparseable time). */
@@ -90,8 +123,8 @@ export function localDateKey(ms: number): string {
 }
 
 /** "Hôm nay", "Hôm qua" or "dd/MM/yyyy" for a message time, relative to `nowMs`, in the machine's time zone. */
-export function dateSeparatorLabel(iso: string, nowMs: number): string {
-  const ms = Date.parse(iso);
+export function dateSeparatorLabel(iso: string | number | null | undefined, nowMs: number): string {
+  const ms = parseTimestampMs(iso);
   const key = localDateKey(ms);
   if (key === "") return "";
   if (key === localDateKey(nowMs)) return "Hôm nay";
@@ -136,7 +169,13 @@ export function bodyOf(
 
 /** Oldest first; the id breaks a tie so the order never flips between loads. */
 export function byTime(a: TimelineMessage, b: TimelineMessage): number {
-  if (a.occurredAt !== b.occurredAt) return a.occurredAt < b.occurredAt ? -1 : 1;
+  const x = parseTimestampMs(a.occurredAt);
+  const y = parseTimestampMs(b.occurredAt);
+  if (!Number.isNaN(x) && !Number.isNaN(y)) {
+    if (x !== y) return x < y ? -1 : 1;
+  } else if (a.occurredAt !== b.occurredAt) {
+    return a.occurredAt < b.occurredAt ? -1 : 1;
+  }
   return a.id - b.id;
 }
 
@@ -147,6 +186,28 @@ export function byTime(a: TimelineMessage, b: TimelineMessage): number {
 export function mergeMessages<T extends TimelineMessage>(current: T[], incoming: T[]): T[] {
   const seen = new Map<number, T>();
   for (const m of current) seen.set(m.id, m);
-  for (const m of incoming) seen.set(m.id, m);
+  for (const m of incoming) {
+    const prev = seen.get(m.id);
+    // RS #426: the delivery state of my message only moves forward (sent -> delivered -> read); a late, stale copy never downgrades it.
+    seen.set(m.id, prev && statusRegresses(prev, m) ? { ...m, status: prev.status } : m);
+  }
   return Array.from(seen.values()).sort(byTime);
+}
+
+/** Position of an outbound delivery state, or 0 for the ones that are not on the forward ladder (failed, removed...). */
+function deliveryRank(m: Pick<TimelineMessage, "direction" | "status">): number {
+  if ((m.direction ?? "").toLowerCase() !== "outbound") return 0;
+  switch ((m.status ?? "").trim().toLowerCase()) {
+    case "queued": case "pending": case "sending": return 1;
+    case "sent": case "received": return 2;
+    case "delivered": return 3;
+    case "read": case "seen": return 4;
+    default: return 0;
+  }
+}
+
+function statusRegresses(prev: TimelineMessage, next: TimelineMessage): boolean {
+  const a = deliveryRank(prev);
+  const b = deliveryRank(next);
+  return a > 0 && b > 0 && b < a;
 }

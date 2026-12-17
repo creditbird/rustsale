@@ -165,7 +165,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
   const wa = props.wa;
   return (
     <Modal open={wa.createOpen()} title="Tạo chiến dịch WhatsApp" onClose={wa.closeCreate}
-      class="m-auto max-h-full w-[960px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+      class="m-auto h-[680px] max-h-full w-[960px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
       <View class="min-h-0 flex-1 gap-3">
         <If when={wa.createError() !== null}>
           <View testID="wa-create-error" class="rounded-[8px] border border-danger/40 bg-danger/10 p-2">
@@ -340,7 +340,7 @@ function DetailsModal(props: { wa: WhatsAppState }) {
   const wa = props.wa;
   return (
     <Modal open={wa.detailsOpen()} title="Chi tiết chiến dịch" onClose={wa.closeDetails}
-      class="m-auto max-h-full w-[900px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+      class="m-auto h-[640px] max-h-full w-[900px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
       <View class="min-h-0 flex-1 gap-3">
         <If when={wa.selected()}>
           {(c) => (
