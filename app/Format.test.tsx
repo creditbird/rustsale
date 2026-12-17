@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { bodyOf, hhmm, mergeMessages, type TimelineMessage } from "./stores/format";
+import { bodyOf, hhmm, mergeMessages, parseTimestampMs, type TimelineMessage } from "./stores/format";
 import { failure, MESSAGE_FOR_CODE } from "./stores/core";
 import { runtimeVerdict } from "./stores/scraperRuntime";
 
@@ -55,4 +55,33 @@ test("scraper runtime check: only unavailable means the browser is not installed
     expect(runtimeVerdict(err(code))).toEqual({ label: "không kiểm tra được", toast: true });
   }
   expect(runtimeVerdict("boom").toast).toBe(true);
+});
+
+test("RS #426: parseTimestampMs reads ISO, SQLite datetime, epoch ms and epoch seconds, as text or number", () => {
+  const ms = Date.UTC(2026, 11, 17, 10, 0, 0);
+  expect(parseTimestampMs("2026-12-17T10:00:00.000Z")).toBe(ms);
+  expect(parseTimestampMs("2026-12-17 10:00:00")).toBe(ms); // SQLite datetime() is UTC
+  expect(parseTimestampMs("2026-12-17 10:00")).toBe(ms);
+  expect(parseTimestampMs(String(ms))).toBe(ms);
+  expect(parseTimestampMs(ms)).toBe(ms);
+  expect(parseTimestampMs(String(ms / 1000))).toBe(ms);
+  expect(parseTimestampMs(ms / 1000)).toBe(ms);
+  for (const bad of [null, undefined, "", "  ", "not a date", 0, -5, Number.NaN]) expect(Number.isNaN(parseTimestampMs(bad as never))).toBe(true);
+  // A SQLite-style stamp keeps its clock in the bubble instead of vanishing.
+  expect(hhmm("2026-12-17 10:00:00")).toBe(hhmm("2026-12-17T10:00:00Z"));
+});
+
+test("RS #426: a late 'sent' or 'delivered' copy never drags a message back from 'read'", () => {
+  const out = (status: string): TimelineMessage => ({ id: 50, direction: "outbound", contentType: "text", textContent: "x", occurredAt: "2026-12-17T10:00:00Z", status });
+  for (const [first, later, expected] of [
+    ["sent", "delivered", "delivered"],
+    ["delivered", "read", "read"],
+    ["read", "delivered", "read"],
+    ["read", "sent", "read"],
+    ["delivered", "sent", "delivered"],
+  ] as const) {
+    expect(mergeMessages([out(first)], [out(later)])[0].status).toBe(expected);
+  }
+  // A real failure still replaces a pending state.
+  expect(mergeMessages([out("sending")], [out("failed")])[0].status).toBe("failed");
 });

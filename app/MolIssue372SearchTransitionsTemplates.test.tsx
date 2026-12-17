@@ -14,7 +14,7 @@ import { Categories, Deals, Leads, Templates } from "./stores/coreBridge";
 import { FIELD, POPUP_ITEM, PRESS, ROW, SEARCH_FIELD, TEXTAREA } from "./ui/recipes";
 import {
   CHANNELS,
-  MARKDOWN_SNIPPETS,
+  MARKDOWN_TOOLS,
   TEMPLATE_VARIABLES,
   appendMarkdownSnippet,
   filterTemplatesList,
@@ -51,8 +51,12 @@ test("#372 unit: Template Studio pure helpers (4 channels, legacy messenger, Mar
   expect(templateChannelLabel("whatsapp")).toBe("WhatsApp");
   expect(templateChannelLabel("email")).toBe("Email");
 
-  expect(MARKDOWN_SNIPPETS.map((m) => m.id)).toEqual(["bold", "italic", "list", "code", "link"]);
-  expect(TEMPLATE_VARIABLES.map((v) => v.key)).toEqual(["ten_khach", "cong_ty", "sdt", "email"]);
+  expect(MARKDOWN_TOOLS.map((m) => m.id)).toEqual([
+    "bold", "italic", "underline", "strike", "h1", "h2", "list", "numbered", "quote", "code", "codeblock", "link",
+  ]);
+  expect(TEMPLATE_VARIABLES.map((v) => v.key)).toEqual([
+    "ten_khach", "cong_ty", "so_dien_thoai", "sdt", "email", "dia_chi",
+  ]);
 
   expect(appendMarkdownSnippet("", "**văn bản đậm**")).toBe("**văn bản đậm**");
   expect(appendMarkdownSnippet("Xin chào", "{{ten_khach}}")).toBe("Xin chào {{ten_khach}}");

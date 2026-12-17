@@ -92,6 +92,50 @@ export function getConversationMeta(conversationId: number): ConversationNotifyM
 /** Clears cached conversation metadata (tests and worker disconnect). */
 export function clearConversationMeta(): void {
   conversationMetaCache.clear();
+  conversationMuteCache.clear();
+}
+
+/** RS #426: `conversationId -> { isMuted, mutedUntil (ms) }`, kept apart from the group meta so a delta that only knows the group flag never clears a mute. */
+interface ConversationMute {
+  isMuted: boolean;
+  /** Epoch ms the mute ends; `null` = until the person turns it back on. */
+  mutedUntil: number | null;
+}
+const conversationMuteCache = new Map<number, ConversationMute>();
+
+function muteUntilMs(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v < 1e11 ? v * 1000 : v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const ms = Date.parse(v);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+/** Remembers that a conversation is muted (or not) so the desktop shell can silence its notifications. */
+export function rememberConversationMute(conversationId: number, isMuted: boolean, mutedUntil?: unknown): void {
+  if (!Number.isInteger(conversationId) || conversationId <= 0) return;
+  if (!isMuted) {
+    conversationMuteCache.delete(conversationId);
+    return;
+  }
+  if (conversationMuteCache.has(conversationId)) {
+    conversationMuteCache.delete(conversationId);
+  } else if (conversationMuteCache.size >= MAX_CONVERSATION_META) {
+    const oldest = conversationMuteCache.keys().next().value;
+    if (oldest !== undefined) conversationMuteCache.delete(oldest);
+  }
+  conversationMuteCache.set(conversationId, { isMuted: true, mutedUntil: muteUntilMs(mutedUntil) });
+}
+
+/** True while a conversation is muted: forever (`mutedUntil` null) or until a time that has not passed yet. */
+export function isConversationMuted(conversationId: number, nowMs: number = Date.now()): boolean {
+  const m = conversationMuteCache.get(conversationId);
+  if (m === undefined || !m.isMuted) return false;
+  if (m.mutedUntil === null) return true;
+  if (m.mutedUntil > nowMs) return true;
+  conversationMuteCache.delete(conversationId);
+  return false;
 }
 
 function positiveInt(v: unknown): number | null {
@@ -107,9 +151,13 @@ export function rememberInboxRows(rows: readonly unknown[]): void {
     const rowIsGroup = rowKind === "group";
     const rowTitle = typeof r.title === "string" && r.title.trim() !== "" ? r.title.trim() : null;
 
+    const hasMute = typeof r.isMuted === "boolean" || typeof r.is_muted === "boolean";
+    const rowMuted = r.isMuted === true || r.is_muted === true;
+    const rowMutedUntil = r.mutedUntil ?? r.muted_until;
     const directId = positiveInt(r.conversationId) ?? positiveInt(r.conversation_id);
     if (directId !== null) {
       rememberConversationMeta(directId, { isGroup: rowIsGroup, groupName: rowIsGroup ? rowTitle : null });
+      if (hasMute) rememberConversationMute(directId, rowMuted, rowMutedUntil);
     }
     if (typeof r.key === "string") {
       const m = /^conversation:(\d+)$/.exec(r.key);
@@ -117,6 +165,7 @@ export function rememberInboxRows(rows: readonly unknown[]): void {
         const keyId = Number(m[1]);
         if (Number.isSafeInteger(keyId) && keyId > 0) {
           rememberConversationMeta(keyId, { isGroup: rowIsGroup, groupName: rowIsGroup ? rowTitle : null });
+          if (hasMute) rememberConversationMute(keyId, rowMuted, rowMutedUntil);
         }
       }
     }
@@ -134,6 +183,7 @@ export function rememberInboxRows(rows: readonly unknown[]): void {
         : (typeof t.conversation_kind === "string" ? t.conversation_kind : "");
       const targetIsGroup = rowIsGroup || tKind === "group";
       rememberConversationMeta(tid, { isGroup: targetIsGroup, groupName: targetIsGroup ? rowTitle : null });
+      if (hasMute) rememberConversationMute(tid, rowMuted, rowMutedUntil);
     }
   }
 }

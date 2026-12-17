@@ -476,7 +476,7 @@ test("RS-V4 #398 (C1): outbound status kinds, unread counting and the 99+ label"
   expect(outboundStatusKind(out("pending"))).toBe("sending");
   expect(outboundStatusKind(out("sent"))).toBe("sent");
   expect(outboundStatusKind(out("delivered"))).toBe("delivered");
-  expect(outboundStatusKind(out("read"))).toBe("delivered");
+  expect(outboundStatusKind(out("read"))).toBe("read");
   expect(outboundStatusKind(out("failed"))).toBe("failed");
   expect(outboundStatusKind({ direction: "inbound", status: "received" } as never)).toBeNull();
 
@@ -598,7 +598,7 @@ test("RS-V4 #398 (B+C1): group bubbles show a 28px sender avatar that opens the 
     // Outbound footers
     for (const k of [5, 6, 7, 8]) expect(app.shows(`id:msg-status-${base + k}`)).toBe(true);
     expect(has(app, "Đang gửi…")).toBe(true);
-    expect(has(app, "Lỗi gửi")).toBe(true);
+    expect(has(app, "Gửi lỗi")).toBe(true);
   }
   // Clicking the avatar opens the same profile the sender name does
   await app.press(`id:msg-sender-avatar-${824 * 10 + 2}`);

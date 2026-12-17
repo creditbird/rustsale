@@ -1,9 +1,10 @@
-import { computed, Scroll, Text, View, signal } from "nsh";
+import { computed, keymap, Scroll, Text, View, signal, type InputRef } from "nsh";
 import { TextView } from "nsh/base";
 import { Templates } from "../stores/coreBridge";
 import { Badge, Button, CARD, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Select } from "../ui";
 import { startCore } from "../stores/core";
 import { notify, report } from "../stores/toast";
+import { applyMarkdown, insertToken, type MdAction } from "../stores/markdownEdit";
 
 export interface Template {
   id: number;
@@ -34,17 +35,42 @@ export type TemplateEditorMode = "edit" | "preview" | "split";
 export const TEMPLATE_VARIABLES = [
   { key: "ten_khach", token: "{{ten_khach}}", label: "{{ten_khach}}" },
   { key: "cong_ty", token: "{{cong_ty}}", label: "{{cong_ty}}" },
+  { key: "so_dien_thoai", token: "{{so_dien_thoai}}", label: "{{so_dien_thoai}}" },
   { key: "sdt", token: "{{sdt}}", label: "{{sdt}}" },
   { key: "email", token: "{{email}}", label: "{{email}}" },
+  { key: "dia_chi", token: "{{dia_chi}}", label: "{{dia_chi}}" },
 ] as const;
 
-export const MARKDOWN_SNIPPETS = [
-  { id: "bold", label: "**In đậm**", snippet: "**văn bản đậm**", newlineBefore: false },
-  { id: "italic", label: "*In nghiêng*", snippet: "*in nghiêng*", newlineBefore: false },
-  { id: "list", label: "• Danh sách", snippet: "- Mục danh sách", newlineBefore: true },
-  { id: "code", label: "`Mã`", snippet: "`mã`", newlineBefore: false },
-  { id: "link", label: "[Liên kết]", snippet: "[Tên liên kết](https://example.com)", newlineBefore: false },
-] as const;
+export interface MarkdownTool {
+  id: string;
+  label: string;
+  tip: string;
+  action: MdAction;
+}
+
+/** The Discord-style Markdown toolbar: inline marks, headings, lists, quote, code, code block and link. */
+export const MARKDOWN_TOOLS: readonly MarkdownTool[] = [
+  { id: "bold", label: "B", tip: "In đậm (Ctrl+B)", action: "bold" },
+  { id: "italic", label: "I", tip: "In nghiêng (Ctrl+I)", action: "italic" },
+  { id: "underline", label: "U", tip: "Gạch chân", action: "underline" },
+  { id: "strike", label: "S", tip: "Gạch ngang", action: "strike" },
+  { id: "h1", label: "H1", tip: "Tiêu đề lớn", action: "h1" },
+  { id: "h2", label: "H2", tip: "Tiêu đề nhỏ", action: "h2" },
+  { id: "list", label: "• Danh sách", tip: "Danh sách gạch đầu dòng", action: "bullet" },
+  { id: "numbered", label: "1. Số", tip: "Danh sách đánh số", action: "numbered" },
+  { id: "quote", label: "❝ Trích", tip: "Trích dẫn", action: "quote" },
+  { id: "code", label: "`Mã`", tip: "Mã nội dòng (Ctrl+E)", action: "code" },
+  { id: "codeblock", label: "Khối mã", tip: "Khối mã", action: "codeblock" },
+  { id: "link", label: "Liên kết", tip: "Chèn liên kết (Ctrl+K)", action: "link" },
+];
+
+/** Keystrokes of the editor shortcuts (`mod` is Ctrl on Windows/Linux, Cmd on macOS). */
+export const EDITOR_SHORTCUTS: Record<string, MdAction> = {
+  "mod+b": "bold",
+  "mod+i": "italic",
+  "mod+k": "link",
+  "mod+e": "code",
+};
 
 /** Normalizes legacy `"messenger"` channel records to `"facebook"` so filtering and editing stay unified. */
 export function normalizeTemplateChannel(channel: string): string {
@@ -224,6 +250,7 @@ export function TemplatesScreen() {
     channel.set(CHANNELS.some((c) => c.id === normChannel) ? normChannel : "zalo");
     formFolder.set(t?.folder_id ?? folderId());
     editorMode.set("split");
+    sel = null;
     error.set(null);
     editing.set(t ? t.id : "new");
   };
@@ -263,8 +290,39 @@ export function TemplatesScreen() {
     await refresh();
   };
 
-  const insertSnippet = (snippet: string, newlineBefore = false) => {
-    body.set(appendMarkdownSnippet(body(), snippet, newlineBefore));
+  // Editor selection (UTF-16 units) as the multiline field last reported it; null = caret at the end.
+  let bodyRef: InputRef | null = null;
+  let sel: { start: number; end: number } | null = null;
+  let unbindShortcuts: (() => void) | null = null;
+  const commit = (edit: { value: string; start: number; end: number }) => {
+    body.set(edit.value);
+    sel = { start: edit.start, end: edit.end };
+    // The new value reaches the field first; then the selection (the placeholder or the caret).
+    setTimeout(() => bodyRef?.setSelection(edit.start, edit.end), 0);
+  };
+  const range = () => {
+    const len = body().length;
+    if (!sel) return { start: len, end: len };
+    return { start: Math.min(sel.start, len), end: Math.min(sel.end, len) };
+  };
+  const applyTool = (action: MdAction) => {
+    const r = range();
+    commit(applyMarkdown(body(), r.start, r.end, action));
+  };
+  const insertSnippet = (token: string) => {
+    const r = range();
+    commit(insertToken(body(), r.start, r.end, token));
+  };
+  // Shortcuts live only while the body field has the focus, so Ctrl+K etc. stay free elsewhere.
+  const bindShortcuts = () => {
+    unbindShortcuts?.();
+    const handlers: Record<string, () => void> = {};
+    for (const [key, action] of Object.entries(EDITOR_SHORTCUTS)) handlers[key] = () => applyTool(action);
+    unbindShortcuts = keymap.bind(handlers, { when: "always", overFocused: true });
+  };
+  const releaseShortcuts = () => {
+    unbindShortcuts?.();
+    unbindShortcuts = null;
   };
 
   void refresh();
@@ -383,7 +441,7 @@ export function TemplatesScreen() {
         open={editing() !== null}
         title={editing() === "new" ? "Thêm mẫu" : "Sửa mẫu"}
         onClose={() => editing.set(null)}
-        class="m-auto max-h-[92%] w-[820px] max-w-[94%] rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+        class="m-auto h-[680px] max-h-[92%] w-[880px] max-w-[94%] rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
       >
         <View class="min-h-0 flex-1 gap-3">
           <Scroll class="min-h-0 flex-1">
@@ -453,7 +511,7 @@ export function TemplatesScreen() {
                   />
                   <Chip
                     testID="tpl-mode-split"
-                    label="Song song"
+                    label="Chia đôi"
                     selected={editorMode() === "split"}
                     onPress={() => editorMode.set("split")}
                   />
@@ -466,14 +524,15 @@ export function TemplatesScreen() {
               <If when={editorMode() !== "preview"}>
                 <View class="gap-2 rounded-[8px] border border-edge bg-inset/50 p-2">
                   <View class="flex-row flex-wrap items-center gap-1">
-                    <Each of={MARKDOWN_SNIPPETS} key={(m) => m.id}>
+                    <Each of={MARKDOWN_TOOLS} key={(m) => m.id}>
                       {(m) => (
                         <Button
                           testID={`tpl-md-${m().id}`}
                           size="sm"
                           variant="ghost"
                           label={m().label}
-                          onPress={() => insertSnippet(m().snippet, m().newlineBefore)}
+                          tooltip={m().tip}
+                          onPress={() => applyTool(m().action)}
                         />
                       )}
                     </Each>
@@ -504,7 +563,11 @@ export function TemplatesScreen() {
                       multiline
                       value={body()}
                       onValue={(v) => body.set(v)}
-                      placeholder="Nhập nội dung hỗ trợ Markdown (**đậm**, *nghiêng*, danh sách, `mã`, [liên kết](url))…"
+                      inputRef={(r) => { bodyRef = r; }}
+                      onSelectionChange={(r) => { sel = r; }}
+                      onFocus={bindShortcuts}
+                      onBlur={releaseShortcuts}
+                      placeholder="Nhập nội dung hỗ trợ Markdown (**đậm**, *nghiêng*, __gạch chân__, ~~gạch ngang~~, danh sách, `mã`, [liên kết](url))…"
                       class="min-h-[200px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                     />
                   </View>
@@ -564,7 +627,7 @@ export function TemplatesScreen() {
             <Text class="text-[13px] text-ink-secondary">Chưa có thư mục.</Text>
           </If>
           <If when={folders().length > 0}>
-            <Scroll class="max-h-[260px] min-h-0 flex-1 rounded-[8px] bg-inset p-2">
+            <Scroll class="h-[220px] rounded-[8px] bg-inset p-2">
               <View class="gap-1">
                 <Each of={folders()} key={(f) => String(f.id)}>
                   {(f) => (

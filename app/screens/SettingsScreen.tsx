@@ -1570,7 +1570,7 @@ function FacebookAccounts() {
       </View>
 
       <Modal open={formOpen()} title="Thêm trang Facebook" onClose={() => formOpen.set(false)}
-        class="m-auto max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
+        class="m-auto h-[640px] max-h-full w-[620px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg">
         <Scroll class="min-h-0 flex-1"><View class="gap-3">
           <View class="gap-2 rounded-[8px] bg-inset p-3">
             <Text class="text-[13px] font-medium text-ink">Tìm trang từ token</Text>

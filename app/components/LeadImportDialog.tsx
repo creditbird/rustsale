@@ -215,7 +215,7 @@ export function LeadImportDialog(props: LeadImportDialogProps) {
       open={props.open}
       title="Nhập khách từ tệp"
       onClose={close}
-      class="m-auto max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+      class="m-auto h-[640px] max-h-full w-[760px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
     >
       <View class="min-h-0 flex-1 gap-3">
         <Scroll class="min-h-0 flex-1">

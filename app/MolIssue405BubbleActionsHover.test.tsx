@@ -225,8 +225,9 @@ test("RS-V4 #405: keyboard focus-within reveals the message action bar without m
   expect(app.viewStyle("id:msg-actions-40511")?.effectiveOpacity).toBe(0);
 
   // Tab through controls without hovering the message until focus reaches inside msg-row-40511
+  // RS #426: the inbox rows carry hover actions (pin / mute / unread) and the header has pin / mute / info, so more Tab stops come first.
   let revealedByFocus = false;
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 64; i += 1) {
     await app.keyboard.press("tab");
     if (app.viewStyle("id:msg-actions-40511")?.effectiveOpacity === 1) {
       revealedByFocus = true;
