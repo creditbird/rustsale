@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #385, #394).
+# Molecular-level OS/Shell E2E verifier for RustSale v4 Linux packages (RS #335, #385, #394, #400).
 #
 # Isolation guarantees (never touches the user's real data dir, autostart, keyring, or desktop):
 #   - Creates a fresh throwaway HOME under /tmp/rs-os-e2e-XXXXXX with private XDG_DATA_HOME,
@@ -28,12 +28,19 @@
 #       DISPLAY/WAYLAND_DISPLAY returns PR #339's typed `browser_startup` Vietnamese error, and
 #       (when `--cache-dir` / `$CLOAKBROWSER_CACHE_DIR` has Chromium cached) verifies
 #       `launch(headless:true)` succeeds under both `env -i` (no DISPLAY) and `DISPLAY=:99`.
+#   (d) `/usr/bin/rustsale-v4` POSIX launcher wrapper guard (#400):
+#       When `/usr/bin/rustsale-v4` (or a wrapper passed via `--app-bin`) is present, verifies it
+#       is an executable `#!/bin/sh` regular file (not a symlink) passing `sh -n`, exports
+#       `MALLOC_ARENA_MAX` (default 2) and `MALLOC_TRIM_THRESHOLD_` (default 131072) with override
+#       support, and `exec`s `/opt/rustsale-v4/RustSale` in-place (same PID, no surviving parent
+#       shell process). Works identically with `--app-bin /opt/rustsale-v4/RustSale` or
+#       `--app-bin /usr/bin/rustsale-v4`.
 #
 # Usage:
 #   packaging/linux/verify-os-shell-e2e.sh [options]
-#     --app-bin <path>         Path to RustSale runner (default: /opt/rustsale-v4/RustSale)
-#     --cloak-bin <path>       Path to cloak-runtime (default: <dir of app-bin>/cloak-runtime)
-#     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <dir of app-bin>/rustsale-wa-worker)
+#     --app-bin <path>         Path to RustSale runner or POSIX wrapper (default: /opt/rustsale-v4/RustSale)
+#     --cloak-bin <path>       Path to cloak-runtime (default: <runner dir>/cloak-runtime)
+#     --wa-worker-bin <path>   Path to rustsale-wa-worker (default: <runner dir>/rustsale-wa-worker)
 #     --cache-dir <dir>        Optional CloakBrowser Chromium cache dir for live headless tests
 #     --startup-wait <sec>     Seconds to wait for core child + tray registration (default: 12)
 #     --expect-tray            Fail unless StatusNotifierItem + 3 DbusMenu labels are verified
@@ -56,7 +63,7 @@ EXPECT_HEADED_GUARD=0
 REQUIRE_XVFB=0
 
 usage() {
-  sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; s/^# \{0,1\}//; p; }' "${BASH_SOURCE[0]}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -81,11 +88,42 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+resolve_runner_dir() {
+  local bin="$1" target=""
+  if [[ -L "$bin" ]]; then
+    target="$(readlink -f "$bin" 2>/dev/null || true)"
+  elif [[ -f "$bin" ]] && head -n1 "$bin" 2>/dev/null | grep -q '^#!'; then
+    target="$(awk '/^[[:space:]]*exec[[:space:]]+/{t=$2; gsub(/^["'\'']|["'\'']$/, "", t); print t; exit}' "$bin" 2>/dev/null || true)"
+  fi
+  if [[ -n "$target" && -e "$target" ]]; then
+    dirname "$target"
+  else
+    dirname "$bin"
+  fi
+}
+
+RUNNER_DIR="$(resolve_runner_dir "$APP_BIN")"
 if [[ -z "$CLOAK_BIN" ]]; then
-  CLOAK_BIN="$(dirname "$APP_BIN")/cloak-runtime"
+  CLOAK_BIN="$RUNNER_DIR/cloak-runtime"
 fi
 if [[ -z "$WA_WORKER_BIN" ]]; then
-  WA_WORKER_BIN="$(dirname "$APP_BIN")/rustsale-wa-worker"
+  WA_WORKER_BIN="$RUNNER_DIR/rustsale-wa-worker"
+fi
+
+APP_IS_WRAPPER=0
+WRAPPER_BIN=""
+if [[ -f "$APP_BIN" && ! -L "$APP_BIN" ]] && head -n1 "$APP_BIN" 2>/dev/null | grep -q '^#!'; then
+  APP_IS_WRAPPER=1
+  WRAPPER_BIN="$APP_BIN"
+elif [[ "$APP_BIN" == /opt/rustsale-v4/* || "$APP_BIN" == /usr/bin/rustsale-v4 ]]; then
+  if [[ -e "/usr/bin/rustsale-v4" || -L "/usr/bin/rustsale-v4" ]]; then
+    WRAPPER_BIN="/usr/bin/rustsale-v4"
+  fi
+else
+  STAGE_WRAPPER_CANDIDATE="$(dirname "$(dirname "$(dirname "$APP_BIN")")")/usr/bin/rustsale-v4"
+  if [[ -e "$STAGE_WRAPPER_CANDIDATE" || -L "$STAGE_WRAPPER_CANDIDATE" ]]; then
+    WRAPPER_BIN="$STAGE_WRAPPER_CANDIDATE"
+  fi
 fi
 
 # ---- Pre-flight checks ----
@@ -1004,8 +1042,16 @@ PYCHK
   sleep 0.5
 done
 
+APP_EXE=""
+APP_MALLOC_ARENA_MAX=""
+APP_MALLOC_TRIM_THRESHOLD=""
 if kill -0 "$APP_PID" 2>/dev/null; then
   APP_ALIVE_AT_END="yes"
+  APP_EXE="$(readlink "/proc/$APP_PID/exe" 2>/dev/null || true)"
+  if [[ -r "/proc/$APP_PID/environ" ]]; then
+    APP_MALLOC_ARENA_MAX="$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | sed -n 's/^MALLOC_ARENA_MAX=//p' | head -n1 || true)"
+    APP_MALLOC_TRIM_THRESHOLD="$(tr '\0' '\n' < "/proc/$APP_PID/environ" 2>/dev/null | sed -n 's/^MALLOC_TRIM_THRESHOLD_=//p' | head -n1 || true)"
+  fi
 fi
 
 # Final descendant scan right before shutdown to capture any late-spawning processes
@@ -1025,7 +1071,10 @@ python3 - \
   "${WA_PID:-}" \
   "$DESC_BINS_JSON" \
   "${DISPLAY:-}" \
-  "${DBUS_SESSION_BUS_ADDRESS:-}" <<'PYMETA'
+  "${DBUS_SESSION_BUS_ADDRESS:-}" \
+  "$APP_EXE" \
+  "$APP_MALLOC_ARENA_MAX" \
+  "$APP_MALLOC_TRIM_THRESHOLD" <<'PYMETA'
 import json, sys
 out = {
     "app_pid": int(sys.argv[2]),
@@ -1036,6 +1085,9 @@ out = {
     "descendant_bins": json.loads(sys.argv[7]) if sys.argv[7] else [],
     "parent_display": sys.argv[8],
     "parent_dbus": sys.argv[9],
+    "app_exe": sys.argv[10] or None,
+    "app_malloc_arena_max": sys.argv[11] or None,
+    "app_malloc_trim_threshold": sys.argv[12] or None,
 }
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=2)
@@ -1045,6 +1097,7 @@ chmod 0755 "$FAKE_HOME/run_shell_probe.sh"
 
 echo "=== RustSale v4 Molecular OS/Shell E2E Verification ==="
 echo "app_bin        : $APP_BIN"
+echo "wrapper_bin    : ${WRAPPER_BIN:-<none>}"
 echo "cloak_bin      : $CLOAK_BIN"
 echo "wa_worker_bin  : $WA_WORKER_BIN"
 echo "isolated_home  : $FAKE_HOME"
@@ -1195,6 +1248,152 @@ finally:
 PYWA
 )"
 
+# ---- Phase 2c: /usr/bin/rustsale-v4 POSIX launcher wrapper check (#400) ----
+WRAPPER_PROBE_JSON="$FAKE_HOME/wrapper_probe.json"
+python3 - "$WRAPPER_BIN" "$FAKE_HOME" "$SAFE_PATH" "$WRAPPER_PROBE_JSON" <<'PYWRAP'
+import json
+import os
+import re
+import subprocess
+import sys
+
+wrapper_path, fake_home, safe_path, out_path = sys.argv[1:5]
+result = {
+    "checked": bool(wrapper_path),
+    "wrapper_path": wrapper_path or None,
+    "ok": False,
+    "errors": [],
+    "exec_target": None,
+    "default_env": {},
+    "override_env": {},
+    "exec_same_pid_default": False,
+    "exec_same_pid_override": False,
+    "desktop_checked": False,
+    "desktop_exec_ok": True,
+}
+
+if not wrapper_path:
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    sys.exit(0)
+
+if os.path.islink(wrapper_path):
+    result["errors"].append("wrapper must be a regular file, not a symlink")
+elif not os.path.isfile(wrapper_path):
+    result["errors"].append("wrapper is not a regular file")
+if not os.access(wrapper_path, os.X_OK):
+    result["errors"].append("wrapper is not executable")
+
+content = ""
+lines = []
+if not result["errors"]:
+    with open(wrapper_path, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+    lines = content.splitlines()
+    if not lines or lines[0].strip() != "#!/bin/sh":
+        result["errors"].append(f"expected #!/bin/sh shebang, got {lines[0]!r}" if lines else "empty wrapper")
+
+    syn = subprocess.run(["/bin/sh", "-n", wrapper_path], capture_output=True, text=True)
+    if syn.returncode != 0:
+        result["errors"].append(f"sh -n failed: {syn.stderr.strip()}")
+
+    non_empty = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
+    if not any("MALLOC_ARENA_MAX" in ln for ln in non_empty):
+        result["errors"].append("wrapper does not set MALLOC_ARENA_MAX")
+    if not any("MALLOC_TRIM_THRESHOLD_" in ln for ln in non_empty):
+        result["errors"].append("wrapper does not set MALLOC_TRIM_THRESHOLD_")
+
+    exec_match = None
+    exec_idx = -1
+    for idx, ln in enumerate(non_empty):
+        m = re.match(r'^exec\s+["\']?(/opt/rustsale-v4/RustSale)["\']?\s+"\$@"$', ln)
+        if m:
+            exec_match = m
+            exec_idx = idx
+            break
+    if not exec_match:
+        result["errors"].append('wrapper must end with `exec /opt/rustsale-v4/RustSale "$@"`')
+    else:
+        result["exec_target"] = exec_match.group(1)
+        if exec_idx != len(non_empty) - 1:
+            result["errors"].append("unexpected statements after exec line")
+
+    if not result["errors"]:
+        probe_target = os.path.join(fake_home, "wrapper_exec_probe.sh")
+        probe_wrapper = os.path.join(fake_home, "wrapper_exec_copy.sh")
+        with open(probe_target, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/sh\n"
+                "printf 'pid=%s\\narena=%s\\ntrim=%s\\nargc=%s\\narg1=%s\\n' "
+                '"$$" "${MALLOC_ARENA_MAX:-}" "${MALLOC_TRIM_THRESHOLD_:-}" "$#" "${1:-}"\n'
+            )
+        os.chmod(probe_target, 0o755)
+        rewritten = content.replace(result["exec_target"], probe_target)
+        with open(probe_wrapper, "w", encoding="utf-8") as f:
+            f.write(rewritten)
+        os.chmod(probe_wrapper, 0o755)
+
+        def run_probe(extra_env):
+            env = {"PATH": safe_path}
+            env.update(extra_env)
+            proc = subprocess.Popen(
+                [probe_wrapper, "hello world"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            out, err = proc.communicate(timeout=10)
+            kv = {}
+            for ln in out.splitlines():
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    kv[k] = v
+            return proc.pid, proc.returncode, kv, err.strip()
+
+        pid_d, rc_d, kv_d, err_d = run_probe({})
+        result["default_env"] = kv_d
+        result["exec_same_pid_default"] = kv_d.get("pid") == str(pid_d)
+        if rc_d != 0:
+            result["errors"].append(f"default wrapper probe rc={rc_d} err={err_d}")
+        if not result["exec_same_pid_default"]:
+            result["errors"].append(
+                f"wrapper did not exec in-place (spawned pid={pid_d}, target pid={kv_d.get('pid')})"
+            )
+        if kv_d.get("arena") != "2":
+            result["errors"].append(f"expected default MALLOC_ARENA_MAX=2, got {kv_d.get('arena')!r}")
+        if kv_d.get("trim") != "131072":
+            result["errors"].append(f"expected default MALLOC_TRIM_THRESHOLD_=131072, got {kv_d.get('trim')!r}")
+        if kv_d.get("argc") != "1" or kv_d.get("arg1") != "hello world":
+            result["errors"].append(f"wrapper did not preserve argv quoting: {kv_d!r}")
+
+        pid_o, rc_o, kv_o, err_o = run_probe({"MALLOC_ARENA_MAX": "4", "MALLOC_TRIM_THRESHOLD_": "65536"})
+        result["override_env"] = kv_o
+        result["exec_same_pid_override"] = kv_o.get("pid") == str(pid_o)
+        if rc_o != 0:
+            result["errors"].append(f"override wrapper probe rc={rc_o} err={err_o}")
+        if not result["exec_same_pid_override"]:
+            result["errors"].append(
+                f"override wrapper probe did not exec in-place (spawned pid={pid_o}, target pid={kv_o.get('pid')})"
+            )
+        if kv_o.get("arena") != "4" or kv_o.get("trim") != "65536":
+            result["errors"].append(f"wrapper did not honor env overrides: {kv_o!r}")
+
+    if wrapper_path == "/usr/bin/rustsale-v4":
+        desktop_file = "/usr/share/applications/com.rustsale.crm.v4.desktop"
+        if os.path.isfile(desktop_file):
+            result["desktop_checked"] = True
+            with open(desktop_file, "r", encoding="utf-8", errors="replace") as f:
+                d_lines = [ln.strip() for ln in f.read().splitlines()]
+            if "Exec=/usr/bin/rustsale-v4" not in d_lines:
+                result["desktop_exec_ok"] = False
+                result["errors"].append("desktop entry Exec= is not /usr/bin/rustsale-v4")
+
+result["ok"] = len(result["errors"]) == 0
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(result, f, ensure_ascii=False, indent=2)
+PYWRAP
+
 # ---- Phase 3: Evaluate all assertions & print structured evidence ----
 python3 - \
   "$FAKE_HOME/shell_meta.json" \
@@ -1210,7 +1409,9 @@ python3 - \
   "$CLOAK_HL_D99_OUT" \
   "$WA_WORKER_BIN" \
   "$WA_LDD_OUT" \
-  "$WA_INFO_OUT" <<'PYEVAL'
+  "$WA_INFO_OUT" \
+  "$WRAPPER_PROBE_JSON" \
+  "$APP_IS_WRAPPER" <<'PYEVAL'
 import json
 import os
 import re
@@ -1231,15 +1432,19 @@ import sys
     wa_worker_bin,
     wa_ldd_out,
     wa_info_raw,
-) = sys.argv[1:15]
+    wrapper_probe_path,
+    app_is_wrapper_s,
+) = sys.argv[1:17]
 
 expect_tray = expect_tray_s == "1"
 expect_env = expect_env_s == "1"
 expect_guard = expect_guard_s == "1"
 has_cache = has_cache_s == "1"
+app_is_wrapper = app_is_wrapper_s == "1"
 
 meta = json.load(open(meta_path, encoding="utf-8"))
 dbus = json.load(open(dbus_path, encoding="utf-8"))
+wrapper_probe = json.load(open(wrapper_probe_path, encoding="utf-8")) if os.path.exists(wrapper_probe_path) else {"checked": False}
 env_lines = []
 if os.path.exists(env_path):
     env_lines = [ln for ln in open(env_path, encoding="utf-8").read().splitlines() if ln]
@@ -1486,6 +1691,50 @@ else:
         "SKIP",
         "no pre-populated CloakBrowser Chromium cache supplied (clean-room mode)",
     )
+
+# 8. POSIX launcher wrapper check (/usr/bin/rustsale-v4, #400)
+if not wrapper_probe.get("checked"):
+    report(
+        "launcher.posix_wrapper",
+        "SKIP",
+        "no /usr/bin/rustsale-v4 wrapper present for this app_bin",
+    )
+else:
+    w_errors = list(wrapper_probe.get("errors") or [])
+    live_detail = ""
+    if app_is_wrapper and app_ok:
+        app_exe = meta.get("app_exe") or ""
+        expected_target = wrapper_probe.get("exec_target") or "/opt/rustsale-v4/RustSale"
+        resolved_target = os.path.realpath(expected_target) if os.path.exists(expected_target) else expected_target
+        if app_exe != resolved_target and app_exe != expected_target:
+            w_errors.append(
+                f"live /proc/{meta['app_pid']}/exe={app_exe!r} != {expected_target!r} (wrapper shell may still be alive)"
+            )
+        if meta.get("app_malloc_arena_max") != "2":
+            w_errors.append(f"live MALLOC_ARENA_MAX={meta.get('app_malloc_arena_max')!r} != '2'")
+        if meta.get("app_malloc_trim_threshold") != "131072":
+            w_errors.append(f"live MALLOC_TRIM_THRESHOLD_={meta.get('app_malloc_trim_threshold')!r} != '131072'")
+        live_detail = (
+            f" live_exe={app_exe!r}"
+            f" live_arena={meta.get('app_malloc_arena_max')!r}"
+            f" live_trim={meta.get('app_malloc_trim_threshold')!r}"
+        )
+    w_ok = bool(wrapper_probe.get("ok")) and len(w_errors) == 0
+    if w_ok:
+        report(
+            "launcher.posix_wrapper",
+            "PASS",
+            f"wrapper={wrapper_probe.get('wrapper_path')} shebang=#!/bin/sh exec={wrapper_probe.get('exec_target')} "
+            f"same_pid={wrapper_probe.get('exec_same_pid_default')}/{wrapper_probe.get('exec_same_pid_override')} "
+            f"defaults=(arena=2,trim=131072) overrides=(4,65536) desktop_exec_ok={wrapper_probe.get('desktop_exec_ok')}{live_detail}",
+        )
+    else:
+        report(
+            "launcher.posix_wrapper",
+            "FAIL",
+            f"wrapper={wrapper_probe.get('wrapper_path')} errors={w_errors}{live_detail}",
+            hard_fail=True,
+        )
 
 print("")
 if failures:

@@ -11,7 +11,7 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 sqlite 'openssl>=4' 'glibc>=2.44')` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
 
-Install tree (the same in all three): `/opt/rustsale-v4/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (symlink),
+Install tree (the same in all three): `/opt/rustsale-v4/` (runner, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RustSale`),
 `/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
 These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 
