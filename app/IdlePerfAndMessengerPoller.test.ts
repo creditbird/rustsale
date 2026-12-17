@@ -664,6 +664,8 @@ test("EngineSupervisor, ZaloWorkerSupervisor, and RulSidecarClient default pingI
   const sidecar = new RulSidecarClient({
     kind: "scraper",
     dataDir: "/tmp/rs-392-ping",
+    // RS #414: this test measures the ping cadence; the 45 s idle auto-stop would end the worker before the 60 s ping.
+    idleTimeoutMs: 0,
     timers: sidecarClock,
     spawn: () => {
       sidecarChild = new SyncPongChild(4003);

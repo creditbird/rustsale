@@ -17,9 +17,56 @@ import {
   type ZaloWorkerCallOptions,
   type ZaloWorkerClientOptions,
 } from "../zalo/client";
-import type { ZaloWorkerEvent, ZaloWorkerState } from "../zalo/supervisor";
+import { type Timers, type ZaloWorkerEvent, type ZaloWorkerState, realTimers } from "../zalo/supervisor";
 
 export type RulSidecarKind = "license" | "util" | "scraper" | "media";
+
+/**
+ * RS #414 (M3): a sidecar with no call in flight, no unsolicited event and no background work for this long is stopped
+ * (stdin EOF -> clean exit 0) and respawned transparently by the next `callRulSidecar`. Never applies to `rustsale-zalo-worker`.
+ */
+export const RUL_SIDECAR_IDLE_TIMEOUT_MS = 45_000;
+
+const SCRAPE_JOB_EVENT = "google-maps-scrape-job-event";
+const PAYMENT_UPDATED_EVENT = "license-payment-updated";
+/** Event/reply statuses that mean a scrape job is working on its own. */
+const JOB_ACTIVE_STATUSES: readonly string[] = ["running", "starting"];
+/** Event/reply statuses after which the job no longer works in the background. */
+const JOB_ENDED_STATUSES: readonly string[] = [
+  "completed",
+  "partial",
+  "failed",
+  "cancelled",
+  "paused",
+  "paused_requires_action",
+  "paused_limit_reached",
+  "interrupted",
+];
+const JOB_START_OPS: readonly string[] = [
+  "googleMaps.createJob",
+  "googleMaps.resumeJob",
+  "googleMapsMore.retryFailedUnits",
+  "googleMapsMore.retryEmailEnrichment",
+];
+const JOB_STOP_OPS: readonly string[] = ["googleMaps.pauseJob", "googleMaps.cancelJob"];
+const PAYMENT_POLL_OPS: readonly string[] = ["license.createPayment", "license.status", "license.paymentStatus"];
+const PAYMENT_STOP_OPS: readonly string[] = ["license.stopPaymentPolling", "license.signOut"];
+
+function recordOf(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function jobIdOf(...sources: Array<Record<string, unknown> | null>): string | null {
+  for (const r of sources) {
+    if (r === null) continue;
+    for (const key of ["job_id", "jobId", "id"]) {
+      const v = r[key];
+      if (typeof v === "string" && v !== "") return v;
+      if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    }
+  }
+  return null;
+}
 
 export const RUL_SIDECAR_KINDS: readonly RulSidecarKind[] = ["license", "util", "scraper", "media"];
 
@@ -74,6 +121,8 @@ export interface RulSidecarClientOptions extends ZaloWorkerClientOptions {
   kind: RulSidecarKind;
   /** Optional env map (tests/harnesses); non-test app code never reads `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** Idle auto-stop after this many ms without work (default `RUL_SIDECAR_IDLE_TIMEOUT_MS`; `0` disables it). */
+  idleTimeoutMs?: number;
 }
 
 export class RulSidecarError extends Error {
@@ -125,20 +174,133 @@ export function resolveRulSidecarCommand(
 
 /**
  * Persistent NDJSON sidecar client for one of the 4 pure-Rul workers (`license`, `util`, `scraper`, `media`).
- * Reuses `ZaloWorkerClient`'s tested supervisor + NDJSON framing + `emitCoreEvent` push forwarding.
+ * Reuses `ZaloWorkerClient`'s tested supervisor + NDJSON framing + `emitCoreEvent` push forwarding, and adds the RS #414
+ * idle auto-stop: a worker that is idle (no call in flight, no recent event, no running scrape job / payment poll)
+ * for `idleTimeoutMs` is stopped to hand its RAM and threads back; the next call respawns it.
  */
 export class RulSidecarClient extends ZaloWorkerClient {
   readonly kind: RulSidecarKind;
   readonly resolvedCommand: string;
+  private readonly idleMs: number;
+  private readonly idleClock: Timers;
+  private idleTimer: unknown = null;
+  /** `scraper`: ids of scrape jobs the worker is running in the background. */
+  private readonly activeJobs = new Set<string>();
+  /** `license`: a VietQR payment poll is running inside the worker. */
+  private paymentPolling = false;
 
   constructor(opts: RulSidecarClientOptions) {
     const platform = opts.platform ?? "linux";
     const resolvedCommand = resolveRulSidecarCommand(opts.kind, opts.command, platform, opts.env);
+    // `this` is not reachable before `super()`: the lifecycle hook goes through this holder.
+    const holder: { self: RulSidecarClient | null } = { self: null };
     super({
       ...opts,
       command: resolvedCommand,
+      onEvent: (e) => {
+        holder.self?.onLifecycle(e);
+        opts.onEvent?.(e);
+      },
     });
+    holder.self = this;
     this.kind = opts.kind;
     this.resolvedCommand = resolvedCommand;
+    const idle = opts.idleTimeoutMs ?? RUL_SIDECAR_IDLE_TIMEOUT_MS;
+    this.idleMs = Number.isFinite(idle) && idle > 0 ? idle : 0;
+    this.idleClock = opts.timers ?? realTimers;
+  }
+
+  /** True while the worker does background work that no pending call represents (scrape job running, payment polling). */
+  isBusy(): boolean {
+    if (this.kind === "scraper") return this.activeJobs.size > 0;
+    if (this.kind === "license") return this.paymentPolling;
+    return false;
+  }
+
+  /** Cancels the pending idle auto-stop (a caller is about to use this worker). */
+  cancelIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      this.idleClock.clear(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  override call(op: string, args?: Record<string, unknown>, o: RulSidecarCallOptions = {}): Promise<unknown> {
+    this.cancelIdleTimer();
+    return super.call(op, args, o).then(
+      (v) => {
+        this.observeReply(op, args, v);
+        this.scheduleIdle();
+        return v;
+      },
+      (e: unknown) => {
+        this.scheduleIdle();
+        throw e;
+      },
+    );
+  }
+
+  override async stop(): Promise<void> {
+    this.cancelIdleTimer();
+    this.activeJobs.clear();
+    this.paymentPolling = false;
+    await super.stop();
+  }
+
+  protected override emitEvent(name: string, data: unknown): void {
+    super.emitEvent(name, data);
+    this.observeEvent(name, data);
+    // Any unsolicited event proves the worker is still active: restart the idle window.
+    this.scheduleIdle();
+  }
+
+  private onLifecycle(e: RulSidecarEvent): void {
+    if (e.type === "ready") this.scheduleIdle();
+    else if (e.type === "exit" || e.type === "dead" || e.type === "stopped" || e.type === "restart") {
+      this.cancelIdleTimer();
+      this.activeJobs.clear();
+      this.paymentPolling = false;
+    }
+  }
+
+  private scheduleIdle(): void {
+    this.cancelIdleTimer();
+    if (this.idleMs <= 0 || this.state !== "running" || this.inFlight > 0 || this.isBusy()) return;
+    this.idleTimer = this.idleClock.set(() => {
+      this.idleTimer = null;
+      // Re-check at fire time: a call or a job may have started since the timer was armed.
+      if (this.state === "running" && this.inFlight === 0 && !this.isBusy()) {
+        void this.stop().catch(() => undefined);
+      }
+    }, this.idleMs);
+  }
+
+  private observeEvent(name: string, data: unknown): void {
+    const r = recordOf(data);
+    if (this.kind === "scraper" && name === SCRAPE_JOB_EVENT) {
+      const status = typeof r?.status === "string" ? r.status : null;
+      const id = jobIdOf(r);
+      if (status === null || id === null) return;
+      if (JOB_ACTIVE_STATUSES.includes(status)) this.activeJobs.add(id);
+      else if (JOB_ENDED_STATUSES.includes(status)) this.activeJobs.delete(id);
+    } else if (this.kind === "license" && name === PAYMENT_UPDATED_EVENT) {
+      if (typeof r?.polling === "boolean") this.paymentPolling = r.polling;
+    }
+  }
+
+  private observeReply(op: string, args: Record<string, unknown> | undefined, reply: unknown): void {
+    const r = recordOf(reply);
+    if (this.kind === "scraper") {
+      if (JOB_START_OPS.includes(op)) {
+        const id = jobIdOf(r, args ?? null);
+        if (id !== null && r?.status === "running") this.activeJobs.add(id);
+      } else if (JOB_STOP_OPS.includes(op)) {
+        const id = jobIdOf(r, args ?? null);
+        if (id !== null) this.activeJobs.delete(id);
+      }
+    } else if (this.kind === "license") {
+      if (PAYMENT_STOP_OPS.includes(op)) this.paymentPolling = false;
+      else if (PAYMENT_POLL_OPS.includes(op) && typeof r?.polling === "boolean") this.paymentPolling = r.polling;
+    }
   }
 }
