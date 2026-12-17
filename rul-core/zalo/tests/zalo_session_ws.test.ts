@@ -2120,4 +2120,174 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       }
     }
   });
+
+  test("20. RS #418 A: /account/* sends Origin+Referer id.zalo.me, a UA is always sent", async () => {
+    const dataDir = path.join(workTmpDir, "case20-headers");
+    const seen: Array<{ path: string; origin: string; referer: string; ua: string }> = [];
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        seen.push({
+          path: u.pathname + u.search,
+          origin: req.headers.get("origin") ?? "",
+          referer: req.headers.get("referer") ?? "",
+          ua: req.headers.get("user-agent") ?? "",
+        });
+        if (u.pathname === "/account") return new Response("zpw_ver=645", { headers: { "content-type": "text/html" } });
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) return Response.json({ error_code: 0, data: { code: "QR_418_A", image: SAMPLE_PNG_B64 } });
+        if (u.pathname.includes("waiting-scan")) return Response.json({ error_code: 0, data: { avatar: "https://av.test/a.png", display_name: "A" } });
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: -13, error_message: "declined" });
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir, "--zalo-base-url", `http://127.0.0.1:${httpServer.port}`]);
+    try {
+      w.send({ id: 200, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-declined");
+      const acct = seen.filter((r) => r.path === "/account" || r.path.startsWith("/account/") || r.path.startsWith("/account?"));
+      expect(acct.length).toBeGreaterThanOrEqual(4);
+      for (const r of acct) {
+        expect(r.origin).toBe("https://id.zalo.me");
+        expect(r.referer).toBe("https://id.zalo.me/account?continue=https%3A%2F%2Fchat.zalo.me%2F");
+        expect(r.ua.length).toBeGreaterThan(20);
+      }
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+    }
+  });
+
+  test("21. RS #418 B: a waiting-scan/waiting-confirm long-poll slower than 250ms/400ms never emits zalo-qr-error and still completes", async () => {
+    const dataDir = path.join(workTmpDir, "case21-longpoll");
+    let scanCalls = 0;
+    let confirmCalls = 0;
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === "/account") return new Response("zpw_ver=645", { headers: { "content-type": "text/html" } });
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) return Response.json({ error_code: 0, data: { code: "QR_418_B", image: SAMPLE_PNG_B64 } });
+        if (u.pathname.includes("waiting-scan")) {
+          scanCalls++;
+          await sleep(900);
+          return Response.json({ error_code: 0, data: { avatar: "https://av.test/b.png", display_name: "LongPoll" } });
+        }
+        if (u.pathname.includes("waiting-confirm")) {
+          confirmCalls++;
+          await sleep(900);
+          return Response.json({ error_code: -13, error_message: "declined" });
+        }
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir, "--zalo-base-url", `http://127.0.0.1:${httpServer.port}`]);
+    try {
+      w.send({ id: 210, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-code");
+      await w.waitFor((m) => m.event === "zalo-qr-scanned");
+      await w.waitFor((m) => m.event === "zalo-qr-declined");
+      expect(w.allLines().some((m) => m.event === "zalo-qr-error")).toBe(false);
+      expect(scanCalls).toBe(1);
+      expect(confirmCalls).toBe(1);
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+    }
+  }, 30000);
+
+  test("22. RS #418 B2: a poll that gets no HTTP status inside the 15s read slice is retried (QR stays alive, 0 zalo-qr-error)", async () => {
+    const dataDir = path.join(workTmpDir, "case22-slice-timeout");
+    let scanCalls = 0;
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 60,
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === "/account") return new Response("zpw_ver=645", { headers: { "content-type": "text/html" } });
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) return Response.json({ error_code: 0, data: { code: "QR_418_B2", image: SAMPLE_PNG_B64 } });
+        if (u.pathname.includes("waiting-scan")) {
+          scanCalls++;
+          if (scanCalls === 1) await sleep(17000);
+          return Response.json({ error_code: 0, data: { avatar: "https://av.test/c.png", display_name: "Slice" } });
+        }
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: -13, error_message: "declined" });
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir, "--zalo-base-url", `http://127.0.0.1:${httpServer.port}`]);
+    try {
+      w.send({ id: 220, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-code");
+      await w.waitFor((m) => m.event === "zalo-qr-scanned", 40000);
+      await w.waitFor((m) => m.event === "zalo-qr-declined", 10000);
+      expect(w.allLines().some((m) => m.event === "zalo-qr-error")).toBe(false);
+      expect(scanCalls).toBeGreaterThanOrEqual(2);
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+    }
+  }, 60000);
+
+  test("23. RS #418 C: relative Location '/account/...' is followed on the same authority; protocol-relative '//host' is refused", async () => {
+    const dataDir = path.join(workTmpDir, "case23-redirect");
+    const hits: string[] = [];
+    const evilHits: string[] = [];
+    const evil = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        evilHits.push(new URL(req.url).pathname);
+        return new Response("evil", { status: 200 });
+      },
+    });
+    let mode: "relative" | "protocol-relative" = "relative";
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        hits.push(u.pathname);
+        if (u.pathname === "/account") {
+          const loc = mode === "relative" ? "/account/landing?x=1" : `//127.0.0.1:${evil.port}/stolen`;
+          return new Response(null, { status: 302, headers: { location: loc } });
+        }
+        if (u.pathname === "/account/landing") return new Response("zpw_ver=645", { headers: { "content-type": "text/html" } });
+        if (u.pathname.includes("verify-client")) return Response.json({ error_code: 0, data: { verified: true } });
+        if (u.pathname.includes("generate")) return Response.json({ error_code: 0, data: { code: "QR_418_C", image: SAMPLE_PNG_B64 } });
+        if (u.pathname.includes("waiting-scan")) return Response.json({ error_code: 0, data: { avatar: "https://av.test/d.png", display_name: "Rel" } });
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: -13, error_message: "declined" });
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir, "--zalo-base-url", `http://127.0.0.1:${httpServer.port}`]);
+    try {
+      mode = "relative";
+      w.send({ id: 230, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-declined");
+      await w.waitFor((m) => m.id === 230);
+      expect(hits).toContain("/account/landing");
+      expect(evilHits.length).toBe(0);
+
+      mode = "protocol-relative";
+      hits.length = 0;
+      w.send({ id: 231, op: "zalo.startQrLogin", args: {} });
+      const err = await w.waitFor((m) => m.event === "zalo-qr-error");
+      expect(typeof err.data.message).toBe("string");
+      expect(err.data.message).toBe("Không đăng nhập được Zalo. Vui lòng thử lại.");
+      expect((await w.waitFor((m) => m.id === 231)).err.code).toBe(-310);
+      expect(evilHits.length).toBe(0);
+      expect(hits).not.toContain("/stolen");
+    } finally {
+      await w.close();
+      httpServer.stop(true);
+      evil.stop(true);
+    }
+  }, 30000);
 });

@@ -46,6 +46,16 @@ export function localizeChannelError(raw: string | null | undefined): string | n
   return GENERIC;
 }
 
+/** True when `Zalo.startQrLogin()` failed only because the QR code expired (worker `-311` / `invalid_request` carrying `qr_expired`): the dialog asks for a new code instead of showing an error. */
+export function isZaloQrExpiredError(e: unknown): boolean {
+  if (typeof e !== "object" || e === null) return false;
+  const { code, message } = e as { code?: unknown; message?: unknown };
+  const text = typeof message === "string" ? message.toLowerCase() : "";
+  if (text.includes("qr_expired") || text.includes("qr expired")) return true;
+  const isInvalidRequest = code === "invalid_request" || code === -311 || code === "-311" || text.includes("-311");
+  return isInvalidRequest && (text.includes("expired") || text.includes("hết hạn"));
+}
+
 /** True when a thrown error means the Zalo login is gone (`provider_auth`, the worker's `-307`, or a message saying so): the person must scan the QR again. */
 export function isZaloAuthExpiredError(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;

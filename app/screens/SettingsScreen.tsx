@@ -2,7 +2,7 @@ import { computed, Image, Scroll, cleanup, signal, Text, View } from "nsh";
 import { checkForAppUpdate, openUpdateModal, updaterState } from "../stores/updater";
 import { ConversationNetwork, Conversations, Facebook, Settings, Templates, Zalo } from "../stores/coreBridge";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
-import { isZaloAuthExpiredError, localizeChannelError, shouldShowRuntimeBadge } from "../stores/channelAccountStatus";
+import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, shouldShowRuntimeBadge } from "../stores/channelAccountStatus";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
 import { importDataDir, startCore } from "../stores/core";
@@ -466,6 +466,10 @@ function GeneralSettings() {
   );
 }
 
+const QR_MAX_AUTO_REFRESH = 3;
+const QR_LOGIN_FAILED = "Không đăng nhập được Zalo. Thử lại.";
+const QR_REFRESHING = "Mã QR cũ đã hết hạn, đang tạo mã mới…";
+
 /** Zalo accounts: list, verify, delete and the QR login dialog. */
 function ZaloAccounts() {
   const accounts = signal<ZaloAccount[]>([]);
@@ -564,36 +568,88 @@ function ZaloAccounts() {
     await load();
   };
 
-  const startLogin = async () => {
-    // A second press while a login is starting just reopens the dialog the person closed.
+  // RS #418: the QR dialog survives a temporary close, and a code that expires (100 s) is replaced by itself at most 3 times in a row.
+  let autoRefreshes = 0;
+  let expiredSeen = false;
+  let finished = false;
+  let declinedSeen = false;
+  let disposed = false;
+
+  const startLogin = async (auto = false) => {
+    if (disposed) return;
+    // A second press while a login is starting just reopens the dialog the person closed; the live code and status stay as they are.
     if (starting()) { qrOpen.set(true); return; }
+    if (!auto) autoRefreshes = 0;
+    expiredSeen = false;
+    finished = false;
+    declinedSeen = false;
     qrOpen.set(true);
     qrImage.set(null);
     qrError.set(null);
-    qrStatus.set("Đang kết nối Zalo…");
+    qrStatus.set(auto ? QR_REFRESHING : "Đang kết nối Zalo…");
     starting.set(true);
+    let again = false;
     try {
       await Zalo.startQrLogin();
+      // The worker may end the login after an expiry event without an error; a dead code must not stay on screen.
+      if (!finished && expiredSeen) again = onQrExpired();
     } catch (e) {
-      qrError.set("Không đăng nhập được Zalo. Thử lại.");
-      report(e, { retry: () => { void startLogin(); } });
+      if (disposed || finished) return;
+      if (expiredSeen || isZaloQrExpiredError(e)) {
+        // The worker answers an expired code with -311 right after `zalo-qr-expired`: that is not a failure, so no red text and no toast.
+        again = onQrExpired();
+      } else {
+        if (qrError() === null) qrError.set(QR_LOGIN_FAILED);
+        qrStatus.set("");
+        // The worker's `-310` maps to `recall_not_allowed` (message recall) in the shared table; for a login it must never read as a recall failure.
+        if (!declinedSeen) report(e, { retry: () => { void startLogin(); }, say: { recall_not_allowed: QR_LOGIN_FAILED } });
+      }
     } finally {
       starting.set(false);
+      if (!qrOpen()) {
+        // The dialog was closed meanwhile: leave nothing stale for the next press.
+        autoRefreshes = 0;
+        qrImage.set(null);
+        qrError.set(null);
+        qrStatus.set("Đang kết nối Zalo…");
+      }
     }
+    if (again && !disposed && qrOpen()) void startLogin(true);
+  };
+
+  /** Handles an expired code: true when the dialog is open and a new code should be requested (max 3 times in a row). */
+  const onQrExpired = (): boolean => {
+    qrImage.set(null);
+    if (!qrOpen()) return false;
+    if (autoRefreshes < QR_MAX_AUTO_REFRESH) {
+      autoRefreshes += 1;
+      qrError.set(null);
+      qrStatus.set(QR_REFRESHING);
+      return true;
+    }
+    autoRefreshes = 0;
+    qrError.set("Mã QR đã hết hạn nhiều lần. Bấm “Tạo mã mới” để thử lại.");
+    qrStatus.set("");
+    return false;
   };
 
   const closeQr = () => {
     qrOpen.set(false);
+    // A login still waiting for the scan keeps its code and status, so reopening the dialog shows them at once.
+    if (starting()) return;
+    autoRefreshes = 0;
     qrImage.set(null);
     qrError.set(null);
+    qrStatus.set("Đang kết nối Zalo…");
   };
 
   const stop = subscribeCoreEvents((name, payload) => {
+    const live = qrOpen() || starting();
     if (name === "conversation-invalidated") {
       // The worker saw the session expire or the socket drop: the cards refresh by themselves.
       const p = payload as { channel?: string; reason?: string };
       if (p.channel === "zalo" && p.reason === "account_status") void load();
-    } else if (name === "zalo-qr-code" && qrOpen()) {
+    } else if (name === "zalo-qr-code" && live) {
       const p = payload as { image_base64?: string; qr_path?: string };
       qrError.set(null);
       const inline = () => {
@@ -614,28 +670,38 @@ function ZaloAccounts() {
       } else {
         inline();
       }
-    } else if (name === "zalo-qr-scanned" && qrOpen()) {
+    } else if (name === "zalo-qr-scanned" && live) {
       const p = payload as { display_name?: string };
+      autoRefreshes = 0;
       qrStatus.set(`Đã quét bởi ${p.display_name ?? "tài khoản"}. Xác nhận trên điện thoại.`);
     } else if (name === "zalo-qr-success") {
-      closeQr();
+      // `starting()` is still true until `Zalo.startQrLogin()` returns: clear everything here, not through `closeQr`.
+      finished = true;
+      autoRefreshes = 0;
+      qrOpen.set(false);
+      qrImage.set(null);
+      qrError.set(null);
+      qrStatus.set("Đang kết nối Zalo…");
       notify("Đã thêm tài khoản Zalo", "success");
       void load();
-    } else if (name === "zalo-qr-error" && qrOpen()) {
+    } else if (name === "zalo-qr-error" && live) {
+      qrImage.set(null);
       qrError.set("Đăng nhập Zalo thất bại. Thử lại.");
       qrStatus.set("");
-    } else if (name === "zalo-qr-expired" && qrOpen()) {
-      // The core ends the login on expiry; without this the dialog would keep a dead code on screen.
-      // The core issues a fresh code right after: show a waiting state, not a dead error.
+    } else if (name === "zalo-qr-expired" && live) {
+      // The worker ends the login on expiry and answers -311: `startLogin` requests the fresh code once that call returns.
+      expiredSeen = true;
       qrImage.set(null);
-      qrStatus.set("Mã QR cũ đã hết hạn, đang tạo mã mới…");
-    } else if (name === "zalo-qr-declined" && qrOpen()) {
+      qrError.set(null);
+      qrStatus.set(QR_REFRESHING);
+    } else if (name === "zalo-qr-declined" && live) {
+      declinedSeen = true;
       qrImage.set(null);
       qrError.set("Bạn đã từ chối đăng nhập trên điện thoại.");
       qrStatus.set("");
     }
   });
-  cleanup(stop);
+  cleanup(() => { disposed = true; stop(); });
 
   void load();
 
@@ -705,11 +771,14 @@ function ZaloAccounts() {
             <Text testID="settings-zalo-qr-error" class="text-[13px] text-danger">{qrError() ?? ""}</Text>
           </If>
           <If when={qrImage() !== null}>
-            <Image src={qrImage() ?? ""} class="h-56 w-56 rounded-[8px] border border-edge bg-qr-plate p-4" />
+            <Image testID="settings-zalo-qr-image" src={qrImage() ?? ""} class="h-56 w-56 rounded-[8px] border border-edge bg-qr-plate p-4" />
           </If>
           <Text class="text-[13px] text-ink-secondary">{qrStatus()}</Text>
-          <View class="flex-row justify-end">
-            <Button label="Đóng" onPress={closeQr} />
+          <View class="flex-row justify-end gap-2">
+            <If when={qrError() !== null && !starting()}>
+              <Button testID="settings-zalo-qr-retry" variant="primary" label="Tạo mã mới" onPress={() => { void startLogin(); }} />
+            </If>
+            <Button testID="settings-zalo-qr-close" label="Đóng" onPress={closeQr} />
           </View>
         </View>
       </Modal>
