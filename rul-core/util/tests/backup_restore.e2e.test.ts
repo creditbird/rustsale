@@ -168,6 +168,61 @@ describe("backup.inspect / backup.restore", () => {
     expect(count(p, "SELECT count(*) c FROM messages")).toBe(12);
   });
 
+  test("RS #428: account matching prioritizes (channel, self_external_id) over (channel, provider_account_key) and falls back cleanly on NULL/empty self_external_id", async () => {
+    const src = dataDir(true);
+    // Give messenger an empty self_external_id ('') in source so fallback to (channel, provider_account_key) is also verified.
+    const sdb = new Database(join(src, "rustsale.db"));
+    sdb.run("UPDATE channel_accounts SET self_external_id='' WHERE channel='messenger'");
+    sdb.close();
+    const bak: string = (await once(src, "backup.create", { outputPath: join(src, "prio.rsbak") })).ok.outputPath;
+
+    const dst = dataDir(false);
+    const db = new Database(join(dst, "rustsale.db"));
+    db.exec("PRAGMA foreign_keys=ON");
+    // Lower-id Zalo account shares provider_account_key ('zalo-acc-1') but has a different self_external_id.
+    const zaloKeyOnlyId = Number(
+      db.query("INSERT INTO channel_accounts(channel,provider_account_key,display_name,enabled,connection_status,created_at,updated_at,self_external_id) VALUES('zalo','zalo-acc-1','Old Key Only',0,'disconnected','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','zuid-other')").run().lastInsertRowid,
+    );
+    // Higher-id LIVE Zalo account has a different provider_account_key but matches self_external_id ('zuid-1') -> MUST win.
+    const zaloSelfMatchId = Number(
+      db.query("INSERT INTO channel_accounts(channel,provider_account_key,display_name,enabled,connection_status,created_at,updated_at,self_external_id) VALUES('zalo','zalo-live-rekeyed','Live Rekeyed',1,'connected','2026-12-02T00:00:00Z','2026-12-02T00:00:00Z','zuid-1')").run().lastInsertRowid,
+    );
+    db.query("INSERT INTO zalo_sessions(imei,user_agent,cookies_json,language,auth_status,zalo_uid,channel_account_id) VALUES('imei-rekey','UA',?,'vi','ok','zuid-1',?)").run('{"zpw_sek":"LIVE_REKEY_COOKIE"}', zaloSelfMatchId);
+    // Messenger decoy account with self_external_id='' and DIFFERENT key must NOT hijack empty-string match; real key match MUST win.
+    const msgDecoyId = Number(
+      db.query("INSERT INTO channel_accounts(channel,provider_account_key,display_name,enabled,connection_status,created_at,updated_at,self_external_id) VALUES('messenger','messenger-other','Decoy',0,'disconnected','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','')").run().lastInsertRowid,
+    );
+    const msgKeyMatchId = Number(
+      db.query("INSERT INTO channel_accounts(channel,provider_account_key,display_name,enabled,connection_status,created_at,updated_at,self_external_id) VALUES('messenger','messenger-acc-1','Real Messenger',1,'connected','2026-12-02T00:00:00Z','2026-12-02T00:00:00Z',NULL)").run().lastInsertRowid,
+    );
+    db.close();
+
+    const w = new Worker(bin, dst);
+    const r1 = await w.call("backup.restore", { inputPath: bak });
+    const r2 = await w.call("backup.restore", { inputPath: bak });
+    await w.stop();
+
+    expect(r1.err).toBeUndefined();
+    expect(r1.ok.matchedAccounts).toBe(2); // zalo (by self_external_id) + messenger (by provider_account_key)
+    expect(r1.ok.importedAccounts).toBe(2); // whatsapp + email
+    expect(r1.ok.importedMessages).toBe(12);
+    expect(r2.err).toBeUndefined();
+    expect(r2.ok.importedAccounts).toBe(0);
+    expect(r2.ok.importedMessages).toBe(0);
+
+    const p = join(dst, "rustsale.db");
+    const check = new Database(p, { readonly: true });
+    const zaloConv = check.query("SELECT channel_account_id FROM channel_conversations WHERE external_thread_id='thread-zalo'").get() as any;
+    const msgConv = check.query("SELECT channel_account_id FROM channel_conversations WHERE external_thread_id='thread-messenger'").get() as any;
+    check.close();
+    expect(zaloConv.channel_account_id).toBe(zaloSelfMatchId);
+    expect(zaloConv.channel_account_id).not.toBe(zaloKeyOnlyId);
+    expect(msgConv.channel_account_id).toBe(msgKeyMatchId);
+    expect(msgConv.channel_account_id).not.toBe(msgDecoyId);
+    expect(count(p, "SELECT count(*) c FROM zalo_sessions WHERE cookies_json LIKE '%LIVE_REKEY_COOKIE%' AND auth_status='ok'")).toBe(1);
+    expect(count(p, "SELECT count(*) c FROM channel_accounts")).toBe(6);
+  });
+
   test("raw .db in a read-only (0500) dir: no -wal/-shm created; inspect + restore work; schema missing newer columns still imports", async () => {
     const roDir = join(tmp, `ro${++n}`); mkdirSync(roDir, { mode: 0o700 });
     const rawPath = join(roDir, "old.db");
