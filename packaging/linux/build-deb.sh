@@ -63,7 +63,7 @@ Depends: $DEPENDS
 Recommends: libsecret-tools
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
-Description: RustSale v4, sales CRM for customer conversations and outreach
+Description: RSale (rustsale-v4), sales CRM for customer conversations and outreach
  Native (GTK 4) desktop app with its own directory, command,
  desktop entry and icon.
 CONTROL

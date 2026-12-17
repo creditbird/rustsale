@@ -1,6 +1,6 @@
 /**
  * RS-V4 #371: Comprehensive Molecular E2E & Security Test Suite (Daylight & Midnight, 4 Channels):
- *   1. Spacious OpenMausBot / RustSale v2 Lightbox (`ImageGalleryModal.tsx`):
+ *   1. Spacious OpenMausBot / RSale v2 Lightbox (`ImageGalleryModal.tsx`):
  *      - Lucide magnifying glass icons (`zoom-in`, `zoom-out`, `maximize-2`)
  *      - 2D click-and-drag grab panning when `zoom > 1` with `>= 4px` click-vs-drag guard (never resets zoom!)
  *      - Auto-scrolling horizontal thumbnail strip across 23 overflowing photos on ArrowRight / ArrowLeft
@@ -341,14 +341,14 @@ test("RS-V4 #371 (Item 3 unit): extractMessageLinkCard, extractZaloCallInfo & to
     content: {
       action: "recommened.link",
       href: "https://creditbird.vn/bao-gia-2026",
-      params: JSON.stringify({ mediaTitle: "Bảng giá RustSale 2026", src: "creditbird.vn", desc: "Tự động hoá CSKH đa kênh" }),
+      params: JSON.stringify({ mediaTitle: "Bảng giá RSale 2026", src: "creditbird.vn", desc: "Tự động hoá CSKH đa kênh" }),
       thumb: "https://cdn.creditbird.vn/thumb.jpg",
     },
   };
   expect(extractMessageLinkCard(zaloLink)).toEqual({
     url: "https://creditbird.vn/bao-gia-2026",
     domain: "creditbird.vn",
-    title: "Bảng giá RustSale 2026",
+    title: "Bảng giá RSale 2026",
     description: "Tự động hoá CSKH đa kênh",
     thumbnailUrl: "https://cdn.creditbird.vn/thumb.jpg",
     sourcePlatform: "zalo",

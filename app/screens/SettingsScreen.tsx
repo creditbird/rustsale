@@ -323,7 +323,7 @@ function GeneralSettings() {
     try {
       const saved = await setAutostart(next);
       autostart.set(saved.enabled);
-      notify(saved.enabled ? "Sẽ mở RustSale khi đăng nhập máy" : "Đã tắt mở RustSale khi đăng nhập máy", "success");
+      notify(saved.enabled ? "Sẽ mở RSale khi đăng nhập máy" : "Đã tắt mở RSale khi đăng nhập máy", "success");
     } catch (e) {
       autostart.set(before);
       report(e, { retry: () => { void saveAutostart(next); } });
@@ -606,7 +606,7 @@ function ZaloAccounts() {
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
           <Text class="text-[15px] font-semibold text-ink">Tài khoản Zalo</Text>
-          <Text class="text-xs text-ink-secondary">Đăng nhập một lần, RustSale giữ phiên và tự kết nối lại.</Text>
+          <Text class="text-xs text-ink-secondary">Đăng nhập một lần, RSale giữ phiên và tự kết nối lại.</Text>
         </View>
         <View class="flex-row gap-2">
           <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
@@ -1039,7 +1039,7 @@ function FacebookAccounts() {
       <View class="flex-row items-center justify-between">
         <View class="gap-1">
           <Text class="text-[15px] font-semibold text-ink">Trang Facebook</Text>
-          <Text class="text-xs text-ink-secondary">Kết nối bằng Page ID và access token; RustSale kiểm tra token với Meta.</Text>
+          <Text class="text-xs text-ink-secondary">Kết nối bằng Page ID và access token; RSale kiểm tra token với Meta.</Text>
         </View>
         <View class="flex-row gap-2">
           <IconButton icon="refresh-cw" label="Làm mới" onPress={() => { void load(); }} />
@@ -1123,7 +1123,7 @@ function FacebookAccounts() {
 
       <Modal open={removing() !== null} title="Xoá trang Facebook?" onClose={() => removing.set(null)}>
         <View class="gap-3">
-          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.pageName ?? removing()?.pageId ?? ""}” sẽ bị ngắt khỏi RustSale.`}</Text>
+          <Text class="text-[13px] text-ink-secondary">{`“${removing()?.pageName ?? removing()?.pageId ?? ""}” sẽ bị ngắt khỏi RSale.`}</Text>
           <View class="flex-row justify-end gap-2">
             <Button label="Giữ lại" autoFocus onPress={() => removing.set(null)} />
             <Button testID="settings-fb-confirm-del" variant="destructive" label="Xoá"

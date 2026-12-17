@@ -1,7 +1,7 @@
 /**
  * RS-V4 #335: the desktop shell the person actually sees, wired to the real OS (NSH 0.8 `nsh/desktop`, `nsh`):
  *
- * - the system tray icon and its menu (`Mở RustSale`, `Không làm phiền`, `Thoát RustSale`);
+ * - the system tray icon and its menu (`Mở RSale`, `Không làm phiền`, `Thoát RSale` (localized with `t()`));
  * - closing the window: with `close_to_tray` ON and a tray that really exists the window hides; otherwise the X button
  *   quits. This fail-safe is the point: a tray that did not come up must never leave a hidden window and a background
  *   process with nothing to bring them back;
@@ -20,7 +20,7 @@ import { Conversations, Settings } from "./coreBridge";
 import { startCore } from "./core";
 import { subscribeCoreEvents } from "./coreEventSource";
 import { applyCurrency } from "./currency";
-import { applyLanguage } from "./i18n";
+import { applyLanguage, t } from "./i18n";
 import { route, type RouteId } from "./nav";
 import {
   activeConversationId,
@@ -291,13 +291,13 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
       try {
         deps.tray.set({
           icon: deps.icon,
-          tooltip: "RustSale",
+          tooltip: "RSale",
           onClick: showWindow,
           menu: [
-            { label: "Mở RustSale", onSelect: showWindow },
-            { label: "Không làm phiền (DND)", checked: dnd, onSelect: toggleDnd },
+            { label: t("tray.open"), onSelect: showWindow },
+            { label: t("tray.dnd"), checked: dnd, onSelect: toggleDnd },
             { type: "separator" },
-            { label: "Thoát RustSale", onSelect: () => deps.app.quit() },
+            { label: t("tray.quit"), onSelect: () => deps.app.quit() },
           ],
         });
         trayReady.set(true);

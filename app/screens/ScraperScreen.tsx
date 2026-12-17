@@ -111,7 +111,7 @@ export function canDelete(status: string): boolean {
  */
 export function actionHint(actionRequired: string | null): string {
   const what = actionRequired !== null && actionRequired.trim() !== "" ? `${actionRequired.trim()}. ` : "";
-  return `${what}Mở cửa sổ trình duyệt vừa hiện ra, xử lý bước xác minh của Google rồi bấm “Tiếp tục”. Không thấy cửa sổ? Hãy mở RustSale trong phiên màn hình desktop.`;
+  return `${what}Mở cửa sổ trình duyệt vừa hiện ra, xử lý bước xác minh của Google rồi bấm “Tiếp tục”. Không thấy cửa sổ? Hãy mở RSale trong phiên màn hình desktop.`;
 }
 
 /** "3/10 ô · 2 ô lỗi · 14 địa điểm · đang quét": what the job has done, and which step it is on while it runs; "đang chờ tới lượt" while queued. */

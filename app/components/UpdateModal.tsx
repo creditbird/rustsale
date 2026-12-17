@@ -1,5 +1,6 @@
-import { Scroll, Text, View } from "nsh";
+import { Image, Scroll, Text, View } from "nsh";
 import { Progress } from "nsh/base";
+import brandLogo from "../assets/tray-icon.png";
 import { Badge, Button, Modal } from "../ui";
 import {
   closeUpdateModal,
@@ -22,9 +23,17 @@ export function UpdateModal() {
     >
       <View class="gap-4">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs text-ink-secondary">
-            RustSale CRM & Outreach Pro
-          </Text>
+          <View class="flex-row items-center gap-2">
+            <Image
+              testID="update-brand-logo"
+              src={brandLogo}
+              accessibilityLabel="RSale"
+              style={{ width: 24, height: 24, borderRadius: 6 }}
+            />
+            <Text class="text-xs text-ink-secondary">
+              RSale CRM & Outreach Pro
+            </Text>
+          </View>
           <If when={updaterState().availableVersion !== null}>
             <Badge
               label={`v${updaterState().availableVersion ?? ""}`}

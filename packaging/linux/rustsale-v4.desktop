@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=RustSale v4
+Name=RSale
 GenericName=Sales CRM
 Comment=Customer conversations, outreach and lead management
 Exec=/usr/bin/rustsale-v4

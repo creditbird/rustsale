@@ -112,7 +112,7 @@ export function LicenseModal() {
       <View class="min-h-0 flex-1 gap-3">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="min-w-0 flex-1 text-xs text-ink-secondary">
-            Quản lý Hardware ID, thiết bị và gói bản quyền RustSale
+            Quản lý Hardware ID, thiết bị và gói bản quyền RSale
           </Text>
           <If when={licensePreventClose()}>
             <View testID="license-gate-badge">
@@ -160,7 +160,7 @@ export function LicenseModal() {
                     <Text class="text-xs text-ink-secondary">
                       {isConnectionError()
                         ? "Vui lòng kiểm tra kết nối mạng và thử lại."
-                        : "Vui lòng đăng nhập hoặc gia hạn gói thiết bị để tiếp tục sử dụng RustSale."}
+                        : "Vui lòng đăng nhập hoặc gia hạn gói thiết bị để tiếp tục sử dụng RSale."}
                     </Text>
                   </View>
                   <If when={isConnectionError()}>

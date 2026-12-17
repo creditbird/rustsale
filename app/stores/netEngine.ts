@@ -46,7 +46,7 @@ const ERR_PAGE_REF_EXPIRED = -110;
 const ERR_NET_UNAVAILABLE = -111;
 const ERR_NET_REJECTED = -112;
 
-const ENGINE_DOWN = "Dịch vụ nền của RustSale chưa sẵn sàng. Thử lại sau ít giây, hoặc khởi động lại trong Cài đặt.";
+const ENGINE_DOWN = "Dịch vụ nền của RSale chưa sẵn sàng. Thử lại sau ít giây, hoặc khởi động lại trong Cài đặt.";
 const NET_DOWN = "Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.";
 const PAGE_REF_EXPIRED = "Phiên chọn Page đã hết hạn. Tải lại danh sách Page.";
 
@@ -72,7 +72,7 @@ export function toNetError(e: unknown): NetError {
     case ERR_NET_UNAVAILABLE:
       return new NetError("unavailable", "network unavailable", engineSentence(e) ?? NET_DOWN);
     case ERR_UNSUPPORTED_OP:
-      return new NetError("internal", "engine does not know this op", "Dịch vụ nền là bản cũ chưa hỗ trợ thao tác này. Hãy cập nhật RustSale.");
+      return new NetError("internal", "engine does not know this op", "Dịch vụ nền là bản cũ chưa hỗ trợ thao tác này. Hãy cập nhật RSale.");
     case "WORKER_DEAD":
     case "WORKER_EXITED":
     case "WORKER_CLOSED":
