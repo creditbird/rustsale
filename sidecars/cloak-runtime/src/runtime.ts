@@ -1,16 +1,20 @@
-import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import * as cloak from 'cloakbrowser';
 import type { BinaryInfo } from 'cloakbrowser';
 import * as playwright from 'playwright-core';
 import type { BrowserContext, Page } from 'playwright-core';
+import { enrichEmailFromWebsite, type EnrichEmailResult } from './emailEnricher';
 import { inspectGoogleMapsPage } from './googleMaps';
+import { scrapeUnitOnPage, type ScrapeUnitResult } from './googleMapsScraper';
 import {
   RuntimeFault,
+  type EnrichEmailPayload,
   type EvaluatePayload,
   type LaunchPayload,
   type NavigatePayload,
+  type ScrapeUnitPayload,
   type ScreenshotPayload,
 } from './protocol';
 
@@ -297,6 +301,7 @@ export class CloakRuntime {
   private page: Page | null = null;
   private browserProcess: ChildProcess | null = null;
   private profileDir: string | null = null;
+  private launchedHeadless: boolean | null = null;
 
   constructor(options: CloakRuntimeOptions = {}) {
     configureCloakBrowserEnvironment(options);
@@ -320,9 +325,12 @@ export class CloakRuntime {
     if (!payload.profileDir) {
       throw new RuntimeFault('invalid_input', 'profileDir is required', false);
     }
-    assertDisplayForHeadedLaunch(resolveHeadless(payload.headless));
+    const headless = resolveHeadless(payload.headless);
+    assertDisplayForHeadedLaunch(headless);
     await this.shutdown();
+    mkdirSync(payload.profileDir, { recursive: true });
     this.profileDir = payload.profileDir;
+    this.launchedHeadless = headless;
     await cleanStaleProfile(payload.profileDir);
     const transport = preferredBrowserTransport();
     try {
@@ -459,6 +467,28 @@ export class CloakRuntime {
     return inspectGoogleMapsPage(this.requirePage());
   }
 
+  async scrapeUnit(payload: ScrapeUnitPayload): Promise<ScrapeUnitResult> {
+    if (!payload?.profileDir || typeof payload.profileDir !== 'string') {
+      throw new RuntimeFault('invalid_input', 'profileDir is required for scrape_unit', false);
+    }
+    const headless = resolveHeadless(payload.headless);
+    if (
+      !this.page ||
+      this.page.isClosed() ||
+      this.profileDir !== payload.profileDir ||
+      this.launchedHeadless !== headless
+    ) {
+      await this.launch({ profileDir: payload.profileDir, headless });
+    }
+    return scrapeUnitOnPage(this.requirePage(), payload, (url, timeoutMs) =>
+      this.navigate({ url, timeoutMs }),
+    );
+  }
+
+  async enrichEmail(payload: EnrichEmailPayload): Promise<EnrichEmailResult> {
+    return enrichEmailFromWebsite(payload);
+  }
+
   async shutdown(): Promise<{ stopped: true }> {
     const browser = this.browser;
     const context = this.context;
@@ -469,6 +499,7 @@ export class CloakRuntime {
     this.page = null;
     this.browserProcess = null;
     this.profileDir = null;
+    this.launchedHeadless = null;
 
     if (context) {
       const contextBrowser = context.browser();

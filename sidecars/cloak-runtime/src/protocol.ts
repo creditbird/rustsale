@@ -6,6 +6,8 @@ export type RuntimeCommand =
   | 'evaluate'
   | 'screenshot'
   | 'health_check'
+  | 'scrape_unit'
+  | 'enrich_email'
   | 'shutdown';
 
 export type RuntimeErrorKind =
@@ -17,6 +19,7 @@ export type RuntimeErrorKind =
   | 'consent_required'
   | 'rate_limited'
   | 'selector_changed'
+  | 'place_unavailable'
   | 'invalid_response'
   | 'browser_startup'
   | 'runtime_unavailable'
@@ -33,6 +36,7 @@ export interface RuntimeError {
   kind: RuntimeErrorKind;
   message: string;
   retryable: boolean;
+  blockedUrl?: string;
 }
 
 export type RuntimeResponse =
@@ -60,11 +64,43 @@ export interface ScreenshotPayload {
   fullPage?: boolean;
 }
 
+export interface ScrapeUnitBbox {
+  lat_min: number;
+  lat_max: number;
+  lng_min: number;
+  lng_max: number;
+}
+
+export interface ScrapeUnitPayload {
+  jobId?: string;
+  unitId?: string;
+  mode?: string;
+  keyword?: string;
+  location?: string | null;
+  bbox?: [number, number, number, number] | ScrapeUnitBbox | null;
+  headless?: boolean;
+  profileDir: string;
+  unitKey?: string;
+  unitType: string;
+  unitPayload?: Record<string, unknown>;
+  baseUrl?: string;
+}
+
+export interface EnrichEmailPayload {
+  url: string;
+  allowPrivateForTest?: boolean;
+  timeoutMs?: number;
+  siteDeadlineMs?: number;
+  maxRedirects?: number;
+  maxBodyBytes?: number;
+}
+
 export class RuntimeFault extends Error {
   constructor(
     public readonly kind: RuntimeErrorKind,
     message: string,
     public readonly retryable: boolean,
+    public readonly blockedUrl?: string,
   ) {
     super(message);
     this.name = 'RuntimeFault';
@@ -94,11 +130,15 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequest {
 
 export function runtimeError(error: unknown): RuntimeError {
   if (error instanceof RuntimeFault) {
-    return {
+    const out: RuntimeError = {
       kind: error.kind,
       message: stripTerminalControlSequences(error.message),
       retryable: error.retryable,
     };
+    if (error.blockedUrl) {
+      out.blockedUrl = stripTerminalControlSequences(error.blockedUrl);
+    }
+    return out;
   }
   const message = stripTerminalControlSequences(
     error instanceof Error ? error.message : String(error),
