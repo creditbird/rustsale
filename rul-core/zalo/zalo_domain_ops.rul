@@ -108,6 +108,7 @@ export func zdom::init 105
 export func zdom::dispatch_op 106
 export func zdom::sync_group_history_conv 109
 export func zdom::sync_group_history_info 115
+export func zdom::count_group_conversations 124
 
 ffi 0 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
@@ -280,6 +281,9 @@ proof auto rule=func_sig target=120 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=121 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=122 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=123 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=zdom::count_group_conversations lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=125 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
 proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
 proof 128 rule=func_region_effect func=79 slot=none pre=owned post=owned
 proof 129 rule=func_region_effect func=81 slot=none pre=owned post=owned
@@ -404,6 +408,9 @@ func_region_effect func=120 slots=0..=35 pre=owned post=owned
 func_region_effect func=121 slots=0..=35 pre=owned post=owned
 func_region_effect func=122 slots=0..=35 pre=owned post=owned
 func_region_effect func=123 slots=0..=35 pre=owned post=owned
+func_region_effect func=zdom::count_group_conversations slots=0,2,28,31 pre=owned post=owned
+func_region_effect func=125 slots=2 pre=owned post=owned
+func_region_effect func=126 slots=0 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -415,8 +422,8 @@ data seg 0 {
   S_5 = "invalid_request: invalid or missing required argument"
   S_6 = "SELECT channel_account_id, external_thread_id, kind FROM channel_conversations WHERE id = ?1"
   S_7 = "group"
-  S_8 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'sent', NULLIF(?6, 0))"
-  S_9 = "UPDATE channel_conversations SET last_message_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1"
+  S_8 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'sent', NULLIF(?6, 0))"
+  S_9 = "UPDATE channel_conversations SET last_message_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1"
   S_10 = "id"
   S_11 = "conversationId"
   S_12 = "channelAccountId"
@@ -544,8 +551,8 @@ data seg 0 {
   S_134 = "succeeded"
   S_135 = "set_reaction"
   S_136 = "reaction_not_supported: missing reaction or provider message id"
-  S_137 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,'') FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.id = ?1"
-  S_138 = "INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) VALUES (?1, 'self', ?2, 1, strftime('%Y-%m-%dT%H:%M:%SZ','now'), CASE WHEN ?3=1 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%SZ','now') END) ON CONFLICT(message_id, actor_external_id, reaction) DO UPDATE SET reacted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), removed_at = CASE WHEN ?3=1 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%SZ','now') END"
+  S_137 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,''), CASE WHEN m.content_type IN ('system','call') OR m.content_json LIKE '%recommened.calltime%' OR m.content_json LIKE '%recommend.calltime%' OR m.content_json LIKE '%recommened.misscall%' OR m.content_json LIKE '%recommend.misscall%' THEN 1 ELSE 0 END FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.id = ?1"
+  S_138 = "INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) VALUES (?1, COALESCE(NULLIF((SELECT self_external_id FROM channel_accounts WHERE id = ?4), ''), 'self'), ?2, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), CASE WHEN ?3=1 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END) ON CONFLICT(message_id, actor_external_id, reaction) DO UPDATE SET reacted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), removed_at = CASE WHEN ?3=1 THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END"
   S_139 = "undo"
   S_140 = "recall_not_allowed: message must be outbound with provider id and not removed"
   S_141 = "UPDATE messages SET status = 'removed', removed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1"
@@ -633,11 +640,11 @@ data seg 0 {
   S_223 = "user_id"
   S_224 = "accountId"
   S_225 = "account_id"
-  S_226 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,''), m.id FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1 ORDER BY m.id DESC LIMIT 1"
+  S_226 = "SELECT c.channel_account_id, c.external_thread_id, c.kind, COALESCE(m.provider_message_id,''), COALESCE(m.provider_client_message_id,''), m.conversation_id, m.direction, m.status, COALESCE(m.text_content,''), m.id, CASE WHEN m.content_type IN ('system','call') OR m.content_json LIKE '%recommened.calltime%' OR m.content_json LIKE '%recommend.calltime%' OR m.content_json LIKE '%recommened.misscall%' OR m.content_json LIKE '%recommend.misscall%' THEN 1 ELSE 0 END FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE m.provider_message_id = ?1 ORDER BY m.id DESC LIMIT 1"
   S_227 = "SELECT 1 FROM channel_accounts WHERE id = ?1 AND channel = 'zalo' AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' LIMIT 1"
   S_228 = "queued"
   S_229 = "deliveryStatus"
-  S_230 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), NULL, 'queued', NULLIF(?6, 0))"
+  S_230 = "INSERT INTO messages (conversation_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) VALUES (?1, 'outbound', NULLIF(?2,''), NULLIF(?3,''), ?4, ?5, '{}', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL, 'queued', NULLIF(?6, 0))"
   S_231 = "UPDATE message_send_batches SET status = 'queued', updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?1"
   S_232 = "fullAvt"
   S_233 = "avt"
@@ -673,8 +680,8 @@ data seg 0 {
   S_263 = "0"
   S_264 = "INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at) VALUES ((SELECT lead_id FROM channel_identities WHERE channel = 'zalo' AND channel_account_id IS NULL AND external_id = ?2 AND lead_id IS NOT NULL LIMIT 1), 'zalo', ?1, 'zalo_uid', ?2, NULLIF(?3,''), strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(channel, channel_account_id, identity_namespace, external_id) WHERE channel_account_id IS NOT NULL DO UPDATE SET display_name = COALESCE(NULLIF(excluded.display_name,''), channel_identities.display_name), lead_id = COALESCE(channel_identities.lead_id, excluded.lead_id), updated_at = excluded.updated_at"
   S_265 = "SELECT id FROM messages WHERE conversation_id = ?1 AND (provider_message_id = ?2 OR (?3 <> '' AND provider_client_message_id = ?3)) LIMIT 1"
-  S_266 = "INSERT OR IGNORE INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status, reply_to_message_id) SELECT c.id, (SELECT i.id FROM channel_identities i WHERE i.channel = 'zalo' AND i.channel_account_id = c.channel_account_id AND i.identity_namespace = 'zalo_uid' AND i.external_id = ?5 LIMIT 1), CASE WHEN ?5 = '0' OR (?5 <> '' AND ?5 = COALESCE((SELECT a.self_external_id FROM channel_accounts a WHERE a.id = c.channel_account_id), '')) THEN 'outbound' ELSE 'inbound' END, ?2, NULLIF(?3,''), CASE ?7 WHEN 'chat.photo' THEN 'image' WHEN 'chat.video.msg' THEN 'video' WHEN 'chat.voice' THEN 'audio' WHEN 'share.file' THEN 'file' WHEN 'chat.sticker' THEN 'sticker' ELSE 'text' END, NULLIF(?4,''), '{}', CASE WHEN ?6 > 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?6 / 1000.0, 'unixepoch') ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END, strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'received', (SELECT m.id FROM messages m WHERE m.conversation_id = c.id AND ?8 <> '' AND m.provider_message_id = ?8 LIMIT 1) FROM channel_conversations c WHERE c.id = ?1"
-  S_267 = "UPDATE channel_conversations SET last_message_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?2 / 1000.0, 'unixepoch'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND ?2 > 0 AND (last_message_at IS NULL OR julianday(last_message_at) < julianday(strftime('%Y-%m-%dT%H:%M:%fZ', ?2 / 1000.0, 'unixepoch')))"
+  S_266 = "INSERT OR IGNORE INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, provider_client_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, sent_at, status, reply_to_message_id) SELECT c.id, (SELECT i.id FROM channel_identities i WHERE i.channel = 'zalo' AND i.channel_account_id = c.channel_account_id AND i.identity_namespace = 'zalo_uid' AND i.external_id = ?5 LIMIT 1), CASE WHEN ?5 = '0' OR (?5 <> '' AND ?5 = COALESCE((SELECT a.self_external_id FROM channel_accounts a WHERE a.id = c.channel_account_id), '')) THEN 'outbound' ELSE 'inbound' END, ?2, NULLIF(?3,''), CASE WHEN ?9 LIKE '%recommened.calltime%' OR ?9 LIKE '%recommend.calltime%' OR ?9 LIKE '%recommened.misscall%' OR ?9 LIKE '%recommend.misscall%' THEN 'call' WHEN ?7 = 'chat.photo' THEN 'image' WHEN ?7 = 'chat.video.msg' THEN 'video' WHEN ?7 = 'chat.voice' THEN 'audio' WHEN ?7 = 'share.file' THEN 'file' WHEN ?7 = 'chat.sticker' THEN 'sticker' ELSE 'text' END, NULLIF(?4,''), COALESCE(NULLIF(?9,''), '{}'), CASE WHEN ?6 > 100000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?6 / 1000.0, 'unixepoch') WHEN ?6 > 1000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?6, 'unixepoch') ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END, strftime('%Y-%m-%dT%H:%M:%fZ','now'), CASE WHEN ?5 = '0' OR (?5 <> '' AND ?5 = COALESCE((SELECT a.self_external_id FROM channel_accounts a WHERE a.id = c.channel_account_id), '')) THEN (CASE WHEN ?6 > 100000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?6 / 1000.0, 'unixepoch') WHEN ?6 > 1000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?6, 'unixepoch') ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END) ELSE NULL END, CASE WHEN ?5 = '0' OR (?5 <> '' AND ?5 = COALESCE((SELECT a.self_external_id FROM channel_accounts a WHERE a.id = c.channel_account_id), '')) THEN 'sent' ELSE 'received' END, (SELECT m.id FROM messages m WHERE m.conversation_id = c.id AND ?8 <> '' AND m.provider_message_id = ?8 LIMIT 1) FROM channel_conversations c WHERE c.id = ?1"
+  S_267 = "UPDATE channel_conversations SET last_message_at = CASE WHEN ?2 > 100000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?2 / 1000.0, 'unixepoch') ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch') END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND ?2 > 1000000000 AND (last_message_at IS NULL OR julianday(last_message_at) < julianday(CASE WHEN ?2 > 100000000000 THEN strftime('%Y-%m-%dT%H:%M:%fZ', ?2 / 1000.0, 'unixepoch') ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'unixepoch') END))"
   S_268 = "zalo.sync_group_history"
   S_269 = hex "7b226576656e74223a22636f6e766572736174696f6e2d696e76616c696461746564222c2264617461223a7b22636f6e766572736174696f6e4964223a"
   S_270 = hex "2c226c6561644964223a6e756c6c2c226368616e6e656c223a227a616c6f222c22726561736f6e223a22686973746f7279222c226d6573736167654964223a6e756c6c7d7d"
@@ -695,6 +702,15 @@ data seg 0 {
   S_285 = "SELECT CAST(strftime('%s','now') AS INTEGER)"
   S_286 = "INSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT cc.id, ci.id, 'member', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM channel_conversations cc JOIN channel_identities ci ON ci.channel = 'zalo' AND ci.channel_account_id = cc.channel_account_id AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = cc.external_thread_id WHERE cc.id = ?1 AND cc.kind = 'direct' AND cc.external_thread_id NOT IN ('', '0')"
   S_287 = "INSERT OR IGNORE INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) SELECT DISTINCT ?1, m.sender_identity_id, 'member', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM messages m WHERE m.conversation_id = ?1 AND m.sender_identity_id IS NOT NULL"
+  S_288 = "UPDATE message_reactions SET removed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE message_id = ?1 AND reaction = ?2 AND actor_external_id IN ('self', COALESCE(NULLIF((SELECT self_external_id FROM channel_accounts WHERE id = ?3), ''), 'self')) AND removed_at IS NULL"
+  S_289 = "DELETE FROM message_reactions WHERE message_id = ?1 AND reaction = ?2 AND actor_external_id = 'self' AND COALESCE(NULLIF((SELECT self_external_id FROM channel_accounts WHERE id = ?3), ''), '') <> ''"
+  S_290 = "SELECT mr.reaction, SUM(mr.count), MAX(CASE WHEN mr.actor_external_id = 'self' OR mr.actor_external_id = COALESCE(NULLIF((SELECT self_external_id FROM channel_accounts WHERE id = ?2), ''), 'self') THEN 1 ELSE 0 END), COALESCE((SELECT json_group_array(json_object('identityId', ci.id, 'externalId', r2.actor_external_id, 'displayName', ci.display_name, 'avatarUrl', ci.avatar_url)) FROM message_reactions r2 LEFT JOIN channel_identities ci ON ci.channel = 'zalo' AND ci.channel_account_id = ?2 AND ci.external_id = r2.actor_external_id WHERE r2.message_id = mr.message_id AND r2.reaction = mr.reaction AND r2.removed_at IS NULL), '[]') FROM message_reactions mr WHERE mr.message_id = ?1 AND mr.removed_at IS NULL GROUP BY mr.reaction ORDER BY mr.reaction ASC"
+  S_291 = "reactionIcon"
+  S_292 = "includesMe"
+  S_293 = "actors"
+  S_294 = "clientId"
+  S_295 = "SELECT COUNT(*) FROM channel_conversations WHERE channel_account_id = ?1 AND kind = 'group'"
+  S_296 = "reaction_not_supported: cannot react to system or call message"
 }
 
 # func 15: pack_span
@@ -2504,6 +2520,17 @@ If $f91_ok
     RegionStore i64x1 2 11 $f91_cl
   End
 End
+$f91_hasc = RegionLoad i64x1 2 11
+$f91_noc = CmpLt $f91_hasc 1
+If $f91_noc
+  $f91_fcid = RegionLoad i64x1 2 54
+  $f91_hfc = CmpGt $f91_fcid 0
+  If $f91_hfc
+    $f91_fcl = Call 126($f91_fcid, COL_C)
+    RegionStore i64x1 2 11 $f91_fcl
+  End
+End
+RegionStore i64x1 2 54 0
 End 0
 
 # func 92: op_send_friend_req
@@ -2606,9 +2633,11 @@ local %rc = 23
 local %mid = 24
 local %fsz = 25
 local %stk_src = 26
+local %cid = 27
 %is_grp = RegionLoad i64x1 2 20
 RegionStore i64x1 2 12 0
 RegionStore i64x1 2 14 0
+RegionStore i64x1 2 54 0
 %st_i = Call 72(%pidx, S_56.off, S_56.len)
 $f93_st_m = CmpLt %st_i 0
 If $f93_st_m
@@ -2679,6 +2708,9 @@ If $f93_has_st
     _ = Call 52(COL_A, %tid_len)
     _ = Call 49(S_43.off, S_43.len)
     _ = Call 50(%is_grp)
+    %cid = Call 125()
+    _ = Call 49(S_294.off, S_294.len)
+    _ = Call 50(%cid)
     _ = Call 49(S_64.off, S_64.len)
     _ = Call 55(0, %rc)
     $f93_sm_l = Call 56()
@@ -2769,6 +2801,9 @@ If $f93_has_stk
   _ = Call 50(%stk_t)
   _ = Call 49(S_90.off, S_90.len)
   _ = Call 50(101)
+  %cid = Call 125()
+  _ = Call 49(S_294.off, S_294.len)
+  _ = Call 50(%cid)
   If $f93_ig_s
     _ = Call 49(S_88.off, S_88.len)
   Else
@@ -2813,6 +2848,9 @@ _ = Call 49(S_42.off, S_42.len)
 _ = Call 52(COL_A, %tid_len)
 _ = Call 49(S_43.off, S_43.len)
 _ = Call 50(%is_grp)
+%cid = Call 125()
+_ = Call 49(S_294.off, S_294.len)
+_ = Call 50(%cid)
 _ = Call 49(S_39.off, S_39.len)
 _ = Call 52(COL_D, %tx_l)
 %m_idx = Call 72(%pidx, S_46.off, S_46.len)
@@ -3244,6 +3282,7 @@ local %conv_id = 5
 local %mid = 6
 local %stmt = 7
 local %is_ph = 8
+local %cid = 9
 $f96_ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
 %acc_id = Call 76($f96_ai, 0)
 $f96_pi = Call 74(S_101.off, S_101.len, S_102.off, S_102.len)
@@ -3308,6 +3347,13 @@ If $f96_do_fu
       $f96_dnok = CmpGt $f96_dnl 0
       If $f96_dnok
         %dn_l = $f96_dnl
+      Else
+        $f96_dni2 = Call 72(0, S_104.off, S_104.len)
+        $f96_dnl2 = Call 75($f96_dni2, COL_B)
+        $f96_dnok2 = CmpGt $f96_dnl2 0
+        If $f96_dnok2
+          %dn_l = $f96_dnl2
+        End
       End
     End
   End
@@ -3357,6 +3403,9 @@ If $f96_has_im
   _ = Call 52(COL_A, %uid_l)
   _ = Call 49(S_43.off, S_43.len)
   _ = Call 50(0)
+  %cid = Call 125()
+  _ = Call 49(S_294.off, S_294.len)
+  _ = Call 50(%cid)
   _ = Call 49(S_39.off, S_39.len)
   _ = Call 52(COL_D, %im_l)
   $f96_sml = Call 56()
@@ -3566,6 +3615,12 @@ local %stmt = 9
 local %mid_str_l = 10
 local %f98_found = 11
 local %f98_kl_v = 12
+local %is_blk = 13
+local %r_il = 14
+local %r_cnt = 15
+local %r_me = 16
+local %r_al = 17
+local %r_st = 18
 %acc_id = 0
 %tid_l = 0
 %pm_l = 0
@@ -3573,6 +3628,7 @@ local %f98_kl_v = 12
 %f98_kl_v = 0
 %mid_str_l = 0
 %f98_found = 0
+%is_blk = 0
 $f98_mi = Call 74(S_112.off, S_112.len, S_126.off, S_126.len)
 %mid = Call 76($f98_mi, 0)
 $f98_mi_ok = CmpGt $f98_mi -1
@@ -3618,6 +3674,7 @@ If $f98_try_id
     %f98_kl_v = Call 84(%stmt, 2, BIND_SCR, 64)
     %pm_l = Call 84(%stmt, 3, COL_B, 256)
     %cm_l = Call 84(%stmt, 4, COL_C, 256)
+    %is_blk = Call 83(%stmt, 9)
     %f98_found = 1
   End
   _ = Call 82(%stmt)
@@ -3637,6 +3694,7 @@ If $f98_trys
     %pm_l = Call 84(%stmt, 3, COL_B, 256)
     %cm_l = Call 84(%stmt, 4, COL_C, 256)
     %mid = Call 83(%stmt, 9)
+    %is_blk = Call 83(%stmt, 10)
     %f98_found = 1
   End
   _ = Call 82(%stmt)
@@ -3645,6 +3703,11 @@ $f98_sm = CmpEq %f98_found 0
 If $f98_sm
   $f98_enf = Call 16(ERR_NOT_FOUND, S_4.off, S_4.len)
   Return $f98_enf
+End
+$f98_blk1 = CmpEq %is_blk 1
+If $f98_blk1
+  $f98_eblk = Call 16(ERR_REACTION_NOT_SUPPORTED, S_296.off, S_296.len)
+  Return $f98_eblk
 End
 $f98_pmb = CmpLt %pm_l 1
 If $f98_pmb
@@ -3689,8 +3752,31 @@ If $f98_sok
   _ = Call 79(%stmt, 1, %mid)
   _ = Call 80(%stmt, 2, COL_D, %rl)
   _ = Call 79(%stmt, 3, %act)
+  _ = Call 79(%stmt, 4, %acc_id)
   _ = Call 81(%stmt)
   _ = Call 82(%stmt)
+End
+$f98_isa2 = CmpEq %act 1
+If $f98_isa2
+  %stmt = Call 78(S_289.off, S_289.len)
+  $f98_dok = CmpGt %stmt 0
+  If $f98_dok
+    _ = Call 79(%stmt, 1, %mid)
+    _ = Call 80(%stmt, 2, COL_D, %rl)
+    _ = Call 79(%stmt, 3, %acc_id)
+    _ = Call 81(%stmt)
+    _ = Call 82(%stmt)
+  End
+Else
+  %stmt = Call 78(S_288.off, S_288.len)
+  $f98_uok = CmpGt %stmt 0
+  If $f98_uok
+    _ = Call 79(%stmt, 1, %mid)
+    _ = Call 80(%stmt, 2, COL_D, %rl)
+    _ = Call 79(%stmt, 3, %acc_id)
+    _ = Call 81(%stmt)
+    _ = Call 82(%stmt)
+  End
 End
 _ = Call 31()
 _ = Call 36(S_129.off, S_129.len)
@@ -3706,7 +3792,44 @@ _ = Call 33(34)
 _ = Call 35(S_134.off, S_134.len)
 _ = Call 33(34)
 _ = Call 36(S_24.off, S_24.len)
-_ = Call 35(S_26.off, S_26.len)
+_ = Call 33(91)
+%stmt = Call 78(S_290.off, S_290.len)
+$f98_rok = CmpGt %stmt 0
+If $f98_rok
+  _ = Call 79(%stmt, 1, %mid)
+  _ = Call 79(%stmt, 2, %acc_id)
+  Block
+    Loop
+      %r_st = Call 81(%stmt)
+      $f98_rrow = CmpEq %r_st SQLITE_ROW
+      $f98_rdn = MaskNot $f98_rrow
+      BrIf $f98_rdn 1
+      %r_il = Call 84(%stmt, 0, COL_A, 256)
+      %r_cnt = Call 83(%stmt, 1)
+      %r_me = Call 83(%stmt, 2)
+      %r_al = Call 84(%stmt, 3, COL_B, 65536)
+      _ = Call 34()
+      _ = Call 33(123)
+      _ = Call 36(S_291.off, S_291.len)
+      _ = Call 39(COL_A, %r_il)
+      _ = Call 36(S_181.off, S_181.len)
+      _ = Call 37(%r_cnt)
+      _ = Call 36(S_292.off, S_292.len)
+      _ = Call 38(%r_me)
+      _ = Call 36(S_293.off, S_293.len)
+      $f98_hasact = CmpGt %r_al 0
+      If $f98_hasact
+        _ = Call 41(COL_B, %r_al)
+      Else
+        _ = Call 35(S_26.off, S_26.len)
+      End
+      _ = Call 33(125)
+      Br 0
+    End
+  End
+  _ = Call 82(%stmt)
+End
+_ = Call 33(93)
 $f98_ol = Call 43()
 End $f98_ol
 
@@ -5386,6 +5509,7 @@ local %gma = 23
 local %skip_id = 24
 local %has_more = 25
 local %nxi = 26
+local %cj_l = 27
 RegionStore i64x1 2 40 0
 RegionStore i64x1 2 41 0
 RegionStore i64x1 2 44 0
@@ -5516,6 +5640,7 @@ If $f110_nok
                 %ts = 0
               End
               %tx_l = 0
+              %cj_l = 0
               %cn = Call 72(%item, S_19.off, S_19.len)
               $f110_cnh = CmpGt %cn -1
               If $f110_cnh
@@ -5523,9 +5648,30 @@ If $f110_nok
                 $f110_cks = CmpEq $f110_ck KIND_STRING
                 If $f110_cks
                   %tx_l = Call 112(%cn, COL_D, 200000)
+                  $f110_txp = CmpGt %tx_l 1
+                  If $f110_txp
+                    $f110_tb0 = RegionLoad u8x1 0 COL_D
+                    $f110_tb0i = Cast $f110_tb0
+                    $f110_isjo = CmpEq $f110_tb0i 123
+                    $f110_sm = CmpLt %tx_l 16001
+                    $f110_cpj = MaskAnd $f110_isjo $f110_sm
+                    If $f110_cpj
+                      _ = Call 22(COL_D, BIND_SCR, %tx_l)
+                      %cj_l = %tx_l
+                    End
+                  End
                 End
                 $f110_cko = CmpEq $f110_ck KIND_OBJECT
                 If $f110_cko
+                  $f110_co = Call json::node_off(%cn)
+                  $f110_cl = Call json::node_len(%cn)
+                  $f110_clok1 = CmpGt $f110_cl 1
+                  $f110_clok2 = CmpLt $f110_cl 16001
+                  $f110_clok = MaskAnd $f110_clok1 $f110_clok2
+                  If $f110_clok
+                    _ = Call 19($f110_co, BIND_SCR, $f110_cl)
+                    %cj_l = $f110_cl
+                  End
                   $f110_t1 = Call 72(%cn, S_259.off, S_259.len)
                   %tx_l = Call 112($f110_t1, COL_D, 200000)
                   $f110_t1e = CmpLt %tx_l 1
@@ -5608,6 +5754,7 @@ If $f110_nok
                     _ = Call 79(%stmt, 6, %ts)
                     _ = Call 80(%stmt, 7, MT_SCR, %mt_l)
                     _ = Call 80(%stmt, 8, QG_SCR, %qg_l)
+                    _ = Call 80(%stmt, 9, BIND_SCR, %cj_l)
                     $f110_ist = Call 81(%stmt)
                     _ = Call 82(%stmt)
                     $f110_idone = CmpEq $f110_ist SQLITE_DONE
@@ -5932,6 +6079,7 @@ If $f117_nok
 End
 RegionStore i64x1 2 48 %cur
 RegionStore i64x1 2 49 0
+RegionStore i64x1 2 55 %cur
 $f117_has = CmpGt %cur 0
 If $f117_has
   RegionStore i64x1 2 46 2
@@ -6420,5 +6568,96 @@ _ = Call 36(S_281.off, S_281.len)
 _ = Call 37($f123_nph)
 $f123_ol = Call 43()
 End $f123_ol
+
+# func 124: zdom::count_group_conversations(acc_id) -> count | -1
+$fn_124 = Func zdom::count_group_conversations
+local %acc_id = 0
+local %stmt = 1
+local %cnt = 2
+%cnt = -1
+$f124_bad = CmpLt %acc_id 1
+If $f124_bad
+  Return -1
+End
+%stmt = Call 78(S_295.off, S_295.len)
+$f124_ok = CmpGt %stmt 0
+If $f124_ok
+  _ = Call 79(%stmt, 1, %acc_id)
+  $f124_sr = Call 81(%stmt)
+  $f124_row = CmpEq $f124_sr SQLITE_ROW
+  If $f124_row
+    %cnt = Call 83(%stmt, 0)
+  Else
+    %cnt = 0
+  End
+  _ = Call 82(%stmt)
+End
+End %cnt
+
+# func 125: next_client_id() -> i64 (monotonic epoch ms, stored in zdom.meta[54])
+$fn_125 = Func 125
+$f125_ns = SysClockGettime 0
+$f125_ms = Div $f125_ns 1000000
+$f125_prev = RegionLoad i64x1 2 56
+$f125_gt = CmpGt $f125_ms $f125_prev
+If $f125_gt
+  RegionStore i64x1 2 56 $f125_ms
+  RegionStore i64x1 2 54 $f125_ms
+  Return $f125_ms
+End
+$f125_nxt = Add $f125_prev 1
+RegionStore i64x1 2 56 $f125_nxt
+RegionStore i64x1 2 54 $f125_nxt
+End $f125_nxt
+
+# func 126: write_i64_to_in(val, dst_off) -> len
+$fn_126 = Func 126
+local %val = 0
+local %dst = 1
+local %v = 2
+local %len = 3
+local %lo = 4
+local %hi = 5
+%v = %val
+%len = 0
+$f126_z = CmpLt %v 1
+If $f126_z
+  $f126_c0 = Cast u8x1 48
+  RegionStore u8x1 0 %dst $f126_c0
+  Return 1
+End
+Block
+  Loop
+    $f126_pos = CmpGt %v 0
+    $f126_dn = MaskNot $f126_pos
+    BrIf $f126_dn 1
+    $f126_d = Rem %v 10
+    $f126_ch = Add 48 $f126_d
+    $f126_b = Cast u8x1 $f126_ch
+    $f126_p = Add %dst %len
+    RegionStore u8x1 0 $f126_p $f126_b
+    %len = Add %len 1
+    %v = Div %v 10
+    Br 0
+  End
+End
+%lo = %dst
+$f126_em = Sub %len 1
+%hi = Add %dst $f126_em
+Block
+  Loop
+    $f126_lt = CmpLt %lo %hi
+    $f126_dn2 = MaskNot $f126_lt
+    BrIf $f126_dn2 1
+    $f126_a = RegionLoad u8x1 0 %lo
+    $f126_b2 = RegionLoad u8x1 0 %hi
+    RegionStore u8x1 0 %lo $f126_b2
+    RegionStore u8x1 0 %hi $f126_a
+    %lo = Add %lo 1
+    %hi = Sub %hi 1
+    Br 0
+  End
+End
+End %len
 
 output $fn_106
