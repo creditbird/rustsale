@@ -46,6 +46,82 @@ export interface SendZaloFriendRequestResult {
   channelAccountId: number;
 }
 
+/** Reply of `zalo.sync_group_history` (RS #422): rows added to SQLite + the server cursor for the next older page. */
+export interface ZaloGroupHistorySyncResult {
+  added: number;
+  ingested?: number;
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+/** Per-channel conversation/message counts of a backup (RS #422). */
+export interface BackupChannelCount {
+  conversations: number;
+  messages: number;
+}
+
+export interface BackupChannelsSummary {
+  zalo: BackupChannelCount;
+  whatsapp: BackupChannelCount;
+  messenger: BackupChannelCount;
+  email: BackupChannelCount;
+}
+
+export interface BackupDataSummary {
+  leads: number;
+  categories: number;
+  templates: number;
+  totalConversations: number;
+  totalMessages: number;
+  channels: BackupChannelsSummary;
+}
+
+/** Reply of `backup.create`. */
+export interface BackupCreateResult {
+  outputPath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+  sanitized: boolean;
+  summary: BackupDataSummary;
+}
+
+/** Reply of `backup.inspect` (read-only peek at a `.rsbak` or SQLite file). */
+export interface BackupInspectResult {
+  inputPath: string;
+  format: "rsbak" | "sqlite";
+  valid: boolean;
+  createdAt: string | null;
+  sha256: string | null;
+  sizeBytes: number;
+  summary: BackupDataSummary;
+}
+
+/** Reply of `backup.restore` (current data is backed up first, then merged idempotently). */
+export interface BackupRestoreResult {
+  inputPath: string;
+  format: "rsbak" | "sqlite";
+  backupPath: string;
+  importedLeads: number;
+  importedCategories: number;
+  importedTemplates: number;
+  matchedAccounts: number;
+  importedAccounts: number;
+  importedIdentities: number;
+  importedConversations: number;
+  importedMessages: number;
+  skippedMessages: number;
+  importedAttachments: number;
+  importedReactions: number;
+  channels: BackupChannelsSummary;
+}
+
+export interface BackupStageBeginResult { stageId: string; stagePath: string }
+export interface BackupStageChunkResult { writtenBytes: number }
+export interface BackupStageFinishResult { stagePath: string; sizeBytes: number }
+export interface BackupStageDiscardResult { discarded: boolean }
+
 /** Lookup context used to decide whether an outbox op targets Zalo (`rustsale-zalo-worker`) or another channel (`rustsale-wa-worker`). */
 export interface OutboxChannelLookup {
   conversationId?: number | null;
@@ -107,6 +183,7 @@ export const ZALO_WORKER_KEYS: readonly string[] = [
   "Zalo.deleteSession",
   "Zalo.verifySession",
   "Zalo.reconnect",
+  "Zalo.syncGroupHistory",
 ];
 
 /** Legacy alias for `ZALO_WORKER_KEYS` kept for backwards compatibility with existing imports. */
@@ -153,6 +230,13 @@ export const ENGINE_IMPORT_KEYS: readonly string[] = [
 /** Hardware fingerprint utility (#182 A, `util_smtp_xlsx/hardware.rs`). */
 export const ENGINE_UTIL_KEYS: readonly string[] = [
   "Util.hardwareId",
+  "Settings.createBackup",
+  "Settings.inspectBackup",
+  "Settings.restoreBackup",
+  "Settings.stageBackupBegin",
+  "Settings.stageBackupChunk",
+  "Settings.stageBackupFinish",
+  "Settings.stageBackupDiscard",
 ];
 
 /** All 40 engine + zalo-worker bridged `Module.command` keys (#322 + #370). */
@@ -187,6 +271,7 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "Zalo.deleteSession": "zalo.deleteSession",
   "Zalo.verifySession": "zalo.verifySession",
   "Zalo.reconnect": "zalo.reconnect",
+  "Zalo.syncGroupHistory": "zalo.sync_group_history",
   // WhatsApp (5)
   "Campaigns.startWhatsappCampaign": "campaigns.startWhatsappCampaign",
   "ConversationNetwork.startWhatsappQr": "conversationNetwork.startWhatsappQr",
@@ -215,6 +300,14 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "ImportLeads.discardFile": "importLeads.discardFile",
   // Util (1)
   "Util.hardwareId": "util.hardwareId",
+  // RS #422: single-file backup & restore (`.rsbak`) on rustsale-util-worker
+  "Settings.createBackup": "backup.create",
+  "Settings.inspectBackup": "backup.inspect",
+  "Settings.restoreBackup": "backup.restore",
+  "Settings.stageBackupBegin": "backup.stageBegin",
+  "Settings.stageBackupChunk": "backup.stageChunk",
+  "Settings.stageBackupFinish": "backup.stageFinish",
+  "Settings.stageBackupDiscard": "backup.stageDiscard",
 };
 
 /** Exact NDJSON op names handled by `rustsale-zalo-worker` (12 dedicated Zalo ops + 4 Zalo-channel outbox ops). */
@@ -235,6 +328,7 @@ export const ZALO_WORKER_OPS: Readonly<Record<string, string>> = {
   "Zalo.deleteSession": "zalo.deleteSession",
   "Zalo.verifySession": "zalo.verifySession",
   "Zalo.reconnect": "zalo.reconnect",
+  "Zalo.syncGroupHistory": "zalo.sync_group_history",
 };
 
 // ---- Bounded channel routing cache for outbox split (Zalo vs WA/Messenger/Email) ----
@@ -492,6 +586,42 @@ export function mapEngineError(e: unknown): unknown {
   return asCoreError(e);
 }
 
+/**
+ * RS #422: the numeric codes `backup.*` ops of `rustsale-util-worker` (`rul-core/util/backup_restore.rul`) answer with.
+ * They share the number line with the shared table above (-102/-103/-108/-109 mean other things there), so only the
+ * 7 `backup.*` handlers use this table, through `invokeBackup`.
+ */
+const BACKUP_ERROR_CODES: Readonly<Record<number, string>> = {
+  [-100]: "invalid_request", // invalid path or arguments
+  [-101]: "not_found", // input file not found or unreadable
+  [-102]: "invalid_request", // unrecognized file format (expected .rsbak or SQLite database)
+  [-103]: "conflict", // input and target database resolve to the same file
+  [-104]: "internal", // cannot snapshot the database
+  [-105]: "internal", // cannot create the pre-restore backup of the target database
+  [-106]: "internal", // database or SQL operation failed
+  [-107]: "invalid_request", // backup archive is invalid or corrupt
+  [-108]: "invalid_request", // backup archive contains an unsafe entry
+  [-109]: "file_too_large", // backup archive exceeds the size or compression limits
+  [-110]: "invalid_request", // backup integrity check failed (checksum mismatch)
+  [-111]: "invalid_request", // invalid staging request
+  [-112]: "internal", // file read or write failed
+  [-113]: "not_found", // target database not found
+};
+
+/**
+ * Maps a `WorkerError` of a `backup.*` op to a `CoreError`. A numeric `-100..-113` is the op's own code
+ * (`BACKUP_ERROR_CODES`); a transient SQLite lock and every transport failure (`WORKER_DEAD`, `WORKER_EXITED`, `TIMEOUT`,
+ * `SPAWN_FAILED`, ...) go to `mapEngineError`, so they stay `unavailable` and the person can retry. Other ops are not touched.
+ */
+export function mapBackupError(e: unknown): unknown {
+  if (e instanceof CoreError) return e;
+  if (e instanceof WorkerError && typeof e.code === "number" && !isTransientLock(e.message)) {
+    const code = BACKUP_ERROR_CODES[e.code];
+    if (code !== undefined) return new CoreError(code, e.message);
+  }
+  return mapEngineError(e);
+}
+
 function asRecord(v: unknown): Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
@@ -606,10 +736,10 @@ async function invoke(
 }
 
 /**
- * All 40 bridged handlers keyed by `Module.command`, matching the legacy positional signatures so
+ * All bridged handlers keyed by `Module.command`, matching the legacy positional signatures so
  * `workerWire.ts` can wire them directly onto `coreRoute` without any native fallback.
  *
- * - All 12 `ZALO_WORKER_KEYS` call `zaloCall` (`rustsale-zalo-worker`).
+ * - All 13 `ZALO_WORKER_KEYS` call `zaloCall` (`rustsale-zalo-worker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
  *   `zaloCall` when the target conversation/account is Zalo, and to `call` (`rustsale-wa-worker`) otherwise.
  * - All remaining ops (`importGroupMembers`, WhatsApp, Scraper, SMTP, ImportLeads, Util) call `call` (`rustsale-wa-worker`).
@@ -650,6 +780,13 @@ export function engineHandlers(
     invoke(resolveZalo(), op, args, opts);
   const invokeUtil = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveUtil(), op, args, opts);
+  const invokeBackup = async (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) => {
+    try {
+      return await resolveUtil()(op, args, opts);
+    } catch (e) {
+      throw mapBackupError(e);
+    }
+  };
   const invokeScraper = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
     invoke(resolveScraper(), op, args, opts);
   const invokeMedia = (op: string, args?: Record<string, unknown>, opts?: { timeoutMs?: number }) =>
@@ -746,6 +883,17 @@ export function engineHandlers(
     "Zalo.deleteSession": ([imei]) => invokeZalo("zalo.deleteSession", { imei }),
     "Zalo.verifySession": ([imei]) => invokeZalo("zalo.verifySession", { imei }),
     "Zalo.reconnect": ([accountKey]) => invokeZalo("zalo.reconnect", { accountKey }),
+    // RS #422: cursor-paged Zalo group history (server side); `cursor`/`count` omitted when undefined.
+    "Zalo.syncGroupHistory": ([conversationId, cursor, count]) =>
+      invokeZalo(
+        "zalo.sync_group_history",
+        compact({
+          conversationId,
+          cursor: cursor == null ? undefined : cursor,
+          count: count == null ? undefined : count,
+        }),
+        long,
+      ),
 
     // ---- WhatsApp (5 ops, #182 B1) ----
     "Campaigns.startWhatsappCampaign": ([campaignId]) =>
@@ -813,6 +961,22 @@ export function engineHandlers(
 
     // ---- Util (1 op, #182 A -> pure-Rul rustsale-util-worker #380 M4) ----
     "Util.hardwareId": () => invokeUtil("util.hardwareId", {}),
+
+    // ---- RS #422: Backup & Restore (pure-Rul rustsale-util-worker `backup.*`) ----
+    "Settings.createBackup": ([outputPath]) =>
+      invokeBackup("backup.create", typeof outputPath === "string" && outputPath !== "" ? { outputPath } : {}, {
+        timeoutMs: 300_000,
+      }),
+    "Settings.inspectBackup": ([inputPath]) =>
+      invokeBackup("backup.inspect", { inputPath }, { timeoutMs: 120_000 }),
+    "Settings.restoreBackup": ([inputPath]) =>
+      invokeBackup("backup.restore", { inputPath }, { timeoutMs: 300_000 }),
+    "Settings.stageBackupBegin": ([fileName, totalBytes]) =>
+      invokeBackup("backup.stageBegin", compact({ fileName, totalBytes: totalBytes == null ? undefined : totalBytes })),
+    "Settings.stageBackupChunk": ([stageId, dataBase64]) =>
+      invokeBackup("backup.stageChunk", { stageId, dataBase64 }),
+    "Settings.stageBackupFinish": ([stageId]) => invokeBackup("backup.stageFinish", { stageId }),
+    "Settings.stageBackupDiscard": ([opts]) => invokeBackup("backup.stageDiscard", asRecord(opts)),
   };
 }
 
@@ -880,6 +1044,8 @@ export const EngineZalo = {
   deleteSession: (imei: string) => dispatch("Zalo.deleteSession", [imei]),
   verifySession: (imei: string) => dispatch("Zalo.verifySession", [imei]),
   reconnect: (accountKey: string) => dispatch("Zalo.reconnect", [accountKey]),
+  syncGroupHistory: (conversationId: number, cursor?: string | null, count?: number | null) =>
+    dispatch("Zalo.syncGroupHistory", [conversationId, cursor, count]) as Promise<ZaloGroupHistorySyncResult>,
 };
 
 export const EngineGoogleMaps = {
