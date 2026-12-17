@@ -286,6 +286,7 @@ func sup_tick(now) {
   if (n == 0) {
     if (ev == 6) { wa_ws::ws_disconnect(); sup_backoff(now); return 0; }
     ob_tick(now);
+    hs_tick(now);
     return 1;
   }
   if (ev == 2) {
@@ -298,5 +299,6 @@ func sup_tick(now) {
   }
   sup_node(n);
   ob_tick(now);
+  hs_tick(now);
   return 1;
 }
