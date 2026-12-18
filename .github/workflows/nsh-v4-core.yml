@@ -115,6 +115,12 @@ jobs:
           rc_nodir=0; "$bin" --data-dir "$d/does-not-exist" </dev/null >/dev/null 2>&1 || rc_nodir=$?
           [ "$rc_nodir" = 78 ]
           echo "RUSTSALE_WA_WORKER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Build companion pure-Rul binaries for WA integration tests (daemon, rul-worker, media-worker)
         run: |
           set -euo pipefail
@@ -180,6 +186,12 @@ jobs:
           set -euo pipefail
           scripts/v4/package-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
           scripts/v4/verify-rul-worker.sh "$RUNNER_TEMP/worker-pkg"
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: "Verify pure-Rul workers (zalo, license, util, scraper, media: ldd 0 GUI libs, --version, ping)"
         run: |
           set -euo pipefail

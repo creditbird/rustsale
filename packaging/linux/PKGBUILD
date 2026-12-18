@@ -8,11 +8,12 @@ pkgdesc='RSale — Sales CRM for customer conversations and outreach (GTK 4 + he
 arch=('x86_64')
 url='https://github.com/creditbird/rustsale'
 license=('custom:proprietary')
-# The prebuilt nsh runner (0 Rust) links gtk4, webkitgtk-6.0 (DT_NEEDED libwebkitgtk-6.0.so.4 /
-# libjavascriptcoregtk-6.0.so.1), and the OpenSSL and glibc of the build machine; the CI build
-# (build-arch-container.sh) runs on current Arch, so the unversioned names below match that build.
-# sqlite/zlib: the pure-Rul workers and Phase 3/4 Rul binaries link libsqlite3 and libz dynamically.
-depends=('gtk4' 'webkitgtk-6.0' 'openssl' 'glibc' 'sqlite' 'zlib')
+# The prebuilt nsh >= v0.10.1 runner (0 Rust) links gtk4 and glibc at load time (WebKitGTK 6.0 is
+# lazy-loaded via dlopen on first WebView use since NSH PR #5650, so it is no longer DT_NEEDED).
+# openssl/sqlite/zlib/gdk-pixbuf2: the pure-Rul workers and Phase 3/4 Rul binaries link
+# libssl/libcrypto, libsqlite3, libz, and libgdk_pixbuf-2.0 (thumbnails; pulls glycin for WebP on Arch).
+depends=('gtk4' 'gdk-pixbuf2' 'openssl' 'glibc' 'sqlite' 'zlib')
+optdepends=('webkitgtk-6.0: optional lazy-loaded WebView support (dlopen on demand)')
 options=('!strip' '!debug')
 source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
 sha256sums=('SKIP')
