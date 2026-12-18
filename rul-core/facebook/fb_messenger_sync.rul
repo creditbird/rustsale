@@ -9350,7 +9350,7 @@ node $f44_lg_235 = LocalGet i64x1 a=6 b=0
 node $f44_c_236 = ConstI64 i64x1 const_i64=7
 node $f44_add_237 = Add i64x1 a=$f44_lg_235 b=$f44_c_236
 node $f44_ls_238 = LocalSet i64x1 a=6 b=$f44_add_237
-node $f44_c_239 = ConstI64 i64x1 const_i64=7
+node $f44_c_239 = ConstI64 i64x1 const_i64=-7
 node $f44_fend_240 = End i64x1 a=$f44_c_239 b=1
 
 # func 45: ingest_reactions(i64, i64) -> i64
@@ -9554,6 +9554,7 @@ node $f45_gt_196 = CmpGt maskx1 a=$f45_lg_194 b=$f45_c_195
 node $f45_if_197 = If i64x1 a=$f45_gt_196 b=0
 node $f45_c_198 = ConstI64 i64x1 const_i64=0
 node $f45_ls_199 = LocalSet i64x1 a=16 b=$f45_c_198
+node $f45_ls_b1_1 = LocalSet i64x1 a=23 b=$f45_c_198
 node $f45_lg_200 = LocalGet i64x1 a=6 b=0
 node $f45_c_201 = ConstI64 i64x1 const_i64=10695
 node $f45_c_202 = ConstI64 i64x1 const_i64=4
@@ -9564,15 +9565,25 @@ node $f45_lg_206 = LocalGet i64x1 a=9 b=0
 node $f45_c_207 = ConstI64 i64x1 const_i64=0
 node $f45_lt_208 = CmpLt maskx1 a=$f45_lg_206 b=$f45_c_207
 node $f45_not_209 = MaskNot maskx1 a=$f45_lt_208 b=0
+node $f45_if_b1_2 = If i64x1 a=$f45_not_209 b=0
+node $f45_c_b1_3 = ConstI64 i64x1 const_i64=1
+node $f45_ls_b1_4 = LocalSet i64x1 a=23 b=$f45_c_b1_3
 node $f45_lg_210 = LocalGet i64x1 a=9 b=0
 node $f45_call_211 = Call i64x1 a=1 b=$f45_lg_210 c=none
 node $f45_c_212 = ConstI64 i64x1 const_i64=7
 node $f45_eq_213 = CmpEq maskx1 a=$f45_call_211 b=$f45_c_212
-node $f45_and_214 = MaskAnd maskx1 a=$f45_not_209 b=$f45_eq_213
-node $f45_if_215 = If i64x1 a=$f45_and_214 b=0
+node $f45_if_215 = If i64x1 a=$f45_eq_213 b=0
 node $f45_lg_216 = LocalGet i64x1 a=9 b=0
 node $f45_call_217 = Call i64x1 a=44 b=$f45_lg_216 c=none
 node $f45_ls_218 = LocalSet i64x1 a=11 b=$f45_call_217
+node $f45_lg_b1_5 = LocalGet i64x1 a=11 b=0
+node $f45_c_b1_6 = ConstI64 i64x1 const_i64=0
+node $f45_lt_b1_7 = CmpLt maskx1 a=$f45_lg_b1_5 b=$f45_c_b1_6
+node $f45_if_b1_8 = If i64x1 a=$f45_lt_b1_7 b=0
+node $f45_ls_b1_9 = LocalSet i64x1 a=18 b=$f45_c_b1_6
+node $f45_sub_b1_10 = Sub i64x1 a=$f45_c_b1_6 b=$f45_lg_b1_5
+node $f45_ls_b1_11 = LocalSet i64x1 a=11 b=$f45_sub_b1_10
+node $f45_end_b1_12 = End i64x1 a=0 b=0
 node $f45_lg_219 = LocalGet i64x1 a=0 b=0
 node $f45_lg_220 = LocalGet i64x1 a=11 b=0
 node $f45_lg_221 = LocalGet i64x1 a=7 b=0
@@ -9609,6 +9620,7 @@ node $f45_end_251 = End i64x1 a=0 b=0
 node $f45_c_252 = ConstI64 i64x1 const_i64=1
 node $f45_ls_253 = LocalSet i64x1 a=16 b=$f45_c_252
 node $f45_end_254 = End i64x1 a=0 b=0
+node $f45_end_b1_13 = End i64x1 a=0 b=0
 node $f45_lg_255 = LocalGet i64x1 a=16 b=0
 node $f45_c_256 = ConstI64 i64x1 const_i64=0
 node $f45_eq_257 = CmpEq maskx1 a=$f45_lg_255 b=$f45_c_256
@@ -9626,6 +9638,8 @@ node $f45_c_268 = ConstI64 i64x1 const_i64=0
 node $f45_lt_269 = CmpLt maskx1 a=$f45_lg_267 b=$f45_c_268
 node $f45_not_270 = MaskNot maskx1 a=$f45_lt_269 b=0
 node $f45_if_271 = If i64x1 a=$f45_not_270 b=0
+node $f45_c_b1_14 = ConstI64 i64x1 const_i64=1
+node $f45_ls_b1_15 = LocalSet i64x1 a=23 b=$f45_c_b1_14
 node $f45_lg_272 = LocalGet i64x1 a=9 b=0
 node $f45_call_273 = Call i64x1 a=1 b=$f45_lg_272 c=none
 node $f45_c_274 = ConstI64 i64x1 const_i64=6
@@ -9734,6 +9748,14 @@ node $f45_if_376 = If i64x1 a=$f45_and_375 b=0
 node $f45_lg_377 = LocalGet i64x1 a=15 b=0
 node $f45_call_378 = Call i64x1 a=44 b=$f45_lg_377 c=none
 node $f45_ls_379 = LocalSet i64x1 a=11 b=$f45_call_378
+node $f45_lg_b1_16 = LocalGet i64x1 a=11 b=0
+node $f45_c_b1_17 = ConstI64 i64x1 const_i64=0
+node $f45_lt_b1_18 = CmpLt maskx1 a=$f45_lg_b1_16 b=$f45_c_b1_17
+node $f45_if_b1_19 = If i64x1 a=$f45_lt_b1_18 b=0
+node $f45_ls_b1_20 = LocalSet i64x1 a=18 b=$f45_c_b1_17
+node $f45_sub_b1_21 = Sub i64x1 a=$f45_c_b1_17 b=$f45_lg_b1_16
+node $f45_ls_b1_22 = LocalSet i64x1 a=11 b=$f45_sub_b1_21
+node $f45_end_b1_23 = End i64x1 a=0 b=0
 node $f45_lg_380 = LocalGet i64x1 a=0 b=0
 node $f45_lg_381 = LocalGet i64x1 a=11 b=0
 node $f45_lg_382 = LocalGet i64x1 a=7 b=0
@@ -9783,6 +9805,10 @@ node $f45_lg_425 = LocalGet i64x1 a=16 b=0
 node $f45_c_426 = ConstI64 i64x1 const_i64=0
 node $f45_eq_427 = CmpEq maskx1 a=$f45_lg_425 b=$f45_c_426
 node $f45_if_428 = If i64x1 a=$f45_eq_427 b=0
+node $f45_lg_b1_24 = LocalGet i64x1 a=23 b=0
+node $f45_c_b1_25 = ConstI64 i64x1 const_i64=0
+node $f45_eq_b1_26 = CmpEq maskx1 a=$f45_lg_b1_24 b=$f45_c_b1_25
+node $f45_if_b1_27 = If i64x1 a=$f45_eq_b1_26 b=0
 node $f45_c_429 = ConstI64 i64x1 const_i64=197120
 node $f45_ls_430 = LocalSet i64x1 a=17 b=$f45_c_429
 node $f45_c_431 = ConstI64 i64x1 const_i64=0
@@ -9841,7 +9867,14 @@ node $f45_lg_483 = LocalGet i64x1 a=21 b=0
 node $f45_ls_484 = LocalSet i64x1 a=20 b=$f45_lg_483
 node $f45_end_485 = End i64x1 a=0 b=0
 node $f45_end_486 = End i64x1 a=0 b=0
+node $f45_el_b1_28 = Else i64x1 a=0 b=0
+node $f45_c_b1_29 = ConstI64 i64x1 const_i64=0
+node $f45_ls_b1_30 = LocalSet i64x1 a=18 b=$f45_c_b1_29
+node $f45_end_b1_31 = End i64x1 a=0 b=0
 node $f45_end_487 = End i64x1 a=0 b=0
+node $f45_el_b1_32 = Else i64x1 a=0 b=0
+node $f45_c_b1_33 = ConstI64 i64x1 const_i64=0
+node $f45_ls_b1_34 = LocalSet i64x1 a=18 b=$f45_c_b1_33
 node $f45_end_488 = End i64x1 a=0 b=0
 node $f45_el_489 = Else i64x1 a=0 b=0
 node $f45_c_490 = ConstI64 i64x1 const_i64=0
