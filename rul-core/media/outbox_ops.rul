@@ -2745,6 +2745,17 @@ node $f52_ls_1200 = LocalSet i64x1 a=28 b=$f52_add_1199
 node $f52_br_1201 = Br i64x1 a=0 b=0
 node $f52_end_1202 = End i64x1 a=0 b=0
 node $f52_end_1203 = End i64x1 a=0 b=0
+node $p52h1_lg = LocalGet i64x1 a=34 b=0
+node $p52h2_eq = CmpEq maskx1 a=$f52_call_1184 b=$p52h1_lg
+node $p52h3_not = MaskNot maskx1 a=$p52h2_eq b=0
+node $p52h4_if = If i64x1 a=$p52h3_not b=0
+node $p52h5_a1 = Call i64x1 a=14 b=$f52_call_1098 c=none
+node $p52h5_a2 = Call i64x1 a=15 b=$f52_call_1098 c=none
+node $p52h5_a3 = Call i64x1 a=7 b=$f52_call_1071 c=none
+node $p52h5_a4 = FfiCall i64x1 a=7 b=$f52_shrs_804 c=none d=none
+node $p52h5_a5 = ConstI64 i64x1 const_i64=-1
+node $p52h5_a6 = Return i64x1 a=$p52h5_a5 b=0
+node $p52h6_end = End i64x1 a=0 b=0
 node $f52_blk_1204 = Block i64x1 a=0 b=0
 node $f52_lp_1205 = Loop i64x1 proof=0 a=0 b=0
 node $f52_c_1206 = ConstI64 i64x1 const_i64=0
@@ -2755,11 +2766,35 @@ node $f52_c_1210 = ConstI64 i64x1 const_i64=0
 node $f52_cmpgt_1211 = CmpGt maskx1 a=$f52_call_1209 b=$f52_c_1210
 node $f52_not_1212 = MaskNot maskx1 a=$f52_cmpgt_1211 b=0
 node $f52_bri_1213 = BrIf i64x1 a=$f52_not_1212 b=1
+node $p52i1_c = ConstI64 i64x1 const_i64=0
+node $p52i2_ls = LocalSet i64x1 a=35 b=$p52i1_c
+node $p52i3_blk = Block i64x1 a=0 b=0
+node $p52i4_lp = Loop i64x1 proof=0 a=0 b=0
+node $p52i5_lg = LocalGet i64x1 a=35 b=0
+node $p52i6_lt = CmpLt maskx1 a=$p52i5_lg b=$f52_call_1209
+node $p52i7_not = MaskNot maskx1 a=$p52i6_lt b=0
+node $p52i8_bri = BrIf i64x1 a=$p52i7_not b=1
+node $p52i9_rem = Sub i64x1 a=$f52_call_1209 b=$p52i5_lg
 node $f52_rls_1214 = RegionLease u8x1 a=7 b=0
-node $f52_c_1215 = ConstI64 i64x1 const_i64=0
-node $f52_fb_1216 = FfiBuf i64x1 a=7 b=ptr_ro c=$f52_c_1215 d=$f52_call_1209
-node $f52_fc_1217 = FfiCall i64x1 a=5 b=$f52_shrs_804 c=$f52_fb_1216 d=$f52_call_1209
+node $f52_fb_1216 = FfiBuf i64x1 a=7 b=ptr_ro c=$p52i5_lg d=$p52i9_rem
+node $f52_fc_1217 = FfiCall i64x1 a=5 b=$f52_shrs_804 c=$f52_fb_1216 d=$p52i9_rem
 node $f52_rels_1218 = RegionEndLease u8x1 a=7 b=0
+node $p52i10_c = ConstI64 i64x1 const_i64=0
+node $p52i11_gt = CmpGt maskx1 a=$f52_fc_1217 b=$p52i10_c
+node $p52i12_not = MaskNot maskx1 a=$p52i11_gt b=0
+node $p52i13_if = If i64x1 a=$p52i12_not b=0
+node $p52i14_a1 = Call i64x1 a=14 b=$f52_call_1098 c=none
+node $p52i14_a2 = Call i64x1 a=15 b=$f52_call_1098 c=none
+node $p52i14_a3 = Call i64x1 a=7 b=$f52_call_1071 c=none
+node $p52i14_a4 = FfiCall i64x1 a=7 b=$f52_shrs_804 c=none d=none
+node $p52i14_a5 = ConstI64 i64x1 const_i64=-1
+node $p52i14_a6 = Return i64x1 a=$p52i14_a5 b=0
+node $p52i15_end = End i64x1 a=0 b=0
+node $p52i16_add = Add i64x1 a=$p52i5_lg b=$f52_fc_1217
+node $p52i17_ls = LocalSet i64x1 a=35 b=$p52i16_add
+node $p52i18_br = Br i64x1 a=0 b=0
+node $p52i19_end = End i64x1 a=0 b=0
+node $p52i20_end = End i64x1 a=0 b=0
 node $f52_br_1219 = Br i64x1 a=0 b=0
 node $f52_end_1220 = End i64x1 a=0 b=0
 node $f52_end_1221 = End i64x1 a=0 b=0
@@ -5902,7 +5937,7 @@ node $f60_end_701 = End i64x1 a=0 b=0
 node $p60f1_c = ConstI64 i64x1 const_i64=14
 node $p60f2_ld64 = RegionLoad i64x1 a=34 b=$p60f1_c
 node $p60f3_c = ConstI64 i64x1 const_i64=1
-node $p60f4_sub = Sub i64x1 a=$p60f2_ld64 b=$p60f3_c
+node $p60f4_sub = ShrU i64x1 a=$p60f2_ld64 b=$p60f3_c
 node $p60f5_call = Call i64x1 a=75 b=$p60f4_sub c=$f60_call_690
 node $p60g1_lg = LocalGet i64x1 a=25 b=0
 node $p60g2_add = Add i64x1 a=$f60_lg_393 b=$p60g1_lg

@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import * as net from "node:net";
+import * as tlsmod from "node:tls";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -926,6 +927,160 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     expect(Buffer.compare(fd.data, PNG)).toBe(0);
     const n = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE local_path = ?").get(st.path) as { n: number };
     expect(n.n).toBe(1);
+  });
+
+  test("WhatsApp sendBatch: PDF + PNG queued with message_attachments + content_type + job; staged rows claimed (wa-worker contract)", async () => {
+    const cases: Array<[string, string, string, Buffer, string]> = [
+      ["bao-gia.pdf", "application/pdf", "file", PDF, "file"],
+      ["anh.png", "image/png", "image", PNG, "image"],
+    ];
+    for (const withText of [false, true]) {
+      const staged = cases.map(([fileName, mime, mediaType, bytes]) => stageRow(10, { fileName, mime, mediaType, bytes }));
+      const parts: unknown[] = staged.map((st) => ({ type: "attachment", stagedAttachmentId: st.id }));
+      if (withText) (parts[0] as Record<string, unknown>).text = "Báo giá WhatsApp";
+      const r = await sendAtt(10, parts);
+      expect(r.err).toBeUndefined();
+      const msgs = (r.ok as { messages: Array<{ id: number; status: string; channel: string }> }).messages;
+      expect(msgs.length).toBe(2); // caption rides on the attachment message (WhatsApp)
+      expect(msgs.every((m) => m.status === "queued" && m.channel === "whatsapp")).toBe(true);
+      for (let i = 0; i < cases.length; i++) {
+        const [fileName, mime, mediaType, bytes] = cases[i];
+        const row = db
+          .query(
+            "SELECT a.message_id AS mid, a.attachment_type AS t, a.file_name AS f, a.mime_type AS m, a.size_bytes AS s, a.created_at AS c, m.content_type AS ct, m.status AS st FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.local_path = ?",
+          )
+          .get(staged[i].path) as
+          | { mid: number; t: string; f: string; m: string; s: number; c: string; ct: string; st: string }
+          | null;
+        expect(row).not.toBeNull();
+        expect(row!.t).toBe(mediaType);
+        expect(row!.ct).toBe(mediaType);
+        expect(row!.f).toBe(fileName);
+        expect(row!.m).toBe(mime);
+        expect(row!.s).toBe(bytes.length);
+        expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+        expect(row!.st).toBe("queued");
+        if (withText && i === 0) {
+          const tx = db.query("SELECT text_content AS t FROM messages WHERE id = ?").get(row!.mid) as { t: string | null };
+          expect(tx.t).toBe("Báo giá WhatsApp");
+        }
+        expect(staged[i].path.startsWith(join(dataDir, "attachments-spool") + "/")).toBe(true);
+        const job = db.query("SELECT status, channel_account_id FROM message_outbox_jobs WHERE message_id = ?").get(row!.mid) as
+          | { status: string; channel_account_id: number }
+          | null;
+        expect(job).toEqual({ status: "pending", channel_account_id: 1 });
+        const stRow = db.query("SELECT status, claimed_at FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(staged[i].id) as {
+          status: string;
+          claimed_at: string | null;
+        };
+        expect(stRow.status).toBe("claimed");
+        expect(stRow.claimed_at).not.toBeNull();
+      }
+    }
+  });
+
+  describe("Messenger multipart over real TLS (16 KiB chunked write path)", () => {
+    let tlsDir = "";
+    let tlsServer: ReturnType<typeof Bun.serve> | null = null;
+    let tlsWorker: MediaWorkerHarness | null = null;
+    let dropServer: tlsmod.Server | null = null;
+    let dropWorker: MediaWorkerHarness | null = null;
+    const tlsReqs: { contentType: string; raw: Buffer; parts: MpPart[] | null }[] = [];
+
+    beforeAll(async () => {
+      tlsDir = mkdtempSync(join(tmpdir(), "rsv4-media-tls-"));
+      const key = join(tlsDir, "key.pem");
+      const crt = join(tlsDir, "cert.pem");
+      const gen = Bun.spawnSync([
+        "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+        "-keyout", key, "-out", crt, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+      ]);
+      if (gen.exitCode !== 0) throw new Error(`openssl failed: ${gen.stderr.toString()}`);
+      tlsServer = Bun.serve({
+        hostname: "::",
+        port: 0,
+        tls: { cert: Bun.file(crt), key: Bun.file(key) },
+        async fetch(req) {
+          const contentType = req.headers.get("content-type") ?? "";
+          const raw = Buffer.from(await req.arrayBuffer());
+          const bm = /^multipart\/form-data; boundary=(\S+)$/.exec(contentType);
+          tlsReqs.push({ contentType, raw, parts: bm ? parseMultipart(raw, bm[1]) : null });
+          return Response.json({ message_id: "m_tls_1" });
+        },
+      });
+      tlsWorker = new MediaWorkerHarness(
+        binPath,
+        ["--stdio", "--data-dir", dataDir, "--secret-store", "env", "--graph-base-url", `https://localhost:${tlsServer.port}/v26.0`],
+        { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64"), SSL_CERT_FILE: crt },
+      );
+      dropServer = tlsmod.createServer({ key: readFileSync(key), cert: readFileSync(crt) }, (sock) => {
+        let seen = 0;
+        sock.on("error", () => {});
+        sock.on("data", (d) => {
+          seen += d.length;
+          if (seen > 40000) sock.destroy(); // hard drop in the middle of the upload
+        });
+      });
+      await new Promise<void>((res) => dropServer!.listen(0, "::", res));
+      const dport = (dropServer.address() as net.AddressInfo).port;
+      dropWorker = new MediaWorkerHarness(
+        binPath,
+        ["--stdio", "--data-dir", dataDir, "--secret-store", "env", "--graph-base-url", `https://localhost:${dport}/v26.0`],
+        { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64"), SSL_CERT_FILE: crt },
+      );
+    });
+
+    afterAll(async () => {
+      if (tlsWorker) await tlsWorker.close();
+      if (dropWorker) await dropWorker.close();
+      if (dropServer) dropServer.close();
+      if (tlsServer) tlsServer.stop(true);
+      if (tlsDir) rmSync(tlsDir, { recursive: true, force: true });
+    });
+
+    test("1 B, 16 KiB -/+1, 100 KiB and 3 MiB bodies arrive byte-exact through TLS", async () => {
+      const sizes = [1, 16383, 16384, 16385, 100_000, 3 * 1024 * 1024];
+      for (const n of sizes) {
+        const bytes = randomBytes(n);
+        const st = stageRow(20, { fileName: `tls-${n}.bin`, mime: "application/octet-stream", mediaType: "file", bytes });
+        const before = tlsReqs.length;
+        const r = await tlsWorker!.call("conversationActions.sendBatch", {
+          conversationId: 20,
+          parts: [{ type: "attachment", stagedAttachmentId: st.id }],
+        });
+        expect(r.err).toBeUndefined();
+        expect(tlsReqs.length).toBe(before + 1);
+        const got = tlsReqs[tlsReqs.length - 1];
+        expect(got.contentType).toMatch(/^multipart\/form-data; boundary=----RSaleBoundary[0-9a-f]{16}$/);
+        expect(got.parts).not.toBeNull();
+        const fd = got.parts!.find((x) => x.name === "filedata")!;
+        expect(fd.filename).toBe(`tls-${n}.bin`);
+        expect(fd.data.length).toBe(n);
+        expect(Buffer.compare(fd.data, bytes)).toBe(0);
+      }
+    });
+
+    test("server hard-drops the connection mid-upload: worker survives (no SIGPIPE), reports failed, no hang, no message_attachments row", async () => {
+      const bytes = randomBytes(2 * 1024 * 1024);
+      const st = stageRow(20, { fileName: "drop.bin", mime: "application/octet-stream", mediaType: "file", bytes });
+      const t0 = Date.now();
+      const r = await dropWorker!.call("conversationActions.sendBatch", {
+        conversationId: 20,
+        parts: [{ type: "attachment", stagedAttachmentId: st.id }],
+      });
+      expect(Date.now() - t0).toBeLessThan(30000);
+      const first = (r.ok as { messages?: Array<{ status: string }> } | undefined)?.messages?.[0]?.status;
+      expect(r.err !== undefined || first === "failed").toBe(true);
+      // worker is still alive and answers
+      expect(dropWorker!.proc.exitCode).toBeNull();
+      expect(dropWorker!.proc.signalCode).toBeNull();
+      const ping = await dropWorker!.call("ping", {});
+      expect(ping.err).toBeUndefined();
+      // failed upload persists no message_attachments row for this file (oatt::finish skipped);
+      // the staged row stays 'claimed' (claim happens before the send, same as master behaviour)
+      const att = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE file_name = 'drop.bin'").get() as { n: number };
+      expect(att.n).toBe(0);
+    });
   });
 
   test("Messenger multipart: invalid path / missing file / over 25 MiB -> -321 / -322 / -323 and staged row not consumed", async () => {
