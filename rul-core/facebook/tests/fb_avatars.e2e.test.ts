@@ -79,6 +79,22 @@ function seedMessengerPage(
 let pollerBin = "";
 let tmpRoot = "";
 
+function parsePollerLines(stdout: string): { events: Record<string, any>[]; ok: Record<string, any> | null; rawLines: string[] } {
+  const rawLines = stdout
+    .trim()
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const events: Record<string, any>[] = [];
+  let ok: Record<string, any> | null = null;
+  for (const line of rawLines) {
+    const parsed = JSON.parse(line);
+    if (parsed.event !== undefined) events.push(parsed);
+    if (parsed.ok !== undefined) ok = parsed.ok;
+  }
+  return { events, ok, rawLines };
+}
+
 async function runPoller(
   args: string[],
   env: Record<string, string> = cleanEnv(),
@@ -235,9 +251,31 @@ describe("rustsale-fb-poller Messenger 1:1 Avatar Fetch E2E (#403)", () => {
       expect(res.stdout).not.toContain(pageToken);
       expect(res.stderr).not.toContain(pageToken);
 
-      const ok = JSON.parse(res.stdout.trim()).ok;
+      const parsed = parsePollerLines(res.stdout);
+      expect(parsed.ok).not.toBeNull();
+      const ok = parsed.ok!;
       expect(ok.messenger_pages_synced).toBe(1);
       expect(ok.messenger_messages_ingested).toBe(1);
+      expect(JSON.parse(parsed.rawLines[parsed.rawLines.length - 1]!).ok).toBeDefined();
+
+      // Verify profile invalidation events emitted BEFORE final {"ok":...}
+      const convNamed = db
+        .query(`SELECT id FROM channel_conversations WHERE external_thread_id = 't_av_1'`)
+        .get() as any;
+      expect(convNamed).toBeDefined();
+      const profEvents = parsed.events.filter((e) => e.event === "conversation-invalidated");
+      expect(profEvents).toHaveLength(3);
+      for (const ev of profEvents) {
+        expect(ev.data.leadId).toBeNull();
+        expect(ev.data.channel).toBe("messenger");
+        expect(ev.data.reason).toBe("profile");
+        expect(ev.data.messageId).toBeNull();
+      }
+      expect(profEvents.map((e) => e.data.conversationId).sort((a: number, b: number) => a - b)).toEqual([
+        0,
+        0,
+        convNamed.id,
+      ]);
 
       // Verify exact Graph API paths & Bearer auth
       const reqNamed = requests.find((r) => r.path === `/v21.0/${psidNamed}`);

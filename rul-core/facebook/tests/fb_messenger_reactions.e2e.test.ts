@@ -362,12 +362,21 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rusts
       const idArr = midByPmid.get("m_rx_arr")!;
       const idEmpty = midByPmid.get("m_rx_empty")!;
 
-      // Verify conversation-invalidated events emitted for m_rx_obj and m_rx_arr (NOT m_rx_empty!)
+      // Verify conversation-invalidated events emitted for m_rx_obj and m_rx_arr (NOT m_rx_empty!),
+      // plus 1 profile invalidation event emitted when psid_anna's avatar_url is enriched (RS #437).
       const inv1 = p1.events.filter((e) => e.event === "conversation-invalidated");
-      expect(inv1).toHaveLength(2);
-      expect(inv1.map((e) => e.data)).toEqual([
+      const rxInv1 = inv1.filter((e) => e.data?.reason === "reaction");
+      const profInv1 = inv1.filter((e) => e.data?.reason === "profile");
+      expect(rxInv1).toHaveLength(2);
+      expect(rxInv1.map((e) => e.data)).toEqual([
         { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idObj },
         { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idArr },
+      ]);
+      expect(profInv1).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "profile", messageId: null },
+        },
       ]);
 
       // Verify exact DB rows in message_reactions

@@ -121,6 +121,22 @@ let tmpRoot = "";
 let pollerBin = "";
 let workerBin = "";
 
+function parsePollerLines(stdout: string): { events: Json[]; ok: Json | null; rawLines: string[] } {
+  const rawLines = stdout
+    .trim()
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const events: Json[] = [];
+  let ok: Json | null = null;
+  for (const line of rawLines) {
+    const parsed = JSON.parse(line);
+    if (parsed.event !== undefined) events.push(parsed);
+    if (parsed.ok !== undefined) ok = parsed.ok;
+  }
+  return { events, ok, rawLines };
+}
+
 async function runPoller(
   args: string[],
   env: Record<string, string> = cleanEnv(),
@@ -507,7 +523,10 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
       expect(r1.stdout).not.toContain(disabledToken);
       expect(r1.stderr).not.toContain(disabledToken);
 
-      const s1 = JSON.parse(r1.stdout.trim()).ok;
+      const p1 = parsePollerLines(r1.stdout);
+      expect(p1.ok).not.toBeNull();
+      expect(JSON.parse(p1.rawLines[p1.rawLines.length - 1]!).ok).toBeDefined();
+      const s1 = p1.ok!;
       expect(s1.messenger_pages_synced).toBe(1);
       expect(s1.messenger_conversations_checked).toBe(4);
       expect(s1.messenger_messages_ingested).toBe(9);
@@ -530,6 +549,22 @@ describe("RS #424: 2-end Facebook Messenger sync E2E (rustsale-fb-poller -> rust
       expect([...s1.messenger_updated_conversation_ids].sort((a: number, b: number) => a - b)).toEqual(
         convRows.map((c) => c.id).sort((a, b) => a - b),
       );
+      // RS #437: profile invalidation events emitted BEFORE final {"ok":...} for all 4 enriched avatars
+      const profEvents1 = p1.events.filter(
+        (e) => e.event === "conversation-invalidated" && e.data?.reason === "profile",
+      );
+      expect(profEvents1).toHaveLength(4);
+      expect(profEvents1.map((e) => e.data.conversationId).sort((a: number, b: number) => a - b)).toEqual(
+        convRows.map((c) => c.id).sort((a, b) => a - b),
+      );
+      for (const ev of profEvents1) {
+        expect(ev.data).toMatchObject({
+          leadId: null,
+          channel: "messenger",
+          reason: "profile",
+          messageId: null,
+        });
+      }
 
       // Verify every conversation (including outbound-only t_e2e_2 without `participants`) has a conversation_participants row
       for (const c of convRows) {
