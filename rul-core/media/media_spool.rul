@@ -4187,16 +4187,64 @@ $55 = Add $46 $14
 $56 = Sub $55 8192
 $57 = Cast u8x1 0
 RegionStore u8x1 21 $55 $57
-$58 = Call 46(8192, $56)
+$58 = Call 43(8192, $56)
 $59 = CmpEq $58 0
-$60 = MaskNot $59
-If $60
+If $59
+$300 = ConstI64 88
+$310 = Add $300 0
+$311 = RegionLoad u8x1 22 $310
+$312 = Cast $311
+$320 = Add $300 1
+$321 = RegionLoad u8x1 22 $320
+$322 = Cast $321
+$323 = Shl $322 8
+$324 = BitOr $312 $323
+$330 = Add $300 2
+$331 = RegionLoad u8x1 22 $330
+$332 = Cast $331
+$333 = Shl $332 16
+$334 = BitOr $324 $333
+$340 = Add $300 3
+$341 = RegionLoad u8x1 22 $340
+$342 = Cast $341
+$343 = Shl $342 24
+$344 = BitOr $334 $343
+$350 = Add $300 4
+$351 = RegionLoad u8x1 22 $350
+$352 = Cast $351
+$353 = Shl $352 32
+$354 = BitOr $344 $353
+$360 = Add $300 5
+$361 = RegionLoad u8x1 22 $360
+$362 = Cast $361
+$363 = Shl $362 40
+$364 = BitOr $354 $363
+$370 = Add $300 6
+$371 = RegionLoad u8x1 22 $370
+$372 = Cast $371
+$373 = Shl $372 48
+$374 = BitOr $364 $373
+$380 = Add $300 7
+$381 = RegionLoad u8x1 22 $380
+$382 = Cast $381
+$383 = Shl $382 56
+$384 = BitOr $374 $383
+$400 = FfiCall 26 0
+$401 = Sub $400 $384
+$402 = CmpGt $401 300
+If $402
+$2060 = Call 46(8192, $56)
+$2061 = CmpEq $2060 0
+$2062 = MaskNot $2061
+If $2062
 RegionLease u8x1 21
-$61 = ConstI64 8192
-$62 = Add $56 1
-$63 = FfiBuf 21 ptr_nul $61 $62
-FfiCall 10 $63
+$2063 = ConstI64 8192
+$2064 = Add $56 1
+$2065 = FfiBuf 21 ptr_nul $2063 $2064
+FfiCall 10 $2065
 RegionEndLease u8x1 21
+End
+End
 End
 End
 End
