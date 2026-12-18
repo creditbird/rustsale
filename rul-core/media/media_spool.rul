@@ -63,6 +63,7 @@ import func sqlitx::column_text 33
 import func sqlitx::column_int64 34
 import func sqlitx::column_type 35
 import func sha256::digest_hex 36
+export func msp::http_get_to_work 66
 export func msp::init 67
 export func msp::sweep_spools 68
 export func msp::cleanup_wa_qr 69
