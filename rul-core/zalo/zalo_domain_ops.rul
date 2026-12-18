@@ -732,6 +732,8 @@ data seg 0 {
   S_305 = "null"
   S_307 = "SELECT COUNT(*) + COALESCE(SUM(CASE WHEN display_name IS NOT NULL AND TRIM(display_name) != '' THEN 1 ELSE 0 END), 0) + COALESCE(SUM(CASE WHEN avatar_url IS NOT NULL AND TRIM(avatar_url) != '' THEN 1 ELSE 0 END), 0) FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid'"
   S_306 = "SELECT CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN 1 ELSE 0 END, CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN 1 ELSE 0 END, COALESCE((SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = channel_identities.channel_account_id AND c.kind = 'direct' AND c.external_thread_id = channel_identities.external_id LIMIT 1), 0) FROM channel_identities WHERE id = ?1 AND channel = 'zalo' AND channel_account_id = ?2"
+  S_308 = "INSERT OR IGNORE INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) SELECT m.id, p.actor_external_id, p.reaction, 1, p.occurred_at, NULL FROM pending_message_reactions p JOIN channel_conversations c ON c.id = ?1 JOIN messages m ON m.conversation_id = c.id AND ((?2 <> '' AND m.provider_message_id = ?2) OR (?3 <> '' AND m.provider_client_message_id = ?3)) WHERE p.removed = 0 AND p.channel_account_id = c.channel_account_id AND ((?2 <> '' AND p.provider_message_id = ?2) OR (?3 <> '' AND p.provider_client_message_id = ?3 AND p.external_thread_id = c.external_thread_id))"
+  S_309 = "DELETE FROM pending_message_reactions WHERE id IN (SELECT p.id FROM pending_message_reactions p JOIN channel_conversations c ON c.id = ?1 WHERE p.channel_account_id = c.channel_account_id AND ((?2 <> '' AND p.provider_message_id = ?2) OR (?3 <> '' AND p.provider_client_message_id = ?3 AND p.external_thread_id = c.external_thread_id)))"
 }
 
 # func 15: pack_span
@@ -5833,6 +5835,25 @@ If $f110_nok
                     $f110_idone = CmpEq $f110_ist SQLITE_DONE
                     If $f110_idone
                       %added = Add %added 1
+                      # RS #435 (R8): reactions staged before this history message arrived are applied now and dropped from pending_message_reactions
+                      %stmt = Call 78(S_308.off, S_308.len)
+                      $f110_dr1 = CmpGt %stmt 0
+                      If $f110_dr1
+                        _ = Call 79(%stmt, 1, %conv_id)
+                        _ = Call 80(%stmt, 2, COL_B, %pm_l)
+                        _ = Call 80(%stmt, 3, COL_C, %cm_l)
+                        _ = Call 81(%stmt)
+                        _ = Call 82(%stmt)
+                      End
+                      %stmt = Call 78(S_309.off, S_309.len)
+                      $f110_dr2 = CmpGt %stmt 0
+                      If $f110_dr2
+                        _ = Call 79(%stmt, 1, %conv_id)
+                        _ = Call 80(%stmt, 2, COL_B, %pm_l)
+                        _ = Call 80(%stmt, 3, COL_C, %cm_l)
+                        _ = Call 81(%stmt)
+                        _ = Call 82(%stmt)
+                      End
                     End
                   End
                 End
@@ -6450,10 +6471,19 @@ $f119_rawe = CmpEq $f119_raw -9
 $f119_neg = CmpLt %rc 0
 $f119_api = MaskAnd $f119_rawe $f119_neg
 If $f119_api
-  # RS #432: only a PERMANENT group error (error_code 114: not a member / group left) is stamped so the backfill moves on to the next group. Session/transient errors (102, rate limit, anything else) are NOT stamped: the phase ends for this run and the group is retried on the next backfill; transport errors (rc<0 other than -9) are likewise not stamped
+  # RS #435 (C4): a per-group APPLICATION error (any positive Zalo error_code that is not a session/rate-limit one: 114 not a member, 118, 153, ...) is permanent for THAT group: stamp it so the backfill moves on to the next group. Retryable errors are NOT stamped (the phase ends for this run and the group is retried on the next backfill): ec<=0 (no/unknown code), 102 (session), 112/221/429 (rate limit) and >=500 (server); transport errors (raw rc != -9) never reach this branch
   $f119_ec = RegionLoad i64x1 15 1
-  $f119_perm = CmpEq $f119_ec 114
-  $f119_tmp = MaskNot $f119_perm
+  $f119_r0 = CmpLt $f119_ec 1
+  $f119_r1 = CmpEq $f119_ec 102
+  $f119_r2 = CmpEq $f119_ec 112
+  $f119_r3 = CmpEq $f119_ec 221
+  $f119_r4 = CmpEq $f119_ec 429
+  $f119_r5 = CmpGt $f119_ec 499
+  $f119_ra = MaskOr $f119_r0 $f119_r1
+  $f119_rb = MaskOr $f119_r2 $f119_r3
+  $f119_rc = MaskOr $f119_r4 $f119_r5
+  $f119_rab = MaskOr $f119_ra $f119_rb
+  $f119_tmp = MaskOr $f119_rab $f119_rc
   If $f119_tmp
     RegionStore i64x1 2 51 1
     RegionStore i64x1 2 46 4
