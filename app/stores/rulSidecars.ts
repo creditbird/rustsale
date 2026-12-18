@@ -246,6 +246,20 @@ export async function callRulSidecar(
   return c.call(op, args, o);
 }
 
+/**
+ * RS #451: wakes the pure-Rul media worker (its start runs `sweep_spools()` and reaches `running`) and claims it from
+ * the idle reaper BEFORE the app writes a file into `attachment-spool/`. Without it a paste/drop on a cold or
+ * idle-reaped worker lets the start-up sweep delete the fresh incoming copy. A no-op under a test caller/engine mock.
+ */
+export async function ensureMediaWorkerReady(): Promise<void> {
+  const s = slots.media;
+  if (s.caller !== null) return;
+  if (s.factory === null && hasEngineCallerOverride()) return;
+  const c = await readySidecar("media");
+  // `readySidecar` already claims the worker; repeated so the claim is explicit and survives a refactor of it.
+  c.cancelIdleTimer();
+}
+
 export const callLicenseWorker: RulSidecarCall = (op, args, o) => callRulSidecar("license", op, args, o);
 export const callUtilWorker: RulSidecarCall = (op, args, o) => callRulSidecar("util", op, args, o);
 export const callScraperWorker: RulSidecarCall = (op, args, o) => callRulSidecar("scraper", op, args, o);

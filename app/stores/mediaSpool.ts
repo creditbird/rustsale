@@ -30,7 +30,7 @@ import { Buffer } from "buffer";
 import { isAbsolute, join, normalize } from "path";
 import { pathToFileURL } from "url";
 import { mapEngineError } from "./engineBridge";
-import { callMediaWorker } from "./rulSidecars";
+import { callMediaWorker, ensureMediaWorkerReady } from "./rulSidecars";
 import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDir, type GapFs } from "./gapShims";
 
 /** The folder the shell writes picked / pasted files into (singular; the engine's own stager is `attachments-spool`). */
@@ -118,6 +118,21 @@ export interface MediaDeps {
   preferFileUrl?: boolean;
   /** When true (default in `realMediaDeps()`), inline/staged images use `blob:` URLs (when `preferFileUrl` is off) to avoid multi-MB Base64 strings on the JS heap. */
   preferBlobUrl?: boolean;
+  /**
+   * RS #451: best-effort wake-up of the media worker (start-up `sweep_spools()` done, idle timer cancelled) awaited
+   * BEFORE any file is written to the incoming folder. Optional: a test that does not set it is unchanged.
+   */
+  ensureWorkerReady?: () => Promise<void>;
+}
+
+/** Awaits `deps.ensureWorkerReady` when set. A failure is ignored: the later engine call reports a real worker problem. */
+async function warmMediaWorker(deps: MediaDeps): Promise<void> {
+  if (deps.ensureWorkerReady === undefined) return;
+  try {
+    await deps.ensureWorkerReady();
+  } catch {
+    // best effort
+  }
 }
 
 /** The real system calls. The engine client is made on the first call, so a screen that never stages starts nothing. */
@@ -164,6 +179,7 @@ export function realMediaDeps(): MediaDeps {
     },
     preferFileUrl: true,
     preferBlobUrl: true,
+    ensureWorkerReady: () => ensureMediaWorkerReady(),
   };
 }
 
@@ -259,6 +275,7 @@ export async function pickAndStageAttachments(conversationId: number, dataDir: s
   if (picked.length > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
   const written: string[] = [];
   const names: string[] = [];
+  await warmMediaWorker(deps);
   try {
     for (const item of picked) {
       if (item.status !== "read" || item.file === null || item.size > MAX_STAGE_BYTES) throw userError(TOO_BIG);
@@ -423,6 +440,7 @@ async function stageItems(conversationId: number, items: IncomingItem[], dataDir
   if (items.length > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
   const written: string[] = [];
   const names: string[] = [];
+  await warmMediaWorker(deps);
   try {
     for (const item of items) {
       if (item.bytes.length === 0) throw userError("Tệp trống.");
@@ -514,6 +532,7 @@ export async function stageClipboardImageFromSystem(conversationId: number, data
   const mime = sniffImageMime(bytes) ?? declared;
   const ext = IMAGE_MIME_EXT[mime];
   if (ext === undefined) throw userError(UNSUPPORTED_CLIPBOARD_IMAGE);
+  await warmMediaWorker(deps);
   const path = await writeIncoming(dataDir, bytes, ext, deps);
   return firstStaged(await stageAndClean(conversation, [path], dataDir, deps));
 }

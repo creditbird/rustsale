@@ -1120,35 +1120,41 @@ export function ConversationScreen() {
 
   const openGallery = (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => {
     closeAllPopovers();
+    // RS #451: pick the target slide first, then load only when that slide really needs a sharper copy. A photo that
+    // already has a data URL, a `file://` copy or a valid sharp `remoteUrl` is shown as is: no background load swaps
+    // `src` under the viewer (the "loads twice" the first open used to show).
+    const list = collectGalleryImages(messages(), galleryMedia());
+    const targetKey = `${messageId}-${att.id}`;
+    const idx = list.findIndex((item) => item.key === targetKey);
+    const thumbnailSrc = safeMediaUrl(att.thumbnailUrl);
+    const remoteSrc = safeMediaUrl(att.remoteUrl);
+    const path = localPath ?? att.localPath ?? null;
+    const fallback: GalleryImageItem | null =
+      idx >= 0
+        ? null
+        : {
+            key: targetKey,
+            attachmentId: att.id,
+            messageId,
+            src,
+            thumbnailSrc,
+            needsFullMedia: !galleryMedia()[att.id]?.dataUrl && remoteSrc === null && !!path && (src === "" || src === thumbnailSrc),
+            localPath: path,
+            remoteUrl: remoteSrc,
+            fileName: att.fileName ?? `anh-${att.id}.jpg`,
+            caption: null,
+            timestamp: messages().find((m) => m.id === messageId)?.occurredAt ?? null,
+          };
+    const target = idx >= 0 ? list[idx] : fallback;
     if (att.id > 0) {
       if (mediaCache.get(att.id)) {
         mediaCache.touch(att.id);
-      } else {
-        galleryMediaCache.ensure(att.id, localPath ?? att.localPath ?? null, att.mimeType ?? null);
+      } else if (target !== null && target !== undefined && (target.src === "" || target.needsFullMedia)) {
+        galleryMediaCache.ensure(att.id, path, att.mimeType ?? null);
       }
     }
-    const list = collectGalleryImages(messages(), galleryMedia());
-    const targetKey = `${messageId}-${att.id}`;
-    let idx = list.findIndex((item) => item.key === targetKey);
-    if (idx < 0) {
-      galleryFallback.set({
-        key: targetKey,
-        attachmentId: att.id,
-        messageId,
-        src,
-        thumbnailSrc: safeMediaUrl(att.thumbnailUrl),
-        needsFullMedia: !galleryMedia()[att.id]?.dataUrl && !!(localPath ?? att.localPath) && (src === "" || src === safeMediaUrl(att.thumbnailUrl)),
-        localPath: localPath ?? att.localPath ?? null,
-        remoteUrl: att.remoteUrl ?? null,
-        fileName: att.fileName ?? `anh-${att.id}.jpg`,
-        caption: null,
-        timestamp: messages().find((m) => m.id === messageId)?.occurredAt ?? null,
-      });
-      idx = list.length;
-    } else {
-      galleryFallback.set(null);
-    }
-    galleryIndex.set(idx);
+    galleryFallback.set(fallback);
+    galleryIndex.set(idx >= 0 ? idx : list.length);
     galleryOpen.set(true);
   };
 

@@ -4,6 +4,8 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,6 +13,7 @@ import {
   statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import * as net from "node:net";
@@ -400,6 +403,11 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     mkdirSync(join(dataDir, "attachment-spool"), { recursive: true, mode: 0o700 });
     mkdirSync(join(dataDir, "qr-spool"), { recursive: true, mode: 0o700 });
     writeFileSync(join(dataDir, "attachment-spool", "orphan-in.bin"), "stale");
+    // RS #451: only spool entries older than 300s are swept at boot; backdate the orphan by 10 minutes
+    {
+      const old600 = Date.now() / 1000 - 600;
+      utimesSync(join(dataDir, "attachment-spool", "orphan-in.bin"), old600, old600);
+    }
     writeFileSync(join(dataDir, "qr-spool", "wa-stale.png"), "stale-qr");
     writeFileSync(join(dataDir, "qr-spool", "zalo-qr-keep.png"), "keep-zalo-qr");
 
@@ -1607,5 +1615,103 @@ exec cat "$D/${tool}.payload"
     const ping = await worker.call("ping");
     expect(ping.ok).toBe("pong");
     expect(Bun.spawnSync(["pgrep", "-f", `sleep 30`]).stdout.toString().trim()).toBe("");
+  });
+});
+
+describe("rustsale-media-worker startup sweep keeps fresh spool files (#451)", () => {
+  let workDir = "";
+  let dataDir = "";
+  let db!: Database;
+  let worker!: MediaWorkerHarness;
+  let outsideFile = "";
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(64)]);
+  const spool = () => join(dataDir, "attachment-spool");
+  const put = (name: string, ageSec: number, body: Buffer | string = "x"): string => {
+    const p = join(spool(), name);
+    writeFileSync(p, body, { mode: 0o600 });
+    const t = Date.now() / 1000 - ageSec;
+    utimesSync(p, t, t);
+    return p;
+  };
+
+  beforeAll(async () => {
+    workDir = mkdtempSync(join(tmpdir(), "rsv4-sweep451-e2e-"));
+    const buildOut = join(workDir, "bin");
+    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+      env: {
+        ...process.env,
+        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
+        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+      },
+    });
+    if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+    dataDir = join(workDir, "data");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    mkdirSync(spool(), { recursive: true, mode: 0o700 });
+    mkdirSync(join(dataDir, "qr-spool"), { recursive: true, mode: 0o700 });
+    db = initTestDb(join(dataDir, "rustsale.db"));
+    db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
+    db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
+
+    // The app writes the PNG BEFORE the (lazy-started) worker is spawned.
+    put("fresh.png", 0, PNG);
+    put("edge-240.bin", 240);
+    put("future-60.bin", -60);
+    put("old-360.bin", 360);
+    put("old-600.bin", 600);
+    outsideFile = join(workDir, "outside-target.txt");
+    writeFileSync(outsideFile, "do-not-touch");
+    const symPath = join(spool(), "old-link.png");
+    symlinkSync(outsideFile, symPath);
+    const t = Date.now() / 1000 - 600;
+    lutimesSync(symPath, t, t);
+
+    worker = new MediaWorkerHarness(
+      join(buildOut, "rustsale-media-worker"),
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
+      { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: randomBytes(32).toString("base64") },
+    );
+  });
+
+  afterAll(async () => {
+    if (worker) await worker.close();
+    if (db) db.close();
+    if (workDir) rmSync(workDir, { recursive: true, force: true });
+  });
+
+  test("first request stageAttachmentPaths on a just-written PNG succeeds (no -100), 0600, source unlinked", async () => {
+    const pngPath = join(spool(), "fresh.png");
+    const r = await worker.call("conversationNetwork.stageAttachmentPaths", {
+      conversationId: 10,
+      paths: [pngPath],
+      fileNames: ["fresh.png"],
+    });
+    expect(r.err).toBeUndefined();
+    const items = r.ok as Array<{ stagedAttachmentId: string; mimeType: string; fileSizeBytes: number }>;
+    expect(items.length).toBe(1);
+    expect(items[0].mimeType).toBe("image/png");
+    expect(items[0].fileSizeBytes).toBe(PNG.length);
+    const row = db
+      .query("SELECT status, local_path FROM conversation_staged_attachments WHERE staged_attachment_id = ?")
+      .get(items[0].stagedAttachmentId) as { status: string; local_path: string } | null;
+    expect(row?.status).toBe("staged");
+    expect(statSync(row!.local_path).mode & 0o777).toBe(0o600);
+    expect(readFileSync(row!.local_path).equals(PNG)).toBe(true);
+    expect(existsSync(pngPath)).toBe(false);
+  });
+
+  test("startup sweep: <=300s and future-mtime entries kept; >300s files and old symlink removed; symlink target untouched", () => {
+    expect(existsSync(join(spool(), "edge-240.bin"))).toBe(true);
+    expect(existsSync(join(spool(), "future-60.bin"))).toBe(true);
+    expect(existsSync(join(spool(), "old-360.bin"))).toBe(false);
+    expect(existsSync(join(spool(), "old-600.bin"))).toBe(false);
+    let linkGone = false;
+    try {
+      lstatSync(join(spool(), "old-link.png"));
+    } catch {
+      linkGone = true;
+    }
+    expect(linkGone).toBe(true);
+    expect(readFileSync(outsideFile, "utf8")).toBe("do-not-touch");
   });
 });

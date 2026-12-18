@@ -800,3 +800,69 @@ test("RS-V4 #399: createMediaLoadController forwards localPath/mimeType on ensur
   ctrl.clear();
   expect(ctrl.size()).toBe(0);
 });
+
+// ---- RS #451: the media worker is awake BEFORE the first incoming file is written ----
+
+/** `fake()` whose `ensureWorkerReady` and `fs.writeFile` log into one ordered list. */
+function ordered(opts: Options = {}, ensure?: () => Promise<void>): { f: Fake; order: string[] } {
+  const f = fake(opts);
+  const order: string[] = [];
+  const write = f.deps.fs.writeFile.bind(f.deps.fs);
+  f.deps.fs.writeFile = async (path, data) => {
+    order.push("write");
+    await write(path, data);
+  };
+  f.deps.ensureWorkerReady = async () => {
+    order.push("ensure");
+    if (ensure) await ensure();
+  };
+  return { f, order };
+}
+
+test("RS #451: stagePastedFiles wakes the media worker once, before the first write", async () => {
+  const { f, order } = ordered({ engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  await stagePastedFiles(7, { files: [pasted("a.png", PNG, "image/png"), pasted("b.png", PNG, "image/png")] }, DATA, f.deps);
+  expect(order[0]).toBe("ensure");
+  expect(order.filter((x) => x === "ensure")).toHaveLength(1);
+  expect(order.filter((x) => x === "write")).toHaveLength(2);
+});
+
+test("RS #451: stageDroppedFiles wakes the media worker before the first write", async () => {
+  const { f, order } = ordered({ engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  const dropped = [{ file: pasted("a.png", PNG, "image/png"), name: "a.png", type: "image/png", size: PNG.length, status: "read" }];
+  await stageDroppedFiles(7, { uris: [], files: dropped }, DATA, f.deps);
+  expect(order).toEqual(["ensure", "write"]);
+});
+
+test("RS #451: pickAndStageAttachments wakes the media worker before the first write, and not when nothing was picked", async () => {
+  const { f, order } = ordered({ picked: [pickedFile("Bao gia.PDF", new Uint8Array([1, 2, 3]))], engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  await pickAndStageAttachments(7, DATA, f.deps);
+  expect(order).toEqual(["ensure", "write"]);
+  const none = ordered({ picked: [] });
+  expect(await pickAndStageAttachments(7, DATA, none.f.deps)).toEqual([]);
+  expect(none.order).toEqual([]);
+});
+
+test("RS #451: stageClipboardImageFromSystem wakes the media worker before writing a data: image; the engine branch writes nothing", async () => {
+  const { f, order } = ordered({ clipboard: { url: pngDataUrl() }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  await stageClipboardImageFromSystem(7, DATA, f.deps);
+  expect(order).toEqual(["ensure", "write"]);
+  const engineSide = ordered({ clipboard: { url: "nsh-blob://clip/1" }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  await stageClipboardImageFromSystem(7, DATA, engineSide.f.deps);
+  expect(engineSide.order).toEqual([]);
+});
+
+test("RS #451: a worker that cannot be woken never blocks staging (best effort); a deps without ensureWorkerReady is unchanged", async () => {
+  const { f, order } = ordered({ clipboard: { url: pngDataUrl() }, engine: () => [{ stagedAttachmentId: STAGE_ID }] }, async () => {
+    throw new Error("worker dead");
+  });
+  expect(await stageClipboardImageFromSystem(7, DATA, f.deps)).toEqual({ stagedAttachmentId: STAGE_ID });
+  expect(order).toEqual(["ensure", "write"]);
+  const plain = fake({ clipboard: { url: pngDataUrl() }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  expect(plain.deps.ensureWorkerReady).toBeUndefined();
+  expect(await stageClipboardImageFromSystem(7, DATA, plain.deps)).toEqual({ stagedAttachmentId: STAGE_ID });
+});
+
+test("RS #451: realMediaDeps wires ensureWorkerReady to the media sidecar pre-warm", () => {
+  expect(typeof realMediaDeps().ensureWorkerReady).toBe("function");
+});

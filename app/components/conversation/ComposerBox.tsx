@@ -16,6 +16,21 @@ import type { DropEventLike } from "../../stores/mediaSpool";
 /** The largest file Ctrl+V reads (8 MiB, as `MAX_STAGE_BYTES`): a larger one reaches `onPaste` in `tooLarge`. */
 export const COMPOSER_PASTE_MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Where a Ctrl+V goes (RS #451). Files, local file URLs or a too-large file go to `onPasteFiles`. A paste with no
+ * files and no text/html at all is what Linux X11/Wayland screenshot tools (Flameshot, Spectacle) produce: the shell
+ * hands no image in `files`, so the system clipboard image is read through `onPasteImage` (pure-Rul
+ * `stageClipboardImage`). Plain text or HTML is left to the input and never reads the clipboard image.
+ */
+export function routeComposerPaste(e: PasteEvent, onPasteFiles: ((e: PasteEvent) => void) | undefined, onPasteImage: (() => void) | undefined): void {
+  const fileCount = (e.files?.length ?? 0) + (e.uris?.length ?? 0) + (e.tooLarge?.length ?? 0);
+  if (fileCount > 0) {
+    onPasteFiles?.(e);
+    return;
+  }
+  if ((e.text ?? "") === "" && (e.html ?? "") === "") onPasteImage?.();
+}
+
 export interface ComposerBoxProps {
   draft: () => string;
   sending: () => boolean;
@@ -208,9 +223,7 @@ export function ComposerBox(props: ComposerBoxProps) {
               onSubmit={() => props.onSend()}
               pasteBehavior="insert"
               pasteMaxSize={COMPOSER_PASTE_MAX_BYTES}
-              onPaste={(e) => {
-                if ((e.files?.length ?? 0) + (e.uris?.length ?? 0) + (e.tooLarge?.length ?? 0) > 0) props.onPasteFiles?.(e);
-              }}
+              onPaste={(e) => routeComposerPaste(e, props.onPasteFiles, props.onPasteImage)}
               onContentSizeChange={({ size }) => {
                 const next = Math.min(136, Math.max(36, Math.ceil(size.height) + 8));
                 if (next !== inputHeight()) inputHeight.set(next);
