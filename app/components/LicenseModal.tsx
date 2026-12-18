@@ -377,7 +377,7 @@ export function LicenseModal() {
                         accessibilityLabel={plan().name}
                         disabled={licenseLoading()}
                         onPress={() => selectLicensePlan(plan().id)}
-                        class={`group min-w-0 flex-1 gap-1 p-3 cursor-pointer disabled:cursor-default ${CARD} hover:bg-ink/6 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
+                        class={`group min-w-0 flex-1 gap-1 p-3 cursor-pointer disabled:cursor-default ${CARD} transition duration-150 ease-out hover:bg-ink/6 active:bg-ink/8 active:scale-[0.98] disabled:active:scale-100 motion-reduce:active:scale-100 selected:border-ink selected:bg-ink/8 ${FOCUS}`}
                       >
                         <Text class="text-[13px] font-semibold text-ink">
                           {plan().name}

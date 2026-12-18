@@ -259,9 +259,9 @@ export function PipelineScreen() {
                               else if (e.key === "ArrowRight" || e.key === "]") void move(row(), neighbour(row().stage, 1));
                               else if (e.key === "Delete" || e.key === "Backspace") removing.set(row());
                             }}
-                            class={`gap-1 p-3 ${CARD}`}
+                            class={`gap-1 p-3 transition-colors duration-150 ease-out hover:border-hairline ${CARD}`}
                           >
-                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class={`cursor-pointer disabled:cursor-default rounded-[6px] ${FOCUS}`}>
+                            <Base testID={`deal-focus-${row().id}`} accessibilityLabel={row().title} onPress={() => undefined} class={`cursor-pointer disabled:cursor-default rounded-[6px] transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/8 ${FOCUS}`}>
                               <Text class="truncate text-[13px] font-medium text-ink">{row().title}</Text>
                             </Base>
                             <Text class="truncate text-xs text-ink-secondary">

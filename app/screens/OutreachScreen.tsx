@@ -406,7 +406,7 @@ export function OutreachScreen() {
         onClose={() => editing.set(null)}>
         <View class="gap-3">
           <Input testID="zalo-tpl-name" value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
-          <Input testID="zalo-tpl-body" multiline value={formBody()} placeholder="Nội dung tin" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
+          <Input testID="zalo-tpl-body" multiline value={formBody()} placeholder="Nội dung tin" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
           <Input testID="zalo-tpl-image" value={formImage()} placeholder="URL ảnh (không bắt buộc)" onValue={(v) => formImage.set(v)} />
           <If when={formError() !== null}>
             <Text testID="zalo-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>

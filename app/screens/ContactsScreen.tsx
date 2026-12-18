@@ -165,9 +165,9 @@ export function ContactsScreen() {
               <Each of={SORTS} key={(c) => c.key}>
                 {(c) => (
                   <Base testID={`contact-sort-${c().key}`} accessibilityLabel={`Sắp xếp theo ${c().label}`}
-                    class={`${c().w} min-w-0 flex-row items-center gap-1 ${ROW}`}
+                    class={`group ${c().w} min-w-0 flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
                     onPress={() => setSort(c().key)}>
-                    <Text class="truncate text-xs font-medium text-ink-secondary">{c().label}</Text>
+                    <Text class="truncate text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink">{c().label}</Text>
                     <If when={sort() === c().key}>
                       <Icon name={desc() ? "chevron-down" : "chevron-up"} size={12} />
                     </If>
@@ -186,7 +186,7 @@ export function ContactsScreen() {
             <List testID="contact-list" each={list.items()} keyExtractor={(l) => String(l.id)} estimatedItemSize={40}
               onLoadMore={() => { void list.more(); }} class="min-h-0 flex-1">
               {(row) => (
-                <View class={`h-10 flex-row items-center gap-2 border-b-[0.5px] border-edge px-3 rounded-[6px] ${selected()?.id === row().id ? "bg-ink/8" : "hover:bg-ink/6"}`}>
+                <View class={`h-10 flex-row items-center gap-2 border-b-[0.5px] border-edge px-3 rounded-[6px] transition-colors duration-150 ease-out ${selected()?.id === row().id ? "bg-ink/8" : "hover:bg-ink/6 active:bg-ink/8"}`}>
                   <Base testID={`contact-row-${row().id}`} accessibilityLabel={row().name}
                     selected={selected()?.id === row().id}
                     onPress={() => { void open(row()); }}

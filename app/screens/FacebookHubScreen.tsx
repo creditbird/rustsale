@@ -762,7 +762,7 @@ export function FacebookHubScreen() {
                           value={postMessage()}
                           onValue={(v) => postMessage.set(v)}
                           placeholder="Bạn đang nghĩ gì? Nhập nội dung bài đăng tại đây…"
-                          class="min-h-[112px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                          class="min-h-[112px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                         />
                       </View>
 
@@ -1548,7 +1548,7 @@ export function FacebookHubScreen() {
                   value={rulePublicReply()}
                   onValue={(v) => rulePublicReply.set(v)}
                   placeholder="Chào {{name}}, cảm ơn bạn đã quan tâm!"
-                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                 />
               </View>
 
@@ -1562,7 +1562,7 @@ export function FacebookHubScreen() {
                   value={rulePrivateReply()}
                   onValue={(v) => rulePrivateReply.set(v)}
                   placeholder="Chào {{name}}, shop đã gửi thông tin chi tiết qua tin nhắn cho bạn ạ!"
-                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                  class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                 />
               </View>
 

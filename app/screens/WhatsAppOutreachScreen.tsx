@@ -208,7 +208,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
             <View class="gap-1.5">
               <Text class="text-xs font-semibold text-ink">Nội dung tin nhắn *</Text>
               <Input testID="wa-template" multiline value={wa.template()}
-                class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                 placeholder="Nhập nội dung, dùng {A|B} cho spintax và [name], [company]…"
                 onValue={(v) => wa.template.set(v)} />
               <View class="flex-row flex-wrap items-center gap-1.5">
@@ -300,7 +300,7 @@ function CreateCampaignModal(props: { wa: WhatsAppState }) {
               <If when={wa.recipientMode() === "manual"}>
                 <View class="gap-2">
                   <Input testID="wa-manual" multiline value={wa.manualPhones()}
-                    class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                    class="min-h-[96px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                     placeholder="Mỗi dòng một số, hoặc cách nhau bằng dấu phẩy/chấm phẩy"
                     onValue={(v) => wa.manualPhones.set(v)} />
                   <If when={wa.parsedManual().length > 0}>

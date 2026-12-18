@@ -539,7 +539,7 @@ export function CampaignCenterScreen() {
                       </Each>
                     </View>
                     <Input testID={`cc-step-${s().step_order}-content`} value={s().template_content} multiline
-                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                       placeholder="Nội dung tin nhắn" onValue={(v) => patchStep(i(), { template_content: v })} />
                     <View class="flex-row flex-wrap gap-1">
                       <Button testID={`cc-step-${s().step_order}-pick`} label="Chọn mẫu" size="sm" variant="secondary"
@@ -551,7 +551,7 @@ export function CampaignCenterScreen() {
                       </If>
                     </View>
                     <Input testID={`cc-step-${s().step_order}-ai`} multiline value={s().ai_prompt_override ?? ""}
-                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+                      class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
                       placeholder="Gợi ý cho AI (không bắt buộc)"
                       onValue={(v) => patchStep(i(), { ai_prompt_override: v.trim() === "" ? null : v })} />
                   </View>
@@ -665,7 +665,7 @@ export function CampaignCenterScreen() {
               <If when={tChannel() === "email"}>
                 <Input testID="cc-st-subject" value={tSubject()} placeholder="Tiêu đề email" onValue={(v) => tSubject.set(v)} />
               </If>
-              <Input testID="cc-st-content" value={tContent()} multiline placeholder="Nội dung" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => { tContent.set(v); tPreview.set(null); }} />
+              <Input testID="cc-st-content" value={tContent()} multiline placeholder="Nội dung" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" onValue={(v) => { tContent.set(v); tPreview.set(null); }} />
               <View class="flex-row flex-wrap gap-1">
                 <Each of={PLACEHOLDERS} key={(p) => p}>
                   {(p) => (
@@ -682,7 +682,7 @@ export function CampaignCenterScreen() {
                 <Text testID="cc-st-preview-text" class="rounded-[8px] border border-edge p-2 text-[13px] text-ink">{tPreview() ?? ""}</Text>
               </If>
               <Input testID="cc-st-media" value={tMedia()} placeholder="Đường dẫn ảnh/tệp (không bắt buộc)" onValue={(v) => tMedia.set(v)} />
-              <Input testID="cc-st-ai" multiline value={tAi()} placeholder="Gợi ý cho AI (không bắt buộc)" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => tAi.set(v)} />
+              <Input testID="cc-st-ai" multiline value={tAi()} placeholder="Gợi ý cho AI (không bắt buộc)" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" onValue={(v) => tAi.set(v)} />
               <Input testID="cc-st-tags" value={tTags()} placeholder="Thẻ, cách nhau bằng dấu phẩy" onValue={(v) => tTags.set(v)} />
             </View>
           </Scroll>
@@ -695,7 +695,7 @@ export function CampaignCenterScreen() {
         </View>
       </Modal>
 
-      <Modal open={removal() !== null} title="Bỏ bước đang có khách?" onClose={() => { if (!saving()) removal.set(null); }}>
+      <Modal open={removal() !== null} title="Bỏ bước đang có khách?" preventClose={saving()} onClose={() => { if (!saving()) removal.set(null); }}>
         <View class="gap-3">
           <Each of={describeRemoved(removal()?.impact ?? [])} key={(line) => line}>
             {(line, i) => <Text testID={`cc-removal-line-${i()}`} class="text-[13px] text-ink">{line()}</Text>}
