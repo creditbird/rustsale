@@ -1,0 +1,3450 @@
+# RS #454 Track 2: Pure-Rul local <=320px thumbnail generator & LRU disk cache (<dataDir>/thumbs/).
+# 100% Compact .rul, 0 Rust, cross-distro ABI via libgdk_pixbuf-2.0.so.0 + libgobject/libglib (0 GTK4/WebKit/X11/libjpeg).
+cap 0x4f8
+import region json.src 0
+import region json.tape 1
+import region json.out 2
+import region tls.slots 3
+import region tls.cipher 4
+import region tls.plain 5
+import region tls.str 6
+import region httpc.tx 7
+import region httpc.rx 8
+import region httpc.body 9
+import region httpc.scratch 10
+import region httpc.meta 11
+import region sqlitx.handles 12
+import region sqlitx.sql 13
+import region sqlitx.buf 14
+import region sqlitx.null 15
+import region sha256.msg 16
+import region sha256.out 17
+import region sha256.state 18
+import region msp.in 19
+import region msp.out 20
+import region msp.work 21
+import region msp.meta 22
+export region mthumb.buf 23
+export region mthumb.w 24
+import func json::node_kind 0
+import func json::obj_find_key 1
+import func json::read_i64 2
+import func json::last_status 3
+import func json::unescape_str 4
+import func sqlitx::prepare 5
+import func sqlitx::bind_int64 6
+import func sqlitx::step 7
+import func sqlitx::finalize 8
+import func sqlitx::column_text 9
+import func sha256::digest_hex 10
+import func msp::http_get_to_work 11
+export func mthumb::init 33
+export func mthumb::op_attachment_thumbnail 34
+ffi 0 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="lstat" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="fstat" params=i64,ptr_mut ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="chmod" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="fchmod" params=i64,i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="rename" params=ptr_nul,ptr_nul ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="opendir" params=ptr_nul ret=i64 worker_safe=true
+ffi 13 lib="libc.so.6" sym="readdir" params=i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="closedir" params=i64 ret=i64 worker_safe=true
+ffi 15 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 16 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 17 lib="libc.so.6" sym="memchr" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
+ffi 18 lib="libc.so.6" sym="getpid" params=none ret=i64 worker_safe=true
+ffi 19 lib="libc.so.6" sym="time" params=i64 ret=i64 worker_safe=true
+ffi 20 lib="libc.so.6" sym="utimensat" params=i64,ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 21 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_get_file_info" params=ptr_nul,ptr_mut,ptr_mut ret=i64 worker_safe=true
+ffi 22 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_new_from_file" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 23 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_new_from_file_at_scale" params=ptr_nul,i64,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 24 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_apply_embedded_orientation" params=i64 ret=i64 worker_safe=true
+ffi 25 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_get_width" params=i64 ret=i64 worker_safe=true
+ffi 26 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_get_height" params=i64 ret=i64 worker_safe=true
+ffi 27 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_get_has_alpha" params=i64 ret=i64 worker_safe=true
+ffi 28 lib="libgdk_pixbuf-2.0.so.0" sym="gdk_pixbuf_savev" params=i64,ptr_nul,ptr_nul,i64,i64,ptr_mut ret=i64 worker_safe=true
+ffi 29 lib="libgobject-2.0.so.0" sym="g_object_unref" params=i64 ret=void worker_safe=true
+ffi 30 lib="libglib-2.0.so.0" sym="g_error_free" params=i64 ret=void worker_safe=true
+data seg 0 "jpeg\0png\0quality\082\0/thumbs/attachments-spool/attachment-spool/open-cache/exportshttps://http://.jpg.png/.th-/.dl-.tmpattachmentIdattachment_idurllocalPathlocal_pathmaxEdgemax_edgeSELECT local_path, remote_url, thumbnail_url FROM message_attachments WHERE id = ?1 LIMIT 1{\"thumbPath\":\"\",\"mimeType\":\"image/jpeg\",\"width\":\",\"mimeType\":\"image/png\",\"width\":,\"height\":,\"bytes\":,\"cached\":true},\"cached\":false}invalid argumentsinternal thumbnail storage errorimage exceeds the 20971520 byte limit (20 MiB)corrupt, unsupported, or oversized imagepath outside allowed directories or symlink rejectedattachment URL is blocked by SSRF policyattachment not foundfailed to download remote image"
+proof 2 rule=region_decl target=0 lo=0 hi=4194304 witness=u8:plain
+proof 3 rule=region_decl target=1 lo=0 hi=4194304 witness=i64:plain
+proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
+proof 5 rule=region_decl target=3 lo=0 hi=256 witness=i64:plain
+proof 6 rule=region_decl target=4 lo=0 hi=1048576 witness=u8:plain
+proof 7 rule=region_decl target=5 lo=0 hi=1048576 witness=u8:plain
+proof 8 rule=region_decl target=6 lo=0 hi=8192 witness=u8:plain
+proof 9 rule=region_decl target=7 lo=0 hi=68157440 witness=u8:plain
+proof 10 rule=region_decl target=8 lo=0 hi=68157440 witness=u8:plain
+proof 11 rule=region_decl target=9 lo=0 hi=67108864 witness=u8:plain
+proof 12 rule=region_decl target=10 lo=0 hi=65536 witness=u8:plain
+proof 13 rule=region_decl target=11 lo=0 hi=64 witness=i64:plain
+proof 14 rule=region_decl target=12 lo=0 hi=64 witness=i64:plain
+proof 15 rule=region_decl target=13 lo=0 hi=1048576 witness=u8:plain
+proof 16 rule=region_decl target=14 lo=0 hi=67108864 witness=u8:plain
+proof 17 rule=region_decl target=15 lo=0 hi=16 witness=u8:plain
+proof 18 rule=region_decl target=16 lo=0 hi=67108864 witness=u8:plain
+proof 19 rule=region_decl target=17 lo=0 hi=4096 witness=u8:plain
+proof 20 rule=region_decl target=18 lo=0 hi=256 witness=i64:plain
+proof 21 rule=region_decl target=19 lo=0 hi=1048576 witness=u8:plain
+proof 22 rule=region_decl target=20 lo=0 hi=2097152 witness=u8:plain
+proof 23 rule=region_decl target=21 lo=0 hi=33554432 witness=u8:plain
+proof 24 rule=region_decl target=22 lo=0 hi=256 witness=i64:plain
+proof 25 rule=region_decl target=23 lo=0 hi=131072 witness=u8:plain
+proof 26 rule=region_decl target=24 lo=0 hi=4096 witness=i64:plain
+proof 27 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 28 rule=func_sig target=1 lo=3 hi=i64,i64,i64 witness=i64
+proof 29 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 30 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 31 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 32 rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
+proof 33 rule=func_sig target=6 lo=3 hi=i64,i64,i64 witness=i64
+proof 34 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 35 rule=func_sig target=8 lo=1 hi=i64 witness=i64
+proof 36 rule=func_sig target=9 lo=2 hi=i64,i64 witness=i64
+proof 37 rule=func_sig target=10 lo=3 hi=i64,i64,i64 witness=i64
+proof 38 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
+proof 39 rule=func_sig target=12 lo=3 hi=i64,i64,i64 witness=i64
+proof 40 rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof 41 rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof 42 rule=func_sig target=15 lo=3 hi=i64,i64,i64 witness=i64
+proof 43 rule=func_sig target=16 lo=2 hi=i64,i64 witness=i64
+proof 44 rule=func_sig target=17 lo=2 hi=i64,i64 witness=i64
+proof 45 rule=func_sig target=18 lo=3 hi=i64,i64,i64 witness=i64
+proof 46 rule=func_sig target=19 lo=2 hi=i64,i64 witness=i64
+proof 47 rule=func_sig target=20 lo=2 hi=i64,i64 witness=i64
+proof 48 rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof 49 rule=func_sig target=22 lo=1 hi=i64 witness=i64
+proof 50 rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
+proof 51 rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
+proof 52 rule=func_sig target=25 lo=0 hi=0 witness=i64
+proof 53 rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
+proof 54 rule=func_sig target=27 lo=1 hi=i64 witness=i64
+proof 55 rule=func_sig target=28 lo=1 hi=i64 witness=i64
+proof 56 rule=func_sig target=29 lo=1 hi=i64 witness=i64
+proof 57 rule=func_sig target=30 lo=0 hi=0 witness=i64
+proof 58 rule=func_sig target=31 lo=2 hi=i64,i64 witness=i64
+proof 59 rule=func_sig target=32 lo=0 hi=0 witness=i64
+proof 60 rule=func_sig target=33 lo=0 hi=0 witness=i64
+proof 61 rule=func_sig target=34 lo=1 hi=i64 witness=i64
+func_region_effect func=0 slot=1 pre=owned post=owned
+func_region_effect func=1 slots=0..=2 pre=owned post=owned
+func_region_effect func=2 slots=0,1 pre=owned post=owned
+func_region_effect func=3 slot=1 pre=owned post=owned
+func_region_effect func=4 slots=0..=2 pre=owned post=owned
+func_region_effect func=5 slots=12,13,15 pre=owned post=owned
+func_region_effect func=6 slot=12 pre=owned post=owned
+func_region_effect func=7 slot=12 pre=owned post=owned
+func_region_effect func=8 slot=12 pre=owned post=owned
+func_region_effect func=9 slots=12,14 pre=owned post=owned
+func_region_effect func=10 slots=16..=18 pre=owned post=owned
+func_region_effect func=11 slots=3..=11,19..=22 pre=owned post=owned
+func_region_effect func=12 slot=23 pre=owned post=owned
+func_region_effect func=13 slot=20 pre=owned post=owned
+func_region_effect func=14 slots=20,22 pre=owned post=owned
+func_region_effect func=15 slots=0..=2 pre=owned post=owned
+func_region_effect func=16 slot=23 pre=owned post=owned
+func_region_effect func=17 slots=20,23 pre=owned post=owned
+func_region_effect func=18 slots=20,23 pre=owned post=owned
+func_region_effect func=19 slots=20,23 pre=owned post=owned
+func_region_effect func=20 slots=20,23 pre=owned post=owned
+func_region_effect func=21 slot=20 pre=owned post=owned
+func_region_effect func=22 slot=20 pre=owned post=owned
+func_region_effect func=23 slot=23 pre=owned post=owned
+func_region_effect func=24 slots=21,23 pre=owned post=owned
+func_region_effect func=25 slots=19,20,22..=24 pre=owned post=owned
+func_region_effect func=26 slots=19,20,22,23 pre=owned post=owned
+func_region_effect func=27 slots=19..=24 pre=owned post=owned
+func_region_effect func=28 slots=19,22,23 pre=owned post=owned
+func_region_effect func=29 slots=17,20,23,24 pre=owned post=owned
+func_region_effect func=30 slots=20,23,24 pre=owned post=owned
+func_region_effect func=31 slots=17,20,23,24 pre=owned post=owned
+func_region_effect func=32 slots=20,22..=24 pre=owned post=owned
+func_region_effect func=33 slots=23,24 pre=owned post=owned
+func_region_effect func=34 slots=0..=24 pre=owned post=owned
+# func 12: cc_buf(dst, src, len) -> dst+len
+Func 12
+%3 = 0
+%3 = 0
+Block
+Loop
+$0 = CmpLt %3 %2
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %1 %3
+$3 = ConstDataLoad u8x1 0 $2
+$4 = Cast $3
+$5 = Add %0 %3
+$6 = Cast u8x1 $4
+RegionStore u8x1 23 $5 $6
+%3 = Add %3 1
+Br 0
+End
+End
+$7 = Add %0 %2
+Return $7
+End 0
+# func 13: cc_out(dst, src, len) -> dst+len
+Func 13
+%3 = 0
+%3 = 0
+Block
+Loop
+$0 = CmpLt %3 %2
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %1 %3
+$3 = ConstDataLoad u8x1 0 $2
+$4 = Cast $3
+$5 = Add %0 %3
+$6 = Cast u8x1 $4
+RegionStore u8x1 20 $5 $6
+%3 = Add %3 1
+Br 0
+End
+End
+$7 = Add %0 %2
+Return $7
+End 0
+# func 14: set_err(code, msg_off, msg_len) -> -1
+Func 14
+RegionStore 22 4 %0
+Call 13(0, %1, %2)
+RegionStore 22 5 %2
+Return -1
+End 0
+# func 15: jfind(obj, key_off, key_len) -> idx
+Func 15
+%3 = 0
+%3 = 0
+Block
+Loop
+$0 = CmpLt %3 %2
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %1 %3
+$3 = ConstDataLoad u8x1 0 $2
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 2 %3 $5
+%3 = Add %3 1
+Br 0
+End
+End
+$6 = Call 1(%0, 0, %2)
+Return $6
+End 0
+# func 16: append_dec_buf(dst, val) -> new_dst
+Func 16
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%2 = %0
+%3 = %1
+$0 = CmpLt %3 0
+If $0
+$1 = Cast u8x1 45
+RegionStore u8x1 23 %2 $1
+%2 = Add %2 1
+%3 = Sub 0 %3
+End
+$2 = CmpEq %3 0
+If $2
+$3 = Cast u8x1 48
+RegionStore u8x1 23 %2 $3
+$4 = Add %2 1
+Return $4
+End
+%4 = 0
+Block
+Loop
+$5 = CmpGt %3 0
+$6 = MaskNot $5
+BrIf $6 1
+$7 = Rem %3 10
+$8 = Add 37504 %4
+$9 = Add $7 48
+$10 = Cast u8x1 $9
+RegionStore u8x1 23 $8 $10
+%4 = Add %4 1
+%3 = Div %3 10
+Br 0
+End
+End
+%5 = Sub %4 1
+Block
+Loop
+$11 = CmpLt %5 0
+BrIf $11 1
+$12 = Add 37504 %5
+$13 = RegionLoad u8x1 23 $12
+$14 = Cast $13
+$15 = Cast u8x1 $14
+RegionStore u8x1 23 %2 $15
+%2 = Add %2 1
+%5 = Sub %5 1
+Br 0
+End
+End
+Return %2
+End 0
+# func 17: append_dec_out(dst, val) -> new_dst
+Func 17
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%2 = %0
+%3 = %1
+$0 = CmpLt %3 0
+If $0
+$1 = Cast u8x1 45
+RegionStore u8x1 20 %2 $1
+%2 = Add %2 1
+%3 = Sub 0 %3
+End
+$2 = CmpEq %3 0
+If $2
+$3 = Cast u8x1 48
+RegionStore u8x1 20 %2 $3
+$4 = Add %2 1
+Return $4
+End
+%4 = 0
+Block
+Loop
+$5 = CmpGt %3 0
+$6 = MaskNot $5
+BrIf $6 1
+$7 = Rem %3 10
+$8 = Add 37504 %4
+$9 = Add $7 48
+$10 = Cast u8x1 $9
+RegionStore u8x1 23 $8 $10
+%4 = Add %4 1
+%3 = Div %3 10
+Br 0
+End
+End
+%5 = Sub %4 1
+Block
+Loop
+$11 = CmpLt %5 0
+BrIf $11 1
+$12 = Add 37504 %5
+$13 = RegionLoad u8x1 23 $12
+$14 = Cast $13
+$15 = Cast u8x1 $14
+RegionStore u8x1 20 %2 $15
+%2 = Add %2 1
+%5 = Sub %5 1
+Br 0
+End
+End
+Return %2
+End 0
+# func 18: append_jstr_buf_to_out(dst, src, len) -> new_dst
+Func 18
+%3 = 0
+%4 = 0
+%3 = %0
+%4 = 0
+Block
+Loop
+$0 = CmpLt %4 %2
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %1 %4
+$3 = RegionLoad u8x1 23 $2
+$4 = Cast $3
+$5 = CmpEq $4 34
+$6 = CmpEq $4 92
+$7 = MaskOr $5 $6
+If $7
+$8 = Cast u8x1 92
+RegionStore u8x1 20 %3 $8
+$9 = Add %3 1
+$10 = Cast u8x1 $4
+RegionStore u8x1 20 $9 $10
+%3 = Add %3 2
+Else
+$11 = CmpLt $4 32
+If $11
+$12 = Cast u8x1 32
+RegionStore u8x1 20 %3 $12
+%3 = Add %3 1
+Else
+$13 = Cast u8x1 $4
+RegionStore u8x1 20 %3 $13
+%3 = Add %3 1
+End
+End
+%4 = Add %4 1
+Br 0
+End
+End
+Return %3
+End 0
+# func 19: lstat_buf(off, len) -> i64
+Func 19
+$0 = Add %0 %1
+$1 = Cast u8x1 0
+RegionStore u8x1 23 $0 $1
+RegionLease u8x1 23
+$2 = Add %1 1
+$3 = FfiBuf 23 ptr_nul %0 $2
+$4 = FfiBuf 20 ptr_mut 0 144
+$5 = FfiCall 4 $3 $4
+RegionEndLease u8x1 23
+$6 = Shl $5 32
+$7 = ShrS $6 32
+Return $7
+End 0
+# func 20: realpath_buf(off, len) -> len
+Func 20
+$0 = Add %0 %1
+$1 = Cast u8x1 0
+RegionStore u8x1 23 $0 $1
+RegionLease u8x1 23
+$2 = Add %1 1
+$3 = FfiBuf 23 ptr_nul %0 $2
+$4 = FfiBuf 20 ptr_mut 1024 4096
+$5 = FfiCall 11 $3 $4
+RegionEndLease u8x1 23
+$6 = CmpEq $5 0
+If $6
+Return -1
+End
+$7 = FfiCall 15 $5
+Return $7
+End 0
+# func 21: read_le32_out(off) -> i64
+Func 21
+$0 = RegionLoad u8x1 20 %0
+$1 = Cast $0
+$2 = Add %0 1
+$3 = RegionLoad u8x1 20 $2
+$4 = Cast $3
+$5 = Shl $4 8
+$6 = Add %0 2
+$7 = RegionLoad u8x1 20 $6
+$8 = Cast $7
+$9 = Shl $8 16
+$10 = Add %0 3
+$11 = RegionLoad u8x1 20 $10
+$12 = Cast $11
+$13 = Shl $12 24
+$14 = BitOr $1 $5
+$15 = BitOr $9 $13
+$16 = BitOr $14 $15
+Return $16
+End 0
+# func 22: read_le64_out(off) -> i64
+Func 22
+$0 = Call 21(%0)
+$1 = Add %0 4
+$2 = Call 21($1)
+$3 = Shl $2 32
+$4 = BitOr $0 $3
+Return $4
+End 0
+# func 23: path_has_bad_chars(off, len) -> i64
+Func 23
+%2 = 0
+$0 = CmpGt %1 0
+$1 = MaskNot $0
+If $1
+Return 1
+End
+$2 = RegionLoad u8x1 23 %0
+$3 = Cast $2
+$4 = CmpEq $3 47
+$5 = MaskNot $4
+If $5
+Return 1
+End
+%2 = 0
+Block
+Loop
+$6 = CmpLt %2 %1
+$7 = MaskNot $6
+BrIf $7 1
+$8 = Add %0 %2
+$9 = RegionLoad u8x1 23 $8
+$10 = Cast $9
+$11 = CmpEq $10 0
+If $11
+Return 1
+End
+$12 = CmpEq $10 47
+$13 = Add %2 3
+$14 = CmpGt $13 %1
+$15 = MaskNot $14
+$16 = MaskAnd $12 $15
+If $16
+$17 = Add %2 1
+$18 = Add %0 $17
+$19 = RegionLoad u8x1 23 $18
+$20 = Cast $19
+$21 = Add %2 2
+$22 = Add %0 $21
+$23 = RegionLoad u8x1 23 $22
+$24 = Cast $23
+$25 = CmpEq $20 46
+$26 = CmpEq $24 46
+$27 = MaskAnd $25 $26
+If $27
+$28 = Add %2 3
+$29 = CmpEq $28 %1
+If $29
+Return 1
+Else
+$30 = Add %2 3
+$31 = Add %0 $30
+$32 = RegionLoad u8x1 23 $31
+$33 = Cast $32
+$34 = CmpEq $33 47
+If $34
+Return 1
+End
+End
+End
+End
+%2 = Add %2 1
+Br 0
+End
+End
+Return 0
+End 0
+# func 24: is_raster_magic(kind, off, len) -> i64
+Func 24
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+%11 = 0
+%12 = 0
+%13 = 0
+%14 = 0
+%15 = 0
+$0 = CmpLt %2 3
+If $0
+Return 0
+End
+%3 = 0
+$1 = CmpGt %2 0
+If $1
+$2 = CmpEq %0 0
+If $2
+$3 = Add %1 0
+$4 = RegionLoad u8x1 23 $3
+$5 = Cast $4
+%3 = $5
+Else
+$6 = Add %1 0
+$7 = RegionLoad u8x1 21 $6
+$8 = Cast $7
+%3 = $8
+End
+End
+%4 = 0
+$9 = CmpGt %2 1
+If $9
+$10 = CmpEq %0 0
+If $10
+$11 = Add %1 1
+$12 = RegionLoad u8x1 23 $11
+$13 = Cast $12
+%4 = $13
+Else
+$14 = Add %1 1
+$15 = RegionLoad u8x1 21 $14
+$16 = Cast $15
+%4 = $16
+End
+End
+%5 = 0
+$17 = CmpGt %2 2
+If $17
+$18 = CmpEq %0 0
+If $18
+$19 = Add %1 2
+$20 = RegionLoad u8x1 23 $19
+$21 = Cast $20
+%5 = $21
+Else
+$22 = Add %1 2
+$23 = RegionLoad u8x1 21 $22
+$24 = Cast $23
+%5 = $24
+End
+End
+%6 = 0
+$25 = CmpGt %2 3
+If $25
+$26 = CmpEq %0 0
+If $26
+$27 = Add %1 3
+$28 = RegionLoad u8x1 23 $27
+$29 = Cast $28
+%6 = $29
+Else
+$30 = Add %1 3
+$31 = RegionLoad u8x1 21 $30
+$32 = Cast $31
+%6 = $32
+End
+End
+%7 = 0
+$33 = CmpGt %2 4
+If $33
+$34 = CmpEq %0 0
+If $34
+$35 = Add %1 4
+$36 = RegionLoad u8x1 23 $35
+$37 = Cast $36
+%7 = $37
+Else
+$38 = Add %1 4
+$39 = RegionLoad u8x1 21 $38
+$40 = Cast $39
+%7 = $40
+End
+End
+%8 = 0
+$41 = CmpGt %2 5
+If $41
+$42 = CmpEq %0 0
+If $42
+$43 = Add %1 5
+$44 = RegionLoad u8x1 23 $43
+$45 = Cast $44
+%8 = $45
+Else
+$46 = Add %1 5
+$47 = RegionLoad u8x1 21 $46
+$48 = Cast $47
+%8 = $48
+End
+End
+%9 = 0
+$49 = CmpGt %2 6
+If $49
+$50 = CmpEq %0 0
+If $50
+$51 = Add %1 6
+$52 = RegionLoad u8x1 23 $51
+$53 = Cast $52
+%9 = $53
+Else
+$54 = Add %1 6
+$55 = RegionLoad u8x1 21 $54
+$56 = Cast $55
+%9 = $56
+End
+End
+%10 = 0
+$57 = CmpGt %2 7
+If $57
+$58 = CmpEq %0 0
+If $58
+$59 = Add %1 7
+$60 = RegionLoad u8x1 23 $59
+$61 = Cast $60
+%10 = $61
+Else
+$62 = Add %1 7
+$63 = RegionLoad u8x1 21 $62
+$64 = Cast $63
+%10 = $64
+End
+End
+%11 = 0
+$65 = CmpGt %2 8
+If $65
+$66 = CmpEq %0 0
+If $66
+$67 = Add %1 8
+$68 = RegionLoad u8x1 23 $67
+$69 = Cast $68
+%11 = $69
+Else
+$70 = Add %1 8
+$71 = RegionLoad u8x1 21 $70
+$72 = Cast $71
+%11 = $72
+End
+End
+%12 = 0
+$73 = CmpGt %2 9
+If $73
+$74 = CmpEq %0 0
+If $74
+$75 = Add %1 9
+$76 = RegionLoad u8x1 23 $75
+$77 = Cast $76
+%12 = $77
+Else
+$78 = Add %1 9
+$79 = RegionLoad u8x1 21 $78
+$80 = Cast $79
+%12 = $80
+End
+End
+%13 = 0
+$81 = CmpGt %2 10
+If $81
+$82 = CmpEq %0 0
+If $82
+$83 = Add %1 10
+$84 = RegionLoad u8x1 23 $83
+$85 = Cast $84
+%13 = $85
+Else
+$86 = Add %1 10
+$87 = RegionLoad u8x1 21 $86
+$88 = Cast $87
+%13 = $88
+End
+End
+%14 = 0
+$89 = CmpGt %2 11
+If $89
+$90 = CmpEq %0 0
+If $90
+$91 = Add %1 11
+$92 = RegionLoad u8x1 23 $91
+$93 = Cast $92
+%14 = $93
+Else
+$94 = Add %1 11
+$95 = RegionLoad u8x1 21 $94
+$96 = Cast $95
+%14 = $96
+End
+End
+$97 = CmpEq %3 255
+$98 = CmpEq %4 216
+$99 = MaskAnd $97 $98
+$100 = CmpEq %5 255
+$101 = MaskAnd $99 $100
+If $101
+Return 1
+End
+$102 = CmpLt %2 8
+$103 = MaskNot $102
+If $103
+$104 = CmpEq %3 137
+$105 = CmpEq %4 80
+$106 = MaskAnd $104 $105
+$107 = CmpEq %5 78
+$108 = CmpEq %6 71
+$109 = MaskAnd $107 $108
+$110 = MaskAnd $106 $109
+$111 = CmpEq %7 13
+$112 = CmpEq %8 10
+$113 = MaskAnd $111 $112
+$114 = CmpEq %9 26
+$115 = CmpEq %10 10
+$116 = MaskAnd $114 $115
+$117 = MaskAnd $113 $116
+$118 = MaskAnd $110 $117
+If $118
+Return 1
+End
+End
+$119 = CmpLt %2 6
+$120 = MaskNot $119
+If $120
+$121 = CmpEq %3 71
+$122 = CmpEq %4 73
+$123 = MaskAnd $121 $122
+$124 = CmpEq %5 70
+$125 = CmpEq %6 56
+$126 = MaskAnd $124 $125
+$127 = MaskAnd $123 $126
+$128 = CmpEq %7 55
+$129 = CmpEq %7 57
+$130 = MaskOr $128 $129
+$131 = CmpEq %8 97
+$132 = MaskAnd $130 $131
+$133 = MaskAnd $127 $132
+If $133
+Return 1
+End
+End
+$134 = CmpLt %2 12
+$135 = MaskNot $134
+If $135
+$136 = CmpEq %3 82
+$137 = CmpEq %4 73
+$138 = MaskAnd $136 $137
+$139 = CmpEq %5 70
+$140 = CmpEq %6 70
+$141 = MaskAnd $139 $140
+$142 = MaskAnd $138 $141
+$143 = CmpEq %11 87
+$144 = CmpEq %12 69
+$145 = MaskAnd $143 $144
+$146 = CmpEq %13 66
+$147 = CmpEq %14 80
+$148 = MaskAnd $146 $147
+$149 = MaskAnd $145 $148
+$150 = MaskAnd $142 $149
+If $150
+Return 1
+End
+End
+Return 0
+End 0
+# func 25: ensure_thumbs_dir() -> len or err
+Func 25
+%0 = 0
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+$0 = RegionLoad 22 1
+%0 = $0
+$1 = CmpLt %0 1
+$2 = CmpGt %0 3900
+$3 = MaskOr $1 $2
+If $3
+Return -109
+End
+%1 = 0
+Block
+Loop
+$4 = CmpLt %1 %0
+$5 = MaskNot $4
+BrIf $5 1
+$6 = Add 0 %1
+$7 = RegionLoad u8x1 19 $6
+$8 = Cast $7
+$9 = Add 4160 %1
+$10 = Cast u8x1 $8
+RegionStore u8x1 23 $9 $10
+%1 = Add %1 1
+Br 0
+End
+End
+$11 = Add 4160 %0
+$12 = Call 12($11, 20, 7)
+%2 = $12
+%2 = Sub %2 4160
+$13 = Add 4160 %2
+$14 = Cast u8x1 0
+RegionStore u8x1 23 $13 $14
+$15 = Call 19(4160, %2)
+%3 = $15
+$16 = CmpEq %3 0
+$17 = MaskNot $16
+If $17
+RegionLease u8x1 23
+$18 = Add %2 1
+$19 = FfiBuf 23 ptr_nul 4160 $18
+$20 = FfiCall 8 $19 448
+$21 = Shl $20 32
+$22 = ShrS $21 32
+RegionEndLease u8x1 23
+$23 = CmpEq $22 0
+$24 = MaskNot $23
+If $24
+Return -109
+End
+$25 = Call 19(4160, %2)
+%3 = $25
+$26 = CmpEq %3 0
+$27 = MaskNot $26
+If $27
+Return -109
+End
+End
+$28 = Call 21(24)
+$29 = BitAnd $28 61440
+$30 = CmpEq $29 16384
+$31 = MaskNot $30
+If $31
+Return -311
+End
+RegionLease u8x1 23
+$32 = Add %2 1
+$33 = FfiBuf 23 ptr_nul 4160 $32
+$34 = FfiCall 6 $33 448
+RegionEndLease u8x1 23
+$35 = Call 20(4160, %2)
+%4 = $35
+$36 = CmpLt %4 1
+$37 = CmpGt %4 3900
+$38 = MaskOr $36 $37
+If $38
+Return -109
+End
+%1 = 0
+Block
+Loop
+$39 = CmpLt %1 %4
+$40 = MaskNot $39
+BrIf $40 1
+$41 = Add 1024 %1
+$42 = RegionLoad u8x1 20 $41
+$43 = Cast $42
+$44 = Add 64 %1
+$45 = Cast u8x1 $43
+RegionStore u8x1 23 $44 $45
+%1 = Add %1 1
+Br 0
+End
+End
+$46 = Add 64 %4
+$47 = Cast u8x1 0
+RegionStore u8x1 23 $46 $47
+RegionStore 24 8 %4
+Return %4
+End 0
+# func 26: check_root_match(sub_off, sub_len, real_len) -> 0|1
+Func 26
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+$0 = RegionLoad 22 1
+%3 = $0
+$1 = CmpLt %3 1
+$2 = CmpGt %3 3900
+$3 = MaskOr $1 $2
+If $3
+Return 0
+End
+%4 = 0
+Block
+Loop
+$4 = CmpLt %4 %3
+$5 = MaskNot $4
+BrIf $5 1
+$6 = Add 0 %4
+$7 = RegionLoad u8x1 19 $6
+$8 = Cast $7
+$9 = Add 4160 %4
+$10 = Cast u8x1 $8
+RegionStore u8x1 23 $9 $10
+%4 = Add %4 1
+Br 0
+End
+End
+$11 = Add 4160 %3
+$12 = Call 12($11, %0, %1)
+%5 = $12
+%5 = Sub %5 4160
+$13 = Add 4160 %5
+$14 = Cast u8x1 0
+RegionStore u8x1 23 $13 $14
+$15 = Call 19(4160, %5)
+$16 = CmpEq $15 0
+$17 = MaskNot $16
+If $17
+Return 0
+End
+$18 = Call 21(24)
+$19 = BitAnd $18 61440
+$20 = CmpEq $19 16384
+$21 = MaskNot $20
+If $21
+Return 0
+End
+$22 = Call 20(4160, %5)
+%6 = $22
+$23 = CmpLt %6 1
+If $23
+Return 0
+End
+$24 = Add %6 1
+$25 = CmpGt %2 $24
+$26 = MaskNot $25
+If $26
+Return 0
+End
+$27 = Add 12352 %6
+$28 = RegionLoad u8x1 23 $27
+$29 = Cast $28
+$30 = CmpEq $29 47
+$31 = MaskNot $30
+If $31
+Return 0
+End
+%4 = 0
+Block
+Loop
+$32 = CmpLt %4 %6
+$33 = MaskNot $32
+BrIf $33 1
+$34 = Add 12352 %4
+$35 = RegionLoad u8x1 23 $34
+$36 = Cast $35
+$37 = Add 1024 %4
+$38 = RegionLoad u8x1 20 $37
+$39 = Cast $38
+$40 = CmpEq $36 $39
+$41 = MaskNot $40
+If $41
+Return 0
+End
+%4 = Add %4 1
+Br 0
+End
+End
+Return 1
+End 0
+# func 27: resolve_local_source(src_len) -> real_len or err
+Func 27
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+$0 = CmpLt %0 1
+$1 = CmpGt %0 4095
+$2 = MaskOr $0 $1
+If $2
+Return -311
+End
+$3 = Call 23(8256, %0)
+$4 = CmpEq $3 0
+$5 = MaskNot $4
+If $5
+Return -311
+End
+$6 = Call 19(8256, %0)
+$7 = CmpEq $6 0
+$8 = MaskNot $7
+If $8
+$9 = RegionLoad 22 1
+%8 = $9
+%9 = 0
+$10 = CmpEq %9 0
+If $10
+$11 = Add %8 18
+$12 = CmpGt %8 0
+$13 = Add $11 1
+$14 = CmpGt %0 $13
+$15 = MaskAnd $12 $14
+If $15
+$16 = Add 8256 $11
+$17 = RegionLoad u8x1 23 $16
+$18 = Cast $17
+$19 = CmpEq $18 47
+If $19
+%9 = 1
+%2 = 0
+Block
+Loop
+$20 = CmpLt %2 %8
+$21 = MaskNot $20
+BrIf $21 1
+$22 = Add 8256 %2
+$23 = RegionLoad u8x1 23 $22
+$24 = Cast $23
+$25 = RegionLoad u8x1 19 %2
+$26 = Cast $25
+$27 = CmpEq $24 $26
+$28 = MaskNot $27
+If $28
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+$29 = CmpEq %9 1
+If $29
+%2 = 0
+Block
+Loop
+$30 = CmpLt %2 18
+$31 = MaskNot $30
+BrIf $31 1
+$32 = Add %8 %2
+$33 = Add 8256 $32
+$34 = RegionLoad u8x1 23 $33
+$35 = Cast $34
+$36 = Add 27 %2
+$37 = ConstDataLoad u8x1 0 $36
+$38 = Cast $37
+$39 = CmpEq $35 $38
+$40 = MaskNot $39
+If $40
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+End
+End
+End
+End
+$41 = CmpEq %9 0
+If $41
+$42 = Add %8 17
+$43 = CmpGt %8 0
+$44 = Add $42 1
+$45 = CmpGt %0 $44
+$46 = MaskAnd $43 $45
+If $46
+$47 = Add 8256 $42
+$48 = RegionLoad u8x1 23 $47
+$49 = Cast $48
+$50 = CmpEq $49 47
+If $50
+%9 = 1
+%2 = 0
+Block
+Loop
+$51 = CmpLt %2 %8
+$52 = MaskNot $51
+BrIf $52 1
+$53 = Add 8256 %2
+$54 = RegionLoad u8x1 23 $53
+$55 = Cast $54
+$56 = RegionLoad u8x1 19 %2
+$57 = Cast $56
+$58 = CmpEq $55 $57
+$59 = MaskNot $58
+If $59
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+$60 = CmpEq %9 1
+If $60
+%2 = 0
+Block
+Loop
+$61 = CmpLt %2 17
+$62 = MaskNot $61
+BrIf $62 1
+$63 = Add %8 %2
+$64 = Add 8256 $63
+$65 = RegionLoad u8x1 23 $64
+$66 = Cast $65
+$67 = Add 45 %2
+$68 = ConstDataLoad u8x1 0 $67
+$69 = Cast $68
+$70 = CmpEq $66 $69
+$71 = MaskNot $70
+If $71
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+End
+End
+End
+End
+$72 = CmpEq %9 0
+If $72
+$73 = Add %8 11
+$74 = CmpGt %8 0
+$75 = Add $73 1
+$76 = CmpGt %0 $75
+$77 = MaskAnd $74 $76
+If $77
+$78 = Add 8256 $73
+$79 = RegionLoad u8x1 23 $78
+$80 = Cast $79
+$81 = CmpEq $80 47
+If $81
+%9 = 1
+%2 = 0
+Block
+Loop
+$82 = CmpLt %2 %8
+$83 = MaskNot $82
+BrIf $83 1
+$84 = Add 8256 %2
+$85 = RegionLoad u8x1 23 $84
+$86 = Cast $85
+$87 = RegionLoad u8x1 19 %2
+$88 = Cast $87
+$89 = CmpEq $86 $88
+$90 = MaskNot $89
+If $90
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+$91 = CmpEq %9 1
+If $91
+%2 = 0
+Block
+Loop
+$92 = CmpLt %2 11
+$93 = MaskNot $92
+BrIf $93 1
+$94 = Add %8 %2
+$95 = Add 8256 $94
+$96 = RegionLoad u8x1 23 $95
+$97 = Cast $96
+$98 = Add 62 %2
+$99 = ConstDataLoad u8x1 0 $98
+$100 = Cast $99
+$101 = CmpEq $97 $100
+$102 = MaskNot $101
+If $102
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+End
+End
+End
+End
+$103 = CmpEq %9 0
+If $103
+$104 = Add %8 8
+$105 = CmpGt %8 0
+$106 = Add $104 1
+$107 = CmpGt %0 $106
+$108 = MaskAnd $105 $107
+If $108
+$109 = Add 8256 $104
+$110 = RegionLoad u8x1 23 $109
+$111 = Cast $110
+$112 = CmpEq $111 47
+If $112
+%9 = 1
+%2 = 0
+Block
+Loop
+$113 = CmpLt %2 %8
+$114 = MaskNot $113
+BrIf $114 1
+$115 = Add 8256 %2
+$116 = RegionLoad u8x1 23 $115
+$117 = Cast $116
+$118 = RegionLoad u8x1 19 %2
+$119 = Cast $118
+$120 = CmpEq $117 $119
+$121 = MaskNot $120
+If $121
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+$122 = CmpEq %9 1
+If $122
+%2 = 0
+Block
+Loop
+$123 = CmpLt %2 8
+$124 = MaskNot $123
+BrIf $124 1
+$125 = Add %8 %2
+$126 = Add 8256 $125
+$127 = RegionLoad u8x1 23 $126
+$128 = Cast $127
+$129 = Add 73 %2
+$130 = ConstDataLoad u8x1 0 $129
+$131 = Cast $130
+$132 = CmpEq $128 $131
+$133 = MaskNot $132
+If $133
+%9 = 0
+Br 2
+End
+%2 = Add %2 1
+Br 0
+End
+End
+End
+End
+End
+End
+$134 = CmpEq %9 1
+If $134
+Return -312
+End
+Return -311
+End
+$135 = Call 21(24)
+$136 = BitAnd $135 61440
+$137 = CmpEq $136 32768
+$138 = MaskNot $137
+If $138
+Return -311
+End
+$139 = Call 20(8256, %0)
+%1 = $139
+$140 = CmpLt %1 1
+$141 = CmpGt %1 4095
+$142 = MaskOr $140 $141
+If $142
+Return -311
+End
+%2 = 0
+Block
+Loop
+$143 = CmpLt %2 %1
+$144 = MaskNot $143
+BrIf $144 1
+$145 = Add 1024 %2
+$146 = RegionLoad u8x1 20 $145
+$147 = Cast $146
+$148 = Add 12352 %2
+$149 = Cast u8x1 $147
+RegionStore u8x1 23 $148 $149
+%2 = Add %2 1
+Br 0
+End
+End
+$150 = Add 12352 %1
+$151 = Cast u8x1 0
+RegionStore u8x1 23 $150 $151
+$152 = Call 26(27, 18, %1)
+%3 = $152
+$153 = CmpEq %3 0
+If $153
+$154 = Call 26(45, 17, %1)
+%3 = $154
+End
+$155 = CmpEq %3 0
+If $155
+$156 = Call 26(62, 11, %1)
+%3 = $156
+End
+$157 = CmpEq %3 0
+If $157
+$158 = Call 26(73, 8, %1)
+%3 = $158
+End
+$159 = CmpEq %3 0
+If $159
+Return -311
+End
+RegionLease u8x1 23
+$160 = Add %1 1
+$161 = FfiBuf 23 ptr_nul 12352 $160
+$162 = FfiCall 0 $161 655360 0
+$163 = Shl $162 32
+$164 = ShrS $163 32
+%4 = $164
+RegionEndLease u8x1 23
+$165 = CmpLt %4 0
+If $165
+Return -311
+End
+$166 = FfiBuf 20 ptr_mut 0 144
+$167 = FfiCall 5 %4 $166
+$168 = Shl $167 32
+$169 = ShrS $168 32
+$170 = CmpEq $169 0
+$171 = MaskNot $170
+If $171
+$172 = FfiCall 1 %4
+Return -311
+End
+$173 = Call 21(24)
+$174 = BitAnd $173 61440
+$175 = CmpEq $174 32768
+$176 = MaskNot $175
+If $176
+$177 = FfiCall 1 %4
+Return -311
+End
+$178 = Call 22(48)
+%5 = $178
+$179 = Call 22(88)
+%6 = $179
+$180 = CmpGt %5 0
+$181 = MaskNot $180
+If $181
+$182 = FfiCall 1 %4
+Return -305
+End
+$183 = CmpGt %5 20971520
+If $183
+$184 = FfiCall 1 %4
+Return -304
+End
+$185 = FfiBuf 23 ptr_mut 37440 16
+$186 = FfiCall 2 %4 $185 16
+%7 = $186
+$187 = FfiCall 1 %4
+$188 = Call 24(0, 37440, %7)
+$189 = CmpEq $188 0
+If $189
+Return -305
+End
+RegionStore 24 18 %5
+RegionStore 24 19 %6
+Return %1
+End 0
+# func 28: validate_url_strict(url_len) -> 0 or -311
+Func 28
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+$0 = CmpLt %0 9
+$1 = CmpGt %0 4095
+$2 = MaskOr $0 $1
+If $2
+Return -311
+End
+%1 = 0
+Block
+Loop
+$3 = CmpLt %1 %0
+$4 = MaskNot $3
+BrIf $4 1
+$5 = Add 24640 %1
+$6 = RegionLoad u8x1 23 $5
+$7 = Cast $6
+$8 = CmpLt $7 33
+$9 = CmpGt $7 126
+$10 = MaskOr $8 $9
+If $10
+Return -311
+End
+%1 = Add %1 1
+Br 0
+End
+End
+%2 = 1
+%1 = 0
+Block
+Loop
+$11 = CmpLt %1 8
+$12 = MaskNot $11
+BrIf $12 1
+$13 = Add 24640 %1
+$14 = RegionLoad u8x1 23 $13
+$15 = Cast $14
+$16 = Add 81 %1
+$17 = ConstDataLoad u8x1 0 $16
+$18 = Cast $17
+$19 = CmpEq $15 $18
+$20 = MaskNot $19
+If $20
+%2 = 0
+Br 2
+End
+%1 = Add %1 1
+Br 0
+End
+End
+$21 = CmpEq %2 1
+If $21
+%4 = 8
+Else
+%3 = 1
+%1 = 0
+Block
+Loop
+$22 = CmpLt %1 7
+$23 = MaskNot $22
+BrIf $23 1
+$24 = Add 24640 %1
+$25 = RegionLoad u8x1 23 $24
+$26 = Cast $25
+$27 = Add 89 %1
+$28 = ConstDataLoad u8x1 0 $27
+$29 = Cast $28
+$30 = CmpEq $26 $29
+$31 = MaskNot $30
+If $31
+%3 = 0
+Br 2
+End
+%1 = Add %1 1
+Br 0
+End
+End
+$32 = CmpEq %3 0
+If $32
+Return -311
+End
+$33 = RegionLoad 22 6
+%6 = $33
+$34 = CmpGt %6 0
+$35 = MaskNot $34
+$36 = CmpLt %0 %6
+$37 = MaskOr $35 $36
+If $37
+Return -311
+End
+%1 = 0
+Block
+Loop
+$38 = CmpLt %1 %6
+$39 = MaskNot $38
+BrIf $39 1
+$40 = Add 24640 %1
+$41 = RegionLoad u8x1 23 $40
+$42 = Cast $41
+$43 = Add 20480 %1
+$44 = RegionLoad u8x1 19 $43
+$45 = Cast $44
+$46 = CmpEq $42 $45
+$47 = MaskNot $46
+If $47
+Return -311
+End
+%1 = Add %1 1
+Br 0
+End
+End
+$48 = Sub %6 1
+$49 = Add 20480 $48
+$50 = RegionLoad u8x1 19 $49
+$51 = Cast $50
+$52 = CmpEq $51 47
+$53 = MaskNot $52
+$54 = CmpGt %0 %6
+$55 = MaskAnd $53 $54
+If $55
+$56 = Add 24640 %6
+$57 = RegionLoad u8x1 23 $56
+$58 = Cast $57
+$59 = CmpEq $58 47
+$60 = MaskNot $59
+If $60
+Return -311
+End
+End
+%4 = 7
+End
+%5 = 0
+Block
+Loop
+$61 = CmpLt %4 %0
+$62 = MaskNot $61
+BrIf $62 1
+$63 = Add 24640 %4
+$64 = RegionLoad u8x1 23 $63
+$65 = Cast $64
+$66 = CmpEq $65 47
+$67 = CmpEq $65 63
+$68 = CmpEq $65 35
+$69 = MaskOr $67 $68
+$70 = MaskOr $66 $69
+BrIf $70 1
+$71 = CmpEq $65 64
+If $71
+Return -311
+End
+%5 = Add %5 1
+%4 = Add %4 1
+Br 0
+End
+End
+$72 = CmpGt %5 0
+$73 = MaskNot $72
+If $73
+Return -311
+End
+Return 0
+End 0
+# func 29: try_cache_hit(is_png) -> 1|0|-311
+Func 29
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+$0 = RegionLoad 24 8
+%1 = $0
+%4 = 0
+Block
+Loop
+$1 = CmpLt %4 64
+$2 = MaskNot $1
+BrIf $2 1
+$3 = Add 0 %4
+$4 = RegionLoad u8x1 17 $3
+$5 = Cast $4
+$6 = Add 37632 %4
+$7 = Cast u8x1 $5
+RegionStore u8x1 23 $6 $7
+%4 = Add %4 1
+Br 0
+End
+End
+$8 = Add 37632 64
+$9 = Cast u8x1 95
+RegionStore u8x1 23 $8 $9
+$10 = Add 37632 65
+$11 = RegionLoad 24 20
+$12 = Call 16($10, $11)
+%3 = $12
+$13 = CmpEq %0 1
+If $13
+$14 = Call 12(%3, 100, 4)
+%3 = $14
+Else
+$15 = Call 12(%3, 96, 4)
+%3 = $15
+End
+$16 = Cast u8x1 0
+RegionStore u8x1 23 %3 $16
+%3 = Sub %3 37632
+RegionStore 24 9 %3
+%4 = 0
+Block
+Loop
+$17 = CmpLt %4 %1
+$18 = MaskNot $17
+BrIf $18 1
+$19 = Add 64 %4
+$20 = RegionLoad u8x1 23 $19
+$21 = Cast $20
+$22 = Add 16448 %4
+$23 = Cast u8x1 $21
+RegionStore u8x1 23 $22 $23
+%4 = Add %4 1
+Br 0
+End
+End
+$24 = Add 16448 %1
+$25 = Cast u8x1 47
+RegionStore u8x1 23 $24 $25
+$26 = Add %1 1
+$27 = Add 16448 $26
+%4 = 0
+Block
+Loop
+$28 = CmpLt %4 %3
+$29 = MaskNot $28
+BrIf $29 1
+$30 = Add 37632 %4
+$31 = RegionLoad u8x1 23 $30
+$32 = Cast $31
+$33 = Add $27 %4
+$34 = Cast u8x1 $32
+RegionStore u8x1 23 $33 $34
+%4 = Add %4 1
+Br 0
+End
+End
+%5 = Add %1 1
+%5 = Add %5 %3
+$35 = Add 16448 %5
+$36 = Cast u8x1 0
+RegionStore u8x1 23 $35 $36
+$37 = Call 19(16448, %5)
+$38 = CmpEq $37 0
+$39 = MaskNot $38
+If $39
+Return 0
+End
+$40 = Call 21(24)
+$41 = BitAnd $40 61440
+$42 = CmpEq $41 32768
+$43 = MaskNot $42
+If $43
+Return -311
+End
+RegionLease u8x1 23
+$44 = Add %5 1
+$45 = FfiBuf 23 ptr_nul 16448 $44
+$46 = FfiCall 0 $45 655360 0
+$47 = Shl $46 32
+$48 = ShrS $47 32
+%6 = $48
+RegionEndLease u8x1 23
+$49 = CmpLt %6 0
+If $49
+Return -311
+End
+$50 = FfiBuf 20 ptr_mut 0 144
+$51 = FfiCall 5 %6 $50
+$52 = Shl $51 32
+$53 = ShrS $52 32
+$54 = FfiCall 1 %6
+$55 = CmpEq $53 0
+$56 = MaskNot $55
+If $56
+Return 0
+End
+$57 = Call 21(24)
+$58 = BitAnd $57 61440
+$59 = CmpEq $58 32768
+$60 = MaskNot $59
+If $60
+Return -311
+End
+$61 = Call 22(48)
+%7 = $61
+$62 = CmpGt %7 0
+$63 = MaskNot $62
+If $63
+RegionLease u8x1 23
+$64 = Add %5 1
+$65 = FfiBuf 23 ptr_nul 16448 $64
+$66 = FfiCall 9 $65
+RegionEndLease u8x1 23
+Return 0
+End
+RegionStore 24 10 0
+$67 = Cast u8x1 0
+RegionStore u8x1 20 0 $67
+$68 = Cast u8x1 0
+RegionStore u8x1 20 1 $68
+$69 = Cast u8x1 0
+RegionStore u8x1 20 2 $69
+$70 = Cast u8x1 0
+RegionStore u8x1 20 3 $70
+$71 = Cast u8x1 0
+RegionStore u8x1 20 4 $71
+$72 = Cast u8x1 0
+RegionStore u8x1 20 5 $72
+$73 = Cast u8x1 0
+RegionStore u8x1 20 6 $73
+$74 = Cast u8x1 0
+RegionStore u8x1 20 7 $74
+RegionLease u8x1 23
+$75 = Add %5 1
+$76 = FfiBuf 23 ptr_nul 16448 $75
+$77 = FfiBuf 24 ptr_mut 10 1
+$78 = FfiBuf 20 ptr_mut 0 8
+$79 = FfiCall 21 $76 $77 $78
+%8 = $79
+RegionEndLease u8x1 23
+$80 = RegionLoad 24 10
+$81 = Shl $80 32
+$82 = ShrS $81 32
+%9 = $82
+$83 = Call 21(0)
+$84 = Shl $83 32
+$85 = ShrS $84 32
+%10 = $85
+$86 = CmpEq %8 0
+$87 = CmpGt %9 0
+$88 = MaskNot $87
+$89 = CmpGt %10 0
+$90 = MaskNot $89
+$91 = MaskOr $88 $90
+$92 = MaskOr $86 $91
+If $92
+RegionLease u8x1 23
+$93 = Add %5 1
+$94 = FfiBuf 23 ptr_nul 16448 $93
+$95 = FfiCall 9 $94
+RegionEndLease u8x1 23
+Return 0
+End
+RegionLease u8x1 23
+$96 = Add %5 1
+$97 = FfiBuf 23 ptr_nul 16448 $96
+$98 = ConstI64 -100
+$99 = ConstI64 0
+$100 = ConstI64 256
+CallArg proof=1 a=$100 b=none c=none
+$101 = FfiCall 20 $98 $97 $99
+RegionEndLease u8x1 23
+RegionStore 24 12 1
+RegionStore 24 13 %0
+RegionStore 24 14 %9
+RegionStore 24 15 %10
+RegionStore 24 16 %7
+RegionStore 24 17 %5
+Return 1
+End 0
+# func 30: evict_lru() -> 0
+Func 30
+%0 = 0
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+%11 = 0
+%12 = 0
+%13 = 0
+%14 = 0
+%15 = 0
+%16 = 0
+%17 = 0
+%18 = 0
+%19 = 0
+%20 = 0
+%21 = 0
+$0 = RegionLoad 24 8
+%0 = $0
+$1 = RegionLoad 24 9
+%19 = $1
+$2 = CmpLt %0 1
+If $2
+Return 0
+End
+$3 = FfiCall 19 0
+%11 = $3
+%1 = 0
+Block
+Loop
+$4 = CmpLt %1 4
+$5 = MaskNot $4
+BrIf $5 1
+RegionLease u8x1 23
+$6 = Add %0 1
+$7 = FfiBuf 23 ptr_nul 64 $6
+$8 = FfiCall 12 $7
+%2 = $8
+RegionEndLease u8x1 23
+$9 = CmpEq %2 0
+If $9
+Return 0
+End
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+Block
+Loop
+$10 = FfiCall 13 %2
+%3 = $10
+$11 = CmpEq %3 0
+BrIf $11 1
+$12 = Add %3 19
+$13 = FfiCall 15 $12
+%4 = $13
+$14 = CmpGt %4 0
+$15 = CmpLt %4 80
+$16 = MaskAnd $14 $15
+If $16
+$17 = FfiBuf 23 ptr_mut 36928 %4
+$18 = FfiCall 16 $17 $12 %4
+$19 = Add 36928 %4
+$20 = Cast u8x1 0
+RegionStore u8x1 23 $19 $20
+$21 = RegionLoad u8x1 23 36928
+$22 = Cast $21
+$23 = RegionLoad u8x1 23 36929
+$24 = Cast $23
+$25 = CmpEq %4 1
+$26 = CmpEq $22 46
+$27 = MaskAnd $25 $26
+$28 = CmpEq %4 2
+$29 = CmpEq $22 46
+$30 = CmpEq $24 46
+$31 = MaskAnd $29 $30
+$32 = MaskAnd $28 $31
+$33 = MaskOr $27 $32
+$34 = MaskNot $33
+If $34
+%5 = 0
+Block
+Loop
+$35 = CmpLt %5 %0
+$36 = MaskNot $35
+BrIf $36 1
+$37 = Add 64 %5
+$38 = RegionLoad u8x1 23 $37
+$39 = Cast $38
+$40 = Add 32832 %5
+$41 = Cast u8x1 $39
+RegionStore u8x1 23 $40 $41
+%5 = Add %5 1
+Br 0
+End
+End
+$42 = Add 32832 %0
+$43 = Cast u8x1 47
+RegionStore u8x1 23 $42 $43
+$44 = Add %0 1
+$45 = Add 32832 $44
+%5 = 0
+Block
+Loop
+$46 = CmpLt %5 %4
+$47 = MaskNot $46
+BrIf $47 1
+$48 = Add 36928 %5
+$49 = RegionLoad u8x1 23 $48
+$50 = Cast $49
+$51 = Add $45 %5
+$52 = Cast u8x1 $50
+RegionStore u8x1 23 $51 $52
+%5 = Add %5 1
+Br 0
+End
+End
+%6 = Add %0 1
+%6 = Add %6 %4
+$53 = Add 32832 %6
+$54 = Cast u8x1 0
+RegionStore u8x1 23 $53 $54
+$55 = Call 19(32832, %6)
+$56 = CmpEq $55 0
+If $56
+$57 = Call 21(24)
+$58 = BitAnd $57 61440
+$59 = CmpEq $58 32768
+If $59
+$60 = Call 22(48)
+%12 = $60
+$61 = Call 22(88)
+%13 = $61
+$62 = Call 22(96)
+%14 = $62
+$63 = CmpEq $22 46
+If $63
+$64 = Sub %11 %13
+$65 = CmpGt $64 300
+If $65
+RegionLease u8x1 23
+$66 = Add %6 1
+$67 = FfiBuf 23 ptr_nul 32832 $66
+$68 = FfiCall 9 $67
+RegionEndLease u8x1 23
+End
+Else
+%8 = Add %8 1
+%9 = Add %9 %12
+$69 = CmpLt %7 1024
+If $69
+$70 = Mul %13 1000000000
+%15 = Add $70 %14
+$71 = Add 64 %7
+RegionStore 24 $71 %15
+$72 = Add 1088 %7
+RegionStore 24 $72 %12
+$73 = Add 2112 %7
+RegionStore 24 $73 %4
+$74 = Mul %7 80
+%20 = Add 49152 $74
+%5 = 0
+Block
+Loop
+$75 = CmpLt %5 %4
+$76 = MaskNot $75
+BrIf $76 1
+$77 = Add 36928 %5
+$78 = RegionLoad u8x1 23 $77
+$79 = Cast $78
+$80 = Add %20 %5
+$81 = Cast u8x1 $79
+RegionStore u8x1 23 $80 $81
+%5 = Add %5 1
+Br 0
+End
+End
+$82 = Add %20 %4
+$83 = Cast u8x1 0
+RegionStore u8x1 23 $82 $83
+%7 = Add %7 1
+Else
+%10 = 1
+End
+End
+End
+End
+End
+End
+Br 0
+End
+End
+$84 = FfiCall 14 %2
+Block
+Loop
+$85 = CmpGt %8 500
+$86 = CmpGt %9 33554432
+$87 = MaskOr $85 $86
+$88 = MaskNot $87
+BrIf $88 1
+%16 = -1
+%17 = 9223372036854775807
+%5 = 0
+Block
+Loop
+$89 = CmpLt %5 %7
+$90 = MaskNot $89
+BrIf $90 1
+$91 = Add 1088 %5
+$92 = RegionLoad 24 $91
+$93 = CmpLt $92 0
+$94 = MaskNot $93
+If $94
+$95 = Add 64 %5
+$96 = RegionLoad 24 $95
+$97 = CmpLt $96 %17
+If $97
+$98 = Add 2112 %5
+$99 = RegionLoad 24 $98
+%21 = $99
+%18 = 0
+$100 = CmpEq %21 %19
+If $100
+%18 = 1
+$101 = Mul %5 80
+%20 = Add 49152 $101
+%6 = 0
+Block
+Loop
+$102 = CmpLt %6 %21
+$103 = MaskNot $102
+BrIf $103 1
+$104 = Add %20 %6
+$105 = RegionLoad u8x1 23 $104
+$106 = Cast $105
+$107 = Add 37632 %6
+$108 = RegionLoad u8x1 23 $107
+$109 = Cast $108
+$110 = CmpEq $106 $109
+$111 = MaskNot $110
+If $111
+%18 = 0
+Br 2
+End
+%6 = Add %6 1
+Br 0
+End
+End
+End
+$112 = CmpEq %18 0
+If $112
+%16 = %5
+%17 = $96
+End
+End
+End
+%5 = Add %5 1
+Br 0
+End
+End
+$113 = CmpLt %16 0
+BrIf $113 1
+$114 = Add 2112 %16
+$115 = RegionLoad 24 $114
+%21 = $115
+$116 = Mul %16 80
+%20 = Add 49152 $116
+%5 = 0
+Block
+Loop
+$117 = CmpLt %5 %0
+$118 = MaskNot $117
+BrIf $118 1
+$119 = Add 64 %5
+$120 = RegionLoad u8x1 23 $119
+$121 = Cast $120
+$122 = Add 32832 %5
+$123 = Cast u8x1 $121
+RegionStore u8x1 23 $122 $123
+%5 = Add %5 1
+Br 0
+End
+End
+$124 = Add 32832 %0
+$125 = Cast u8x1 47
+RegionStore u8x1 23 $124 $125
+$126 = Add %0 1
+$127 = Add 32832 $126
+%5 = 0
+Block
+Loop
+$128 = CmpLt %5 %21
+$129 = MaskNot $128
+BrIf $129 1
+$130 = Add %20 %5
+$131 = RegionLoad u8x1 23 $130
+$132 = Cast $131
+$133 = Add $127 %5
+$134 = Cast u8x1 $132
+RegionStore u8x1 23 $133 $134
+%5 = Add %5 1
+Br 0
+End
+End
+%6 = Add %0 1
+%6 = Add %6 %21
+$135 = Add 32832 %6
+$136 = Cast u8x1 0
+RegionStore u8x1 23 $135 $136
+RegionLease u8x1 23
+$137 = Add %6 1
+$138 = FfiBuf 23 ptr_nul 32832 $137
+$139 = FfiCall 9 $138
+RegionEndLease u8x1 23
+$140 = Add 1088 %16
+$141 = RegionLoad 24 $140
+%9 = Sub %9 $141
+%8 = Sub %8 1
+$142 = Add 1088 %16
+RegionStore 24 $142 -1
+Br 0
+End
+End
+$143 = CmpGt %8 500
+$144 = CmpGt %9 33554432
+$145 = MaskOr $143 $144
+$146 = CmpEq %10 1
+$147 = MaskAnd $146 $145
+$148 = MaskNot $147
+BrIf $148 1
+%1 = Add %1 1
+Br 0
+End
+End
+Return 0
+End 0
+# func 31: generate_thumb_from_path(src_off, src_len) -> 0 or err
+Func 31
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+%11 = 0
+%12 = 0
+%13 = 0
+%14 = 0
+%15 = 0
+%16 = 0
+%17 = 0
+%18 = 0
+%19 = 0
+%20 = 0
+%21 = 0
+$0 = Add %0 %1
+$1 = Cast u8x1 0
+RegionStore u8x1 23 $0 $1
+RegionStore 24 10 0
+$2 = Cast u8x1 0
+RegionStore u8x1 20 0 $2
+$3 = Cast u8x1 0
+RegionStore u8x1 20 1 $3
+$4 = Cast u8x1 0
+RegionStore u8x1 20 2 $4
+$5 = Cast u8x1 0
+RegionStore u8x1 20 3 $5
+$6 = Cast u8x1 0
+RegionStore u8x1 20 4 $6
+$7 = Cast u8x1 0
+RegionStore u8x1 20 5 $7
+$8 = Cast u8x1 0
+RegionStore u8x1 20 6 $8
+$9 = Cast u8x1 0
+RegionStore u8x1 20 7 $9
+RegionLease u8x1 23
+$10 = Add %1 1
+$11 = FfiBuf 23 ptr_nul %0 $10
+$12 = FfiBuf 24 ptr_mut 10 1
+$13 = FfiBuf 20 ptr_mut 0 8
+$14 = FfiCall 21 $11 $12 $13
+%2 = $14
+RegionEndLease u8x1 23
+$15 = RegionLoad 24 10
+$16 = Shl $15 32
+$17 = ShrS $16 32
+%3 = $17
+$18 = Call 21(0)
+$19 = Shl $18 32
+$20 = ShrS $19 32
+%4 = $20
+$21 = CmpEq %2 0
+$22 = CmpGt %3 0
+$23 = MaskNot $22
+$24 = CmpGt %4 0
+$25 = MaskNot $24
+$26 = MaskOr $23 $25
+$27 = CmpGt %3 16384
+$28 = CmpGt %4 16384
+$29 = MaskOr $27 $28
+$30 = MaskOr $26 $29
+$31 = MaskOr $21 $30
+If $31
+Return -305
+End
+$32 = Mul %3 %4
+$33 = CmpGt $32 64000000
+If $33
+Return -305
+End
+$34 = RegionLoad 24 20
+%5 = $34
+RegionStore 24 11 0
+$35 = CmpGt %3 %5
+$36 = MaskNot $35
+$37 = CmpGt %4 %5
+$38 = MaskNot $37
+$39 = MaskAnd $36 $38
+If $39
+RegionLease u8x1 23
+$40 = Add %1 1
+$41 = FfiBuf 23 ptr_nul %0 $40
+$42 = FfiBuf 24 ptr_mut 11 1
+$43 = FfiCall 22 $41 $42
+%6 = $43
+RegionEndLease u8x1 23
+Else
+RegionLease u8x1 23
+$44 = Add %1 1
+$45 = FfiBuf 23 ptr_nul %0 $44
+$46 = Add %5 0
+$47 = Add %5 0
+$48 = ConstI64 1
+$49 = FfiBuf 24 ptr_mut 11 1
+CallArg proof=1 a=$48 b=$49 c=none
+$50 = FfiCall 23 $45 $46 $47
+%6 = $50
+RegionEndLease u8x1 23
+End
+$51 = RegionLoad 24 11
+%8 = $51
+$52 = CmpEq %8 0
+$53 = MaskNot $52
+If $53
+FfiCall 30 %8
+End
+$54 = CmpEq %6 0
+If $54
+Return -305
+End
+$55 = FfiCall 24 %6
+%7 = $55
+FfiCall 29 %6
+$56 = CmpEq %7 0
+If $56
+Return -305
+End
+$57 = FfiCall 25 %7
+$58 = Shl $57 32
+$59 = ShrS $58 32
+%9 = $59
+$60 = FfiCall 26 %7
+$61 = Shl $60 32
+$62 = ShrS $61 32
+%10 = $62
+$63 = FfiCall 27 %7
+$64 = Shl $63 32
+$65 = ShrS $64 32
+$66 = CmpGt %9 0
+$67 = MaskNot $66
+$68 = CmpGt %10 0
+$69 = MaskNot $68
+$70 = MaskOr $67 $69
+If $70
+FfiCall 29 %7
+Return -305
+End
+%11 = 0
+$71 = CmpEq $65 0
+$72 = MaskNot $71
+If $72
+%11 = 1
+End
+$73 = RegionLoad 24 8
+%12 = $73
+%17 = 0
+Block
+Loop
+$74 = CmpLt %17 64
+$75 = MaskNot $74
+BrIf $75 1
+$76 = Add 0 %17
+$77 = RegionLoad u8x1 17 $76
+$78 = Cast $77
+$79 = Add 37632 %17
+$80 = Cast u8x1 $78
+RegionStore u8x1 23 $79 $80
+%17 = Add %17 1
+Br 0
+End
+End
+$81 = Add 37632 64
+$82 = Cast u8x1 95
+RegionStore u8x1 23 $81 $82
+$83 = Add 37632 65
+$84 = Call 16($83, %5)
+%13 = $84
+$85 = CmpEq %11 1
+If $85
+$86 = Call 12(%13, 100, 4)
+%13 = $86
+Else
+$87 = Call 12(%13, 96, 4)
+%13 = $87
+End
+$88 = Cast u8x1 0
+RegionStore u8x1 23 %13 $88
+%13 = Sub %13 37632
+RegionStore 24 9 %13
+%17 = 0
+Block
+Loop
+$89 = CmpLt %17 %12
+$90 = MaskNot $89
+BrIf $90 1
+$91 = Add 64 %17
+$92 = RegionLoad u8x1 23 $91
+$93 = Cast $92
+$94 = Add 16448 %17
+$95 = Cast u8x1 $93
+RegionStore u8x1 23 $94 $95
+%17 = Add %17 1
+Br 0
+End
+End
+$96 = Add 16448 %12
+$97 = Cast u8x1 47
+RegionStore u8x1 23 $96 $97
+$98 = Add %12 1
+$99 = Add 16448 $98
+%17 = 0
+Block
+Loop
+$100 = CmpLt %17 %13
+$101 = MaskNot $100
+BrIf $101 1
+$102 = Add 37632 %17
+$103 = RegionLoad u8x1 23 $102
+$104 = Cast $103
+$105 = Add $99 %17
+$106 = Cast u8x1 $104
+RegionStore u8x1 23 $105 $106
+%17 = Add %17 1
+Br 0
+End
+End
+%14 = Add %12 1
+%14 = Add %14 %13
+$107 = Add 16448 %14
+$108 = Cast u8x1 0
+RegionStore u8x1 23 $107 $108
+$109 = Call 19(16448, %14)
+$110 = CmpEq $109 0
+If $110
+$111 = Call 21(24)
+$112 = BitAnd $111 61440
+$113 = CmpEq $112 32768
+$114 = MaskNot $113
+If $114
+FfiCall 29 %7
+Return -311
+End
+End
+$115 = RegionLoad 24 7
+$116 = Add $115 1
+RegionStore 24 7 $116
+$117 = FfiCall 18
+%17 = 0
+Block
+Loop
+$118 = CmpLt %17 %12
+$119 = MaskNot $118
+BrIf $119 1
+$120 = Add 64 %17
+$121 = RegionLoad u8x1 23 $120
+$122 = Cast $121
+$123 = Add 20544 %17
+$124 = Cast u8x1 $122
+RegionStore u8x1 23 $123 $124
+%17 = Add %17 1
+Br 0
+End
+End
+$125 = Add 20544 %12
+$126 = Call 12($125, 104, 5)
+%15 = $126
+$127 = Call 16(%15, $117)
+%15 = $127
+$128 = Cast u8x1 45
+RegionStore u8x1 23 %15 $128
+$129 = Add %15 1
+$130 = Call 16($129, $116)
+%15 = $130
+$131 = Call 12(%15, 114, 4)
+%15 = $131
+$132 = Cast u8x1 0
+RegionStore u8x1 23 %15 $132
+%16 = Sub %15 20544
+RegionLease u8x1 23
+$133 = Add %16 1
+$134 = FfiBuf 23 ptr_nul 20544 $133
+$135 = FfiCall 9 $134
+$136 = FfiCall 0 $134 655553 384
+$137 = Shl $136 32
+$138 = ShrS $137 32
+%18 = $138
+RegionEndLease u8x1 23
+$139 = CmpLt %18 0
+If $139
+FfiCall 29 %7
+Return -109
+End
+$140 = FfiCall 7 %18 384
+$141 = FfiCall 1 %18
+$142 = Cast u8x1 0
+RegionStore u8x1 20 0 $142
+$143 = Cast u8x1 0
+RegionStore u8x1 20 1 $143
+$144 = Cast u8x1 0
+RegionStore u8x1 20 2 $144
+$145 = Cast u8x1 0
+RegionStore u8x1 20 3 $145
+$146 = Cast u8x1 0
+RegionStore u8x1 20 4 $146
+$147 = Cast u8x1 0
+RegionStore u8x1 20 5 $147
+$148 = Cast u8x1 0
+RegionStore u8x1 20 6 $148
+$149 = Cast u8x1 0
+RegionStore u8x1 20 7 $149
+$150 = CmpEq %11 1
+If $150
+RegionLease u8x1 23
+$151 = Add %7 0
+$152 = Add %16 1
+$153 = FfiBuf 23 ptr_nul 20544 $152
+$154 = FfiBuf 23 ptr_nul 8 4
+$155 = ConstI64 0
+$156 = ConstI64 0
+$157 = FfiBuf 20 ptr_mut 0 8
+CallArg proof=1 a=$155 b=$156 c=$157
+$158 = FfiCall 28 $151 $153 $154
+$159 = Shl $158 32
+$160 = ShrS $159 32
+%19 = $160
+RegionEndLease u8x1 23
+Else
+RegionLease u8x1 23
+$161 = Add %7 0
+$162 = Add %16 1
+$163 = FfiBuf 23 ptr_nul 20544 $162
+$164 = FfiBuf 23 ptr_nul 0 5
+$165 = RegionLoad 24 5
+$166 = RegionLoad 24 6
+$167 = FfiBuf 20 ptr_mut 0 8
+CallArg proof=1 a=$165 b=$166 c=$167
+$168 = FfiCall 28 $161 $163 $164
+$169 = Shl $168 32
+$170 = ShrS $169 32
+%19 = $170
+RegionEndLease u8x1 23
+End
+FfiCall 29 %7
+$171 = Call 22(0)
+%8 = $171
+$172 = CmpEq %8 0
+$173 = MaskNot $172
+If $173
+FfiCall 30 %8
+End
+$174 = CmpEq %19 0
+If $174
+RegionLease u8x1 23
+$175 = Add %16 1
+$176 = FfiBuf 23 ptr_nul 20544 $175
+$177 = FfiCall 9 $176
+RegionEndLease u8x1 23
+Return -305
+End
+RegionLease u8x1 23
+$178 = Add %16 1
+$179 = FfiBuf 23 ptr_nul 20544 $178
+$180 = FfiCall 6 $179 384
+RegionEndLease u8x1 23
+$181 = Call 19(20544, %16)
+$182 = CmpEq $181 0
+$183 = MaskNot $182
+If $183
+RegionLease u8x1 23
+$184 = Add %16 1
+$185 = FfiBuf 23 ptr_nul 20544 $184
+$186 = FfiCall 9 $185
+RegionEndLease u8x1 23
+Return -109
+End
+$187 = Call 21(24)
+$188 = BitAnd $187 61440
+$189 = Call 22(48)
+%20 = $189
+$190 = CmpEq $188 32768
+$191 = MaskNot $190
+$192 = CmpGt %20 0
+$193 = MaskNot $192
+$194 = MaskOr $191 $193
+If $194
+RegionLease u8x1 23
+$195 = Add %16 1
+$196 = FfiBuf 23 ptr_nul 20544 $195
+$197 = FfiCall 9 $196
+RegionEndLease u8x1 23
+Return -109
+End
+$198 = Call 19(16448, %14)
+$199 = CmpEq $198 0
+If $199
+$200 = Call 21(24)
+$201 = BitAnd $200 61440
+$202 = CmpEq $201 32768
+$203 = MaskNot $202
+If $203
+RegionLease u8x1 23
+$204 = Add %16 1
+$205 = FfiBuf 23 ptr_nul 20544 $204
+$206 = FfiCall 9 $205
+RegionEndLease u8x1 23
+Return -311
+End
+End
+RegionLease u8x1 23
+$207 = Add %16 1
+$208 = FfiBuf 23 ptr_nul 20544 $207
+$209 = Add %14 1
+$210 = FfiBuf 23 ptr_nul 16448 $209
+$211 = FfiCall 10 $208 $210
+$212 = Shl $211 32
+$213 = ShrS $212 32
+%21 = $213
+RegionEndLease u8x1 23
+$214 = CmpEq %21 0
+$215 = MaskNot $214
+If $215
+RegionLease u8x1 23
+$216 = Add %16 1
+$217 = FfiBuf 23 ptr_nul 20544 $216
+$218 = FfiCall 9 $217
+RegionEndLease u8x1 23
+Return -109
+End
+RegionStore 24 12 0
+RegionStore 24 13 %11
+RegionStore 24 14 %9
+RegionStore 24 15 %10
+RegionStore 24 16 %20
+RegionStore 24 17 %14
+Return 0
+End 0
+# func 32: emit_ok_json() -> 0
+Func 32
+%0 = 0
+$0 = Call 13(0, 271, 14)
+%0 = $0
+$1 = RegionLoad 24 17
+$2 = Call 18(%0, 16448, $1)
+%0 = $2
+$3 = RegionLoad 24 13
+$4 = CmpEq $3 1
+If $4
+$5 = Call 13(%0, 319, 33)
+%0 = $5
+Else
+$6 = Call 13(%0, 285, 34)
+%0 = $6
+End
+$7 = RegionLoad 24 14
+$8 = Call 17(%0, $7)
+%0 = $8
+$9 = Call 13(%0, 352, 10)
+%0 = $9
+$10 = RegionLoad 24 15
+$11 = Call 17(%0, $10)
+%0 = $11
+$12 = Call 13(%0, 362, 9)
+%0 = $12
+$13 = RegionLoad 24 16
+$14 = Call 17(%0, $13)
+%0 = $14
+$15 = RegionLoad 24 12
+$16 = CmpEq $15 1
+If $16
+$17 = Call 13(%0, 371, 15)
+%0 = $17
+Else
+$18 = Call 13(%0, 386, 16)
+%0 = $18
+End
+RegionStore 22 4 0
+RegionStore 22 5 %0
+Return 0
+End 0
+# func 33: mthumb::init() -> 0
+Func 33
+%0 = 0
+%1 = 0
+RegionNew u8x1 23 131072
+RegionNew 24 4096
+Call 12(0, 0, 5)
+Call 12(8, 5, 4)
+Call 12(16, 9, 8)
+Call 12(24, 17, 3)
+RegionStore 24 0 0
+$0 = FfiBuf 23 ptr_mut 0 32
+$1 = FfiCall 17 $0 106 32
+%0 = $1
+$2 = FfiBuf 24 ptr_mut 0 1
+$3 = FfiCall 17 $2 0 8
+%1 = $3
+$4 = Add %0 16
+RegionStore 24 0 $4
+RegionStore 24 1 0
+$5 = Add %0 24
+RegionStore 24 2 $5
+RegionStore 24 3 0
+RegionStore 24 4 %0
+RegionStore 24 5 %1
+$6 = Add %1 16
+RegionStore 24 6 $6
+RegionStore 24 7 0
+Return 0
+End 0
+# func 34: mthumb::op_attachment_thumbnail(args_idx) -> i64
+Func 34
+%1 = 0
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+%7 = 0
+%8 = 0
+%9 = 0
+%10 = 0
+%11 = 0
+%12 = 0
+%13 = 0
+%14 = 0
+%15 = 0
+%16 = 0
+%17 = 0
+%18 = 0
+%19 = 0
+%20 = 0
+%21 = 0
+%22 = 0
+%23 = 0
+$0 = CmpLt %0 0
+$1 = Call 0(%0)
+$2 = CmpEq $1 7
+$3 = MaskNot $2
+$4 = MaskOr $0 $3
+If $4
+$5 = Call 14(-100, 402, 17)
+Return $5
+End
+%1 = 320
+$6 = Call 15(%0, 165, 7)
+%2 = $6
+$7 = CmpLt %2 0
+If $7
+$8 = Call 15(%0, 172, 8)
+%2 = $8
+End
+$9 = CmpLt %2 0
+$10 = MaskNot $9
+If $10
+$11 = Call 0(%2)
+%3 = $11
+$12 = CmpEq %3 1
+$13 = MaskNot $12
+If $13
+$14 = CmpEq %3 4
+$15 = MaskNot $14
+If $15
+$16 = Call 14(-100, 402, 17)
+Return $16
+End
+$17 = Call 2(%2)
+%4 = $17
+$18 = Call 3()
+$19 = CmpEq $18 0
+$20 = MaskNot $19
+If $20
+$21 = Call 14(-100, 402, 17)
+Return $21
+End
+$22 = CmpLt %4 64
+If $22
+%4 = 64
+End
+$23 = CmpGt %4 512
+If $23
+%4 = 512
+End
+%1 = %4
+End
+End
+RegionStore 24 20 %1
+%5 = 0
+$24 = Call 15(%0, 146, 9)
+%2 = $24
+$25 = CmpLt %2 0
+If $25
+$26 = Call 15(%0, 155, 10)
+%2 = $26
+End
+$27 = CmpLt %2 0
+$28 = MaskNot $27
+If $28
+$29 = Call 0(%2)
+%3 = $29
+$30 = CmpEq %3 1
+$31 = MaskNot $30
+If $31
+$32 = CmpEq %3 5
+$33 = MaskNot $32
+If $33
+$34 = Call 14(-100, 402, 17)
+Return $34
+End
+$35 = Call 4(%2, 0)
+%4 = $35
+$36 = CmpLt %4 0
+$37 = CmpGt %4 4095
+$38 = MaskOr $36 $37
+If $38
+$39 = Call 14(-100, 402, 17)
+Return $39
+End
+$40 = CmpGt %4 0
+If $40
+%11 = 0
+Block
+Loop
+$41 = CmpLt %11 %4
+$42 = MaskNot $41
+BrIf $42 1
+$43 = Add 0 %11
+$44 = RegionLoad u8x1 2 $43
+$45 = Cast $44
+$46 = Add 8256 %11
+$47 = Cast u8x1 $45
+RegionStore u8x1 23 $46 $47
+%11 = Add %11 1
+Br 0
+End
+End
+$48 = Add 8256 %4
+$49 = Cast u8x1 0
+RegionStore u8x1 23 $48 $49
+%5 = %4
+End
+End
+End
+%6 = 0
+$50 = Call 15(%0, 143, 3)
+%2 = $50
+$51 = CmpLt %2 0
+$52 = MaskNot $51
+If $52
+$53 = Call 0(%2)
+%3 = $53
+$54 = CmpEq %3 1
+$55 = MaskNot $54
+If $55
+$56 = CmpEq %3 5
+$57 = MaskNot $56
+If $57
+$58 = Call 14(-100, 402, 17)
+Return $58
+End
+$59 = Call 4(%2, 0)
+%4 = $59
+$60 = CmpLt %4 0
+$61 = CmpGt %4 4095
+$62 = MaskOr $60 $61
+If $62
+$63 = Call 14(-100, 402, 17)
+Return $63
+End
+$64 = CmpGt %4 0
+If $64
+%11 = 0
+Block
+Loop
+$65 = CmpLt %11 %4
+$66 = MaskNot $65
+BrIf $66 1
+$67 = Add 0 %11
+$68 = RegionLoad u8x1 2 $67
+$69 = Cast $68
+$70 = Add 24640 %11
+$71 = Cast u8x1 $69
+RegionStore u8x1 23 $70 $71
+%11 = Add %11 1
+Br 0
+End
+End
+$72 = Add 24640 %4
+$73 = Cast u8x1 0
+RegionStore u8x1 23 $72 $73
+%6 = %4
+End
+End
+End
+%7 = 0
+$74 = Call 15(%0, 118, 12)
+%2 = $74
+$75 = CmpLt %2 0
+If $75
+$76 = Call 15(%0, 130, 13)
+%2 = $76
+End
+$77 = CmpLt %2 0
+$78 = MaskNot $77
+If $78
+$79 = Call 0(%2)
+%3 = $79
+$80 = CmpEq %3 1
+$81 = MaskNot $80
+If $81
+$82 = CmpEq %3 4
+$83 = MaskNot $82
+If $83
+$84 = Call 14(-100, 402, 17)
+Return $84
+End
+$85 = Call 2(%2)
+%4 = $85
+$86 = Call 3()
+$87 = CmpEq $86 0
+$88 = MaskNot $87
+$89 = CmpLt %4 1
+$90 = CmpGt %4 9007199254740992
+$91 = MaskOr $89 $90
+$92 = MaskOr $88 $91
+If $92
+$93 = Call 14(-100, 402, 17)
+Return $93
+End
+%7 = %4
+End
+End
+%8 = 0
+%9 = 0
+$94 = CmpGt %5 0
+If $94
+$95 = Call 27(%5)
+%10 = $95
+$96 = CmpGt %10 0
+If $96
+%8 = 1
+%9 = %10
+Else
+$97 = CmpEq %10 -312
+$98 = CmpGt %6 0
+$99 = MaskAnd $97 $98
+If $99
+$100 = Call 28(%6)
+$101 = CmpLt $100 0
+If $101
+$102 = Call 14(-311, 589, 40)
+Return $102
+End
+%8 = 2
+Else
+$103 = CmpEq %10 -311
+If $103
+$104 = Call 14(-311, 537, 52)
+Return $104
+End
+$105 = CmpEq %10 -312
+If $105
+$106 = Call 14(-312, 629, 20)
+Return $106
+End
+$107 = CmpEq %10 -304
+If $107
+$108 = Call 14(-304, 451, 46)
+Return $108
+End
+$109 = CmpEq %10 -305
+If $109
+$110 = Call 14(-305, 497, 40)
+Return $110
+End
+$111 = Call 14(-109, 419, 32)
+Return $111
+End
+End
+Else
+$112 = CmpGt %6 0
+If $112
+$113 = Call 28(%6)
+%10 = $113
+$114 = CmpLt %10 0
+If $114
+$115 = Call 14(-311, 589, 40)
+Return $115
+End
+%8 = 2
+Else
+$116 = CmpGt %7 0
+If $116
+%11 = 0
+Block
+Loop
+$117 = CmpLt %11 91
+$118 = MaskNot $117
+BrIf $118 1
+$119 = Add 180 %11
+$120 = ConstDataLoad u8x1 0 $119
+$121 = Cast $120
+$122 = Cast u8x1 $121
+RegionStore u8x1 13 %11 $122
+%11 = Add %11 1
+Br 0
+End
+End
+$123 = Call 5(91, 45)
+$124 = CmpEq $123 0
+$125 = MaskNot $124
+If $125
+$126 = Call 14(-312, 629, 20)
+Return $126
+End
+Call 6(45, 1, %7)
+$127 = Call 7(45)
+$128 = CmpEq $127 100
+$129 = MaskNot $128
+If $129
+Call 8(45)
+$130 = Call 14(-312, 629, 20)
+Return $130
+End
+%22 = 0
+%23 = 0
+$131 = Call 9(45, 0)
+%4 = $131
+$132 = CmpGt %4 0
+$133 = CmpLt %4 4096
+$134 = MaskAnd $132 $133
+If $134
+%11 = 0
+Block
+Loop
+$135 = CmpLt %11 %4
+$136 = MaskNot $135
+BrIf $136 1
+$137 = Add 0 %11
+$138 = RegionLoad u8x1 14 $137
+$139 = Cast $138
+$140 = Add 8256 %11
+$141 = Cast u8x1 $139
+RegionStore u8x1 23 $140 $141
+%11 = Add %11 1
+Br 0
+End
+End
+$142 = Add 8256 %4
+$143 = Cast u8x1 0
+RegionStore u8x1 23 $142 $143
+%22 = %4
+End
+$144 = Call 9(45, 1)
+%4 = $144
+$145 = CmpGt %4 0
+$146 = CmpLt %4 4096
+$147 = MaskAnd $145 $146
+If $147
+%11 = 0
+Block
+Loop
+$148 = CmpLt %11 %4
+$149 = MaskNot $148
+BrIf $149 1
+$150 = Add 0 %11
+$151 = RegionLoad u8x1 14 $150
+$152 = Cast $151
+$153 = Add 24640 %11
+$154 = Cast u8x1 $152
+RegionStore u8x1 23 $153 $154
+%11 = Add %11 1
+Br 0
+End
+End
+$155 = Add 24640 %4
+$156 = Cast u8x1 0
+RegionStore u8x1 23 $155 $156
+%23 = %4
+End
+$157 = CmpEq %23 0
+If $157
+$158 = Call 9(45, 2)
+%4 = $158
+$159 = CmpGt %4 0
+$160 = CmpLt %4 4096
+$161 = MaskAnd $159 $160
+If $161
+%11 = 0
+Block
+Loop
+$162 = CmpLt %11 %4
+$163 = MaskNot $162
+BrIf $163 1
+$164 = Add 0 %11
+$165 = RegionLoad u8x1 14 $164
+$166 = Cast $165
+$167 = Add 24640 %11
+$168 = Cast u8x1 $166
+RegionStore u8x1 23 $167 $168
+%11 = Add %11 1
+Br 0
+End
+End
+$169 = Add 24640 %4
+$170 = Cast u8x1 0
+RegionStore u8x1 23 $169 $170
+%23 = %4
+End
+End
+Call 8(45)
+$171 = CmpGt %22 0
+If $171
+$172 = Call 27(%22)
+%10 = $172
+$173 = CmpGt %10 0
+If $173
+%8 = 1
+%9 = %10
+Else
+$174 = CmpEq %10 -312
+$175 = CmpGt %23 0
+$176 = MaskAnd $174 $175
+If $176
+$177 = Call 28(%23)
+$178 = CmpLt $177 0
+If $178
+$179 = Call 14(-311, 589, 40)
+Return $179
+End
+%8 = 2
+%6 = %23
+Else
+$180 = CmpEq %10 -311
+If $180
+$181 = Call 14(-311, 537, 52)
+Return $181
+End
+$182 = CmpEq %10 -312
+If $182
+$183 = Call 14(-312, 629, 20)
+Return $183
+End
+$184 = CmpEq %10 -304
+If $184
+$185 = Call 14(-304, 451, 46)
+Return $185
+End
+$186 = CmpEq %10 -305
+If $186
+$187 = Call 14(-305, 497, 40)
+Return $187
+End
+$188 = Call 14(-109, 419, 32)
+Return $188
+End
+End
+Else
+$189 = CmpGt %23 0
+If $189
+$190 = Call 28(%23)
+$191 = CmpLt $190 0
+If $191
+$192 = Call 14(-311, 589, 40)
+Return $192
+End
+%8 = 2
+%6 = %23
+Else
+$193 = Call 14(-312, 629, 20)
+Return $193
+End
+End
+Else
+$194 = Call 14(-100, 402, 17)
+Return $194
+End
+End
+End
+$195 = Call 25()
+%16 = $195
+$196 = CmpLt %16 0
+If $196
+$197 = CmpEq %16 -311
+If $197
+$198 = Call 14(-311, 537, 52)
+Return $198
+End
+$199 = CmpEq %16 -312
+If $199
+$200 = Call 14(-312, 629, 20)
+Return $200
+End
+$201 = CmpEq %16 -304
+If $201
+$202 = Call 14(-304, 451, 46)
+Return $202
+End
+$203 = CmpEq %16 -305
+If $203
+$204 = Call 14(-305, 497, 40)
+Return $204
+End
+$205 = Call 14(-109, 419, 32)
+Return $205
+End
+$206 = CmpEq %8 1
+If $206
+$207 = Cast u8x1 102
+RegionStore u8x1 23 28736 $207
+$208 = Cast u8x1 58
+RegionStore u8x1 23 28737 $208
+%11 = 0
+Block
+Loop
+$209 = CmpLt %11 %9
+$210 = MaskNot $209
+BrIf $210 1
+$211 = Add 12352 %11
+$212 = RegionLoad u8x1 23 $211
+$213 = Cast $212
+$214 = Add 28738 %11
+$215 = Cast u8x1 $213
+RegionStore u8x1 23 $214 $215
+%11 = Add %11 1
+Br 0
+End
+End
+%12 = Add 28738 %9
+$216 = Cast u8x1 58
+RegionStore u8x1 23 %12 $216
+$217 = Add %12 1
+$218 = RegionLoad 24 18
+$219 = Call 16($217, $218)
+%12 = $219
+$220 = Cast u8x1 58
+RegionStore u8x1 23 %12 $220
+$221 = Add %12 1
+$222 = RegionLoad 24 19
+$223 = Call 16($221, $222)
+%12 = $223
+%13 = Sub %12 28736
+Else
+$224 = Cast u8x1 117
+RegionStore u8x1 23 28736 $224
+$225 = Cast u8x1 58
+RegionStore u8x1 23 28737 $225
+%11 = 0
+Block
+Loop
+$226 = CmpLt %11 %6
+$227 = MaskNot $226
+BrIf $227 1
+$228 = Add 24640 %11
+$229 = RegionLoad u8x1 23 $228
+$230 = Cast $229
+$231 = Add 28738 %11
+$232 = Cast u8x1 $230
+RegionStore u8x1 23 $231 $232
+%11 = Add %11 1
+Br 0
+End
+End
+%13 = Add %6 2
+End
+$233 = Add %13 64
+$234 = RegionLen 16
+$235 = CmpLt $234 $233
+If $235
+$236 = CmpEq $234 0
+If $236
+RegionNew u8x1 16 $233
+Else
+$237 = Sub $233 $234
+RegionGrow 16 $237
+End
+End
+%11 = 0
+Block
+Loop
+$238 = CmpLt %11 %13
+$239 = MaskNot $238
+BrIf $239 1
+$240 = Add 28736 %11
+$241 = RegionLoad u8x1 23 $240
+$242 = Cast $241
+$243 = Add 0 %11
+$244 = Cast u8x1 $242
+RegionStore u8x1 16 $243 $244
+%11 = Add %11 1
+Br 0
+End
+End
+Call 10(0, %13, 0)
+$245 = Call 29(0)
+%14 = $245
+$246 = CmpLt %14 0
+If $246
+$247 = CmpEq %14 -311
+If $247
+$248 = Call 14(-311, 537, 52)
+Return $248
+End
+$249 = CmpEq %14 -312
+If $249
+$250 = Call 14(-312, 629, 20)
+Return $250
+End
+$251 = CmpEq %14 -304
+If $251
+$252 = Call 14(-304, 451, 46)
+Return $252
+End
+$253 = CmpEq %14 -305
+If $253
+$254 = Call 14(-305, 497, 40)
+Return $254
+End
+$255 = Call 14(-109, 419, 32)
+Return $255
+End
+$256 = CmpEq %14 1
+If $256
+$257 = Call 32()
+Return $257
+End
+$258 = Call 29(1)
+%14 = $258
+$259 = CmpLt %14 0
+If $259
+$260 = CmpEq %14 -311
+If $260
+$261 = Call 14(-311, 537, 52)
+Return $261
+End
+$262 = CmpEq %14 -312
+If $262
+$263 = Call 14(-312, 629, 20)
+Return $263
+End
+$264 = CmpEq %14 -304
+If $264
+$265 = Call 14(-304, 451, 46)
+Return $265
+End
+$266 = CmpEq %14 -305
+If $266
+$267 = Call 14(-305, 497, 40)
+Return $267
+End
+$268 = Call 14(-109, 419, 32)
+Return $268
+End
+$269 = CmpEq %14 1
+If $269
+$270 = Call 32()
+Return $270
+End
+$271 = CmpEq %8 1
+If $271
+$272 = Call 31(12352, %9)
+%10 = $272
+Else
+%11 = 0
+Block
+Loop
+$273 = CmpLt %11 %6
+$274 = MaskNot $273
+BrIf $274 1
+$275 = Add 24640 %11
+$276 = RegionLoad u8x1 23 $275
+$277 = Cast $276
+$278 = Add 45056 %11
+$279 = Cast u8x1 $277
+RegionStore u8x1 19 $278 $279
+%11 = Add %11 1
+Br 0
+End
+End
+$280 = Call 11(45056, %6)
+%15 = $280
+$281 = CmpEq %15 -2
+If $281
+$282 = Call 14(-311, 589, 40)
+Return $282
+End
+$283 = CmpEq %15 -3
+$284 = CmpGt %15 20971520
+$285 = MaskOr $283 $284
+If $285
+$286 = Call 14(-304, 451, 46)
+Return $286
+End
+$287 = CmpGt %15 0
+$288 = MaskNot $287
+If $288
+$289 = Call 14(-314, 649, 31)
+Return $289
+End
+$290 = Call 24(1, 0, %15)
+$291 = CmpEq $290 0
+If $291
+$292 = Call 14(-305, 497, 40)
+Return $292
+End
+$293 = RegionLoad 24 7
+$294 = Add $293 1
+RegionStore 24 7 $294
+$295 = FfiCall 18
+%11 = 0
+Block
+Loop
+$296 = CmpLt %11 %16
+$297 = MaskNot $296
+BrIf $297 1
+$298 = Add 64 %11
+$299 = RegionLoad u8x1 23 $298
+$300 = Cast $299
+$301 = Add 37760 %11
+$302 = Cast u8x1 $300
+RegionStore u8x1 23 $301 $302
+%11 = Add %11 1
+Br 0
+End
+End
+$303 = Add 37760 %16
+$304 = Call 12($303, 109, 5)
+%17 = $304
+$305 = Call 16(%17, $295)
+%17 = $305
+$306 = Cast u8x1 45
+RegionStore u8x1 23 %17 $306
+$307 = Add %17 1
+$308 = Call 16($307, $294)
+%17 = $308
+$309 = Call 12(%17, 114, 4)
+%17 = $309
+$310 = Cast u8x1 0
+RegionStore u8x1 23 %17 $310
+%18 = Sub %17 37760
+RegionLease u8x1 23
+$311 = Add %18 1
+$312 = FfiBuf 23 ptr_nul 37760 $311
+$313 = FfiCall 9 $312
+$314 = FfiCall 0 $312 655553 384
+$315 = Shl $314 32
+$316 = ShrS $315 32
+%19 = $316
+RegionEndLease u8x1 23
+$317 = CmpLt %19 0
+If $317
+$318 = Call 14(-109, 419, 32)
+Return $318
+End
+%20 = 0
+Block
+Loop
+$319 = Sub %15 %20
+$320 = CmpGt $319 0
+$321 = MaskNot $320
+BrIf $321 1
+RegionLease u8x1 21
+$322 = FfiBuf 21 ptr_ro %20 $319
+$323 = FfiCall 3 %19 $322 $319
+%21 = $323
+RegionEndLease u8x1 21
+$324 = CmpGt %21 0
+$325 = MaskNot $324
+If $325
+$326 = FfiCall 1 %19
+RegionLease u8x1 23
+$327 = Add %18 1
+$328 = FfiBuf 23 ptr_nul 37760 $327
+$329 = FfiCall 9 $328
+RegionEndLease u8x1 23
+$330 = Call 14(-109, 419, 32)
+Return $330
+End
+%20 = Add %20 %21
+Br 0
+End
+End
+$331 = FfiCall 7 %19 384
+$332 = FfiCall 1 %19
+$333 = Call 31(37760, %18)
+%10 = $333
+RegionLease u8x1 23
+$334 = Add %18 1
+$335 = FfiBuf 23 ptr_nul 37760 $334
+$336 = FfiCall 9 $335
+RegionEndLease u8x1 23
+End
+$337 = CmpLt %10 0
+If $337
+$338 = CmpEq %10 -311
+If $338
+$339 = Call 14(-311, 537, 52)
+Return $339
+End
+$340 = CmpEq %10 -312
+If $340
+$341 = Call 14(-312, 629, 20)
+Return $341
+End
+$342 = CmpEq %10 -304
+If $342
+$343 = Call 14(-304, 451, 46)
+Return $343
+End
+$344 = CmpEq %10 -305
+If $344
+$345 = Call 14(-305, 497, 40)
+Return $345
+End
+$346 = Call 14(-109, 419, 32)
+Return $346
+End
+Call 30()
+$347 = Call 32()
+Return $347
+End 0

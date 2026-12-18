@@ -1,5 +1,5 @@
 # RS-V4 #380 (M4): Pure-Rul rustsale-media-worker NDJSON stdio main supervisor.
-# Dispatches 5 media_spool ops + 6 outbox_ops + ping/media.info. Total regions = 42 <= 64.
+# Dispatches 5 media_spool ops + 6 outbox_ops + stageClipboardImage + attachmentThumbnail + ping/media.info. Total regions = 49 <= 64.
 
 cap 0x5f8
 import region base64.in 0
@@ -49,6 +49,8 @@ import region cstage.w 43
 import region oatt.file 44
 import region oatt.str 45
 import region oatt.meta 46
+import region mthumb.buf 47
+import region mthumb.w 48
 import func base64::init 0
 import func json::init 1
 import func json::parse 2
@@ -84,6 +86,8 @@ import func obox::op_message_reactions 31
 import func obox::op_import_group_members 32
 import func cstage::op_stage_clipboard_image 47
 import func oatt::reset 48
+import func mthumb::init 49
+import func mthumb::op_attachment_thumbnail 50
 export func media_worker::main 46
 ffi 0 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
@@ -92,7 +96,7 @@ ffi 3 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64 worker_safe=true
-data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImage"
+data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail"
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
@@ -189,6 +193,10 @@ proof 94 rule=func_sig target=45 lo=1 hi=i64 witness=i64
 proof 95 rule=func_sig target=46 lo=0 hi=0 witness=i64
 proof 96 rule=func_sig target=47 lo=1 hi=i64 witness=i64
 proof 97 rule=func_sig target=48 lo=0 hi=0 witness=i64
+proof 98 rule=region_decl target=47 lo=0 hi=131072 witness=u8:plain
+proof 99 rule=region_decl target=48 lo=0 hi=4096 witness=i64:plain
+proof 100 rule=func_sig target=49 lo=0 hi=0 witness=i64
+proof 101 rule=func_sig target=50 lo=1 hi=i64 witness=i64
 func_region_effect func=0 slots=0,1 pre=owned post=owned
 func_region_effect func=1 slots=2..=5 pre=owned post=owned
 func_region_effect func=2 slots=2..=4 pre=owned post=owned
@@ -234,10 +242,12 @@ func_region_effect func=41 slots=39..=41 pre=owned post=owned
 func_region_effect func=42 slots=39..=41 pre=owned post=owned
 func_region_effect func=43 slots=33,35,37..=41 pre=owned post=owned
 func_region_effect func=44 slots=2,3,5 pre=owned post=owned
-func_region_effect func=45 slots=0..=19,21..=46 pre=owned post=owned
-func_region_effect func=46 slots=0..=46 pre=owned post=owned
+func_region_effect func=45 slots=0..=19,21..=48 pre=owned post=owned
+func_region_effect func=46 slots=0..=48 pre=owned post=owned
 func_region_effect func=47 slots=2..=5,15..=19,21,22,32..=35,42,43 pre=owned post=owned
 func_region_effect func=48 slot=46 pre=owned post=owned
+func_region_effect func=49 slots=47,48 pre=owned post=owned
+func_region_effect func=50 slots=2,3,5..=19,21,22,32..=35,47,48 pre=owned post=owned
 # func 33: write_all(i64, i64, i64) -> i64
 Func 33
 %3 = 0
@@ -998,6 +1008,13 @@ $144 = Call 47($89)
 Call 43(0, $144)
 Return 0
 End
+$145 = Call 35(620480, $74, 1448, 39)
+$146 = CmpEq $145 1
+If $146
+$147 = Call 50($89)
+Call 43(0, $147)
+Return 0
+End
 Call 42(-104, 1322, 14)
 End 0
 # func 46: media_worker::main() -> i64
@@ -1047,6 +1064,7 @@ Call 15()
 Call 16()
 Call 17()
 Call 25()
+Call 49()
 $1 = SysArgc
 %0 = 0
 %1 = 0
@@ -1601,4 +1619,3 @@ Call 13()
 End
 SysExit 0
 $259 = End 0
-output 2149
