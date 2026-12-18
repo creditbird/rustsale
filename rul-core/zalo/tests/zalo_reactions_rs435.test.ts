@@ -742,6 +742,129 @@ describe("RS #435 Track 1 — reactions R8/R6/R5 + backfill C4", () => {
   }, 60_000);
 
   // =========================================================================================
+  // B1 (QA): last-write-wins per (account, target message, actor) while the target message is still missing
+  // =========================================================================================
+  const pendingFull = (env: Env) => {
+    const d = env.ro();
+    try {
+      return d.query("SELECT provider_message_id p, actor_external_id a, reaction r, removed x FROM pending_message_reactions ORDER BY id").all() as any[];
+    } finally {
+      d.close();
+    }
+  };
+  const B1_SEED = (db: Database) => {
+    seedGroup(db, 10, "grp_alpha", "Nhom Alpha");
+    db.exec(`INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (11, 1, '88001', 'direct', 'Khach A', 'active', '${NOW}', '${NOW}')`);
+  };
+  const b1Messages = (env: Env, gid: string, did: string, base: string) => {
+    const c = env.ws!.conns[0]!;
+    c.zca(521, 0, 2, { data: { msgs: [], groupMsgs: [gm(gid, { cliMsgId: `c_${gid}`, actionId: `${base}1` })] } });
+    c.zca(501, 0, 0, { data: { msgs: [{ msgId: did, cliMsgId: `c_${did}`, uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", ts: String(T1), msgType: "webchat", content: `dm ${did}`, actionId: `${base}2` }] } });
+  };
+
+  test("B1 live: react -> UNDO -> message arrives (group + 1:1) => 0 active reactions and 0 pending rows (a removed reaction never resurrects)", async () => {
+    const G = "8710000000001";
+    const D = "9710000000001";
+    const env = await startEnv({
+      tag: "b1rm",
+      seed: B1_SEED,
+      onWsOpen(c) {
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "91001", msgId: "b1e1", uidFrom: "88003", idTo: "grp_alpha", content: rcontent(G, `c_${G}`, "/-strong", 3) }] } });
+        c.zca(612, 0, 2, { data: { reacts: [{ actionId: "91002", msgId: "b1e2", uidFrom: "88001", idTo: SELF_UID, content: rcontent(D, `c_${D}`, "/-heart", 5) }] } });
+        // UNDO both (rType -1, empty icon) BEFORE the messages exist
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "91003", msgId: "b1e3", uidFrom: "88003", idTo: "grp_alpha", content: rcontent(G, `c_${G}`, "", -1) }] } });
+        c.zca(612, 0, 2, { data: { reacts: [{ actionId: "91004", msgId: "b1e4", uidFrom: "88001", idTo: SELF_UID, content: rcontent(D, `c_${D}`, "", -1) }] } });
+      },
+    });
+    try {
+      // only the final state (removed=1) is left staged per (message, actor): the older add rows were superseded
+      await waitUntil(() => pendingFull(env).length === 2 && pendingFull(env).every((r) => r.x === 1), 20000, "2 staged removals (adds superseded)");
+      expect(pendingFull(env).map((r) => `${r.p}|${r.a}|${r.x}`).sort()).toEqual([`${D}|88001|1`, `${G}|88003|1`].sort());
+      b1Messages(env, G, D, "9101");
+      await waitUntil(() => pendingRows(env).length === 0, 20000, "pending drained after the messages arrived");
+      await waitUntil(() => env.worker.deltaIds().includes(G) && env.worker.deltaIds().includes(D), 20000, "both messages ingested");
+      await sleep(500);
+      expect(activeReactions(env)).toEqual([]);
+      const d = env.ro();
+      try {
+        expect((d.query("SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NULL").get() as any).c).toBe(0);
+        expect((d.query("SELECT COUNT(*) c FROM pending_message_reactions").get() as any).c).toBe(0);
+        expect((d.query("SELECT COUNT(*) c FROM messages WHERE provider_message_id IN (?1, ?2)").get(G, D) as any).c).toBe(2);
+      } finally {
+        d.close();
+      }
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  test("B1 live: react -> UNDO -> react again (new emoji) -> message arrives (group + 1:1) => exactly ONE active reaction with the newest emoji", async () => {
+    const G = "8720000000001";
+    const D = "9720000000001";
+    const env = await startEnv({
+      tag: "b1re",
+      seed: B1_SEED,
+      onWsOpen(c) {
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "92001", msgId: "b2e1", uidFrom: "88003", idTo: "grp_alpha", content: rcontent(G, `c_${G}`, "/-strong", 3) }] } });
+        c.zca(612, 0, 2, { data: { reacts: [{ actionId: "92002", msgId: "b2e2", uidFrom: "88001", idTo: SELF_UID, content: rcontent(D, `c_${D}`, "/-strong", 3) }] } });
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "92003", msgId: "b2e3", uidFrom: "88003", idTo: "grp_alpha", content: rcontent(G, `c_${G}`, "", -1) }] } });
+        c.zca(612, 0, 2, { data: { reacts: [{ actionId: "92004", msgId: "b2e4", uidFrom: "88001", idTo: SELF_UID, content: rcontent(D, `c_${D}`, "", -1) }] } });
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "92005", msgId: "b2e5", uidFrom: "88003", idTo: "grp_alpha", content: rcontent(G, `c_${G}`, "/-heart", 5) }] } });
+        c.zca(612, 0, 2, { data: { reacts: [{ actionId: "92006", msgId: "b2e6", uidFrom: "88001", idTo: SELF_UID, content: rcontent(D, `c_${D}`, "/-heart", 5) }] } });
+      },
+    });
+    try {
+      await waitUntil(() => pendingFull(env).length === 2 && pendingFull(env).every((r) => r.x === 0 && r.r === "heart"), 20000, "2 staged rows = the final add only");
+      b1Messages(env, G, D, "9201");
+      await waitUntil(() => activeReactions(env).length === 2, 20000, "final reaction applied on both");
+      expect(activeReactions(env)).toEqual([`${G}|10|88003|heart`, `${D}|11|88001|heart`].sort());
+      await waitUntil(() => pendingRows(env).length === 0, 10000, "pending emptied");
+      const d = env.ro();
+      try {
+        expect((d.query("SELECT COUNT(*) c FROM message_reactions").get() as any).c).toBe(2); // no stale "like" row at all
+      } finally {
+        d.close();
+      }
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  test("B1 history: a staged add + a later staged removal seeded for the same (message, actor) => the group-history drain applies NOTHING and clears both", async () => {
+    const env = await startEnv({
+      tag: "b1hist",
+      checkpoints: { user_msg: "500", group_msg: "501", user_react: "502", group_react: "503" },
+      seed: (db) => {
+        seedGroup(db, 41, "9001", "N1", "2999-01-01T00:00:00Z");
+        const ins = (removed: number, reaction: string) =>
+          db
+            .query(
+              `INSERT INTO pending_message_reactions (channel_account_id, external_thread_id, conversation_kind, provider_event_id, provider_message_id, provider_client_message_id, actor_external_id, reaction, removed, occurred_at, raw_payload_json, created_at, updated_at)
+               VALUES (1, '9001', 'group', 'seed', '', 'c_h_9001_a', '99777', ?1, ?2, ?3, '{}', ?3, ?3)`,
+            )
+            .run(reaction, removed, new Date().toISOString());
+        ins(0, "heart"); // older: by CLIENT id only
+        ins(1, ""); // newer removal
+        db.query(
+          `INSERT INTO pending_message_reactions (channel_account_id, external_thread_id, conversation_kind, provider_event_id, provider_message_id, provider_client_message_id, actor_external_id, reaction, removed, occurred_at, raw_payload_json, created_at, updated_at)
+           VALUES (1, '9001', 'group', 'seed', 'h_9001_a', '', '99888', 'like', 0, ?1, '{}', ?1, ?1)`,
+        ).run(new Date().toISOString()); // another actor, no removal => still applied (by PROVIDER id)
+      },
+      http(url, params) {
+        if (!url.pathname.startsWith("/api/cm/")) return undefined;
+        return cmOkR(String(params?.groupId ?? ""));
+      },
+    });
+    try {
+      await waitUntil(() => activeReactions(env).length === 1, 30000, "history drain");
+      await waitUntil(() => pendingRows(env).length === 0, 10000, "pending emptied");
+      expect(activeReactions(env)).toEqual(["h_9001_a|41|99888|like"]); // 99777 was removed last => nothing
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  // =========================================================================================
   // R8 TTL: bounded purge of stale staged rows
   // =========================================================================================
   test("R8 TTL: staged rows older than 30 days are purged on the next staging, fresh ones are kept", async () => {
