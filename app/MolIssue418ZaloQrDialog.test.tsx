@@ -7,6 +7,7 @@ import { mapEngineError } from "./stores/engineBridge";
 import { WorkerError } from "./worker/errors";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore } from "./test/testCore";
+import { emitEvent } from "./harness/emitEvent";
 
 const dir = `/tmp/rustsale-v4-mol418-${Date.now()}`;
 
@@ -66,13 +67,13 @@ test("Zalo QR (a): closing the dialog while the login waits keeps the live code 
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
   await eventually(async () => qrStarts === 1);
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await app.waitFor("id:settings-zalo-qr-image");
 
   await app.press("id:settings-zalo-qr-close");
   await app.waitUntil(() => !app.shows("id:settings-zalo-qr"));
   // Events that arrive while the dialog is closed still update it.
-  await app.press("id:emit-zalo-qr-scanned");
+  await emitEvent(app, "emit-zalo-qr-scanned");
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
   expect(app.shows("id:settings-zalo-qr-image")).toBe(true);
@@ -91,7 +92,7 @@ test("Zalo QR (b): a code that arrives while the dialog is closed is shown when 
   await app.waitFor("id:settings-zalo-qr");
   await app.press("id:settings-zalo-qr-close");
   await app.waitUntil(() => !app.shows("id:settings-zalo-qr"));
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr-image");
   expect(has(app, "Quét mã bằng ứng dụng Zalo trên điện thoại.")).toBe(true);
@@ -130,10 +131,10 @@ test("Zalo QR (d): an expiry event + -311 while the dialog is open drops the dea
   });
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await app.waitFor("id:settings-zalo-qr-image");
 
-  await app.press("id:emit-zalo-qr-expired");
+  await emitEvent(app, "emit-zalo-qr-expired");
   await app.waitUntil(() => !app.shows("id:settings-zalo-qr-image"));
   expect(has(app, "Mã QR cũ đã hết hạn, đang tạo mã mới…")).toBe(true);
   g.fail(err("invalid_request", "qr_expired"));
@@ -145,7 +146,7 @@ test("Zalo QR (d): an expiry event + -311 while the dialog is open drops the dea
   expect(app.shows("id:settings-zalo-qr")).toBe(true);
 
   // The renewed login delivers its new code.
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await app.waitFor("id:settings-zalo-qr-image");
 });
 
@@ -158,12 +159,12 @@ test("Zalo QR (e): expiry while the dialog is closed does not start a new login 
   });
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await app.waitFor("id:settings-zalo-qr-image");
   await app.press("id:settings-zalo-qr-close");
   await app.waitUntil(() => !app.shows("id:settings-zalo-qr"));
 
-  await app.press("id:emit-zalo-qr-expired");
+  await emitEvent(app, "emit-zalo-qr-expired");
   g.fail(err("invalid_request", "qr_expired"));
   await pause(400);
   expect(qrStarts).toBe(1);
@@ -185,10 +186,10 @@ test("Zalo QR (f): a successful login closes the dialog and clears the code even
   const app = await openZalo({ "Zalo.startQrLogin": () => { qrStarts += 1; return g.promise; } });
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
-  await app.press("id:emit-zalo-qr-code");
+  await emitEvent(app, "emit-zalo-qr-code");
   await app.waitFor("id:settings-zalo-qr-image");
 
-  await app.press("id:emit-zalo-qr-success");
+  await emitEvent(app, "emit-zalo-qr-success");
   await app.waitUntil(() => !app.shows("id:settings-zalo-qr"));
   await app.waitUntil(() => has(app, "Đã thêm tài khoản Zalo"));
 
@@ -207,7 +208,7 @@ test("Zalo QR (g): a decline keeps its own message instead of the generic failur
   const app = await openZalo({ "Zalo.startQrLogin": () => g.promise });
   await t.tap(app, "id:settings-zalo-add");
   await app.waitFor("id:settings-zalo-qr");
-  await app.press("id:emit-zalo-qr-declined");
+  await emitEvent(app, "emit-zalo-qr-declined");
   await app.waitUntil(() => has(app, "Bạn đã từ chối đăng nhập trên điện thoại."));
   g.fail(err("internal", "declined"));
   await pause(300);
@@ -273,7 +274,7 @@ for (const [label, button, shown] of [
     const app = await openZalo({ "Zalo.startQrLogin": () => g.promise });
     await t.tap(app, "id:settings-zalo-add");
     await app.waitFor("id:settings-zalo-qr");
-    await app.press(`id:${button}`);
+    await emitEvent(app, button);
     await app.waitUntil(() => has(app, shown));
     expect(has(app, "Đang kết nối Zalo…")).toBe(false);
 
@@ -302,7 +303,7 @@ for (const [label, button] of [
     const app = await openZalo({ "Zalo.startQrLogin": () => g.promise });
     await t.tap(app, "id:settings-zalo-add");
     await app.waitFor("id:settings-zalo-qr");
-    await app.press(`id:${button}`);
+    await emitEvent(app, button);
     await app.waitUntil(() => has(app, ZALO_QR_ERROR_FALLBACK));
     expect(has(app, "zpw_")).toBe(false);
     expect(has(app, "://")).toBe(false);

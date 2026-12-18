@@ -55,9 +55,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: 'v0.8.1'
+  NSH_VERSION: 'v0.10.1'
   # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with heavy-check.yml and build-deb.yml
-  NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
+  NSH_LINUX_X86_64_SHA256: '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6'
 
 jobs:
   worker:
@@ -88,6 +88,13 @@ jobs:
           grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+        if: steps.has.outputs.worker == 'true'
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media, wa; linux x86_64, 0 GUI libs)
         if: steps.has.outputs.worker == 'true'
         run: |

@@ -7,9 +7,9 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 
 | Format | Files | Declares |
 |---|---|---|
-| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps`: `libc6 (>= 2.39)`, `libssl3t64 (>= 3.0.0)`, `libgtk-4-1`, pango, cairo, ... |
-| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 sqlite 'openssl>=4' 'glibc>=2.44')` |
-| `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: webkitgtk6.0, gtk4 >= 4.14, glibc >= 2.44, libssl.so.4, libcrypto.so.4` |
+| `.deb` (Debian 13, Ubuntu 24.04) | `build-deb-container.sh` (runs `build-deb.sh` inside the distro) | `Depends` from `dpkg-shlibdeps` + `libsqlite3-0`, `zlib1g`, `libgdk-pixbuf-2.0-0`; `Recommends: libsecret-tools, webp-pixbuf-loader`; `Suggests: libwebkitgtk-6.0-4` |
+| Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 openssl glibc sqlite zlib)`, `optdepends=(webkitgtk-6.0)` |
+| `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
 
 Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`; `/usr/bin/rustsale` stays symlinked to `rustsale-cli`),
 `/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
@@ -52,7 +52,7 @@ The runner is linked against the libraries of the machine that built it (here Ar
 |---|---|
 | Arch Linux (clean container, `pacman -U`) | pulls `gtk4`, `openssl`; `ldd` has no `not found`; the app starts and keeps running under Xvfb |
 | Fedora 44 (glibc 2.43, OpenSSL 3, clean container) | `dnf install ./rustsale-*.rpm` is refused (`glibc >= 2.44`, `libssl.so.4`) |
-| Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `webkitgtk6.0` and `gtk4`; `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
+| Fedora 45 (clean container, `dnf install ./rustsale-*.rpm`) | pulls `gtk4` (and optional `webkitgtk6.0` via `Suggests`); `ldd` has no `not found` (Fedora 45 ships OpenSSL 4) |
 | Ubuntu 24.04 (glibc 2.39, OpenSSL 3) | the Arch-built `.deb` is refused (`libc6 (>= 2.44)`, and the binary needs `libssl.so.4`). The `.deb` built in `ubuntu:24.04` (`build-deb-container.sh`) installs in a clean `ubuntu:24.04`, `ldd` has no `not found`, and the app keeps running for 15 s under Xvfb |
 | Debian 13 (glibc 2.41, OpenSSL 3.5) | the `.deb` built in `debian:13` installs in a clean `debian:13`, `ldd` has no `not found`, the app keeps running for 15 s under Xvfb |
 

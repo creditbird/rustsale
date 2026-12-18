@@ -6,6 +6,7 @@ import { eventually } from "./testing";
 import { ConversationNetwork, Settings, Templates, Zalo } from "./stores/coreBridge";
 import { Demo } from "./test/demoHarness";
 import { openTestApp, startTestCore } from "./test/testCore";
+import { emitEvent } from "./harness/emitEvent";
 
 const dir = `/tmp/rustsale-v3-ui-l4-${Date.now()}`;
 
@@ -219,7 +220,7 @@ async function openWhatsappDialog() {
 
 test("a camelCase whatsapp-qr-code event draws the QR code and its countdown", async () => {
   const app = await openWhatsappDialog();
-  await app.press("id:emit-wa-qr");
+  await emitEvent(app, "emit-wa-qr");
   await app.waitFor("id:settings-wa-qr-image");
   await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
   await app.waitUntil(() => has(app, WA_STATUS));
@@ -227,28 +228,28 @@ test("a camelCase whatsapp-qr-code event draws the QR code and its countdown", a
 
 test("a whatsapp-qr-code event for another attempt is ignored", async () => {
   const app = await openWhatsappDialog();
-  await app.press("id:emit-wa-qr-other");
+  await emitEvent(app, "emit-wa-qr-other");
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(has(app, "Mã #1")).toBe(false);
-  await app.press("id:emit-wa-qr");
+  await emitEvent(app, "emit-wa-qr");
   await app.waitFor("id:settings-wa-qr-image");
   await app.waitUntil(() => has(app, "Mã #1 · còn 60 giây"));
 });
 
 test("a camelCase whatsapp-login-success event closes the dialog and reloads the accounts", async () => {
   const app = await openWhatsappDialog();
-  await app.press("id:emit-wa-qr");
+  await emitEvent(app, "emit-wa-qr");
   await app.waitUntil(() => has(app, WA_STATUS));
-  await app.press("id:emit-wa-success");
+  await emitEvent(app, "emit-wa-success");
   await app.waitUntil(() => !has(app, WA_STATUS));
   await app.waitUntil(() => has(app, "Đã kết nối WhatsApp"));
 });
 
 test("a camelCase whatsapp-login-error event shows the error in the dialog", async () => {
   const app = await openWhatsappDialog();
-  await app.press("id:emit-wa-qr");
+  await emitEvent(app, "emit-wa-qr");
   await app.waitUntil(() => has(app, WA_STATUS));
-  await app.press("id:emit-wa-error");
+  await emitEvent(app, "emit-wa-error");
   await app.waitFor("id:settings-wa-qr-error");
   await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại."));
 });
@@ -306,9 +307,9 @@ test("RS #385 B1: disconnected enabled WhatsApp account shows re-auth QR warning
 
 test("RS #385 B5: whatsapp-login-error shows the worker's short reason, keeps the dialog open and retry re-arms a new attempt", async () => {
   const app = await openWhatsappDialog();
-  await app.press("id:emit-wa-qr");
+  await emitEvent(app, "emit-wa-qr");
   await app.waitUntil(() => has(app, WA_STATUS));
-  await app.press("id:emit-wa-error");
+  await emitEvent(app, "emit-wa-error");
   await app.waitFor("id:settings-wa-qr-error");
   await app.waitUntil(() => has(app, "Kết nối WhatsApp thất bại. Thử lại. (Ghép đôi WhatsApp thất bại. Quét lại mã QR.)"));
   // The QR dialog stays open (the person can close or retry), and the status line is cleared.

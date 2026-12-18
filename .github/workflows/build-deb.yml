@@ -32,9 +32,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: 'v0.8.1'
+  NSH_VERSION: 'v0.10.1'
   # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with nsh-v4-app-no-rust.yml and heavy-check.yml
-  NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
+  NSH_LINUX_X86_64_SHA256: '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6'
 
 jobs:
   plan:
@@ -223,6 +223,7 @@ jobs:
               fi
             done
             if ldd /opt/rustsale-v4/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            if readelf -d /opt/rustsale-v4/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
             test -x /usr/bin/rustsale-rul-worker
             if [ "${HAS_P3_DAEMON:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-daemon
@@ -512,6 +513,7 @@ jobs:
             grep -qx "Name=RSale" /usr/share/applications/com.rustsale.crm.v4.desktop
             grep -qx "Exec=/usr/bin/rustsale-v4" /usr/share/applications/com.rustsale.crm.v4.desktop
             if ldd /opt/rustsale-v4/RSale | grep "not found"; then echo "runner has missing libs"; exit 1; fi
+            if readelf -d /opt/rustsale-v4/RSale | grep -iE "libwebkit|libjavascriptcore"; then echo "runner unexpectedly has eager WebKitGTK DT_NEEDED"; exit 1; fi
             d="$(mktemp -d)"; cd "$d"
             reply="$(printf "{\"id\":1,\"op\":\"ping\"}\n" | timeout 10 /usr/bin/rustsale-rul-worker)"
             echo "worker ping: $reply"; case "$reply" in *pong*) ;; *) exit 1 ;; esac

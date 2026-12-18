@@ -1,4 +1,4 @@
-import { Canvas, Path2D, token, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, Path2D, token, untracked, type CanvasRenderingContext2D } from "nsh";
 
 /**
  * B2B / business / tech doodle wallpaper for the chat area (RS #412).
@@ -306,7 +306,19 @@ export function paintChatWallpaper(
   return drawn;
 }
 
-/** The static doodle layer: put it first inside a `relative` container; it fills it and never takes a press. */
+let wallpaperDraws = 0;
+/** RS #454: how many times the wallpaper's `draw` ran (tests: typing, new messages and a conversation switch must not add one). */
+export function chatWallpaperDrawCount(): number {
+  return wallpaperDraws;
+}
+
+/**
+ * The static doodle layer: put it first inside a `relative` container; it fills it and never takes a press.
+ *
+ * RS #454: it takes no props and `draw` reads exactly two things, the theme tokens (Daylight / Midnight) and the canvas
+ * size (resize). The painting itself runs `untracked`, so a signal read by a future change in `paintChatWallpaper` can
+ * never make a message, a keystroke or a conversation switch redraw ~1000 strokes in QuickJS.
+ */
 export function ChatWallpaper() {
   return (
     <Canvas
@@ -314,13 +326,15 @@ export function ChatWallpaper() {
       style={{ pointerEvents: "none" }}
       class="pointer-events-none absolute inset-0"
       draw={(cx, { width, height }) => {
-        paintChatWallpaper(cx, width, height, {
+        const colors = {
           start: token("chat-wall-start"),
           mid: token("chat-wall-mid"),
           end: token("chat-wall-end"),
           ink: token("chat-doodle-ink"),
           accent: token("chat-doodle-accent"),
-        });
+        };
+        wallpaperDraws += 1;
+        untracked(() => paintChatWallpaper(cx, width, height, colors));
       }}
     />
   );

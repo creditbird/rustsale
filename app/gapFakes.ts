@@ -10,6 +10,7 @@
  */
 import type { OpenOptions } from "nsh/test";
 import type { GapDeps, GapFs, RunResult } from "./stores/gapShims";
+import { createNotificationSound, type ShownNote } from "./stores/notificationSound";
 
 /** The `modules` option of `open`, as nsh types it (a stand-in is a function, a value or `null`). */
 export type GapModules = NonNullable<OpenOptions["modules"]>;
@@ -48,7 +49,14 @@ export interface FakeSystem {
   writes: { path: string; data: string | Uint8Array }[];
   /** Every removed file (`unlink`), in order. */
   removed: string[];
-  notes: { id: string; title: string; body: string; silent: boolean }[];
+  notes: ShownNote[];
+  /** Whether `Sound.available()` answers true (the chime plays here). */
+  soundAvailable: boolean;
+  /** Makes `Sound.load` reject (a decode failure). */
+  soundLoadFails: boolean;
+  /** How many times the chime was loaded, and played. */
+  loads: number;
+  plays: number;
   login: { enabled: boolean };
   /** What the next `process.run` answers. */
   runResult: RunResult;
@@ -79,6 +87,10 @@ export function fakeSystem(platform = "linux"): FakeSystem {
     writes: [],
     removed: [],
     notes: [],
+    soundAvailable: true,
+    soundLoadFails: false,
+    loads: 0,
+    plays: 0,
     login: { enabled: false },
     runResult: { code: 0, signal: null, stdout: "", stderr: "" },
     permission: "granted",
@@ -157,6 +169,15 @@ export function fakeSystem(platform = "linux"): FakeSystem {
         return sys.shown;
       },
     },
+    sound: createNotificationSound({
+      src: "fake/notification.wav",
+      available: async () => sys.soundAvailable,
+      load: async () => {
+        sys.loads += 1;
+        if (sys.soundLoadFails) throw Object.assign(new Error("cannot decode"), { code: "decode" });
+        return { play: () => { sys.plays += 1; } };
+      },
+    }),
     login: {
       launchAtLogin: async () => {
         if (sys.loginFails) throw new Error("launch at login is not available");
@@ -213,7 +234,7 @@ export function gapModules(sys: FakeSystem): GapModules {
     },
     nsh: {
       "Notifications.requestPermission": async () => sys.deps.notifications.requestPermission(),
-      "Notifications.show": async (note: { id: string; title: string; body: string; silent: boolean }) =>
+      "Notifications.show": async (note: ShownNote) =>
         sys.deps.notifications.show(note),
     },
     "nsh/desktop": {

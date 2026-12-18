@@ -17,6 +17,7 @@ import { eventually } from "./testing";
 import { Settings } from "./stores/coreBridge";
 import { emitCoreEvent, onLocalEvent } from "./stores/coreEvents";
 import { backendFor, resetRoute, setRouteAllForTests } from "./stores/coreRoute";
+import { createNotificationSound, type ShownNote } from "./stores/notificationSound";
 import { autostartState, exportCsv, exportsDir, setAutostart, testNotification } from "./stores/gapShims";
 import { applyLanguage, resetLanguage } from "./stores/i18n";
 import { NAV } from "./stores/nav";
@@ -81,7 +82,9 @@ interface Recorder {
   deps: ShellDesktopDeps;
   trays: (TrayOptions | null)[];
   calls: string[];
-  notes: { id: string; title: string; body: string; silent: boolean }[];
+  notes: ShownNote[];
+  /** How many times the chime played. */
+  plays: { count: number };
   closeHandlers: (() => void)[];
   appHandlers: Record<string, (() => void)[]>;
   clock: { t: number };
@@ -95,6 +98,7 @@ function recorder(opts: { desktop?: boolean; hasWin?: boolean } = {}): Recorder 
   const trays: (TrayOptions | null)[] = [];
   const calls: string[] = [];
   const notes: Recorder["notes"] = [];
+  const plays = { count: 0 };
   const closeHandlers: (() => void)[] = [];
   const appHandlers: Record<string, (() => void)[]> = {};
   const listeners = new Set<(name: string, payload: unknown) => void>();
@@ -132,6 +136,11 @@ function recorder(opts: { desktop?: boolean; hasWin?: boolean } = {}): Recorder 
       requestPermission: async () => permission.value,
       show: async (n) => { notes.push(n); return true; },
     },
+    sound: createNotificationSound({
+      src: "fake/notification.wav",
+      available: async () => true,
+      load: async () => ({ play: () => { plays.count += 1; } }),
+    }),
     icon: "tray-icon.png",
     // The real, routed commands: coreBridge -> coreRoute -> workerWire -> settingsWorker -> FakeWorker rows.
     settings: {
@@ -144,7 +153,7 @@ function recorder(opts: { desktop?: boolean; hasWin?: boolean } = {}): Recorder 
     now: () => clock.t,
   };
   return {
-    deps, trays, calls, notes, closeHandlers, appHandlers, clock, trayThrows, permission,
+    deps, trays, calls, notes, plays, closeHandlers, appHandlers, clock, trayThrows, permission,
     emit: (payload, name = "conversation-message-delta") => { for (const l of [...listeners]) l(name, payload); },
     lastTray: () => {
       const t = trays[trays.length - 1];
@@ -331,7 +340,9 @@ test("A7 incoming message -> notification: wording, sound, privacy, enabled, DND
   // text, sound on
   r.emit(inbound());
   await eventually(async () => r.notes.length === 1);
-  expect(r.notes[0]).toEqual({ id: "rustsale-conv-7", title: "[Zalo] An", body: "Chào shop", silent: false });
+  // sound on: the system notification is silent and the app plays the chime itself, once (RS #454 T5)
+  expect(r.notes[0]).toEqual({ id: "rustsale-conv-7", title: "[Zalo] An", body: "Chào shop", silent: true });
+  expect(r.plays.count).toBe(1);
 
   // same conversation inside 3 s: dropped; another conversation: shown; after the window: shown again
   r.clock.t += NOTIFY_RATE_LIMIT_MS - 1;
@@ -579,7 +590,10 @@ test("B6 an incoming message becomes a desktop notification through the saved sw
   const { app, sys } = await settings();
   await app.press("id:emit-in-text");
   await eventually(async () => sys.notes.length === 1);
-  expect(sys.notes[0]).toEqual({ id: "rustsale-conv-7", title: "[Zalo] An", body: "Chào shop", silent: false });
+  // sound on (the default): silent system notification + the app's own chime, once (RS #454 T5)
+  expect(sys.notes[0]).toEqual({ id: "rustsale-conv-7", title: "[Zalo] An", body: "Chào shop", silent: true });
+  // the app VM plays through the engine's real `Sound`, which `app.audio()` records
+  await eventually(async () => app.audio().filter((c) => c.command === "play").length === 1);
 
   // DND from Settings -> the next message (another conversation) is dropped
   await app.press("id:settings-tray-dnd");
@@ -659,13 +673,17 @@ test("B10 the test-notification button shows a real notification with the curren
   const { app, sys } = await settings();
   await app.press("id:settings-test-notify");
   await eventually(async () => sys.notes.length === 1);
-  expect(sys.notes[0]?.silent).toBe(false);
+  // sound on: silent system notification + one chime played by the app (RS #454 T5)
+  expect(sys.notes[0]?.silent).toBe(true);
+  await eventually(async () => app.audio().filter((c) => c.command === "play").length === 1);
   await app.press("id:settings-notif-sound");
   await eventually(async () => (await dump(app)).n.sound_enabled === false);
   await app.wait(50);
   await app.press("id:settings-test-notify");
   await eventually(async () => sys.notes.length === 2);
   expect(sys.notes[1]?.silent).toBe(true);
+  await app.wait(50);
+  expect(app.audio().filter((c) => c.command === "play")).toHaveLength(1); // sound off: no second chime
 });
 
 test("B11 engine card: shows the state, Stop is disabled while stopped, Start never throws into the screen", async () => {

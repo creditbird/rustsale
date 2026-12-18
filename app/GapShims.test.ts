@@ -404,13 +404,16 @@ test("the test notification shows the full text with sound when allowed", async 
   expect(sys.notes.length).toBe(1);
   expect(sys.notes[0].title).toBe("[RSale] Thông báo thử nghiệm");
   expect(sys.notes[0].body.includes("RSale CRM")).toBe(true);
-  expect(sys.notes[0].silent).toBe(false);
+  // sound on: silent system notification + the chime played once by the app (RS #454 T5)
+  expect(sys.notes[0].silent).toBe(true);
+  expect(sys.plays).toBe(1);
 });
 
 test("the test notification is silent without sound and hides the text in privacy mode", async () => {
   const sys = fakeSystem();
   await testNotification({ sound_enabled: false, privacy_mode: true }, sys.deps);
   expect(sys.notes[0].silent).toBe(true);
+  expect(sys.plays).toBe(0);
   expect(sys.notes[0].body).toBe("Bạn có tin nhắn mới (Chế độ riêng tư)");
 });
 

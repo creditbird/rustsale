@@ -22,6 +22,7 @@ import { subscribeCoreEvents } from "./coreEventSource";
 import { applyCurrency } from "./currency";
 import { applyLanguage, t } from "./i18n";
 import { route, type RouteId } from "./nav";
+import { type NotificationSound, type ShownNote, sharedNotificationSound } from "./notificationSound";
 import {
   activeConversationId,
   applyNotifications,
@@ -73,8 +74,10 @@ export interface ShellDesktopDeps {
   };
   notifications: {
     requestPermission(): Promise<string>;
-    show(note: { id: string; title: string; body: string; silent: boolean }): Promise<boolean>;
+    show(note: ShownNote): Promise<boolean>;
   };
+  /** The chime of a notification (RS #454 T5): decides `silent`/`sound` and plays it once. */
+  sound: NotificationSound;
   icon: string;
   settings: {
     tray(): Promise<unknown>;
@@ -112,6 +115,7 @@ export function realShellDeps(): ShellDesktopDeps {
       requestPermission: () => Notifications.requestPermission(),
       show: (note) => Notifications.show(note),
     },
+    sound: sharedNotificationSound(),
     icon: trayIcon as unknown as string,
     settings: {
       tray: () => Settings.tray() as Promise<unknown>,
@@ -257,6 +261,8 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
     if (stopped) return;
     try { applyTray(await deps.settings.tray()); } catch { /* keeps DEFAULT_TRAY */ }
     try { applyNotifications(await deps.settings.notifications()); } catch { /* keeps DEFAULT_NOTIFICATIONS */ }
+    // Decode the chime now (once), so the first message does not wait for it.
+    if (shellNotifications().sound_enabled) void deps.sound.preload();
     if (deps.settings.language) {
       try { applyLanguage(await deps.settings.language()); } catch { /* keeps DEFAULT_LANGUAGE */ }
     }
@@ -358,12 +364,15 @@ export function startShellDesktop(deps: ShellDesktopDeps): () => void {
           lastNotified.set(msg.conversationId, now);
 
           if ((await deps.notifications.requestPermission()) !== "granted") return;
-          await deps.notifications.show({
-            id: `rustsale-conv-${msg.conversationId}`,
-            title: notificationTitle(msg.channel, msg.sender, isGroup, groupName, latestPrefs.privacy_mode),
-            body: notificationBody(msg.text, msg.contentType, latestPrefs.privacy_mode),
-            silent: !latestPrefs.sound_enabled,
-          });
+          await deps.sound.present(
+            (note) => deps.notifications.show(note),
+            {
+              id: `rustsale-conv-${msg.conversationId}`,
+              title: notificationTitle(msg.channel, msg.sender, isGroup, groupName, latestPrefs.privacy_mode),
+              body: notificationBody(msg.text, msg.contentType, latestPrefs.privacy_mode),
+            },
+            latestPrefs.sound_enabled,
+          );
         } catch { /* a refused notification is dropped, never an error dialog */ }
       })();
     }),

@@ -4,7 +4,7 @@
  *
  * Every test here runs with `routeAll = false` through `connectWorker` (`workerWire.ts` -> `convWorker.ts`,
  * `networkWorker.ts`, `quickWorker.ts`, `crmWorker.ts`, `engineBridge.ts`, `mediaBridge.ts`, `mediaSpool.ts`):
- * - Part 1 verifies the 186-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
+ * - Part 1 verifies the 187-key wiring table, zero fallback notes, strict `"no core wired"` rejection on unwired
  *   commands, all `-300..-327` `rustsale-wa-worker` error mappings, and `pickAndStageAttachments` file spooling.
  * - Part 2 mounts `./harness/MolArea5App.tsx` (`<Shell />` on `routeAll = false`) and exercises every UI molecule
  *   (`testID`) across Inbox tabs/channels, multi-channel `ChannelViewFilter`, cursor pagination, `markRead`,
@@ -57,7 +57,7 @@ import { TINY_PNG, TINY_PNG_BYTES, has, setText, RpcThrow, Area5Rig, createArea5
 // PART 1: STRICT `routeAll = false` WIRE CONTRACT & ERROR MAPPING
 // ============================================================================
 
-test("Area 5 wire contract (routeAll = false): wires 186 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
+test("Area 5 wire contract (routeAll = false): wires 187 keys with 0 notes, rejects unwired commands, maps -300..-327, and stages multi-file attachments", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-alice-wire-${Date.now()}`);
   await disconnectWorker({ stop: async () => undefined });
   resetRoute();
@@ -100,7 +100,7 @@ test("Area 5 wire contract (routeAll = false): wires 186 keys with 0 notes, reje
       dataDir: async () => rig.sys.dataDir,
     });
     expect(wired.notes).toEqual([]);
-    expect(wired.keys.length).toBe(186);
+    expect(wired.keys.length).toBe(187);
 
     const area5Keys = [
       ...CONV_ACCOUNT_KEYS,
@@ -1813,8 +1813,14 @@ test("Area 5 · B2b mention state never leaks to another group and members are r
   await app.waitFor("id:composer-mention-501", { timeout: 4000 });
   const readsBeforeSync = reads(801);
   rig.groupMembersByConv[801] = [member(501, "Lê Thành Viên Mới"), member(503, "Lê Mới Vào")];
+  // The mention list is a popover that closes on a press outside: a user dismisses it (Escape) before pressing the sync button.
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:composer-mention-501"), { timeout: 4000 });
   await app.press("id:conv-sync-group-btn");
   await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationNetwork.syncZaloGroupHistory"), { timeout: 4000 });
+  // The list was dismissed: typing the mention again opens it on the members read after the sync.
+  await setText(app, "id:composer", "@L");
+  await setText(app, "id:composer", "@Lê");
   await app.waitFor("id:composer-mention-503", { timeout: 4000 });
   expect(reads(801)).toBeGreaterThan(readsBeforeSync);
 });

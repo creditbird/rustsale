@@ -14,6 +14,12 @@ export interface ImageGalleryModalProps {
   onSaveImage: (item: GalleryImageItem) => Promise<void> | void;
   onOpenImageFile: (item: GalleryImageItem) => Promise<void> | void;
   onEnsureMedia?: (attachmentId: number) => void;
+  /**
+   * RS #454: asks for the <=320px filmstrip thumbnail of an image whose own thumbnail is the original
+   * (`GalleryImageItem.thumbPending`). Only the cells within `GALLERY_THUMB_WINDOW` of the active slide are asked for;
+   * the main slide never uses it (it loads the full image once, #451).
+   */
+  onEnsureThumb?: (attachmentId: number, localPath?: string | null) => void;
 }
 
 export const ZOOM_MIN = 0.5;
@@ -140,8 +146,12 @@ export function computeThumbScrollOffset(
   return Math.round(Math.max(0, Math.min(maxScroll, ideal)));
 }
 
-/** The 48x48 filmstrip source: the small thumbnail when there is one, else the slide's own `src`. */
+/**
+ * The 48x48 filmstrip source: the small thumbnail when there is one, else the slide's own `src`. RS #454: while the
+ * <=320px file of an "original used as thumbnail" image is pending it is `""` (placeholder), never the full image.
+ */
 export function thumbSrcOf(item: GalleryImageItem): string {
+  if (item.thumbPending === true) return "";
   const t = item.thumbnailSrc;
   return typeof t === "string" && t !== "" ? t : item.src;
 }
@@ -413,6 +423,33 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
         requestedAttachments.add(attId);
         props.onEnsureMedia?.(attId);
       }
+    }
+  });
+
+  // RS #454: ask for the small filmstrip file of the cells that are about to mount an `<Image>` (the +-window around the
+  // active slide). `requestedThumbs` makes it one call per image per open dialog; the screen's thumbnail LRU does the rest.
+  const requestedThumbs = new Set<number>();
+  effect(() => {
+    if (!props.open()) {
+      requestedThumbs.clear();
+      return;
+    }
+    const list = props.images();
+    if (list.length === 0) return;
+    const center = Math.max(0, Math.min(list.length - 1, Math.floor(props.activeIndex())));
+    const lo = Math.max(0, center - GALLERY_THUMB_WINDOW);
+    const hi = Math.min(list.length - 1, center + GALLERY_THUMB_WINDOW);
+    for (let i = lo; i <= hi; i += 1) {
+      const it = list[i];
+      if (it === undefined || typeof it.attachmentId !== "number") continue;
+      if (it.thumbPending !== true) {
+        // Resolved (or failed -> old path): forget it, so a later LRU eviction can ask again.
+        requestedThumbs.delete(it.attachmentId);
+        continue;
+      }
+      if (requestedThumbs.has(it.attachmentId)) continue;
+      requestedThumbs.add(it.attachmentId);
+      props.onEnsureThumb?.(it.attachmentId, it.localPath ?? null);
     }
   });
 

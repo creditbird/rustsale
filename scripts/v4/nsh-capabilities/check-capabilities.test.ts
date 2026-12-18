@@ -15,7 +15,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
 
   test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
     const needs = new Set(usages(REAL_APP).map((u) => u.need));
-    for (const need of ["clipboard", "notifications", "application", "fs", "process"]) {
+    for (const need of ["clipboard", "notifications", "audio", "application", "fs", "process"]) {
       expect(needs.has(need)).toBe(true);
     }
   });
@@ -23,7 +23,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
   test("dropping any one grant of the real manifest makes the check fail", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
-    for (const key of ["network", "clipboard", "notifications", "application", "fs", "process"]) {
+    for (const key of ["network", "clipboard", "notifications", "audio", "application", "fs", "process"]) {
       const copy = structuredClone(manifest);
       delete copy.capabilities[key];
       expect(check(copy, used).length).toBeGreaterThan(0);
@@ -69,7 +69,7 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
     expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
   });
 
@@ -151,6 +151,21 @@ describe("a widened grant is refused (#238 N1)", () => {
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
   });
 
+  test("(c3t) RS #454: thumbs is read-only; a write grant on it, a sub folder or a sibling name is a widening", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/thumbs");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/thumbs");
+    const w = real();
+    w.capabilities.fs.write.push("${dataDir}/thumbs");
+    expect(problemsOf(w).some((x) => x.includes("`fs.write` grants ${dataDir}/thumbs"))).toBe(true);
+    const sub = real();
+    sub.capabilities.fs.read.push("${dataDir}/thumbs/x");
+    expect(problemsOf(sub).some((x) => x.includes("`fs.read` grants ${dataDir}/thumbs/x"))).toBe(true);
+    const sibling = real();
+    sibling.capabilities.fs.read.push("${dataDir}/thumbs-2");
+    expect(problemsOf(sibling).some((x) => x.includes("`fs.read` grants ${dataDir}/thumbs-2"))).toBe(true);
+  });
+
   test("(c3a) attachment-spool is read+write, attachments-spool and qr-spool are read-only, all exactly (#184)", () => {
     const ok = real();
     expect(ok.capabilities.fs.write).toContain("${dataDir}/attachment-spool");
@@ -228,6 +243,18 @@ describe("check()", () => {
     expect(check({ capabilities: { clipboard: true, application: true } }, [u("clipboard")]).map((x) => x.rule)).toEqual([
       "grants `application`, which no code uses",
     ]);
+  });
+
+  test("RS #454 T5: `Sound.load` needs `audio`; a manifest without it is refused, and `audio` with no `Sound`/`AudioPlayer` use is reported", () => {
+    expect(check({ capabilities: { notifications: true } }, [u("audio", { file: "n.ts", line: 9 })]).map((x) => x.where)).toContain("n.ts:9");
+    expect(check({ capabilities: { notifications: true, audio: true } }, [u("notifications"), u("audio")])).toEqual([]);
+    expect(check({ capabilities: { notifications: true, audio: true } }, [u("notifications")]).map((x) => x.rule)).toEqual([
+      "grants `audio`, which no code uses",
+    ]);
+  });
+
+  test("RS #454 T5: the real app's `Sound.` call is found as an `audio` use", () => {
+    expect(usages(REAL_APP).some((x) => x.need === "audio" && x.file === "stores/notificationSound.ts")).toBe(true);
   });
 
   test("`network.hosts`, `*` and a rule without https-only are refused", () => {

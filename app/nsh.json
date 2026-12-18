@@ -115,6 +115,7 @@
     "picker": true,
     "clipboard": true,
     "notifications": true,
+    "audio": true,
     "application": true,
     "fs": {
       "read": [
@@ -123,7 +124,8 @@
         "${dataDir}/exports",
         "${dataDir}/import-spool",
         "${dataDir}/open-cache",
-        "${dataDir}/qr-spool"
+        "${dataDir}/qr-spool",
+        "${dataDir}/thumbs"
       ],
       "write": [
         "${dataDir}/attachment-spool",
