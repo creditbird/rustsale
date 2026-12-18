@@ -308,6 +308,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
               profile: [baseUrl],
               group_board: [baseUrl],
               group_poll: [baseUrl],
+              group_cloud_message: [baseUrl],
               catalog: [baseUrl],
               reminder: [baseUrl],
               auto_reply: [baseUrl],
@@ -474,7 +475,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
           const enc = aesCbcEncrypt(SECRET_KEY_RAW, rawJson, "base64");
           return Response.json({ error_code: 0, error_message: "Successful.", data: enc });
         }
-        if (path === "/api/group/history") {
+        if (path === "/api/cm/getrecentv2" || path === "/api/cm/getoldv2") {
           return encodeZaloResp({
             groupMsgs: [
               { msgId: "gh_1", cliMsgId: "gc_1", uidFrom: "uid_m1", content: "Chao ca nhom", ts: "1734220800000" },
@@ -983,7 +984,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
     calls.length = 0;
     const first = await worker.rpc("conversationNetwork.syncZaloGroupHistory", { conversationId: 20, count: 50 });
     expect(first.reply.ok).toBe(2);
-    expect(calls[0].path).toBe("/api/group/history");
+    expect(calls[0].path).toBe("/api/cm/getrecentv2");
 
     const second = await worker.rpc("conversationNetwork.syncZaloGroupHistory", { conversationId: 20, count: 50 });
     expect(second.reply.ok).toBe(0);

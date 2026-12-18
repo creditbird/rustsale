@@ -412,6 +412,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
                 profile: [base],
                 sticker: [base],
                 file: [base],
+                group_cloud_message: [base],
                 reaction: [reactBase],
                 alias: [aliasBase],
               },
@@ -453,12 +454,12 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
             },
           });
         }
-        if (url.pathname === "/api/group/history") {
-          const gid = String(params?.grid ?? "");
+        if (url.pathname === "/api/cm/getrecentv2" || url.pathname === "/api/cm/getoldv2") {
+          const gid = String(params?.groupId ?? params?.grid ?? "");
           if (gid === GROUP_ID_1) {
             return encodeDoubleWrappedZaloResp({
-              more: 0,
-              lastActionId: "600001",
+              hasMore: false,
+              lastMsgId: "600001",
               groupMsgs: [
                 {
                   msgId: "610001",
@@ -483,7 +484,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
               ],
             });
           }
-          return encodeDoubleWrappedZaloResp({ more: 0, lastActionId: "", groupMsgs: [] });
+          return encodeDoubleWrappedZaloResp({ hasMore: false, lastMsgId: "", groupMsgs: [] });
         }
         if (url.pathname === "/api/social/friend/getfriends") {
           return encodeDoubleWrappedZaloResp([
@@ -519,7 +520,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
         () =>
           mainCalls.some((c) => c.path === "/api/group/getlg/v4") &&
           mainCalls.some((c) => c.path === "/api/group/getmg-v2") &&
-          mainCalls.some((c) => c.path === "/api/group/history") &&
+          mainCalls.some((c) => c.path === "/api/cm/getrecentv2") &&
           mainCalls.some((c) => c.path === "/api/social/friend/getfriends"),
         15000,
         "auto-backfill all 4 phases",
@@ -1073,7 +1074,7 @@ describe("RS #426 Track 1 — Real 2-End Binary E2E (Double-Wrapped AES Zalo)", 
               uid: SELF_UID,
               zpw_enk: SECRET_KEY_B64,
               zpw_ws: [`ws://127.0.0.1:${wsServer.port}/ws`],
-              zpw_service_map_v3: { chat: [base], group: [base], friend: [base], profile: [base], reaction: [base], alias: [base] },
+              zpw_service_map_v3: { chat: [base], group: [base], friend: [base], profile: [base], group_cloud_message: [base], reaction: [base], alias: [base] },
             },
           });
           return Response.json({ error_code: 0, data: aesCbcEncrypt(k, inner) });

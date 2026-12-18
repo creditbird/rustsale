@@ -1543,7 +1543,13 @@ End
 _ = Call sqlitx::bind_int64(10, 1, %acc)
 _ = Call 43(10, 2, 1792, %th_len)
 _ = Call 43(10, 3, 2176, %kind_len)
-_ = Call 43(10, 4, 1024, %dname_len)
+# RS #432: a group sender's dName must never become/overwrite the group title (bind empty -> NULLIF(?4,'') = NULL, COALESCE keeps the stored title)
+%ml_tmp = %dname_len
+$m49_tgrp = CmpEq %is_grp 1
+If $m49_tgrp
+  %ml_tmp = 0
+End
+_ = Call 43(10, 4, 1024, %ml_tmp)
 _ = Call 43(10, 5, 1536, %ts_len)
 _ = Call sqlitx::step(10)
 _ = Call sqlitx::finalize(10)
@@ -2874,6 +2880,13 @@ local %last_clen = 14
 local %ci = 15
 local %batch_cnt = 16
 local %exp_len = 17
+local %base_grp = 18
+local %garr = 19
+local %cur_arr = 20
+local %pg = 21
+local %pass = 22
+local %gm_cnt = 23
+local %any_arr = 24
 $z63_op = RegionLoad i64x1 13 0
 $z63_nop = CmpEq $z63_op 0
 If $z63_nop
@@ -2955,65 +2968,101 @@ $z63_im12 = BitOr $z63_im1 $z63_im2
 $z63_imall = BitOr $z63_im12 $z63_im3
 $z63_ism = CmpGt $z63_imall 0
 If $z63_ism
+  %base_grp = %is_grp
   %arr = Call 39($z63_dnd, 16168, 4)
-  $z63_anf = CmpLt %arr 0
-  If $z63_anf
-    %arr = Call 39($z63_dnd, 16172, 9)
-    $z63_ahg = CmpGt %arr -1
-    If $z63_ahg
-      %is_grp = 1
-    End
-  End
-  %stream_id = 0
-  $z63_msg_ig = CmpEq %is_grp 1
-  If $z63_msg_ig
-    %stream_id = 1
-  End
-  %last_clen = 0
+  %garr = Call 39($z63_dnd, 16172, 9)
   %batch_cnt = 0
-  $z63_ah = CmpGt %arr -1
-  If $z63_ah
-    $z63_asz = Call json::node_size(%arr)
-    %batch_cnt = $z63_asz
-    %ai = 0
-    Block
-      Loop
-        $z63_alt = CmpLt %ai $z63_asz
-        $z63_anot = MaskNot $z63_alt
-        BrIf $z63_anot 1
-        $z63_el = Call json::arr_get(%arr, %ai)
-        %cur = Call 49(%acc, $z63_el, %is_grp, %cur)
-        %cp_len = Call 48($z63_el, 18789, 8, 61440)
-        $z63_mcp0 = CmpLt %cp_len 1
-        If $z63_mcp0
-          %cp_len = Call 48($z63_el, 16198, 5, 61440)
+  %gm_cnt = 0
+  %any_arr = 0
+  %last_clen = 0
+  %stream_id = %base_grp
+  %pass = 0
+  Block
+    Loop
+      $z63m_pl = CmpLt %pass 2
+      $z63m_pn = MaskNot $z63m_pl
+      BrIf $z63m_pn 1
+      %cur_arr = -1
+      %pg = 0
+      $z63m_p0 = CmpEq %pass 0
+      If $z63m_p0
+        %cur_arr = %arr
+        %pg = %base_grp
+        $z63m_hg = CmpGt %garr -1
+        If $z63m_hg
+          %pg = 0
         End
-        $z63_mhas = CmpGt %cp_len 0
-        If $z63_mhas
-          $z63_mcap = CmpGt %cp_len 512
-          If $z63_mcap
-            %cp_len = 512
+      End
+      $z63m_p1 = CmpEq %pass 1
+      If $z63m_p1
+        %cur_arr = %garr
+        %pg = 1
+      End
+      $z63m_ah = CmpGt %cur_arr -1
+      If $z63m_ah
+        $z63m_ak = Call json::node_kind(%cur_arr)
+        $z63m_aka = CmpEq $z63m_ak 6
+        If $z63m_aka
+          %any_arr = 1
+          %stream_id = Add %pg 0
+          $z63m_asz = Call json::node_size(%cur_arr)
+          %batch_cnt = Add %batch_cnt $z63m_asz
+          If $z63m_p1
+            %gm_cnt = Add %gm_cnt $z63m_asz
           End
-          _ = Call 67(%acc, %stream_id, 61440, %cp_len)
-          %ci = 0
+          %ai = 0
           Block
             Loop
-              $z63_mlt = CmpLt %ci %cp_len
-              $z63_mnot = MaskNot $z63_mlt
-              BrIf $z63_mnot 1
-              $z63_ms = Add 61440 %ci
-              $z63_mb = RegionLoad u8x1 10 $z63_ms
-              $z63_md = Add 60416 %ci
-              RegionStore u8x1 10 $z63_md $z63_mb
-              %ci = Add %ci 1
+              $z63m_alt = CmpLt %ai $z63m_asz
+              $z63m_anot = MaskNot $z63m_alt
+              BrIf $z63m_anot 1
+              $z63m_el = Call json::arr_get(%cur_arr, %ai)
+              %cur = Call 49(%acc, $z63m_el, %pg, %cur)
+              %cp_len = Call 48($z63m_el, 18789, 8, 61440)
+              $z63m_cp0 = CmpLt %cp_len 1
+              If $z63m_cp0
+                %cp_len = Call 48($z63m_el, 16198, 5, 61440)
+              End
+              $z63m_has = CmpGt %cp_len 0
+              If $z63m_has
+                $z63m_cap = CmpGt %cp_len 512
+                If $z63m_cap
+                  %cp_len = 512
+                End
+                _ = Call 67(%acc, %stream_id, 61440, %cp_len)
+                %ci = 0
+                Block
+                  Loop
+                    $z63m_clt = CmpLt %ci %cp_len
+                    $z63m_cnot = MaskNot $z63m_clt
+                    BrIf $z63m_cnot 1
+                    $z63m_cs = Add 61440 %ci
+                    $z63m_cb = RegionLoad u8x1 10 $z63m_cs
+                    $z63m_cd = Add 60416 %ci
+                    RegionStore u8x1 10 $z63m_cd $z63m_cb
+                    %ci = Add %ci 1
+                    Br 0
+                  End
+                End
+                %last_clen = %cp_len
+              End
+              %ai = Add %ai 1
               Br 0
             End
           End
-          %last_clen = %cp_len
         End
-        %ai = Add %ai 1
-        Br 0
       End
+      %pass = Add %pass 1
+      Br 0
+    End
+  End
+  $z63m_fg1 = CmpGt %gm_cnt 0
+  $z63m_fg2 = CmpEq %base_grp 1
+  $z63m_fg = MaskOr $z63m_fg1 $z63m_fg2
+  If $z63m_fg
+    $z63m_ocm = CmpEq $z63_im3 1
+    If $z63m_ocm
+      %stream_id = 1
     End
   End
   $z63_isoldm = CmpEq $z63_im3 1
@@ -3056,50 +3105,81 @@ End
 $z63_iu = Call 41($z63_tnd, 16425, 4, 0)
 $z63_isu = CmpEq $z63_iu 1
 If $z63_isu
-  %uarr = Call 39($z63_dnd, 16168, 4)
-  $z63_uanf = CmpLt %uarr 0
-  If $z63_uanf
-    %uarr = Call 39($z63_dnd, 16172, 9)
-    $z63_uahg = CmpGt %uarr -1
-    If $z63_uahg
-      %is_grp = 1
-    End
-  End
-  %stream_id = 0
-  $z63_u_ig = CmpEq %is_grp 1
-  If $z63_u_ig
-    %stream_id = 1
-  End
-  $z63_uah = CmpGt %uarr -1
-  If $z63_uah
-    $z63_uasz = Call json::node_size(%uarr)
-    %ui = 0
-    Block
-      Loop
-        $z63_ult = CmpLt %ui $z63_uasz
-        $z63_unot = MaskNot $z63_ult
-        BrIf $z63_unot 1
-        $z63_uel = Call json::arr_get(%uarr, %ui)
-        %cur = Call 50(%acc, $z63_uel, %cur)
-        %cp_len = Call 48($z63_uel, 18789, 8, 61440)
-        $z63_ucp0 = CmpLt %cp_len 1
-        If $z63_ucp0
-          %cp_len = Call 48($z63_uel, 16198, 5, 61440)
+  %base_grp = %is_grp
+  %arr = Call 39($z63_dnd, 16168, 4)
+  %garr = Call 39($z63_dnd, 16172, 9)
+  %batch_cnt = 0
+  %gm_cnt = 0
+  %any_arr = 0
+  %last_clen = 0
+  %stream_id = %base_grp
+  %pass = 0
+  Block
+    Loop
+      $z63u_pl = CmpLt %pass 2
+      $z63u_pn = MaskNot $z63u_pl
+      BrIf $z63u_pn 1
+      %cur_arr = -1
+      %pg = 0
+      $z63u_p0 = CmpEq %pass 0
+      If $z63u_p0
+        %cur_arr = %arr
+        %pg = %base_grp
+        $z63u_hg = CmpGt %garr -1
+        If $z63u_hg
+          %pg = 0
         End
-        $z63_uhas = CmpGt %cp_len 0
-        If $z63_uhas
-          $z63_ucap = CmpGt %cp_len 512
-          If $z63_ucap
-            %cp_len = 512
-          End
-          _ = Call 67(%acc, %stream_id, 61440, %cp_len)
-        End
-        %ui = Add %ui 1
-        Br 0
       End
+      $z63u_p1 = CmpEq %pass 1
+      If $z63u_p1
+        %cur_arr = %garr
+        %pg = 1
+      End
+      $z63u_ah = CmpGt %cur_arr -1
+      If $z63u_ah
+        $z63u_ak = Call json::node_kind(%cur_arr)
+        $z63u_aka = CmpEq $z63u_ak 6
+        If $z63u_aka
+          %any_arr = 1
+          %stream_id = Add %pg 0
+          $z63u_asz = Call json::node_size(%cur_arr)
+          %batch_cnt = Add %batch_cnt $z63u_asz
+          If $z63u_p1
+            %gm_cnt = Add %gm_cnt $z63u_asz
+          End
+          %ai = 0
+          Block
+            Loop
+              $z63u_alt = CmpLt %ai $z63u_asz
+              $z63u_anot = MaskNot $z63u_alt
+              BrIf $z63u_anot 1
+              $z63u_el = Call json::arr_get(%cur_arr, %ai)
+              %cur = Call 50(%acc, $z63u_el, %cur)
+              %cp_len = Call 48($z63u_el, 18789, 8, 61440)
+              $z63u_cp0 = CmpLt %cp_len 1
+              If $z63u_cp0
+                %cp_len = Call 48($z63u_el, 16198, 5, 61440)
+              End
+              $z63u_has = CmpGt %cp_len 0
+              If $z63u_has
+                $z63u_cap = CmpGt %cp_len 512
+                If $z63u_cap
+                  %cp_len = 512
+                End
+                _ = Call 67(%acc, %stream_id, 61440, %cp_len)
+              End
+              %ai = Add %ai 1
+              Br 0
+            End
+          End
+        End
+      End
+      %pass = Add %pass 1
+      Br 0
     End
-  Else
-# _consumed_else
+  End
+  $z63u_noarr = CmpEq %any_arr 0
+  If $z63u_noarr
     %cur = Call 50(%acc, $z63_dnd, %cur)
   End
   $z63_outlen2 = Sub %cur %out_off
@@ -3110,78 +3190,111 @@ $z63_ir2 = Call 41($z63_tnd, 16437, 13, 0)
 $z63_irall = BitOr $z63_ir1 $z63_ir2
 $z63_isr = CmpGt $z63_irall 0
 If $z63_isr
-  %rarr = Call 39($z63_dnd, 16181, 6)
-  $z63_ranf = CmpLt %rarr 0
-  If $z63_ranf
-    %rarr = Call 39($z63_dnd, 16187, 11)
-    $z63_rahg = CmpGt %rarr -1
-    If $z63_rahg
-      %is_grp = 1
-    End
-  End
-  %stream_id = 2
-  $z63_r_ig = CmpEq %is_grp 1
-  If $z63_r_ig
-    %stream_id = 3
-  End
-  %last_clen = 0
+  %base_grp = %is_grp
+  %arr = Call 39($z63_dnd, 16181, 6)
+  %garr = Call 39($z63_dnd, 16187, 11)
   %batch_cnt = 0
-  $z63_rah = CmpGt %rarr -1
-  If $z63_rah
-    $z63_rasz = Call json::node_size(%rarr)
-    %batch_cnt = $z63_rasz
-    %ri = 0
-    Block
-      Loop
-        $z63_rlt = CmpLt %ri $z63_rasz
-        $z63_rnot = MaskNot $z63_rlt
-        BrIf $z63_rnot 1
-        $z63_rel = Call json::arr_get(%rarr, %ri)
-        %cur = Call 51(%acc, $z63_rel, %is_grp, %cur)
-        %cp_len = Call 48($z63_rel, 18789, 8, 61440)
-        $z63_rcp0 = CmpLt %cp_len 1
-        If $z63_rcp0
-          %cp_len = Call 48($z63_rel, 16198, 5, 61440)
+  %gm_cnt = 0
+  %any_arr = 0
+  %last_clen = 0
+  %stream_id = Add %base_grp 2
+  %pass = 0
+  Block
+    Loop
+      $z63r_pl = CmpLt %pass 2
+      $z63r_pn = MaskNot $z63r_pl
+      BrIf $z63r_pn 1
+      %cur_arr = -1
+      %pg = 0
+      $z63r_p0 = CmpEq %pass 0
+      If $z63r_p0
+        %cur_arr = %arr
+        %pg = %base_grp
+        $z63r_hg = CmpGt %garr -1
+        If $z63r_hg
+          %pg = 0
         End
-        $z63_rcp1 = CmpLt %cp_len 1
-        If $z63_rcp1
-          $z63_rrm = Call 39($z63_rel, 16286, 4)
-          $z63_rrmh = CmpGt $z63_rrm -1
-          If $z63_rrmh
-            $z63_rrm0 = Call json::arr_get($z63_rrm, 0)
-            $z63_rrm0h = CmpGt $z63_rrm0 -1
-            If $z63_rrm0h
-              %cp_len = Call 48($z63_rrm0, 16290, 6, 61440)
-            End
+      End
+      $z63r_p1 = CmpEq %pass 1
+      If $z63r_p1
+        %cur_arr = %garr
+        %pg = 1
+      End
+      $z63r_ah = CmpGt %cur_arr -1
+      If $z63r_ah
+        $z63r_ak = Call json::node_kind(%cur_arr)
+        $z63r_aka = CmpEq $z63r_ak 6
+        If $z63r_aka
+          %any_arr = 1
+          %stream_id = Add %pg 2
+          $z63r_asz = Call json::node_size(%cur_arr)
+          %batch_cnt = Add %batch_cnt $z63r_asz
+          If $z63r_p1
+            %gm_cnt = Add %gm_cnt $z63r_asz
           End
-        End
-        $z63_rhas = CmpGt %cp_len 0
-        If $z63_rhas
-          $z63_rcap = CmpGt %cp_len 512
-          If $z63_rcap
-            %cp_len = 512
-          End
-          _ = Call 67(%acc, %stream_id, 61440, %cp_len)
-          %ci = 0
+          %ai = 0
           Block
             Loop
-              $z63_rlt2 = CmpLt %ci %cp_len
-              $z63_rnot2 = MaskNot $z63_rlt2
-              BrIf $z63_rnot2 1
-              $z63_rs = Add 61440 %ci
-              $z63_rb = RegionLoad u8x1 10 $z63_rs
-              $z63_rd = Add 60416 %ci
-              RegionStore u8x1 10 $z63_rd $z63_rb
-              %ci = Add %ci 1
+              $z63r_alt = CmpLt %ai $z63r_asz
+              $z63r_anot = MaskNot $z63r_alt
+              BrIf $z63r_anot 1
+              $z63r_el = Call json::arr_get(%cur_arr, %ai)
+              %cur = Call 51(%acc, $z63r_el, %pg, %cur)
+              %cp_len = Call 48($z63r_el, 18789, 8, 61440)
+              $z63r_cp0 = CmpLt %cp_len 1
+              If $z63r_cp0
+                %cp_len = Call 48($z63r_el, 16198, 5, 61440)
+              End
+              $z63r_cp1 = CmpLt %cp_len 1
+              If $z63r_cp1
+                $z63r_rm = Call 39($z63r_el, 16286, 4)
+                $z63r_rmh = CmpGt $z63r_rm -1
+                If $z63r_rmh
+                  $z63r_rm0 = Call json::arr_get($z63r_rm, 0)
+                  $z63r_rm0h = CmpGt $z63r_rm0 -1
+                  If $z63r_rm0h
+                    %cp_len = Call 48($z63r_rm0, 16290, 6, 61440)
+                  End
+                End
+              End
+              $z63r_has = CmpGt %cp_len 0
+              If $z63r_has
+                $z63r_cap = CmpGt %cp_len 512
+                If $z63r_cap
+                  %cp_len = 512
+                End
+                _ = Call 67(%acc, %stream_id, 61440, %cp_len)
+                %ci = 0
+                Block
+                  Loop
+                    $z63r_clt = CmpLt %ci %cp_len
+                    $z63r_cnot = MaskNot $z63r_clt
+                    BrIf $z63r_cnot 1
+                    $z63r_cs = Add 61440 %ci
+                    $z63r_cb = RegionLoad u8x1 10 $z63r_cs
+                    $z63r_cd = Add 60416 %ci
+                    RegionStore u8x1 10 $z63r_cd $z63r_cb
+                    %ci = Add %ci 1
+                    Br 0
+                  End
+                End
+                %last_clen = %cp_len
+              End
+              %ai = Add %ai 1
               Br 0
             End
           End
-          %last_clen = %cp_len
         End
-        %ri = Add %ri 1
-        Br 0
       End
+      %pass = Add %pass 1
+      Br 0
     End
+  End
+  $z63r_fg1 = CmpGt %gm_cnt 0
+  $z63r_fg2 = CmpEq %base_grp 1
+  $z63r_fg = MaskOr $z63r_fg1 $z63r_fg2
+  If $z63r_fg
+    %stream_id = 3
   End
   $z63_isoldr = CmpEq $z63_ir2 1
   If $z63_isoldr
