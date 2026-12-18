@@ -16,21 +16,28 @@
 #     Returns 0 ok, 1 API/runtime error (via cli_http::emit), 2 usage error (stderr JSON).
 
 cap STDIO
+# RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S8_KEY = 0
+const HTTP_S8_VAL = 64
+const HTTP_S8_ARGB = 4160
+const HTTP_S8_HDR = 20544
+const HTTP_S8_SA = 22592
+const HTTP_S8_URL = 22608
+const HTTP_S8_TOK = 23120
+const HTTP_S8_DDIR = 23632
+const HTTP_S8_TOTAL = 24656
+# RS #449: mirrors the cli_http.s64 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S64_ARGO = 0
+const HTTP_S64_CFG = 136
+const HTTP_S64_TOTAL = 152
 
-import region cli_http.key 0
-import region cli_http.val 1
-import region cli_http.req 2
-import region cli_http.resp 3
-import region cli_http.out 4
-import region cli_http.argb 5
-import region cli_http.argo 6
-import region cli_http.env 7
-import region cli_http.hdr 8
-import region cli_http.sa 9
-import region cli_http.url 10
-import region cli_http.tok 11
-import region cli_http.cfg 12
-import region cli_http.__g 13
+import region cli_http.s8 0
+import region cli_http.req 1
+import region cli_http.resp 2
+import region cli_http.out 3
+import region cli_http.s64 4
+import region cli_http.env 5
+import region cli_http.__g 6
 
 import func cli_http::sub_arg 0
 import func cli_http::flag 1
@@ -73,117 +80,88 @@ const ERR_VAL_LEN = 75
 
 proof 1 rule=loop_bound target=0 lo=0 hi=65536 witness=0
 proof 2 rule=loop_bound target=0 lo=0 hi=512 witness=0
-proof 3 rule=region_decl target=0 lo=0 hi=64 witness=u8:plain
-proof 4 rule=region_decl target=1 lo=0 hi=4096 witness=u8:plain
-proof 5 rule=region_decl target=2 lo=0 hi=65536 witness=u8:plain
-proof 6 rule=region_decl target=3 lo=0 hi=1048576 witness=u8:plain
-proof 7 rule=region_decl target=4 lo=0 hi=65536 witness=u8:plain
-proof 8 rule=region_decl target=5 lo=0 hi=16384 witness=u8:plain
-proof 9 rule=region_decl target=6 lo=0 hi=136 witness=i64:plain
-proof 10 rule=region_decl target=7 lo=0 hi=65536 witness=u8:plain
-proof 11 rule=region_decl target=8 lo=0 hi=2048 witness=u8:plain
-proof 12 rule=region_decl target=9 lo=0 hi=16 witness=u8:plain
-proof 13 rule=region_decl target=10 lo=0 hi=512 witness=u8:plain
-proof 14 rule=region_decl target=11 lo=0 hi=512 witness=u8:plain
-proof 15 rule=region_decl target=12 lo=0 hi=16 witness=i64:plain
-proof 16 rule=region_decl target=13 lo=0 hi=16 witness=i64:plain
+proof 3 rule=region_decl target=0 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof 4 rule=region_decl target=1 lo=0 hi=65536 witness=u8:plain
+proof 5 rule=region_decl target=2 lo=0 hi=1048576 witness=u8:plain
+proof 6 rule=region_decl target=3 lo=0 hi=65536 witness=u8:plain
+proof 7 rule=region_decl target=4 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+proof 8 rule=region_decl target=5 lo=0 hi=65536 witness=u8:plain
+proof 9 rule=region_decl target=6 lo=0 hi=16 witness=i64:plain
 
-proof 17 rule=func_sig target=0 lo=1 hi=i64 witness=i64
-proof 18 rule=func_sig target=1 lo=1 hi=i64 witness=i64
-proof 19 rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
-proof 20 rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
-proof 21 rule=func_sig target=4 lo=1 hi=i64 witness=i64
-proof 22 rule=func_sig target=5 lo=0 hi=0 witness=i64
-proof 23 rule=func_sig target=6 lo=0 hi=0 witness=i64
-proof 24 rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
-proof 25 rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
-proof 26 rule=func_sig target=9 lo=3 hi=i64,i64,i64 witness=i64
-proof 27 rule=func_sig target=10 lo=1 hi=i64 witness=i64
-proof 28 rule=func_sig target=11 lo=3 hi=i64,i64,i64 witness=i64
-proof 29 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
-proof 30 rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
-proof 31 rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
-proof 32 rule=func_sig target=15 lo=3 hi=i64,i64,i64 witness=i64
-proof 33 rule=func_sig target=16 lo=1 hi=i64 witness=i64
-proof 34 rule=func_sig target=17 lo=1 hi=i64 witness=i64
-proof 35 rule=func_sig target=18 lo=1 hi=i64 witness=i64
-proof 36 rule=func_sig target=19 lo=1 hi=i64 witness=i64
-proof 37 rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof 10 rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof 11 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 12 rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
+proof 13 rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
+proof 14 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 15 rule=func_sig target=5 lo=0 hi=0 witness=i64
+proof 16 rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof 17 rule=func_sig target=7 lo=2 hi=i64,i64 witness=i64
+proof 18 rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
+proof 19 rule=func_sig target=9 lo=3 hi=i64,i64,i64 witness=i64
+proof 20 rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof 21 rule=func_sig target=11 lo=3 hi=i64,i64,i64 witness=i64
+proof 22 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof 23 rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
+proof 24 rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof 25 rule=func_sig target=15 lo=3 hi=i64,i64,i64 witness=i64
+proof 26 rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof 27 rule=func_sig target=17 lo=1 hi=i64 witness=i64
+proof 28 rule=func_sig target=18 lo=1 hi=i64 witness=i64
+proof 29 rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof 30 rule=func_sig target=20 lo=0 hi=0 witness=i64
 
 # Imported cli_http region effects (aligned 1:1 with cli_http.rls)
-proof 38 rule=func_region_effect func=0 slot=13 pre=owned post=owned
-proof 39 rule=func_region_effect func=0 slot=5 pre=owned post=owned
-proof 40 rule=func_region_effect func=0 slot=6 pre=owned post=owned
-proof 41 rule=func_region_effect func=0 slot=1 pre=owned post=owned
-proof 42 rule=func_region_effect func=1 slot=13 pre=owned post=owned
-proof 43 rule=func_region_effect func=1 slot=5 pre=owned post=owned
-proof 44 rule=func_region_effect func=1 slot=6 pre=owned post=owned
-proof 45 rule=func_region_effect func=1 slot=0 pre=owned post=owned
-proof 46 rule=func_region_effect func=1 slot=1 pre=owned post=owned
-proof 47 rule=func_region_effect func=2 slot=13 pre=owned post=owned
-proof 48 rule=func_region_effect func=2 slot=5 pre=owned post=owned
-proof 49 rule=func_region_effect func=2 slot=6 pre=owned post=owned
-proof 50 rule=func_region_effect func=2 slot=0 pre=owned post=owned
-proof 51 rule=func_region_effect func=2 slot=1 pre=owned post=owned
-proof 52 rule=func_region_effect func=3 slot=2 pre=owned post=owned
-proof 53 rule=func_region_effect func=3 slot=1 pre=owned post=owned
-proof 54 rule=func_region_effect func=4 slot=13 pre=owned post=owned
-proof 55 rule=func_region_effect func=4 slot=5 pre=owned post=owned
-proof 56 rule=func_region_effect func=4 slot=6 pre=owned post=owned
-proof 57 rule=func_region_effect func=4 slot=12 pre=owned post=owned
-proof 58 rule=func_region_effect func=4 slot=7 pre=owned post=owned
-proof 59 rule=func_region_effect func=4 slot=8 pre=owned post=owned
-proof 60 rule=func_region_effect func=4 slot=0 pre=owned post=owned
-proof 61 rule=func_region_effect func=4 slot=4 pre=owned post=owned
-proof 62 rule=func_region_effect func=4 slot=2 pre=owned post=owned
-proof 63 rule=func_region_effect func=4 slot=3 pre=owned post=owned
-proof 64 rule=func_region_effect func=4 slot=9 pre=owned post=owned
-proof 65 rule=func_region_effect func=4 slot=11 pre=owned post=owned
-proof 66 rule=func_region_effect func=4 slot=10 pre=owned post=owned
-proof 67 rule=func_region_effect func=4 slot=1 pre=owned post=owned
-proof 68 rule=func_region_effect func=5 slot=13 pre=owned post=owned
-proof 69 rule=func_region_effect func=6 slot=13 pre=owned post=owned
-proof 70 rule=func_region_effect func=6 slot=4 pre=owned post=owned
-proof 71 rule=func_region_effect func=6 slot=3 pre=owned post=owned
+proof 31 rule=func_region_effect func=0 slot=6 pre=owned post=owned
+proof 32 rule=func_region_effect func=0 slot=0 pre=owned post=owned
+proof 33 rule=func_region_effect func=0 slot=4 pre=owned post=owned
+proof 34 rule=func_region_effect func=1 slot=6 pre=owned post=owned
+proof 35 rule=func_region_effect func=1 slot=0 pre=owned post=owned
+proof 36 rule=func_region_effect func=1 slot=4 pre=owned post=owned
+proof 37 rule=func_region_effect func=2 slot=6 pre=owned post=owned
+proof 38 rule=func_region_effect func=2 slot=0 pre=owned post=owned
+proof 39 rule=func_region_effect func=2 slot=4 pre=owned post=owned
+proof 40 rule=func_region_effect func=3 slot=1 pre=owned post=owned
+proof 41 rule=func_region_effect func=3 slot=0 pre=owned post=owned
+proof 42 rule=func_region_effect func=4 slot=6 pre=owned post=owned
+proof 43 rule=func_region_effect func=4 slot=0 pre=owned post=owned
+proof 44 rule=func_region_effect func=4 slot=4 pre=owned post=owned
+proof 45 rule=func_region_effect func=4 slot=5 pre=owned post=owned
+proof 46 rule=func_region_effect func=4 slot=3 pre=owned post=owned
+proof 47 rule=func_region_effect func=4 slot=1 pre=owned post=owned
+proof 48 rule=func_region_effect func=4 slot=2 pre=owned post=owned
+proof 49 rule=func_region_effect func=5 slot=6 pre=owned post=owned
+proof 50 rule=func_region_effect func=6 slot=6 pre=owned post=owned
+proof 51 rule=func_region_effect func=6 slot=3 pre=owned post=owned
+proof 52 rule=func_region_effect func=6 slot=2 pre=owned post=owned
 
 # Local function region effects
-proof 72 rule=func_region_effect func=7 slot=2 pre=owned post=owned
-proof 73 rule=func_region_effect func=8 slot=2 pre=owned post=owned
-proof 74 rule=func_region_effect func=9 slot=1 pre=owned post=owned
-proof 75 rule=func_region_effect func=9 slot=2 pre=owned post=owned
-proof 76 rule=func_region_effect func=10 slot=0 pre=owned post=owned
-proof 77 rule=func_region_effect func=11 slot=1 pre=owned post=owned
-proof 78 rule=func_region_effect func=12 slot=1 pre=owned post=owned
-proof 79 rule=func_region_effect func=13 slot=1 pre=owned post=owned
-proof 80 rule=func_region_effect func=14 slot=2 pre=owned post=owned
-proof 81 rule=func_region_effect func=15 slot=1 pre=owned post=owned
-proof 82 rule=func_region_effect func=15 slot=2 pre=owned post=owned
-proof 83 rule=func_region_effect func=16 slot=13 pre=owned post=owned
-proof 84 rule=func_region_effect func=16 slot=5 pre=owned post=owned
-proof 85 rule=func_region_effect func=16 slot=6 pre=owned post=owned
-proof 86 rule=func_region_effect func=16 slot=1 pre=owned post=owned
-proof 87 rule=func_region_effect func=17 slot=13 pre=owned post=owned
-proof 88 rule=func_region_effect func=17 slot=5 pre=owned post=owned
-proof 89 rule=func_region_effect func=17 slot=6 pre=owned post=owned
-proof 90 rule=func_region_effect func=17 slot=0 pre=owned post=owned
-proof 91 rule=func_region_effect func=17 slot=1 pre=owned post=owned
-proof 92 rule=func_region_effect func=17 slot=2 pre=owned post=owned
-proof 93 rule=func_region_effect func=18 slot=4 pre=owned post=owned
-proof 94 rule=func_region_effect func=19 slot=13 pre=owned post=owned
-proof 95 rule=func_region_effect func=19 slot=5 pre=owned post=owned
-proof 96 rule=func_region_effect func=19 slot=6 pre=owned post=owned
-proof 97 rule=func_region_effect func=19 slot=12 pre=owned post=owned
-proof 98 rule=func_region_effect func=19 slot=7 pre=owned post=owned
-proof 99 rule=func_region_effect func=19 slot=8 pre=owned post=owned
-proof 100 rule=func_region_effect func=19 slot=0 pre=owned post=owned
-proof 101 rule=func_region_effect func=19 slot=4 pre=owned post=owned
-proof 102 rule=func_region_effect func=19 slot=2 pre=owned post=owned
-proof 103 rule=func_region_effect func=19 slot=3 pre=owned post=owned
-proof 104 rule=func_region_effect func=19 slot=9 pre=owned post=owned
-proof 105 rule=func_region_effect func=19 slot=11 pre=owned post=owned
-proof 106 rule=func_region_effect func=19 slot=10 pre=owned post=owned
-proof 107 rule=func_region_effect func=19 slot=1 pre=owned post=owned
-proof 108 rule=func_region_effect func=20 slot=none pre=owned post=owned
+proof 53 rule=func_region_effect func=7 slot=1 pre=owned post=owned
+proof 54 rule=func_region_effect func=8 slot=1 pre=owned post=owned
+proof 55 rule=func_region_effect func=9 slot=0 pre=owned post=owned
+proof 56 rule=func_region_effect func=9 slot=1 pre=owned post=owned
+proof 57 rule=func_region_effect func=10 slot=0 pre=owned post=owned
+proof 58 rule=func_region_effect func=11 slot=0 pre=owned post=owned
+proof 59 rule=func_region_effect func=12 slot=0 pre=owned post=owned
+proof 60 rule=func_region_effect func=13 slot=0 pre=owned post=owned
+proof 61 rule=func_region_effect func=14 slot=1 pre=owned post=owned
+proof 62 rule=func_region_effect func=15 slot=0 pre=owned post=owned
+proof 63 rule=func_region_effect func=15 slot=1 pre=owned post=owned
+proof 64 rule=func_region_effect func=16 slot=6 pre=owned post=owned
+proof 65 rule=func_region_effect func=16 slot=0 pre=owned post=owned
+proof 66 rule=func_region_effect func=16 slot=4 pre=owned post=owned
+proof 67 rule=func_region_effect func=17 slot=6 pre=owned post=owned
+proof 68 rule=func_region_effect func=17 slot=0 pre=owned post=owned
+proof 69 rule=func_region_effect func=17 slot=4 pre=owned post=owned
+proof 70 rule=func_region_effect func=17 slot=1 pre=owned post=owned
+proof 71 rule=func_region_effect func=18 slot=3 pre=owned post=owned
+proof 72 rule=func_region_effect func=19 slot=6 pre=owned post=owned
+proof 73 rule=func_region_effect func=19 slot=0 pre=owned post=owned
+proof 74 rule=func_region_effect func=19 slot=4 pre=owned post=owned
+proof 75 rule=func_region_effect func=19 slot=5 pre=owned post=owned
+proof 76 rule=func_region_effect func=19 slot=3 pre=owned post=owned
+proof 77 rule=func_region_effect func=19 slot=1 pre=owned post=owned
+proof 78 rule=func_region_effect func=19 slot=2 pre=owned post=owned
+proof 79 rule=func_region_effect func=20 slot=none pre=owned post=owned
 
 # seg 0: interned string pool (targets, JSON frames, subcmds, ops, flags, keys, usage errors)
 data seg 0 "workerenginedaemon{\"target\":\"\",\"op\":\"\",\"args\":{}}\"query\":{truefalse{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown or missing subcommand\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"missing required flag\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid flag value\"}}\nlistconversations.inboxTopunreaddaemon.inboxUnreadtimelinedaemon.readTimelinereaddaemon.markReadsenddaemon.sendMessagesend-imagedaemon.sendImageleads.pagegetleads.getcreatedaemon.leadUpsertupdatedeleteleadsMore.deletecategories.listleadscategories.leadscategories.createcategories.deleteassigncategories.addLeadsunassigncategories.removeLeadsconversationActions.contactTimelinelinkconversationActions.linkIdentityunlinkconversationActions.unlinkIdentitydeals.listdaemon.dealUpsertupdate-stagedeals.updateStagedeals.deletecampaigns.unifiedCampaignswhatsapp-listcampaigns.whatsappCampaignscampaigns.unifiedCampaignStepsanalyticscampaigns.unifiedCampaignAnalyticsstartcampaigns.startUnifiedCampaignpausecampaigns.pauseUnifiedCampaigncampaigns.deleteUnifiedCampaigntemplates.listtemplates.createTemplatetemplates.updateTemplatetemplates.deleteTemplatequick-listconversationActions.quickTemplatesquick-createconversationActions.createQuickTemplateleadsMore.outreachPagetemplatescampaigns.outreachTemplateszalo-startcampaigns.startZaloOutreachwhatsapp-startcampaigns.startWhatsappCampaignemail-sendcampaigns.sendEmailOutreachjobsgoogleMaps.listJobsjobgoogleMaps.getJobresultsgoogleMaps.resultsPagegoogleMaps.createJobgoogleMaps.pauseJobresumegoogleMaps.resumeJobcancelgoogleMaps.cancelJobgoogleMaps.deleteJobprovincesgoogleMapsMore.presetProvincescountriesgoogleMapsMore.countriesproposalsai.proposalsapproveai.reviewProposalrejecteditai.editProposalevidenceai.leadEvidenceContextdaemon.status--limitlimit--idid--beforebefore--texttext--reply-toreplyTo--channel-account-idchannelAccountId--pathpaths--captioncaption--searchsearch--statusstatus--ownerowner--cursorcursor--namename--phonephone--emailemail--companycompany--addressaddress--valuevalue--currencycurrency--aboutabout--category-idcategory_id--after-idafterIdcategoryId--colorcolor--lead-idleadIdsleadId--identity-ididentityIdlead_id--titletitle--stagestage--notesnotes--offsetoffsetcampaign_id--channelchannelsearch_query--folder-idfolder_id--contentcontent--subjectsubject--shortcutshortcutbodyText--categorycategory--imeiimeis--template-idtemplateId--lead-ids--delayinterMessageDelaySeconds--campaign-id--smtp-idsmtp_idtemplate_idlead_idsjob_id--job-id--modemodekeyword--keyword--locationlocation--headlessheadlessproposal_idAPPROVEDdecisionapproved--reviewerreviewercliREJECTEDrejected--reasonreason"
@@ -210,7 +188,7 @@ $f7_ifb = If i64x1 a=$f7_bad b=0
 $f7_rb = Return i64x1 a=$f7_neg4 b=0
 $f7_eb = End i64x1 a=0 b=0
 $f7_u8 = Cast u8x1 a=$f7_b b=0
-$f7_st = RegionStore u8x1 a=2 b=$f7_pos c=$f7_u8
+$f7_st = RegionStore u8x1 a=1 b=$f7_pos c=$f7_u8
 $f7_end = End i64x1 a=$f7_n b=1
 
 # ---------------------------------------------------------------------------
@@ -241,7 +219,7 @@ $f8_ex = BrIf i64x1 a=$f8_dn b=1
 $f8_si_idx = Add i64x1 a=$f8_off b=$f8_i
 $f8_di_idx = Add i64x1 a=$f8_pos b=$f8_i
 $f8_byte = ConstDataLoad u8x1 a=0 b=$f8_si_idx
-$f8_st = RegionStore u8x1 a=2 b=$f8_di_idx c=$f8_byte
+$f8_st = RegionStore u8x1 a=1 b=$f8_di_idx c=$f8_byte
 $f8_i2 = Add i64x1 a=$f8_i b=$f8_one
 $f8_si2 = LocalSet i64x1 a=3 b=$f8_i2
 $f8_br = Br i64x1 a=0 b=0
@@ -276,8 +254,9 @@ $f9_dn = MaskNot maskx1 a=$f9_lt b=0
 $f9_ex = BrIf i64x1 a=$f9_dn b=1
 $f9_si_idx = Add i64x1 a=$f9_off b=$f9_i
 $f9_di_idx = Add i64x1 a=$f9_pos b=$f9_i
-$f9_byte = RegionLoad u8x1 a=1 b=$f9_si_idx
-$f9_st = RegionStore u8x1 a=2 b=$f9_di_idx c=$f9_byte
+$m1 = Add $f9_si_idx HTTP_S8_VAL
+$f9_byte = RegionLoad u8x1 a=0 b=$m1
+$f9_st = RegionStore u8x1 a=1 b=$f9_di_idx c=$f9_byte
 $f9_i2 = Add i64x1 a=$f9_i b=$f9_one
 $f9_si2 = LocalSet i64x1 a=3 b=$f9_i2
 $f9_br = Br i64x1 a=0 b=0
@@ -336,7 +315,8 @@ $f11_lt = CmpLt maskx1 a=$f11_i b=$f11_vl
 $f11_dn = MaskNot maskx1 a=$f11_lt b=0
 $f11_ex = BrIf i64x1 a=$f11_dn b=1
 $f11_sidx = Add i64x1 a=$f11_so b=$f11_i
-$f11_vb = RegionLoad u8x1 a=1 b=$f11_i
+$m2 = Add $f11_i HTTP_S8_VAL
+$f11_vb = RegionLoad u8x1 a=0 b=$m2
 $f11_sb = ConstDataLoad u8x1 a=0 b=$f11_sidx
 $f11_beq = CmpEq maskx1 a=$f11_vb b=$f11_sb
 $f11_bne = MaskNot maskx1 a=$f11_beq b=0
@@ -367,7 +347,8 @@ $f12_ifle = If i64x1 a=$f12_le b=0
 $f12_r0 = Return i64x1 a=$f12_z b=0
 $f12_ele = End i64x1 a=0 b=0
 $f12_si = LocalSet i64x1 a=2 b=$f12_z
-$f12_b0u = RegionLoad u8x1 a=1 b=$f12_off
+$m3 = Add $f12_off HTTP_S8_VAL
+$f12_b0u = RegionLoad u8x1 a=0 b=$m3
 $f12_b0 = Cast i64x1 a=$f12_b0u b=0
 $f12_neg = CmpEq maskx1 a=$f12_b0 b=$f12_c45
 $f12_ifn = If i64x1 a=$f12_neg b=0
@@ -382,7 +363,8 @@ $f12_rem = Sub i64x1 a=$f12_len b=$f12_st
 $f12_gt1 = CmpGt maskx1 a=$f12_rem b=$f12_one
 $f12_ifgt = If i64x1 a=$f12_gt1 b=0
 $f12_fidx = Add i64x1 a=$f12_off b=$f12_st
-$f12_fbu = RegionLoad u8x1 a=1 b=$f12_fidx
+$m4 = Add $f12_fidx HTTP_S8_VAL
+$f12_fbu = RegionLoad u8x1 a=0 b=$m4
 $f12_fb = Cast i64x1 a=$f12_fbu b=0
 $f12_lz = CmpEq maskx1 a=$f12_fb b=$f12_c48
 $f12_iflz = If i64x1 a=$f12_lz b=0
@@ -396,7 +378,8 @@ $f12_lt = CmpLt maskx1 a=$f12_i b=$f12_len
 $f12_dn = MaskNot maskx1 a=$f12_lt b=0
 $f12_ex = BrIf i64x1 a=$f12_dn b=1
 $f12_idx = Add i64x1 a=$f12_off b=$f12_i
-$f12_bu = RegionLoad u8x1 a=1 b=$f12_idx
+$m5 = Add $f12_idx HTTP_S8_VAL
+$f12_bu = RegionLoad u8x1 a=0 b=$m5
 $f12_b = Cast i64x1 a=$f12_bu b=0
 $f12_blt = CmpLt maskx1 a=$f12_b b=$f12_c48
 $f12_bgt = CmpGt maskx1 a=$f12_b b=$f12_c57
@@ -429,7 +412,8 @@ $f13_ifle = If i64x1 a=$f13_le b=0
 $f13_r0 = Return i64x1 a=$f13_z b=0
 $f13_ele = End i64x1 a=0 b=0
 $f13_si = LocalSet i64x1 a=2 b=$f13_z
-$f13_b0u = RegionLoad u8x1 a=1 b=$f13_off
+$m6 = Add $f13_off HTTP_S8_VAL
+$f13_b0u = RegionLoad u8x1 a=0 b=$m6
 $f13_b0 = Cast i64x1 a=$f13_b0u b=0
 $f13_neg = CmpEq maskx1 a=$f13_b0 b=$f13_c45
 $f13_ifn = If i64x1 a=$f13_neg b=0
@@ -442,7 +426,8 @@ $f13_ifae = If i64x1 a=$f13_nae b=0
 $f13_rae = Return i64x1 a=$f13_z b=0
 $f13_eae = End i64x1 a=0 b=0
 $f13_fidx = Add i64x1 a=$f13_off b=$f13_st
-$f13_fbu = RegionLoad u8x1 a=1 b=$f13_fidx
+$m7 = Add $f13_fidx HTTP_S8_VAL
+$f13_fbu = RegionLoad u8x1 a=0 b=$m7
 $f13_fb = Cast i64x1 a=$f13_fbu b=0
 $f13_flt = CmpLt maskx1 a=$f13_fb b=$f13_c48
 $f13_fgt = CmpGt maskx1 a=$f13_fb b=$f13_c57
@@ -457,7 +442,8 @@ $f13_ifz0 = If i64x1 a=$f13_z0 b=0
 $f13_more = CmpLt maskx1 a=$f13_sn b=$f13_len
 $f13_ifm = If i64x1 a=$f13_more b=0
 $f13_nidx = Add i64x1 a=$f13_off b=$f13_sn
-$f13_nbu = RegionLoad u8x1 a=1 b=$f13_nidx
+$m8 = Add $f13_nidx HTTP_S8_VAL
+$f13_nbu = RegionLoad u8x1 a=0 b=$m8
 $f13_nb = Cast i64x1 a=$f13_nbu b=0
 $f13_dot = CmpEq maskx1 a=$f13_nb b=$f13_c46
 $f13_ndot = MaskNot maskx1 a=$f13_dot b=0
@@ -475,7 +461,8 @@ $f13_lt = CmpLt maskx1 a=$f13_i b=$f13_len
 $f13_dn = MaskNot maskx1 a=$f13_lt b=0
 $f13_ex = BrIf i64x1 a=$f13_dn b=1
 $f13_idx = Add i64x1 a=$f13_off b=$f13_i
-$f13_bu = RegionLoad u8x1 a=1 b=$f13_idx
+$m9 = Add $f13_idx HTTP_S8_VAL
+$f13_bu = RegionLoad u8x1 a=0 b=$m9
 $f13_b = Cast i64x1 a=$f13_bu b=0
 $f13_id = CmpEq maskx1 a=$f13_b b=$f13_c46
 $f13_ifd = If i64x1 a=$f13_id b=0
@@ -576,7 +563,8 @@ $f15_ssep0 = LocalSet i64x1 a=7 b=$f15_z
 $f15_ifae = If i64x1 a=$f15_ae b=0
 $f15_ssep1 = LocalSet i64x1 a=7 b=$f15_one
 $f15_elae = Else i64x1 a=0 b=0
-$f15_bu = RegionLoad u8x1 a=1 b=$f15_i
+$m10 = Add $f15_i HTTP_S8_VAL
+$f15_bu = RegionLoad u8x1 a=0 b=$m10
 $f15_b = Cast i64x1 a=$f15_bu b=0
 $f15_isc = CmpEq maskx1 a=$f15_b b=$f15_c44
 $f15_ifc = If i64x1 a=$f15_isc b=0
@@ -1291,13 +1279,13 @@ $f18_dn = MaskNot maskx1 a=$f18_lt b=0
 $f18_ex = BrIf i64x1 a=$f18_dn b=1
 $f18_idx = Add i64x1 a=$f18_off b=$f18_i
 $f18_b = ConstDataLoad u8x1 a=0 b=$f18_idx
-$f18_st = RegionStore u8x1 a=4 b=$f18_i c=$f18_b
+$f18_st = RegionStore u8x1 a=3 b=$f18_i c=$f18_b
 $f18_i2 = Add i64x1 a=$f18_i b=$f18_one
 $f18_si2 = LocalSet i64x1 a=3 b=$f18_i2
 $f18_br = Br i64x1 a=0 b=0
 $f18_elp = End i64x1 a=0 b=0
 $f18_eblk = End i64x1 a=0 b=0
-$f18_w = SysWrite i64x1 a=$f18_two b=4 c=$f18_z d=$f18_len
+$f18_w = SysWrite i64x1 a=$f18_two b=3 c=$f18_z d=$f18_len
 $f18_end = End i64x1 a=$f18_two b=1
 
 # ---------------------------------------------------------------------------

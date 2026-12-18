@@ -1,33 +1,37 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 cap 0x118
+# RS #449: region sha256_hex.s8 is one u8 region holding 2 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const SHA_S8_HEX = 0
+const SHA_S8_DIG = 256
+const SHA_S8_TOTAL = 288
+# RS #449: region sha256_hex.s64 is one i64 region holding 2 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const SHA_S64_W = 0
+const SHA_S64_HH = 64
+const SHA_S64_TOTAL = 72
 export region sha256_hex.msg 0
-export region sha256_hex.hex 1
-export region sha256_hex.dig 2
-export region sha256_hex.w 3
-export region sha256_hex.hh 4
+export region sha256_hex.s8 1
+export region sha256_hex.s64 2
 export func sha256_hex::init 3
 export func sha256_hex::sha256 4
 export func sha256_hex::hex_msg 5
 export func sha256_hex::urandom32 6
 proof 1 rule=region_decl target=0 lo=0 hi=65536 witness=u8:plain
-proof 2 rule=region_decl target=1 lo=0 hi=256 witness=u8:plain
-proof 3 rule=region_decl target=2 lo=0 hi=32 witness=u8:plain
-proof 4 rule=region_decl target=3 lo=0 hi=64 witness=i64:plain
-proof 5 rule=region_decl target=4 lo=0 hi=8 witness=i64:plain
-proof 6 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
-proof 7 rule=func_sig target=1 lo=1 hi=i64 witness=i64
-proof 8 rule=func_sig target=2 lo=1 hi=i64 witness=i64
-proof 9 rule=func_sig target=3 lo=0 hi=0 witness=i64
-proof 10 rule=func_sig target=4 lo=1 hi=i64 witness=i64
-proof 11 rule=func_sig target=5 lo=1 hi=i64 witness=i64
-proof 12 rule=func_sig target=6 lo=0 hi=0 witness=i64
-proof 13 rule=func_sig target=7 lo=1 hi=i64 witness=i64
-proof 14 rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof 2 rule=region_decl target=1 lo=0 hi=SHA_S8_TOTAL witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=SHA_S64_TOTAL witness=i64:plain
+proof 4 rule=func_sig target=0 lo=2 hi=i64,i64 witness=i64
+proof 5 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 6 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 7 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 8 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 9 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 10 rule=func_sig target=6 lo=0 hi=0 witness=i64
+proof 11 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 12 rule=func_sig target=8 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=none pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
-func_region_effect func=2 slots=4,0,3 pre=owned post=owned
-func_region_effect func=3 slots=2,1,4,0,3 pre=owned post=owned
-func_region_effect func=4 slots=2,1,4,0,3 pre=owned post=owned
+func_region_effect func=2 slots=2,0 pre=owned post=owned
+func_region_effect func=3 slots=1,2,0 pre=owned post=owned
+func_region_effect func=4 slots=1,2,0 pre=owned post=owned
 func_region_effect func=5 slots=1,0 pre=owned post=owned
 func_region_effect func=6 slot=0 pre=owned post=owned
 func_region_effect func=7 slot=0 pre=owned post=owned
@@ -104,7 +108,7 @@ $19 = Add %2 3
 $20 = RegionLoad u8x1 0 $19
 $21 = Cast $20
 $22 = BitOr $18 $21
-RegionStore 3 $5 $22
+RegionStore 2 $5 $22
 %1 = Add %1 1
 Br 0
 End
@@ -115,9 +119,9 @@ $23 = CmpLt %1 64
 $24 = MaskNot $23
 BrIf $24 1
 $25 = Sub %1 15
-%3 = RegionLoad 3 $25
+%3 = RegionLoad 2 $25
 $26 = Sub %1 2
-%4 = RegionLoad 3 $26
+%4 = RegionLoad 2 $26
 $27 = Call 0(%3, 7)
 $28 = Call 0(%3, 18)
 $29 = BitXor $27 $28
@@ -130,26 +134,33 @@ $34 = ShrU %4 10
 %6 = BitXor $33 $34
 $35 = LocalGet 1
 $36 = Sub %1 16
-$37 = RegionLoad 3 $36
+$37 = RegionLoad 2 $36
 $38 = Add $37 %5
 $39 = Sub %1 7
-$40 = RegionLoad 3 $39
+$40 = RegionLoad 2 $39
 $41 = Add $38 $40
 $42 = Add $41 %6
 $43 = BitAnd $42 4294967295
-RegionStore 3 $35 $43
+RegionStore 2 $35 $43
 %1 = Add %1 1
 Br 0
 End
 End
-%3 = RegionLoad 4 0
-%4 = RegionLoad 4 1
-%7 = RegionLoad 4 2
-%8 = RegionLoad 4 3
-%9 = RegionLoad 4 4
-%10 = RegionLoad 4 5
-%11 = RegionLoad 4 6
-%12 = RegionLoad 4 7
+%3 = RegionLoad 2 SHA_S64_HH
+$m1 = Add SHA_S64_HH 1
+%4 = RegionLoad 2 $m1
+$m2 = Add SHA_S64_HH 2
+%7 = RegionLoad 2 $m2
+$m3 = Add SHA_S64_HH 3
+%8 = RegionLoad 2 $m3
+$m4 = Add SHA_S64_HH 4
+%9 = RegionLoad 2 $m4
+$m5 = Add SHA_S64_HH 5
+%10 = RegionLoad 2 $m5
+$m6 = Add SHA_S64_HH 6
+%11 = RegionLoad 2 $m6
+$m7 = Add SHA_S64_HH 7
+%12 = RegionLoad 2 $m7
 %1 = 0
 Block
 Loop
@@ -189,7 +200,7 @@ $72 = BitAnd $71 %11
 $73 = Add %12 %14
 $74 = Add $73 %15
 $75 = Add $74 %13
-$76 = RegionLoad 3 %1
+$76 = RegionLoad 2 %1
 $77 = Add $75 $76
 %16 = BitAnd $77 4294967295
 $78 = Call 0(%3, 2)
@@ -219,58 +230,69 @@ Br 0
 End
 End
 $89 = ConstI64 0
-$90 = RegionLoad 4 0
+$90 = RegionLoad 2 SHA_S64_HH
 $91 = Add $90 %3
 $92 = BitAnd $91 4294967295
-RegionStore 4 $89 $92
+$m8 = Add $89 SHA_S64_HH
+RegionStore 2 $m8 $92
 $93 = ConstI64 1
-$94 = RegionLoad 4 1
+$m9 = Add SHA_S64_HH 1
+$94 = RegionLoad 2 $m9
 $95 = Add $94 %4
 $96 = BitAnd $95 4294967295
-RegionStore 4 $93 $96
+$m10 = Add $93 SHA_S64_HH
+RegionStore 2 $m10 $96
 $97 = ConstI64 2
-$98 = RegionLoad 4 2
+$m11 = Add SHA_S64_HH 2
+$98 = RegionLoad 2 $m11
 $99 = Add $98 %7
 $100 = BitAnd $99 4294967295
-RegionStore 4 $97 $100
+$m12 = Add $97 SHA_S64_HH
+RegionStore 2 $m12 $100
 $101 = ConstI64 3
-$102 = RegionLoad 4 3
+$m13 = Add SHA_S64_HH 3
+$102 = RegionLoad 2 $m13
 $103 = Add $102 %8
 $104 = BitAnd $103 4294967295
-RegionStore 4 $101 $104
+$m14 = Add $101 SHA_S64_HH
+RegionStore 2 $m14 $104
 $105 = ConstI64 4
-$106 = RegionLoad 4 4
+$m15 = Add SHA_S64_HH 4
+$106 = RegionLoad 2 $m15
 $107 = Add $106 %9
 $108 = BitAnd $107 4294967295
-RegionStore 4 $105 $108
+$m16 = Add $105 SHA_S64_HH
+RegionStore 2 $m16 $108
 $109 = ConstI64 5
-$110 = RegionLoad 4 5
+$m17 = Add SHA_S64_HH 5
+$110 = RegionLoad 2 $m17
 $111 = Add $110 %10
 $112 = BitAnd $111 4294967295
-RegionStore 4 $109 $112
+$m18 = Add $109 SHA_S64_HH
+RegionStore 2 $m18 $112
 $113 = ConstI64 6
-$114 = RegionLoad 4 6
+$m19 = Add SHA_S64_HH 6
+$114 = RegionLoad 2 $m19
 $115 = Add $114 %11
 $116 = BitAnd $115 4294967295
-RegionStore 4 $113 $116
+$m20 = Add $113 SHA_S64_HH
+RegionStore 2 $m20 $116
 $117 = ConstI64 7
-$118 = RegionLoad 4 7
+$m21 = Add SHA_S64_HH 7
+$118 = RegionLoad 2 $m21
 $119 = Add $118 %12
 $120 = BitAnd $119 4294967295
-RegionStore 4 $117 $120
+$m22 = Add $117 SHA_S64_HH
+RegionStore 2 $m22 $120
 Return 0
 End 0
 # init
 Func 3
 RegionNew u8x1 0 65536
 ConstI64 0
-RegionNew u8x1 1 256
+RegionNew u8x1 1 SHA_S8_TOTAL
 ConstI64 0
-RegionNew u8x1 2 32
-ConstI64 0
-RegionNew 3 64
-ConstI64 0
-RegionNew 4 8
+RegionNew 2 SHA_S64_TOTAL
 ConstI64 0
 Return 0
 End 0
@@ -311,7 +333,8 @@ $21 = Add $20 3
 $22 = ConstDataLoad u8x1 1 $21
 $23 = Cast $22
 $24 = BitOr $19 $23
-RegionStore 4 $3 $24
+$m23 = Add $3 SHA_S64_HH
+RegionStore 2 $m23 $24
 %1 = Add %1 1
 Br 0
 End
@@ -372,29 +395,34 @@ Loop
 $45 = CmpLt %1 8
 $46 = MaskNot $45
 BrIf $46 1
-%5 = RegionLoad 4 %1
+$m24 = Add %1 SHA_S64_HH
+%5 = RegionLoad 2 $m24
 $47 = Mul %1 4
 $48 = ShrU %5 24
 $49 = BitAnd $48 255
 $50 = Cast u8x1 $49
-RegionStore u8x1 2 $47 $50
+$m25 = Add $47 SHA_S8_DIG
+RegionStore u8x1 1 $m25 $50
 $51 = Mul %1 4
 $52 = Add $51 1
 $53 = ShrU %5 16
 $54 = BitAnd $53 255
 $55 = Cast u8x1 $54
-RegionStore u8x1 2 $52 $55
+$m26 = Add $52 SHA_S8_DIG
+RegionStore u8x1 1 $m26 $55
 $56 = Mul %1 4
 $57 = Add $56 2
 $58 = ShrU %5 8
 $59 = BitAnd $58 255
 $60 = Cast u8x1 $59
-RegionStore u8x1 2 $57 $60
+$m27 = Add $57 SHA_S8_DIG
+RegionStore u8x1 1 $m27 $60
 $61 = Mul %1 4
 $62 = Add $61 3
 $63 = BitAnd %5 255
 $64 = Cast u8x1 $63
-RegionStore u8x1 2 $62 $64
+$m28 = Add $62 SHA_S8_DIG
+RegionStore u8x1 1 $m28 $64
 %1 = Add %1 1
 Br 0
 End
@@ -405,7 +433,8 @@ Loop
 $65 = CmpLt %1 32
 $66 = MaskNot $65
 BrIf $66 1
-$67 = RegionLoad u8x1 2 %1
+$m29 = Add %1 SHA_S8_DIG
+$67 = RegionLoad u8x1 1 $m29
 %6 = Cast $67
 $68 = Mul %1 2
 $69 = ShrU %6 4

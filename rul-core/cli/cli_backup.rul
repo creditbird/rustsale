@@ -10,6 +10,20 @@
 #   imports sqlitx.{handles,sql,buf,null}, bk.{io,buf,out,state}, cli_http.{key,val,argb,argo,__g}).
 
 cap DIVERGE
+# RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S8_KEY = 0
+const HTTP_S8_VAL = 64
+const HTTP_S8_ARGB = 4160
+const HTTP_S8_HDR = 20544
+const HTTP_S8_SA = 22592
+const HTTP_S8_URL = 22608
+const HTTP_S8_TOK = 23120
+const HTTP_S8_DDIR = 23632
+const HTTP_S8_TOTAL = 24656
+# RS #449: mirrors the cli_http.s64 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S64_ARGO = 0
+const HTTP_S64_CFG = 136
+const HTTP_S64_TOTAL = 152
 default fg=1 pol=simd
 
 const IO_IN = 0
@@ -33,11 +47,9 @@ import region bk.io 4
 import region bk.buf 5
 import region bk.out 6
 import region bk.state 7
-import region cli_http.key 8
-import region cli_http.val 9
-import region cli_http.argb 10
-import region cli_http.argo 11
-import region cli_http.__g 12
+import region cli_http.s8 8
+import region cli_http.s64 9
+import region cli_http.__g 10
 
 import func sqlitx::init 0
 import func bk::init 1
@@ -68,11 +80,9 @@ proof auto rule=region_decl target=4 lo=0 hi=BK_IO_MAX witness=u8:plain
 proof auto rule=region_decl target=5 lo=0 hi=BK_BUF_MAX witness=u8:plain
 proof auto rule=region_decl target=6 lo=0 hi=BK_OUT_MAX witness=u8:plain
 proof auto rule=region_decl target=7 lo=0 hi=BK_ST_MAX witness=i64:plain
-proof auto rule=region_decl target=8 lo=0 hi=64 witness=u8:plain
-proof auto rule=region_decl target=9 lo=0 hi=4096 witness=u8:plain
-proof auto rule=region_decl target=10 lo=0 hi=16384 witness=u8:plain
-proof auto rule=region_decl target=11 lo=0 hi=136 witness=i64:plain
-proof auto rule=region_decl target=12 lo=0 hi=16 witness=i64:plain
+proof auto rule=region_decl target=8 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof auto rule=region_decl target=9 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+proof auto rule=region_decl target=10 lo=0 hi=16 witness=i64:plain
 
 proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=1 lo=0 hi=0 witness=i64
@@ -91,22 +101,22 @@ proof auto rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
 
-func_region_effect func=0 slots=0,1,2,3 pre=owned post=owned
-func_region_effect func=1 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=2 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=3 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=4 slots=7 pre=owned post=owned
-func_region_effect func=5 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=6 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=7 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
-func_region_effect func=8 slots=8,9,10,11,12 pre=owned post=owned
-func_region_effect func=9 slots=8,9,10,11,12 pre=owned post=owned
-func_region_effect func=10 slots=8 pre=owned post=owned
-func_region_effect func=11 slots=4,9 pre=owned post=owned
-func_region_effect func=12 slots=8,9,10,11,12 pre=owned post=owned
-func_region_effect func=13 slots=8,9,10,11,12 pre=owned post=owned
-func_region_effect func=14 slots=4,8,9,10,11,12 pre=owned post=owned
-func_region_effect func=15 slots=0,1,2,3,4,5,6,7,8,9,10,11,12 pre=owned post=owned
+func_region_effect func=0 slots=0..=3 pre=owned post=owned
+func_region_effect func=1 slots=0..=7 pre=owned post=owned
+func_region_effect func=2 slots=0..=7 pre=owned post=owned
+func_region_effect func=3 slots=0..=7 pre=owned post=owned
+func_region_effect func=4 slot=7 pre=owned post=owned
+func_region_effect func=5 slots=0..=7 pre=owned post=owned
+func_region_effect func=6 slots=0..=7 pre=owned post=owned
+func_region_effect func=7 slots=0..=7 pre=owned post=owned
+func_region_effect func=8 slots=8..=10 pre=owned post=owned
+func_region_effect func=9 slots=8..=10 pre=owned post=owned
+func_region_effect func=10 slot=8 pre=owned post=owned
+func_region_effect func=11 slots=4,8 pre=owned post=owned
+func_region_effect func=12 slots=8..=10 pre=owned post=owned
+func_region_effect func=13 slots=8..=10 pre=owned post=owned
+func_region_effect func=14 slots=4,8..=10 pre=owned post=owned
+func_region_effect func=15 slots=0..=10 pre=owned post=owned
 
 # func 10: put_key
 $fn_10 = Func 10
@@ -146,7 +156,8 @@ Loop proof=0
   $f11_t2 = MaskNot $f11_t1
   BrIf $f11_t2 1
   $f11_t3 = Add %dst %i
-  $f11_t4 = RegionLoad u8x1 9 %i
+  $m1 = Add %i HTTP_S8_VAL
+  $f11_t4 = RegionLoad u8x1 8 $m1
   $f11_t5 = Cast i64x1 $f11_t4
   $f11_t6 = Cast u8x1 $f11_t5
   _ = RegionStore u8x1 4 $f11_t3 $f11_t6

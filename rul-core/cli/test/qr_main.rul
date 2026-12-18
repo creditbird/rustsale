@@ -1,44 +1,42 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 cap 0x108
+# RS #449: mirrors the qr_ascii.s8 layout owned by rul-core/cli/qr_ascii.rul (offsets must stay identical)
+const QR_S8_IN = 0
+const QR_S8_OUT = 512
+const QR_S8_MAT = 8704
+const QR_S8_FNM = 11953
+const QR_S8_DAT = 15202
+const QR_S8_CW = 15502
+const QR_S8_ECB = 15902
+const QR_S8_TOTAL = 16062
+# RS #449: mirrors the qr_ascii.s64 layout owned by rul-core/cli/qr_ascii.rul (offsets must stay identical)
+const QR_S64_GEN = 0
+const QR_S64_GEXP = 32
+const QR_S64_GLOG = 544
+const QR_S64_TOTAL = 800
 import func qr_ascii::__ginit 0
 import func qr_ascii::init 1
 import func qr_ascii::size 2
 import func qr_ascii::encode 3
 import func qr_ascii::render 4
 import region qr_ascii.__g 0
-import region qr_ascii.cw 1
-import region qr_ascii.dat 2
-import region qr_ascii.ecb 3
-import region qr_ascii.fnm 4
-import region qr_ascii.gen 5
-import region qr_ascii.gexp 6
-import region qr_ascii.glog 7
-import region qr_ascii.in 8
-import region qr_ascii.mat 9
-import region qr_ascii.out 10
+import region qr_ascii.s8 1
+import region qr_ascii.s64 2
 proof 1 rule=region_decl target=0 lo=0 hi=16 witness=i64:plain
-proof 2 rule=region_decl target=1 lo=0 hi=400 witness=u8:plain
-proof 3 rule=region_decl target=2 lo=0 hi=300 witness=u8:plain
-proof 4 rule=region_decl target=3 lo=0 hi=160 witness=u8:plain
-proof 5 rule=region_decl target=4 lo=0 hi=3249 witness=u8:plain
-proof 6 rule=region_decl target=5 lo=0 hi=32 witness=i64:plain
-proof 7 rule=region_decl target=6 lo=0 hi=512 witness=i64:plain
-proof 8 rule=region_decl target=7 lo=0 hi=256 witness=i64:plain
-proof 9 rule=region_decl target=8 lo=0 hi=512 witness=u8:plain
-proof 10 rule=region_decl target=9 lo=0 hi=3249 witness=u8:plain
-proof 11 rule=region_decl target=10 lo=0 hi=8192 witness=u8:plain
-proof 12 rule=func_sig target=0 lo=0 hi=0 witness=i64
-proof 13 rule=func_sig target=1 lo=0 hi=0 witness=i64
-proof 14 rule=func_sig target=2 lo=0 hi=0 witness=i64
-proof 15 rule=func_sig target=3 lo=1 hi=i64 witness=i64
-proof 16 rule=func_sig target=4 lo=0 hi=0 witness=i64
-proof 17 rule=func_sig target=5 lo=0 hi=0 witness=i64
+proof 2 rule=region_decl target=1 lo=0 hi=QR_S8_TOTAL witness=u8:plain
+proof 3 rule=region_decl target=2 lo=0 hi=QR_S64_TOTAL witness=i64:plain
+proof 4 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 5 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 6 rule=func_sig target=2 lo=0 hi=0 witness=i64
+proof 7 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 8 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 9 rule=func_sig target=5 lo=0 hi=0 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
-func_region_effect func=1 slots=1..=10 pre=owned post=owned
+func_region_effect func=1 slots=1,2 pre=owned post=owned
 func_region_effect func=2 slot=0 pre=owned post=owned
-func_region_effect func=3 slots=0..=9 pre=owned post=owned
-func_region_effect func=4 slots=0,9,10 pre=owned post=owned
-func_region_effect func=5 slots=0..=10 pre=owned post=owned
+func_region_effect func=3 slots=0..=2 pre=owned post=owned
+func_region_effect func=4 slots=0,1 pre=owned post=owned
+func_region_effect func=5 slots=0..=2 pre=owned post=owned
 # main
 $f5 = Func 5
 $0 = ConstI64 0
@@ -59,7 +57,7 @@ BrIf $3 1
 $4 = ConstI64 0
 $5 = LocalGet 0
 $6 = Sub 512 %0
-%1 = SysRead $4 8 $5 $6
+%1 = SysRead $4 1 $5 $6
 $7 = CmpGt %1 0
 $8 = MaskNot $7
 If $8
@@ -78,7 +76,7 @@ $10 = SysArgc
 $11 = CmpGt $10 0
 If $11
 %3 = Call 4()
-SysWrite 1 10 0 %3
+SysWrite 1 1 QR_S8_OUT %3
 Return 0
 End
 %4 = 0
@@ -91,11 +89,13 @@ $15 = MaskNot $14
 BrIf $15 1
 $16 = LocalGet 4
 $17 = ConstI64 48
-$18 = RegionLoad u8x1 9 %4
+$m1 = Add %4 QR_S8_MAT
+$18 = RegionLoad u8x1 1 $m1
 $19 = Cast $18
 $20 = Add $17 $19
 $21 = Cast u8x1 $20
-RegionStore u8x1 10 $16 $21
+$m2 = Add $16 QR_S8_OUT
+RegionStore u8x1 1 $m2 $21
 %4 = Add %4 1
 Br 0
 End
@@ -103,7 +103,8 @@ End
 $22 = ConstI64 1
 $23 = ConstI64 0
 $24 = Mul %2 %2
-SysWrite $22 10 $23 $24
+$m3 = Add $23 QR_S8_OUT
+SysWrite $22 1 $m3 $24
 Return %2
 End 0
 output $f5
