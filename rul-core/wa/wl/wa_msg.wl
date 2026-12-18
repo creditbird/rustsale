@@ -34,6 +34,10 @@ data X_MOFF hex "000a131c34";
 data X_MLEN hex "0a0909180a";
 data X_DJPG str "data:image/jpeg;base64,";
 data X_DPNG str "data:image/png;base64,";
+data X_MN1 str "{\"j\":";
+data X_MN2 str ",\"u\":\"";
+data X_MN3 str "\",\"p\":";
+data X_MN4 str ",\"l\":";
 data X_M1 str "{\"media_type\":\"";
 data X_M_MIME str ",\"mime_type\":";
 data X_M_DP str ",\"direct_path\":";
@@ -45,6 +49,7 @@ data X_M_H str ",\"height\":";
 
 const G_GRP = 0x006B0310;    // span: SenderKey group id (from) or 0
 const G_SND = 0x006B0318;    // span: SenderKey sender (participant, or from for a DM)
+const G_MNJ = 0x006B0340;    // RS #442: [jid off, user len, jid len] of the mention being emitted
 const G_ADDR = 0x006B0320;   // span: Signal address (participant if present else from)
 const MSG_MAX_TEXT = 60000;
 const MSG_MAX_THUMB = 36000;
@@ -236,6 +241,122 @@ func msg_unwrap(sp) {
   return sp;
 }
 
+// ---------- RS #442: contextInfo.mentionedJid (field 15, repeated) -> RC_MJ ----------
+// UTF-16 code units of the UTF-8 bytes mem[o .. o+n)
+func mn_u16(o, n) {
+  let u = 0; let i = 0;
+  while (i < n) {
+    let b = mem[o + i];
+    if (b < 128) { u += 1; }
+    else {
+      if (b >= 240) { u += 2; }
+      else { if (b >= 192) { u += 1; } }
+    }
+    i += 1;
+  }
+  return u;
+}
+func mn_eq(a, b, n) {
+  let i = 0;
+  while (i < n) {
+    if (mem[a + i] != mem[b + i]) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+// jid made of [0-9A-Za-z@._:-] only (JSON / SQL safe)
+func mn_safe(o, n) {
+  let i = 0;
+  while (i < n) {
+    let c = mem[o + i];
+    let ok = 0;
+    if (c >= 48 && c <= 58) { ok = 1; }
+    if (c >= 65 && c <= 90) { ok = 1; }
+    if (c >= 97 && c <= 122) { ok = 1; }
+    if (c == 64 || c == 46 || c == 95 || c == 45) { ok = 1; }
+    if (ok == 0) { return 0; }
+    i += 1;
+  }
+  return 1;
+}
+// every whole-word "@<user>" of the text -> one JSON entry (position in UTF-16 units); returns the new end
+func mn_emit(p, buf, to, tn) {
+  let jo = ld64le(G_MNJ); let ul = ld64le(G_MNJ + 8); let jl = ld64le(G_MNJ + 16); let uo = jo;
+  let i = 0; let u16 = 0; let b = 0; let c = 0; let nx = 0;
+  while (i < tn) {
+    b = mem[to + i];
+    if (b == 64 && i + 1 + ul <= tn && p - buf < 3800) {
+      if (mn_eq(to + i + 1, uo, ul) == 1) {
+        nx = 0;
+        if (i + 1 + ul < tn) {
+          c = mem[to + i + 1 + ul];
+          if (c >= 48 && c <= 57) { nx = 1; }
+        }
+        if (nx == 0) {
+          if (p - buf > 1) { mem[p] = 44; p += 1; }
+          p = ap_cd(p, X_MN1.off, X_MN1.len);
+          p = ap_jstr(p, jo, jl);
+          p = ap_cd(p, X_MN2.off, X_MN2.len);
+          p = ap_mem(p, uo, ul);
+          p = ap_cd(p, X_MN3.off, X_MN3.len);
+          p = ap_i(p, u16);
+          p = ap_cd(p, X_MN4.off, X_MN4.len);
+          p = ap_i(p, 1 + ul);
+          mem[p] = 125;
+          p += 1;
+        }
+      }
+    }
+    if (b < 128) { u16 += 1; }
+    else {
+      if (b >= 240) { u16 += 2; }
+      else { if (b >= 192) { u16 += 1; } }
+    }
+    i += 1;
+  }
+  return p;
+}
+// contextInfo span cx -> RC_MJ (needs RC_TEXT already set). Jids whose "@<digits>" is not in the text yield no entry.
+func rec_mentions(cx) {
+  let tx = ld64le(RC_TEXT);
+  if (tx == 0 || sp_len(tx) == 0) { return 0; }
+  let buf = 0; let p = 0;
+  let c = M_CUR + 192;
+  pb_init(c, sp_off(cx), sp_len(cx), 0);
+  let seen = 0;
+  while (seen < 64) {
+    let r = pb_next(c, 0, 0, 0);
+    if (r <= 0) { break; }
+    if (ld64le(c + 24) == 15 && ld64le(c + 32) == 2) {
+      seen += 1;
+      let jo = ld64le(c + 40); let jl = ld64le(c + 48);
+      let ul = 0;
+      while (ul < jl && mem[jo + ul] != 64 && mem[jo + ul] != 58) { ul += 1; }
+      let dg = 1; let k = 0;
+      while (k < ul) {
+        if (mem[jo + k] < 48 || mem[jo + k] > 57) { dg = 0; }
+        k += 1;
+      }
+      if (jl <= 80 && ul >= 1 && ul <= 20 && dg == 1 && mn_safe(jo, jl) == 1) {
+        if (buf == 0) {
+          buf = str_alloc(4096);
+          if (buf == 0) { return 0; }
+          mem[buf] = 91;
+          p = buf + 1;
+        }
+        st64le(G_MNJ, jo); st64le(G_MNJ + 8, ul); st64le(G_MNJ + 16, jl);
+        p = mn_emit(p, buf, sp_off(tx), sp_len(tx));
+      }
+    }
+  }
+  if (buf != 0 && p - buf > 1) {
+    mem[p] = 93;
+    mem[p + 1] = 0;
+    st64le(RC_MJ, sp_mk(buf, p + 1 - buf));
+  }
+  return 0;
+}
+
 // ---------- record builders ----------
 func rec_ctx(cx) {
   if (cx == 0) { return 0; }
@@ -243,6 +364,7 @@ func rec_ctx(cx) {
   if (q != 0 && sp_len(q) > 0) { st64le(RC_QID, str_keep(sp_off(q), sp_len(q))); }
   let q2 = pb_find(cx, 2, M_CUR + 64);
   if (q2 != 0 && sp_len(q2) > 0) { st64le(RC_QPART, str_keep(sp_off(q2), sp_len(q2))); }
+  rec_mentions(cx);
   return 0;
 }
 

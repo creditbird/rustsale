@@ -27,6 +27,8 @@ export const ImportLeads: CoreNamespace = routed("ImportLeads", () => unavailabl
 
 export { registerRulPort, setMode, type Backend, type Mode, type RulPort } from "./coreRoute";
 export type {
+  EnrichZaloMemberRequest,
+  EnrichZaloMemberResult,
   SendZaloFriendRequest,
   SendZaloFriendRequestResult,
   BackupChannelCount,

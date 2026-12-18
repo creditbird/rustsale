@@ -293,7 +293,7 @@ export function EmailOutreachScreen() {
         <View class="min-h-0 flex-1 gap-3">
           <Input testID="email-tpl-name" autoFocus value={formName()} placeholder="Tên mẫu" onValue={(v) => formName.set(v)} />
           <Input testID="email-tpl-subject" value={formSubject()} placeholder="Tiêu đề email" onValue={(v) => formSubject.set(v)} />
-          <Input testID="email-tpl-body" multiline value={formBody()} placeholder="Nội dung email" class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
+          <Input testID="email-tpl-body" multiline value={formBody()} placeholder="Nội dung email" class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" onValue={(v) => formBody.set(v)} />
           <If when={formError() !== null}>
             <Text testID="email-tpl-form-error" class="text-[13px] text-danger">{formError() ?? ""}</Text>
           </If>

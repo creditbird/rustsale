@@ -28,6 +28,7 @@ import {
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
 import { formatEmoticons } from "../../stores/emoticons";
+import { extractMessageMentions } from "../../stores/mentions";
 import {
   canReactMessage,
   extractMessageLinkCard,
@@ -611,7 +612,7 @@ export function MessageBubble(props: MessageBubbleProps) {
   const parsedBody = (): { tokens: InlineMessageToken[]; hasMention: boolean; hasLink: boolean } => {
     const text = r().textContent ?? "";
     if (trimmedText() === "") return { tokens: [], hasMention: false, hasLink: false };
-    return tokenizeTextWithLinksAndMentions(text, r().mentions);
+    return tokenizeTextWithLinksAndMentions(text, extractMessageMentions(r()));
   };
 
   // Text split around `@mention` & inline URL ranges (plain parts word-split for flex-wrap); null when no `@mentions`.
@@ -693,6 +694,27 @@ export function MessageBubble(props: MessageBubbleProps) {
     });
   };
 
+  /** The sender of the quoted message in a reply, when the core says who it is (group chats): same profile card as the bubble sender. */
+  const quotedSenderName = () => (replyObj()?.senderDisplayName ?? "").trim();
+  const canOpenQuotedSender = () =>
+    quotedSenderName() !== "" &&
+    (props.isGroup() || typeof replyObj()?.senderIdentityId === "number" || (replyObj()?.senderExternalId ?? "") !== "");
+  const openQuotedSenderProfile = () => {
+    const quote = replyObj();
+    const name = quotedSenderName();
+    if (!quote || name === "") return;
+    const row = r() as TimelineMessageWithSender;
+    props.onOpenMemberProfile?.({
+      conversationId: row.conversationId ?? 0,
+      channel: channel(),
+      accountId: row.channelAccountId ?? null,
+      identityId: typeof quote.senderIdentityId === "number" ? quote.senderIdentityId : null,
+      externalId: typeof quote.senderExternalId === "string" && quote.senderExternalId.trim() !== "" ? quote.senderExternalId : null,
+      displayName: name,
+      avatarUrl: quote.senderAvatarUrl ?? null,
+    });
+  };
+
   const openMentionProfile = (part: RenderMentionPart) => {
     if (part.isAll) return;
     const row = r() as TimelineMessageWithSender;
@@ -735,7 +757,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           testID={`msg-sender-${r().id}`}
           accessibilityLabel={`Xem thông tin ${r().senderDisplayName ?? ""}`}
           onPress={openSenderProfile}
-          class={`select-none mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer hover:bg-ink/6 ${FOCUS}`}
+          class={`select-none mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer transition duration-150 ease-out hover:bg-ink/6 active:scale-[0.98] motion-reduce:active:scale-100 ${FOCUS}`}
         >
           <Text class="select-none text-[11px] font-medium text-ink-secondary">
             {r().senderDisplayName ?? ""}
@@ -749,25 +771,44 @@ export function MessageBubble(props: MessageBubbleProps) {
         testID={`msg-bubble-${r().id}`}
         class={`max-w-[74%] rounded-(--radius-bubble) px-3 py-2 ${out() ? "bg-bubble-user" : "bg-menu"} ${props.isHighlighted() ? "border-2 border-focus" : out() ? "border border-bubble-user-edge" : "border border-edge"}`}
       >
-        {/* Clickable reply quote block -> scroll & highlight original message */}
+        {/* Reply quote: the sender name opens the member profile card (group chats); the frame/snippet jumps to the original message */}
         <If when={!recalled() && replyObj() !== null}>
-          <Base
-            testID={`msg-reply-quote-${r().id}`}
-            accessibilityLabel={`Đi tới tin nhắn gốc của ${replyObj()?.senderDisplayName || "tin nhắn"}`}
-            disabled={replyTargetId() === null}
-            onPress={() => {
-              const targetId = replyTargetId();
-              if (targetId !== null) props.onJumpToMessage?.(targetId);
-            }}
-            class={`select-none mb-1.5 w-full items-start rounded-[8px] border-l-2 px-2.5 py-1 cursor-pointer disabled:cursor-default ${FOCUS} ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10 hover:bg-bubble-user-ink/15" : "border-accent bg-inset hover:bg-ink/8"}`}
+          <View
+            testID={`msg-reply-frame-${r().id}`}
+            class={`mb-1.5 w-full items-start rounded-[8px] border-l-2 ${out() ? "border-bubble-user-ink/60 bg-bubble-user-ink/10" : "border-accent bg-inset"}`}
           >
-            <Text class={`select-none truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
-              {replyObj()?.senderDisplayName || "Trả lời tin nhắn"}
-            </Text>
-            <Text class={`select-none truncate text-xs ${out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>
-              {replyObj() ? replySnippet(replyObj()!) : ""}
-            </Text>
-          </Base>
+            <If when={canOpenQuotedSender()}>
+              <Base
+                testID={`msg-reply-sender-${r().id}`}
+                accessibilityLabel={`Xem thông tin ${quotedSenderName()}`}
+                onPress={openQuotedSenderProfile}
+                class={`select-none ml-1 mt-0.5 self-start rounded-[4px] px-1.5 py-0.5 cursor-pointer transition duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${out() ? "hover:bg-bubble-user-ink/15" : "hover:bg-ink/8"} ${FOCUS}`}
+              >
+                <Text class={`select-none truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+                  {quotedSenderName()}
+                </Text>
+              </Base>
+            </If>
+            <Base
+              testID={`msg-reply-quote-${r().id}`}
+              accessibilityLabel={`Đi tới tin nhắn gốc của ${replyObj()?.senderDisplayName || "tin nhắn"}`}
+              disabled={replyTargetId() === null}
+              onPress={() => {
+                const targetId = replyTargetId();
+                if (targetId !== null) props.onJumpToMessage?.(targetId);
+              }}
+              class={`select-none w-full items-start rounded-[8px] px-2.5 py-1 cursor-pointer transition-colors duration-150 ease-out disabled:cursor-default ${FOCUS} ${out() ? "hover:bg-bubble-user-ink/15" : "hover:bg-ink/8"}`}
+            >
+              <If when={!canOpenQuotedSender()}>
+                <Text class={`select-none truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+                  {replyObj()?.senderDisplayName || "Trả lời tin nhắn"}
+                </Text>
+              </If>
+              <Text class={`select-none truncate text-xs ${out() ? "text-bubble-user-ink/80" : "text-ink-secondary"}`}>
+                {replyObj() ? replySnippet(replyObj()!) : ""}
+              </Text>
+            </Base>
+          </View>
         </If>
 
         {/* Recalled notice */}
@@ -864,7 +905,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                         }
                         class={
                           isLink()
-                            ? "text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150"
+                            ? "select-none text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150 ease-out"
                             : undefined
                         }
                       >
@@ -897,20 +938,27 @@ export function MessageBubble(props: MessageBubbleProps) {
                             testID={mentionTestID()}
                             accessibilityLabel={`Xem thông tin ${p().displayName || p().text.replace(/^@/, "")}`}
                             onPress={() => openMentionProfile(p())}
-                            class={`rounded-[4px] px-0.5 cursor-pointer hover:bg-ink/8 ${FOCUS}`}
+                            class={`select-none rounded-[5px] px-1 cursor-pointer font-semibold transition duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${
+                              out()
+                                ? "bg-bubble-user-ink/15 hover:bg-bubble-user-ink/25 text-bubble-user-ink"
+                                : "bg-accent/12 hover:bg-accent/20 text-accent-text"
+                            } ${FOCUS}`}
                           >
-                            <Text class="text-[13px] leading-[1.45] font-semibold text-accent-text underline">
+                            <Text class={`select-none text-[13px] leading-[1.45] font-semibold ${out() ? "text-bubble-user-ink" : "text-accent-text"}`}>
                               {p().text}
                             </Text>
                           </Base>
                         </If>
                         <If when={p().kind === "mention" && p().isAll}>
-                          <Text
+                          <View
                             testID={mentionTestID()}
-                            class="text-[13px] leading-[1.45] font-semibold text-accent-text"
+                            accessibilityLabel="Nhắc tất cả thành viên"
+                            class={`select-none rounded-[5px] px-1 ${out() ? "bg-bubble-user-ink/10" : "bg-ink/8"}`}
                           >
-                            {p().text}
-                          </Text>
+                            <Text class={`select-none text-[13px] leading-[1.45] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
+                              {p().text}
+                            </Text>
+                          </View>
                         </If>
                         <If when={p().kind === "link"}>
                           <Text
@@ -918,7 +966,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                             onPress={() => {
                               void openExternalUrl(p().href);
                             }}
-                            class="text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150"
+                            class="select-none text-[13px] leading-[1.45] text-accent-text underline cursor-pointer transition-colors duration-150 ease-out"
                           >
                             {p().text}
                           </Text>

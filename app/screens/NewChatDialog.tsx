@@ -116,7 +116,7 @@ export function NewChatDialog(props: NewChatDialogProps) {
             </View>
             <Input testID="newchat-target" autoFocus value={target()} onValue={(v) => target.set(v)} placeholder="Số điện thoại hoặc mã người nhận" />
             <Input testID="newchat-name" value={name()} onValue={(v) => name.set(v)} placeholder="Tên hiển thị (không bắt buộc)" />
-            <Input testID="newchat-message" multiline value={message()} onValue={(v) => message.set(v)} placeholder="Tin nhắn đầu tiên" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline" />
+            <Input testID="newchat-message" multiline value={message()} onValue={(v) => message.set(v)} placeholder="Tin nhắn đầu tiên" class="min-h-[84px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline" />
           </View>
         </If>
         <If when={error() !== null}><Text testID="newchat-error" class="text-[13px] text-danger">{error() ?? ""}</Text></If>

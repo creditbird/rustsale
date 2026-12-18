@@ -3,7 +3,7 @@ import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
 import { Badge, Button, Chip, EmptyState, ErrorState, Icon, IconButton, Input, LoadingState, PRESS, ROW, Tooltip, type IconName } from "../ui";
-import { bodyOf, isRecalledMessage, mergeMessages, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
+import { bodyOf, inboxPreviewText, inboxTimeLabel, isRecalledMessage, mergeMessages, parseTimestampMs, type ConversationAttachment, type ConversationReactionGroup, type TimelineMessage } from "../stores/format";
 import { inboxQuery, isFiltered, TABS, visibleChannels, type InboxChannel, type InboxTab } from "../stores/inboxFilter";
 import { rememberConversationMute } from "../stores/shellSettings";
 import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClient";
@@ -66,6 +66,7 @@ import {
 } from "../stores/conversationAdv";
 import { createRefreshCoalescer } from "../stores/refreshCoalescer";
 import { formatEmoticons } from "../stores/emoticons";
+import { applyInboxDelta, findInboxRow } from "../stores/inboxRealtime";
 import { extractMessageLinkCard } from "../stores/linkParser";
 import { LeadLinkActions, type LeadLinkChange } from "../components/conversation/LeadLinkDialogs";
 import {
@@ -423,6 +424,24 @@ export function ConversationScreen() {
     (e, retry) => { inboxFailed.set(true); report(e, { retry }); },
   );
 
+  /** Background sync of the loaded rows (never shrinks the list to page 1, keeps scroll position): RS #442. */
+  const refreshInbox = () => inbox.refreshLoaded((r) => r.key, 50);
+  /** Conversations whose read/unread flag the user just flipped: the `metadata` echo of the core must not reload the list (no jitter). */
+  const justToggled = new Map<number, number>();
+  const JUST_TOGGLED_MS = 2500;
+  const rememberToggled = (c: InboxItem) => {
+    const until = Date.now() + JUST_TOGGLED_MS;
+    for (const id of itemConversationIds(c)) justToggled.set(id, until);
+  };
+  const recentlyToggled = (convId: number): boolean => {
+    const until = justToggled.get(convId);
+    if (until === undefined) return false;
+    if (until < Date.now()) { justToggled.delete(convId); return false; }
+    return true;
+  };
+  /** Message ids already counted into an unread badge: a status upgrade of the same message never adds another. */
+  const countedDeltaIds = new Set<number>();
+
   const cursorOf = (page: TimelinePage) => page.nextCursor ?? page.nextBefore ?? null;
 
   const pinnedIdSet = computed(() => new Set(pins().map((p) => p.messageId)));
@@ -563,6 +582,7 @@ export function ConversationScreen() {
     if (c.unreadCount <= 0 && !force) return;
     if (manualUnreadKey === c.key) manualUnreadKey = null;
     markReadInflight.add(c.key);
+    rememberToggled(c);
     inbox.patch((rows) => rows.map((r) => (r.key === c.key ? withoutUnread(r) : r)));
     current.set(withoutUnread(c));
     const done = () => { markReadInflight.delete(c.key); };
@@ -572,12 +592,13 @@ export function ConversationScreen() {
     } catch (e) {
       call = Promise.reject(e);
     }
-    void call.then(done, () => { done(); void inbox.reload(); });
+    void call.then(done, () => { done(); void refreshInbox(); });
   };
 
   /** "Đánh dấu chưa đọc": the badge stays until the user opens another conversation or a new message is read at the end. */
   const markUnreadManually = (c: InboxItem) => {
     manualUnreadKey = c.key;
+    rememberToggled(c);
     const bump = (r: InboxItem): InboxItem => (r.unreadCount > 0 ? r : { ...r, unreadCount: 1 });
     inbox.patch((rows) => rows.map((r) => (r.key === c.key ? bump(r) : r)));
     const cur = current();
@@ -588,7 +609,7 @@ export function ConversationScreen() {
     } catch (e) {
       call = Promise.reject(e);
     }
-    void call.catch((e) => { if (manualUnreadKey === c.key) manualUnreadKey = null; report(e, { retry: () => markUnreadManually(c) }); void inbox.reload(); });
+    void call.catch((e) => { if (manualUnreadKey === c.key) manualUnreadKey = null; report(e, { retry: () => markUnreadManually(c) }); void refreshInbox(); });
   };
 
   /** A new message of the open conversation while the user is at its end: read at once, follow it down, never leave a badge. */
@@ -761,6 +782,7 @@ export function ConversationScreen() {
     const tries = (zaloAutoSyncTries.get(t.conversationId) ?? 0) + 1;
     zaloAutoSyncTries.set(t.conversationId, tries);
     const epoch = zaloEpoch;
+    const prevLastMs = parseTimestampMs(inbox.items().find((r) => r.key === c.key)?.lastMessageAt ?? c.lastMessageAt);
     try {
       const res = await Zalo.syncGroupHistory(t.conversationId);
       if (epoch !== zaloEpoch) return;
@@ -768,9 +790,16 @@ export function ConversationScreen() {
       if (typeof res?.added === "number" && res.added > 0) {
         zaloAutoSyncTries.delete(t.conversationId);
         refreshMentionMembers();
+        // Captured BEFORE the timeline reload: a 0-message (0.1.0-21 style) group may already carry a lastMessageAt
+        // while its timeline/preview is empty, so the "newer than the row" check alone would skip refreshInbox().
+        const hadNothing =
+          messages().length === 0 ||
+          (inbox.items().find((r) => r.key === c.key)?.lastMessagePreview ?? c.lastMessagePreview ?? "").trim() === "";
         await refreshTimeline(c);
-        // The group got its first rows (e.g. a 0.1.0-21 group with 0 messages): refresh the list preview/order too.
-        if (epoch === zaloEpoch) void inbox.reload();
+        // Refresh the list preview/order only when the sync brought something newer than the row shows (or the group had nothing):
+        // an older history page must not reshuffle the inbox under the user's cursor (RS #442).
+        const newestMs = messages().reduce((acc, m) => Math.max(acc, parseTimestampMs(m.occurredAt) || 0), 0);
+        if (epoch === zaloEpoch && (hadNothing || Number.isNaN(prevLastMs) || newestMs > prevLastMs)) void refreshInbox();
       } else if (!(timelineReady() && messages().length > 0) && tries < ZALO_AUTO_SYNC_MAX_TRIES) {
         // Nothing arrived and the group is still empty (worker may be reconnecting): do not lock it for the whole session.
         zaloAutoSynced.delete(t.conversationId);
@@ -918,7 +947,7 @@ export function ConversationScreen() {
     try {
       await setPinned(c, next);
       notify(next ? "Đã ghim hội thoại." : "Đã bỏ ghim hội thoại.", "success");
-      void inbox.reload();
+      void refreshInbox();
     } catch (e) {
       patchRows(keys, (r) => ({ ...r, isPinned: c.isPinned === true, pinnedAt: c.pinnedAt ?? null }));
       report(e, { retry: () => { void togglePinConversation(c); } });
@@ -987,7 +1016,7 @@ export function ConversationScreen() {
       exitSelectMode();
     } catch (e) {
       report(e, { retry: () => { void batchReadSelected(); } });
-      void inbox.reload();
+      void refreshInbox();
     } finally {
       batchBusy.set(false);
     }
@@ -1005,10 +1034,10 @@ export function ConversationScreen() {
       const res = await batchPin(items, next);
       notify(next ? `Đã ghim ${res.count} hội thoại.` : `Đã bỏ ghim ${res.count} hội thoại.`, "success");
       exitSelectMode();
-      void inbox.reload();
+      void refreshInbox();
     } catch (e) {
       report(e, { retry: () => { void batchPinSelected(); } });
-      void inbox.reload();
+      void refreshInbox();
     } finally {
       batchBusy.set(false);
     }
@@ -1728,7 +1757,7 @@ export function ConversationScreen() {
   let inboxTimer: ReturnType<typeof setTimeout> | null = null;
   const reloadInboxSoon = () => {
     if (inboxTimer !== null) clearTimeout(inboxTimer);
-    inboxTimer = setTimeout(() => { inboxTimer = null; void inbox.reload(); }, 150);
+    inboxTimer = setTimeout(() => { inboxTimer = null; void refreshInbox(); }, 150);
   };
   const conversationOf = (payload: unknown): number | null => {
     // The engine and the host emit camelCase, native shell events can carry snake_case (like shellDesktop.ts).
@@ -1739,7 +1768,28 @@ export function ConversationScreen() {
   // Native events and the ones the host emits after a worker write (`coreEvents.ts`, #173) arrive the same way.
   const onCoreEvent = (name: string, payload: unknown) => {
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
-    reloadInboxSoon();
+    const eventConv = conversationOf(payload);
+    const reason = (payload as { reason?: unknown } | null)?.reason;
+    const deltaMessage = name === "conversation-message-delta" ? (payload as { message?: Message } | null)?.message : undefined;
+    if (deltaMessage && typeof deltaMessage.id === "number" && eventConv !== null) {
+      // RS #442: a new message floats its row to the top at once (preview, clock, unread, pin-aware), on every channel.
+      let found = false;
+      inbox.patch((rows) => {
+        const at = findInboxRow(rows, eventConv);
+        const row = at >= 0 ? rows[at] : null;
+        const res = applyInboxDelta(rows, eventConv, deltaMessage, {
+          alreadyCounted: countedDeltaIds.has(deltaMessage.id) || messages().some((m) => m.id === deltaMessage.id),
+          holdsRead: row !== null && holdsRead(row.key),
+        });
+        found = res.found;
+        if (res.unreadAdded) countedDeltaIds.add(deltaMessage.id);
+        if (countedDeltaIds.size > 500) countedDeltaIds.clear();
+        return res.advanced || res.unreadAdded ? res.rows : rows;
+      });
+      if (!found) reloadInboxSoon();
+    } else if (!(reason === "metadata" && eventConv !== null && recentlyToggled(eventConv))) {
+      reloadInboxSoon();
+    }
     // RS #437: the reloaded inbox page reaches the open header through `reconcileAfterInboxPage`. A profile event naming no
     // conversation (`null` / `0`) matches nothing below, so no timeline refresh; one naming the open conversation merges
     // in place (`refreshTimeline` keeps scroll position and the composer draft).
@@ -1823,6 +1873,7 @@ export function ConversationScreen() {
           <View class="min-w-0 flex-1 gap-1">
             <View class="flex-row items-center justify-between gap-2">
               <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{c().title}</Text>
+              <Text testID={`inbox-time-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="shrink-0 text-[11px] tabular-nums text-ink-tertiary">{inboxTimeLabel(c().lastMessageAt, fbNow())}</Text>
               <If when={c().isPinned === true}><Icon testID={`inbox-pin-icon-${c().key}`} name="pin" size={12} class="tint-ink-secondary" /></If>
               <If when={muted()}><Icon testID={`inbox-mute-icon-${c().key}`} name="bell-off" size={12} class="tint-ink-secondary" /></If>
               <If when={c().unreadCount > 0}><Badge testID={`inbox-unread-badge-${zone === "pinned" ? "pinned-" : ""}${c().key}`} label={String(c().unreadCount)} tone={muted() ? "neutral" : "success"} /></If>
@@ -1833,11 +1884,11 @@ export function ConversationScreen() {
               size="xs"
               testIDPrefix={`inbox-channel-badge-${c().key}`}
             />
-            <Text class="truncate text-xs text-ink-secondary">{formatEmoticons(c().lastMessagePreview ?? "")}</Text>
+            <Text testID={`inbox-preview-${zone === "pinned" ? "pinned-" : ""}${c().key}`} class="truncate text-xs text-ink-secondary">{formatEmoticons(inboxPreviewText(c().lastMessagePreview, c().lastMessageAt))}</Text>
           </View>
         </Base>
         <If when={!selectMode()}>
-          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 group-focus-within/row:opacity-100">
             {rowAction(`inbox-pin-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().isPinned === true ? "pin-off" : "pin"), () => (c().isPinned === true ? "Bỏ ghim" : "Ghim hội thoại"), () => { void togglePinConversation(c()); })}
             {rowAction(`inbox-mute-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (muted() ? "bell" : "bell-off"), () => (muted() ? "Bật lại thông báo" : "Tắt thông báo"), () => { void toggleMuteConversation(c()); })}
             {rowAction(`inbox-unread-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().unreadCount > 0 ? "check-check" : "mail-open"), () => (c().unreadCount > 0 ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"), () => toggleUnreadConversation(c()))}
@@ -1847,7 +1898,7 @@ export function ConversationScreen() {
     );
   };
   const rowAction = (testID: string, icon: () => IconName, label: () => string, onPress: () => void) => (
-    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS}`}>
+    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS} transition duration-150 ease-out active:scale-[0.96] motion-reduce:active:scale-100`}>
       <Icon name={icon()} size={13} class="tint-ink-secondary" />
     </Base>
   );
@@ -2448,10 +2499,17 @@ export function ConversationScreen() {
         }}
         onSavedLead={(_leadId) => {
           refreshMentionMembers();
-          void inbox.reload();
+          void refreshInbox();
         }}
         onFriendRequestSent={() => {
           refreshMentionMembers();
+        }}
+        onMemberEnriched={() => {
+          // RS #442: the Zalo worker filled a member's name/avatar: bubbles, @mention list and the inbox pick it up without a jump.
+          refreshMentionMembers();
+          const open = current();
+          if (open) void refreshTimeline(open);
+          void refreshInbox();
         }}
       />
       <ForwardConversationDialog
@@ -2459,7 +2517,7 @@ export function ConversationScreen() {
         message={forwardTargetMsg}
         inboxItems={() => inbox.items()}
         onClose={() => forwardTargetMsg.set(null)}
-        onForwarded={() => { void inbox.reload(); }}
+        onForwarded={() => { void refreshInbox(); }}
       />
       <RecallMessageModal
         open={() => recallTargetMsg() !== null}
@@ -2476,7 +2534,7 @@ export function ConversationScreen() {
         channel={() => activeTarget()?.channel ?? ""}
         onScanned={refreshMentionMembers}
         onClose={() => { groupMembersOpen.set(false); refreshMentionMembers(); }}
-        onImported={() => { void inbox.reload(); refreshMentionMembers(); }}
+        onImported={() => { void refreshInbox(); refreshMentionMembers(); }}
       />
       <DeleteConversationModal
         open={deleteConvOpen}
@@ -2500,7 +2558,7 @@ export function ConversationScreen() {
             current.set(null);
             activeChannels.set([]);
           }
-          void inbox.reload();
+          void refreshInbox();
         }}
       />
     </View>

@@ -555,12 +555,20 @@ test("RS #129: older() pagination, delta suppression, composer sync, per-key mem
   const olderCall = timelineCalls.find((c) => c.leadId === 300 && c.cursor === "cursor-p1");
   expect(olderCall?.channels).toEqual(["zalo", "whatsapp"]);
 
-  // Realtime delta suppression: hidden Messenger delta is NOT inserted, while inbox reloads
-  const reloadsBeforeHiddenDelta = inboxReloadCount;
+  // Realtime delta suppression (RS #129 + #442): the hidden Messenger delta must NOT be inserted into the timeline,
+  // while the inbox row preview is patched in place (production multi-channel chat behaviour: the list always shows the newest message).
+  const HIDDEN_MESSENGER_TEXT = "Tin Messenger bị ẩn không được chèn";
   await app.press("id:emit-hidden-messenger-delta");
-  await app.waitUntil(() => inboxReloadCount > reloadsBeforeHiddenDelta, { timeout: 4000 });
+  await app.waitUntil(
+    () => app.shows("id:inbox-preview-lead:300") && has(app, HIDDEN_MESSENGER_TEXT),
+    { timeout: 4000 },
+  );
+  // Positive: the inbox preview row of lead:300 now carries the new Messenger text.
+  expect(app.shows("id:inbox-preview-lead:300")).toBe(true);
+  expect(has(app, HIDDEN_MESSENGER_TEXT)).toBe(true);
+  // Negative (timeline scope): no bubble/body for message 88001 exists, so the text above can only come from the inbox preview.
   expect(app.shows("id:msg-bubble-88001")).toBe(false);
-  expect(has(app, "Tin Messenger bị ẩn không được chèn")).toBe(false);
+  expect(app.shows("id:msg-body-88001")).toBe(false);
 
   // Realtime delta for active channel Zalo IS inserted immediately
   await app.press("id:emit-active-zalo-delta");

@@ -199,7 +199,7 @@ function EditModal(props: { state: AiApprovalState }) {
           multiline
           autoFocus
           value={st.editedContent()}
-          class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary hover:border-hairline focus:border-hairline"
+          class="min-h-[120px] rounded-[8px] border border-edge bg-inset px-3 py-2 text-[13px] leading-[1.45] text-ink placeholder:text-ink-tertiary transition-colors duration-150 ease-out hover:border-hairline focus:border-hairline"
           onValue={(v) => st.editedContent.set(v)}
         />
         <Text

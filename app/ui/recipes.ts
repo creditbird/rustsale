@@ -1,7 +1,12 @@
 /**
  * Shared class recipes. Tokens only (see docs/v3/DESIGN.md and OpenMausBot UI/UX):
  * hover is ink at 6%, pressed 8%, keyboard focus ring is for buttons/controls only (never inputs/selects).
+ * Hard motion ceiling: <= 200ms everywhere (150ms default for interactive controls, 200ms max for overlays).
  */
+export const MOTION_FAST = "duration-150 ease-out";
+export const MOTION_OVERLAY = "duration-200 ease-out";
+export const PRESS_SCALE =
+  "transition duration-150 ease-out active:scale-[0.97] disabled:active:scale-100 motion-reduce:active:scale-100";
 export const FOCUS = "focus-visible:ring-2 focus-visible:ring-focus";
 export const PRESS = "transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/8";
 /** A row inside a list or menu: 6px radius, pointer cursor, ink wash on hover and when selected. */
@@ -19,6 +24,6 @@ export const SEARCH_FIELD =
 export const CARD = "rounded-[12px] border border-edge bg-card";
 /** The popup of a Select or menu: floating, so it casts a shadow. */
 export const POPUP = "rounded-[12px] border border-edge bg-menu p-1 shadow-lg";
-/** A row of a Select or menu popup: 6px radius, pointer cursor, ink wash for the highlighted and chosen rows. */
+/** A row of a Select or menu popup: 6px radius, pointer cursor, ink wash for hover, active, highlighted and chosen rows. */
 export const POPUP_ITEM =
-  "rounded-[6px] px-3 py-1.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out focus:bg-menu-hover selected:bg-menu-active";
+  "rounded-[6px] px-3 py-1.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out hover:bg-menu-hover active:bg-menu-active focus:bg-menu-hover selected:bg-menu-active";

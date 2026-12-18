@@ -3,6 +3,7 @@ import { Button as Base } from "nsh/base";
 import {
   ConversationNetwork,
   Conversations,
+  type EnrichZaloMemberResult,
   type SendZaloFriendRequestResult,
 } from "../../stores/coreBridge";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../../stores/conversationAdv";
 import { accountLabel, type DirectChatAccount } from "../../stores/inboxFilter";
 import { notify, report } from "../../stores/toast";
-import { Badge, Button, Input, Modal, ROW } from "../../ui";
+import { Badge, Button, IconButton, Input, Modal, ROW } from "../../ui";
 import { ChannelBadge } from "./ChannelBadge";
 
 export interface GroupMemberProfileTarget {
@@ -39,6 +40,8 @@ export interface GroupMemberProfileModalProps {
   onSavedLead?: (leadId: number | null) => void;
   onSendFriendRequest?: (member: GroupMemberProfileTarget) => Promise<void> | void;
   onFriendRequestSent?: (result: SendZaloFriendRequestResult, member: GroupMemberProfileTarget) => void;
+  /** RS #442: the Zalo worker filled this member's name/avatar/phone: the caller refreshes the member list and the timeline names. */
+  onMemberEnriched?: (result: EnrichZaloMemberResult, member: GroupMemberProfileTarget) => void;
 }
 
 function cleanText(value: string | null | undefined): string {
@@ -273,6 +276,34 @@ export async function sendMemberZaloFriendRequest(
   };
 }
 
+/** `Unknown`, `Unknown (123)`, empty or the raw UID itself: a name that still needs the Zalo profile lookup. */
+export function isWeakMemberName(name: string | null | undefined, externalId: string | null | undefined): boolean {
+  const n = cleanText(name).replace(/^@+/, "");
+  if (n === "") return true;
+  if (/^unknown\b/i.test(n)) return true;
+  const ext = cleanText(externalId);
+  return ext !== "" && n === ext;
+}
+
+/** RS #442: a Zalo member with a UID but no avatar or a placeholder name is enriched from the Zalo profile automatically. */
+export function needsZaloEnrichment(profile: GroupMemberProfileTarget | null): boolean {
+  if (!profile || normalizeChannelKey(profile.channel) !== "zalo") return false;
+  if (cleanText(profile.externalId) === "") return false;
+  return cleanText(profile.avatarUrl) === "" || isWeakMemberName(profile.displayName, profile.externalId);
+}
+
+/** Asks the Zalo worker to fill name/avatar/phone for the member's UID (`conversationNetwork.enrichZaloMember`). */
+export async function enrichZaloMemberProfile(profile: GroupMemberProfileTarget): Promise<EnrichZaloMemberResult | null> {
+  const externalId = cleanText(profile.externalId);
+  if (externalId === "") return null;
+  const res = (await ConversationNetwork.enrichZaloMember({
+    conversationId: profile.conversationId > 0 ? profile.conversationId : undefined,
+    channelAccountId: typeof profile.accountId === "number" ? profile.accountId : undefined,
+    externalId,
+  })) as EnrichZaloMemberResult | null | undefined;
+  return res && typeof res === "object" ? res : null;
+}
+
 /** Loads `ConversationNetwork.groupMembers` and returns the matching member row, if any. */
 export async function hydrateMemberProfile(
   target: GroupMemberProfileTarget,
@@ -399,6 +430,9 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
   const sendingFriend = signal(false);
   const friendSent = signal(false);
   const error = signal<string | null>(null);
+  const enriched = signal<EnrichZaloMemberResult | null>(null);
+  const enriching = signal(false);
+  const copiedPhone = signal(false);
 
   const directComposerOpen = signal(false);
   const directHint = signal<string | null>(null);
@@ -417,7 +451,34 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
   const profile = (): GroupMemberProfileTarget | null => {
     const base = props.member();
     if (!base) return null;
-    return mergeMemberProfile(base, hydrated());
+    const merged = mergeMemberProfile(base, hydrated());
+    const extra = enriched();
+    if (!extra) return merged;
+    const name = cleanText(extra.displayName);
+    const avatar = cleanText(extra.avatarUrl);
+    return {
+      ...merged,
+      displayName: name !== "" && isWeakMemberName(merged.displayName, merged.externalId) ? name : merged.displayName,
+      avatarUrl: cleanText(merged.avatarUrl) !== "" ? merged.avatarUrl : avatar !== "" ? avatar : merged.avatarUrl,
+      identityId: merged.identityId ?? (typeof extra.identityId === "number" ? extra.identityId : null),
+    };
+  };
+  const phoneText = () => cleanText(enriched()?.phone);
+
+  /** Zalo only, best effort: a failure never breaks the card (the base profile stays usable). */
+  const enrichMember = async (target: GroupMemberProfileTarget, mine: number) => {
+    if (!needsZaloEnrichment(target)) return;
+    enriching.set(true);
+    try {
+      const res = await enrichZaloMemberProfile(target);
+      if (mine !== loadSeq || !res) return;
+      enriched.set(res);
+      if (res.updated) props.onMemberEnriched?.(res, target);
+    } catch {
+      // Soft-fail: the worker may be offline or the UID private.
+    } finally {
+      if (mine === loadSeq) enriching.set(false);
+    }
   };
 
   const loadMemberDetail = async (target: GroupMemberProfileTarget): Promise<GroupMemberDetail | null> => {
@@ -428,13 +489,15 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
       const found = await hydrateMemberProfile(target);
       if (mine !== loadSeq) return null;
       hydrated.set(found);
-      return found;
     } catch {
       // Keep base target metadata usable even if hydration fails.
-      return null;
     } finally {
       if (mine === loadSeq) loading.set(false);
     }
+    if (mine !== loadSeq) return null;
+    const found = hydrated();
+    void enrichMember(mergeMemberProfile(target, found), mine);
+    return found;
   };
 
   effect(() => {
@@ -443,9 +506,14 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
     if (!open || !target) {
       loadSeq += 1;
       hydrated.set(null);
+      enriched.set(null);
+      enriching.set(false);
       return;
     }
     hydrated.set(null);
+    enriched.set(null);
+    enriching.set(false);
+    copiedPhone.set(false);
     avatarFailed.set(false);
     copied.set(false);
     error.set(null);
@@ -463,13 +531,28 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
     void loadMemberDetail(target);
   });
 
+  const copyPhone = async () => {
+    const phone = phoneText();
+    if (!phone || copiedPhone()) return;
+    try {
+      await Clipboard.writeText(phone);
+      copiedPhone.set(true);
+      setTimeout(() => copiedPhone.set(false), 1600);
+      notify("Đã sao chép số điện thoại.", "success");
+    } catch (e) {
+      const f = report(e);
+      error.set(f.message);
+    }
+  };
+
   const copyExternalId = async () => {
     const p = profile();
     const ext = cleanText(p?.externalId);
-    if (!ext) return;
+    if (!ext || copied()) return;
     try {
       await Clipboard.writeText(ext);
       copied.set(true);
+      setTimeout(() => copied.set(false), 1600);
       notify("Đã sao chép mã định danh.", "success");
     } catch (e) {
       const f = report(e);
@@ -642,7 +725,7 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
       open={props.open() && profile() !== null}
       title="Thông tin thành viên"
       onClose={props.onClose}
-      class="m-auto w-[460px] max-w-[92%] rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+      class="m-auto w-[400px] max-w-[92%] rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg transition-opacity duration-150 ease-out"
     >
       <If when={profile() !== null}>
         <View class="gap-4">
@@ -684,95 +767,25 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
                     {memberRoleLabel(profile()?.participantRole)}
                   </Text>
                 </View>
+                <Badge
+                  testID="member-profile-crm-status"
+                  label={hasLead() ? (cleanText(profile()?.leadName) || `Khách hàng #${profile()?.leadId}`) : "Chưa là khách hàng"}
+                  tone={hasLead() ? "success" : "neutral"}
+                />
               </View>
             </View>
           </View>
 
-          <If when={loading()}>
-            <Text testID="member-profile-loading" class="text-xs text-ink-tertiary">
-              Đang đồng bộ thông tin thành viên…
-            </Text>
-          </If>
-
-          {/* External ID / Phone + Copy */}
-          <View class="gap-1.5 rounded-[10px] border border-edge bg-card p-3">
-            <Text class="text-[11px] font-medium text-ink-secondary">
-              {memberExternalIdLabel(profile()?.channel ?? "other")}
-            </Text>
-            <View class="flex-row items-center justify-between gap-2">
-              <Text
-                testID="member-profile-external-id"
-                class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink tabular-nums"
-              >
-                {externalIdText() || "Chưa có mã định danh"}
-              </Text>
-              <Button
-                testID="member-profile-copy-id"
-                size="sm"
-                variant="secondary"
-                icon={copied() ? "check" : "copy"}
-                label={copied() ? "Đã chép" : "Sao chép"}
-                tooltip="Sao chép UID / SĐT"
-                disabled={externalIdText() === ""}
-                onPress={() => { void copyExternalId(); }}
-              />
-            </View>
-          </View>
-
-          {/* CRM Lead Status */}
-          <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-[10px] border border-edge bg-card p-3">
-            <View class="min-w-0 flex-1 gap-1">
-              <Text class="text-[11px] font-medium text-ink-secondary">Khách hàng CRM</Text>
-              <If when={hasLead()}>
-                <Badge
-                  label={cleanText(profile()?.leadName) || `Khách hàng #${profile()?.leadId}`}
-                  tone="success"
-                />
-              </If>
-              <If when={!hasLead()}>
-                <Badge label="Chưa lưu thành Khách hàng" tone="neutral" />
-              </If>
-            </View>
-            <View class="shrink-0">
-              <If when={hasLead()}>
-                <Button
-                  testID="member-profile-view-lead"
-                  size="sm"
-                  variant="secondary"
-                  icon="eye"
-                  label="Xem hồ sơ KH"
-                  tooltip="Xem hồ sơ khách hàng"
-                  onPress={() => {
-                    const id = profile()?.leadId;
-                    if (typeof id === "number" && id > 0) props.onViewLead?.(id);
-                  }}
-                />
-              </If>
-              <If when={!hasLead()}>
-                <Button
-                  testID="member-profile-save-lead"
-                  size="sm"
-                  variant="primary"
-                  icon="user-plus"
-                  label={savingLead() ? "Đang lưu…" : "+ Lưu thành Khách hàng"}
-                  tooltip="Lưu thành viên thành khách hàng CRM"
-                  disabled={savingLead()}
-                  onPress={() => { void saveAsLead(); }}
-                />
-              </If>
-            </View>
-          </View>
-
-          {/* Action bar: Direct 1-1 chat + optional Friend Request */}
-          <View class="flex-row flex-wrap items-center gap-2">
+          {/* Quick actions right under the header: one tap each, guarded against double taps by their busy state */}
+          <View testID="member-profile-quick-actions" class="flex-row flex-wrap items-center gap-2">
             <Button
               testID="member-profile-direct-chat"
               size="sm"
               variant="secondary"
               icon="message-circle"
-              label={openingDirect() ? "Đang kiểm tra…" : "Nhắn tin 1-1"}
+              label={openingDirect() ? "Đang kiểm tra…" : "Nhắn tin riêng"}
               tooltip="Mở hoặc bắt đầu hội thoại 1-1"
-              disabled={openingDirect()}
+              disabled={openingDirect() || sendingDirect()}
               onPress={() => { void handleDirectChat(); }}
             />
             <If when={canSendFriendRequest()}>
@@ -790,6 +803,80 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
                 disabled={friendSent() || openingFriend() || sendingFriend() || missingZaloUid()}
                 onPress={() => { void handleFriendRequest(); }}
               />
+            </If>
+            <If when={hasLead()}>
+              <Button
+                testID="member-profile-view-lead"
+                size="sm"
+                variant="secondary"
+                icon="eye"
+                label="Xem khách hàng"
+                tooltip="Xem hồ sơ khách hàng"
+                onPress={() => {
+                  const id = profile()?.leadId;
+                  if (typeof id === "number" && id > 0) props.onViewLead?.(id);
+                }}
+              />
+            </If>
+            <If when={!hasLead()}>
+              <Button
+                testID="member-profile-save-lead"
+                size="sm"
+                variant="secondary"
+                icon="user-plus"
+                label={savingLead() ? "Đang lưu…" : "Lưu khách hàng"}
+                tooltip="Lưu thành viên thành khách hàng CRM"
+                disabled={savingLead()}
+                onPress={() => { void saveAsLead(); }}
+              />
+            </If>
+            <Button
+              testID="member-profile-copy-id"
+              size="sm"
+              variant="ghost"
+              icon={copied() ? "check" : "copy"}
+              label={copied() ? "Đã chép" : "Sao chép ID"}
+              tooltip="Sao chép UID / SĐT"
+              disabled={externalIdText() === "" || copied()}
+              onPress={() => { void copyExternalId(); }}
+            />
+          </View>
+
+          <If when={loading()}>
+            <Text testID="member-profile-loading" class="text-xs text-ink-tertiary">
+              Đang đồng bộ thông tin thành viên…
+            </Text>
+          </If>
+          <If when={enriching()}>
+            <Text testID="member-profile-enriching" class="text-xs text-ink-tertiary">
+              Đang bổ sung tên và ảnh từ Zalo…
+            </Text>
+          </If>
+
+          {/* External ID / phone */}
+          <View class="gap-1.5 rounded-[10px] border border-edge bg-card p-3">
+            <Text class="text-[11px] font-medium text-ink-secondary">
+              {memberExternalIdLabel(profile()?.channel ?? "other")}
+            </Text>
+            <Text
+              testID="member-profile-external-id"
+              class="min-w-0 truncate text-[13px] font-medium text-ink tabular-nums"
+            >
+              {externalIdText() || "Chưa có mã định danh"}
+            </Text>
+            <If when={phoneText() !== ""}>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text testID="member-profile-phone" class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink tabular-nums">
+                  {phoneText()}
+                </Text>
+                <IconButton
+                  testID="member-profile-copy-phone"
+                  icon={copiedPhone() ? "check" : "copy"}
+                  label="Sao chép số điện thoại"
+                  tooltip="Sao chép SĐT"
+                  onPress={() => { void copyPhone(); }}
+                />
+              </View>
             </If>
           </View>
 
