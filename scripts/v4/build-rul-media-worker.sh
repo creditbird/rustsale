@@ -48,6 +48,7 @@ media_mods=(
   "$root/rul-core/media/media_spool.rul"
   "$root/rul-core/media/outbox_ops.rul"
   "$root/rul-core/media/clipboard_stage.rul"
+  "$root/rul-core/media/outbox_attach.rul"
   "$root/rul-core/media/media_worker_main.rul"
 )
 

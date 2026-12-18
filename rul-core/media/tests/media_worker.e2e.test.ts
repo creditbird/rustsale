@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import * as net from "node:net";
@@ -163,7 +164,8 @@ function initTestDb(dbPath: string): Database {
       size_bytes INTEGER,
       local_path TEXT,
       remote_url TEXT,
-      thumbnail_url TEXT
+      thumbnail_url TEXT,
+      created_at TEXT
     );
     CREATE TABLE message_reactions (
       message_id INTEGER NOT NULL,
@@ -252,6 +254,47 @@ function encryptFbToken(masterKey: Buffer, accountId: number, pageId: string, to
   return Buffer.concat([nonce, ct, tag]).toString("base64");
 }
 
+interface MpPart {
+  headers: string;
+  name: string;
+  filename: string | null;
+  contentType: string | null;
+  data: Buffer;
+}
+
+/** Minimal strict multipart/form-data parser over raw bytes (binary safe). */
+function parseMultipart(body: Buffer, boundary: string): MpPart[] | null {
+  const delim = Buffer.from(`--${boundary}`);
+  const parts: MpPart[] = [];
+  let pos = body.indexOf(delim);
+  if (pos !== 0) return null;
+  while (true) {
+    pos += delim.length;
+    if (body.subarray(pos, pos + 2).toString("latin1") === "--") {
+      return body.subarray(pos + 2).toString("latin1") === "\r\n" ? parts : null;
+    }
+    if (body.subarray(pos, pos + 2).toString("latin1") !== "\r\n") return null;
+    pos += 2;
+    const hdrEnd = body.indexOf(Buffer.from("\r\n\r\n"), pos);
+    if (hdrEnd < 0) return null;
+    const headers = body.subarray(pos, hdrEnd).toString("latin1");
+    const dataStart = hdrEnd + 4;
+    const next = body.indexOf(Buffer.from(`\r\n--${boundary}`), dataStart);
+    if (next < 0) return null;
+    const nameM = /name="([^"]*)"/.exec(headers);
+    const fnM = /filename="([^"]*)"/.exec(headers);
+    const ctM = /\r\nContent-Type: ([^\r\n]*)/i.exec(headers);
+    parts.push({
+      headers,
+      name: nameM ? nameM[1] : "",
+      filename: fnM ? fnM[1] : null,
+      contentType: ctM ? ctM[1] : null,
+      data: Buffer.from(body.subarray(dataStart, next)),
+    });
+    pos = next + 2;
+  }
+}
+
 function startMockSmtpServer(): Promise<{
   port: number;
   received: { mailFrom: string; rcptTo: string; data: string }[];
@@ -322,7 +365,14 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
   let dataDir = "";
   let db!: Database;
   let worker!: MediaWorkerHarness;
-  let fbRequests: { path: string; auth: string | null; body: unknown }[] = [];
+  let fbRequests: {
+    path: string;
+    auth: string | null;
+    body: unknown;
+    contentType: string;
+    raw: Buffer;
+    parts: MpPart[] | null;
+  }[] = [];
   let fbServer!: ReturnType<typeof Bun.serve>;
   let mediaServer!: ReturnType<typeof Bun.serve>;
   let smtpServer!: { port: number; received: { mailFrom: string; rcptTo: string; data: string }[]; close: () => void };
@@ -359,11 +409,23 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
-        const body = await req.json();
+        const contentType = req.headers.get("content-type") ?? "";
+        const raw = Buffer.from(await req.arrayBuffer());
+        let body: unknown = null;
+        let parts: MpPart[] | null = null;
+        const bm = /^multipart\/form-data; boundary=(\S+)$/.exec(contentType);
+        if (bm) {
+          parts = parseMultipart(raw, bm[1]);
+        } else {
+          body = JSON.parse(raw.toString("utf8"));
+        }
         fbRequests.push({
           path: url.pathname,
           auth: req.headers.get("authorization"),
           body,
+          contentType,
+          raw,
+          parts,
         });
         return Response.json({ message_id: "m_mock_fb_12345" });
       },
@@ -717,6 +779,268 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     const mail = smtpServer.received[smtpServer.received.length - 1];
     expect(mail.rcptTo).toContain("buyer@customer.test");
     expect(mail.data).toContain("Email body from pure Rul media worker");
+  });
+
+  // ---- #446 Track 1B: real multipart/form-data (Messenger) & multipart/mixed (Email) ----
+  function stageRow(
+    conversationId: number,
+    o: { fileName: string; mime: string; mediaType: string; bytes: Buffer | null; sparse?: number; asSymlinkTo?: string },
+  ): { id: string; path: string } {
+    const dir = join(dataDir, "attachments-spool");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const id = `stg-${randomBytes(6).toString("hex")}`;
+    const path = join(dir, `${id}.bin`);
+    if (o.asSymlinkTo) {
+      symlinkSync(o.asSymlinkTo, path);
+    } else if (o.sparse) {
+      writeFileSync(path, Buffer.alloc(0), { mode: 0o600 });
+      truncateSync(path, o.sparse);
+    } else if (o.bytes) {
+      writeFileSync(path, o.bytes, { mode: 0o600 });
+    }
+    db.run(
+      "INSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'staged', '2099-01-01T00:00:00Z', '2026-12-18T00:00:00Z')",
+      [id, conversationId, id, o.mediaType, o.mime, o.fileName, o.bytes ? o.bytes.length : (o.sparse ?? 0), path],
+    );
+    return { id, path };
+  }
+
+  const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1"), randomBytes(5000), Buffer.from("\r\n--RSaleBoundary\r\n%%EOF\n")]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(3000)]);
+  const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(300, 0), randomBytes(70000)]);
+  const DOCX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]), randomBytes(40000), Buffer.from("word/document.xml")]);
+
+  async function sendAtt(conv: number, parts: unknown[], extra: Record<string, unknown> = {}) {
+    return await worker.call("conversationActions.sendBatch", { conversationId: conv, parts, ...extra });
+  }
+
+  test("Messenger multipart: PDF + caption -> text message then real multipart/form-data with byte-exact filedata, row persisted", async () => {
+    const st = stageRow(20, { fileName: "bao-gia.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    const before = fbRequests.length;
+    const r = await sendAtt(
+      20,
+      [
+        { type: "text", text: "Báo giá đính kèm" },
+        { type: "attachment", stagedAttachmentId: st.id },
+      ],
+      { messageTag: "HUMAN_AGENT" },
+    );
+    expect(r.err).toBeUndefined();
+    const msgs = (r.ok as { messages: Array<{ status: string }> }).messages;
+    expect(msgs.length).toBe(2);
+    expect(msgs.every((m) => m.status === "sent")).toBe(true);
+    const reqs = fbRequests.slice(before);
+    expect(reqs.length).toBe(2);
+    expect(reqs[0].contentType).toBe("application/json");
+    expect((reqs[0].body as { message: { text: string } }).message.text).toBe("Báo giá đính kèm");
+    const mp = reqs[1];
+    expect(mp.path).toBe("/v26.0/me/messages");
+    expect(mp.auth).toBe("Bearer EAAB_MOCK_PAGE_TOKEN_XYZ");
+    expect(mp.contentType).toMatch(/^multipart\/form-data; boundary=----RSaleBoundary[0-9a-f]{16}$/);
+    expect(mp.parts).not.toBeNull();
+    const byName = new Map(mp.parts!.map((x) => [x.name, x]));
+    expect(mp.parts!.map((x) => x.name)).toEqual(["recipient", "messaging_type", "tag", "message", "filedata"]);
+    expect(JSON.parse(byName.get("recipient")!.data.toString())).toEqual({ id: "psid-customer-777" });
+    expect(byName.get("messaging_type")!.data.toString()).toBe("MESSAGE_TAG");
+    expect(byName.get("tag")!.data.toString()).toBe("HUMAN_AGENT");
+    expect(JSON.parse(byName.get("message")!.data.toString())).toEqual({
+      attachment: { type: "file", payload: { is_reusable: false } },
+    });
+    const fd = byName.get("filedata")!;
+    expect(fd.filename).toBe("bao-gia.pdf");
+    expect(fd.contentType).toBe("application/pdf");
+    expect(Buffer.compare(fd.data, PDF)).toBe(0);
+    // persisted attachment row + message content_type
+    const row = db.query("SELECT a.attachment_type AS t, a.file_name AS f, a.mime_type AS m, a.size_bytes AS s, a.local_path AS p, a.created_at AS c, m.content_type AS ct FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.local_path = ?").get(st.path) as
+      | { t: string; f: string; m: string; s: number; p: string; c: string; ct: string }
+      | null;
+    expect(row).not.toBeNull();
+    expect(row!.f).toBe("bao-gia.pdf");
+    expect(row!.m).toBe("application/pdf");
+    expect(row!.s).toBe(PDF.length);
+    expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(row!.ct).toBe(row!.t);
+    // the staged row was claimed
+    const stRow = db.query("SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(st.id) as { status: string };
+    expect(stRow.status).not.toBe("staged");
+  });
+
+  test("Messenger multipart: attachment-only PNG/ZIP/DOCX/mp4/ogg -> correct type, RESPONSE, no tag, exact bytes", async () => {
+    const cases: Array<[string, string, string, Buffer, string]> = [
+      ["anh.png", "image/png", "image", PNG, "image"],
+      ["goi.zip", "application/zip", "file", ZIP, "file"],
+      ["hop-dong.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "file", DOCX, "file"],
+      ["clip.mp4", "video/mp4", "video", randomBytes(2048), "video"],
+      ["voice.ogg", "audio/ogg", "audio", randomBytes(2048), "audio"],
+    ];
+    for (const [fileName, mime, mediaType, bytes, gtype] of cases) {
+      const st = stageRow(20, { fileName, mime, mediaType, bytes });
+      const before = fbRequests.length;
+      const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id }]);
+      expect(r.err).toBeUndefined();
+      const reqs = fbRequests.slice(before);
+      expect(reqs.length).toBe(1);
+      const names = reqs[0].parts!.map((x) => x.name);
+      expect(names).toEqual(["recipient", "messaging_type", "message", "filedata"]);
+      const byName = new Map(reqs[0].parts!.map((x) => [x.name, x]));
+      expect(byName.get("messaging_type")!.data.toString()).toBe("RESPONSE");
+      expect(JSON.parse(byName.get("message")!.data.toString()).attachment.type).toBe(gtype);
+      expect(byName.get("filedata")!.filename).toBe(fileName);
+      expect(byName.get("filedata")!.contentType).toBe(mime);
+      expect(Buffer.compare(byName.get("filedata")!.data, bytes)).toBe(0);
+      const n = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE local_path = ?").get(st.path) as { n: number };
+      expect(n.n).toBe(1);
+    }
+  });
+
+  test("Messenger multipart: CRLF / quote / path-traversal in file name and mime cannot inject headers or parts", async () => {
+    const evilName = 'a\r\nX-Evil: 1\r\n"b/../..\\c\0.pdf';
+    const st = stageRow(20, { fileName: evilName, mime: "application/pdf\r\nX-Evil: 2", mediaType: "file", bytes: PDF });
+    const before = fbRequests.length;
+    const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id }]);
+    expect(r.err).toBeUndefined();
+    const mp = fbRequests.slice(before)[0];
+    expect(mp.parts).not.toBeNull();
+    expect(mp.parts!.length).toBe(4); // no injected extra part
+    const fd = mp.parts!.find((x) => x.name === "filedata")!;
+    expect(fd.headers.split("\r\n").length).toBe(2); // Content-Disposition + Content-Type only
+    expect(fd.headers).not.toMatch(/\r\nX-Evil/i);
+    expect(fd.filename).not.toBeNull();
+    expect(fd.filename!).not.toMatch(/[\r\n"\\/\0]/);
+    expect(fd.filename!.endsWith(".pdf")).toBe(true);
+    expect(fd.contentType).toBe("application/octet-stream");
+    expect(Buffer.compare(fd.data, PDF)).toBe(0);
+    const raw = mp.raw.toString("latin1");
+    expect(raw.split("\r\n").filter((l) => l.startsWith("X-Evil")).length).toBe(0);
+  });
+
+  test("Messenger multipart: caption carried on the attachment part is sent as its own text message first", async () => {
+    const st = stageRow(20, { fileName: "anh.png", mime: "image/png", mediaType: "image", bytes: PNG });
+    const before = fbRequests.length;
+    const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id, text: "Chú thích ảnh" }]);
+    expect(r.err).toBeUndefined();
+    const reqs = fbRequests.slice(before);
+    expect(reqs.length).toBe(2);
+    expect((reqs[0].body as { message: { text: string } }).message.text).toBe("Chú thích ảnh");
+    const fd = reqs[1].parts!.find((x) => x.name === "filedata")!;
+    expect(Buffer.compare(fd.data, PNG)).toBe(0);
+    const n = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE local_path = ?").get(st.path) as { n: number };
+    expect(n.n).toBe(1);
+  });
+
+  test("Messenger multipart: invalid path / missing file / over 25 MiB -> -321 / -322 / -323 and staged row not consumed", async () => {
+    // path outside attachments-spool
+    const outside = join(workDir, "outside.pdf");
+    writeFileSync(outside, PDF, { mode: 0o600 });
+    const a = stageRow(20, { fileName: "x.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    db.run("UPDATE conversation_staged_attachments SET local_path = ? WHERE staged_attachment_id = ?", [outside, a.id]);
+    const before = fbRequests.length;
+    const ra = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: a.id }]);
+    expect(ra.err?.code).toBe(-321);
+    // missing file
+    const b = stageRow(20, { fileName: "y.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    rmSync(b.path);
+    const rb = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: b.id }]);
+    expect(rb.err?.code).toBe(-322);
+    // symlink inside the spool (O_NOFOLLOW)
+    const c = stageRow(20, { fileName: "z.pdf", mime: "application/pdf", mediaType: "file", bytes: null, asSymlinkTo: outside });
+    const rc = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: c.id }]);
+    expect([-321, -322]).toContain(rc.err?.code as number);
+    // 25 MiB + 1
+    const d = stageRow(20, { fileName: "big.bin", mime: "application/octet-stream", mediaType: "file", bytes: null, sparse: 25 * 1024 * 1024 + 1 });
+    const rd = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: d.id }]);
+    expect(rd.err?.code).toBe(-323);
+    expect(fbRequests.length).toBe(before); // nothing was sent
+    for (const x of [a, b, c, d]) {
+      const row = db.query("SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(x.id) as { status: string };
+      expect(row.status).toBe("staged");
+    }
+  });
+
+  function decodeMail(data: string): { head: string; boundary: string; parts: { headers: string; body: string }[] } {
+    const sep = data.indexOf("\r\n\r\n");
+    const head = data.slice(0, sep);
+    const m = /Content-Type: multipart\/mixed; boundary="([^"]+)"/i.exec(head);
+    expect(m).not.toBeNull();
+    const boundary = m![1];
+    const bodyAll = data.slice(sep + 4);
+    const segs = bodyAll.split(`--${boundary}`);
+    expect(segs[0].trim()).toBe(""); // no preamble content
+    expect(segs[segs.length - 1].trim()).toBe("--"); // closing delimiter
+    const parts = segs.slice(1, -1).map((seg) => {
+      const body = seg.replace(/^\r\n/, "").replace(/\r\n$/, "");
+      const i = body.indexOf("\r\n\r\n");
+      return { headers: body.slice(0, i), body: body.slice(i + 4) };
+    });
+    return { head, boundary, parts };
+  }
+
+  test("Email multipart/mixed: UTF-8 text part + base64 PDF/PNG/ZIP decode byte-for-byte, rows persisted", async () => {
+    const cases: Array<[string, string, string, Buffer]> = [
+      ["bao-gia.pdf", "application/pdf", "file", PDF],
+      ["anh.png", "image/png", "image", PNG],
+      ["goi.zip", "application/zip", "file", ZIP],
+    ];
+    for (const [fileName, mime, mediaType, bytes] of cases) {
+      const st = stageRow(30, { fileName, mime, mediaType, bytes });
+      const before = smtpServer.received.length;
+      const r = await sendAtt(30, [
+        { type: "attachment", stagedAttachmentId: st.id, text: "Kính gửi anh/chị — báo giá đính kèm ✔" },
+      ]);
+      expect(r.err).toBeUndefined();
+      expect(smtpServer.received.length).toBe(before + 1);
+      const mail = smtpServer.received[smtpServer.received.length - 1];
+      expect(mail.rcptTo).toContain("buyer@customer.test");
+      const mime1 = decodeMail(mail.data);
+      expect(mime1.parts.length).toBe(2);
+      expect(mime1.parts[0].headers).toContain("Content-Type: text/plain; charset=UTF-8");
+      expect(mime1.parts[0].headers).toContain("Content-Transfer-Encoding: 8bit");
+      expect(mime1.parts[0].body).toContain("Kính gửi anh/chị — báo giá đính kèm ✔");
+      const ph = mime1.parts[1].headers;
+      expect(ph).toContain(`Content-Type: ${mime}; name="${fileName}"`);
+      expect(ph).toContain(`Content-Disposition: attachment; filename="${fileName}"`);
+      expect(ph).toContain("Content-Transfer-Encoding: base64");
+      const lines = mime1.parts[1].body.split("\r\n").filter((l) => l.length > 0);
+      expect(lines.every((l) => l.length <= 76)).toBe(true);
+      expect(lines.slice(0, -1).every((l) => l.length === 76)).toBe(true);
+      expect(Buffer.compare(Buffer.from(lines.join(""), "base64"), bytes)).toBe(0);
+      const row = db.query("SELECT file_name AS f, mime_type AS m, size_bytes AS s, attachment_type AS t, created_at AS c FROM message_attachments WHERE local_path = ?").get(st.path) as
+        | { f: string; m: string; s: number; t: string; c: string }
+        | null;
+      expect(row).not.toBeNull();
+      expect(row!.f).toBe(fileName);
+      expect(row!.m).toBe(mime);
+      expect(row!.s).toBe(bytes.length);
+      expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT/);
+    }
+  });
+
+  test("Email multipart/mixed: CRLF injection in file name / mime cannot add headers or parts; > 16 MiB -> -323", async () => {
+    const st = stageRow(30, {
+      fileName: 'x\r\nBcc: evil@attacker.test\r\n"y/../z.pdf',
+      mime: "application/pdf\r\nBcc: evil@attacker.test",
+      mediaType: "file",
+      bytes: PDF,
+    });
+    const before = smtpServer.received.length;
+    const r = await sendAtt(30, [{ type: "attachment", stagedAttachmentId: st.id, text: "inj\r\nBcc: evil@attacker.test" }]);
+    expect(r.err).toBeUndefined();
+    const mail = smtpServer.received[smtpServer.received.length - 1];
+    expect(smtpServer.received.length).toBe(before + 1);
+    const hdrBlock = mail.data.slice(0, mail.data.indexOf("\r\n\r\n"));
+    expect(hdrBlock).not.toMatch(/^Bcc:/im);
+    const d = decodeMail(mail.data);
+    expect(d.parts.length).toBe(2);
+    expect(d.parts[1].headers.split("\r\n").length).toBe(3);
+    expect(d.parts[1].headers).not.toMatch(/\r\nBcc:/i);
+    const fnm = /filename="([^"]*)"/.exec(d.parts[1].headers)!;
+    expect(fnm[1]).not.toMatch(/[\r\n"\\/]/);
+    expect(fnm[1].endsWith(".pdf")).toBe(true);
+    // over 16 MiB raw for email
+    const big = stageRow(30, { fileName: "big.bin", mime: "application/octet-stream", mediaType: "file", bytes: null, sparse: 16 * 1024 * 1024 + 1 });
+    const rb = await sendAtt(30, [{ type: "attachment", stagedAttachmentId: big.id }]);
+    expect(rb.err?.code).toBe(-323);
+    expect(smtpServer.received.length).toBe(before + 1);
   });
 
   test("outbox_ops: startDirect, forwardMessage, messageReactions, importGroupMembers", async () => {
