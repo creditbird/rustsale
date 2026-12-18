@@ -46,10 +46,10 @@ function SidebarItem(props: { id: (typeof NAV)[number]["id"]; label: string; ico
       selected={route() === props.id}
       accessibilityLabel={props.label}
       onPress={() => route.set(props.id)}
-      class={`group h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${ROW}`}
+      class={`group h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default ${ROW} transition duration-150 ease-out active:scale-[0.98] disabled:active:scale-100 motion-reduce:active:scale-100`}
     >
-      <Icon name={props.icon} class="tint-ink-secondary group-selected:tint-ink" />
-      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary transition-colors duration-150 ease-out group-selected:font-medium group-selected:text-ink">{props.label}</Text>
+      <Icon name={props.icon} class="tint-ink-secondary transition-colors duration-150 ease-out group-hover:tint-ink group-selected:tint-ink" />
+      <Text class="min-w-0 flex-1 truncate text-[13px] text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink group-selected:font-medium group-selected:text-ink">{props.label}</Text>
     </Base>
   );
 }
@@ -164,7 +164,7 @@ export function Shell() {
               accessibilityLabel={t("shell.updateA11y")}
               tooltip={<Tooltip text={t("shell.updateTooltip")} placement="right" />}
               onPress={openUpdateModal}
-              class={`h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default ${ROW}`}
+              class={`h-8 flex-row items-center gap-2.5 px-2.5 cursor-pointer disabled:cursor-default ${ROW} transition duration-150 ease-out active:scale-[0.98] disabled:active:scale-100 motion-reduce:active:scale-100`}
             >
               <Icon name="refresh-cw" class="tint-accent-text" />
               <Text class="min-w-0 flex-1 truncate text-[13px] text-accent-text">{`${t("shell.updatePrefix")} ${updateBadgeLabel()}`}</Text>
@@ -175,7 +175,7 @@ export function Shell() {
             accessibilityLabel={t("shell.licenseA11y")}
             tooltip={<Tooltip text={t("shell.licenseTooltip")} placement="right" />}
             onPress={openLicenseModal}
-            class={`flex-row items-center gap-2.5 px-2.5 py-1.5 cursor-pointer disabled:cursor-default ${ROW}`}
+            class={`flex-row items-center gap-2.5 px-2.5 py-1.5 cursor-pointer disabled:cursor-default ${ROW} transition duration-150 ease-out active:scale-[0.98] disabled:active:scale-100 motion-reduce:active:scale-100`}
           >
             <Icon name={licenseVerified() ? "shield-check" : "key-round"} class={licenseVerified() ? "tint-success" : "tint-ink-secondary"} />
             <View class="min-w-0 flex-1">

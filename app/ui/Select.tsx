@@ -1,7 +1,7 @@
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Icon } from "./Icon";
-import { FIELD, POPUP, POPUP_ITEM } from "./recipes";
+import { FIELD, MOTION_FAST, POPUP, POPUP_ITEM } from "./recipes";
 
 export interface SelectItem {
   value: string;
@@ -20,7 +20,10 @@ export interface SelectProps {
   searchable?: boolean;
 }
 
-/** A field-looking trigger that opens a popup list; the trigger truncates, the popup scrolls. */
+/**
+ * A field-looking trigger that opens a native NSH popup list (Escape & outside-press dismiss natively);
+ * the trigger truncates, the popup scrolls and transitions smoothly within 150ms (honouring reduceMotion()).
+ */
 export function Select(props: SelectProps) {
   const title = () => props.items.find((i) => i.value === props.value)?.title;
   return (
@@ -34,19 +37,23 @@ export function Select(props: SelectProps) {
       accessibilityLabel={props.label}
       onChange={({ value }) => props.onValue(value ?? null)}
       offset={4}
-      popupClass={POPUP}
+      popupClass={reduceMotion() ? POPUP : `${POPUP} transition ${MOTION_FAST}`}
+      popupStartingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
+      popupEndingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
+      backdropClass="bg-ink/40"
+      searchClass={`mx-1 mb-1 h-8 px-2.5 ${FIELD}`}
       listClass="max-h-[280px]"
       itemClass={POPUP_ITEM}
       class="w-full"
       trigger={
         <View
           testID={props.testID ? `${props.testID}-trigger` : undefined}
-          class={`h-8 flex-row items-center justify-between gap-2 px-3 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out ${FIELD}`}
+          class={`group h-8 flex-row items-center justify-between gap-2 px-3 cursor-pointer disabled:cursor-default active:bg-control active:border-hairline aria-expanded:border-hairline transition-colors duration-150 ease-out ${FIELD}`}
         >
-          <Text class={`min-w-0 flex-1 truncate text-[13px] ${title() ? "text-ink" : "text-ink-tertiary"}`}>
+          <Text class={`min-w-0 flex-1 truncate text-[13px] transition-colors duration-150 ease-out ${title() ? "text-ink" : "text-ink-tertiary"}`}>
             {title() ?? props.placeholder ?? ""}
           </Text>
-          <Icon name="chevron-down" />
+          <Icon name="chevron-down" class="tint-ink-secondary transition-transform duration-150 ease-out group-aria-expanded:rotate-180" />
         </View>
       }
       renderItem={(entry) => (

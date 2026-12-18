@@ -57,9 +57,9 @@ export function DataTable<T>(props: DataTableProps<T>) {
                 testID={props.testID ? `${props.testID}-sort-${c().key}` : undefined}
                 accessibilityLabel={`Sắp xếp theo ${c().title}`}
                 onPress={() => props.onSort?.(c().key)}
-                class={`${colClass(c())} flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
+                class={`group ${colClass(c())} flex-row items-center gap-1 cursor-pointer disabled:cursor-default ${ROW}`}
               >
-                <Text class={`truncate text-xs font-medium text-ink-secondary ${c().align === "right" ? "text-right" : ""}`}>{c().title}</Text>
+                <Text class={`truncate text-xs font-medium text-ink-secondary transition-colors duration-150 ease-out group-hover:text-ink ${c().align === "right" ? "text-right" : ""}`}>{c().title}</Text>
                 <If when={props.sortKey === c().key}>
                   <Icon name={props.sortDesc ? "chevron-down" : "chevron-up"} size={12} />
                 </If>

@@ -1,5 +1,6 @@
-import { Text } from "nsh";
+import { reduceMotion, Text } from "nsh";
 import { Tooltip as BaseTooltip, type Placement } from "nsh/base";
+import { MOTION_FAST } from "./recipes";
 
 export type TooltipPlacement = Placement;
 
@@ -24,7 +25,13 @@ export function Tooltip(props: TooltipProps) {
       placement={props.placement ?? "top"}
       delay={props.delay ?? 250}
       disabled={props.disabled}
-      class="rounded-[6px] bg-ink px-2 py-1 shadow-md"
+      class={
+        reduceMotion()
+          ? "rounded-[6px] bg-ink px-2 py-1 shadow-md"
+          : `rounded-[6px] bg-ink px-2 py-1 shadow-md transition ${MOTION_FAST}`
+      }
+      startingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
+      endingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
     >
       <Text class="text-xs text-app">{props.text}</Text>
     </BaseTooltip>

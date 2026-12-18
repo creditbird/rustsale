@@ -545,7 +545,7 @@ export function LeadDetail(props: LeadDetailProps) {
         </If>
       </DetailPanel>
 
-      <Modal open={zaloOpen()} title="Gửi Zalo" onClose={closeZalo}>
+      <Modal open={zaloOpen()} title="Gửi Zalo" onClose={closeZalo} preventClose={zaloBusy()}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`Gửi một tin Zalo cho ${props.lead().name}.`}</Text>
           <Select
@@ -579,7 +579,7 @@ export function LeadDetail(props: LeadDetailProps) {
         </View>
       </Modal>
 
-      <Modal open={emailOpen()} title="Gửi email" onClose={closeEmail}>
+      <Modal open={emailOpen()} title="Gửi email" onClose={closeEmail} preventClose={emailBusy()}>
         <View class="gap-3">
           <Text class="text-[13px] text-ink-secondary">{`Gửi email tới ${props.lead().email ?? ""}.`}</Text>
           <Select
