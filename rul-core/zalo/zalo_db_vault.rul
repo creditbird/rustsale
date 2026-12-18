@@ -3225,8 +3225,11 @@ If $z63_ism
         $z63m_aka = CmpEq $z63m_ak 6
         If $z63m_aka
           %any_arr = 1
-          %stream_id = Add %pg 0
           $z63m_asz = Call json::node_size(%cur_arr)
+          $z63m_aszp = CmpGt $z63m_asz 0
+          If $z63m_aszp
+            %stream_id = Add %pg 0
+          End
           %batch_cnt = Add %batch_cnt $z63m_asz
           If $z63m_p1
             %gm_cnt = Add %gm_cnt $z63m_asz
@@ -3277,17 +3280,16 @@ If $z63_ism
       Br 0
     End
   End
-  $z63m_fg1 = CmpGt %gm_cnt 0
-  $z63m_fg2 = CmpEq %base_grp 1
-  $z63m_fg = MaskOr $z63m_fg1 $z63m_fg2
-  If $z63m_fg
-    $z63m_ocm = CmpEq $z63_im3 1
-    If $z63m_ocm
-      %stream_id = 1
-    End
-  End
   $z63_isoldm = CmpEq $z63_im3 1
   If $z63_isoldm
+    %stream_id = %base_grp
+    $z63m_cmdabs = MaskNot $z63_cmdh
+    If $z63m_cmdabs
+      $z63m_gmp = CmpGt %gm_cnt 0
+      If $z63m_gmp
+        %stream_id = 1
+      End
+    End
     %exp_len = Call 48($z63_dnd, 18797, 12, 61440)
     $z63_me0 = CmpLt %exp_len 1
     If $z63_me0
@@ -3447,8 +3449,11 @@ If $z63_isr
         $z63r_aka = CmpEq $z63r_ak 6
         If $z63r_aka
           %any_arr = 1
-          %stream_id = Add %pg 2
           $z63r_asz = Call json::node_size(%cur_arr)
+          $z63r_aszp = CmpGt $z63r_asz 0
+          If $z63r_aszp
+            %stream_id = Add %pg 2
+          End
           %batch_cnt = Add %batch_cnt $z63r_asz
           If $z63r_p1
             %gm_cnt = Add %gm_cnt $z63r_asz
@@ -3511,14 +3516,16 @@ If $z63_isr
       Br 0
     End
   End
-  $z63r_fg1 = CmpGt %gm_cnt 0
-  $z63r_fg2 = CmpEq %base_grp 1
-  $z63r_fg = MaskOr $z63r_fg1 $z63r_fg2
-  If $z63r_fg
-    %stream_id = 3
-  End
   $z63_isoldr = CmpEq $z63_ir2 1
   If $z63_isoldr
+    %stream_id = Add %base_grp 2
+    $z63r_cmdabs = MaskNot $z63_cmdh
+    If $z63r_cmdabs
+      $z63r_gmp = CmpGt %gm_cnt 0
+      If $z63r_gmp
+        %stream_id = 3
+      End
+    End
     %exp_len = Call 48($z63_dnd, 18797, 12, 61440)
     $z63_re0 = CmpLt %exp_len 1
     If $z63_re0

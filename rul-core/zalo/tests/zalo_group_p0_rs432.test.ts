@@ -1206,4 +1206,222 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       await env.close();
     }
   }, 60_000);
+
+  // ===========================================================================================
+  // 9. catch-up stream routing (old_messages / old_reactions) must follow the cmd, never an empty counterpart array
+  // ===========================================================================================
+  const dmMsg = (id: string, actionId: string) => gm(id, { uidFrom: "88001", idTo: SELF_UID, dName: "Khach A", actionId });
+  const directConv = (db: Database) =>
+    db.exec(`INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (11, 1, '88001', 'direct', 'Khach A', 'active', '${NOW}', '${NOW}')`);
+  const catchFrames = (env: Env) => env.ws!.clientFrames.filter((f) => [510, 511, 610, 611].includes(f.cmd)).map((f) => `${f.cmd}:${f.json?.lastId ?? "?"}`);
+  const reactedIds = (env: Env) => {
+    const d = env.ro();
+    try {
+      return (d.query("SELECT m.provider_message_id p FROM message_reactions r JOIN messages m ON m.id=r.message_id ORDER BY 1").all() as any[]).map((x) => x.p as string);
+    } finally {
+      d.close();
+    }
+  };
+
+  for (const withEmpty of [true, false]) {
+    test(`9a. cmd 510 {msgs:[..]${withEmpty ? ", groupMsgs:[]" : ""}, lastActionId} => checkpoint goes to user_msg (stream 0) and 510 paging continues (never group_msg)`, async () => {
+      let n = 0;
+      const env = await startEnv({ tag: `s9a${withEmpty ? "e" : "n"}`, checkpoints: { user_msg: "49000" }, seed: directConv });
+      const pg = (msgs: any[], last?: string) => ({ data: { msgs, ...(withEmpty ? { groupMsgs: [] } : {}), ...(last ? { lastActionId: last } : {}) } });
+      env.ws!.respond = (c, f) => {
+        if (f.cmd !== 510) return false;
+        n++;
+        const lastId = String(f.json?.lastId ?? "");
+        if (n === 1) c.zca(510, 1, 2, pg([dmMsg("p1_a", "50001"), dmMsg("p1_b", "50002")], "50009"));
+        else if (lastId === "50009") c.zca(510, 1, 2, pg([dmMsg("p1_c", "50010")], "50019"));
+        else c.zca(510, 1, 2, { data: { msgs: [] } });
+        return true;
+      };
+      try {
+        await waitUntil(() => env.worker.deltaIds().includes("p1_c"), 20000, "510 page 2 ingested");
+        await waitUntil(() => env.cp("user_msg") === "50019", 10000, "user_msg checkpoint");
+        expect(env.cp("group_msg")).toBeNull();
+        expect(catchFrames(env)).not.toContain("511:50009");
+      } finally {
+        await env.close();
+      }
+    }, 60_000);
+
+    test(`9b. cmd 610 {reacts:[..]${withEmpty ? ", reactGroups:[]" : ""}, lastActionId} => checkpoint goes to user_react (stream 2) and 610 paging continues (never group_react)`, async () => {
+      let n = 0;
+      const env = await startEnv({
+        tag: `s9b${withEmpty ? "e" : "n"}`,
+        checkpoints: { user_react: "80000" },
+        seed: (db) => {
+          directConv(db);
+          seedMsg(db, 311, 11, "d_r1", "cd_r1", "tin rieng 1");
+          seedMsg(db, 312, 11, "d_r2", "cd_r2", "tin rieng 2");
+          seedMsg(db, 313, 11, "d_r3", "cd_r3", "tin rieng 3");
+        },
+      });
+      const rx = (aid: string, mid: string, icon: string) => ({ actionId: aid, msgId: mid, uidFrom: "88001", idTo: SELF_UID, rIcon: icon, rType: 5 });
+      const pg = (reacts: any[], last?: string) => ({ data: { reacts, ...(withEmpty ? { reactGroups: [] } : {}), ...(last ? { lastActionId: last } : {}) } });
+      env.ws!.respond = (c, f) => {
+        if (f.cmd !== 610) return false;
+        n++;
+        const lastId = String(f.json?.lastId ?? "");
+        if (n === 1) c.zca(610, 1, 2, pg([rx("80001", "d_r1", "/-heart"), rx("80002", "d_r2", "/-heart")], "80009"));
+        else if (lastId === "80009") c.zca(610, 1, 2, pg([rx("80010", "d_r3", "/-strong")], "80019"));
+        else c.zca(610, 1, 2, { data: { reacts: [] } });
+        return true;
+      };
+      try {
+        await waitUntil(() => reactedIds(env).includes("d_r3"), 20000, "610 page 2 ingested");
+        await waitUntil(() => env.cp("user_react") === "80019", 10000, "user_react checkpoint");
+        expect(env.cp("group_react")).toBeNull();
+        expect(catchFrames(env)).not.toContain("611:80009");
+      } finally {
+        await env.close();
+      }
+    }, 60_000);
+  }
+
+  test("9c. an EMPTY 510 page carrying both keys {msgs:[],groupMsgs:[]} must not end the 511 group catch-up (2 pages still fetched, group_msg checkpoint advances)", async () => {
+    let n511 = 0;
+    const env = await startEnv({ tag: "s9c", checkpoints: { group_msg: "69000" }, seed: (db) => seedGroup(db, 10, "grp_alpha", "Nhom Alpha") });
+    env.ws!.respond = (c, f) => {
+      if (f.cmd === 510) {
+        c.zca(510, 1, 2, { data: { msgs: [], groupMsgs: [] } });
+        return true;
+      }
+      if (f.cmd !== 511) return false;
+      n511++;
+      const lastId = String(f.json?.lastId ?? "");
+      // answer 511 page 1 a bit later so the empty 510 page is processed first
+      if (n511 === 1) setTimeout(() => c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("p3_g1", { actionId: "70001" }), gm("p3_g2", { actionId: "70002" })], lastActionId: "70009" } }), 300);
+      else if (lastId === "70009") c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [gm("p3_g3", { actionId: "70010" })], lastActionId: "70019" } });
+      else c.zca(511, 1, 2, { data: { msgs: [], groupMsgs: [] } });
+      return true;
+    };
+    try {
+      await waitUntil(() => env.worker.deltaIds().includes("p3_g3"), 20000, "511 group page 2 ingested");
+      await waitUntil(() => env.cp("group_msg") === "70019", 10000, "group_msg checkpoint");
+      expect(env.cp("user_msg")).toBeNull();
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  test("9d. an EMPTY 610 page carrying both keys {reacts:[],reactGroups:[]} must not end the 611 group-reaction catch-up (2 pages still fetched, group_react checkpoint advances)", async () => {
+    let n611 = 0;
+    const env = await startEnv({
+      tag: "s9d",
+      checkpoints: { group_react: "81000" },
+      seed: (db) => {
+        seedGroup(db, 10, "grp_alpha", "Nhom Alpha");
+        seedMsg(db, 301, 10, "g_r1", "cg_r1", "tin nhom 1");
+        seedMsg(db, 302, 10, "g_r2", "cg_r2", "tin nhom 2");
+        seedMsg(db, 303, 10, "g_r3", "cg_r3", "tin nhom 3");
+      },
+    });
+    const rg = (aid: string, mid: string) => ({ actionId: aid, msgId: mid, uidFrom: "88003", idTo: "grp_alpha", rIcon: "/-heart", rType: 5 });
+    env.ws!.respond = (c, f) => {
+      if (f.cmd === 610) {
+        c.zca(610, 1, 2, { data: { reacts: [], reactGroups: [] } });
+        return true;
+      }
+      if (f.cmd !== 611) return false;
+      n611++;
+      const lastId = String(f.json?.lastId ?? "");
+      if (n611 === 1) setTimeout(() => c.zca(611, 1, 2, { data: { reacts: [], reactGroups: [rg("81001", "g_r1"), rg("81002", "g_r2")], lastActionId: "81009" } }), 300);
+      else if (lastId === "81009") c.zca(611, 1, 2, { data: { reacts: [], reactGroups: [rg("81010", "g_r3")], lastActionId: "81019" } });
+      else c.zca(611, 1, 2, { data: { reacts: [], reactGroups: [] } });
+      return true;
+    };
+    try {
+      await waitUntil(() => reactedIds(env).includes("g_r3"), 20000, "611 group reaction page 2 ingested");
+      await waitUntil(() => env.cp("group_react") === "81019", 10000, "group_react checkpoint");
+      expect(env.cp("user_react")).toBeNull();
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  // ===========================================================================================
+  // 10. backfill phase 3: only a permanent group error (114) is stamped; session/transient errors (102) are retryable
+  // ===========================================================================================
+  const stampsOf = (env: Env) => {
+    const d = env.ro();
+    try {
+      return Object.fromEntries((d.query("SELECT external_thread_id t, last_synced_at s FROM channel_conversations WHERE kind='group' ORDER BY id").all() as any[]).map((x) => [x.t, x.s as string | null]));
+    } finally {
+      d.close();
+    }
+  };
+  const cmOk = (gid: string) =>
+    zaloResp({ groupMsgs: [{ msgId: `h_${gid}_a`, cliMsgId: `c_h_${gid}_a`, uidFrom: "99001", dName: "TV", idTo: gid, ts: String(T1), msgType: "webchat", content: "lich su" }], hasMore: false, lastMsgId: "", isOld: false });
+
+  test("10a. server error_code 102 (session/transient) on /api/cm/* never stamps last_synced_at (groups stay retryable)", async () => {
+    const STALE = "2999-01-01T00:00:00Z";
+    const env = await startEnv({
+      tag: "s10a",
+      checkpoints: { user_msg: "500", group_msg: "501", user_react: "502", group_react: "503" },
+      seed: (db) => {
+        seedGroup(db, 41, "9001", "N1", STALE);
+        seedGroup(db, 42, "9002", "N2", STALE);
+        seedGroup(db, 43, "9003", "N3", STALE);
+      },
+      http(url) {
+        if (!url.pathname.startsWith("/api/cm/")) return undefined;
+        return Response.json({ error_code: 102, error_message: "session", data: "" });
+      },
+    });
+    try {
+      await waitUntil(() => env.calls.some((c) => c.path.startsWith("/api/cm/")), 30000, "first cm attempt");
+      await sleep(2500);
+      const st = stampsOf(env);
+      expect(st["9001"]).toBeNull();
+      expect(st["9002"]).toBeNull();
+      expect(st["9003"]).toBeNull();
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
+
+  test("10b. error_code 114 (outer for 9002 / inner for 9003) is stamped once and the backfill moves on: 9001/9004 filled, 1 cm call per bad group", async () => {
+    const STALE = "2999-01-01T00:00:00Z";
+    const env = await startEnv({
+      tag: "s10b",
+      checkpoints: { user_msg: "500", group_msg: "501", user_react: "502", group_react: "503" },
+      seed: (db) => {
+        seedGroup(db, 41, "9001", "N1", STALE);
+        seedGroup(db, 42, "9002", "N2", STALE);
+        seedGroup(db, 43, "9003", "N3", STALE);
+        seedGroup(db, 44, "9004", "N4", STALE);
+      },
+      http(url, params) {
+        if (!url.pathname.startsWith("/api/cm/")) return undefined;
+        const gid = String(params?.groupId ?? "");
+        if (gid === "9002") return Response.json({ error_code: 114, error_message: "not a member", data: "" });
+        if (gid === "9003") return Response.json({ error_code: 0, data: aesCbcEncrypt(SECRET_KEY_RAW, JSON.stringify({ error_code: 114, error_message: "x", data: null })) });
+        return cmOk(gid);
+      },
+    });
+    const count = (id: number) => {
+      const d = env.ro();
+      try {
+        return (d.query("SELECT COUNT(*) c FROM messages WHERE conversation_id=?1").get(id) as any).c as number;
+      } finally {
+        d.close();
+      }
+    };
+    try {
+      await waitUntil(() => count(41) >= 1 && count(44) >= 1, 30000, "healthy groups filled");
+      await sleep(1500);
+      const st = stampsOf(env);
+      expect(st["9002"]).not.toBeNull();
+      expect(st["9003"]).not.toBeNull();
+      const per: Record<string, number> = {};
+      for (const c of env.calls.filter((x) => x.path.startsWith("/api/cm/"))) per[String(c.params?.groupId)] = (per[String(c.params?.groupId)] ?? 0) + 1;
+      expect(per["9002"]).toBe(1);
+      expect(per["9003"]).toBe(1);
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
 });
