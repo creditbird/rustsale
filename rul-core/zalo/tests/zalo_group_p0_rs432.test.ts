@@ -840,11 +840,11 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
         )
         .all() as any[];
       expect(reacts).toEqual([
-        { pmid: "d_r1", actor: "88001", reaction: "/-strong" },
-        { pmid: "d_r2", actor: "88001", reaction: "/-heart" },
-        { pmid: "g_r1", actor: "88003", reaction: "/-heart" },
-        { pmid: "g_r1", actor: "88004", reaction: "/-strong" },
-        { pmid: "g_r2", actor: "88005", reaction: "/-heart" },
+        { pmid: "d_r1", actor: "88001", reaction: "like" },
+        { pmid: "d_r2", actor: "88001", reaction: "heart" },
+        { pmid: "g_r1", actor: "88003", reaction: "heart" },
+        { pmid: "g_r1", actor: "88004", reaction: "like" },
+        { pmid: "g_r2", actor: "88005", reaction: "heart" },
       ]);
       d.close();
       // each stream moved independently
@@ -1098,4 +1098,112 @@ describe("RS #432 Track 1 — group P0 real 2-end E2E", () => {
       await env.close();
     }
   }, 40_000);
+
+  // ===========================================================================================
+  // 8. RS #432 R1 — real Zalo reaction frames: content is a JSON *string*, uidFrom "0" = self
+  // ===========================================================================================
+  test("8. cmd 612/610/611 real format (content JSON-string rMsg/rIcon/rType, uidFrom 0 = self, number/string ids, removal) => message_reactions + invalidated(reason reaction) + timeline reactionIcon/includesMe", async () => {
+    const served = { c610: 0, c611: 0 };
+    const content = (gid: number | string, cid: number | string, icon: string, rType: number) =>
+      JSON.stringify({ rMsg: [{ gMsgID: gid, cMsgID: cid, msgType: 1 }], rIcon: icon, rType, source: 6 });
+    const env = await startEnv({
+      tag: "s8",
+      checkpoints: { user_react: "80000", group_react: "81000" },
+      seed: (db) => {
+        seedGroup(db, 10, "grp_alpha", "Nhom Alpha");
+        seedMsg(db, 401, 10, "8610505877740", "1797552095715", "tin nhom chinh");
+        seedMsg(db, 402, 10, "8610505877741", "1797552095716", "tin nhom 2");
+        seedMsg(db, 403, 10, "8610505877742", "1797552095717", "tin nhom 3");
+        db.exec(
+          `INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, status, created_at, updated_at) VALUES (11, 1, '88001', 'direct', 'Khach A', 'active', '${NOW}', '${NOW}')`,
+        );
+        seedMsg(db, 411, 11, "9100000000001", "9100000000011", "tin rieng 1");
+        seedMsg(db, 412, 11, "9100000000002", "9100000000012", "tin rieng 2");
+      },
+      onWsOpen(c) {
+        // (a) real group frame: self (uidFrom "0") hearts msg 401; ids are JSON NUMBERS inside the string
+        c.zca(612, 0, 2, {
+          data: { reacts: [], reactGroups: [{ actionId: "82001", msgId: "evt1", cliMsgId: "evc1", uidFrom: "0", idTo: "grp_alpha", msgType: "chat.reaction", ts: String(T1), content: content(8610505877740, 1797552095715, "/-heart", 5) }] },
+        });
+        // (b) another member likes the same message (/-strong, rType 3); different actor => kept side by side
+        c.zca(612, 0, 2, {
+          data: { reactGroups: [{ actionId: "82002", msgId: "evt2", uidFrom: "88003", idTo: "grp_alpha", content: content(8610505877740, 1797552095715, "/-strong", 3) }] },
+        });
+        // (c) 1:1 (reacts) with ids as STRINGS, ":>" => haha, plus reactGroups in the same frame
+        c.zca(612, 0, 0, {
+          data: {
+            reacts: [{ actionId: "80001", msgId: "evt3", uidFrom: "88001", idTo: SELF_UID, content: content("9100000000001", "9100000000011", ":>", 0) }],
+            reactGroups: [{ actionId: "82003", msgId: "evt4", uidFrom: "88004", idTo: "grp_alpha", content: content("8610505877741", "1797552095716", ":o", 1) }],
+          },
+        });
+        // (d) self hearts msg 403 then REMOVES it (rType -1, empty icon, uidFrom "0")
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "82004", msgId: "evt5", uidFrom: "0", idTo: "grp_alpha", content: content(8610505877742, 1797552095717, "/-heart", 5) }] } });
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "82005", msgId: "evt6", uidFrom: "0", idTo: "grp_alpha", content: content(8610505877742, 1797552095717, "", -1) }] } });
+        // (e) content as an OBJECT (not a string) + top-level fallback fields still work
+        c.zca(612, 0, 2, { data: { reactGroups: [{ actionId: "82006", msgId: "evt7", uidFrom: "88005", idTo: "grp_alpha", content: { rMsg: [{ gMsgID: 8610505877741, cMsgID: 1797552095716 }], rIcon: "/-heart", rType: 5 } }] } });
+      },
+    });
+    env.ws!.respond = (c, f) => {
+      if (f.cmd === 610 && served.c610 === 0) {
+        served.c610++;
+        c.zca(610, 1, 2, { data: { reacts: [{ actionId: "80005", msgId: "evt8", uidFrom: "88001", idTo: SELF_UID, content: content(9100000000002, 9100000000012, "/-heart", 5) }] } });
+        return true;
+      }
+      if (f.cmd === 611 && served.c611 === 0) {
+        served.c611++;
+        c.zca(611, 1, 2, { data: { reactGroups: [{ actionId: "82010", msgId: "evt9", uidFrom: "0", idTo: "grp_alpha", content: content(8610505877741, 1797552095716, "/-strong", 3) }] } });
+        return true;
+      }
+      return false;
+    };
+    try {
+      await waitUntil(() => env.cp("group_react") === "82010" && env.cp("user_react") === "80005", 25000, "react checkpoints");
+      const d = env.ro();
+      const rows = d
+        .query(`SELECT message_id mid, actor_external_id actor, reaction, removed_at IS NULL active FROM message_reactions ORDER BY message_id, actor_external_id, reaction`)
+        .all() as any[];
+      const act = rows.filter((r) => r.active).map((r) => `${r.mid}|${r.actor}|${r.reaction}`);
+      expect(act).toEqual([
+        `401|${SELF_UID}|heart`,
+        "401|88003|like",
+        `402|${SELF_UID}|like`,
+        "402|88004|wow",
+        "402|88005|heart",
+        "411|88001|haha",
+        "412|88001|heart",
+      ]);
+      // 403: self heart added then removed => no active row, none under the raw "0" uid and no leftover 'self'
+      expect(rows.filter((r) => r.mid === 403 && r.active).length).toBe(0);
+      expect(rows.some((r) => r.actor === "0")).toBe(false);
+      expect((d.query("SELECT COUNT(*) c FROM pending_message_reactions").get() as any).c).toBe(0);
+      d.close();
+
+      // conversation-invalidated reason "reaction" with messageId
+      const inv = env.worker.lines.filter((e) => e.event === "conversation-invalidated" && e.data?.reason === "reaction");
+      expect(inv.length).toBeGreaterThanOrEqual(8);
+      expect(inv.some((e) => e.data.conversationId === 10 && e.data.messageId === 401)).toBe(true);
+      expect(inv.some((e) => e.data.conversationId === 11 && e.data.messageId === 411)).toBe(true);
+
+      // 2nd end: rustsale-rul-worker timeline
+      const r = await readerFor(rulBin, env.dbPath);
+      try {
+        const tl = await r.timeline(10, 50);
+        const items = (tl.messages ?? tl.items ?? []) as any[];
+        const m401 = items.find((x) => x.providerMessageId === "8610505877740");
+        const flat = JSON.stringify(m401);
+        expect(flat).toContain('"heart"');
+        expect(flat).toContain('"like"');
+        expect(flat).toMatch(/"includesMe":true/);
+        const m403 = items.find((x) => x.providerMessageId === "8610505877742");
+        expect(JSON.stringify(m403)).not.toContain('"heart"');
+        const tl1 = await r.timeline(11, 50);
+        const m411 = ((tl1.messages ?? tl1.items ?? []) as any[]).find((x) => x.providerMessageId === "9100000000001");
+        expect(JSON.stringify(m411)).toContain('"haha"');
+      } finally {
+        r.rw.close();
+      }
+    } finally {
+      await env.close();
+    }
+  }, 60_000);
 });

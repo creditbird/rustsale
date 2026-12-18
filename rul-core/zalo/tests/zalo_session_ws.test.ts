@@ -982,7 +982,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       const react = db.query("SELECT actor_external_id, reaction, count FROM message_reactions").get() as any;
       expect(react.actor_external_id).toBe("88001");
-      expect(react.reaction).toBe("/-heart");
+      expect(react.reaction).toBe("heart");
       db.close();
 
       w.send({ id: 55, op: "zalo.reconnect", args: { accountKey: "90005" } });
@@ -1290,8 +1290,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
 
       const reactRows = db.query("SELECT actor_external_id, reaction, count FROM message_reactions ORDER BY reaction").all() as any[];
       expect(reactRows).toEqual([
-        { actor_external_id: "77001", reaction: "/-heart", count: 1 },
-        { actor_external_id: "77002", reaction: "/-strong", count: 1 },
+        { actor_external_id: "77001", reaction: "heart", count: 1 },
+        { actor_external_id: "77002", reaction: "like", count: 1 },
       ]);
 
       const cps = db.query("SELECT stream, last_action_id FROM zalo_sync_checkpoints WHERE channel_account_id=1 ORDER BY stream").all() as any[];
