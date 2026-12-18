@@ -258,4 +258,42 @@ describe("RS #465 live LID-addressed WhatsApp stanzas (wa-worker real binary, te
       await rig.stop();
     }
   }, T);
+
+  test("B1/N1/N2: self-chat lẫn SĐT->LID, sender_pn không số, liên hệ trùng chữ số LID của mình", async () => {
+    if (skip()) return;
+    const rig = await makeRig("self-edges");
+    try {
+      // from own phone number, recipient = own LID: self-chat, never ingested
+      rig.conn.sendInboundSignal1to1({
+        id: "L465-4a",
+        from: `${SELF_PN}@s.whatsapp.net`,
+        session: rig.sess(`${SELF_PN}@s.whatsapp.net`),
+        protoBytes: encodeWaTextMessage("tu ghi chu 1"),
+        extraAttrs: { recipient: OWN_LID_JID },
+      });
+      // sender_pn without digits: the LID stays the key
+      rig.conn.sendInboundSignal1to1({
+        id: "L465-4b",
+        from: CONTACT_LID_JID,
+        session: rig.sess(CONTACT_LID_JID),
+        protoBytes: encodeWaTextMessage("pn hong"),
+        extraAttrs: { sender_pn: "abc@s.whatsapp.net" },
+      });
+      // a PHONE-NUMBER contact whose digits equal our LID is NOT our own device
+      rig.conn.sendInboundSignal1to1({
+        id: "L465-4c",
+        from: `${OWN_LID}@s.whatsapp.net`,
+        session: rig.sess(`${OWN_LID}@s.whatsapp.net`),
+        protoBytes: encodeWaTextMessage("khach trung so"),
+      });
+      await waitMsg(rig, "L465-4c");
+      expect(msgRow(rig.db, "L465-4a")).toBeNull();
+      expect(msgRow(rig.db, "L465-4b")!.thread).toBe(CONTACT_LID_JID);
+      const c = msgRow(rig.db, "L465-4c")!;
+      expect(c.d).toBe("inbound");
+      expect(c.thread).toBe(`${OWN_LID}@s.whatsapp.net`);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
 });

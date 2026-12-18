@@ -163,6 +163,23 @@ func jid_user_num(o, n) {
   return v;
 }
 
+
+// RS #465: true when the JID is one of OUR OWN users (domain aware: phone number only on @s.whatsapp.net, LID only on @lid)
+func is_own_jid(o, n) {
+  let u = jid_user_num(o, n);
+  if (u <= 0) { return 0; }
+  if (jid_is(o, n, X_LIDS.off, X_LIDS.len)) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
+  if (jid_is(o, n, X_SWAJ.off, X_SWAJ.len) || jid_is(o, n, X_CUS.off, X_CUS.len)) { if (ld64le(SUP_USER) > 0 && u == ld64le(SUP_USER)) { return 1; } return 0; }
+  return 0;
+}
+// RS #465: a usable phone-number JID attribute span (numeric user on @s.whatsapp.net, <= 200 B)
+func pn_attr_ok(sp) {
+  if (sp < 0 || sp_len(sp) <= 0 || sp_len(sp) > 200) { return 0; }
+  if (!jid_is(sp_off(sp), sp_len(sp), X_SWAJ.off, X_SWAJ.len)) { return 0; }
+  if (jid_user_num(sp_off(sp), sp_len(sp)) <= 0) { return 0; }
+  return 1;
+}
+
 // ---------- protobuf helpers ----------
 // first LEN field `fno` of the message at span sp: its span or 0
 func pb_find(sp, fno, cur) {
@@ -702,29 +719,28 @@ func node_message(n) {
   let cfr = fr; let cpart = part;
   if (isg == 0 && jid_is(fo, fl, X_LIDS.off, X_LIDS.len)) {
     let spn = tp_attr(n, X_SPN.off, X_SPN.len);
-    if (spn >= 0 && sp_len(spn) > 0 && sp_len(spn) <= 200 && jid_is(sp_off(spn), sp_len(spn), X_SWAJ.off, X_SWAJ.len)) { cfr = spn; }
+    if (pn_attr_ok(spn)) { cfr = spn; }
   }
   if (isg && part >= 0 && jid_is(sp_off(part), sp_len(part), X_LIDS.off, X_LIDS.len)) {
     let ppn = tp_attr(n, X_PPN.off, X_PPN.len);
-    if (ppn >= 0 && sp_len(ppn) > 0 && sp_len(ppn) <= 200 && jid_is(sp_off(ppn), sp_len(ppn), X_SWAJ.off, X_SWAJ.len)) { cpart = ppn; }
+    if (pn_attr_ok(ppn)) { cpart = ppn; }
   }
   // own JID: the phone's category="peer" stanzas are HistorySync notifications (decrypted, their records are never ingested);
   // every other stanza of an own device is a message the user sent from the phone (mine = 1 -> stored as outbound).
   let peer = 0; let mine = 0;
-  let wu = jid_user_num(sp_off(who), sp_len(who));
   // RS #465: the phone sends its stanzas from the account's own LID (<lid>@lid) as well as from the phone number
-  if (wu == ld64le(SUP_USER) || (ld64le(SUP_LID) > 0 && wu == ld64le(SUP_LID))) {
+  if (is_own_jid(sp_off(who), sp_len(who))) {
     let cat = tp_attr(n, X_CATEGORY.off, X_CATEGORY.len);
     if (isg == 0 && cat >= 0 && eq_mem_cd(sp_off(cat), sp_len(cat), X_PEER.off, X_PEER.len)) { peer = 1; }
     if (peer == 0) {
       if (isg) { mine = 1; }
       else {
         let rcp = tp_attr(n, X_RECIP.off, X_RECIP.len);
-        if (rcp >= 0 && sp_len(rcp) > 0 && sp_len(rcp) <= 200 && !jid_is(sp_off(rcp), sp_len(rcp), X_BC.off, X_BC.len) && !jid_is(sp_off(rcp), sp_len(rcp), X_NL.off, X_NL.len) && jid_user_num(sp_off(rcp), sp_len(rcp)) != wu && jid_user_num(sp_off(rcp), sp_len(rcp)) != ld64le(SUP_USER)) {
+        if (rcp >= 0 && sp_len(rcp) > 0 && sp_len(rcp) <= 200 && !jid_is(sp_off(rcp), sp_len(rcp), X_BC.off, X_BC.len) && !jid_is(sp_off(rcp), sp_len(rcp), X_NL.off, X_NL.len) && is_own_jid(sp_off(rcp), sp_len(rcp)) == 0) {
           cfr = rcp; mine = 1;
           if (jid_is(sp_off(rcp), sp_len(rcp), X_LIDS.off, X_LIDS.len)) {
             let rpn = tp_attr(n, X_RPN.off, X_RPN.len);
-            if (rpn >= 0 && sp_len(rpn) > 0 && sp_len(rpn) <= 200 && jid_is(sp_off(rpn), sp_len(rpn), X_SWAJ.off, X_SWAJ.len)) { cfr = rpn; }
+            if (pn_attr_ok(rpn)) { cfr = rpn; }
           }
         }
       }
