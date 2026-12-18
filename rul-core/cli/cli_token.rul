@@ -295,9 +295,9 @@ func_region_effect func=96 slot=6 pre=owned post=owned
 func_region_effect func=97 slot=6 pre=owned post=owned
 func_region_effect func=98 slot=6 pre=owned post=owned
 func_region_effect func=99 slot=none pre=owned post=owned
-data seg 0 "usage: rustsale token create --name <client> --scopes <inbox,timeline,read,crm_write,send>"
-data seg 1 "no registry location: pass --data-dir <dir> or set RUSTSALE_DATA_DIR / RUSTSALE_LOCAL_API_CLIENTS_FILE"
-data seg 2 "usage: rustsale token <create|list|revoke> [flags]  (rustsale token --help)"
+data seg 0 "usage: rsale-cli token create --name <client> --scopes <inbox,timeline,read,crm_write,send>"
+data seg 1 "no registry location: pass --data-dir <dir> or set RSALE_DATA_DIR / RUSTSALE_LOCAL_API_CLIENTS_FILE"
+data seg 2 "usage: rsale-cli token <create|list|revoke> [flags]  (rsale-cli token --help)"
 data seg 3 "invalid --name: use 1-64 characters from [A-Za-z0-9_.@-]"
 data seg 4 "invalid --scopes: allowed values are inbox,timeline,read,crm_write,send (comma separated)"
 data seg 5 "{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no client with that name\"}}\n"
@@ -1783,7 +1783,7 @@ Func 49
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 90
+$0 = CmpLt %1 91
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1796,7 +1796,7 @@ RegionStore u8x1 6 $m23 $5
 Br 0
 End
 End
-$6 = Add %0 90
+$6 = Add %0 91
 Return $6
 End 0
 # __cl_1__cli_http_val
@@ -1805,7 +1805,7 @@ Func 50
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 102
+$0 = CmpLt %1 99
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1818,7 +1818,7 @@ RegionStore u8x1 6 $m24 $5
 Br 0
 End
 End
-$6 = Add %0 102
+$6 = Add %0 99
 Return $6
 End 0
 # __cl_2__cli_http_val
@@ -1827,7 +1827,7 @@ Func 51
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 75
+$0 = CmpLt %1 77
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -1840,7 +1840,7 @@ RegionStore u8x1 6 $m25 $5
 Br 0
 End
 End
-$6 = Add %0 75
+$6 = Add %0 77
 Return $6
 End 0
 # __cl_3__cli_http_val

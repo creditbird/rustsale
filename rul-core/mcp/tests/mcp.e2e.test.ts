@@ -226,7 +226,7 @@ beforeAll(async () => {
   // 1. Build real pure-Rul rustsale-mcp and rustsale-rul-worker binaries outside repo
   mcpBin = (await Bun.$`${BUILD_MCP} ${outDir}`.text()).trim();
   workerBin = (await Bun.$`${BUILD_WORKER} ${outDir}`.text()).trim();
-  expect(mcpBin).toContain("rustsale-mcp");
+  expect(mcpBin).toContain("rsale-mcp");
   expect(workerBin).toContain("rustsale-rul-worker");
 
   // 2. Start real rustsale-rul-worker and open temp SQLite DB (creating full v4 schema)
@@ -451,7 +451,7 @@ async function postMcp(
   };
 }
 
-describe("rustsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
+describe("rsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
   test("handshake, version negotiation, notifications, ping, tools/list (exact 10 tools), and JSON-RPC errors", async () => {
     const client = new McpStdioClient(mcpBin, ["--stdio", "--api-url", daemonUrl, "--token-file", tokenFileFull]);
     try {
@@ -464,7 +464,7 @@ describe("rustsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       });
       expect(init1.result.protocolVersion).toBe("2025-06-18");
       expect(init1.result.capabilities.tools).toEqual({});
-      expect(init1.result.serverInfo.name).toBe("rustsale-mcp");
+      expect(init1.result.serverInfo.name).toBe("rsale-mcp");
 
       // backward compatible protocolVersion 2025-03-26 & 2024-11-05
       const init2 = await client.request({
@@ -494,6 +494,8 @@ describe("rustsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
       const list = await client.request({ jsonrpc: "2.0", id: 5, method: "tools/list" });
       const names = list.result.tools.map((t: any) => t.name);
       expect(names).toEqual(EXPECTED_TOOLS);
+      // RS #457: thin MCP — the whole tool catalogue must stay <= ~1,100 tokens (~4 chars/token)
+      expect(JSON.stringify(list.result).length).toBeLessThanOrEqual(4400);
       for (const tool of list.result.tools) {
         expect(tool.inputSchema.type).toBe("object");
         expect(tool.inputSchema.additionalProperties).toBe(false);
@@ -517,6 +519,16 @@ describe("rustsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
         params: { name: "nonexistent_tool", arguments: {} },
       });
       expect(unkTool.error.code).toBe(-32602);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("RSALE_TOKEN_FILE (new name) is honoured like the legacy RUSTSALE_TOKEN_FILE", async () => {
+    const client = new McpStdioClient(mcpBin, ["--api-url", daemonUrl], { RSALE_TOKEN_FILE: tokenFileFull });
+    try {
+      const init = await client.request({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+      expect(init.result.serverInfo.name).toBe("rsale-mcp");
     } finally {
       await client.close();
     }
@@ -768,7 +780,7 @@ describe("rustsale-mcp Mode 1: stdio JSON-RPC 2.0", () => {
   });
 });
 
-describe("rustsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
+describe("rsale-mcp Mode 2: Streamable HTTP POST /mcp (2025-06-18)", () => {
   test("healthz, 404, 405, Origin 403 guard, and Bearer 401 guard", async () => {
     const hz = await fetch(`${mcpHttpUrl}/healthz`);
     expect(hz.status).toBe(200);

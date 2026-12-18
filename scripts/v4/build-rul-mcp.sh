@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RS-V4 #346: builds `rustsale-mcp`, the standalone pure-Rul 10-tool MCP server
+# RS-V4 #346: builds `rsale-mcp` (compat symlink `rustsale-mcp`), the standalone pure-Rul 10-tool MCP server
 # supporting both stdio JSON-RPC 2.0 and Streamable HTTP POST /mcp (protocol 2025-06-18).
 # Needs only the `rul` CLI and Rul stdlib (zero Rust, zero Cargo). Output stays outside the repo.
 #
@@ -21,8 +21,8 @@ for mod in io.rul json_tape.rul http_client.rul; do
   [ -f "$stdlib/$mod" ] || { echo "missing Rul stdlib module: $stdlib/$mod (set RUL_STDLIB_DIR)" >&2; exit 2; }
 done
 
-exe=rustsale-mcp
-case "$target" in x86_64-windows) exe=rustsale-mcp.exe ;; esac
+exe=rsale-mcp
+case "$target" in x86_64-windows) exe=rsale-mcp.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -42,8 +42,12 @@ done
   "$root/rul-core/mcp/mcp_handler.rul" \
   "$root/rul-core/mcp/mcp_main.rul" \
   --entry mcp::main \
-  -o "$out/rustsale-mcp.rl" >&2
+  -o "$out/rsale-mcp.rl" >&2
 
-"$rul_bin" build "$out/rustsale-mcp.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
-rm -f "$out/rustsale-mcp.rl"
+"$rul_bin" build "$out/rsale-mcp.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
+rm -f "$out/rsale-mcp.rl"
+# compat alias: legacy name keeps working (relative symlink; copy on Windows)
+compat="rustsale-mcp"; [ "$exe" = "rsale-mcp.exe" ] && compat="rustsale-mcp.exe"
+rm -f "$out/$compat"
+if [ "$exe" = "rsale-mcp.exe" ]; then cp "$out/$exe" "$out/$compat"; else ln -s "$exe" "$out/$compat"; fi
 echo "$out/$exe"

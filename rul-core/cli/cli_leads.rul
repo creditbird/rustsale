@@ -1,0 +1,1020 @@
+# RS #457 (Wave 2): `rsale-cli leads import --file <f.csv|f.xlsx>` (module `clli`).
+# Pure Rul. Stages the file into <data dir>/import-spool/cli-import.<ext> (dir 0700 created if missing, file 0600, O_NOFOLLOW,
+# <= 32 MiB, removed afterwards) because the util worker only reads spooled files, then calls engine op importLeads.execute with
+#   {"file_path":..,"has_header":..,"conflict_strategy":..,"default_status":..,"mapping":{"name_col":N,...}}.
+# Data dir: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, $XDG_DATA_HOME/rustsale-v4, $HOME/.local/share/rustsale-v4.
+# Export: func clli::try_run(gid) -> -1 (not `leads import`) | 0 ok | 1 api error | 2 usage/stage error.
+
+cap FS_READ|FS_WRITE|FFI|DIVERGE
+const CLLI_BUF_MAX = 98304
+const HTTP_S8_TOTAL = 24656
+const HTTP_REQ_MAX = 65536
+const HTTP_RESP_MAX = 1048576
+const HTTP_OUT_MAX = 65536
+const HTTP_S64_TOTAL = 152
+const HTTP_ENV_MAX = 65536
+const HTTP_G_MAX = 16
+default fg=1 pol=simd
+
+export region clli.buf 0
+import region cli_http.s8 1
+import region cli_http.req 2
+import region cli_http.resp 3
+import region cli_http.out 4
+import region cli_http.s64 5
+import region cli_http.env 6
+import region cli_http.__g 7
+
+ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+
+import func cli_http::sub_arg 16
+import func cli_http::flag 17
+import func cli_http::has_flag 18
+import func cli_http::env_get 19
+import func cli_http::rpc 20
+import func cli_http::emit 21
+import func cli_http::usage 22
+import func cli_http::resp_is_ok 23
+export func clli::try_run 15
+export func clli::init 0
+
+data seg 0 {
+  K_FILE = "--file"
+  K_DDIR = "--data-dir"
+  K_NOHDR = "--no-header"
+  K_CONF = "--conflict"
+  K_STATUS = "--status"
+  K_F_NAME = "--name-col"
+  K_F_COMPANY = "--company-col"
+  K_F_PHONE = "--phone-col"
+  K_F_EMAIL = "--email-col"
+  K_F_VALUE = "--value-col"
+  K_F_ADDRESS = "--address-col"
+  K_F_ABOUT = "--about-col"
+  K_K_NAME = "\"name_col\":"
+  K_K_COMPANY = ",\"company_col\":"
+  K_K_PHONE = ",\"phone_col\":"
+  K_K_EMAIL = ",\"email_col\":"
+  K_K_VALUE = ",\"value_col\":"
+  K_K_ADDRESS = ",\"address_col\":"
+  K_K_ABOUT = ",\"about_col\":"
+  K_ZERO = "0"
+  K_E_RSD = "RSALE_DATA_DIR"
+  K_E_RUD = "RUSTSALE_DATA_DIR"
+  K_E_XDG = "XDG_DATA_HOME"
+  K_E_HOME = "HOME"
+  K_S_XDG = "/rustsale-v4"
+  K_S_HOME = "/.local/share/rustsale-v4"
+  K_ISP = "/import-spool"
+  K_DCSV = "/cli-import.csv"
+  K_DXLSX = "/cli-import.xlsx"
+  K_B1 = "{\"target\":\"engine\",\"op\":\"importLeads.execute\",\"args\":{\"file_path\":\""
+  K_B2 = "\",\"has_header\":"
+  K_B3 = ",\"conflict_strategy\":\""
+  K_B4 = ",\"default_status\":\""
+  K_B5 = ",\"mapping\":{"
+  K_B6 = "}}}"
+  K_TRUE = "true"
+  K_FALSE = "false"
+  K_SKIP = "skip"
+  K_Q = "\""
+  M_USAGE = "usage: rsale-cli leads import --file <f.csv|f.xlsx> [--no-header] [--conflict skip|overwrite|allow] [--status S] [--name-col N] [--company-col N] [--phone-col N] [--email-col N] [--value-col N] [--address-col N] [--about-col N]"
+  M_BAD = "error: unsafe or invalid characters in a --file/--conflict/--status/--*-col value"
+  M_EXT = "error: --file must be a .csv or .xlsx file"
+  M_DIR = "error: cannot resolve the data dir (set RSALE_DATA_DIR)"
+  M_COPY = "error: cannot stage the file (missing, unreadable, over 32 MiB, or import-spool not writable)"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=CLLI_BUF_MAX witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof auto rule=region_decl target=2 lo=0 hi=HTTP_REQ_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=HTTP_RESP_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=HTTP_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=5 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+proof auto rule=region_decl target=6 lo=0 hi=HTTP_ENV_MAX witness=u8:plain
+proof auto rule=region_decl target=7 lo=0 hi=HTTP_G_MAX witness=i64:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=2 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=3 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=4 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=9 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=10 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=13 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=17 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=18 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=21 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=23 lo=0 hi=0 witness=i64
+
+func_region_effect func=0 slot=0 pre=owned post=owned
+func_region_effect func=1 slot=1 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slots=0,1 pre=owned post=owned
+func_region_effect func=4 slot=2 pre=owned post=owned
+func_region_effect func=5 slots=1,2 pre=owned post=owned
+func_region_effect func=6 slot=1 pre=owned post=owned
+func_region_effect func=7 slot=1 pre=owned post=owned
+func_region_effect func=8 slots=0,2 pre=owned post=owned
+func_region_effect func=9 slots=0,1,6,7 pre=owned post=owned
+func_region_effect func=10 slots=0,1,5,6,7 pre=owned post=owned
+func_region_effect func=11 slot=0 pre=owned post=owned
+func_region_effect func=12 slot=0 pre=owned post=owned
+func_region_effect func=13 slot=0 pre=owned post=owned
+func_region_effect func=14 slots=1,4 pre=owned post=owned
+func_region_effect func=15 slots=0,1,2,3,4,5,6,7 pre=owned post=owned
+func_region_effect func=16 slots=7,1,5 pre=owned post=owned
+func_region_effect func=17 slots=7,1,5 pre=owned post=owned
+func_region_effect func=18 slots=7,1,5 pre=owned post=owned
+func_region_effect func=19 slots=7,6,1 pre=owned post=owned
+func_region_effect func=20 slots=1,2,3,4,5,6,7 pre=owned post=owned
+func_region_effect func=21 slots=7,4,3 pre=owned post=owned
+func_region_effect func=22 slots=4,1 pre=owned post=owned
+func_region_effect func=23 slots=7,3 pre=owned post=owned
+
+# func 0: init own region (idempotent)
+$fn_0 = Func clli::init
+$f0_t1 = RegionLen 0
+$f0_t2 = CmpLt $f0_t1 CLLI_BUF_MAX
+If $f0_t2
+  $f0_t3 = RegionNew u8x1 0 CLLI_BUF_MAX
+End
+Return 0
+End 0
+
+# func 1: putkey: data seg 0 -> cli_http.s8[0..n)
+$fn_1 = Func 1
+local %off = 0
+local %n = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f1_t1 = CmpLt %i %n
+    $f1_t2 = MaskNot $f1_t1
+    BrIf $f1_t2 1
+    $f1_t3 = Add %off %i
+    $f1_t4 = ConstDataLoad u8x1 0 $f1_t3
+    $f1_t5 = Cast i64x1 $f1_t4
+    $f1_t6 = Cast u8x1 $f1_t5
+    _ = RegionStore u8x1 1 %i $f1_t6
+    $f1_t7 = Add %i 1
+    %i = $f1_t7
+    Br 0
+  End
+End
+Return %n
+End 0
+
+# func 2: cpd: data seg 0 -> buf[dst..dst+n); returns dst+n
+$fn_2 = Func 2
+local %dst = 0
+local %off = 1
+local %n = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f2_t1 = CmpLt %i %n
+    $f2_t2 = MaskNot $f2_t1
+    BrIf $f2_t2 1
+    $f2_t3 = Add %off %i
+    $f2_t4 = ConstDataLoad u8x1 0 $f2_t3
+    $f2_t5 = Cast i64x1 $f2_t4
+    $f2_t6 = Add %dst %i
+    $f2_t7 = Cast u8x1 $f2_t5
+    _ = RegionStore u8x1 0 $f2_t6 $f2_t7
+    $f2_t8 = Add %i 1
+    %i = $f2_t8
+    Br 0
+  End
+End
+$f2_t9 = Add %dst %n
+Return $f2_t9
+End 0
+
+# func 3: cps: s8[64..64+n) -> buf[dst..dst+n); returns dst+n
+$fn_3 = Func 3
+local %dst = 0
+local %n = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f3_t1 = CmpLt %i %n
+    $f3_t2 = MaskNot $f3_t1
+    BrIf $f3_t2 1
+    $f3_t3 = Add %i 64
+    $f3_t4 = RegionLoad u8x1 1 $f3_t3
+    $f3_t5 = Cast i64x1 $f3_t4
+    $f3_t6 = Add %dst %i
+    $f3_t7 = Cast u8x1 $f3_t5
+    _ = RegionStore u8x1 0 $f3_t6 $f3_t7
+    $f3_t8 = Add %i 1
+    %i = $f3_t8
+    Br 0
+  End
+End
+$f3_t9 = Add %dst %n
+Return $f3_t9
+End 0
+
+# func 4: reqd: data seg 0 -> cli_http.req[w..w+n); returns w+n
+$fn_4 = Func 4
+local %w = 0
+local %off = 1
+local %n = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f4_t1 = CmpLt %i %n
+    $f4_t2 = MaskNot $f4_t1
+    BrIf $f4_t2 1
+    $f4_t3 = Add %off %i
+    $f4_t4 = ConstDataLoad u8x1 0 $f4_t3
+    $f4_t5 = Cast i64x1 $f4_t4
+    $f4_t6 = Add %w %i
+    $f4_t7 = Cast u8x1 $f4_t5
+    _ = RegionStore u8x1 2 $f4_t6 $f4_t7
+    $f4_t8 = Add %i 1
+    %i = $f4_t8
+    Br 0
+  End
+End
+$f4_t9 = Add %w %n
+Return $f4_t9
+End 0
+
+# func 5: reqs: s8[64..64+n) -> cli_http.req[w..w+n); returns w+n
+$fn_5 = Func 5
+local %w = 0
+local %n = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f5_t1 = CmpLt %i %n
+    $f5_t2 = MaskNot $f5_t1
+    BrIf $f5_t2 1
+    $f5_t3 = Add %i 64
+    $f5_t4 = RegionLoad u8x1 1 $f5_t3
+    $f5_t5 = Cast i64x1 $f5_t4
+    $f5_t6 = Add %w %i
+    $f5_t7 = Cast u8x1 $f5_t5
+    _ = RegionStore u8x1 2 $f5_t6 $f5_t7
+    $f5_t8 = Add %i 1
+    %i = $f5_t8
+    Br 0
+  End
+End
+$f5_t9 = Add %w %n
+Return $f5_t9
+End 0
+
+# func 6: safe(n): 1 when s8[64..64+n) has no quote, backslash or control byte
+$fn_6 = Func 6
+local %n = 0
+local %i = 1
+local %c = 2
+%i = 0
+%c = 0
+Block
+  Loop proof=0
+    $f6_t1 = CmpLt %i %n
+    $f6_t2 = MaskNot $f6_t1
+    BrIf $f6_t2 1
+    $f6_t3 = Add %i 64
+    $f6_t4 = RegionLoad u8x1 1 $f6_t3
+    $f6_t5 = Cast i64x1 $f6_t4
+    %c = $f6_t5
+    $f6_t6 = CmpEq %c 34
+    $f6_t7 = CmpEq %c 92
+    $f6_t8 = CmpLt %c 32
+    $f6_t9 = MaskOr $f6_t6 $f6_t7
+    $f6_t10 = MaskOr $f6_t9 $f6_t8
+    If $f6_t10
+      Return 0
+    End
+    $f6_t11 = Add %i 1
+    %i = $f6_t11
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 7: digits(n): 1 when s8[64..64+n) is 1..4 ascii digits
+$fn_7 = Func 7
+local %n = 0
+local %i = 1
+local %c = 2
+%i = 0
+%c = 0
+$f7_t1 = CmpLt %n 1
+$f7_t2 = CmpGt %n 4
+$f7_t3 = MaskOr $f7_t1 $f7_t2
+If $f7_t3
+  Return 0
+End
+Block
+  Loop proof=0
+    $f7_t4 = CmpLt %i %n
+    $f7_t5 = MaskNot $f7_t4
+    BrIf $f7_t5 1
+    $f7_t6 = Add %i 64
+    $f7_t7 = RegionLoad u8x1 1 $f7_t6
+    $f7_t8 = Cast i64x1 $f7_t7
+    %c = $f7_t8
+    $f7_t9 = CmpLt %c 48
+    $f7_t10 = CmpGt %c 57
+    $f7_t11 = MaskOr $f7_t9 $f7_t10
+    If $f7_t11
+      Return 0
+    End
+    $f7_t12 = Add %i 1
+    %i = $f7_t12
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 8: reqb: buf[off..off+n) -> cli_http.req[w..w+n); returns w+n
+$fn_8 = Func 8
+local %w = 0
+local %off = 1
+local %n = 2
+local %i = 3
+%i = 0
+Block
+  Loop proof=0
+    $f8_t1 = CmpLt %i %n
+    $f8_t2 = MaskNot $f8_t1
+    BrIf $f8_t2 1
+    $f8_t3 = Add %off %i
+    $f8_t4 = RegionLoad u8x1 0 $f8_t3
+    $f8_t5 = Cast i64x1 $f8_t4
+    $f8_t6 = Add %w %i
+    $f8_t7 = Cast u8x1 $f8_t5
+    _ = RegionStore u8x1 2 $f8_t6 $f8_t7
+    $f8_t8 = Add %i 1
+    %i = $f8_t8
+    Br 0
+  End
+End
+$f8_t9 = Add %w %n
+Return $f8_t9
+End 0
+
+# func 9: tryenv: env var (key in data) -> buf[DDIR..] plus optional suffix; length or -1
+$fn_9 = Func 9
+local %off = 0
+local %n = 1
+local %soff = 2
+local %sn = 3
+local %l = 4
+local %p = 5
+%l = 0
+%p = 0
+$f9_t1 = Call 1(%off, %n)
+$f9_t2 = Call cli_http::env_get(%n)
+%l = $f9_t2
+$f9_t3 = CmpLt %l 1
+$f9_t4 = CmpGt %l 3000
+$f9_t5 = MaskOr $f9_t3 $f9_t4
+If $f9_t5
+  Return -1
+End
+$f9_t6 = Call 6(%l)
+$f9_t7 = CmpEq $f9_t6 0
+If $f9_t7
+  Return -1
+End
+$f9_t8 = Call 3(4096, %l)
+%p = $f9_t8
+$f9_t9 = CmpGt %sn 0
+If $f9_t9
+  $f9_t10 = Call 2(%p, %soff, %sn)
+  %p = $f9_t10
+End
+$f9_t11 = Sub %p 4096
+Return $f9_t11
+End 0
+
+# func 10: datadir() -> length of the data dir written at buf[DDIR..] or -1
+$fn_10 = Func 10
+local %r = 0
+%r = 0
+$f10_a = Call 1(K_DDIR.off, K_DDIR.len)
+$f10_b = Call cli_http::flag(K_DDIR.len)
+%r = $f10_b
+$f10_c = CmpGt %r 0
+$f10_d = CmpLt %r 3001
+$f10_e = MaskAnd $f10_c $f10_d
+If $f10_e
+  $f10_f = Call 6(%r)
+  $f10_g = CmpEq $f10_f 1
+  If $f10_g
+    $f10_h = Call 3(4096, %r)
+    Return %r
+  End
+End
+%r = 0
+$f10_t1 = Call 9(K_E_RSD.off, K_E_RSD.len, 0, 0)
+%r = $f10_t1
+$f10_t2 = CmpLt %r 0
+$f10_t3 = MaskNot $f10_t2
+If $f10_t3
+  Return %r
+End
+$f10_t4 = Call 9(K_E_RUD.off, K_E_RUD.len, 0, 0)
+%r = $f10_t4
+$f10_t5 = CmpLt %r 0
+$f10_t6 = MaskNot $f10_t5
+If $f10_t6
+  Return %r
+End
+$f10_t7 = Call 9(K_E_XDG.off, K_E_XDG.len, K_S_XDG.off, K_S_XDG.len)
+%r = $f10_t7
+$f10_t8 = CmpLt %r 0
+$f10_t9 = MaskNot $f10_t8
+If $f10_t9
+  Return %r
+End
+$f10_t10 = Call 9(K_E_HOME.off, K_E_HOME.len, K_S_HOME.off, K_S_HOME.len)
+%r = $f10_t10
+Return %r
+End 0
+
+# func 11: mk(n): mkdir(buf[DDIR..DDIR+n), 0700), result ignored
+$fn_11 = Func 11
+local %n = 0
+local %r = 1
+local %b = 2
+%r = 0
+%b = 0
+$f11_t1 = Add 4096 %n
+$f11_t2 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f11_t1 $f11_t2
+RegionLease u8x1 0
+$f11_t3 = Add %n 1
+$f11_t4 = FfiBuf 0 ptr_nul 4096 $f11_t3
+$f11_t5 = FfiCall 0 $f11_t4 448
+%r = $f11_t5
+RegionEndLease u8x1 0
+Return %r
+End 0
+
+# func 12: unl(n): unlink(buf[DDIR..DDIR+n)), result ignored
+$fn_12 = Func 12
+local %n = 0
+local %r = 1
+local %b = 2
+%r = 0
+%b = 0
+$f12_t1 = Add 4096 %n
+$f12_t2 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f12_t1 $f12_t2
+RegionLease u8x1 0
+$f12_t3 = Add %n 1
+$f12_t4 = FfiBuf 0 ptr_nul 4096 $f12_t3
+$f12_t5 = FfiCall 1 $f12_t4
+%r = $f12_t5
+RegionEndLease u8x1 0
+Return %r
+End 0
+
+# func 13: stage(sn,dn): stream-copy src path buf[0..sn) to dst path buf[DDIR..DDIR+dn) (unlink first, then O_CREAT|O_EXCL, 0600, <= 32 MiB); total bytes or -1
+$fn_13 = Func 13
+local %sn = 0
+local %dn = 1
+local %fi = 2
+local %fo = 3
+local %tot = 4
+local %n = 5
+local %o = 6
+local %m = 7
+local %e = 8
+%fi = 0
+%fo = 0
+%tot = 0
+%n = 0
+%o = 0
+%m = 0
+%e = 0
+$f13_t1 = Cast u8x1 0
+_ = RegionStore u8x1 0 %sn $f13_t1
+$f13_t2 = Add 4096 %dn
+$f13_t3 = Cast u8x1 0
+_ = RegionStore u8x1 0 $f13_t2 $f13_t3
+$f13_t4 = Call 12(%dn)
+$f13_t5 = Add %sn 0
+$f13_t6 = Add 0 0
+$f13_t7 = Add -100 0
+CallArg a=$f13_t6 b=$f13_t5 c=$f13_t6 d=$f13_t6
+$f13_t8 = SysOpenAt $f13_t7 0
+%fi = $f13_t8
+$f13_t9 = CmpLt %fi 0
+If $f13_t9
+  Return -1
+End
+$f13_t10 = Add 4096 0
+$f13_t11 = Add %dn 0
+$f13_t12 = Add -100 0
+$f13_t13 = Add 705 0
+$f13_t14 = Add 384 0
+CallArg a=$f13_t10 b=$f13_t11 c=$f13_t13 d=$f13_t14
+$f13_t15 = SysOpenAt $f13_t12 0
+%fo = $f13_t15
+$f13_t16 = CmpLt %fo 0
+If $f13_t16
+  SysClose %fi
+  Return -2
+End
+Block
+  Loop proof=0
+    $f13_t17 = SysRead %fi 0 8192 65536
+    %n = $f13_t17
+    $f13_t18 = CmpLt %n 0
+    If $f13_t18
+      %e = 1
+    End
+    $f13_t19 = CmpGt %n 0
+    $f13_t20 = MaskNot $f13_t19
+    BrIf $f13_t20 1
+    $f13_t21 = Add %tot %n
+    %tot = $f13_t21
+    $f13_t22 = CmpGt %tot 33554432
+    If $f13_t22
+      %e = 1
+    End
+    %o = 0
+    Block
+      Loop proof=0
+        $f13_t23 = CmpLt %o %n
+        $f13_t24 = MaskNot $f13_t23
+        BrIf $f13_t24 1
+        $f13_t25 = CmpEq %e 0
+        $f13_t26 = MaskNot $f13_t25
+        BrIf $f13_t26 1
+        $f13_t27 = Add 8192 %o
+        $f13_t28 = Sub %n %o
+        $f13_t29 = SysWrite %fo 0 $f13_t27 $f13_t28
+        %m = $f13_t29
+        $f13_t30 = CmpGt %m 0
+        $f13_t31 = MaskNot $f13_t30
+        If $f13_t31
+          %e = 1
+        End
+        $f13_t32 = Add %o %m
+        %o = $f13_t32
+        Br 0
+      End
+    End
+    $f13_t33 = CmpEq %e 0
+    $f13_t34 = MaskNot $f13_t33
+    BrIf $f13_t34 1
+    Br 0
+  End
+End
+SysClose %fi
+SysClose %fo
+$f13_t35 = CmpEq %e 0
+$f13_t36 = MaskNot $f13_t35
+If $f13_t36
+  $f13_t37 = Call 12(%dn)
+  Return -3
+End
+Return %tot
+End 0
+
+# func 14: fail(off,n): data msg -> s8[64..] -> stderr; returns 2
+$fn_14 = Func 14
+local %off = 0
+local %n = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f14_t1 = CmpLt %i %n
+    $f14_t2 = MaskNot $f14_t1
+    BrIf $f14_t2 1
+    $f14_t3 = Add %off %i
+    $f14_t4 = ConstDataLoad u8x1 0 $f14_t3
+    $f14_t5 = Cast i64x1 $f14_t4
+    $f14_t6 = Add %i 64
+    $f14_t7 = Cast u8x1 $f14_t5
+    _ = RegionStore u8x1 1 $f14_t6 $f14_t7
+    $f14_t8 = Add %i 1
+    %i = $f14_t8
+    Br 0
+  End
+End
+$f14_t9 = Call cli_http::usage(%n)
+Return 2
+End 0
+
+# func 15: try_run(gid) -> -1 when the command is not `leads import`; otherwise stages the file into <data>/import-spool, calls importLeads.execute and prints the result (exit code 0/1/2)
+$fn_15 = Func clli::try_run
+local %gid = 0
+local %n = 1
+local %sn = 2
+local %dn = 3
+local %dd = 4
+local %ek = 5
+local %w = 6
+local %nh = 7
+local %k = 8
+local %p = 9
+%n = 0
+%sn = 0
+%dn = 0
+%dd = 0
+%ek = 0
+%w = 0
+%nh = 0
+%k = 0
+%p = 0
+$f15_t1 = CmpEq %gid 6
+$f15_t2 = MaskNot $f15_t1
+If $f15_t2
+  Return -1
+End
+$f15_t3 = Call cli_http::sub_arg(0)
+%n = $f15_t3
+$f15_t4 = CmpEq %n 6
+$f15_t5 = MaskNot $f15_t4
+If $f15_t5
+  Return -1
+End
+$f15_t6 = RegionLoad u8x1 1 64
+$f15_t7 = Cast i64x1 $f15_t6
+$f15_t8 = CmpEq $f15_t7 105
+$f15_t9 = RegionLoad u8x1 1 65
+$f15_t10 = Cast i64x1 $f15_t9
+$f15_t11 = CmpEq $f15_t10 109
+$f15_t12 = MaskAnd $f15_t8 $f15_t11
+$f15_t13 = RegionLoad u8x1 1 66
+$f15_t14 = Cast i64x1 $f15_t13
+$f15_t15 = CmpEq $f15_t14 112
+$f15_t16 = MaskAnd $f15_t12 $f15_t15
+$f15_t17 = RegionLoad u8x1 1 67
+$f15_t18 = Cast i64x1 $f15_t17
+$f15_t19 = CmpEq $f15_t18 111
+$f15_t20 = MaskAnd $f15_t16 $f15_t19
+$f15_t21 = RegionLoad u8x1 1 68
+$f15_t22 = Cast i64x1 $f15_t21
+$f15_t23 = CmpEq $f15_t22 114
+$f15_t24 = MaskAnd $f15_t20 $f15_t23
+$f15_t25 = RegionLoad u8x1 1 69
+$f15_t26 = Cast i64x1 $f15_t25
+$f15_t27 = CmpEq $f15_t26 116
+$f15_t28 = MaskAnd $f15_t24 $f15_t27
+$f15_t29 = MaskNot $f15_t28
+If $f15_t29
+  Return -1
+End
+$f15_t30 = Call 0()
+$f15_t31 = Call 1(K_NOHDR.off, K_NOHDR.len)
+$f15_t32 = Call cli_http::has_flag(K_NOHDR.len)
+%nh = $f15_t32
+$f15_t33 = Call 1(K_FILE.off, K_FILE.len)
+$f15_t34 = Call cli_http::flag(K_FILE.len)
+%n = $f15_t34
+$f15_t35 = CmpLt %n 1
+$f15_t36 = CmpGt %n 3000
+$f15_t37 = MaskOr $f15_t35 $f15_t36
+If $f15_t37
+  $f15_t38 = Call 14(M_USAGE.off, M_USAGE.len)
+  Return $f15_t38
+End
+$f15_t39 = Call 6(%n)
+$f15_t40 = CmpEq $f15_t39 0
+If $f15_t40
+  $f15_t41 = Call 14(M_BAD.off, M_BAD.len)
+  Return $f15_t41
+End
+%ek = 0
+$f15_t42 = CmpGt %n 4
+If $f15_t42
+  $f15_t43 = Add %n 64
+  $f15_t44 = Add $f15_t43 -4
+  $f15_t45 = RegionLoad u8x1 1 $f15_t44
+  $f15_t46 = Cast i64x1 $f15_t45
+  $f15_t47 = CmpEq $f15_t46 46
+  $f15_t48 = Add %n 64
+  $f15_t49 = Add $f15_t48 -3
+  $f15_t50 = RegionLoad u8x1 1 $f15_t49
+  $f15_t51 = Cast i64x1 $f15_t50
+  $f15_t52 = BitOr $f15_t51 32
+  $f15_t53 = CmpEq $f15_t52 99
+  $f15_t54 = Add %n 64
+  $f15_t55 = Add $f15_t54 -2
+  $f15_t56 = RegionLoad u8x1 1 $f15_t55
+  $f15_t57 = Cast i64x1 $f15_t56
+  $f15_t58 = BitOr $f15_t57 32
+  $f15_t59 = CmpEq $f15_t58 115
+  $f15_t60 = Add %n 64
+  $f15_t61 = Add $f15_t60 -1
+  $f15_t62 = RegionLoad u8x1 1 $f15_t61
+  $f15_t63 = Cast i64x1 $f15_t62
+  $f15_t64 = BitOr $f15_t63 32
+  $f15_t65 = CmpEq $f15_t64 118
+  $f15_t66 = MaskAnd $f15_t47 $f15_t53
+  $f15_t67 = MaskAnd $f15_t59 $f15_t65
+  $f15_t68 = MaskAnd $f15_t66 $f15_t67
+  If $f15_t68
+    %ek = 1
+  End
+End
+$f15_t69 = CmpGt %n 5
+If $f15_t69
+  $f15_t70 = Add %n 64
+  $f15_t71 = Add $f15_t70 -5
+  $f15_t72 = RegionLoad u8x1 1 $f15_t71
+  $f15_t73 = Cast i64x1 $f15_t72
+  $f15_t74 = CmpEq $f15_t73 46
+  $f15_t75 = Add %n 64
+  $f15_t76 = Add $f15_t75 -4
+  $f15_t77 = RegionLoad u8x1 1 $f15_t76
+  $f15_t78 = Cast i64x1 $f15_t77
+  $f15_t79 = BitOr $f15_t78 32
+  $f15_t80 = CmpEq $f15_t79 120
+  $f15_t81 = Add %n 64
+  $f15_t82 = Add $f15_t81 -3
+  $f15_t83 = RegionLoad u8x1 1 $f15_t82
+  $f15_t84 = Cast i64x1 $f15_t83
+  $f15_t85 = BitOr $f15_t84 32
+  $f15_t86 = CmpEq $f15_t85 108
+  $f15_t87 = Add %n 64
+  $f15_t88 = Add $f15_t87 -2
+  $f15_t89 = RegionLoad u8x1 1 $f15_t88
+  $f15_t90 = Cast i64x1 $f15_t89
+  $f15_t91 = BitOr $f15_t90 32
+  $f15_t92 = CmpEq $f15_t91 115
+  $f15_t93 = Add %n 64
+  $f15_t94 = Add $f15_t93 -1
+  $f15_t95 = RegionLoad u8x1 1 $f15_t94
+  $f15_t96 = Cast i64x1 $f15_t95
+  $f15_t97 = BitOr $f15_t96 32
+  $f15_t98 = CmpEq $f15_t97 120
+  $f15_t99 = MaskAnd $f15_t74 $f15_t80
+  $f15_t100 = MaskAnd $f15_t86 $f15_t92
+  $f15_t101 = MaskAnd $f15_t100 $f15_t98
+  $f15_t102 = MaskAnd $f15_t99 $f15_t101
+  If $f15_t102
+    %ek = 2
+  End
+End
+$f15_t103 = CmpEq %ek 0
+If $f15_t103
+  $f15_t104 = Call 14(M_EXT.off, M_EXT.len)
+  Return $f15_t104
+End
+$f15_t105 = Call 3(0, %n)
+%sn = $f15_t105
+$f15_t106 = Call 10()
+%dd = $f15_t106
+$f15_t107 = CmpLt %dd 0
+If $f15_t107
+  $f15_t108 = Call 14(M_DIR.off, M_DIR.len)
+  Return $f15_t108
+End
+$f15_t109 = Call 11(%dd)
+$f15_t110 = Add 4096 %dd
+$f15_t111 = Call 2($f15_t110, K_ISP.off, K_ISP.len)
+%p = $f15_t111
+$f15_t112 = Sub %p 4096
+$f15_t113 = Call 11($f15_t112)
+$f15_t114 = CmpEq %ek 1
+If $f15_t114
+  $f15_t115 = Call 2(%p, K_DCSV.off, K_DCSV.len)
+  %p = $f15_t115
+Else
+  $f15_t116 = Call 2(%p, K_DXLSX.off, K_DXLSX.len)
+  %p = $f15_t116
+End
+$f15_t117 = Sub %p 4096
+%dn = $f15_t117
+$f15_t118 = Call 13(%sn, %dn)
+%k = $f15_t118
+$f15_t119 = CmpLt %k 0
+If $f15_t119
+  $f15_t120 = Call 14(M_COPY.off, M_COPY.len)
+  Return 2
+End
+$f15_t121 = Call 4(0, K_B1.off, K_B1.len)
+%w = $f15_t121
+$f15_t122 = Call 8(%w, 4096, %dn)
+%w = $f15_t122
+$f15_t123 = Call 4(%w, K_B2.off, K_B2.len)
+%w = $f15_t123
+$f15_t124 = CmpEq %nh 0
+If $f15_t124
+  $f15_t125 = Call 4(%w, K_TRUE.off, K_TRUE.len)
+  %w = $f15_t125
+Else
+  $f15_t126 = Call 4(%w, K_FALSE.off, K_FALSE.len)
+  %w = $f15_t126
+End
+$f15_t127 = Call 4(%w, K_B3.off, K_B3.len)
+%w = $f15_t127
+$f15_t128 = Call 1(K_CONF.off, K_CONF.len)
+$f15_t129 = Call cli_http::flag(K_CONF.len)
+%n = $f15_t129
+$f15_t130 = CmpGt %n 0
+If $f15_t130
+  $f15_t131 = Call 6(%n)
+  $f15_t132 = CmpEq $f15_t131 0
+  If $f15_t132
+    $f15_t133 = Call 12(%dn)
+    $f15_t134 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t134
+  End
+  $f15_t135 = Call 5(%w, %n)
+  %w = $f15_t135
+Else
+  $f15_t136 = Call 4(%w, K_SKIP.off, K_SKIP.len)
+  %w = $f15_t136
+End
+$f15_t137 = Call 4(%w, K_Q.off, K_Q.len)
+%w = $f15_t137
+$f15_t138 = Call 1(K_STATUS.off, K_STATUS.len)
+$f15_t139 = Call cli_http::flag(K_STATUS.len)
+%n = $f15_t139
+$f15_t140 = CmpGt %n 0
+If $f15_t140
+  $f15_t141 = Call 6(%n)
+  $f15_t142 = CmpEq $f15_t141 0
+  If $f15_t142
+    $f15_t143 = Call 12(%dn)
+    $f15_t144 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t144
+  End
+  $f15_t145 = Call 4(%w, K_B4.off, K_B4.len)
+  %w = $f15_t145
+  $f15_t146 = Call 5(%w, %n)
+  %w = $f15_t146
+  $f15_t147 = Call 4(%w, K_Q.off, K_Q.len)
+  %w = $f15_t147
+End
+$f15_t148 = Call 4(%w, K_B5.off, K_B5.len)
+%w = $f15_t148
+$f15_t149 = Call 1(K_F_NAME.off, K_F_NAME.len)
+$f15_t150 = Call cli_http::flag(K_F_NAME.len)
+%n = $f15_t150
+$f15_t151 = CmpGt %n 0
+If $f15_t151
+  $f15_t152 = Call 7(%n)
+  $f15_t153 = CmpEq $f15_t152 0
+  If $f15_t153
+    $f15_t154 = Call 12(%dn)
+    $f15_t155 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t155
+  End
+  $f15_t156 = Call 4(%w, K_K_NAME.off, K_K_NAME.len)
+  %w = $f15_t156
+  $f15_t157 = Call 5(%w, %n)
+  %w = $f15_t157
+Else
+  $f15_t158 = Call 4(%w, K_K_NAME.off, K_K_NAME.len)
+  %w = $f15_t158
+  $f15_t159 = Call 4(%w, K_ZERO.off, K_ZERO.len)
+  %w = $f15_t159
+End
+$f15_t160 = Call 1(K_F_COMPANY.off, K_F_COMPANY.len)
+$f15_t161 = Call cli_http::flag(K_F_COMPANY.len)
+%n = $f15_t161
+$f15_t162 = CmpGt %n 0
+If $f15_t162
+  $f15_t163 = Call 7(%n)
+  $f15_t164 = CmpEq $f15_t163 0
+  If $f15_t164
+    $f15_t165 = Call 12(%dn)
+    $f15_t166 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t166
+  End
+  $f15_t167 = Call 4(%w, K_K_COMPANY.off, K_K_COMPANY.len)
+  %w = $f15_t167
+  $f15_t168 = Call 5(%w, %n)
+  %w = $f15_t168
+End
+$f15_t169 = Call 1(K_F_PHONE.off, K_F_PHONE.len)
+$f15_t170 = Call cli_http::flag(K_F_PHONE.len)
+%n = $f15_t170
+$f15_t171 = CmpGt %n 0
+If $f15_t171
+  $f15_t172 = Call 7(%n)
+  $f15_t173 = CmpEq $f15_t172 0
+  If $f15_t173
+    $f15_t174 = Call 12(%dn)
+    $f15_t175 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t175
+  End
+  $f15_t176 = Call 4(%w, K_K_PHONE.off, K_K_PHONE.len)
+  %w = $f15_t176
+  $f15_t177 = Call 5(%w, %n)
+  %w = $f15_t177
+End
+$f15_t178 = Call 1(K_F_EMAIL.off, K_F_EMAIL.len)
+$f15_t179 = Call cli_http::flag(K_F_EMAIL.len)
+%n = $f15_t179
+$f15_t180 = CmpGt %n 0
+If $f15_t180
+  $f15_t181 = Call 7(%n)
+  $f15_t182 = CmpEq $f15_t181 0
+  If $f15_t182
+    $f15_t183 = Call 12(%dn)
+    $f15_t184 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t184
+  End
+  $f15_t185 = Call 4(%w, K_K_EMAIL.off, K_K_EMAIL.len)
+  %w = $f15_t185
+  $f15_t186 = Call 5(%w, %n)
+  %w = $f15_t186
+End
+$f15_t187 = Call 1(K_F_VALUE.off, K_F_VALUE.len)
+$f15_t188 = Call cli_http::flag(K_F_VALUE.len)
+%n = $f15_t188
+$f15_t189 = CmpGt %n 0
+If $f15_t189
+  $f15_t190 = Call 7(%n)
+  $f15_t191 = CmpEq $f15_t190 0
+  If $f15_t191
+    $f15_t192 = Call 12(%dn)
+    $f15_t193 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t193
+  End
+  $f15_t194 = Call 4(%w, K_K_VALUE.off, K_K_VALUE.len)
+  %w = $f15_t194
+  $f15_t195 = Call 5(%w, %n)
+  %w = $f15_t195
+End
+$f15_t196 = Call 1(K_F_ADDRESS.off, K_F_ADDRESS.len)
+$f15_t197 = Call cli_http::flag(K_F_ADDRESS.len)
+%n = $f15_t197
+$f15_t198 = CmpGt %n 0
+If $f15_t198
+  $f15_t199 = Call 7(%n)
+  $f15_t200 = CmpEq $f15_t199 0
+  If $f15_t200
+    $f15_t201 = Call 12(%dn)
+    $f15_t202 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t202
+  End
+  $f15_t203 = Call 4(%w, K_K_ADDRESS.off, K_K_ADDRESS.len)
+  %w = $f15_t203
+  $f15_t204 = Call 5(%w, %n)
+  %w = $f15_t204
+End
+$f15_t205 = Call 1(K_F_ABOUT.off, K_F_ABOUT.len)
+$f15_t206 = Call cli_http::flag(K_F_ABOUT.len)
+%n = $f15_t206
+$f15_t207 = CmpGt %n 0
+If $f15_t207
+  $f15_t208 = Call 7(%n)
+  $f15_t209 = CmpEq $f15_t208 0
+  If $f15_t209
+    $f15_t210 = Call 12(%dn)
+    $f15_t211 = Call 14(M_BAD.off, M_BAD.len)
+    Return $f15_t211
+  End
+  $f15_t212 = Call 4(%w, K_K_ABOUT.off, K_K_ABOUT.len)
+  %w = $f15_t212
+  $f15_t213 = Call 5(%w, %n)
+  %w = $f15_t213
+End
+$f15_t214 = Call 4(%w, K_B6.off, K_B6.len)
+%w = $f15_t214
+$f15_t215 = Call cli_http::rpc(%w)
+%n = $f15_t215
+# the first call can boot the util worker, whose start-up sweep deletes spool files: stage again and retry once
+$f15_r1 = Call cli_http::resp_is_ok()
+$f15_r2 = CmpEq $f15_r1 0
+If $f15_r2
+  $f15_r3 = Call 13(%sn, %dn)
+  $f15_r4 = CmpLt $f15_r3 0
+  $f15_r5 = MaskNot $f15_r4
+  If $f15_r5
+    $f15_r6 = Call cli_http::rpc(%w)
+    %n = $f15_r6
+  End
+End
+$f15_t216 = Call 12(%dn)
+$f15_t217 = Call cli_http::emit()
+Return $f15_t217
+End 0

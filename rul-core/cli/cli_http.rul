@@ -138,6 +138,13 @@ proof 86 rule=func_sig target=78 lo=2 hi=i64,i64 witness=i64
 proof 87 rule=func_sig target=79 lo=2 hi=i64,i64 witness=i64
 proof 88 rule=func_sig target=80 lo=2 hi=i64,i64 witness=i64
 proof 89 rule=func_sig target=81 lo=0 hi=0 witness=i64
+proof 300 rule=func_sig target=82 lo=1 hi=i64 witness=i64
+proof 301 rule=func_sig target=83 lo=1 hi=i64 witness=i64
+proof 302 rule=func_sig target=84 lo=1 hi=i64 witness=i64
+proof 303 rule=func_sig target=85 lo=1 hi=i64 witness=i64
+proof 304 rule=func_sig target=86 lo=1 hi=i64 witness=i64
+proof 305 rule=func_sig target=87 lo=2 hi=i64,i64 witness=i64
+proof 306 rule=func_sig target=88 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slot=6 pre=owned post=owned
 func_region_effect func=1 slot=none pre=owned post=owned
 func_region_effect func=2 slots=0,4 pre=owned post=owned
@@ -220,6 +227,13 @@ func_region_effect func=78 slot=1 pre=owned post=owned
 func_region_effect func=79 slot=2 pre=owned post=owned
 func_region_effect func=80 slot=2 pre=owned post=owned
 func_region_effect func=81 slot=none pre=owned post=owned
+func_region_effect func=82 slots=6,5,0 pre=owned post=owned
+func_region_effect func=83 slot=0 pre=owned post=owned
+func_region_effect func=84 slot=0 pre=owned post=owned
+func_region_effect func=85 slot=0 pre=owned post=owned
+func_region_effect func=86 slot=0 pre=owned post=owned
+func_region_effect func=87 slot=0 pre=owned post=owned
+func_region_effect func=88 slot=0 pre=owned post=owned
 data seg 0 "--api-url"
 data seg 1 "--token-file"
 data seg 2 "--data-dir"
@@ -234,9 +248,9 @@ data seg 10 "RUSTSALE_TOKEN_FILE"
 data seg 11 "RUSTSALE_LOCAL_API_TOKEN"
 data seg 12 "/cli.token"
 data seg 13 "{\"ok\":false,\"error\":{\"code\":\""
-data seg 14 "NO_TOKEN\",\"message\":\"no API token: pass --token-file, set RUSTSALE_TOKEN_FILE or RUSTSALE_LOCAL_API_TOKEN, or create one with `rustsale token create`"
+data seg 14 "NO_TOKEN\",\"message\":\"no API token: pass --token-file, set RSALE_TOKEN_FILE or RSALE_TOKEN (legacy RUSTSALE_*), or run `rsale-cli token create`"
 data seg 15 "BAD_URL\",\"message\":\"unsupported --api-url: use http://<IPv4|localhost>:<port>"
-data seg 16 "CONNECT_FAILED\",\"message\":\"cannot reach rustsale-daemon (is `rustsale serve` running?)"
+data seg 16 "CONNECT_FAILED\",\"message\":\"cannot reach rustsale-daemon (is `rsale-cli serve` running?)"
 data seg 17 "SEND_FAILED\",\"message\":\"connection lost while sending request"
 data seg 18 "BAD_RESPONSE\",\"message\":\"daemon returned an invalid HTTP response"
 data seg 19 "TOO_LARGE\",\"message\":\"request or response exceeds the CLI buffer"
@@ -250,6 +264,11 @@ data seg 26 "Host: rustsale\r\nAccept: application/json\r\nConnection: close\r\n
 data seg 27 "Authorization: Bearer "
 data seg 28 "\"ok\""
 data seg 29 "true"
+data seg 30 "RSALE_URLRSALE_TOKEN"
+data seg 31 "RUSTSALE_"
+data seg 32 "RSALE_"
+data seg 33 "--fields"
+data seg 34 "--limit"
 # __ginit
 Func 0
 RegionNew 6 16
@@ -396,6 +415,22 @@ $16 = CmpEq $15 0
 $17 = MaskNot $16
 $18 = MaskAnd $14 $17
 If $18
+Return 1
+End
+$iv1 = CmpEq %1 8
+$iv2 = Call 87(%2, 8)
+$iv3 = CmpEq $iv2 0
+$iv4 = MaskNot $iv3
+$iv5 = MaskAnd $iv1 $iv4
+If $iv5
+Return 1
+End
+$iv6 = CmpEq %1 7
+$iv7 = Call 88(%2, 7)
+$iv8 = CmpEq $iv7 0
+$iv9 = MaskNot $iv8
+$iv10 = MaskAnd $iv6 $iv9
+If $iv10
 Return 1
 End
 Return 0
@@ -752,115 +787,45 @@ Func 11
 $0 = Call 10(%0, 0)
 Return $0
 End 0
-# env_get
+# env_get: RSALE_* first (RUSTSALE_API_URL -> RSALE_URL, RUSTSALE_LOCAL_API_TOKEN -> RSALE_TOKEN), then the legacy RUSTSALE_* key
 Func 12
-$0 = ConstI64 0
-%1 = $0
-%2 = $0
-%3 = $0
-%4 = $0
-%5 = $0
 %1 = 0
-Block
-Loop
-$1 = LocalGet 1
-$2 = RegionLoad 6 2
-$3 = CmpLt $1 $2
-$4 = MaskNot $3
-BrIf $4 1
 %2 = 0
-Block
-Loop
-$5 = CmpLt %2 %0
-$6 = Add %1 %2
-$7 = RegionLoad u8x1 5 $6
-$8 = Cast $7
-$9 = RegionLoad u8x1 0 %2
-$10 = Cast $9
-$11 = CmpEq $8 $10
-$12 = MaskAnd $5 $11
-$13 = MaskNot $12
-BrIf $13 1
-%2 = Add %2 1
-Br 0
+%1 = Call 85(%0)
+$w1 = CmpEq %1 0
+If $w1
+$w2 = Call 82(%0)
+Return $w2
+End
+%2 = Call 83(%0)
+%1 = Call 82(%2)
+$w3 = Call 84(%2)
+$w4 = CmpGt %1 0
+If $w4
+Return %1
+End
+$w5 = CmpEq %0 16
+If $w5
+$w6 = Call 86(0)
+%1 = Call 82($w6)
+$w7 = Call 52(0)
+$w8 = CmpGt %1 0
+If $w8
+Return %1
 End
 End
-$14 = CmpEq %2 %0
-$15 = Add %1 %0
-$16 = RegionLoad u8x1 5 $15
-$17 = Cast $16
-$18 = CmpEq $17 61
-$19 = MaskAnd $14 $18
-If $19
-$20 = Add %1 %0
-%3 = Add $20 1
-%4 = %3
-Block
-Loop
-$21 = LocalGet 4
-$22 = RegionLoad 6 2
-$23 = CmpLt $21 $22
-$24 = RegionLoad u8x1 5 %4
-$25 = Cast $24
-$26 = CmpEq $25 0
-$27 = MaskNot $26
-$28 = MaskAnd $23 $27
-$29 = MaskNot $28
-BrIf $29 1
-%4 = Add %4 1
-Br 0
+$w9 = CmpEq %0 24
+If $w9
+$w10 = Call 86(1)
+%1 = Call 82($w10)
+$w11 = Call 59(0)
+$w12 = CmpGt %1 0
+If $w12
+Return %1
 End
 End
-%5 = Sub %4 %3
-$30 = CmpGt %5 4095
-If $30
-%5 = 4095
-End
-%2 = 0
-Block
-Loop
-$31 = CmpLt %2 %5
-$32 = MaskNot $31
-BrIf $32 1
-$33 = LocalGet 2
-$34 = Add %3 %2
-$35 = RegionLoad u8x1 5 $34
-$36 = Cast $35
-$37 = Cast u8x1 $36
-$m17 = Add $33 HTTP_S8_VAL
-RegionStore u8x1 0 $m17 $37
-%2 = Add %2 1
-Br 0
-End
-End
-$38 = LocalGet 5
-$39 = Cast u8x1 0
-$m18 = Add $38 HTTP_S8_VAL
-RegionStore u8x1 0 $m18 $39
-Return %5
-End
-Block
-Loop
-$40 = LocalGet 1
-$41 = RegionLoad 6 2
-$42 = CmpLt $40 $41
-$43 = RegionLoad u8x1 5 %1
-$44 = Cast $43
-$45 = CmpEq $44 0
-$46 = MaskNot $45
-$47 = MaskAnd $42 $46
-$48 = MaskNot $47
-BrIf $48 1
-%1 = Add %1 1
-Br 0
-End
-End
-%1 = Add %1 1
-Br 0
-End
-End
-$49 = Sub 0 1
-Return $49
+$w13 = Call 82(%0)
+Return $w13
 End 0
 # opt
 Func 13
@@ -2275,6 +2240,10 @@ End
 End
 $10 = RegionLoad u8x1 2 %0
 $11 = Cast $10
+$q1 = CmpEq $11 34
+If $q1
+Return 1
+End
 $12 = CmpEq $11 123
 $13 = MaskNot $12
 If $13
@@ -3222,7 +3191,7 @@ Func 62
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 149
+$0 = CmpLt %1 142
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -3234,7 +3203,7 @@ RegionStore u8x1 2 $2 $5
 Br 0
 End
 End
-$6 = Add %0 149
+$6 = Add %0 142
 Return $6
 End 0
 # __cl_15__cli_http_resp
@@ -3264,7 +3233,7 @@ Func 64
 %1 = 0
 Block
 Loop
-$0 = CmpLt %1 86
+$0 = CmpLt %1 87
 $1 = MaskNot $0
 BrIf $1 1
 $2 = Add %0 %1
@@ -3276,7 +3245,7 @@ RegionStore u8x1 2 $2 $5
 Br 0
 End
 End
-$6 = Add %0 86
+$6 = Add %0 87
 Return $6
 End 0
 # __cl_17__cli_http_resp
@@ -3700,5 +3669,304 @@ Return 1
 End 0
 # __libmain
 $f81 = Func 81
+End 0
+# env_get_raw (exact key lookup; wrapper Func 12 adds RSALE_* priority)
+Func 82
+$0 = ConstI64 0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+%5 = $0
+%1 = 0
+Block
+Loop
+$1 = LocalGet 1
+$2 = RegionLoad 6 2
+$3 = CmpLt $1 $2
+$4 = MaskNot $3
+BrIf $4 1
+%2 = 0
+Block
+Loop
+$5 = CmpLt %2 %0
+$6 = Add %1 %2
+$7 = RegionLoad u8x1 5 $6
+$8 = Cast $7
+$9 = RegionLoad u8x1 0 %2
+$10 = Cast $9
+$11 = CmpEq $8 $10
+$12 = MaskAnd $5 $11
+$13 = MaskNot $12
+BrIf $13 1
+%2 = Add %2 1
+Br 0
+End
+End
+$14 = CmpEq %2 %0
+$15 = Add %1 %0
+$16 = RegionLoad u8x1 5 $15
+$17 = Cast $16
+$18 = CmpEq $17 61
+$19 = MaskAnd $14 $18
+If $19
+$20 = Add %1 %0
+%3 = Add $20 1
+%4 = %3
+Block
+Loop
+$21 = LocalGet 4
+$22 = RegionLoad 6 2
+$23 = CmpLt $21 $22
+$24 = RegionLoad u8x1 5 %4
+$25 = Cast $24
+$26 = CmpEq $25 0
+$27 = MaskNot $26
+$28 = MaskAnd $23 $27
+$29 = MaskNot $28
+BrIf $29 1
+%4 = Add %4 1
+Br 0
+End
+End
+%5 = Sub %4 %3
+$30 = CmpGt %5 4095
+If $30
+%5 = 4095
+End
+%2 = 0
+Block
+Loop
+$31 = CmpLt %2 %5
+$32 = MaskNot $31
+BrIf $32 1
+$33 = LocalGet 2
+$34 = Add %3 %2
+$35 = RegionLoad u8x1 5 $34
+$36 = Cast $35
+$37 = Cast u8x1 $36
+$m17 = Add $33 HTTP_S8_VAL
+RegionStore u8x1 0 $m17 $37
+%2 = Add %2 1
+Br 0
+End
+End
+$38 = LocalGet 5
+$39 = Cast u8x1 0
+$m18 = Add $38 HTTP_S8_VAL
+RegionStore u8x1 0 $m18 $39
+Return %5
+End
+Block
+Loop
+$40 = LocalGet 1
+$41 = RegionLoad 6 2
+$42 = CmpLt $40 $41
+$43 = RegionLoad u8x1 5 %1
+$44 = Cast $43
+$45 = CmpEq $44 0
+$46 = MaskNot $45
+$47 = MaskAnd $42 $46
+$48 = MaskNot $47
+BrIf $48 1
+%1 = Add %1 1
+Br 0
+End
+End
+%1 = Add %1 1
+Br 0
+End
+End
+$49 = Sub 0 1
+Return $49
+End 0
+# shift_down(klen): RUSTSALE_<rest> -> RSALE_<rest> in s8[0..], returns klen-3
+Func 83
+%1 = 0
+%1 = 9
+Block
+Loop
+$d1 = CmpLt %1 %0
+$d2 = MaskNot $d1
+BrIf $d2 1
+$d3 = RegionLoad u8x1 0 %1
+$d4 = Cast $d3
+$d5 = Cast u8x1 $d4
+$d6 = Sub %1 3
+RegionStore u8x1 0 $d6 $d5
+%1 = Add %1 1
+Br 0
+End
+End
+%1 = 0
+Block
+Loop
+$d7 = CmpLt %1 6
+$d8 = MaskNot $d7
+BrIf $d8 1
+$d9 = ConstDataLoad u8x1 32 %1
+$d10 = Cast $d9
+$d11 = Cast u8x1 $d10
+RegionStore u8x1 0 %1 $d11
+%1 = Add %1 1
+Br 0
+End
+End
+$d12 = Sub %0 3
+Return $d12
+End 0
+# shift_up(klen3): RSALE_<rest> -> RUSTSALE_<rest> in s8[0..], returns klen3+3
+Func 84
+%1 = 0
+%1 = Sub %0 1
+Block
+Loop
+$u1 = CmpLt %1 6
+BrIf $u1 1
+$u2 = RegionLoad u8x1 0 %1
+$u3 = Cast $u2
+$u4 = Cast u8x1 $u3
+$u5 = Add %1 3
+RegionStore u8x1 0 $u5 $u4
+%1 = Sub %1 1
+Br 0
+End
+End
+%1 = 0
+Block
+Loop
+$u6 = CmpLt %1 9
+$u7 = MaskNot $u6
+BrIf $u7 1
+$u8 = ConstDataLoad u8x1 31 %1
+$u9 = Cast $u8
+$u10 = Cast u8x1 $u9
+RegionStore u8x1 0 %1 $u10
+%1 = Add %1 1
+Br 0
+End
+End
+$u11 = Add %0 3
+Return $u11
+End 0
+# has_prefix(klen): key at s8[0..] starts with RUSTSALE_ and is longer than it
+Func 85
+%1 = 0
+$p1 = CmpGt %0 9
+$p2 = MaskNot $p1
+If $p2
+Return 0
+End
+%1 = 0
+Block
+Loop
+$p3 = CmpLt %1 9
+$p4 = MaskNot $p3
+BrIf $p4 1
+$p5 = RegionLoad u8x1 0 %1
+$p6 = Cast $p5
+$p7 = ConstDataLoad u8x1 31 %1
+$p8 = Cast $p7
+$p9 = CmpEq $p6 $p8
+$p10 = MaskNot $p9
+If $p10
+Return 0
+End
+%1 = Add %1 1
+Br 0
+End
+End
+Return 1
+End 0
+# put_alt(which): 0 -> RSALE_URL, 1 -> RSALE_TOKEN into s8[0..], returns the key length
+Func 86
+%1 = 0
+%2 = 0
+%3 = 0
+%1 = 0
+%2 = 9
+$q1 = CmpEq %0 1
+If $q1
+%1 = 9
+%2 = 11
+End
+%3 = 0
+Block
+Loop
+$q2 = CmpLt %3 %2
+$q3 = MaskNot $q2
+BrIf $q3 1
+$q4 = Add %1 %3
+$q5 = ConstDataLoad u8x1 30 $q4
+$q6 = Cast $q5
+$q7 = Cast u8x1 $q6
+RegionStore u8x1 0 %3 $q7
+%3 = Add %3 1
+Br 0
+End
+End
+Return %2
+End 0
+# isarg_fields(off,len): 1 when argv[off..] is --fields
+Func 87
+%2 = 0
+$a880 = CmpEq %1 8
+$a881 = MaskNot $a880
+If $a881
+Return 0
+End
+%2 = 0
+Block
+Loop
+$a882 = CmpLt %2 8
+$a883 = MaskNot $a882
+BrIf $a883 1
+$a884 = Add %0 %2
+$a88m = Add $a884 HTTP_S8_ARGB
+$a885 = RegionLoad u8x1 0 $a88m
+$a886 = Cast $a885
+$a887 = ConstDataLoad u8x1 33 %2
+$a888 = Cast $a887
+$a889 = CmpEq $a886 $a888
+$a8810 = MaskNot $a889
+If $a8810
+Return 0
+End
+%2 = Add %2 1
+Br 0
+End
+End
+Return 1
+End 0
+# isarg_limit(off,len): 1 when argv[off..] is --limit
+Func 88
+%2 = 0
+$a890 = CmpEq %1 7
+$a891 = MaskNot $a890
+If $a891
+Return 0
+End
+%2 = 0
+Block
+Loop
+$a892 = CmpLt %2 7
+$a893 = MaskNot $a892
+BrIf $a893 1
+$a894 = Add %0 %2
+$a89m = Add $a894 HTTP_S8_ARGB
+$a895 = RegionLoad u8x1 0 $a89m
+$a896 = Cast $a895
+$a897 = ConstDataLoad u8x1 34 %2
+$a898 = Cast $a897
+$a899 = CmpEq $a896 $a898
+$a8910 = MaskNot $a899
+If $a8910
+Return 0
+End
+%2 = Add %2 1
+Br 0
+End
+End
+Return 1
 End 0
 output $f81

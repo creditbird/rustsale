@@ -1,0 +1,1445 @@
+# RS #457 (Wave 2): global token-saving output filters for rsale-cli: `--fields f1,f2,...` and `--compact`.
+# Pure-Rul single-pass JSON walker (module `clf`): reads a pristine copy of the daemon response (cli_http.resp) from clf.src
+# and writes the filtered, minified JSON back into cli_http.resp, then updates resp_len.
+#   --compact : drop whitespace and drop null / "" / [] / {} members of objects (the `ok`/`result` keys are never dropped).
+#   --fields  : for record objects keep only the listed top-level keys. Records = the objects that are elements of the outermost
+#               arrays in the response (pass 1); when the response has none, the object that is the value of the root `ok` or `result` key (pass 2).
+# Failure-safe: any malformed/oversized input restores the original response bytes untouched (exit code unchanged).
+# Export: func clf::apply() -> 0.  Own regions: clf.src (u8 1 MiB), clf.stk (i64: 64 frames x 16 words + globals at 1008).
+# Frame words: 0 type(1 obj,2 arr) 1 count 2 rec(0 plain,1 record,2 inside record) 3 keep 4 mark 5 count-before 6 container-start 7 expect-key 8 key-is-ok.
+
+cap DIVERGE
+const CLF_SRC_MAX = 1048576
+const CLF_STK_MAX = 1024
+const CLF_RESP_MAX = 1048000
+const HTTP_S8_TOTAL = 24656
+const HTTP_RESP_MAX = 1048576
+const HTTP_G_MAX = 16
+const HTTP_S64_TOTAL = 152
+default fg=1 pol=simd
+
+export region clf.src 0
+export region clf.stk 1
+import region cli_http.s8 2
+import region cli_http.resp 3
+import region cli_http.__g 4
+import region cli_http.s64 5
+
+import func cli_http::flag 10
+import func cli_http::has_flag 11
+import func cli_http::resp_len 12
+import func cli_http::set_resp_len 13
+export func clf::apply 9
+export func clf::init 0
+
+data seg 0 {
+  K_FIELDS = "--fields"
+  K_COMPACT = "--compact"
+  K_CSV = "--csv"
+  K_LEADS = "leads"
+  K_EXPORT = "export"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=CLF_SRC_MAX witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=CLF_STK_MAX witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=HTTP_RESP_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=HTTP_G_MAX witness=i64:plain
+proof auto rule=region_decl target=5 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+
+proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=3 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=4 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=5 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=7 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=8 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=14 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=16 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=17 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=18 lo=1 hi=i64 witness=i64
+
+func_region_effect func=0 slots=0,1 pre=owned post=owned
+func_region_effect func=1 slot=2 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slots=0,2 pre=owned post=owned
+func_region_effect func=4 slots=0,2 pre=owned post=owned
+func_region_effect func=5 slot=1 pre=owned post=owned
+func_region_effect func=6 slots=1,3 pre=owned post=owned
+func_region_effect func=7 slots=0,3 pre=owned post=owned
+func_region_effect func=8 slots=0,1,2,3 pre=owned post=owned
+func_region_effect func=9 slots=0,1,2,3,4,5 pre=owned post=owned
+func_region_effect func=10 slots=2,4,5 pre=owned post=owned
+func_region_effect func=11 slots=2,4,5 pre=owned post=owned
+func_region_effect func=12 slot=4 pre=owned post=owned
+func_region_effect func=13 slot=4 pre=owned post=owned
+func_region_effect func=14 slot=0 pre=owned post=owned
+func_region_effect func=15 slots=1,3 pre=owned post=owned
+func_region_effect func=16 slots=0,1,3 pre=owned post=owned
+func_region_effect func=17 slots=0,1,3 pre=owned post=owned
+func_region_effect func=18 slots=0,1,3 pre=owned post=owned
+
+# func 0: init own regions (idempotent)
+$fn_0 = Func clf::init
+$f0_t1 = RegionLen 0
+$f0_t2 = CmpLt $f0_t1 CLF_SRC_MAX
+If $f0_t2
+  $f0_t3 = RegionNew u8x1 0 CLF_SRC_MAX
+End
+$f0_t4 = RegionLen 1
+$f0_t5 = CmpLt $f0_t4 CLF_STK_MAX
+If $f0_t5
+  $f0_t6 = RegionNew i64x1 1 CLF_STK_MAX
+End
+Return 0
+End 0
+
+# func 1: put_key (data seg 0 -> cli_http.s8[0..n))
+$fn_1 = Func 1
+local %off = 0
+local %n = 1
+local %i = 2
+%i = 0
+Block
+  Loop proof=0
+    $f1_t1 = CmpLt %i %n
+    $f1_t2 = MaskNot $f1_t1
+    BrIf $f1_t2 1
+    $f1_t3 = Add %off %i
+    $f1_t4 = ConstDataLoad u8x1 0 $f1_t3
+    $f1_t5 = Cast i64x1 $f1_t4
+    $f1_t6 = Cast u8x1 $f1_t5
+    _ = RegionStore u8x1 2 %i $f1_t6
+    $f1_t7 = Add %i 1
+    %i = $f1_t7
+    Br 0
+  End
+End
+Return %n
+End 0
+
+# func 2: strend(i,n) -> index of closing quote or -1
+$fn_2 = Func 2
+local %i = 0
+local %n = 1
+local %c = 2
+%c = 0
+$f2_t1 = Add %i 1
+%i = $f2_t1
+Block
+  Loop proof=0
+    $f2_t2 = CmpLt %i %n
+    $f2_t3 = MaskNot $f2_t2
+    BrIf $f2_t3 1
+    $f2_t4 = RegionLoad u8x1 0 %i
+    $f2_t5 = Cast i64x1 $f2_t4
+    %c = $f2_t5
+    $f2_t6 = CmpEq %c 34
+    If $f2_t6
+      Return %i
+    End
+    $f2_t7 = CmpEq %c 92
+    If $f2_t7
+      $f2_t8 = Add %i 2
+      %i = $f2_t8
+    Else
+      $f2_t9 = Add %i 1
+      %i = $f2_t9
+    End
+    Br 0
+  End
+End
+Return -1
+End 0
+
+# func 3: eqrange(a,b,len): src[a..a+len) == s8[64+b..) -> 1/0
+$fn_3 = Func 3
+local %a = 0
+local %b = 1
+local %len = 2
+local %j = 3
+local %x = 4
+local %y = 5
+%j = 0
+%x = 0
+%y = 0
+Block
+  Loop proof=0
+    $f3_t1 = CmpLt %j %len
+    $f3_t2 = MaskNot $f3_t1
+    BrIf $f3_t2 1
+    $f3_t3 = Add %a %j
+    $f3_t4 = RegionLoad u8x1 0 $f3_t3
+    $f3_t5 = Cast i64x1 $f3_t4
+    %x = $f3_t5
+    $f3_t6 = Add %b %j
+    $f3_t7 = Add $f3_t6 64
+    $f3_t8 = RegionLoad u8x1 2 $f3_t7
+    $f3_t9 = Cast i64x1 $f3_t8
+    %y = $f3_t9
+    $f3_t10 = CmpEq %x %y
+    $f3_t11 = MaskNot $f3_t10
+    If $f3_t11
+      Return 0
+    End
+    $f3_t12 = Add %j 1
+    %j = $f3_t12
+    Br 0
+  End
+End
+Return 1
+End 0
+
+# func 4: matchkey(ks,kl,vlen) -> 1 when src[ks..ks+kl) is an item of the --fields list
+$fn_4 = Func 4
+local %ks = 0
+local %kl = 1
+local %vlen = 2
+local %i = 3
+local %st = 4
+local %ch = 5
+local %ln = 6
+%i = 0
+%st = 0
+%ch = 0
+%ln = 0
+Block
+  Loop proof=0
+    $f4_t1 = CmpGt %i %vlen
+    $f4_t2 = MaskNot $f4_t1
+    $f4_t3 = MaskNot $f4_t2
+    BrIf $f4_t3 1
+    %ch = 44
+    $f4_t4 = CmpLt %i %vlen
+    If $f4_t4
+      $f4_t5 = Add %i 64
+      $f4_t6 = RegionLoad u8x1 2 $f4_t5
+      $f4_t7 = Cast i64x1 $f4_t6
+      %ch = $f4_t7
+    End
+    $f4_t8 = CmpEq %ch 44
+    If $f4_t8
+      $f4_t9 = Sub %i %st
+      %ln = $f4_t9
+      $f4_t10 = CmpEq %ln %kl
+      $f4_t11 = CmpGt %ln 0
+      $f4_t12 = MaskAnd $f4_t10 $f4_t11
+      If $f4_t12
+        $f4_t13 = Call 3(%ks, %st, %ln)
+        $f4_t14 = CmpEq $f4_t13 1
+        If $f4_t14
+          Return 1
+        End
+      End
+      $f4_t15 = Add %i 1
+      %st = $f4_t15
+    End
+    $f4_t16 = Add %i 1
+    %i = $f4_t16
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 5: endval: closes one value of the parent frame; may truncate (drop) the member just written
+$fn_5 = Func 5
+local %fb = 0
+local %empty = 1
+local %compact = 2
+local %w = 3
+local %drop = 4
+local %cnt = 5
+%drop = 0
+%cnt = 0
+$f5_t1 = CmpLt %fb 0
+If $f5_t1
+  Return %w
+End
+$f5_t2 = RegionLoad i64x1 1 %fb
+$f5_t3 = CmpEq $f5_t2 1
+If $f5_t3
+  $f5_t4 = Add %fb 2
+  $f5_t5 = RegionLoad i64x1 1 $f5_t4
+  $f5_t6 = CmpEq $f5_t5 1
+  $f5_t7 = Add %fb 3
+  $f5_t8 = RegionLoad i64x1 1 $f5_t7
+  $f5_t9 = CmpEq $f5_t8 0
+  $f5_t10 = MaskAnd $f5_t6 $f5_t9
+  $f5_t11 = Add %fb 8
+  $f5_t12 = RegionLoad i64x1 1 $f5_t11
+  $f5_t13 = CmpEq $f5_t12 0
+  $f5_t14 = CmpEq %empty 1
+  $f5_t15 = CmpEq %compact 1
+  $f5_t16 = MaskAnd $f5_t14 $f5_t15
+  $f5_t17 = MaskAnd $f5_t16 $f5_t13
+  $f5_t18 = MaskOr $f5_t10 $f5_t17
+  If $f5_t18
+    $f5_t19 = Add %fb 4
+    $f5_t20 = RegionLoad i64x1 1 $f5_t19
+    %w = $f5_t20
+    $f5_t21 = Add %fb 1
+    $f5_t22 = Add %fb 5
+    $f5_t23 = RegionLoad i64x1 1 $f5_t22
+    _ = RegionStore i64x1 1 $f5_t21 $f5_t23
+  End
+  $f5_t24 = Add %fb 7
+  _ = RegionStore i64x1 1 $f5_t24 1
+End
+Return %w
+End 0
+
+# func 6: prelude: array parent -> write comma and bump the element count
+$fn_6 = Func 6
+local %fb = 0
+local %w = 1
+local %cnt = 2
+%cnt = 0
+$f6_t1 = CmpLt %fb 0
+If $f6_t1
+  Return %w
+End
+$f6_t2 = RegionLoad i64x1 1 %fb
+$f6_t3 = CmpEq $f6_t2 2
+If $f6_t3
+  $f6_t4 = Add %fb 1
+  $f6_t5 = RegionLoad i64x1 1 $f6_t4
+  %cnt = $f6_t5
+  $f6_t6 = CmpGt %cnt 0
+  If $f6_t6
+    $f6_t7 = Cast u8x1 44
+    _ = RegionStore u8x1 3 %w $f6_t7
+    $f6_t8 = Add %w 1
+    %w = $f6_t8
+  End
+  $f6_t9 = Add %fb 1
+  $f6_t10 = Add %cnt 1
+  _ = RegionStore i64x1 1 $f6_t9 $f6_t10
+End
+Return %w
+End 0
+
+# func 7: copy src[a..a+len) to resp[w..] -> new w
+$fn_7 = Func 7
+local %a = 0
+local %len = 1
+local %w = 2
+local %j = 3
+%j = 0
+Block
+  Loop proof=0
+    $f7_t1 = CmpLt %j %len
+    $f7_t2 = MaskNot $f7_t1
+    BrIf $f7_t2 1
+    $f7_t3 = Add %a %j
+    $f7_t4 = RegionLoad u8x1 0 $f7_t3
+    $f7_t5 = Cast i64x1 $f7_t4
+    $f7_t6 = Add %w %j
+    $f7_t7 = Cast u8x1 $f7_t5
+    _ = RegionStore u8x1 3 $f7_t6 $f7_t7
+    $f7_t8 = Add %j 1
+    %j = $f7_t8
+    Br 0
+  End
+End
+$f7_t9 = Add %w %len
+Return $f7_t9
+End 0
+
+# func 8: walk (single-pass JSON minifier; src -> resp); returns the new length or -1 when malformed
+$fn_8 = Func 8
+local %mode = 0
+local %flen = 1
+local %compact = 2
+local %n = 3
+local %r = 4
+local %w = 5
+local %sp = 6
+local %fb = 7
+local %pfb = 8
+local %c = 9
+local %kind = 10
+local %err = 11
+local %e = 12
+local %slen = 13
+local %iskey = 14
+local %keep = 15
+local %isok = 16
+local %cnt = 17
+local %rec = 18
+local %ty = 19
+local %len = 20
+local %nrec = 21
+local %pty = 22
+local %pf = 23
+local %dl = 24
+local %empty = 25
+local %t = 26
+%r = 0
+%w = 0
+%sp = 0
+%fb = 0
+%pfb = 0
+%c = 0
+%kind = 0
+%err = 0
+%e = 0
+%slen = 0
+%iskey = 0
+%keep = 0
+%isok = 0
+%cnt = 0
+%rec = 0
+%ty = 0
+%len = 0
+%nrec = 0
+%pty = 0
+%pf = 0
+%dl = 0
+%empty = 0
+%t = 0
+%fb = -16
+Block
+  Loop proof=0
+    $f8_t1 = CmpLt %r %n
+    $f8_t2 = CmpEq %err 0
+    $f8_t3 = MaskAnd $f8_t1 $f8_t2
+    $f8_t4 = MaskNot $f8_t3
+    BrIf $f8_t4 1
+    $f8_t5 = Add %r 2
+    $f8_t6 = CmpGt %w $f8_t5
+    If $f8_t6
+      %err = 1
+    End
+    $f8_t7 = RegionLoad u8x1 0 %r
+    $f8_t8 = Cast i64x1 $f8_t7
+    %c = $f8_t8
+    %kind = 5
+    $f8_t9 = CmpEq %c 32
+    If $f8_t9
+      %kind = 1
+    End
+    $f8_t10 = CmpEq %c 10
+    If $f8_t10
+      %kind = 1
+    End
+    $f8_t11 = CmpEq %c 13
+    If $f8_t11
+      %kind = 1
+    End
+    $f8_t12 = CmpEq %c 9
+    If $f8_t12
+      %kind = 1
+    End
+    $f8_t13 = CmpEq %c 44
+    If $f8_t13
+      %kind = 1
+    End
+    $f8_t14 = CmpEq %c 58
+    If $f8_t14
+      %kind = 1
+    End
+    $f8_t15 = CmpEq %c 34
+    If $f8_t15
+      %kind = 2
+    End
+    $f8_t16 = CmpEq %c 123
+    If $f8_t16
+      %kind = 3
+    End
+    $f8_t17 = CmpEq %c 91
+    If $f8_t17
+      %kind = 3
+    End
+    $f8_t18 = CmpEq %c 125
+    If $f8_t18
+      %kind = 4
+    End
+    $f8_t19 = CmpEq %c 93
+    If $f8_t19
+      %kind = 4
+    End
+    $f8_t20 = CmpEq %err 1
+    If $f8_t20
+      %kind = 0
+      $f8_t21 = Add %r 1
+      %r = $f8_t21
+    End
+    $f8_t22 = CmpEq %kind 1
+    If $f8_t22
+      $f8_t23 = Add %r 1
+      %r = $f8_t23
+    End
+    $f8_t24 = CmpEq %kind 2
+    If $f8_t24
+      $f8_t25 = Call 2(%r, %n)
+      %e = $f8_t25
+      $f8_t26 = CmpLt %e 0
+      If $f8_t26
+        %err = 1
+      Else
+        $f8_t27 = Sub %e %r
+        $f8_t28 = Add $f8_t27 1
+        %slen = $f8_t28
+        %iskey = 0
+        $f8_t29 = CmpGt %sp 0
+        If $f8_t29
+          $f8_t30 = RegionLoad i64x1 1 %fb
+          $f8_t31 = CmpEq $f8_t30 1
+          $f8_t32 = Add %fb 7
+          $f8_t33 = RegionLoad i64x1 1 $f8_t32
+          $f8_t34 = CmpEq $f8_t33 1
+          $f8_t35 = MaskAnd $f8_t31 $f8_t34
+          $f8_t36 = Cast i64x1 $f8_t35
+          %iskey = $f8_t36
+        End
+        $f8_t37 = CmpEq %iskey 1
+        If $f8_t37
+          %keep = 1
+          $f8_t38 = Add %fb 2
+          $f8_t39 = RegionLoad i64x1 1 $f8_t38
+          $f8_t40 = CmpEq $f8_t39 1
+          $f8_t41 = CmpGt %flen 0
+          $f8_t42 = MaskAnd $f8_t40 $f8_t41
+          If $f8_t42
+            $f8_t43 = Add %r 1
+            $f8_t44 = Sub %slen 2
+            $f8_t45 = Call 4($f8_t43, $f8_t44, %flen)
+            %keep = $f8_t45
+          End
+          %isok = 0
+          $f8_t46 = CmpEq %slen 4
+          If $f8_t46
+            $f8_t47 = Add %r 1
+            $f8_t48 = RegionLoad u8x1 0 $f8_t47
+            $f8_t49 = Cast i64x1 $f8_t48
+            $f8_t50 = CmpEq $f8_t49 111
+            $f8_t51 = Add %r 2
+            $f8_t52 = RegionLoad u8x1 0 $f8_t51
+            $f8_t53 = Cast i64x1 $f8_t52
+            $f8_t54 = CmpEq $f8_t53 107
+            $f8_t55 = MaskAnd $f8_t50 $f8_t54
+            If $f8_t55
+              %isok = 1
+            End
+          End
+          $f8_t56 = CmpEq %slen 8
+          If $f8_t56
+            $f8_t57 = Add %r 1
+            $f8_t58 = RegionLoad u8x1 0 $f8_t57
+            $f8_t59 = Cast i64x1 $f8_t58
+            $f8_t60 = CmpEq $f8_t59 114
+            $f8_t61 = Add %r 2
+            $f8_t62 = RegionLoad u8x1 0 $f8_t61
+            $f8_t63 = Cast i64x1 $f8_t62
+            $f8_t64 = CmpEq $f8_t63 101
+            $f8_t65 = Add %r 3
+            $f8_t66 = RegionLoad u8x1 0 $f8_t65
+            $f8_t67 = Cast i64x1 $f8_t66
+            $f8_t68 = CmpEq $f8_t67 115
+            $f8_t69 = Add %r 6
+            $f8_t70 = RegionLoad u8x1 0 $f8_t69
+            $f8_t71 = Cast i64x1 $f8_t70
+            $f8_t72 = CmpEq $f8_t71 116
+            $f8_t73 = MaskAnd $f8_t60 $f8_t64
+            $f8_t74 = MaskAnd $f8_t68 $f8_t72
+            $f8_t75 = MaskAnd $f8_t73 $f8_t74
+            If $f8_t75
+              %isok = 1
+            End
+          End
+          $f8_t76 = Add %fb 1
+          $f8_t77 = RegionLoad i64x1 1 $f8_t76
+          %cnt = $f8_t77
+          $f8_t78 = Add %fb 4
+          _ = RegionStore i64x1 1 $f8_t78 %w
+          $f8_t79 = Add %fb 5
+          _ = RegionStore i64x1 1 $f8_t79 %cnt
+          $f8_t80 = CmpGt %cnt 0
+          If $f8_t80
+            $f8_t81 = Cast u8x1 44
+            _ = RegionStore u8x1 3 %w $f8_t81
+            $f8_t82 = Add %w 1
+            %w = $f8_t82
+          End
+          $f8_t83 = Call 7(%r, %slen, %w)
+          %w = $f8_t83
+          $f8_t84 = Cast u8x1 58
+          _ = RegionStore u8x1 3 %w $f8_t84
+          $f8_t85 = Add %w 1
+          %w = $f8_t85
+          $f8_t86 = Add %fb 1
+          $f8_t87 = Add %cnt 1
+          _ = RegionStore i64x1 1 $f8_t86 $f8_t87
+          $f8_t88 = Add %fb 3
+          _ = RegionStore i64x1 1 $f8_t88 %keep
+          $f8_t89 = Add %fb 8
+          _ = RegionStore i64x1 1 $f8_t89 %isok
+          $f8_t90 = Add %fb 7
+          _ = RegionStore i64x1 1 $f8_t90 0
+        Else
+          $f8_t91 = Call 6(%fb, %w)
+          %w = $f8_t91
+          $f8_t92 = Call 7(%r, %slen, %w)
+          %w = $f8_t92
+          %empty = 0
+          $f8_t93 = CmpEq %slen 2
+          If $f8_t93
+            %empty = 1
+          End
+          $f8_t94 = Call 5(%fb, %empty, %compact, %w)
+          %w = $f8_t94
+        End
+        $f8_t95 = Add %e 1
+        %r = $f8_t95
+      End
+    End
+    $f8_t96 = CmpEq %kind 3
+    If $f8_t96
+      $f8_t97 = Call 6(%fb, %w)
+      %w = $f8_t97
+      %rec = 0
+      $f8_t98 = CmpGt %sp 0
+      If $f8_t98
+        $f8_t99 = Add %fb 2
+        $f8_t100 = RegionLoad i64x1 1 $f8_t99
+        $f8_t101 = CmpEq $f8_t100 0
+        $f8_t102 = MaskNot $f8_t101
+        If $f8_t102
+          %rec = 2
+        Else
+          $f8_t103 = CmpEq %c 123
+          $f8_t104 = CmpGt %flen 0
+          $f8_t105 = MaskAnd $f8_t103 $f8_t104
+          If $f8_t105
+            $f8_t106 = RegionLoad i64x1 1 %fb
+            $f8_t107 = CmpEq %mode 0
+            $f8_t108 = CmpEq $f8_t106 2
+            $f8_t109 = CmpGt %sp 3
+            $f8_t110 = MaskNot $f8_t109
+            $f8_t111 = MaskAnd $f8_t107 $f8_t108
+            $f8_t112 = MaskAnd $f8_t111 $f8_t110
+            If $f8_t112
+              %rec = 1
+              $f8_t113 = Add %nrec 1
+              %nrec = $f8_t113
+            End
+            $f8_t114 = CmpEq %mode 1
+            $f8_t115 = CmpEq $f8_t106 1
+            $f8_t116 = CmpEq %sp 1
+            $f8_t117 = Add %fb 8
+            $f8_t118 = RegionLoad i64x1 1 $f8_t117
+            $f8_t119 = CmpEq $f8_t118 1
+            $f8_t120 = MaskAnd $f8_t114 $f8_t115
+            $f8_t121 = MaskAnd $f8_t116 $f8_t119
+            $f8_t122 = MaskAnd $f8_t120 $f8_t121
+            If $f8_t122
+              %rec = 1
+            End
+          End
+        End
+      End
+      $f8_t123 = CmpLt %sp 64
+      $f8_t124 = MaskNot $f8_t123
+      If $f8_t124
+        %err = 1
+      Else
+        $f8_t125 = Add %sp 1
+        %sp = $f8_t125
+        $f8_t126 = Sub %sp 1
+        $f8_t127 = Mul $f8_t126 16
+        %fb = $f8_t127
+        $f8_t128 = CmpEq %c 123
+        If $f8_t128
+          _ = RegionStore i64x1 1 %fb 1
+          $f8_t129 = Add %fb 7
+          _ = RegionStore i64x1 1 $f8_t129 1
+        Else
+          _ = RegionStore i64x1 1 %fb 2
+          $f8_t130 = Add %fb 7
+          _ = RegionStore i64x1 1 $f8_t130 0
+        End
+        $f8_t131 = Add %fb 1
+        _ = RegionStore i64x1 1 $f8_t131 0
+        $f8_t132 = Add %fb 2
+        _ = RegionStore i64x1 1 $f8_t132 %rec
+        $f8_t133 = Add %fb 3
+        _ = RegionStore i64x1 1 $f8_t133 1
+        $f8_t134 = Add %fb 4
+        _ = RegionStore i64x1 1 $f8_t134 0
+        $f8_t135 = Add %fb 5
+        _ = RegionStore i64x1 1 $f8_t135 0
+        $f8_t136 = Add %fb 6
+        _ = RegionStore i64x1 1 $f8_t136 %w
+        $f8_t137 = Add %fb 8
+        _ = RegionStore i64x1 1 $f8_t137 0
+        $f8_t138 = Cast u8x1 %c
+        _ = RegionStore u8x1 3 %w $f8_t138
+        $f8_t139 = Add %w 1
+        %w = $f8_t139
+      End
+      $f8_t140 = Add %r 1
+      %r = $f8_t140
+    End
+    $f8_t141 = CmpEq %kind 4
+    If $f8_t141
+      $f8_t142 = CmpEq %sp 0
+      If $f8_t142
+        %err = 1
+      Else
+        $f8_t143 = RegionLoad i64x1 1 %fb
+        $f8_t144 = CmpEq $f8_t143 2
+        If $f8_t144
+          %t = 93
+        Else
+          %t = 125
+        End
+        $f8_t145 = CmpEq %c %t
+        $f8_t146 = MaskNot $f8_t145
+        If $f8_t146
+          %err = 1
+        Else
+          $f8_t147 = Cast u8x1 %c
+          _ = RegionStore u8x1 3 %w $f8_t147
+          $f8_t148 = Add %w 1
+          %w = $f8_t148
+          $f8_t149 = Add %fb 6
+          $f8_t150 = RegionLoad i64x1 1 $f8_t149
+          $f8_t151 = Sub %w $f8_t150
+          %len = $f8_t151
+          %empty = 0
+          $f8_t152 = CmpEq %len 2
+          If $f8_t152
+            %empty = 1
+          End
+          $f8_t153 = Sub %sp 1
+          %sp = $f8_t153
+          $f8_t154 = Sub %sp 1
+          $f8_t155 = Mul $f8_t154 16
+          %fb = $f8_t155
+          $f8_t156 = Call 5(%fb, %empty, %compact, %w)
+          %w = $f8_t156
+        End
+      End
+      $f8_t157 = Add %r 1
+      %r = $f8_t157
+    End
+    $f8_t158 = CmpEq %kind 5
+    If $f8_t158
+      %len = 0
+      $f8_t159 = Add %r 0
+      %e = $f8_t159
+      Block
+        Loop proof=0
+          $f8_t160 = CmpLt %e %n
+          $f8_t161 = MaskNot $f8_t160
+          BrIf $f8_t161 1
+          $f8_t162 = RegionLoad u8x1 0 %e
+          $f8_t163 = Cast i64x1 $f8_t162
+          %c = $f8_t163
+          $f8_t164 = CmpEq %dl 0
+          $f8_t165 = CmpEq %c 32
+          If $f8_t165
+            %dl = 1
+          End
+          $f8_t166 = CmpEq %c 10
+          If $f8_t166
+            %dl = 1
+          End
+          $f8_t167 = CmpEq %c 13
+          If $f8_t167
+            %dl = 1
+          End
+          $f8_t168 = CmpEq %c 9
+          If $f8_t168
+            %dl = 1
+          End
+          $f8_t169 = CmpEq %c 44
+          If $f8_t169
+            %dl = 1
+          End
+          $f8_t170 = CmpEq %c 58
+          If $f8_t170
+            %dl = 1
+          End
+          $f8_t171 = CmpEq %c 93
+          If $f8_t171
+            %dl = 1
+          End
+          $f8_t172 = CmpEq %c 125
+          If $f8_t172
+            %dl = 1
+          End
+          $f8_t173 = CmpEq %c 34
+          If $f8_t173
+            %dl = 1
+          End
+          $f8_t174 = CmpEq %c 123
+          If $f8_t174
+            %dl = 1
+          End
+          $f8_t175 = CmpEq %c 91
+          If $f8_t175
+            %dl = 1
+          End
+          $f8_t176 = CmpEq %dl 1
+          BrIf $f8_t176 1
+          $f8_t177 = Add %e 1
+          %e = $f8_t177
+          Br 0
+        End
+      End
+      %dl = 0
+      $f8_t178 = Sub %e %r
+      %len = $f8_t178
+      $f8_t179 = Call 6(%fb, %w)
+      %w = $f8_t179
+      $f8_t180 = Call 7(%r, %len, %w)
+      %w = $f8_t180
+      %empty = 0
+      $f8_t181 = CmpEq %len 4
+      If $f8_t181
+        $f8_t182 = RegionLoad u8x1 0 %r
+        $f8_t183 = Cast i64x1 $f8_t182
+        $f8_t184 = CmpEq $f8_t183 110
+        If $f8_t184
+          %empty = 1
+        End
+      End
+      $f8_t185 = Call 5(%fb, %empty, %compact, %w)
+      %w = $f8_t185
+      $f8_t186 = Add %r %len
+      %r = $f8_t186
+    End
+    Br 0
+  End
+End
+_ = RegionStore i64x1 1 1008 %nrec
+$f8_t187 = CmpEq %err 0
+$f8_t188 = MaskNot $f8_t187
+If $f8_t188
+  Return -1
+End
+$f8_t189 = CmpEq %sp 0
+$f8_t190 = MaskNot $f8_t189
+If $f8_t190
+  Return -1
+End
+Return %w
+End 0
+
+# func 9: clf::apply() -> 0 (response filtered in place when --fields/--compact/--csv present; unchanged on any failure)
+$fn_9 = Func clf::apply
+local %vlen = 0
+local %compact = 1
+local %n = 2
+local %i = 3
+local %w = 4
+local %nrec = 5
+local %b = 6
+local %csvf = 7
+local %x = 8
+local %y = 9
+%vlen = 0
+%compact = 0
+%n = 0
+%i = 0
+%w = 0
+%nrec = 0
+%b = 0
+%csvf = 0
+%x = 0
+%y = 0
+$f9_t1 = Call 1(K_COMPACT.off, K_COMPACT.len)
+$f9_t2 = Call cli_http::has_flag(K_COMPACT.len)
+%compact = $f9_t2
+$f9_t3 = Call 1(K_CSV.off, K_CSV.len)
+$f9_t4 = Call cli_http::has_flag(K_CSV.len)
+%csvf = $f9_t4
+$f9_t5 = Call 1(K_LEADS.off, K_LEADS.len)
+$f9_t6 = Call cli_http::has_flag(K_LEADS.len)
+%x = $f9_t6
+$f9_t7 = Call 1(K_EXPORT.off, K_EXPORT.len)
+$f9_t8 = Call cli_http::has_flag(K_EXPORT.len)
+%y = $f9_t8
+$f9_t9 = CmpEq %x 1
+$f9_t10 = CmpEq %y 1
+$f9_t11 = MaskAnd $f9_t9 $f9_t10
+If $f9_t11
+  %csvf = 1
+End
+$f9_t12 = Call 1(K_FIELDS.off, K_FIELDS.len)
+$f9_t13 = Call cli_http::flag(K_FIELDS.len)
+%vlen = $f9_t13
+$f9_t14 = CmpLt %vlen 0
+If $f9_t14
+  %vlen = 0
+End
+$f9_t15 = CmpGt %vlen 4000
+If $f9_t15
+  %vlen = 4000
+End
+$f9_t16 = CmpEq %vlen 0
+$f9_t17 = CmpEq %compact 0
+$f9_t18 = CmpEq %csvf 0
+$f9_t19 = MaskAnd $f9_t16 $f9_t17
+$f9_t20 = MaskAnd $f9_t19 $f9_t18
+If $f9_t20
+  Return 0
+End
+$f9_t21 = CmpEq %compact 0
+$f9_t22 = MaskNot $f9_t21
+If $f9_t22
+  %compact = 1
+End
+$f9_t23 = CmpEq %csvf 0
+$f9_t24 = MaskNot $f9_t23
+If $f9_t24
+  %compact = 0
+  %csvf = 1
+End
+$f9_t25 = Call cli_http::resp_len()
+%n = $f9_t25
+$f9_t26 = CmpLt %n 2
+$f9_t27 = CmpGt %n CLF_RESP_MAX
+$f9_t28 = MaskOr $f9_t26 $f9_t27
+If $f9_t28
+  Return 0
+End
+$f9_t29 = Call 0()
+Block
+  Loop proof=0
+    $f9_t30 = CmpLt %i %n
+    $f9_t31 = MaskNot $f9_t30
+    BrIf $f9_t31 1
+    $f9_t32 = RegionLoad u8x1 3 %i
+    $f9_t33 = Cast i64x1 $f9_t32
+    $f9_t34 = Cast u8x1 $f9_t33
+    _ = RegionStore u8x1 0 %i $f9_t34
+    $f9_t35 = Add %i 1
+    %i = $f9_t35
+    Br 0
+  End
+End
+$f9_t36 = Call 8(0, %vlen, %compact, %n)
+%w = $f9_t36
+$f9_t37 = CmpLt %w 0
+$f9_t38 = MaskNot $f9_t37
+If $f9_t38
+  $f9_t39 = RegionLoad i64x1 1 1008
+  %nrec = $f9_t39
+  $f9_t40 = CmpEq %nrec 0
+  $f9_t41 = CmpGt %vlen 0
+  $f9_t42 = MaskAnd $f9_t40 $f9_t41
+  If $f9_t42
+    $f9_t43 = Call 8(1, %vlen, %compact, %n)
+    %w = $f9_t43
+  End
+End
+$f9_t44 = CmpLt %w 0
+If $f9_t44
+  %i = 0
+  Block
+    Loop proof=0
+      $f9_t45 = CmpLt %i %n
+      $f9_t46 = MaskNot $f9_t45
+      BrIf $f9_t46 1
+      $f9_t47 = RegionLoad u8x1 0 %i
+      $f9_t48 = Cast i64x1 $f9_t47
+      $f9_t49 = Cast u8x1 $f9_t48
+      _ = RegionStore u8x1 3 %i $f9_t49
+      $f9_t50 = Add %i 1
+      %i = $f9_t50
+      Br 0
+    End
+  End
+  Return 0
+End
+$f9_t51 = CmpEq %csvf 1
+If $f9_t51
+  %i = 0
+  Block
+    Loop proof=0
+      $f9_t52 = CmpLt %i %w
+      $f9_t53 = MaskNot $f9_t52
+      BrIf $f9_t53 1
+      $f9_t54 = RegionLoad u8x1 3 %i
+      $f9_t55 = Cast i64x1 $f9_t54
+      $f9_t56 = Cast u8x1 $f9_t55
+      _ = RegionStore u8x1 0 %i $f9_t56
+      $f9_t57 = Add %i 1
+      %i = $f9_t57
+      Br 0
+    End
+  End
+  $f9_t58 = Call 18(%w)
+  %x = $f9_t58
+  $f9_t59 = CmpLt %x 0
+  $f9_t60 = MaskNot $f9_t59
+  If $f9_t60
+    $f9_t61 = Sub %x 1
+    $f9_t62 = Call cli_http::set_resp_len($f9_t61)
+    Return 0
+  End
+  %i = 0
+  Block
+    Loop proof=0
+      $f9_t63 = CmpLt %i %w
+      $f9_t64 = MaskNot $f9_t63
+      BrIf $f9_t64 1
+      $f9_t65 = RegionLoad u8x1 0 %i
+      $f9_t66 = Cast i64x1 $f9_t65
+      $f9_t67 = Cast u8x1 $f9_t66
+      _ = RegionStore u8x1 3 %i $f9_t67
+      $f9_t68 = Add %i 1
+      %i = $f9_t68
+      Br 0
+    End
+  End
+End
+$f9_t69 = Call cli_http::set_resp_len(%w)
+Return 0
+End 0
+
+# func 14: skipval(i,n) -> index just after the JSON value starting at src[i]
+$fn_14 = Func 14
+local %i = 0
+local %n = 1
+local %c = 2
+local %d = 3
+local %e = 4
+%c = 0
+%d = 0
+%e = 0
+$f14_t1 = RegionLoad u8x1 0 %i
+$f14_t2 = Cast i64x1 $f14_t1
+%c = $f14_t2
+$f14_t3 = CmpEq %c 34
+If $f14_t3
+  $f14_t4 = Call 2(%i, %n)
+  %e = $f14_t4
+  $f14_t5 = CmpLt %e 0
+  If $f14_t5
+    Return %n
+  End
+  $f14_t6 = Add %e 1
+  Return $f14_t6
+End
+$f14_t7 = CmpEq %c 123
+$f14_t8 = CmpEq %c 91
+$f14_t9 = MaskOr $f14_t7 $f14_t8
+If $f14_t9
+  Block
+    Loop proof=0
+      $f14_t10 = CmpLt %i %n
+      $f14_t11 = MaskNot $f14_t10
+      BrIf $f14_t11 1
+      $f14_t12 = RegionLoad u8x1 0 %i
+      $f14_t13 = Cast i64x1 $f14_t12
+      %c = $f14_t13
+      $f14_t14 = CmpEq %c 34
+      If $f14_t14
+        $f14_t15 = Call 2(%i, %n)
+        %e = $f14_t15
+        $f14_t16 = CmpLt %e 0
+        If $f14_t16
+          Return %n
+        End
+        $f14_t17 = Add %e 1
+        %i = $f14_t17
+      Else
+        $f14_t18 = CmpEq %c 123
+        $f14_t19 = CmpEq %c 91
+        $f14_t20 = MaskOr $f14_t18 $f14_t19
+        If $f14_t20
+          $f14_t21 = Add %d 1
+          %d = $f14_t21
+        End
+        $f14_t22 = CmpEq %c 125
+        $f14_t23 = CmpEq %c 93
+        $f14_t24 = MaskOr $f14_t22 $f14_t23
+        If $f14_t24
+          $f14_t25 = Sub %d 1
+          %d = $f14_t25
+          $f14_t26 = CmpEq %d 0
+          If $f14_t26
+            $f14_t27 = Add %i 1
+            Return $f14_t27
+          End
+        End
+        $f14_t28 = Add %i 1
+        %i = $f14_t28
+      End
+      Br 0
+    End
+  End
+  Return %n
+End
+Block
+  Loop proof=0
+    $f14_t29 = CmpLt %i %n
+    $f14_t30 = MaskNot $f14_t29
+    BrIf $f14_t30 1
+    $f14_t31 = RegionLoad u8x1 0 %i
+    $f14_t32 = Cast i64x1 $f14_t31
+    %c = $f14_t32
+    $f14_t33 = CmpEq %c 44
+    $f14_t34 = CmpEq %c 125
+    $f14_t35 = CmpEq %c 93
+    $f14_t36 = MaskOr $f14_t33 $f14_t34
+    $f14_t37 = MaskOr $f14_t36 $f14_t35
+    If $f14_t37
+      Return %i
+    End
+    $f14_t38 = Add %i 1
+    %i = $f14_t38
+    Br 0
+  End
+End
+Return %n
+End 0
+
+# func 15: putc(c): append a byte to resp at stk[1009]; overflow sets stk[1011]=1
+$fn_15 = Func 15
+local %c = 0
+local %w = 1
+%w = 0
+$f15_t1 = RegionLoad i64x1 1 1009
+%w = $f15_t1
+$f15_t2 = CmpLt %w CLF_RESP_MAX
+$f15_t3 = MaskNot $f15_t2
+If $f15_t3
+  _ = RegionStore i64x1 1 1011 1
+  Return 0
+End
+$f15_t4 = Cast u8x1 %c
+_ = RegionStore u8x1 3 %w $f15_t4
+$f15_t5 = Add %w 1
+_ = RegionStore i64x1 1 1009 $f15_t5
+Return 1
+End 0
+
+# func 16: cell(a,b): write src[a..b) as one RFC 4180 CSV cell (strings unescaped+quoted, null empty, nested JSON quoted raw)
+$fn_16 = Func 16
+local %a = 0
+local %b = 1
+local %j = 2
+local %c = 3
+local %x = 4
+local %m = 5
+%j = 0
+%c = 0
+%x = 0
+%m = 0
+$f16_t1 = RegionLoad u8x1 0 %a
+$f16_t2 = Cast i64x1 $f16_t1
+%c = $f16_t2
+$f16_t3 = CmpEq %c 34
+If $f16_t3
+  $f16_t4 = Call 15(34)
+  $f16_t5 = Add %a 1
+  %j = $f16_t5
+  $f16_t6 = Add %a 1
+  $f16_t7 = Sub %b 1
+  $f16_t8 = CmpLt $f16_t6 $f16_t7
+  If $f16_t8
+    $f16_t9 = Add %a 1
+    $f16_t10 = RegionLoad u8x1 0 $f16_t9
+    $f16_t11 = Cast i64x1 $f16_t10
+    $f16_t12 = CmpEq $f16_t11 61
+    $f16_t13 = CmpEq $f16_t11 43
+    $f16_t14 = CmpEq $f16_t11 45
+    $f16_t15 = CmpEq $f16_t11 64
+    $f16_t16 = MaskOr $f16_t12 $f16_t13
+    $f16_t17 = MaskOr $f16_t14 $f16_t15
+    $f16_t18 = MaskOr $f16_t16 $f16_t17
+    If $f16_t18
+      $f16_t19 = Call 15(39)
+    End
+  End
+  Block
+    Loop proof=0
+      $f16_t20 = Sub %b 1
+      $f16_t21 = CmpLt %j $f16_t20
+      $f16_t22 = MaskNot $f16_t21
+      BrIf $f16_t22 1
+      $f16_t23 = RegionLoad u8x1 0 %j
+      $f16_t24 = Cast i64x1 $f16_t23
+      %c = $f16_t24
+      $f16_t25 = CmpEq %c 92
+      If $f16_t25
+        $f16_t26 = Add %j 1
+        $f16_t27 = RegionLoad u8x1 0 $f16_t26
+        $f16_t28 = Cast i64x1 $f16_t27
+        %x = $f16_t28
+        $f16_t29 = Add %j 2
+        %j = $f16_t29
+        %m = 0
+        $f16_t30 = CmpEq %x 34
+        If $f16_t30
+          $f16_t31 = Call 15(34)
+          $f16_t32 = Call 15(34)
+          %m = 1
+        End
+        $f16_t33 = CmpEq %x 110
+        If $f16_t33
+          $f16_t34 = Call 15(10)
+          %m = 1
+        End
+        $f16_t35 = CmpEq %x 116
+        If $f16_t35
+          $f16_t36 = Call 15(9)
+          %m = 1
+        End
+        $f16_t37 = CmpEq %x 114
+        If $f16_t37
+          $f16_t38 = Call 15(13)
+          %m = 1
+        End
+        $f16_t39 = CmpEq %x 47
+        If $f16_t39
+          $f16_t40 = Call 15(47)
+          %m = 1
+        End
+        $f16_t41 = CmpEq %x 92
+        If $f16_t41
+          $f16_t42 = Call 15(92)
+          %m = 1
+        End
+        $f16_t43 = CmpEq %m 0
+        If $f16_t43
+          $f16_t44 = Call 15(92)
+          $f16_t45 = Call 15(%x)
+        End
+      Else
+        $f16_t46 = Call 15(%c)
+        $f16_t47 = Add %j 1
+        %j = $f16_t47
+      End
+      Br 0
+    End
+  End
+  $f16_t48 = Call 15(34)
+  Return 0
+End
+$f16_t49 = CmpEq %c 123
+$f16_t50 = CmpEq %c 91
+$f16_t51 = MaskOr $f16_t49 $f16_t50
+If $f16_t51
+  $f16_t52 = Call 15(34)
+  %j = %a
+  Block
+    Loop proof=0
+      $f16_t53 = CmpLt %j %b
+      $f16_t54 = MaskNot $f16_t53
+      BrIf $f16_t54 1
+      $f16_t55 = RegionLoad u8x1 0 %j
+      $f16_t56 = Cast i64x1 $f16_t55
+      %c = $f16_t56
+      $f16_t57 = CmpEq %c 34
+      If $f16_t57
+        $f16_t58 = Call 15(34)
+      End
+      $f16_t59 = Call 15(%c)
+      $f16_t60 = Add %j 1
+      %j = $f16_t60
+      Br 0
+    End
+  End
+  $f16_t61 = Call 15(34)
+  Return 0
+End
+$f16_t62 = CmpEq %c 110
+If $f16_t62
+  Return 0
+End
+%j = %a
+Block
+  Loop proof=0
+    $f16_t63 = CmpLt %j %b
+    $f16_t64 = MaskNot $f16_t63
+    BrIf $f16_t64 1
+    $f16_t65 = RegionLoad u8x1 0 %j
+    $f16_t66 = Cast i64x1 $f16_t65
+    $f16_t67 = Call 15($f16_t66)
+    $f16_t68 = Add %j 1
+    %j = $f16_t68
+    Br 0
+  End
+End
+Return 0
+End 0
+
+# func 17: rowobj(i,n,mode): one record object -> comma separated keys (mode 0) or values (mode 1); returns the index after the closing brace
+$fn_17 = Func 17
+local %i = 0
+local %n = 1
+local %mode = 2
+local %p = 3
+local %c = 4
+local %ke = 5
+local %vs = 6
+local %ve = 7
+local %cnt = 8
+%p = 0
+%c = 0
+%ke = 0
+%vs = 0
+%ve = 0
+%cnt = 0
+$f17_t1 = Add %i 1
+%p = $f17_t1
+Block
+  Loop proof=0
+    $f17_t2 = CmpLt %p %n
+    $f17_t3 = MaskNot $f17_t2
+    BrIf $f17_t3 1
+    $f17_t4 = RegionLoad u8x1 0 %p
+    $f17_t5 = Cast i64x1 $f17_t4
+    %c = $f17_t5
+    $f17_t6 = CmpEq %c 125
+    If $f17_t6
+      $f17_t7 = Add %p 1
+      Return $f17_t7
+    End
+    $f17_t8 = CmpEq %c 34
+    If $f17_t8
+      $f17_t9 = Call 2(%p, %n)
+      %ke = $f17_t9
+      $f17_t10 = CmpLt %ke 0
+      If $f17_t10
+        Return %n
+      End
+      $f17_t11 = Add %ke 2
+      %vs = $f17_t11
+      $f17_t12 = Call 14(%vs, %n)
+      %ve = $f17_t12
+      $f17_t13 = CmpGt %cnt 0
+      If $f17_t13
+        $f17_t14 = Call 15(44)
+      End
+      $f17_t15 = CmpEq %mode 0
+      If $f17_t15
+        $f17_t16 = Add %ke 1
+        $f17_t17 = Call 16(%p, $f17_t16)
+      Else
+        $f17_t18 = Call 16(%vs, %ve)
+      End
+      $f17_t19 = Add %cnt 1
+      %cnt = $f17_t19
+      %p = %ve
+    Else
+      $f17_t20 = Add %p 1
+      %p = $f17_t20
+    End
+    Br 0
+  End
+End
+Return %n
+End 0
+
+# func 18: csv(n): first array of objects in the minified JSON -> header line + one line per object (written to resp); -1 when none / overflow
+$fn_18 = Func 18
+local %n = 0
+local %i = 1
+local %c = 2
+local %e = 3
+local %st = 4
+local %p = 5
+local %first = 6
+%i = 0
+%c = 0
+%e = 0
+%st = 0
+%p = 0
+%first = 0
+_ = RegionStore i64x1 1 1009 0
+_ = RegionStore i64x1 1 1011 0
+%st = -1
+Block
+  Loop proof=0
+    $f18_t1 = Add %i 1
+    $f18_t2 = CmpLt $f18_t1 %n
+    $f18_t3 = MaskNot $f18_t2
+    BrIf $f18_t3 1
+    $f18_t4 = RegionLoad u8x1 0 %i
+    $f18_t5 = Cast i64x1 $f18_t4
+    %c = $f18_t5
+    $f18_t6 = CmpEq %c 34
+    If $f18_t6
+      $f18_t7 = Call 2(%i, %n)
+      %e = $f18_t7
+      $f18_t8 = CmpLt %e 0
+      If $f18_t8
+        Return -1
+      End
+      $f18_t9 = Add %e 1
+      %i = $f18_t9
+    Else
+      $f18_t10 = CmpEq %c 91
+      $f18_t11 = Add %i 1
+      $f18_t12 = RegionLoad u8x1 0 $f18_t11
+      $f18_t13 = Cast i64x1 $f18_t12
+      $f18_t14 = CmpEq $f18_t13 123
+      $f18_t15 = MaskAnd $f18_t10 $f18_t14
+      If $f18_t15
+        $f18_t16 = Add %i 1
+        %st = $f18_t16
+        %i = %n
+      Else
+        $f18_t17 = Add %i 1
+        %i = $f18_t17
+      End
+    End
+    Br 0
+  End
+End
+$f18_t18 = CmpLt %st 0
+If $f18_t18
+  Return -1
+End
+$f18_t19 = Call 17(%st, %n, 0)
+$f18_t20 = Call 15(10)
+%p = %st
+Block
+  Loop proof=0
+    $f18_t21 = CmpLt %p %n
+    $f18_t22 = MaskNot $f18_t21
+    BrIf $f18_t22 1
+    $f18_t23 = RegionLoad u8x1 0 %p
+    $f18_t24 = Cast i64x1 $f18_t23
+    %c = $f18_t24
+    $f18_t25 = CmpEq %c 123
+    If $f18_t25
+      $f18_t26 = Call 17(%p, %n, 1)
+      %p = $f18_t26
+      $f18_t27 = Call 15(10)
+    Else
+      $f18_t28 = CmpEq %c 93
+      If $f18_t28
+        %p = %n
+      Else
+        $f18_t29 = Add %p 1
+        %p = $f18_t29
+      End
+    End
+    Br 0
+  End
+End
+$f18_t30 = RegionLoad i64x1 1 1011
+$f18_t31 = CmpEq $f18_t30 0
+$f18_t32 = MaskNot $f18_t31
+If $f18_t32
+  Return -1
+End
+$f18_t33 = RegionLoad i64x1 1 1009
+Return $f18_t33
+End 0

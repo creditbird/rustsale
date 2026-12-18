@@ -488,6 +488,23 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(r.json.error.code).toBe("UNSUPPORTED_OP");
     }
 
+    // RS #457: the 13 ops added for rsale-cli (mute/unread, SMTP delete, dashboard, settings) are classified, not UNSUPPORTED_OP
+    const newReadOps = ["conversations.markUnread", "dashboard.summary", "settings.language", "settings.currency", "settings.notifications", "settings.tray"];
+    const newWriteOps = ["conversationActions.setConversationMuted", "templates.deleteSmtpServer", "settings.setLanguage", "settings.updateCurrency", "settings.updateNotifications", "settings.setCloseToTray", "settings.setDoNotDisturb"];
+    for (const op of [...newReadOps, ...newWriteOps]) {
+      const r = await postRpc(daemon!.baseUrl, TOK_FULL, { target: "worker", op, args: {} });
+      expect(r.json?.error?.code).not.toBe("UNSUPPORTED_OP");
+    }
+    for (const op of newWriteOps) {
+      const r = await postRpc(daemon!.baseUrl, TOK_READ, { target: "worker", op, args: {} });
+      expect(r.status).toBe(403);
+      expect(r.json.error.code).toBe("FORBIDDEN");
+    }
+    for (const op of ["dashboard.summary", "settings.language"]) {
+      const r = await postRpc(daemon!.baseUrl, TOK_READ, { target: "worker", op, args: {} });
+      expect(r.status).not.toBe(403);
+    }
+
     // Hot-reload local-api-clients.json without restarting daemon
     expect(
       (await postRpc(daemon!.baseUrl, TOK_HOTADD, { target: "daemon", op: "daemon.status", args: {} })).status,

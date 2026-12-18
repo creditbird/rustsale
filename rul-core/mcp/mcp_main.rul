@@ -31,7 +31,7 @@ ffi 0 lib="libc.so.6" sym="getenv" params=ptr_nul ret=i64
 ffi 1 lib="libc.so.6" sym="strlen" params=i64 ret=i64
 ffi 2 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64
 ffi 3 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64
-data seg 0 "RUSTSALE_API_URL\0RUSTSALE_TOKEN_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_MCP_PORT\0--stdio--http--api-url--token-file--listen--port--help-h--version-Vrustsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 10 tools)\nUsage:\n  rustsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rustsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RUSTSALE_API_URL, RUSTSALE_TOKEN_FILE, RUSTSALE_LOCAL_API_TOKEN, RUSTSALE_MCP_PORT\nrustsale-mcp 0.1.0\nrustsale-mcp: invalid argument\nrustsale-mcp: failed to read token file\nrustsale-mcp: invalid --api-url\nrustsale-mcp: failed to bind listen socket\nrustsale-mcp listening on http:///mcp\nlocalhosthttp://POSTGET/mcp/healthzcontent-length:origin:authorization:transfer-encoding:bearer chunkedHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 66\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"mode\":\"mcp-http\",\"version\":\"0.1.0\"}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\n"
+data seg 0 "RUSTSALE_API_URL\0RUSTSALE_TOKEN_FILE\0RUSTSALE_LOCAL_API_TOKEN\0RUSTSALE_MCP_PORT\0--stdio--http--api-url--token-file--listen--port--help-h--version-Vrustsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 10 tools)\nUsage:\n  rustsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rustsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RUSTSALE_API_URL, RUSTSALE_TOKEN_FILE, RUSTSALE_LOCAL_API_TOKEN, RUSTSALE_MCP_PORT\nrustsale-mcp 0.1.0\nrustsale-mcp: invalid argument\nrustsale-mcp: failed to read token file\nrustsale-mcp: invalid --api-url\nrustsale-mcp: failed to bind listen socket\nrustsale-mcp listening on http:///mcp\nlocalhosthttp://POSTGET/mcp/healthzcontent-length:origin:authorization:transfer-encoding:bearer chunkedHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\nHTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 67\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"bad request\"}}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 88\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"invalid or missing bearer token\"}}HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 72\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"origin not allowed\"}}HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 63\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"not found\"}}HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 81\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"method not allowed\"}}HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 76\r\n\r\n{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"body too large\"}}HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 66\r\n\r\n{\"ok\":true,\"status\":\"healthy\",\"mode\":\"mcp-http\",\"version\":\"0.1.0\"}HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: Content-Length: \r\nConnection: close\r\n\r\nRSALE_URL\0RSALE_TOKEN\0RSALE_TOKEN_FILE\0RSALE_MCP_PORT\0rsale-mcp 0.1.0 (pure Rul, MCP 2025-06-18, 10 tools)\nUsage:\n  rsale-mcp [--stdio] [--api-url URL] [--token-file PATH]\n  rsale-mcp --http [--listen 127.0.0.1] [--port 8788] [--api-url URL]\nEnv: RSALE_URL, RSALE_TOKEN, RSALE_TOKEN_FILE, RSALE_MCP_PORT (legacy RUSTSALE_* still read)\nrsale-mcp 0.1.0\nrsale-mcp: invalid argument\nrsale-mcp: failed to read token file\nrsale-mcp: invalid --api-url\nrsale-mcp: failed to bind listen socket\n"
 proof 2 rule=region_decl target=0 lo=65536 hi=65536 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=8192 witness=u8:plain
 proof 4 rule=region_decl target=2 lo=0 hi=64 witness=i64:plain
@@ -76,6 +76,7 @@ proof 42 rule=func_sig target=19 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof 43 rule=func_sig target=20 lo=1 hi=i64 witness=i64
 proof 44 rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof 45 rule=func_sig target=22 lo=0 hi=0 witness=i64
+proof 46 rule=func_sig target=23 lo=2 hi=i64,i64 witness=i64
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=0 pre=owned post=owned
 func_region_effect func=2 slots=1,2,6..=13 pre=owned post=owned
@@ -99,6 +100,7 @@ func_region_effect func=19 slots=0,4 pre=owned post=owned
 func_region_effect func=20 slots=0..=9,11..=17,19 pre=owned post=owned
 func_region_effect func=21 slots=0..=9,11..=17,19 pre=owned post=owned
 func_region_effect func=22 slots=0..=20 pre=owned post=owned
+func_region_effect func=23 slot=20 pre=owned post=owned
 # func 6: write_seg_fd(i64, i64, i64) -> i64
 Func 6
 %3 = 0
@@ -1387,7 +1389,7 @@ $19 = SysSocket 10 1 0
 %1 = $19
 $20 = CmpLt $19 0
 If $20
-Call 6(2, 554, 43)
+Call 6(2, 2722, 40)
 SysExit 1
 End
 SysSetsockopt $19 1 1
@@ -1429,7 +1431,7 @@ $46 = SysSocket 2 1 0
 %1 = $46
 $47 = CmpLt $46 0
 If $47
-Call 6(2, 554, 43)
+Call 6(2, 2722, 40)
 SysExit 1
 End
 SysSetsockopt $46 1 1
@@ -1437,13 +1439,13 @@ SysSetsockopt $46 1 1
 End
 $48 = CmpLt %2 0
 If $48
-Call 6(2, 554, 43)
+Call 6(2, 2722, 40)
 SysExit 1
 End
 $49 = SysListen %1 128
 $50 = CmpLt $49 0
 If $50
-Call 6(2, 554, 43)
+Call 6(2, 2722, 40)
 SysExit 1
 End
 SysGetsockname %1 1 4096 28
@@ -1570,17 +1572,17 @@ Call 2()
 Call 3()
 RegionNew u8x1 20 8192
 %0 = 0
-$0 = Call 8(0, 17, 0, 512)
+$0 = Call 23(0, 512)
 $1 = CmpGt $0 0
 If $1
 $2 = Call 11(0, $0)
 $3 = CmpLt $2 0
 If $3
-Call 6(2, 522, 32)
+Call 6(2, 2693, 29)
 SysExit 2
 End
 End
-$4 = Call 8(37, 25, 0, 1024)
+$4 = Call 23(1, 1024)
 $5 = CmpGt $4 0
 If $5
 $6 = ConstI64 0
@@ -1607,7 +1609,7 @@ End
 End
 RegionStore 2 3 $4
 End
-$16 = Call 8(17, 20, 0, 1024)
+$16 = Call 23(2, 1024)
 $17 = CmpGt $16 0
 If $17
 $18 = ConstI64 0
@@ -1634,7 +1636,7 @@ End
 End
 %0 = $16
 End
-$28 = Call 8(62, 18, 0, 32)
+$28 = Call 23(3, 32)
 $29 = CmpGt $28 0
 If $29
 $30 = Call 9(0, $28)
@@ -1658,7 +1660,7 @@ BrIf $39 1
 $40 = SysArgv $37 20 0 1024
 $41 = CmpLt $40 0
 If $41
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 %10 = 0
@@ -1668,7 +1670,7 @@ $44 = Call 7(0, $40, 134, 2)
 $45 = CmpEq $44 1
 $46 = MaskOr $43 $45
 If $46
-Call 6(1, 147, 285)
+Call 6(1, 2331, 281)
 SysExit 0
 End
 $47 = Call 7(0, $40, 136, 9)
@@ -1677,7 +1679,7 @@ $49 = Call 7(0, $40, 145, 2)
 $50 = CmpEq $49 1
 $51 = MaskOr $48 $50
 If $51
-Call 6(1, 432, 19)
+Call 6(1, 2612, 16)
 SysExit 0
 End
 $52 = Call 7(0, $40, 80, 7)
@@ -1699,14 +1701,14 @@ If $57
 $58 = CmpLt %9 $36
 $59 = MaskNot $58
 If $59
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 $60 = SysArgv %9 20 0 512
 $61 = Call 11(0, $60)
 $62 = CmpLt $61 0
 If $62
-Call 6(2, 522, 32)
+Call 6(2, 2693, 29)
 SysExit 2
 End
 %10 = 1
@@ -1718,7 +1720,7 @@ If $64
 $65 = CmpLt %9 $36
 $66 = MaskNot $65
 If $66
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 %0 = SysArgv %9 1 2304 1024
@@ -1731,14 +1733,14 @@ If $68
 $69 = CmpLt %9 $36
 $70 = MaskNot $69
 If $70
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 $71 = SysArgv %9 20 0 256
 $72 = Call 10(0, $71)
 $73 = CmpEq $72 -1
 If $73
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 $74 = CmpEq $72 -2
@@ -1757,7 +1759,7 @@ If $76
 $77 = CmpLt %9 $36
 $78 = MaskNot $77
 If $78
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 $79 = SysArgv %9 20 0 32
@@ -1766,7 +1768,7 @@ $81 = CmpLt $80 0
 $82 = CmpGt $80 65535
 $83 = MaskOr $81 $82
 If $83
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 RegionStore 2 9 $80
@@ -1774,7 +1776,7 @@ RegionStore 2 9 $80
 End
 $84 = CmpEq %10 0
 If $84
-Call 6(2, 451, 31)
+Call 6(2, 2628, 28)
 SysExit 2
 End
 %9 = Add %9 1
@@ -1786,7 +1788,7 @@ If $85
 $86 = Call 12(%0)
 $87 = CmpLt $86 0
 If $87
-Call 6(2, 482, 40)
+Call 6(2, 2656, 37)
 SysExit 2
 End
 End
@@ -1799,4 +1801,47 @@ Call 14()
 End
 SysExit 0
 End 0
+# func 23: load_env_pref(i64 idx, i64 max) -> i64 : RSALE_* first, RUSTSALE_* fallback (RS #457)
+Func 23
+%2 = 0
+%3 = 0
+%4 = 0
+%5 = 0
+%6 = 0
+$w0 = CmpEq %0 0
+If $w0
+%2 = 2277
+%3 = 10
+%4 = 0
+%5 = 17
+End
+$w1 = CmpEq %0 1
+If $w1
+%2 = 2287
+%3 = 12
+%4 = 37
+%5 = 25
+End
+$w2 = CmpEq %0 2
+If $w2
+%2 = 2299
+%3 = 17
+%4 = 17
+%5 = 20
+End
+$w3 = CmpEq %0 3
+If $w3
+%2 = 2316
+%3 = 15
+%4 = 62
+%5 = 18
+End
+$w4 = Call 8(%2, %3, 0, %1)
+%6 = $w4
+$w5 = CmpGt %6 0
+If $w5
+Return %6
+End
+$w6 = Call 8(%4, %5, 0, %1)
+End $w6
 output $f22
