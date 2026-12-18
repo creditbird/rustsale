@@ -12,6 +12,9 @@ data Q_AV_HID str "UPDATE channel_identities SET profile_synced_at = strftime('%
 // transient (timeout, 429, 5xx, other errors): retry in 1 hour, profile_synced_at untouched
 data Q_AV_TMP str "UPDATE channel_identities SET profile_sync_error = 'wa_profile_pic_error', profile_sync_attempts = profile_sync_attempts + 1, next_profile_retry_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE channel = 'whatsapp' AND channel_account_id = ?1 AND identity_namespace = 'phone' AND external_id = substr(?2, 1, instr(?2, '@') - 1) AND (avatar_url IS NULL OR TRIM(avatar_url) = '');";
 data S_AV_GUS str "@g.us";
+// RS #437: rows really changed by the last UPDATE + the conversation id behind a jid (for the profile invalidation event)
+data Q_AV_CHG str "SELECT changes();";
+data Q_AV_CID str "SELECT id FROM channel_conversations WHERE channel_account_id = ?1 AND external_thread_id = ?2;";
 
 func av_is_group(o, n) {
   if (n < 5) { return 0; }
@@ -49,22 +52,50 @@ export func db_av_pick(acc, cur_sp, out) {
   return n;
 }
 
+// RS #437: rows changed by the statement that just ran (0 when the avatar was already set / nothing matched)
+func av_changes() {
+  if (prep_cd(Q_AV_CHG.off, Q_AV_CHG.len, 2) < 0) { return 0; }
+  let n = 0;
+  if (sqlitx::step(2) == SQLITE_ROW) { n = sqlitx::column_int64(2, 0); }
+  sqlitx::finalize(2);
+  return n;
+}
+
+// RS #437: id of the conversation (direct or group) of a jid, 0 when it does not exist yet
+func av_cid(acc, jid_sp) {
+  if (prep_cd(Q_AV_CID.off, Q_AV_CID.len, 2) < 0) { return 0; }
+  let cid = 0;
+  let r = sqlitx::bind_int64(2, 1, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) { r = bind_span(2, 2, sp_off(jid_sp), sp_len(jid_sp)); }
+  if (r >= 0 && sqlitx::step(2) == SQLITE_ROW) { cid = sqlitx::column_int64(2, 0); }
+  sqlitx::finalize(2);
+  return cid;
+}
+
 // Stores a validated https url: group -> channel_conversations.avatar_url; contact -> channel_identities (+ its direct conversation). 0 / <0.
+// RS #437: when an avatar was really written (rows changed) ONE conversation-invalidated(reason "profile") is emitted after COMMIT, so the UI
+// refreshes the new picture; no event on no-change / error.
 export func db_av_store(acc, jid_sp, url_sp) {
   if (db_open() < 0) { return WADB_ERR_SQL; }
   if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
   let r = 0;
+  let ch = 0;
   if (av_is_group(sp_off(jid_sp), sp_len(jid_sp))) {
     r = prep_cd(Q_AV_GRP.off, Q_AV_GRP.len, 1);
     if (r >= 0) { r = av_run(1, acc, jid_sp, url_sp); }
+    if (r >= 0) { ch += av_changes(); }
   } else {
     r = prep_cd(Q_AV_IDN.off, Q_AV_IDN.len, 1);
     if (r >= 0) { r = av_run(1, acc, jid_sp, url_sp); }
+    if (r >= 0) { ch += av_changes(); }
     if (r >= 0) { r = prep_cd(Q_AV_DIR.off, Q_AV_DIR.len, 1); }
     if (r >= 0) { r = av_run(1, acc, jid_sp, url_sp); }
+    if (r >= 0) { ch += av_changes(); }
   }
   if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
-  return exec_cd(Q_COMMIT.off, Q_COMMIT.len);
+  let cr = exec_cd(Q_COMMIT.off, Q_COMMIT.len);
+  if (cr >= 0 && ch > 0) { ing_emit_inv(av_cid(acc, jid_sp), XI_R_PROF.off, XI_R_PROF.len); }
+  return cr;
 }
 
 // Cooldown mark of a contact whose picture could not be fetched (kind 1 hidden / 2 transient). Groups are tracked in memory only.

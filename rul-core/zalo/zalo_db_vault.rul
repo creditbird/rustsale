@@ -1552,8 +1552,11 @@ _ = Call sqlitx::bind_int64(10, 1, %acc)
 _ = Call 43(10, 2, 1792, %th_len)
 _ = Call 43(10, 3, 2176, %kind_len)
 # RS #432: a group sender's dName must never become/overwrite the group title (bind empty -> NULLIF(?4,'') = NULL, COALESCE keeps the stored title)
+# RS #437: an outbound echo carries the account owner's own dName: it must never become the title of a 1:1 chat either
 %ml_tmp = %dname_len
-$m49_tgrp = CmpEq %is_grp 1
+$m49_tgrp0 = CmpEq %is_grp 1
+$m49_tout0 = CmpEq %is_out 1
+$m49_tgrp = MaskOr $m49_tgrp0 $m49_tout0
 If $m49_tgrp
   %ml_tmp = 0
 End
