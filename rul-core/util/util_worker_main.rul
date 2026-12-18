@@ -5,8 +5,9 @@
 #   templates.testSmtpConnection, campaigns.sendEmailOutreach.
 #   backup.create, backup.inspect, backup.restore, backup.stageBegin/stageChunk/stageFinish/stageDiscard
 #   (general Backup & Restore of the CRM database `.rsbak`, see backup_restore.rul).
+#   system.openDetached (RS #438: detached xdg-open for file/folder/url, see system_open.rul).
 #   stageChunk: one NDJSON request line is capped at ~520000 bytes, so `dataBase64` must be <= ~500000 chars (<= ~360 KB raw).
-# Total unique regions across linked binary: 33 stdlib + 14 util + 4 bk = 51 <= 64.
+# Total unique regions across linked binary: 33 stdlib + 14 util + 4 bk + 2 sysopen = 53 <= 64.
 
 cap STDIO|NET|FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
 default fg=1 pol=simd
@@ -79,6 +80,8 @@ import region bk.io 47
 import region bk.out 48
 import region bk.state 49
 import region bk.buf 50
+import region sysopen.in 51
+import region sysopen.out 52
 
 import func json::init 0
 import func json::parse 1
@@ -106,6 +109,10 @@ import func bk::stage_begin 22
 import func bk::stage_chunk 23
 import func bk::stage_finish 24
 import func bk::stage_discard 25
+
+import func sysopen::init 39
+import func sysopen::set_data_dir 40
+import func sysopen::op_open 41
 
 export func util_worker::main 38
 
@@ -148,6 +155,14 @@ data seg 0 {
   K_OP_BKSD = "backup.stageDiscard"
   K_OP_BKI = "backup.inspect"
   K_OP_BKR = "backup.restore"
+  K_OP_SYSOPEN = "system.openDetached"
+  K_BODY_OPENED = "{\"opened\":true}"
+  K_ERR_SO_PARAMS = "invalid openDetached parameters"
+  K_ERR_SO_CONTAIN = "target outside allowed directories, missing or wrong type"
+  K_ERR_SO_EXT = "executable file type is blocked"
+  K_ERR_SO_URL = "invalid url"
+  K_ERR_SO_FORK = "failed to spawn detached opener"
+  K_ERR_SO_EXEC = "xdg-open could not be executed"
   K_KEY_INP = "inputPath"
   K_KEY_OUTP = "outputPath"
   K_KEY_FN = "fileName"
@@ -159,7 +174,7 @@ data seg 0 {
   K_RESP_ID = hex "7b226964223a"
   K_RESP_OK = hex "2c226f6b223a"
   K_RESP_PONG = hex "2c226f6b223a22706f6e67227d0a"
-  K_RESP_INFO = hex "2c226f6b223a7b226e616d65223a227275737473616c652d7574696c2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275652c226f7073223a5b2270696e67222c22776f726b65722e696e666f222c227574696c2e68617264776172654964222c22696d706f72744c656164732e696e737065637446696c65222c22696d706f72744c656164732e65786563757465222c22696d706f72744c656164732e6469736361726446696c65222c2274656d706c617465732e74657374536d7470436f6e6e656374696f6e222c2263616d706169676e732e73656e64456d61696c4f75747265616368222c226261636b75702e637265617465222c226261636b75702e7374616765426567696e222c226261636b75702e73746167654368756e6b222c226261636b75702e737461676546696e697368222c226261636b75702e737461676544697363617264222c226261636b75702e696e7370656374222c226261636b75702e726573746f7265225d7d7d0a"
+  K_RESP_INFO = hex "2c226f6b223a7b226e616d65223a227275737473616c652d7574696c2d776f726b6572222c2276657273696f6e223a22302e312e30222c227075726552756c223a747275652c226f7073223a5b2270696e67222c22776f726b65722e696e666f222c227574696c2e68617264776172654964222c22696d706f72744c656164732e696e737065637446696c65222c22696d706f72744c656164732e65786563757465222c22696d706f72744c656164732e6469736361726446696c65222c2274656d706c617465732e74657374536d7470436f6e6e656374696f6e222c2263616d706169676e732e73656e64456d61696c4f75747265616368222c226261636b75702e637265617465222c226261636b75702e7374616765426567696e222c226261636b75702e73746167654368756e6b222c226261636b75702e737461676546696e697368222c226261636b75702e737461676544697363617264222c226261636b75702e696e7370656374222c226261636b75702e726573746f7265222c2273797374656d2e6f70656e4465746163686564225d7d7d0a"
   K_RESP_ERR_STR = hex "2c22657272223a"
   K_RESP_ERR_CODE = hex "2c22657272223a7b22636f6465223a"
   K_RESP_ERR_MSG = hex "2c226d657373616765223a"
@@ -225,6 +240,8 @@ proof auto rule=region_decl target=47 lo=0 hi=65536 witness=u8:plain
 proof auto rule=region_decl target=48 lo=0 hi=1310720 witness=u8:plain
 proof auto rule=region_decl target=49 lo=0 hi=64 witness=i64:plain
 proof auto rule=region_decl target=50 lo=0 hi=262144 witness=u8:plain
+proof auto rule=region_decl target=51 lo=0 hi=32768 witness=u8:plain
+proof auto rule=region_decl target=52 lo=0 hi=16384 witness=u8:plain
 
 proof auto rule=func_sig target=0 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=1 lo=1 hi=i64 witness=i64
@@ -265,6 +282,9 @@ proof auto rule=func_sig target=35 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=36 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=37 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=38 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=39 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=40 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=41 lo=1 hi=i64 witness=i64
 
 func_region_effect func=0 slots=6,7,8,9 pre=owned post=owned
 func_region_effect func=1 slots=6,7,8 pre=owned post=owned
@@ -298,13 +318,16 @@ func_region_effect func=28 slots=44,45 pre=owned post=owned
 func_region_effect func=29 slots=36,41,45,46,48 pre=owned post=owned
 func_region_effect func=30 slots=44,45,46 pre=owned post=owned
 func_region_effect func=31 slots=36,41,44,45,46,48 pre=owned post=owned
-func_region_effect func=32 slots=33,36,41,44,45,46,48 pre=owned post=owned
+func_region_effect func=32 slots=6,7,8,9,33,36,41,44,45,46,48,51,52 pre=owned post=owned
 func_region_effect func=33 slots=44 pre=owned post=owned
 func_region_effect func=34 slots=6,7,9 pre=owned post=owned
-func_region_effect func=35 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50 pre=owned post=owned
+func_region_effect func=35 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52 pre=owned post=owned
 func_region_effect func=36 slots=6,7,9,47 pre=owned post=owned
 func_region_effect func=37 slots=6,7,9,44,46,47,48,49 pre=owned post=owned
-func_region_effect func=38 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50 pre=owned post=owned
+func_region_effect func=38 slots=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52 pre=owned post=owned
+func_region_effect func=39 slots=51,52 pre=owned post=owned
+func_region_effect func=40 slots=51 pre=owned post=owned
+func_region_effect func=41 slots=6,7,9,51,52 pre=owned post=owned
 
 # func 23: internal — write uw.out bytes to stdout
 $fn_23 = Func 26
@@ -1162,6 +1185,53 @@ If $f32_t_b6b
   End
   Return 0
 End
+$f32_cr_s0a = Call 33(IN_OP_STR, $f32_cr_71, K_OP_SYSOPEN.off, K_OP_SYSOPEN.len)
+$f32_t_s0b = CmpEq $f32_cr_s0a 1
+If $f32_t_s0b
+  $f32_cr_s0c = Call sysopen::op_open(%aidx)
+  $f32_t_s0d = CmpLt $f32_cr_s0c 0
+  If $f32_t_s0d
+    $f32_t_s0e = CmpEq $f32_cr_s0c -121
+    If $f32_t_s0e
+      _ = RegionStore i64x1 46 10 K_ERR_SO_CONTAIN.off
+      _ = Call 31(-121, 0, K_ERR_SO_CONTAIN.len)
+      Return 0
+    End
+    $f32_t_s0f = CmpEq $f32_cr_s0c -122
+    If $f32_t_s0f
+      _ = RegionStore i64x1 46 10 K_ERR_SO_EXT.off
+      _ = Call 31(-122, 0, K_ERR_SO_EXT.len)
+      Return 0
+    End
+    $f32_t_s0g = CmpEq $f32_cr_s0c -123
+    If $f32_t_s0g
+      _ = RegionStore i64x1 46 10 K_ERR_SO_URL.off
+      _ = Call 31(-123, 0, K_ERR_SO_URL.len)
+      Return 0
+    End
+    $f32_t_s0h = CmpEq $f32_cr_s0c -124
+    If $f32_t_s0h
+      _ = RegionStore i64x1 46 10 K_ERR_SO_FORK.off
+      _ = Call 31(-124, 0, K_ERR_SO_FORK.len)
+      Return 0
+    End
+    $f32_t_s0i = CmpEq $f32_cr_s0c -125
+    If $f32_t_s0i
+      _ = RegionStore i64x1 46 10 K_ERR_SO_EXEC.off
+      _ = Call 31(-125, 0, K_ERR_SO_EXEC.len)
+      Return 0
+    End
+    _ = RegionStore i64x1 46 10 K_ERR_SO_PARAMS.off
+    _ = Call 31(-120, 0, K_ERR_SO_PARAMS.len)
+    Return 0
+  End
+  $f32_cr_s0j = Call 30()
+  $f32_cr_s0k = Call 27($f32_cr_s0j, K_RESP_OK.off, K_RESP_OK.len)
+  $f32_cr_s0l = Call 27($f32_cr_s0k, K_BODY_OPENED.off, K_BODY_OPENED.len)
+  $f32_cr_s0m = Call 27($f32_cr_s0l, K_RESP_END_OBJ.off, K_RESP_END_OBJ.len)
+  _ = Call 26(0, $f32_cr_s0m)
+  Return 0
+End
 _ = RegionStore i64x1 46 10 K_ERR_UNSUP.off
 _ = Call 31(-104, 0, K_ERR_UNSUP.len)
 End 0
@@ -1433,6 +1503,7 @@ _ = Call hwid::init()
 _ = Call imp::init()
 _ = Call bk::init()
 _ = Call smtpo::init()
+_ = Call sysopen::init()
 $f34_t_1 = SysArgc
 %argi = 0
 Block
@@ -1588,12 +1659,15 @@ Loop proof=0
   $f34_ld_73 = RegionLoad u8x1 44 $f34_t_72
   _ = RegionStore u8x1 35 %i $f34_ld_73
   _ = RegionStore u8x1 42 %i $f34_ld_73
+  $f34_so_p = Add 16384 %i
+  _ = RegionStore u8x1 51 $f34_so_p $f34_ld_73
   %i = Add %i 1
   Br 0
 End
 End
 _ = Call imp::boot_sweep(%dlen)
 _ = Call smtpo::set_data_dir(%dlen)
+_ = Call sysopen::set_data_dir(%dlen)
 _ = RegionStore i64x1 46 UWS_BUF_LEN 0
 Block
 Loop proof=0

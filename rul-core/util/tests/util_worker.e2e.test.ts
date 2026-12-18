@@ -20,6 +20,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1137,5 +1138,354 @@ describe("RS-V4 #380 M2: templates.testSmtpConnection & campaigns.sendEmailOutre
       await mock.close();
       db.close();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// RS #438 (Track 1): system.openDetached — detached `xdg-open`, containment, denylist, URL rules
+// ---------------------------------------------------------------------------
+describe("RS #438: system.openDetached (real binary, fake xdg-open)", () => {
+  let root = "";
+  let dd = "";
+  let fakeBin = "";
+  let evidence = "";
+  const spawned: number[] = [];
+
+  function pidAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function sleep(ms: number) {
+    await new Promise((r) => setTimeout(r, ms));
+  }
+
+  async function waitEvidence(timeoutMs = 3000): Promise<string> {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) {
+      if (existsSync(evidence)) {
+        const txt = readFileSync(evidence, "utf8");
+        if (txt.includes("\nEND\n")) return txt;
+      }
+      await sleep(20);
+    }
+    return existsSync(evidence) ? readFileSync(evidence, "utf8") : "";
+  }
+
+  function evField(txt: string, key: string): string {
+    const m = new RegExp(`^${key}=(.*)$`, "m").exec(txt);
+    return m ? m[1]! : "";
+  }
+
+  /** Long-lived worker with an NDJSON request/response pipe. */
+  function startWorker(pathPrefix: string | null, extraEnv: Record<string, string> = {}) {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+    if (pathPrefix !== null) env.PATH = `${pathPrefix}:${env.PATH ?? ""}`;
+    Object.assign(env, extraEnv);
+    const proc = Bun.spawn([workerBin, "--data-dir", dd], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    });
+    const reader = proc.stdout.getReader();
+    let buf = "";
+    const dec = new TextDecoder();
+    async function readLine(): Promise<any> {
+      for (;;) {
+        const nl = buf.indexOf("\n");
+        if (nl >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          return JSON.parse(line);
+        }
+        const { value, done } = await reader.read();
+        if (done) throw new Error("worker stdout closed");
+        buf += dec.decode(value);
+      }
+    }
+    let nextId = 1;
+    async function rpc(args: Record<string, unknown>) {
+      const id = nextId++;
+      const t0 = performance.now();
+      proc.stdin.write(JSON.stringify({ id, op: "system.openDetached", args }) + "\n");
+      proc.stdin.flush();
+      const res = await readLine();
+      expect(res.id).toBe(id);
+      return { res, ms: performance.now() - t0 };
+    }
+    return { proc, rpc };
+  }
+
+  beforeAll(() => {
+    root = mkdtempSync(join(testTmpRoot, "open-"));
+    dd = join(root, "data");
+    fakeBin = join(root, "bin");
+    evidence = join(root, "evidence.txt");
+    for (const sub of ["open-cache", "exports", "attachments-spool", "exports-evil"]) {
+      mkdirSync(join(dd, sub), { recursive: true });
+    }
+    mkdirSync(fakeBin, { recursive: true });
+    // Fake viewer: noisy on stdout/stderr, keeps inherited pipes open for 3 s, records evidence.
+    const script = [
+      "#!/bin/sh",
+      'echo "noise-out"; echo "noise-err" >&2',
+      `F0=$(readlink /proc/$$/fd/0); F1=$(readlink /proc/$$/fd/1); F2=$(readlink /proc/$$/fd/2)`,
+      `ls -l /proc/$$/fd > "${evidence}.fds" 2>/dev/null; PIPES=$(grep -c 'pipe:' "${evidence}.fds"); FDS=$(grep -c . "${evidence}.fds")`,
+      `PG=$(ps -o pgid= -p $$ | tr -d ' '); SD=$(ps -o sid= -p $$ | tr -d ' ')`,
+      `{`,
+      `  echo "pid=$$"; echo "pgid=$PG"; echo "sid=$SD"`,
+      `  echo "fd0=$F0"; echo "fd1=$F1"; echo "fd2=$F2"`,
+      `  echo "fds=$FDS"; echo "pipes=$PIPES"; echo "argc=$#"`,
+      `  printf 'arg1=%s\\n' "$1"`,
+      `  echo "END"`,
+      `} > "${evidence}.tmp" 2>/dev/null`,
+      `mv "${evidence}.tmp" "${evidence}"`,
+      "sleep 3",
+      "",
+    ].join("\n");
+    writeFileSync(join(fakeBin, "xdg-open"), script, { mode: 0o755 });
+    chmodSync(join(fakeBin, "xdg-open"), 0o755);
+    writeFileSync(join(dd, "open-cache", "a.pdf"), "%PDF-1.4\n");
+    writeFileSync(join(dd, "exports", "report.xlsx"), "x");
+    writeFileSync(join(dd, "attachments-spool", "ảnh.jpg"), "x");
+    writeFileSync(join(dd, "exports", `Giấy đề nghị "bồi thường" it's.pdf`), "x");
+    writeFileSync(join(dd, "exports", "data.bin"), "x");
+    writeFileSync(join(dd, "exports", "data.dat"), "x");
+    writeFileSync(join(dd, "rustsale.db"), "x");
+    writeFileSync(join(dd, "exports-evil", "a.pdf"), "x");
+  });
+
+  afterAll(() => {
+    for (const pid of spawned) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    Bun.spawnSync(["pkill", "-KILL", "-f", fakeBin]);
+  });
+
+  async function openAndCheck(args: Record<string, unknown>, expectedArg: string) {
+    rmSync(evidence, { force: true });
+    const w = startWorker(fakeBin);
+    try {
+      const { res, ms } = await w.rpc(args);
+      expect(res.ok).toEqual({ opened: true });
+      expect(ms).toBeLessThan(500);
+      const ev = await waitEvidence();
+      expect(ev).toContain("END");
+      const viewerPid = Number(evField(ev, "pid"));
+      spawned.push(viewerPid);
+      expect(evField(ev, "argc")).toBe("1");
+      expect(evField(ev, "arg1")).toBe(expectedArg);
+      const workerPid = w.proc.pid;
+      const workerPgid = Number(
+        Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(workerPid)]).stdout.toString().trim(),
+      );
+      const workerSid = Number(
+        Bun.spawnSync(["ps", "-o", "sid=", "-p", String(workerPid)]).stdout.toString().trim(),
+      );
+      expect(Number(evField(ev, "pgid"))).not.toBe(workerPgid);
+      expect(Number(evField(ev, "sid"))).not.toBe(workerSid);
+      expect(evField(ev, "fd0")).toBe("/dev/null");
+      expect(evField(ev, "fd1")).toBe("/dev/null");
+      expect(evField(ev, "fd2")).toBe("/dev/null");
+      expect(evField(ev, "pipes")).toBe("0");
+      return { w, viewerPid, ms };
+    } catch (e) {
+      w.proc.kill("SIGKILL");
+      throw e;
+    }
+  }
+
+  test("file in open-cache / exports / attachments-spool and folder in exports return opened:true in <500ms, detached", async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ kind: "file", target: join(dd, "open-cache", "a.pdf") }, join(dd, "open-cache", "a.pdf")],
+      [{ kind: "file", target: join(dd, "exports", "report.xlsx") }, join(dd, "exports", "report.xlsx")],
+      [{ kind: "file", target: join(dd, "attachments-spool", "ảnh.jpg") }, join(dd, "attachments-spool", "ảnh.jpg")],
+      [{ kind: "folder", target: join(dd, "exports") }, join(dd, "exports")],
+      [{ kind: "folder", target: dd }, dd],
+      [{ kind: "url", target: "https://creditbird.vn/docs?a=1" }, "https://creditbird.vn/docs?a=1"],
+      [{ kind: "url", target: "HTTP://Example.com:8080/x#y" }, "HTTP://Example.com:8080/x#y"],
+      [{ kind: "file", target: join(dd, "exports", "data.bin") }, join(dd, "exports", "data.bin")],
+      [{ kind: "file", target: join(dd, "exports", "data.dat") }, join(dd, "exports", "data.dat")],
+      // args.dataDir identical to the worker's data dir is accepted (never widens)
+      [{ kind: "file", target: join(dd, "exports", "report.xlsx"), dataDir: dd }, join(dd, "exports", "report.xlsx")],
+    ];
+    for (const [args, expected] of cases) {
+      const { w, viewerPid } = await openAndCheck(args, expected);
+      w.proc.kill("SIGKILL");
+      await w.proc.exited;
+      process.kill(viewerPid, "SIGKILL");
+    }
+  });
+
+  test("argv[1] is passed verbatim (quotes, apostrophes, UTF-8) with no shell", async () => {
+    const name = `Giấy đề nghị "bồi thường" it's.pdf`;
+    const p = join(dd, "exports", name);
+    const { w, viewerPid } = await openAndCheck({ kind: "file", target: p }, p);
+    w.proc.kill("SIGKILL");
+    await w.proc.exited;
+    process.kill(viewerPid, "SIGKILL");
+  });
+
+  test("viewer survives SIGTERM of the worker (own session, no killpg reach)", async () => {
+    const { w, viewerPid } = await openAndCheck({ kind: "file", target: join(dd, "open-cache", "a.pdf") }, join(dd, "open-cache", "a.pdf"));
+    w.proc.kill("SIGTERM");
+    await w.proc.exited;
+    // killpg of the worker group must not reach the viewer
+    Bun.spawnSync(["kill", "-TERM", `-${w.proc.pid}`]);
+    await sleep(300);
+    expect(pidAlive(viewerPid)).toBe(true);
+    process.kill(viewerPid, "SIGKILL");
+    await sleep(100);
+  });
+
+  test("no xdg-open in PATH -> -125 in <500ms, never a false opened:true", async () => {
+    const empty = join(root, "empty-path");
+    mkdirSync(empty, { recursive: true });
+    const w = startWorker(null, { PATH: empty });
+    try {
+      const { res, ms } = await w.rpc({ kind: "file", target: join(dd, "open-cache", "a.pdf") });
+      expect(res.err?.code).toBe(-125);
+      expect(res.ok).toBeUndefined();
+      expect(ms).toBeLessThan(500);
+      const u = await w.rpc({ kind: "url", target: "https://creditbird.vn/" });
+      expect(u.res.err?.code).toBe(-125);
+    } finally {
+      w.proc.kill("SIGKILL");
+      await w.proc.exited;
+    }
+  });
+
+  test("worker.info advertises system.openDetached", async () => {
+    const { lines } = await runWorkerRequests(dd, [{ id: 1, op: "worker.info" }]);
+    expect(lines[0].ok.ops).toContain("system.openDetached");
+  });
+
+  test("security matrix: -120 / -121 / -122 / -123 never spawn a viewer", async () => {
+    rmSync(evidence, { force: true });
+    const w = startWorker(fakeBin);
+    try {
+      const code = async (args: Record<string, unknown>) => (await w.rpc(args)).res.err?.code;
+
+      // -122 executable extensions (inside an allowed dir)
+      const exts = ["sh", "desktop", "exe", "appimage", "bat", "cmd", "js", "jar", "SH", "Exe", "py", "ps1", "lnk", "run"];
+      for (const e of exts) {
+        const f = join(dd, "exports", `evil.${e}`);
+        writeFileSync(f, "x");
+        expect(await code({ kind: "file", target: f })).toBe(-122);
+      }
+      const trailing = join(dd, "exports", "evil.exe.");
+      writeFileSync(trailing, "x");
+      expect(await code({ kind: "file", target: trailing })).toBe(-122);
+      const trailingSpace = join(dd, "exports", "evil.sh ");
+      writeFileSync(trailingSpace, "x");
+      expect(await code({ kind: "file", target: trailingSpace })).toBe(-122);
+
+      // -120 bad params
+      expect(await code({ kind: "bogus", target: join(dd, "exports", "report.xlsx") })).toBe(-120);
+      expect(await code({ target: join(dd, "exports", "report.xlsx") })).toBe(-120);
+      expect(await code({ kind: "file" })).toBe(-120);
+      expect(await code({ kind: "file", target: "" })).toBe(-120);
+      expect(await code({ kind: "file", target: "exports/report.xlsx" })).toBe(-120);
+      expect(await code({ kind: "file", target: `${dd}/exports/../exports/report.xlsx` })).toBe(-120);
+      expect(await code({ kind: "file", target: `${dd}/exports/..` })).toBe(-120);
+      expect(await code({ kind: "file", target: `${dd}/exports/rep\u0000ort.xlsx` })).toBe(-120);
+      expect(await code({ kind: "file", target: `${dd}/exports/rep\nort.xlsx` })).toBe(-120);
+      expect(await code({ kind: "file", target: "-rf" })).toBe(-120);
+      expect(await code({ kind: "file", target: "/" + "a".repeat(4100) })).toBe(-120);
+      expect(await code({ kind: "folder", target: `${dd}/../` })).toBe(-120);
+      // forged args.dataDir can never loosen the policy
+      expect(await code({ kind: "file", target: "/etc/passwd", dataDir: "/etc" })).toBe(-120);
+      expect(await code({ kind: "file", target: join(dd, "exports", "report.xlsx"), dataDir: "/etc" })).toBe(-120);
+      expect(await code({ kind: "folder", target: "/etc", dataDir: "/" })).toBe(-120);
+
+      // -121 containment
+      expect(await code({ kind: "file", target: join(dd, "rustsale.db") })).toBe(-121);
+      expect(await code({ kind: "file", target: join(dd, "exports-evil", "a.pdf") })).toBe(-121);
+      expect(await code({ kind: "file", target: "/etc/passwd" })).toBe(-121);
+      expect(await code({ kind: "file", target: join(dd, "exports", "missing.pdf") })).toBe(-121);
+      expect(await code({ kind: "folder", target: "/etc" })).toBe(-121);
+      expect(await code({ kind: "folder", target: "/tmp" })).toBe(-121);
+      expect(await code({ kind: "folder", target: join(dd, "missing-dir") })).toBe(-121);
+
+      // leaf symlink -> /etc/passwd, and dir symlink inside open-cache -> /tmp
+      symlinkSync("/etc/passwd", join(dd, "open-cache", "leak.pdf"));
+      expect(await code({ kind: "file", target: join(dd, "open-cache", "leak.pdf") })).toBe(-121);
+      symlinkSync("/tmp", join(dd, "open-cache", "tmplink"));
+      expect(await code({ kind: "folder", target: join(dd, "open-cache", "tmplink") })).toBe(-121);
+      mkdirSync(join(root, "outside"), { recursive: true });
+      writeFileSync(join(root, "outside", "secret.pdf"), "x");
+      symlinkSync(join(root, "outside"), join(dd, "open-cache", "dirlink"));
+      expect(await code({ kind: "file", target: join(dd, "open-cache", "dirlink", "secret.pdf") })).toBe(-121);
+
+      // wrong type
+      expect(await code({ kind: "file", target: join(dd, "exports") })).toBe(-121);
+      expect(await code({ kind: "folder", target: join(dd, "exports", "report.xlsx") })).toBe(-121);
+
+      // -123 URLs
+      for (const u of [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "http://user@evil.com",
+        "https://user:pw@evil.com/x",
+        "https://a.com\nfoo",
+        "-flag",
+        "https://a.com/ b",
+        "https://a.com/<x>",
+        "https://a.com/'x",
+        'https://a.com/"x',
+        "https://a.com/`x",
+        "https://a.com/\\x",
+        "http://",
+        "https://",
+        "https:///path",
+        "ftp://a.com",
+        "https://a.com/" + "x".repeat(4100),
+      ]) {
+        expect(await code({ kind: "url", target: u })).toBe(u.length > 4096 ? -120 : -123);
+      }
+
+      // none of the rejected requests spawned a viewer
+      await sleep(200);
+      expect(existsSync(evidence)).toBe(false);
+      // the worker is still healthy
+      const { res } = await w.rpc({ kind: "folder", target: dd });
+      expect(res.ok).toEqual({ opened: true });
+      const ev = await waitEvidence();
+      spawned.push(Number(evField(ev, "pid")));
+    } finally {
+      w.proc.kill("SIGKILL");
+      await w.proc.exited;
+    }
+  });
+
+  test("RPC latency is far below 500ms even while the viewer holds pipes (median over 20 calls)", async () => {
+    const w = startWorker(fakeBin);
+    const times: number[] = [];
+    try {
+      for (let i = 0; i < 20; i++) {
+        const { res, ms } = await w.rpc({ kind: "file", target: join(dd, "open-cache", "a.pdf") });
+        expect(res.ok).toEqual({ opened: true });
+        times.push(ms);
+      }
+    } finally {
+      w.proc.kill("SIGKILL");
+      await w.proc.exited;
+      Bun.spawnSync(["pkill", "-KILL", "-f", fakeBin]);
+    }
+    times.sort((a, b) => a - b);
+    expect(times[10]!).toBeLessThan(50);
+    expect(times[19]!).toBeLessThan(500);
+    console.log(`RS438 openDetached latency ms: median=${times[10]!.toFixed(2)} max=${times[19]!.toFixed(2)}`);
   });
 });
