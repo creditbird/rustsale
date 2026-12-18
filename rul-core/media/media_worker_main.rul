@@ -196,7 +196,7 @@ proof 95 rule=func_sig target=46 lo=0 hi=0 witness=i64
 proof 96 rule=func_sig target=47 lo=1 hi=i64 witness=i64
 proof 97 rule=func_sig target=48 lo=0 hi=0 witness=i64
 proof 98 rule=region_decl target=47 lo=0 hi=131072 witness=u8:plain
-proof 99 rule=region_decl target=48 lo=0 hi=4096 witness=i64:plain
+proof 99 rule=region_decl target=48 lo=0 hi=5120 witness=i64:plain
 proof 100 rule=func_sig target=49 lo=0 hi=0 witness=i64
 proof 101 rule=func_sig target=50 lo=1 hi=i64 witness=i64
 proof 102 rule=func_sig target=51 lo=0 hi=0 witness=i64

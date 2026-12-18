@@ -244,9 +244,68 @@ Image.new("RGB", (120, 80), (90, 110, 130)).save(p_small, "JPEG", quality=90)
 p_alt = os.path.join(d, "alt_640x480.jpg")
 Image.new("RGB", (640, 480), (240, 200, 30)).save(p_alt, "JPEG", quality=90)
 
-# 9. Decompression bomb: 20000x20000 1-bit PNG (tiny on disk, 400M pixels)
+# 9. Decompression bomb: 20000x20000 1-bit PNG (~48 KB on disk, 400M pixels)
 p_bomb = os.path.join(d, "bomb_20000x20000.png")
 Image.new("1", (20000, 20000), 0).save(p_bomb, "PNG")
+
+# 10. Header bombs for JPEG (20000x20000 + 10000x10000=100MP), GIF (LSD 20000x20000 + small-LSD/20000-frame), WebP (VP8X 20000x20000, VP8L 10000x10000, VP8 10000x10000)
+import struct
+def mk_jpg_bomb(w, h):
+    jfif = bytes.fromhex("ffe00010") + b"JFIF" + bytes.fromhex("00010100000100010000")
+    sof0 = bytes.fromhex("ffc0") + struct.pack(">HBHHB", 17, 8, h, w, 3) + bytes.fromhex("011100021100031100")
+    sos  = bytes.fromhex("ffda000c03010002000300003f0000ffd9")
+    return bytes.fromhex("ffd8") + jfif + sof0 + sos
+
+with open(os.path.join(d, "bomb_20000x20000.jpg"), "wb") as f:
+    f.write(mk_jpg_bomb(20000, 20000))
+with open(os.path.join(d, "bomb_10000x10000.jpg"), "wb") as f:
+    f.write(mk_jpg_bomb(10000, 10000))
+
+with open(os.path.join(d, "bomb_20000x20000.gif"), "wb") as f:
+    f.write(b"GIF89a" + struct.pack("<HHBBB", 20000, 20000, 0, 0, 0) + bytes([0x3b]))
+with open(os.path.join(d, "bomb_gif_frame_20000.gif"), "wb") as f:
+    f.write(b"GIF89a" + struct.pack("<HHBBB", 10, 10, 0, 0, 0) + bytes([0x2c]) + struct.pack("<HHHHB", 0, 0, 20000, 20000, 0) + bytes([0x02, 0x00, 0x3b]))
+
+def u24le(n):
+    return bytes([n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff])
+vp8x_payload = bytes(4) + u24le(20000 - 1) + u24le(20000 - 1)
+vp8x_chunk = b"VP8X" + struct.pack("<I", len(vp8x_payload)) + vp8x_payload
+with open(os.path.join(d, "bomb_20000x20000_vp8x.webp"), "wb") as f:
+    f.write(b"RIFF" + struct.pack("<I", 4 + len(vp8x_chunk)) + b"WEBP" + vp8x_chunk)
+
+vp8l_bits = ((10000 - 1) & 0x3fff) | (((10000 - 1) & 0x3fff) << 14)
+vp8l_payload = bytes([0x2f]) + struct.pack("<I", vp8l_bits) + bytes([0x00])
+vp8l_chunk = b"VP8L" + struct.pack("<I", len(vp8l_payload)) + vp8l_payload
+with open(os.path.join(d, "bomb_10000x10000_vp8l.webp"), "wb") as f:
+    f.write(b"RIFF" + struct.pack("<I", 4 + len(vp8l_chunk)) + b"WEBP" + vp8l_chunk)
+
+vp8_payload = bytes.fromhex("1000009d012a") + struct.pack("<HH", 10000, 10000)
+vp8_chunk = b"VP8 " + struct.pack("<I", len(vp8_payload)) + vp8_payload
+with open(os.path.join(d, "bomb_10000x10000_vp8.webp"), "wb") as f:
+    f.write(b"RIFF" + struct.pack("<I", 4 + len(vp8_chunk)) + b"WEBP" + vp8_chunk)
+
+# 11. Real 1200x900 JPEG with ~86 KB of APP1+APP2 metadata BEFORE SOF0 (must NOT be falsely rejected!)
+import io as _io
+_buf = _io.BytesIO()
+im_le = Image.new("RGB", (1200, 900), (60, 140, 210))
+ImageDraw.Draw(im_le).rectangle([100, 100, 1100, 800], fill=(230, 180, 50))
+im_le.save(_buf, "JPEG", quality=85)
+raw_jpg = _buf.getvalue()
+assert raw_jpg[:2] == bytes.fromhex("ffd8")
+app1_body = b"Exif" + bytes(2) + (b"A" * 60000)
+app1_seg = bytes.fromhex("ffe1") + struct.pack(">H", len(app1_body) + 2) + app1_body
+app2_body = b"ICC_PROFILE" + bytes([0, 1, 1]) + (b"B" * 26000)
+app2_seg = bytes.fromhex("ffe2") + struct.pack(">H", len(app2_body) + 2) + app2_body
+p_large_exif = os.path.join(d, "large_exif_86kb_1200x900.jpg")
+with open(p_large_exif, "wb") as f:
+    f.write(bytes.fromhex("ffd8") + app1_seg + app2_seg + raw_jpg[2:])
+assert Image.open(p_large_exif).size == (1200, 900)
+
+# 12. Valid progressive JPEG (SOF2 = 0xC2) and lossless WebP (VP8L)
+p_prog = os.path.join(d, "progressive_640x480.jpg")
+Image.new("RGB", (640, 480), (110, 70, 190)).save(p_prog, "JPEG", quality=85, progressive=True)
+p_wloss = os.path.join(d, "lossless_900x500.webp")
+Image.new("RGB", (900, 500), (70, 190, 130)).save(p_wloss, "WEBP", lossless=True)
 `;
   const r = Bun.spawnSync(["python3", "-c", py, dir]);
   if (r.exitCode !== 0) {
@@ -263,6 +322,16 @@ Image.new("1", (20000, 20000), 0).save(p_bomb, "PNG")
     small120: join(dir, "small_120x80.jpg"),
     alt640: join(dir, "alt_640x480.jpg"),
     bombPng: join(dir, "bomb_20000x20000.png"),
+    bombJpg: join(dir, "bomb_20000x20000.jpg"),
+    bombJpg100mp: join(dir, "bomb_10000x10000.jpg"),
+    bombGif: join(dir, "bomb_20000x20000.gif"),
+    bombGifFrame: join(dir, "bomb_gif_frame_20000.gif"),
+    bombWebpVp8x: join(dir, "bomb_20000x20000_vp8x.webp"),
+    bombWebpVp8l: join(dir, "bomb_10000x10000_vp8l.webp"),
+    bombWebpVp8: join(dir, "bomb_10000x10000_vp8.webp"),
+    largeExifJpg: join(dir, "large_exif_86kb_1200x900.jpg"),
+    progJpg: join(dir, "progressive_640x480.jpg"),
+    losslessWebp: join(dir, "lossless_900x500.webp"),
   };
 }
 
@@ -341,6 +410,10 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     const pngBytes = readFileSync(fx.alphaPng);
     const webpBytes = readFileSync(fx.rgbWebp);
     const bombBytes = readFileSync(fx.bombPng);
+    const bombJpgBytes = readFileSync(fx.bombJpg);
+    const bombGifBytes = readFileSync(fx.bombGif);
+    const bombWebpBytes = readFileSync(fx.bombWebpVp8x);
+    const largeExifBytes = readFileSync(fx.largeExifJpg);
     const hugeBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20 * 1024 * 1024 + 64, 0x11)]);
 
     mediaServer = Bun.serve({
@@ -348,7 +421,8 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
       port: 0,
       fetch(req) {
         const u = new URL(req.url);
-        httpHits.set(u.pathname, (httpHits.get(u.pathname) ?? 0) + 1);
+        const hits = (httpHits.get(u.pathname) ?? 0) + 1;
+        httpHits.set(u.pathname, hits);
         if (u.pathname === "/zalo/photo.jpg" || u.pathname.startsWith("/leak/")) {
           return new Response(sqBytes, { headers: { "content-type": "image/jpeg" } });
         }
@@ -361,7 +435,10 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
         if (u.pathname === "/email/banner.webp") {
           return new Response(webpBytes, { headers: { "content-type": "image/webp" } });
         }
-        if (u.pathname === "/bad/huge.jpg") {
+        if (u.pathname === "/good/large-exif.jpg") {
+          return new Response(largeExifBytes, { headers: { "content-type": "image/jpeg" } });
+        }
+        if (u.pathname === "/bad/huge.jpg" || u.pathname === "/bad/huge-2x.jpg") {
           return new Response(hugeBytes, { headers: { "content-type": "image/jpeg" } });
         }
         if (u.pathname === "/bad/corrupt.jpg") {
@@ -374,8 +451,21 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
             headers: { "content-type": "image/svg+xml" },
           });
         }
-        if (u.pathname === "/bad/bomb.png") {
+        if (u.pathname === "/bad/bomb.png" || u.pathname === "/bad/bomb-3x.png") {
           return new Response(bombBytes, { headers: { "content-type": "image/png" } });
+        }
+        if (u.pathname === "/bad/bomb-20k.jpg") {
+          return new Response(bombJpgBytes, { headers: { "content-type": "image/jpeg" } });
+        }
+        if (u.pathname === "/bad/bomb-20k.gif") {
+          return new Response(bombGifBytes, { headers: { "content-type": "image/gif" } });
+        }
+        if (u.pathname === "/bad/bomb-20k.webp") {
+          return new Response(bombWebpBytes, { headers: { "content-type": "image/webp" } });
+        }
+        if (u.pathname === "/bad/flaky-once.jpg") {
+          if (hits === 1) return new Response("service unavailable", { status: 503 });
+          return new Response(sqBytes, { headers: { "content-type": "image/jpeg" } });
         }
         if (u.pathname === "/bad/empty") {
           return new Response(new Uint8Array(0), { headers: { "content-type": "image/jpeg" } });
@@ -888,6 +978,149 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     // Verify no leftover .tmp files in thumbs/
     const tmps = readdirSync(join(dataDir, "thumbs")).filter((n) => n.startsWith("."));
     expect(tmps).toEqual([]);
+  });
+
+  test("Blocker B1 (#454): pure-Rul header parser blocks 48KB 20000x20000 PNG/JPEG/GIF/WebP bombs BEFORE gdk_pixbuf + negative cache + large-EXIF JPEG passes", async () => {
+    const base = `http://127.0.0.1:${mediaServer.port}`;
+    const pid = worker.pid();
+
+    // 1. Real 48 KB 20000x20000 1-bit PNG bomb (Alice's exact repro): 3 consecutive localPath calls
+    const localBomb = join(dataDir, "exports", "b1-bomb-20k.png");
+    writeFileSync(localBomb, readFileSync(fx.bombPng), { mode: 0o600 });
+    const bombSize = statSync(localBomb).size;
+    expect(bombSize).toBeGreaterThan(20_000);
+    expect(bombSize).toBeLessThan(100_000);
+
+    const localStats: Array<{ call: number; ms: number; rss: number; pss: number; dirty: number; thp: number }> = [];
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: localBomb });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      localStats.push({ call: i, ms, ...m });
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(i === 1 ? 100 : 20);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    console.log(
+      `[B1 local 20000x20000 PNG (${bombSize}B)] ` +
+        localStats.map((s) => `#${s.call}:${s.ms.toFixed(2)}ms/rss=${s.rss}KB/pss=${s.pss}KB/thp=${s.thp}KB`).join(" | "),
+    );
+
+    // 2. Remote URL 48 KB 20000x20000 PNG bomb: 3 consecutive calls -> httpHits MUST stay 1 (calls 2-3 hit negative cache!)
+    httpHits.delete("/bad/bomb-3x.png");
+    const remoteStats: Array<{ call: number; ms: number; rss: number; pss: number; dirty: number; thp: number }> = [];
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/bomb-3x.png` });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      remoteStats.push({ call: i, ms, ...m });
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(i === 1 ? 100 : 20);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    expect(httpHits.get("/bad/bomb-3x.png")).toBe(1);
+    // Changing maxEdge on the same cached-negative URL STILL hits negative cache (0 extra HTTP fetch)
+    const rDiffEdge = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/bomb-3x.png`, maxEdge: 128 });
+    expect(rDiffEdge.err?.code).toBe(-305);
+    expect(httpHits.get("/bad/bomb-3x.png")).toBe(1);
+    console.log(
+      `[B1 remote 20000x20000 PNG (${bombSize}B, httpHits=${httpHits.get("/bad/bomb-3x.png")})] ` +
+        remoteStats.map((s) => `#${s.call}:${s.ms.toFixed(2)}ms/rss=${s.rss}KB/pss=${s.pss}KB/thp=${s.thp}KB`).join(" | "),
+    );
+
+    // 3. Overwriting local bomb file with a valid image changes size/mtime -> negative cache auto-invalidates!
+    writeFileSync(localBomb, readFileSync(fx.alt640), { mode: 0o600 });
+    const fut = Date.now() / 1000 + 20;
+    utimesSync(localBomb, fut, fut);
+    const rHealed = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: localBomb });
+    expect(rHealed.err).toBeUndefined();
+    expect(rHealed.ok as ThumbOk).toMatchObject({ width: 320, height: 240, cached: false });
+
+    // 4. All 4 format pixel-bombs (JPEG 20000x20000, JPEG 10000x10000=100MP, GIF LSD 20000x20000, GIF small-LSD+20000-frame, WebP VP8X 20000x20000, VP8L 100MP, VP8 100MP)
+    const bombFixtures: Array<[string, string]> = [
+      ["b1-bomb-jpg-20k.jpg", fx.bombJpg],
+      ["b1-bomb-jpg-100mp.jpg", fx.bombJpg100mp],
+      ["b1-bomb-gif-20k.gif", fx.bombGif],
+      ["b1-bomb-gif-frame-20k.gif", fx.bombGifFrame],
+      ["b1-bomb-webp-vp8x-20k.webp", fx.bombWebpVp8x],
+      ["b1-bomb-webp-vp8l-100mp.webp", fx.bombWebpVp8l],
+      ["b1-bomb-webp-vp8-100mp.webp", fx.bombWebpVp8],
+    ];
+    for (const [name, src] of bombFixtures) {
+      const p = join(dataDir, "exports", name);
+      writeFileSync(p, readFileSync(src), { mode: 0o600 });
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: p });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(100);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    for (const uPath of ["/bad/bomb-20k.jpg", "/bad/bomb-20k.gif", "/bad/bomb-20k.webp"]) {
+      httpHits.delete(uPath);
+      const r1 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}${uPath}` });
+      const r2 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}${uPath}` });
+      expect(r1.err?.code).toBe(-305);
+      expect(r2.err?.code).toBe(-305);
+      expect(httpHits.get(uPath)).toBe(1);
+    }
+
+    // 5. Permanent >20 MiB remote URL (-304) IS negative-cached, while transient network 503 (-314) is NOT negative-cached!
+    httpHits.delete("/bad/huge-2x.jpg");
+    const rHuge1 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/huge-2x.jpg` });
+    const tHuge2 = performance.now();
+    const rHuge2 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/huge-2x.jpg` });
+    const huge2Ms = performance.now() - tHuge2;
+    expect(rHuge1.err?.code).toBe(-304);
+    expect(rHuge2.err?.code).toBe(-304);
+    expect(httpHits.get("/bad/huge-2x.jpg")).toBe(1);
+    expect(huge2Ms).toBeLessThan(20);
+
+    httpHits.delete("/bad/flaky-once.jpg");
+    const rFlaky1 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/flaky-once.jpg` });
+    expect(rFlaky1.err?.code).toBe(-314);
+    expect(httpHits.get("/bad/flaky-once.jpg")).toBe(1);
+    const rFlaky2 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/flaky-once.jpg` });
+    expect(rFlaky2.err).toBeUndefined();
+    expect(rFlaky2.ok as ThumbOk).toMatchObject({ width: 320, height: 320, cached: false });
+    expect(httpHits.get("/bad/flaky-once.jpg")).toBe(2);
+
+    // 6. Real 1200x900 JPEG with ~86 KB of APP1/APP2 metadata BEFORE SOF0 (>64 KiB!) succeeds on BOTH localPath & remote URL
+    const pLargeExif = join(dataDir, "exports", "b1-large-exif-86kb.jpg");
+    writeFileSync(pLargeExif, readFileSync(fx.largeExifJpg), { mode: 0o600 });
+    expect(statSync(pLargeExif).size).toBeGreaterThan(85_000);
+    const rLeLocal = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: pLargeExif });
+    expect(rLeLocal.err).toBeUndefined();
+    const okLeLocal = rLeLocal.ok as ThumbOk;
+    expect(okLeLocal).toMatchObject({ mimeType: "image/jpeg", width: 320, height: 240, cached: false });
+    expect(inspectImage(okLeLocal.thumbPath)).toMatchObject({ format: "JPEG", width: 320, height: 240 });
+
+    const rLeRemote = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/good/large-exif.jpg` });
+    expect(rLeRemote.err).toBeUndefined();
+    expect(rLeRemote.ok as ThumbOk).toMatchObject({ mimeType: "image/jpeg", width: 320, height: 240, cached: false });
+
+    // 7. Progressive JPEG (SOF2) & lossless WebP (VP8L) succeed cleanly
+    const pProg = join(dataDir, "exports", "b1-prog.jpg");
+    writeFileSync(pProg, readFileSync(fx.progJpg), { mode: 0o600 });
+    const rProg = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: pProg });
+    expect(rProg.err).toBeUndefined();
+    expect(rProg.ok as ThumbOk).toMatchObject({ mimeType: "image/jpeg", width: 320, height: 240, cached: false });
+
+    const pWloss = join(dataDir, "exports", "b1-lossless.webp");
+    writeFileSync(pWloss, readFileSync(fx.losslessWebp), { mode: 0o600 });
+    const rWloss = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: pWloss });
+    expect(rWloss.err).toBeUndefined();
+    expect(rWloss.ok as ThumbOk).toMatchObject({ mimeType: "image/jpeg", width: 320, height: 178, cached: false });
+
+    // Verify no leftover .tmp files in thumbs/
+    const tmps2 = readdirSync(join(dataDir, "thumbs")).filter((n) => n.startsWith("."));
+    expect(tmps2).toEqual([]);
   });
 
   test("LRU eviction: enforces <= 500 files AND <= 32 MiB byte ceiling, preserving utimensat-touched entries", async () => {
