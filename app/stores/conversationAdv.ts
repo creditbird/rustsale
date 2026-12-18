@@ -857,8 +857,64 @@ export const QUICK_REACTIONS: QuickReactionOption[] = [
   { code: "thanks", emoji: "🙏", label: "Cảm ơn" },
 ];
 
+/**
+ * Zalo's extended reaction tokens (the `REACT_TBL` of `rul-core/zalo`, zca-js `Reactions`) -> the emoji a pill shows (RS #435).
+ * Keys are lowercase (lookups lowercase the raw token). They are display-only: `reactionIconToCode` leaves them as the raw
+ * token, so the channel round-trips exactly what Zalo sent. A token missing here falls back to its raw text, never to "".
+ */
+export const ZALO_EXTENDED_REACTION_EMOJI: Readonly<Record<string, string>> = {
+  "/-weak": "👎",
+  "/-bad": "👎",
+  ":')": "😂",
+  ":-*": "😘",
+  ":((": "😢",
+  ":--|": "😐",
+  "x-)": "😝",
+  "8-)": "😎",
+  "b-)": "😎",
+  ";-d": "😁",
+  ";xx": "🥰",
+  "p-(": "😔",
+  "|-)": "😴",
+  ";-)": "😉",
+  ":-bye": "👋",
+  ":wipe": "😅",
+  ":-dig": "🤏",
+  "&-(": "😰",
+  ":handclap": "👏",
+  ">-|": "😠",
+  ":-f": "😛",
+  ":-l": "😏",
+  ":-r": "😒",
+  ";-/": "😕",
+  ";-x": "🤐",
+  ":-o": "😮",
+  ";-s": "😵",
+  ";-a": "😱",
+  ":-<": "🥺",
+  ":))": "😆",
+  "$-)": "🤑",
+  "/-break": "💔",
+  "/-shit": "💩",
+  "/-li": "🧧",
+  "/-ok": "👌",
+  "/-v": "✌️",
+  "/-punch": "👊",
+  "/-share": "🤝",
+  "_()_": "🙏",
+  "/-beer": "🍺",
+  "/-rose": "🌹",
+  "/-fade": "🥀",
+  "/-bd": "🎂",
+  "/-bome": "💣",
+  "/-no": "🙅",
+  "/-loveu": "🤟",
+  "--b": "😅",
+};
+
 /** Every spelling of a reaction (code, Unicode or Zalo token) -> the one emoji shown on a pill. */
 const REACTION_TO_EMOJI: Record<string, string> = {
+  ...ZALO_EXTENDED_REACTION_EMOJI,
   like: "👍",
   "👍": "👍",
   "/-strong": "👍",
