@@ -3,7 +3,7 @@
  * Zalo Rul Cutover (#370) to `callEngine` (`rustsale-wa-worker`) and `callZaloWorker` (`rustsale-zalo-worker`).
  *
  * Pure TSX with zero native-module import:
- * - All 12 `ZALO_WORKER_KEYS` (the 11 legacy Zalo ops + `ConversationNetwork.sendZaloFriendRequest`) route to
+ * - All 14 `ZALO_WORKER_KEYS` (the 11 legacy Zalo ops + `sendZaloFriendRequest` + `Zalo.syncGroupHistory` + `enrichZaloMember`) route to
  *   `rustsale-zalo-worker` (`callZaloWorker`).
  * - The 4 network outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`) route to
  *   `rustsale-zalo-worker` when the target conversation/account is Zalo, and to `rustsale-wa-worker` for
@@ -44,6 +44,23 @@ export interface SendZaloFriendRequestResult {
   sent: boolean;
   targetUid: string;
   channelAccountId: number;
+}
+
+/** Request payload for `ConversationNetwork.enrichZaloMember` (RS #442): fills a Zalo member's name/avatar/phone from its UID. */
+export interface EnrichZaloMemberRequest {
+  conversationId?: number | null;
+  channelAccountId?: number | null;
+  externalId: string;
+}
+
+/** Reply payload for `ConversationNetwork.enrichZaloMember` (RS #442). */
+export interface EnrichZaloMemberResult {
+  identityId: number | null;
+  externalId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  phone: string | null;
+  updated: boolean;
 }
 
 /** Reply of `zalo.sync_group_history` (RS #422): rows added to SQLite + the server cursor for the next older page. */
@@ -171,7 +188,7 @@ export const ZALO_OUTBOX_KEYS: readonly string[] = [
   "ConversationNetwork.forwardMessage",
 ];
 
-/** All 12 Zalo ops routed to the pure-Rul `rustsale-zalo-worker` sidecar (#370: 11 legacy + `sendZaloFriendRequest`). */
+/** All 14 Zalo ops routed to the pure-Rul `rustsale-zalo-worker` sidecar (#370: 11 legacy + `sendZaloFriendRequest`, RS #442: `enrichZaloMember`, + `Zalo.syncGroupHistory`). */
 export const ZALO_WORKER_KEYS: readonly string[] = [
   "Campaigns.startZaloOutreach",
   "ConversationNetwork.searchStickers",
@@ -181,6 +198,7 @@ export const ZALO_WORKER_KEYS: readonly string[] = [
   "ConversationNetwork.deepScanGroupMembers",
   "ConversationNetwork.syncZaloGroupHistory",
   "ConversationNetwork.sendZaloFriendRequest",
+  "ConversationNetwork.enrichZaloMember",
   "Zalo.startQrLogin",
   "Zalo.deleteSession",
   "Zalo.verifySession",
@@ -269,6 +287,7 @@ export const ENGINE_BRIDGE_OPS: Readonly<Record<string, string>> = {
   "ConversationNetwork.deepScanGroupMembers": "conversationNetwork.deepScanGroupMembers",
   "ConversationNetwork.syncZaloGroupHistory": "conversationNetwork.syncZaloGroupHistory",
   "ConversationNetwork.sendZaloFriendRequest": "conversationNetwork.sendZaloFriendRequest",
+  "ConversationNetwork.enrichZaloMember": "conversationNetwork.enrichZaloMember",
   "Zalo.startQrLogin": "zalo.startQrLogin",
   "Zalo.deleteSession": "zalo.deleteSession",
   "Zalo.verifySession": "zalo.verifySession",
@@ -326,6 +345,7 @@ export const ZALO_WORKER_OPS: Readonly<Record<string, string>> = {
   "ConversationNetwork.deepScanGroupMembers": "conversationNetwork.deepScanGroupMembers",
   "ConversationNetwork.syncZaloGroupHistory": "conversationNetwork.syncZaloGroupHistory",
   "ConversationNetwork.sendZaloFriendRequest": "conversationNetwork.sendZaloFriendRequest",
+  "ConversationNetwork.enrichZaloMember": "conversationNetwork.enrichZaloMember",
   "Zalo.startQrLogin": "zalo.startQrLogin",
   "Zalo.deleteSession": "zalo.deleteSession",
   "Zalo.verifySession": "zalo.verifySession",
@@ -683,6 +703,19 @@ function normalizeSendZaloFriendRequest(raw: unknown): Record<string, unknown> {
   });
 }
 
+/** Normalizes `enrichZaloMember` to canonical camelCase for `rustsale-zalo-worker`, omitting null/undefined optionals. */
+function normalizeEnrichZaloMember(raw: unknown): Record<string, unknown> {
+  const r = asRecord(raw);
+  const channelAccountId = r.channelAccountId !== undefined ? r.channelAccountId : r.channel_account_id;
+  const conversationId = r.conversationId !== undefined ? r.conversationId : r.conversation_id;
+  const externalId = r.externalId !== undefined ? r.externalId : r.external_id;
+  return compact({
+    channelAccountId: channelAccountId == null ? undefined : channelAccountId,
+    conversationId: conversationId == null ? undefined : conversationId,
+    externalId,
+  });
+}
+
 /**
  * Picks only the fields accepted by `CreateJobArgs` (`scraper_ops/args.rs`, `#[serde(deny_unknown_fields)]`).
  */
@@ -900,6 +933,8 @@ export function engineHandlers(
       invokeZalo("conversationNetwork.syncZaloGroupHistory", { conversationId }, long),
     "ConversationNetwork.sendZaloFriendRequest": ([request]) =>
       invokeZalo("conversationNetwork.sendZaloFriendRequest", normalizeSendZaloFriendRequest(request)),
+    "ConversationNetwork.enrichZaloMember": ([request]) =>
+      invokeZalo("conversationNetwork.enrichZaloMember", normalizeEnrichZaloMember(request)),
     "Zalo.startQrLogin": () => invokeZalo("zalo.startQrLogin", {}, long),
     "Zalo.deleteSession": ([imei]) => invokeZalo("zalo.deleteSession", { imei }),
     "Zalo.verifySession": ([imei]) => invokeZalo("zalo.verifySession", { imei }),
@@ -1031,6 +1066,8 @@ export const EngineConversationNetwork = {
     dispatch("ConversationNetwork.syncZaloGroupHistory", [conversationId]),
   sendZaloFriendRequest: (request: SendZaloFriendRequest) =>
     dispatch("ConversationNetwork.sendZaloFriendRequest", [request]) as Promise<SendZaloFriendRequestResult>,
+  enrichZaloMember: (request: EnrichZaloMemberRequest) =>
+    dispatch("ConversationNetwork.enrichZaloMember", [request]) as Promise<EnrichZaloMemberResult>,
   startWhatsappQr: (attemptId: string) => dispatch("ConversationNetwork.startWhatsappQr", [attemptId]),
   cancelWhatsappQr: (attemptId: string) => dispatch("ConversationNetwork.cancelWhatsappQr", [attemptId]),
   whatsappQrImage: (qrRaw: string) => dispatch("ConversationNetwork.whatsappQrImage", [qrRaw]),

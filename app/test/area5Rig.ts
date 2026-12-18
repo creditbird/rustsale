@@ -880,7 +880,7 @@ export async function openMolArea5(rig: Area5Rig): Promise<App> {
     modules: modules as OpenOptions["modules"],
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:183:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:184:notes:0"), { timeout: 8000 });
   return app;
 }
 

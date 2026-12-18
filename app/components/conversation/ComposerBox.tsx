@@ -1,5 +1,5 @@
-import { Image, signal, Text, View, type JSX } from "nsh";
-import { Button as Base, Input as BaseInput } from "nsh/base";
+import { effect, Image, signal, Text, View, type JSX } from "nsh";
+import { Button as Base, Input as BaseInput, Popover } from "nsh/base";
 import { FOCUS, Icon, IconButton, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import { activeMentionQuery, suggestMembers } from "../../stores/mentions";
@@ -58,6 +58,19 @@ export function ComposerBox(props: ComposerBoxProps) {
     if (members.length === 0 && !allowAll) return [];
     const token = activeMentionQuery(props.draft());
     return token === null ? [] : suggestMembers(members, token.query, 6, allowAll);
+  };
+
+  /** RS #442: Esc / a press outside dismisses the suggestion list until the user changes the token (types on, or starts a new `@`). */
+  const mentionToken = () => activeMentionQuery(props.draft());
+  const dismissedAt = signal<string | null>(null);
+  const tokenKey = (t: { start: number; query: string }): string => `${t.start}:${t.query}`;
+  effect(() => {
+    if (mentionToken() === null && dismissedAt() !== null) dismissedAt.set(null);
+  });
+  const mentionOpen = (): boolean => {
+    const token = mentionToken();
+    if (token === null || dismissedAt() === tokenKey(token)) return false;
+    return mentionOptions().length > 0;
   };
 
   const isEmpty = () =>
@@ -148,44 +161,61 @@ export function ComposerBox(props: ComposerBoxProps) {
           </View>
         </If>
 
-        {/* Layer 1b: @mention suggestions (groups only) */}
-        <If when={mentionOptions().length > 0}>
-          <View testID="composer-mention-list" class="mb-1.5 gap-0.5 rounded-[10px] border border-edge bg-inset p-1">
+        {/* Layer 1b + 2: @mention suggestions (groups only, a Popover over the input: Esc / press outside closes it) + borderless multiline input */}
+        <Popover
+          open={mentionOpen()}
+          placement="top"
+          align="start"
+          offset={6}
+          margin={8}
+          closeOnEscape
+          closeOnPressOutside
+          popupClass="w-[280px] max-w-full gap-0.5 rounded-[10px] border border-edge bg-menu p-1 shadow-lg transition-opacity duration-150 ease-out"
+          popupStartingClass="opacity-0"
+          popupEndingClass="opacity-0"
+          onOpenChange={(e) => {
+            // The input is the trigger: pressing it must not toggle the list, only Esc / outside presses dismiss it.
+            if (e.open) return;
+            const token = mentionToken();
+            if (token !== null) dismissedAt.set(tokenKey(token));
+          }}
+          trigger={
+            <BaseInput
+              testID="composer"
+              value={props.draft()}
+              multiline
+              submitBehavior="submit"
+              returnKeyType="send"
+              placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
+              onChange={({ value }) => props.onDraftChange(value)}
+              onSubmit={() => props.onSend()}
+              onPaste={(e) => {
+                if ((e.files?.length ?? 0) > 0) props.onPasteImage();
+              }}
+              onContentSizeChange={({ size }) => {
+                const next = Math.min(136, Math.max(36, Math.ceil(size.height) + 8));
+                if (next !== inputHeight()) inputHeight.set(next);
+              }}
+              style={{ height: inputHeight() }}
+              class="border-0 bg-transparent px-0.5 py-1 text-[14px] leading-[1.45] text-ink placeholder:text-ink-tertiary"
+            />
+          }
+        >
+          <View testID="composer-mention-list" class="gap-0.5">
             <Each of={mentionOptions()} key={(m) => (m.identity_id === null ? "all" : String(m.identity_id))}>
               {(m) => (
                 <Base
                   testID={`composer-mention-${m().identity_id === null ? "all" : m().identity_id}`}
                   accessibilityLabel={`Nhắc ${m().display_name}`}
                   onPress={() => props.onPickMention?.(m())}
-                  class="flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer hover:bg-ink/6"
+                  class={`flex-row items-center rounded-[8px] px-2.5 py-1.5 cursor-pointer transition-colors duration-150 ease-out hover:bg-ink/6 active:bg-ink/10 ${FOCUS}`}
                 >
                   <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{`@${m().display_name}`}</Text>
                 </Base>
               )}
             </Each>
           </View>
-        </If>
-
-        {/* Layer 2: Borderless multiline input (Enter sends, Shift+Enter newline) */}
-        <BaseInput
-          testID="composer"
-          value={props.draft()}
-          multiline
-          submitBehavior="submit"
-          returnKeyType="send"
-          placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
-          onChange={({ value }) => props.onDraftChange(value)}
-          onSubmit={() => props.onSend()}
-          onPaste={(e) => {
-            if ((e.files?.length ?? 0) > 0) props.onPasteImage();
-          }}
-          onContentSizeChange={({ size }) => {
-            const next = Math.min(136, Math.max(36, Math.ceil(size.height) + 8));
-            if (next !== inputHeight()) inputHeight.set(next);
-          }}
-          style={{ height: inputHeight() }}
-          class="border-0 bg-transparent px-0.5 py-1 text-[14px] leading-[1.45] text-ink placeholder:text-ink-tertiary"
-        />
+        </Popover>
 
         {/* Layer 3: Bottom toolbar */}
         <View class="flex-row items-center justify-between gap-2 pt-1.5">

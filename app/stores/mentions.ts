@@ -175,3 +175,71 @@ export function mentionSegments(text: string, mentions: MessageMention[] | null 
   if (at < text.length) out.push({ text: text.slice(at), mention: false });
   return out.length > 0 ? out : [{ text, mention: false }];
 }
+
+function asMentionList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && raw.trim().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function numberOrNull(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "" && Number.isFinite(Number(raw))) return Number(raw);
+  return null;
+}
+
+/** Normalises one wire mention (`{pos,len,targetIdentityId,isAll}`, `{uid,pos,len,type}` or `{externalId,displayName,...}`). */
+function normalizeWireMention(raw: unknown): MessageMention | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const m = raw as Record<string, unknown>;
+  const pos = numberOrNull(m.pos);
+  const len = numberOrNull(m.len);
+  if (pos === null || len === null) return null;
+  const uidRaw = m.uid ?? m.externalId ?? m.external_id;
+  const uid = typeof uidRaw === "string" || typeof uidRaw === "number" ? String(uidRaw).trim() : "";
+  const isAll =
+    m.isAll === true || m.is_all === true || m.type === 1 || m.type === "1" || uid === "-1";
+  const identity = numberOrNull(m.identityId ?? m.targetIdentityId ?? m.identity_id);
+  const display = m.displayName ?? m.display_name;
+  return {
+    pos,
+    len,
+    identityId: isAll ? null : identity,
+    externalId: isAll || uid === "" ? null : uid,
+    displayName: typeof display === "string" && display.trim() !== "" ? display.trim() : null,
+    isAll,
+  };
+}
+
+/**
+ * Mentions of a timeline row for every channel: `row.mentions` first, then `row.content.mentions` (the content may
+ * be a JSON string, as the Zalo ingest stores it). Both wire shapes are normalised; `type === 1` or `uid === "-1"` means `@All`.
+ */
+export function extractMessageMentions(row: { mentions?: unknown; content?: unknown } | null | undefined): MessageMention[] {
+  if (!row) return [];
+  let list = asMentionList(row.mentions);
+  if (list.length === 0) {
+    let content: unknown = row.content;
+    if (typeof content === "string" && content.trim().startsWith("{")) {
+      try {
+        content = JSON.parse(content);
+      } catch {
+        content = null;
+      }
+    }
+    if (typeof content === "object" && content !== null) list = asMentionList((content as Record<string, unknown>).mentions);
+  }
+  const out: MessageMention[] = [];
+  for (const raw of list) {
+    const m = normalizeWireMention(raw);
+    if (m) out.push(m);
+  }
+  return out;
+}
