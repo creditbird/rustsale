@@ -657,7 +657,7 @@ If $f15_hi
   $f15_c1 = ConstI64 i64x1 const_i64=3
   $f15_c2 = Sub %keep 1
   $f15_c3 = ConstI64 i64x1 const_i64=0
-  node $f15_ca = CallArg i64x1 proof=1 a=$f15_c3 b=none c=none
+  $f15_ca = CallArg i64x1 proof=1 a=$f15_c3 b=none c=none
   %rc = FfiCall i64x1 a=9 b=$f15_c0 c=$f15_c1 d=$f15_c2
   $f15_f1 = CmpLt %rc 0
   If $f15_f1
@@ -668,7 +668,7 @@ $f15_d0 = ConstI64 i64x1 const_i64=SYS_CLOSE_RANGE
 $f15_d1 = Add %keep 1
 $f15_d2 = ConstI64 i64x1 const_i64=CLOSE_RANGE_MAX
 $f15_d3 = ConstI64 i64x1 const_i64=0
-node $f15_cb = CallArg i64x1 proof=1 a=$f15_d3 b=none c=none
+$f15_cb = CallArg i64x1 proof=1 a=$f15_d3 b=none c=none
 %rc = FfiCall i64x1 a=9 b=$f15_d0 c=$f15_d1 d=$f15_d2
 $f15_f2 = CmpLt %rc 0
 If $f15_f2
@@ -798,7 +798,7 @@ If $f16_ischild
   $f16_tl1 = Add %tl 1
   $f16_xfb2 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_to d=$f16_tl1
   $f16_nullp = ConstI64 i64x1 const_i64=0
-  node $f16_ca = CallArg i64x1 proof=1 a=$f16_nullp b=none c=none
+  $f16_ca = CallArg i64x1 proof=1 a=$f16_nullp b=none c=none
   _ = FfiCall i64x1 a=10 b=$f16_xfb0 c=$f16_xfb1 d=$f16_xfb2
   RegionEndLease u8x1 3
   $f16_one3 = Cast u8x1 1

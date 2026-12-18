@@ -3211,7 +3211,7 @@ $f73_add_24 = Add $f73_w_21 1
 $f73_fb_25 = FfiBuf 23 ptr_nul 2560 $f73_add_24
 $f73_fb_26 = FfiBuf 23 ptr_ro 6688 48
 $f73_fb_27 = FfiBuf 24 ptr_mut 441352 8
-node $f73_ca_28 = CallArg i64x1 proof=1 a=$f73_fb_27 b=none c=none
+$f73_ca_28 = CallArg i64x1 proof=1 a=$f73_fb_27 b=none c=none
 $f73_fc_29 = FfiCall 0 $f73_fb_23 $f73_fb_25 $f73_fb_26
 $f73_shl_30 = Shl $f73_fc_29 32
 $f73_shrs_31 = ShrS $f73_shl_30 32
@@ -3469,13 +3469,13 @@ Block
         $f73_c_250 = ConstI64 1
         $f73_c_251 = ConstI64 20
         $f73_c_252 = ConstI64 16
-        node $f73_ca_253 = CallArg i64x1 proof=1 a=$f73_fb_249 b=$f73_c_252 c=none
+        $f73_ca_253 = CallArg i64x1 proof=1 a=$f73_fb_249 b=$f73_c_252 c=none
         _ = FfiCall 3 $f73_shrs_246 $f73_c_250 $f73_c_251
         $f73_fb_254 = FfiBuf 23 ptr_ro 6920 16
         $f73_c_255 = ConstI64 1
         $f73_c_256 = ConstI64 21
         $f73_c_257 = ConstI64 16
-        node $f73_ca_258 = CallArg i64x1 proof=1 a=$f73_fb_254 b=$f73_c_257 c=none
+        $f73_ca_258 = CallArg i64x1 proof=1 a=$f73_fb_254 b=$f73_c_257 c=none
         _ = FfiCall 3 $f73_shrs_246 $f73_c_255 $f73_c_256
         RegionEndLease u8x1 23
         $f73_fb_259 = FfiBuf 23 ptr_mut 6792 $f73_or_162
