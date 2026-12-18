@@ -381,6 +381,7 @@ async function connect(deps: WireDeps): Promise<Wired> {
     ...engineHandlers(deps.engineCall ?? callEngine, {
       zaloCall: deps.zaloCall,
       resolveOutboxChannel,
+      groupMembersCall: (conversationId) => worker.call("conversationNetwork.groupMembers", { conversationId }),
     }),
     ...(deps.dataDir !== undefined ? mediaHandlers(deps.dataDir) : {}),
   };
