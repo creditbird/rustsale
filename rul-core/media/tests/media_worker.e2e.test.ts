@@ -913,3 +913,220 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     }
   });
 });
+
+// RS #446 Track 1B: conversationNetwork.stageClipboardImage (pure Rul: fork+execvp, 0 shell).
+describe("rustsale-media-worker stageClipboardImage (#446)", () => {
+  let workDir = "";
+  let dataDir = "";
+  let mockDir = "";
+  let db!: Database;
+  let worker!: MediaWorkerHarness;
+
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(64)]);
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(64)]);
+  const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x40, 0, 0, 0]), Buffer.from("WEBP"), randomBytes(64)]);
+  const GIF = Buffer.concat([Buffer.from("GIF89a"), randomBytes(64)]);
+  const MiB = 1024 * 1024;
+
+  function setClip(tool: "wl-paste" | "xclip", mime: string | null, payload: Buffer | null, mode = "normal"): void {
+    for (const f of ["mime", "payload", "mode"]) rmSync(join(mockDir, `${tool}.${f}`), { force: true });
+    if (mime !== null) writeFileSync(join(mockDir, `${tool}.mime`), mime);
+    if (payload !== null) writeFileSync(join(mockDir, `${tool}.payload`), payload);
+    writeFileSync(join(mockDir, `${tool}.mode`), mode);
+  }
+  function resetClip(): void {
+    setClip("wl-paste", null, null);
+    setClip("xclip", null, null);
+    rmSync(join(mockDir, "calls.log"), { force: true });
+  }
+  function mockScript(tool: string): string {
+    return `#!/bin/sh
+D="${mockDir}"
+echo "${tool} $*" >> "$D/calls.log"
+mode=$(cat "$D/${tool}.mode" 2>/dev/null || echo normal)
+[ "$mode" = hang ] && exec sleep 30
+want=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-t" ] || [ "$1" = "--type" ]; then want="$2"; shift; fi
+  shift
+done
+[ -f "$D/${tool}.payload" ] || exit 1
+[ "$(cat "$D/${tool}.mime" 2>/dev/null)" = "$want" ] || exit 1
+exec cat "$D/${tool}.payload"
+`;
+  }
+  const pids = () => (worker.proc as { pid: number }).pid;
+  const fdCount = () => Bun.spawnSync(["ls", `/proc/${pids()}/fd`]).stdout.toString().trim().split("\n").length;
+  const children = () =>
+    Bun.spawnSync(["ps", "-o", "pid=,stat=", "--ppid", String(pids())]).stdout.toString().trim();
+
+  beforeAll(async () => {
+    workDir = mkdtempSync(join(tmpdir(), "rsv4-clip-e2e-"));
+    const buildOut = join(workDir, "bin");
+    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+      env: {
+        ...process.env,
+        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
+        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+      },
+    });
+    if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+    dataDir = join(workDir, "data");
+    mockDir = join(workDir, "mockbin");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    mkdirSync(mockDir, { recursive: true });
+    for (const t of ["wl-paste", "xclip"]) {
+      writeFileSync(join(mockDir, t), mockScript(t));
+      chmodSync(join(mockDir, t), 0o755);
+    }
+    resetClip();
+    db = initTestDb(join(dataDir, "rustsale.db"));
+    db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
+    db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
+    worker = new MediaWorkerHarness(
+      join(buildOut, "rustsale-media-worker"),
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
+      {
+        PATH: `${mockDir}:${process.env.PATH ?? ""}`,
+        WAYLAND_DISPLAY: "wayland-test",
+        DISPLAY: ":99",
+        RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: randomBytes(32).toString("base64"),
+      },
+    );
+    // warm-up: the first DB-touching op opens the SQLite handles (db/wal/shm); FD baselines are taken after it.
+    const warm = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(warm.ok).toBeNull();
+  });
+
+  afterAll(async () => {
+    if (worker) await worker.close();
+    if (db) db.close();
+    if (workDir) rmSync(workDir, { recursive: true, force: true });
+  });
+
+  type Staged = { stagedAttachmentId: string; mediaType: string; mimeType: string; fileName: string; fileSizeBytes: number; expiresAt: string };
+
+  for (const [label, buf, mime, ext] of [
+    ["PNG", PNG, "image/png", "png"],
+    ["JPEG", JPEG, "image/jpeg", "jpg"],
+    ["WebP", WEBP, "image/webp", "webp"],
+    ["GIF", GIF, "image/gif", "gif"],
+  ] as const) {
+    test(`wl-paste ${label}: staged row, 0600, magic ok`, async () => {
+      resetClip();
+      setClip("wl-paste", mime, buf);
+      const fds = fdCount();
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+      expect(r.err).toBeUndefined();
+      const s = r.ok as Staged;
+      expect(s.mediaType).toBe("image");
+      expect(s.mimeType).toBe(mime);
+      expect(s.fileSizeBytes).toBe(buf.length);
+      expect(s.fileName).toMatch(new RegExp(`^clipboard-[0-9a-f]{8}\\.${ext}$`));
+      expect(s.expiresAt.length).toBeGreaterThan(10);
+      const row = db.query("SELECT * FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(s.stagedAttachmentId) as Record<string, unknown>;
+      expect(row.status).toBe("staged");
+      expect(row.media_type).toBe("image");
+      expect(row.conversation_id).toBe(10);
+      expect(row.file_size_bytes).toBe(buf.length);
+      const lp = row.local_path as string;
+      expect(lp.startsWith(join(dataDir, "attachments-spool") + "/")).toBe(true);
+      expect(statSync(lp).mode & 0o777).toBe(0o600);
+      expect(readFileSync(lp).equals(buf)).toBe(true);
+      expect(fdCount()).toBe(fds);
+      expect(children()).toBe("");
+      // wl-paste used, xclip never reached
+      const calls = readFileSync(join(mockDir, "calls.log"), "utf8");
+      expect(calls).toContain("wl-paste");
+      expect(calls).not.toContain("xclip");
+    });
+  }
+
+  test("falls back to xclip when wl-paste has no image", async () => {
+    resetClip();
+    setClip("xclip", "image/png", PNG);
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversation_id: 10 });
+    expect(r.err).toBeUndefined();
+    expect((r.ok as Staged).mimeType).toBe("image/png");
+    const calls = readFileSync(join(mockDir, "calls.log"), "utf8");
+    expect(calls).toContain("wl-paste");
+    expect(calls).toContain("xclip -selection clipboard");
+  });
+
+  test("empty clipboard / text only -> ok:null, no staged row, no tmp left", async () => {
+    resetClip();
+    const before = (db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n;
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err).toBeUndefined();
+    expect(r.ok).toBeNull();
+    expect((db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n).toBe(before);
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+  });
+
+  test("invalid / unknown conversation -> -311 / -312", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", PNG);
+    for (const bad of [0, -5, "x", 1.5, null]) {
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: bad as number });
+      expect(r.err?.code).toBe(-311);
+    }
+    const none = await worker.call("conversationNetwork.stageClipboardImage", {});
+    expect(none.err?.code).toBe(-311);
+    const nf = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 99999 });
+    expect(nf.err?.code).toBe(-312);
+  });
+
+  test("> 8 MiB -> -304 and tmp removed", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", Buffer.concat([PNG, Buffer.alloc(8 * MiB + 16, 7)]));
+    const fds = fdCount();
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err?.code).toBe(-304);
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+    expect(fdCount()).toBe(fds);
+    expect(children()).toBe("");
+  });
+
+  test("exactly 8 MiB image is accepted", async () => {
+    resetClip();
+    const big = Buffer.concat([PNG, Buffer.alloc(8 * MiB - PNG.length, 1)]);
+    setClip("wl-paste", "image/png", big);
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err).toBeUndefined();
+    expect((r.ok as Staged).fileSizeBytes).toBe(8 * MiB);
+  });
+
+  test("SVG / HTML / text / binary garbage -> -305", async () => {
+    for (const bad of [
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+      Buffer.from("<html><body>hi</body></html>"),
+      Buffer.from("just text"),
+      randomBytes(200).map((b, i) => (i < 4 ? 0 : b)),
+      Buffer.from("RIFF\0\0\0\0WAVE"),
+    ]) {
+      resetClip();
+      setClip("wl-paste", "image/png", Buffer.from(bad));
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+      expect(r.err?.code).toBe(-305);
+    }
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+  });
+
+  test("hung helper: worker answers within the budget, helper killed, 0 zombies, 0 FD leaks", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", PNG, "hang");
+    setClip("xclip", "image/png", PNG, "hang");
+    const fds = fdCount();
+    const t0 = Date.now();
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    const dt = Date.now() - t0;
+    expect(r.err).toBeUndefined();
+    expect(r.ok).toBeNull();
+    expect(dt).toBeLessThan(6000);
+    expect(children()).toBe("");
+    expect(fdCount()).toBe(fds);
+    const ping = await worker.call("ping");
+    expect(ping.ok).toBe("pong");
+    expect(Bun.spawnSync(["pgrep", "-f", `sleep 30`]).stdout.toString().trim()).toBe("");
+  });
+});
