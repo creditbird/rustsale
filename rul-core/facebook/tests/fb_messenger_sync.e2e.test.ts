@@ -1866,4 +1866,303 @@ describe("rustsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
       db.close();
     }
   });
+
+  test("RS #435 B1/N1 regression: unusable user/users (null, [], {}, {data:[]}) & empty labels disable reconcile with 0 removed_at and 0 fake fb_user rows", async () => {
+    const masterKey = randomBytes(32);
+    const pageToken = "EAA_SECRET_RX_B1_REG_435_TOKEN_3";
+    const pageId = "4353003003";
+    const dataDir = join(tmpRoot, "rs435_rx_b1_reg");
+    mkdirSync(dataDir, { recursive: true });
+    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const now = "2026-12-18T01:00:00Z";
+
+    db.query(
+      `INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, self_external_id, enabled, connection_status, created_at, updated_at)
+       VALUES (4353, 'messenger', ?, 'Shop RX B1 Guard', ?, 1, 'connected', ?, ?)`,
+    ).run(pageId, pageId, now, now);
+    db.query(
+      `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
+       VALUES (4353, ?, ?, 'valid', ?, ?)`,
+    ).run(pageId, sealPageToken(masterKey, 4353, pageId, pageToken), now, now);
+
+    const parseLines = (stdout: string) => {
+      const rawLines = stdout.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+      const events: any[] = [];
+      let ok: any = null;
+      for (const line of rawLines) {
+        const obj = JSON.parse(line);
+        if (obj.event !== undefined) events.push(obj);
+        if (obj.ok !== undefined) ok = obj.ok;
+      }
+      return { rawLines, events, ok };
+    };
+
+    let mode: "seed" | "b1_primary" | "b1_secondary" | "positive_control" = "seed";
+    let updatedTime = "2026-12-18T05:00:00+0000";
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === `/v26.0/${pageId}/conversations`) {
+          let msgs: any[] = [];
+          if (mode === "seed") {
+            msgs = [
+              {
+                id: "m_b1_1",
+                message: "Tin B1-1",
+                created_time: "2026-12-18T04:50:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "WOW", user: { id: "psid_b1" } }] },
+              },
+              {
+                id: "m_b1_2",
+                message: "Tin B1-2",
+                created_time: "2026-12-18T04:51:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "LOVE", user: { id: "psid_b2" } }] },
+              },
+              {
+                id: "m_b1_3",
+                message: "Tin B1-3",
+                created_time: "2026-12-18T04:52:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "HAHA", user: { id: "psid_b3" } }] },
+              },
+              {
+                id: "m_b1_4",
+                message: "Tin B1-4",
+                created_time: "2026-12-18T04:53:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "ANGRY", user: { id: "psid_b4" } }] },
+              },
+              {
+                id: "m_b1_5",
+                message: "Tin B1-5",
+                created_time: "2026-12-18T04:54:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", user: { id: "psid_b5_keep" } },
+                    { reaction: "WOW", user: { id: "psid_b5_other" } },
+                  ],
+                },
+              },
+            ];
+          } else if (mode === "b1_primary") {
+            // Exact B1 + N1 regression matrix:
+            // - m_b1_1: {reaction:"WOW", users:null}
+            // - m_b1_2: {reaction:"LOVE", users:[]}
+            // - m_b1_3: {reaction:"HAHA", users:{}}
+            // - m_b1_4: {reaction:"ANGRY", user:null}
+            // - m_b1_5: valid item + empty normalized label item (N1)
+            msgs = [
+              {
+                id: "m_b1_1",
+                message: "Tin B1-1",
+                created_time: "2026-12-18T04:50:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "WOW", users: null }] },
+              },
+              {
+                id: "m_b1_2",
+                message: "Tin B1-2",
+                created_time: "2026-12-18T04:51:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "LOVE", users: [] }] },
+              },
+              {
+                id: "m_b1_3",
+                message: "Tin B1-3",
+                created_time: "2026-12-18T04:52:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "HAHA", users: {} }] },
+              },
+              {
+                id: "m_b1_4",
+                message: "Tin B1-4",
+                created_time: "2026-12-18T04:53:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "ANGRY", user: null }] },
+              },
+              {
+                id: "m_b1_5",
+                message: "Tin B1-5",
+                created_time: "2026-12-18T04:54:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", user: { id: "psid_b5_keep" } },
+                    { reaction: "   ", emoji: "   ", user: { id: "psid_b5_other" } },
+                  ],
+                },
+              },
+            ];
+          } else if (mode === "b1_secondary") {
+            // Additional malformed actor shapes + mixed valid + users:null + bare empty label
+            msgs = [
+              {
+                id: "m_b1_1",
+                message: "Tin B1-1",
+                created_time: "2026-12-18T04:50:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "WOW", users: { data: [] } }] },
+              },
+              {
+                id: "m_b1_2",
+                message: "Tin B1-2",
+                created_time: "2026-12-18T04:51:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "LOVE", users: { data: null } }] },
+              },
+              {
+                id: "m_b1_3",
+                message: "Tin B1-3",
+                created_time: "2026-12-18T04:52:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "HAHA", users: [null] }] },
+              },
+              {
+                id: "m_b1_4",
+                message: "Tin B1-4",
+                created_time: "2026-12-18T04:53:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "ANGRY", user: "not_an_object" }] },
+              },
+              {
+                id: "m_b1_5",
+                message: "Tin B1-5",
+                created_time: "2026-12-18T04:54:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", user: { id: "psid_b5_keep" } },
+                    { reaction: "WOW", users: null },
+                  ],
+                },
+              },
+            ];
+          } else {
+            // Positive control:
+            // - m_b1_6 omits BOTH user & users keys -> anonymous fb_user fallback STILL works
+            // - m_b1_4 sends explicit empty data:[] -> legitimate removal STILL works
+            msgs = [
+              {
+                id: "m_b1_4",
+                message: "Tin B1-4",
+                created_time: "2026-12-18T04:53:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [] },
+              },
+              {
+                id: "m_b1_6",
+                message: "Tin B1-6 anonymous",
+                created_time: "2026-12-18T04:55:00+0000",
+                from: { id: "psid_b1", name: "User B1" },
+                reactions: { data: [{ reaction: "LOVE" }] },
+              },
+            ];
+          }
+          return Response.json({
+            data: [
+              {
+                id: "t_b1_guard",
+                updated_time: updatedTime,
+                participants: {
+                  data: [
+                    { id: pageId, name: "Shop RX B1 Guard" },
+                    { id: "psid_b1", name: "User B1" },
+                  ],
+                },
+                messages: { data: msgs },
+              },
+            ],
+          });
+        }
+        return Response.json({ data: [] });
+      },
+    });
+
+    const args = [
+      "--data-dir",
+      dataDir,
+      "--secret-store",
+      "env",
+      "--once",
+      "--graph-base-url",
+      `http://127.0.0.1:${server.port}/v26.0`,
+    ];
+    const env = cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") });
+    const allActive = () =>
+      (
+        db
+          .query(
+            `SELECT m.provider_message_id pmid, mr.actor_external_id actor, mr.reaction
+             FROM message_reactions mr
+             JOIN messages m ON m.id = mr.message_id
+             WHERE mr.removed_at IS NULL
+             ORDER BY m.provider_message_id, mr.actor_external_id, mr.reaction`,
+          )
+          .all() as Array<{ pmid: string; actor: string; reaction: string }>
+      ).map((r) => `${r.pmid}|${r.actor}:${r.reaction}`);
+
+    const expectedSeeded = [
+      "m_b1_1|psid_b1:wow",
+      "m_b1_2|psid_b2:heart",
+      "m_b1_3|psid_b3:haha",
+      "m_b1_4|psid_b4:angry",
+      "m_b1_5|psid_b5_keep:heart",
+      "m_b1_5|psid_b5_other:wow",
+    ];
+
+    try {
+      // 1) Seed 6 active reactions across 5 messages
+      const rSeed = await runPoller(args, env);
+      expect(rSeed.exitCode).toBe(0);
+      expect(allActive()).toEqual(expectedSeeded);
+
+      // 2) Primary B1 + N1 cases: users:null, users:[], users:{}, user:null, empty label
+      mode = "b1_primary";
+      updatedTime = "2026-12-18T05:05:00+0000";
+      const r1 = await runPoller(args, env);
+      expect(r1.exitCode).toBe(0);
+      const p1 = parseLines(r1.stdout);
+      expect(p1.events).toHaveLength(0);
+      expect(p1.ok.messenger_updated_conversation_ids).toEqual([]);
+      expect(allActive()).toEqual(expectedSeeded);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NOT NULL").get() as any).c).toBe(0);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE actor_external_id = 'fb_user'").get() as any).c).toBe(0);
+
+      // 3) Secondary malformed actor shapes: users:{data:[]}, users:{data:null}, users:[null], user:"str", mixed valid+users:null
+      mode = "b1_secondary";
+      updatedTime = "2026-12-18T05:10:00+0000";
+      const r2 = await runPoller(args, env);
+      expect(r2.exitCode).toBe(0);
+      const p2 = parseLines(r2.stdout);
+      expect(p2.events).toHaveLength(0);
+      expect(p2.ok.messenger_updated_conversation_ids).toEqual([]);
+      expect(allActive()).toEqual(expectedSeeded);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NOT NULL").get() as any).c).toBe(0);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE actor_external_id = 'fb_user'").get() as any).c).toBe(0);
+
+      // 4) Positive control: absent user+users still falls back to fb_user; explicit data:[] still removes
+      mode = "positive_control";
+      updatedTime = "2026-12-18T05:15:00+0000";
+      const r3 = await runPoller(args, env);
+      expect(r3.exitCode).toBe(0);
+      expect(allActive()).toEqual([
+        "m_b1_1|psid_b1:wow",
+        "m_b1_2|psid_b2:heart",
+        "m_b1_3|psid_b3:haha",
+        "m_b1_5|psid_b5_keep:heart",
+        "m_b1_5|psid_b5_other:wow",
+        "m_b1_6|fb_user:heart",
+      ]);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NOT NULL").get() as any).c).toBe(1);
+    } finally {
+      server.stop(true);
+      db.close();
+    }
+  });
 });
