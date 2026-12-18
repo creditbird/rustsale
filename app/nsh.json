@@ -115,6 +115,7 @@
     "picker": true,
     "clipboard": true,
     "notifications": true,
+    "audio": true,
     "application": true,
     "fs": {
       "read": [

@@ -86,6 +86,8 @@ function makeDesktopHarness(opts?: {
       requestPermission: async () => "granted",
       show: async (n) => { notes.push(n); return true; },
     },
+    // The chime is not what this test is about: keep the notification as the pre-#454 shell showed it.
+    sound: { present: (show, note, soundEnabled) => show({ ...note, silent: !soundEnabled }), preload: async () => undefined, dispose: () => undefined },
     icon: "tray.svg",
     settings: {
       tray: async () => ({ close_to_tray: true, dnd_enabled: false }),
