@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:21}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:22}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-22
+- RS-V4 #432: fix P0 Zalo group messages (ingest_ws_event walks both msgs & groupMsgs + reacts & reactGroups on cmd 521/511/612/611, migrate group history backfill & sync_group_history to get_cloud_message service 19 /api/cm/getrecentv2 + /api/cm/getoldv2 with 2-layer JSON data parse & clean error_code -69 handling + 0.1.0-21 empty-group upgrade recovery, prevent dName from overwriting group title, RFC 6455 WS fragment reassembly + mixed undo batch + 2-layer data unwrap + numeric-only zw diag capture in supervisor/client/store, ConversationScreen isOld paging & empty-group auto-sync retry) (0 Rust)
+
 * Thu Dec 17 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-21
 - RS-V4 #426: fix 4 P0 Zalo bugs (_unwrap_zalo_resp inner AES data unwrap, reaction service 17/alias 18 + 7 emojis + populated reactions, outbound dedup + 100% ISO-8601 UTC timestamps + 0.1.0-20 DB self-healing, WS delivered/seen receipts + monotonic sweep, sticker metadata), port RustSale v2 & modern multi-channel Chat/Group UI/UX (pin/mute/unread + desktop mute suppression, multi-select batch ops, collapsible right Info Drawer with Shared Media, 6-state delivery ticks, active-thread unread badge fix, GTK4 modal height fix + Discord Markdown Templates editor) (0 Rust)
 
