@@ -65,6 +65,69 @@ export interface InboxItem {
   mutedUntil?: string | null;
 }
 
+const sameText = (a: string | null | undefined, b: string | null | undefined): boolean => (a ?? "") === (b ?? "");
+
+/**
+ * RS #437: true when the conversation's own profile differs between two inbox pages: title, avatar, kind, lead link,
+ * pin/mute state, group size and member collage, and the account names of the reply targets. Channel-agnostic: it
+ * reads fields, never a channel name, so Zalo, WhatsApp, Messenger, Email and a future Telegram behave the same.
+ * Counts and the channel list are `inboxChannelsChanged`'s business, so a profile enrich never has to touch the composer.
+ */
+export function inboxProfileChanged(prev: InboxItem, next: InboxItem): boolean {
+  if (
+    prev.title !== next.title ||
+    !sameText(prev.avatarUrl, next.avatarUrl) ||
+    (prev.kind ?? null) !== (next.kind ?? null) ||
+    (prev.leadId ?? null) !== (next.leadId ?? null) ||
+    (prev.isPinned ?? false) !== (next.isPinned ?? false) ||
+    !sameText(prev.pinnedAt, next.pinnedAt) ||
+    (prev.isMuted ?? false) !== (next.isMuted ?? false) ||
+    !sameText(prev.mutedUntil, next.mutedUntil) ||
+    (prev.memberCount ?? null) !== (next.memberCount ?? null)
+  ) {
+    return true;
+  }
+  const pa = prev.memberAvatars ?? [];
+  const na = next.memberAvatars ?? [];
+  if (pa.length !== na.length) return true;
+  for (let i = 0; i < pa.length; i += 1) {
+    if (!sameText(pa[i]?.displayName, na[i]?.displayName) || !sameText(pa[i]?.avatarUrl, na[i]?.avatarUrl)) return true;
+  }
+  const pt = prev.replyTargets ?? [];
+  const nt = next.replyTargets ?? [];
+  for (let i = 0; i < Math.min(pt.length, nt.length); i += 1) {
+    if (!sameText(pt[i]?.accountDisplayName, nt[i]?.accountDisplayName)) return true;
+  }
+  return false;
+}
+
+/**
+ * RS #437: true when what the composer and the channel filter are built on changed: the channel badges (list, per-channel
+ * message count) or the reply targets (conversation, account, channel). Only then may the open conversation's active
+ * channels and send target be recomputed; a mere profile change must leave draft, reply target and scroll alone.
+ */
+export function inboxChannelsChanged(prev: InboxItem, next: InboxItem): boolean {
+  const pc = prev.channels ?? [];
+  const nc = next.channels ?? [];
+  if (pc.length !== nc.length) return true;
+  for (let i = 0; i < pc.length; i += 1) {
+    if (pc[i]?.channel !== nc[i]?.channel || pc[i]?.messageCount !== nc[i]?.messageCount) return true;
+  }
+  const pt = prev.replyTargets ?? [];
+  const nt = next.replyTargets ?? [];
+  if (pt.length !== nt.length) return true;
+  for (let i = 0; i < pt.length; i += 1) {
+    if (
+      pt[i]?.conversationId !== nt[i]?.conversationId ||
+      pt[i]?.channelAccountId !== nt[i]?.channelAccountId ||
+      pt[i]?.channel !== nt[i]?.channel
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface PinnedMessage {
   id: number;
   conversationId: number;

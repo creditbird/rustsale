@@ -183,7 +183,8 @@ function positiveIntIds(v: unknown, limit = MAX_MESSENGER_UPDATED_IDS): number[]
 
 /** Payload of a `conversation-invalidated` event as `ConversationScreen` consumes it. */
 export interface ConversationInvalidatedData {
-  conversationId: number;
+  /** Positive id; `null` only for `reason: "profile"` (a profile enrich that names no single conversation). */
+  conversationId: number | null;
   leadId: number | null;
   channel: string;
   reason: string;
@@ -198,7 +199,7 @@ function posIntOrNull(v: unknown): number | null {
  * RS #432 R3: parses the `{"event":"conversation-invalidated","data":{...}}` NDJSON lines `rustsale-fb-poller --once`
  * prints before its `{"ok":...}` summary (a reaction on an OLD Messenger message ingests nothing, so only these lines
  * tell the UI to refresh). Only that one event name is allowed; `data` must be an object with a positive
- * `conversationId`; at most `MAX_MESSENGER_UPDATED_IDS` events are kept.
+ * `conversationId` (`reason: "profile"` may carry `0` / `null`, RS #437); at most `MAX_MESSENGER_UPDATED_IDS` events are kept.
  */
 export function parseInvalidationEvents(stdout: string): ConversationInvalidatedData[] {
   const out: ConversationInvalidatedData[] = [];
@@ -213,12 +214,14 @@ export function parseInvalidationEvents(stdout: string): ConversationInvalidated
       if (d === null || typeof d !== "object" || Array.isArray(d)) continue;
       const r = d as Record<string, unknown>;
       const conversationId = posIntOrNull(r.conversationId);
-      if (conversationId === null) continue;
+      const reasonText = typeof r.reason === "string" && r.reason.trim() !== "" ? r.reason : "messenger_sync";
+      // RS #437: only a profile enrich may name no conversation (`0` / `null` -> `null`); every other reason needs a positive id.
+      if (conversationId === null && reasonText !== "profile") continue;
       out.push({
         conversationId,
         leadId: posIntOrNull(r.leadId),
         channel: typeof r.channel === "string" && r.channel.trim() !== "" ? r.channel : "messenger",
-        reason: typeof r.reason === "string" && r.reason.trim() !== "" ? r.reason : "messenger_sync",
+        reason: reasonText,
         messageId: posIntOrNull(r.messageId),
       });
     } catch {
@@ -369,7 +372,7 @@ export async function pollFacebookCommentsOnce(
       // RS #432 R3: reaction-only ticks (nothing ingested) are announced by the poller's own event lines.
       for (const ev of parseInvalidationEvents(out.stdout)) {
         deps.emit("conversation-invalidated", ev);
-        coveredConversations.add(ev.conversationId);
+        if (ev.conversationId !== null) coveredConversations.add(ev.conversationId);
         invalidated += 1;
       }
       // An older poller that reports updated conversations but prints no event line still refreshes them.

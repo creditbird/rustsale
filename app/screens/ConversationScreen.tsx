@@ -35,6 +35,8 @@ import {
   isAllChannelsActive,
   isChannelEnabled,
   isGroupConversation,
+  inboxChannelsChanged,
+  inboxProfileChanged,
   isImageAttachment,
   itemConversationIds,
   mergePinnedMessages,
@@ -373,13 +375,17 @@ export function ConversationScreen() {
       : reconcileActiveChannels(nextAvail, activeChannelsPerKey.get(updated.key));
     if (nextAvail.length > 0) activeChannelsPerKey.set(updated.key, nextActive);
     else activeChannelsPerKey.delete(updated.key);
-    const metaChanged =
+    // RS #437: a profile enrich (title, avatar, pin, mute, members) must refresh the open header at once, but only a change
+    // of the channels / reply targets may recompute the active channels and the send target (draft, reply and scroll stay).
+    const channelsChanged =
+      inboxChannelsChanged(cur, updated) ||
       nextAvail.length !== prevAvail.length ||
-      nextAvail.some((ch, idx) => normalizeChannelKey(ch) !== normalizeChannelKey(prevAvail[idx])) ||
-      (updated.channels?.length ?? 0) !== (cur.channels?.length ?? 0) ||
-      (updated.channels ?? []).some((b, idx) => b.messageCount !== cur.channels?.[idx]?.messageCount);
-    if (metaChanged) {
+      nextAvail.some((ch, idx) => normalizeChannelKey(ch) !== normalizeChannelKey(prevAvail[idx]));
+    const profileChanged = inboxProfileChanged(cur, updated);
+    if (profileChanged || channelsChanged) {
       current.set({ ...updated, unreadCount: cur.unreadCount === 0 ? 0 : updated.unreadCount });
+    }
+    if (channelsChanged) {
       activeChannels.set(nextActive);
       syncComposerTarget(updated, nextActive);
     }
@@ -1669,6 +1675,9 @@ export function ConversationScreen() {
   const onCoreEvent = (name: string, payload: unknown) => {
     if (name !== "conversation-invalidated" && name !== "conversation-message-delta") return;
     reloadInboxSoon();
+    // RS #437: the reloaded inbox page reaches the open header through `reconcileAfterInboxPage`. A profile event naming no
+    // conversation (`null` / `0`) matches nothing below, so no timeline refresh; one naming the open conversation merges
+    // in place (`refreshTimeline` keeps scroll position and the composer draft).
     const c = current();
     const convId = conversationOf(payload);
     if (!c || convId === null || !itemConversationIds(c).includes(convId)) return;

@@ -288,6 +288,8 @@ proof auto rule=func_sig target=zdom::count_group_messages lo=1 hi=i64 witness=i
 proof auto rule=func_sig target=zdom::reset_empty_group_sync lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=125 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=129 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=130 lo=1 hi=i64 witness=i64
 proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
 proof 128 rule=func_region_effect func=79 slot=none pre=owned post=owned
 proof 129 rule=func_region_effect func=81 slot=none pre=owned post=owned
@@ -417,6 +419,8 @@ func_region_effect func=zdom::count_group_messages slots=0,2,28,31 pre=owned pos
 func_region_effect func=zdom::reset_empty_group_sync slots=0,2,28,31 pre=owned post=owned
 func_region_effect func=125 slots=2 pre=owned post=owned
 func_region_effect func=126 slots=0 pre=owned post=owned
+func_region_effect func=129 slots=0..=35 pre=owned post=owned
+func_region_effect func=130 slots=0..=35 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -660,8 +664,8 @@ data seg 0 {
   S_237 = "userIds"
   S_238 = "changed_profiles"
   S_239 = "dName"
-  S_240 = "SELECT id, external_id FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id IS NOT NULL AND TRIM(external_id) != '' AND (avatar_url IS NULL OR TRIM(avatar_url) = '') AND (profile_synced_at IS NULL OR TRIM(profile_synced_at) = '' OR datetime(profile_synced_at) IS NULL OR datetime(profile_synced_at) <= datetime('now', '-24 hours')) ORDER BY CASE WHEN profile_synced_at IS NULL THEN 0 ELSE 1 END, id ASC LIMIT ?2"
-  S_241 = "UPDATE channel_identities SET avatar_url = COALESCE(NULLIF(TRIM(?1),''), avatar_url), display_name = CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN COALESCE(NULLIF(TRIM(?2),''), display_name) ELSE display_name END, profile_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?3 AND channel = 'zalo' AND channel_account_id = ?4 AND identity_namespace = 'zalo_uid' AND (avatar_url IS NULL OR TRIM(avatar_url) = '')"
+  S_240 = "SELECT id, external_id FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id IS NOT NULL AND TRIM(external_id) != '' AND (avatar_url IS NULL OR TRIM(avatar_url) = '' OR display_name IS NULL OR TRIM(display_name) = '') AND (profile_synced_at IS NULL OR TRIM(profile_synced_at) = '' OR datetime(profile_synced_at) IS NULL OR datetime(profile_synced_at) <= datetime('now', '-24 hours')) ORDER BY CASE WHEN profile_synced_at IS NULL THEN 0 ELSE 1 END, id ASC LIMIT ?2"
+  S_241 = "UPDATE channel_identities SET avatar_url = CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN COALESCE(NULLIF(TRIM(?1),''), avatar_url) ELSE avatar_url END, display_name = CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN COALESCE(NULLIF(TRIM(?2),''), display_name) ELSE display_name END, profile_synced_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?3 AND channel = 'zalo' AND channel_account_id = ?4 AND identity_namespace = 'zalo_uid' AND (avatar_url IS NULL OR TRIM(avatar_url) = '' OR display_name IS NULL OR TRIM(display_name) = '')"
   S_242 = "https://"
   S_243 = "checked"
   S_244 = "updated"
@@ -724,6 +728,10 @@ data seg 0 {
   S_301 = "isOld"
   S_302 = "is_old"
   S_303 = "isFiltered"
+  S_304 = hex "2c226c6561644964223a6e756c6c2c226368616e6e656c223a227a616c6f222c22726561736f6e223a2270726f66696c65222c226d6573736167654964223a6e756c6c7d7d"
+  S_305 = "null"
+  S_307 = "SELECT COUNT(*) + COALESCE(SUM(CASE WHEN display_name IS NOT NULL AND TRIM(display_name) != '' THEN 1 ELSE 0 END), 0) + COALESCE(SUM(CASE WHEN avatar_url IS NOT NULL AND TRIM(avatar_url) != '' THEN 1 ELSE 0 END), 0) FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid'"
+  S_306 = "SELECT CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN 1 ELSE 0 END, CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN 1 ELSE 0 END, COALESCE((SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = channel_identities.channel_account_id AND c.kind = 'direct' AND c.external_thread_id = channel_identities.external_id LIMIT 1), 0) FROM channel_identities WHERE id = ?1 AND channel = 'zalo' AND channel_account_id = ?2"
 }
 
 # func 15: pack_span
@@ -5172,6 +5180,9 @@ local %pentry = 14
 local %av_len = 15
 local %dn_len = 16
 local %ai = 17
+local %av_miss = 18
+local %dn_miss = 19
+local %cid_v = 20
 RegionStore i64x1 2 22 0
 %ai = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
 $f108_am = CmpLt %ai 0
@@ -5404,6 +5415,24 @@ If $f108_not_soft
           End
         End
       End
+      # RS #437: read which fields are still missing (and the direct conversation id) BEFORE the update, so an event is emitted only when a missing field was really filled
+      %av_miss = 0
+      %dn_miss = 0
+      %cid_v = 0
+      %stmt = Call 78(S_306.off, S_306.len)
+      $f108_pok = CmpGt %stmt 0
+      If $f108_pok
+        _ = Call 79(%stmt, 1, %ident_id)
+        _ = Call 79(%stmt, 2, %acc_id)
+        $f108_psr = Call 81(%stmt)
+        $f108_pis = CmpEq $f108_psr SQLITE_ROW
+        If $f108_pis
+          %av_miss = Call 83(%stmt, 0)
+          %dn_miss = Call 83(%stmt, 1)
+          %cid_v = Call 83(%stmt, 2)
+        End
+        _ = Call 82(%stmt)
+      End
       %stmt = Call 78(S_241.off, S_241.len)
       $f108_uok2 = CmpGt %stmt 0
       If $f108_uok2
@@ -5414,9 +5443,18 @@ If $f108_not_soft
         _ = Call 81(%stmt)
         _ = Call 82(%stmt)
       End
-      $f108_did_av = CmpGt %av_len 0
+      $f108_a1 = CmpGt %av_len 0
+      $f108_a2 = CmpEq %av_miss 1
+      $f108_a3 = MaskAnd $f108_a1 $f108_a2
+      $f108_d1 = CmpGt %dn_len 0
+      $f108_d2 = CmpEq %dn_miss 1
+      $f108_d3 = MaskAnd $f108_d1 $f108_d2
+      $f108_did_any = MaskOr $f108_a3 $f108_d3
+      $f108_ok_upd = CmpGt %stmt 0
+      $f108_did_av = MaskAnd $f108_did_any $f108_ok_upd
       If $f108_did_av
         %updated = Add %updated 1
+        _ = Call 129(%cid_v)
       End
       %i = Add %i 1
       Br 0
@@ -6450,6 +6488,10 @@ local %nl = 8
 local %al = 9
 local %stmt = 10
 local %x = 11
+local %c0 = 12
+local %c1 = 13
+%c0 = 0
+%c1 = 0
 %acc = RegionLoad i64x1 2 53
 %page = RegionLoad i64x1 2 51
 $f120_p0 = CmpLt %page 1
@@ -6500,6 +6542,7 @@ If $f120_ha
   If $f120_ncap
     %n = 100
   End
+  %c0 = Call 130(%acc)
   %i = 0
   Block
     Loop
@@ -6559,6 +6602,12 @@ If $f120_ha
       Br 0
     End
   End
+End
+# RS #437: friends batch filled a missing name/avatar or added an identity -> one profile invalidation (conversationId null)
+%c1 = Call 130(%acc)
+$f120_grew = CmpGt %c1 %c0
+If $f120_grew
+  _ = Call 129(0)
 End
 $f120_full = CmpGt %n 99
 $f120_more = CmpLt %page 50
@@ -6815,5 +6864,44 @@ If $f128_ok
   _ = Call 82(%stmt)
 End
 End 0
+
+# func 129: emit_profile_inv(conv_id) -> 0   (RS #437: conversation-invalidated event, reason "profile"; conversationId null when conv_id < 1)
+$fn_129 = Func 129
+local %conv_id = 0
+RegionStore i64x1 2 6 EV_SCR
+_ = Call 61(S_269.off, S_269.len)
+$f129_has = CmpGt %conv_id 0
+If $f129_has
+  _ = Call 63(%conv_id)
+Else
+  _ = Call 61(S_305.off, S_305.len)
+End
+_ = Call 61(S_304.off, S_304.len)
+_ = Call 59(10)
+$f129_ec = RegionLoad i64x1 2 6
+$f129_el = Sub $f129_ec EV_SCR
+$f129_fd1 = ConstI64 1
+$f129_evo = ConstI64 EV_SCR
+_ = SysWrite i64x1 a=$f129_fd1 b=0 c=$f129_evo d=$f129_el
+End 0
+
+# func 130: count_profile_fields(acc) -> identities + non-empty names + non-empty avatars of the account's zalo_uid identities (RS #437, change detector for bf_friends)
+$fn_130 = Func 130
+local %acc = 0
+local %stmt = 1
+local %v = 2
+%v = 0
+%stmt = Call 78(S_307.off, S_307.len)
+$f130_ok = CmpGt %stmt 0
+If $f130_ok
+  _ = Call 79(%stmt, 1, %acc)
+  $f130_sr = Call 81(%stmt)
+  $f130_is = CmpEq $f130_sr SQLITE_ROW
+  If $f130_is
+    %v = Call 83(%stmt, 0)
+  End
+  _ = Call 82(%stmt)
+End
+End %v
 
 output $fn_106
