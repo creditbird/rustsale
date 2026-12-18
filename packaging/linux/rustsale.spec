@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:25}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:26}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -45,6 +45,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-26
+- RS-V4 #449/#454: consolidate Rul regions (cli 57->32, zalo-worker 49->44); upgrade NSH v0.8.1 -> v0.10.1 (lazy dlopen WebKitGTK dropping libwebkitgtk-6.0/libjavascriptcoregtk from DT_NEEDED, lazy image threads, background image trim, reduced List overscan, -33.7% binary size); pure-Rul <=320px local thumbnail pipeline in rustsale-media-worker (<dataDir>/thumbs 0600 LRU <=32 MiB/500 files, ABI-safe gdk-pixbuf2 + tier-1 pure-Rul PNG/JPEG/WebP/GIF-stream bomb guard + 256-entry negative cache) wired across all 4 channels (Zalo/WA/FB/Email) while preserving #451 lightbox invariants; PR_SET_THP_DISABLE + scratch region trim on rustsale-zalo-worker and rustsale-media-worker (0 THP, >70% worker PSS drop); bundle royalty-free 16-bit PCM notification.wav + single-load Sound.load/play exact-once chime across Settings test and 4-channel incoming notifications (0 Rust)
+
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-25
 - RS-V4 #448/#451: standardise 38 non-vendor .rul files on Compact .rul + compact_rul_format CI gate; fix first-open ImageGalleryModal jitter/double-load across all 4 channels (stable <Each key={img.key}>, remove stacked double-fade + fadeDuration=0 + 150ms motion + 80ms initial stage settle keeping #414 RAM budget, skip redundant galleryMediaCache.ensure when crisp remoteUrl/cached copy is ready); fix Ctrl+V image paste & attach/drop race with lazy rustsale-media-worker startup sweep (msp::sweep_spools only sweeps attachment-spool entries with lstat mtime > 300s, ensureMediaWorkerReady pre-warm before writeIncoming, and empty-PasteEvent X11/Wayland screenshot fallback to pure-Rul stageClipboardImage) (0 Rust)
 

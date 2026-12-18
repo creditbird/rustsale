@@ -20,7 +20,7 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, gói `chromium` Debian thuần không cần Snap). Cả 12 binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`, `rustsale-wa-worker`) và `cloak-runtime` (có thể tách từ gói `rustsale-v4_0.1.0-25_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, gói `chromium` Debian thuần không cần Snap). Cả 12 binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`, `rustsale-wa-worker`) và `cloak-runtime` (có thể tách từ gói `rustsale-v4_0.1.0-26_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
 
 ```bash
 # Ví dụ gom 13 binary vào một thư mục tạm ngoài repo:
@@ -34,7 +34,7 @@ STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 podman build \
   --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-25 \
+  -t localhost/rustsale-headless:0.1.0-26 \
   "$STAGE"
 
 rm -rf "$STAGE"
@@ -59,7 +59,7 @@ podman run -d --name rustsale-headless-test \
   -p 127.0.0.1:18787:8787 \
   -v /tmp/rsv4-headless-data:/data:Z \
   -e RUSTSALE_SECRET_STORE=env \
-  localhost/rustsale-headless:0.1.0-25
+  localhost/rustsale-headless:0.1.0-26
 
 # Kiểm tra healthz từ host (chỉ mở loopback)
 curl -fsS http://127.0.0.1:18787/healthz
@@ -69,7 +69,7 @@ curl -fsS http://127.0.0.1:18787/healthz
 - Mặc định: `RUSTSALE_SECRET_STORE=env` (truyền secret qua `--env-file` quyền `0600`).
 - Chuyển sang lưu file trong `/data/secrets` (`0700`/`0600`):
   - Qua biến môi trường: `-e RUSTSALE_SECRET_STORE=file`
-  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-25 --secret-store file --port 8787`
+  - Hoặc qua `CMD` args: `podman run ... localhost/rustsale-headless:0.1.0-26 --secret-store file --port 8787`
 
 ## 3. Triển khai trên VPS bằng systemd Quadlet (rootless)
 
@@ -116,5 +116,5 @@ podman exec -i \
 
 ## 5. Sao lưu & vệ sinh dung lượng
 
-- Toàn bộ trạng thái nằm trong volume `/data` (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`). Luôn sao lưu bằng `sqlite3 ... ".backup ..."` hoặc dừng service trước khi snapshot DB.
+- Toàn bộ trạng thái nằm trong volume `/data` (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`, `thumbs/`). Luôn sao lưu bằng `sqlite3 ... ".backup ..."` hoặc dừng service trước khi snapshot DB.
 - Kiểm tra dung lượng đĩa và dọn ảnh cũ sau khi nâng phiên bản: `df -h /` và `podman image prune -f`.
