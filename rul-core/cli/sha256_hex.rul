@@ -1,5 +1,5 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
-cap STDIO|FS_READ|DIVERGE
+cap 0x118
 export region sha256_hex.msg 0
 export region sha256_hex.hex 1
 export region sha256_hex.dig 2
@@ -23,867 +23,506 @@ proof 11 rule=func_sig target=5 lo=1 hi=i64 witness=i64
 proof 12 rule=func_sig target=6 lo=0 hi=0 witness=i64
 proof 13 rule=func_sig target=7 lo=1 hi=i64 witness=i64
 proof 14 rule=func_sig target=8 lo=0 hi=0 witness=i64
-proof 15 rule=func_region_effect func=0 slot=none pre=owned post=owned
-proof 16 rule=func_region_effect func=1 slot=none pre=owned post=owned
-proof 17 rule=func_region_effect func=2 slot=4 pre=owned post=owned
-proof 18 rule=func_region_effect func=2 slot=0 pre=owned post=owned
-proof 19 rule=func_region_effect func=2 slot=3 pre=owned post=owned
-proof 20 rule=func_region_effect func=3 slot=2 pre=owned post=owned
-proof 21 rule=func_region_effect func=3 slot=1 pre=owned post=owned
-proof 22 rule=func_region_effect func=3 slot=4 pre=owned post=owned
-proof 23 rule=func_region_effect func=3 slot=0 pre=owned post=owned
-proof 24 rule=func_region_effect func=3 slot=3 pre=owned post=owned
-proof 25 rule=func_region_effect func=4 slot=2 pre=owned post=owned
-proof 26 rule=func_region_effect func=4 slot=1 pre=owned post=owned
-proof 27 rule=func_region_effect func=4 slot=4 pre=owned post=owned
-proof 28 rule=func_region_effect func=4 slot=0 pre=owned post=owned
-proof 29 rule=func_region_effect func=4 slot=3 pre=owned post=owned
-proof 30 rule=func_region_effect func=5 slot=1 pre=owned post=owned
-proof 31 rule=func_region_effect func=5 slot=0 pre=owned post=owned
-proof 32 rule=func_region_effect func=6 slot=0 pre=owned post=owned
-proof 33 rule=func_region_effect func=7 slot=0 pre=owned post=owned
-proof 34 rule=func_region_effect func=8 slot=none pre=owned post=owned
+func_region_effect func=0 slot=none pre=owned post=owned
+func_region_effect func=1 slot=none pre=owned post=owned
+func_region_effect func=2 slots=4,0,3 pre=owned post=owned
+func_region_effect func=3 slots=2,1,4,0,3 pre=owned post=owned
+func_region_effect func=4 slots=2,1,4,0,3 pre=owned post=owned
+func_region_effect func=5 slots=1,0 pre=owned post=owned
+func_region_effect func=6 slot=0 pre=owned post=owned
+func_region_effect func=7 slot=0 pre=owned post=owned
+func_region_effect func=8 slot=none pre=owned post=owned
 data seg 0 hex "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2"
 data seg 1 hex "6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19"
-data seg 2 hex "2f6465762f7572616e646f6d"
+data seg 2 "/dev/urandom"
 # rotr
-node $fn_rotr = Func i64x1 a=0 b=0
-node $rotr_0_0 = LocalGet i64x1 a=0 b=0
-node $rotr_0_1 = LocalGet i64x1 a=1 b=0
-node $rotr_0_2 = ShrU i64x1 a=$rotr_0_0 b=$rotr_0_1
-node $rotr_0_3 = LocalGet i64x1 a=0 b=0
-node $rotr_0_4 = ConstI64 i64x1 const_i64=32
-node $rotr_0_5 = LocalGet i64x1 a=1 b=0
-node $rotr_0_6 = Sub i64x1 a=$rotr_0_4 b=$rotr_0_5
-node $rotr_0_7 = Shl i64x1 a=$rotr_0_3 b=$rotr_0_6
-node $rotr_0_8 = BitOr i64x1 a=$rotr_0_2 b=$rotr_0_7
-node $rotr_0_9 = ConstI64 i64x1 const_i64=4294967295
-node $rotr_0_10 = BitAnd i64x1 a=$rotr_0_8 b=$rotr_0_9
-node $rotr_0_11 = Return i64x1 a=$rotr_0_10 b=0
-node $rotr_0_12 = ConstI64 i64x1 const_i64=0
-node $end_rotr = End i64x1 a=$rotr_0_12 b=1
+Func 0
+$0 = ShrU %0 %1
+$1 = LocalGet 0
+$2 = Sub 32 %1
+$3 = Shl $1 $2
+$4 = BitOr $0 $3
+$5 = BitAnd $4 4294967295
+Return $5
+End 0
 # hexch
-node $fn_hexch = Func i64x1 a=1 b=0
-node $hexch_1_13 = LocalGet i64x1 a=0 b=0
-node $hexch_1_14 = ConstI64 i64x1 const_i64=10
-node $hexch_1_15 = CmpLt maskx1 a=$hexch_1_13 b=$hexch_1_14
-node $hexch_1_16 = If i64x1 a=$hexch_1_15 b=0
-node $hexch_1_17 = ConstI64 i64x1 const_i64=48
-node $hexch_1_18 = LocalGet i64x1 a=0 b=0
-node $hexch_1_19 = Add i64x1 a=$hexch_1_17 b=$hexch_1_18
-node $hexch_1_20 = Return i64x1 a=$hexch_1_19 b=0
-node $hexch_1_21 = End i64x1 a=0 b=0
-node $hexch_1_22 = ConstI64 i64x1 const_i64=87
-node $hexch_1_23 = LocalGet i64x1 a=0 b=0
-node $hexch_1_24 = Add i64x1 a=$hexch_1_22 b=$hexch_1_23
-node $hexch_1_25 = Return i64x1 a=$hexch_1_24 b=0
-node $hexch_1_26 = ConstI64 i64x1 const_i64=0
-node $end_hexch = End i64x1 a=$hexch_1_26 b=1
+Func 1
+$0 = CmpLt %0 10
+If $0
+$1 = Add 48 %0
+Return $1
+End
+$2 = Add 87 %0
+Return $2
+End 0
 # block
-node $fn_block = Func i64x1 a=2 b=0
-node $block_2_27 = ConstI64 i64x1 const_i64=0
-node $block_2_28 = LocalSet i64x1 a=1 b=$block_2_27
-node $block_2_29 = LocalSet i64x1 a=2 b=$block_2_27
-node $block_2_30 = LocalSet i64x1 a=3 b=$block_2_27
-node $block_2_31 = LocalSet i64x1 a=4 b=$block_2_27
-node $block_2_32 = LocalSet i64x1 a=5 b=$block_2_27
-node $block_2_33 = LocalSet i64x1 a=6 b=$block_2_27
-node $block_2_34 = LocalSet i64x1 a=7 b=$block_2_27
-node $block_2_35 = LocalSet i64x1 a=8 b=$block_2_27
-node $block_2_36 = LocalSet i64x1 a=9 b=$block_2_27
-node $block_2_37 = LocalSet i64x1 a=10 b=$block_2_27
-node $block_2_38 = LocalSet i64x1 a=11 b=$block_2_27
-node $block_2_39 = LocalSet i64x1 a=12 b=$block_2_27
-node $block_2_40 = LocalSet i64x1 a=13 b=$block_2_27
-node $block_2_41 = LocalSet i64x1 a=14 b=$block_2_27
-node $block_2_42 = LocalSet i64x1 a=15 b=$block_2_27
-node $block_2_43 = LocalSet i64x1 a=16 b=$block_2_27
-node $block_2_44 = LocalSet i64x1 a=17 b=$block_2_27
-node $block_2_45 = LocalSet i64x1 a=18 b=$block_2_27
-node $block_2_46 = LocalSet i64x1 a=19 b=$block_2_27
-node $block_2_47 = ConstI64 i64x1 const_i64=0
-node $block_2_48 = LocalSet i64x1 a=1 b=$block_2_47
-node $block_2_49 = Block i64x1 a=0 b=0
-node $block_2_50 = Loop i64x1 proof=0 a=0 b=0
-node $block_2_51 = LocalGet i64x1 a=1 b=0
-node $block_2_52 = ConstI64 i64x1 const_i64=16
-node $block_2_53 = CmpLt maskx1 a=$block_2_51 b=$block_2_52
-node $block_2_54 = MaskNot maskx1 a=$block_2_53 b=0
-node $block_2_55 = BrIf i64x1 a=$block_2_54 b=1
-node $block_2_56 = LocalGet i64x1 a=0 b=0
-node $block_2_57 = LocalGet i64x1 a=1 b=0
-node $block_2_58 = ConstI64 i64x1 const_i64=4
-node $block_2_59 = Mul i64x1 a=$block_2_57 b=$block_2_58
-node $block_2_60 = Add i64x1 a=$block_2_56 b=$block_2_59
-node $block_2_61 = LocalSet i64x1 a=2 b=$block_2_60
-node $block_2_62 = LocalGet i64x1 a=1 b=0
-node $block_2_63 = LocalGet i64x1 a=2 b=0
-node $block_2_64 = RegionLoad u8x1 a=0 b=$block_2_63
-node $block_2_65 = Cast i64x1 a=$block_2_64 b=0
-node $block_2_66 = ConstI64 i64x1 const_i64=24
-node $block_2_67 = Shl i64x1 a=$block_2_65 b=$block_2_66
-node $block_2_68 = LocalGet i64x1 a=2 b=0
-node $block_2_69 = ConstI64 i64x1 const_i64=1
-node $block_2_70 = Add i64x1 a=$block_2_68 b=$block_2_69
-node $block_2_71 = RegionLoad u8x1 a=0 b=$block_2_70
-node $block_2_72 = Cast i64x1 a=$block_2_71 b=0
-node $block_2_73 = ConstI64 i64x1 const_i64=16
-node $block_2_74 = Shl i64x1 a=$block_2_72 b=$block_2_73
-node $block_2_75 = BitOr i64x1 a=$block_2_67 b=$block_2_74
-node $block_2_76 = LocalGet i64x1 a=2 b=0
-node $block_2_77 = ConstI64 i64x1 const_i64=2
-node $block_2_78 = Add i64x1 a=$block_2_76 b=$block_2_77
-node $block_2_79 = RegionLoad u8x1 a=0 b=$block_2_78
-node $block_2_80 = Cast i64x1 a=$block_2_79 b=0
-node $block_2_81 = ConstI64 i64x1 const_i64=8
-node $block_2_82 = Shl i64x1 a=$block_2_80 b=$block_2_81
-node $block_2_83 = BitOr i64x1 a=$block_2_75 b=$block_2_82
-node $block_2_84 = LocalGet i64x1 a=2 b=0
-node $block_2_85 = ConstI64 i64x1 const_i64=3
-node $block_2_86 = Add i64x1 a=$block_2_84 b=$block_2_85
-node $block_2_87 = RegionLoad u8x1 a=0 b=$block_2_86
-node $block_2_88 = Cast i64x1 a=$block_2_87 b=0
-node $block_2_89 = BitOr i64x1 a=$block_2_83 b=$block_2_88
-node $block_2_90 = RegionStore i64x1 a=3 b=$block_2_62 c=$block_2_89
-node $block_2_91 = LocalGet i64x1 a=1 b=0
-node $block_2_92 = ConstI64 i64x1 const_i64=1
-node $block_2_93 = Add i64x1 a=$block_2_91 b=$block_2_92
-node $block_2_94 = LocalSet i64x1 a=1 b=$block_2_93
-node $block_2_95 = Br i64x1 a=0 b=0
-node $block_2_96 = End i64x1 a=0 b=0
-node $block_2_97 = End i64x1 a=0 b=0
-node $block_2_98 = Block i64x1 a=0 b=0
-node $block_2_99 = Loop i64x1 proof=0 a=0 b=0
-node $block_2_100 = LocalGet i64x1 a=1 b=0
-node $block_2_101 = ConstI64 i64x1 const_i64=64
-node $block_2_102 = CmpLt maskx1 a=$block_2_100 b=$block_2_101
-node $block_2_103 = MaskNot maskx1 a=$block_2_102 b=0
-node $block_2_104 = BrIf i64x1 a=$block_2_103 b=1
-node $block_2_105 = LocalGet i64x1 a=1 b=0
-node $block_2_106 = ConstI64 i64x1 const_i64=15
-node $block_2_107 = Sub i64x1 a=$block_2_105 b=$block_2_106
-node $block_2_108 = RegionLoad i64x1 a=3 b=$block_2_107
-node $block_2_109 = LocalSet i64x1 a=3 b=$block_2_108
-node $block_2_110 = LocalGet i64x1 a=1 b=0
-node $block_2_111 = ConstI64 i64x1 const_i64=2
-node $block_2_112 = Sub i64x1 a=$block_2_110 b=$block_2_111
-node $block_2_113 = RegionLoad i64x1 a=3 b=$block_2_112
-node $block_2_114 = LocalSet i64x1 a=4 b=$block_2_113
-node $block_2_115 = LocalGet i64x1 a=3 b=0
-node $block_2_116 = ConstI64 i64x1 const_i64=7
-node $block_2_117 = Call i64x1 a=0 b=$block_2_115 c=$block_2_116
-node $block_2_118 = LocalGet i64x1 a=3 b=0
-node $block_2_119 = ConstI64 i64x1 const_i64=18
-node $block_2_120 = Call i64x1 a=0 b=$block_2_118 c=$block_2_119
-node $block_2_121 = BitXor i64x1 a=$block_2_117 b=$block_2_120
-node $block_2_122 = LocalGet i64x1 a=3 b=0
-node $block_2_123 = ConstI64 i64x1 const_i64=3
-node $block_2_124 = ShrU i64x1 a=$block_2_122 b=$block_2_123
-node $block_2_125 = BitXor i64x1 a=$block_2_121 b=$block_2_124
-node $block_2_126 = LocalSet i64x1 a=5 b=$block_2_125
-node $block_2_127 = LocalGet i64x1 a=4 b=0
-node $block_2_128 = ConstI64 i64x1 const_i64=17
-node $block_2_129 = Call i64x1 a=0 b=$block_2_127 c=$block_2_128
-node $block_2_130 = LocalGet i64x1 a=4 b=0
-node $block_2_131 = ConstI64 i64x1 const_i64=19
-node $block_2_132 = Call i64x1 a=0 b=$block_2_130 c=$block_2_131
-node $block_2_133 = BitXor i64x1 a=$block_2_129 b=$block_2_132
-node $block_2_134 = LocalGet i64x1 a=4 b=0
-node $block_2_135 = ConstI64 i64x1 const_i64=10
-node $block_2_136 = ShrU i64x1 a=$block_2_134 b=$block_2_135
-node $block_2_137 = BitXor i64x1 a=$block_2_133 b=$block_2_136
-node $block_2_138 = LocalSet i64x1 a=6 b=$block_2_137
-node $block_2_139 = LocalGet i64x1 a=1 b=0
-node $block_2_140 = LocalGet i64x1 a=1 b=0
-node $block_2_141 = ConstI64 i64x1 const_i64=16
-node $block_2_142 = Sub i64x1 a=$block_2_140 b=$block_2_141
-node $block_2_143 = RegionLoad i64x1 a=3 b=$block_2_142
-node $block_2_144 = LocalGet i64x1 a=5 b=0
-node $block_2_145 = Add i64x1 a=$block_2_143 b=$block_2_144
-node $block_2_146 = LocalGet i64x1 a=1 b=0
-node $block_2_147 = ConstI64 i64x1 const_i64=7
-node $block_2_148 = Sub i64x1 a=$block_2_146 b=$block_2_147
-node $block_2_149 = RegionLoad i64x1 a=3 b=$block_2_148
-node $block_2_150 = Add i64x1 a=$block_2_145 b=$block_2_149
-node $block_2_151 = LocalGet i64x1 a=6 b=0
-node $block_2_152 = Add i64x1 a=$block_2_150 b=$block_2_151
-node $block_2_153 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_154 = BitAnd i64x1 a=$block_2_152 b=$block_2_153
-node $block_2_155 = RegionStore i64x1 a=3 b=$block_2_139 c=$block_2_154
-node $block_2_156 = LocalGet i64x1 a=1 b=0
-node $block_2_157 = ConstI64 i64x1 const_i64=1
-node $block_2_158 = Add i64x1 a=$block_2_156 b=$block_2_157
-node $block_2_159 = LocalSet i64x1 a=1 b=$block_2_158
-node $block_2_160 = Br i64x1 a=0 b=0
-node $block_2_161 = End i64x1 a=0 b=0
-node $block_2_162 = End i64x1 a=0 b=0
-node $block_2_163 = ConstI64 i64x1 const_i64=0
-node $block_2_164 = RegionLoad i64x1 a=4 b=$block_2_163
-node $block_2_165 = LocalSet i64x1 a=3 b=$block_2_164
-node $block_2_166 = ConstI64 i64x1 const_i64=1
-node $block_2_167 = RegionLoad i64x1 a=4 b=$block_2_166
-node $block_2_168 = LocalSet i64x1 a=4 b=$block_2_167
-node $block_2_169 = ConstI64 i64x1 const_i64=2
-node $block_2_170 = RegionLoad i64x1 a=4 b=$block_2_169
-node $block_2_171 = LocalSet i64x1 a=7 b=$block_2_170
-node $block_2_172 = ConstI64 i64x1 const_i64=3
-node $block_2_173 = RegionLoad i64x1 a=4 b=$block_2_172
-node $block_2_174 = LocalSet i64x1 a=8 b=$block_2_173
-node $block_2_175 = ConstI64 i64x1 const_i64=4
-node $block_2_176 = RegionLoad i64x1 a=4 b=$block_2_175
-node $block_2_177 = LocalSet i64x1 a=9 b=$block_2_176
-node $block_2_178 = ConstI64 i64x1 const_i64=5
-node $block_2_179 = RegionLoad i64x1 a=4 b=$block_2_178
-node $block_2_180 = LocalSet i64x1 a=10 b=$block_2_179
-node $block_2_181 = ConstI64 i64x1 const_i64=6
-node $block_2_182 = RegionLoad i64x1 a=4 b=$block_2_181
-node $block_2_183 = LocalSet i64x1 a=11 b=$block_2_182
-node $block_2_184 = ConstI64 i64x1 const_i64=7
-node $block_2_185 = RegionLoad i64x1 a=4 b=$block_2_184
-node $block_2_186 = LocalSet i64x1 a=12 b=$block_2_185
-node $block_2_187 = ConstI64 i64x1 const_i64=0
-node $block_2_188 = LocalSet i64x1 a=1 b=$block_2_187
-node $block_2_189 = Block i64x1 a=0 b=0
-node $block_2_190 = Loop i64x1 proof=0 a=0 b=0
-node $block_2_191 = LocalGet i64x1 a=1 b=0
-node $block_2_192 = ConstI64 i64x1 const_i64=64
-node $block_2_193 = CmpLt maskx1 a=$block_2_191 b=$block_2_192
-node $block_2_194 = MaskNot maskx1 a=$block_2_193 b=0
-node $block_2_195 = BrIf i64x1 a=$block_2_194 b=1
-node $block_2_196 = LocalGet i64x1 a=1 b=0
-node $block_2_197 = ConstI64 i64x1 const_i64=4
-node $block_2_198 = Mul i64x1 a=$block_2_196 b=$block_2_197
-node $block_2_199 = ConstDataLoad u8x1 a=0 b=$block_2_198
-node $block_2_200 = Cast i64x1 a=$block_2_199 b=0
-node $block_2_201 = ConstI64 i64x1 const_i64=24
-node $block_2_202 = Shl i64x1 a=$block_2_200 b=$block_2_201
-node $block_2_203 = LocalGet i64x1 a=1 b=0
-node $block_2_204 = ConstI64 i64x1 const_i64=4
-node $block_2_205 = Mul i64x1 a=$block_2_203 b=$block_2_204
-node $block_2_206 = ConstI64 i64x1 const_i64=1
-node $block_2_207 = Add i64x1 a=$block_2_205 b=$block_2_206
-node $block_2_208 = ConstDataLoad u8x1 a=0 b=$block_2_207
-node $block_2_209 = Cast i64x1 a=$block_2_208 b=0
-node $block_2_210 = ConstI64 i64x1 const_i64=16
-node $block_2_211 = Shl i64x1 a=$block_2_209 b=$block_2_210
-node $block_2_212 = BitOr i64x1 a=$block_2_202 b=$block_2_211
-node $block_2_213 = LocalGet i64x1 a=1 b=0
-node $block_2_214 = ConstI64 i64x1 const_i64=4
-node $block_2_215 = Mul i64x1 a=$block_2_213 b=$block_2_214
-node $block_2_216 = ConstI64 i64x1 const_i64=2
-node $block_2_217 = Add i64x1 a=$block_2_215 b=$block_2_216
-node $block_2_218 = ConstDataLoad u8x1 a=0 b=$block_2_217
-node $block_2_219 = Cast i64x1 a=$block_2_218 b=0
-node $block_2_220 = ConstI64 i64x1 const_i64=8
-node $block_2_221 = Shl i64x1 a=$block_2_219 b=$block_2_220
-node $block_2_222 = BitOr i64x1 a=$block_2_212 b=$block_2_221
-node $block_2_223 = LocalGet i64x1 a=1 b=0
-node $block_2_224 = ConstI64 i64x1 const_i64=4
-node $block_2_225 = Mul i64x1 a=$block_2_223 b=$block_2_224
-node $block_2_226 = ConstI64 i64x1 const_i64=3
-node $block_2_227 = Add i64x1 a=$block_2_225 b=$block_2_226
-node $block_2_228 = ConstDataLoad u8x1 a=0 b=$block_2_227
-node $block_2_229 = Cast i64x1 a=$block_2_228 b=0
-node $block_2_230 = BitOr i64x1 a=$block_2_222 b=$block_2_229
-node $block_2_231 = LocalSet i64x1 a=13 b=$block_2_230
-node $block_2_232 = LocalGet i64x1 a=9 b=0
-node $block_2_233 = ConstI64 i64x1 const_i64=6
-node $block_2_234 = Call i64x1 a=0 b=$block_2_232 c=$block_2_233
-node $block_2_235 = LocalGet i64x1 a=9 b=0
-node $block_2_236 = ConstI64 i64x1 const_i64=11
-node $block_2_237 = Call i64x1 a=0 b=$block_2_235 c=$block_2_236
-node $block_2_238 = BitXor i64x1 a=$block_2_234 b=$block_2_237
-node $block_2_239 = LocalGet i64x1 a=9 b=0
-node $block_2_240 = ConstI64 i64x1 const_i64=25
-node $block_2_241 = Call i64x1 a=0 b=$block_2_239 c=$block_2_240
-node $block_2_242 = BitXor i64x1 a=$block_2_238 b=$block_2_241
-node $block_2_243 = LocalSet i64x1 a=14 b=$block_2_242
-node $block_2_244 = LocalGet i64x1 a=9 b=0
-node $block_2_245 = LocalGet i64x1 a=10 b=0
-node $block_2_246 = BitAnd i64x1 a=$block_2_244 b=$block_2_245
-node $block_2_247 = LocalGet i64x1 a=9 b=0
-node $block_2_248 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_249 = BitXor i64x1 a=$block_2_247 b=$block_2_248
-node $block_2_250 = LocalGet i64x1 a=11 b=0
-node $block_2_251 = BitAnd i64x1 a=$block_2_249 b=$block_2_250
-node $block_2_252 = BitXor i64x1 a=$block_2_246 b=$block_2_251
-node $block_2_253 = LocalSet i64x1 a=15 b=$block_2_252
-node $block_2_254 = LocalGet i64x1 a=12 b=0
-node $block_2_255 = LocalGet i64x1 a=14 b=0
-node $block_2_256 = Add i64x1 a=$block_2_254 b=$block_2_255
-node $block_2_257 = LocalGet i64x1 a=15 b=0
-node $block_2_258 = Add i64x1 a=$block_2_256 b=$block_2_257
-node $block_2_259 = LocalGet i64x1 a=13 b=0
-node $block_2_260 = Add i64x1 a=$block_2_258 b=$block_2_259
-node $block_2_261 = LocalGet i64x1 a=1 b=0
-node $block_2_262 = RegionLoad i64x1 a=3 b=$block_2_261
-node $block_2_263 = Add i64x1 a=$block_2_260 b=$block_2_262
-node $block_2_264 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_265 = BitAnd i64x1 a=$block_2_263 b=$block_2_264
-node $block_2_266 = LocalSet i64x1 a=16 b=$block_2_265
-node $block_2_267 = LocalGet i64x1 a=3 b=0
-node $block_2_268 = ConstI64 i64x1 const_i64=2
-node $block_2_269 = Call i64x1 a=0 b=$block_2_267 c=$block_2_268
-node $block_2_270 = LocalGet i64x1 a=3 b=0
-node $block_2_271 = ConstI64 i64x1 const_i64=13
-node $block_2_272 = Call i64x1 a=0 b=$block_2_270 c=$block_2_271
-node $block_2_273 = BitXor i64x1 a=$block_2_269 b=$block_2_272
-node $block_2_274 = LocalGet i64x1 a=3 b=0
-node $block_2_275 = ConstI64 i64x1 const_i64=22
-node $block_2_276 = Call i64x1 a=0 b=$block_2_274 c=$block_2_275
-node $block_2_277 = BitXor i64x1 a=$block_2_273 b=$block_2_276
-node $block_2_278 = LocalSet i64x1 a=17 b=$block_2_277
-node $block_2_279 = LocalGet i64x1 a=3 b=0
-node $block_2_280 = LocalGet i64x1 a=4 b=0
-node $block_2_281 = BitAnd i64x1 a=$block_2_279 b=$block_2_280
-node $block_2_282 = LocalGet i64x1 a=3 b=0
-node $block_2_283 = LocalGet i64x1 a=7 b=0
-node $block_2_284 = BitAnd i64x1 a=$block_2_282 b=$block_2_283
-node $block_2_285 = BitXor i64x1 a=$block_2_281 b=$block_2_284
-node $block_2_286 = LocalGet i64x1 a=4 b=0
-node $block_2_287 = LocalGet i64x1 a=7 b=0
-node $block_2_288 = BitAnd i64x1 a=$block_2_286 b=$block_2_287
-node $block_2_289 = BitXor i64x1 a=$block_2_285 b=$block_2_288
-node $block_2_290 = LocalSet i64x1 a=18 b=$block_2_289
-node $block_2_291 = LocalGet i64x1 a=17 b=0
-node $block_2_292 = LocalGet i64x1 a=18 b=0
-node $block_2_293 = Add i64x1 a=$block_2_291 b=$block_2_292
-node $block_2_294 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_295 = BitAnd i64x1 a=$block_2_293 b=$block_2_294
-node $block_2_296 = LocalSet i64x1 a=19 b=$block_2_295
-node $block_2_297 = LocalGet i64x1 a=11 b=0
-node $block_2_298 = LocalSet i64x1 a=12 b=$block_2_297
-node $block_2_299 = LocalGet i64x1 a=10 b=0
-node $block_2_300 = LocalSet i64x1 a=11 b=$block_2_299
-node $block_2_301 = LocalGet i64x1 a=9 b=0
-node $block_2_302 = LocalSet i64x1 a=10 b=$block_2_301
-node $block_2_303 = LocalGet i64x1 a=8 b=0
-node $block_2_304 = LocalGet i64x1 a=16 b=0
-node $block_2_305 = Add i64x1 a=$block_2_303 b=$block_2_304
-node $block_2_306 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_307 = BitAnd i64x1 a=$block_2_305 b=$block_2_306
-node $block_2_308 = LocalSet i64x1 a=9 b=$block_2_307
-node $block_2_309 = LocalGet i64x1 a=7 b=0
-node $block_2_310 = LocalSet i64x1 a=8 b=$block_2_309
-node $block_2_311 = LocalGet i64x1 a=4 b=0
-node $block_2_312 = LocalSet i64x1 a=7 b=$block_2_311
-node $block_2_313 = LocalGet i64x1 a=3 b=0
-node $block_2_314 = LocalSet i64x1 a=4 b=$block_2_313
-node $block_2_315 = LocalGet i64x1 a=16 b=0
-node $block_2_316 = LocalGet i64x1 a=19 b=0
-node $block_2_317 = Add i64x1 a=$block_2_315 b=$block_2_316
-node $block_2_318 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_319 = BitAnd i64x1 a=$block_2_317 b=$block_2_318
-node $block_2_320 = LocalSet i64x1 a=3 b=$block_2_319
-node $block_2_321 = LocalGet i64x1 a=1 b=0
-node $block_2_322 = ConstI64 i64x1 const_i64=1
-node $block_2_323 = Add i64x1 a=$block_2_321 b=$block_2_322
-node $block_2_324 = LocalSet i64x1 a=1 b=$block_2_323
-node $block_2_325 = Br i64x1 a=0 b=0
-node $block_2_326 = End i64x1 a=0 b=0
-node $block_2_327 = End i64x1 a=0 b=0
-node $block_2_328 = ConstI64 i64x1 const_i64=0
-node $block_2_329 = ConstI64 i64x1 const_i64=0
-node $block_2_330 = RegionLoad i64x1 a=4 b=$block_2_329
-node $block_2_331 = LocalGet i64x1 a=3 b=0
-node $block_2_332 = Add i64x1 a=$block_2_330 b=$block_2_331
-node $block_2_333 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_334 = BitAnd i64x1 a=$block_2_332 b=$block_2_333
-node $block_2_335 = RegionStore i64x1 a=4 b=$block_2_328 c=$block_2_334
-node $block_2_336 = ConstI64 i64x1 const_i64=1
-node $block_2_337 = ConstI64 i64x1 const_i64=1
-node $block_2_338 = RegionLoad i64x1 a=4 b=$block_2_337
-node $block_2_339 = LocalGet i64x1 a=4 b=0
-node $block_2_340 = Add i64x1 a=$block_2_338 b=$block_2_339
-node $block_2_341 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_342 = BitAnd i64x1 a=$block_2_340 b=$block_2_341
-node $block_2_343 = RegionStore i64x1 a=4 b=$block_2_336 c=$block_2_342
-node $block_2_344 = ConstI64 i64x1 const_i64=2
-node $block_2_345 = ConstI64 i64x1 const_i64=2
-node $block_2_346 = RegionLoad i64x1 a=4 b=$block_2_345
-node $block_2_347 = LocalGet i64x1 a=7 b=0
-node $block_2_348 = Add i64x1 a=$block_2_346 b=$block_2_347
-node $block_2_349 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_350 = BitAnd i64x1 a=$block_2_348 b=$block_2_349
-node $block_2_351 = RegionStore i64x1 a=4 b=$block_2_344 c=$block_2_350
-node $block_2_352 = ConstI64 i64x1 const_i64=3
-node $block_2_353 = ConstI64 i64x1 const_i64=3
-node $block_2_354 = RegionLoad i64x1 a=4 b=$block_2_353
-node $block_2_355 = LocalGet i64x1 a=8 b=0
-node $block_2_356 = Add i64x1 a=$block_2_354 b=$block_2_355
-node $block_2_357 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_358 = BitAnd i64x1 a=$block_2_356 b=$block_2_357
-node $block_2_359 = RegionStore i64x1 a=4 b=$block_2_352 c=$block_2_358
-node $block_2_360 = ConstI64 i64x1 const_i64=4
-node $block_2_361 = ConstI64 i64x1 const_i64=4
-node $block_2_362 = RegionLoad i64x1 a=4 b=$block_2_361
-node $block_2_363 = LocalGet i64x1 a=9 b=0
-node $block_2_364 = Add i64x1 a=$block_2_362 b=$block_2_363
-node $block_2_365 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_366 = BitAnd i64x1 a=$block_2_364 b=$block_2_365
-node $block_2_367 = RegionStore i64x1 a=4 b=$block_2_360 c=$block_2_366
-node $block_2_368 = ConstI64 i64x1 const_i64=5
-node $block_2_369 = ConstI64 i64x1 const_i64=5
-node $block_2_370 = RegionLoad i64x1 a=4 b=$block_2_369
-node $block_2_371 = LocalGet i64x1 a=10 b=0
-node $block_2_372 = Add i64x1 a=$block_2_370 b=$block_2_371
-node $block_2_373 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_374 = BitAnd i64x1 a=$block_2_372 b=$block_2_373
-node $block_2_375 = RegionStore i64x1 a=4 b=$block_2_368 c=$block_2_374
-node $block_2_376 = ConstI64 i64x1 const_i64=6
-node $block_2_377 = ConstI64 i64x1 const_i64=6
-node $block_2_378 = RegionLoad i64x1 a=4 b=$block_2_377
-node $block_2_379 = LocalGet i64x1 a=11 b=0
-node $block_2_380 = Add i64x1 a=$block_2_378 b=$block_2_379
-node $block_2_381 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_382 = BitAnd i64x1 a=$block_2_380 b=$block_2_381
-node $block_2_383 = RegionStore i64x1 a=4 b=$block_2_376 c=$block_2_382
-node $block_2_384 = ConstI64 i64x1 const_i64=7
-node $block_2_385 = ConstI64 i64x1 const_i64=7
-node $block_2_386 = RegionLoad i64x1 a=4 b=$block_2_385
-node $block_2_387 = LocalGet i64x1 a=12 b=0
-node $block_2_388 = Add i64x1 a=$block_2_386 b=$block_2_387
-node $block_2_389 = ConstI64 i64x1 const_i64=4294967295
-node $block_2_390 = BitAnd i64x1 a=$block_2_388 b=$block_2_389
-node $block_2_391 = RegionStore i64x1 a=4 b=$block_2_384 c=$block_2_390
-node $block_2_392 = ConstI64 i64x1 const_i64=0
-node $block_2_393 = Return i64x1 a=$block_2_392 b=0
-node $block_2_394 = ConstI64 i64x1 const_i64=0
-node $end_block = End i64x1 a=$block_2_394 b=1
+Func 2
+$0 = ConstI64 0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+%5 = $0
+%6 = $0
+%7 = $0
+%8 = $0
+%9 = $0
+%10 = $0
+%11 = $0
+%12 = $0
+%13 = $0
+%14 = $0
+%15 = $0
+%16 = $0
+%17 = $0
+%18 = $0
+%19 = $0
+%1 = 0
+Block
+Loop
+$1 = CmpLt %1 16
+$2 = MaskNot $1
+BrIf $2 1
+$3 = LocalGet 0
+$4 = Mul %1 4
+%2 = Add $3 $4
+$5 = LocalGet 1
+$6 = RegionLoad u8x1 0 %2
+$7 = Cast $6
+$8 = Shl $7 24
+$9 = Add %2 1
+$10 = RegionLoad u8x1 0 $9
+$11 = Cast $10
+$12 = Shl $11 16
+$13 = BitOr $8 $12
+$14 = Add %2 2
+$15 = RegionLoad u8x1 0 $14
+$16 = Cast $15
+$17 = Shl $16 8
+$18 = BitOr $13 $17
+$19 = Add %2 3
+$20 = RegionLoad u8x1 0 $19
+$21 = Cast $20
+$22 = BitOr $18 $21
+RegionStore 3 $5 $22
+%1 = Add %1 1
+Br 0
+End
+End
+Block
+Loop
+$23 = CmpLt %1 64
+$24 = MaskNot $23
+BrIf $24 1
+$25 = Sub %1 15
+%3 = RegionLoad 3 $25
+$26 = Sub %1 2
+%4 = RegionLoad 3 $26
+$27 = Call 0(%3, 7)
+$28 = Call 0(%3, 18)
+$29 = BitXor $27 $28
+$30 = ShrU %3 3
+%5 = BitXor $29 $30
+$31 = Call 0(%4, 17)
+$32 = Call 0(%4, 19)
+$33 = BitXor $31 $32
+$34 = ShrU %4 10
+%6 = BitXor $33 $34
+$35 = LocalGet 1
+$36 = Sub %1 16
+$37 = RegionLoad 3 $36
+$38 = Add $37 %5
+$39 = Sub %1 7
+$40 = RegionLoad 3 $39
+$41 = Add $38 $40
+$42 = Add $41 %6
+$43 = BitAnd $42 4294967295
+RegionStore 3 $35 $43
+%1 = Add %1 1
+Br 0
+End
+End
+%3 = RegionLoad 4 0
+%4 = RegionLoad 4 1
+%7 = RegionLoad 4 2
+%8 = RegionLoad 4 3
+%9 = RegionLoad 4 4
+%10 = RegionLoad 4 5
+%11 = RegionLoad 4 6
+%12 = RegionLoad 4 7
+%1 = 0
+Block
+Loop
+$44 = CmpLt %1 64
+$45 = MaskNot $44
+BrIf $45 1
+$46 = Mul %1 4
+$47 = ConstDataLoad u8x1 0 $46
+$48 = Cast $47
+$49 = Shl $48 24
+$50 = Mul %1 4
+$51 = Add $50 1
+$52 = ConstDataLoad u8x1 0 $51
+$53 = Cast $52
+$54 = Shl $53 16
+$55 = BitOr $49 $54
+$56 = Mul %1 4
+$57 = Add $56 2
+$58 = ConstDataLoad u8x1 0 $57
+$59 = Cast $58
+$60 = Shl $59 8
+$61 = BitOr $55 $60
+$62 = Mul %1 4
+$63 = Add $62 3
+$64 = ConstDataLoad u8x1 0 $63
+$65 = Cast $64
+%13 = BitOr $61 $65
+$66 = Call 0(%9, 6)
+$67 = Call 0(%9, 11)
+$68 = BitXor $66 $67
+$69 = Call 0(%9, 25)
+%14 = BitXor $68 $69
+$70 = BitAnd %9 %10
+$71 = BitXor %9 4294967295
+$72 = BitAnd $71 %11
+%15 = BitXor $70 $72
+$73 = Add %12 %14
+$74 = Add $73 %15
+$75 = Add $74 %13
+$76 = RegionLoad 3 %1
+$77 = Add $75 $76
+%16 = BitAnd $77 4294967295
+$78 = Call 0(%3, 2)
+$79 = Call 0(%3, 13)
+$80 = BitXor $78 $79
+$81 = Call 0(%3, 22)
+%17 = BitXor $80 $81
+$82 = BitAnd %3 %4
+$83 = BitAnd %3 %7
+$84 = BitXor $82 $83
+$85 = BitAnd %4 %7
+%18 = BitXor $84 $85
+$86 = Add %17 %18
+%19 = BitAnd $86 4294967295
+%12 = %11
+%11 = %10
+%10 = %9
+$87 = Add %8 %16
+%9 = BitAnd $87 4294967295
+%8 = %7
+%7 = %4
+%4 = %3
+$88 = Add %16 %19
+%3 = BitAnd $88 4294967295
+%1 = Add %1 1
+Br 0
+End
+End
+$89 = ConstI64 0
+$90 = RegionLoad 4 0
+$91 = Add $90 %3
+$92 = BitAnd $91 4294967295
+RegionStore 4 $89 $92
+$93 = ConstI64 1
+$94 = RegionLoad 4 1
+$95 = Add $94 %4
+$96 = BitAnd $95 4294967295
+RegionStore 4 $93 $96
+$97 = ConstI64 2
+$98 = RegionLoad 4 2
+$99 = Add $98 %7
+$100 = BitAnd $99 4294967295
+RegionStore 4 $97 $100
+$101 = ConstI64 3
+$102 = RegionLoad 4 3
+$103 = Add $102 %8
+$104 = BitAnd $103 4294967295
+RegionStore 4 $101 $104
+$105 = ConstI64 4
+$106 = RegionLoad 4 4
+$107 = Add $106 %9
+$108 = BitAnd $107 4294967295
+RegionStore 4 $105 $108
+$109 = ConstI64 5
+$110 = RegionLoad 4 5
+$111 = Add $110 %10
+$112 = BitAnd $111 4294967295
+RegionStore 4 $109 $112
+$113 = ConstI64 6
+$114 = RegionLoad 4 6
+$115 = Add $114 %11
+$116 = BitAnd $115 4294967295
+RegionStore 4 $113 $116
+$117 = ConstI64 7
+$118 = RegionLoad 4 7
+$119 = Add $118 %12
+$120 = BitAnd $119 4294967295
+RegionStore 4 $117 $120
+Return 0
+End 0
 # init
-node $fn_init = Func i64x1 a=3 b=0
-node $init_3_395 = ConstI64 i64x1 const_i64=65536
-node $init_3_396 = RegionNew u8x1 a=0 b=$init_3_395
-node $init_3_397 = ConstI64 i64x1 const_i64=0
-node $init_3_398 = ConstI64 i64x1 const_i64=256
-node $init_3_399 = RegionNew u8x1 a=1 b=$init_3_398
-node $init_3_400 = ConstI64 i64x1 const_i64=0
-node $init_3_401 = ConstI64 i64x1 const_i64=32
-node $init_3_402 = RegionNew u8x1 a=2 b=$init_3_401
-node $init_3_403 = ConstI64 i64x1 const_i64=0
-node $init_3_404 = ConstI64 i64x1 const_i64=64
-node $init_3_405 = RegionNew i64x1 a=3 b=$init_3_404
-node $init_3_406 = ConstI64 i64x1 const_i64=0
-node $init_3_407 = ConstI64 i64x1 const_i64=8
-node $init_3_408 = RegionNew i64x1 a=4 b=$init_3_407
-node $init_3_409 = ConstI64 i64x1 const_i64=0
-node $init_3_410 = ConstI64 i64x1 const_i64=0
-node $init_3_411 = Return i64x1 a=$init_3_410 b=0
-node $init_3_412 = ConstI64 i64x1 const_i64=0
-node $end_init = End i64x1 a=$init_3_412 b=1
+Func 3
+RegionNew u8x1 0 65536
+ConstI64 0
+RegionNew u8x1 1 256
+ConstI64 0
+RegionNew u8x1 2 32
+ConstI64 0
+RegionNew 3 64
+ConstI64 0
+RegionNew 4 8
+ConstI64 0
+Return 0
+End 0
 # sha256
-node $fn_sha256 = Func i64x1 a=4 b=0
-node $sha256_4_413 = ConstI64 i64x1 const_i64=0
-node $sha256_4_414 = LocalSet i64x1 a=1 b=$sha256_4_413
-node $sha256_4_415 = LocalSet i64x1 a=2 b=$sha256_4_413
-node $sha256_4_416 = LocalSet i64x1 a=3 b=$sha256_4_413
-node $sha256_4_417 = LocalSet i64x1 a=4 b=$sha256_4_413
-node $sha256_4_418 = LocalSet i64x1 a=5 b=$sha256_4_413
-node $sha256_4_419 = LocalSet i64x1 a=6 b=$sha256_4_413
-node $sha256_4_420 = ConstI64 i64x1 const_i64=0
-node $sha256_4_421 = LocalSet i64x1 a=1 b=$sha256_4_420
-node $sha256_4_422 = Block i64x1 a=0 b=0
-node $sha256_4_423 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_424 = LocalGet i64x1 a=1 b=0
-node $sha256_4_425 = ConstI64 i64x1 const_i64=8
-node $sha256_4_426 = CmpLt maskx1 a=$sha256_4_424 b=$sha256_4_425
-node $sha256_4_427 = MaskNot maskx1 a=$sha256_4_426 b=0
-node $sha256_4_428 = BrIf i64x1 a=$sha256_4_427 b=1
-node $sha256_4_429 = LocalGet i64x1 a=1 b=0
-node $sha256_4_430 = LocalGet i64x1 a=1 b=0
-node $sha256_4_431 = ConstI64 i64x1 const_i64=4
-node $sha256_4_432 = Mul i64x1 a=$sha256_4_430 b=$sha256_4_431
-node $sha256_4_433 = ConstDataLoad u8x1 a=1 b=$sha256_4_432
-node $sha256_4_434 = Cast i64x1 a=$sha256_4_433 b=0
-node $sha256_4_435 = ConstI64 i64x1 const_i64=24
-node $sha256_4_436 = Shl i64x1 a=$sha256_4_434 b=$sha256_4_435
-node $sha256_4_437 = LocalGet i64x1 a=1 b=0
-node $sha256_4_438 = ConstI64 i64x1 const_i64=4
-node $sha256_4_439 = Mul i64x1 a=$sha256_4_437 b=$sha256_4_438
-node $sha256_4_440 = ConstI64 i64x1 const_i64=1
-node $sha256_4_441 = Add i64x1 a=$sha256_4_439 b=$sha256_4_440
-node $sha256_4_442 = ConstDataLoad u8x1 a=1 b=$sha256_4_441
-node $sha256_4_443 = Cast i64x1 a=$sha256_4_442 b=0
-node $sha256_4_444 = ConstI64 i64x1 const_i64=16
-node $sha256_4_445 = Shl i64x1 a=$sha256_4_443 b=$sha256_4_444
-node $sha256_4_446 = BitOr i64x1 a=$sha256_4_436 b=$sha256_4_445
-node $sha256_4_447 = LocalGet i64x1 a=1 b=0
-node $sha256_4_448 = ConstI64 i64x1 const_i64=4
-node $sha256_4_449 = Mul i64x1 a=$sha256_4_447 b=$sha256_4_448
-node $sha256_4_450 = ConstI64 i64x1 const_i64=2
-node $sha256_4_451 = Add i64x1 a=$sha256_4_449 b=$sha256_4_450
-node $sha256_4_452 = ConstDataLoad u8x1 a=1 b=$sha256_4_451
-node $sha256_4_453 = Cast i64x1 a=$sha256_4_452 b=0
-node $sha256_4_454 = ConstI64 i64x1 const_i64=8
-node $sha256_4_455 = Shl i64x1 a=$sha256_4_453 b=$sha256_4_454
-node $sha256_4_456 = BitOr i64x1 a=$sha256_4_446 b=$sha256_4_455
-node $sha256_4_457 = LocalGet i64x1 a=1 b=0
-node $sha256_4_458 = ConstI64 i64x1 const_i64=4
-node $sha256_4_459 = Mul i64x1 a=$sha256_4_457 b=$sha256_4_458
-node $sha256_4_460 = ConstI64 i64x1 const_i64=3
-node $sha256_4_461 = Add i64x1 a=$sha256_4_459 b=$sha256_4_460
-node $sha256_4_462 = ConstDataLoad u8x1 a=1 b=$sha256_4_461
-node $sha256_4_463 = Cast i64x1 a=$sha256_4_462 b=0
-node $sha256_4_464 = BitOr i64x1 a=$sha256_4_456 b=$sha256_4_463
-node $sha256_4_465 = RegionStore i64x1 a=4 b=$sha256_4_429 c=$sha256_4_464
-node $sha256_4_466 = LocalGet i64x1 a=1 b=0
-node $sha256_4_467 = ConstI64 i64x1 const_i64=1
-node $sha256_4_468 = Add i64x1 a=$sha256_4_466 b=$sha256_4_467
-node $sha256_4_469 = LocalSet i64x1 a=1 b=$sha256_4_468
-node $sha256_4_470 = Br i64x1 a=0 b=0
-node $sha256_4_471 = End i64x1 a=0 b=0
-node $sha256_4_472 = End i64x1 a=0 b=0
-node $sha256_4_473 = LocalGet i64x1 a=0 b=0
-node $sha256_4_474 = ConstI64 i64x1 const_i64=128
-node $sha256_4_475 = Cast u8x1 a=$sha256_4_474 b=0
-node $sha256_4_476 = RegionStore u8x1 a=0 b=$sha256_4_473 c=$sha256_4_475
-node $sha256_4_477 = LocalGet i64x1 a=0 b=0
-node $sha256_4_478 = ConstI64 i64x1 const_i64=1
-node $sha256_4_479 = Add i64x1 a=$sha256_4_477 b=$sha256_4_478
-node $sha256_4_480 = LocalSet i64x1 a=2 b=$sha256_4_479
-node $sha256_4_481 = Block i64x1 a=0 b=0
-node $sha256_4_482 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_483 = LocalGet i64x1 a=2 b=0
-node $sha256_4_484 = ConstI64 i64x1 const_i64=64
-node $sha256_4_485 = Rem i64x1 a=$sha256_4_483 b=$sha256_4_484
-node $sha256_4_486 = ConstI64 i64x1 const_i64=56
-node $sha256_4_487 = CmpEq maskx1 a=$sha256_4_485 b=$sha256_4_486
-node $sha256_4_488 = MaskNot maskx1 a=$sha256_4_487 b=0
-node $sha256_4_489 = MaskNot maskx1 a=$sha256_4_488 b=0
-node $sha256_4_490 = BrIf i64x1 a=$sha256_4_489 b=1
-node $sha256_4_491 = LocalGet i64x1 a=2 b=0
-node $sha256_4_492 = ConstI64 i64x1 const_i64=0
-node $sha256_4_493 = Cast u8x1 a=$sha256_4_492 b=0
-node $sha256_4_494 = RegionStore u8x1 a=0 b=$sha256_4_491 c=$sha256_4_493
-node $sha256_4_495 = LocalGet i64x1 a=2 b=0
-node $sha256_4_496 = ConstI64 i64x1 const_i64=1
-node $sha256_4_497 = Add i64x1 a=$sha256_4_495 b=$sha256_4_496
-node $sha256_4_498 = LocalSet i64x1 a=2 b=$sha256_4_497
-node $sha256_4_499 = Br i64x1 a=0 b=0
-node $sha256_4_500 = End i64x1 a=0 b=0
-node $sha256_4_501 = End i64x1 a=0 b=0
-node $sha256_4_502 = LocalGet i64x1 a=0 b=0
-node $sha256_4_503 = ConstI64 i64x1 const_i64=8
-node $sha256_4_504 = Mul i64x1 a=$sha256_4_502 b=$sha256_4_503
-node $sha256_4_505 = LocalSet i64x1 a=3 b=$sha256_4_504
-node $sha256_4_506 = ConstI64 i64x1 const_i64=0
-node $sha256_4_507 = LocalSet i64x1 a=1 b=$sha256_4_506
-node $sha256_4_508 = Block i64x1 a=0 b=0
-node $sha256_4_509 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_510 = LocalGet i64x1 a=1 b=0
-node $sha256_4_511 = ConstI64 i64x1 const_i64=8
-node $sha256_4_512 = CmpLt maskx1 a=$sha256_4_510 b=$sha256_4_511
-node $sha256_4_513 = MaskNot maskx1 a=$sha256_4_512 b=0
-node $sha256_4_514 = BrIf i64x1 a=$sha256_4_513 b=1
-node $sha256_4_515 = LocalGet i64x1 a=2 b=0
-node $sha256_4_516 = LocalGet i64x1 a=1 b=0
-node $sha256_4_517 = Add i64x1 a=$sha256_4_515 b=$sha256_4_516
-node $sha256_4_518 = LocalGet i64x1 a=3 b=0
-node $sha256_4_519 = ConstI64 i64x1 const_i64=56
-node $sha256_4_520 = ConstI64 i64x1 const_i64=8
-node $sha256_4_521 = LocalGet i64x1 a=1 b=0
-node $sha256_4_522 = Mul i64x1 a=$sha256_4_520 b=$sha256_4_521
-node $sha256_4_523 = Sub i64x1 a=$sha256_4_519 b=$sha256_4_522
-node $sha256_4_524 = ShrU i64x1 a=$sha256_4_518 b=$sha256_4_523
-node $sha256_4_525 = ConstI64 i64x1 const_i64=255
-node $sha256_4_526 = BitAnd i64x1 a=$sha256_4_524 b=$sha256_4_525
-node $sha256_4_527 = Cast u8x1 a=$sha256_4_526 b=0
-node $sha256_4_528 = RegionStore u8x1 a=0 b=$sha256_4_517 c=$sha256_4_527
-node $sha256_4_529 = LocalGet i64x1 a=1 b=0
-node $sha256_4_530 = ConstI64 i64x1 const_i64=1
-node $sha256_4_531 = Add i64x1 a=$sha256_4_529 b=$sha256_4_530
-node $sha256_4_532 = LocalSet i64x1 a=1 b=$sha256_4_531
-node $sha256_4_533 = Br i64x1 a=0 b=0
-node $sha256_4_534 = End i64x1 a=0 b=0
-node $sha256_4_535 = End i64x1 a=0 b=0
-node $sha256_4_536 = LocalGet i64x1 a=2 b=0
-node $sha256_4_537 = ConstI64 i64x1 const_i64=8
-node $sha256_4_538 = Add i64x1 a=$sha256_4_536 b=$sha256_4_537
-node $sha256_4_539 = LocalSet i64x1 a=2 b=$sha256_4_538
-node $sha256_4_540 = ConstI64 i64x1 const_i64=0
-node $sha256_4_541 = LocalSet i64x1 a=4 b=$sha256_4_540
-node $sha256_4_542 = Block i64x1 a=0 b=0
-node $sha256_4_543 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_544 = LocalGet i64x1 a=4 b=0
-node $sha256_4_545 = LocalGet i64x1 a=2 b=0
-node $sha256_4_546 = CmpLt maskx1 a=$sha256_4_544 b=$sha256_4_545
-node $sha256_4_547 = MaskNot maskx1 a=$sha256_4_546 b=0
-node $sha256_4_548 = BrIf i64x1 a=$sha256_4_547 b=1
-node $sha256_4_549 = LocalGet i64x1 a=4 b=0
-node $sha256_4_550 = Call i64x1 a=2 b=$sha256_4_549 c=none
-node $sha256_4_551 = LocalGet i64x1 a=4 b=0
-node $sha256_4_552 = ConstI64 i64x1 const_i64=64
-node $sha256_4_553 = Add i64x1 a=$sha256_4_551 b=$sha256_4_552
-node $sha256_4_554 = LocalSet i64x1 a=4 b=$sha256_4_553
-node $sha256_4_555 = Br i64x1 a=0 b=0
-node $sha256_4_556 = End i64x1 a=0 b=0
-node $sha256_4_557 = End i64x1 a=0 b=0
-node $sha256_4_558 = ConstI64 i64x1 const_i64=0
-node $sha256_4_559 = LocalSet i64x1 a=1 b=$sha256_4_558
-node $sha256_4_560 = Block i64x1 a=0 b=0
-node $sha256_4_561 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_562 = LocalGet i64x1 a=1 b=0
-node $sha256_4_563 = ConstI64 i64x1 const_i64=8
-node $sha256_4_564 = CmpLt maskx1 a=$sha256_4_562 b=$sha256_4_563
-node $sha256_4_565 = MaskNot maskx1 a=$sha256_4_564 b=0
-node $sha256_4_566 = BrIf i64x1 a=$sha256_4_565 b=1
-node $sha256_4_567 = LocalGet i64x1 a=1 b=0
-node $sha256_4_568 = RegionLoad i64x1 a=4 b=$sha256_4_567
-node $sha256_4_569 = LocalSet i64x1 a=5 b=$sha256_4_568
-node $sha256_4_570 = LocalGet i64x1 a=1 b=0
-node $sha256_4_571 = ConstI64 i64x1 const_i64=4
-node $sha256_4_572 = Mul i64x1 a=$sha256_4_570 b=$sha256_4_571
-node $sha256_4_573 = LocalGet i64x1 a=5 b=0
-node $sha256_4_574 = ConstI64 i64x1 const_i64=24
-node $sha256_4_575 = ShrU i64x1 a=$sha256_4_573 b=$sha256_4_574
-node $sha256_4_576 = ConstI64 i64x1 const_i64=255
-node $sha256_4_577 = BitAnd i64x1 a=$sha256_4_575 b=$sha256_4_576
-node $sha256_4_578 = Cast u8x1 a=$sha256_4_577 b=0
-node $sha256_4_579 = RegionStore u8x1 a=2 b=$sha256_4_572 c=$sha256_4_578
-node $sha256_4_580 = LocalGet i64x1 a=1 b=0
-node $sha256_4_581 = ConstI64 i64x1 const_i64=4
-node $sha256_4_582 = Mul i64x1 a=$sha256_4_580 b=$sha256_4_581
-node $sha256_4_583 = ConstI64 i64x1 const_i64=1
-node $sha256_4_584 = Add i64x1 a=$sha256_4_582 b=$sha256_4_583
-node $sha256_4_585 = LocalGet i64x1 a=5 b=0
-node $sha256_4_586 = ConstI64 i64x1 const_i64=16
-node $sha256_4_587 = ShrU i64x1 a=$sha256_4_585 b=$sha256_4_586
-node $sha256_4_588 = ConstI64 i64x1 const_i64=255
-node $sha256_4_589 = BitAnd i64x1 a=$sha256_4_587 b=$sha256_4_588
-node $sha256_4_590 = Cast u8x1 a=$sha256_4_589 b=0
-node $sha256_4_591 = RegionStore u8x1 a=2 b=$sha256_4_584 c=$sha256_4_590
-node $sha256_4_592 = LocalGet i64x1 a=1 b=0
-node $sha256_4_593 = ConstI64 i64x1 const_i64=4
-node $sha256_4_594 = Mul i64x1 a=$sha256_4_592 b=$sha256_4_593
-node $sha256_4_595 = ConstI64 i64x1 const_i64=2
-node $sha256_4_596 = Add i64x1 a=$sha256_4_594 b=$sha256_4_595
-node $sha256_4_597 = LocalGet i64x1 a=5 b=0
-node $sha256_4_598 = ConstI64 i64x1 const_i64=8
-node $sha256_4_599 = ShrU i64x1 a=$sha256_4_597 b=$sha256_4_598
-node $sha256_4_600 = ConstI64 i64x1 const_i64=255
-node $sha256_4_601 = BitAnd i64x1 a=$sha256_4_599 b=$sha256_4_600
-node $sha256_4_602 = Cast u8x1 a=$sha256_4_601 b=0
-node $sha256_4_603 = RegionStore u8x1 a=2 b=$sha256_4_596 c=$sha256_4_602
-node $sha256_4_604 = LocalGet i64x1 a=1 b=0
-node $sha256_4_605 = ConstI64 i64x1 const_i64=4
-node $sha256_4_606 = Mul i64x1 a=$sha256_4_604 b=$sha256_4_605
-node $sha256_4_607 = ConstI64 i64x1 const_i64=3
-node $sha256_4_608 = Add i64x1 a=$sha256_4_606 b=$sha256_4_607
-node $sha256_4_609 = LocalGet i64x1 a=5 b=0
-node $sha256_4_610 = ConstI64 i64x1 const_i64=255
-node $sha256_4_611 = BitAnd i64x1 a=$sha256_4_609 b=$sha256_4_610
-node $sha256_4_612 = Cast u8x1 a=$sha256_4_611 b=0
-node $sha256_4_613 = RegionStore u8x1 a=2 b=$sha256_4_608 c=$sha256_4_612
-node $sha256_4_614 = LocalGet i64x1 a=1 b=0
-node $sha256_4_615 = ConstI64 i64x1 const_i64=1
-node $sha256_4_616 = Add i64x1 a=$sha256_4_614 b=$sha256_4_615
-node $sha256_4_617 = LocalSet i64x1 a=1 b=$sha256_4_616
-node $sha256_4_618 = Br i64x1 a=0 b=0
-node $sha256_4_619 = End i64x1 a=0 b=0
-node $sha256_4_620 = End i64x1 a=0 b=0
-node $sha256_4_621 = ConstI64 i64x1 const_i64=0
-node $sha256_4_622 = LocalSet i64x1 a=1 b=$sha256_4_621
-node $sha256_4_623 = Block i64x1 a=0 b=0
-node $sha256_4_624 = Loop i64x1 proof=0 a=0 b=0
-node $sha256_4_625 = LocalGet i64x1 a=1 b=0
-node $sha256_4_626 = ConstI64 i64x1 const_i64=32
-node $sha256_4_627 = CmpLt maskx1 a=$sha256_4_625 b=$sha256_4_626
-node $sha256_4_628 = MaskNot maskx1 a=$sha256_4_627 b=0
-node $sha256_4_629 = BrIf i64x1 a=$sha256_4_628 b=1
-node $sha256_4_630 = LocalGet i64x1 a=1 b=0
-node $sha256_4_631 = RegionLoad u8x1 a=2 b=$sha256_4_630
-node $sha256_4_632 = Cast i64x1 a=$sha256_4_631 b=0
-node $sha256_4_633 = LocalSet i64x1 a=6 b=$sha256_4_632
-node $sha256_4_634 = LocalGet i64x1 a=1 b=0
-node $sha256_4_635 = ConstI64 i64x1 const_i64=2
-node $sha256_4_636 = Mul i64x1 a=$sha256_4_634 b=$sha256_4_635
-node $sha256_4_637 = LocalGet i64x1 a=6 b=0
-node $sha256_4_638 = ConstI64 i64x1 const_i64=4
-node $sha256_4_639 = ShrU i64x1 a=$sha256_4_637 b=$sha256_4_638
-node $sha256_4_640 = Call i64x1 a=1 b=$sha256_4_639 c=none
-node $sha256_4_641 = Cast u8x1 a=$sha256_4_640 b=0
-node $sha256_4_642 = RegionStore u8x1 a=1 b=$sha256_4_636 c=$sha256_4_641
-node $sha256_4_643 = LocalGet i64x1 a=1 b=0
-node $sha256_4_644 = ConstI64 i64x1 const_i64=2
-node $sha256_4_645 = Mul i64x1 a=$sha256_4_643 b=$sha256_4_644
-node $sha256_4_646 = ConstI64 i64x1 const_i64=1
-node $sha256_4_647 = Add i64x1 a=$sha256_4_645 b=$sha256_4_646
-node $sha256_4_648 = LocalGet i64x1 a=6 b=0
-node $sha256_4_649 = ConstI64 i64x1 const_i64=15
-node $sha256_4_650 = BitAnd i64x1 a=$sha256_4_648 b=$sha256_4_649
-node $sha256_4_651 = Call i64x1 a=1 b=$sha256_4_650 c=none
-node $sha256_4_652 = Cast u8x1 a=$sha256_4_651 b=0
-node $sha256_4_653 = RegionStore u8x1 a=1 b=$sha256_4_647 c=$sha256_4_652
-node $sha256_4_654 = LocalGet i64x1 a=1 b=0
-node $sha256_4_655 = ConstI64 i64x1 const_i64=1
-node $sha256_4_656 = Add i64x1 a=$sha256_4_654 b=$sha256_4_655
-node $sha256_4_657 = LocalSet i64x1 a=1 b=$sha256_4_656
-node $sha256_4_658 = Br i64x1 a=0 b=0
-node $sha256_4_659 = End i64x1 a=0 b=0
-node $sha256_4_660 = End i64x1 a=0 b=0
-node $sha256_4_661 = ConstI64 i64x1 const_i64=64
-node $sha256_4_662 = Return i64x1 a=$sha256_4_661 b=0
-node $sha256_4_663 = ConstI64 i64x1 const_i64=0
-node $end_sha256 = End i64x1 a=$sha256_4_663 b=1
+Func 4
+$0 = ConstI64 0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+%5 = $0
+%6 = $0
+%1 = 0
+Block
+Loop
+$1 = CmpLt %1 8
+$2 = MaskNot $1
+BrIf $2 1
+$3 = LocalGet 1
+$4 = Mul %1 4
+$5 = ConstDataLoad u8x1 1 $4
+$6 = Cast $5
+$7 = Shl $6 24
+$8 = Mul %1 4
+$9 = Add $8 1
+$10 = ConstDataLoad u8x1 1 $9
+$11 = Cast $10
+$12 = Shl $11 16
+$13 = BitOr $7 $12
+$14 = Mul %1 4
+$15 = Add $14 2
+$16 = ConstDataLoad u8x1 1 $15
+$17 = Cast $16
+$18 = Shl $17 8
+$19 = BitOr $13 $18
+$20 = Mul %1 4
+$21 = Add $20 3
+$22 = ConstDataLoad u8x1 1 $21
+$23 = Cast $22
+$24 = BitOr $19 $23
+RegionStore 4 $3 $24
+%1 = Add %1 1
+Br 0
+End
+End
+$25 = LocalGet 0
+$26 = Cast u8x1 128
+RegionStore u8x1 0 $25 $26
+%2 = Add %0 1
+Block
+Loop
+$27 = Rem %2 64
+$28 = CmpEq $27 56
+$29 = MaskNot $28
+$30 = MaskNot $29
+BrIf $30 1
+$31 = LocalGet 2
+$32 = Cast u8x1 0
+RegionStore u8x1 0 $31 $32
+%2 = Add %2 1
+Br 0
+End
+End
+%3 = Mul %0 8
+%1 = 0
+Block
+Loop
+$33 = CmpLt %1 8
+$34 = MaskNot $33
+BrIf $34 1
+$35 = Add %2 %1
+$36 = LocalGet 3
+$37 = ConstI64 56
+$38 = Mul 8 %1
+$39 = Sub $37 $38
+$40 = ShrU $36 $39
+$41 = BitAnd $40 255
+$42 = Cast u8x1 $41
+RegionStore u8x1 0 $35 $42
+%1 = Add %1 1
+Br 0
+End
+End
+%2 = Add %2 8
+%4 = 0
+Block
+Loop
+$43 = CmpLt %4 %2
+$44 = MaskNot $43
+BrIf $44 1
+Call 2(%4)
+%4 = Add %4 64
+Br 0
+End
+End
+%1 = 0
+Block
+Loop
+$45 = CmpLt %1 8
+$46 = MaskNot $45
+BrIf $46 1
+%5 = RegionLoad 4 %1
+$47 = Mul %1 4
+$48 = ShrU %5 24
+$49 = BitAnd $48 255
+$50 = Cast u8x1 $49
+RegionStore u8x1 2 $47 $50
+$51 = Mul %1 4
+$52 = Add $51 1
+$53 = ShrU %5 16
+$54 = BitAnd $53 255
+$55 = Cast u8x1 $54
+RegionStore u8x1 2 $52 $55
+$56 = Mul %1 4
+$57 = Add $56 2
+$58 = ShrU %5 8
+$59 = BitAnd $58 255
+$60 = Cast u8x1 $59
+RegionStore u8x1 2 $57 $60
+$61 = Mul %1 4
+$62 = Add $61 3
+$63 = BitAnd %5 255
+$64 = Cast u8x1 $63
+RegionStore u8x1 2 $62 $64
+%1 = Add %1 1
+Br 0
+End
+End
+%1 = 0
+Block
+Loop
+$65 = CmpLt %1 32
+$66 = MaskNot $65
+BrIf $66 1
+$67 = RegionLoad u8x1 2 %1
+%6 = Cast $67
+$68 = Mul %1 2
+$69 = ShrU %6 4
+$70 = Call 1($69)
+$71 = Cast u8x1 $70
+RegionStore u8x1 1 $68 $71
+$72 = Mul %1 2
+$73 = Add $72 1
+$74 = BitAnd %6 15
+$75 = Call 1($74)
+$76 = Cast u8x1 $75
+RegionStore u8x1 1 $73 $76
+%1 = Add %1 1
+Br 0
+End
+End
+Return 64
+End 0
 # hex_msg
-node $fn_hex_msg = Func i64x1 a=5 b=0
-node $hex_msg_5_664 = ConstI64 i64x1 const_i64=0
-node $hex_msg_5_665 = LocalSet i64x1 a=1 b=$hex_msg_5_664
-node $hex_msg_5_666 = LocalSet i64x1 a=2 b=$hex_msg_5_664
-node $hex_msg_5_667 = ConstI64 i64x1 const_i64=0
-node $hex_msg_5_668 = LocalSet i64x1 a=1 b=$hex_msg_5_667
-node $hex_msg_5_669 = Block i64x1 a=0 b=0
-node $hex_msg_5_670 = Loop i64x1 proof=0 a=0 b=0
-node $hex_msg_5_671 = LocalGet i64x1 a=1 b=0
-node $hex_msg_5_672 = LocalGet i64x1 a=0 b=0
-node $hex_msg_5_673 = CmpLt maskx1 a=$hex_msg_5_671 b=$hex_msg_5_672
-node $hex_msg_5_674 = MaskNot maskx1 a=$hex_msg_5_673 b=0
-node $hex_msg_5_675 = BrIf i64x1 a=$hex_msg_5_674 b=1
-node $hex_msg_5_676 = LocalGet i64x1 a=1 b=0
-node $hex_msg_5_677 = RegionLoad u8x1 a=0 b=$hex_msg_5_676
-node $hex_msg_5_678 = Cast i64x1 a=$hex_msg_5_677 b=0
-node $hex_msg_5_679 = LocalSet i64x1 a=2 b=$hex_msg_5_678
-node $hex_msg_5_680 = LocalGet i64x1 a=1 b=0
-node $hex_msg_5_681 = ConstI64 i64x1 const_i64=2
-node $hex_msg_5_682 = Mul i64x1 a=$hex_msg_5_680 b=$hex_msg_5_681
-node $hex_msg_5_683 = LocalGet i64x1 a=2 b=0
-node $hex_msg_5_684 = ConstI64 i64x1 const_i64=4
-node $hex_msg_5_685 = ShrU i64x1 a=$hex_msg_5_683 b=$hex_msg_5_684
-node $hex_msg_5_686 = Call i64x1 a=1 b=$hex_msg_5_685 c=none
-node $hex_msg_5_687 = Cast u8x1 a=$hex_msg_5_686 b=0
-node $hex_msg_5_688 = RegionStore u8x1 a=1 b=$hex_msg_5_682 c=$hex_msg_5_687
-node $hex_msg_5_689 = LocalGet i64x1 a=1 b=0
-node $hex_msg_5_690 = ConstI64 i64x1 const_i64=2
-node $hex_msg_5_691 = Mul i64x1 a=$hex_msg_5_689 b=$hex_msg_5_690
-node $hex_msg_5_692 = ConstI64 i64x1 const_i64=1
-node $hex_msg_5_693 = Add i64x1 a=$hex_msg_5_691 b=$hex_msg_5_692
-node $hex_msg_5_694 = LocalGet i64x1 a=2 b=0
-node $hex_msg_5_695 = ConstI64 i64x1 const_i64=15
-node $hex_msg_5_696 = BitAnd i64x1 a=$hex_msg_5_694 b=$hex_msg_5_695
-node $hex_msg_5_697 = Call i64x1 a=1 b=$hex_msg_5_696 c=none
-node $hex_msg_5_698 = Cast u8x1 a=$hex_msg_5_697 b=0
-node $hex_msg_5_699 = RegionStore u8x1 a=1 b=$hex_msg_5_693 c=$hex_msg_5_698
-node $hex_msg_5_700 = LocalGet i64x1 a=1 b=0
-node $hex_msg_5_701 = ConstI64 i64x1 const_i64=1
-node $hex_msg_5_702 = Add i64x1 a=$hex_msg_5_700 b=$hex_msg_5_701
-node $hex_msg_5_703 = LocalSet i64x1 a=1 b=$hex_msg_5_702
-node $hex_msg_5_704 = Br i64x1 a=0 b=0
-node $hex_msg_5_705 = End i64x1 a=0 b=0
-node $hex_msg_5_706 = End i64x1 a=0 b=0
-node $hex_msg_5_707 = LocalGet i64x1 a=0 b=0
-node $hex_msg_5_708 = ConstI64 i64x1 const_i64=2
-node $hex_msg_5_709 = Mul i64x1 a=$hex_msg_5_707 b=$hex_msg_5_708
-node $hex_msg_5_710 = Return i64x1 a=$hex_msg_5_709 b=0
-node $hex_msg_5_711 = ConstI64 i64x1 const_i64=0
-node $end_hex_msg = End i64x1 a=$hex_msg_5_711 b=1
+Func 5
+$0 = ConstI64 0
+%1 = $0
+%2 = $0
+%1 = 0
+Block
+Loop
+$1 = CmpLt %1 %0
+$2 = MaskNot $1
+BrIf $2 1
+$3 = RegionLoad u8x1 0 %1
+%2 = Cast $3
+$4 = Mul %1 2
+$5 = ShrU %2 4
+$6 = Call 1($5)
+$7 = Cast u8x1 $6
+RegionStore u8x1 1 $4 $7
+$8 = Mul %1 2
+$9 = Add $8 1
+$10 = BitAnd %2 15
+$11 = Call 1($10)
+$12 = Cast u8x1 $11
+RegionStore u8x1 1 $9 $12
+%1 = Add %1 1
+Br 0
+End
+End
+$13 = Mul %0 2
+Return $13
+End 0
 # urandom32
-node $fn_urandom32 = Func i64x1 a=6 b=0
-node $urandom32_6_712 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_713 = LocalSet i64x1 a=0 b=$urandom32_6_712
-node $urandom32_6_714 = LocalSet i64x1 a=1 b=$urandom32_6_712
-node $urandom32_6_715 = LocalSet i64x1 a=2 b=$urandom32_6_712
-node $urandom32_6_716 = LocalSet i64x1 a=3 b=$urandom32_6_712
-node $urandom32_6_717 = ConstI64 i64x1 const_i64=64
-node $urandom32_6_718 = Call i64x1 a=7 b=$urandom32_6_717 c=none
-node $urandom32_6_719 = LocalSet i64x1 a=0 b=$urandom32_6_718
-node $urandom32_6_720 = LocalGet i64x1 a=0 b=0
-node $urandom32_6_721 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_722 = Cast u8x1 a=$urandom32_6_721 b=0
-node $urandom32_6_723 = RegionStore u8x1 a=0 b=$urandom32_6_720 c=$urandom32_6_722
-node $urandom32_6_724 = ConstI64 i64x1 const_i64=64
-node $urandom32_6_725 = LocalGet i64x1 a=0 b=0
-node $urandom32_6_726 = ConstI64 i64x1 const_i64=64
-node $urandom32_6_727 = Sub i64x1 a=$urandom32_6_725 b=$urandom32_6_726
-node $urandom32_6_728 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_729 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_730 = ConstI64 i64x1 const_i64=-100
-node $urandom32_6_731 = CallArg i64x1 a=$urandom32_6_724 b=$urandom32_6_727 c=$urandom32_6_728 d=$urandom32_6_729
-node $urandom32_6_732 = SysOpenAt i64x1 a=$urandom32_6_730 b=0
-node $urandom32_6_733 = LocalSet i64x1 a=1 b=$urandom32_6_732
-node $urandom32_6_734 = LocalGet i64x1 a=1 b=0
-node $urandom32_6_735 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_736 = CmpLt maskx1 a=$urandom32_6_734 b=$urandom32_6_735
-node $urandom32_6_737 = If i64x1 a=$urandom32_6_736 b=0
-node $urandom32_6_738 = LocalGet i64x1 a=1 b=0
-node $urandom32_6_739 = Return i64x1 a=$urandom32_6_738 b=0
-node $urandom32_6_740 = End i64x1 a=0 b=0
-node $urandom32_6_741 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_742 = LocalSet i64x1 a=2 b=$urandom32_6_741
-node $urandom32_6_743 = Block i64x1 a=0 b=0
-node $urandom32_6_744 = Loop i64x1 proof=0 a=0 b=0
-node $urandom32_6_745 = LocalGet i64x1 a=2 b=0
-node $urandom32_6_746 = ConstI64 i64x1 const_i64=32
-node $urandom32_6_747 = CmpLt maskx1 a=$urandom32_6_745 b=$urandom32_6_746
-node $urandom32_6_748 = MaskNot maskx1 a=$urandom32_6_747 b=0
-node $urandom32_6_749 = BrIf i64x1 a=$urandom32_6_748 b=1
-node $urandom32_6_750 = LocalGet i64x1 a=1 b=0
-node $urandom32_6_751 = LocalGet i64x1 a=2 b=0
-node $urandom32_6_752 = ConstI64 i64x1 const_i64=32
-node $urandom32_6_753 = LocalGet i64x1 a=2 b=0
-node $urandom32_6_754 = Sub i64x1 a=$urandom32_6_752 b=$urandom32_6_753
-node $urandom32_6_755 = SysRead i64x1 a=$urandom32_6_750 b=0 c=$urandom32_6_751 d=$urandom32_6_754
-node $urandom32_6_756 = LocalSet i64x1 a=3 b=$urandom32_6_755
-node $urandom32_6_757 = LocalGet i64x1 a=3 b=0
-node $urandom32_6_758 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_759 = CmpGt maskx1 a=$urandom32_6_757 b=$urandom32_6_758
-node $urandom32_6_760 = MaskNot maskx1 a=$urandom32_6_759 b=0
-node $urandom32_6_761 = If i64x1 a=$urandom32_6_760 b=0
-node $urandom32_6_762 = LocalGet i64x1 a=1 b=0
-node $urandom32_6_763 = SysClose i64x1 a=$urandom32_6_762 b=0
-node $urandom32_6_764 = ConstI64 i64x1 const_i64=0
-node $urandom32_6_765 = ConstI64 i64x1 const_i64=5
-node $urandom32_6_766 = Sub i64x1 a=$urandom32_6_764 b=$urandom32_6_765
-node $urandom32_6_767 = Return i64x1 a=$urandom32_6_766 b=0
-node $urandom32_6_768 = End i64x1 a=0 b=0
-node $urandom32_6_769 = LocalGet i64x1 a=2 b=0
-node $urandom32_6_770 = LocalGet i64x1 a=3 b=0
-node $urandom32_6_771 = Add i64x1 a=$urandom32_6_769 b=$urandom32_6_770
-node $urandom32_6_772 = LocalSet i64x1 a=2 b=$urandom32_6_771
-node $urandom32_6_773 = Br i64x1 a=0 b=0
-node $urandom32_6_774 = End i64x1 a=0 b=0
-node $urandom32_6_775 = End i64x1 a=0 b=0
-node $urandom32_6_776 = LocalGet i64x1 a=1 b=0
-node $urandom32_6_777 = SysClose i64x1 a=$urandom32_6_776 b=0
-node $urandom32_6_778 = ConstI64 i64x1 const_i64=32
-node $urandom32_6_779 = Return i64x1 a=$urandom32_6_778 b=0
-node $urandom32_6_780 = ConstI64 i64x1 const_i64=0
-node $end_urandom32 = End i64x1 a=$urandom32_6_780 b=1
+Func 6
+$0 = ConstI64 0
+%0 = $0
+%1 = $0
+%2 = $0
+%3 = $0
+%0 = Call 7(64)
+$1 = LocalGet 0
+$2 = Cast u8x1 0
+RegionStore u8x1 0 $1 $2
+$3 = ConstI64 64
+$4 = Sub %0 64
+$5 = ConstI64 0
+$6 = ConstI64 0
+$7 = ConstI64 -100
+CallArg a=$3 b=$4 c=$5 d=$6
+%1 = SysOpenAt $7 0
+$8 = CmpLt %1 0
+If $8
+Return %1
+End
+%2 = 0
+Block
+Loop
+$9 = CmpLt %2 32
+$10 = MaskNot $9
+BrIf $10 1
+$11 = LocalGet 1
+$12 = LocalGet 2
+$13 = Sub 32 %2
+%3 = SysRead $11 0 $12 $13
+$14 = CmpGt %3 0
+$15 = MaskNot $14
+If $15
+SysClose %1
+$16 = Sub 0 5
+Return $16
+End
+%2 = Add %2 %3
+Br 0
+End
+End
+SysClose %1
+Return 32
+End 0
 # __cl_2__sha256_hex_msg
-node $fn___cl_2__sha256_hex_msg = Func i64x1 a=7 b=0
-node $__cl_2_8_782 = ConstI64 i64x1 const_i64=0
-node $__cl_2_8_783 = LocalSet i64x1 a=1 b=$__cl_2_8_782
-node $__cl_2_8_784 = ConstI64 i64x1 const_i64=0
-node $__cl_2_8_785 = LocalSet i64x1 a=1 b=$__cl_2_8_784
-node $__cl_2_8_786 = Block i64x1 a=0 b=0
-node $__cl_2_8_787 = Loop i64x1 proof=0 a=0 b=0
-node $__cl_2_8_788 = LocalGet i64x1 a=1 b=0
-node $__cl_2_8_789 = ConstI64 i64x1 const_i64=12
-node $__cl_2_8_790 = CmpLt maskx1 a=$__cl_2_8_788 b=$__cl_2_8_789
-node $__cl_2_8_791 = MaskNot maskx1 a=$__cl_2_8_790 b=0
-node $__cl_2_8_792 = BrIf i64x1 a=$__cl_2_8_791 b=1
-node $__cl_2_8_793 = LocalGet i64x1 a=0 b=0
-node $__cl_2_8_794 = LocalGet i64x1 a=1 b=0
-node $__cl_2_8_795 = Add i64x1 a=$__cl_2_8_793 b=$__cl_2_8_794
-node $__cl_2_8_796 = LocalGet i64x1 a=1 b=0
-node $__cl_2_8_797 = ConstDataLoad u8x1 a=2 b=$__cl_2_8_796
-node $__cl_2_8_798 = Cast i64x1 a=$__cl_2_8_797 b=0
-node $__cl_2_8_799 = Cast u8x1 a=$__cl_2_8_798 b=0
-node $__cl_2_8_800 = RegionStore u8x1 a=0 b=$__cl_2_8_795 c=$__cl_2_8_799
-node $__cl_2_8_801 = LocalGet i64x1 a=1 b=0
-node $__cl_2_8_802 = ConstI64 i64x1 const_i64=1
-node $__cl_2_8_803 = Add i64x1 a=$__cl_2_8_801 b=$__cl_2_8_802
-node $__cl_2_8_804 = LocalSet i64x1 a=1 b=$__cl_2_8_803
-node $__cl_2_8_805 = Br i64x1 a=0 b=0
-node $__cl_2_8_806 = End i64x1 a=0 b=0
-node $__cl_2_8_807 = End i64x1 a=0 b=0
-node $__cl_2_8_808 = LocalGet i64x1 a=0 b=0
-node $__cl_2_8_809 = ConstI64 i64x1 const_i64=12
-node $__cl_2_8_810 = Add i64x1 a=$__cl_2_8_808 b=$__cl_2_8_809
-node $__cl_2_8_811 = Return i64x1 a=$__cl_2_8_810 b=0
-node $__cl_2_8_812 = ConstI64 i64x1 const_i64=0
-node $end___cl_2__sha256_hex_msg = End i64x1 a=$__cl_2_8_812 b=1
+Func 7
+%1 = 0
+%1 = 0
+Block
+Loop
+$0 = CmpLt %1 12
+$1 = MaskNot $0
+BrIf $1 1
+$2 = Add %0 %1
+$3 = ConstDataLoad u8x1 2 %1
+$4 = Cast $3
+$5 = Cast u8x1 $4
+RegionStore u8x1 0 $2 $5
+%1 = Add %1 1
+Br 0
+End
+End
+$6 = Add %0 12
+Return $6
+End 0
 # __libmain
-node $fn___libmain = Func i64x1 a=8 b=0
-node $__libmain_7_781 = ConstI64 i64x1 const_i64=0
-node $end___libmain = End i64x1 a=$__libmain_7_781 b=1
-output $fn___libmain
+$f8 = Func 8
+End 0
+output $f8

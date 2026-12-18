@@ -62,216 +62,216 @@ data seg 2 hex "0005736572766501067374617475730205746f6b656e0304617574680405696e
 # func 0: copy_help_span(off: i64, len: i64) -> i64
 # Copies seg 0[off..off+len] into cli.help_buf[0..len]. Returns len.
 # ---------------------------------------------------------------------------
-node $f0 = Func i64x1 a=0 b=0
-node $f0_off = LocalGet i64x1 a=0 b=0
-node $f0_len = LocalGet i64x1 a=1 b=0
-node $f0_rn = RegionNew u8x1 a=0 b=$f0_len
-node $f0_z = ConstI64 i64x1 const_i64=0
-node $f0_one = ConstI64 i64x1 const_i64=1
-node $f0_si = LocalSet i64x1 a=2 b=$f0_z
-node $f0_blk = Block i64x1 a=0 b=0
-node $f0_lp = Loop i64x1 proof=1 a=0 b=0
-node $f0_i = LocalGet i64x1 a=2 b=0
-node $f0_lt = CmpLt maskx1 a=$f0_i b=$f0_len
-node $f0_done = MaskNot maskx1 a=$f0_lt b=0
-node $f0_exit = BrIf i64x1 a=$f0_done b=1
-node $f0_src = Add i64x1 a=$f0_off b=$f0_i
-node $f0_b = ConstDataLoad u8x1 a=0 b=$f0_src
-node $f0_st = RegionStore u8x1 a=0 b=$f0_i c=$f0_b
-node $f0_i2 = Add i64x1 a=$f0_i b=$f0_one
-node $f0_si2 = LocalSet i64x1 a=2 b=$f0_i2
-node $f0_br = Br i64x1 a=0 b=0
-node $f0_e_lp = End i64x1 a=0 b=0
-node $f0_e_blk = End i64x1 a=0 b=0
-node $f0_end = End i64x1 a=$f0_len b=1
+$f0 = Func i64x1 a=0 b=0
+$f0_off = LocalGet i64x1 a=0 b=0
+$f0_len = LocalGet i64x1 a=1 b=0
+$f0_rn = RegionNew u8x1 a=0 b=$f0_len
+$f0_z = ConstI64 i64x1 const_i64=0
+$f0_one = ConstI64 i64x1 const_i64=1
+$f0_si = LocalSet i64x1 a=2 b=$f0_z
+$f0_blk = Block i64x1 a=0 b=0
+$f0_lp = Loop i64x1 proof=1 a=0 b=0
+$f0_i = LocalGet i64x1 a=2 b=0
+$f0_lt = CmpLt maskx1 a=$f0_i b=$f0_len
+$f0_done = MaskNot maskx1 a=$f0_lt b=0
+$f0_exit = BrIf i64x1 a=$f0_done b=1
+$f0_src = Add i64x1 a=$f0_off b=$f0_i
+$f0_b = ConstDataLoad u8x1 a=0 b=$f0_src
+$f0_st = RegionStore u8x1 a=0 b=$f0_i c=$f0_b
+$f0_i2 = Add i64x1 a=$f0_i b=$f0_one
+$f0_si2 = LocalSet i64x1 a=2 b=$f0_i2
+$f0_br = Br i64x1 a=0 b=0
+$f0_e_lp = End i64x1 a=0 b=0
+$f0_e_blk = End i64x1 a=0 b=0
+$f0_end = End i64x1 a=$f0_len b=1
 
 # ---------------------------------------------------------------------------
 # func 1: write_all_help_buf(fd: i64, len: i64) -> i64
 # Writes cli.help_buf[0..len] to fd with EINTR (-4) retry. Returns bytes written or -errno.
 # ---------------------------------------------------------------------------
-node $f1 = Func i64x1 a=1 b=0
-node $f1_fd = LocalGet i64x1 a=0 b=0
-node $f1_len = LocalGet i64x1 a=1 b=0
-node $f1_z = ConstI64 i64x1 const_i64=0
-node $f1_eintr = ConstI64 i64x1 const_i64=-4
-node $f1_eio = ConstI64 i64x1 const_i64=-5
-node $f1_sw = LocalSet i64x1 a=2 b=$f1_z
-node $f1_blk = Block i64x1 a=0 b=0
-node $f1_lp = Loop i64x1 proof=1 a=0 b=0
-node $f1_w = LocalGet i64x1 a=2 b=0
-node $f1_lt = CmpLt maskx1 a=$f1_w b=$f1_len
-node $f1_done = MaskNot maskx1 a=$f1_lt b=0
-node $f1_exit = BrIf i64x1 a=$f1_done b=1
-node $f1_rem = Sub i64x1 a=$f1_len b=$f1_w
-node $f1_n = SysWrite i64x1 a=$f1_fd b=0 c=$f1_w d=$f1_rem
-node $f1_is_eintr = CmpEq maskx1 a=$f1_n b=$f1_eintr
-node $f1_if_eintr = If i64x1 a=$f1_is_eintr b=0
-node $f1_retry = Br i64x1 a=1 b=0
-node $f1_e_eintr = End i64x1 a=0 b=0
-node $f1_is_neg = CmpLt maskx1 a=$f1_n b=$f1_z
-node $f1_if_neg = If i64x1 a=$f1_is_neg b=0
-node $f1_ret_neg = Return i64x1 a=$f1_n b=0
-node $f1_e_neg = End i64x1 a=0 b=0
-node $f1_is_z = CmpEq maskx1 a=$f1_n b=$f1_z
-node $f1_if_z = If i64x1 a=$f1_is_z b=0
-node $f1_ret_eio = Return i64x1 a=$f1_eio b=0
-node $f1_e_z = End i64x1 a=0 b=0
-node $f1_w2 = Add i64x1 a=$f1_w b=$f1_n
-node $f1_sw2 = LocalSet i64x1 a=2 b=$f1_w2
-node $f1_br = Br i64x1 a=0 b=0
-node $f1_e_lp = End i64x1 a=0 b=0
-node $f1_e_blk = End i64x1 a=0 b=0
-node $f1_out = LocalGet i64x1 a=2 b=0
-node $f1_end = End i64x1 a=$f1_out b=1
+$f1 = Func i64x1 a=1 b=0
+$f1_fd = LocalGet i64x1 a=0 b=0
+$f1_len = LocalGet i64x1 a=1 b=0
+$f1_z = ConstI64 i64x1 const_i64=0
+$f1_eintr = ConstI64 i64x1 const_i64=-4
+$f1_eio = ConstI64 i64x1 const_i64=-5
+$f1_sw = LocalSet i64x1 a=2 b=$f1_z
+$f1_blk = Block i64x1 a=0 b=0
+$f1_lp = Loop i64x1 proof=1 a=0 b=0
+$f1_w = LocalGet i64x1 a=2 b=0
+$f1_lt = CmpLt maskx1 a=$f1_w b=$f1_len
+$f1_done = MaskNot maskx1 a=$f1_lt b=0
+$f1_exit = BrIf i64x1 a=$f1_done b=1
+$f1_rem = Sub i64x1 a=$f1_len b=$f1_w
+$f1_n = SysWrite i64x1 a=$f1_fd b=0 c=$f1_w d=$f1_rem
+$f1_is_eintr = CmpEq maskx1 a=$f1_n b=$f1_eintr
+$f1_if_eintr = If i64x1 a=$f1_is_eintr b=0
+$f1_retry = Br i64x1 a=1 b=0
+$f1_e_eintr = End i64x1 a=0 b=0
+$f1_is_neg = CmpLt maskx1 a=$f1_n b=$f1_z
+$f1_if_neg = If i64x1 a=$f1_is_neg b=0
+$f1_ret_neg = Return i64x1 a=$f1_n b=0
+$f1_e_neg = End i64x1 a=0 b=0
+$f1_is_z = CmpEq maskx1 a=$f1_n b=$f1_z
+$f1_if_z = If i64x1 a=$f1_is_z b=0
+$f1_ret_eio = Return i64x1 a=$f1_eio b=0
+$f1_e_z = End i64x1 a=0 b=0
+$f1_w2 = Add i64x1 a=$f1_w b=$f1_n
+$f1_sw2 = LocalSet i64x1 a=2 b=$f1_w2
+$f1_br = Br i64x1 a=0 b=0
+$f1_e_lp = End i64x1 a=0 b=0
+$f1_e_blk = End i64x1 a=0 b=0
+$f1_out = LocalGet i64x1 a=2 b=0
+$f1_end = End i64x1 a=$f1_out b=1
 
 # ---------------------------------------------------------------------------
 # func 2: cli_help::top_to_buf() -> i64
 # ---------------------------------------------------------------------------
-node $f2 = Func i64x1 a=2 b=0
-node $f2_c0 = ConstI64 i64x1 const_i64=0
-node $f2_c8 = ConstI64 i64x1 const_i64=8
-node $f2_off = ConstDataLoad i64x1 a=1 b=$f2_c0
-node $f2_len = ConstDataLoad i64x1 a=1 b=$f2_c8
-node $f2_r = Call i64x1 a=0 b=$f2_off c=$f2_len
-node $f2_end = End i64x1 a=$f2_r b=1
+$f2 = Func i64x1 a=2 b=0
+$f2_c0 = ConstI64 i64x1 const_i64=0
+$f2_c8 = ConstI64 i64x1 const_i64=8
+$f2_off = ConstDataLoad i64x1 a=1 b=$f2_c0
+$f2_len = ConstDataLoad i64x1 a=1 b=$f2_c8
+$f2_r = Call i64x1 a=0 b=$f2_off c=$f2_len
+$f2_end = End i64x1 a=$f2_r b=1
 
 # ---------------------------------------------------------------------------
 # func 3: cli_help::group_to_buf(group_id: i64) -> i64
 # Returns byte length written to cli.help_buf, or -1 if group_id out of 0..16.
 # ---------------------------------------------------------------------------
-node $f3 = Func i64x1 a=3 b=0
-node $f3_gid = LocalGet i64x1 a=0 b=0
-node $f3_z = ConstI64 i64x1 const_i64=0
-node $f3_max = ConstI64 i64x1 const_i64=16
-node $f3_neg1 = ConstI64 i64x1 const_i64=-1
-node $f3_lt0 = CmpLt maskx1 a=$f3_gid b=$f3_z
-node $f3_gt16 = CmpGt maskx1 a=$f3_gid b=$f3_max
-node $f3_bad = MaskOr maskx1 a=$f3_lt0 b=$f3_gt16
-node $f3_if_bad = If i64x1 a=$f3_bad b=0
-node $f3_ret_bad = Return i64x1 a=$f3_neg1 b=0
-node $f3_e_bad = End i64x1 a=0 b=0
-node $f3_c1 = ConstI64 i64x1 const_i64=1
-node $f3_c16 = ConstI64 i64x1 const_i64=16
-node $f3_c8 = ConstI64 i64x1 const_i64=8
-node $f3_entry = Add i64x1 a=$f3_gid b=$f3_c1
-node $f3_boff = Mul i64x1 a=$f3_entry b=$f3_c16
-node $f3_loff = Add i64x1 a=$f3_boff b=$f3_c8
-node $f3_off = ConstDataLoad i64x1 a=1 b=$f3_boff
-node $f3_len = ConstDataLoad i64x1 a=1 b=$f3_loff
-node $f3_r = Call i64x1 a=0 b=$f3_off c=$f3_len
-node $f3_end = End i64x1 a=$f3_r b=1
+$f3 = Func i64x1 a=3 b=0
+$f3_gid = LocalGet i64x1 a=0 b=0
+$f3_z = ConstI64 i64x1 const_i64=0
+$f3_max = ConstI64 i64x1 const_i64=16
+$f3_neg1 = ConstI64 i64x1 const_i64=-1
+$f3_lt0 = CmpLt maskx1 a=$f3_gid b=$f3_z
+$f3_gt16 = CmpGt maskx1 a=$f3_gid b=$f3_max
+$f3_bad = MaskOr maskx1 a=$f3_lt0 b=$f3_gt16
+$f3_if_bad = If i64x1 a=$f3_bad b=0
+$f3_ret_bad = Return i64x1 a=$f3_neg1 b=0
+$f3_e_bad = End i64x1 a=0 b=0
+$f3_c1 = ConstI64 i64x1 const_i64=1
+$f3_c16 = ConstI64 i64x1 const_i64=16
+$f3_c8 = ConstI64 i64x1 const_i64=8
+$f3_entry = Add i64x1 a=$f3_gid b=$f3_c1
+$f3_boff = Mul i64x1 a=$f3_entry b=$f3_c16
+$f3_loff = Add i64x1 a=$f3_boff b=$f3_c8
+$f3_off = ConstDataLoad i64x1 a=1 b=$f3_boff
+$f3_len = ConstDataLoad i64x1 a=1 b=$f3_loff
+$f3_r = Call i64x1 a=0 b=$f3_off c=$f3_len
+$f3_end = End i64x1 a=$f3_r b=1
 
 # ---------------------------------------------------------------------------
 # func 4: cli_help::resolve_group(off: i64, len: i64) -> i64
 # Compares cli.help_in[off..off+len] against seg 2 table. Returns 0..16 or -1.
 # ---------------------------------------------------------------------------
-node $f4 = Func i64x1 a=4 b=0
-node $f4_off = LocalGet i64x1 a=0 b=0
-node $f4_len = LocalGet i64x1 a=1 b=0
-node $f4_z = ConstI64 i64x1 const_i64=0
-node $f4_one = ConstI64 i64x1 const_i64=1
-node $f4_two = ConstI64 i64x1 const_i64=2
-node $f4_neg1 = ConstI64 i64x1 const_i64=-1
-node $f4_rlen = RegionLen i64x1 a=1 b=0
-node $f4_o_lt = CmpLt maskx1 a=$f4_off b=$f4_z
-node $f4_l_le = CmpLt maskx1 a=$f4_len b=$f4_one
-node $f4_end_pos = Add i64x1 a=$f4_off b=$f4_len
-node $f4_oob = CmpGt maskx1 a=$f4_end_pos b=$f4_rlen
-node $f4_b1 = MaskOr maskx1 a=$f4_o_lt b=$f4_l_le
-node $f4_b2 = MaskOr maskx1 a=$f4_b1 b=$f4_oob
-node $f4_if_b = If i64x1 a=$f4_b2 b=0
-node $f4_rb = Return i64x1 a=$f4_neg1 b=0
-node $f4_eb = End i64x1 a=0 b=0
-node $f4_tlen = ConstDataLen i64x1 a=2 b=0
-node $f4_sp = LocalSet i64x1 a=2 b=$f4_z
-node $f4_blk = Block i64x1 a=0 b=0
-node $f4_lp = Loop i64x1 proof=2 a=0 b=0
-node $f4_p = LocalGet i64x1 a=2 b=0
-node $f4_plt = CmpLt maskx1 a=$f4_p b=$f4_tlen
-node $f4_pdone = MaskNot maskx1 a=$f4_plt b=0
-node $f4_pexit = BrIf i64x1 a=$f4_pdone b=1
-node $f4_gid_u8 = ConstDataLoad u8x1 a=2 b=$f4_p
-node $f4_gid = Cast i64x1 a=$f4_gid_u8 b=0
-node $f4_p1 = Add i64x1 a=$f4_p b=$f4_one
-node $f4_nlen_u8 = ConstDataLoad u8x1 a=2 b=$f4_p1
-node $f4_nlen = Cast i64x1 a=$f4_nlen_u8 b=0
-node $f4_nstart = Add i64x1 a=$f4_p b=$f4_two
-node $f4_leq = CmpEq maskx1 a=$f4_nlen b=$f4_len
-node $f4_if_leq = If i64x1 a=$f4_leq b=0
-node $f4_sok = LocalSet i64x1 a=3 b=$f4_one
-node $f4_sj = LocalSet i64x1 a=4 b=$f4_z
-node $f4_iblk = Block i64x1 a=0 b=0
-node $f4_ilp = Loop i64x1 proof=2 a=0 b=0
-node $f4_j = LocalGet i64x1 a=4 b=0
-node $f4_jlt = CmpLt maskx1 a=$f4_j b=$f4_len
-node $f4_jdone = MaskNot maskx1 a=$f4_jlt b=0
-node $f4_jexit = BrIf i64x1 a=$f4_jdone b=1
-node $f4_iidx = Add i64x1 a=$f4_off b=$f4_j
-node $f4_ibyte = RegionLoad u8x1 a=1 b=$f4_iidx
-node $f4_tidx = Add i64x1 a=$f4_nstart b=$f4_j
-node $f4_tbyte = ConstDataLoad u8x1 a=2 b=$f4_tidx
-node $f4_beq = CmpEq maskx1 a=$f4_ibyte b=$f4_tbyte
-node $f4_bne = MaskNot maskx1 a=$f4_beq b=0
-node $f4_if_ne = If i64x1 a=$f4_bne b=0
-node $f4_sbad = LocalSet i64x1 a=3 b=$f4_z
-node $f4_jbrk = Br i64x1 a=2 b=0
-node $f4_e_ne = End i64x1 a=0 b=0
-node $f4_j2 = Add i64x1 a=$f4_j b=$f4_one
-node $f4_sj2 = LocalSet i64x1 a=4 b=$f4_j2
-node $f4_jbr = Br i64x1 a=0 b=0
-node $f4_e_ilp = End i64x1 a=0 b=0
-node $f4_e_iblk = End i64x1 a=0 b=0
-node $f4_ok = LocalGet i64x1 a=3 b=0
-node $f4_isok = CmpEq maskx1 a=$f4_ok b=$f4_one
-node $f4_if_ok = If i64x1 a=$f4_isok b=0
-node $f4_ret_gid = Return i64x1 a=$f4_gid b=0
-node $f4_e_ok = End i64x1 a=0 b=0
-node $f4_e_leq = End i64x1 a=0 b=0
-node $f4_pnext = Add i64x1 a=$f4_nstart b=$f4_nlen
-node $f4_sp2 = LocalSet i64x1 a=2 b=$f4_pnext
-node $f4_br = Br i64x1 a=0 b=0
-node $f4_e_lp = End i64x1 a=0 b=0
-node $f4_e_blk = End i64x1 a=0 b=0
-node $f4_end = End i64x1 a=$f4_neg1 b=1
+$f4 = Func i64x1 a=4 b=0
+$f4_off = LocalGet i64x1 a=0 b=0
+$f4_len = LocalGet i64x1 a=1 b=0
+$f4_z = ConstI64 i64x1 const_i64=0
+$f4_one = ConstI64 i64x1 const_i64=1
+$f4_two = ConstI64 i64x1 const_i64=2
+$f4_neg1 = ConstI64 i64x1 const_i64=-1
+$f4_rlen = RegionLen i64x1 a=1 b=0
+$f4_o_lt = CmpLt maskx1 a=$f4_off b=$f4_z
+$f4_l_le = CmpLt maskx1 a=$f4_len b=$f4_one
+$f4_end_pos = Add i64x1 a=$f4_off b=$f4_len
+$f4_oob = CmpGt maskx1 a=$f4_end_pos b=$f4_rlen
+$f4_b1 = MaskOr maskx1 a=$f4_o_lt b=$f4_l_le
+$f4_b2 = MaskOr maskx1 a=$f4_b1 b=$f4_oob
+$f4_if_b = If i64x1 a=$f4_b2 b=0
+$f4_rb = Return i64x1 a=$f4_neg1 b=0
+$f4_eb = End i64x1 a=0 b=0
+$f4_tlen = ConstDataLen i64x1 a=2 b=0
+$f4_sp = LocalSet i64x1 a=2 b=$f4_z
+$f4_blk = Block i64x1 a=0 b=0
+$f4_lp = Loop i64x1 proof=2 a=0 b=0
+$f4_p = LocalGet i64x1 a=2 b=0
+$f4_plt = CmpLt maskx1 a=$f4_p b=$f4_tlen
+$f4_pdone = MaskNot maskx1 a=$f4_plt b=0
+$f4_pexit = BrIf i64x1 a=$f4_pdone b=1
+$f4_gid_u8 = ConstDataLoad u8x1 a=2 b=$f4_p
+$f4_gid = Cast i64x1 a=$f4_gid_u8 b=0
+$f4_p1 = Add i64x1 a=$f4_p b=$f4_one
+$f4_nlen_u8 = ConstDataLoad u8x1 a=2 b=$f4_p1
+$f4_nlen = Cast i64x1 a=$f4_nlen_u8 b=0
+$f4_nstart = Add i64x1 a=$f4_p b=$f4_two
+$f4_leq = CmpEq maskx1 a=$f4_nlen b=$f4_len
+$f4_if_leq = If i64x1 a=$f4_leq b=0
+$f4_sok = LocalSet i64x1 a=3 b=$f4_one
+$f4_sj = LocalSet i64x1 a=4 b=$f4_z
+$f4_iblk = Block i64x1 a=0 b=0
+$f4_ilp = Loop i64x1 proof=2 a=0 b=0
+$f4_j = LocalGet i64x1 a=4 b=0
+$f4_jlt = CmpLt maskx1 a=$f4_j b=$f4_len
+$f4_jdone = MaskNot maskx1 a=$f4_jlt b=0
+$f4_jexit = BrIf i64x1 a=$f4_jdone b=1
+$f4_iidx = Add i64x1 a=$f4_off b=$f4_j
+$f4_ibyte = RegionLoad u8x1 a=1 b=$f4_iidx
+$f4_tidx = Add i64x1 a=$f4_nstart b=$f4_j
+$f4_tbyte = ConstDataLoad u8x1 a=2 b=$f4_tidx
+$f4_beq = CmpEq maskx1 a=$f4_ibyte b=$f4_tbyte
+$f4_bne = MaskNot maskx1 a=$f4_beq b=0
+$f4_if_ne = If i64x1 a=$f4_bne b=0
+$f4_sbad = LocalSet i64x1 a=3 b=$f4_z
+$f4_jbrk = Br i64x1 a=2 b=0
+$f4_e_ne = End i64x1 a=0 b=0
+$f4_j2 = Add i64x1 a=$f4_j b=$f4_one
+$f4_sj2 = LocalSet i64x1 a=4 b=$f4_j2
+$f4_jbr = Br i64x1 a=0 b=0
+$f4_e_ilp = End i64x1 a=0 b=0
+$f4_e_iblk = End i64x1 a=0 b=0
+$f4_ok = LocalGet i64x1 a=3 b=0
+$f4_isok = CmpEq maskx1 a=$f4_ok b=$f4_one
+$f4_if_ok = If i64x1 a=$f4_isok b=0
+$f4_ret_gid = Return i64x1 a=$f4_gid b=0
+$f4_e_ok = End i64x1 a=0 b=0
+$f4_e_leq = End i64x1 a=0 b=0
+$f4_pnext = Add i64x1 a=$f4_nstart b=$f4_nlen
+$f4_sp2 = LocalSet i64x1 a=2 b=$f4_pnext
+$f4_br = Br i64x1 a=0 b=0
+$f4_e_lp = End i64x1 a=0 b=0
+$f4_e_blk = End i64x1 a=0 b=0
+$f4_end = End i64x1 a=$f4_neg1 b=1
 
 # ---------------------------------------------------------------------------
 # func 5: cli_help::print_top(fd: i64) -> i64
 # ---------------------------------------------------------------------------
-node $f5 = Func i64x1 a=5 b=0
-node $f5_fd = LocalGet i64x1 a=0 b=0
-node $f5_len = Call i64x1 a=2 b=none c=none
-node $f5_w = Call i64x1 a=1 b=$f5_fd c=$f5_len
-node $f5_end = End i64x1 a=$f5_w b=1
+$f5 = Func i64x1 a=5 b=0
+$f5_fd = LocalGet i64x1 a=0 b=0
+$f5_len = Call i64x1 a=2 b=none c=none
+$f5_w = Call i64x1 a=1 b=$f5_fd c=$f5_len
+$f5_end = End i64x1 a=$f5_w b=1
 
 # ---------------------------------------------------------------------------
 # func 6: cli_help::print_group(fd: i64, group_id: i64) -> i64
 # ---------------------------------------------------------------------------
-node $f6 = Func i64x1 a=6 b=0
-node $f6_fd = LocalGet i64x1 a=0 b=0
-node $f6_gid = LocalGet i64x1 a=1 b=0
-node $f6_z = ConstI64 i64x1 const_i64=0
-node $f6_len = Call i64x1 a=3 b=$f6_gid c=none
-node $f6_neg = CmpLt maskx1 a=$f6_len b=$f6_z
-node $f6_if_neg = If i64x1 a=$f6_neg b=0
-node $f6_rneg = Return i64x1 a=$f6_len b=0
-node $f6_e_neg = End i64x1 a=0 b=0
-node $f6_w = Call i64x1 a=1 b=$f6_fd c=$f6_len
-node $f6_end = End i64x1 a=$f6_w b=1
+$f6 = Func i64x1 a=6 b=0
+$f6_fd = LocalGet i64x1 a=0 b=0
+$f6_gid = LocalGet i64x1 a=1 b=0
+$f6_z = ConstI64 i64x1 const_i64=0
+$f6_len = Call i64x1 a=3 b=$f6_gid c=none
+$f6_neg = CmpLt maskx1 a=$f6_len b=$f6_z
+$f6_if_neg = If i64x1 a=$f6_neg b=0
+$f6_rneg = Return i64x1 a=$f6_len b=0
+$f6_e_neg = End i64x1 a=0 b=0
+$f6_w = Call i64x1 a=1 b=$f6_fd c=$f6_len
+$f6_end = End i64x1 a=$f6_w b=1
 
 # ---------------------------------------------------------------------------
 # func 7: cli_help::print_group_name(fd: i64, off: i64, len: i64) -> i64
 # ---------------------------------------------------------------------------
-node $f7 = Func i64x1 a=7 b=0
-node $f7_fd = LocalGet i64x1 a=0 b=0
-node $f7_off = LocalGet i64x1 a=1 b=0
-node $f7_len = LocalGet i64x1 a=2 b=0
-node $f7_z = ConstI64 i64x1 const_i64=0
-node $f7_gid = Call i64x1 a=4 b=$f7_off c=$f7_len
-node $f7_neg = CmpLt maskx1 a=$f7_gid b=$f7_z
-node $f7_if_neg = If i64x1 a=$f7_neg b=0
-node $f7_rneg = Return i64x1 a=$f7_gid b=0
-node $f7_e_neg = End i64x1 a=0 b=0
-node $f7_w = Call i64x1 a=6 b=$f7_fd c=$f7_gid
-node $f7_end = End i64x1 a=$f7_w b=1
+$f7 = Func i64x1 a=7 b=0
+$f7_fd = LocalGet i64x1 a=0 b=0
+$f7_off = LocalGet i64x1 a=1 b=0
+$f7_len = LocalGet i64x1 a=2 b=0
+$f7_z = ConstI64 i64x1 const_i64=0
+$f7_gid = Call i64x1 a=4 b=$f7_off c=$f7_len
+$f7_neg = CmpLt maskx1 a=$f7_gid b=$f7_z
+$f7_if_neg = If i64x1 a=$f7_neg b=0
+$f7_rneg = Return i64x1 a=$f7_gid b=0
+$f7_e_neg = End i64x1 a=0 b=0
+$f7_w = Call i64x1 a=6 b=$f7_fd c=$f7_gid
+$f7_end = End i64x1 a=$f7_w b=1
 
 output $f2

@@ -1,5 +1,5 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
-cap STDIO|DIVERGE
+cap 0x108
 import func qr_ascii::__ginit 0
 import func qr_ascii::init 1
 import func qr_ascii::size 2
@@ -33,140 +33,77 @@ proof 14 rule=func_sig target=2 lo=0 hi=0 witness=i64
 proof 15 rule=func_sig target=3 lo=1 hi=i64 witness=i64
 proof 16 rule=func_sig target=4 lo=0 hi=0 witness=i64
 proof 17 rule=func_sig target=5 lo=0 hi=0 witness=i64
-proof 18 rule=func_region_effect func=0 slot=0 pre=owned post=owned
-proof 19 rule=func_region_effect func=1 slot=1 pre=owned post=owned
-proof 20 rule=func_region_effect func=1 slot=2 pre=owned post=owned
-proof 21 rule=func_region_effect func=1 slot=3 pre=owned post=owned
-proof 22 rule=func_region_effect func=1 slot=4 pre=owned post=owned
-proof 23 rule=func_region_effect func=1 slot=5 pre=owned post=owned
-proof 24 rule=func_region_effect func=1 slot=6 pre=owned post=owned
-proof 25 rule=func_region_effect func=1 slot=7 pre=owned post=owned
-proof 26 rule=func_region_effect func=1 slot=8 pre=owned post=owned
-proof 27 rule=func_region_effect func=1 slot=9 pre=owned post=owned
-proof 28 rule=func_region_effect func=1 slot=10 pre=owned post=owned
-proof 29 rule=func_region_effect func=2 slot=0 pre=owned post=owned
-proof 30 rule=func_region_effect func=3 slot=0 pre=owned post=owned
-proof 31 rule=func_region_effect func=3 slot=1 pre=owned post=owned
-proof 32 rule=func_region_effect func=3 slot=2 pre=owned post=owned
-proof 33 rule=func_region_effect func=3 slot=3 pre=owned post=owned
-proof 34 rule=func_region_effect func=3 slot=4 pre=owned post=owned
-proof 35 rule=func_region_effect func=3 slot=5 pre=owned post=owned
-proof 36 rule=func_region_effect func=3 slot=6 pre=owned post=owned
-proof 37 rule=func_region_effect func=3 slot=7 pre=owned post=owned
-proof 38 rule=func_region_effect func=3 slot=8 pre=owned post=owned
-proof 39 rule=func_region_effect func=3 slot=9 pre=owned post=owned
-proof 40 rule=func_region_effect func=4 slot=0 pre=owned post=owned
-proof 41 rule=func_region_effect func=4 slot=9 pre=owned post=owned
-proof 42 rule=func_region_effect func=4 slot=10 pre=owned post=owned
-proof 43 rule=func_region_effect func=5 slot=0 pre=owned post=owned
-proof 44 rule=func_region_effect func=5 slot=1 pre=owned post=owned
-proof 45 rule=func_region_effect func=5 slot=2 pre=owned post=owned
-proof 46 rule=func_region_effect func=5 slot=3 pre=owned post=owned
-proof 47 rule=func_region_effect func=5 slot=4 pre=owned post=owned
-proof 48 rule=func_region_effect func=5 slot=5 pre=owned post=owned
-proof 49 rule=func_region_effect func=5 slot=6 pre=owned post=owned
-proof 50 rule=func_region_effect func=5 slot=7 pre=owned post=owned
-proof 51 rule=func_region_effect func=5 slot=8 pre=owned post=owned
-proof 52 rule=func_region_effect func=5 slot=9 pre=owned post=owned
-proof 53 rule=func_region_effect func=5 slot=10 pre=owned post=owned
+func_region_effect func=0 slot=0 pre=owned post=owned
+func_region_effect func=1 slots=1..=10 pre=owned post=owned
+func_region_effect func=2 slot=0 pre=owned post=owned
+func_region_effect func=3 slots=0..=9 pre=owned post=owned
+func_region_effect func=4 slots=0,9,10 pre=owned post=owned
+func_region_effect func=5 slots=0..=10 pre=owned post=owned
 # main
-node $fn_main = Func i64x1 a=5 b=0
-node $main_5_0 = ConstI64 i64x1 const_i64=0
-node $main_5_1 = LocalSet i64x1 a=0 b=$main_5_0
-node $main_5_2 = LocalSet i64x1 a=1 b=$main_5_0
-node $main_5_3 = LocalSet i64x1 a=2 b=$main_5_0
-node $main_5_4 = LocalSet i64x1 a=3 b=$main_5_0
-node $main_5_5 = LocalSet i64x1 a=4 b=$main_5_0
-node $main_5_6 = Call i64x1 a=0 b=none c=none
-node $main_5_7 = Call i64x1 a=1 b=none c=none
-node $main_5_8 = ConstI64 i64x1 const_i64=0
-node $main_5_9 = LocalSet i64x1 a=0 b=$main_5_8
-node $main_5_10 = Block i64x1 a=0 b=0
-node $main_5_11 = Loop i64x1 proof=0 a=0 b=0
-node $main_5_12 = ConstI64 i64x1 const_i64=1
-node $main_5_13 = ConstI64 i64x1 const_i64=0
-node $main_5_14 = CmpEq maskx1 a=$main_5_12 b=$main_5_13
-node $main_5_15 = MaskNot maskx1 a=$main_5_14 b=0
-node $main_5_16 = MaskNot maskx1 a=$main_5_15 b=0
-node $main_5_17 = BrIf i64x1 a=$main_5_16 b=1
-node $main_5_18 = ConstI64 i64x1 const_i64=0
-node $main_5_19 = LocalGet i64x1 a=0 b=0
-node $main_5_20 = ConstI64 i64x1 const_i64=512
-node $main_5_21 = LocalGet i64x1 a=0 b=0
-node $main_5_22 = Sub i64x1 a=$main_5_20 b=$main_5_21
-node $main_5_23 = SysRead i64x1 a=$main_5_18 b=8 c=$main_5_19 d=$main_5_22
-node $main_5_24 = LocalSet i64x1 a=1 b=$main_5_23
-node $main_5_25 = LocalGet i64x1 a=1 b=0
-node $main_5_26 = ConstI64 i64x1 const_i64=0
-node $main_5_27 = CmpGt maskx1 a=$main_5_25 b=$main_5_26
-node $main_5_28 = MaskNot maskx1 a=$main_5_27 b=0
-node $main_5_29 = If i64x1 a=$main_5_28 b=0
-node $main_5_30 = Br i64x1 a=2 b=0
-node $main_5_31 = End i64x1 a=0 b=0
-node $main_5_32 = LocalGet i64x1 a=0 b=0
-node $main_5_33 = LocalGet i64x1 a=1 b=0
-node $main_5_34 = Add i64x1 a=$main_5_32 b=$main_5_33
-node $main_5_35 = LocalSet i64x1 a=0 b=$main_5_34
-node $main_5_36 = Br i64x1 a=0 b=0
-node $main_5_37 = End i64x1 a=0 b=0
-node $main_5_38 = End i64x1 a=0 b=0
-node $main_5_39 = LocalGet i64x1 a=0 b=0
-node $main_5_40 = Call i64x1 a=3 b=$main_5_39 c=none
-node $main_5_41 = LocalSet i64x1 a=2 b=$main_5_40
-node $main_5_42 = LocalGet i64x1 a=2 b=0
-node $main_5_43 = ConstI64 i64x1 const_i64=0
-node $main_5_44 = CmpLt maskx1 a=$main_5_42 b=$main_5_43
-node $main_5_45 = If i64x1 a=$main_5_44 b=0
-node $main_5_46 = ConstI64 i64x1 const_i64=4
-node $main_5_47 = SysExit i64x1 a=$main_5_46 b=0
-node $main_5_48 = End i64x1 a=0 b=0
-node $main_5_49 = SysArgc i64x1 a=0 b=0
-node $main_5_50 = ConstI64 i64x1 const_i64=0
-node $main_5_51 = CmpGt maskx1 a=$main_5_49 b=$main_5_50
-node $main_5_52 = If i64x1 a=$main_5_51 b=0
-node $main_5_53 = Call i64x1 a=4 b=none c=none
-node $main_5_54 = LocalSet i64x1 a=3 b=$main_5_53
-node $main_5_55 = ConstI64 i64x1 const_i64=1
-node $main_5_56 = ConstI64 i64x1 const_i64=0
-node $main_5_57 = LocalGet i64x1 a=3 b=0
-node $main_5_58 = SysWrite i64x1 a=$main_5_55 b=10 c=$main_5_56 d=$main_5_57
-node $main_5_59 = ConstI64 i64x1 const_i64=0
-node $main_5_60 = Return i64x1 a=$main_5_59 b=0
-node $main_5_61 = End i64x1 a=0 b=0
-node $main_5_62 = ConstI64 i64x1 const_i64=0
-node $main_5_63 = LocalSet i64x1 a=4 b=$main_5_62
-node $main_5_64 = Block i64x1 a=0 b=0
-node $main_5_65 = Loop i64x1 proof=0 a=0 b=0
-node $main_5_66 = LocalGet i64x1 a=4 b=0
-node $main_5_67 = LocalGet i64x1 a=2 b=0
-node $main_5_68 = LocalGet i64x1 a=2 b=0
-node $main_5_69 = Mul i64x1 a=$main_5_67 b=$main_5_68
-node $main_5_70 = CmpLt maskx1 a=$main_5_66 b=$main_5_69
-node $main_5_71 = MaskNot maskx1 a=$main_5_70 b=0
-node $main_5_72 = BrIf i64x1 a=$main_5_71 b=1
-node $main_5_73 = LocalGet i64x1 a=4 b=0
-node $main_5_74 = ConstI64 i64x1 const_i64=48
-node $main_5_75 = LocalGet i64x1 a=4 b=0
-node $main_5_76 = RegionLoad u8x1 a=9 b=$main_5_75
-node $main_5_77 = Cast i64x1 a=$main_5_76 b=0
-node $main_5_78 = Add i64x1 a=$main_5_74 b=$main_5_77
-node $main_5_79 = Cast u8x1 a=$main_5_78 b=0
-node $main_5_80 = RegionStore u8x1 a=10 b=$main_5_73 c=$main_5_79
-node $main_5_81 = LocalGet i64x1 a=4 b=0
-node $main_5_82 = ConstI64 i64x1 const_i64=1
-node $main_5_83 = Add i64x1 a=$main_5_81 b=$main_5_82
-node $main_5_84 = LocalSet i64x1 a=4 b=$main_5_83
-node $main_5_85 = Br i64x1 a=0 b=0
-node $main_5_86 = End i64x1 a=0 b=0
-node $main_5_87 = End i64x1 a=0 b=0
-node $main_5_88 = ConstI64 i64x1 const_i64=1
-node $main_5_89 = ConstI64 i64x1 const_i64=0
-node $main_5_90 = LocalGet i64x1 a=2 b=0
-node $main_5_91 = LocalGet i64x1 a=2 b=0
-node $main_5_92 = Mul i64x1 a=$main_5_90 b=$main_5_91
-node $main_5_93 = SysWrite i64x1 a=$main_5_88 b=10 c=$main_5_89 d=$main_5_92
-node $main_5_94 = LocalGet i64x1 a=2 b=0
-node $main_5_95 = Return i64x1 a=$main_5_94 b=0
-node $main_5_96 = ConstI64 i64x1 const_i64=0
-node $end_main = End i64x1 a=$main_5_96 b=1
-output $fn_main
+$f5 = Func 5
+$0 = ConstI64 0
+%0 = $0
+%1 = $0
+%2 = $0
+%3 = $0
+%4 = $0
+Call 0()
+Call 1()
+%0 = 0
+Block
+Loop
+$1 = CmpEq 1 0
+$2 = MaskNot $1
+$3 = MaskNot $2
+BrIf $3 1
+$4 = ConstI64 0
+$5 = LocalGet 0
+$6 = Sub 512 %0
+%1 = SysRead $4 8 $5 $6
+$7 = CmpGt %1 0
+$8 = MaskNot $7
+If $8
+Br 2
+End
+%0 = Add %0 %1
+Br 0
+End
+End
+%2 = Call 3(%0)
+$9 = CmpLt %2 0
+If $9
+SysExit 4
+End
+$10 = SysArgc
+$11 = CmpGt $10 0
+If $11
+%3 = Call 4()
+SysWrite 1 10 0 %3
+Return 0
+End
+%4 = 0
+Block
+Loop
+$12 = LocalGet 4
+$13 = Mul %2 %2
+$14 = CmpLt $12 $13
+$15 = MaskNot $14
+BrIf $15 1
+$16 = LocalGet 4
+$17 = ConstI64 48
+$18 = RegionLoad u8x1 9 %4
+$19 = Cast $18
+$20 = Add $17 $19
+$21 = Cast u8x1 $20
+RegionStore u8x1 10 $16 $21
+%4 = Add %4 1
+Br 0
+End
+End
+$22 = ConstI64 1
+$23 = ConstI64 0
+$24 = Mul %2 %2
+SysWrite $22 10 $23 $24
+Return %2
+End 0
+output $f5

@@ -1126,7 +1126,7 @@ _ = Call 24()
 End 0
 
 # func 27: license_worker::main()
-node $fn_entry = Func i64x1 a=27 b=0
+$fn_entry = Func i64x1 a=27 b=0
 $f27_rl_1 = RegionLen 27
 $f27_lt_2 = CmpLt $f27_rl_1 1114112
 If $f27_lt_2
