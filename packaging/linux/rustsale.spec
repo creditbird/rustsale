@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:27}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:28}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -47,6 +47,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-28
+- RS-V4 #462: WhatsApp QR login fixed (current WA web client revision, RUSTSALE_WA_CLIENT_REV override) + distinct DNS/TCP/TLS/server-reject errors in Vietnamese (0 Rust)
+
 * Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-27
 - RS-V4 #456/#457/#458: Wave 1 150ms UI motion + iOS frosted glass on NSH v0.10.1; Wave 2 CLI-first rsale-cli (22 command groups, RSALE_* env + legacy compat) + thin 10-tool rsale-mcp + rsale-cli agent skill; Wave 3 TablePro-style README (EN/VI), active v4 docs sync & legacy docs archive (0 Rust)
 

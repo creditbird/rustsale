@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release Version (e.g. 0.1.0-27)'
+        description: 'Release Version (e.g. 0.1.0-28)'
         required: true
-        default: '0.1.0-27'
+        default: '0.1.0-28'
       notes:
         description: 'Changelog / Release Notes'
         required: false
