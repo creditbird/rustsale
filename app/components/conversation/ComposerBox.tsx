@@ -1,4 +1,4 @@
-import { effect, Image, signal, Text, View, type JSX } from "nsh";
+import { effect, Image, signal, Text, View, type JSX, type PasteEvent } from "nsh";
 import { Button as Base, Input as BaseInput, Popover } from "nsh/base";
 import { FOCUS, Icon, IconButton, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
@@ -11,6 +11,10 @@ import {
   type ComposerAttachmentItem,
   type InboxReplyTarget,
 } from "../../stores/conversationAdv";
+import type { DropEventLike } from "../../stores/mediaSpool";
+
+/** The largest file Ctrl+V reads (8 MiB, as `MAX_STAGE_BYTES`): a larger one reaches `onPaste` in `tooLarge`. */
+export const COMPOSER_PASTE_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface ComposerBoxProps {
   draft: () => string;
@@ -27,6 +31,10 @@ export interface ComposerBoxProps {
   onCancelReply: () => void;
   onPickAttachments: () => void;
   onPasteImage: () => void;
+  /** Ctrl+V of files, local file URLs or a file over the limit (`PasteEvent`): the screen stages them or says why not. */
+  onPasteFiles?: (e: PasteEvent) => void;
+  /** Files dropped on the composer (`onFileDrop`). */
+  onDropFiles?: (e: DropEventLike) => void;
   onRemoveAttachment: (item: ComposerAttachmentItem) => void;
   onToggleEmoji: () => void;
   onToggleTemplates: () => void;
@@ -73,6 +81,9 @@ export function ComposerBox(props: ComposerBoxProps) {
     return mentionOptions().length > 0;
   };
 
+  /** A file is being dragged over the composer: the border says it can be dropped. */
+  const dragOver = signal(false);
+
   const isEmpty = () =>
     props.draft().trim() === "" &&
     props.attachments().filter((a) => a.status === "ready" && a.stagedAttachmentId !== null).length === 0;
@@ -81,7 +92,13 @@ export function ComposerBox(props: ComposerBoxProps) {
     <View class="px-4 pb-3 pt-1.5">
       <View
         testID="composer-shell"
-        class="rounded-[22px] border border-edge bg-composer px-3.5 pt-2.5 pb-2 hover:border-hairline focus-within:border-hairline"
+        class={`rounded-[22px] border px-3.5 pt-2.5 pb-2 transition-colors duration-150 ease-out ${dragOver() ? "border-accent bg-inset" : "border-edge bg-composer hover:border-hairline focus-within:border-hairline"}`}
+        onFileDragEnter={() => dragOver.set(true)}
+        onFileDragLeave={() => dragOver.set(false)}
+        onFileDrop={(e) => {
+          dragOver.set(false);
+          props.onDropFiles?.(e);
+        }}
       >
         {/* Layer 1a: ReplyBar */}
         <If when={props.replyingTo() !== null}>
@@ -189,8 +206,10 @@ export function ComposerBox(props: ComposerBoxProps) {
               placeholder="Nhập tin nhắn… (gõ / để chọn mẫu nhanh)"
               onChange={({ value }) => props.onDraftChange(value)}
               onSubmit={() => props.onSend()}
+              pasteBehavior="insert"
+              pasteMaxSize={COMPOSER_PASTE_MAX_BYTES}
               onPaste={(e) => {
-                if ((e.files?.length ?? 0) > 0) props.onPasteImage();
+                if ((e.files?.length ?? 0) + (e.uris?.length ?? 0) + (e.tooLarge?.length ?? 0) > 0) props.onPasteFiles?.(e);
               }}
               onContentSizeChange={({ size }) => {
                 const next = Math.min(136, Math.max(36, Math.ceil(size.height) + 8));

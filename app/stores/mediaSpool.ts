@@ -60,6 +60,19 @@ const QR_NAME = /^[A-Za-z0-9._-]{1,128}\.png$/u;
 
 const TOO_BIG = "Tệp lớn hơn 8 MiB. Hãy chọn tệp nhỏ hơn.";
 
+/** A refusal whose Vietnamese sentence the person reads as is (`failure()` in `core.ts` keeps it). */
+function userError(message: string): GapError {
+  return new GapError("invalid_request", message, true);
+}
+
+/** `1.5 MiB`-style size for the "tệp lớn hơn 8 MiB" sentence. */
+function sizeLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
 /** What `Picker.pickFiles` answers for one file (the part used here). */
 export interface PickedFileLike {
   file: { bytes(): Promise<Uint8Array> } | null;
@@ -96,8 +109,8 @@ export interface MediaDeps {
   pickFiles(request: PickFilesRequest): Promise<PickedFileLike[]>;
   /** The clipboard's image as a URL (`data:` or an NSH URL), or `null` when it holds none. */
   readClipboardImage(): Promise<{ url: string } | null>;
-  /** The bytes behind a non-`data:` URL. The real one refuses (no `fetch(` in app code); tests inject their own. */
-  fetchBytes(url: string): Promise<Uint8Array>;
+  /** The bytes behind a non-`data:` URL. Left out in the app (app code never calls the network fetch API): the engine reads the clipboard itself. */
+  fetchBytes?(url: string): Promise<Uint8Array>;
   fs: MediaFs;
   uuid(): string;
   engine: EngineCaller;
@@ -114,11 +127,6 @@ export function realMediaDeps(): MediaDeps {
     readClipboardImage: async () => {
       const image = await Clipboard.readImage();
       return image === null ? null : { url: image.url };
-    },
-    // No `fetch(` in app code (the engine does every request; `check-capabilities` bans it). A clipboard image that is
-    // not a `data:` URL is refused with a sentence until there is a way to read its bytes without a network call.
-    fetchBytes: async () => {
-      throw new GapError("invalid_request", "Ảnh trong bộ nhớ tạm không đọc được.");
     },
     fs: {
       async lstat(path) {
@@ -248,16 +256,16 @@ export async function pickAndStageAttachments(conversationId: number, dataDir: s
   const conversation = conversationIdOf(conversationId);
   const picked = await deps.pickFiles({ multiple: true, maxSize: MAX_STAGE_BYTES });
   if (picked.length === 0) return [];
-  if (picked.length > MAX_FILES_PER_PICK) throw new GapError("invalid_request", `Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
+  if (picked.length > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
   const written: string[] = [];
   const names: string[] = [];
   try {
     for (const item of picked) {
-      if (item.status !== "read" || item.file === null || item.size > MAX_STAGE_BYTES) throw new GapError("invalid_request", TOO_BIG);
+      if (item.status !== "read" || item.file === null || item.size > MAX_STAGE_BYTES) throw userError(TOO_BIG);
       // The size the dialog reports is not trusted: the bytes decide.
       const bytes = await item.file.bytes();
-      if (bytes.length > MAX_STAGE_BYTES) throw new GapError("invalid_request", TOO_BIG);
-      if (bytes.length === 0) throw new GapError("invalid_request", "Tệp trống.");
+      if (bytes.length > MAX_STAGE_BYTES) throw userError(TOO_BIG);
+      if (bytes.length === 0) throw userError("Tệp trống.");
       written.push(await writeIncoming(dataDir, bytes, incomingExtensionOf(item.name), deps));
       names.push(item.name);
     }
@@ -275,32 +283,239 @@ export function parseImageDataUrl(url: string): { mime: string; bytes: Uint8Arra
   return { mime: (m[1] ?? "").toLowerCase(), bytes: new Uint8Array(Buffer.from((m[2] ?? "").replace(/\s+/gu, ""), "base64")) };
 }
 
+const IMAGE_MIME_EXT: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+/** Extensions for the usual non-image MIME types, used only when the name carries none. */
+const FILE_MIME_EXT: Readonly<Record<string, string>> = {
+  "application/pdf": "pdf",
+  "application/zip": "zip",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "video/mp4": "mp4",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/ogg": "ogg",
+};
+
+const UNSUPPORTED_CLIPBOARD_IMAGE = "Chỉ dán được ảnh PNG, JPEG, WebP hoặc GIF.";
+const NOT_LOCAL_FILE = "Chỉ dán hoặc thả được tệp có trên máy này.";
+const NOT_REGULAR_FILE = "Chỉ gửi được tệp thường (không phải thư mục hoặc liên kết).";
+
+/** One file the person pasted or dropped, read into memory. */
+interface IncomingItem {
+  name: string;
+  type: string;
+  bytes: Uint8Array;
+}
+
+/** The part of a `File` this module reads. */
+export interface PastedFileLike {
+  name?: string;
+  type?: string;
+  size?: number;
+  bytes(): Promise<Uint8Array>;
+}
+
+/** A file the shell would not read because it is over the paste/drop limit. */
+export interface UnreadFileLike {
+  name: string;
+  type?: string;
+  size: number;
+}
+
+/** The part of NSH's `PasteEvent` used here (`files`, `uris`, `tooLarge`). */
+export interface PasteEventLike {
+  files?: readonly PastedFileLike[];
+  uris?: readonly string[];
+  tooLarge?: readonly UnreadFileLike[];
+}
+
+/** The part of NSH's `onFileDrop` event used here. On the web `files` holds the contents; elsewhere `uris` is filled. */
+export interface DropEventLike {
+  uris?: readonly string[];
+  files?: readonly { file: PastedFileLike | null; name: string; type?: string; size: number; status: string }[];
+}
+
+function tooLargeError(name: string, size: number): GapError {
+  const label = name.trim() === "" ? "Tệp" : `Tệp "${name}"`;
+  return userError(`${label} (${sizeLabel(size)}) lớn hơn 8 MiB. Hãy chọn tệp nhỏ hơn.`);
+}
+
+/** The extension to write: from the bytes for an image, else from the name, else from the MIME type, else `bin`. */
+function extensionFor(bytes: Uint8Array, name: string, type: string): string {
+  const sniffed = sniffImageMime(bytes);
+  const imageExt = sniffed === null ? undefined : IMAGE_MIME_EXT[sniffed];
+  if (imageExt !== undefined) return imageExt;
+  const byName = incomingExtensionOf(name);
+  if (byName !== "bin") return byName;
+  const clean = (type.split(";")[0] ?? "").trim().toLowerCase();
+  return IMAGE_MIME_EXT[clean] ?? FILE_MIME_EXT[clean] ?? "bin";
+}
+
+/** A name safe to show and to hand the engine: no folders, no control characters, at most 120 characters. */
+function displayNameOf(name: string, ext: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = (name.split(/[\\/]/u).pop() ?? "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 120);
+  return flat === "" ? `tep-dan.${ext}` : flat;
+}
+
+/** `file:///a/b%20c.png` -> `/a/b c.png`. Refuses anything that is not a plain local file URL. */
+function localPathOfUri(uri: unknown): string {
+  if (typeof uri !== "string" || uri.includes("\0") || !/^file:\/\//iu.test(uri)) throw userError(NOT_LOCAL_FILE);
+  let rest = uri.slice(7);
+  const cut = rest.search(/[?#]/u);
+  if (cut >= 0) rest = rest.slice(0, cut);
+  if (!rest.startsWith("/")) {
+    const slash = rest.indexOf("/");
+    if (slash < 0 || rest.slice(0, slash).toLowerCase() !== "localhost") throw userError(NOT_LOCAL_FILE);
+    rest = rest.slice(slash);
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rest);
+  } catch {
+    throw userError(NOT_LOCAL_FILE);
+  }
+  if (decoded.includes("\0") || decoded.split(/[\\/]/u).includes("..")) throw userError(NOT_LOCAL_FILE);
+  if (/^\/[A-Za-z]:\//u.test(decoded)) decoded = decoded.slice(1);
+  if (!isAbsolute(decoded)) throw userError(NOT_LOCAL_FILE);
+  return decoded;
+}
+
+/** Reads one local file named by a `file://` URL: a regular file (no link, no folder), 1 byte to 8 MiB. */
+async function readLocalUri(uri: unknown, deps: MediaDeps): Promise<IncomingItem> {
+  const path = localPathOfUri(uri);
+  const name = path.split(/[\\/]/u).pop() ?? "";
+  try {
+    const stat = await deps.fs.lstat(path);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw userError(NOT_REGULAR_FILE);
+    if (stat.size <= 0) throw userError("Tệp trống.");
+    if (stat.size > MAX_STAGE_BYTES) throw tooLargeError(name, stat.size);
+    const bytes = await deps.fs.readFile(path);
+    return { name, type: "", bytes };
+  } catch (e) {
+    throw failure(e);
+  }
+}
+
+async function readPastedFile(file: PastedFileLike): Promise<IncomingItem> {
+  const size = typeof file.size === "number" ? file.size : 0;
+  const name = typeof file.name === "string" ? file.name : "";
+  if (size > MAX_STAGE_BYTES) throw tooLargeError(name, size);
+  // The size the shell reports is not trusted: the bytes decide.
+  const bytes = await file.bytes();
+  return { name, type: typeof file.type === "string" ? file.type : "", bytes };
+}
+
+/** Writes every item into the incoming folder and stages them with the engine. All or nothing. */
+async function stageItems(conversationId: number, items: IncomingItem[], dataDir: string, deps: MediaDeps): Promise<unknown> {
+  if (items.length === 0) return [];
+  if (items.length > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
+  const written: string[] = [];
+  const names: string[] = [];
+  try {
+    for (const item of items) {
+      if (item.bytes.length === 0) throw userError("Tệp trống.");
+      if (item.bytes.length > MAX_STAGE_BYTES) throw tooLargeError(item.name, item.bytes.length);
+      const ext = extensionFor(item.bytes, item.name, item.type);
+      written.push(await writeIncoming(dataDir, item.bytes, ext, deps));
+      names.push(displayNameOf(item.name, ext));
+    }
+  } catch (e) {
+    for (const p of written) await discardIncoming(p, dataDir, deps);
+    throw e;
+  }
+  return stageAndClean(conversationId, written, dataDir, deps, names);
+}
+
+/**
+ * Stages what Ctrl+V pasted into the composer (`PasteEvent`): files (image or any file), local `file://` URLs, and
+ * refuses a file the shell skipped for size (`tooLarge`) with a sentence naming it. Resolves the staged attachments
+ * the engine answers (`[]` when the event carried nothing to stage).
+ */
+export async function stagePastedFiles(conversationId: number, event: PasteEventLike, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+  const conversation = conversationIdOf(conversationId);
+  const tooLarge = event?.tooLarge ?? [];
+  const first = tooLarge[0];
+  if (first !== undefined) throw tooLargeError(first.name, first.size);
+  const files = event?.files ?? [];
+  const uris = event?.uris ?? [];
+  if (files.length + uris.length > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
+  const items: IncomingItem[] = [];
+  for (const file of files) items.push(await readPastedFile(file));
+  for (const uri of uris) items.push(await readLocalUri(uri, deps));
+  return stageItems(conversation, items, dataDir, deps);
+}
+
+/** Stages what was dropped on the composer (`onFileDrop`): contents on the web, `file://` URLs elsewhere. */
+export async function stageDroppedFiles(conversationId: number, event: DropEventLike, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
+  const conversation = conversationIdOf(conversationId);
+  const dropped = event?.files ?? [];
+  const uris = event?.uris ?? [];
+  if (dropped.length + (dropped.length === 0 ? uris.length : 0) > MAX_FILES_PER_PICK) throw userError(`Chỉ gửi tối đa ${MAX_FILES_PER_PICK} tệp mỗi lần.`);
+  const items: IncomingItem[] = [];
+  for (const d of dropped) {
+    if (d.status === "tooLarge") throw tooLargeError(d.name, d.size);
+    if (d.status !== "read" || d.file === null) throw userError(NOT_LOCAL_FILE);
+    items.push(await readPastedFile({ name: d.file.name ?? d.name, type: d.file.type ?? d.type ?? "", size: d.file.size ?? d.size, bytes: () => d.file!.bytes() }));
+  }
+  if (dropped.length === 0) for (const uri of uris) items.push(await readLocalUri(uri, deps));
+  return stageItems(conversation, items, dataDir, deps);
+}
+
+/** The first staged record of an engine answer (an array), or the answer itself, or `null`. */
+function firstStaged(staged: unknown): unknown {
+  return Array.isArray(staged) ? (staged[0] ?? null) : (staged ?? null);
+}
+
 /**
  * Reads the system clipboard's image, stages it and resolves the staged attachment the engine answers, or `null`
- * when the clipboard holds no image. The image is written as `<uuid>.png`: the clipboard hands a PNG on every
- * desktop; a JPEG/WebP/GIF/BMP is refused with a sentence, never relabelled.
+ * when the clipboard holds no image. A `data:` image (PNG, JPEG, WebP or GIF, told apart by its bytes) is written as
+ * `<uuid>.<ext>`. When the shell hands no `data:` URL (an `nsh-blob://` URL on Linux, or nothing), the media worker
+ * reads the clipboard itself (`conversationNetwork.stageClipboardImage`): the app never calls the network fetch API.
  */
 export async function stageClipboardImageFromSystem(conversationId: number, dataDir: string, deps: MediaDeps = realMediaDeps()): Promise<unknown> {
   const conversation = conversationIdOf(conversationId);
   const image = await deps.readClipboardImage();
-  if (image === null) return null;
-  let bytes: Uint8Array;
-  let mime = "image/png";
-  const parsed = parseImageDataUrl(image.url);
-  if (parsed !== null) {
-    bytes = parsed.bytes;
-    mime = parsed.mime;
-  } else if (image.url.startsWith("data:")) {
-    throw new GapError("invalid_request", "Ảnh trong bộ nhớ tạm không đọc được.");
-  } else {
-    bytes = await deps.fetchBytes(image.url);
+  let bytes: Uint8Array | null = null;
+  let declared = "";
+  if (image !== null) {
+    const parsed = parseImageDataUrl(image.url);
+    if (parsed !== null) {
+      bytes = parsed.bytes;
+      declared = parsed.mime;
+    } else if (image.url.startsWith("data:")) {
+      throw userError("Ảnh trong bộ nhớ tạm không đọc được.");
+    } else if (deps.fetchBytes !== undefined) {
+      bytes = await deps.fetchBytes(image.url);
+    }
   }
-  if (bytes.length > MAX_STAGE_BYTES) throw new GapError("invalid_request", "Ảnh lớn hơn 8 MiB. Hãy dán ảnh nhỏ hơn.");
-  if (bytes.length === 0) throw new GapError("invalid_request", "Ảnh trống.");
-  if (mime !== "image/png") throw new GapError("invalid_request", "Chỉ dán được ảnh PNG từ bộ nhớ tạm.");
-  const path = await writeIncoming(dataDir, bytes, "png", deps);
-  const staged = await stageAndClean(conversation, [path], dataDir, deps);
-  return Array.isArray(staged) ? (staged[0] ?? null) : staged;
+  if (bytes === null) {
+    try {
+      return firstStaged(await deps.engine.call("conversationNetwork.stageClipboardImage", { conversationId: conversation }));
+    } catch (e) {
+      // Nothing on the clipboard is not a failure: the screen says so.
+      if (image === null && (e as { code?: unknown } | null)?.code === "not_found") return null;
+      throw e;
+    }
+  }
+  if (bytes.length > MAX_STAGE_BYTES) throw userError("Ảnh lớn hơn 8 MiB. Hãy dán ảnh nhỏ hơn.");
+  if (bytes.length === 0) throw userError("Ảnh trống.");
+  const mime = sniffImageMime(bytes) ?? declared;
+  const ext = IMAGE_MIME_EXT[mime];
+  if (ext === undefined) throw userError(UNSUPPORTED_CLIPBOARD_IMAGE);
+  const path = await writeIncoming(dataDir, bytes, ext, deps);
+  return firstStaged(await stageAndClean(conversation, [path], dataDir, deps));
 }
 
 /** Removes a staged attachment (the engine deletes its copy and record). */

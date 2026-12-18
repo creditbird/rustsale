@@ -218,8 +218,8 @@ proof auto rule=region_decl target=25 lo=0 hi=32768 witness=i64:plain
 proof auto rule=region_decl target=26 lo=0 hi=4224 witness=u8:plain
 proof auto rule=region_decl target=27 lo=0 hi=64 witness=i64:plain
 proof auto rule=region_decl target=28 lo=0 hi=65536 witness=u8:plain
-proof auto rule=region_decl target=29 lo=0 hi=4194304 witness=u8:plain
-proof auto rule=region_decl target=30 lo=0 hi=8388608 witness=u8:plain
+proof auto rule=region_decl target=29 lo=0 hi=25165824 witness=u8:plain
+proof auto rule=region_decl target=30 lo=0 hi=52428800 witness=u8:plain
 proof auto rule=region_decl target=31 lo=0 hi=65536 witness=u8:plain
 proof auto rule=region_decl target=32 lo=0 hi=128 witness=i64:plain
 proof auto rule=region_decl target=33 lo=0 hi=8192 witness=u8:plain

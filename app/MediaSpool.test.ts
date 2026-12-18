@@ -25,6 +25,8 @@ import {
   revokeMediaUrl,
   sniffImageMime,
   stageClipboardImageFromSystem,
+  stageDroppedFiles,
+  stagePastedFiles,
   whatsappQrImage,
   type MediaDeps,
   type PickedFileLike,
@@ -85,10 +87,14 @@ function fake(opts: Options = {}): Fake {
       return opts.picked ?? [];
     },
     readClipboardImage: async () => opts.clipboard ?? null,
-    fetchBytes: async (url) => {
-      fetched.push(url);
-      return opts.fetchBytes ?? PNG;
-    },
+    ...(opts.fetchBytes !== undefined
+      ? {
+          fetchBytes: async (url: string) => {
+            fetched.push(url);
+            return opts.fetchBytes as Uint8Array;
+          },
+        }
+      : {}),
     fs: {
       lstat: async (path) => {
         const e = files.get(path);
@@ -277,24 +283,175 @@ test("a clipboard image behind a non-data URL is fetched", async () => {
   expect(f.engineCalls).toHaveLength(1);
 });
 
-test("an empty clipboard stages nothing and resolves null", async () => {
+test("an empty clipboard asks the media worker to read it and resolves null when there is none", async () => {
   const f = fake({ clipboard: null });
   expect(await stageClipboardImageFromSystem(7, DATA, f.deps)).toBeNull();
-  expect(f.engineCalls).toEqual([]);
+  expect(f.engineCalls).toEqual([{ op: "conversationNetwork.stageClipboardImage", args: { conversationId: 7 } }]);
+  expect(f.files.size).toBe(0);
+  const gone = fake({ clipboard: null, engine: () => Object.assign(new Error("none"), { code: "not_found" }) });
+  expect(await stageClipboardImageFromSystem(7, DATA, gone.deps)).toBeNull();
 });
 
-test("a clipboard image that is not a PNG, is empty, is too large or is unreadable is refused", async () => {
-  const jpeg = fake({ clipboard: { url: "data:image/jpeg;base64,/9j/4A==" } });
-  expect((await failureOf(stageClipboardImageFromSystem(7, DATA, jpeg.deps))).code).toBe("invalid_request");
+test("a clipboard image that is empty, too large, unsupported or unreadable is refused with a sentence", async () => {
   const broken = fake({ clipboard: { url: "data:text/plain;base64,AAAA" } });
   expect((await failureOf(stageClipboardImageFromSystem(7, DATA, broken.deps))).code).toBe("invalid_request");
   const empty = fake({ clipboard: { url: "nsh-blob://c/2" }, fetchBytes: new Uint8Array(0) });
-  expect((await failureOf(stageClipboardImageFromSystem(7, DATA, empty.deps))).code).toBe("invalid_request");
+  expect((await failureOf(stageClipboardImageFromSystem(7, DATA, empty.deps))).message).toBe("Ảnh trống.");
   const big = fake({ clipboard: { url: "nsh-blob://c/3" }, fetchBytes: new Uint8Array(MAX_STAGE_BYTES + 1) });
   expect((await failureOf(stageClipboardImageFromSystem(7, DATA, big.deps))).message).toContain("8 MiB");
-  for (const f of [jpeg, broken, empty, big]) {
+  const bmp = fake({ clipboard: { url: `data:image/bmp;base64,${Buffer.from(new Uint8Array([0x42, 0x4d, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])).toString("base64")}` } });
+  expect((await failureOf(stageClipboardImageFromSystem(7, DATA, bmp.deps))).message).toBe("Chỉ dán được ảnh PNG, JPEG, WebP hoặc GIF.");
+  for (const f of [broken, empty, big, bmp]) {
     expect(f.engineCalls).toEqual([]);
     expect(f.files.size).toBe(0);
+  }
+});
+
+// ---- #446: multi-format clipboard, engine fallback, paste and drop ----
+
+const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50, 9, 9]);
+const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 2, 3]);
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 10]);
+const dataUrl = (mime: string, bytes: Uint8Array): string => `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+const pasted = (name: string, bytes: Uint8Array, type = "") => ({ name, type, size: bytes.length, bytes: async () => bytes });
+
+test("#446 a clipboard data URL of PNG, JPEG, WebP or GIF is written with the extension its bytes say", async () => {
+  const cases: [string, Uint8Array, string][] = [
+    ["image/png", PNG, "png"],
+    ["image/jpeg", JPEG, "jpg"],
+    ["image/webp", WEBP, "webp"],
+    ["image/gif", GIF, "gif"],
+  ];
+  for (const [mime, bytes, ext] of cases) {
+    const f = fake({ clipboard: { url: dataUrl(mime, bytes) }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+    expect(await stageClipboardImageFromSystem(7, DATA, f.deps)).toEqual({ stagedAttachmentId: STAGE_ID });
+    expect(f.seenAtEngine[0]).toEqual([`${INCOMING}/${UUID_A}.${ext}`]);
+    expect(f.files.size).toBe(0);
+  }
+  // A wrong declared type does not matter: the bytes decide.
+  const liar = fake({ clipboard: { url: dataUrl("image/png", JPEG) }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  await stageClipboardImageFromSystem(7, DATA, liar.deps);
+  expect(liar.seenAtEngine[0]).toEqual([`${INCOMING}/${UUID_A}.jpg`]);
+});
+
+test("#446 a clipboard URL that is not data: (nsh-blob:// on Linux) goes to conversationNetwork.stageClipboardImage, never to fetch", async () => {
+  expect(realMediaDeps().fetchBytes).toBeUndefined();
+  const f = fake({ clipboard: { url: "nsh-blob://clip/1" }, engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  expect(await stageClipboardImageFromSystem(7, DATA, f.deps)).toEqual({ stagedAttachmentId: STAGE_ID });
+  expect(f.engineCalls).toEqual([{ op: "conversationNetwork.stageClipboardImage", args: { conversationId: 7 } }]);
+  expect(f.files.size).toBe(0);
+  const single = fake({ clipboard: { url: "nsh-blob://clip/1" }, engine: () => ({ stagedAttachmentId: STAGE_ID }) });
+  expect(await stageClipboardImageFromSystem(7, DATA, single.deps)).toEqual({ stagedAttachmentId: STAGE_ID });
+  const refused = fake({ clipboard: { url: "nsh-blob://clip/1" }, engine: () => Object.assign(new Error("big"), { code: "file_too_large" }) });
+  expect((await failureOf(stageClipboardImageFromSystem(7, DATA, refused.deps))).code).toBe("other:Error: big");
+});
+
+test("#446 Ctrl+V files: PNG, JPEG, WebP, GIF and ordinary files are staged with a name and the right extension", async () => {
+  const items: [ReturnType<typeof pasted>, string][] = [
+    [pasted("shot.png", PNG, "image/png"), "png"],
+    [pasted("", JPEG, "image/jpeg"), "jpg"],
+    [pasted("a.webp", WEBP), "webp"],
+    [pasted("anim.gif", GIF), "gif"],
+    [pasted("Hợp đồng.PDF", PDF, "application/pdf"), "pdf"],
+    [pasted("noext", PDF, "application/pdf"), "pdf"],
+    [pasted("clip.mp4", new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]), "video/mp4"), "mp4"],
+  ];
+  for (const [file, ext] of items) {
+    const f = fake({ engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+    expect(await stagePastedFiles(7, { files: [file] }, DATA, f.deps)).toEqual([{ stagedAttachmentId: STAGE_ID }]);
+    expect(f.seenAtEngine[0]).toEqual([`${INCOMING}/${UUID_A}.${ext}`]);
+    expect(f.files.size).toBe(0);
+  }
+  const f = fake({ engine: () => [] });
+  await stagePastedFiles(7, { files: [pasted("Hợp đồng.pdf", PDF), pasted("", PNG)] }, DATA, f.deps);
+  expect(f.engineCalls[0]?.args).toEqual({
+    conversationId: 7,
+    paths: [`${INCOMING}/${UUID_A}.pdf`, `${INCOMING}/${UUID_B}.png`],
+    fileNames: ["Hợp đồng.pdf", "tep-dan.png"],
+  });
+});
+
+test("#446 Ctrl+V over 8 MiB (tooLarge), empty files and too many files are refused with a sentence, nothing staged", async () => {
+  const f = fake();
+  const big = await failureOf(stagePastedFiles(7, { tooLarge: [{ name: "phim.mp4", type: "video/mp4", size: 12 * 1024 * 1024 }] }, DATA, f.deps));
+  expect(big.code).toBe("invalid_request");
+  expect(big.message).toBe('Tệp "phim.mp4" (12.0 MiB) lớn hơn 8 MiB. Hãy chọn tệp nhỏ hơn.');
+  expect((await failureOf(stagePastedFiles(7, { files: [pasted("a.png", new Uint8Array(0))] }, DATA, f.deps))).message).toBe("Tệp trống.");
+  const many = Array.from({ length: 11 }, (_, i) => pasted(`f${i}.pdf`, PDF));
+  expect((await failureOf(stagePastedFiles(7, { files: many }, DATA, f.deps))).message).toBe("Chỉ gửi tối đa 10 tệp mỗi lần.");
+  const huge = { name: "x.zip", type: "", size: 1, bytes: async () => new Uint8Array(MAX_STAGE_BYTES + 1) };
+  expect((await failureOf(stagePastedFiles(7, { files: [huge] }, DATA, f.deps))).message).toContain("8 MiB");
+  expect(await stagePastedFiles(7, {}, DATA, f.deps)).toEqual([]);
+  expect(f.engineCalls).toEqual([]);
+  expect(f.files.size).toBe(0);
+});
+
+test("#446 a pasted file that fails after another was written removes the copies already written", async () => {
+  const f = fake();
+  const err = await failureOf(stagePastedFiles(7, { files: [pasted("a.pdf", PDF), pasted("b.pdf", new Uint8Array(0))] }, DATA, f.deps));
+  expect(err.message).toBe("Tệp trống.");
+  expect(f.files.size).toBe(0);
+  expect(f.engineCalls).toEqual([]);
+});
+
+test("#446 Ctrl+V of local files (file:// URIs): a regular file is copied; a link, folder, empty or huge file, '..', NUL and http are refused", async () => {
+  const f = fake({
+    engine: () => [{ stagedAttachmentId: STAGE_ID }],
+    files: {
+      "/home/u/Ảnh chụp.png": { bytes: PNG },
+      "/home/u/real.pdf": { bytes: PDF },
+      "/home/u/link.pdf": { bytes: PDF, symlink: true },
+      "/home/u/empty.txt": { bytes: new Uint8Array(0) },
+      "/home/u/huge.zip": { bytes: PDF, size: MAX_STAGE_BYTES + 1 },
+    },
+  });
+  expect(await stagePastedFiles(7, { uris: ["file:///home/u/%E1%BA%A2nh%20ch%E1%BB%A5p.png"] }, DATA, f.deps)).toEqual([{ stagedAttachmentId: STAGE_ID }]);
+  expect(f.engineCalls[0]?.args).toEqual({ conversationId: 7, paths: [`${INCOMING}/${UUID_A}.png`], fileNames: ["Ảnh chụp.png"] });
+  expect(f.readFileCalls).toEqual(["/home/u/Ảnh chụp.png"]);
+  const refuse = async (uri: string): Promise<string> => (await failureOf(stagePastedFiles(7, { uris: [uri] }, DATA, f.deps))).message;
+  expect(await refuse("file:///home/u/link.pdf")).toBe("Chỉ gửi được tệp thường (không phải thư mục hoặc liên kết).");
+  expect(await refuse("file:///home/u/empty.txt")).toBe("Tệp trống.");
+  expect(await refuse("file:///home/u/huge.zip")).toContain('Tệp "huge.zip"');
+  expect(await refuse("file:///home/u/../etc/passwd")).toBe("Chỉ dán hoặc thả được tệp có trên máy này.");
+  expect(await refuse("file:///home/u/a%00b.png")).toBe("Chỉ dán hoặc thả được tệp có trên máy này.");
+  expect(await refuse("https://example.com/a.png")).toBe("Chỉ dán hoặc thả được tệp có trên máy này.");
+  expect(await refuse("file://evil/share/a.png")).toBe("Chỉ dán hoặc thả được tệp có trên máy này.");
+  expect(f.engineCalls).toHaveLength(1);
+  expect(f.files.has(`${INCOMING}/${UUID_A}.png`)).toBe(false);
+});
+
+test("#446 drop: web files carry contents, other platforms carry file:// URIs; a tooLarge file is refused by name", async () => {
+  const web = fake({ engine: () => [{ stagedAttachmentId: STAGE_ID }] });
+  const dropped = [
+    { file: pasted("a.png", PNG, "image/png"), name: "a.png", type: "image/png", size: PNG.length, status: "read" },
+    { file: pasted("b.pdf", PDF, "application/pdf"), name: "b.pdf", type: "application/pdf", size: PDF.length, status: "read" },
+  ];
+  expect(await stageDroppedFiles(7, { uris: [], files: dropped }, DATA, web.deps)).toEqual([{ stagedAttachmentId: STAGE_ID }]);
+  expect(web.engineCalls[0]?.args).toEqual({
+    conversationId: 7,
+    paths: [`${INCOMING}/${UUID_A}.png`, `${INCOMING}/${UUID_B}.pdf`],
+    fileNames: ["a.png", "b.pdf"],
+  });
+  const desk = fake({ engine: () => [], files: { "/home/u/x.docx": { bytes: new Uint8Array([0x50, 0x4b, 3, 4, 5]) } } });
+  await stageDroppedFiles(7, { uris: ["file:///home/u/x.docx"], files: [] }, DATA, desk.deps);
+  expect(desk.engineCalls[0]?.args).toEqual({ conversationId: 7, paths: [`${INCOMING}/${UUID_A}.docx`], fileNames: ["x.docx"] });
+  const tooBig = await failureOf(
+    stageDroppedFiles(7, { uris: [], files: [{ file: null, name: "big.mov", type: "video/quicktime", size: 20 * 1024 * 1024, status: "tooLarge" }] }, DATA, web.deps),
+  );
+  expect(tooBig.message).toBe('Tệp "big.mov" (20.0 MiB) lớn hơn 8 MiB. Hãy chọn tệp nhỏ hơn.');
+  expect(await stageDroppedFiles(7, { uris: [], files: [] }, DATA, web.deps)).toEqual([]);
+  expect((await failureOf(stageDroppedFiles(0, { uris: [], files: [] }, DATA, web.deps))).code).toBe("invalid_request");
+});
+
+test("#446 every refusal written for the person is flagged userMessage so failure() keeps its sentence", async () => {
+  const f = fake();
+  for (const run of [
+    stagePastedFiles(7, { tooLarge: [{ name: "a", size: 9 * 1024 * 1024 }] }, DATA, f.deps),
+    stageDroppedFiles(7, { uris: ["https://x"], files: [] }, DATA, f.deps),
+    stageClipboardImageFromSystem(7, DATA, fake({ clipboard: { url: "nsh-blob://c" }, fetchBytes: new Uint8Array(0) }).deps),
+  ]) {
+    const err = await run.then(() => null, (e: unknown) => e);
+    expect(err instanceof GapError && err.userMessage).toBe(true);
   }
 });
 

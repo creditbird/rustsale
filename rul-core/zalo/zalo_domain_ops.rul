@@ -49,6 +49,9 @@ const NXT_SCR = 7341056
 const DN_SCR = 7342080
 const MT_SCR = 7346176
 const QG_SCR = 7346432
+const ATT_MT_SCR = 7347456
+const ATT_MIME_SCR = 7347520
+const ATT_PATH_SCR = 7347776
 const BF_GIDS = 7500000
 
 export region zdom.in 0
@@ -827,6 +830,10 @@ data seg 0 {
   S_364 = "SELECT id, COALESCE(display_name,''), COALESCE(avatar_url,'') FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
   S_365 = "SELECT COALESCE((SELECT id FROM channel_conversations WHERE id = ?1 AND channel_account_id = ?2), (SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = ?2 AND c.kind = 'direct' AND c.external_thread_id = ?3 LIMIT 1), 0)"
   S_366 = "INSERT INTO message_mentions (message_id, identity_id, external_id, display_text, start_utf16, length_utf16, created_at) SELECT f.id, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE (SELECT ci.id FROM channel_identities ci WHERE ci.channel = 'zalo' AND ci.channel_account_id = ?2 AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = f.u LIMIT 1) END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE f.u END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN '@All' ELSE COALESCE(NULLIF(TRIM(substr(f.body, f.p + 1, f.l)), ''), CASE WHEN f.u IS NULL THEN '@' ELSE '@' || f.u END) END, f.p, f.l, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (SELECT m.id AS id, m.text_content AS body, CAST(COALESCE(json_extract(je.value,'$.pos'),json_extract(je.value,'$.start'),json_extract(je.value,'$.offset')) AS INTEGER) AS p, CAST(COALESCE(json_extract(je.value,'$.len'),json_extract(je.value,'$.length')) AS INTEGER) AS l, CAST(COALESCE(json_extract(je.value,'$.uid'),json_extract(je.value,'$.externalId'),json_extract(je.value,'$.external_id'),json_extract(je.value,'$.id')) AS TEXT) AS u, CAST(json_extract(je.value,'$.type') AS TEXT) AS t FROM messages m, json_each(CASE WHEN json_valid(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END) THEN (CASE json_type(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'text' THEN (CASE WHEN json_valid(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions')) AND json_type(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions'))='array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') ELSE '[]' END) ELSE '[]' END) ELSE '[]' END) je WHERE m.conversation_id = ?1 AND m.provider_message_id = ?3 AND je.type = 'object') f WHERE f.p >= 0 AND f.l > 0 ORDER BY f.p, f.l LIMIT 50 ON CONFLICT(message_id, start_utf16, length_utf16) DO UPDATE SET identity_id = COALESCE(excluded.identity_id, message_mentions.identity_id), display_text = excluded.display_text"
+  S_367 = "WITH cand AS MATERIALIZED (SELECT m.id AS mid, m.content_type AS ctype, m.content_json AS j, CASE WHEN typeof(m.content_json)='text' AND json_valid(m.content_json)=1 AND json_type(m.content_json)='object' THEN CASE WHEN json_type(m.content_json,'$.params')='object' THEN json_extract(m.content_json,'$.params') WHEN json_type(m.content_json,'$.params')='text' AND json_valid(json_extract(m.content_json,'$.params'))=1 THEN CASE WHEN json_type(json_extract(m.content_json,'$.params'))='object' THEN json_extract(m.content_json,'$.params') END END END AS jp FROM messages m WHERE m.conversation_id = ?1 AND (m.provider_message_id = ?2 OR (?3 <> '' AND m.provider_client_message_id = ?3)) AND m.content_type IN ('image','video','audio','file') AND m.content_json IS NOT NULL AND m.content_json <> '{}' AND CASE WHEN typeof(m.content_json)='text' AND json_valid(m.content_json)=1 THEN json_type(m.content_json)='object' ELSE 0 END = 1 AND NOT EXISTS (SELECT 1 FROM message_attachments ma WHERE ma.message_id = m.id)), norm AS MATERIALIZED (SELECT c.mid, c.ctype, c.j, NULLIF(TRIM(COALESCE(NULLIF(TRIM(CASE WHEN json_type(c.j,'$.fileName')='text' THEN json_extract(c.j,'$.fileName') END),''), NULLIF(TRIM(CASE WHEN c.jp IS NOT NULL AND json_type(c.jp,'$.fileName')='text' THEN json_extract(c.jp,'$.fileName') END),''), NULLIF(TRIM(CASE WHEN json_type(c.j,'$.title')='text' THEN json_extract(c.j,'$.title') END),''))),'') AS fname, lower(TRIM(COALESCE(CASE WHEN c.jp IS NOT NULL AND json_type(c.jp,'$.fileExt')='text' THEN json_extract(c.jp,'$.fileExt') END,''),'. ')) AS fext, COALESCE(CASE WHEN json_type(c.j,'$.href')='text' AND (lower(TRIM(json_extract(c.j,'$.href'))) LIKE 'http://_%' OR lower(TRIM(json_extract(c.j,'$.href'))) LIKE 'https://_%') THEN TRIM(json_extract(c.j,'$.href')) END, CASE WHEN json_type(c.j,'$.url')='text' AND (lower(TRIM(json_extract(c.j,'$.url'))) LIKE 'http://_%' OR lower(TRIM(json_extract(c.j,'$.url'))) LIKE 'https://_%') THEN TRIM(json_extract(c.j,'$.url')) END) AS rurl, COALESCE(CASE WHEN json_type(c.j,'$.thumb')='text' AND (lower(TRIM(json_extract(c.j,'$.thumb'))) LIKE 'http://_%' OR lower(TRIM(json_extract(c.j,'$.thumb'))) LIKE 'https://_%') THEN TRIM(json_extract(c.j,'$.thumb')) END, CASE WHEN json_type(c.j,'$.thumbUrl')='text' AND (lower(TRIM(json_extract(c.j,'$.thumbUrl'))) LIKE 'http://_%' OR lower(TRIM(json_extract(c.j,'$.thumbUrl'))) LIKE 'https://_%') THEN TRIM(json_extract(c.j,'$.thumbUrl')) END) AS turl FROM cand c WHERE lower(COALESCE(CASE WHEN json_type(c.j,'$.action')='text' THEN TRIM(json_extract(c.j,'$.action')) END,'')) NOT IN ('recommened.link','recommend.link','recommened.calltime','recommend.calltime','recommened.misscall','recommend.misscall')), fin AS MATERIALIZED (SELECT n.mid, n.ctype, n.j, n.fname, n.fext, n.rurl, n.turl, lower(COALESCE(n.fname,'')) AS lp, lower(CASE WHEN instr(CASE WHEN instr(COALESCE(n.rurl,n.turl,''),'?')>0 THEN substr(COALESCE(n.rurl,n.turl,''),1,instr(COALESCE(n.rurl,n.turl,''),'?')-1) ELSE COALESCE(n.rurl,n.turl,'') END,'#')>0 THEN substr(CASE WHEN instr(COALESCE(n.rurl,n.turl,''),'?')>0 THEN substr(COALESCE(n.rurl,n.turl,''),1,instr(COALESCE(n.rurl,n.turl,''),'?')-1) ELSE COALESCE(n.rurl,n.turl,'') END,1,instr(CASE WHEN instr(COALESCE(n.rurl,n.turl,''),'?')>0 THEN substr(COALESCE(n.rurl,n.turl,''),1,instr(COALESCE(n.rurl,n.turl,''),'?')-1) ELSE COALESCE(n.rurl,n.turl,'') END,'#')-1) ELSE CASE WHEN instr(COALESCE(n.rurl,n.turl,''),'?')>0 THEN substr(COALESCE(n.rurl,n.turl,''),1,instr(COALESCE(n.rurl,n.turl,''),'?')-1) ELSE COALESCE(n.rurl,n.turl,'') END END) AS lu FROM norm n WHERE n.rurl IS NOT NULL OR n.turl IS NOT NULL) INSERT OR IGNORE INTO message_attachments (message_id, attachment_type, file_name, mime_type, remote_url, thumbnail_url, metadata_json, created_at) SELECT x.mid, x.ctype, x.fname, CASE x.ctype WHEN 'image' THEN CASE WHEN x.fext='png' OR x.lp LIKE '%.png' OR x.lu LIKE '%.png' THEN 'image/png' WHEN x.fext='webp' OR x.lp LIKE '%.webp' OR x.lu LIKE '%.webp' THEN 'image/webp' WHEN x.fext='gif' OR x.lp LIKE '%.gif' OR x.lu LIKE '%.gif' THEN 'image/gif' WHEN x.fext='bmp' OR x.lp LIKE '%.bmp' OR x.lu LIKE '%.bmp' THEN 'image/bmp' ELSE 'image/jpeg' END WHEN 'video' THEN CASE WHEN x.fext='webm' OR x.lp LIKE '%.webm' OR x.lu LIKE '%.webm' THEN 'video/webm' WHEN x.fext='mov' OR x.lp LIKE '%.mov' OR x.lu LIKE '%.mov' THEN 'video/quicktime' ELSE 'video/mp4' END WHEN 'audio' THEN CASE WHEN x.fext='mp3' OR x.lp LIKE '%.mp3' OR x.lu LIKE '%.mp3' THEN 'audio/mpeg' WHEN x.fext='wav' OR x.lp LIKE '%.wav' OR x.lu LIKE '%.wav' THEN 'audio/wav' WHEN x.fext IN ('ogg','opus') OR x.lp LIKE '%.ogg' OR x.lu LIKE '%.ogg' OR x.lp LIKE '%.opus' OR x.lu LIKE '%.opus' THEN 'audio/ogg' WHEN x.fext='aac' OR x.lp LIKE '%.aac' OR x.lu LIKE '%.aac' THEN 'audio/aac' ELSE 'audio/mp4' END WHEN 'file' THEN CASE WHEN x.fext='pdf' OR x.lp LIKE '%.pdf' OR x.lu LIKE '%.pdf' THEN 'application/pdf' WHEN x.fext='docx' OR x.lp LIKE '%.docx' OR x.lu LIKE '%.docx' THEN 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' WHEN x.fext='doc' OR x.lp LIKE '%.doc' OR x.lu LIKE '%.doc' THEN 'application/msword' WHEN x.fext='xlsx' OR x.lp LIKE '%.xlsx' OR x.lu LIKE '%.xlsx' THEN 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' WHEN x.fext='xls' OR x.lp LIKE '%.xls' OR x.lu LIKE '%.xls' THEN 'application/vnd.ms-excel' WHEN x.fext='pptx' OR x.lp LIKE '%.pptx' OR x.lu LIKE '%.pptx' THEN 'application/vnd.openxmlformats-officedocument.presentationml.presentation' WHEN x.fext='zip' OR x.lp LIKE '%.zip' OR x.lu LIKE '%.zip' THEN 'application/zip' WHEN x.fext='rar' OR x.lp LIKE '%.rar' OR x.lu LIKE '%.rar' THEN 'application/vnd.rar' WHEN x.fext='7z' OR x.lp LIKE '%.7z' OR x.lu LIKE '%.7z' THEN 'application/x-7z-compressed' WHEN x.fext='csv' OR x.lp LIKE '%.csv' OR x.lu LIKE '%.csv' THEN 'text/csv' WHEN x.fext='txt' OR x.lp LIKE '%.txt' OR x.lu LIKE '%.txt' THEN 'text/plain' WHEN x.fext='png' OR x.lp LIKE '%.png' OR x.lu LIKE '%.png' THEN 'image/png' WHEN x.fext IN ('jpg','jpeg') OR x.lp LIKE '%.jpg' OR x.lu LIKE '%.jpg' OR x.lp LIKE '%.jpeg' OR x.lu LIKE '%.jpeg' THEN 'image/jpeg' WHEN x.fext='webp' OR x.lp LIKE '%.webp' OR x.lu LIKE '%.webp' THEN 'image/webp' WHEN x.fext='gif' OR x.lp LIKE '%.gif' OR x.lu LIKE '%.gif' THEN 'image/gif' WHEN x.fext='mp4' OR x.lp LIKE '%.mp4' OR x.lu LIKE '%.mp4' THEN 'video/mp4' WHEN x.fext='mp3' OR x.lp LIKE '%.mp3' OR x.lu LIKE '%.mp3' THEN 'audio/mpeg' ELSE 'application/octet-stream' END ELSE 'application/octet-stream' END, x.rurl, x.turl, x.j, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM fin x"
+  S_368 = "video"
+  S_369 = "audio"
+  S_370 = "file"
 }
 
 # func 15: pack_span
@@ -2751,6 +2758,13 @@ local %mid = 24
 local %fsz = 25
 local %stk_src = 26
 local %cid = 27
+local %mt_l = 28
+local %mime_l = 29
+local %ct_so = 30
+local %ct_sl = 31
+local %ct_kind = 32
+local %ci = 33
+local %cw = 34
 %is_grp = RegionLoad i64x1 2 20
 RegionStore i64x1 2 12 0
 RegionStore i64x1 2 14 0
@@ -2779,8 +2793,10 @@ If $f93_has_st
     $f93_en = Call 16(ERR_NOT_FOUND, S_4.off, S_4.len)
     Return $f93_en
   End
-  %fp_l = Call 84(%stmt, 0, COL_C, 4096)
+  %fp_l = Call 84(%stmt, 0, ATT_PATH_SCR, 4096)
   %fn_l = Call 84(%stmt, 1, COL_D, 1024)
+  %mt_l = Call 84(%stmt, 2, ATT_MT_SCR, 64)
+  %mime_l = Call 84(%stmt, 3, ATT_MIME_SCR, 256)
   %fsz = Call 83(%stmt, 4)
   %stat_l = Call 84(%stmt, 5, BIND_SCR, 64)
   _ = Call 82(%stmt)
@@ -2798,6 +2814,142 @@ If $f93_has_st
     $f93_ee = Call 16(ERR_STAGE_EXPIRED, S_80.off, S_80.len)
     Return $f93_ee
   End
+  # RS #446: normalize media_type (trim + ascii lowercase -> image|video|audio|file, default file) and mime_type (default application/octet-stream only if empty)
+  %ci = 0
+  Block
+    Loop
+      $f93_mt_lt1 = CmpLt %ci %mt_l
+      $f93_mt_dn1 = MaskNot $f93_mt_lt1
+      BrIf $f93_mt_dn1 1
+      $f93_mt_p1 = Add ATT_MT_SCR %ci
+      $f93_mt_b1 = RegionLoad u8x1 0 $f93_mt_p1
+      $f93_mt_i1 = Cast $f93_mt_b1
+      $f93_mt_ws1 = CmpLt $f93_mt_i1 33
+      $f93_mt_nw1 = MaskNot $f93_mt_ws1
+      BrIf $f93_mt_nw1 1
+      %ci = Add %ci 1
+      Br 0
+    End
+  End
+  Block
+    Loop
+      $f93_mt_gt2 = CmpGt %mt_l %ci
+      $f93_mt_dn2 = MaskNot $f93_mt_gt2
+      BrIf $f93_mt_dn2 1
+      $f93_mt_e1 = Sub %mt_l 1
+      $f93_mt_p2 = Add ATT_MT_SCR $f93_mt_e1
+      $f93_mt_b2 = RegionLoad u8x1 0 $f93_mt_p2
+      $f93_mt_i2 = Cast $f93_mt_b2
+      $f93_mt_ws2 = CmpLt $f93_mt_i2 33
+      $f93_mt_nw2 = MaskNot $f93_mt_ws2
+      BrIf $f93_mt_nw2 1
+      %mt_l = Sub %mt_l 1
+      Br 0
+    End
+  End
+  %cw = 0
+  Block
+    Loop
+      $f93_mt_lt3 = CmpLt %ci %mt_l
+      $f93_mt_dn3 = MaskNot $f93_mt_lt3
+      BrIf $f93_mt_dn3 1
+      $f93_mt_p3 = Add ATT_MT_SCR %ci
+      $f93_mt_b3 = RegionLoad u8x1 0 $f93_mt_p3
+      $f93_mt_i3 = Cast $f93_mt_b3
+      $f93_mt_geA = CmpGt $f93_mt_i3 64
+      $f93_mt_leZ = CmpLt $f93_mt_i3 91
+      $f93_mt_up = MaskAnd $f93_mt_geA $f93_mt_leZ
+      $f93_mt_d3 = Add ATT_MT_SCR %cw
+      If $f93_mt_up
+        $f93_mt_lo = Add $f93_mt_i3 32
+        $f93_mt_lob = Cast u8x1 $f93_mt_lo
+        RegionStore u8x1 0 $f93_mt_d3 $f93_mt_lob
+      Else
+        RegionStore u8x1 0 $f93_mt_d3 $f93_mt_b3
+      End
+      %ci = Add %ci 1
+      %cw = Add %cw 1
+      Br 0
+    End
+  End
+  %mt_l = %cw
+  %ct_so = S_370.off
+  %ct_sl = S_370.len
+  %ct_kind = 5
+  $f93_mt_im = Call 29(ATT_MT_SCR, %mt_l, S_65.off, S_65.len)
+  $f93_mt_im1 = CmpEq $f93_mt_im 1
+  If $f93_mt_im1
+    %ct_so = S_65.off
+    %ct_sl = S_65.len
+    %ct_kind = 1
+  End
+  $f93_mt_vd = Call 29(ATT_MT_SCR, %mt_l, S_368.off, S_368.len)
+  $f93_mt_vd1 = CmpEq $f93_mt_vd 1
+  If $f93_mt_vd1
+    %ct_so = S_368.off
+    %ct_sl = S_368.len
+    %ct_kind = 3
+  End
+  $f93_mt_au = Call 29(ATT_MT_SCR, %mt_l, S_369.off, S_369.len)
+  $f93_mt_au1 = CmpEq $f93_mt_au 1
+  If $f93_mt_au1
+    %ct_so = S_369.off
+    %ct_sl = S_369.len
+    %ct_kind = 4
+  End
+  %ci = 0
+  Block
+    Loop
+      $f93_mi_lt1 = CmpLt %ci %mime_l
+      $f93_mi_dn1 = MaskNot $f93_mi_lt1
+      BrIf $f93_mi_dn1 1
+      $f93_mi_p1 = Add ATT_MIME_SCR %ci
+      $f93_mi_b1 = RegionLoad u8x1 0 $f93_mi_p1
+      $f93_mi_i1 = Cast $f93_mi_b1
+      $f93_mi_ws1 = CmpLt $f93_mi_i1 33
+      $f93_mi_nw1 = MaskNot $f93_mi_ws1
+      BrIf $f93_mi_nw1 1
+      %ci = Add %ci 1
+      Br 0
+    End
+  End
+  Block
+    Loop
+      $f93_mi_gt2 = CmpGt %mime_l %ci
+      $f93_mi_dn2 = MaskNot $f93_mi_gt2
+      BrIf $f93_mi_dn2 1
+      $f93_mi_e1 = Sub %mime_l 1
+      $f93_mi_p2 = Add ATT_MIME_SCR $f93_mi_e1
+      $f93_mi_b2 = RegionLoad u8x1 0 $f93_mi_p2
+      $f93_mi_i2 = Cast $f93_mi_b2
+      $f93_mi_ws2 = CmpLt $f93_mi_i2 33
+      $f93_mi_nw2 = MaskNot $f93_mi_ws2
+      BrIf $f93_mi_nw2 1
+      %mime_l = Sub %mime_l 1
+      Br 0
+    End
+  End
+  %cw = 0
+  Block
+    Loop
+      $f93_mi_lt3 = CmpLt %ci %mime_l
+      $f93_mi_dn3 = MaskNot $f93_mi_lt3
+      BrIf $f93_mi_dn3 1
+      $f93_mi_p3 = Add ATT_MIME_SCR %ci
+      $f93_mi_b3 = RegionLoad u8x1 0 $f93_mi_p3
+      $f93_mi_d3 = Add ATT_MIME_SCR %cw
+      RegionStore u8x1 0 $f93_mi_d3 $f93_mi_b3
+      %ci = Add %ci 1
+      %cw = Add %cw 1
+      Br 0
+    End
+  End
+  %mime_l = %cw
+  $f93_mi_emp = CmpLt %mime_l 1
+  If $f93_mi_emp
+    _ = Call 26(S_81.off, ATT_MIME_SCR, S_81.len)
+    %mime_l = S_81.len
+  End
   _ = Call 22(COL_B, LIST_IDX, %st_l)
   $f93_oq1 = RegionLoad i64x1 2 21
   $f93_isoq1 = CmpEq $f93_oq1 1
@@ -2811,7 +2963,7 @@ If $f93_has_st
     _ = Call 49(S_43.off, S_43.len)
     _ = Call 50(%is_grp)
     _ = Call 49(S_62.off, S_62.len)
-    _ = Call 52(COL_C, %fp_l)
+    _ = Call 52(ATT_PATH_SCR, %fp_l)
     _ = Call 49(S_63.off, S_63.len)
     _ = Call 52(COL_D, %fn_l)
     $f93_ul_l = Call 56()
@@ -2846,19 +2998,18 @@ If $f93_has_st
     _ = Call 82($f93_stc)
   End
   RegionStore i64x1 2 12 0
-  RegionStore i64x1 2 14 1
-  %mid = Call 89(%conv_id, S_65.off, S_65.len, %reply_id)
+  RegionStore i64x1 2 14 %ct_kind
+  %mid = Call 89(%conv_id, %ct_so, %ct_sl, %reply_id)
   $f93_sta = Call 78(S_72.off, S_72.len)
   $f93_sta_ok = CmpGt $f93_sta 0
   If $f93_sta_ok
     _ = Call 79($f93_sta, 1, %mid)
-    _ = Call 26(S_65.off, BIND_SCR, S_65.len)
-    _ = Call 80($f93_sta, 2, BIND_SCR, S_65.len)
+    _ = Call 26(%ct_so, BIND_SCR, %ct_sl)
+    _ = Call 80($f93_sta, 2, BIND_SCR, %ct_sl)
     _ = Call 80($f93_sta, 3, COL_D, %fn_l)
-    _ = Call 26(S_81.off, BIND_SCR, S_81.len)
-    _ = Call 80($f93_sta, 4, BIND_SCR, S_81.len)
+    _ = Call 80($f93_sta, 4, ATT_MIME_SCR, %mime_l)
     _ = Call 79($f93_sta, 5, %fsz)
-    _ = Call 80($f93_sta, 6, COL_C, %fp_l)
+    _ = Call 80($f93_sta, 6, ATT_PATH_SCR, %fp_l)
     _ = Call 81($f93_sta)
     _ = Call 82($f93_sta)
   End
@@ -3188,7 +3339,22 @@ Else
   If $f94_is_st
     _ = Call 90(%mid, S_58.off, S_58.len, %reply_id)
   Else
-    _ = Call 90(%mid, S_40.off, S_40.len, %reply_id)
+    $f94_is_vd = CmpEq $f94_ct 3
+    If $f94_is_vd
+      _ = Call 90(%mid, S_368.off, S_368.len, %reply_id)
+    Else
+      $f94_is_au = CmpEq $f94_ct 4
+      If $f94_is_au
+        _ = Call 90(%mid, S_369.off, S_369.len, %reply_id)
+      Else
+        $f94_is_fl = CmpEq $f94_ct 5
+        If $f94_is_fl
+          _ = Call 90(%mid, S_370.off, S_370.len, %reply_id)
+        Else
+          _ = Call 90(%mid, S_40.off, S_40.len, %reply_id)
+        End
+      End
+    End
   End
 End
 $f94_oc = RegionLoad i64x1 2 4
@@ -3358,7 +3524,22 @@ Block
       If $f95_is_st
         _ = Call 90(%mid, S_58.off, S_58.len, 0)
       Else
-        _ = Call 90(%mid, S_40.off, S_40.len, 0)
+        $f95_is_vd = CmpEq $f95_ct 3
+        If $f95_is_vd
+          _ = Call 90(%mid, S_368.off, S_368.len, 0)
+        Else
+          $f95_is_au = CmpEq $f95_ct 4
+          If $f95_is_au
+            _ = Call 90(%mid, S_369.off, S_369.len, 0)
+          Else
+            $f95_is_fl = CmpEq $f95_ct 5
+            If $f95_is_fl
+              _ = Call 90(%mid, S_370.off, S_370.len, 0)
+            Else
+              _ = Call 90(%mid, S_40.off, S_40.len, 0)
+            End
+          End
+        End
       End
     End
     %i = Add %i 1
@@ -5873,6 +6054,16 @@ If $f110_nok
                     $f110_idone = CmpEq $f110_ist SQLITE_DONE
                     If $f110_idone
                       %added = Add %added 1
+                      # RS #446: insert message_attachments for newly ingested media messages (idempotent)
+                      %stmt = Call 78(S_367.off, S_367.len)
+                      $f110_attok = CmpGt %stmt 0
+                      If $f110_attok
+                        _ = Call 79(%stmt, 1, %conv_id)
+                        _ = Call 80(%stmt, 2, COL_B, %pm_l)
+                        _ = Call 80(%stmt, 3, COL_C, %cm_l)
+                        _ = Call 81(%stmt)
+                        _ = Call 82(%stmt)
+                      End
                       # RS #435 (R8): reactions staged before this history message arrived are applied now and dropped from pending_message_reactions
                       %stmt = Call 78(S_308.off, S_308.len)
                       $f110_dr1 = CmpGt %stmt 0

@@ -15,8 +15,11 @@ import {
   extractStickerInfo,
   formatBytes,
   isImageAttachment,
+  isLinkShadowAttachment,
   isStickerAttachment,
   isStickerMessage,
+  isTextOrLinkAttachment,
+  messageImageAttachments,
   normalizeReactionEmoji,
   outboundStatusKind,
   QUICK_REACTIONS,
@@ -594,17 +597,18 @@ export function MessageBubble(props: MessageBubbleProps) {
   const sticker = () => !recalled() && isStickerMessage(r());
   const callInfo = (): ExtractedCallInfo | null => (recalled() ? null : extractZaloCallInfo(r()));
   const linkCard = (): ExtractedLinkCard | null => (recalled() ? null : extractMessageLinkCard(r()));
+  // #446: `messageImageAttachments` falls back to `content.href/thumb` for a photo row that has no image attachment.
   const imageEntries = (): CollageImageEntry[] => {
     if (recalled() || sticker()) return [];
     if (props.collageImages) return props.collageImages();
-    return (r().attachments ?? [])
-      .filter((a) => isImageAttachment(a))
-      .map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }));
+    return messageImageAttachments(r()).map((att) => ({ messageId: r().id, att, occurredAt: r().occurredAt }));
   };
   const fileAtts = () =>
     recalled() || sticker()
       ? []
-      : (r().attachments ?? []).filter((a) => !isImageAttachment(a) && !isStickerAttachment(a));
+      : (r().attachments ?? []).filter(
+          (a) => !isImageAttachment(a) && !isStickerAttachment(a) && !isTextOrLinkAttachment(a) && !isLinkShadowAttachment(a, linkCard()),
+        );
   const hasRenderedMedia = () =>
     sticker() || imageEntries().length > 0 || fileAtts().length > 0 || callInfo() !== null || linkCard() !== null;
   const trimmedText = () => r().textContent?.trim() ?? "";
