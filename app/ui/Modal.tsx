@@ -5,13 +5,13 @@ import { IconButton } from "./Button";
 import { BLUR_SCRIM, MOTION_OVERLAY } from "./recipes";
 
 const DEFAULT_MODAL_CLASS =
-  "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"
+  "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg";
 /** 150ms entrance: fade + scale from 97%. `createMotion` settles at once under reduceMotion(). (`Dialog` has no `startingClass`.) */
 const MODAL_ENTER = {
   duration: 150,
   easing: "easeOut" as const,
   keyframes: { opacity: [0, 1], scale: [0.97, 1] },
-};;
+};
 
 export interface ModalProps {
   open: boolean;

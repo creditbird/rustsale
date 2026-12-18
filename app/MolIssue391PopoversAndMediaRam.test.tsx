@@ -366,7 +366,7 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     await app.press(`id:msg-react-${c.m2}`);
     await app.waitFor(`id:msg-reaction-picker-${c.m2}`, { timeout: 4000 });
     // RS #456: the previous picker leaves with a 150ms fade, so it is gone shortly after (never two open for good).
-    await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { state: "gone", timeout: 4000 });
+    await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { state: "gone", timeout: 400 });
 
     // Click outside (sidebar tab) closes reaction picker
     await app.press("id:inbox-tab-all");
@@ -392,7 +392,7 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     await app.press("id:composer-emoji-btn");
     await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
     // RS #456: the closing popover lingers for its 150ms fade.
-    if (canReact) await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { state: "gone", timeout: 4000 });
+    if (canReact) await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { state: "gone", timeout: 400 });
 
     // Click outside (sidebar tab) closes emoji popover
     await app.press("id:inbox-tab-all");
@@ -409,7 +409,7 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
     await app.press("id:composer-templates-btn");
     await app.waitFor("id:quick-template-popover", { timeout: 4000 });
-    await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 4000 });
+    await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 400 });
 
     // C) Quick Templates popover: click-outside + Escape (even when search input focused) + slash-open
     await app.press("id:inbox-tab-all");
@@ -435,7 +435,7 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     if (canReact) {
       await app.press(`id:msg-react-${c.m1}`);
       await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { timeout: 4000 });
-      await app.waitFor("id:quick-template-popover", { state: "gone", timeout: 4000 });
+      await app.waitFor("id:quick-template-popover", { state: "gone", timeout: 400 });
     }
 
     // Leave a distinct popover open before switching to the next channel to verify thread-switch auto-close
@@ -454,8 +454,8 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
       // Last channel (Email): switch back to Zalo and confirm popovers are gone
       await app.press("id:inbox-lead:3911");
       await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { state: "gone", timeout: 4000 });
-      await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 4000 });
-      await app.waitFor("id:quick-template-popover", { state: "gone", timeout: 4000 });
+      await app.waitFor("id:emoji-sticker-popover", { state: "gone", timeout: 400 });
+      await app.waitFor("id:quick-template-popover", { state: "gone", timeout: 400 });
     }
   }
 });

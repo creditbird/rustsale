@@ -108,7 +108,7 @@ export function ComposerBox(props: ComposerBoxProps) {
       <View
         testID="composer-shell"
         style={{ backdropFilter: BLUR_BAR }}
-        class={`rounded-[22px] border px-3.5 pt-2.5 pb-2 transition-colors duration-150 ease-out ${dragOver() ? "border-accent bg-inset" : "border-edge bg-composer/85 hover:border-hairline focus-within:border-hairline"}`}
+        class={`rounded-[22px] border px-3.5 pt-2.5 pb-2 transition-colors duration-150 ease-out ${dragOver() ? "border-accent bg-inset" : "border-edge bg-composer/94 hover:border-hairline focus-within:border-hairline"}`}
         onFileDragEnter={() => dragOver.set(true)}
         onFileDragLeave={() => dragOver.set(false)}
         onFileDrop={(e) => {

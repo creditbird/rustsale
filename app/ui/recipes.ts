@@ -20,7 +20,7 @@ export const BLUR_SCRIM = "blur(6px)";
 /** Lightbox HUD (top bar, filmstrip): Liquid Glass on iOS/macOS 26+, a 16px blur everywhere else (`backdropFilter` is the fallback). */
 export const GLASS_HUD_STYLE = { backdropFilter: BLUR_HUD, glassEffect: "regular" } as const;
 /** Translucent floating surface (reads on Daylight and Midnight) to pair with `backdropFilter: BLUR_FLOAT`. */
-export const GLASS_SURFACE = "bg-menu/88";
+export const GLASS_SURFACE = "bg-menu/94";
 export const PRESS_SCALE =
   "transition duration-150 ease-out active:scale-[0.97] disabled:active:scale-100 motion-reduce:active:scale-100";
 export const FOCUS = "focus-visible:ring-2 focus-visible:ring-focus";
@@ -39,7 +39,7 @@ export const SEARCH_FIELD =
 /** A card on the panel: 12px radius, flat, hairline edge. Never nest one in another. */
 export const CARD = "rounded-[12px] border border-edge bg-card";
 /** The popup of a Select or menu: floating, so it casts a shadow. */
-export const POPUP = "rounded-[12px] border border-edge bg-menu/88 p-1 shadow-lg";
+export const POPUP = "rounded-[12px] border border-edge bg-menu/94 p-1 shadow-lg";
 /** A row of a Select or menu popup: 6px radius, pointer cursor, ink wash for hover, active, highlighted and chosen rows. */
 export const POPUP_ITEM =
   "rounded-[6px] px-3 py-1.5 cursor-pointer disabled:cursor-default transition-colors duration-150 ease-out hover:bg-menu-hover active:bg-menu-active focus:bg-menu-hover selected:bg-menu-active";

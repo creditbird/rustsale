@@ -162,7 +162,7 @@ test("#456 glass: every blur(...) <= 16px, only floating surfaces, 0 on <List> r
   expect(BLUR_BAR).toBe("blur(12px)");
   expect(BLUR_HUD).toBe("blur(16px)");
   expect(GLASS_HUD_STYLE).toEqual({ backdropFilter: "blur(16px)", glassEffect: "regular" });
-  expect(GLASS_SURFACE).toBe("bg-menu/88");
+  expect(GLASS_SURFACE).toBe("bg-menu/94");
 
   const files = await load();
   const glassRe = /backdropFilter|glassEffect|GLASS_HUD_STYLE|GLASS_SURFACE|BLUR_(?:HUD|FLOAT|BAR|SCRIM)|backdrop-blur/;
@@ -227,12 +227,17 @@ test("#456 reduceMotion(): 7 Popovers, Select, Modal, Toast, Drawer, Gallery, Co
   expect(modal).toMatch(/duration:\s*150/);
   // Toast: enter reset + exit gated + 0ms unmount
   const toast = code("ui/Toast.tsx");
-  expect(toast).toContain("if (props.leaving() && !reduceMotion()) void enter.play(TOAST_EXIT);");
+  expect(toast).toContain("if (leaving && !reduceMotion()) void enter.play(TOAST_EXIT);");
+  expect(toast).toContain("else if (!leaving && wasLeaving) {"); // a toast that returns inside its exit replays the entrance
+  expect(toast).toContain("disabled={props.leaving()}"); // N4: no retry while it leaves
   expect(toast).toContain("if (reduceMotion()) {");
   expect(toast).toMatch(/TOAST_EXIT_MS = 150/);
   // Drawer + screen
   const drawer = code("components/conversation/ConversationInfoDrawer.tsx");
-  expect(drawer).toContain("if (props.closing?.() && !reduceMotion()) void slide.play(DRAWER_EXIT);");
+  expect(drawer).toContain("if (closing && !reduceMotion()) {");
+  expect(drawer).toContain("void slide.play(DRAWER_EXIT);");
+  expect(drawer).toContain("} else if (!closing && wasClosing) {"); // B1: closing -> open replays DRAWER_ENTER
+  expect(drawer).toContain("void slide.play(DRAWER_ENTER).then(");
   expect(drawer).toMatch(/DRAWER_ENTER[^\n]*duration:\s*150/);
   expect(drawer).toMatch(/DRAWER_EXIT[^\n]*duration:\s*150/);
   const screen = code("screens/ConversationScreen.tsx");
@@ -264,7 +269,7 @@ const TINY_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42m
 const TINY_PNG = `data:image/png;base64,${TINY_PNG_B64}`;
 type Channel = "zalo" | "whatsapp" | "messenger" | "email";
 
-async function openApp(channel: Channel, cfg: { colorScheme: "light" | "dark"; reducedMotion: boolean }) {
+async function openApp(channel: Channel, cfg: { colorScheme: "light" | "dark"; reducedMotion: boolean; clock?: boolean }) {
   const sys = fakeSystem("linux");
   sys.dataDir = `/tmp/rs-mol-456-${channel}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const gap = gapModules(sys) as Record<string, Record<string, unknown>>;
@@ -361,6 +366,7 @@ async function openApp(channel: Channel, cfg: { colorScheme: "light" | "dark"; r
     colorScheme: cfg.colorScheme,
     reducedMotion: cfg.reducedMotion,
     platform: "linux",
+    ...(cfg.clock ? { clock: {} } : {}),
   } as OpenOptions);
   await app.setViewport(1280, 820);
   await app.waitFor("id:inbox-list", { timeout: 10_000 });
@@ -411,3 +417,190 @@ for (const channel of ["zalo", "whatsapp", "messenger", "email"] as const) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// 3. Rapid re-open inside the 150ms exit window (RS #456 B1/N3), manual clock, 4 channels x motion/reducedMotion
+// ---------------------------------------------------------------------------
+
+const DRAWER = "id:conv-info-drawer";
+
+function drawerOpacity(app: Awaited<ReturnType<typeof openApp>>): number {
+  const st = app.viewStyle(DRAWER);
+  expect(st).not.toBe(null);
+  return st?.effectiveOpacity ?? -1;
+}
+
+/** The drawer's motion phase: "leaving" from the start of its exit until an entrance has finished (`accessibilityValue`). */
+function drawerPhase(app: Awaited<ReturnType<typeof openApp>>): string | null | undefined {
+  return app.accessibility(DRAWER)?.value;
+}
+
+for (const channel of ["zalo", "whatsapp", "messenger", "email"] as const) {
+  for (const reducedMotion of [false, true]) {
+    test(`#456 B1 ${channel} (${reducedMotion ? "reducedMotion" : "motion"}): re-opening the info drawer inside its 150ms exit never leaves it invisible`, async () => {
+      const app = await openApp(channel, { colorScheme: "light", reducedMotion, clock: true });
+      const clock = app.clock;
+      expect(clock).not.toBe(null);
+      if (clock === null) return;
+      clock.pause(); // only `runFor` moves time from here on, so the 150ms window is exact
+
+      await app.press("id:conv-info-drawer-toggle");
+      await app.waitFor(DRAWER, { timeout: 4000 });
+      await clock.runFor(400);
+      expect(drawerOpacity(app)).toBe(1);
+      expect(drawerPhase(app)).toBe("shown");
+
+      // (a) close with Escape, then toggle again 50ms later (inside the 150ms exit)
+      await app.keyboard.press("escape");
+      await clock.runFor(50);
+      if (!reducedMotion) expect(app.shows(DRAWER)).toBe(true); // still lingering for its 150ms exit
+      await app.press("id:conv-info-drawer-toggle");
+      await clock.runFor(400);
+      expect(app.shows(DRAWER)).toBe(true);
+      expect(drawerOpacity(app)).toBe(1);
+      expect(drawerPhase(app)).toBe("shown"); // B1: the entrance replayed and finished, not stuck on the exit frame (opacity 0)
+
+      // (b) double toggle (close + open back to back)
+      await app.press("id:conv-info-drawer-toggle");
+      await app.press("id:conv-info-drawer-toggle");
+      await clock.runFor(400);
+      expect(app.shows(DRAWER)).toBe(true);
+      expect(drawerOpacity(app)).toBe(1);
+      expect(drawerPhase(app)).toBe("shown");
+
+      // (c) a plain close still unmounts within the 150ms window (0ms under reduced motion)
+      await app.press("id:conv-info-drawer-close");
+      await clock.runFor(reducedMotion ? 0 : 200);
+      expect(app.shows(DRAWER)).toBe(false);
+
+      // (d) and it opens again after a full close
+      await app.press("id:conv-info-drawer-toggle");
+      await clock.runFor(400);
+      expect(app.shows(DRAWER)).toBe(true);
+      expect(drawerOpacity(app)).toBe(1);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Modal, Select and Toast at the 150ms mark (UI kit harness, manual clock)
+// ---------------------------------------------------------------------------
+
+for (const reducedMotion of [false, true]) {
+  test(`#456 N3 (${reducedMotion ? "reducedMotion" : "motion"}): Modal, Select and Toast settle inside 150ms, survive a rapid re-open, and Toast retry is blocked while it leaves`, async () => {
+    const app = await open("./ui/MotionGuardHarness.tsx", {
+      platform: "linux",
+      colorScheme: "dark",
+      reducedMotion,
+      width: 1120,
+      height: 760,
+      clock: {},
+    } as OpenOptions);
+    const clock = app.clock;
+    expect(clock).not.toBe(null);
+    if (clock === null) return;
+    clock.pause();
+
+    // Modal: open, Escape, open again inside the exit, still fully shown after settling
+    await app.press("id:open-modal-btn");
+    await app.waitFor("id:demo-modal-body");
+    await clock.runFor(150);
+    expect(app.viewStyle("id:demo-modal")?.effectiveOpacity).toBe(1);
+    await app.keyboard.press("escape");
+    await clock.runFor(40);
+    await app.press("id:open-modal-btn");
+    await clock.runFor(400);
+    expect(app.shows("id:demo-modal-body")).toBe(true);
+    expect(app.viewStyle("id:demo-modal")?.effectiveOpacity).toBe(1);
+    await app.keyboard.press("escape");
+    await clock.runFor(reducedMotion ? 0 : 200);
+    expect(app.shows("id:demo-modal-body")).toBe(false);
+
+    // Select: open, Escape, re-open inside the exit, then an item can still be chosen
+    await app.press("id:demo-select-trigger");
+    await app.waitFor("id:demo-select-item-b");
+    await clock.runFor(150);
+    await app.keyboard.press("escape");
+    await clock.runFor(40);
+    await app.press("id:demo-select-trigger");
+    await clock.runFor(400);
+    expect(app.shows("id:demo-select-item-b")).toBe(true);
+    await app.press("id:demo-select-item-b");
+    await clock.runFor(reducedMotion ? 0 : 200);
+    expect(app.shows("id:demo-select-item-b")).toBe(false);
+    await app.waitFor("text:select:b");
+
+    // Toast: retry works while it is up ...
+    await app.press("id:fire-toast-btn");
+    await app.waitFor("id:toast-card");
+    await clock.runFor(150);
+    expect(app.viewStyle("id:toast-card")?.effectiveOpacity).toBe(1);
+
+    // ... a replacement toast during the exit of the old one is fully visible (not left faded) ...
+    await app.press("id:fire-toast-btn");
+    await clock.runFor(400);
+    expect(app.shows("id:toast-card")).toBe(true);
+    expect(app.viewStyle("id:toast-card")?.effectiveOpacity).toBe(1);
+
+    // ... and a retry press while the card is leaving does nothing (N4)
+    await clock.runFor(7600 + 50); // the toast's own 8s timer fires at 8000ms after the second press: 50ms into its exit
+    if (!reducedMotion) {
+      expect(app.shows("id:toast-card")).toBe(true);
+      await expect(app.press("id:toast-retry")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+      expect(app.shows("text:toastRetry:0")).toBe(true);
+    }
+    await clock.runFor(300);
+    expect(app.shows("id:toast-card")).toBe(false);
+    expect(app.shows("text:toastRetry:0")).toBe(true);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 5. Contrast: ink-tertiary on every frosted surface, worst case, stays >= 4.5:1 (RS #456 N5)
+// ---------------------------------------------------------------------------
+
+import themeUrl from "./theme.json?url";
+
+type Rgb = [number, number, number];
+const hexRgba = (h: string): { c: Rgb; a: number } => {
+  const x = h.replace("#", "");
+  const n = (i: number) => parseInt(x.slice(i, i + 2), 16);
+  return { c: [n(0), n(2), n(4)], a: x.length === 8 ? n(6) / 255 : 1 };
+};
+const over = (fg: Rgb, a: number, bg: Rgb): Rgb => [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)) as Rgb;
+const luminance = (c: Rgb) => {
+  const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : Math.pow((v / 255 + 0.055) / 1.055, 2.4));
+  return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+};
+const ratio = (a: Rgb, b: Rgb) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test("#456 N5 contrast: ink-tertiary / ink-secondary >= 4.5:1 on every glass surface over pure black and pure white", async () => {
+  const theme = (await (await fetch(themeUrl)).json()) as { cssVars: Record<"light" | "dark", Record<string, string>> };
+  const GLASS: Array<[string, number]> = [["menu", 0.94], ["panel", 0.94], ["inset", 0.94], ["composer", 0.94]];
+  // every `bg-<surface>/<NN>` glass class in the touched sources uses exactly this opacity
+  const files = await load();
+  for (const [name, raw] of Object.entries(files)) {
+    // no glass surface keeps the old 85-88% opacity that measured 4.3:1
+    expect({ name, old: /bg-(menu|panel|inset|composer)\/(88|85)\b/.test(stripComments(raw)) }).toEqual({ name, old: false });
+  }
+  expect(GLASS_SURFACE).toBe("bg-menu/94");
+  let worst = 99;
+  for (const mode of ["light", "dark"] as const) {
+    for (const [surface, alpha] of GLASS) {
+      for (const back of [[0, 0, 0], [255, 255, 255]] as Rgb[]) {
+        const s = hexRgba(theme.cssVars[mode][surface]);
+        const base = over(s.c, alpha, back);
+        for (const tok of ["ink-tertiary", "ink-secondary", "ink"]) {
+          const t = hexRgba(theme.cssVars[mode][tok]);
+          const r = ratio(over(t.c, t.a, base), base);
+          worst = Math.min(worst, r);
+          expect({ mode, surface, tok, ok: r >= 4.5 }).toEqual({ mode, surface, tok, ok: true });
+        }
+      }
+    }
+  }
+  expect(worst).toBeGreaterThanOrEqual(4.5);
+});

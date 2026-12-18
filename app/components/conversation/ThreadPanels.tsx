@@ -38,7 +38,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
   return (
     <If when={activePin() !== null}>
       <View testID="pinned-message-banner" class="border-b-[0.5px] border-edge" style={{ backdropFilter: BLUR_BAR }}>
-        <View class="flex-row items-center justify-between gap-2 bg-inset/88 px-4 py-2">
+        <View class="flex-row items-center justify-between gap-2 bg-inset/94 px-4 py-2">
           <Popover
             open={expanded()}
             placement="bottom"
@@ -84,7 +84,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
             </Base>
             }
           >
-              <View testID="pinned-message-list" class="w-[440px] max-w-full rounded-[10px] border-[0.5px] border-edge bg-panel/88 px-3 py-2 shadow-lg">
+              <View testID="pinned-message-list" class="w-[440px] max-w-full rounded-[10px] border-[0.5px] border-edge bg-panel/94 px-3 py-2 shadow-lg">
                 <Scroll class="max-h-[220px]">
                   <View class="gap-1">
                     <Each of={props.pins()} key={(p) => String(p.messageId)}>

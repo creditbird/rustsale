@@ -384,13 +384,33 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
 
   // 150ms entrance + exit on the UI thread (`Dialog`/`View` have no `startingClass`); settles at once under reduceMotion().
   const slide = createMotion({ enter: DRAWER_ENTER });
+  // RS #456 B1: reopening inside the 150ms exit never remounts the drawer, so a `closing -> open` edge must replay the
+  // entrance (or settle at once under reduceMotion()); otherwise the panel stays at the exit's last frame (opacity 0).
+  // `phase` (also the root's `accessibilityValue`) is "leaving" from the exit's start until an entrance finishes, which
+  // lets a test see a drawer stuck on the exit's last frame; the pixels are not readable headless.
+  const phase = signal<"shown" | "leaving">("shown");
+  let wasClosing = false;
   effect(() => {
-    if (props.closing?.() && !reduceMotion()) void slide.play(DRAWER_EXIT);
+    const closing = props.closing?.() ?? false;
+    if (closing && !reduceMotion()) {
+      phase.set("leaving");
+      void slide.play(DRAWER_EXIT);
+    } else if (!closing && wasClosing) {
+      if (reduceMotion()) {
+        slide.reset();
+        phase.set("shown");
+      } else {
+        void slide.play(DRAWER_ENTER).then((r) => {
+          if (r.finished) phase.set("shown");
+        });
+      }
+    }
+    wasClosing = closing;
   });
 
   return (
-    <View testID="conv-info-drawer" class="min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel" style={{ ...slide.style, width: INFO_DRAWER_WIDTH }}>
-      <View testID="conv-info-drawer-header" class="flex-row items-center justify-between gap-2 border-b-[0.5px] border-edge bg-panel/88 px-4 py-3" style={{ backdropFilter: BLUR_BAR }}>
+    <View testID="conv-info-drawer" accessibilityValue={{ text: phase() }} class="min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel" style={{ ...slide.style, width: INFO_DRAWER_WIDTH }}>
+      <View testID="conv-info-drawer-header" class="flex-row items-center justify-between gap-2 border-b-[0.5px] border-edge bg-panel/94 px-4 py-3" style={{ backdropFilter: BLUR_BAR }}>
         <Text class="text-[15px] font-semibold text-ink">Thông tin hội thoại</Text>
         <IconButton testID="conv-info-drawer-close" icon="x" label="Đóng thông tin hội thoại" onPress={() => props.onClose()} />
       </View>

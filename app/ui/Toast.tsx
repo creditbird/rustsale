@@ -37,8 +37,16 @@ function ToastCard(props: { item: () => ToastMessage; leaving: () => boolean }) 
       else void enter.play(TOAST_ENTER);
     }
   });
+  // A toast that comes back while it is leaving (same card, no remount) replays its entrance instead of staying faded.
+  let wasLeaving = false;
   effect(() => {
-    if (props.leaving() && !reduceMotion()) void enter.play(TOAST_EXIT);
+    const leaving = props.leaving();
+    if (leaving && !reduceMotion()) void enter.play(TOAST_EXIT);
+    else if (!leaving && wasLeaving) {
+      if (reduceMotion()) enter.reset();
+      else void enter.play(TOAST_ENTER);
+    }
+    wasLeaving = leaving;
   });
   return (
     <View
@@ -51,7 +59,19 @@ function ToastCard(props: { item: () => ToastMessage; leaving: () => boolean }) 
       <If when={props.item().retry}>
         {(retry) => (
           <View class="pointer-events-auto">
-            <Button testID="toast-retry" size="sm" label="Thử lại" onPress={() => { const run = retry(); dismiss(); run(); }} />
+            <Button
+              testID="toast-retry"
+              size="sm"
+              label="Thử lại"
+              disabled={props.leaving()}
+              onPress={() => {
+                // N4: the card is on its way out (150ms); a late press must not run the action.
+                if (props.leaving()) return;
+                const run = retry();
+                dismiss();
+                run();
+              }}
+            />
           </View>
         )}
       </If>
