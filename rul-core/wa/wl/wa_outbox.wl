@@ -28,6 +28,7 @@ data O_T_VID str "video";
 data O_T_AUD str "audio";
 data O_T_DOC str "document";
 data O_T_TXT str "text";
+data O_T_REACT str "reaction";
 data O_HK_IMG str "WhatsApp Image Keys";
 data O_HK_VID str "WhatsApp Video Keys";
 data O_HK_AUD str "WhatsApp Audio Keys";
@@ -161,8 +162,84 @@ func ob_fail(cls, d, n) {
   return ob_finish(cls);
 }
 
+// ======================= RS #432: outbound reactions (kind 9, 1:1 chats) =======================
+// Reactions are queued by conversationNetwork.setReaction in the RX ring (wa_layout.wl) after message_reactions was written, and sent
+// through the same Signal/stanza machine as a text message (best effort: not durable across a worker restart).
+func rx_alloc() {
+  let i = 0;
+  while (i < RX_SLOTS) {
+    let s = RX_RING + i * RX_SLOT_SZ;
+    if (ld64le(s) == 0) { zero(s, RX_SLOT_SZ); st64le(s, 3); return s; }
+    i += 1;
+  }
+  return 0;
+}
+
+func rx_free(s) { zero(s, RX_SLOT_SZ); return 0; }
+
+// the reaction in flight was acknowledged by the server
+func rx_done() {
+  let cur = ld64le(RX_CUR);
+  if (cur != 0) { zero(cur, RX_SLOT_SZ); }
+  st64le(RX_CUR, 0);
+  st64le(OB_MKIND, 0);
+  return 0;
+}
+
+// ob_finish for a reaction: transient errors retry up to 3 times (5 s, 10 s, 15 s), anything else drops it (message_reactions keeps it).
+func rx_finish(cls) {
+  let cur = ld64le(RX_CUR);
+  if (cur != 0) {
+    let at = ld64le(cur + 8);
+    if (cls == 0 && at < 3) {
+      st64le(cur + 8, at + 1);
+      st64le(cur + 56, now_ms() + 5000 * (at + 1));
+      st64le(cur, 1);
+    } else { zero(cur, RX_SLOT_SZ); }
+  }
+  st64le(RX_CUR, 0);
+  if (cls == 4) {
+    wa_db_bridge::db_ob_auth_invalid(ld64le(OB_ACC), ld64le(OB_ERRSP));
+    st64le(OB_HALT, 1);
+  }
+  wa_db_bridge::db_close();
+  zero(OB_KEYS, 256);
+  st64le(OB_ST, 0);
+  st64le(OB_MKIND, 0);
+  st64le(OB_NC, now_ms());
+  return 0 - 1;
+}
+
+// Idle step: starts the oldest pending reaction (1 started, whatever the outcome / 0 none due)
+func rx_start(now) {
+  let i = 0;
+  let best = 0;
+  while (i < RX_SLOTS) {
+    let s = RX_RING + i * RX_SLOT_SZ;
+    if (ld64le(s) == 1 && ld64le(s + 56) <= now) {
+      if (best == 0 || ld64le(s + 24) < ld64le(best + 24)) { best = s; }
+    }
+    i += 1;
+  }
+  if (best == 0) { return 0; }
+  st64le(best, 2);
+  st64le(RX_CUR, best);
+  st64le(OB_THREAD, sp_mk(best + 128, ld64le(best + 32)));
+  st64le(OB_TEXT, 0);
+  st64le(OB_ERRSP, 0);
+  st64le(OB_ACC, ld64le(SUP_ACC));
+  st64le(OB_ATTEMPT, ld64le(best + 8));
+  st64le(OB_MKIND, 9);
+  st64le(OB_BOK, 0);
+  st64le(OB_PBLEN, 0);
+  st64le(OB_DPATH, 0);
+  ob_run(now);
+  return 1;
+}
+
 // Ends the current job (retry / failure), releases the machine. Always returns -1.
 func ob_finish(cls) {
+  if (ld64le(OB_MKIND) == 9) { return rx_finish(cls); }
   let es = ld64le(OB_ERRSP);
   let acc = ld64le(OB_ACC);
   let att = ld64le(OB_ATTEMPT);
@@ -1130,6 +1207,24 @@ func ob_build() {
     if (tx == 0 || sp_len(tx) == 0) { return 0 - 3; }
     if (sp_len(tx) > 50000) { return 0 - 2; }
     if (wa_proto::pbw_bytes(OB_PW, 1, sp_off(tx), sp_len(tx)) < 0) { return 0 - 4; }
+  } else if (kind == 9) {
+    // Message.reactionMessage (46) { key (1) { remoteJid (1), fromMe (2), id (3) }, text (2) = emoji (empty = remove), senderTimestampMs (4) }
+    let cur = ld64le(RX_CUR);
+    if (cur == 0) { return 0 - 3; }
+    wa_proto::pbw_init(OB_PW2, OB_PB2, OB_BUF_CAP, 0);
+    let rr = wa_proto::pbw_bytes(OB_PW2, 1, cur + 128, ld64le(cur + 32));
+    if (rr >= 0) { rr = wa_proto::pbw_u(OB_PW2, 2, ld64le(cur + 16)); }
+    if (rr >= 0) { rr = wa_proto::pbw_bytes(OB_PW2, 3, cur + 256, ld64le(cur + 40)); }
+    let rkl = wa_proto::pbw_pos(OB_PW2) - OB_PB2;
+    wa_proto::pbw_init(RX_PW3, OB_ENC, OB_BUF_CAP, 0);
+    if (rr >= 0) { rr = wa_proto::pbw_bytes(RX_PW3, 1, OB_PB2, rkl); }
+    if (rr >= 0) { rr = wa_proto::pbw_bytes(RX_PW3, 2, cur + 384, ld64le(cur + 48)); }
+    if (rr >= 0) { rr = wa_proto::pbw_u(RX_PW3, 4, ld64le(cur + 24)); }
+    let rbl = wa_proto::pbw_pos(RX_PW3) - OB_ENC;
+    if (rr >= 0) { rr = wa_proto::pbw_bytes(OB_PW, 46, OB_ENC, rbl); }
+    zero(OB_PB2, rkl);
+    zero(OB_ENC, rbl);
+    if (rr < 0) { return 0 - 4; }
   } else {
     wa_proto::pbw_init(OB_PW2, OB_PB2, OB_BUF_CAP, 0);
     let murl = ld64le(OB_MURL);
@@ -1213,7 +1308,7 @@ func ob_wipe(pl, sl) {
 func ob_send(now) {
   let kind = ld64le(OB_MKIND);
   let th = ld64le(OB_THREAD);
-  if (kind != 0) { ob_prep(); }
+  if (kind != 0 && kind != 9) { ob_prep(); }
   let br = ob_build();
   if (br == 0 - 2) { return ob_fail(1, OE_LONG.off, OE_LONG.len); }
   if (br == 0 - 3) { return ob_fail(1, OE_EMPTY.off, OE_EMPTY.len); }
@@ -1253,10 +1348,11 @@ func ob_send(now) {
   p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), sp_mk(OB_PMID, 24));
   p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), th);
   if (kind == 0) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_TXT.off, O_T_TXT.len)); }
+  else if (kind == 9) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_T_REACT.off, O_T_REACT.len)); }
   else { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(O_MEDIA.off, O_MEDIA.len)); }
   p = tp_body_cnt(p, 1);
   let na = 2;
-  if (kind != 0) { na = 3; }
+  if (kind != 0 && kind != 9) { na = 3; }
   p = tp_node(p, X_ENC.off, X_ENC.len, (na << 8) | 2);
   p = tp_a_cc(p, sp_mk(O_V.off, O_V.len), sp_mk(O_V2.off, O_V2.len));
   if (mt == 3) { p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_PKMSG.off, X_PKMSG.len)); }
@@ -1281,9 +1377,12 @@ func ob_run(now) {
   if (jid_is(sp_off(th), sp_len(th), X_GJ.off, X_GJ.len) || jid_is(sp_off(th), sp_len(th), X_BC.off, X_BC.len) || jid_is(sp_off(th), sp_len(th), X_NL.off, X_NL.len)) {
     return ob_fail(1, OE_UNSUP.off, OE_UNSUP.len);
   }
-  let kind = ob_mkind();
-  st64le(OB_MKIND, kind);
-  if (kind != 0 && ld64le(OB_DPATH) == 0) {
+  let kind = ld64le(OB_MKIND);
+  if (kind != 9) {
+    kind = ob_mkind();
+    st64le(OB_MKIND, kind);
+  }
+  if (kind != 0 && kind != 9 && ld64le(OB_DPATH) == 0) {
     let m = ob_media(now);
     if (m <= 0) { return 0; }
   }
@@ -1328,8 +1427,11 @@ func ob_on_ack(n) {
     else { ob_fail(1, OE_ACKE.off, OE_ACKE.len); }
     return 0;
   }
-  wa_db_bridge::db_ob_complete(sp_mk(OB_PMID, 24));
-  wa_db_bridge::db_close();
+  if (ld64le(OB_MKIND) == 9) { rx_done(); }
+  else {
+    wa_db_bridge::db_ob_complete(sp_mk(OB_PMID, 24));
+    wa_db_bridge::db_close();
+  }
   zero(OB_KEYS, 256);
   st64le(OB_ST, 0);
   st64le(OB_NC, now_ms());
@@ -1401,11 +1503,13 @@ func ob_tick(now) {
     st64le(OB_NC, now + 200);
     let acc = ld64le(SUP_ACC);
     if (acc <= 0) { return 0; }
+    if (rx_start(now) != 0) { return 0; }
     let r = wa_db_bridge::db_ob_peek(acc);
     if (r <= 0) { wa_db_bridge::db_close(); camp_tick(now); return av_tick(now); }
     r = wa_db_bridge::db_ob_claim(acc);
     wa_db_bridge::db_close();
     if (r <= 0) { return 0; }
+    st64le(OB_MKIND, 0);
     st64le(OB_BOK, 0);
     st64le(OB_PBLEN, 0);
     st64le(OB_DPATH, 0);

@@ -98,6 +98,7 @@ import wa_db_bridge::db_ob_attempts(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_start(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_step(1) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_camp_recover(0) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
+import wa_db_bridge::db_rx_set(4) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_av_pick(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_av_store(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
 import wa_db_bridge::db_av_mark(3) @mem,io,aux,sql_h,sql_s,sql_b,sql_n;
@@ -145,6 +146,7 @@ data S_OP_START str "conversationNetwork.startWhatsappQr";
 data S_OP_CANCEL str "conversationNetwork.cancelWhatsappQr";
 data S_OP_IMG str "conversationNetwork.whatsappQrImage";
 data S_OP_DISC str "conversationNetwork.disconnectWhatsappAccount";
+data S_OP_REACT str "conversationNetwork.setReaction";
 data K_ID str "id";
 data K_OP str "op";
 data K_ARGS str "args";
@@ -158,6 +160,50 @@ data K_QR3 str "qr_code";
 data K_QR4 str "qrCode";
 data K_ACC1 str "channel_account_id";
 data K_ACC2 str "channelAccountId";
+
+
+// RS #432: conversationNetwork.setReaction argument keys, reaction codes -> emoji (UTF-8) and reply fragments
+data K_RX_MID1 str "messageId";
+data K_RX_MID2 str "message_id";
+data K_RX_R1 str "reaction";
+data K_RX_R2 str "reactionIcon";
+data K_RX_R3 str "reaction_icon";
+data K_RX_R4 str "icon";
+data K_RX_R5 str "emoji";
+data K_RX_ACT str "active";
+data K_RX_CM1 str "clientMutationId";
+data K_RX_CM2 str "client_mutation_id";
+data K_RX_TRUE str "true";
+data K_RX_FALSE str "false";
+data RC_HEART str "heart";
+data RC_LIKE str "like";
+data RC_HAHA str "haha";
+data RC_WOW str "wow";
+data RC_CRY str "cry";
+data RC_ANGRY str "angry";
+data RC_THANKS str "thanks";
+data RE_HEART hex "e29da4efb88f";
+data RE_LIKE hex "f09f918d";
+data RE_HAHA hex "f09f9882";
+data RE_WOW hex "f09f98ae";
+data RE_CRY hex "f09f98a2";
+data RE_ANGRY hex "f09f98a1";
+data RE_THANKS hex "f09f998f";
+data M_RX_BAD str "invalid arguments for conversationNetwork.setReaction";
+data M_RX_NF str "message not found";
+data M_RX_SYS str "message cannot be reacted to";
+data M_RX_NOPM str "message has no provider message id yet";
+data M_RX_GRP str "reactions in group chats are not supported";
+data M_RX_FULL str "too many reactions waiting to be sent";
+data M_RX_DB str "database error";
+data R_RX_OK1 str ",\"ok\":{";
+data R_RX_CM str "\"clientMutationId\":\"";
+data R_RX_MID str "\",\"messageId\":";
+data R_RX_RC str ",\"reaction\":\"";
+data R_RX_ACT str "\",\"requestedActive\":";
+data R_RX_ST str ",\"status\":\"succeeded\",\"reactions\":";
+data R_RX_EMP str "[]";
+data R_RX_END str "}}";
 
 data R_ID0 str "{\"id\":";
 data R_OK_NULL str ",\"ok\":null}";
@@ -893,6 +939,98 @@ func id_valid(o, l) {
   return 1;
 }
 
+
+// ======================= RS #432: conversationNetwork.setReaction =======================
+// reaction code (heart|like|haha|wow|cry|angry|thanks) or an emoji kept as is -> UTF-8 emoji at dst. Returns its length.
+func rx_emoji(co, cl, dst) {
+  if (eq_cd(co, cl, RC_HEART.off, RC_HEART.len)) { return ap_cd(dst, RE_HEART.off, RE_HEART.len) - dst; }
+  if (eq_cd(co, cl, RC_LIKE.off, RC_LIKE.len)) { return ap_cd(dst, RE_LIKE.off, RE_LIKE.len) - dst; }
+  if (eq_cd(co, cl, RC_HAHA.off, RC_HAHA.len)) { return ap_cd(dst, RE_HAHA.off, RE_HAHA.len) - dst; }
+  if (eq_cd(co, cl, RC_WOW.off, RC_WOW.len)) { return ap_cd(dst, RE_WOW.off, RE_WOW.len) - dst; }
+  if (eq_cd(co, cl, RC_CRY.off, RC_CRY.len)) { return ap_cd(dst, RE_CRY.off, RE_CRY.len) - dst; }
+  if (eq_cd(co, cl, RC_ANGRY.off, RC_ANGRY.len)) { return ap_cd(dst, RE_ANGRY.off, RE_ANGRY.len) - dst; }
+  if (eq_cd(co, cl, RC_THANKS.off, RC_THANKS.len)) { return ap_cd(dst, RE_THANKS.off, RE_THANKS.len) - dst; }
+  cpy(dst, co, cl);
+  return cl;
+}
+
+func rx_bad(id_o, id_l) { return reply_code(id_o, id_l, ERR_INVALID, sp_mk(M_RX_BAD.off, M_RX_BAD.len)); }
+
+// args {messageId, reaction, active?, clientMutationId?} (+ snake_case aliases). The reaction is written to message_reactions and queued
+// for sending (1:1 chats); the reply carries the aggregated reactions of the message like the Zalo worker.
+func op_react(id_o, id_l, ao, al) {
+  if (ao == 0 || al < 2 || mem[ao] != 123) { return rx_bad(id_o, id_l); }
+  let e = ao + al;
+  let out = L_ENV + 3500;
+  let p = js_ws(ao + 1, e);
+  let mid = 0 - 1; let rc = 0; let act = 1; let cm = 0;
+  while (1) {
+    let jr = js_next(p, e, out);
+    if (jr < 0) { return rx_bad(id_o, id_l); }
+    if (jr == 0) { p = ld64le(out + 32); break; }
+    let ko = ld64le(out); let kl = ld64le(out + 8); let vo = ld64le(out + 16); let vl = ld64le(out + 24);
+    if (eq_cd(ko, kl, K_RX_MID1.off, K_RX_MID1.len) || eq_cd(ko, kl, K_RX_MID2.off, K_RX_MID2.len)) {
+      let v = 0 - 1;
+      if (vl >= 3 && mem[vo] == 34 && mem[vo + vl - 1] == 34) { v = js_int(vo + 1, vl - 2); } else { v = js_int(vo, vl); }
+      if (mid >= 0 || v < 1 || v > 9007199254740992) { return rx_bad(id_o, id_l); }
+      mid = v;
+    } else if (eq_cd(ko, kl, K_RX_R1.off, K_RX_R1.len) || eq_cd(ko, kl, K_RX_R2.off, K_RX_R2.len) || eq_cd(ko, kl, K_RX_R3.off, K_RX_R3.len)
+        || eq_cd(ko, kl, K_RX_R4.off, K_RX_R4.len) || eq_cd(ko, kl, K_RX_R5.off, K_RX_R5.len)) {
+      if (rc != 0) { return rx_bad(id_o, id_l); }
+      let c1 = str_content(sp_mk(vo, vl), 31, 1);
+      if (c1 < 0 && vl != 2) { return rx_bad(id_o, id_l); }
+      if (c1 >= 0) { rc = c1; }
+    } else if (eq_cd(ko, kl, K_RX_ACT.off, K_RX_ACT.len)) {
+      if (eq_cd(vo, vl, K_RX_TRUE.off, K_RX_TRUE.len)) { act = 1; }
+      else if (eq_cd(vo, vl, K_RX_FALSE.off, K_RX_FALSE.len)) { act = 0; }
+      else { return rx_bad(id_o, id_l); }
+    } else if (eq_cd(ko, kl, K_RX_CM1.off, K_RX_CM1.len) || eq_cd(ko, kl, K_RX_CM2.off, K_RX_CM2.len)) {
+      let c2 = str_content(sp_mk(vo, vl), 128, 1);
+      if (c2 >= 0) { cm = c2; }
+    }
+    p = ld64le(out + 32);
+  }
+  if (js_ws(p, e) != e || mid < 0) { return rx_bad(id_o, id_l); }
+  if (act != 0 && rc == 0) { return rx_bad(id_o, id_l); }
+  let eb = L_ENV + 3600;
+  let el = 0;
+  if (act != 0) { el = rx_emoji(sp_off(rc), sp_len(rc), eb); }
+  let sl = rx_alloc();
+  if (sl == 0) { return reply_domain(id_o, id_l, M_RX_FULL.off, M_RX_FULL.len); }
+  st64le(RX_ACC, ld64le(SUP_ACC));
+  let dr = wa_db_bridge::db_rx_set(mid, act, sl, sp_mk(eb, el));
+  wa_db_bridge::db_close();
+  zero(eb, 64);
+  if (dr != 1) {
+    rx_free(sl);
+    if (dr == 0) { return reply_domain(id_o, id_l, M_RX_NF.off, M_RX_NF.len); }
+    if (dr == 0 - 2) { return reply_domain(id_o, id_l, M_RX_SYS.off, M_RX_SYS.len); }
+    if (dr == 0 - 3) { return reply_domain(id_o, id_l, M_RX_NOPM.off, M_RX_NOPM.len); }
+    if (dr == 0 - 4) { return reply_domain(id_o, id_l, M_RX_GRP.off, M_RX_GRP.len); }
+    return reply_domain(id_o, id_l, M_RX_DB.off, M_RX_DB.len);
+  }
+  st64le(sl + 24, now_s() * 1000);
+  st64le(sl, 1);
+  let q = ap_cd(rp_begin(id_o, id_l), R_RX_OK1.off, R_RX_OK1.len);
+  if (cm != 0) {
+    q = ap_cd(q, R_RX_CM.off, R_RX_CM.len);
+    q = ap_mem(q, sp_off(cm), sp_len(cm));
+    q = ap_cd(q, R_RX_MID.off, R_RX_MID.len);
+  } else {
+    q = ap_cd(q, R_RX_MID.off + 2, R_RX_MID.len - 2);
+  }
+  q = ap_i(q, mid);
+  q = ap_cd(q, R_RX_RC.off, R_RX_RC.len);
+  if (rc != 0) { q = ap_mem(q, sp_off(rc), sp_len(rc)); }
+  q = ap_cd(q, R_RX_ACT.off, R_RX_ACT.len);
+  if (act != 0) { q = ap_cd(q, K_RX_TRUE.off, K_RX_TRUE.len); } else { q = ap_cd(q, K_RX_FALSE.off, K_RX_FALSE.len); }
+  q = ap_cd(q, R_RX_ST.off, R_RX_ST.len);
+  let jl = ld64le(RX_OUTL);
+  if (jl > 0) { q = ap_mem(q, RX_OUT, jl); } else { q = ap_cd(q, R_RX_EMP.off, R_RX_EMP.len); }
+  q = ap_cd(q, R_RX_END.off, R_RX_END.len);
+  return rp_send(q);
+}
+
 // Handles one request line mem[off..off+len) (no trailing newline). Always writes exactly one reply line. Returns 0.
 export func handle_line(off, len) {
   if (len > 524288) { return reply_code(0, 0, ERR_INVALID, sp_mk(M_INVALID.off, M_INVALID.len)); }
@@ -955,5 +1093,6 @@ export func handle_line(off, len) {
     st64le(CP_NEXT, 0);
     return reply_null(id_o, id_l);
   }
+  if (eq_cd(op_o, op_l, S_OP_REACT.off, S_OP_REACT.len)) { return op_react(id_o, id_l, ar_o, ar_l); }
   return reply_code(id_o, id_l, ERR_UNSUPPORTED, sp_mk(M_UNSUPPORTED.off, M_UNSUPPORTED.len));
 }

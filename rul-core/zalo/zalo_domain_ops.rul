@@ -6412,7 +6412,15 @@ $f119_rawe = CmpEq $f119_raw -9
 $f119_neg = CmpLt %rc 0
 $f119_api = MaskAnd $f119_rawe $f119_neg
 If $f119_api
-  # RS #432: server-side application error (e.g. group left / error_code 114): skip this group so one bad group never blocks the backfill; transport errors (rc<0 other than -9) are NOT stamped and are retried
+  # RS #432: only a PERMANENT group error (error_code 114: not a member / group left) is stamped so the backfill moves on to the next group. Session/transient errors (102, rate limit, anything else) are NOT stamped: the phase ends for this run and the group is retried on the next backfill; transport errors (rc<0 other than -9) are likewise not stamped
+  $f119_ec = RegionLoad i64x1 15 1
+  $f119_perm = CmpEq $f119_ec 114
+  $f119_tmp = MaskNot $f119_perm
+  If $f119_tmp
+    RegionStore i64x1 2 51 1
+    RegionStore i64x1 2 46 4
+    Return 0
+  End
   %stmt = Call 78(S_187.off, S_187.len)
   $f119_oks = CmpGt %stmt 0
   If $f119_oks
