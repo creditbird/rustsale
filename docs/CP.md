@@ -1,6 +1,6 @@
-# RustSale Common Patterns (CP.md)
+# RSale Common Patterns (CP.md)
 
-Tài liệu chuẩn hóa các mẫu thiết kế và quy tắc kỹ thuật (Common Patterns - CP) cốt lõi trong hệ thống RustSale CRM, đặc biệt là tầng xử lý đa kênh (Omnichannel Messaging), giao thức nhà cung cấp (Zalo, WhatsApp, FB, Telegram), quản lý trạng thái tin nhắn và khả năng chịu lỗi (fault tolerance).
+Tài liệu chuẩn hóa các mẫu thiết kế và quy tắc kỹ thuật (Common Patterns - CP) cốt lõi trong hệ thống RSale CRM, đặc biệt là tầng xử lý đa kênh (Omnichannel Messaging), giao thức nhà cung cấp (Zalo, WhatsApp, Facebook Messenger, Email), quản lý trạng thái tin nhắn và khả năng chịu lỗi (fault tolerance).
 
 ---
 

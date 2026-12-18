@@ -1,12 +1,12 @@
 # ⚙️ Hướng Dẫn Sử Dụng: Cài Đặt Hệ Thống & Quản Lý Kênh Kết Nối (Settings)
 
-> 💡 **Tổng quan:** Phân hệ **Cài Đặt Hệ Thống (Settings)** là nơi quản lý toàn bộ các kết nối tài khoản đa kênh (Zalo cá nhân, Zalo OA, Email SMTP, Facebook Fanpage, WhatsApp Web/API), kiểm tra trạng thái lắng nghe thời gian thực (Realtime Listener) và quản lý bản quyền thiết bị phần cứng (HWID License).
+> 💡 **Tổng quan:** Phân hệ **Cài Đặt Hệ Thống (Settings)** của **RSale** là nơi quản lý toàn bộ kết nối tài khoản 4 kênh (**Zalo** qua `zca-rl`, **WhatsApp** qua `wa-rl`, **Facebook Fanpage**, **Email SMTP**), cấu hình thông báo/âm thanh, kiểm tra trạng thái lắng nghe thời gian thực và quản lý bản quyền thiết bị (HWID License).
 
 ---
 
 ## 📸 Giao Diện Cài Đặt Hệ Thống
 
-![Cài Đặt Hệ Thống RustSale](./images/12_cai_dat_he_thong.png)
+![Cài Đặt Hệ Thống RSale](./images/12_cai_dat_he_thong.png)
 
 ---
 
@@ -28,7 +28,7 @@ Chuyển đổi giữa các kênh liên kết:
 * **💬 Zalo:** Quản lý các tài khoản Zalo cá nhân được kết nối vào hệ thống.
 * **✉️ Email:** Quản lý tài khoản gửi thư SMTP (Gmail, Outlook, Resend, Amazon SES).
 * **🌐 Facebook:** Kết nối Access Token Fanpage Facebook và quản lý quyền Page.
-* **📱 WhatsApp:** Quản lý phiên quét mã QR WhatsApp Web.
+* **📱 WhatsApp:** Quản lý kết nối tài khoản WhatsApp qua mã QR (worker thuần Rul `wa-rl`).
 
 ---
 
@@ -54,4 +54,4 @@ Chuyển đổi giữa các kênh liên kết:
 ---
 
 > [!IMPORTANT]
-> **Quản lý Bản quyền & HWID:** Tài khoản của bạn được kích hoạt theo chế độ `PRO Plan • HWID Active` gắn liền với mã định danh máy tính phần cứng để đảm bảo quyền lợi sở hữu độc quyền và tự động nhận các bản cập nhật tính năng mới qua Cloudflare R2.
+> **Bản quyền, Sao lưu & Tự động hoá:** Bản quyền được gắn định danh phần cứng (`HWID`, quản lý qua `rustsale-license-worker`). Bạn có thể sao lưu/khôi phục dữ liệu CRM an toàn bằng tệp `.rsbak` (`rsale-cli backup` / `rsale-cli restore`) và tự động hoá toàn bộ tác vụ qua [`rsale-cli`](../v4/rul-cli.md) hoặc [`rsale-mcp`](../v4/rul-mcp.md).

@@ -1,8 +1,8 @@
-# RSale (rustsale-v4) Linux packages (GTK 4)
+# RSale (`rustsale-v4`) Linux Packages (GTK 4 / NSH `v0.10.1`)
 
-The Linux release is the GTK 4 host built by `nsh package --target linux` (decision of 22/11, issue #48).
-The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (DT_NEEDED), so a missing
-library stops the binary before it starts. It does not link WebKitGTK. The
+The Linux desktop release is the native GTK 4 host built by `nsh package --target linux` (NSH `v0.10.1`, `0` Rust) bundled with all **12 pure-Rul `v1.3.1` binaries** and the `cloak-runtime` Google Maps sidecar (package version `0.1.0-26`).
+The v4 runner links `libgtk-4.so.1` (and the usual GTK/pango/cairo libraries) at load time (`DT_NEEDED`), so a missing
+library stops the binary before it starts. WebKitGTK 6.0 is lazy-loaded via `dlopen` on demand (never `DT_NEEDED`). The
 packages here declare those dependencies, which the plain nsh `.tar.gz` does not.
 
 | Format | Files | Declares |
@@ -11,9 +11,10 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 openssl glibc sqlite zlib)`, `optdepends=(webkitgtk-6.0)` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
 
-Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`; the CLI is `/opt/rustsale-v4/rsale-cli` with `/usr/bin/rsale-cli`; compat `/usr/bin/rustsale` and `/usr/bin/rustsale-cli` still point to it, RS #457; MCP is `rsale-mcp` + compat `rustsale-mcp`),
+Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle, all 12 pure-Rul binaries, and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`), `/usr/bin/rsale-cli` (CLI binary at `/opt/rustsale-v4/rsale-cli`; legacy compat symlinks `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rustsale-v4/rustsale-cli` all point to it), `/usr/bin/rsale-mcp` (thin 10-tool MCP server at `/opt/rustsale-v4/rsale-mcp`; compat `/usr/bin/rustsale-mcp`), `/usr/bin/rustsale-daemon` + pure-Rul workers (`rustsale-rul-worker`, `rustsale-zalo-worker`, `rustsale-wa-worker`, `rustsale-media-worker`, `rustsale-scraper-worker`, `rustsale-util-worker`, `rustsale-license-worker`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`),
 `/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
-These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
+*(Note: in the headless container without a GUI, `/usr/bin/rsale` links to `rsale-cli` instead; see [`packaging/container/README.md`](../container/README.md).)*
+These names differ from the retired v3 package (`rustsale`, `/opt/rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 
 ## Build
 
@@ -40,7 +41,7 @@ at `<dir of the runner>/cloak-runtime`, so every package puts it at
   `scripts/assert-portable-sidecar.ts` and, off CI, `scripts/smoke-test-compiled-sidecar.ts` (clean room: launches Chromium, evaluates a script).
   `build.sh` calls it right after `nsh package`; `build-deb-container.sh` builds it once on the host and copies it in.
 - `stage_tree` (used by every package script) refuses a tree whose `cloak-runtime` is missing, not executable, not an ELF file, under
-  10 MB (a stub) or carries a build path. `test-sidecar-gate.sh <sidecar>` checks those refusals; CI runs it in the `sidecar` job of `nsh-v3-gates`.
+  10 MB (a stub) or carries a build path. `test-sidecar-gate.sh <sidecar>` checks those refusals; Linux releases are packaged and verified via [`.github/workflows/build-deb.yml`](../../.github/workflows/build-deb.yml).
 - The browser itself (Chromium) is not in the package: CloakBrowser downloads it on the first job into its cache (`~/.cloakbrowser`).
 
 ## Where each package runs (checked 24/11/2026)

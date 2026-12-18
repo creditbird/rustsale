@@ -1,12 +1,12 @@
 # 🌐 Hướng Dẫn Sử Dụng: Facebook Hub (Quản Trị Fanpage & Tự Động Hóa)
 
-> 💡 **Tổng quan:** **Facebook Hub** là trung tâm điều hành Fanpage và Group Facebook của **RustSale Pro**, cho phép bạn kết nối token an toàn qua **Keyring Vault**, soạn thảo và lên lịch bài viết đa định dạng, tự động hóa trả lời bình luận và nhắn tin cho khách hàng tương tác trên bài viết.
+> 💡 **Tổng quan:** **Facebook Hub** là trung tâm điều hành Fanpage Facebook của **RSale**, cho phép bạn kết nối token an toàn qua **Secret Vault**, soạn thảo và lên lịch bài viết đa định dạng, tự động hóa trả lời bình luận (`rustsale-fb-poller`) và nhắn tin cho khách hàng tương tác trên bài viết.
 
 ---
 
 ## 📸 Giao Diện Facebook Hub
 
-![Facebook Hub RustSale](./images/06_facebook_hub.png)
+![Facebook Hub RSale](./images/06_facebook_hub.png)
 
 ---
 

@@ -150,7 +150,7 @@ Link Webhook sẽ là:
 sequenceDiagram
     autonumber
     actor Customer as Khách hàng (User)
-    participant App as RustSale Desktop App
+    participant App as RSale Desktop App
     participant PayOS as Cổng thanh toán PayOS
     participant Supabase as Supabase DB (Backend)
 

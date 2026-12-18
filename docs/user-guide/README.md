@@ -1,7 +1,7 @@
-# 🚀 RustSale CRM & Outreach Pro - Cẩm Nang Hướng Dẫn Sử Dụng Toàn Tập
+# 🚀 RSale — Cẩm Nang Hướng Dẫn Sử Dụng Toàn Tập
 
-> 💡 **Chào mừng bạn đến với RustSale CRM & Outreach Pro!**  
-> Hệ thống nền tảng tất-cả-trong-một (All-in-One Growth Operating System) kết hợp giữa **CRM quản trị phễu bán hàng** và **Hệ thống Outreach đa kênh tự động** (Google Maps Scraper, Zalo, Facebook, WhatsApp, Email).
+> 💡 **Chào mừng bạn đến với RSale v4!**
+> Hệ thống CRM & Hội thoại đa kênh native (GTK 4 / NSH `0.10.1` + thuần Rul `v1.3.1`), kết hợp **quản trị phễu bán hàng local-first**, **nhắn tin 4 kênh** (Zalo, WhatsApp, Facebook Messenger, Email), **quét Google Maps tự động**, và **tự động hoá CLI (`rsale-cli`) + MCP (`rsale-mcp`)**.
 
 ---
 
@@ -13,7 +13,7 @@ Bạn có thể sao chép toàn bộ thư mục này hoặc từng bài viết d
 | :---: | :--- | :--- | :--- |
 | **01** | **Bảng Điều Khiển Hệ Thống** | [`01_bang_dieu_khien.md`](./01_bang_dieu_khien.md) | Đo lường KPI doanh thu, phễu bán hàng, cơ hội thành công |
 | **02** | **Quét Google Maps Tự Động** | [`02_quet_google_maps.md`](./02_quet_google_maps.md) | Cào dữ liệu doanh nghiệp địa phương, chống chặn IP CloakBrowser |
-| **03** | **Quản Lý Khách Hàng Tiềm Năng** | [`03_khach_hang_tiem_nang.md`](./03_khach_hang_tiem_nang.md) | Danh sách 3900+ Leads, bộ lọc trạng thái, phân loại data |
+| **03** | **Quản Lý Khách Hàng Tiềm Năng** | [`03_khach_hang_tiem_nang.md`](./03_khach_hang_tiem_nang.md) | Quản lý Leads, bộ lọc trạng thái, nhập `.csv`/`.xlsx` và xuất `.csv` |
 | **04** | **Quản Lý Danh Mục & Thẻ Tag** | [`04_quan_ly_danh_muc.md`](./04_quan_ly_danh_muc.md) | Phân nhóm ngành nghề, chiến dịch cào, quản lý tag khách |
 | **05** | **Hội Thoại Đa Kênh (Omnichannel)** | [`05_hoi_thoai_da_kenh.md`](./05_hoi_thoai_da_kenh.md) | Hợp nhất tin nhắn Zalo, WhatsApp, Facebook, Email về 1 màn hình |
 | **06** | **Facebook Hub** | [`06_facebook_hub.md`](./06_facebook_hub.md) | Quản lý Fanpage, lên lịch bài đăng đa định dạng, auto-comment |
@@ -22,7 +22,7 @@ Bạn có thể sao chép toàn bộ thư mục này hoặc từng bài viết d
 | **09** | **Tiếp Cận Khách Hàng Email** | [`09_tiep_can_email.md`](./09_tiep_can_email.md) | Quản lý máy chủ SMTP, gửi Cold Email, cá nhân hóa biến số |
 | **10** | **Quy Trình Bán Hàng (Kanban)** | [`10_quy_trinh_ban_hang.md`](./10_quy_trinh_ban_hang.md) | 5 bước chuyển đổi: Tiềm năng -> Demo -> Báo giá -> Đàm phán -> Chốt |
 | **11** | **Danh Bạ Khách Hàng Đã Chốt** | [`11_danh_ba_da_chot.md`](./11_danh_ba_da_chot.md) | Lưu trữ khách hàng chuyển đổi thành công, chăm sóc tái mua |
-| **12** | **Cài Đặt Hệ Thống & Bản Quyền** | [`12_cai_dat_he_thong.md`](./12_cai_dat_he_thong.md) | Kết nối kênh Zalo/FB/WA/Email, kiểm tra phiên, khóa HWID |
+| **12** | **Cài Đặt Hệ Thống & Bản Quyền** | [`12_cai_dat_he_thong.md`](./12_cai_dat_he_thong.md) | Kết nối 4 kênh (Zalo/WA/FB/Email), thông báo, sao lưu `.rsbak`, CLI/MCP & HWID |
 
 ---
 

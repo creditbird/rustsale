@@ -1,26 +1,26 @@
-# RustSale v4 Headless Server Container (RS-V4 #348)
+# RSale v4 Headless Server Container (`Containerfile.headless`)
 
-Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**), gom đủ bộ 13 binary headless của RustSale v4 trong `/opt/rustsale-v4/`:
+Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootless**, **0 GTK4 / 0 WebKitGTK / 0 X11 server / 0 Wayland compositor**, **0 Rust**), gom đủ bộ **13 binary headless** của RSale v4 (12 binary thuần Rul `v1.3.1` Compact `.rul` + `cloak-runtime`) trong `/opt/rustsale-v4/`:
 
 | Đường dẫn trong container | Vai trò | Symlink `/usr/bin` |
 |---|---|---|
 | `/opt/rustsale-v4/rustsale-daemon` | HTTP control plane (`127.0.0.1:8787`, `/healthz`, `/v1/rpc`, `/mcp`, rate limit, `audit.jsonl`, lịch chiến dịch nền 5s + `daemon.runCampaignTick`) | `/usr/bin/rustsale-daemon` |
 | `/opt/rustsale-v4/rsale-mcp` | MCP mỏng 10 công cụ thuần Rul (stdio + Streamable HTTP; env `RSALE_*`, fallback `RUSTSALE_*`) | `/usr/bin/rsale-mcp`, compat `/usr/bin/rustsale-mcp` |
-| `/opt/rustsale-v4/rsale-cli` | CLI JSON-first (`--fields/--compact/--limit`) + QR ASCII thuần Rul | `/usr/bin/rsale-cli`, `/usr/bin/rsale`, compat `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
+| `/opt/rustsale-v4/rsale-cli` | CLI JSON-first 22 nhóm lệnh (`--fields`/`--compact`/`--limit`) + `.rsbak` backup/restore + QR ASCII thuần Rul | `/usr/bin/rsale-cli`, `/usr/bin/rsale`, compat `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
 | `/opt/rustsale-v4/rustsale-fb-poller` | Facebook Comment Automation poller thuần Rul (`--once` / `--loop`, AES-256-GCM + TLS) | `/usr/bin/rustsale-fb-poller` |
 | `/opt/rustsale-v4/rustsale-campaign-scheduler` | Unified Multi-Step Campaign Scheduler thuần Rul (`--claim` / `--complete`, SQLite WAL) | `/usr/bin/rustsale-campaign-scheduler` |
 | `/opt/rustsale-v4/rustsale-zalo-worker` | Zalo worker thuần Rul (`zca-rl` + SQLite + OpenSSL 3 + zlib, NDJSON `--stdio`) | `/usr/bin/rustsale-zalo-worker` |
 | `/opt/rustsale-v4/rustsale-license-worker` | License & Supabase auth worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-license-worker` |
 | `/opt/rustsale-v4/rustsale-util-worker` | Utility/SMTP/XLSX/CSV worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-util-worker` |
 | `/opt/rustsale-v4/rustsale-scraper-worker` | Google Maps & catalog scraper worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-scraper-worker` |
-| `/opt/rustsale-v4/rustsale-media-worker` | Media spool/QR/outbox worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-media-worker` |
+| `/opt/rustsale-v4/rustsale-media-worker` | Media spool, bộ đệm thumbnail `<= 320px` (~18 MiB RSS), QR PNG & outbox worker thuần Rul (NDJSON `--stdio`) | `/usr/bin/rustsale-media-worker` |
 | `/opt/rustsale-v4/rustsale-rul-worker` | SQLite/CRM worker thuần Rul (`libsqlite3.so.0`) | `/usr/bin/rustsale-rul-worker` |
 | `/opt/rustsale-v4/rustsale-wa-worker` | WhatsApp worker thuần Rul (`wa-rl`, 5 ops + giám sát phiên nền, 0 Rust) | `/usr/bin/rustsale-wa-worker` |
 | `/opt/rustsale-v4/cloak-runtime` | Trình điều khiển Google Maps headless dùng `/usr/bin/chromium` | *(gọi theo đường dẫn tuyệt đối)* |
 
 ## 1. Chuẩn bị thư mục binary và build image
 
-Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, gói `chromium` Debian thuần không cần Snap). Cả 12 binary Rul (`rustsale-daemon`, `rustsale-mcp`, `rustsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`, `rustsale-wa-worker`) và `cloak-runtime` (có thể tách từ gói `rustsale-v4_0.1.0-26_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
+Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, gói `chromium` Debian thuần không cần Snap). Cả 12 binary thuần Rul (`rustsale-daemon`, `rsale-mcp`, `rsale-cli`, `rustsale-fb-poller`, `rustsale-campaign-scheduler`, `rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, `rustsale-media-worker`, `rustsale-rul-worker`, `rustsale-wa-worker`) và `cloak-runtime` (có thể tách từ gói `rustsale-v4_0.1.0-26_amd64.deb` build cho `debian:13`) đều tương thích trực tiếp với Debian 13 (0 Rust).
 
 ```bash
 # Ví dụ gom 13 binary vào một thư mục tạm ngoài repo:
@@ -97,24 +97,30 @@ journalctl --user -u rustsale-headless.service -n 50 --no-pager
 
 ## 4. Khởi tạo token CLI & chạy MCP từ container
 
+Trong container headless (không có GUI), `/usr/bin/rsale` trỏ trực tiếp tới `rsale-cli` (các symlink tương thích `rustsale`, `rustsale-cli`, `rustsale-mcp` vẫn hoạt động).
+
 ```bash
 # Tạo Bearer token lần đầu (chỉ in token thô 1 lần, tự lưu SHA-256 vào /data/local-api-clients.json quyền 0600)
-podman exec rustsale-headless rustsale token create \
+podman exec rustsale-headless rsale token create \
   --data-dir /data \
-  --name openmausbot \
+  --name agent \
   --scopes inbox,timeline,read,crm_write,send
 
-# Kiểm tra trạng thái hệ thống
-podman exec rustsale-headless rustsale status
+# Kiểm tra trạng thái hệ thống & truy vấn gọn tiết kiệm token
+podman exec rustsale-headless rsale status
+podman exec -e RSALE_TOKEN="$TOKEN" rustsale-headless \
+  rsale --json --compact --fields id,name,status --limit 20 leads list
 
-# Chạy MCP 10 công cụ qua stdio (không cần bunx mcp-remote)
+# Chạy MCP mỏng 10 công cụ qua stdio (không cần bunx mcp-remote)
 podman exec -i \
   -e RSALE_URL=http://127.0.0.1:8787 \
   -e RSALE_TOKEN="$TOKEN" \
   rustsale-headless rsale-mcp --stdio
 ```
 
+> Biến môi trường ưu tiên `RSALE_*` (`RSALE_URL`, `RSALE_TOKEN`, `RSALE_TOKEN_FILE`, `RSALE_DATA_DIR`, `RSALE_MCP_PORT`, `RSALE_SMTP_PASSWORD`, `RSALE_FB_TOKEN`) và tự động fallback sang `RUSTSALE_*`.
+
 ## 5. Sao lưu & vệ sinh dung lượng
 
-- Toàn bộ trạng thái nằm trong volume `/data` (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`, `thumbs/`). Luôn sao lưu bằng `sqlite3 ... ".backup ..."` hoặc dừng service trước khi snapshot DB.
+- Toàn bộ trạng thái nằm trong volume `/data` (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/`, `allowed-images/`, `attachment-spool/`, `thumbs/`). Dùng `podman exec rustsale-headless rsale backup --db /data/rustsale.db` để tạo bản sao `.rsbak` an toàn (chế độ chỉ đọc, tự lọc bỏ session/token/mật khẩu, quyền `0600`), hoặc `sqlite3 ... ".backup ..."`.
 - Kiểm tra dung lượng đĩa và dọn ảnh cũ sau khi nâng phiên bản: `df -h /` và `podman image prune -f`.

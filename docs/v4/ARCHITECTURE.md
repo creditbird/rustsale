@@ -1,64 +1,76 @@
-# RustSale v4 Architecture (GA)
+# RSale v4 Architecture
 
-**Repository:** `creditbird/rustsale` — GA architecture on **`master`** (legacy v3 preserved immutably on `archive/v3-master-2026-12-16` / `archive/v3-master`)
-**Stack:** NSH `v0.8.1` TSX (`app/`, `0` lines of Rust) + **11 pure-Rul `v1.3.1` native binaries** (`.rul` text/compact source → `.rl` binary IR) + **2 specialized sidecars** (slim WhatsApp-only `rustsale-engine` + headless Chromium `cloak-runtime`)
+- **Repository:** `creditbird/rustsale` — active v4 codebase on **`master`** (legacy v3 preserved immutably on `archive/v3-master-2026-12-16` / `archive/v3-master`)
+- **Stack:** **NSH `v0.10.1` pure TSX** (`app/`, `0` Rust) + **12 pure-Rul `v1.3.1` Compact `.rul` native binaries** (`rul-core/`, `70` tracked non-vendor `.rul` files, `0` Rust) + **1 specialized sidecar** (`cloak-runtime` headless Chromium for Google Maps scraping).
 
 ---
 
-## 1. Three-Layer Topology
+## 1. Three-Layer Process Topology
 
-RustSale v4 separates UI rendering, pure-Rul domain workers/services, and the two remaining specialized sidecars into independent OS processes communicating over newline-delimited JSON (NDJSON). Nothing is loaded into the desktop UI process via `dlopen` or an in-process Rust bridge.
+RSale v4 isolates UI rendering, pure-Rul domain services, and headless browser scraping into independent OS processes communicating over newline-delimited JSON (NDJSON) stdio pipes or loopback HTTP. There is **zero Rust code** in the repository (`0` tracked `.rs`, `Cargo.toml`, or `Cargo.lock` files).
 
 ```text
 +---------------------------------------------------------------------------------+
-| Layer 1 — Desktop Shell: app/ (NSH v0.8.1 TSX, 0 lines of Rust)                 |
-|   - app/nsh.json has NO "rust" key; `nsh check` & `nsh test -j 1` need no cargo |
+| Layer 1 — Desktop Shell: app/ (NSH v0.10.1 pure TSX, GTK 4, 0 lines of Rust)    |
+|   - app/nsh.json has NO "rust" key; `nsh check/build/test` need no Cargo        |
+|   - 150ms motion (<=200ms cap, honors reduceMotion) + iOS frosted glass (<=16px)|
 |   - Strict capability allowlist: absolute paths under /opt/rustsale-v4/ only    |
 |   - Pooled worker client (1 rw writer + N ro readers) + Rul sidecar supervisors |
+|   - <=320px thumbnail pipeline (${dataDir}/thumbs, 0 image bytes in QuickJS)    |
 |   - Isolated local data dir: ~/.local/share/rustsale-v4 (com.rustsale.crm.v4)   |
 +---------------------+--------------------------------------+--------------------+
                       | stdio NDJSON                         | stdio NDJSON
                       | (WORKER_PROTOCOL.md)                 | + {"event": ...}
                       v                                      v
 +--------------------------------------------+  +---------------------------------+
-| Layer 2 — 11 Pure-Rul v1.3.1 Binaries      |  | Layer 3 — 2 Specialized Sidecars|
-| (rul-core/**/*.rul, 0 GUI/X11 libs)        |  |                                 |
-|   - Core CRM/Inbox/AI: rustsale-rul-worker |  | - rustsale-engine (Rust):       |
-|   - Control plane:     rustsale-daemon     |  |     Slimmed to 5 WhatsApp ops + |
-|   - Agent/CLI surface: rustsale-mcp,       |  |     background WhatsAppSupervisor|
-|                        rustsale-cli        |  |     via whatsapp-rust (-148,024 |
-|   - Background jobs:   rustsale-fb-poller, |  |     net Rust LOC in Stage 3;    |
-|                rustsale-campaign-scheduler |  |     post-v4 target: `wa-rl`)    |
-|   - Channel & domain sidecars:             |  |                                 |
-|       rustsale-zalo-worker (zca-rl)        |  | - cloak-runtime (Bun/Chromium): |
-|       rustsale-license-worker              |  |     Headless Chromium driver    |
-|       rustsale-util-worker                 |  |     for Google Maps scraping    |
-|       rustsale-scraper-worker              |  +---------------------------------+
+| Layer 2 — 12 Pure-Rul v1.3.1 Binaries      |  | Layer 3 — Scraper Sidecar (1)   |
+| (rul-core/**/*.rul, Compact .rul, 0 GUI)   |  |                                 |
+|   - Core CRM/Inbox/AI: rustsale-rul-worker |  | - cloak-runtime (Bun/Chromium): |
+|   - Control plane:     rustsale-daemon     |  |     Headless Chromium driver    |
+|   - CLI & Thin MCP:    rsale-cli, rsale-mcp|  |     for Google Maps scraping    |
+|   - Background jobs:   rustsale-fb-poller, |  +---------------------------------+
+|                rustsale-campaign-scheduler |
+|   - Channel & domain sidecars:             |
+|       rustsale-zalo-worker (zca-rl)        |
+|       rustsale-wa-worker   (wa-rl)         |
+|       rustsale-license-worker              |
+|       rustsale-util-worker                 |
+|       rustsale-scraper-worker              |
 |       rustsale-media-worker                |
 +--------------------------------------------+
 ```
 
-In **Headless Server Mode** (§5), Layer 1 is omitted entirely: `rustsale-daemon` acts as the 24/7 supervisor and loopback HTTP/MCP control plane (`127.0.0.1:8787`), driving Layer 2 and Layer 3 directly inside a rootless Podman container with zero GUI libraries.
+In **Headless Server Mode** (§6), Layer 1 is omitted completely: `rustsale-daemon` serves as the 24/7 supervisor and loopback HTTP/MCP control plane (`127.0.0.1:8787`), orchestrating Layer 2 and Layer 3 inside a rootless Podman container with zero GUI libraries.
 
 ---
 
-## 2. Process Isolation, Data Boundaries & NDJSON Protocol
+## 2. Desktop UI Architecture (`app/`, NSH `v0.10.1`)
 
-### 2.1 Isolated Data Directory
+- **Native GTK 4 Runtime:** Prebuilt NSH `v0.10.1` runner (`0` Rust). WebKitGTK 6.0 is lazy-loaded via `dlopen` only on first WebView use (no `DT_NEEDED` link).
+- **Motion & Frosted Glass (Wave 1 — `RS #456`):**
+  - Standardized `150ms` transitions (ceiling `<= 200ms`, zero `transition-all`) across popovers, modals, toasts, info drawer, and image gallery (`MOTION_OVERLAY = 150ms`, tooltip delay `180ms`), respecting `reduceMotion()` on every animated surface.
+  - iOS-style frosted glass (`backdropFilter <= 16px`, `glassEffect: "regular"` on gallery HUD/filmstrip; `blur(14px)` on popovers/selects/toasts; `blur(12px)` on thread banner, composer, drawer sticky header, and pinned reaction bar; `blur(6px)` on modal backdrops). **Zero** glass or per-row reactive signals inside virtualized `<List>` rows.
+- **Memory & Media Pipeline (`RS #451`, `RS #454`):**
+  - `rustsale-media-worker` generates bounded `<= 320px` cached thumbnails (`<dataDir>/thumbs/<sha256>_<edge>.jpg|png`) with pure-Rul header bomb guards and fail-closed GIF validation. UI renders thumbnails via `file://` URLs through a 48-entry epoch-fenced LRU (`0` raw image bytes enter the QuickJS heap).
+  - Bundled two-note notification chime (`app/assets/notification.wav`, `capabilities.audio = true`) plays across all 4 channels when enabled.
 
-- **Desktop:** `app/nsh.json` pins `"id": "com.rustsale.crm.v4"`, `"singleInstance": true`, and `"dataDir": "${homeDir}/.local/share/rustsale-v4"`. Application state, SQLite WAL files (`rustsale.db`, `administrative-catalog/catalog.db`), spools (`attachment-spool/`, `attachments-spool/`, `import-spool/`, `qr-spool/`, `exports/`), and vault state never collide with legacy v3 data paths.
-- **Headless / Server:** Data location is supplied via `--data-dir` / `RUSTSALE_DATA_DIR` (container default: `/data`, dedicated host volume `~/.local/share/rustsale-headless`), enforced to mode `0700` with `0600` files (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/*`).
+---
 
-### 2.2 Process & Capability Boundaries
+## 3. Process Isolation, Data Boundaries & NDJSON Protocol
 
-- **Absolute packaged paths only:** Both `app/` (`app/worker/locate.ts`, `app/sidecars/rulSidecar.ts`) and `rustsale-daemon` invoke child binaries by absolute path under `/opt/rustsale-v4/` (or explicit test/env overrides) and never search `PATH`. `scripts/v4/nsh-capabilities` statically verifies every `process.execute` grant in `app/nsh.json`.
-- **Crash isolation & recovery:** Every worker/sidecar runs as a separate child process. If a child exits or traps, pending requests fail with `WORKER_EXITED`, the supervisor respawns the child with bounded restart budgets, and `rustsale-rul-worker` clients reopen their SQLite handles.
+### 3.1 Isolated Data Directory
+
+- **Desktop:** `app/nsh.json` pins `"id": "com.rustsale.crm.v4"`, `"singleInstance": true`, and `"dataDir": "${homeDir}/.local/share/rustsale-v4"`. SQLite WAL files (`rustsale.db`, `administrative-catalog/catalog.db`), spools (`attachment-spool/`, `attachments-spool/`, `import-spool/`, `qr-spool/`, `exports/`, `open-cache/`, `thumbs/`), and vault state never collide with legacy v3 data paths.
+- **Headless / Server:** Data location comes from `--data-dir` / `RSALE_DATA_DIR` (fallback `RUSTSALE_DATA_DIR`; container default `/data`, host volume `~/.local/share/rustsale-headless`), enforced to mode `0700` with `0600` state files (`rustsale.db`, `local-api-clients.json`, `audit.jsonl`, `secrets/*`).
+
+### 3.2 Process & Capability Boundaries
+
+- **Absolute packaged paths only:** Both `app/` (`app/worker/locate.ts`, `app/sidecars/rulSidecar.ts`) and `rustsale-daemon` launch child binaries via absolute paths under `/opt/rustsale-v4/` (or explicit overrides) and never search `PATH`. `scripts/v4/nsh-capabilities` statically verifies every capability grant in `app/nsh.json`.
+- **Crash isolation & recovery:** Every worker/sidecar runs as a separate child process. Crashes fail pending calls with `WORKER_EXITED`, trigger bounded supervisor restarts, and cause `rustsale-rul-worker` clients to reopen SQLite handles.
 - **Opaque generational DB handles:** `rustsale-rul-worker` issues 53-bit opaque handles (`salt << 33 | generation << 4 | slot`, max 16 open DBs per worker, `SQLITE_OPEN_NOFOLLOW`, relative path containment inside `dataDir`), preventing ABA aliasing across closes or restarts.
-- **SQLite WAL pooling:** The desktop pool runs 1 `rw` writer worker for all `effect` operations plus N `ro` reader workers for `read` operations, scaling read concurrency without cross-process lock contention.
+- **SQLite WAL pooling:** The desktop pool runs 1 `rw` writer worker (`effect` ops) + N `ro` reader workers (`read` ops).
 
-### 2.3 NDJSON Protocol Limits (`WORKER_PROTOCOL.md`)
-
-All stdio workers share the wire framing and safety rules defined in [WORKER_PROTOCOL.md](WORKER_PROTOCOL.md):
+### 3.3 NDJSON Protocol Limits (`WORKER_PROTOCOL.md`)
 
 | Rule / Limit | Value | Enforcement |
 |---|---|---|
@@ -66,109 +78,106 @@ All stdio workers share the wire framing and safety rules defined in [WORKER_PRO
 | Request line buffer | `1,048,576 B` (`1 MiB`) | Worker returns `-106` and stays alive |
 | Reply payload cap | `1,000,000 B` (`~1 MB`) | Worker returns `-102`; timelines stop at `700,000 B` page budget with `nextCursor` |
 | Binary payloads (media, QR, imports) | **File path only** | Passed via spool files under `dataDir`; no inline base64 over worker NDJSON |
-| List queries | **Cursor-paged** | Never fetch unbounded tables; batched ops avoid N+1 calls per render |
-| Operation grouping | `read` vs `effect` | Read-only ops vs state/external side-effect ops (deny-by-default as `effect`) |
+| List queries | **Cursor-paged** | Unbounded table fetches are forbidden |
+| Operation grouping | `read` vs `effect` | Deny-by-default as `effect` |
 | Async notifications | `{"event":"<name>","data":...}` | Unsolicited lines for QR login, campaign/import/scraper progress, and channel state |
 
 ---
 
-## 3. Binary & Sidecar Inventory (11 Pure-Rul + 2 Sidecars)
+## 4. Binary & Sidecar Inventory (12 Pure-Rul + 1 Sidecar)
 
-### 3.1 Pure-Rul `v1.3.1` Binaries (11)
+### 4.1 Pure-Rul `v1.3.1` Compact `.rul` Binaries (12)
 
-All 11 binaries are compiled from `rul-core/**/*.rul` with Rul `v1.3.1` stdlib modules (`io`, `json_tape`, `base64`, `sha256`, `tls`, `http_client`, `ws_frame`, `sqlite_stmt`) plus three vendored RFC stdlib modules in `rul-core/vendor/stdlib/{csv,zip,smtp}.rul`. Every binary links zero GUI/X11 libraries (`libc`, plus only the required minimal system libraries such as `libsqlite3`, `libssl`/`libcrypto`, or `zlib1g`).
+All 12 binaries compile from `rul-core/**/*.rul` (`70` tracked non-vendor `.rul` files, 100% Compact `.rul` enforced by `scripts/v4/check-compact-rul.sh`) with the Rul `v1.3.1` stdlib plus three vendored RFC modules in `rul-core/vendor/stdlib/{csv,zip,smtp}.rul`. Every binary links **zero** GTK4/WebKit/X11 libraries and respects Rul's `<= 64` `region_decl` limit.
 
 | # | Binary | Source & Build Script | Role & Operations |
 |---|---|---|---|
-| 1 | `rustsale-rul-worker` | `rul-core/src/rustsale_worker.rul`<br>`scripts/v4/build-rul-worker.sh` | SQLite WAL CRM, leads/deals/categories, inbox & timeline queries, templates, campaigns, spool queue, conversation normalizer, `CAP_NONE` AI rule engine |
-| 2 | `rustsale-daemon` | `rul-core/daemon/*.rul`<br>`scripts/v4/build-rul-daemon.sh` | 24/7 headless HTTP control plane (`127.0.0.1:8787`: `GET /healthz`, `POST /v1/rpc`, `POST /mcp`), child process supervisor, Bearer SHA-256 auth (5 scopes), sliding-window rate limiter, `audit.jsonl`, 5s campaign tick |
-| 3 | `rustsale-mcp` | `rul-core/mcp/*.rul`<br>`scripts/v4/build-rul-mcp.sh` | Standalone 10-tool MCP server (`2025-06-18`) supporting `--stdio` (direct agent integration, no Node/Bun proxy) and Streamable HTTP `--http` |
-| 4 | `rustsale-cli` | `rul-core/cli/*.rul`<br>`scripts/v4/build-rul-cli.sh` | JSON-first CLI (`rustsale` / `rustsale-cli`) with 15 command groups (`serve`, `status`, `token`, `auth`, `inbox`, `chat`, `leads`, `categories`, `contacts`, `deals`, `campaigns`, `templates`, `outreach`, `maps`, `ai`) and pure-Rul ASCII QR rendering |
-| 5 | `rustsale-fb-poller` | `rul-core/facebook/*.rul`<br>`scripts/v4/build-rul-fb-poller.sh` | Standalone Facebook Comment Automation poller (`--once` / `--loop`) with AES-256-GCM vault decryption, TLS Graph API calls, and clean `signalfd` shutdown |
+| 1 | `rustsale-rul-worker` | `rul-core/src/rustsale_worker.rul`<br>`scripts/v4/build-rul-worker.sh` | SQLite WAL CRM, leads/deals/categories, inbox & timeline queries, templates, campaigns, spool queue, conversation normalizer, `CAP_NONE` AI rules |
+| 2 | `rustsale-daemon` | `rul-core/daemon/*.rul`<br>`scripts/v4/build-rul-daemon.sh` | 24/7 loopback HTTP control plane (`127.0.0.1:8787`: `/healthz`, `/v1/rpc`, `/mcp`), child supervisor, SHA-256 auth (5 scopes), sliding-window rate limiter, `audit.jsonl`, 5s campaign tick (`37/64` regions) |
+| 3 | `rsale-mcp` | `rul-core/mcp/*.rul`<br>`scripts/v4/build-rul-mcp.sh` | Thin 10-tool MCP server (`2025-06-18`, `--stdio` & `--http`, ~990 tokens, `23/64` regions; compat symlink `rustsale-mcp`) |
+| 4 | `rsale-cli` | `rul-core/cli/*.rul`<br>`scripts/v4/build-rul-cli.sh` | CLI-first JSON tool across **22 groups** with `--fields`/`--compact`/`--limit`, token management, `.csv`/`.xlsx` import & `.csv` export, `.rsbak` backup/restore, ASCII QR (`35/64` regions; headless alias `rsale`, compat `rustsale`/`rustsale-cli`) |
+| 5 | `rustsale-fb-poller` | `rul-core/facebook/*.rul`<br>`scripts/v4/build-rul-fb-poller.sh` | Facebook Comment Automation poller (`--once` / `--loop`) with AES-256-GCM vault decryption, TLS Graph API calls, and clean `signalfd` shutdown |
 | 6 | `rustsale-campaign-scheduler` | `rul-core/campaigns/*.rul`<br>`scripts/v4/build-rul-campaign-scheduler.sh` | Unified multi-step campaign scheduler (`--claim` / `--complete`) over SQLite WAL with stale-claim recovery |
-| 7 | `rustsale-zalo-worker` | `rul-core/zalo/*.rul`, `rul-core/zalo/vendor/zca_*.rul`<br>`scripts/v4/build-rul-zalo-worker.sh` | 100% pure-Rul Zalo worker built on `zca-rl` (QR login, session persistence, WebSocket listener, messaging, group/member APIs, friend requests) |
-| 8 | `rustsale-license-worker` | `rul-core/common/secret_vault.rul`, `rul-core/license/*.rul`<br>`scripts/v4/build-rul-license-worker.sh` | `secret_vault` (keyring/env/file), 10 `license.*` ops, compile-time fail-closed baked Supabase auth/billing, and 3s monotonic payment polling loop |
-| 9 | `rustsale-util-worker` | `rul-core/util/*.rul`, `rul-core/vendor/stdlib/{csv,zip,smtp}.rul`<br>`scripts/v4/build-rul-util-worker.sh` | `util.hardwareId`, `.xlsx`/`.csv` lead import (`importLeads.{inspectFile,execute,discardFile}` — `.xls` 1997 retired), `templates.testSmtpConnection`, `campaigns.sendEmailOutreach` |
-| 10 | `rustsale-scraper-worker` | `rul-core/scraper/*.rul`, `rul-core/vendor/stdlib/zip.rul`<br>`scripts/v4/build-rul-scraper-worker.sh` | 3 NET-1 ops (`facebook.discoverPages`, `facebook.saveAccount`, `catalog.loadCountry`) with SSRF guard + 12 Google Maps & Bounds supervisor ops (`googleMaps.*`, `googleMapsMore.*`) |
-| 11 | `rustsale-media-worker` | `rul-core/media/*.rul`, `rul-core/vendor/stdlib/smtp.rul`<br>`scripts/v4/build-rul-media-worker.sh` | 5 `attachments-spool` & QR PNG ops (ISO-18004 pure-Rul encoder) + 6 outbox ops (`sendMessage`, `sendBatch`, `startDirect`, `forwardMessage`, `messageReactions`, `importGroupMembers` across FB/Email/WA) |
+| 7 | `rustsale-zalo-worker` | `rul-core/zalo/*.rul`, `rul-core/zalo/vendor/zca_*.rul`<br>`scripts/v4/build-rul-zalo-worker.sh` | 100% pure-Rul Zalo worker built on `zca-rl` (QR login, WebSocket listener, media/link cards, DB self-heal, 4-tier uncapped group member scan, THP-disabled low-RAM `44/64` regions) |
+| 8 | `rustsale-wa-worker` | `rul-core/wa/*.rul`, `rul-core/wa/vendor/wa_*.rul`<br>`scripts/v4/build-rul-wa-worker.sh` | 100% pure-Rul WhatsApp sidecar built on `wa-rl` (replaces retired Rust `rustsale-engine`: Noise/Signal/WebSocket/QR pair, history sync, mentions, reactions, campaigns, avatar/CDN TLS) |
+| 9 | `rustsale-license-worker` | `rul-core/common/secret_vault.rul`, `rul-core/license/*.rul`<br>`scripts/v4/build-rul-license-worker.sh` | `secret_vault` (keyring/env/file), 10 `license.*` ops, compile-time fail-closed baked Supabase auth/billing, and 3s monotonic payment polling loop |
+| 10 | `rustsale-util-worker` | `rul-core/util/*.rul`, `rul-core/vendor/stdlib/{csv,zip,smtp}.rul`<br>`scripts/v4/build-rul-util-worker.sh` | `util.hardwareId`, `.xlsx`/`.csv` lead import (`.xls` 1997 retired), `templates.testSmtpConnection`, `campaigns.sendEmailOutreach` |
+| 11 | `rustsale-scraper-worker` | `rul-core/scraper/*.rul`, `rul-core/vendor/stdlib/zip.rul`<br>`scripts/v4/build-rul-scraper-worker.sh` | NET-1 ops (`facebook.discoverPages`, `facebook.saveAccount`, `catalog.loadCountry`) with SSRF guard + 12 Google Maps & Bounds supervisor ops |
+| 12 | `rustsale-media-worker` | `rul-core/media/*.rul`, `rul-core/vendor/stdlib/smtp.rul`<br>`scripts/v4/build-rul-media-worker.sh` | `attachments-spool` containment, `<= 320px` thumbnail cache (`libgdk-pixbuf-2.0` + header bomb/GIF guards), clipboard image staging, pure-Rul ISO-18004 QR PNG renderer, and FB/Email/WA outbox ops |
 
-### 3.2 Specialized Sidecars (2)
+### 4.2 Specialized Sidecar (1)
 
 | # | Binary | Source | Role & Scope |
 |---|---|---|---|
-| 12 | `rustsale-engine` | `crates/rustsale-engine` (17 `.rs`) + slim `crates/rustsale-core` (40 `.rs`) | Slim WhatsApp-only sidecar implementing **5 ops** (`campaigns.startWhatsappCampaign`, `conversationNetwork.startWhatsappQr`, `conversationNetwork.cancelWhatsappQr`, `conversationNetwork.whatsappQrImage`, `conversationNetwork.disconnectWhatsappAccount`) + background `WhatsAppSupervisor` over `whatsapp-rust`. Post-v4 target: replace with pure-Rul `wa-rl`. |
-| 13 | `cloak-runtime` | `sidecars/cloak-runtime` (`bun run build:cloak-runtime`) | Standalone compiled Chromium automation sidecar driven by `rustsale-scraper-worker` for headless Google Maps scraping. |
+| 13 | `cloak-runtime` | `sidecars/cloak-runtime` (`bun run build:cloak-runtime`) | Compiled headless Chromium automation sidecar invoked by `rustsale-scraper-worker` for Google Maps scraping. |
 
 ---
 
-## 4. Security Architecture & Hardening Controls
+## 5. Security Architecture & Hardening Controls
 
 1. **SSRF Protection (IPv4, IPv6 & IPv4-Mapped IPv6):**
-   - `rustsale-scraper-worker` (`rul-core/scraper/net1.rul`) and `rustsale-media-worker` (`rul-core/media/media_spool.rul`) enforce HTTPS-only production host allowlists (`graph.facebook.com`, `download.geonames.org`, `nominatim.openstreetmap.org`, etc.) and validate resolved socket addresses before connecting, blocking loopback, RFC 1918 private, link-local/cloud metadata (`169.254.0.0/16`, `fe80::/10`), ULA (`fc00::/7`), unspecified, and IPv4-mapped IPv6 (`::ffff:0:0/96`) destinations.
-2. **Spool Containment (`O_NOFOLLOW`, `0700`/`0600`, Size Caps):**
-   - File staging, attachment downloads, lead imports, QR PNG output, and audit/secret writes use `O_NOFOLLOW` + `fstat` regular-file verification, strict directory (`0700`) and file (`0600`) modes, and bounded file sizes (`<= 25 MiB` media spool, `<= 32 MiB` lead import, `<= 10 MiB` & `<= 24 MP` daemon image send, `<= 8 MiB` attachment read). Failed operations and startup sweeps unlink stale spool files (RAII cleanup).
+   - `rustsale-scraper-worker` and `rustsale-media-worker` enforce HTTPS-only production host allowlists and validate resolved socket addresses before connecting, blocking loopback, RFC 1918 private, link-local/cloud metadata (`169.254.0.0/16`, `fe80::/10`), ULA (`fc00::/7`), unspecified, and IPv4-mapped IPv6 (`::ffff:0:0/96`) addresses.
+2. **Spool & Import Containment (`O_NOFOLLOW`, `0700`/`0600`, Symlink Rejection):**
+   - Media staging, thumbnail cache, attachment downloads, lead imports, QR PNGs, and audit/secret writes use `O_NOFOLLOW` + `fstat` regular-file verification, `0700`/`0600` modes, and strict size/dimension caps (`<= 25 MiB` media spool, `<= 32 MiB` lead import, `<= 10 MiB` & `<= 24 MP` daemon image send, `<= 8 MiB` attachment read).
+   - `rsale-cli leads import` rejects symlink `--file` arguments (exit 2) and writes unique per-invocation spool files (`import-spool/cli-import-<pid>-<ns>.<ext>`) safe for parallel imports.
+   - `rustsale-media-worker` startup sweep only removes `attachment-spool` entries older than `300s` (`RS #451`), preventing cold-boot paste races.
 3. **Compile-Time Fail-Closed Supabase Baking (`rustsale-license-worker`):**
-   - `scripts/v4/build-rul-license-worker.sh` validates `RUSTSALE_SUPABASE_URL` / `RUSTSALE_SUPABASE_ANON_KEY` (or `VITE_*` equivalents) at build time: both must be set together when baking, length `<= 2000 B`, zero whitespace/control characters, zero placeholder markers, non-`sb_secret_` key check, and HTTPS required for all non-loopback hosts. Values are baked into a temporary module outside the repo and never echoed to logs.
+   - `scripts/v4/build-config/build-config.ts --release` and `scripts/v4/build-rul-license-worker.sh` reject missing values, placeholders, `sb_secret_*` keys, and non-`anon` JWTs without echoing secret values.
 4. **Secret Vault, SMTP Zeroization & Redaction:**
-   - `rul-core/common/secret_vault.rul` supports three backends: OS `keyring` (`secret-tool` via stdin pipe), `env` (`RUSTSALE_SECRET_<UPPER>`), and `file` (`<secrets_dir>/<name>.secret`, `0700`/`0600`, atomic write, `O_NOFOLLOW`, 64 KiB cap, strict `[a-z0-9_-]{1..64}` names).
-   - `rustsale-util-worker` (`rul-core/util/smtp_outreach.rul`) calls `smtp::zero_secrets()` after every SMTP exchange, zeroizes local credential buffers, and scrubs all password variants from error payloads (`<redacted>`).
-   - `rustsale-daemon` stores only SHA-256 hashes of Bearer tokens in `local-api-clients.json`, verifies them in constant time, and never writes raw tokens or secrets to `audit.jsonl`.
-5. **Legacy `.xls` (Excel 1997–2003) Retirement:**
-   - `rustsale-util-worker` (`rul-core/util/xlsx_import.rul`) accepts only `.xlsx` (parsed via vendored `zip.rul` + pure-Rul OOXML) and `.csv` (parsed via vendored `csv.rul`). Binary `.xls` (BIFF) files are explicitly rejected with a user-facing error and immediate spool unlink, eliminating legacy binary spreadsheet attack surface.
-6. **Zero-New-Rust Policy & CI Guard:**
-   - `scripts/v4/check-zero-new-rust.sh` enforces in CI that no PR adds new `.rs` files, edits retired codegen, creates new `Cargo.toml` manifests, or introduces new Rust dependencies.
+   - `rul-core/common/secret_vault.rul` provides `keyring`, `env` (`RUSTSALE_SECRET_<NAME>`), and `file` (`0700`/`0600`, `O_NOFOLLOW`, `<= 64 KiB`) backends.
+   - `rustsale-util-worker` calls `smtp::zero_secrets()` after each SMTP exchange and redacts credentials from errors.
+   - `rustsale-daemon` stores only SHA-256 hashes of Bearer tokens in `local-api-clients.json`, verifies in constant time, enforces `conversations.markUnread` under `crm_write`, and logs zero tokens/secrets to `audit.jsonl`.
+5. **Zero-Rust & Compact `.rul` CI Guards:**
+   - `scripts/v4/check-zero-new-rust.sh` guarantees `0` tracked `.rs`, `Cargo.toml`, or `Cargo.lock` files repo-wide.
+   - `scripts/v4/check-compact-rul.sh` guarantees `100%` Compact `.rul` across all non-vendor `rul-core/**/*.rul` files (`0` canonical `node $` lines).
 
 ---
 
-## 5. Headless Server & Container Mode
-
-Headless Server Mode delivers the full CRM, messaging, campaign, scraping, and AI-agent backend without a desktop environment.
+## 6. Headless Server & Container Mode
 
 - **Container Image (`packaging/container/Containerfile.headless`):**
-  - Base: `debian:13-slim` with only minimal headless runtime packages (`chromium`, `libsqlite3-0`, `libssl3`, `zlib1g`, `ca-certificates`, `curl`, `socat`, `tini`).
-  - Bundles all **13 headless binaries** (11 pure-Rul + `rustsale-engine` + `cloak-runtime`) under `/opt/rustsale-v4/` with `/usr/bin/*` symlinks.
-  - Enforces two build-time gates: `dpkg` check proving **0** GTK4/WebKitGTK/X11/Wayland packages, and ELF + `ldd` check proving every binary has zero missing libraries and zero GUI/X11 links.
-  - Runs rootless (`UID/GID 1000`, `--userns=keep-id`, `umask 0077`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges:true`) under `tini -g` with `rustsale-fb-poller --loop` alongside `rustsale-daemon`.
-- **Control Plane (`rustsale-daemon`):**
-  - Binds strictly to `127.0.0.1:8787` (host publishing via `127.0.0.1:8787:8787` only; remote access terminates at TLS reverse proxy / tunnel).
-  - Exposes `GET /healthz`, `POST /v1/rpc` (10 `daemon.*` composite ops + allowlisted forwarding to supervised workers/engine, 5 Bearer scopes: `inbox`, `timeline`, `read`, `crm_write`, `send`, sliding-window send/image rate limits with `429 Retry-After`, `0600` `audit.jsonl`), and in-process `POST /mcp` (`2025-06-18`, strict loopback `Origin` guard).
-- **MCP & CLI Surfaces:**
-  - `rustsale-mcp` exposes the 10 front-line agent tools (`inbox_unread`, `read_timeline`, `read_attachment`, `mark_read`, `send_message`, `send_image`, `leads_search`, `lead_upsert`, `deal_upsert`, `ai_proposals`) over `--stdio` or `--http`.
-  - `rustsale-cli` (`rustsale`) provides scriptable JSON-first management across 15 command groups, Bearer token creation/revocation (`rustsale token create|list|revoke`), and terminal ASCII QR login (`rustsale auth zalo-qr|whatsapp-qr`).
-- **Deployment Unit:** Rootless systemd Quadlet template at [`packaging/container/rustsale-headless.container`](../../packaging/container/rustsale-headless.container); operational guide at [`packaging/container/README.md`](../../packaging/container/README.md).
+  - Base: `debian:13-slim` (`chromium`, `libsqlite3-0`, `libssl3`, `zlib1g`, `libgdk-pixbuf-2.0-0`, `ca-certificates`, `curl`, `socat`, `tini`).
+  - Bundles all **13 headless binaries** (12 pure-Rul + `cloak-runtime`) under `/opt/rustsale-v4/`. Exposes `/usr/bin/rsale -> rsale-cli` (plus `/usr/bin/rsale-cli`, `/usr/bin/rsale-mcp`, and compat symlinks `rustsale`, `rustsale-cli`, `rustsale-mcp`).
+  - Build-time `dpkg` and `ldd` gates guarantee **0** GTK4/WebKitGTK/X11/Wayland packages or linked libraries.
+  - Runs rootless (`UID/GID 1000`, `--userns=keep-id`, `umask 0077`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges:true`) under `tini -g` alongside `rustsale-fb-poller --loop`.
+- **Deployment Unit:** [`packaging/container/rustsale-headless.container`](../../packaging/container/rustsale-headless.container) and [`packaging/container/README.md`](../../packaging/container/README.md).
 
 ---
 
-## 6. Four-Stage Delivery Status (Epic `#131`) & Post-v4 Roadmap
+## 7. Delivery Milestones (Epic `#131` → Waves 1–3)
 
-| Stage | Issues / PRs | Status | Outcome |
+| Milestone | Issues / PRs | Status | Outcome |
 |---|---|---|---|
-| **Stage 1** | `#376` (PR `#382`, `1cfc544`) | **Done** | 100% source migration to Rul `v1.3.1` `.rul` syntax, synced `zca-rl` & `Cargo.lock` (`0` new Rust), Linux `0.1.0-7` packaging green across 3 distros |
-| **Stage 2** | `#377`, `#378`, `#379` | **Done** | Implemented and verified RFC-compliant pure-Rul stdlib modules (`csv.rul`, `zip.rul`, `smtp.rul`), vendored in `rul-core/vendor/stdlib/` |
-| **Stage 3** | `#380` (PR `#383`, `349f0dc`) | **Done** | Migrated all 6 non-WA clusters to 4 modular pure-Rul `v1.3.1` sidecars (`license`, `util`, `scraper`, `media`), wired into `app/` & `rustsale-daemon` (11 Rul binaries total), cut `-148,024` net Rust LOC (`Cargo.lock` 547 → 286), retired `.xls` 1997, slimmed `rustsale-engine` to 5 WA ops, bumped `0.1.0-8` |
-| **Stage 4** | `#381` | **Done** | GA cutover to `master`, immutable v3 archive (`archive/v3-master-2026-12-16` / `archive/v3-master`), removed `src-tauri/` (`-3,312` Rust LOC / `18` `.rs` files; `-151,336` net Rust LOC total across Stages 3–4), ported `#144` (`6f424ec`) to the pure-Rul scraper, dropped `nsh-v3-gates.yml`, bumped release to **`0.1.0-9`**, and updated GA `README.md` & `docs/v4/ARCHITECTURE.md` |
-| **Post-v4** | Future | **Planned** | Replace the sole remaining Rust messaging dependency (`whatsapp-rust` in `rustsale-engine`) with a pure-Rul **`wa-rl`** library |
+| **Stages 1–4** | `#376`–`#381` | **Done** | 100% Rul `v1.3.1` `.rul` syntax, RFC stdlib (`csv`, `zip`, `smtp`), modular pure-Rul sidecars, GA cutover on `master`, v3 archived (`archive/v3-master-2026-12-16`) |
+| **Pure-Rul WhatsApp & 0 Rust** | `#385` | **Done** | Replaced `rustsale-engine` with pure-Rul `rustsale-wa-worker` (`wa-rl`); reached **0 tracked `.rs` / `Cargo.toml` / `Cargo.lock` repo-wide** |
+| **Compact `.rul` & Regions** | `#448`, `#449` | **Done** | 100% Compact `.rul` across all non-vendor `rul-core/**/*.rul` + CI gate (`-51.4%` bytes, 2x faster `rul check`); consolidated regions (`cli` 57→32, `zalo-worker` 49→44) |
+| **Media & RAM Optimization** | `#446`, `#451`, `#454` | **Done** | Zalo media/link cards + DB self-heal, clipboard paste + 4-channel file send, upgraded NSH `v0.10.1` (lazy WebKitGTK), `<= 320px` thumbnail pipeline, THP disable + scratch trim (`zalo-worker` ~12–13 MiB, `media-worker` ~18 MiB), bundled chime |
+| **Wave 1 — UI Polish** | `#456` (`PR #459`) | **Done** | `150ms` motion (`<= 200ms` cap, `reduceMotion()`), iOS frosted glass (`backdropFilter <= 16px`, 0 glass on `<List>` rows), 1,185/1,185 NSH tests |
+| **Wave 2 — CLI-First + Thin MCP** | `#457` (`PR #460`) | **Done** | `rsale-cli` 22 groups (`--fields`/`--compact`/`--limit`), `RSALE_*` env priority, thin 10-tool `rsale-mcp` (~990 tokens), `skills/rsale-cli/SKILL.md` (~290 tokens) |
+| **Wave 3 — Docs Standardization** | `#458` | **In Progress** | TablePro-style `README.md` + `README.vi.md`, synchronized active docs, legacy v2/v3/migration archive under `docs/archive/` |
 
 ---
 
-## 7. Measured QA Performance Benchmarks
-
-Verified by Alice QA (5-tier QA + Security 153/153 + Performance suite, commit `abe6578`):
+## 8. Measured RAM & Latency Benchmarks
 
 | Metric | Measured Result |
 |---|---|
+| `rustsale-zalo-worker` RSS (post-`#454`, THP disabled + scratch trim) | `~12–13 MiB` (`< 20 MiB` RSS / `< 15 MiB` PSS across WS + 1–14 MiB uploads) |
+| `rustsale-media-worker` RSS (post-`#454`, `<= 320px` thumb cache + scratch trim) | `~18 MiB` |
 | Pure-Rul worker cold-start P99 | `0.54 – 9.67 ms` |
 | Warm stdio NDJSON round-trip P99 | `<= 0.098 ms` |
 | `rustsale-daemon` HTTP `POST /v1/rpc` P99 | `0.300 ms` |
+| `rsale-cli --help` / `rsale-mcp tools/list` / `SKILL.md` footprint | `1,185 B` (~330 tok) / `3,552 B` (~990 tok) / `1,055 B` (~290 tok) |
 | File descriptor & zombie process leaks | `0` FD leaks, `0` zombies |
 
 ---
 
-## 8. Toolchain & CI Workflows
+## 9. Toolchain & CI Workflows
 
-- **Pinned toolchain:** Rul `v1.3.1` (`.rul` text/compact source, `.rl` binary IR), NSH `v0.8.1`, Bun `1.3.11`.
-- **CI workflows:**
-  - `.github/workflows/nsh-v4-app-no-rust.yml` — builds `rustsale-rul-worker`, runs `nsh check` & headless `nsh test -j 1` in `app/` without Cargo, conformance/lifecycle tests, build-config & capability checks, and `zero-new-rust` guard.
-  - `.github/workflows/nsh-v4-core.yml` — core checks, secret guards, pure-Rul worker validation, and `zero-new-rust` guard.
-  - `.github/workflows/build-deb.yml` — packages Linux `.deb` (`debian:13`, `ubuntu:24.04`) and Arch/CachyOS `.pkg.tar.zst` with clean-container install + smoke checks.
-  - `.github/workflows/heavy-check.yml` — manual heavy verification runs on GitHub Actions.
+- **Pinned toolchain:** Rul `v1.3.1` (Compact `.rul` → `.rl` binary IR), NSH `v0.10.1`, Bun `1.3.11`.
+- **CI workflows (100% Rust-free):**
+  - [`.github/workflows/nsh-v4-app-no-rust.yml`](../../.github/workflows/nsh-v4-app-no-rust.yml) — cross-platform `rustsale-rul-worker` packaging, `nsh check` & headless `nsh test` in `app/`, conformance/lifecycle tests, build-config & capability checks, and `zero-new-rust`.
+  - [`.github/workflows/nsh-v4-core.yml`](../../.github/workflows/nsh-v4-core.yml) — `rustsale-wa-worker` build/ldd/tests, pure-Rul worker/CLI/backup suites on Ubuntu 24.04 (`libsqlite3 3.45.1`), `secret-guard`, `zero-new-rust`, and `compact_rul_format`.
+  - [`.github/workflows/build-deb.yml`](../../.github/workflows/build-deb.yml) — Linux `.deb` (`debian:13`, `ubuntu:24.04`) and Arch/CachyOS `.pkg.tar.zst` packaging with clean-container install verification.
+  - [`.github/workflows/heavy-check.yml`](../../.github/workflows/heavy-check.yml) — manual heavy QA/flaky/package checks on GitHub Actions.
+  - [`.github/workflows/release.yml`](../../.github/workflows/release.yml) — release preflight & verification.

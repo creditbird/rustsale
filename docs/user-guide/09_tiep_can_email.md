@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Tiếp Cận Email
 
-![Tiếp Cận Email RustSale](./images/09_tiep_can_email.png)
+![Tiếp Cận Email RSale](./images/09_tiep_can_email.png)
 
 ---
 

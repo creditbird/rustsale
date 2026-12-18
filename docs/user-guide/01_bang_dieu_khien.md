@@ -1,12 +1,12 @@
 # 📊 Hướng Dẫn Sử Dụng: Bảng Điều Khiển Hệ Thống (Dashboard)
 
-> 💡 **Tổng quan:** **Bảng Điều Khiển Hệ Thống (Dashboard)** là trung tâm chỉ huy số liệu kinh doanh của **RustSale CRM & Outreach Pro**, giúp ban giám đốc và nhân viên bán hàng theo dõi sát sao doanh thu thực tế, số lượng hợp đồng chốt thành công, và tiến độ hoàn thành chỉ tiêu doanh số theo thời gian thực.
+> 💡 **Tổng quan:** **Bảng Điều Khiển Hệ Thống (Dashboard)** là trung tâm chỉ huy số liệu kinh doanh của **RSale**, giúp ban giám đốc và nhân viên bán hàng theo dõi sát sao doanh thu thực tế, số lượng hợp đồng chốt thành công, và tiến độ hoàn thành chỉ tiêu doanh số theo thời gian thực.
 
 ---
 
 ## 📸 Giao Diện Bảng Điều Khiển Tổng Quan
 
-![Bảng Điều Khiển Hệ Thống RustSale](./images/01_bang_dieu_khien.png)
+![Bảng Điều Khiển Hệ Thống RSale](./images/01_bang_dieu_khien.png)
 
 ---
 

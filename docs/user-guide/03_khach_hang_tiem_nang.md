@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Quản Lý Khách Hàng Tiềm Năng
 
-![Quản Lý Khách Hàng Tiềm Năng RustSale](./images/03_khach_hang_tiem_nang.png)
+![Quản Lý Khách Hàng Tiềm Năng RSale](./images/03_khach_hang_tiem_nang.png)
 
 ---
 
@@ -62,4 +62,4 @@ Giúp chia tách tệp dữ liệu lớn (3900+ khách) thành các nhóm mục 
 ---
 
 > [!TIP]
-> **Quy trình chuẩn:** Sau khi cào xong 1 mảng Google Maps, hãy vào mục này, chọn bộ lọc **Tất cả Zalo -> Có Zalo**, sau đó chọn tất cả và thêm vào chiến dịch Tiếp cận Zalo để bắt đầu tư vấn.
+> **Quy trình chuẩn & Nhập/Xuất dữ liệu:** Bạn có thể nhập danh sách khách hàng từ tệp `.csv` hoặc `.xlsx` (định dạng `.xls` cũ 1997 không còn hỗ trợ), hoặc xuất/nhập nhanh qua CLI (`rsale-cli leads import` / `rsale-cli leads export`). Sau khi cào xong Google Maps, hãy lọc **Tất cả Zalo -> Có Zalo** rồi thêm vào chiến dịch Tiếp cận Zalo.

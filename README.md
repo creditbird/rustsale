@@ -1,138 +1,186 @@
-# RustSale v4
+<p align="center">
+  <img src="packaging/linux/rustsale-v4.png" width="112" height="112" alt="RSale">
+</p>
 
-Multi-channel Sales & CRM Desktop Application and Headless Server built on **NSH `v0.8.1` TSX** (`app/`, `0` lines of Rust) and **Rul `v1.3.1`** (`.rul` text/compact source compiled via `.rl` binary IR).
+<h1 align="center">RSale</h1>
 
-## Architecture Overview
+<p align="center">
+  Native omnichannel sales CRM, local-first inbox, and headless automation server.<br>
+  Built with NSH <code>0.10.1</code> TSX and pure Rul <code>v1.3.1</code> Compact <code>.rul</code> — zero Electron, zero Rust.
+</p>
 
-RustSale v4 isolates UI rendering, pure-Rul domain services, and the two remaining specialized sidecars across strict process boundaries using newline-delimited JSON (NDJSON) over stdio or loopback HTTP.
+<p align="center">
+  <a href="docs/README.md">Docs</a> ·
+  <a href="docs/user-guide/README.md">User Guide</a> ·
+  <a href="docs/v4/rul-cli.md">CLI</a> ·
+  <a href="docs/v4/rul-mcp.md">MCP</a> ·
+  <a href="packaging/container/README.md">Headless</a>
+</p>
 
-```text
-+------------------------------------------------------------------------------+
-| Desktop Shell: app/ — NSH v0.8.1 TSX (0 lines of Rust)                       |
-|   app/nsh.json has no "rust" key; `nsh check` & `nsh test` need no cargo     |
-|   Communicates over stdio NDJSON with packaged binaries in /opt/rustsale-v4/ |
-+-------------------+--------------------------------------+-------------------+
-                    | stdio NDJSON                         | stdio NDJSON
-                    | (docs/v4/WORKER_PROTOCOL.md)         | + async {"event":...}
-                    v                                      v
-+----------------------------------------+   +---------------------------------+
-| 11 Pure-Rul v1.3.1 Native Binaries     |   | 2 Specialized Sidecars          |
-| (0 GUI libs; scripts/v4/build-rul-*.sh)|   |                                 |
-|  1. rustsale-rul-worker                |   | 12. rustsale-engine             |
-|  2. rustsale-daemon                    |   |     Slim WhatsApp-only sidecar  |
-|  3. rustsale-mcp                       |   |     (5 ops + WhatsAppSupervisor |
-|  4. rustsale-cli (`rustsale`)          |   |     via whatsapp-rust; post-v4  |
-|  5. rustsale-fb-poller                 |   |     target: pure-Rul `wa-rl`)   |
-|  6. rustsale-campaign-scheduler        |   |                                 |
-|  7. rustsale-zalo-worker (`zca-rl`)    |   | 13. cloak-runtime               |
-|  8. rustsale-license-worker            |   |     Headless Chromium sidecar   |
-|  9. rustsale-util-worker               |   |     for Google Maps scraping    |
-| 10. rustsale-scraper-worker            |   +---------------------------------+
-| 11. rustsale-media-worker              |
-+----------------------------------------+
-```
+<p align="center">
+  <img src="https://img.shields.io/badge/NSH-0.10.1_GTK4-2563eb.svg" alt="NSH 0.10.1">
+  <img src="https://img.shields.io/badge/Rul-v1.3.1_Compact_.rul-0f766e.svg" alt="Rul v1.3.1 Compact .rul">
+  <img src="https://img.shields.io/badge/Linux-Desktop_%26_Headless_Podman-334155.svg" alt="Linux Desktop & Headless Podman">
+  <img src="https://img.shields.io/badge/Automation-CLI--First_%2B_Thin_MCP-7c3aed.svg" alt="CLI-First + Thin MCP">
+  <img src="https://img.shields.io/badge/Rust-0_lines-16a34a.svg" alt="0 Rust">
+</p>
 
-### Pure-Rul `v1.3.1` Binaries (11)
+<p align="center">
+  <strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a>
+</p>
 
-All 11 binaries compile directly from `rul-core/**/*.rul` with the Rul `v1.3.1` stdlib plus three vendored RFC modules in `rul-core/vendor/stdlib/{csv,zip,smtp}.rul` (`0` GUI/X11 libraries, `0` Cargo dependency):
+---
 
-| # | Binary | Build Script | Role |
-|---|---|---|---|
-| 1 | `rustsale-rul-worker` | `scripts/v4/build-rul-worker.sh` | SQLite WAL CRM, inbox/timeline, conversation normalizer, `CAP_NONE` AI rule engine |
-| 2 | `rustsale-daemon` | `scripts/v4/build-rul-daemon.sh` | 24/7 loopback HTTP control plane (`127.0.0.1:8787`: `/healthz`, `/v1/rpc`, `/mcp`), child supervisor, SHA-256 auth, rate limiter, `audit.jsonl` |
-| 3 | `rustsale-mcp` | `scripts/v4/build-rul-mcp.sh` | Standalone 10-tool MCP server (`2025-06-18`, `--stdio` and Streamable HTTP `--http`) |
-| 4 | `rustsale-cli` | `scripts/v4/build-rul-cli.sh` | JSON-first CLI (`rustsale` / `rustsale-cli`, 15 command groups, token management, ASCII QR login) |
-| 5 | `rustsale-fb-poller` | `scripts/v4/build-rul-fb-poller.sh` | Facebook comment automation poller (`--once` / `--loop`, AES-256-GCM token vault + TLS) |
-| 6 | `rustsale-campaign-scheduler` | `scripts/v4/build-rul-campaign-scheduler.sh` | Unified multi-step campaign scheduler (`--claim` / `--complete`, SQLite WAL) |
-| 7 | `rustsale-zalo-worker` | `scripts/v4/build-rul-zalo-worker.sh` | 100% pure-Rul Zalo worker powered by `zca-rl` (TLS + WebSocket + SQLite + zlib) |
-| 8 | `rustsale-license-worker` | `scripts/v4/build-rul-license-worker.sh` | `secret_vault` (keyring/env/file) + compile-time fail-closed baked Supabase auth/billing & payment polling |
-| 9 | `rustsale-util-worker` | `scripts/v4/build-rul-util-worker.sh` | `util.hardwareId`, `.xlsx`/`.csv` lead import (legacy `.xls` 1997 retired), SMTP test & email outreach |
-| 10 | `rustsale-scraper-worker` | `scripts/v4/build-rul-scraper-worker.sh` | Facebook/GeoNames NET-1 ops with strict SSRF guard + Google Maps & Bounds supervisor (12 ops) |
-| 11 | `rustsale-media-worker` | `scripts/v4/build-rul-media-worker.sh` | `attachments-spool` containment (5 ops) + FB/Email/WA outbox (6 ops) + pure-Rul ISO-18004 QR PNG renderer |
+## About
 
-### Remaining Specialized Sidecars (2)
+RSale is a local-first sales CRM and omnichannel messaging platform built to feel fast on desktop and stay lightweight on a headless server.
 
-- **`rustsale-engine`** (`crates/rustsale-engine` + slim `crates/rustsale-core`): Reduced across Stages 3–4 by **`-151,336` net Rust LOC** (`-148,024` LOC in Stage 3 + `-3,312` LOC / `18` `.rs` files from removing `src-tauri/` in Stage 4; `Cargo.lock` pruned from 547 to 286 packages) to **only** 5 WhatsApp ops (`campaigns.startWhatsappCampaign`, `conversationNetwork.startWhatsappQr`, `conversationNetwork.cancelWhatsappQr`, `conversationNetwork.whatsappQrImage`, `conversationNetwork.disconnectWhatsappAccount`) plus the background `WhatsAppSupervisor` via `whatsapp-rust`. Post-v4 work replaces it with a pure-Rul `wa-rl` library.
-- **`cloak-runtime`** (`sidecars/cloak-runtime`): Compiled Chromium automation sidecar (`bun run build:cloak-runtime`) used by `rustsale-scraper-worker` for headless Google Maps scraping.
+The Linux desktop app renders natively on **GTK 4 / NSH `0.10.1`** with pure TypeScript/TSX (`app/`, zero Rust). Every backend worker, daemon, CLI, and MCP binary compiles from **Rul `v1.3.1` Compact `.rul`** (`rul-core/`, zero Rust, zero GUI libraries).
 
-For full architectural details, protocol limits, security controls, and QA benchmarks, see [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md).
+## Core Features
 
-## Local Development & Verification
+| Area | What ships in RSale v4 |
+|---|---|
+| **Omnichannel Inbox (4 Channels)** | Unified conversations for **Zalo** (pure-Rul `zca-rl`), **WhatsApp** (pure-Rul `wa-rl`), **Facebook Messenger**, and **Email** — replies, reactions, pins, recall, forwarding, `@mentions`, link cards, clipboard paste, and multi-channel file/image sending. |
+| **Native UI (GTK 4 / NSH `0.10.1`)** | Crisp `150ms` motion (`<= 200ms` cap, honors `reduceMotion()`), iOS-style frosted glass surfaces (`backdropFilter <= 16px`, zero glass inside `<List>` rows), and bundled chime notification sound. |
+| **Local-First SQLite & Low RAM** | Isolated SQLite WAL store (`~/.local/share/rustsale-v4/rustsale.db`), `rustsale-zalo-worker` ~12–13 MiB RSS (THP disabled + scratch trim), and `rustsale-media-worker` ~18 MiB RSS with `<= 320px` local thumbnail cache (`thumbs/`). |
+| **Lead Gen & CRM Pipeline** | Google Maps headless scraping (`cloak-runtime`), leads/categories/contacts/deals Kanban pipeline, multi-step campaigns, quick replies & templates, `.csv`/`.xlsx` lead import & `.csv` export, and `.rsbak` backup/restore. |
+| **CLI-First + Thin MCP** | Full-coverage `rsale-cli` (22 groups, `--json --compact --fields ... --limit 20`), thin 10-tool `rsale-mcp` (~990 tokens), and compact AI skill [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 tokens). |
 
-### Prerequisites
+## Quick Start
 
-- **Rul `v1.3.1`** (`rul` on `PATH` or `RUL_BIN`) and matching stdlib (`RUL_STDLIB_DIR`)
-- **NSH `v0.8.1`** (`nsh` CLI for TSX checking, testing, and desktop packaging)
-- **Bun `1.3.11`** (for TypeScript test harnesses, build-config checks, and `cloak-runtime`)
+### 1. Desktop Linux
 
-### Common Commands
+| Distro | Package | Notes |
+|---|---|---|
+| Ubuntu 24.04 / Debian 13 | `rustsale-v4_<ver>_amd64.deb` | Built in target distro container (`packaging/linux/build-deb-container.sh`) |
+| Arch Linux / CachyOS | `rustsale-v4-<ver>-x86_64.pkg.tar.zst` | Built via `PKGBUILD` (`packaging/linux/build-arch-container.sh`) |
+| Fedora | `rustsale-v4-*.rpm` | Spec in `packaging/linux/rustsale.spec` |
 
-```bash
-# Type-check and test the zero-Rust NSH TSX desktop shell
-(cd app && nsh check && nsh test -j 1)
+All desktop packages install to `/opt/rustsale-v4/` and store data in `~/.local/share/rustsale-v4` (app id `com.rustsale.crm.v4`):
 
-# Build any pure-Rul v1.3.1 binary outside the repository (example: worker + daemon)
-scripts/v4/build-rul-worker.sh /tmp/rsv4-bin
-scripts/v4/build-rul-daemon.sh /tmp/rsv4-bin
+- **GUI:** `/usr/bin/rsale` (symlink to `/usr/bin/rustsale-v4`, wraps `/opt/rustsale-v4/RSale` with glibc arena limits)
+- **CLI:** `/usr/bin/rsale-cli` (legacy compat symlinks: `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`)
+- **MCP:** `/usr/bin/rsale-mcp` (legacy compat symlink: `/usr/bin/rustsale-mcp`)
 
-# Run build-config, capability-grant, and pure-Rul E2E test suites
-bun test scripts/v4/build-config scripts/v4/nsh-capabilities
-bun test rul-core/daemon/tests/daemon.e2e.test.ts
+See [`packaging/linux/README.md`](packaging/linux/README.md) for install verification and build-time settings.
 
-# Verify zero new Rust files or Cargo dependencies against base branch
-scripts/v4/check-zero-new-rust.sh origin/master
-```
+### 2. Headless Server (Podman Quadlet)
 
-> Full cross-target builds, parity runs, and release packaging execute on GitHub Actions (`.github/workflows/nsh-v4-app-no-rust.yml`, `.github/workflows/nsh-v4-core.yml`, `.github/workflows/build-deb.yml`, `.github/workflows/heavy-check.yml`).
-
-## Linux Desktop Packaging
-
-Linux desktop packages are built via [`.github/workflows/build-deb.yml`](.github/workflows/build-deb.yml):
-
-- **Debian 13 & Ubuntu 24.04:** `.deb` built in target distro containers (`packaging/linux/build-deb-container.sh`)
-- **Arch Linux / CachyOS:** `.pkg.tar.zst` built via `makepkg` in an Arch container (`packaging/linux/build-arch-container.sh`)
-
-All desktop packages install under `/opt/rustsale-v4/` (exposing `/usr/bin/rustsale-v4`, `/usr/bin/rustsale`, `/usr/bin/rustsale-daemon`, `/usr/bin/rustsale-mcp`, and the worker/poller/scheduler binaries) and store local application data under `~/.local/share/rustsale-v4` (`app.id = com.rustsale.crm.v4`).
-
-## Headless Server Mode (Podman Quadlet)
-
-RustSale v4 runs 24/7 as a rootless headless server container with **all 13 headless binaries** in `/opt/rustsale-v4/` and **zero GTK4, WebKitGTK, X11, or Wayland packages** (enforced by build-time `dpkg` and `ldd` gates in [`packaging/container/Containerfile.headless`](packaging/container/Containerfile.headless)).
+Run 24/7 on a Linux VPS with **0 GTK4 / WebKitGTK / X11 / Wayland** packages (`debian:13-slim`, rootless UID 1000, loopback `127.0.0.1:8787` only). Inside the headless container (no GUI), `/usr/bin/rsale` points directly to `rsale-cli`.
 
 ```bash
-# Build the Debian 13 slim headless image from a staged directory containing the 13 binaries
+# Build from a directory containing the 13 headless Linux x86_64 binaries
 podman build --format docker \
   -f packaging/container/Containerfile.headless \
-  -t localhost/rustsale-headless:0.1.0-9 \
+  -t localhost/rustsale-headless:0.1.0-26 \
   /path/to/staged-13-binaries
 
-# Install and start the rootless systemd Quadlet service (loopback 127.0.0.1:8787 only)
+# Install and start the rootless systemd Quadlet unit
 mkdir -p -m 0700 ~/.local/share/rustsale-headless ~/.config/rustsale-headless ~/.config/containers/systemd
 install -m 0600 /dev/null ~/.config/rustsale-headless/env
 cp packaging/container/rustsale-headless.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user enable --now rustsale-headless.service
 
-# Create a scoped Bearer token and connect an MCP client over stdio
-podman exec rustsale-headless rustsale token create \
+# Create a scoped Bearer token (printed once; stored as SHA-256)
+podman exec rustsale-headless rsale token create \
   --data-dir /data --name agent --scopes inbox,timeline,read,crm_write,send
-podman exec -i -e RUSTSALE_API_URL=http://127.0.0.1:8787 -e RUSTSALE_LOCAL_API_TOKEN="$TOKEN" \
-  rustsale-headless rustsale-mcp --stdio
 ```
 
-> **Operational note:** When running the Quadlet container with `ReadOnly=true` and invoking `googleMapsMore.prepareRuntime`, set `CLOAKBROWSER_CACHE_DIR=/data/.cache/cloakbrowser` in the container env file (`~/.config/rustsale-headless/env`) because the container root filesystem is read-only.
+See [`packaging/container/README.md`](packaging/container/README.md) for secret-store modes (`env` / `file`), backup, and operations.
 
-See [`packaging/container/README.md`](packaging/container/README.md) for secret-store modes (`env` vs `file`), backups, and operational notes.
+### 3. CLI-First & Thin MCP
 
-## Documentation
+Use `rsale-cli` directly in terminals, scripts, and AI agents with token-saving flags (`--compact`, `--fields`, `--limit`, default `20`, must be `>= 1`):
 
-- [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) — Official v4 GA 3-layer architecture, security controls, roadmap status, and QA benchmarks
-- [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) — NDJSON stdio protocol, size limits, handle table, and error codes
-- [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) — `rustsale-daemon` HTTP `/v1/rpc`, `/mcp`, auth scopes, rate limits, and audit log
-- [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) — 10-tool `rustsale-mcp` server (`--stdio` and `--http`)
-- [docs/v4/rul-cli.md](docs/v4/rul-cli.md) — `rustsale-cli` command groups and token/QR workflows
-- [docs/v4/secret-store.md](docs/v4/secret-store.md) — `SecretStore` (`keyring` / `env` / `file`) design
-- [docs/v4/build-config.md](docs/v4/build-config.md) — Build-time configuration and validation guards
+```bash
+export RSALE_URL=http://127.0.0.1:8787
+export RSALE_TOKEN_FILE=~/.config/rsale/agent.token   # or RSALE_TOKEN (legacy RUSTSALE_* also read)
 
-## Legacy v3 Archive
+rsale-cli status
+rsale-cli --json --compact --fields id,name,status --limit 20 leads list
+rsale-cli --json --compact inbox unread
+rsale-cli --help                                      # 1,185 B (~330 tokens), 22 groups
+```
 
-The retired RustSale v3 codebase is preserved immutably on the read-only archive branch/tag **`archive/v3-master-2026-12-16`** / **`archive/v3-master`**. Active development targets RustSale v4 on `master`.
+Command-specific secret env fallbacks (flags override env): `RSALE_SMTP_PASSWORD` (`smtp create`) and `RSALE_FB_TOKEN` (`facebook pages`).
+
+Connect the **thin 10-tool `rsale-mcp`** (~990 tokens) directly over stdio — no `mcp-remote` proxy required — and pair it with [`skills/rsale-cli/SKILL.md`](skills/rsale-cli/SKILL.md) (~290 tokens) for full CLI coverage:
+
+```json
+{
+  "mcpServers": {
+    "rsale": {
+      "command": "/usr/bin/rsale-mcp",
+      "args": ["--stdio", "--api-url", "http://127.0.0.1:8787", "--token-file", "/path/to/agent.token"]
+    }
+  }
+}
+```
+
+## Architecture
+
+RSale isolates UI, domain workers, and browser automation across strict OS process boundaries over stdio NDJSON (`docs/v4/WORKER_PROTOCOL.md`) and loopback HTTP (`127.0.0.1:8787`):
+
+```text
+app/  (NSH 0.10.1 pure TSX, 0 Rust)
+  │
+  ├── stdio NDJSON ──▶ rul-core/ (12 pure-Rul v1.3.1 Compact .rul binaries, 0 GUI libs)
+  │                      • rustsale-rul-worker          SQLite WAL CRM, inbox/timelines, AI rules
+  │                      • rustsale-daemon              Loopback HTTP /healthz, /v1/rpc, /mcp supervisor
+  │                      • rsale-cli / rsale-mcp        22-group CLI + thin 10-tool MCP server
+  │                      • rustsale-zalo-worker         Pure-Rul Zalo worker (zca-rl)
+  │                      • rustsale-wa-worker           Thin pure-Rul WhatsApp worker sidecar (wa-rl)
+  │                      • rustsale-media-worker        Spool, <=320px thumbnails, QR PNG, FB/Email/WA outbox
+  │                      • rustsale-scraper-worker      Google Maps & catalog scraper + NET-1 SSRF guard
+  │                      • rustsale-util-worker         HWID, .csv/.xlsx import, SMTP test & email outreach
+  │                      • rustsale-license-worker      Secret vault + compile-time baked Supabase billing
+  │                      • rustsale-fb-poller           Facebook comment automation poller
+  │                      • rustsale-campaign-scheduler  Multi-step campaign scheduler
+  │
+  └── scraper exec ──▶ sidecars/cloak-runtime (headless Chromium sidecar for Google Maps)
+```
+
+## Development & Docs Index
+
+- **Prerequisites:** Rul `v1.3.1` (`rul` + `RUL_STDLIB_DIR`), NSH `v0.10.1` (`nsh`), Bun `1.3.11` (`bun`).
+- **Policy:** **0 lines of Rust** repo-wide (`0` `.rs`, `Cargo.toml`, or `Cargo.lock`) and **100% Compact `.rul`** (`rul-core/**/*.rul`, excluding `rul-core/vendor/stdlib/`).
+
+```bash
+# Desktop TSX type-check, build, and headless test suite
+(cd app && nsh check && nsh build && nsh test -j 2)
+
+# Build any pure-Rul binary outside the repository
+scripts/v4/build-rul-worker.sh /tmp/rsale-bin
+scripts/v4/build-rul-cli.sh /tmp/rsale-bin
+scripts/v4/build-rul-mcp.sh /tmp/rsale-bin
+scripts/v4/build-rul-daemon.sh /tmp/rsale-bin
+
+# Verify zero-Rust, Compact .rul, config/capability guards, and E2E suites
+scripts/v4/check-zero-new-rust.sh origin/master
+scripts/v4/check-compact-rul.sh
+bun test scripts/v4/build-config scripts/v4/nsh-capabilities
+bun test rul-core/cli rul-core/mcp/tests rul-core/daemon/tests
+```
+
+### Documentation
+
+| Guide | Covers |
+|---|---|
+| [docs/README.md](docs/README.md) | Full documentation index & archive boundary |
+| [docs/v4/ARCHITECTURE.md](docs/v4/ARCHITECTURE.md) | 3-layer architecture, RAM/perf benchmarks, security controls, CI |
+| [docs/v4/rul-cli.md](docs/v4/rul-cli.md) | `rsale-cli` 22 groups, `--fields`/`--compact`/`--limit`, env precedence |
+| [docs/v4/rul-mcp.md](docs/v4/rul-mcp.md) | Thin 10-tool `rsale-mcp` (`--stdio` & `--http`, MCP `2025-06-18`) |
+| [docs/v4/rul-daemon.md](docs/v4/rul-daemon.md) | `rustsale-daemon` `/healthz`, `/v1/rpc`, `/mcp`, scopes, rate limits |
+| [docs/local-api.md](docs/local-api.md) | Local API HTTP & RPC reference, scopes, image safety, audit log |
+| [docs/v4/WORKER_PROTOCOL.md](docs/v4/WORKER_PROTOCOL.md) | NDJSON framing, op groups, handle table, limits, idempotency |
+| [rul-core/README.md](rul-core/README.md) | Pure-Rul `v1.3.1` Compact `.rul` layout, region budgets, build scripts |
+| [packaging/linux/README.md](packaging/linux/README.md) | Linux `.deb` / Arch / `.rpm` packaging & build-time Supabase guard |
+| [packaging/container/README.md](packaging/container/README.md) | Rootless Podman Quadlet headless server deployment |
+| [docs/user-guide/README.md](docs/user-guide/README.md) | End-user guide (Vietnamese) across all 12 screens |
+| [skills/rsale-cli/SKILL.md](skills/rsale-cli/SKILL.md) | Compact AI agent skill (~290 tokens) for `rsale-cli` |
+
+## Legacy Archive
+
+The retired v3 codebase is preserved on the read-only git branch/tag `archive/v3-master-2026-12-16` / `archive/v3-master`. Historical v2/Tauri, v3, and completed v4 migration documents are archived under [`docs/archive/`](docs/archive/README.md).

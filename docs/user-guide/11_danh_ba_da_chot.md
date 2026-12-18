@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Danh Bạ Khách Hàng Đã Chốt
 
-![Danh Bạ Khách Hàng Đã Chốt RustSale](./images/11_danh_ba_da_chot.png)
+![Danh Bạ Khách Hàng Đã Chốt RSale](./images/11_danh_ba_da_chot.png)
 
 ---
 
