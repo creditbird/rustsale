@@ -1,13 +1,15 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { Badge, Button, Checkbox, Chip, Input, Modal, ROW } from "../../ui";
-import type {
-  BatchImportGroupMembersResult,
-  GroupMemberDetail,
-  GroupMemberScanResult,
+import { Badge, Button, Checkbox, Chip, Icon, Input, Modal, ROW } from "../../ui";
+import {
+  mergeGroupMembers,
+  type BatchImportGroupMembersResult,
+  type GroupMemberDetail,
 } from "../../stores/conversationAdv";
+import { scanGroupMembers } from "../../stores/groupMembersScan";
 import { notify, report } from "../../stores/toast";
+import { memberRoleLabel } from "./GroupMemberProfileModal";
 
 export interface GroupMembersModalProps {
   open: () => boolean;
@@ -15,6 +17,10 @@ export interface GroupMembersModalProps {
   groupTitle: () => string;
   onClose: () => void;
   onImported?: (count: number) => void;
+  /** RS #443: the channel of the group; a deep scan on WhatsApp/Messenger/Email never reaches the Zalo worker. Defaults to Zalo. */
+  channel?: () => string;
+  /** RS #443: the member list was scanned or changed, so the `@mention` suggestions must be read again. */
+  onScanned?: () => void;
 }
 
 function memberKey(m: GroupMemberDetail, idx: number): string {
@@ -34,6 +40,7 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
   const importing = signal(false);
   const error = signal<string | null>(null);
   const scanSummary = signal<string | null>(null);
+  const scanWarning = signal<string | null>(null);
 
   const search = signal("");
   const filter = signal<"all" | "no_lead" | "has_lead">("all");
@@ -42,7 +49,8 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
 
   let loadSeq = 0;
 
-  const loadMembers = async () => {
+  /** `keep` re-reads the list of the same conversation and never drops a member or CRM data already on screen. */
+  const loadMembers = async (keep = false) => {
     const convId = props.conversationId();
     if (!convId) return;
     loadSeq += 1;
@@ -52,10 +60,11 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
     try {
       const list = (await ConversationNetwork.groupMembers(convId)) as GroupMemberDetail[];
       if (mine !== loadSeq) return;
-      members.set(Array.isArray(list) ? list : []);
+      const rows = Array.isArray(list) ? list : [];
+      members.set(keep ? mergeGroupMembers(members(), rows) : mergeGroupMembers(rows));
     } catch (e) {
       if (mine !== loadSeq) return;
-      const f = report(e, { retry: () => { void loadMembers(); } });
+      const f = report(e, { retry: () => { void loadMembers(keep); } });
       error.set(f.message);
     } finally {
       if (mine === loadSeq) loading.set(false);
@@ -69,6 +78,8 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
       selectedKeys.set([]);
       newCategoryName.set("");
       scanSummary.set(null);
+      scanWarning.set(null);
+      members.set([]);
       void loadMembers();
     }
   });
@@ -131,17 +142,18 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
     scanning.set(true);
     error.set(null);
     try {
-      const res = (await ConversationNetwork.deepScanGroupMembers(convId)) as GroupMemberScanResult | null;
-      if (res && Array.isArray(res.members)) {
-        members.set(res.members);
-        scanSummary.set(
-          `Quét sâu hoàn tất: phát hiện ${res.discovered_count} thành viên (đã đồng bộ ${res.profile_hydrated_count} hồ sơ).`,
-        );
-      } else {
-        await loadMembers();
-      }
-      notify("Đã quét sâu danh sách thành viên nhóm.", "success");
+      const out = await scanGroupMembers(convId, props.channel?.() ?? "", members());
+      if (props.conversationId() !== convId) return;
+      members.set(out.members);
+      scanSummary.set(out.summary);
+      scanWarning.set(out.warning);
+      props.onScanned?.();
+      notify(
+        scanWarning() === null ? "Đã quét sâu danh sách thành viên nhóm." : "Đã quét xong, danh sách có thể chưa đầy đủ.",
+        scanWarning() === null ? "success" : "warning",
+      );
     } catch (e) {
+      if (props.conversationId() !== convId) return;
       const f = report(e, { retry: () => { void runDeepScan(); } });
       error.set(f.message);
     } finally {
@@ -187,7 +199,7 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
       notify(`Đã nhập ${imported} khách hàng mới${updated > 0 ? ` (${updated} cập nhật)` : ""}.`, "success");
       selectedKeys.set([]);
       props.onImported?.(imported);
-      await loadMembers();
+      await loadMembers(true);
     } catch (e) {
       const f = report(e, { retry: () => { void runImport(); } });
       error.set(f.message);
@@ -257,6 +269,16 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
           </View>
         </If>
 
+        <If when={scanWarning() !== null}>
+          <View
+            testID="group-scan-warning"
+            class="flex-row items-start gap-2 rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2"
+          >
+            <Icon name="triangle-alert" size={14} class="tint-warning mt-0.5" />
+            <Text class="min-w-0 flex-1 text-xs text-ink">{scanWarning() ?? ""}</Text>
+          </View>
+        </If>
+
         <If when={error() !== null}>
           <Text testID="group-members-error" class="text-xs text-danger">{error() ?? ""}</Text>
         </If>
@@ -323,8 +345,8 @@ export function GroupMembersModal(props: GroupMembersModalProps) {
                         </If>
                       </View>
                       <View class="shrink-0 flex-row items-center gap-1">
-                        <If when={m().participant_role && m().participant_role !== "member"}>
-                          <Badge label={m().participant_role} tone="accent" />
+                        <If when={memberRoleLabel(m().participant_role) === "Trưởng nhóm" || memberRoleLabel(m().participant_role) === "Phó nhóm"}>
+                          <Badge label={memberRoleLabel(m().participant_role)} tone="accent" />
                         </If>
                         <If when={m().lead_id !== null}>
                           <Badge label={m().lead_name || "Đã là khách"} tone="success" />

@@ -126,6 +126,8 @@ export interface Area5Rig {
   }>;
   leadCategories: Record<number, Array<{ id: number; name: string; created_at: string }>>;
   groupMembersByConv: Record<number, Array<Record<string, unknown>>>;
+  /** RS #443: what the Zalo worker answers to a deep scan of that conversation (default: every known member, complete). */
+  deepScanByConv: Record<number, Record<string, unknown>>;
   stickers: Array<{ stickerId: number; cateId: number; stickerType: number; url: string }>;
   stickerDetails: Record<number, { stickerId: number; cateId: number; stickerType: number; url: string }>;
   stagedPathsById: Record<string, string>;
@@ -232,6 +234,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
       11: [],
     },
     groupMembersByConv: {},
+    deepScanByConv: {},
     stickers: [
       { stickerId: 9101, cateId: 88, stickerType: 1, url: TINY_PNG },
     ],
@@ -786,6 +789,8 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
     }
     case "conversationNetwork.deepScanGroupMembers": {
       const convId = Number(args.conversationId);
+      const forcedScan = rig.deepScanByConv[convId];
+      if (forcedScan !== undefined) return forcedScan;
       const members = rig.groupMembersByConv[convId] ?? [];
       return {
         members,

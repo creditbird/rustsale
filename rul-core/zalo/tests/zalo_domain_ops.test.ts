@@ -454,6 +454,40 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
           });
         }
         if (path === "/api/group/getmg-v2") {
+          const gvm = JSON.parse(String(decParams.gridVerMap ?? "{}"));
+          if ("grp_comm_443" in gvm) {
+            return encodeZaloResp({
+              gridInfoMap: {
+                grp_comm_443: {
+                  groupId: "grp_comm_443",
+                  name: "Cong Dong Ban Hang Moi",
+                  fullAvt: "https://av.mock/comm-full.jpg",
+                  creatorId: "uid_c_owner",
+                  adminIds: ["uid_c_admin"],
+                  memVerList: ["uid_c_owner_0", "uid_c_admin_0"],
+                  totalMember: 150,
+                  setting: { lockViewMember: 1 },
+                },
+              },
+            });
+          }
+          if ("grp_big_65" in gvm) {
+            const memVerList = Array.from({ length: 65 }, (_, idx) => `uid_big_${String(idx + 1).padStart(2, "0")}_0`);
+            return encodeZaloResp({
+              gridInfoMap: {
+                grp_big_65: {
+                  groupId: "grp_big_65",
+                  name: "Nhom Lon 65 Thanh Vien",
+                  avt: "https://av.mock/big65.jpg",
+                  creatorId: "uid_big_01",
+                  adminIds: ["uid_big_02", "uid_big_03"],
+                  memVerList,
+                  totalMember: 65,
+                  setting: { lockViewMember: 0 },
+                },
+              },
+            });
+          }
           return encodeZaloResp({
             gridInfoMap: {
               grp_team_1: {
@@ -468,7 +502,123 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
             },
           });
         }
+        if (path === "/api/group/link/detail") {
+          const gid = String(decParams.grid ?? "");
+          if (gid === "grp_comm_443") {
+            return encodeZaloResp({ link: "https://zalo.me/g/comm-rs443", enabled: 1 });
+          }
+          if (gid === "grp_big_65") {
+            return Response.json({ error_code: 1001, error_message: "Link disabled", data: "" });
+          }
+          return encodeZaloResp({ enabled: 0 });
+        }
+        if (path === "/api/group/link/ginfo") {
+          const mpage = Number(decParams.mpage ?? 1);
+          if (decParams.link === "https://zalo.me/g/comm-rs443") {
+            if (mpage === 1) {
+              return encodeZaloResp({
+                groupId: "grp_comm_443",
+                creatorId: "uid_c_owner",
+                adminIds: ["uid_c_admin"],
+                currentMems: [
+                  { id: "uid_c_link1", dName: "Link Member 1", zaloName: "lm1", avatar: "https://av.mock/l1.jpg" },
+                  { id: "uid_c_owner", dName: "", zaloName: "", avatar: "" },
+                ],
+                hasMoreMember: 1,
+              });
+            }
+            if (mpage === 2) {
+              return encodeZaloResp({
+                groupId: "grp_comm_443",
+                currentMems: [
+                  { id: "uid_c_link2", dName: "", zaloName: "Link ZaloName 2", avatar: "https://av.mock/l2.jpg" },
+                ],
+                hasMoreMember: 0,
+              });
+            }
+          }
+          return encodeZaloResp({ currentMems: [], hasMoreMember: 0 });
+        }
+        if (path === "/api/board/list") {
+          const gid = String(decParams.group_id ?? "");
+          if (gid === "grp_comm_443" && Number(decParams.page ?? 1) === 1) {
+            return encodeZaloResp({
+              items: [
+                {
+                  boardType: 1,
+                  data: {
+                    creatorId: "uid_c_board_creator",
+                    params: JSON.stringify({ authorId: "uid_c_board_param", pollId: 7001 }),
+                  },
+                },
+                {
+                  boardType: 3,
+                  data: {
+                    poll_id: 7002,
+                    creator: "uid_c_poll_creator",
+                  },
+                },
+              ],
+              count: 2,
+            });
+          }
+          return encodeZaloResp({ items: [], count: 0 });
+        }
+        if (path === "/api/poll/detail") {
+          const pid = Number(decParams.poll_id ?? 0);
+          if (pid === 7001) {
+            return encodeZaloResp({
+              poll_id: 7001,
+              creator: "uid_c_p7001_creator",
+              options: [
+                { option_id: 1, voters: ["uid_c_p7001_v1", "uid_c_p7001_v2", "-1", "0"] },
+              ],
+            });
+          }
+          if (pid === 7002) {
+            return encodeZaloResp({
+              poll_id: 7002,
+              creatorId: "uid_c_p7002_creator",
+              options: [
+                { option_id: 1, voters: ["uid_c_p7002_v1"] },
+              ],
+            });
+          }
+          return Response.json({ error_code: 404, error_message: "Poll not found", data: "" });
+        }
         if (path === "/api/social/group/members") {
+          const reqList: string[] = Array.isArray(decParams.friend_pversion_map) ? decParams.friend_pversion_map : [];
+          if (reqList.some((x) => x.startsWith("uid_big_"))) {
+            const profiles: Record<string, any> = {};
+            for (const entry of reqList) {
+              const uid = entry.replace(/_0$/, "");
+              profiles[uid] = {
+                displayName: `Thanh Vien ${uid}`,
+                avatar: `https://av.mock/${uid}.jpg`,
+                zaloName: uid,
+              };
+            }
+            return encodeZaloResp({ profiles });
+          }
+          if (reqList.some((x) => x.startsWith("uid_c_"))) {
+            const profiles: Record<string, any> = {};
+            for (const entry of reqList) {
+              const uid = entry.replace(/_0$/, "");
+              if (uid === "uid_c_lead") {
+                // Empty displayName/zaloName must NEVER clobber existing display_name in DB!
+                profiles[uid] = { displayName: "", zaloName: "", avatar: "https://av.mock/lead-new.jpg" };
+              } else if (uid === "uid_c_owner") {
+                profiles[uid] = { displayName: "Chu Cong Dong", avatar: "https://av.mock/c-owner.jpg" };
+              } else if (uid === "uid_c_admin") {
+                profiles[uid] = { displayName: "Pho Cong Dong", avatar: "https://av.mock/c-admin.jpg" };
+              } else if (uid === "uid_c_link1" || uid === "uid_c_link2") {
+                // Omit from profiles to ensure names from link preview are preserved
+              } else {
+                profiles[uid] = { displayName: `Mem ${uid}`, avatar: `https://av.mock/${uid}.jpg` };
+              }
+            }
+            return encodeZaloResp({ profiles });
+          }
           // Include UTF-16 surrogate pair \uD83D\uDE80 (🚀) in displayName
           const rawJson =
             '{"profiles":{"uid_m1":{"displayName":"Minh \\uD83D\\uDE80 Truong","avatar":"https://av.mock/m1.jpg","zaloName":"minhtruong"},"uid_m2":{"displayName":"Lan Pho","avatar":"https://av.mock/m2.jpg","zaloName":"lanpho"},"uid_m3":{"displayName":"Nam Thanh Vien","avatar":"https://av.mock/m3.jpg","zaloName":"namtv"}}}';
@@ -936,20 +1086,51 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
     expect(calls[0].path).toBe("/api/message/sticker/sticker_detail");
   });
 
-  test("10. conversationNetwork.deepScanGroupMembers (hydrates profiles + upserts identities & participants)", async () => {
+  test("10. conversationNetwork.deepScanGroupMembers (hydrates profiles + upserts identities & participants with roles)", async () => {
     calls.length = 0;
     const res = await worker.rpc("conversationNetwork.deepScanGroupMembers", { conversationId: 20 });
     expect(res.reply.ok.discovered_count).toBe(3);
     expect(res.reply.ok.profile_hydrated_count).toBe(3);
     expect(res.reply.ok.membership_complete).toBe(true);
+    expect(res.reply.ok.warning).toBeNull();
     expect(res.reply.ok.members).toHaveLength(3);
     expect(res.reply.ok.members[0]).toMatchObject({
       external_id: "uid_m1",
       display_name: "Minh 🚀 Truong",
       avatar_url: "https://av.mock/m1.jpg",
+      participant_role: "owner",
+      lead_id: null,
+      lead_name: null,
+      categories: [],
+    });
+    expect(res.reply.ok.members[1]).toMatchObject({
+      external_id: "uid_m2",
+      display_name: "Lan Pho",
+      avatar_url: "https://av.mock/m2.jpg",
+      participant_role: "admin",
+    });
+    expect(res.reply.ok.members[2]).toMatchObject({
+      external_id: "uid_m3",
+      display_name: "Nam Thanh Vien",
+      avatar_url: "https://av.mock/m3.jpg",
       participant_role: "member",
     });
-    expect(calls.map((c) => c.path)).toEqual(["/api/group/getmg-v2", "/api/social/group/members"]);
+    expect(calls.map((c) => c.path)).toEqual([
+      "/api/group/getmg-v2",
+      "/api/group/link/detail",
+      "/api/board/list",
+      "/api/social/group/members",
+    ]);
+    expect(res.events).toContainEqual({
+      event: "conversation-invalidated",
+      data: {
+        conversationId: 20,
+        leadId: null,
+        channel: "zalo",
+        reason: "profile",
+        messageId: null,
+      },
+    });
 
     // M2 (#401): group avatar from get_group_info (fullAvt preferred over avt) is persisted on the conversation,
     // and member avatars land on channel_identities.
@@ -974,8 +1155,8 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
       )
       .all() as any[];
     expect(parts).toEqual([
-      { external_id: "uid_m1", display_name: "Minh 🚀 Truong", participant_role: "member" },
-      { external_id: "uid_m2", display_name: "Lan Pho", participant_role: "member" },
+      { external_id: "uid_m1", display_name: "Minh 🚀 Truong", participant_role: "owner" },
+      { external_id: "uid_m2", display_name: "Lan Pho", participant_role: "admin" },
       { external_id: "uid_m3", display_name: "Nam Thanh Vien", participant_role: "member" },
     ]);
   });
@@ -1257,5 +1438,224 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
       await qWorker.close();
       rmSync(qDir, { recursive: true, force: true });
     }
+  });
+
+  test("16. RS #443: Zalo Community deepScanGroupMembers (lockViewMember=1, totalMember=150 -> >=13 preserved, 4 tiers, lead/categories, roles, warning)", async () => {
+    const now = "2026-12-18T00:00:00Z";
+    db.exec(`
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at)
+      VALUES (21, 1, 'grp_comm_443', 'group', 'Cong Dong Cu', '${now}', '${now}');
+
+      INSERT OR IGNORE INTO categories (id, name) VALUES (101, 'VIP'), (102, 'Enterprise');
+      INSERT OR IGNORE INTO lead_categories (lead_id, category_id) VALUES (1, 102), (1, 101);
+    `);
+
+    // Pre-seed 13 existing members/senders/mentions/reactions/reply_sender/content_json in DB
+    const insIdent = db.prepare(
+      `INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, display_name, avatar_url, created_at, updated_at)
+       VALUES (?, 'zalo', 1, 'zalo_uid', ?, ?, ?, ?, ?)`,
+    );
+    const insPart = db.prepare(
+      `INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at, left_at)
+       VALUES (21, ?, ?, ?, NULL)`,
+    );
+
+    // 1. Lead-linked member with existing display_name that must NOT be overwritten by empty profile
+    const leadIdentId = Number(
+      insIdent.run(1, "uid_c_lead", "Ten Goc VIP", "https://av.mock/lead-orig.jpg", now, now).lastInsertRowid,
+    );
+    insPart.run(leadIdentId, "member", now);
+
+    // 2. Existing deputy participant whose role must NOT be downgraded to member
+    const depIdentId = Number(insIdent.run(null, "uid_c_deputy", "Pho Nhom Cu", null, now, now).lastInsertRowid);
+    insPart.run(depIdentId, "deputy", now);
+
+    // 3..10. 8 existing conversation_participants
+    for (let i = 1; i <= 8; i++) {
+      const id = Number(insIdent.run(null, `uid_c_seed_${i}`, `Seed Member ${i}`, null, now, now).lastInsertRowid);
+      insPart.run(id, "member", now);
+    }
+
+    // 11. Message sender (NOT yet in conversation_participants)
+    const senderIdentId = Number(insIdent.run(null, "uid_c_sender", "Sender Old", null, now, now).lastInsertRowid);
+    // 12. Reply sender (NOT yet in conversation_participants)
+    const replyIdentId = Number(insIdent.run(null, "uid_c_reply", "Reply Old", null, now, now).lastInsertRowid);
+
+    const insMsg = db.prepare(
+      `INSERT INTO messages (id, conversation_id, sender_identity_id, reply_sender_identity_id, direction, provider_message_id, content_type, text_content, content_json, provider_timestamp, ingested_at, status)
+       VALUES (?, 21, ?, ?, 'inbound', ?, 'text', 'msg', ?, ?, ?, 'received')`,
+    );
+    // 13 + content_json uidFrom + quote.ownerId + quote.uidFrom + mentions[].uid + sentinels
+    insMsg.run(
+      5001,
+      senderIdentId,
+      replyIdentId,
+      "comm_m_1",
+      JSON.stringify({
+        uidFrom: "uid_c_json_from",
+        quote: { ownerId: "uid_c_quote_owner", uidFrom: "uid_c_quote_from" },
+        mentions: [{ uid: "uid_c_json_mention" }, { uid: "-1" }, { uid: "0" }, { uid: "self" }],
+      }),
+      now,
+      now,
+    );
+    // Malformed content_json must NOT break Tier 4 SQL!
+    insMsg.run(5002, null, null, "comm_m_bad", "{broken-json", now, now);
+
+    // message_mentions + message_reactions (with sentinel 'self' filtered out)
+    db.prepare(
+      `INSERT INTO message_mentions (message_id, external_id, display_text, start_utf16, length_utf16, created_at)
+       VALUES (5001, 'uid_c_mm_ext', '@mm', 0, 3, ?)`,
+    ).run(now);
+    db.prepare(
+      `INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at)
+       VALUES (5001, 'uid_c_reactor', 'heart', 1, ?, NULL), (5001, 'self', 'like', 1, ?, NULL)`,
+    ).run(now, now);
+
+    calls.length = 0;
+    const { reply, events } = await worker.rpc("conversationNetwork.deepScanGroupMembers", { conversationId: 21 });
+    expect(reply.err).toBeUndefined();
+    const ok = reply.ok;
+
+    // Must preserve all 13+ pre-existing + Tier 1/2/3/4 discovered members (NEVER drop to 2!)
+    expect(ok.membership_complete).toBe(false);
+    expect(ok.warning).toBe(
+      "Nhóm cộng đồng Zalo đang ẩn danh sách thành viên; hiển thị thành viên thu thập được từ quản trị viên, liên kết nhóm, bảng tin và lịch sử hội thoại.",
+    );
+    expect(ok.members.length).toBeGreaterThanOrEqual(25);
+    expect(ok.discovered_count).toBe(ok.members.length);
+
+    const byExt = new Map<string, any>(ok.members.map((m: any) => [m.external_id, m]));
+    // Sentinels strictly excluded
+    for (const bad of ["0", "-1", "null", "undefined", "self", ""]) {
+      expect(byExt.has(bad)).toBe(false);
+    }
+
+    // Tier 1 roles preserved and NOT downgraded by Tier 2/3/4
+    expect(byExt.get("uid_c_owner")).toMatchObject({ participant_role: "owner", display_name: "Chu Cong Dong" });
+    expect(byExt.get("uid_c_admin")).toMatchObject({ participant_role: "admin", display_name: "Pho Cong Dong" });
+    expect(byExt.get("uid_c_deputy")).toMatchObject({ participant_role: "deputy" });
+
+    // Role sort order: owner -> admin -> deputy -> member
+    expect(ok.members[0].participant_role).toBe("owner");
+    expect(ok.members[1].participant_role).toBe("admin");
+    expect(ok.members[2].participant_role).toBe("deputy");
+
+    // Lead + categories + non-clobbered existing display_name preserved!
+    expect(byExt.get("uid_c_lead")).toMatchObject({
+      external_id: "uid_c_lead",
+      display_name: "Ten Goc VIP",
+      avatar_url: "https://av.mock/lead-new.jpg",
+      participant_role: "member",
+      lead_id: 1,
+      lead_name: "Khach A",
+      categories: [
+        { id: 101, name: "VIP" },
+        { id: 102, name: "Enterprise" },
+      ],
+    });
+
+    // Tier 2 paginated link members (page 1 & page 2)
+    expect(byExt.get("uid_c_link1")).toMatchObject({ display_name: "Link Member 1", avatar_url: "https://av.mock/l1.jpg" });
+    expect(byExt.get("uid_c_link2")).toMatchObject({ display_name: "Link ZaloName 2", avatar_url: "https://av.mock/l2.jpg" });
+    const linkInfoCalls = calls.filter((c) => c.path === "/api/group/link/ginfo");
+    expect(linkInfoCalls.map((c) => c.params.mpage)).toEqual([1, 2]);
+
+    // Tier 3 board + stringified params + poll creators/voters
+    for (const uid of [
+      "uid_c_board_creator",
+      "uid_c_board_param",
+      "uid_c_poll_creator",
+      "uid_c_p7001_creator",
+      "uid_c_p7001_v1",
+      "uid_c_p7001_v2",
+      "uid_c_p7002_creator",
+      "uid_c_p7002_v1",
+    ]) {
+      expect(byExt.has(uid)).toBe(true);
+    }
+
+    // Tier 4 local SQLite evidence (senders, reply_sender, mentions, reactions, content_json)
+    for (const uid of [
+      "uid_c_seed_1",
+      "uid_c_seed_8",
+      "uid_c_sender",
+      "uid_c_reply",
+      "uid_c_mm_ext",
+      "uid_c_reactor",
+      "uid_c_json_from",
+      "uid_c_quote_owner",
+      "uid_c_quote_from",
+      "uid_c_json_mention",
+    ]) {
+      expect(byExt.has(uid)).toBe(true);
+    }
+
+    // Group title & avatar updated
+    const convRow = db.prepare("SELECT title, avatar_url FROM channel_conversations WHERE id = 21").get() as any;
+    expect(convRow).toEqual({ title: "Cong Dong Ban Hang Moi", avatar_url: "https://av.mock/comm-full.jpg" });
+
+    // conversation-invalidated (reason: "profile") emitted
+    expect(events).toContainEqual({
+      event: "conversation-invalidated",
+      data: {
+        conversationId: 21,
+        leadId: null,
+        channel: "zalo",
+        reason: "profile",
+        messageId: null,
+      },
+    });
+  });
+
+  test("17. RS #443: Large Zalo group (>32 members, 65 UIDs with _0 suffix -> 2 batches 50+15, full 65 returned)", async () => {
+    const now = "2026-12-18T00:00:00Z";
+    db.exec(`
+      INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title, created_at, updated_at)
+      VALUES (22, 1, 'grp_big_65', 'group', 'Nhom Lon Cu', '${now}', '${now}');
+    `);
+
+    calls.length = 0;
+    const { reply, events } = await worker.rpc("conversationNetwork.deepScanGroupMembers", { conversationId: 22 });
+    expect(reply.err).toBeUndefined();
+    const ok = reply.ok;
+
+    expect(ok.members).toHaveLength(65);
+    expect(ok.discovered_count).toBe(65);
+    expect(ok.profile_hydrated_count).toBe(65);
+    expect(ok.membership_complete).toBe(true);
+    expect(ok.warning).toBeNull();
+
+    // Must split into EXACTLY 2 batches of 50 + 15 for get_group_members_info
+    const memberInfoCalls = calls.filter((c) => c.path === "/api/social/group/members");
+    expect(memberInfoCalls).toHaveLength(2);
+    expect(memberInfoCalls[0]!.params.friend_pversion_map).toHaveLength(50);
+    expect(memberInfoCalls[1]!.params.friend_pversion_map).toHaveLength(15);
+
+    // Verify roles & order: owner -> 2 admins -> 62 members
+    expect(ok.members[0]).toMatchObject({
+      external_id: "uid_big_01",
+      display_name: "Thanh Vien uid_big_01",
+      participant_role: "owner",
+    });
+    expect(ok.members[1]).toMatchObject({ external_id: "uid_big_02", participant_role: "admin" });
+    expect(ok.members[2]).toMatchObject({ external_id: "uid_big_03", participant_role: "admin" });
+    expect(ok.members[3].participant_role).toBe("member");
+    expect(ok.members[64]).toMatchObject({
+      external_id: "uid_big_65",
+      display_name: "Thanh Vien uid_big_65",
+      participant_role: "member",
+    });
+
+    expect(events).toContainEqual({
+      event: "conversation-invalidated",
+      data: {
+        conversationId: 22,
+        leadId: null,
+        channel: "zalo",
+        reason: "profile",
+        messageId: null,
+      },
+    });
   });
 });

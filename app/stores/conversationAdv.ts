@@ -237,6 +237,80 @@ export interface GroupMemberScanResult {
   warning?: string | null;
 }
 
+/** Role rank of a group member: the group's owner first, then deputies, then everyone else. */
+export function memberRoleRank(role: string | null | undefined): number {
+  const r = (role ?? "").trim().toLowerCase();
+  if (r === "owner" || r === "creator") return 0;
+  if (r === "admin" || r === "deputy") return 1;
+  return 2;
+}
+
+const memberNameIsReal = (m: GroupMemberDetail): boolean => {
+  const n = (m.display_name ?? "").trim();
+  return (
+    n !== "" &&
+    !/^(unknown\b|zalo member|whatsapp member|member)$/i.test(n) &&
+    n !== (m.external_id ?? "")
+  );
+};
+
+function mergeMemberRow(base: GroupMemberDetail, next: GroupMemberDetail): GroupMemberDetail {
+  const categories = new Map<number, GroupCategoryInfo>();
+  for (const c of [...(base.categories ?? []), ...(next.categories ?? [])]) categories.set(c.id, c);
+  return {
+    identity_id: next.identity_id ?? base.identity_id,
+    external_id: next.external_id ?? base.external_id,
+    display_name: memberNameIsReal(next) || !memberNameIsReal(base) ? (next.display_name || base.display_name) : base.display_name,
+    avatar_url: next.avatar_url ?? base.avatar_url,
+    participant_role: memberRoleRank(next.participant_role) <= memberRoleRank(base.participant_role) ? next.participant_role : base.participant_role,
+    lead_id: next.lead_id ?? base.lead_id,
+    lead_name: next.lead_id !== null && next.lead_name ? next.lead_name : (base.lead_name ?? next.lead_name),
+    categories: [...categories.values()],
+  };
+}
+
+/** The Trưởng nhóm -> Phó nhóm -> Thành viên -> tên order of every member list. */
+export function sortGroupMembers(rows: readonly GroupMemberDetail[]): GroupMemberDetail[] {
+  return [...rows].sort(
+    (a, b) =>
+      memberRoleRank(a.participant_role) - memberRoleRank(b.participant_role) ||
+      (a.display_name ?? "").localeCompare(b.display_name ?? "", "vi"),
+  );
+}
+
+/**
+ * RS #443: merges member lists without ever shrinking the result. A member is the same person when `identity_id` or
+ * `external_id` matches. Later lists win on fresh data (name, avatar, lead), but a missing value never erases a known
+ * one (`lead_id`, `lead_name`, `categories`) and the higher role is kept. The deep scan of a community group can answer
+ * with 2 of its 13 members: that answer adds to the list, it does not replace it.
+ */
+export function mergeGroupMembers(...lists: ReadonlyArray<readonly GroupMemberDetail[] | null | undefined>): GroupMemberDetail[] {
+  const byIdentity = new Map<number, number>();
+  const byExternal = new Map<string, number>();
+  const out: GroupMemberDetail[] = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      if (raw === null || typeof raw !== "object") continue;
+      const m: GroupMemberDetail = { ...raw, categories: Array.isArray(raw.categories) ? raw.categories : [] };
+      const idx =
+        (m.identity_id !== null && m.identity_id !== undefined ? byIdentity.get(m.identity_id) : undefined) ??
+        (m.external_id ? byExternal.get(m.external_id) : undefined);
+      if (idx === undefined) {
+        out.push(m);
+        if (m.identity_id !== null && m.identity_id !== undefined) byIdentity.set(m.identity_id, out.length - 1);
+        if (m.external_id) byExternal.set(m.external_id, out.length - 1);
+      } else {
+        const merged = mergeMemberRow(out[idx]!, m);
+        out[idx] = merged;
+        if (merged.identity_id !== null && merged.identity_id !== undefined) byIdentity.set(merged.identity_id, idx);
+        if (merged.external_id) byExternal.set(merged.external_id, idx);
+      }
+    }
+  }
+  return sortGroupMembers(out);
+}
+
 export interface ForwardTargetOption {
   conversationId: number;
   title: string;
