@@ -617,7 +617,7 @@ $ph = Call 41(20)
 %6 = $ph
 %7 = 1
 End
-# --- Format 2: GIF (GIF87a / GIF89a LSD + optional first Image Descriptor frame check) ---
+# --- Format 2: GIF (GIF87a / GIF89a full fail-closed block/frame/extension/sub-block walker to 0x3B Trailer) ---
 $m0 = CmpEq %7 0
 If $m0
 $g0 = CmpEq %1 71
@@ -628,6 +628,10 @@ $ga = MaskAnd $g0 $g1
 $gb = MaskAnd $g2 $g3
 $is_gif = MaskAnd $ga $gb
 If $is_gif
+$glt14 = CmpLt %0 14
+If $glt14
+Return 0
+End
 $gr4 = RegionLoad u8x1 21 4
 $gc4 = Cast $gr4
 $gr5 = RegionLoad u8x1 21 5
@@ -645,9 +649,23 @@ $gw0 = Call 40(6)
 %5 = $gw0
 $gh0 = Call 40(8)
 %6 = $gh0
-$glt13 = CmpLt %0 13
-$gge13 = MaskNot $glt13
-If $gge13
+$glw_pos = CmpGt %5 0
+$glw_npos = MaskNot $glw_pos
+$glh_pos = CmpGt %6 0
+$glh_npos = MaskNot $glh_pos
+$glw_big = CmpGt %5 16384
+$glh_big = CmpGt %6 16384
+$gl_a = MaskOr $glw_npos $glh_npos
+$gl_b = MaskOr $glw_big $glh_big
+$gl_bad = MaskOr $gl_a $gl_b
+If $gl_bad
+Return 0
+End
+$gl_px = Mul %5 %6
+$gl_px_big = CmpGt $gl_px 64000000
+If $gl_px_big
+Return 0
+End
 %8 = 13
 $gr10 = RegionLoad u8x1 21 10
 $gpack = Cast $gr10
@@ -660,61 +678,56 @@ $gexp = Add $gsz 1
 $gcnt = Shl 1 $gexp
 $gbytes = Mul $gcnt 3
 %8 = Add %8 $gbytes
-End
-%9 = 0
-Block
-Loop
-$gs_lt = CmpLt %9 256
-$gp_lt = CmpLt %8 %0
-$gloop_ok = MaskAnd $gs_lt $gp_lt
-$gloop_stop = MaskNot $gloop_ok
-BrIf $gloop_stop 1
-$grt = RegionLoad u8x1 21 %8
-$gtok = Cast $grt
-%10 = $gtok
-$is_imgd = CmpEq %10 44
-If $is_imgd
-$gneed = Add %8 10
-$gn_ok = CmpGt $gneed %0
-$gn_le = MaskNot $gn_ok
-If $gn_le
-$gp1 = Add %8 1
-$gp3 = Add %8 3
-$gp5 = Add %8 5
-$gp7 = Add %8 7
-$gfl = Call 40($gp1)
-$gft = Call 40($gp3)
-$gfw = Call 40($gp5)
-$gfh = Call 40($gp7)
-$gfr = Add $gfl $gfw
-$gfb = Add $gft $gfh
-$gf_o1 = CmpGt $gfw 16384
-$gf_o2 = CmpGt $gfh 16384
-$gf_o3 = CmpGt $gfr 16384
-$gf_o4 = CmpGt $gfb 16384
-$gfp1 = Mul $gfw $gfh
-$gfp2 = Mul $gfr $gfb
-$gf_o5 = CmpGt $gfp1 64000000
-$gf_o6 = CmpGt $gfp2 64000000
-$gf_a = MaskOr $gf_o1 $gf_o2
-$gf_b = MaskOr $gf_o3 $gf_o4
-$gf_c = MaskOr $gf_o5 $gf_o6
-$gf_ab = MaskOr $gf_a $gf_b
-$gf_bad = MaskOr $gf_ab $gf_c
-If $gf_bad
+$ggct_lt = CmpLt %8 %0
+$ggct_oob = MaskNot $ggct_lt
+If $ggct_oob
 Return 0
 End
 End
+%9 = 0
+%11 = 0
+%12 = 0
+Block
+Loop
+$gp_lt = CmpLt %8 %0
+$gp_oob = MaskNot $gp_lt
+If $gp_oob
+Return 0
+End
+$gblk_lt = CmpLt %12 16384
+$gblk_oob = MaskNot $gblk_lt
+If $gblk_oob
+Return 0
+End
+%12 = Add %12 1
+$grt = RegionLoad u8x1 21 %8
+$gtok = Cast $grt
+%10 = $gtok
+$is_trail = CmpEq %10 59
+If $is_trail
+$gfc_ok = CmpGt %9 0
+$gfc_zero = MaskNot $gfc_ok
+If $gfc_zero
+Return 0
+End
+%7 = 1
 Br 2
 End
 $is_ext = CmpEq %10 33
 If $is_ext
+$ge_hd = Add %8 2
+$ge_hd_oob = CmpGt $ge_hd %0
+If $ge_hd_oob
+Return 0
+End
 %8 = Add %8 2
 Block
 Loop
 $ge_lt = CmpLt %8 %0
-$ge_stop = MaskNot $ge_lt
-BrIf $ge_stop 1
+$ge_oob = MaskNot $ge_lt
+If $ge_oob
+Return 0
+End
 $gsbr = RegionLoad u8x1 21 %8
 $gsb = Cast $gsbr
 %8 = Add %8 1
@@ -723,17 +736,115 @@ If $gsb0
 Br 2
 End
 %8 = Add %8 $gsb
+$ge_pay_oob = CmpGt %8 %0
+If $ge_pay_oob
+Return 0
+End
 Br 0
 End
 End
+Br 1
+End
+$is_imgd = CmpEq %10 44
+If $is_imgd
+$gneed = Add %8 10
+$gn_oob = CmpGt $gneed %0
+If $gn_oob
+Return 0
+End
+$gp1 = Add %8 1
+$gp3 = Add %8 3
+$gp5 = Add %8 5
+$gp7 = Add %8 7
+$gp9 = Add %8 9
+$gfl = Call 40($gp1)
+$gft = Call 40($gp3)
+$gfw = Call 40($gp5)
+$gfh = Call 40($gp7)
+$gfr9 = RegionLoad u8x1 21 $gp9
+$gflg = Cast $gfr9
+$gfw_pos = CmpGt $gfw 0
+$gfw_npos = MaskNot $gfw_pos
+$gfh_pos = CmpGt $gfh 0
+$gfh_npos = MaskNot $gfh_pos
+$gf_o1 = CmpGt $gfw 16384
+$gf_o2 = CmpGt $gfh 16384
+$gfr = Add $gfl $gfw
+$gfb = Add $gft $gfh
+$gf_o3 = CmpGt $gfr %5
+$gf_o4 = CmpGt $gfb %6
+$gf_p0 = MaskOr $gfw_npos $gfh_npos
+$gf_p1 = MaskOr $gf_o1 $gf_o2
+$gf_p2 = MaskOr $gf_o3 $gf_o4
+$gf_p01 = MaskOr $gf_p0 $gf_p1
+$gf_bad1 = MaskOr $gf_p01 $gf_p2
+If $gf_bad1
+Return 0
+End
+$gfp = Mul $gfw $gfh
+$gfp_big = CmpGt $gfp 64000000
+If $gfp_big
+Return 0
+End
 %9 = Add %9 1
-Br 1
+$gfc_big = CmpGt %9 256
+If $gfc_big
+Return 0
+End
+%11 = Add %11 $gfp
+$gtpx_big = CmpGt %11 64000000
+If $gtpx_big
+Return 0
+End
+%8 = Add %8 10
+$ghas_lct = BitAnd $gflg 128
+$glct_off = CmpEq $ghas_lct 0
+$glct_yes = MaskNot $glct_off
+If $glct_yes
+$glsz = BitAnd $gflg 7
+$glexp = Add $glsz 1
+$glcnt = Shl 1 $glexp
+$glbytes = Mul $glcnt 3
+%8 = Add %8 $glbytes
+$glct_lt = CmpLt %8 %0
+$glct_oob = MaskNot $glct_lt
+If $glct_oob
+Return 0
+End
+End
+$glzw_lt = CmpLt %8 %0
+$glzw_oob = MaskNot $glzw_lt
+If $glzw_oob
+Return 0
+End
+%8 = Add %8 1
+Block
+Loop
+$gi_lt = CmpLt %8 %0
+$gi_oob = MaskNot $gi_lt
+If $gi_oob
+Return 0
+End
+$gisbr = RegionLoad u8x1 21 %8
+$gisb = Cast $gisbr
+%8 = Add %8 1
+$gisb0 = CmpEq $gisb 0
+If $gisb0
+Br 2
+End
+%8 = Add %8 $gisb
+$gi_pay_oob = CmpGt %8 %0
+If $gi_pay_oob
+Return 0
+End
+Br 0
+End
 End
 Br 1
 End
+Return 0
 End
 End
-%7 = 1
 End
 End
 # --- Format 3: WebP (RIFF....WEBP + VP8 / VP8L / VP8X) ---
@@ -3648,6 +3759,9 @@ Func 35
 %6 = 0
 %7 = 0
 %8 = 0
+%9 = 0
+%10 = 0
+%11 = 0
 $nul_off = Add %0 %1
 $nul_z = Cast u8x1 0
 RegionStore u8x1 23 $nul_off $nul_z
@@ -3664,6 +3778,7 @@ If $fd_neg
 Return 0
 End
 $wlen = RegionLen 21
+%10 = $wlen
 %3 = $wlen
 $wcap_gt = CmpGt %3 2097152
 If $wcap_gt
@@ -3681,21 +3796,19 @@ $lim_gt = CmpGt %6 %3
 If $lim_gt
 %6 = %3
 End
-%7 = 0
+# Pass 1: read up to 64 KiB
 Block
 Loop
-Block
-Loop
-$rd_lt = CmpLt %4 %6
-$rd_done = MaskNot $rd_lt
-BrIf $rd_done 1
-$want = Sub %6 %4
-$rbuf = FfiBuf 21 ptr_mut %4 $want
-$nr = FfiCall 2 %2 $rbuf $want
-%8 = $nr
-$nr_pos = CmpGt %8 0
-$nr_eof = MaskNot $nr_pos
-If $nr_eof
+$rd1_lt = CmpLt %4 %6
+$rd1_done = MaskNot $rd1_lt
+BrIf $rd1_done 1
+$want1 = Sub %6 %4
+$rbuf1 = FfiBuf 21 ptr_mut %4 $want1
+$nr1 = FfiCall 2 %2 $rbuf1 $want1
+%8 = $nr1
+$nr1_pos = CmpGt %8 0
+$nr1_eof = MaskNot $nr1_pos
+If $nr1_eof
 %5 = 1
 Br 2
 End
@@ -3703,6 +3816,108 @@ End
 Br 0
 End
 End
+# RS #454 B1b: if GIF87a/GIF89a, read full file (<= 20 MiB) into msp.work so every frame/block up to 0x3B is verified
+%9 = 0
+$ge6_lt = CmpLt %4 6
+$ge6 = MaskNot $ge6_lt
+If $ge6
+$gb0r = RegionLoad u8x1 21 0
+$gb0 = Cast $gb0r
+$gb1r = RegionLoad u8x1 21 1
+$gb1 = Cast $gb1r
+$gb2r = RegionLoad u8x1 21 2
+$gb2 = Cast $gb2r
+$gb3r = RegionLoad u8x1 21 3
+$gb3 = Cast $gb3r
+$gb4r = RegionLoad u8x1 21 4
+$gb4 = Cast $gb4r
+$gb5r = RegionLoad u8x1 21 5
+$gb5 = Cast $gb5r
+$gm0 = CmpEq $gb0 71
+$gm1 = CmpEq $gb1 73
+$gm2 = CmpEq $gb2 70
+$gm3 = CmpEq $gb3 56
+$gm47 = CmpEq $gb4 55
+$gm49 = CmpEq $gb4 57
+$gm4 = MaskOr $gm47 $gm49
+$gm5 = CmpEq $gb5 97
+$gma = MaskAnd $gm0 $gm1
+$gmb = MaskAnd $gm2 $gm3
+$gmc = MaskAnd $gm4 $gm5
+$gmab = MaskAnd $gma $gmb
+$gmis = MaskAnd $gmab $gmc
+If $gmis
+%9 = 1
+End
+End
+$is_gif_local = CmpEq %9 1
+If $is_gif_local
+Block
+Loop
+$geof = CmpEq %5 1
+If $geof
+Br 2
+End
+$gov = CmpGt %4 20971520
+If $gov
+Br 2
+End
+$gneed_grow = CmpLt %4 %10
+$gmust_grow = MaskNot $gneed_grow
+If $gmust_grow
+$grem_cap = Sub 20971521 %10
+%11 = 2097152
+$ginc_gt = CmpGt %11 $grem_cap
+If $ginc_gt
+%11 = $grem_cap
+End
+$ginc_pos = CmpGt %11 0
+$ginc_zero = MaskNot $ginc_pos
+If $ginc_zero
+Br 2
+End
+RegionGrow 21 %11
+%10 = Add %10 %11
+End
+%11 = Sub %10 %4
+$gchunk_gt = CmpGt %11 262144
+If $gchunk_gt
+%11 = 262144
+End
+$gmax_left = Sub 20971521 %4
+$gleft_gt = CmpGt %11 $gmax_left
+If $gleft_gt
+%11 = $gmax_left
+End
+$grbuf = FfiBuf 21 ptr_mut %4 %11
+$gnr = FfiCall 2 %2 $grbuf %11
+%8 = $gnr
+$gnr_pos = CmpGt %8 0
+$gnr_eof = MaskNot $gnr_pos
+If $gnr_eof
+%5 = 1
+Br 2
+End
+%4 = Add %4 %8
+Br 0
+End
+End
+FfiCall 1 %2
+$gtoo_big = CmpGt %4 20971520
+If $gtoo_big
+Return 0
+End
+$gpres = Call 24(%4)
+$gp_ok = CmpEq $gpres 1
+If $gp_ok
+Return 1
+End
+Return 0
+End
+# Non-GIF path (PNG / WebP / JPEG with progressive 64K->256K->1M->2M scan for large EXIF/ICC)
+%7 = 0
+Block
+Loop
 $pres = Call 24(%4)
 %7 = $pres
 $p_ok = CmpEq %7 1
@@ -3724,6 +3939,25 @@ End
 $lim_gt2 = CmpGt %6 %3
 If $lim_gt2
 %6 = %3
+End
+Block
+Loop
+$rd_lt = CmpLt %4 %6
+$rd_done = MaskNot $rd_lt
+BrIf $rd_done 1
+$want = Sub %6 %4
+$rbuf = FfiBuf 21 ptr_mut %4 $want
+$nr = FfiCall 2 %2 $rbuf $want
+%8 = $nr
+$nr_pos = CmpGt %8 0
+$nr_eof = MaskNot $nr_pos
+If $nr_eof
+%5 = 1
+Br 2
+End
+%4 = Add %4 %8
+Br 0
+End
 End
 Br 0
 End

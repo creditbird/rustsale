@@ -306,6 +306,118 @@ p_prog = os.path.join(d, "progressive_640x480.jpg")
 Image.new("RGB", (640, 480), (110, 70, 190)).save(p_prog, "JPEG", quality=85, progressive=True)
 p_wloss = os.path.join(d, "lossless_900x500.webp")
 Image.new("RGB", (900, 500), (70, 190, 130)).save(p_wloss, "WEBP", lossless=True)
+
+# 13. B1b GIF suite: real LZW encoder for Frame-2 20000x20000 bomb, >64KB offset bomb, 257-frame bomb, >64MP pixel-sum bomb, out-of-LSD, truncated, 0-frame, and valid 5-frame animated GIF
+def encode_solid_lzw_min2(num_pixels):
+    out = bytearray()
+    bit_buf = 0
+    bit_cnt = 0
+    def emit(code, width):
+        nonlocal bit_buf, bit_cnt
+        bit_buf |= (code << bit_cnt)
+        bit_cnt += width
+        while bit_cnt >= 8:
+            out.append(bit_buf & 0xff)
+            bit_buf >>= 8
+            bit_cnt -= 8
+    rem = num_pixels
+    width = 3
+    while rem > 0:
+        width = 3
+        next_code = 6
+        emit(4, width) # CLEAR
+        emit(0, width)
+        rem -= 1
+        run = 1
+        while rem > 0 and next_code < 4095:
+            if rem >= run + 1:
+                c = next_code
+                step = run + 1
+            elif rem == 1:
+                c = 0
+                step = 1
+            else:
+                c = 4 + rem
+                step = rem
+            emit(c, width)
+            rem -= step
+            run = step
+            next_code += 1
+            if next_code == (1 << width) and width < 12:
+                width += 1
+    emit(5, width) # EOI
+    if bit_cnt > 0:
+        out.append(bit_buf & 0xff)
+    subs = bytearray([2])
+    for i in range(0, len(out), 255):
+        chunk = out[i:i+255]
+        subs.append(len(chunk))
+        subs.extend(chunk)
+    subs.append(0)
+    return bytes(subs)
+
+def make_custom_gif(lsd_w, lsd_h, frames, pre_ext=b"", trailer=True):
+    g = bytearray()
+    g.extend(b"GIF89a")
+    g.extend(struct.pack("<HHBBB", lsd_w, lsd_h, 0x80, 0, 0))
+    g.extend(bytes([10, 20, 30, 200, 210, 220]))
+    if pre_ext:
+        g.extend(pre_ext)
+    for (x, y, w, h, lzw) in frames:
+        g.extend(bytes([0x21, 0xf9, 4, 0, 10, 0, 0, 0]))
+        g.extend(bytes([0x2c]) + struct.pack("<HHHHB", x, y, w, h, 0))
+        g.extend(lzw)
+    if trailer:
+        g.append(0x3b)
+    return bytes(g)
+
+lzw_10x10 = encode_solid_lzw_min2(100)
+lzw_20k = encode_solid_lzw_min2(20000 * 20000)
+lzw_1kx1k = encode_solid_lzw_min2(1000 * 1000)
+
+# 13a. Alice's exact B1b repro: LSD 10x10, Frame 1 10x10, Frame 2 20000x20000 real LZW (~271 KB)
+with open(os.path.join(d, "bomb_gif_frame2_20000_lzw.gif"), "wb") as f:
+    f.write(make_custom_gif(10, 10, [(0, 0, 10, 10, lzw_10x10), (0, 0, 20000, 20000, lzw_20k)]))
+
+# 13b. Frame 2 20000x20000 pushed past 64 KiB by a 90 KB Comment Extension (0x21 0xFE)
+cmt = bytearray([0x21, 0xfe])
+for _ in range(360):
+    cmt.append(250)
+    cmt.extend(b"X" * 250)
+cmt.append(0)
+with open(os.path.join(d, "bomb_gif_frame2_deep_90kb.gif"), "wb") as f:
+    f.write(make_custom_gif(10, 10, [(0, 0, 10, 10, lzw_10x10), (0, 0, 20000, 20000, lzw_20k)], pre_ext=bytes(cmt)))
+
+# 13c. Multi-frame count bomb: 257 tiny 10x10 frames (> 256 limit)
+with open(os.path.join(d, "bomb_gif_257_frames.gif"), "wb") as f:
+    f.write(make_custom_gif(10, 10, [(0, 0, 10, 10, lzw_10x10)] * 257))
+
+# 13d. Multi-frame cumulative pixel-sum bomb: 65 frames of 1000x1000 (= 65 MP > 64 MP, each frame <= 1 MP & <= LSD)
+with open(os.path.join(d, "bomb_gif_65mp_sum.gif"), "wb") as f:
+    f.write(make_custom_gif(1000, 1000, [(0, 0, 1000, 1000, lzw_1kx1k)] * 65))
+
+# 13e. Frame 2 extending outside LSD (LSD 100x100, frame 2 at x=60,w=50 -> 110 > 100)
+lzw_50x50 = encode_solid_lzw_min2(2500)
+with open(os.path.join(d, "bomb_gif_out_of_lsd.gif"), "wb") as f:
+    f.write(make_custom_gif(100, 100, [(0, 0, 10, 10, lzw_10x10), (60, 0, 50, 50, lzw_50x50)]))
+
+# 13f. Valid 5-frame animated GIF (400x300, GCE 0x21 0xF9 on each frame, clean 0x3B trailer)
+p_anim5 = os.path.join(d, "valid_anim_5frames_400x300.gif")
+frames5 = [
+    Image.new("RGB", (400, 300), (20 + i * 40, 180 - i * 20, 60 + i * 35))
+    for i in range(5)
+]
+frames5[0].save(p_anim5, "GIF", save_all=True, append_images=frames5[1:], duration=80, loop=0)
+anim5_raw = open(p_anim5, "rb").read()
+assert anim5_raw.endswith(bytes([0x3b]))
+
+# 13g. Truncated GIF (cut mid-sub-block) & missing Trailer 0x3B & 0-frame GIF
+with open(os.path.join(d, "bomb_gif_trunc_subblock.gif"), "wb") as f:
+    f.write(anim5_raw[:len(anim5_raw) // 2])
+with open(os.path.join(d, "bomb_gif_no_trailer.gif"), "wb") as f:
+    f.write(anim5_raw[:-1])
+with open(os.path.join(d, "bomb_gif_0_frames.gif"), "wb") as f:
+    f.write(make_custom_gif(100, 100, []))
 `;
   const r = Bun.spawnSync(["python3", "-c", py, dir]);
   if (r.exitCode !== 0) {
@@ -332,6 +444,15 @@ Image.new("RGB", (900, 500), (70, 190, 130)).save(p_wloss, "WEBP", lossless=True
     largeExifJpg: join(dir, "large_exif_86kb_1200x900.jpg"),
     progJpg: join(dir, "progressive_640x480.jpg"),
     losslessWebp: join(dir, "lossless_900x500.webp"),
+    bombGifFrame2Lzw: join(dir, "bomb_gif_frame2_20000_lzw.gif"),
+    bombGifFrame2Deep: join(dir, "bomb_gif_frame2_deep_90kb.gif"),
+    bombGif257Frames: join(dir, "bomb_gif_257_frames.gif"),
+    bombGif65MpSum: join(dir, "bomb_gif_65mp_sum.gif"),
+    bombGifOutOfLsd: join(dir, "bomb_gif_out_of_lsd.gif"),
+    bombGifTruncSub: join(dir, "bomb_gif_trunc_subblock.gif"),
+    bombGifNoTrailer: join(dir, "bomb_gif_no_trailer.gif"),
+    bombGifZeroFrames: join(dir, "bomb_gif_0_frames.gif"),
+    validAnimGif5: join(dir, "valid_anim_5frames_400x300.gif"),
   };
 }
 
@@ -412,6 +533,9 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     const bombBytes = readFileSync(fx.bombPng);
     const bombJpgBytes = readFileSync(fx.bombJpg);
     const bombGifBytes = readFileSync(fx.bombGif);
+    const bombGifFrame2Bytes = readFileSync(fx.bombGifFrame2Lzw);
+    const bombGif65MpBytes = readFileSync(fx.bombGif65MpSum);
+    const validAnimGif5Bytes = readFileSync(fx.validAnimGif5);
     const bombWebpBytes = readFileSync(fx.bombWebpVp8x);
     const largeExifBytes = readFileSync(fx.largeExifJpg);
     const hugeBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20 * 1024 * 1024 + 64, 0x11)]);
@@ -459,6 +583,15 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
         }
         if (u.pathname === "/bad/bomb-20k.gif") {
           return new Response(bombGifBytes, { headers: { "content-type": "image/gif" } });
+        }
+        if (u.pathname === "/bad/bomb-gif-frame2.gif") {
+          return new Response(bombGifFrame2Bytes, { headers: { "content-type": "image/gif" } });
+        }
+        if (u.pathname === "/bad/bomb-gif-65mp.gif") {
+          return new Response(bombGif65MpBytes, { headers: { "content-type": "image/gif" } });
+        }
+        if (u.pathname === "/good/anim-5frames.gif") {
+          return new Response(validAnimGif5Bytes, { headers: { "content-type": "image/gif" } });
         }
         if (u.pathname === "/bad/bomb-20k.webp") {
           return new Response(bombWebpBytes, { headers: { "content-type": "image/webp" } });
@@ -1121,6 +1254,98 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     // Verify no leftover .tmp files in thumbs/
     const tmps2 = readdirSync(join(dataDir, "thumbs")).filter((n) => n.startsWith("."));
     expect(tmps2).toEqual([]);
+  });
+
+  test("Blocker B1b (#454): full fail-closed GIF walker blocks Frame-2 20000x20000 LZW bomb, multi-frame/pixel-sum bombs, truncated/0-frame GIFs & keeps valid animated GIFs", async () => {
+    const base = `http://127.0.0.1:${mediaServer.port}`;
+    const pid = worker.pid();
+
+    // 1. Alice's exact B1b repro: Frame-2 20000x20000 real LZW GIF bomb (~271 KB) -> 3 consecutive localPath calls
+    const pF2 = join(dataDir, "exports", "b1b-gif-frame2-20k-lzw.gif");
+    writeFileSync(pF2, readFileSync(fx.bombGifFrame2Lzw), { mode: 0o600 });
+    const f2Size = statSync(pF2).size;
+    expect(f2Size).toBeGreaterThan(200_000);
+
+    const locStats: Array<{ call: number; ms: number; rss: number; pss: number; thp: number }> = [];
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: pF2 });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      locStats.push({ call: i, ms, rss: m.rss, pss: m.pss, thp: m.thp });
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(i === 1 ? 50 : 20);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    console.log(
+      `[B1b local GIF frame-2 20000x20000 LZW (${f2Size}B)] ` +
+        locStats.map((s) => `#${s.call}:${s.ms.toFixed(2)}ms/rss=${s.rss}KB/pss=${s.pss}KB/thp=${s.thp}KB`).join(" | "),
+    );
+
+    // 2. Remote URL Frame-2 20000x20000 real LZW GIF bomb -> 3 consecutive calls, negative cache hits (httpHits === 1)
+    httpHits.delete("/bad/bomb-gif-frame2.gif");
+    const remStats: Array<{ call: number; ms: number; rss: number; pss: number; thp: number }> = [];
+    for (let i = 1; i <= 3; i++) {
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/bomb-gif-frame2.gif` });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      remStats.push({ call: i, ms, rss: m.rss, pss: m.pss, thp: m.thp });
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(i === 1 ? 50 : 20);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    expect(httpHits.get("/bad/bomb-gif-frame2.gif")).toBe(1);
+    console.log(
+      `[B1b remote GIF frame-2 20000x20000 LZW (${f2Size}B, httpHits=${httpHits.get("/bad/bomb-gif-frame2.gif")})] ` +
+        remStats.map((s) => `#${s.call}:${s.ms.toFixed(2)}ms/rss=${s.rss}KB/pss=${s.pss}KB/thp=${s.thp}KB`).join(" | "),
+    );
+
+    // 3. Multi-frame & malformed GIF rejection cases (all fail-closed -305 in < 50ms, 0 RSS spike)
+    const gifRejects: Array<[string, string]> = [
+      ["b1b-gif-frame2-deep90kb.gif", fx.bombGifFrame2Deep],
+      ["b1b-gif-257-frames.gif", fx.bombGif257Frames],
+      ["b1b-gif-65mp-sum.gif", fx.bombGif65MpSum],
+      ["b1b-gif-out-of-lsd.gif", fx.bombGifOutOfLsd],
+      ["b1b-gif-trunc-subblock.gif", fx.bombGifTruncSub],
+      ["b1b-gif-no-trailer.gif", fx.bombGifNoTrailer],
+      ["b1b-gif-0-frames.gif", fx.bombGifZeroFrames],
+    ];
+    for (const [name, src] of gifRejects) {
+      const p = join(dataDir, "exports", name);
+      writeFileSync(p, readFileSync(src), { mode: 0o600 });
+      const t0 = performance.now();
+      const r = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: p });
+      const ms = performance.now() - t0;
+      const m = smapsKb(pid);
+      expect(r.err?.code).toBe(-305);
+      expect(ms).toBeLessThan(50);
+      expect(m.rss).toBeLessThan(28 * 1024);
+      expect(m.thp).toBe(0);
+    }
+    // Remote 65MP pixel-sum GIF bomb -> -305 + negative cache hit
+    httpHits.delete("/bad/bomb-gif-65mp.gif");
+    expect((await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/bomb-gif-65mp.gif` })).err?.code).toBe(-305);
+    expect((await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/bad/bomb-gif-65mp.gif` })).err?.code).toBe(-305);
+    expect(httpHits.get("/bad/bomb-gif-65mp.gif")).toBe(1);
+
+    // 4. Valid 5-frame animated GIF (400x300 with GCE 0x21 0xF9 + Trailer 0x3B) passes on BOTH localPath and remote URL
+    const pAnim5 = join(dataDir, "exports", "b1b-valid-anim-5f.gif");
+    writeFileSync(pAnim5, readFileSync(fx.validAnimGif5), { mode: 0o600 });
+    const rLoc5 = await worker.call("conversationNetwork.attachmentThumbnail", { localPath: pAnim5 });
+    expect(rLoc5.err).toBeUndefined();
+    const okLoc5 = rLoc5.ok as ThumbOk;
+    expect(okLoc5).toMatchObject({ width: 320, height: 240, cached: false });
+    expect(inspectImage(okLoc5.thumbPath)).toMatchObject({ width: 320, height: 240 });
+
+    const rRem5 = await worker.call("conversationNetwork.attachmentThumbnail", { url: `${base}/good/anim-5frames.gif` });
+    expect(rRem5.err).toBeUndefined();
+    expect(rRem5.ok as ThumbOk).toMatchObject({ width: 320, height: 240, cached: false });
+
+    const tmps3 = readdirSync(join(dataDir, "thumbs")).filter((n) => n.startsWith("."));
+    expect(tmps3).toEqual([]);
   });
 
   test("LRU eviction: enforces <= 500 files AND <= 32 MiB byte ceiling, preserving utimensat-touched entries", async () => {
