@@ -12,3 +12,9 @@
 `sqlite_stmt` has a single connection: `rustsale.db` and each `session_<key>.db` are opened one at a time.
 Regenerate generated modules with `./regen.sh` (needs `bun`); `vendor/` is never regenerated here.
 `wam.mem` worker scratch: `0x00400000..0x004FFFFF` (see `wl/wa_layout.wl`).
+
+## RS #462: client revision and connect errors
+
+- WhatsApp retires old Web client revisions: a worker announcing a stale one is accepted through TLS/WS/Noise and then closed by the server (poll `-64`), so no QR appears. `WA_REV` in `wl/wa_domain_ops.wl` is the revision announced (read the live one from `data-btmanifest="<rev>_main"` on https://web.whatsapp.com/); `RUSTSALE_WA_CLIENT_REV=<digits>` overrides it without a rebuild.
+- `whatsapp-login-error.error` is a Vietnamese sentence + raw code: `-62` DNS, `-60` TCP, `-61` TLS, `-64` before the first pair-device = server refused this client (update RSale), `-70`/`-1000` local config. `vendor/wa_ws.rul` differs from wa-rl in the three DNS returns (`-60` -> `-62`).
+- `tools/wlc.ts` now writes non-ASCII `str` literals as UTF-8 (they were truncated to Latin-1).
