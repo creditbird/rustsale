@@ -69,8 +69,8 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
-    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
   });
 
   test("(a1) img.vietqr.io widened to *.vietqr.io", () => {
@@ -165,6 +165,22 @@ describe("a widened grant is refused (#238 N1)", () => {
     const problems = problemsOf(m);
     expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/attachment-spool/incoming"))).toBe(true);
     expect(problems.some((x) => x.includes("`fs.read` grants ${dataDir}/qr-spool-2"))).toBe(true);
+  });
+
+  test("(c3c) open-cache is read+write (#438), stays on the allow-list, and a sibling or sub folder is red", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.write).toContain("${dataDir}/open-cache");
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/open-cache");
+    // attachments-spool and qr-spool stay read-only next to it.
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/attachments-spool");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/qr-spool");
+    expect(problemsOf(ok)).toEqual([]);
+    const m = real();
+    m.capabilities.fs.write.push("${dataDir}/open-cache/42");
+    m.capabilities.fs.read.push("${dataDir}/open-cache-2");
+    const problems = problemsOf(m);
+    expect(problems.some((x) => x.includes("`fs.write` grants ${dataDir}/open-cache/42"))).toBe(true);
+    expect(problems.some((x) => x.includes("`fs.read` grants ${dataDir}/open-cache-2"))).toBe(true);
   });
 
   test("(c3b) fs.write gains the import spool: green (it is on the allow-list), and a sibling folder is red", () => {

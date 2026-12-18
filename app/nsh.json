@@ -122,12 +122,14 @@
         "${dataDir}/attachments-spool",
         "${dataDir}/exports",
         "${dataDir}/import-spool",
+        "${dataDir}/open-cache",
         "${dataDir}/qr-spool"
       ],
       "write": [
         "${dataDir}/attachment-spool",
         "${dataDir}/exports",
-        "${dataDir}/import-spool"
+        "${dataDir}/import-spool",
+        "${dataDir}/open-cache"
       ]
     },
     "process": {

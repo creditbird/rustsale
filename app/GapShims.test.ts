@@ -9,8 +9,13 @@ import {
   exportCsv,
   exportsDir,
   GapError,
+  type GapDeps,
+  type OpenDetachedRequest,
   isRunnableName,
   openAttachmentFile,
+  openAttachmentFolder,
+  openCacheDir,
+  extensionForMime,
   openCommand,
   openContainingFolder,
   parentFolderOf,
@@ -247,16 +252,28 @@ test("save of a device name or an RTL-override name lands under a safe name (#23
   expect((await saveAttachmentAs(3, at("x:y.pdf"), DATA, sys.deps)).savedPath).toBe(`${exportsDir(DATA)}/x_y.pdf`);
 });
 
-test("save never overwrites: a second file with the same name gets (2), then (3)", async () => {
+test("save never overwrites: different content under the same name gets (2), then (3)", async () => {
   const sys = fakeSystem();
-  putFile(sys, `${SPOOL}/a.bin`, "1");
+  const attachment = { localPath: `${SPOOL}/a.bin`, fileName: "anh.png", mimeType: "image/png" };
+  const names: string[] = [];
+  for (const content of ["1", "22", "333"]) {
+    putFile(sys, `${SPOOL}/a.bin`, content);
+    names.push((await saveAttachmentAs(1, attachment, DATA, sys.deps)).savedPath);
+  }
+  expect(names).toEqual([`${exportsDir(DATA)}/anh.png`, `${exportsDir(DATA)}/anh (2).png`, `${exportsDir(DATA)}/anh (3).png`]);
+});
+
+test("save of identical bytes reuses the earlier copy: no (2) duplicate and no second write (#438)", async () => {
+  const sys = fakeSystem();
+  putFile(sys, `${SPOOL}/a.bin`, "same");
   const attachment = { localPath: `${SPOOL}/a.bin`, fileName: "anh.png", mimeType: "image/png" };
   const first = await saveAttachmentAs(1, attachment, DATA, sys.deps);
   const second = await saveAttachmentAs(1, attachment, DATA, sys.deps);
   const third = await saveAttachmentAs(1, attachment, DATA, sys.deps);
   expect(first.savedPath).toBe(`${exportsDir(DATA)}/anh.png`);
-  expect(second.savedPath).toBe(`${exportsDir(DATA)}/anh (2).png`);
-  expect(third.savedPath).toBe(`${exportsDir(DATA)}/anh (3).png`);
+  expect(second.savedPath).toBe(first.savedPath);
+  expect(third.savedPath).toBe(first.savedPath);
+  expect(sys.writes.length).toBe(1);
 });
 
 test("save refuses a missing local file, a path outside the spool, a symlink and a file over 8 MiB", async () => {
@@ -474,4 +491,190 @@ test("data_folder_denied has a sentence for the person and is `fix` (no Retry bu
   expect(f.message).toBe(MESSAGE_FOR_CODE.data_folder_denied);
   expect(f.message).not.toBe(MESSAGE_FOR_CODE.internal);
   expect(f.action).toBe("fix");
+});
+
+// ---- #438: open-cache, detached launcher, open folder ----
+
+const CACHE = openCacheDir(DATA);
+const STAGE = `${SPOOL}/stage-00ff00ff00ff00ff00ff00ff00ff00ff.dat`;
+
+/** A Linux system whose detached launcher records what it was asked and answers `{ opened: true }`. */
+function detachedSystem(): { sys: ReturnType<typeof fakeSystem>; deps: GapDeps; calls: OpenDetachedRequest[] } {
+  const sys = fakeSystem("linux");
+  const calls: OpenDetachedRequest[] = [];
+  const deps: GapDeps = {
+    ...sys.deps,
+    openDetached: async (req) => {
+      calls.push(req);
+      return { opened: true };
+    },
+  };
+  return { sys, deps, calls };
+}
+
+test("open-cache is a folder under the data dir", () => {
+  expect(CACHE).toBe(`${DATA}/open-cache`);
+});
+
+test("extensionForMime knows the office, audio, video and archive types (#438)", () => {
+  const cases: [string, string][] = [
+    ["application/pdf", "pdf"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+    ["application/msword", "doc"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+    ["application/vnd.ms-excel", "xls"],
+    ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],
+    ["application/vnd.ms-powerpoint", "ppt"],
+    ["audio/ogg", "ogg"],
+    ["audio/wav", "wav"],
+    ["video/quicktime", "mov"],
+    ["video/webm", "webm"],
+    ["application/json", "json"],
+  ];
+  for (const [mime, ext] of cases) expect(extensionForMime(mime)).toBe(ext);
+  expect(extensionForMime("application/x-unknown")).toBe("bin");
+});
+
+test("an attachment with meta is staged as <open-cache>/<id>/<name>.pdf, not stage-<hex>.dat, and opened detached (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE, "PDFDATA");
+  const res = await openAttachmentFile(STAGE, DATA, deps, { attachmentId: 7, fileName: "hop dong.pdf", mimeType: "application/pdf" });
+  expect(res).toEqual({ opened: true, localPath: `${CACHE}/7/hop dong.pdf` });
+  expect(textOf(sys.files.get(`${CACHE}/7/hop dong.pdf`)?.data ?? new Uint8Array())).toBe("PDFDATA");
+  expect(calls).toEqual([{ kind: "file", target: `${CACHE}/7/hop dong.pdf`, dataDir: DATA }]);
+  expect(sys.runs.length).toBe(0);
+});
+
+test("a name without an extension gets one from the mime type (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE, "x");
+  await openAttachmentFile(STAGE, DATA, deps, { attachmentId: 8, fileName: "bao-gia", mimeType: "application/pdf" });
+  expect(calls[0].target).toBe(`${CACHE}/8/bao-gia.pdf`);
+});
+
+test("opening the same attachment twice reuses the staged file: one write (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE, "PDFDATA");
+  const meta = { attachmentId: 9, fileName: "a.pdf", mimeType: "application/pdf" };
+  await openAttachmentFile(STAGE, DATA, deps, meta);
+  await openAttachmentFile(STAGE, DATA, deps, meta);
+  expect(sys.writes.length).toBe(1);
+  expect(calls.length).toBe(2);
+});
+
+test("a changed attachment under the same name replaces the staged copy (#438)", async () => {
+  const { sys, deps } = detachedSystem();
+  const meta = { attachmentId: 9, fileName: "a.pdf", mimeType: "application/pdf" };
+  putFile(sys, STAGE, "v1");
+  await openAttachmentFile(STAGE, DATA, deps, meta);
+  putFile(sys, STAGE, "version2");
+  await openAttachmentFile(STAGE, DATA, deps, meta);
+  expect(textOf(sys.files.get(`${CACHE}/9/a.pdf`)?.data ?? new Uint8Array())).toBe("version2");
+});
+
+test("a runnable name is refused BEFORE anything is written or opened, on every platform (#438)", async () => {
+  for (const platform of ["linux", "macos", "windows"]) {
+    for (const name of ["setup.exe", "a.lnk", "x.sh", "y.bat", "z.js"]) {
+      const sys = fakeSystem(platform);
+      const calls: OpenDetachedRequest[] = [];
+      const deps: GapDeps = { ...sys.deps, openDetached: async (req) => (calls.push(req), { opened: true }) };
+      putFile(sys, STAGE);
+      expect(await codeOfFailure(openAttachmentFile(STAGE, DATA, deps, { attachmentId: 3, fileName: name, mimeType: "" }))).toBe("invalid_request");
+      expect(sys.writes.length).toBe(0);
+      expect(sys.runs.length).toBe(0);
+      expect(calls.length).toBe(0);
+    }
+  }
+});
+
+test("a symlink at open-cache, at the bucket or at the target is refused and nothing is written (#438)", async () => {
+  for (const link of [CACHE, `${CACHE}/5`, `${CACHE}/5/a.pdf`]) {
+    const { sys, deps, calls } = detachedSystem();
+    putFile(sys, STAGE);
+    sys.files.set(link, { kind: "symlink" });
+    expect(await codeOfFailure(openAttachmentFile(STAGE, DATA, deps, { attachmentId: 5, fileName: "a.pdf", mimeType: "application/pdf" }))).toBe("invalid_request");
+    expect(sys.writes.length).toBe(0);
+    expect(calls.length).toBe(0);
+  }
+});
+
+test("a file over 8 MiB is refused before it is staged (#438)", async () => {
+  const { sys, deps } = detachedSystem();
+  sys.files.set(STAGE, { kind: "file", data: new Uint8Array(8 * 1024 * 1024 + 1) });
+  expect(await codeOfFailure(openAttachmentFile(STAGE, DATA, deps, { attachmentId: 6, fileName: "big.pdf", mimeType: "application/pdf" }))).toBe("invalid_request");
+  expect(sys.writes.length).toBe(0);
+});
+
+test("a name with a path or a traversal is cut to its last segment inside the bucket (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE);
+  await openAttachmentFile(STAGE, DATA, deps, { attachmentId: 4, fileName: "../../etc/passwd.pdf", mimeType: "application/pdf" });
+  expect(calls[0].target.startsWith(`${CACHE}/4/`)).toBe(true);
+  expect(calls[0].target.includes("..")).toBe(false);
+});
+
+test("without an attachment id the bucket is 'local' (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE);
+  await openAttachmentFile(STAGE, DATA, deps, { fileName: "a.pdf", mimeType: "application/pdf" });
+  expect(calls[0].target).toBe(`${CACHE}/local/a.pdf`);
+});
+
+test("old buckets past the limit are swept, the one in use stays (#438)", async () => {
+  const { sys, deps } = detachedSystem();
+  for (let i = 1; i <= 70; i++) {
+    sys.files.set(`${CACHE}/${i}`, { kind: "dir" });
+    putFile(sys, `${CACHE}/${i}/f.pdf`, "x");
+  }
+  putFile(sys, STAGE);
+  await openAttachmentFile(STAGE, DATA, deps, { attachmentId: 1000, fileName: "new.pdf", mimeType: "application/pdf" });
+  expect(sys.files.has(`${CACHE}/1000/new.pdf`)).toBe(true);
+  expect(sys.removed.length).toBeGreaterThan(0);
+  expect(sys.removed.includes(`${CACHE}/1/f.pdf`)).toBe(true);
+  expect(sys.removed.some((p) => p.startsWith(`${CACHE}/1000/`))).toBe(false);
+});
+
+test("without a detached launcher (macOS, Windows, an older fake) the viewer is started through process.run (#438)", async () => {
+  const sys = fakeSystem("linux");
+  putFile(sys, STAGE);
+  const res = await openAttachmentFile(STAGE, DATA, sys.deps, { attachmentId: 2, fileName: "a.pdf", mimeType: "application/pdf" });
+  expect(sys.runs).toEqual([{ program: "xdg-open", args: [res.localPath], timeoutMs: 15_000 }]);
+  const mac = fakeSystem("macos");
+  const macDeps: GapDeps = { ...mac.deps, openDetached: async () => ({ opened: true }) };
+  putFile(mac, STAGE);
+  await openAttachmentFile(STAGE, DATA, macDeps, { attachmentId: 2, fileName: "a.pdf", mimeType: "application/pdf" });
+  expect(mac.runs[0].program).toBe("open");
+});
+
+test("a failure of the detached launcher maps -120..-123 to invalid_request, anything else to unavailable (#438)", async () => {
+  const codes: [number | string, string][] = [[-120, "invalid_request"], [-121, "invalid_request"], [-122, "invalid_request"], [-123, "invalid_request"], [-124, "unavailable"], [-125, "unavailable"], ["boom", "unavailable"]];
+  for (const [code, expected] of codes) {
+    const sys = fakeSystem("linux");
+    putFile(sys, STAGE);
+    const deps: GapDeps = { ...sys.deps, openDetached: async () => { throw Object.assign(new Error("worker"), { code }); } };
+    expect(await codeOfFailure(openAttachmentFile(STAGE, DATA, deps, { attachmentId: 1, fileName: "a.pdf", mimeType: "application/pdf" }))).toBe(expected);
+  }
+});
+
+test("openContainingFolder opens the folder through the detached launcher on Linux with the data dir (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  const res = await openContainingFolder(`${exportsDir(DATA)}/a b.pdf`, deps, DATA);
+  expect(res.opened).toBe(true);
+  expect(calls).toEqual([{ kind: "folder", target: exportsDir(DATA), dataDir: DATA }]);
+  expect(sys.runs.length).toBe(0);
+});
+
+test("openAttachmentFolder saves into exports once and opens that folder, for any file name (#438)", async () => {
+  const { sys, deps, calls } = detachedSystem();
+  putFile(sys, STAGE, "PDFDATA");
+  const att = { localPath: STAGE, fileName: "hop dong.pdf", mimeType: "application/pdf" };
+  const first = await openAttachmentFolder(11, att, DATA, deps);
+  const second = await openAttachmentFolder(11, att, DATA, deps);
+  expect(first).toEqual({ opened: true, savedPath: `${exportsDir(DATA)}/hop dong.pdf`, folderPath: exportsDir(DATA) });
+  expect(second.savedPath).toBe(first.savedPath);
+  expect(sys.writes.length).toBe(1);
+  expect(calls).toEqual([
+    { kind: "folder", target: exportsDir(DATA), dataDir: DATA },
+    { kind: "folder", target: exportsDir(DATA), dataDir: DATA },
+  ]);
 });

@@ -236,9 +236,15 @@ test("RS #422 Settings: the backup card is shown with the agreed copy and no 'v3
 
 test("RS #422 Settings: 'Tạo file sao lưu' calls backup.create once (double-click locked) and shows name, size, path, summary and the open-folder button", async () => {
   const created: unknown[][] = [];
+  const detached: Array<{ kind: string; target: string }> = [];
   let release: (v: unknown) => void = () => undefined;
   const gate = new Promise((resolve) => { release = resolve; });
-  const { app, sys } = await openBackupSettings({
+  const { app } = await openBackupSettings({
+    // #438: on Linux the folder is opened by the util worker's detached launcher.
+    "Engine.system.openDetached": (req: unknown) => {
+      detached.push(req as { kind: string; target: string });
+      return { opened: true };
+    },
     "Settings.createBackup": async (...a: unknown[]) => {
       created.push(a);
       await gate;
@@ -274,7 +280,7 @@ test("RS #422 Settings: 'Tạo file sao lưu' calls backup.create once (double-c
   expect(app.shows("id:settings-backup-open-folder")).toBe(true);
   await app.press("id:settings-backup-open-folder");
   await pause(200);
-  expect(sys.runs.some((r) => r.args.includes("/data/exports"))).toBe(true);
+  expect(detached.some((r) => r.kind === "folder" && r.target === "/data/exports")).toBe(true);
 });
 
 test("RS #422 Settings: an error on create is friendly (no path leak) and can be retried with a custom output path", async () => {

@@ -56,6 +56,8 @@ export interface MessageBubbleProps {
   onOpenGallery: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
   onOpenAttachmentFile: (att: ConversationAttachment) => void;
   onSaveAttachment: (att: ConversationAttachment) => void;
+  /** RS #438: "Mở thư mục chứa tệp" of a file card (saves to exports/ without a duplicate, then opens that folder). */
+  onOpenAttachmentFolder?: (att: ConversationAttachment) => void;
   onReply: (m: TimelineMessage) => void;
   onToggleReaction: (m: TimelineMessage, reactionCode: string, active: boolean) => void;
   onTogglePin: (m: TimelineMessage) => void;
@@ -365,34 +367,56 @@ function FileAttachmentCard(props: {
   out: () => boolean;
   onOpen: (att: ConversationAttachment) => void;
   onSave: (att: ConversationAttachment) => void;
+  onOpenFolder?: (att: ConversationAttachment) => void;
 }) {
+  const tint = () => (props.out() ? "tint-bubble-user-ink" : "tint-ink-secondary");
   return (
     <View
       testID={`msg-file-${props.att().id}`}
-      class={`select-none mt-1 flex-row items-center gap-2 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
+      class={`select-none mt-1 flex-row items-center gap-1 rounded-[10px] border px-2.5 py-2 ${props.out() ? "border-bubble-user-ink/20 bg-bubble-user-ink/10" : "border-edge bg-inset"}`}
     >
-      <Icon name="file-text" size={16} class={props.out() ? "tint-bubble-user-ink" : "tint-ink-secondary"} />
-      <View class="min-w-0 flex-1">
-        <Text class={`select-none truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
-          {props.att().fileName || "Tệp đính kèm"}
-        </Text>
-        <If when={typeof props.att().sizeBytes === "number" && (props.att().sizeBytes ?? 0) > 0}>
-          <Text class={`select-none text-[11px] tabular-nums ${props.out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
-            {formatBytes(props.att().sizeBytes ?? 0)}
+      {/* RS #438: the body of the card (icon, name, size) opens the file; the three buttons below are explicit. */}
+      <Base
+        testID={`msg-file-body-${props.att().id}`}
+        accessibilityLabel={`Mở tệp ${props.att().fileName || "đính kèm"}`}
+        onPress={() => props.onOpen(props.att())}
+        class={`min-w-0 flex-1 flex-row items-center gap-2 rounded-[6px] cursor-pointer transition-colors duration-150 ease-out ${FOCUS} ${props.out() ? "hover:bg-bubble-user-ink/10" : "hover:bg-ink/6"}`}
+      >
+        <Icon name="file-text" size={16} class={tint()} />
+        <View class="min-w-0 flex-1">
+          <Text class={`select-none truncate text-xs font-medium ${props.out() ? "text-bubble-user-ink" : "text-ink"}`}>
+            {props.att().fileName || "Tệp đính kèm"}
           </Text>
-        </If>
-      </View>
+          <If when={typeof props.att().sizeBytes === "number" && (props.att().sizeBytes ?? 0) > 0}>
+            <Text class={`select-none text-[11px] tabular-nums ${props.out() ? "text-bubble-user-ink/75" : "text-ink-secondary"}`}>
+              {formatBytes(props.att().sizeBytes ?? 0)}
+            </Text>
+          </If>
+        </View>
+      </Base>
       <View class="shrink-0 flex-row items-center gap-0.5">
         <IconButton
           testID={`msg-file-open-${props.att().id}`}
-          icon="folder-open"
+          icon="external-link"
           label="Mở tệp"
           tooltip="Mở tệp"
           iconSize={14}
           class="h-7 w-7 rounded-[6px]"
-          iconClass={props.out() ? "tint-bubble-user-ink" : "tint-ink-secondary"}
+          iconClass={tint()}
           onPress={() => props.onOpen(props.att())}
         />
+        <If when={props.onOpenFolder !== undefined}>
+          <IconButton
+            testID={`msg-file-folder-${props.att().id}`}
+            icon="folder-open"
+            label="Mở thư mục chứa tệp"
+            tooltip="Mở thư mục chứa tệp"
+            iconSize={14}
+            class="h-7 w-7 rounded-[6px]"
+            iconClass={tint()}
+            onPress={() => props.onOpenFolder?.(props.att())}
+          />
+        </If>
         <IconButton
           testID={`msg-file-save-${props.att().id}`}
           icon="download"
@@ -400,7 +424,7 @@ function FileAttachmentCard(props: {
           tooltip="Lưu tệp về máy"
           iconSize={14}
           class="h-7 w-7 rounded-[6px]"
-          iconClass={props.out() ? "tint-bubble-user-ink" : "tint-ink-secondary"}
+          iconClass={tint()}
           onPress={() => props.onSave(props.att())}
         />
       </View>
@@ -790,6 +814,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                   out={out}
                   onOpen={props.onOpenAttachmentFile}
                   onSave={props.onSaveAttachment}
+                  onOpenFolder={props.onOpenAttachmentFolder}
                 />
               )}
             </Each>

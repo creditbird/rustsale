@@ -60,6 +60,8 @@ export interface ConversationInfoDrawerProps {
   onSaveImage: (item: GalleryImageItem) => void;
   onOpenFile: (item: SharedMediaItem) => void;
   onSaveFile?: (item: SharedMediaItem) => void;
+  /** RS #438: "Mở thư mục chứa tệp" for a shared file (saves to exports/ without a duplicate, then opens that folder). */
+  onOpenFileFolder?: (item: SharedMediaItem) => void;
 }
 
 const isVideoItem = (it: SharedMediaItem): boolean => `${it.mimeType ?? ""} ${it.mediaType ?? ""} ${it.kind ?? ""}`.toLowerCase().includes("video");
@@ -398,6 +400,24 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                           <Text class="truncate text-xs text-ink-secondary">{formatSize(it().sizeBytes)}</Text>
                         </View>
                       </Base>
+                      <IconButton
+                        testID={`drawer-shared-file-open-${it().id}`}
+                        icon="external-link"
+                        label="Mở tệp"
+                        tooltip="Mở tệp"
+                        iconSize={14}
+                        onPress={() => props.onOpenFile(it())}
+                      />
+                      <If when={props.onOpenFileFolder !== undefined}>
+                        <IconButton
+                          testID={`drawer-shared-file-folder-${it().id}`}
+                          icon="folder-open"
+                          label="Mở thư mục chứa tệp"
+                          tooltip="Mở thư mục chứa tệp"
+                          iconSize={14}
+                          onPress={() => props.onOpenFileFolder?.(it())}
+                        />
+                      </If>
                       <If when={props.onSaveFile !== undefined}>
                         <IconButton
                           testID={`drawer-shared-file-save-${it().id}`}

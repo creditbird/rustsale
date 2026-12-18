@@ -5,14 +5,14 @@ import { emitCoreEvent, subscribeCoreEvents } from "../stores/coreEventSource";
 import { isZaloAuthExpiredError, isZaloQrExpiredError, localizeChannelError, shouldShowRuntimeBadge, zaloQrErrorMessage } from "../stores/channelAccountStatus";
 import { Badge, Button, CARD, Checkbox, Chip, EmptyState, ErrorState, IconButton, Input, LoadingState, Modal, Page as PageFrame, Tabs } from "../ui";
 import type { BadgeTone } from "../ui/Badge";
-import { failure, importDataDir, startCore } from "../stores/core";
+import { coreDataDir, failure, importDataDir, startCore } from "../stores/core";
 import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
 import { qrPngDataUrl } from "../stores/mediaSpool";
 import { facebookTokenFromInput } from "../stores/facebookToken";
 import { type DiscoveredPage, discoverPagesChecked, sayFor, saveDiscoveredPage, saveManualAccount } from "../stores/netEngine";
 import { notify, report } from "../stores/toast";
 import { engineCanStart, engineCanStop, engineProblem, engineRestarts, engineState, engineStateLabel, startEngine, stopEngine } from "../stores/engine";
-import { autostartState, openContainingFolder, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
+import { autostartState, openContainingFolder, realDeps, setAutostart, testNotification as showTestNotification } from "../stores/gapShims";
 import { BACKUP_CHANNELS, BACKUP_SAY, asCount, formatBackupDate, formatBytes, normalizeChannels, normalizeSummary, pickAndStageBackup, realBackupStageDeps } from "../stores/backupRestore";
 import { applyCurrency } from "../stores/currency";
 import { appLanguage, applyLanguage, t } from "../stores/i18n";
@@ -260,7 +260,7 @@ function BackupRestoreCard() {
     const p = created()?.outputPath;
     if (p === undefined) return;
     try {
-      await openContainingFolder(p);
+      await openContainingFolder(p, realDeps(), await coreDataDir());
     } catch {
       if (!disposed) createError.set("Không mở được thư mục. Hãy mở thủ công theo đường dẫn ở trên.");
     }

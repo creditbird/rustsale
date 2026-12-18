@@ -176,6 +176,7 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
   putFile(sys, `${spool}/img-501.png`, "PNG");
   putFile(sys, `${spool}/img-502.png`, "PNG");
   const sentMessages: Record<string, unknown>[] = [];
+  const detached: Array<{ kind: string; target: string }> = [];
 
   const inboxItems: InboxItem[] = [
     {
@@ -288,6 +289,11 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
         sentMessages.push(req as Record<string, unknown>);
         return { id: 9999 };
       },
+      // #438: the util worker's detached launcher.
+      "Engine.system.openDetached": (req: unknown) => {
+        detached.push(req as { kind: string; target: string });
+        return { opened: true };
+      },
     },
   });
 
@@ -315,12 +321,12 @@ test("RS #124: ChannelBadge renders in inbox/header/bubbles, inline images open 
 
   // File card open & save buttons
   await app.press("id:msg-file-open-504");
-  await app.waitUntil(() => sys.runs.some((r) => r.args.includes(pdfPath)), { timeout: 4000 });
-  expect(sys.runs[0].program).toBe("xdg-open");
-  expect(sys.runs[0].args).toEqual([pdfPath]);
+  await app.waitUntil(() => detached.some((r) => r.target.endsWith("/open-cache/504/hop-dong-2026.pdf")), { timeout: 4000 });
+  expect(detached[0].kind).toBe("file");
+  expect(sys.runs.length).toBe(0);
   await app.press("id:msg-file-save-504");
   await app.waitUntil(() => sys.writes.some((w) => w.path.endsWith("/exports/hop-dong-2026.pdf")), { timeout: 4000 });
-  expect(textOf(sys.writes[0].data)).toBe("PDF");
+  expect(textOf(sys.writes.find((w) => w.path.endsWith("/exports/hop-dong-2026.pdf"))?.data ?? "")).toBe("PDF");
 
   // Click inline image -> opens ImageGalleryModal lightbox
   await app.press("id:msg-img-501");
