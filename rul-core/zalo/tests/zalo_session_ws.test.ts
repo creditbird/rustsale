@@ -2387,6 +2387,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       serverInfoQueries: [] as string[],
       serverInfoCookies: [] as string[],
       serverInfoReplies: [] as number[],
+      preServerInfo: [] as string[], // RS #434: anonymous pre-session getServerInfo (zca-js v2.4.0), logged apart from the post-login call
       redirectHit: 0,
     };
     const pad = (i: number) => `PAD${i}_` + "p".repeat(1480);
@@ -2431,6 +2432,11 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
             zpw_service_map_v3: {},
           };
           return Response.json({ error_code: 0, data: encryptAesZeroIvB64(key, JSON.stringify({ error_code: 0, error_message: "OK", data: payload })) });
+        }
+        if (u.pathname.includes("getServerInfo") && !u.searchParams.has("floatMenuPos")) {
+          // RS #434: pre-session (best-effort, no floatMenuPos): signed, never rejected here
+          log.preServerInfo.push(u.search);
+          return Response.json({ error_code: 0, error_message: "Success", data: { setttings: { features: { dr_config: { supportMaintenance: 0, bucketId: 3 } } } } });
         }
         if (u.pathname.includes("getServerInfo")) {
           log.serverInfoQueries.push(u.search);
@@ -2481,7 +2487,12 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
       expect(z.log.loginCookies[0]).not.toContain("STALE_SEK_420");
       expect(z.log.loginCookies[0]).not.toContain("zlogtype"); // Max-Age=0 / Expires 1970 => evicted
       // getServerInfo: no zpw_ver/zpw_type, valid signature, same cookie, reply 0 (not 18022)
+      expect(z.log.preServerInfo.length).toBe(1); // RS #434 pre-session call
+      expect(z.log.preServerInfo[0]).toContain("type=30");
+      expect(z.log.preServerInfo[0]).toContain("sp_mtn=-1");
+      expect(z.log.preServerInfo[0]).not.toContain("floatMenuPos");
       expect(z.log.serverInfoQueries.length).toBe(1);
+      expect(z.log.serverInfoQueries[0]).toContain("floatMenuPos=null");
       expect(z.log.serverInfoQueries[0]).not.toContain("zpw_ver");
       expect(z.log.serverInfoQueries[0]).not.toContain("zpw_type");
       expect(z.log.serverInfoQueries[0]).toContain("?"); // separator fix: first param after the path uses '?'
@@ -2561,6 +2572,66 @@ describe("rustsale-zalo-worker (0-stub real ELF64: QR/Cookie Session, Strict GA-
     } finally {
       await w.close();
       z.stop();
+    }
+  }, 40000);
+  test("28. RS #434: 2-layer QR (waiting-scan data.status=4) rewrites the QR PNG spool and re-emits zalo-qr-code with the new code; old PNG deleted, 0 zalo-qr-error", async () => {
+    const dataDir = path.join(workTmpDir, "case28-second-scan");
+    const png2 = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("second-layer-qr-image")]).toString("base64");
+    let scanCalls = 0;
+    const scanBodies: string[] = [];
+    const genBodies: string[] = [];
+    let verifyClient = 0;
+    const httpServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === "/account") return new Response("zpw_ver=645", { headers: { "content-type": "text/html" } });
+        if (u.pathname.includes("verify-client")) {
+          verifyClient++;
+          return Response.json({ error_code: 0, data: { verified: true } });
+        }
+        if (u.pathname.includes("generate")) {
+          genBodies.push(await req.text());
+          return Response.json({ error_code: 0, data: { code: "QR_434_L1", image: "data:image/png;base64," + SAMPLE_PNG_B64, token: "tok434a" } });
+        }
+        if (u.pathname.includes("waiting-scan")) {
+          scanCalls++;
+          scanBodies.push(await req.text());
+          if (scanCalls === 1) {
+            return Response.json({ error_code: 0, data: { status: 4, code: "QR_434_L2", image: "data:image/png;base64," + png2, token: "tok434b" } });
+          }
+          return Response.json({ error_code: 0, data: { avatar: "https://av.test/s.png", display_name: "Layer2" } });
+        }
+        if (u.pathname.includes("waiting-confirm")) return Response.json({ error_code: -13, error_message: "declined" });
+        return Response.json({ error_code: 0, data: {} });
+      },
+    });
+    const w = spawnWorker(["--stdio", "--data-dir", dataDir, "--zalo-base-url", `http://127.0.0.1:${httpServer.port}`]);
+    try {
+      w.send({ id: 280, op: "zalo.startQrLogin", args: {} });
+      await w.waitFor((m) => m.event === "zalo-qr-scanned");
+      await w.waitFor((m) => m.event === "zalo-qr-declined");
+      const codes = w.allLines().filter((m) => m.event === "zalo-qr-code");
+      expect(codes.length).toBe(2);
+      expect(codes[0].data.code).toBe("QR_434_L1");
+      expect(codes[1].data.code).toBe("QR_434_L2");
+      expect(codes[0].data.qr_raw).toBe("QR_434_L1");
+      expect(codes[1].data.qr_raw).toBe("QR_434_L2");
+      expect(codes[1].data.qr_path).not.toBe(codes[0].data.qr_path);
+      // the declined flow cleans the spool: neither file may remain, and the first one was removed when the second was written
+      expect(fs.existsSync(codes[0].data.qr_path)).toBe(false);
+      expect(fs.existsSync(codes[1].data.qr_path)).toBe(false);
+      expect(w.allLines().some((m) => m.event === "zalo-qr-error")).toBe(false);
+      // v2.4.0 form: cliGenQR=0, continue on every step, new code used for the next poll, no verify-client
+      expect(genBodies[0]).toContain("cliGenQR=0");
+      expect(genBodies[0]).toContain("continue=https%3A%2F%2Fchat.zalo.me%2F");
+      expect(scanBodies[0]).toContain("code=QR_434_L1");
+      expect(scanBodies[1]).toContain("code=QR_434_L2");
+      expect(verifyClient).toBe(0);
+    } finally {
+      await w.close();
+      httpServer.stop(true);
     }
   }, 40000);
 });
