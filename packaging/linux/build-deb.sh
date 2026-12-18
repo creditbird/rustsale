@@ -45,9 +45,10 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
   case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
+  # Since NSH v0.10.1 (PR #5650), WebKitGTK 6.0 is lazily dlopen'd on demand and is no longer DT_NEEDED.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libwebkitgtk-6.0-4, libsqlite3-0, zlib1g"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 
@@ -61,6 +62,7 @@ Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
 Recommends: libsecret-tools
+Suggests: libwebkitgtk-6.0-4
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Description: RSale (rustsale-v4), sales CRM for customer conversations and outreach

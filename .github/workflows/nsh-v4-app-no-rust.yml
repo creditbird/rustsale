@@ -55,9 +55,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: 'v0.8.1'
+  NSH_VERSION: 'v0.10.1'
   # sha256 of nsh-linux-x86_64.tar.gz for NSH_VERSION; keep in sync with heavy-check.yml and build-deb.yml
-  NSH_LINUX_X86_64_SHA256: '3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076'
+  NSH_LINUX_X86_64_SHA256: '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6'
 
 jobs:
   worker:

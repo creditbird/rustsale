@@ -10,9 +10,10 @@ AutoReqProv:    no
 # A prebuilt runner: nothing to strip or split into debuginfo.
 %global debug_package %{nil}
 %global __strip /bin/true
-# The runner links WebKitGTK 6.0 and GTK 4 at load time (DT_NEEDED), even though the app opens no web view.
-Requires:       webkitgtk6.0
+# Since NSH v0.10.1 (PR #5650), the runner links GTK 4 at load time (DT_NEEDED) and lazily dlopens
+# WebKitGTK 6.0 only if a WebView is opened (RSale opens none), so webkitgtk6.0 is optional.
 Requires:       gtk4 >= 4.14
+Suggests:       webkitgtk6.0
 # AutoReqProv is off, so the floor of the build machine is declared by hand (the .deb does the same with
 # `libc6 (>= 2.44)`). Without it dnf installs the package on Fedora 44 and older, where the runner then fails to
 # start: it needs GLIBC_2.44 and libssl.so.4 / libcrypto.so.4 (OpenSSL 4).
