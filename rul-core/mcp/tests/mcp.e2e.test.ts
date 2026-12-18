@@ -208,13 +208,13 @@ async function waitForHttpReady(proc: Bun.Subprocess<"pipe", "pipe", "pipe">): P
     const { value, done } = await reader.read();
     if (done) break;
     acc += new TextDecoder().decode(value);
-    const m = acc.match(/listening on (http:\/\/[^\s]+)\/mcp/);
+    const m = acc.match(/rsale-mcp listening on (http:\/\/[^\s]+)\/mcp/);
     if (m) {
       reader.releaseLock();
       return m[1];
     }
   }
-  throw new Error(`rustsale-mcp --http did not report ready port (stderr=${acc})`);
+  throw new Error(`rsale-mcp --http did not report ready port (stderr=${acc})`);
 }
 
 beforeAll(async () => {
