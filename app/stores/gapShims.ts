@@ -20,6 +20,7 @@ import fsPromises from "fs/promises";
 import process from "process";
 import { overBytes } from "../worker/errors";
 import { callUtilWorker } from "./rulSidecars";
+import { type NotificationSound, type ShownNote, sharedNotificationSound } from "./notificationSound";
 
 /** A failure with the native code the screens already know (`invalid_request`, `not_found`, `unavailable`, `internal`). */
 export class GapError extends Error {
@@ -142,8 +143,10 @@ export interface GapDeps {
   openDetached?: OpenDetached;
   notifications: {
     requestPermission(): Promise<string>;
-    show(note: { id: string; title: string; body: string; silent: boolean }): Promise<boolean>;
+    show(note: ShownNote): Promise<boolean>;
   };
+  /** The chime of a notification (RS #454 T5): decides `silent`/`sound` and plays it once. */
+  sound: NotificationSound;
   login: {
     launchAtLogin(): Promise<boolean>;
     setLaunchAtLogin(enabled: boolean): Promise<void>;
@@ -191,6 +194,7 @@ export function realDeps(): GapDeps {
       requestPermission: () => Notifications.requestPermission(),
       show: (note) => Notifications.show(note),
     },
+    sound: sharedNotificationSound(),
     login: {
       launchAtLogin: () => Application.launchAtLogin(),
       setLaunchAtLogin: (enabled) => Application.setLaunchAtLogin(enabled),
@@ -603,12 +607,11 @@ export async function testNotification(prefs: NotificationPrefs, deps: GapDeps =
   const body = prefs.privacy_mode
     ? "Bạn có tin nhắn mới (Chế độ riêng tư)"
     : "Đây là thông báo thử nghiệm từ RSale CRM. Tính năng hoạt động hoàn hảo!";
-  const shown = await deps.notifications.show({
-    id: "rustsale-test",
-    title: "[RSale] Thông báo thử nghiệm",
-    body,
-    silent: !prefs.sound_enabled,
-  });
+  const shown = await deps.sound.present(
+    (note) => deps.notifications.show(note),
+    { id: "rustsale-test", title: "[RSale] Thông báo thử nghiệm", body },
+    prefs.sound_enabled,
+  );
   if (!shown) throw new GapError("unavailable", "the system did not show the notification");
 }
 

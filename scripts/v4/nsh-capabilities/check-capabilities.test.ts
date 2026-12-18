@@ -15,7 +15,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
 
   test("the real app uses the APIs the review named (so the check above is not vacuous; `network` now comes from remote `<Image src={...}>`, not from `fetch`)", () => {
     const needs = new Set(usages(REAL_APP).map((u) => u.need));
-    for (const need of ["clipboard", "notifications", "application", "fs", "process"]) {
+    for (const need of ["clipboard", "notifications", "audio", "application", "fs", "process"]) {
       expect(needs.has(need)).toBe(true);
     }
   });
@@ -23,7 +23,7 @@ describe("app/nsh.json grants (Ishar B1)", () => {
   test("dropping any one grant of the real manifest makes the check fail", () => {
     const manifest = JSON.parse(readFileSync(join(REAL_APP, "nsh.json"), "utf8"));
     const used = usages(REAL_APP);
-    for (const key of ["network", "clipboard", "notifications", "application", "fs", "process"]) {
+    for (const key of ["network", "clipboard", "notifications", "audio", "application", "fs", "process"]) {
       const copy = structuredClone(manifest);
       delete copy.capabilities[key];
       expect(check(copy, used).length).toBeGreaterThan(0);
@@ -228,6 +228,18 @@ describe("check()", () => {
     expect(check({ capabilities: { clipboard: true, application: true } }, [u("clipboard")]).map((x) => x.rule)).toEqual([
       "grants `application`, which no code uses",
     ]);
+  });
+
+  test("RS #454 T5: `Sound.load` needs `audio`; a manifest without it is refused, and `audio` with no `Sound`/`AudioPlayer` use is reported", () => {
+    expect(check({ capabilities: { notifications: true } }, [u("audio", { file: "n.ts", line: 9 })]).map((x) => x.where)).toContain("n.ts:9");
+    expect(check({ capabilities: { notifications: true, audio: true } }, [u("notifications"), u("audio")])).toEqual([]);
+    expect(check({ capabilities: { notifications: true, audio: true } }, [u("notifications")]).map((x) => x.rule)).toEqual([
+      "grants `audio`, which no code uses",
+    ]);
+  });
+
+  test("RS #454 T5: the real app's `Sound.` call is found as an `audio` use", () => {
+    expect(usages(REAL_APP).some((x) => x.need === "audio" && x.file === "stores/notificationSound.ts")).toBe(true);
   });
 
   test("`network.hosts`, `*` and a rule without https-only are refused", () => {
