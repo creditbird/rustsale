@@ -1125,6 +1125,55 @@ describe("rustsale-wa-worker: black-box E2E over mock_wa_edge", () => {
     }
   }, 25000);
 
+  test("RS #462: a refused TCP connect emits a distinct Vietnamese reason with the raw code -60 (not the generic -64)", async () => {
+    if (skipIfNoWorker("RS462 tcp refused")) return;
+
+    const dataDir = path.join(suiteTmpDir, "rs462-tcp");
+    initLegacyDb(dataDir);
+    const edge = await MockWaEdgeServer.start({ onConn: async () => {} });
+    const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const freePort = probe.port;
+    probe.stop(true); // nothing listens on this port any more -> ECONNREFUSED
+    const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv({ RUSTSALE_WA_WS_PORT: String(freePort) }));
+    try {
+      const attemptId = "att-rs462-tcp";
+      worker.send({ id: 2, op: "conversationNetwork.startWhatsappQr", args: { attempt_id: attemptId } });
+      expect(await worker.waitFor((m) => m.id === 2)).toEqual({ id: 2, ok: null });
+      const evErr = await worker.waitFor((m) => m.event === "whatsapp-login-error" && m.data?.attemptId === attemptId, 12000);
+      expect(evErr.data.error).toContain("Không kết nối được tới máy chủ WhatsApp");
+      expect(evErr.data.error).toContain("(-60)");
+      expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
+      await edge.close();
+    }
+  }, 25000);
+
+  test("RS #462: the server closing right after the handshake (stale client revision) says so, with the raw code, instead of 'connection error (-64)'", async () => {
+    if (skipIfNoWorker("RS462 reject after handshake")) return;
+
+    const dataDir = path.join(suiteTmpDir, "rs462-reject");
+    initLegacyDb(dataDir);
+    const edge = await MockWaEdgeServer.start({
+      onConn: async (conn) => {
+        conn.closeWs(1008);
+      },
+    });
+    const worker = spawnWaWorker(waWorkerBin!, dataDir, edge.workerEnv());
+    try {
+      const attemptId = "att-rs462-reject";
+      worker.send({ id: 2, op: "conversationNetwork.startWhatsappQr", args: { attempt_id: attemptId } });
+      expect(await worker.waitFor((m) => m.id === 2)).toEqual({ id: 2, ok: null });
+      const evErr = await worker.waitFor((m) => m.event === "whatsapp-login-error" && m.data?.attemptId === attemptId, 12000);
+      expect(evErr.data.error).not.toBe("WhatsApp connection error (-64)");
+      expect(evErr.data.error).toMatch(/đóng kết nối ngay sau bắt tay|Mất kết nối|Bắt tay/);
+      expect(await worker.close()).toBe(0);
+    } finally {
+      await worker.close().catch(() => {});
+      await edge.close();
+    }
+  }, 25000);
+
   test("E2E-3 (B2): Inbound 5 media types via Signal 1:1 (merge_non_null_json + thumbnail data-URL) & Outbound text + attachments-spool media via message_outbox_jobs", async () => {
     if (skipIfNoWorker("E2E-3 B2 media & outbox")) return;
 

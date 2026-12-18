@@ -12,3 +12,8 @@
 `sqlite_stmt` has a single connection: `rustsale.db` and each `session_<key>.db` are opened one at a time.
 Regenerate generated modules with `./regen.sh` (needs `bun`); `vendor/` is never regenerated here.
 `wam.mem` worker scratch: `0x00400000..0x004FFFFF` (see `wl/wa_layout.wl`).
+
+## Client revision & connect diagnostics (RS #462)
+The WhatsApp Web client revision announced in the Noise ClientPayload (`2.3000.<rev>`) is set by `wa_domain_ops.wl` (`WA_REV`, override with `RUSTSALE_WA_CLIENT_REV`).
+WhatsApp retires old revisions: a stale one makes the server close the socket right after the handshake (worker `-64`, no QR). Keep `WA_REV` near the live `client_revision` in `https://web.whatsapp.com/sw.js`.
+Connect failures map to one Vietnamese reason each plus the raw code: `-62` DNS, `-60` TCP, `-61` TLS/WebSocket upgrade, `-64` peer closed (before pair-device = rejected client), `-70`/`-1000` bad local config.
