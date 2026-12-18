@@ -1,7 +1,20 @@
-# RS-V4 #370 (Epic #366): Pure-Rul Zalo Domain Ops (12 ops, 0 Rust, 3 exported regions).
+# RS-V4 #370 (Epic #366): Pure-Rul Zalo Domain Ops (12 ops, 0 Rust, 2 exported regions).
 # Bridges SQLite rustsale.db (via zdb::get_handle) + zca-rl (via zcaapi::dispatch).
-# Exports zdom.in (8MiB), zdom.out (8MiB), zdom.meta (64 i64), zdom::init, zdom::dispatch_op.
+# Exports zdom.s8 (zdom.in 8MiB + zdom.out 8MiB), zdom.meta (64 i64), zdom::init, zdom::dispatch_op.
 cap STDIO|FS_READ|FS_WRITE|NET|CLOCK|DIVERGE|FFI
+# RS #449: mirrors the zdb.s8 layout owned by rul-core/zalo/zalo_db_vault.rul (offsets must stay identical)
+const ZDB_S8_SQL = 0
+const ZDB_S8_OUT = 65536
+const ZDB_S8_BUF = 589824
+const ZDB_S8_TOTAL = 1114112
+# RS #449: mirrors the zdb.s64 layout owned by rul-core/zalo/zalo_db_vault.rul (offsets must stay identical)
+const ZDB_S64_ZW_STATE = 0
+const ZDB_S64_META = 128
+const ZDB_S64_TOTAL = 256
+# RS #449: region zdom.s8 is one u8 region holding 2 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const ZDOM_S8_IN = 0
+const ZDOM_S8_OUT = 8388608
+const ZDOM_S8_TOTAL = 16777216
 default fg=1 pol=simd
 
 const ERR_CAPABILITY_DENIED = -300
@@ -54,42 +67,39 @@ const ATT_MIME_SCR = 7347520
 const ATT_PATH_SCR = 7347776
 const BF_GIDS = 7500000
 
-export region zdom.in 0
-export region zdom.out 1
-export region zdom.meta 2
-import region json.src 3
-import region json.tape 4
-import region json.stack 5
-import region json.out 6
-import region zcac.in 7
-import region zcac.out 8
-import region zcac.key 9
-import region zcac.meta 10
-import region zcactx.buf 11
-import region zcactx.idx 12
-import region zcah.req 13
-import region zcah.resp 14
-import region zcah.meta 15
-import region zcaapi.in 16
-import region zcaapi.out 17
-import region zcaapi.meta 18
-import region tls.slots 19
-import region tls.cipher 20
-import region tls.plain 21
-import region tls.str 22
-import region httpc.tx 23
-import region httpc.rx 24
-import region httpc.body 25
-import region httpc.scratch 26
-import region httpc.meta 27
-import region sqlitx.handles 28
-import region sqlitx.sql 29
-import region sqlitx.buf 30
-import region sqlitx.null 31
-import region zdb.sql 32
-import region zdb.buf 33
-import region zdb.out 34
-import region zdb.meta 35
+export region zdom.s8 0
+export region zdom.meta 1
+import region json.src 2
+import region json.tape 3
+import region json.stack 4
+import region json.out 5
+import region zcac.in 6
+import region zcac.out 7
+import region zcac.key 8
+import region zcac.meta 9
+import region zcactx.buf 10
+import region zcactx.idx 11
+import region zcah.req 12
+import region zcah.resp 13
+import region zcah.meta 14
+import region zcaapi.in 15
+import region zcaapi.out 16
+import region zcaapi.meta 17
+import region tls.slots 18
+import region tls.cipher 19
+import region tls.plain 20
+import region tls.str 21
+import region httpc.tx 22
+import region httpc.rx 23
+import region httpc.body 24
+import region httpc.scratch 25
+import region httpc.meta 26
+import region sqlitx.handles 27
+import region sqlitx.sql 28
+import region sqlitx.buf 29
+import region sqlitx.null 30
+import region zdb.s8 31
+import region zdb.s64 32
 
 import func json::init 0
 import func json::parse 1
@@ -126,150 +136,147 @@ ffi 7 lib="libsqlite3.so.0" sym="sqlite3_finalize" params=i64 ret=i64 worker_saf
 ffi 8 lib="libsqlite3.so.0" sym="sqlite3_last_insert_rowid" params=i64 ret=i64 worker_safe=true
 ffi 9 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 
-proof 1 rule=region_decl target=0 lo=0 hi=8388608 witness=u8:plain
-proof 2 rule=region_decl target=1 lo=0 hi=8388608 witness=u8:plain
-proof 3 rule=region_decl target=2 lo=0 hi=64 witness=i64:plain
-proof 4 rule=region_decl target=3 lo=0 hi=4194304 witness=u8:plain
-proof 5 rule=region_decl target=4 lo=0 hi=4194304 witness=i64:plain
-proof 6 rule=region_decl target=5 lo=0 hi=256 witness=i64:plain
-proof 7 rule=region_decl target=6 lo=0 hi=4194304 witness=u8:plain
-proof 8 rule=region_decl target=7 lo=0 hi=16777216 witness=u8:plain
-proof 9 rule=region_decl target=8 lo=0 hi=33554432 witness=u8:plain
-proof 10 rule=region_decl target=9 lo=0 hi=512 witness=u8:plain
-proof 11 rule=region_decl target=10 lo=0 hi=64 witness=i64:plain
-proof 12 rule=region_decl target=11 lo=0 hi=524288 witness=u8:plain
-proof 13 rule=region_decl target=12 lo=0 hi=2048 witness=i64:plain
+proof 1 rule=region_decl target=0 lo=0 hi=ZDOM_S8_TOTAL witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=64 witness=i64:plain
+proof 3 rule=region_decl target=2 lo=0 hi=4194304 witness=u8:plain
+proof 4 rule=region_decl target=3 lo=0 hi=4194304 witness=i64:plain
+proof 5 rule=region_decl target=4 lo=0 hi=256 witness=i64:plain
+proof 6 rule=region_decl target=5 lo=0 hi=4194304 witness=u8:plain
+proof 7 rule=region_decl target=6 lo=0 hi=16777216 witness=u8:plain
+proof 8 rule=region_decl target=7 lo=0 hi=33554432 witness=u8:plain
+proof 9 rule=region_decl target=8 lo=0 hi=512 witness=u8:plain
+proof 10 rule=region_decl target=9 lo=0 hi=64 witness=i64:plain
+proof 11 rule=region_decl target=10 lo=0 hi=524288 witness=u8:plain
+proof 12 rule=region_decl target=11 lo=0 hi=2048 witness=i64:plain
+proof 13 rule=region_decl target=12 lo=0 hi=33554432 witness=u8:plain
 proof 14 rule=region_decl target=13 lo=0 hi=33554432 witness=u8:plain
-proof 15 rule=region_decl target=14 lo=0 hi=33554432 witness=u8:plain
-proof 16 rule=region_decl target=15 lo=0 hi=128 witness=i64:plain
+proof 15 rule=region_decl target=14 lo=0 hi=128 witness=i64:plain
+proof 16 rule=region_decl target=15 lo=0 hi=16777216 witness=u8:plain
 proof 17 rule=region_decl target=16 lo=0 hi=16777216 witness=u8:plain
-proof 18 rule=region_decl target=17 lo=0 hi=16777216 witness=u8:plain
-proof 19 rule=region_decl target=18 lo=0 hi=64 witness=i64:plain
-proof auto rule=region_decl target=19 lo=0 hi=256 witness=i64:plain
+proof 18 rule=region_decl target=17 lo=0 hi=64 witness=i64:plain
+proof auto rule=region_decl target=18 lo=0 hi=256 witness=i64:plain
+proof auto rule=region_decl target=19 lo=0 hi=1048576 witness=u8:plain
 proof auto rule=region_decl target=20 lo=0 hi=1048576 witness=u8:plain
-proof auto rule=region_decl target=21 lo=0 hi=1048576 witness=u8:plain
-proof auto rule=region_decl target=22 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=21 lo=0 hi=8192 witness=u8:plain
+proof auto rule=region_decl target=22 lo=0 hi=68157440 witness=u8:plain
 proof auto rule=region_decl target=23 lo=0 hi=68157440 witness=u8:plain
-proof auto rule=region_decl target=24 lo=0 hi=68157440 witness=u8:plain
-proof auto rule=region_decl target=25 lo=0 hi=67108864 witness=u8:plain
-proof auto rule=region_decl target=26 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=24 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=25 lo=0 hi=65536 witness=u8:plain
+proof auto rule=region_decl target=26 lo=0 hi=64 witness=i64:plain
 proof auto rule=region_decl target=27 lo=0 hi=64 witness=i64:plain
-proof auto rule=region_decl target=28 lo=0 hi=64 witness=i64:plain
-proof auto rule=region_decl target=29 lo=0 hi=1048576 witness=u8:plain
-proof auto rule=region_decl target=30 lo=0 hi=67108864 witness=u8:plain
-proof auto rule=region_decl target=31 lo=0 hi=16 witness=u8:plain
-proof auto rule=region_decl target=32 lo=0 hi=65536 witness=u8:plain
-proof auto rule=region_decl target=33 lo=0 hi=524288 witness=u8:plain
-proof auto rule=region_decl target=34 lo=0 hi=524288 witness=u8:plain
-proof auto rule=region_decl target=35 lo=0 hi=128 witness=i64:plain
-proof 20 rule=func_sig target=json::init lo=0 hi=0 witness=i64
-proof 21 rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
-proof 22 rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
-proof 23 rule=func_sig target=json::node_off lo=1 hi=i64 witness=i64
-proof 24 rule=func_sig target=json::node_len lo=1 hi=i64 witness=i64
-proof 25 rule=func_sig target=json::node_size lo=1 hi=i64 witness=i64
-proof 26 rule=func_sig target=json::last_status lo=0 hi=0 witness=i64
-proof 27 rule=func_sig target=json::obj_find_key lo=3 hi=i64,i64,i64 witness=i64
-proof 28 rule=func_sig target=json::arr_get lo=2 hi=i64,i64 witness=i64
-proof 29 rule=func_sig target=json::read_i64 lo=1 hi=i64 witness=i64
-proof 30 rule=func_sig target=json::unescape_str lo=2 hi=i64,i64 witness=i64
-proof 31 rule=func_sig target=zdb::get_handle lo=0 hi=0 witness=i64
-proof 32 rule=func_sig target=zdb::load_account_into_zcactx lo=1 hi=i64 witness=i64
-proof 33 rule=func_sig target=zdb::load_imei_into_zcactx lo=1 hi=i64 witness=i64
-proof 34 rule=func_sig target=zcaapi::dispatch lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=region_decl target=28 lo=0 hi=1048576 witness=u8:plain
+proof auto rule=region_decl target=29 lo=0 hi=67108864 witness=u8:plain
+proof auto rule=region_decl target=30 lo=0 hi=16 witness=u8:plain
+proof auto rule=region_decl target=31 lo=0 hi=ZDB_S8_TOTAL witness=u8:plain
+proof auto rule=region_decl target=32 lo=0 hi=ZDB_S64_TOTAL witness=i64:plain
+proof 19 rule=func_sig target=json::init lo=0 hi=0 witness=i64
+proof 20 rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
+proof 21 rule=func_sig target=json::node_kind lo=1 hi=i64 witness=i64
+proof 22 rule=func_sig target=json::node_off lo=1 hi=i64 witness=i64
+proof 23 rule=func_sig target=json::node_len lo=1 hi=i64 witness=i64
+proof 24 rule=func_sig target=json::node_size lo=1 hi=i64 witness=i64
+proof 25 rule=func_sig target=json::last_status lo=0 hi=0 witness=i64
+proof 26 rule=func_sig target=json::obj_find_key lo=3 hi=i64,i64,i64 witness=i64
+proof 27 rule=func_sig target=json::arr_get lo=2 hi=i64,i64 witness=i64
+proof 28 rule=func_sig target=json::read_i64 lo=1 hi=i64 witness=i64
+proof 29 rule=func_sig target=json::unescape_str lo=2 hi=i64,i64 witness=i64
+proof 30 rule=func_sig target=zdb::get_handle lo=0 hi=0 witness=i64
+proof 31 rule=func_sig target=zdb::load_account_into_zcactx lo=1 hi=i64 witness=i64
+proof 32 rule=func_sig target=zdb::load_imei_into_zcactx lo=1 hi=i64 witness=i64
+proof 33 rule=func_sig target=zcaapi::dispatch lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=json::node_next lo=1 hi=i64 witness=i64
-proof 35 rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
-proof 36 rule=func_sig target=16 lo=3 hi=i64,i64,i64 witness=i64
-proof 37 rule=func_sig target=17 lo=3 hi=i64,i64,i64 witness=i64
-proof 38 rule=func_sig target=18 lo=3 hi=i64,i64,i64 witness=i64
-proof 39 rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
-proof 40 rule=func_sig target=20 lo=3 hi=i64,i64,i64 witness=i64
-proof 41 rule=func_sig target=21 lo=3 hi=i64,i64,i64 witness=i64
-proof 42 rule=func_sig target=22 lo=3 hi=i64,i64,i64 witness=i64
-proof 43 rule=func_sig target=23 lo=3 hi=i64,i64,i64 witness=i64
-proof 44 rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
-proof 45 rule=func_sig target=25 lo=3 hi=i64,i64,i64 witness=i64
-proof 46 rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
-proof 47 rule=func_sig target=27 lo=3 hi=i64,i64,i64 witness=i64
-proof 48 rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
-proof 49 rule=func_sig target=29 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 50 rule=func_sig target=30 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 51 rule=func_sig target=31 lo=0 hi=0 witness=i64
-proof 52 rule=func_sig target=32 lo=0 hi=0 witness=i64
-proof 53 rule=func_sig target=33 lo=1 hi=i64 witness=i64
-proof 54 rule=func_sig target=34 lo=0 hi=0 witness=i64
-proof 55 rule=func_sig target=35 lo=2 hi=i64,i64 witness=i64
-proof 56 rule=func_sig target=36 lo=2 hi=i64,i64 witness=i64
-proof 57 rule=func_sig target=37 lo=1 hi=i64 witness=i64
-proof 58 rule=func_sig target=38 lo=1 hi=i64 witness=i64
-proof 59 rule=func_sig target=39 lo=2 hi=i64,i64 witness=i64
-proof 60 rule=func_sig target=40 lo=2 hi=i64,i64 witness=i64
-proof 61 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
-proof 62 rule=func_sig target=42 lo=2 hi=i64,i64 witness=i64
-proof 63 rule=func_sig target=43 lo=0 hi=0 witness=i64
-proof 64 rule=func_sig target=44 lo=0 hi=0 witness=i64
-proof 65 rule=func_sig target=45 lo=0 hi=0 witness=i64
-proof 66 rule=func_sig target=46 lo=1 hi=i64 witness=i64
-proof 67 rule=func_sig target=47 lo=0 hi=0 witness=i64
-proof 68 rule=func_sig target=48 lo=2 hi=i64,i64 witness=i64
-proof 69 rule=func_sig target=49 lo=2 hi=i64,i64 witness=i64
-proof 70 rule=func_sig target=50 lo=1 hi=i64 witness=i64
-proof 71 rule=func_sig target=51 lo=1 hi=i64 witness=i64
-proof 72 rule=func_sig target=52 lo=2 hi=i64,i64 witness=i64
-proof 73 rule=func_sig target=53 lo=2 hi=i64,i64 witness=i64
-proof 74 rule=func_sig target=54 lo=2 hi=i64,i64 witness=i64
-proof 75 rule=func_sig target=55 lo=2 hi=i64,i64 witness=i64
-proof 76 rule=func_sig target=56 lo=0 hi=0 witness=i64
-proof 77 rule=func_sig target=57 lo=0 hi=0 witness=i64
-proof 78 rule=func_sig target=58 lo=0 hi=0 witness=i64
-proof 79 rule=func_sig target=59 lo=1 hi=i64 witness=i64
-proof 80 rule=func_sig target=60 lo=0 hi=0 witness=i64
-proof 81 rule=func_sig target=61 lo=2 hi=i64,i64 witness=i64
-proof 82 rule=func_sig target=62 lo=2 hi=i64,i64 witness=i64
-proof 83 rule=func_sig target=63 lo=1 hi=i64 witness=i64
-proof 84 rule=func_sig target=64 lo=1 hi=i64 witness=i64
-proof 85 rule=func_sig target=65 lo=2 hi=i64,i64 witness=i64
-proof 86 rule=func_sig target=66 lo=2 hi=i64,i64 witness=i64
-proof 87 rule=func_sig target=67 lo=2 hi=i64,i64 witness=i64
-proof 88 rule=func_sig target=68 lo=2 hi=i64,i64 witness=i64
-proof 89 rule=func_sig target=69 lo=0 hi=0 witness=i64
-proof 90 rule=func_sig target=70 lo=2 hi=i64,i64 witness=i64
-proof 91 rule=func_sig target=71 lo=1 hi=i64 witness=i64
-proof 92 rule=func_sig target=72 lo=3 hi=i64,i64,i64 witness=i64
-proof 93 rule=func_sig target=73 lo=2 hi=i64,i64 witness=i64
-proof 94 rule=func_sig target=74 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 95 rule=func_sig target=75 lo=2 hi=i64,i64 witness=i64
-proof 96 rule=func_sig target=76 lo=2 hi=i64,i64 witness=i64
-proof 97 rule=func_sig target=77 lo=2 hi=i64,i64 witness=i64
-proof 98 rule=func_sig target=78 lo=2 hi=i64,i64 witness=i64
-proof 99 rule=func_sig target=79 lo=3 hi=i64,i64,i64 witness=i64
-proof 100 rule=func_sig target=80 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 101 rule=func_sig target=81 lo=1 hi=i64 witness=i64
-proof 102 rule=func_sig target=82 lo=1 hi=i64 witness=i64
-proof 103 rule=func_sig target=83 lo=2 hi=i64,i64 witness=i64
-proof 104 rule=func_sig target=84 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 105 rule=func_sig target=85 lo=0 hi=0 witness=i64
-proof 106 rule=func_sig target=86 lo=3 hi=i64,i64,i64 witness=i64
-proof 107 rule=func_sig target=87 lo=1 hi=i64 witness=i64
-proof 108 rule=func_sig target=88 lo=1 hi=i64 witness=i64
-proof 109 rule=func_sig target=89 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 110 rule=func_sig target=90 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 111 rule=func_sig target=91 lo=1 hi=i64 witness=i64
-proof 112 rule=func_sig target=92 lo=0 hi=0 witness=i64
-proof 113 rule=func_sig target=93 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 114 rule=func_sig target=94 lo=0 hi=0 witness=i64
-proof 115 rule=func_sig target=95 lo=0 hi=0 witness=i64
-proof 116 rule=func_sig target=96 lo=0 hi=0 witness=i64
-proof 117 rule=func_sig target=97 lo=0 hi=0 witness=i64
-proof 118 rule=func_sig target=98 lo=0 hi=0 witness=i64
-proof 119 rule=func_sig target=99 lo=0 hi=0 witness=i64
-proof 120 rule=func_sig target=100 lo=0 hi=0 witness=i64
-proof 121 rule=func_sig target=101 lo=0 hi=0 witness=i64
-proof 122 rule=func_sig target=102 lo=0 hi=0 witness=i64
-proof 123 rule=func_sig target=103 lo=0 hi=0 witness=i64
-proof 124 rule=func_sig target=104 lo=0 hi=0 witness=i64
-proof 125 rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
-proof 126 rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
+proof 34 rule=func_sig target=15 lo=2 hi=i64,i64 witness=i64
+proof 35 rule=func_sig target=16 lo=3 hi=i64,i64,i64 witness=i64
+proof 36 rule=func_sig target=17 lo=3 hi=i64,i64,i64 witness=i64
+proof 37 rule=func_sig target=18 lo=3 hi=i64,i64,i64 witness=i64
+proof 38 rule=func_sig target=19 lo=3 hi=i64,i64,i64 witness=i64
+proof 39 rule=func_sig target=20 lo=3 hi=i64,i64,i64 witness=i64
+proof 40 rule=func_sig target=21 lo=3 hi=i64,i64,i64 witness=i64
+proof 41 rule=func_sig target=22 lo=3 hi=i64,i64,i64 witness=i64
+proof 42 rule=func_sig target=23 lo=3 hi=i64,i64,i64 witness=i64
+proof 43 rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
+proof 44 rule=func_sig target=25 lo=3 hi=i64,i64,i64 witness=i64
+proof 45 rule=func_sig target=26 lo=3 hi=i64,i64,i64 witness=i64
+proof 46 rule=func_sig target=27 lo=3 hi=i64,i64,i64 witness=i64
+proof 47 rule=func_sig target=28 lo=3 hi=i64,i64,i64 witness=i64
+proof 48 rule=func_sig target=29 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 49 rule=func_sig target=30 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 50 rule=func_sig target=31 lo=0 hi=0 witness=i64
+proof 51 rule=func_sig target=32 lo=0 hi=0 witness=i64
+proof 52 rule=func_sig target=33 lo=1 hi=i64 witness=i64
+proof 53 rule=func_sig target=34 lo=0 hi=0 witness=i64
+proof 54 rule=func_sig target=35 lo=2 hi=i64,i64 witness=i64
+proof 55 rule=func_sig target=36 lo=2 hi=i64,i64 witness=i64
+proof 56 rule=func_sig target=37 lo=1 hi=i64 witness=i64
+proof 57 rule=func_sig target=38 lo=1 hi=i64 witness=i64
+proof 58 rule=func_sig target=39 lo=2 hi=i64,i64 witness=i64
+proof 59 rule=func_sig target=40 lo=2 hi=i64,i64 witness=i64
+proof 60 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof 61 rule=func_sig target=42 lo=2 hi=i64,i64 witness=i64
+proof 62 rule=func_sig target=43 lo=0 hi=0 witness=i64
+proof 63 rule=func_sig target=44 lo=0 hi=0 witness=i64
+proof 64 rule=func_sig target=45 lo=0 hi=0 witness=i64
+proof 65 rule=func_sig target=46 lo=1 hi=i64 witness=i64
+proof 66 rule=func_sig target=47 lo=0 hi=0 witness=i64
+proof 67 rule=func_sig target=48 lo=2 hi=i64,i64 witness=i64
+proof 68 rule=func_sig target=49 lo=2 hi=i64,i64 witness=i64
+proof 69 rule=func_sig target=50 lo=1 hi=i64 witness=i64
+proof 70 rule=func_sig target=51 lo=1 hi=i64 witness=i64
+proof 71 rule=func_sig target=52 lo=2 hi=i64,i64 witness=i64
+proof 72 rule=func_sig target=53 lo=2 hi=i64,i64 witness=i64
+proof 73 rule=func_sig target=54 lo=2 hi=i64,i64 witness=i64
+proof 74 rule=func_sig target=55 lo=2 hi=i64,i64 witness=i64
+proof 75 rule=func_sig target=56 lo=0 hi=0 witness=i64
+proof 76 rule=func_sig target=57 lo=0 hi=0 witness=i64
+proof 77 rule=func_sig target=58 lo=0 hi=0 witness=i64
+proof 78 rule=func_sig target=59 lo=1 hi=i64 witness=i64
+proof 79 rule=func_sig target=60 lo=0 hi=0 witness=i64
+proof 80 rule=func_sig target=61 lo=2 hi=i64,i64 witness=i64
+proof 81 rule=func_sig target=62 lo=2 hi=i64,i64 witness=i64
+proof 82 rule=func_sig target=63 lo=1 hi=i64 witness=i64
+proof 83 rule=func_sig target=64 lo=1 hi=i64 witness=i64
+proof 84 rule=func_sig target=65 lo=2 hi=i64,i64 witness=i64
+proof 85 rule=func_sig target=66 lo=2 hi=i64,i64 witness=i64
+proof 86 rule=func_sig target=67 lo=2 hi=i64,i64 witness=i64
+proof 87 rule=func_sig target=68 lo=2 hi=i64,i64 witness=i64
+proof 88 rule=func_sig target=69 lo=0 hi=0 witness=i64
+proof 89 rule=func_sig target=70 lo=2 hi=i64,i64 witness=i64
+proof 90 rule=func_sig target=71 lo=1 hi=i64 witness=i64
+proof 91 rule=func_sig target=72 lo=3 hi=i64,i64,i64 witness=i64
+proof 92 rule=func_sig target=73 lo=2 hi=i64,i64 witness=i64
+proof 93 rule=func_sig target=74 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 94 rule=func_sig target=75 lo=2 hi=i64,i64 witness=i64
+proof 95 rule=func_sig target=76 lo=2 hi=i64,i64 witness=i64
+proof 96 rule=func_sig target=77 lo=2 hi=i64,i64 witness=i64
+proof 97 rule=func_sig target=78 lo=2 hi=i64,i64 witness=i64
+proof 98 rule=func_sig target=79 lo=3 hi=i64,i64,i64 witness=i64
+proof 99 rule=func_sig target=80 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 100 rule=func_sig target=81 lo=1 hi=i64 witness=i64
+proof 101 rule=func_sig target=82 lo=1 hi=i64 witness=i64
+proof 102 rule=func_sig target=83 lo=2 hi=i64,i64 witness=i64
+proof 103 rule=func_sig target=84 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 104 rule=func_sig target=85 lo=0 hi=0 witness=i64
+proof 105 rule=func_sig target=86 lo=3 hi=i64,i64,i64 witness=i64
+proof 106 rule=func_sig target=87 lo=1 hi=i64 witness=i64
+proof 107 rule=func_sig target=88 lo=1 hi=i64 witness=i64
+proof 108 rule=func_sig target=89 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 109 rule=func_sig target=90 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 110 rule=func_sig target=91 lo=1 hi=i64 witness=i64
+proof 111 rule=func_sig target=92 lo=0 hi=0 witness=i64
+proof 112 rule=func_sig target=93 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 113 rule=func_sig target=94 lo=0 hi=0 witness=i64
+proof 114 rule=func_sig target=95 lo=0 hi=0 witness=i64
+proof 115 rule=func_sig target=96 lo=0 hi=0 witness=i64
+proof 116 rule=func_sig target=97 lo=0 hi=0 witness=i64
+proof 117 rule=func_sig target=98 lo=0 hi=0 witness=i64
+proof 118 rule=func_sig target=99 lo=0 hi=0 witness=i64
+proof 119 rule=func_sig target=100 lo=0 hi=0 witness=i64
+proof 120 rule=func_sig target=101 lo=0 hi=0 witness=i64
+proof 121 rule=func_sig target=102 lo=0 hi=0 witness=i64
+proof 122 rule=func_sig target=103 lo=0 hi=0 witness=i64
+proof 123 rule=func_sig target=104 lo=0 hi=0 witness=i64
+proof 124 rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
+proof 125 rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=107 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=108 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zdom::sync_group_history_conv lo=4 hi=i64,i64,i64,i64 witness=i64
@@ -311,155 +318,155 @@ proof auto rule=func_sig target=145 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=146 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=147 lo=4 hi=i64,i64,i64,i64 witness=i64
 proof auto rule=func_sig target=148 lo=0 hi=0 witness=i64
-proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
-proof 128 rule=func_region_effect func=79 slot=none pre=owned post=owned
-proof 129 rule=func_region_effect func=81 slot=none pre=owned post=owned
-proof 130 rule=func_region_effect func=82 slot=none pre=owned post=owned
-proof 131 rule=func_region_effect func=83 slot=none pre=owned post=owned
-func_region_effect func=json::init slots=3..=6 pre=owned post=owned
-func_region_effect func=json::parse slots=3,4,5 pre=owned post=owned
-func_region_effect func=json::node_kind slots=4 pre=owned post=owned
-func_region_effect func=json::node_off slots=4 pre=owned post=owned
-func_region_effect func=json::node_len slots=4 pre=owned post=owned
-func_region_effect func=json::node_size slots=4 pre=owned post=owned
-func_region_effect func=json::node_next slots=4 pre=owned post=owned
-func_region_effect func=json::last_status slots=4 pre=owned post=owned
-func_region_effect func=json::obj_find_key slots=3,4,6 pre=owned post=owned
-func_region_effect func=json::arr_get slots=4 pre=owned post=owned
-func_region_effect func=json::read_i64 slots=3,4 pre=owned post=owned
-func_region_effect func=json::unescape_str slots=3,4,6 pre=owned post=owned
-func_region_effect func=zdb::get_handle slots=28 pre=owned post=owned
-func_region_effect func=zdb::load_account_into_zcactx slots=11,12,28..=32,35 pre=owned post=owned
-func_region_effect func=zdb::load_imei_into_zcactx slots=11,12,28..=33,35 pre=owned post=owned
-func_region_effect func=zcaapi::dispatch slots=3..=27 pre=owned post=owned
-func_region_effect func=16 slots=1,2 pre=owned post=owned
-func_region_effect func=17 slots=0,3 pre=owned post=owned
-func_region_effect func=18 slots=17,3 pre=owned post=owned
-func_region_effect func=19 slots=3,0 pre=owned post=owned
-func_region_effect func=20 slots=3,6 pre=owned post=owned
-func_region_effect func=21 slots=6,0 pre=owned post=owned
-func_region_effect func=22 slots=0 pre=owned post=owned
-func_region_effect func=23 slots=0,11 pre=owned post=owned
-func_region_effect func=24 slots=0,16 pre=owned post=owned
-func_region_effect func=25 slots=17,0 pre=owned post=owned
-func_region_effect func=26 slots=0 pre=owned post=owned
-func_region_effect func=27 slots=6 pre=owned post=owned
-func_region_effect func=28 slots=16 pre=owned post=owned
-func_region_effect func=29 slots=0 pre=owned post=owned
-func_region_effect func=30 slots=6 pre=owned post=owned
-func_region_effect func=31 slots=1,2 pre=owned post=owned
-func_region_effect func=32 slots=1,2 pre=owned post=owned
-func_region_effect func=33 slots=1,2 pre=owned post=owned
-func_region_effect func=34 slots=1,2 pre=owned post=owned
-func_region_effect func=35 slots=1,2 pre=owned post=owned
-func_region_effect func=36 slots=1,2 pre=owned post=owned
-func_region_effect func=37 slots=1,2 pre=owned post=owned
-func_region_effect func=38 slots=1,2 pre=owned post=owned
-func_region_effect func=39 slots=0,1,2 pre=owned post=owned
-func_region_effect func=40 slots=6,1,2 pre=owned post=owned
-func_region_effect func=41 slots=0,1,2 pre=owned post=owned
-func_region_effect func=42 slots=17,1,2 pre=owned post=owned
-func_region_effect func=43 slots=1,2 pre=owned post=owned
-func_region_effect func=44 slots=0,2 pre=owned post=owned
-func_region_effect func=45 slots=0,2 pre=owned post=owned
-func_region_effect func=46 slots=0,2 pre=owned post=owned
-func_region_effect func=47 slots=0,2 pre=owned post=owned
-func_region_effect func=48 slots=0,2 pre=owned post=owned
-func_region_effect func=49 slots=0,2 pre=owned post=owned
-func_region_effect func=50 slots=0,2 pre=owned post=owned
-func_region_effect func=51 slots=0,2 pre=owned post=owned
-func_region_effect func=52 slots=0,2 pre=owned post=owned
-func_region_effect func=53 slots=6,0,2 pre=owned post=owned
-func_region_effect func=54 slots=0,2 pre=owned post=owned
-func_region_effect func=55 slots=17,0,2 pre=owned post=owned
-func_region_effect func=56 slots=0,2 pre=owned post=owned
-func_region_effect func=57 slots=0,2 pre=owned post=owned
-func_region_effect func=58 slots=0,2 pre=owned post=owned
-func_region_effect func=59 slots=0,2 pre=owned post=owned
-func_region_effect func=60 slots=0,2 pre=owned post=owned
-func_region_effect func=61 slots=0,2 pre=owned post=owned
-func_region_effect func=62 slots=0,2 pre=owned post=owned
-func_region_effect func=63 slots=0,2 pre=owned post=owned
-func_region_effect func=64 slots=0,2 pre=owned post=owned
-func_region_effect func=65 slots=0,2 pre=owned post=owned
-func_region_effect func=66 slots=6,0,2 pre=owned post=owned
-func_region_effect func=67 slots=0,2 pre=owned post=owned
-func_region_effect func=68 slots=17,0,2 pre=owned post=owned
-func_region_effect func=69 slots=0,2 pre=owned post=owned
-func_region_effect func=70 slots=0,3..=6,2 pre=owned post=owned
-func_region_effect func=71 slots=17,3..=6,2 pre=owned post=owned
-func_region_effect func=72 slots=3,4,6 pre=owned post=owned
-func_region_effect func=73 slots=3,4,6,2 pre=owned post=owned
-func_region_effect func=74 slots=3,4,6,2 pre=owned post=owned
-func_region_effect func=75 slots=0,3,4,6 pre=owned post=owned
-func_region_effect func=76 slots=3,4,6 pre=owned post=owned
-func_region_effect func=77 slots=3,4 pre=owned post=owned
-func_region_effect func=78 slots=0,2,31 pre=owned post=owned
-func_region_effect func=80 slots=0 pre=owned post=owned
-func_region_effect func=84 slots=0 pre=owned post=owned
-func_region_effect func=85 slots=2 pre=owned post=owned
-func_region_effect func=86 slots=0..=27 pre=owned post=owned
-func_region_effect func=87 slots=1,2,11,12,28..=32,35 pre=owned post=owned
-func_region_effect func=88 slots=0,1,2,31 pre=owned post=owned
-func_region_effect func=89 slots=0,2,31 pre=owned post=owned
-func_region_effect func=90 slots=0,1,2 pre=owned post=owned
-func_region_effect func=91 slots=0,2,3..=6,17 pre=owned post=owned
-func_region_effect func=92 slots=0..=35 pre=owned post=owned
-func_region_effect func=93 slots=0..=35 pre=owned post=owned
-func_region_effect func=94 slots=0..=35 pre=owned post=owned
-func_region_effect func=95 slots=0..=35 pre=owned post=owned
-func_region_effect func=96 slots=0..=35 pre=owned post=owned
-func_region_effect func=97 slots=0..=35 pre=owned post=owned
-func_region_effect func=98 slots=0..=35 pre=owned post=owned
-func_region_effect func=99 slots=0..=35 pre=owned post=owned
-func_region_effect func=100 slots=0..=35 pre=owned post=owned
-func_region_effect func=101 slots=0..=35 pre=owned post=owned
-func_region_effect func=102 slots=0..=35 pre=owned post=owned
-func_region_effect func=103 slots=0..=35 pre=owned post=owned
-func_region_effect func=104 slots=0..=35 pre=owned post=owned
-func_region_effect func=zdom::init slots=0,1,2 pre=owned post=owned
-func_region_effect func=zdom::dispatch_op slots=0..=35 pre=owned post=owned
-func_region_effect func=107 slots=0 pre=owned post=owned
-func_region_effect func=108 slots=0..=35 pre=owned post=owned
-func_region_effect func=zdom::sync_group_history_conv slots=0..=35 pre=owned post=owned
-func_region_effect func=110 slots=0..=35 pre=owned post=owned
-func_region_effect func=111 slots=0..=35 pre=owned post=owned
-func_region_effect func=112 slots=0..=35 pre=owned post=owned
-func_region_effect func=113 slots=0 pre=owned post=owned
-func_region_effect func=114 slots=0..=35 pre=owned post=owned
-func_region_effect func=zdom::sync_group_history_info slots=2 pre=owned post=owned
-func_region_effect func=117 slots=0..=35 pre=owned post=owned
-func_region_effect func=118 slots=0..=35 pre=owned post=owned
-func_region_effect func=119 slots=0..=35 pre=owned post=owned
-func_region_effect func=120 slots=0..=35 pre=owned post=owned
-func_region_effect func=121 slots=0..=35 pre=owned post=owned
-func_region_effect func=122 slots=0..=35 pre=owned post=owned
-func_region_effect func=123 slots=0..=35 pre=owned post=owned
-func_region_effect func=zdom::count_group_conversations slots=0,2,28,31 pre=owned post=owned
-func_region_effect func=zdom::count_group_messages slots=0,2,28,31 pre=owned post=owned
-func_region_effect func=zdom::reset_empty_group_sync slots=0,2,28,31 pre=owned post=owned
-func_region_effect func=125 slots=2 pre=owned post=owned
-func_region_effect func=126 slots=0 pre=owned post=owned
-func_region_effect func=129 slots=0..=35 pre=owned post=owned
-func_region_effect func=130 slots=0..=35 pre=owned post=owned
-func_region_effect func=131 slots=0..=27 pre=owned post=owned
-func_region_effect func=132 slots=0 pre=owned post=owned
-func_region_effect func=133 slots=0 pre=owned post=owned
-func_region_effect func=134 slots=3,4,6 pre=owned post=owned
-func_region_effect func=135 slots=0,3,4,6 pre=owned post=owned
-func_region_effect func=136 slots=0,2,31 pre=owned post=owned
-func_region_effect func=137 slots=0,2,3,4,6,31 pre=owned post=owned
-func_region_effect func=138 slots=0,2,3,4,6,31 pre=owned post=owned
-func_region_effect func=139 slots=2 pre=owned post=owned
-func_region_effect func=140 slots=0,2,3,4,6,31 pre=owned post=owned
-func_region_effect func=141 slots=0..=35 pre=owned post=owned
-func_region_effect func=142 slots=0..=35 pre=owned post=owned
-func_region_effect func=143 slots=0..=35 pre=owned post=owned
-func_region_effect func=144 slots=1,2 pre=owned post=owned
-func_region_effect func=145 slots=0 pre=owned post=owned
-func_region_effect func=146 slots=0,2,31 pre=owned post=owned
-func_region_effect func=147 slots=0,2,31 pre=owned post=owned
-func_region_effect func=148 slots=0..=35 pre=owned post=owned
+proof 126 rule=func_region_effect func=15 slot=none pre=owned post=owned
+proof 127 rule=func_region_effect func=79 slot=none pre=owned post=owned
+proof 128 rule=func_region_effect func=81 slot=none pre=owned post=owned
+proof 129 rule=func_region_effect func=82 slot=none pre=owned post=owned
+proof 130 rule=func_region_effect func=83 slot=none pre=owned post=owned
+func_region_effect func=json::init slots=2..=5 pre=owned post=owned
+func_region_effect func=json::parse slots=2..=4 pre=owned post=owned
+func_region_effect func=json::node_kind slot=3 pre=owned post=owned
+func_region_effect func=json::node_off slot=3 pre=owned post=owned
+func_region_effect func=json::node_len slot=3 pre=owned post=owned
+func_region_effect func=json::node_size slot=3 pre=owned post=owned
+func_region_effect func=json::node_next slot=3 pre=owned post=owned
+func_region_effect func=json::last_status slot=3 pre=owned post=owned
+func_region_effect func=json::obj_find_key slots=2,3,5 pre=owned post=owned
+func_region_effect func=json::arr_get slot=3 pre=owned post=owned
+func_region_effect func=json::read_i64 slots=2,3 pre=owned post=owned
+func_region_effect func=json::unescape_str slots=2,3,5 pre=owned post=owned
+func_region_effect func=zdb::get_handle slot=27 pre=owned post=owned
+func_region_effect func=zdb::load_account_into_zcactx slots=10,11,27..=32 pre=owned post=owned
+func_region_effect func=zdb::load_imei_into_zcactx slots=10,11,27..=32 pre=owned post=owned
+func_region_effect func=zcaapi::dispatch slots=2..=26 pre=owned post=owned
+func_region_effect func=16 slots=0,1 pre=owned post=owned
+func_region_effect func=17 slots=0,2 pre=owned post=owned
+func_region_effect func=18 slots=16,2 pre=owned post=owned
+func_region_effect func=19 slots=2,0 pre=owned post=owned
+func_region_effect func=20 slots=2,5 pre=owned post=owned
+func_region_effect func=21 slots=5,0 pre=owned post=owned
+func_region_effect func=22 slot=0 pre=owned post=owned
+func_region_effect func=23 slots=0,10 pre=owned post=owned
+func_region_effect func=24 slots=0,15 pre=owned post=owned
+func_region_effect func=25 slots=16,0 pre=owned post=owned
+func_region_effect func=26 slot=0 pre=owned post=owned
+func_region_effect func=27 slot=5 pre=owned post=owned
+func_region_effect func=28 slot=15 pre=owned post=owned
+func_region_effect func=29 slot=0 pre=owned post=owned
+func_region_effect func=30 slot=5 pre=owned post=owned
+func_region_effect func=31 slots=0,1 pre=owned post=owned
+func_region_effect func=32 slots=0,1 pre=owned post=owned
+func_region_effect func=33 slots=0,1 pre=owned post=owned
+func_region_effect func=34 slots=0,1 pre=owned post=owned
+func_region_effect func=35 slots=0,1 pre=owned post=owned
+func_region_effect func=36 slots=0,1 pre=owned post=owned
+func_region_effect func=37 slots=0,1 pre=owned post=owned
+func_region_effect func=38 slots=0,1 pre=owned post=owned
+func_region_effect func=39 slots=0,1 pre=owned post=owned
+func_region_effect func=40 slots=5,0,1 pre=owned post=owned
+func_region_effect func=41 slots=0,1 pre=owned post=owned
+func_region_effect func=42 slots=16,0,1 pre=owned post=owned
+func_region_effect func=43 slots=0,1 pre=owned post=owned
+func_region_effect func=44 slots=0,1 pre=owned post=owned
+func_region_effect func=45 slots=0,1 pre=owned post=owned
+func_region_effect func=46 slots=0,1 pre=owned post=owned
+func_region_effect func=47 slots=0,1 pre=owned post=owned
+func_region_effect func=48 slots=0,1 pre=owned post=owned
+func_region_effect func=49 slots=0,1 pre=owned post=owned
+func_region_effect func=50 slots=0,1 pre=owned post=owned
+func_region_effect func=51 slots=0,1 pre=owned post=owned
+func_region_effect func=52 slots=0,1 pre=owned post=owned
+func_region_effect func=53 slots=5,0,1 pre=owned post=owned
+func_region_effect func=54 slots=0,1 pre=owned post=owned
+func_region_effect func=55 slots=16,0,1 pre=owned post=owned
+func_region_effect func=56 slots=0,1 pre=owned post=owned
+func_region_effect func=57 slots=0,1 pre=owned post=owned
+func_region_effect func=58 slots=0,1 pre=owned post=owned
+func_region_effect func=59 slots=0,1 pre=owned post=owned
+func_region_effect func=60 slots=0,1 pre=owned post=owned
+func_region_effect func=61 slots=0,1 pre=owned post=owned
+func_region_effect func=62 slots=0,1 pre=owned post=owned
+func_region_effect func=63 slots=0,1 pre=owned post=owned
+func_region_effect func=64 slots=0,1 pre=owned post=owned
+func_region_effect func=65 slots=0,1 pre=owned post=owned
+func_region_effect func=66 slots=5,0,1 pre=owned post=owned
+func_region_effect func=67 slots=0,1 pre=owned post=owned
+func_region_effect func=68 slots=16,0,1 pre=owned post=owned
+func_region_effect func=69 slots=0,1 pre=owned post=owned
+func_region_effect func=70 slots=0,2..=5,1 pre=owned post=owned
+func_region_effect func=71 slots=16,2..=5,1 pre=owned post=owned
+func_region_effect func=72 slots=2,3,5 pre=owned post=owned
+func_region_effect func=73 slots=2,3,5,1 pre=owned post=owned
+func_region_effect func=74 slots=2,3,5,1 pre=owned post=owned
+func_region_effect func=75 slots=0,2,3,5 pre=owned post=owned
+func_region_effect func=76 slots=2,3,5 pre=owned post=owned
+func_region_effect func=77 slots=2,3 pre=owned post=owned
+func_region_effect func=78 slots=0,1,30 pre=owned post=owned
+func_region_effect func=80 slot=0 pre=owned post=owned
+func_region_effect func=84 slot=0 pre=owned post=owned
+func_region_effect func=85 slot=1 pre=owned post=owned
+func_region_effect func=86 slots=0..=26 pre=owned post=owned
+func_region_effect func=87 slots=0,1,10,11,27..=32 pre=owned post=owned
+func_region_effect func=88 slots=0,1,30 pre=owned post=owned
+func_region_effect func=89 slots=0,1,30 pre=owned post=owned
+func_region_effect func=90 slots=0,1 pre=owned post=owned
+func_region_effect func=91 slots=0..=5,16 pre=owned post=owned
+func_region_effect func=92 slots=0..=32 pre=owned post=owned
+func_region_effect func=93 slots=0..=32 pre=owned post=owned
+func_region_effect func=94 slots=0..=32 pre=owned post=owned
+func_region_effect func=95 slots=0..=32 pre=owned post=owned
+func_region_effect func=96 slots=0..=32 pre=owned post=owned
+func_region_effect func=97 slots=0..=32 pre=owned post=owned
+func_region_effect func=98 slots=0..=32 pre=owned post=owned
+func_region_effect func=99 slots=0..=32 pre=owned post=owned
+func_region_effect func=100 slots=0..=32 pre=owned post=owned
+func_region_effect func=101 slots=0..=32 pre=owned post=owned
+func_region_effect func=102 slots=0..=32 pre=owned post=owned
+func_region_effect func=103 slots=0..=32 pre=owned post=owned
+func_region_effect func=104 slots=0..=32 pre=owned post=owned
+func_region_effect func=zdom::init slots=0,1 pre=owned post=owned
+func_region_effect func=zdom::dispatch_op slots=0..=32 pre=owned post=owned
+func_region_effect func=107 slot=0 pre=owned post=owned
+func_region_effect func=108 slots=0..=32 pre=owned post=owned
+func_region_effect func=zdom::sync_group_history_conv slots=0..=32 pre=owned post=owned
+func_region_effect func=110 slots=0..=32 pre=owned post=owned
+func_region_effect func=111 slots=0..=32 pre=owned post=owned
+func_region_effect func=112 slots=0..=32 pre=owned post=owned
+func_region_effect func=113 slot=0 pre=owned post=owned
+func_region_effect func=114 slots=0..=32 pre=owned post=owned
+func_region_effect func=zdom::sync_group_history_info slot=1 pre=owned post=owned
+func_region_effect func=117 slots=0..=32 pre=owned post=owned
+func_region_effect func=118 slots=0..=32 pre=owned post=owned
+func_region_effect func=119 slots=0..=32 pre=owned post=owned
+func_region_effect func=120 slots=0..=32 pre=owned post=owned
+func_region_effect func=121 slots=0..=32 pre=owned post=owned
+func_region_effect func=122 slots=0..=32 pre=owned post=owned
+func_region_effect func=123 slots=0..=32 pre=owned post=owned
+func_region_effect func=zdom::count_group_conversations slots=0,1,27,30 pre=owned post=owned
+func_region_effect func=zdom::count_group_messages slots=0,1,27,30 pre=owned post=owned
+func_region_effect func=zdom::reset_empty_group_sync slots=0,1,27,30 pre=owned post=owned
+func_region_effect func=125 slot=1 pre=owned post=owned
+func_region_effect func=126 slot=0 pre=owned post=owned
+func_region_effect func=129 slots=0..=32 pre=owned post=owned
+func_region_effect func=130 slots=0..=32 pre=owned post=owned
+func_region_effect func=131 slots=0..=26 pre=owned post=owned
+func_region_effect func=132 slot=0 pre=owned post=owned
+func_region_effect func=133 slot=0 pre=owned post=owned
+func_region_effect func=134 slots=2,3,5 pre=owned post=owned
+func_region_effect func=135 slots=0,2,3,5 pre=owned post=owned
+func_region_effect func=136 slots=0,1,30 pre=owned post=owned
+func_region_effect func=137 slots=0..=3,5,30 pre=owned post=owned
+func_region_effect func=138 slots=0..=3,5,30 pre=owned post=owned
+func_region_effect func=139 slot=1 pre=owned post=owned
+func_region_effect func=140 slots=0..=3,5,30 pre=owned post=owned
+func_region_effect func=141 slots=0..=32 pre=owned post=owned
+func_region_effect func=142 slots=0..=32 pre=owned post=owned
+func_region_effect func=143 slots=0..=32 pre=owned post=owned
+func_region_effect func=144 slots=0,1 pre=owned post=owned
+func_region_effect func=145 slot=0 pre=owned post=owned
+func_region_effect func=146 slots=0,1,30 pre=owned post=owned
+func_region_effect func=147 slots=0,1,30 pre=owned post=owned
+func_region_effect func=148 slots=0..=32 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -852,8 +859,8 @@ local %code = 0
 local %seg_off = 1
 local %seg_len = 2
 local %i = 3
-RegionStore i64x1 2 0 %code
-RegionStore i64x1 2 1 %seg_len
+RegionStore i64x1 1 0 %code
+RegionStore i64x1 1 1 %seg_len
 %i = 0
 Block
   Loop
@@ -862,7 +869,8 @@ Block
     BrIf $f16_dn 1
     $f16_si = Add %seg_off %i
     $f16_b = ConstDataLoad u8x1 0 $f16_si
-    RegionStore u8x1 1 %i $f16_b
+    $m1 = Add %i ZDOM_S8_OUT
+    RegionStore u8x1 0 $m1 $f16_b
     %i = Add %i 1
     Br 0
   End
@@ -884,7 +892,7 @@ Block
     $f17_si = Add %soff %i
     $f17_b = RegionLoad u8x1 0 $f17_si
     $f17_di = Add %doff %i
-    RegionStore u8x1 3 $f17_di $f17_b
+    RegionStore u8x1 2 $f17_di $f17_b
     %i = Add %i 1
     Br 0
   End
@@ -904,9 +912,9 @@ Block
     $f18_dn = MaskNot $f18_lt
     BrIf $f18_dn 1
     $f18_si = Add %soff %i
-    $f18_b = RegionLoad u8x1 17 $f18_si
+    $f18_b = RegionLoad u8x1 16 $f18_si
     $f18_di = Add %doff %i
-    RegionStore u8x1 3 $f18_di $f18_b
+    RegionStore u8x1 2 $f18_di $f18_b
     %i = Add %i 1
     Br 0
   End
@@ -926,7 +934,7 @@ Block
     $f19_dn = MaskNot $f19_lt
     BrIf $f19_dn 1
     $f19_si = Add %soff %i
-    $f19_b = RegionLoad u8x1 3 $f19_si
+    $f19_b = RegionLoad u8x1 2 $f19_si
     $f19_di = Add %doff %i
     RegionStore u8x1 0 $f19_di $f19_b
     %i = Add %i 1
@@ -948,9 +956,9 @@ Block
     $f20_dn = MaskNot $f20_lt
     BrIf $f20_dn 1
     $f20_si = Add %soff %i
-    $f20_b = RegionLoad u8x1 3 $f20_si
+    $f20_b = RegionLoad u8x1 2 $f20_si
     $f20_di = Add %doff %i
-    RegionStore u8x1 6 $f20_di $f20_b
+    RegionStore u8x1 5 $f20_di $f20_b
     %i = Add %i 1
     Br 0
   End
@@ -970,7 +978,7 @@ Block
     $f21_dn = MaskNot $f21_lt
     BrIf $f21_dn 1
     $f21_si = Add %soff %i
-    $f21_b = RegionLoad u8x1 6 $f21_si
+    $f21_b = RegionLoad u8x1 5 $f21_si
     $f21_di = Add %doff %i
     RegionStore u8x1 0 $f21_di $f21_b
     %i = Add %i 1
@@ -1016,7 +1024,7 @@ Block
     $f23_si = Add %soff %i
     $f23_b = RegionLoad u8x1 0 $f23_si
     $f23_di = Add %doff %i
-    RegionStore u8x1 11 $f23_di $f23_b
+    RegionStore u8x1 10 $f23_di $f23_b
     %i = Add %i 1
     Br 0
   End
@@ -1038,7 +1046,7 @@ Block
     $f24_si = Add %soff %i
     $f24_b = RegionLoad u8x1 0 $f24_si
     $f24_di = Add %doff %i
-    RegionStore u8x1 16 $f24_di $f24_b
+    RegionStore u8x1 15 $f24_di $f24_b
     %i = Add %i 1
     Br 0
   End
@@ -1058,7 +1066,7 @@ Block
     $f25_dn = MaskNot $f25_lt
     BrIf $f25_dn 1
     $f25_si = Add %soff %i
-    $f25_b = RegionLoad u8x1 17 $f25_si
+    $f25_b = RegionLoad u8x1 16 $f25_si
     $f25_di = Add %doff %i
     RegionStore u8x1 0 $f25_di $f25_b
     %i = Add %i 1
@@ -1104,7 +1112,7 @@ Block
     $f27_si = Add %so %i
     $f27_b = ConstDataLoad u8x1 0 $f27_si
     $f27_di = Add %doff %i
-    RegionStore u8x1 6 $f27_di $f27_b
+    RegionStore u8x1 5 $f27_di $f27_b
     %i = Add %i 1
     Br 0
   End
@@ -1126,7 +1134,7 @@ Block
     $f28_si = Add %so %i
     $f28_b = ConstDataLoad u8x1 0 $f28_si
     $f28_di = Add %doff %i
-    RegionStore u8x1 16 $f28_di $f28_b
+    RegionStore u8x1 15 $f28_di $f28_b
     %i = Add %i 1
     Br 0
   End
@@ -1187,7 +1195,7 @@ Block
     $f30_dn = MaskNot $f30_lt
     BrIf $f30_dn 1
     $f30_ri = Add %off %i
-    $f30_a = RegionLoad u8x1 6 $f30_ri
+    $f30_a = RegionLoad u8x1 5 $f30_ri
     $f30_si = Add %so %i
     $f30_b = ConstDataLoad u8x1 0 $f30_si
     $f30_ai = Cast $f30_a
@@ -1205,37 +1213,41 @@ End 1
 
 # func 31: o_reset
 $fn_31 = Func 31
-$f31_b0 = RegionLoad i64x1 2 3
+$f31_b0 = RegionLoad i64x1 1 3
 $f31_lb = Cast u8x1 123
-RegionStore u8x1 1 $f31_b0 $f31_lb
+$m2 = Add $f31_b0 ZDOM_S8_OUT
+RegionStore u8x1 0 $m2 $f31_lb
 $f31_c1 = Add $f31_b0 1
-RegionStore i64x1 2 4 $f31_c1
+RegionStore i64x1 1 4 $f31_c1
 End 0
 
 # func 32: o_reset_arr
 $fn_32 = Func 32
-$f32_b0 = RegionLoad i64x1 2 3
+$f32_b0 = RegionLoad i64x1 1 3
 $f32_lb = Cast u8x1 91
-RegionStore u8x1 1 $f32_b0 $f32_lb
+$m3 = Add $f32_b0 ZDOM_S8_OUT
+RegionStore u8x1 0 $m3 $f32_lb
 $f32_c1 = Add $f32_b0 1
-RegionStore i64x1 2 4 $f32_c1
+RegionStore i64x1 1 4 $f32_c1
 End 0
 
 # func 33: o_ch
 $fn_33 = Func 33
 local %ch = 0
-$f33_c = RegionLoad i64x1 2 4
+$f33_c = RegionLoad i64x1 1 4
 $f33_b = Cast u8x1 %ch
-RegionStore u8x1 1 $f33_c $f33_b
+$m4 = Add $f33_c ZDOM_S8_OUT
+RegionStore u8x1 0 $m4 $f33_b
 $f33_c2 = Add $f33_c 1
-RegionStore i64x1 2 4 $f33_c2
+RegionStore i64x1 1 4 $f33_c2
 End $f33_c2
 
 # func 34: o_comma
 $fn_34 = Func 34
-$f34_c = RegionLoad i64x1 2 4
+$f34_c = RegionLoad i64x1 1 4
 $f34_p = Sub $f34_c 1
-$f34_pb = RegionLoad u8x1 1 $f34_p
+$m5 = Add $f34_p ZDOM_S8_OUT
+$f34_pb = RegionLoad u8x1 0 $m5
 $f34_pi = Cast $f34_pb
 $f34_is_lb = CmpEq $f34_pi 123
 $f34_is_ls = CmpEq $f34_pi 91
@@ -1243,9 +1255,10 @@ $f34_skip = MaskOr $f34_is_lb $f34_is_ls
 $f34_need = MaskNot $f34_skip
 If $f34_need
   $f34_cm = Cast u8x1 44
-  RegionStore u8x1 1 $f34_c $f34_cm
+  $m6 = Add $f34_c ZDOM_S8_OUT
+  RegionStore u8x1 0 $m6 $f34_cm
   $f34_c2 = Add $f34_c 1
-  RegionStore i64x1 2 4 $f34_c2
+  RegionStore i64x1 1 4 $f34_c2
 End
 End 0
 
@@ -1255,7 +1268,7 @@ local %so = 0
 local %sl = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 4
+%c = RegionLoad i64x1 1 4
 %i = 0
 Block
   Loop
@@ -1265,13 +1278,14 @@ Block
     $f35_si = Add %so %i
     $f35_b = ConstDataLoad u8x1 0 $f35_si
     $f35_di = Add %c %i
-    RegionStore u8x1 1 $f35_di $f35_b
+    $m7 = Add $f35_di ZDOM_S8_OUT
+    RegionStore u8x1 0 $m7 $f35_b
     %i = Add %i 1
     Br 0
   End
 End
 $f35_c2 = Add %c %sl
-RegionStore i64x1 2 4 $f35_c2
+RegionStore i64x1 1 4 $f35_c2
 End $f35_c2
 
 # func 36: o_key
@@ -1304,7 +1318,7 @@ If $f37_neg
   _ = Call 33(45)
   %v = Sub 0 %v
 End
-%st = RegionLoad i64x1 2 4
+%st = RegionLoad i64x1 1 4
 Block
   Loop
     $f37_gt = CmpGt %v 0
@@ -1317,7 +1331,7 @@ Block
     Br 0
   End
 End
-%ep = RegionLoad i64x1 2 4
+%ep = RegionLoad i64x1 1 4
 %lo = %st
 %hi = Sub %ep 1
 Block
@@ -1325,10 +1339,14 @@ Block
     $f37_lt = CmpLt %lo %hi
     $f37_dn_2 = MaskNot $f37_lt
     BrIf $f37_dn_2 1
-    $f37_a = RegionLoad u8x1 1 %lo
-    $f37_b = RegionLoad u8x1 1 %hi
-    RegionStore u8x1 1 %lo $f37_b
-    RegionStore u8x1 1 %hi $f37_a
+    $m8 = Add %lo ZDOM_S8_OUT
+    $f37_a = RegionLoad u8x1 0 $m8
+    $m9 = Add %hi ZDOM_S8_OUT
+    $f37_b = RegionLoad u8x1 0 $m9
+    $m10 = Add %lo ZDOM_S8_OUT
+    RegionStore u8x1 0 $m10 $f37_b
+    $m11 = Add %hi ZDOM_S8_OUT
+    RegionStore u8x1 0 $m11 $f37_a
     %lo = Add %lo 1
     %hi = Sub %hi 1
     Br 0
@@ -1416,7 +1434,7 @@ Block
     $f40_dn = MaskNot $f40_lt
     BrIf $f40_dn 1
     $f40_si = Add %soff %i
-    $f40_bu = RegionLoad u8x1 6 $f40_si
+    $f40_bu = RegionLoad u8x1 5 $f40_si
     %b = Cast $f40_bu
     $f40_iq = CmpEq %b 34
     $f40_ib = CmpEq %b 92
@@ -1463,7 +1481,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 4
+%c = RegionLoad i64x1 1 4
 %i = 0
 Block
   Loop
@@ -1473,13 +1491,14 @@ Block
     $f41_si = Add %soff %i
     $f41_b = RegionLoad u8x1 0 $f41_si
     $f41_di = Add %c %i
-    RegionStore u8x1 1 $f41_di $f41_b
+    $m12 = Add $f41_di ZDOM_S8_OUT
+    RegionStore u8x1 0 $m12 $f41_b
     %i = Add %i 1
     Br 0
   End
 End
 $f41_c2 = Add %c %slen
-RegionStore i64x1 2 4 $f41_c2
+RegionStore i64x1 1 4 $f41_c2
 End $f41_c2
 
 # func 42: o_raw_aout
@@ -1488,7 +1507,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 4
+%c = RegionLoad i64x1 1 4
 %i = 0
 Block
   Loop
@@ -1496,22 +1515,23 @@ Block
     $f42_dn = MaskNot $f42_lt
     BrIf $f42_dn 1
     $f42_si = Add %soff %i
-    $f42_b = RegionLoad u8x1 17 $f42_si
+    $f42_b = RegionLoad u8x1 16 $f42_si
     $f42_di = Add %c %i
-    RegionStore u8x1 1 $f42_di $f42_b
+    $m13 = Add $f42_di ZDOM_S8_OUT
+    RegionStore u8x1 0 $m13 $f42_b
     %i = Add %i 1
     Br 0
   End
 End
 $f42_c2 = Add %c %slen
-RegionStore i64x1 2 4 $f42_c2
+RegionStore i64x1 1 4 $f42_c2
 End $f42_c2
 
 # func 43: o_end
 $fn_43 = Func 43
 _ = Call 33(125)
-$f43_c = RegionLoad i64x1 2 4
-$f43_b0 = RegionLoad i64x1 2 3
+$f43_c = RegionLoad i64x1 1 4
+$f43_b0 = RegionLoad i64x1 1 3
 $f43_len = Sub $f43_c $f43_b0
 End $f43_len
 
@@ -1520,7 +1540,7 @@ $fn_44 = Func 44
 $f44_lb = Cast u8x1 123
 RegionStore u8x1 0 ZCA_ARGS $f44_lb
 $f44_c1 = Add ZCA_ARGS 1
-RegionStore i64x1 2 5 $f44_c1
+RegionStore i64x1 1 5 $f44_c1
 End 0
 
 # func 45: z_reset_arr
@@ -1528,22 +1548,22 @@ $fn_45 = Func 45
 $f45_lb = Cast u8x1 91
 RegionStore u8x1 0 ZCA_ARGS $f45_lb
 $f45_c1 = Add ZCA_ARGS 1
-RegionStore i64x1 2 5 $f45_c1
+RegionStore i64x1 1 5 $f45_c1
 End 0
 
 # func 46: z_ch
 $fn_46 = Func 46
 local %ch = 0
-$f46_c = RegionLoad i64x1 2 5
+$f46_c = RegionLoad i64x1 1 5
 $f46_b = Cast u8x1 %ch
 RegionStore u8x1 0 $f46_c $f46_b
 $f46_c2 = Add $f46_c 1
-RegionStore i64x1 2 5 $f46_c2
+RegionStore i64x1 1 5 $f46_c2
 End $f46_c2
 
 # func 47: z_comma
 $fn_47 = Func 47
-$f47_c = RegionLoad i64x1 2 5
+$f47_c = RegionLoad i64x1 1 5
 $f47_p = Sub $f47_c 1
 $f47_pb = RegionLoad u8x1 0 $f47_p
 $f47_pi = Cast $f47_pb
@@ -1555,7 +1575,7 @@ If $f47_need
   $f47_cm = Cast u8x1 44
   RegionStore u8x1 0 $f47_c $f47_cm
   $f47_c2 = Add $f47_c 1
-  RegionStore i64x1 2 5 $f47_c2
+  RegionStore i64x1 1 5 $f47_c2
 End
 End 0
 
@@ -1565,7 +1585,7 @@ local %so = 0
 local %sl = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 5
+%c = RegionLoad i64x1 1 5
 %i = 0
 Block
   Loop
@@ -1581,7 +1601,7 @@ Block
   End
 End
 $f48_c2 = Add %c %sl
-RegionStore i64x1 2 5 $f48_c2
+RegionStore i64x1 1 5 $f48_c2
 End $f48_c2
 
 # func 49: z_key
@@ -1614,7 +1634,7 @@ If $f50_neg
   _ = Call 46(45)
   %v = Sub 0 %v
 End
-%st = RegionLoad i64x1 2 5
+%st = RegionLoad i64x1 1 5
 Block
   Loop
     $f50_gt = CmpGt %v 0
@@ -1627,7 +1647,7 @@ Block
     Br 0
   End
 End
-%ep = RegionLoad i64x1 2 5
+%ep = RegionLoad i64x1 1 5
 %lo = %st
 %hi = Sub %ep 1
 Block
@@ -1726,7 +1746,7 @@ Block
     $f53_dn = MaskNot $f53_lt
     BrIf $f53_dn 1
     $f53_si = Add %soff %i
-    $f53_bu = RegionLoad u8x1 6 $f53_si
+    $f53_bu = RegionLoad u8x1 5 $f53_si
     %b = Cast $f53_bu
     $f53_iq = CmpEq %b 34
     $f53_ib = CmpEq %b 92
@@ -1773,7 +1793,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 5
+%c = RegionLoad i64x1 1 5
 %i = 0
 Block
   Loop
@@ -1789,7 +1809,7 @@ Block
   End
 End
 $f54_c2 = Add %c %slen
-RegionStore i64x1 2 5 $f54_c2
+RegionStore i64x1 1 5 $f54_c2
 End $f54_c2
 
 # func 55: z_raw_aout
@@ -1798,7 +1818,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 5
+%c = RegionLoad i64x1 1 5
 %i = 0
 Block
   Loop
@@ -1806,7 +1826,7 @@ Block
     $f55_dn = MaskNot $f55_lt
     BrIf $f55_dn 1
     $f55_si = Add %soff %i
-    $f55_b = RegionLoad u8x1 17 $f55_si
+    $f55_b = RegionLoad u8x1 16 $f55_si
     $f55_di = Add %c %i
     RegionStore u8x1 0 $f55_di $f55_b
     %i = Add %i 1
@@ -1814,13 +1834,13 @@ Block
   End
 End
 $f55_c2 = Add %c %slen
-RegionStore i64x1 2 5 $f55_c2
+RegionStore i64x1 1 5 $f55_c2
 End $f55_c2
 
 # func 56: z_end
 $fn_56 = Func 56
 _ = Call 46(125)
-$f56_c = RegionLoad i64x1 2 5
+$f56_c = RegionLoad i64x1 1 5
 $f56_len = Sub $f56_c ZCA_ARGS
 End $f56_len
 
@@ -1829,7 +1849,7 @@ $fn_57 = Func 57
 $f57_lb = Cast u8x1 123
 RegionStore u8x1 0 EV_SCR $f57_lb
 $f57_c1 = Add EV_SCR 1
-RegionStore i64x1 2 6 $f57_c1
+RegionStore i64x1 1 6 $f57_c1
 End 0
 
 # func 58: e_reset_arr
@@ -1837,22 +1857,22 @@ $fn_58 = Func 58
 $f58_lb = Cast u8x1 91
 RegionStore u8x1 0 EV_SCR $f58_lb
 $f58_c1 = Add EV_SCR 1
-RegionStore i64x1 2 6 $f58_c1
+RegionStore i64x1 1 6 $f58_c1
 End 0
 
 # func 59: e_ch
 $fn_59 = Func 59
 local %ch = 0
-$f59_c = RegionLoad i64x1 2 6
+$f59_c = RegionLoad i64x1 1 6
 $f59_b = Cast u8x1 %ch
 RegionStore u8x1 0 $f59_c $f59_b
 $f59_c2 = Add $f59_c 1
-RegionStore i64x1 2 6 $f59_c2
+RegionStore i64x1 1 6 $f59_c2
 End $f59_c2
 
 # func 60: e_comma
 $fn_60 = Func 60
-$f60_c = RegionLoad i64x1 2 6
+$f60_c = RegionLoad i64x1 1 6
 $f60_p = Sub $f60_c 1
 $f60_pb = RegionLoad u8x1 0 $f60_p
 $f60_pi = Cast $f60_pb
@@ -1864,7 +1884,7 @@ If $f60_need
   $f60_cm = Cast u8x1 44
   RegionStore u8x1 0 $f60_c $f60_cm
   $f60_c2 = Add $f60_c 1
-  RegionStore i64x1 2 6 $f60_c2
+  RegionStore i64x1 1 6 $f60_c2
 End
 End 0
 
@@ -1874,7 +1894,7 @@ local %so = 0
 local %sl = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 6
+%c = RegionLoad i64x1 1 6
 %i = 0
 Block
   Loop
@@ -1890,7 +1910,7 @@ Block
   End
 End
 $f61_c2 = Add %c %sl
-RegionStore i64x1 2 6 $f61_c2
+RegionStore i64x1 1 6 $f61_c2
 End $f61_c2
 
 # func 62: e_key
@@ -1923,7 +1943,7 @@ If $f63_neg
   _ = Call 59(45)
   %v = Sub 0 %v
 End
-%st = RegionLoad i64x1 2 6
+%st = RegionLoad i64x1 1 6
 Block
   Loop
     $f63_gt = CmpGt %v 0
@@ -1936,7 +1956,7 @@ Block
     Br 0
   End
 End
-%ep = RegionLoad i64x1 2 6
+%ep = RegionLoad i64x1 1 6
 %lo = %st
 %hi = Sub %ep 1
 Block
@@ -2035,7 +2055,7 @@ Block
     $f66_dn = MaskNot $f66_lt
     BrIf $f66_dn 1
     $f66_si = Add %soff %i
-    $f66_bu = RegionLoad u8x1 6 $f66_si
+    $f66_bu = RegionLoad u8x1 5 $f66_si
     %b = Cast $f66_bu
     $f66_iq = CmpEq %b 34
     $f66_ib = CmpEq %b 92
@@ -2082,7 +2102,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 6
+%c = RegionLoad i64x1 1 6
 %i = 0
 Block
   Loop
@@ -2098,7 +2118,7 @@ Block
   End
 End
 $f67_c2 = Add %c %slen
-RegionStore i64x1 2 6 $f67_c2
+RegionStore i64x1 1 6 $f67_c2
 End $f67_c2
 
 # func 68: e_raw_aout
@@ -2107,7 +2127,7 @@ local %soff = 0
 local %slen = 1
 local %i = 2
 local %c = 3
-%c = RegionLoad i64x1 2 6
+%c = RegionLoad i64x1 1 6
 %i = 0
 Block
   Loop
@@ -2115,7 +2135,7 @@ Block
     $f68_dn = MaskNot $f68_lt
     BrIf $f68_dn 1
     $f68_si = Add %soff %i
-    $f68_b = RegionLoad u8x1 17 $f68_si
+    $f68_b = RegionLoad u8x1 16 $f68_si
     $f68_di = Add %c %i
     RegionStore u8x1 0 $f68_di $f68_b
     %i = Add %i 1
@@ -2123,13 +2143,13 @@ Block
   End
 End
 $f68_c2 = Add %c %slen
-RegionStore i64x1 2 6 $f68_c2
+RegionStore i64x1 1 6 $f68_c2
 End $f68_c2
 
 # func 69: e_end
 $fn_69 = Func 69
 _ = Call 59(125)
-$f69_c = RegionLoad i64x1 2 6
+$f69_c = RegionLoad i64x1 1 6
 $f69_len = Sub $f69_c EV_SCR
 End $f69_len
 
@@ -2140,23 +2160,23 @@ local %len = 1
 _ = Call json::init()
 $f70_z = CmpLt %len 1
 If $f70_z
-  RegionStore i64x1 2 9 0
+  RegionStore i64x1 1 9 0
   Return 0
 End
-$f70_rl = RegionLen 3
+$f70_rl = RegionLen 2
 $f70_lt = CmpLt $f70_rl %len
 If $f70_lt
   $f70_d = Sub %len $f70_rl
-  _ = RegionGrow 3 $f70_d
+  _ = RegionGrow 2 $f70_d
 End
 _ = Call 17(%off, 0, %len)
 $f70_nc = Call json::parse(%len)
 $f70_bad = CmpLt $f70_nc 1
 If $f70_bad
-  RegionStore i64x1 2 9 0
+  RegionStore i64x1 1 9 0
   Return -1
 End
-RegionStore i64x1 2 9 1
+RegionStore i64x1 1 9 1
 End $f70_nc
 
 # func 71: parse_aout_json
@@ -2167,11 +2187,11 @@ $f71_z = CmpLt %len 1
 If $f71_z
   Return -1
 End
-$f71_rl = RegionLen 3
+$f71_rl = RegionLen 2
 $f71_lt = CmpLt $f71_rl %len
 If $f71_lt
   $f71_d = Sub %len $f71_rl
-  _ = RegionGrow 3 $f71_d
+  _ = RegionGrow 2 $f71_d
 End
 _ = Call 18(0, 0, %len)
 $f71_nc = Call json::parse(%len)
@@ -2194,7 +2214,7 @@ End $f72_idx
 $fn_73 = Func 73
 local %ko = 0
 local %kl = 1
-$f73_has = RegionLoad i64x1 2 9
+$f73_has = RegionLoad i64x1 1 9
 $f73_no = CmpEq $f73_has 0
 If $f73_no
   Return -1
@@ -2278,7 +2298,7 @@ If $f76_is_s
         $f76_dn = MaskNot $f76_lt
         BrIf $f76_dn 1
         $f76_p = Add JSON_OUT_VAL2 %i
-        $f76_bu = RegionLoad u8x1 6 $f76_p
+        $f76_bu = RegionLoad u8x1 5 $f76_p
         $f76_ci = Cast $f76_bu
         $f76_lo = CmpLt $f76_ci 48
         $f76_hi = CmpGt $f76_ci 57
@@ -2334,8 +2354,8 @@ _ = Call 26(%so, SQL_SCR, %sl)
 $f78_nul_p = Add SQL_SCR %sl
 $f78_zb = Cast u8x1 0
 RegionStore u8x1 0 $f78_nul_p $f78_zb
-RegionStore i64x1 2 7 0
-$f78_db = RegionLoad i64x1 2 8
+RegionStore i64x1 1 7 0
+$f78_db = RegionLoad i64x1 1 8
 $f78_sql_o = ConstI64 SQL_SCR
 $f78_sql_l = Add %sl 1
 $f78_sl_v = Add %sl 0
@@ -2345,14 +2365,14 @@ $f78_z0 = ConstI64 0
 $f78_n1 = ConstI64 -1
 RegionLease u8x1 0
 $f78_p_sql = FfiBuf i64x1 a=0 b=ptr_ro c=$f78_sql_o d=$f78_sql_l
-$f78_p_out = FfiBuf i64x1 a=2 b=ptr_mut c=$f78_st_o d=$f78_st_l
-$f78_p_nul = FfiBuf i64x1 a=31 b=ptr_mut c=$f78_n1 d=$f78_z0
+$f78_p_out = FfiBuf i64x1 a=1 b=ptr_mut c=$f78_st_o d=$f78_st_l
+$f78_p_nul = FfiBuf i64x1 a=30 b=ptr_mut c=$f78_n1 d=$f78_z0
 $f78_ca = CallArg i64x1 proof=1 a=$f78_p_out b=$f78_p_nul c=none
 $f78_rc = FfiCall i64x1 a=0 b=$f78_db c=$f78_p_sql d=$f78_sl_v
 RegionEndLease u8x1 0
 $f78_ok = CmpEq $f78_rc 0
 If $f78_ok
-  $f78_stmt = RegionLoad i64x1 2 7
+  $f78_stmt = RegionLoad i64x1 1 7
   Return $f78_stmt
 End
 End 0
@@ -2452,7 +2472,7 @@ End $f84_n
 
 # func 85: sql_last_id
 $fn_85 = Func 85
-$f85_db = RegionLoad i64x1 2 8
+$f85_db = RegionLoad i64x1 1 8
 $f85_id = FfiCall i64x1 a=8 b=$f85_db c=none d=none
 End $f85_id
 
@@ -2466,7 +2486,7 @@ _ = Call 24(ZCA_ARGS, 256, %args_len)
 $f86_osp = Call 15(0, %op_sl)
 $f86_asp = Call 15(256, %args_len)
 $f86_rc = Call zcaapi::dispatch($f86_osp, $f86_asp, 0)
-RegionStore i64x1 2 52 $f86_rc
+RegionStore i64x1 1 52 $f86_rc
 $f86_ok = CmpGt $f86_rc -1
 If $f86_ok
   Return $f86_rc
@@ -2512,12 +2532,12 @@ If $f88_miss
   Return $f88_e2
 End
 $f88_aid = Call 83(%stmt, 0)
-RegionStore i64x1 2 18 $f88_aid
+RegionStore i64x1 1 18 $f88_aid
 %tid_l = Call 84(%stmt, 1, COL_A, 4096)
 %k_l = Call 84(%stmt, 2, COL_D, 64)
 _ = Call 82(%stmt)
 $f88_ig = Call 29(COL_D, %k_l, S_7.off, S_7.len)
-RegionStore i64x1 2 20 $f88_ig
+RegionStore i64x1 1 20 $f88_ig
 End %tid_l
 
 # func 89: insert_outbound_msg
@@ -2528,7 +2548,7 @@ local %ct_sl = 2
 local %reply_id = 3
 local %stmt = 4
 local %mid = 5
-$f89_oq = RegionLoad i64x1 2 21
+$f89_oq = RegionLoad i64x1 1 21
 $f89_isoq = CmpEq $f89_oq 1
 If $f89_isoq
   %stmt = Call 78(S_230.off, S_230.len)
@@ -2538,13 +2558,13 @@ End
 $f89_ok = CmpGt %stmt 0
 If $f89_ok
   _ = Call 79(%stmt, 1, %conv_id)
-  $f89_pml = RegionLoad i64x1 2 10
+  $f89_pml = RegionLoad i64x1 1 10
   _ = Call 80(%stmt, 2, COL_B, $f89_pml)
-  $f89_cml = RegionLoad i64x1 2 11
+  $f89_cml = RegionLoad i64x1 1 11
   _ = Call 80(%stmt, 3, COL_C, $f89_cml)
   _ = Call 26(%ct_so, BIND_SCR, %ct_sl)
   _ = Call 80(%stmt, 4, BIND_SCR, %ct_sl)
-  $f89_txl = RegionLoad i64x1 2 12
+  $f89_txl = RegionLoad i64x1 1 12
   _ = Call 80(%stmt, 5, COL_D, $f89_txl)
   _ = Call 79(%stmt, 6, %reply_id)
   _ = Call 81(%stmt)
@@ -2570,10 +2590,10 @@ local %reply_id = 3
 _ = Call 33(123)
 _ = Call 36(S_10.off, S_10.len)
 _ = Call 37(%msg_id)
-$f90_cid = RegionLoad i64x1 2 19
+$f90_cid = RegionLoad i64x1 1 19
 _ = Call 36(S_11.off, S_11.len)
 _ = Call 37($f90_cid)
-$f90_aid = RegionLoad i64x1 2 18
+$f90_aid = RegionLoad i64x1 1 18
 _ = Call 36(S_12.off, S_12.len)
 _ = Call 37($f90_aid)
 _ = Call 36(S_13.off, S_13.len)
@@ -2589,13 +2609,13 @@ _ = Call 33(34)
 _ = Call 35(%ct_so, %ct_sl)
 _ = Call 33(34)
 _ = Call 36(S_18.off, S_18.len)
-$f90_txl = RegionLoad i64x1 2 12
+$f90_txl = RegionLoad i64x1 1 12
 _ = Call 39(COL_D, $f90_txl)
 _ = Call 36(S_19.off, S_19.len)
 _ = Call 35(S_27.off, S_27.len)
 _ = Call 36(S_21.off, S_21.len)
 _ = Call 33(34)
-$f90_oq = RegionLoad i64x1 2 21
+$f90_oq = RegionLoad i64x1 1 21
 $f90_isoq = CmpEq $f90_oq 1
 If $f90_isoq
   _ = Call 35(S_228.off, S_228.len)
@@ -2626,8 +2646,8 @@ End 0
 # func 91: extract_mids_from_aout
 $fn_91 = Func 91
 local %aout_len = 0
-RegionStore i64x1 2 10 0
-RegionStore i64x1 2 11 0
+RegionStore i64x1 1 10 0
+RegionStore i64x1 1 11 0
 $f91_nc = Call 71(%aout_len)
 $f91_ok = CmpGt $f91_nc 0
 If $f91_ok
@@ -2635,26 +2655,26 @@ If $f91_ok
   $f91_ml = Call 75($f91_mi, COL_B)
   $f91_mok = CmpGt $f91_ml 0
   If $f91_mok
-    RegionStore i64x1 2 10 $f91_ml
+    RegionStore i64x1 1 10 $f91_ml
   End
   $f91_ci = Call 72(0, S_33.off, S_33.len)
   $f91_cl = Call 75($f91_ci, COL_C)
   $f91_cok = CmpGt $f91_cl 0
   If $f91_cok
-    RegionStore i64x1 2 11 $f91_cl
+    RegionStore i64x1 1 11 $f91_cl
   End
 End
-$f91_hasc = RegionLoad i64x1 2 11
+$f91_hasc = RegionLoad i64x1 1 11
 $f91_noc = CmpLt $f91_hasc 1
 If $f91_noc
-  $f91_fcid = RegionLoad i64x1 2 54
+  $f91_fcid = RegionLoad i64x1 1 54
   $f91_hfc = CmpGt $f91_fcid 0
   If $f91_hfc
     $f91_fcl = Call 126($f91_fcid, COL_C)
-    RegionStore i64x1 2 11 $f91_fcl
+    RegionStore i64x1 1 11 $f91_fcl
   End
 End
-RegionStore i64x1 2 54 0
+RegionStore i64x1 1 54 0
 End 0
 
 # func 92: op_send_friend_req
@@ -2699,7 +2719,7 @@ If $f92_need_conv
     If $f92_tbad
       Return $f92_tl
     End
-    %acc_id = RegionLoad i64x1 2 18
+    %acc_id = RegionLoad i64x1 1 18
   End
 End
 %acc_id = Call 87(%acc_id)
@@ -2765,10 +2785,10 @@ local %ct_sl = 31
 local %ct_kind = 32
 local %ci = 33
 local %cw = 34
-%is_grp = RegionLoad i64x1 2 20
-RegionStore i64x1 2 12 0
-RegionStore i64x1 2 14 0
-RegionStore i64x1 2 54 0
+%is_grp = RegionLoad i64x1 1 20
+RegionStore i64x1 1 12 0
+RegionStore i64x1 1 14 0
+RegionStore i64x1 1 54 0
 %st_i = Call 72(%pidx, S_56.off, S_56.len)
 $f93_st_m = CmpLt %st_i 0
 If $f93_st_m
@@ -2951,11 +2971,11 @@ If $f93_has_st
     %mime_l = S_81.len
   End
   _ = Call 22(COL_B, LIST_IDX, %st_l)
-  $f93_oq1 = RegionLoad i64x1 2 21
+  $f93_oq1 = RegionLoad i64x1 1 21
   $f93_isoq1 = CmpEq $f93_oq1 1
   If $f93_isoq1
-    RegionStore i64x1 2 10 0
-    RegionStore i64x1 2 11 0
+    RegionStore i64x1 1 10 0
+    RegionStore i64x1 1 11 0
   Else
     _ = Call 44()
     _ = Call 49(S_42.off, S_42.len)
@@ -2997,8 +3017,8 @@ If $f93_has_st
     _ = Call 81($f93_stc)
     _ = Call 82($f93_stc)
   End
-  RegionStore i64x1 2 12 0
-  RegionStore i64x1 2 14 %ct_kind
+  RegionStore i64x1 1 12 0
+  RegionStore i64x1 1 14 %ct_kind
   %mid = Call 89(%conv_id, %ct_so, %ct_sl, %reply_id)
   $f93_sta = Call 78(S_72.off, S_72.len)
   $f93_sta_ok = CmpGt $f93_sta 0
@@ -3080,11 +3100,11 @@ If $f93_has_stk
   _ = Call 52(COL_A, %tid_len)
   _ = Call 46(125)
   $f93_sk_l = Call 56()
-  $f93_oq2 = RegionLoad i64x1 2 21
+  $f93_oq2 = RegionLoad i64x1 1 21
   $f93_isoq2 = CmpEq $f93_oq2 1
   If $f93_isoq2
-    RegionStore i64x1 2 10 0
-    RegionStore i64x1 2 11 0
+    RegionStore i64x1 1 10 0
+    RegionStore i64x1 1 11 0
   Else
     %rc = Call 86(S_68.off, S_68.len, $f93_sk_l)
     $f93_skb = CmpLt %rc 0
@@ -3093,8 +3113,8 @@ If $f93_has_stk
     End
     _ = Call 91(%rc)
   End
-  RegionStore i64x1 2 12 0
-  RegionStore i64x1 2 14 2
+  RegionStore i64x1 1 12 0
+  RegionStore i64x1 1 14 2
   %mid = Call 89(%conv_id, S_58.off, S_58.len, %reply_id)
   Return %mid
 End
@@ -3149,23 +3169,23 @@ If $f93_hm
           If $f93_pm
             $f93_pi2 = Call 72(%mitem, S_49.off, S_49.len)
             $f93_pv2 = Call 76($f93_pi2, -1)
-            RegionStore i64x1 2 15 $f93_pv2
+            RegionStore i64x1 1 15 $f93_pv2
           Else
             $f93_pv1 = Call 76($f93_pi, -1)
-            RegionStore i64x1 2 15 $f93_pv1
+            RegionStore i64x1 1 15 $f93_pv1
           End
           $f93_li = Call 72(%mitem, S_48.off, S_48.len)
           $f93_lm = CmpLt $f93_li 0
           If $f93_lm
             $f93_li2 = Call 72(%mitem, S_50.off, S_50.len)
             $f93_lv2 = Call 76($f93_li2, 0)
-            RegionStore i64x1 2 16 $f93_lv2
+            RegionStore i64x1 1 16 $f93_lv2
           Else
             $f93_lv1 = Call 76($f93_li, 0)
-            RegionStore i64x1 2 16 $f93_lv1
+            RegionStore i64x1 1 16 $f93_lv1
           End
-          $f93_mp = RegionLoad i64x1 2 15
-          $f93_ml = RegionLoad i64x1 2 16
+          $f93_mp = RegionLoad i64x1 1 15
+          $f93_ml = RegionLoad i64x1 1 16
           $f93_bp = CmpLt $f93_mp 0
           $f93_bl = CmpLt $f93_ml 1
           $f93_br = MaskOr $f93_bp $f93_bl
@@ -3178,12 +3198,12 @@ If $f93_hm
           If $f93_um
             $f93_ui2 = Call 72(%mitem, S_52.off, S_52.len)
             $f93_ul2 = Call 75($f93_ui2, BIND_SCR)
-            RegionStore i64x1 2 17 $f93_ul2
+            RegionStore i64x1 1 17 $f93_ul2
           Else
             $f93_ul1 = Call 75($f93_ui, BIND_SCR)
-            RegionStore i64x1 2 17 $f93_ul1
+            RegionStore i64x1 1 17 $f93_ul1
           End
-          $f93_mul = RegionLoad i64x1 2 17
+          $f93_mul = RegionLoad i64x1 1 17
           _ = Call 47()
           _ = Call 46(123)
           _ = Call 49(S_49.off, S_49.len)
@@ -3244,11 +3264,11 @@ If $f93_hq
   _ = Call 46(125)
 End
 $f93_zlen = Call 56()
-$f93_oq3 = RegionLoad i64x1 2 21
+$f93_oq3 = RegionLoad i64x1 1 21
 $f93_isoq3 = CmpEq $f93_oq3 1
 If $f93_isoq3
-  RegionStore i64x1 2 10 0
-  RegionStore i64x1 2 11 0
+  RegionStore i64x1 1 10 0
+  RegionStore i64x1 1 11 0
 Else
   %rc = Call 86(S_66.off, S_66.len, $f93_zlen)
   $f93_rb = CmpLt %rc 0
@@ -3257,8 +3277,8 @@ Else
   End
   _ = Call 91(%rc)
 End
-RegionStore i64x1 2 12 %tx_l
-RegionStore i64x1 2 14 0
+RegionStore i64x1 1 12 %tx_l
+RegionStore i64x1 1 14 0
 %mid = Call 89(%conv_id, S_40.off, S_40.len, %reply_id)
 End %mid
 
@@ -3277,7 +3297,7 @@ If $f94_cb
   $f94_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f94_e
 End
-RegionStore i64x1 2 19 %conv_id
+RegionStore i64x1 1 19 %conv_id
 $f94_ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
 %req_acc = Call 76($f94_ai, 0)
 $f94_ri = Call 74(S_22.off, S_22.len, S_93.off, S_93.len)
@@ -3287,7 +3307,7 @@ $f94_tb = CmpLt %tid_l 0
 If $f94_tb
   Return %tid_l
 End
-%conv_acc = RegionLoad i64x1 2 18
+%conv_acc = RegionLoad i64x1 1 18
 $f94_has_ra = CmpGt %req_acc 0
 If $f94_has_ra
   $f94_eq = CmpEq %req_acc %conv_acc
@@ -3297,10 +3317,10 @@ If $f94_has_ra
     Return $f94_e2
   End
 End
-RegionStore i64x1 2 21 0
+RegionStore i64x1 1 21 0
 $f94_la = Call 87(%conv_acc)
 $f94_laok = CmpGt $f94_la 0
-$f94_li = RegionLoad i64x1 12 2
+$f94_li = RegionLoad i64x1 11 2
 $f94_liok = CmpEq $f94_li 1
 $f94_live = MaskAnd $f94_laok $f94_liok
 $f94_nolive = MaskNot $f94_live
@@ -3313,7 +3333,7 @@ If $f94_nolive
     _ = Call 82($f94_qst)
     $f94_qrow = CmpEq $f94_qr SQLITE_ROW
     If $f94_qrow
-      RegionStore i64x1 2 21 1
+      RegionStore i64x1 1 21 1
     Else
       $f94_ed1 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
       Return $f94_ed1
@@ -3328,9 +3348,9 @@ $f94_mb = CmpLt %mid 0
 If $f94_mb
   Return %mid
 End
-$f94_b0 = RegionLoad i64x1 2 3
-RegionStore i64x1 2 4 $f94_b0
-$f94_ct = RegionLoad i64x1 2 14
+$f94_b0 = RegionLoad i64x1 1 3
+RegionStore i64x1 1 4 $f94_b0
+$f94_ct = RegionLoad i64x1 1 14
 $f94_is_im = CmpEq $f94_ct 1
 If $f94_is_im
   _ = Call 90(%mid, S_65.off, S_65.len, %reply_id)
@@ -3357,7 +3377,7 @@ Else
     End
   End
 End
-$f94_oc = RegionLoad i64x1 2 4
+$f94_oc = RegionLoad i64x1 1 4
 $f94_ol = Sub $f94_oc $f94_b0
 End $f94_ol
 
@@ -3381,7 +3401,7 @@ If $f95_cb
   $f95_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f95_e
 End
-RegionStore i64x1 2 19 %conv_id
+RegionStore i64x1 1 19 %conv_id
 $f95_bid_off = Add LIST_IDX 65536
 $f95_bi = Call 74(S_94.off, S_94.len, S_95.off, S_95.len)
 %bid_l = Call 75($f95_bi, $f95_bid_off)
@@ -3420,7 +3440,7 @@ Block
     _ = Call 19($f95_eo, $f95_dst, $f95_elen)
     $f95_sp = Call 15($f95_dst, $f95_elen)
     $f95_mi = Add 24 %i
-    RegionStore i64x1 2 $f95_mi $f95_sp
+    RegionStore i64x1 1 $f95_mi $f95_sp
     %cursor = Add %cursor $f95_elen
     %i = Add %i 1
     Br 0
@@ -3431,11 +3451,11 @@ $f95_tb = CmpLt %tid_l 0
 If $f95_tb
   Return %tid_l
 End
-%conv_acc = RegionLoad i64x1 2 18
-RegionStore i64x1 2 21 0
+%conv_acc = RegionLoad i64x1 1 18
+RegionStore i64x1 1 21 0
 $f95_la = Call 87(%conv_acc)
 $f95_laok = CmpGt $f95_la 0
-$f95_li = RegionLoad i64x1 12 2
+$f95_li = RegionLoad i64x1 11 2
 $f95_liok = CmpEq $f95_li 1
 $f95_live = MaskAnd $f95_laok $f95_liok
 $f95_nolive = MaskNot $f95_live
@@ -3448,7 +3468,7 @@ If $f95_nolive
     _ = Call 82($f95_qst)
     $f95_qrow = CmpEq $f95_qr SQLITE_ROW
     If $f95_qrow
-      RegionStore i64x1 2 21 1
+      RegionStore i64x1 1 21 1
     Else
       $f95_ed1 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
       Return $f95_ed1
@@ -3476,7 +3496,7 @@ _ = Call 36(S_94.off, S_94.len)
 _ = Call 39($f95_bid_off, %bid_l)
 _ = Call 36(S_21.off, S_21.len)
 _ = Call 33(34)
-$f95_oq = RegionLoad i64x1 2 21
+$f95_oq = RegionLoad i64x1 1 21
 $f95_isoq = CmpEq $f95_oq 1
 If $f95_isoq
   _ = Call 35(S_228.off, S_228.len)
@@ -3499,7 +3519,7 @@ Block
     $f95_dn_2 = MaskNot $f95_lt_2
     BrIf $f95_dn_2 1
     $f95_mi2 = Add 24 %i
-    $f95_sp2 = RegionLoad i64x1 2 $f95_mi2
+    $f95_sp2 = RegionLoad i64x1 1 $f95_mi2
     $f95_po = ShrU $f95_sp2 32
     $f95_po2 = BitAnd $f95_po 0xFFFFFFFF
     $f95_pl2 = BitAnd $f95_sp2 0xFFFFFFFF
@@ -3515,7 +3535,7 @@ Block
       Return %mid
     End
     _ = Call 34()
-    $f95_ct = RegionLoad i64x1 2 14
+    $f95_ct = RegionLoad i64x1 1 14
     $f95_is_im = CmpEq $f95_ct 1
     If $f95_is_im
       _ = Call 90(%mid, S_65.off, S_65.len, 0)
@@ -3547,7 +3567,7 @@ Block
   End
 End
 _ = Call 33(93)
-$f95_oq2 = RegionLoad i64x1 2 21
+$f95_oq2 = RegionLoad i64x1 1 21
 $f95_isoq2 = CmpEq $f95_oq2 1
 If $f95_isoq2
   $f95_st2 = Call 78(S_231.off, S_231.len)
@@ -3607,7 +3627,7 @@ $f96_ab = CmpLt %acc_id 0
 If $f96_ab
   Return %acc_id
 End
-RegionStore i64x1 2 18 %acc_id
+RegionStore i64x1 1 18 %acc_id
 $f96_c0 = RegionLoad u8x1 0 COL_A
 $f96_c0i = Cast $f96_c0
 $f96_is0 = CmpEq $f96_c0i 48
@@ -3672,7 +3692,7 @@ If $f96_sf
   %conv_id = Call 83(%stmt, 0)
 End
 _ = Call 82(%stmt)
-RegionStore i64x1 2 19 %conv_id
+RegionStore i64x1 1 19 %conv_id
 # RS #424: peer identity + participant, otherwise the 1:1 chat is invisible in conversations.inboxTop
 $f96_cvok = CmpGt %conv_id 0
 If $f96_cvok
@@ -3713,7 +3733,7 @@ If $f96_has_im
     Return $f96_src
   End
   _ = Call 91($f96_src)
-  RegionStore i64x1 2 12 %im_l
+  RegionStore i64x1 1 12 %im_l
   %mid = Call 89(%conv_id, S_40.off, S_40.len, 0)
 End
 _ = Call 31()
@@ -3784,7 +3804,7 @@ Block
     $f97_el = Call json::arr_get($f97_ti, %i)
     $f97_tv = Call 76($f97_el, 0)
     $f97_ms = Add 24 %i
-    RegionStore i64x1 2 $f97_ms $f97_tv
+    RegionStore i64x1 1 $f97_ms $f97_tv
     %i = Add %i 1
     Br 0
   End
@@ -3841,20 +3861,20 @@ Block
     $f97_dn_2 = MaskNot $f97_lt_2
     BrIf $f97_dn_2 1
     $f97_ms2 = Add 24 %i
-    %tcid = RegionLoad i64x1 2 $f97_ms2
+    %tcid = RegionLoad i64x1 1 $f97_ms2
     %tid_l = Call 88(%tcid)
     $f97_tb = CmpLt %tid_l 0
     If $f97_tb
       Return %tid_l
     End
-    %t_acc = RegionLoad i64x1 2 18
+    %t_acc = RegionLoad i64x1 1 18
     $f97_eqa = CmpEq %t_acc %src_acc
     $f97_nea = MaskNot $f97_eqa
     If $f97_nea
       $f97_ema = Call 16(ERR_FORWARD_ACCOUNT_MISMATCH, S_121.off, S_121.len)
       Return $f97_ema
     End
-    %t_grp = RegionLoad i64x1 2 20
+    %t_grp = RegionLoad i64x1 1 20
     _ = Call 44()
     _ = Call 49(S_38.off, S_38.len)
     _ = Call 52(COL_D, %src_txl)
@@ -3871,7 +3891,7 @@ Block
       Return $f97_frc
     End
     _ = Call 91($f97_frc)
-    RegionStore i64x1 2 12 %src_txl
+    RegionStore i64x1 1 12 %src_txl
     _ = Call 89(%tcid, S_40.off, S_40.len, 0)
     $f97_st3 = Call 78(S_125.off, S_125.len)
     $f97_ok3 = CmpGt $f97_st3 0
@@ -4268,7 +4288,7 @@ $f100_tb = CmpLt $f100_tl 0
 If $f100_tb
   Return $f100_tl
 End
-%acc_id = RegionLoad i64x1 2 18
+%acc_id = RegionLoad i64x1 1 18
 $f100_la = Call 87(%acc_id)
 $f100_lab = CmpLt $f100_la 0
 If $f100_lab
@@ -4293,11 +4313,11 @@ If $f100_nok
     $f100_cap = CmpGt $f100_sn %lim
     If $f100_cap
       $f100_sn_c = Add %lim 0
-      RegionStore i64x1 2 10 $f100_sn_c
+      RegionStore i64x1 1 10 $f100_sn_c
     Else
-      RegionStore i64x1 2 10 $f100_sn
+      RegionStore i64x1 1 10 $f100_sn
     End
-    $f100_cnt = RegionLoad i64x1 2 10
+    $f100_cnt = RegionLoad i64x1 1 10
     _ = Call 32()
     %i = 0
     Block
@@ -4358,14 +4378,14 @@ If $f100_nok
       End
     End
     _ = Call 33(93)
-    $f100_c_end = RegionLoad i64x1 2 4
-    $f100_b0 = RegionLoad i64x1 2 3
+    $f100_c_end = RegionLoad i64x1 1 4
+    $f100_b0 = RegionLoad i64x1 1 3
     $f100_ol = Sub $f100_c_end $f100_b0
     Return $f100_ol
   End
 End
-$f100_b0b = RegionLoad i64x1 2 3
-RegionStore i64x1 2 4 $f100_b0b
+$f100_b0b = RegionLoad i64x1 1 3
+RegionStore i64x1 1 4 $f100_b0b
 _ = Call 42(0, %rc)
 End %rc
 
@@ -4391,7 +4411,7 @@ $f101_tb = CmpLt $f101_tl 0
 If $f101_tb
   Return $f101_tl
 End
-%acc_id = RegionLoad i64x1 2 18
+%acc_id = RegionLoad i64x1 1 18
 $f101_la = Call 87(%acc_id)
 $f101_lab = CmpLt $f101_la 0
 If $f101_lab
@@ -4412,10 +4432,10 @@ $f101_cam = CmpLt $f101_cai 0
 If $f101_cam
   $f101_cai2 = Call 72(0, S_154.off, S_154.len)
   $f101_cav2 = Call 76($f101_cai2, 0)
-  RegionStore i64x1 2 10 $f101_cav2
+  RegionStore i64x1 1 10 $f101_cav2
 Else
   $f101_cav1 = Call 76($f101_cai, 0)
-  RegionStore i64x1 2 10 $f101_cav1
+  RegionStore i64x1 1 10 $f101_cav1
 End
 $f101_tpi = Call 72(0, S_89.off, S_89.len)
 $f101_tpv = Call 76($f101_tpi, 1)
@@ -4424,13 +4444,13 @@ $f101_urm = CmpLt $f101_uri 0
 If $f101_urm
   $f101_uri2 = Call 72(0, S_150.off, S_150.len)
   $f101_url2 = Call 75($f101_uri2, COL_C)
-  RegionStore i64x1 2 11 $f101_url2
+  RegionStore i64x1 1 11 $f101_url2
 Else
   $f101_url1 = Call 75($f101_uri, COL_C)
-  RegionStore i64x1 2 11 $f101_url1
+  RegionStore i64x1 1 11 $f101_url1
 End
-$f101_cav = RegionLoad i64x1 2 10
-$f101_url_l = RegionLoad i64x1 2 11
+$f101_cav = RegionLoad i64x1 1 10
+$f101_url_l = RegionLoad i64x1 1 11
 _ = Call 31()
 _ = Call 36(S_59.off, S_59.len)
 _ = Call 37(%sid)
@@ -4479,13 +4499,13 @@ $f102_tb = CmpLt %tid_l 0
 If $f102_tb
   Return %tid_l
 End
-$f102_ig = RegionLoad i64x1 2 20
+$f102_ig = RegionLoad i64x1 1 20
 $f102_ng = CmpEq $f102_ig 0
 If $f102_ng
   $f102_eg = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f102_eg
 End
-%acc_id = RegionLoad i64x1 2 18
+%acc_id = RegionLoad i64x1 1 18
 $f102_la = Call 87(%acc_id)
 $f102_lab = CmpLt $f102_la 0
 If $f102_lab
@@ -4522,7 +4542,7 @@ If $f102_nok
         BrIf $f102_dn 1
         $f102_si = Add COL_A %i
         $f102_b = RegionLoad u8x1 0 $f102_si
-        RegionStore u8x1 6 %i $f102_b
+        RegionStore u8x1 5 %i $f102_b
         %i = Add %i 1
         Br 0
       End
@@ -4724,17 +4744,17 @@ If $f103_pcb
   Return $f103_pc
 End
 %conv_id = Add $f103_pc 0
-$f103_cnt = RegionLoad i64x1 2 42
-$f103_cul = RegionLoad i64x1 2 43
+$f103_cnt = RegionLoad i64x1 1 42
+$f103_cul = RegionLoad i64x1 1 43
 %added = Call 110(%conv_id, $f103_cnt, $f103_cul)
 $f103_ab = CmpLt %added 0
 If $f103_ab
   Return %added
 End
-$f103_b0 = RegionLoad i64x1 2 3
-RegionStore i64x1 2 4 $f103_b0
+$f103_b0 = RegionLoad i64x1 1 3
+RegionStore i64x1 1 4 $f103_b0
 _ = Call 37(%added)
-$f103_oc = RegionLoad i64x1 2 4
+$f103_oc = RegionLoad i64x1 1 4
 $f103_ol = Sub $f103_oc $f103_b0
 End $f103_ol
 
@@ -4796,7 +4816,7 @@ Block
     $f104_il = Call 75($f104_el, $f104_dst)
     $f104_sp = Call 15($f104_dst, $f104_il)
     $f104_ms = Add 24 %i
-    RegionStore i64x1 2 $f104_ms $f104_sp
+    RegionStore i64x1 1 $f104_ms $f104_sp
     %cursor = Add %cursor $f104_il
     %i = Add %i 1
     Br 0
@@ -4811,7 +4831,7 @@ Block
     $f104_el_2 = Call json::arr_get($f104_ldi, %i)
     $f104_lv = Call 76($f104_el_2, 0)
     $f104_ms_2 = Add 32 %i
-    RegionStore i64x1 2 $f104_ms_2 $f104_lv
+    RegionStore i64x1 1 $f104_ms_2 $f104_lv
     %i = Add %i 1
     Br 0
   End
@@ -4831,7 +4851,7 @@ _ = Call 82(%stmt)
 $f104_sk_base = Add LIST_IDX 0
 $f104_lb91 = Cast u8x1 91
 RegionStore u8x1 0 $f104_sk_base $f104_lb91
-RegionStore i64x1 2 17 1
+RegionStore i64x1 1 17 1
 %queued = 0
 %skipped = 0
 %i = 0
@@ -4841,11 +4861,11 @@ Block
     $f104_dn_3 = MaskNot $f104_lt_3
     BrIf $f104_dn_3 1
     $f104_msl = Add 32 %i
-    %lid = RegionLoad i64x1 2 $f104_msl
+    %lid = RegionLoad i64x1 1 $f104_msl
     %ok_flag = 0
     $f104_islot = Rem %i %n_imei
     $f104_msi = Add 24 $f104_islot
-    $f104_isp = RegionLoad i64x1 2 $f104_msi
+    $f104_isp = RegionLoad i64x1 1 $f104_msi
     $f104_io1 = ShrU $f104_isp 32
     $f104_io2 = BitAnd $f104_io1 0xFFFFFFFF
     $f104_il2 = BitAnd $f104_isp 0xFFFFFFFF
@@ -4857,7 +4877,8 @@ Block
         BrIf $f104_cdn 1
         $f104_cs = Add $f104_io2 %f104_ci
         $f104_cb = RegionLoad u8x1 0 $f104_cs
-        RegionStore u8x1 33 %f104_ci $f104_cb
+        $m14 = Add %f104_ci ZDB_S8_BUF
+        RegionStore u8x1 31 $m14 $f104_cb
         %f104_ci = Add %f104_ci 1
         Br 0
       End
@@ -4943,7 +4964,7 @@ Block
       $f104_f1 = Cast u8x1 1
       RegionStore u8x1 0 $f104_sk_pos $f104_f1
     End
-    RegionStore i64x1 2 6 EV_SCR
+    RegionStore i64x1 1 6 EV_SCR
     _ = Call 61(S_196.off, S_196.len)
     _ = Call 63(%lid)
     _ = Call 61(S_197.off, S_197.len)
@@ -4963,7 +4984,7 @@ Block
     End
     _ = Call 61(S_202.off, S_202.len)
     _ = Call 59(10)
-    $f104_ec = RegionLoad i64x1 2 6
+    $f104_ec = RegionLoad i64x1 1 6
     $f104_el_ev = Sub $f104_ec EV_SCR
     $f104_fd1 = ConstI64 1
     $f104_evo = ConstI64 EV_SCR
@@ -4991,7 +5012,7 @@ Block
     $f104_issk = CmpEq $f104_ski 1
     If $f104_issk
       $f104_msl2 = Add 32 %i
-      $f104_slid = RegionLoad i64x1 2 $f104_msl2
+      $f104_slid = RegionLoad i64x1 1 $f104_msl2
       _ = Call 34()
       _ = Call 37($f104_slid)
     End
@@ -5005,10 +5026,9 @@ End $f104_ol
 
 # func 105: zdom::init
 $fn_105 = Func zdom::init
-_ = RegionNew u8x1 0 ZDOM_BUF_MAX
-_ = RegionNew u8x1 1 ZDOM_BUF_MAX
-_ = RegionNew i64x1 2 64
-RegionStore i64x1 2 2 1
+_ = RegionNew u8x1 0 ZDOM_S8_TOTAL
+_ = RegionNew i64x1 1 64
+RegionStore i64x1 1 2 1
 End 0
 
 # func 106: zdom::dispatch_op
@@ -5020,23 +5040,23 @@ local %op_off = 3
 local %op_len = 4
 local %args_off = 5
 local %args_len = 6
-$f106_mlen_m = RegionLen 2
+$f106_mlen_m = RegionLen 1
 $f106_uninit = CmpEq $f106_mlen_m 0
 If $f106_uninit
   _ = Call 105()
 End
-RegionStore i64x1 2 0 0
-RegionStore i64x1 2 1 0
-RegionStore i64x1 2 21 0
-RegionStore i64x1 2 22 0
-RegionStore i64x1 2 3 %out_off
+RegionStore i64x1 1 0 0
+RegionStore i64x1 1 1 0
+RegionStore i64x1 1 21 0
+RegionStore i64x1 1 22 0
+RegionStore i64x1 1 3 %out_off
 $f106_db = Call zdb::get_handle()
 $f106_db0 = CmpEq $f106_db 0
 If $f106_db0
   $f106_ed = Call 16(ERR_PROVIDER_FAILURE, S_208.off, S_208.len)
   Return $f106_ed
 End
-RegionStore i64x1 2 8 $f106_db
+RegionStore i64x1 1 8 $f106_db
 $f106_os = ShrU %op_span 32
 %op_off = BitAnd $f106_os 0xFFFFFFFF
 %op_len = BitAnd %op_span 0xFFFFFFFF
@@ -5385,7 +5405,7 @@ local %ai = 17
 local %av_miss = 18
 local %dn_miss = 19
 local %cid_v = 20
-RegionStore i64x1 2 22 0
+RegionStore i64x1 1 22 0
 %ai = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
 $f108_am = CmpLt %ai 0
 If $f108_am
@@ -5430,9 +5450,9 @@ If $f108_sok
       If $f108_uok
         $f108_sp = Call 15($f108_dst, %ulen)
         $f108_ms_sp = Add 24 %n
-        RegionStore i64x1 2 $f108_ms_sp $f108_sp
+        RegionStore i64x1 1 $f108_ms_sp $f108_sp
         $f108_ms_id = Add 36 %n
-        RegionStore i64x1 2 $f108_ms_id %ident_id
+        RegionStore i64x1 1 $f108_ms_id %ident_id
         %cursor = Add %cursor %ulen
         %n = Add %n 1
       End
@@ -5443,7 +5463,7 @@ If $f108_sok
 End
 $f108_n0 = CmpLt %n 1
 If $f108_n0
-  RegionStore i64x1 2 22 0
+  RegionStore i64x1 1 22 0
   _ = Call 31()
   _ = Call 36(S_243.off, S_243.len)
   _ = Call 37(0)
@@ -5454,17 +5474,17 @@ If $f108_n0
   $f108_ol0 = Call 43()
   Return $f108_ol0
 End
-$f108_cli = RegionLoad i64x1 12 2
+$f108_cli = RegionLoad i64x1 11 2
 $f108_ncli = CmpEq $f108_cli 0
 If $f108_ncli
-  RegionStore i64x1 2 22 3
+  RegionStore i64x1 1 22 3
   $f108_ea0 = Call 16(ERR_PROVIDER_AUTH, S_1.off, S_1.len)
   Return $f108_ea0
 End
 $f108_la = Call 87(%acc_id)
 $f108_lab = CmpLt $f108_la 0
 If $f108_lab
-  RegionStore i64x1 2 22 3
+  RegionStore i64x1 1 22 3
   Return $f108_la
 End
 _ = Call 44()
@@ -5477,7 +5497,7 @@ Block
     $f108_dn1 = MaskNot $f108_lt1
     BrIf $f108_dn1 1
     $f108_ms1 = Add 24 %i
-    $f108_sp1 = RegionLoad i64x1 2 $f108_ms1
+    $f108_sp1 = RegionLoad i64x1 1 $f108_ms1
     $f108_mo1 = ShrU $f108_sp1 32
     %uoff = BitAnd $f108_mo1 0xFFFFFFFF
     %ulen = BitAnd $f108_sp1 0xFFFFFFFF
@@ -5492,7 +5512,7 @@ $f108_zl = Call 56()
 %rc = Call 86(S_236.off, S_236.len, $f108_zl)
 $f108_is_auth = CmpEq %rc ERR_PROVIDER_AUTH
 If $f108_is_auth
-  RegionStore i64x1 2 22 3
+  RegionStore i64x1 1 22 3
   Return %rc
 End
 %prof_obj = -1
@@ -5500,9 +5520,9 @@ End
 $f108_rc_neg = CmpLt %rc 0
 If $f108_rc_neg
   %soft_err = 1
-  RegionStore i64x1 2 22 2
+  RegionStore i64x1 1 22 2
 Else
-  RegionStore i64x1 2 22 1
+  RegionStore i64x1 1 22 1
   $f108_nc = Call 71(%rc)
   $f108_nok = CmpGt $f108_nc 0
   If $f108_nok
@@ -5539,12 +5559,12 @@ If $f108_not_soft
       $f108_dn2 = MaskNot $f108_lt2
       BrIf $f108_dn2 1
       $f108_ms2 = Add 24 %i
-      $f108_sp2 = RegionLoad i64x1 2 $f108_ms2
+      $f108_sp2 = RegionLoad i64x1 1 $f108_ms2
       $f108_mo2 = ShrU $f108_sp2 32
       %uoff = BitAnd $f108_mo2 0xFFFFFFFF
       %ulen = BitAnd $f108_sp2 0xFFFFFFFF
       $f108_id_slot = Add 36 %i
-      %ident_id = RegionLoad i64x1 2 $f108_id_slot
+      %ident_id = RegionLoad i64x1 1 $f108_id_slot
       %av_len = 0
       %dn_len = 0
       $f108_has_po = CmpGt %prof_obj -1
@@ -5557,16 +5577,16 @@ If $f108_not_soft
             BrIf $f108_jdn 1
             $f108_js = Add %uoff %j
             $f108_jb = RegionLoad u8x1 0 $f108_js
-            RegionStore u8x1 6 %j $f108_jb
+            RegionStore u8x1 5 %j $f108_jb
             %j = Add %j 1
             Br 0
           End
         End
         $f108_u95 = Cast u8x1 95
         $f108_u48 = Cast u8x1 48
-        RegionStore u8x1 6 %ulen $f108_u95
+        RegionStore u8x1 5 %ulen $f108_u95
         $f108_ul1 = Add %ulen 1
-        RegionStore u8x1 6 $f108_ul1 $f108_u48
+        RegionStore u8x1 5 $f108_ul1 $f108_u48
         $f108_ul2 = Add %ulen 2
         %pentry = Call json::obj_find_key(%prof_obj, 0, $f108_ul2)
         $f108_miss_v = CmpLt %pentry 0
@@ -5683,25 +5703,25 @@ local %count = 1
 local %cur_off = 2
 local %cur_len = 3
 local %i = 4
-$f109_mlen = RegionLen 2
+$f109_mlen = RegionLen 1
 $f109_uninit = CmpEq $f109_mlen 0
 If $f109_uninit
   _ = Call 105()
 End
-RegionStore i64x1 2 0 0
-RegionStore i64x1 2 1 0
-RegionStore i64x1 2 3 0
-RegionStore i64x1 2 4 0
-RegionStore i64x1 2 9 0
-RegionStore i64x1 2 21 0
-RegionStore i64x1 2 22 0
+RegionStore i64x1 1 0 0
+RegionStore i64x1 1 1 0
+RegionStore i64x1 1 3 0
+RegionStore i64x1 1 4 0
+RegionStore i64x1 1 9 0
+RegionStore i64x1 1 21 0
+RegionStore i64x1 1 22 0
 $f109_db = Call zdb::get_handle()
 $f109_db0 = CmpEq $f109_db 0
 If $f109_db0
   $f109_ed = Call 16(ERR_PROVIDER_FAILURE, S_208.off, S_208.len)
   Return $f109_ed
 End
-RegionStore i64x1 2 8 $f109_db
+RegionStore i64x1 1 8 $f109_db
 $f109_cl0 = CmpLt %cur_len 0
 If $f109_cl0
   %cur_len = 0
@@ -5769,9 +5789,9 @@ local %old_out = 29
 local %filt = 30
 local %mi = 31
 local %mn_len = 32
-RegionStore i64x1 2 40 0
-RegionStore i64x1 2 41 0
-RegionStore i64x1 2 44 0
+RegionStore i64x1 1 40 0
+RegionStore i64x1 1 41 0
+RegionStore i64x1 1 44 0
 $f110_cb = CmpLt %conv_id 1
 If $f110_cb
   $f110_e0 = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
@@ -5799,13 +5819,13 @@ $f110_tb = CmpLt %tid_l 0
 If $f110_tb
   Return %tid_l
 End
-$f110_ig = RegionLoad i64x1 2 20
+$f110_ig = RegionLoad i64x1 1 20
 $f110_ng = CmpEq $f110_ig 0
 If $f110_ng
   $f110_eg = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f110_eg
 End
-%acc_id = RegionLoad i64x1 2 18
+%acc_id = RegionLoad i64x1 1 18
 $f110_la = Call 87(%acc_id)
 $f110_lab = CmpLt $f110_la 0
 If $f110_lab
@@ -5822,7 +5842,7 @@ If $f110_hc
   _ = Call 52(CUR_SCR, %cur_len)
 End
 _ = Call 49(S_301.off, S_301.len)
-%old_in = RegionLoad i64x1 2 45
+%old_in = RegionLoad i64x1 1 45
 _ = Call 51(%old_in)
 $f110_zl = Call 56()
 %rc = Call 86(S_299.off, S_299.len, $f110_zl)
@@ -6152,18 +6172,18 @@ If $f110_m12
     %has_more = 0
   End
 End
-RegionStore i64x1 2 45 %old_out
-RegionStore i64x1 2 40 %ingested
-RegionStore i64x1 2 41 %has_more
-RegionStore i64x1 2 44 %nx_l
+RegionStore i64x1 1 45 %old_out
+RegionStore i64x1 1 40 %ingested
+RegionStore i64x1 1 41 %has_more
+RegionStore i64x1 1 44 %nx_l
 $f110_ev = CmpGt %added 0
 If $f110_ev
-  RegionStore i64x1 2 6 EV_SCR
+  RegionStore i64x1 1 6 EV_SCR
   _ = Call 61(S_269.off, S_269.len)
   _ = Call 63(%conv_id)
   _ = Call 61(S_270.off, S_270.len)
   _ = Call 59(10)
-  $f110_ec = RegionLoad i64x1 2 6
+  $f110_ec = RegionLoad i64x1 1 6
   $f110_el = Sub $f110_ec EV_SCR
   $f110_fd1 = ConstI64 1
   $f110_evo = ConstI64 EV_SCR
@@ -6182,19 +6202,19 @@ If $f111_pcb
   Return $f111_pc
 End
 %conv_id = Add $f111_pc 0
-$f111_cnt = RegionLoad i64x1 2 42
-$f111_cul = RegionLoad i64x1 2 43
+$f111_cnt = RegionLoad i64x1 1 42
+$f111_cul = RegionLoad i64x1 1 43
 %added = Call 110(%conv_id, $f111_cnt, $f111_cul)
 $f111_ab = CmpLt %added 0
 If $f111_ab
   Return %added
 End
-%nx_l = RegionLoad i64x1 2 44
+%nx_l = RegionLoad i64x1 1 44
 _ = Call 31()
 _ = Call 36(S_253.off, S_253.len)
 _ = Call 37(%added)
 _ = Call 36(S_252.off, S_252.len)
-$f111_ing = RegionLoad i64x1 2 40
+$f111_ing = RegionLoad i64x1 1 40
 _ = Call 37($f111_ing)
 _ = Call 36(S_250.off, S_250.len)
 $f111_hn = CmpGt %nx_l 0
@@ -6204,10 +6224,10 @@ Else
   _ = Call 35(S_25.off, S_25.len)
 End
 _ = Call 36(S_251.off, S_251.len)
-$f111_hm = RegionLoad i64x1 2 41
+$f111_hm = RegionLoad i64x1 1 41
 _ = Call 38($f111_hm)
 _ = Call 36(S_301.off, S_301.len)
-$f111_io = RegionLoad i64x1 2 45
+$f111_io = RegionLoad i64x1 1 45
 _ = Call 38($f111_io)
 $f111_ol = Call 43()
 End $f111_ol
@@ -6286,12 +6306,12 @@ If $f114_cb
 End
 $f114_cni = Call 73(S_181.off, S_181.len)
 %cn = Call 76($f114_cni, 50)
-RegionStore i64x1 2 42 %cn
-RegionStore i64x1 2 43 0
-RegionStore i64x1 2 45 0
+RegionStore i64x1 1 42 %cn
+RegionStore i64x1 1 43 0
+RegionStore i64x1 1 45 0
 %oi = Call 74(S_301.off, S_301.len, S_302.off, S_302.len)
 %ob = Call 77(%oi, 0)
-RegionStore i64x1 2 45 %ob
+RegionStore i64x1 1 45 %ob
 %cu = Call 74(S_246.off, S_246.len, S_300.off, S_300.len)
 $f114_cu1 = CmpLt %cu 0
 If $f114_cu1
@@ -6310,7 +6330,7 @@ If $f114_has
   If $f114_cln
     %cl = 0
   End
-  RegionStore i64x1 2 43 %cl
+  RegionStore i64x1 1 43 %cl
   $f114_ol4 = CmpGt %cl 3
   If $f114_ol4
     $f114_r0 = RegionLoad u8x1 0 CUR_SCR
@@ -6348,8 +6368,8 @@ If $f114_has
           Br 0
         End
       End
-      RegionStore i64x1 2 43 %cl
-      RegionStore i64x1 2 45 1
+      RegionStore i64x1 1 43 %cl
+      RegionStore i64x1 1 45 1
     End
   End
 End
@@ -6360,17 +6380,17 @@ $fn_115 = Func zdom::sync_group_history_info
 local %which = 0
 $f115_w0 = CmpEq %which 0
 If $f115_w0
-  $f115_v0 = RegionLoad i64x1 2 40
+  $f115_v0 = RegionLoad i64x1 1 40
   Return $f115_v0
 End
 $f115_w1 = CmpEq %which 1
 If $f115_w1
-  $f115_v1 = RegionLoad i64x1 2 41
+  $f115_v1 = RegionLoad i64x1 1 41
   Return $f115_v1
 End
 $f115_w2 = CmpEq %which 2
 If $f115_w2
-  $f115_v2 = RegionLoad i64x1 2 44
+  $f115_v2 = RegionLoad i64x1 1 44
   Return $f115_v2
 End
 $f115_w3 = CmpEq %which 3
@@ -6400,7 +6420,7 @@ If $f117_ssok
   $f117_srow = CmpEq $f117_sr SQLITE_ROW
   If $f117_srow
     $f117_sv = Call 83(%ss, 0)
-    RegionStore i64x1 2 47 $f117_sv
+    RegionStore i64x1 1 47 $f117_sv
   End
   _ = Call 82(%ss)
 End
@@ -6475,15 +6495,15 @@ If $f117_nok
     End
   End
 End
-RegionStore i64x1 2 48 %cur
-RegionStore i64x1 2 49 0
-RegionStore i64x1 2 55 %cur
+RegionStore i64x1 1 48 %cur
+RegionStore i64x1 1 49 0
+RegionStore i64x1 1 55 %cur
 $f117_has = CmpGt %cur 0
 If $f117_has
-  RegionStore i64x1 2 46 2
+  RegionStore i64x1 1 46 2
 Else
-  RegionStore i64x1 2 50 0
-  RegionStore i64x1 2 46 3
+  RegionStore i64x1 1 50 0
+  RegionStore i64x1 1 46 3
 End
 End 0
 
@@ -6508,14 +6528,14 @@ local %lastgs = 15
 local %lastsl = 16
 local %ch = 17
 local %conv = 18
-%glen = RegionLoad i64x1 2 48
-%goff = RegionLoad i64x1 2 49
-%acc = RegionLoad i64x1 2 53
+%glen = RegionLoad i64x1 1 48
+%goff = RegionLoad i64x1 1 49
+%acc = RegionLoad i64x1 1 53
 $f118_end = CmpLt %goff %glen
 $f118_noend = MaskNot $f118_end
 If $f118_noend
-  RegionStore i64x1 2 50 0
-  RegionStore i64x1 2 46 3
+  RegionStore i64x1 1 50 0
+  RegionStore i64x1 1 46 3
   Return 0
 End
 _ = Call 44()
@@ -6547,7 +6567,7 @@ $f118_rb = CmpLt %rc 0
 If $f118_rb
   Return %rc
 End
-RegionStore i64x1 2 49 %i
+RegionStore i64x1 1 49 %i
 %gim = -1
 $f118_nc2 = Call 71(%rc)
 $f118_nok = CmpGt $f118_nc2 0
@@ -6584,7 +6604,7 @@ If $f118_hg
           BrIf $f118_jn 1
           $f118_jp = Add %gs %j
           $f118_jb = RegionLoad u8x1 0 $f118_jp
-          RegionStore u8x1 6 %j $f118_jb
+          RegionStore u8x1 5 %j $f118_jb
           %j = Add %j 1
           Br 0
         End
@@ -6658,12 +6678,12 @@ If $f118_hl
     End
   End
 End
-$f118_done = RegionLoad i64x1 2 49
+$f118_done = RegionLoad i64x1 1 49
 $f118_fin = CmpLt $f118_done %glen
 $f118_nfin = MaskNot $f118_fin
 If $f118_nfin
-  RegionStore i64x1 2 50 0
-  RegionStore i64x1 2 46 3
+  RegionStore i64x1 1 50 0
+  RegionStore i64x1 1 46 3
 End
 End 0
 
@@ -6676,13 +6696,13 @@ local %stmt = 3
 local %conv = 4
 local %rc = 5
 local %sr = 6
-%acc = RegionLoad i64x1 2 53
-%start = RegionLoad i64x1 2 47
-%hc = RegionLoad i64x1 2 50
+%acc = RegionLoad i64x1 1 53
+%start = RegionLoad i64x1 1 47
+%hc = RegionLoad i64x1 1 50
 $f119_cap = CmpGt %hc 19
 If $f119_cap
-  RegionStore i64x1 2 51 1
-  RegionStore i64x1 2 46 4
+  RegionStore i64x1 1 51 1
+  RegionStore i64x1 1 46 4
   Return 0
 End
 %conv = 0
@@ -6700,21 +6720,21 @@ If $f119_sok
 End
 $f119_none = CmpLt %conv 1
 If $f119_none
-  RegionStore i64x1 2 51 1
-  RegionStore i64x1 2 46 4
+  RegionStore i64x1 1 51 1
+  RegionStore i64x1 1 46 4
   Return 0
 End
-RegionStore i64x1 2 45 0
+RegionStore i64x1 1 45 0
 %rc = Call 110(%conv, 50, 0)
 $f119_hn = Add %hc 1
-RegionStore i64x1 2 50 $f119_hn
-$f119_raw = RegionLoad i64x1 2 52
+RegionStore i64x1 1 50 $f119_hn
+$f119_raw = RegionLoad i64x1 1 52
 $f119_rawe = CmpEq $f119_raw -9
 $f119_neg = CmpLt %rc 0
 $f119_api = MaskAnd $f119_rawe $f119_neg
 If $f119_api
   # RS #435 (C4): a per-group APPLICATION error (any positive Zalo error_code that is not a session/rate-limit one: 114 not a member, 118, 153, ...) is permanent for THAT group: stamp it so the backfill moves on to the next group. Retryable errors are NOT stamped (the phase ends for this run and the group is retried on the next backfill): ec<=0 (no/unknown code), 102 (session), 112/221/429 (rate limit) and >=500 (server); transport errors (raw rc != -9) never reach this branch
-  $f119_ec = RegionLoad i64x1 15 1
+  $f119_ec = RegionLoad i64x1 14 1
   $f119_r0 = CmpLt $f119_ec 1
   $f119_r1 = CmpEq $f119_ec 102
   $f119_r2 = CmpEq $f119_ec 112
@@ -6727,8 +6747,8 @@ If $f119_api
   $f119_rab = MaskOr $f119_ra $f119_rb
   $f119_tmp = MaskOr $f119_rab $f119_rc
   If $f119_tmp
-    RegionStore i64x1 2 51 1
-    RegionStore i64x1 2 46 4
+    RegionStore i64x1 1 51 1
+    RegionStore i64x1 1 46 4
     Return 0
   End
   %stmt = Call 78(S_187.off, S_187.len)
@@ -6764,8 +6784,8 @@ local %c0 = 12
 local %c1 = 13
 %c0 = 0
 %c1 = 0
-%acc = RegionLoad i64x1 2 53
-%page = RegionLoad i64x1 2 51
+%acc = RegionLoad i64x1 1 53
+%page = RegionLoad i64x1 1 51
 $f120_p0 = CmpLt %page 1
 If $f120_p0
   %page = 1
@@ -6886,22 +6906,22 @@ $f120_more = CmpLt %page 50
 $f120_next = MaskAnd $f120_full $f120_more
 If $f120_next
   %x = Add %page 1
-  RegionStore i64x1 2 51 %x
+  RegionStore i64x1 1 51 %x
 Else
-  RegionStore i64x1 2 51 1
-  RegionStore i64x1 2 46 0
+  RegionStore i64x1 1 51 1
+  RegionStore i64x1 1 46 0
 End
 End 0
 
 # func 121: bf_emit(conv_id) -> 0   (conversation-invalidated event, reason "backfill")
 $fn_121 = Func 121
 local %conv_id = 0
-RegionStore i64x1 2 6 EV_SCR
+RegionStore i64x1 1 6 EV_SCR
 _ = Call 61(S_269.off, S_269.len)
 _ = Call 63(%conv_id)
 _ = Call 61(S_282.off, S_282.len)
 _ = Call 59(10)
-$f121_ec = RegionLoad i64x1 2 6
+$f121_ec = RegionLoad i64x1 1 6
 $f121_el = Sub $f121_ec EV_SCR
 $f121_fd1 = ConstI64 1
 $f121_evo = ConstI64 EV_SCR
@@ -6940,7 +6960,7 @@ local %ai = 0
 local %acc = 1
 local %ph = 2
 local %rc = 3
-RegionStore i64x1 2 22 0
+RegionStore i64x1 1 22 0
 %ai = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
 $f123_am = CmpLt %ai 0
 If $f123_am
@@ -6952,10 +6972,10 @@ If $f123_ab
   $f123_e = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
   Return $f123_e
 End
-%ph = RegionLoad i64x1 2 46
+%ph = RegionLoad i64x1 1 46
 $f123_idle = CmpLt %ph 1
 If $f123_idle
-  RegionStore i64x1 2 22 1
+  RegionStore i64x1 1 22 1
   _ = Call 31()
   _ = Call 36(S_281.off, S_281.len)
   _ = Call 37(0)
@@ -6965,10 +6985,10 @@ End
 $f123_la = Call 87(%acc)
 $f123_lab = CmpLt $f123_la 0
 If $f123_lab
-  RegionStore i64x1 2 22 3
+  RegionStore i64x1 1 22 3
   Return $f123_la
 End
-RegionStore i64x1 2 53 %acc
+RegionStore i64x1 1 53 %acc
 %rc = 0
 $f123_p1 = CmpEq %ph 1
 If $f123_p1
@@ -6990,14 +7010,14 @@ $f123_bad = CmpLt %rc 0
 If $f123_bad
   $f123_isa = CmpEq %rc ERR_PROVIDER_AUTH
   If $f123_isa
-    RegionStore i64x1 2 22 3
+    RegionStore i64x1 1 22 3
   Else
-    RegionStore i64x1 2 22 2
+    RegionStore i64x1 1 22 2
   End
   Return %rc
 End
-RegionStore i64x1 2 22 1
-$f123_nph = RegionLoad i64x1 2 46
+RegionStore i64x1 1 22 1
+$f123_nph = RegionLoad i64x1 1 46
 _ = Call 31()
 _ = Call 36(S_281.off, S_281.len)
 _ = Call 37($f123_nph)
@@ -7033,16 +7053,16 @@ End %cnt
 $fn_125 = Func 125
 $f125_ns = SysClockGettime 0
 $f125_ms = Div $f125_ns 1000000
-$f125_prev = RegionLoad i64x1 2 56
+$f125_prev = RegionLoad i64x1 1 56
 $f125_gt = CmpGt $f125_ms $f125_prev
 If $f125_gt
-  RegionStore i64x1 2 56 $f125_ms
-  RegionStore i64x1 2 54 $f125_ms
+  RegionStore i64x1 1 56 $f125_ms
+  RegionStore i64x1 1 54 $f125_ms
   Return $f125_ms
 End
 $f125_nxt = Add $f125_prev 1
-RegionStore i64x1 2 56 $f125_nxt
-RegionStore i64x1 2 54 $f125_nxt
+RegionStore i64x1 1 56 $f125_nxt
+RegionStore i64x1 1 54 $f125_nxt
 End $f125_nxt
 
 # func 126: write_i64_to_in(val, dst_off) -> len
@@ -7140,7 +7160,7 @@ End 0
 # func 129: emit_profile_inv(conv_id) -> 0   (RS #437: conversation-invalidated event, reason "profile"; conversationId null when conv_id < 1)
 $fn_129 = Func 129
 local %conv_id = 0
-RegionStore i64x1 2 6 EV_SCR
+RegionStore i64x1 1 6 EV_SCR
 _ = Call 61(S_269.off, S_269.len)
 $f129_has = CmpGt %conv_id 0
 If $f129_has
@@ -7150,7 +7170,7 @@ Else
 End
 _ = Call 61(S_304.off, S_304.len)
 _ = Call 59(10)
-$f129_ec = RegionLoad i64x1 2 6
+$f129_ec = RegionLoad i64x1 1 6
 $f129_el = Sub $f129_ec EV_SCR
 $f129_fd1 = ConstI64 1
 $f129_evo = ConstI64 EV_SCR
@@ -7441,10 +7461,10 @@ local %ident_id = 7
 local %rc = 8
 local %rso = 9
 local %rsl = 10
-%dn_len = RegionLoad i64x1 2 34
-%av_len = RegionLoad i64x1 2 35
-RegionStore i64x1 2 34 0
-RegionStore i64x1 2 35 0
+%dn_len = RegionLoad i64x1 1 34
+%av_len = RegionLoad i64x1 1 35
+RegionStore i64x1 1 34 0
+RegionStore i64x1 1 35 0
 $f136_bad = CmpLt %uid_len 1
 If $f136_bad
   Return 0
@@ -7575,8 +7595,8 @@ If $f137_obj
     $f137_av1 = Call 72(%idx, S_160.off, S_160.len)
     %avl = Call 135($f137_av1, COL_D, 4096)
     %avl = Call 132(COL_D, %avl)
-    RegionStore i64x1 2 34 %dnl
-    RegionStore i64x1 2 35 %avl
+    RegionStore i64x1 1 34 %dnl
+    RegionStore i64x1 1 35 %avl
     _ = Call 136(%conv_id, %acc_id, %ul, %uf)
   End
   Return 0
@@ -7585,8 +7605,8 @@ End
 %ul = Call 133(COL_B, %ul, %sv)
 $f137_ok2 = CmpGt %ul 0
 If $f137_ok2
-  RegionStore i64x1 2 34 0
-  RegionStore i64x1 2 35 0
+  RegionStore i64x1 1 34 0
+  RegionStore i64x1 1 35 0
   _ = Call 136(%conv_id, %acc_id, %ul, %uf)
 End
 End 0
@@ -7633,7 +7653,7 @@ $f139_bad = CmpLt %pid 1
 If $f139_bad
   Return 0
 End
-%cnt = RegionLoad i64x1 2 32
+%cnt = RegionLoad i64x1 1 32
 %i = 0
 Block
   Loop
@@ -7641,7 +7661,7 @@ Block
     $f139_dn = MaskNot $f139_lt
     BrIf $f139_dn 1
     $f139_s = Add 24 %i
-    $f139_v = RegionLoad i64x1 2 $f139_s
+    $f139_v = RegionLoad i64x1 1 $f139_s
     $f139_eq = CmpEq $f139_v %pid
     If $f139_eq
       Return 0
@@ -7653,9 +7673,9 @@ End
 $f139_room = CmpLt %cnt 8
 If $f139_room
   $f139_s2 = Add 24 %cnt
-  RegionStore i64x1 2 $f139_s2 %pid
+  RegionStore i64x1 1 $f139_s2 %pid
   $f139_c2 = Add %cnt 1
-  RegionStore i64x1 2 32 $f139_c2
+  RegionStore i64x1 1 32 $f139_c2
 End
 End 0
 
@@ -7847,7 +7867,7 @@ local %pk = 10
 local %pl = 11
 local %pi = 12
 local %poll_cnt = 13
-RegionStore i64x1 2 32 0
+RegionStore i64x1 1 32 0
 %bpage = 1
 Block
   Loop
@@ -8052,7 +8072,7 @@ Block
     Br 0
   End
 End
-%poll_cnt = RegionLoad i64x1 2 32
+%poll_cnt = RegionLoad i64x1 1 32
 %pi = 0
 Block
   Loop
@@ -8060,7 +8080,7 @@ Block
     $f142_pidn = MaskNot $f142_pilt
     BrIf $f142_pidn 1
     $f142_psl = Add 24 %pi
-    $f142_pid = RegionLoad i64x1 2 $f142_psl
+    $f142_pid = RegionLoad i64x1 1 $f142_psl
     _ = Call 44()
     _ = Call 49(S_336.off, S_336.len)
     _ = Call 50($f142_pid)
@@ -8216,7 +8236,7 @@ Block
                   BrIf $f143_jdn 1
                   $f143_si = Add %uoff %j
                   $f143_bu = RegionLoad u8x1 0 $f143_si
-                  RegionStore u8x1 6 %j $f143_bu
+                  RegionStore u8x1 5 %j $f143_bu
                   %j = Add %j 1
                   Br 0
                 End
@@ -8228,9 +8248,9 @@ Block
                 If $f143_uc
                   $f143_ub1 = Cast u8x1 95
                   $f143_ub2 = Cast u8x1 48
-                  RegionStore u8x1 6 %ulen $f143_ub1
+                  RegionStore u8x1 5 %ulen $f143_ub1
                   $f143_up1 = Add %ulen 1
-                  RegionStore u8x1 6 $f143_up1 $f143_ub2
+                  RegionStore u8x1 5 $f143_up1 $f143_ub2
                   $f143_up2 = Add %ulen 2
                   %pentry = Call json::obj_find_key(%prof_obj, 0, $f143_up2)
                 End
@@ -8306,7 +8326,7 @@ $f144_le0 = CmpLt $f144_n 1
 If $f144_le0
   Return 0
 End
-%cur = RegionLoad i64x1 2 4
+%cur = RegionLoad i64x1 1 4
 $f144_nd1 = Add %cur $f144_n
 $f144_nd2 = Add $f144_nd1 512
 $f144_ov = CmpGt $f144_nd2 ZDOM_BUF_MAX
@@ -8314,10 +8334,11 @@ If $f144_ov
   Return -1
 End
 $f144_do = Add %cur 0
-$f144_pd = FfiBuf i64x1 a=1 b=ptr_mut c=$f144_do d=$f144_n
+$m15 = Add $f144_do ZDOM_S8_OUT
+$f144_pd = FfiBuf i64x1 a=0 b=ptr_mut c=$m15 d=$f144_n
 _ = FfiCall i64x1 a=9 b=$f144_pd c=$f144_ptr d=$f144_n
 $f144_c2 = Add %cur $f144_n
-RegionStore i64x1 2 4 $f144_c2
+RegionStore i64x1 1 4 $f144_c2
 End $f144_n
 
 # func 145: in_eq_seg_ci(off, len, so, sl) -> 0|1 (ASCII case-insensitive compare vs lowercase data seg 0 string)
@@ -8506,7 +8527,7 @@ If $f148_n3
   $f148_e3 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
   Return $f148_e3
 End
-$f148_cli = RegionLoad i64x1 12 2
+$f148_cli = RegionLoad i64x1 11 2
 $f148_ncli = CmpEq $f148_cli 0
 If $f148_ncli
   $f148_ea = Call 16(ERR_PROVIDER_AUTH, S_1.off, S_1.len)
@@ -8572,16 +8593,16 @@ If $f148_has_po
       BrIf $f148_jdn 1
       $f148_js = Add COL_A %j
       $f148_jb = RegionLoad u8x1 0 $f148_js
-      RegionStore u8x1 6 %j $f148_jb
+      RegionStore u8x1 5 %j $f148_jb
       %j = Add %j 1
       Br 0
     End
   End
   $f148_u95 = Cast u8x1 95
   $f148_u48 = Cast u8x1 48
-  RegionStore u8x1 6 %uid_len $f148_u95
+  RegionStore u8x1 5 %uid_len $f148_u95
   $f148_ul1b = Add %uid_len 1
-  RegionStore u8x1 6 $f148_ul1b $f148_u48
+  RegionStore u8x1 5 $f148_ul1b $f148_u48
   $f148_ul2b = Add %uid_len 2
   %pentry = Call json::obj_find_key(%prof_obj, 0, $f148_ul2b)
   $f148_miss = CmpLt %pentry 0

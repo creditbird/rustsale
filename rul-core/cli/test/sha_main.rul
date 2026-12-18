@@ -1,29 +1,33 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 cap 0x118
+# RS #449: mirrors the sha256_hex.s8 layout owned by rul-core/cli/sha256_hex.rul (offsets must stay identical)
+const SHA_S8_HEX = 0
+const SHA_S8_DIG = 256
+const SHA_S8_TOTAL = 288
+# RS #449: mirrors the sha256_hex.s64 layout owned by rul-core/cli/sha256_hex.rul (offsets must stay identical)
+const SHA_S64_W = 0
+const SHA_S64_HH = 64
+const SHA_S64_TOTAL = 72
 import func sha256_hex::init 0
 import func sha256_hex::sha256 1
 import func sha256_hex::hex_msg 2
 import func sha256_hex::urandom32 3
-import region sha256_hex.dig 0
-import region sha256_hex.hex 1
-import region sha256_hex.hh 2
-import region sha256_hex.msg 3
-import region sha256_hex.w 4
-proof 1 rule=region_decl target=0 lo=0 hi=32 witness=u8:plain
-proof 2 rule=region_decl target=1 lo=0 hi=256 witness=u8:plain
-proof 3 rule=region_decl target=2 lo=0 hi=8 witness=i64:plain
-proof 4 rule=region_decl target=3 lo=0 hi=65536 witness=u8:plain
-proof 5 rule=region_decl target=4 lo=0 hi=64 witness=i64:plain
-proof 6 rule=func_sig target=0 lo=0 hi=0 witness=i64
-proof 7 rule=func_sig target=1 lo=1 hi=i64 witness=i64
-proof 8 rule=func_sig target=2 lo=1 hi=i64 witness=i64
-proof 9 rule=func_sig target=3 lo=0 hi=0 witness=i64
-proof 10 rule=func_sig target=4 lo=0 hi=0 witness=i64
-func_region_effect func=0 slots=0..=4 pre=owned post=owned
-func_region_effect func=1 slots=0..=4 pre=owned post=owned
-func_region_effect func=2 slots=1,3 pre=owned post=owned
-func_region_effect func=3 slot=3 pre=owned post=owned
-func_region_effect func=4 slots=0..=4 pre=owned post=owned
+import region sha256_hex.s8 0
+import region sha256_hex.s64 1
+import region sha256_hex.msg 2
+proof 1 rule=region_decl target=0 lo=0 hi=SHA_S8_TOTAL witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=SHA_S64_TOTAL witness=i64:plain
+proof 3 rule=region_decl target=2 lo=0 hi=65536 witness=u8:plain
+proof 4 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 5 rule=func_sig target=1 lo=1 hi=i64 witness=i64
+proof 6 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 7 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 8 rule=func_sig target=4 lo=0 hi=0 witness=i64
+func_region_effect func=0 slots=0..=2 pre=owned post=owned
+func_region_effect func=1 slots=0..=2 pre=owned post=owned
+func_region_effect func=2 slots=0,2 pre=owned post=owned
+func_region_effect func=3 slot=2 pre=owned post=owned
+func_region_effect func=4 slots=0..=2 pre=owned post=owned
 # main
 $f4 = Func 4
 $0 = ConstI64 0
@@ -42,7 +46,7 @@ If $4
 SysExit 3
 End
 %1 = Call 2(32)
-SysWrite 1 1 0 %1
+SysWrite 1 0 0 %1
 Return 0
 End
 %2 = 0
@@ -55,7 +59,7 @@ BrIf $7 1
 $8 = ConstI64 0
 $9 = LocalGet 2
 $10 = Sub 65000 %2
-%3 = SysRead $8 3 $9 $10
+%3 = SysRead $8 2 $9 $10
 $11 = CmpGt %3 0
 $12 = MaskNot $11
 If $12
@@ -66,7 +70,7 @@ Br 0
 End
 End
 Call 1(%2)
-SysWrite 1 1 0 64
+SysWrite 1 0 0 64
 Return 0
 End 0
 output $f4

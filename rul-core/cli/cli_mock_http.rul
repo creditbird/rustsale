@@ -1,7 +1,7 @@
 # RustSale v4 Phase 3 (#347): Self-Contained Mock cli_http Module for Standalone Testing
 #
 # Exports the EXACT same regions, signatures, and func_region_effect contracts as cli_http.rls:
-#   regions: cli_http.{key,val,req,resp,out,argb,argo,env,hdr,sa,url,tok,cfg,__g}
+#   regions: cli_http.{s8 (key,val,argb,hdr,sa,url,tok,ddir),s64 (argo,cfg),req,resp,out,env,__g}  (RS #449)
 #   funcs:   cli_http::{init,group_ix,arg,sub_arg,flag,flag_nth,req_str,rpc,resp_len,emit}
 #
 # Mock cli_http::rpc(req_len) captures cli_http.req[0..req_len) into cli_http.resp as:
@@ -10,21 +10,28 @@
 # without opening network sockets or touching any live daemon.
 
 cap STDIO
+# RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S8_KEY = 0
+const HTTP_S8_VAL = 64
+const HTTP_S8_ARGB = 4160
+const HTTP_S8_HDR = 20544
+const HTTP_S8_SA = 22592
+const HTTP_S8_URL = 22608
+const HTTP_S8_TOK = 23120
+const HTTP_S8_DDIR = 23632
+const HTTP_S8_TOTAL = 24656
+# RS #449: mirrors the cli_http.s64 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S64_ARGO = 0
+const HTTP_S64_CFG = 136
+const HTTP_S64_TOTAL = 152
 
-export region cli_http.key 0
-export region cli_http.val 1
-export region cli_http.req 2
-export region cli_http.resp 3
-export region cli_http.out 4
-export region cli_http.argb 5
-export region cli_http.argo 6
-export region cli_http.env 7
-export region cli_http.hdr 8
-export region cli_http.sa 9
-export region cli_http.url 10
-export region cli_http.tok 11
-export region cli_http.cfg 12
-export region cli_http.__g 13
+export region cli_http.s8 0
+export region cli_http.req 1
+export region cli_http.resp 2
+export region cli_http.out 3
+export region cli_http.s64 4
+export region cli_http.env 5
+export region cli_http.__g 6
 
 export func cli_http::init 0
 export func cli_http::group_ix 1
@@ -39,86 +46,59 @@ export func cli_http::emit 9
 
 proof 1 rule=loop_bound target=0 lo=0 hi=65536 witness=0
 proof 2 rule=loop_bound target=0 lo=0 hi=512 witness=0
-proof 3 rule=region_decl target=0 lo=0 hi=64 witness=u8:plain
-proof 4 rule=region_decl target=1 lo=0 hi=4096 witness=u8:plain
-proof 5 rule=region_decl target=2 lo=0 hi=65536 witness=u8:plain
-proof 6 rule=region_decl target=3 lo=0 hi=1048576 witness=u8:plain
-proof 7 rule=region_decl target=4 lo=0 hi=65536 witness=u8:plain
-proof 8 rule=region_decl target=5 lo=0 hi=16384 witness=u8:plain
-proof 9 rule=region_decl target=6 lo=0 hi=136 witness=i64:plain
-proof 10 rule=region_decl target=7 lo=0 hi=65536 witness=u8:plain
-proof 11 rule=region_decl target=8 lo=0 hi=2048 witness=u8:plain
-proof 12 rule=region_decl target=9 lo=0 hi=16 witness=u8:plain
-proof 13 rule=region_decl target=10 lo=0 hi=512 witness=u8:plain
-proof 14 rule=region_decl target=11 lo=0 hi=512 witness=u8:plain
-proof 15 rule=region_decl target=12 lo=0 hi=16 witness=i64:plain
-proof 16 rule=region_decl target=13 lo=0 hi=16 witness=i64:plain
+proof 3 rule=region_decl target=0 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof 4 rule=region_decl target=1 lo=0 hi=65536 witness=u8:plain
+proof 5 rule=region_decl target=2 lo=0 hi=1048576 witness=u8:plain
+proof 6 rule=region_decl target=3 lo=0 hi=65536 witness=u8:plain
+proof 7 rule=region_decl target=4 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+proof 8 rule=region_decl target=5 lo=0 hi=65536 witness=u8:plain
+proof 9 rule=region_decl target=6 lo=0 hi=16 witness=i64:plain
 
-proof 17 rule=func_sig target=0 lo=0 hi=0 witness=i64
-proof 18 rule=func_sig target=1 lo=0 hi=0 witness=i64
-proof 19 rule=func_sig target=2 lo=1 hi=i64 witness=i64
-proof 20 rule=func_sig target=3 lo=1 hi=i64 witness=i64
-proof 21 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
-proof 22 rule=func_sig target=5 lo=1 hi=i64 witness=i64
-proof 23 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
-proof 24 rule=func_sig target=7 lo=1 hi=i64 witness=i64
-proof 25 rule=func_sig target=8 lo=0 hi=0 witness=i64
-proof 26 rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof 10 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 11 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 12 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 14 rule=func_sig target=4 lo=2 hi=i64,i64 witness=i64
+proof 15 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 16 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof 17 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 18 rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof 19 rule=func_sig target=9 lo=0 hi=0 witness=i64
 
 # Exact func_region_effect alignment with cli_http.rls
-proof 27 rule=func_region_effect func=0 slot=0 pre=owned post=owned
-proof 28 rule=func_region_effect func=0 slot=1 pre=owned post=owned
-proof 29 rule=func_region_effect func=0 slot=2 pre=owned post=owned
-proof 30 rule=func_region_effect func=0 slot=3 pre=owned post=owned
-proof 31 rule=func_region_effect func=0 slot=4 pre=owned post=owned
-proof 32 rule=func_region_effect func=0 slot=5 pre=owned post=owned
-proof 33 rule=func_region_effect func=0 slot=6 pre=owned post=owned
-proof 34 rule=func_region_effect func=0 slot=7 pre=owned post=owned
-proof 35 rule=func_region_effect func=0 slot=8 pre=owned post=owned
-proof 36 rule=func_region_effect func=0 slot=9 pre=owned post=owned
-proof 37 rule=func_region_effect func=0 slot=10 pre=owned post=owned
-proof 38 rule=func_region_effect func=0 slot=11 pre=owned post=owned
-proof 39 rule=func_region_effect func=0 slot=12 pre=owned post=owned
-proof 40 rule=func_region_effect func=0 slot=13 pre=owned post=owned
-proof 41 rule=func_region_effect func=1 slot=13 pre=owned post=owned
-proof 42 rule=func_region_effect func=2 slot=13 pre=owned post=owned
-proof 43 rule=func_region_effect func=2 slot=5 pre=owned post=owned
-proof 44 rule=func_region_effect func=2 slot=6 pre=owned post=owned
-proof 45 rule=func_region_effect func=2 slot=1 pre=owned post=owned
-proof 46 rule=func_region_effect func=3 slot=13 pre=owned post=owned
-proof 47 rule=func_region_effect func=3 slot=5 pre=owned post=owned
-proof 48 rule=func_region_effect func=3 slot=6 pre=owned post=owned
-proof 49 rule=func_region_effect func=3 slot=1 pre=owned post=owned
-proof 50 rule=func_region_effect func=4 slot=13 pre=owned post=owned
-proof 51 rule=func_region_effect func=4 slot=5 pre=owned post=owned
-proof 52 rule=func_region_effect func=4 slot=6 pre=owned post=owned
-proof 53 rule=func_region_effect func=4 slot=0 pre=owned post=owned
-proof 54 rule=func_region_effect func=4 slot=1 pre=owned post=owned
-proof 55 rule=func_region_effect func=5 slot=13 pre=owned post=owned
-proof 56 rule=func_region_effect func=5 slot=5 pre=owned post=owned
-proof 57 rule=func_region_effect func=5 slot=6 pre=owned post=owned
-proof 58 rule=func_region_effect func=5 slot=0 pre=owned post=owned
-proof 59 rule=func_region_effect func=5 slot=1 pre=owned post=owned
-proof 60 rule=func_region_effect func=6 slot=2 pre=owned post=owned
-proof 61 rule=func_region_effect func=6 slot=1 pre=owned post=owned
-proof 62 rule=func_region_effect func=7 slot=13 pre=owned post=owned
-proof 63 rule=func_region_effect func=7 slot=5 pre=owned post=owned
-proof 64 rule=func_region_effect func=7 slot=6 pre=owned post=owned
-proof 65 rule=func_region_effect func=7 slot=12 pre=owned post=owned
-proof 66 rule=func_region_effect func=7 slot=7 pre=owned post=owned
-proof 67 rule=func_region_effect func=7 slot=8 pre=owned post=owned
-proof 68 rule=func_region_effect func=7 slot=0 pre=owned post=owned
-proof 69 rule=func_region_effect func=7 slot=4 pre=owned post=owned
-proof 70 rule=func_region_effect func=7 slot=2 pre=owned post=owned
-proof 71 rule=func_region_effect func=7 slot=3 pre=owned post=owned
-proof 72 rule=func_region_effect func=7 slot=9 pre=owned post=owned
-proof 73 rule=func_region_effect func=7 slot=11 pre=owned post=owned
-proof 74 rule=func_region_effect func=7 slot=10 pre=owned post=owned
-proof 75 rule=func_region_effect func=7 slot=1 pre=owned post=owned
-proof 76 rule=func_region_effect func=8 slot=13 pre=owned post=owned
-proof 77 rule=func_region_effect func=9 slot=13 pre=owned post=owned
-proof 78 rule=func_region_effect func=9 slot=4 pre=owned post=owned
-proof 79 rule=func_region_effect func=9 slot=3 pre=owned post=owned
+proof 20 rule=func_region_effect func=0 slot=0 pre=owned post=owned
+proof 21 rule=func_region_effect func=0 slot=1 pre=owned post=owned
+proof 22 rule=func_region_effect func=0 slot=2 pre=owned post=owned
+proof 23 rule=func_region_effect func=0 slot=3 pre=owned post=owned
+proof 24 rule=func_region_effect func=0 slot=4 pre=owned post=owned
+proof 25 rule=func_region_effect func=0 slot=5 pre=owned post=owned
+proof 26 rule=func_region_effect func=0 slot=6 pre=owned post=owned
+proof 27 rule=func_region_effect func=1 slot=6 pre=owned post=owned
+proof 28 rule=func_region_effect func=2 slot=6 pre=owned post=owned
+proof 29 rule=func_region_effect func=2 slot=0 pre=owned post=owned
+proof 30 rule=func_region_effect func=2 slot=4 pre=owned post=owned
+proof 31 rule=func_region_effect func=3 slot=6 pre=owned post=owned
+proof 32 rule=func_region_effect func=3 slot=0 pre=owned post=owned
+proof 33 rule=func_region_effect func=3 slot=4 pre=owned post=owned
+proof 34 rule=func_region_effect func=4 slot=6 pre=owned post=owned
+proof 35 rule=func_region_effect func=4 slot=0 pre=owned post=owned
+proof 36 rule=func_region_effect func=4 slot=4 pre=owned post=owned
+proof 37 rule=func_region_effect func=5 slot=6 pre=owned post=owned
+proof 38 rule=func_region_effect func=5 slot=0 pre=owned post=owned
+proof 39 rule=func_region_effect func=5 slot=4 pre=owned post=owned
+proof 40 rule=func_region_effect func=6 slot=1 pre=owned post=owned
+proof 41 rule=func_region_effect func=6 slot=0 pre=owned post=owned
+proof 42 rule=func_region_effect func=7 slot=6 pre=owned post=owned
+proof 43 rule=func_region_effect func=7 slot=0 pre=owned post=owned
+proof 44 rule=func_region_effect func=7 slot=4 pre=owned post=owned
+proof 45 rule=func_region_effect func=7 slot=5 pre=owned post=owned
+proof 46 rule=func_region_effect func=7 slot=3 pre=owned post=owned
+proof 47 rule=func_region_effect func=7 slot=1 pre=owned post=owned
+proof 48 rule=func_region_effect func=7 slot=2 pre=owned post=owned
+proof 49 rule=func_region_effect func=8 slot=6 pre=owned post=owned
+proof 50 rule=func_region_effect func=9 slot=6 pre=owned post=owned
+proof 51 rule=func_region_effect func=9 slot=3 pre=owned post=owned
+proof 52 rule=func_region_effect func=9 slot=2 pre=owned post=owned
 
 # seg 0: "0123456789abcdef" (0..16), "\\u00" (16..20), "{\"ok\":true,\"sent\":" (20..38), "}" (38..39), "--api-url--token-file--data-dir" (39..70)
 data seg 0 "0123456789abcdef\\u00{\"ok\":true,\"sent\":}--api-url--token-file--data-dir"
@@ -144,20 +124,13 @@ $f0_c65536 = ConstI64 i64x1 const_i64=65536
 $f0_c1m = ConstI64 i64x1 const_i64=1048576
 $f0_c45 = ConstI64 i64x1 const_i64=45
 $f0_neg1 = ConstI64 i64x1 const_i64=-1
-$f0_r0 = RegionNew u8x1 a=0 b=$f0_c64
-$f0_r1 = RegionNew u8x1 a=1 b=$f0_c4096
-$f0_r2 = RegionNew u8x1 a=2 b=$f0_c65536
-$f0_r3 = RegionNew u8x1 a=3 b=$f0_c1m
-$f0_r4 = RegionNew u8x1 a=4 b=$f0_c65536
-$f0_r5 = RegionNew u8x1 a=5 b=$f0_c16384
-$f0_r6 = RegionNew i64x1 a=6 b=$f0_c136
-$f0_r7 = RegionNew u8x1 a=7 b=$f0_c65536
-$f0_r8 = RegionNew u8x1 a=8 b=$f0_c2048
-$f0_r9 = RegionNew u8x1 a=9 b=$f0_c16
-$f0_r10 = RegionNew u8x1 a=10 b=$f0_c512
-$f0_r11 = RegionNew u8x1 a=11 b=$f0_c512
-$f0_r12 = RegionNew i64x1 a=12 b=$f0_c16
-$f0_r13 = RegionNew i64x1 a=13 b=$f0_c16
+$f0_r0 = RegionNew u8x1 0 HTTP_S8_TOTAL
+$f0_r2 = RegionNew u8x1 a=1 b=$f0_c65536
+$f0_r3 = RegionNew u8x1 a=2 b=$f0_c1m
+$f0_r4 = RegionNew u8x1 a=3 b=$f0_c65536
+$f0_r6 = RegionNew i64x1 4 HTTP_S64_TOTAL
+$f0_r7 = RegionNew u8x1 a=5 b=$f0_c65536
+$f0_r13 = RegionNew i64x1 a=6 b=$f0_c16
 $f0_n0 = SysArgc i64x1 a=0 b=0
 $f0_sn = LocalSet i64x1 a=0 b=$f0_n0
 $f0_gt64 = CmpGt maskx1 a=$f0_n0 b=$f0_c64
@@ -165,9 +138,9 @@ $f0_if64 = If i64x1 a=$f0_gt64 b=0
 $f0_sn64 = LocalSet i64x1 a=0 b=$f0_c64
 $f0_e64 = End i64x1 a=0 b=0
 $f0_n = LocalGet i64x1 a=0 b=0
-$f0_st_n = RegionStore i64x1 a=13 b=$f0_z c=$f0_n
-$f0_st_rl = RegionStore i64x1 a=13 b=$f0_one c=$f0_z
-$f0_st_g = RegionStore i64x1 a=13 b=$f0_two c=$f0_neg1
+$f0_st_n = RegionStore i64x1 a=6 b=$f0_z c=$f0_n
+$f0_st_rl = RegionStore i64x1 a=6 b=$f0_one c=$f0_z
+$f0_st_g = RegionStore i64x1 a=6 b=$f0_two c=$f0_neg1
 $f0_soff = LocalSet i64x1 a=1 b=$f0_z
 $f0_si = LocalSet i64x1 a=2 b=$f0_z
 $f0_blk = Block i64x1 a=0 b=0
@@ -178,7 +151,8 @@ $f0_dn = MaskNot maskx1 a=$f0_lt b=0
 $f0_ex = BrIf i64x1 a=$f0_dn b=1
 $f0_off = LocalGet i64x1 a=1 b=0
 $f0_rem = Sub i64x1 a=$f0_c16000 b=$f0_off
-$f0_l0 = SysArgv i64x1 a=$f0_i b=5 c=$f0_off d=$f0_rem
+$m1 = Add $f0_off HTTP_S8_ARGB
+$f0_l0 = SysArgv i64x1 a=$f0_i b=0 c=$m1 d=$f0_rem
 $f0_sl = LocalSet i64x1 a=3 b=$f0_l0
 $f0_lneg = CmpLt maskx1 a=$f0_l0 b=$f0_z
 $f0_ifln = If i64x1 a=$f0_lneg b=0
@@ -187,8 +161,8 @@ $f0_eln = End i64x1 a=0 b=0
 $f0_l = LocalGet i64x1 a=3 b=0
 $f0_i2 = Mul i64x1 a=$f0_i b=$f0_two
 $f0_i2p = Add i64x1 a=$f0_i2 b=$f0_one
-$f0_sto = RegionStore i64x1 a=6 b=$f0_i2 c=$f0_off
-$f0_stl = RegionStore i64x1 a=6 b=$f0_i2p c=$f0_l
+$f0_sto = RegionStore i64x1 a=4 b=$f0_i2 c=$f0_off
+$f0_stl = RegionStore i64x1 a=4 b=$f0_i2p c=$f0_l
 $f0_off2 = Add i64x1 a=$f0_off b=$f0_l
 $f0_soff2 = LocalSet i64x1 a=1 b=$f0_off2
 $f0_in = Add i64x1 a=$f0_i b=$f0_one
@@ -211,10 +185,11 @@ $f0_glt = CmpLt maskx1 a=$f0_gi b=$f0_n
 $f0_gdn = MaskNot maskx1 a=$f0_glt b=0
 $f0_gex = BrIf i64x1 a=$f0_gdn b=1
 $f0_gi2 = Mul i64x1 a=$f0_gi b=$f0_two
-$f0_go = RegionLoad i64x1 a=6 b=$f0_gi2
+$f0_go = RegionLoad i64x1 a=4 b=$f0_gi2
 $f0_gi2p = Add i64x1 a=$f0_gi2 b=$f0_one
-$f0_gl = RegionLoad i64x1 a=6 b=$f0_gi2p
-$f0_gb0u = RegionLoad u8x1 a=5 b=$f0_go
+$f0_gl = RegionLoad i64x1 a=4 b=$f0_gi2p
+$m2 = Add $f0_go HTTP_S8_ARGB
+$f0_gb0u = RegionLoad u8x1 a=0 b=$m2
 $f0_gb0 = Cast i64x1 a=$f0_gb0u b=0
 $f0_isd = CmpEq maskx1 a=$f0_gb0 b=$f0_c45
 $f0_ifd = If i64x1 a=$f0_isd b=0
@@ -239,7 +214,7 @@ $f0_gi_p = Add i64x1 a=$f0_gi b=$f0_one
 $f0_sgi_p = LocalSet i64x1 a=2 b=$f0_gi_p
 $f0_esk = End i64x1 a=0 b=0
 $f0_eld = Else i64x1 a=0 b=0
-$f0_stg = RegionStore i64x1 a=13 b=$f0_two c=$f0_gi
+$f0_stg = RegionStore i64x1 a=6 b=$f0_two c=$f0_gi
 $f0_gbrk = Br i64x1 a=2 b=0
 $f0_ed = End i64x1 a=0 b=0
 $f0_gi_cur = LocalGet i64x1 a=2 b=0
@@ -255,7 +230,7 @@ $f0_end = End i64x1 a=$f0_n b=1
 # ---------------------------------------------------------------------------
 $f1 = Func i64x1 a=1 b=0
 $f1_c2 = ConstI64 i64x1 const_i64=2
-$f1_g = RegionLoad i64x1 a=13 b=$f1_c2
+$f1_g = RegionLoad i64x1 a=6 b=$f1_c2
 $f1_end = End i64x1 a=$f1_g b=1
 
 # ---------------------------------------------------------------------------
@@ -268,7 +243,7 @@ $f2_one = ConstI64 i64x1 const_i64=1
 $f2_two = ConstI64 i64x1 const_i64=2
 $f2_neg1 = ConstI64 i64x1 const_i64=-1
 $f2_max = ConstI64 i64x1 const_i64=4095
-$f2_argn = RegionLoad i64x1 a=13 b=$f2_z
+$f2_argn = RegionLoad i64x1 a=6 b=$f2_z
 $f2_lt0 = CmpLt maskx1 a=$f2_idx b=$f2_z
 $f2_lt_n = CmpLt maskx1 a=$f2_idx b=$f2_argn
 $f2_ge = MaskNot maskx1 a=$f2_lt_n b=0
@@ -277,9 +252,9 @@ $f2_ifo = If i64x1 a=$f2_oob b=0
 $f2_ro = Return i64x1 a=$f2_neg1 b=0
 $f2_eo = End i64x1 a=0 b=0
 $f2_i2 = Mul i64x1 a=$f2_idx b=$f2_two
-$f2_o = RegionLoad i64x1 a=6 b=$f2_i2
+$f2_o = RegionLoad i64x1 a=4 b=$f2_i2
 $f2_i2p = Add i64x1 a=$f2_i2 b=$f2_one
-$f2_l0 = RegionLoad i64x1 a=6 b=$f2_i2p
+$f2_l0 = RegionLoad i64x1 a=4 b=$f2_i2p
 $f2_sl = LocalSet i64x1 a=1 b=$f2_l0
 $f2_gt = CmpGt maskx1 a=$f2_l0 b=$f2_max
 $f2_ifgt = If i64x1 a=$f2_gt b=0
@@ -294,15 +269,18 @@ $f2_klt = CmpLt maskx1 a=$f2_k b=$f2_l
 $f2_kdn = MaskNot maskx1 a=$f2_klt b=0
 $f2_kex = BrIf i64x1 a=$f2_kdn b=1
 $f2_ok = Add i64x1 a=$f2_o b=$f2_k
-$f2_b = RegionLoad u8x1 a=5 b=$f2_ok
-$f2_st = RegionStore u8x1 a=1 b=$f2_k c=$f2_b
+$m3 = Add $f2_ok HTTP_S8_ARGB
+$f2_b = RegionLoad u8x1 a=0 b=$m3
+$m4 = Add $f2_k HTTP_S8_VAL
+$f2_st = RegionStore u8x1 a=0 b=$m4 c=$f2_b
 $f2_k2 = Add i64x1 a=$f2_k b=$f2_one
 $f2_sk2 = LocalSet i64x1 a=2 b=$f2_k2
 $f2_br = Br i64x1 a=0 b=0
 $f2_elp = End i64x1 a=0 b=0
 $f2_eblk = End i64x1 a=0 b=0
 $f2_zu8 = Cast u8x1 a=$f2_z b=0
-$f2_stz = RegionStore u8x1 a=1 b=$f2_l c=$f2_zu8
+$m5 = Add $f2_l HTTP_S8_VAL
+$f2_stz = RegionStore u8x1 a=0 b=$m5 c=$f2_zu8
 $f2_end = End i64x1 a=$f2_l b=1
 
 # ---------------------------------------------------------------------------
@@ -315,22 +293,23 @@ $f3_one = ConstI64 i64x1 const_i64=1
 $f3_two = ConstI64 i64x1 const_i64=2
 $f3_c45 = ConstI64 i64x1 const_i64=45
 $f3_neg1 = ConstI64 i64x1 const_i64=-1
-$f3_g = RegionLoad i64x1 a=13 b=$f3_two
+$f3_g = RegionLoad i64x1 a=6 b=$f3_two
 $f3_gn = CmpLt maskx1 a=$f3_g b=$f3_z
 $f3_ifgn = If i64x1 a=$f3_gn b=0
 $f3_rgn = Return i64x1 a=$f3_neg1 b=0
 $f3_egn = End i64x1 a=0 b=0
 $f3_g1 = Add i64x1 a=$f3_g b=$f3_one
 $f3_idx = Add i64x1 a=$f3_g1 b=$f3_k
-$f3_argn = RegionLoad i64x1 a=13 b=$f3_z
+$f3_argn = RegionLoad i64x1 a=6 b=$f3_z
 $f3_lt = CmpLt maskx1 a=$f3_idx b=$f3_argn
 $f3_ge = MaskNot maskx1 a=$f3_lt b=0
 $f3_ifge = If i64x1 a=$f3_ge b=0
 $f3_rge = Return i64x1 a=$f3_neg1 b=0
 $f3_ege = End i64x1 a=0 b=0
 $f3_i2 = Mul i64x1 a=$f3_idx b=$f3_two
-$f3_o = RegionLoad i64x1 a=6 b=$f3_i2
-$f3_b0u = RegionLoad u8x1 a=5 b=$f3_o
+$f3_o = RegionLoad i64x1 a=4 b=$f3_i2
+$m6 = Add $f3_o HTTP_S8_ARGB
+$f3_b0u = RegionLoad u8x1 a=0 b=$m6
 $f3_b0 = Cast i64x1 a=$f3_b0u b=0
 $f3_isd = CmpEq maskx1 a=$f3_b0 b=$f3_c45
 $f3_ifd = If i64x1 a=$f3_isd b=0
@@ -355,7 +334,7 @@ $f5_c57 = ConstI64 i64x1 const_i64=57
 $f5_c61 = ConstI64 i64x1 const_i64=61
 $f5_max = ConstI64 i64x1 const_i64=4095
 $f5_neg1 = ConstI64 i64x1 const_i64=-1
-$f5_argn = RegionLoad i64x1 a=13 b=$f5_z
+$f5_argn = RegionLoad i64x1 a=6 b=$f5_z
 # local 2: i, local 3: seen, local 4: k, local 5: same
 $f5_si = LocalSet i64x1 a=2 b=$f5_z
 $f5_ss = LocalSet i64x1 a=3 b=$f5_z
@@ -366,9 +345,9 @@ $f5_lt = CmpLt maskx1 a=$f5_i b=$f5_argn
 $f5_dn = MaskNot maskx1 a=$f5_lt b=0
 $f5_ex = BrIf i64x1 a=$f5_dn b=1
 $f5_i2 = Mul i64x1 a=$f5_i b=$f5_two
-$f5_o = RegionLoad i64x1 a=6 b=$f5_i2
+$f5_o = RegionLoad i64x1 a=4 b=$f5_i2
 $f5_i2p = Add i64x1 a=$f5_i2 b=$f5_one
-$f5_n = RegionLoad i64x1 a=6 b=$f5_i2p
+$f5_n = RegionLoad i64x1 a=4 b=$f5_i2p
 # case 1: exact match --key
 $f5_eqlen = CmpEq maskx1 a=$f5_n b=$f5_klen
 $f5_ifeq = If i64x1 a=$f5_eqlen b=0
@@ -381,7 +360,8 @@ $f5_klt = CmpLt maskx1 a=$f5_k b=$f5_klen
 $f5_kdn = MaskNot maskx1 a=$f5_klt b=0
 $f5_kex = BrIf i64x1 a=$f5_kdn b=1
 $f5_ok = Add i64x1 a=$f5_o b=$f5_k
-$f5_ab = RegionLoad u8x1 a=5 b=$f5_ok
+$m7 = Add $f5_ok HTTP_S8_ARGB
+$f5_ab = RegionLoad u8x1 a=0 b=$m7
 $f5_kb = RegionLoad u8x1 a=0 b=$f5_k
 $f5_be = CmpEq maskx1 a=$f5_ab b=$f5_kb
 $f5_bne = MaskNot maskx1 a=$f5_be b=0
@@ -404,10 +384,11 @@ $f5_ni = Add i64x1 a=$f5_i b=$f5_one
 $f5_hasn = CmpLt maskx1 a=$f5_ni b=$f5_argn
 $f5_ifhn = If i64x1 a=$f5_hasn b=0
 $f5_ni2 = Mul i64x1 a=$f5_ni b=$f5_two
-$f5_no = RegionLoad i64x1 a=6 b=$f5_ni2
+$f5_no = RegionLoad i64x1 a=4 b=$f5_ni2
 $f5_ni2p = Add i64x1 a=$f5_ni2 b=$f5_one
-$f5_nl = RegionLoad i64x1 a=6 b=$f5_ni2p
-$f5_nb0u = RegionLoad u8x1 a=5 b=$f5_no
+$f5_nl = RegionLoad i64x1 a=4 b=$f5_ni2p
+$m8 = Add $f5_no HTTP_S8_ARGB
+$f5_nb0u = RegionLoad u8x1 a=0 b=$m8
 $f5_nb0 = Cast i64x1 a=$f5_nb0u b=0
 $f5_nd = CmpEq maskx1 a=$f5_nb0 b=$f5_c45
 $f5_notd = MaskNot maskx1 a=$f5_nd b=0
@@ -419,7 +400,8 @@ $f5_end_nd = End i64x1 a=0 b=0
 $f5_gt1 = CmpGt maskx1 a=$f5_nl b=$f5_one
 $f5_ifgt1 = If i64x1 a=$f5_gt1 b=0
 $f5_no1 = Add i64x1 a=$f5_no b=$f5_one
-$f5_nb1u = RegionLoad u8x1 a=5 b=$f5_no1
+$m9 = Add $f5_no1 HTTP_S8_ARGB
+$f5_nb1u = RegionLoad u8x1 a=0 b=$m9
 $f5_nb1 = Cast i64x1 a=$f5_nb1u b=0
 $f5_ge48 = CmpLt maskx1 a=$f5_nb1 b=$f5_c48
 $f5_isge = MaskNot maskx1 a=$f5_ge48 b=0
@@ -433,7 +415,8 @@ $f5_edig = End i64x1 a=0 b=0
 $f5_egt1 = End i64x1 a=0 b=0
 $f5_ehn = End i64x1 a=0 b=0
 $f5_zu8 = Cast u8x1 a=$f5_z b=0
-$f5_st0 = RegionStore u8x1 a=1 b=$f5_z c=$f5_zu8
+$m10 = Add $f5_z HTTP_S8_VAL
+$f5_st0 = RegionStore u8x1 a=0 b=$m10 c=$f5_zu8
 $f5_rz = Return i64x1 a=$f5_z b=0
 $f5_eh = End i64x1 a=0 b=0
 $f5_s2 = Add i64x1 a=$f5_seen b=$f5_one
@@ -444,7 +427,8 @@ $f5_eeq = End i64x1 a=0 b=0
 $f5_gtkl = CmpGt maskx1 a=$f5_n b=$f5_klen
 $f5_ifgk = If i64x1 a=$f5_gtkl b=0
 $f5_eqidx = Add i64x1 a=$f5_o b=$f5_klen
-$f5_eqbu = RegionLoad u8x1 a=5 b=$f5_eqidx
+$m11 = Add $f5_eqidx HTTP_S8_ARGB
+$f5_eqbu = RegionLoad u8x1 a=0 b=$m11
 $f5_eqb = Cast i64x1 a=$f5_eqbu b=0
 $f5_is61 = CmpEq maskx1 a=$f5_eqb b=$f5_c61
 $f5_if61 = If i64x1 a=$f5_is61 b=0
@@ -457,7 +441,8 @@ $f5_klt2 = CmpLt maskx1 a=$f5_k_2 b=$f5_klen
 $f5_kdn2 = MaskNot maskx1 a=$f5_klt2 b=0
 $f5_kex2 = BrIf i64x1 a=$f5_kdn2 b=1
 $f5_ok2 = Add i64x1 a=$f5_o b=$f5_k_2
-$f5_ab2 = RegionLoad u8x1 a=5 b=$f5_ok2
+$m12 = Add $f5_ok2 HTTP_S8_ARGB
+$f5_ab2 = RegionLoad u8x1 a=0 b=$m12
 $f5_kb2 = RegionLoad u8x1 a=0 b=$f5_k_2
 $f5_be2 = CmpEq maskx1 a=$f5_ab2 b=$f5_kb2
 $f5_bne2 = MaskNot maskx1 a=$f5_be2 b=0
@@ -494,15 +479,18 @@ $f5_vlt = CmpLt maskx1 a=$f5_vk b=$f5_m
 $f5_vdn = MaskNot maskx1 a=$f5_vlt b=0
 $f5_vex = BrIf i64x1 a=$f5_vdn b=1
 $f5_vs = Add i64x1 a=$f5_vbase b=$f5_vk
-$f5_vb = RegionLoad u8x1 a=5 b=$f5_vs
-$f5_vst = RegionStore u8x1 a=1 b=$f5_vk c=$f5_vb
+$m13 = Add $f5_vs HTTP_S8_ARGB
+$f5_vb = RegionLoad u8x1 a=0 b=$m13
+$m14 = Add $f5_vk HTTP_S8_VAL
+$f5_vst = RegionStore u8x1 a=0 b=$m14 c=$f5_vb
 $f5_vk2 = Add i64x1 a=$f5_vk b=$f5_one
 $f5_sk32 = LocalSet i64x1 a=4 b=$f5_vk2
 $f5_vbr = Br i64x1 a=0 b=0
 $f5_evlp = End i64x1 a=0 b=0
 $f5_evblk = End i64x1 a=0 b=0
 $f5_zu82 = Cast u8x1 a=$f5_z b=0
-$f5_stz2 = RegionStore u8x1 a=1 b=$f5_m c=$f5_zu82
+$m15 = Add $f5_m HTTP_S8_VAL
+$f5_stz2 = RegionStore u8x1 a=0 b=$m15 c=$f5_zu82
 $f5_rm = Return i64x1 a=$f5_m b=0
 $f5_eh2 = End i64x1 a=0 b=0
 $f5_s22 = Add i64x1 a=$f5_seen2 b=$f5_one
@@ -554,7 +542,7 @@ $f6_cu = ConstI64 i64x1 const_i64=117
 $f6_c48 = ConstI64 i64x1 const_i64=48
 $f6_qu8 = Cast u8x1 a=$f6_q b=0
 $f6_bsu8 = Cast u8x1 a=$f6_bs b=0
-$f6_st0 = RegionStore u8x1 a=2 b=$f6_pos0 c=$f6_qu8
+$f6_st0 = RegionStore u8x1 a=1 b=$f6_pos0 c=$f6_qu8
 $f6_p1 = Add i64x1 a=$f6_pos0 b=$f6_one
 $f6_sp = LocalSet i64x1 a=2 b=$f6_p1
 $f6_si = LocalSet i64x1 a=3 b=$f6_z
@@ -564,75 +552,76 @@ $f6_i = LocalGet i64x1 a=3 b=0
 $f6_lt = CmpLt maskx1 a=$f6_i b=$f6_n
 $f6_dn = MaskNot maskx1 a=$f6_lt b=0
 $f6_ex = BrIf i64x1 a=$f6_dn b=1
-$f6_bu = RegionLoad u8x1 a=1 b=$f6_i
+$m16 = Add $f6_i HTTP_S8_VAL
+$f6_bu = RegionLoad u8x1 a=0 b=$m16
 $f6_b = Cast i64x1 a=$f6_bu b=0
 $f6_p = LocalGet i64x1 a=2 b=0
 $f6_sh = LocalSet i64x1 a=4 b=$f6_z
 # quote / backslash / \n / \r / \t / \b / \f / <32
 $f6_isq = CmpEq maskx1 a=$f6_b b=$f6_q
 $f6_ifq = If i64x1 a=$f6_isq b=0
-$f6_sq1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sq1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_qp1 = Add i64x1 a=$f6_p b=$f6_one
-$f6_sq2 = RegionStore u8x1 a=2 b=$f6_qp1 c=$f6_qu8
+$f6_sq2 = RegionStore u8x1 a=1 b=$f6_qp1 c=$f6_qu8
 $f6_qp2 = Add i64x1 a=$f6_qp1 b=$f6_one
 $f6_spq = LocalSet i64x1 a=2 b=$f6_qp2
 $f6_shq = LocalSet i64x1 a=4 b=$f6_one
 $f6_eq = End i64x1 a=0 b=0
 $f6_isbs = CmpEq maskx1 a=$f6_b b=$f6_bs
 $f6_ifbs = If i64x1 a=$f6_isbs b=0
-$f6_sb1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sb1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_bp1 = Add i64x1 a=$f6_p b=$f6_one
-$f6_sb2 = RegionStore u8x1 a=2 b=$f6_bp1 c=$f6_bsu8
+$f6_sb2 = RegionStore u8x1 a=1 b=$f6_bp1 c=$f6_bsu8
 $f6_bp2 = Add i64x1 a=$f6_bp1 b=$f6_one
 $f6_spb = LocalSet i64x1 a=2 b=$f6_bp2
 $f6_shb = LocalSet i64x1 a=4 b=$f6_one
 $f6_ebs = End i64x1 a=0 b=0
 $f6_isnl = CmpEq maskx1 a=$f6_b b=$f6_c10
 $f6_ifnl = If i64x1 a=$f6_isnl b=0
-$f6_sn1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sn1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_np1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_nu8 = Cast u8x1 a=$f6_cn b=0
-$f6_sn2 = RegionStore u8x1 a=2 b=$f6_np1 c=$f6_nu8
+$f6_sn2 = RegionStore u8x1 a=1 b=$f6_np1 c=$f6_nu8
 $f6_np2 = Add i64x1 a=$f6_np1 b=$f6_one
 $f6_spn = LocalSet i64x1 a=2 b=$f6_np2
 $f6_shn = LocalSet i64x1 a=4 b=$f6_one
 $f6_enl = End i64x1 a=0 b=0
 $f6_iscr = CmpEq maskx1 a=$f6_b b=$f6_c13
 $f6_ifcr = If i64x1 a=$f6_iscr b=0
-$f6_sr1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sr1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_rp1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_ru8 = Cast u8x1 a=$f6_cr b=0
-$f6_sr2 = RegionStore u8x1 a=2 b=$f6_rp1 c=$f6_ru8
+$f6_sr2 = RegionStore u8x1 a=1 b=$f6_rp1 c=$f6_ru8
 $f6_rp2 = Add i64x1 a=$f6_rp1 b=$f6_one
 $f6_spr = LocalSet i64x1 a=2 b=$f6_rp2
 $f6_shr = LocalSet i64x1 a=4 b=$f6_one
 $f6_ecr = End i64x1 a=0 b=0
 $f6_ist = CmpEq maskx1 a=$f6_b b=$f6_c9
 $f6_ift = If i64x1 a=$f6_ist b=0
-$f6_st1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_st1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_tp1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_tu8 = Cast u8x1 a=$f6_ct b=0
-$f6_st2 = RegionStore u8x1 a=2 b=$f6_tp1 c=$f6_tu8
+$f6_st2 = RegionStore u8x1 a=1 b=$f6_tp1 c=$f6_tu8
 $f6_tp2 = Add i64x1 a=$f6_tp1 b=$f6_one
 $f6_spt = LocalSet i64x1 a=2 b=$f6_tp2
 $f6_sht = LocalSet i64x1 a=4 b=$f6_one
 $f6_et = End i64x1 a=0 b=0
 $f6_isbp = CmpEq maskx1 a=$f6_b b=$f6_c8
 $f6_ifbp = If i64x1 a=$f6_isbp b=0
-$f6_sbp1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sbp1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_bpp1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_bpu8 = Cast u8x1 a=$f6_cb b=0
-$f6_sbp2 = RegionStore u8x1 a=2 b=$f6_bpp1 c=$f6_bpu8
+$f6_sbp2 = RegionStore u8x1 a=1 b=$f6_bpp1 c=$f6_bpu8
 $f6_bpp2 = Add i64x1 a=$f6_bpp1 b=$f6_one
 $f6_spbp = LocalSet i64x1 a=2 b=$f6_bpp2
 $f6_shbp = LocalSet i64x1 a=4 b=$f6_one
 $f6_ebp = End i64x1 a=0 b=0
 $f6_isff = CmpEq maskx1 a=$f6_b b=$f6_c12
 $f6_ifff = If i64x1 a=$f6_isff b=0
-$f6_sff1 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_sff1 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_ffp1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_ffu8 = Cast u8x1 a=$f6_cf b=0
-$f6_sff2 = RegionStore u8x1 a=2 b=$f6_ffp1 c=$f6_ffu8
+$f6_sff2 = RegionStore u8x1 a=1 b=$f6_ffp1 c=$f6_ffu8
 $f6_ffp2 = Add i64x1 a=$f6_ffp1 b=$f6_one
 $f6_spff = LocalSet i64x1 a=2 b=$f6_ffp2
 $f6_shff = LocalSet i64x1 a=4 b=$f6_one
@@ -642,27 +631,27 @@ $f6_noth = CmpEq maskx1 a=$f6_hv b=$f6_z
 $f6_ifnh = If i64x1 a=$f6_noth b=0
 $f6_ctl = CmpLt maskx1 a=$f6_b b=$f6_c32
 $f6_ifctl = If i64x1 a=$f6_ctl b=0
-$f6_u0 = RegionStore u8x1 a=2 b=$f6_p c=$f6_bsu8
+$f6_u0 = RegionStore u8x1 a=1 b=$f6_p c=$f6_bsu8
 $f6_up1 = Add i64x1 a=$f6_p b=$f6_one
 $f6_uu8 = Cast u8x1 a=$f6_cu b=0
-$f6_u1 = RegionStore u8x1 a=2 b=$f6_up1 c=$f6_uu8
+$f6_u1 = RegionStore u8x1 a=1 b=$f6_up1 c=$f6_uu8
 $f6_up2 = Add i64x1 a=$f6_up1 b=$f6_one
 $f6_z0u8 = Cast u8x1 a=$f6_c48 b=0
-$f6_u2 = RegionStore u8x1 a=2 b=$f6_up2 c=$f6_z0u8
+$f6_u2 = RegionStore u8x1 a=1 b=$f6_up2 c=$f6_z0u8
 $f6_up3 = Add i64x1 a=$f6_up2 b=$f6_one
-$f6_u3 = RegionStore u8x1 a=2 b=$f6_up3 c=$f6_z0u8
+$f6_u3 = RegionStore u8x1 a=1 b=$f6_up3 c=$f6_z0u8
 $f6_up4 = Add i64x1 a=$f6_up3 b=$f6_one
 $f6_hi = ShrU i64x1 a=$f6_b b=$f6_c4
 $f6_lo = BitAnd i64x1 a=$f6_b b=$f6_c15
 $f6_hb = ConstDataLoad u8x1 a=0 b=$f6_hi
 $f6_lb = ConstDataLoad u8x1 a=0 b=$f6_lo
-$f6_u4 = RegionStore u8x1 a=2 b=$f6_up4 c=$f6_hb
+$f6_u4 = RegionStore u8x1 a=1 b=$f6_up4 c=$f6_hb
 $f6_up5 = Add i64x1 a=$f6_up4 b=$f6_one
-$f6_u5 = RegionStore u8x1 a=2 b=$f6_up5 c=$f6_lb
+$f6_u5 = RegionStore u8x1 a=1 b=$f6_up5 c=$f6_lb
 $f6_up6 = Add i64x1 a=$f6_up5 b=$f6_one
 $f6_spu = LocalSet i64x1 a=2 b=$f6_up6
 $f6_elctl = Else i64x1 a=0 b=0
-$f6_sraw = RegionStore u8x1 a=2 b=$f6_p c=$f6_bu
+$f6_sraw = RegionStore u8x1 a=1 b=$f6_p c=$f6_bu
 $f6_rp = Add i64x1 a=$f6_p b=$f6_one
 $f6_spr2 = LocalSet i64x1 a=2 b=$f6_rp
 $f6_ectl = End i64x1 a=0 b=0
@@ -673,7 +662,7 @@ $f6_br = Br i64x1 a=0 b=0
 $f6_elp = End i64x1 a=0 b=0
 $f6_eblk = End i64x1 a=0 b=0
 $f6_pf = LocalGet i64x1 a=2 b=0
-$f6_stend = RegionStore u8x1 a=2 b=$f6_pf c=$f6_qu8
+$f6_stend = RegionStore u8x1 a=1 b=$f6_pf c=$f6_qu8
 $f6_pf2 = Add i64x1 a=$f6_pf b=$f6_one
 $f6_end = End i64x1 a=$f6_pf2 b=1
 
@@ -699,7 +688,7 @@ $f7_dn1 = MaskNot maskx1 a=$f7_lt1 b=0
 $f7_ex1 = BrIf i64x1 a=$f7_dn1 b=1
 $f7_sidx = Add i64x1 a=$f7_c20 b=$f7_i
 $f7_b1 = ConstDataLoad u8x1 a=0 b=$f7_sidx
-$f7_st1 = RegionStore u8x1 a=3 b=$f7_i c=$f7_b1
+$f7_st1 = RegionStore u8x1 a=2 b=$f7_i c=$f7_b1
 $f7_i2 = Add i64x1 a=$f7_i b=$f7_one
 $f7_si2 = LocalSet i64x1 a=1 b=$f7_i2
 $f7_br1 = Br i64x1 a=0 b=0
@@ -712,9 +701,9 @@ $f7_j = LocalGet i64x1 a=1 b=0
 $f7_lt2 = CmpLt maskx1 a=$f7_j b=$f7_rl
 $f7_dn2 = MaskNot maskx1 a=$f7_lt2 b=0
 $f7_ex2 = BrIf i64x1 a=$f7_dn2 b=1
-$f7_b2 = RegionLoad u8x1 a=2 b=$f7_j
+$f7_b2 = RegionLoad u8x1 a=1 b=$f7_j
 $f7_d2 = Add i64x1 a=$f7_c18 b=$f7_j
-$f7_st2 = RegionStore u8x1 a=3 b=$f7_d2 c=$f7_b2
+$f7_st2 = RegionStore u8x1 a=2 b=$f7_d2 c=$f7_b2
 $f7_j2 = Add i64x1 a=$f7_j b=$f7_one
 $f7_sj2 = LocalSet i64x1 a=1 b=$f7_j2
 $f7_br2 = Br i64x1 a=0 b=0
@@ -722,9 +711,9 @@ $f7_elp2 = End i64x1 a=0 b=0
 $f7_eblk2 = End i64x1 a=0 b=0
 $f7_endp = Add i64x1 a=$f7_c18 b=$f7_rl
 $f7_cb = ConstDataLoad u8x1 a=0 b=$f7_c38
-$f7_stc = RegionStore u8x1 a=3 b=$f7_endp c=$f7_cb
+$f7_stc = RegionStore u8x1 a=2 b=$f7_endp c=$f7_cb
 $f7_tot = Add i64x1 a=$f7_endp b=$f7_one
-$f7_strl = RegionStore i64x1 a=13 b=$f7_one c=$f7_tot
+$f7_strl = RegionStore i64x1 a=6 b=$f7_one c=$f7_tot
 $f7_end = End i64x1 a=$f7_c200 b=1
 
 # ---------------------------------------------------------------------------
@@ -732,7 +721,7 @@ $f7_end = End i64x1 a=$f7_c200 b=1
 # ---------------------------------------------------------------------------
 $f8 = Func i64x1 a=8 b=0
 $f8_one = ConstI64 i64x1 const_i64=1
-$f8_r = RegionLoad i64x1 a=13 b=$f8_one
+$f8_r = RegionLoad i64x1 a=6 b=$f8_one
 $f8_end = End i64x1 a=$f8_r b=1
 
 # ---------------------------------------------------------------------------
@@ -742,11 +731,11 @@ $f9 = Func i64x1 a=9 b=0
 $f9_z = ConstI64 i64x1 const_i64=0
 $f9_one = ConstI64 i64x1 const_i64=1
 $f9_c10 = ConstI64 i64x1 const_i64=10
-$f9_rl = RegionLoad i64x1 a=13 b=$f9_one
-$f9_w1 = SysWrite i64x1 a=$f9_one b=3 c=$f9_z d=$f9_rl
+$f9_rl = RegionLoad i64x1 a=6 b=$f9_one
+$f9_w1 = SysWrite i64x1 a=$f9_one b=2 c=$f9_z d=$f9_rl
 $f9_nl = Cast u8x1 a=$f9_c10 b=0
-$f9_st = RegionStore u8x1 a=4 b=$f9_z c=$f9_nl
-$f9_w2 = SysWrite i64x1 a=$f9_one b=4 c=$f9_z d=$f9_one
+$f9_st = RegionStore u8x1 a=3 b=$f9_z c=$f9_nl
+$f9_w2 = SysWrite i64x1 a=$f9_one b=3 c=$f9_z d=$f9_one
 $f9_end = End i64x1 a=$f9_z b=1
 
 output $f0

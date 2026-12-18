@@ -1,7 +1,16 @@
 # RS-V4 #370 (M4-Backend): Pure-Rul SQLite Vault & Zalo Event Persistence (`zalo_db_vault.rls`)
-# Regions exported: 4 (zdb.sql, zdb.buf, zdb.out, zdb.meta), 0 private regions.
+# Regions exported: 2 (zdb.s8 = sql+out+buf, zdb.s64 = zw.state+meta; RS #449), 0 private regions.
 # Zero new Rust code; enforces 0700 dir / 0600 file permissions & O_NOFOLLOW symlink refusal.
 cap FS_READ|FS_WRITE|CLOCK|FFI|DIVERGE
+# RS #449: region zdb.s8 is one u8 region holding 3 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const ZDB_S8_SQL = 0
+const ZDB_S8_OUT = 65536
+const ZDB_S8_BUF = 589824
+const ZDB_S8_TOTAL = 1114112
+# RS #449: region zdb.s64 is one i64 region holding 2 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const ZDB_S64_ZW_STATE = 0
+const ZDB_S64_META = 128
+const ZDB_S64_TOTAL = 256
 default fg=1 pol=simd
 
 import region json.src 0
@@ -14,10 +23,8 @@ import region sqlitx.buf 6
 import region sqlitx.null 7
 import region zcactx.buf 8
 import region zcactx.idx 9
-export region zdb.sql 10
-export region zdb.buf 11
-export region zdb.out 12
-export region zdb.meta 13
+export region zdb.s8 10
+export region zdb.s64 11
 
 import func json::init 0
 import func json::parse 1
@@ -81,10 +88,8 @@ proof auto rule=region_decl target=6 lo=0 hi=67108864 witness=u8:plain
 proof auto rule=region_decl target=7 lo=0 hi=16 witness=u8:plain
 proof auto rule=region_decl target=8 lo=0 hi=524288 witness=u8:plain
 proof auto rule=region_decl target=9 lo=0 hi=2048 witness=i64:plain
-proof auto rule=region_decl target=10 lo=0 hi=65536 witness=u8:plain
-proof auto rule=region_decl target=11 lo=0 hi=524288 witness=u8:plain
-proof auto rule=region_decl target=12 lo=0 hi=524288 witness=u8:plain
-proof auto rule=region_decl target=13 lo=0 hi=128 witness=i64:plain
+proof auto rule=region_decl target=10 lo=0 hi=ZDB_S8_TOTAL witness=u8:plain
+proof auto rule=region_decl target=11 lo=0 hi=ZDB_S64_TOTAL witness=i64:plain
 
 proof auto rule=func_sig target=json::init lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=json::parse lo=1 hi=i64 witness=i64
@@ -168,85 +173,85 @@ proof auto rule=func_sig target=78 lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=79 lo=4 hi=i64,i64,i64,i64 witness=i64
 
 func_region_effect func=json::init slots=0..=3 pre=owned post=owned
-func_region_effect func=json::parse slots=0,1,2 pre=owned post=owned
-func_region_effect func=json::node_kind slots=1 pre=owned post=owned
-func_region_effect func=json::node_off slots=1 pre=owned post=owned
-func_region_effect func=json::node_len slots=1 pre=owned post=owned
-func_region_effect func=json::node_size slots=1 pre=owned post=owned
+func_region_effect func=json::parse slots=0..=2 pre=owned post=owned
+func_region_effect func=json::node_kind slot=1 pre=owned post=owned
+func_region_effect func=json::node_off slot=1 pre=owned post=owned
+func_region_effect func=json::node_len slot=1 pre=owned post=owned
+func_region_effect func=json::node_size slot=1 pre=owned post=owned
 func_region_effect func=json::obj_find_key slots=0,1,3 pre=owned post=owned
-func_region_effect func=json::arr_get slots=1 pre=owned post=owned
+func_region_effect func=json::arr_get slot=1 pre=owned post=owned
 func_region_effect func=json::read_i64 slots=0,1 pre=owned post=owned
 func_region_effect func=json::unescape_str slots=0,1,3 pre=owned post=owned
 func_region_effect func=sqlitx::init slots=4..=7 pre=owned post=owned
 func_region_effect func=sqlitx::open slots=4,5,7 pre=owned post=owned
-func_region_effect func=sqlitx::close slots=4 pre=owned post=owned
+func_region_effect func=sqlitx::close slot=4 pre=owned post=owned
 func_region_effect func=sqlitx::exec slots=4,5,7 pre=owned post=owned
 func_region_effect func=sqlitx::wal_enable slots=4,5,7 pre=owned post=owned
 func_region_effect func=sqlitx::prepare slots=4,5,7 pre=owned post=owned
 func_region_effect func=sqlitx::bind_text slots=4,6 pre=owned post=owned
-func_region_effect func=sqlitx::bind_int64 slots=4 pre=owned post=owned
-func_region_effect func=sqlitx::bind_null slots=4 pre=owned post=owned
-func_region_effect func=sqlitx::step slots=4 pre=owned post=owned
-func_region_effect func=sqlitx::finalize slots=4 pre=owned post=owned
+func_region_effect func=sqlitx::bind_int64 slot=4 pre=owned post=owned
+func_region_effect func=sqlitx::bind_null slot=4 pre=owned post=owned
+func_region_effect func=sqlitx::step slot=4 pre=owned post=owned
+func_region_effect func=sqlitx::finalize slot=4 pre=owned post=owned
 func_region_effect func=sqlitx::column_text slots=4,6 pre=owned post=owned
-func_region_effect func=sqlitx::column_int64 slots=4 pre=owned post=owned
-func_region_effect func=sqlitx::busy_timeout slots=4 pre=owned post=owned
+func_region_effect func=sqlitx::column_int64 slot=4 pre=owned post=owned
+func_region_effect func=sqlitx::busy_timeout slot=4 pre=owned post=owned
 func_region_effect func=zcactx::set_field slots=8,9 pre=owned post=owned
 func_region_effect func=zcactx::get_field slots=8,9 pre=owned post=owned
 func_region_effect func=zcactx::cookie_load_json slots=8,9 pre=owned post=owned
 func_region_effect func=zcactx::cookie_dump_json slots=8,9 pre=owned post=owned
-func_region_effect func=28 slots=none pre=owned post=owned
-func_region_effect func=29 slots=none pre=owned post=owned
-func_region_effect func=30 slots=5 pre=owned post=owned
-func_region_effect func=31 slots=12 pre=owned post=owned
-func_region_effect func=32 slots=12 pre=owned post=owned
-func_region_effect func=33 slots=10,12 pre=owned post=owned
-func_region_effect func=34 slots=0,12 pre=owned post=owned
-func_region_effect func=35 slots=10,12 pre=owned post=owned
-func_region_effect func=36 slots=0,12 pre=owned post=owned
-func_region_effect func=37 slots=6 pre=owned post=owned
-func_region_effect func=38 slots=8 pre=owned post=owned
+func_region_effect func=28 slot=none pre=owned post=owned
+func_region_effect func=29 slot=none pre=owned post=owned
+func_region_effect func=30 slot=5 pre=owned post=owned
+func_region_effect func=31 slot=10 pre=owned post=owned
+func_region_effect func=32 slot=10 pre=owned post=owned
+func_region_effect func=33 slot=10 pre=owned post=owned
+func_region_effect func=34 slots=0,10 pre=owned post=owned
+func_region_effect func=35 slot=10 pre=owned post=owned
+func_region_effect func=36 slots=0,10 pre=owned post=owned
+func_region_effect func=37 slot=6 pre=owned post=owned
+func_region_effect func=38 slot=8 pre=owned post=owned
 func_region_effect func=39 slots=0,1,3 pre=owned post=owned
 func_region_effect func=40 slots=0,1,3,10 pre=owned post=owned
 func_region_effect func=41 slots=0,1 pre=owned post=owned
-func_region_effect func=42 slots=10 pre=owned post=owned
+func_region_effect func=42 slot=10 pre=owned post=owned
 func_region_effect func=43 slots=4,6,10 pre=owned post=owned
 func_region_effect func=44 slots=4,5,7 pre=owned post=owned
-func_region_effect func=45 slots=13 pre=owned post=owned
+func_region_effect func=45 slot=11 pre=owned post=owned
 func_region_effect func=46 slots=4,6,10 pre=owned post=owned
-func_region_effect func=47 slots=4,6,8,9,10,13 pre=owned post=owned
+func_region_effect func=47 slots=4,6,8..=11 pre=owned post=owned
 func_region_effect func=48 slots=0,1,3,10 pre=owned post=owned
-func_region_effect func=49 slots=0,1,3,4,5,6,7,8,9,10,12,13 pre=owned post=owned
-func_region_effect func=50 slots=0,1,3,4,5,6,7,10,12,13 pre=owned post=owned
-func_region_effect func=51 slots=0,1,3,4,5,6,7,8,9,10,12,13 pre=owned post=owned
-func_region_effect func=52 slots=10 pre=owned post=owned
-func_region_effect func=53 slots=10,11 pre=owned post=owned
-func_region_effect func=54 slots=4,6,12 pre=owned post=owned
-func_region_effect func=zdb::init slots=0..=7,10..=13 pre=owned post=owned
-func_region_effect func=zdb::open_db slots=4..=7,10,11,13 pre=owned post=owned
-func_region_effect func=zdb::close_db slots=4,13 pre=owned post=owned
-func_region_effect func=zdb::get_handle slots=4 pre=owned post=owned
-func_region_effect func=zdb::load_account_into_zcactx slots=4..=10,13 pre=owned post=owned
-func_region_effect func=zdb::load_imei_into_zcactx slots=4..=11,13 pre=owned post=owned
-func_region_effect func=zdb::save_qr_session slots=0..=11,13 pre=owned post=owned
-func_region_effect func=zdb::delete_session_by_imei slots=4..=7,10,11 pre=owned post=owned
-func_region_effect func=zdb::ingest_ws_event slots=0..=13 pre=owned post=owned
-func_region_effect func=zdb::update_auth_status slots=4..=7,10,11 pre=owned post=owned
-func_region_effect func=zdb::set_conn_status slots=4..=7,10,11 pre=owned post=owned
-func_region_effect func=66 slots=10 pre=owned post=owned
-func_region_effect func=67 slots=4..=7,10,13 pre=owned post=owned
-func_region_effect func=zdb::get_sync_checkpoint slots=4..=7,10,12,13 pre=owned post=owned
-func_region_effect func=zdb::advance_sync_checkpoint slots=4..=7,10,11,13 pre=owned post=owned
-func_region_effect func=zdb::update_session_cookies slots=4..=11,13 pre=owned post=owned
-func_region_effect func=71 slots=10 pre=owned post=owned
-func_region_effect func=72 slots=10 pre=owned post=owned
-func_region_effect func=73 slots=10,12 pre=owned post=owned
-func_region_effect func=74 slots=10 pre=owned post=owned
-func_region_effect func=75 slots=0,1,3,4,5,6,7,10,12,13 pre=owned post=owned
-func_region_effect func=76 slots=10 pre=owned post=owned
-func_region_effect func=77 slots=10 pre=owned post=owned
-func_region_effect func=78 slots=10 pre=owned post=owned
-func_region_effect func=79 slots=10 pre=owned post=owned
+func_region_effect func=49 slots=0,1,3..=11 pre=owned post=owned
+func_region_effect func=50 slots=0,1,3..=7,10,11 pre=owned post=owned
+func_region_effect func=51 slots=0,1,3..=11 pre=owned post=owned
+func_region_effect func=52 slot=10 pre=owned post=owned
+func_region_effect func=53 slot=10 pre=owned post=owned
+func_region_effect func=54 slots=4,6,10 pre=owned post=owned
+func_region_effect func=zdb::init slots=0..=7,10,11 pre=owned post=owned
+func_region_effect func=zdb::open_db slots=4..=7,10,11 pre=owned post=owned
+func_region_effect func=zdb::close_db slots=4,11 pre=owned post=owned
+func_region_effect func=zdb::get_handle slot=4 pre=owned post=owned
+func_region_effect func=zdb::load_account_into_zcactx slots=4..=11 pre=owned post=owned
+func_region_effect func=zdb::load_imei_into_zcactx slots=4..=11 pre=owned post=owned
+func_region_effect func=zdb::save_qr_session slots=0..=11 pre=owned post=owned
+func_region_effect func=zdb::delete_session_by_imei slots=4..=7,10 pre=owned post=owned
+func_region_effect func=zdb::ingest_ws_event slots=0..=11 pre=owned post=owned
+func_region_effect func=zdb::update_auth_status slots=4..=7,10 pre=owned post=owned
+func_region_effect func=zdb::set_conn_status slots=4..=7,10 pre=owned post=owned
+func_region_effect func=66 slot=10 pre=owned post=owned
+func_region_effect func=67 slots=4..=7,10,11 pre=owned post=owned
+func_region_effect func=zdb::get_sync_checkpoint slots=4..=7,10,11 pre=owned post=owned
+func_region_effect func=zdb::advance_sync_checkpoint slots=4..=7,10,11 pre=owned post=owned
+func_region_effect func=zdb::update_session_cookies slots=4..=11 pre=owned post=owned
+func_region_effect func=71 slot=10 pre=owned post=owned
+func_region_effect func=72 slot=10 pre=owned post=owned
+func_region_effect func=73 slot=10 pre=owned post=owned
+func_region_effect func=74 slot=10 pre=owned post=owned
+func_region_effect func=75 slots=0,1,3..=7,10,11 pre=owned post=owned
+func_region_effect func=76 slot=10 pre=owned post=owned
+func_region_effect func=77 slot=10 pre=owned post=owned
+func_region_effect func=78 slot=10 pre=owned post=owned
+func_region_effect func=79 slot=10 pre=owned post=owned
 
 # func 28: sext32(v) -> i64
 Func 28
@@ -301,7 +306,8 @@ Block
     $c31_s = Add %soff %i
     $c31_b = ConstDataLoad u8x1 0 $c31_s
     $c31_d = Add %doff %i
-    RegionStore u8x1 12 $c31_d $c31_b
+    $m1 = Add $c31_d ZDB_S8_OUT
+    RegionStore u8x1 10 $m1 $c31_b
     %i = Add %i 1
     Br 0
   End
@@ -324,14 +330,16 @@ local %hi = 7
 $c32_neg = CmpLt %v 0
 If $c32_neg
   $c32_m = Cast u8x1 45
-  RegionStore u8x1 12 %pos $c32_m
+  $m2 = Add %pos ZDB_S8_OUT
+  RegionStore u8x1 10 $m2 $c32_m
   %pos = Add %pos 1
   %v = Sub 0 %v
 End
 $c32_z = CmpEq %v 0
 If $c32_z
   $c32_z0 = Cast u8x1 48
-  RegionStore u8x1 12 %pos $c32_z0
+  $m3 = Add %pos ZDB_S8_OUT
+  RegionStore u8x1 10 $m3 $c32_z0
   $c32_p1 = Add %pos 1
   Return $c32_p1
 End
@@ -346,7 +354,8 @@ Block
     $c32_rem = Sub %v $c32_q10
     $c32_ch = Add $c32_rem 48
     $c32_u8 = Cast u8x1 $c32_ch
-    RegionStore u8x1 12 %pos $c32_u8
+    $m4 = Add %pos ZDB_S8_OUT
+    RegionStore u8x1 10 $m4 $c32_u8
     %pos = Add %pos 1
     %v = $c32_q
     Br 0
@@ -359,10 +368,14 @@ Block
     $c32_sw = CmpLt %lo %hi
     $c32_swn = MaskNot $c32_sw
     BrIf $c32_swn 1
-    $c32_a = RegionLoad u8x1 12 %lo
-    $c32_b = RegionLoad u8x1 12 %hi
-    RegionStore u8x1 12 %lo $c32_b
-    RegionStore u8x1 12 %hi $c32_a
+    $m5 = Add %lo ZDB_S8_OUT
+    $c32_a = RegionLoad u8x1 10 $m5
+    $m6 = Add %hi ZDB_S8_OUT
+    $c32_b = RegionLoad u8x1 10 $m6
+    $m7 = Add %lo ZDB_S8_OUT
+    RegionStore u8x1 10 $m7 $c32_b
+    $m8 = Add %hi ZDB_S8_OUT
+    RegionStore u8x1 10 $m8 $c32_a
     %lo = Add %lo 1
     %hi = Sub %hi 1
     Br 0
@@ -387,7 +400,8 @@ If $c33_both
 End
 %p = %doff
 $c33_q1 = Cast u8x1 34
-RegionStore u8x1 12 %p $c33_q1
+$m9 = Add %p ZDB_S8_OUT
+RegionStore u8x1 10 $m9 $c33_q1
 %p = Add %p 1
 %i = 0
 Block
@@ -403,9 +417,11 @@ Block
     $c33_esc = MaskOr $c33_isq $c33_isbs
     If $c33_esc
       $c33_bs = Cast u8x1 92
-      RegionStore u8x1 12 %p $c33_bs
+      $m10 = Add %p ZDB_S8_OUT
+      RegionStore u8x1 10 $m10 $c33_bs
       %p = Add %p 1
-      RegionStore u8x1 12 %p $c33_b
+      $m11 = Add %p ZDB_S8_OUT
+      RegionStore u8x1 10 $m11 $c33_b
       %p = Add %p 1
     Else
 # _consumed_else
@@ -413,9 +429,11 @@ Block
       If $c33_isnl
         $c33_bs2 = Cast u8x1 92
         $c33_nch = Cast u8x1 110
-        RegionStore u8x1 12 %p $c33_bs2
+        $m12 = Add %p ZDB_S8_OUT
+        RegionStore u8x1 10 $m12 $c33_bs2
         %p = Add %p 1
-        RegionStore u8x1 12 %p $c33_nch
+        $m13 = Add %p ZDB_S8_OUT
+        RegionStore u8x1 10 $m13 $c33_nch
         %p = Add %p 1
       Else
 # _consumed_else
@@ -423,9 +441,11 @@ Block
         If $c33_iscr
           $c33_bs3 = Cast u8x1 92
           $c33_rch = Cast u8x1 114
-          RegionStore u8x1 12 %p $c33_bs3
+          $m14 = Add %p ZDB_S8_OUT
+          RegionStore u8x1 10 $m14 $c33_bs3
           %p = Add %p 1
-          RegionStore u8x1 12 %p $c33_rch
+          $m15 = Add %p ZDB_S8_OUT
+          RegionStore u8x1 10 $m15 $c33_rch
           %p = Add %p 1
         Else
 # _consumed_else
@@ -433,20 +453,24 @@ Block
           If $c33_istab
             $c33_bs4 = Cast u8x1 92
             $c33_tch = Cast u8x1 116
-            RegionStore u8x1 12 %p $c33_bs4
+            $m16 = Add %p ZDB_S8_OUT
+            RegionStore u8x1 10 $m16 $c33_bs4
             %p = Add %p 1
-            RegionStore u8x1 12 %p $c33_tch
+            $m17 = Add %p ZDB_S8_OUT
+            RegionStore u8x1 10 $m17 $c33_tch
             %p = Add %p 1
           Else
 # _consumed_else
             $c33_ctrl = CmpLt $c33_bi 32
             If $c33_ctrl
               $c33_sp = Cast u8x1 32
-              RegionStore u8x1 12 %p $c33_sp
+              $m18 = Add %p ZDB_S8_OUT
+              RegionStore u8x1 10 $m18 $c33_sp
               %p = Add %p 1
             Else
 # _consumed_else
-              RegionStore u8x1 12 %p $c33_b
+              $m19 = Add %p ZDB_S8_OUT
+              RegionStore u8x1 10 $m19 $c33_b
               %p = Add %p 1
             End
           End
@@ -458,7 +482,8 @@ Block
   End
 End
 $c33_q2 = Cast u8x1 34
-RegionStore u8x1 12 %p $c33_q2
+$m20 = Add %p ZDB_S8_OUT
+RegionStore u8x1 10 $m20 $c33_q2
 %p = Add %p 1
 End %p
 
@@ -472,7 +497,8 @@ local %p = 4
 local %i = 5
 %p = %doff
 $c34_q1 = Cast u8x1 34
-RegionStore u8x1 12 %p $c34_q1
+$m21 = Add %p ZDB_S8_OUT
+RegionStore u8x1 10 $m21 $c34_q1
 %p = Add %p 1
 %i = 0
 Block
@@ -488,20 +514,24 @@ Block
     $c34_esc = MaskOr $c34_isq $c34_isbs
     If $c34_esc
       $c34_bs = Cast u8x1 92
-      RegionStore u8x1 12 %p $c34_bs
+      $m22 = Add %p ZDB_S8_OUT
+      RegionStore u8x1 10 $m22 $c34_bs
       %p = Add %p 1
-      RegionStore u8x1 12 %p $c34_b
+      $m23 = Add %p ZDB_S8_OUT
+      RegionStore u8x1 10 $m23 $c34_b
       %p = Add %p 1
     Else
 # _consumed_else
       $c34_ctrl = CmpLt $c34_bi 32
       If $c34_ctrl
         $c34_sp = Cast u8x1 32
-        RegionStore u8x1 12 %p $c34_sp
+        $m24 = Add %p ZDB_S8_OUT
+        RegionStore u8x1 10 $m24 $c34_sp
         %p = Add %p 1
       Else
 # _consumed_else
-        RegionStore u8x1 12 %p $c34_b
+        $m25 = Add %p ZDB_S8_OUT
+        RegionStore u8x1 10 $m25 $c34_b
         %p = Add %p 1
       End
     End
@@ -510,7 +540,8 @@ Block
   End
 End
 $c34_q2 = Cast u8x1 34
-RegionStore u8x1 12 %p $c34_q2
+$m26 = Add %p ZDB_S8_OUT
+RegionStore u8x1 10 $m26 $c34_q2
 %p = Add %p 1
 End %p
 
@@ -529,7 +560,8 @@ Block
     $c35_s = Add %soff %i
     $c35_b = RegionLoad u8x1 10 $c35_s
     $c35_d = Add %doff %i
-    RegionStore u8x1 12 $c35_d $c35_b
+    $m27 = Add $c35_d ZDB_S8_OUT
+    RegionStore u8x1 10 $m27 $c35_b
     %i = Add %i 1
     Br 0
   End
@@ -552,7 +584,8 @@ Block
     $c36_s = Add %soff %i
     $c36_b = RegionLoad u8x1 0 $c36_s
     $c36_d = Add %doff %i
-    RegionStore u8x1 12 $c36_d $c36_b
+    $m28 = Add $c36_d ZDB_S8_OUT
+    RegionStore u8x1 10 $m28 $c36_b
     %i = Add %i 1
     Br 0
   End
@@ -788,10 +821,13 @@ End $c44_r
 # func 45: now_ms
 Func 45
 $c45_clk = ConstI64 0
-$c45_ptr = FfiBuf 13 ptr_mut 11 2
+$m29 = Add ZDB_S64_META 11
+$c45_ptr = FfiBuf 11 ptr_mut $m29 2
 _ = FfiCall 4 $c45_clk $c45_ptr none
-$c45_sec = RegionLoad i64x1 13 11
-$c45_ns = RegionLoad i64x1 13 12
+$m30 = Add ZDB_S64_META 11
+$c45_sec = RegionLoad i64x1 11 $m30
+$m31 = Add ZDB_S64_META 12
+$c45_ns = RegionLoad i64x1 11 $m31
 $c45_s1000 = Mul $c45_sec 1000
 $c45_ms = Div $c45_ns 1000000
 $c45_tot = Add $c45_s1000 $c45_ms
@@ -835,7 +871,8 @@ local %slot = 0
 local %i = 1
 local %clen = 2
 $h47_im = Call 46(%slot, 0, 57344)
-RegionStore i64x1 13 5 $h47_im
+$m32 = Add ZDB_S64_META 5
+RegionStore i64x1 11 $m32 $h47_im
 %i = 0
 Block
   Loop
@@ -888,7 +925,8 @@ If $h47_lgg
   _ = Call zcactx::set_field(3, 393216, $h47_lg)
 End
 $h47_uid = Call 46(%slot, 4, 57600)
-RegionStore i64x1 13 6 $h47_uid
+$m33 = Add ZDB_S64_META 6
+RegionStore i64x1 11 $m33 $h47_uid
 $h47_ug = CmpGt $h47_uid 0
 If $h47_ug
   %i = 0
@@ -934,14 +972,19 @@ If $h47_ckg
   _ = Call 38(393216, %clen)
 End
 $h47_dn = Call 46(%slot, 6, 57856)
-RegionStore i64x1 13 7 $h47_dn
+$m34 = Add ZDB_S64_META 7
+RegionStore i64x1 11 $m34 $h47_dn
 $h47_av = Call 46(%slot, 7, 58368)
-RegionStore i64x1 13 8 $h47_av
+$m35 = Add ZDB_S64_META 8
+RegionStore i64x1 11 $m35 $h47_av
 $h47_as = Call 46(%slot, 8, 59392)
-RegionStore i64x1 13 9 $h47_as
+$m36 = Add ZDB_S64_META 9
+RegionStore i64x1 11 $m36 $h47_as
 $h47_aid = Call sqlitx::column_int64(%slot, 5)
-RegionStore i64x1 13 10 $h47_aid
-RegionStore i64x1 13 1 $h47_aid
+$m37 = Add ZDB_S64_META 10
+RegionStore i64x1 11 $m37 $h47_aid
+$m38 = Add ZDB_S64_META 1
+RegionStore i64x1 11 $m38 $h47_aid
 End $h47_aid
 
 # func 48: json_get_str_or_num_to_zsql
@@ -1658,7 +1701,8 @@ $m49_cbad = CmpLt %conv_id 1
 If $m49_cbad
   Return %out_off
 End
-RegionStore i64x1 13 3 %conv_id
+$m39 = Add ZDB_S64_META 3
+RegionStore i64x1 11 $m39 %conv_id
 %sender_id = 0
 # RS #422: self_listen sends uidFrom "0" (own outgoing echo) -> no sender identity (was a junk external_id '0' row)
 $m49_huid0 = CmpGt %uidfrom_len 0
@@ -1847,7 +1891,8 @@ Else
     End
   End
 End
-RegionStore i64x1 13 4 %msg_id
+$m40 = Add ZDB_S64_META 4
+RegionStore i64x1 11 $m40 %msg_id
 $m49_pmn = Call 44(10, 53236, 1849)
 $m49_pmnok = CmpEq $m49_pmn 0
 If $m49_pmnok
@@ -1923,9 +1968,11 @@ If $m49_ha
     _ = Call sqlitx::finalize(10)
   End
 End
-$m49_seq0 = RegionLoad i64x1 13 2
+$m41 = Add ZDB_S64_META 2
+$m49_seq0 = RegionLoad i64x1 11 $m41
 $m49_seq = Add $m49_seq0 1
-RegionStore i64x1 13 2 $m49_seq
+$m42 = Add ZDB_S64_META 2
+RegionStore i64x1 11 $m42 $m49_seq
 %av_len = 0
 $m49_pav = Call 44(10, 27155, 78)
 $m49_pavok = CmpEq $m49_pav 0
@@ -1984,9 +2031,11 @@ Block
     $m49_cnot = MaskNot $m49_clt
     BrIf $m49_cnot 1
     $m49_cs = Add 393216 %ci
-    $m49_cb = RegionLoad u8x1 12 $m49_cs
+    $m43 = Add $m49_cs ZDB_S8_OUT
+    $m49_cb = RegionLoad u8x1 10 $m43
     $m49_cd = Add %op %ci
-    RegionStore u8x1 12 $m49_cd $m49_cb
+    $m44 = Add $m49_cd ZDB_S8_OUT
+    RegionStore u8x1 10 $m44 $m49_cb
     %ci = Add %ci 1
     Br 0
   End
@@ -2574,7 +2623,8 @@ Block
     $c53_not = MaskNot $c53_lt
     BrIf $c53_not 1
     $c53_s = Add %soff %i
-    $c53_b = RegionLoad u8x1 11 $c53_s
+    $m45 = Add $c53_s ZDB_S8_BUF
+    $c53_b = RegionLoad u8x1 10 $m45
     $c53_d = Add %doff %i
     RegionStore u8x1 10 $c53_d $c53_b
     %i = Add %i 1
@@ -2597,7 +2647,8 @@ Block
     $c54_not = MaskNot $c54_lt
     BrIf $c54_not 1
     $c54_s = Add %soff %i
-    $c54_b = RegionLoad u8x1 12 $c54_s
+    $m46 = Add $c54_s ZDB_S8_OUT
+    $c54_b = RegionLoad u8x1 10 $m46
     RegionStore u8x1 6 %i $c54_b
     %i = Add %i 1
     Br 0
@@ -2624,13 +2675,13 @@ If $z55_bg
   $ct_4 = Sub 262144 $ct_3
   _ = RegionGrow 6 $ct_4
 End
-RegionNew u8x1 10 65536
-RegionNew u8x1 11 524288
-RegionNew u8x1 12 524288
-RegionNew i64x1 13 128
-RegionStore i64x1 13 0 0
-RegionStore i64x1 13 1 0
-RegionStore i64x1 13 2 0
+RegionNew u8x1 10 ZDB_S8_TOTAL
+RegionNew i64x1 11 ZDB_S64_TOTAL
+RegionStore i64x1 11 ZDB_S64_META 0
+$m47 = Add ZDB_S64_META 1
+RegionStore i64x1 11 $m47 0
+$m48 = Add ZDB_S64_META 2
+RegionStore i64x1 11 $m48 0
 End 0
 
 # func 56: zdb::open_db(path_span) -> 0 | <0
@@ -2720,7 +2771,7 @@ End
 $z56_m600b = ConstI64 384
 _ = FfiCall 2 $z56_ffd $z56_m600b none
 _ = FfiCall 3 $z56_ffd none none
-$z56_prev = RegionLoad i64x1 13 0
+$z56_prev = RegionLoad i64x1 11 ZDB_S64_META
 $z56_isop = CmpEq $z56_prev 1
 If $z56_isop
   _ = Call sqlitx::close()
@@ -2923,13 +2974,13 @@ _ = Call 30(60725, 83, 0)
 _ = Call sqlitx::exec(83)
 _ = Call 30(60808, 6471, 0)
 _ = Call sqlitx::exec(6471)
-RegionStore i64x1 13 0 1
+RegionStore i64x1 11 ZDB_S64_META 1
 End 0
 
 # func 57: zdb::close_db() -> 0
 Func 57
 _ = Call sqlitx::close()
-RegionStore i64x1 13 0 0
+RegionStore i64x1 11 ZDB_S64_META 0
 End 0
 
 # func 58: zdb::get_handle() -> sqlite3_ptr
@@ -2941,13 +2992,14 @@ End $z58_h
 Func 59
 local %aid = 0
 local %rc = 1
-$z59_op = RegionLoad i64x1 13 0
+$z59_op = RegionLoad i64x1 11 ZDB_S64_META
 $z59_nop = CmpEq $z59_op 0
 If $z59_nop
   Return -15
 End
 $z59_li = RegionLoad i64x1 9 2
-$z59_loaded = RegionLoad i64x1 13 10
+$m49 = Add ZDB_S64_META 10
+$z59_loaded = RegionLoad i64x1 11 $m49
 $z59_isli = CmpEq $z59_li 1
 $z59_lpos = CmpGt $z59_loaded 0
 $z59_live = MaskAnd $z59_isli $z59_lpos
@@ -2995,7 +3047,7 @@ End $z59_res
 # func 60: zdb::load_imei_into_zcactx(imei_span) -> resolved_account_id | <0
 Func 60
 local %ispan = 0
-$z60_op = RegionLoad i64x1 13 0
+$z60_op = RegionLoad i64x1 11 ZDB_S64_META
 $z60_nop = CmpEq $z60_op 0
 If $z60_nop
   Return -15
@@ -3042,7 +3094,7 @@ local %acc_id = 11
 local %ck_len = 12
 local %ci = 13
 local %mi = 14
-$z61_op = RegionLoad i64x1 13 0
+$z61_op = RegionLoad i64x1 11 ZDB_S64_META
 $z61_nop = CmpEq $z61_op 0
 If $z61_nop
   Return -15
@@ -3158,7 +3210,8 @@ If $z61_hasj
       $z61_jnot = MaskNot $z61_jlt
       BrIf $z61_jnot 1
       $z61_js = Add $z61_joff %ji
-      $z61_jb = RegionLoad u8x1 11 $z61_js
+      $m50 = Add $z61_js ZDB_S8_BUF
+      $z61_jb = RegionLoad u8x1 10 $m50
       RegionStore u8x1 0 %ji $z61_jb
       %ji = Add %ji 1
       Br 0
@@ -3267,9 +3320,12 @@ _ = Call 43(3, 7, 1088, %uid_len)
 _ = Call sqlitx::bind_int64(3, 8, %acc_id)
 _ = Call sqlitx::step(3)
 _ = Call sqlitx::finalize(3)
-RegionStore i64x1 13 1 %acc_id
-RegionStore i64x1 13 10 %acc_id
-RegionStore i64x1 13 5 %imei_len
+$m51 = Add ZDB_S64_META 1
+RegionStore i64x1 11 $m51 %acc_id
+$m52 = Add ZDB_S64_META 10
+RegionStore i64x1 11 $m52 %acc_id
+$m53 = Add ZDB_S64_META 5
+RegionStore i64x1 11 $m53 %imei_len
 %mi = 0
 Block
   Loop
@@ -3355,14 +3411,17 @@ local %pg = 21
 local %pass = 22
 local %gm_cnt = 23
 local %any_arr = 24
-$z63_op = RegionLoad i64x1 13 0
+$z63_op = RegionLoad i64x1 11 ZDB_S64_META
 $z63_nop = CmpEq $z63_op 0
 If $z63_nop
   Return -15
 End
-RegionStore i64x1 13 16 -1
-RegionStore i64x1 13 17 0
-RegionStore i64x1 13 18 0
+$m54 = Add ZDB_S64_META 16
+RegionStore i64x1 11 $m54 -1
+$m55 = Add ZDB_S64_META 17
+RegionStore i64x1 11 $m55 0
+$m56 = Add ZDB_S64_META 18
+RegionStore i64x1 11 $m56 0
 $z63_eoff = ShrU %espan 32
 $z63_elen = BitAnd %espan 4294967295
 $z63_bad = CmpLt $z63_elen 2
@@ -3386,7 +3445,8 @@ Block
     $z63_not = MaskNot $z63_lt
     BrIf $z63_not 1
     $z63_s = Add $z63_eoff %i
-    $z63_b = RegionLoad u8x1 11 $z63_s
+    $m57 = Add $z63_s ZDB_S8_BUF
+    $z63_b = RegionLoad u8x1 10 $m57
     RegionStore u8x1 0 %i $z63_b
     %i = Add %i 1
     Br 0
@@ -3565,9 +3625,12 @@ If $z63_ism
       End
       %last_clen = %exp_len
     End
-    RegionStore i64x1 13 16 %stream_id
-    RegionStore i64x1 13 17 %batch_cnt
-    RegionStore i64x1 13 18 %last_clen
+    $m58 = Add ZDB_S64_META 16
+    RegionStore i64x1 11 $m58 %stream_id
+    $m59 = Add ZDB_S64_META 17
+    RegionStore i64x1 11 $m59 %batch_cnt
+    $m60 = Add ZDB_S64_META 18
+    RegionStore i64x1 11 $m60 %last_clen
   End
   $z63_outlen1 = Sub %cur %out_off
   Return $z63_outlen1
@@ -3801,9 +3864,12 @@ If $z63_isr
       End
       %last_clen = %exp_len
     End
-    RegionStore i64x1 13 16 %stream_id
-    RegionStore i64x1 13 17 %batch_cnt
-    RegionStore i64x1 13 18 %last_clen
+    $m61 = Add ZDB_S64_META 16
+    RegionStore i64x1 11 $m61 %stream_id
+    $m62 = Add ZDB_S64_META 17
+    RegionStore i64x1 11 $m62 %batch_cnt
+    $m63 = Add ZDB_S64_META 18
+    RegionStore i64x1 11 $m63 %last_clen
   End
   $z63_outlen3 = Sub %cur %out_off
   Return $z63_outlen3
@@ -3975,7 +4041,7 @@ local %sid = 1
 local %ioff = 2
 local %ilen = 3
 local %slen = 4
-$a67_op = RegionLoad i64x1 13 0
+$a67_op = RegionLoad i64x1 11 ZDB_S64_META
 $a67_nop = CmpEq $a67_op 0
 If $a67_nop
   Return -15
@@ -4014,7 +4080,7 @@ local %doff = 2
 local %slen = 3
 local %rlen = 4
 local %i = 5
-$g68_op = RegionLoad i64x1 13 0
+$g68_op = RegionLoad i64x1 11 ZDB_S64_META
 $g68_nop = CmpEq $g68_op 0
 If $g68_nop
   Return -15
@@ -4060,7 +4126,8 @@ If $g68_row
         BrIf $g68_not 1
         $g68_b = RegionLoad u8x1 6 %i
         $g68_d = Add %doff %i
-        RegionStore u8x1 12 $g68_d $g68_b
+        $m64 = Add $g68_d ZDB_S8_OUT
+        RegionStore u8x1 10 $m64 $g68_b
         %i = Add %i 1
         Br 0
       End
@@ -4077,7 +4144,7 @@ local %sid = 1
 local %ispan = 2
 local %ioff = 3
 local %ilen = 4
-$v69_op = RegionLoad i64x1 13 0
+$v69_op = RegionLoad i64x1 11 ZDB_S64_META
 $v69_nop = CmpEq $v69_op 0
 If $v69_nop
   Return -15
@@ -4103,7 +4170,7 @@ Func 70
 local %ispan = 0
 local %ck_len = 1
 local %ci = 2
-$z70_op = RegionLoad i64x1 13 0
+$z70_op = RegionLoad i64x1 11 ZDB_S64_META
 $z70_nop = CmpEq $z70_op 0
 If $z70_nop
   Return -15

@@ -1,79 +1,77 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 cap 0x8
-export region qr_ascii.in 0
-export region qr_ascii.out 1
-export region qr_ascii.mat 2
-export region qr_ascii.fnm 3
-export region qr_ascii.dat 4
-export region qr_ascii.cw 5
-export region qr_ascii.ecb 6
-export region qr_ascii.gen 7
-export region qr_ascii.gexp 8
-export region qr_ascii.glog 9
-export region qr_ascii.__g 10
+# RS #449: region qr_ascii.s8 is one u8 region holding 7 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const QR_S8_IN = 0
+const QR_S8_OUT = 512
+const QR_S8_MAT = 8704
+const QR_S8_FNM = 11953
+const QR_S8_DAT = 15202
+const QR_S8_CW = 15502
+const QR_S8_ECB = 15902
+const QR_S8_TOTAL = 16062
+# RS #449: region qr_ascii.s64 is one i64 region holding 3 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const QR_S64_GEN = 0
+const QR_S64_GEXP = 32
+const QR_S64_GLOG = 544
+const QR_S64_TOTAL = 800
+export region qr_ascii.s8 0
+export region qr_ascii.s64 1
+export region qr_ascii.__g 2
 export func qr_ascii::__ginit 0
 export func qr_ascii::init 2
 export func qr_ascii::size 18
 export func qr_ascii::encode 19
 export func qr_ascii::render 22
-proof 1 rule=region_decl target=0 lo=0 hi=512 witness=u8:plain
-proof 2 rule=region_decl target=1 lo=0 hi=8192 witness=u8:plain
-proof 3 rule=region_decl target=2 lo=0 hi=3249 witness=u8:plain
-proof 4 rule=region_decl target=3 lo=0 hi=3249 witness=u8:plain
-proof 5 rule=region_decl target=4 lo=0 hi=300 witness=u8:plain
-proof 6 rule=region_decl target=5 lo=0 hi=400 witness=u8:plain
-proof 7 rule=region_decl target=6 lo=0 hi=160 witness=u8:plain
-proof 8 rule=region_decl target=7 lo=0 hi=32 witness=i64:plain
-proof 9 rule=region_decl target=8 lo=0 hi=512 witness=i64:plain
-proof 10 rule=region_decl target=9 lo=0 hi=256 witness=i64:plain
-proof 11 rule=region_decl target=10 lo=0 hi=16 witness=i64:plain
-proof 12 rule=func_sig target=0 lo=0 hi=0 witness=i64
-proof 13 rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
-proof 14 rule=func_sig target=2 lo=0 hi=0 witness=i64
-proof 15 rule=func_sig target=3 lo=1 hi=i64 witness=i64
-proof 16 rule=func_sig target=4 lo=1 hi=i64 witness=i64
-proof 17 rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
-proof 18 rule=func_sig target=6 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 19 rule=func_sig target=7 lo=3 hi=i64,i64,i64 witness=i64
-proof 20 rule=func_sig target=8 lo=1 hi=i64 witness=i64
-proof 21 rule=func_sig target=9 lo=2 hi=i64,i64 witness=i64
-proof 22 rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
-proof 23 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
-proof 24 rule=func_sig target=12 lo=1 hi=i64 witness=i64
-proof 25 rule=func_sig target=13 lo=1 hi=i64 witness=i64
-proof 26 rule=func_sig target=14 lo=0 hi=0 witness=i64
-proof 27 rule=func_sig target=15 lo=0 hi=0 witness=i64
-proof 28 rule=func_sig target=16 lo=1 hi=i64 witness=i64
-proof 29 rule=func_sig target=17 lo=0 hi=0 witness=i64
-proof 30 rule=func_sig target=18 lo=0 hi=0 witness=i64
-proof 31 rule=func_sig target=19 lo=1 hi=i64 witness=i64
-proof 32 rule=func_sig target=20 lo=2 hi=i64,i64 witness=i64
-proof 33 rule=func_sig target=21 lo=4 hi=i64,i64,i64,i64 witness=i64
-proof 34 rule=func_sig target=22 lo=0 hi=0 witness=i64
-proof 35 rule=func_sig target=23 lo=0 hi=0 witness=i64
-func_region_effect func=0 slot=10 pre=owned post=owned
-func_region_effect func=1 slots=8,9 pre=owned post=owned
-func_region_effect func=2 slots=5,4,6,3,7..=9,0,2,1 pre=owned post=owned
+proof 1 rule=region_decl target=0 lo=0 hi=QR_S8_TOTAL witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=QR_S64_TOTAL witness=i64:plain
+proof 3 rule=region_decl target=2 lo=0 hi=16 witness=i64:plain
+proof 4 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 5 rule=func_sig target=1 lo=2 hi=i64,i64 witness=i64
+proof 6 rule=func_sig target=2 lo=0 hi=0 witness=i64
+proof 7 rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof 8 rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof 9 rule=func_sig target=5 lo=2 hi=i64,i64 witness=i64
+proof 10 rule=func_sig target=6 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 11 rule=func_sig target=7 lo=3 hi=i64,i64,i64 witness=i64
+proof 12 rule=func_sig target=8 lo=1 hi=i64 witness=i64
+proof 13 rule=func_sig target=9 lo=2 hi=i64,i64 witness=i64
+proof 14 rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
+proof 15 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
+proof 16 rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof 17 rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof 18 rule=func_sig target=14 lo=0 hi=0 witness=i64
+proof 19 rule=func_sig target=15 lo=0 hi=0 witness=i64
+proof 20 rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof 21 rule=func_sig target=17 lo=0 hi=0 witness=i64
+proof 22 rule=func_sig target=18 lo=0 hi=0 witness=i64
+proof 23 rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof 24 rule=func_sig target=20 lo=2 hi=i64,i64 witness=i64
+proof 25 rule=func_sig target=21 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof 26 rule=func_sig target=22 lo=0 hi=0 witness=i64
+proof 27 rule=func_sig target=23 lo=0 hi=0 witness=i64
+func_region_effect func=0 slot=2 pre=owned post=owned
+func_region_effect func=1 slot=1 pre=owned post=owned
+func_region_effect func=2 slots=0,1 pre=owned post=owned
 func_region_effect func=3 slot=none pre=owned post=owned
 func_region_effect func=4 slot=none pre=owned post=owned
-func_region_effect func=5 slots=10,4 pre=owned post=owned
-func_region_effect func=6 slots=4,6..=9 pre=owned post=owned
-func_region_effect func=7 slots=10,3,2 pre=owned post=owned
+func_region_effect func=5 slots=2,0 pre=owned post=owned
+func_region_effect func=6 slots=0,1 pre=owned post=owned
+func_region_effect func=7 slots=2,0 pre=owned post=owned
 func_region_effect func=8 slot=none pre=owned post=owned
 func_region_effect func=9 slot=none pre=owned post=owned
-func_region_effect func=10 slots=10,3,2 pre=owned post=owned
-func_region_effect func=11 slots=10,3,2 pre=owned post=owned
+func_region_effect func=10 slots=2,0 pre=owned post=owned
+func_region_effect func=11 slots=2,0 pre=owned post=owned
 func_region_effect func=12 slot=none pre=owned post=owned
-func_region_effect func=13 slots=10,3,2 pre=owned post=owned
-func_region_effect func=14 slots=10,3,2 pre=owned post=owned
-func_region_effect func=15 slots=10,3,2 pre=owned post=owned
-func_region_effect func=16 slots=10,5,3,2 pre=owned post=owned
-func_region_effect func=17 slots=10,3,2 pre=owned post=owned
-func_region_effect func=18 slot=10 pre=owned post=owned
-func_region_effect func=19 slots=10,5,4,6,3,7..=9,0,2 pre=owned post=owned
-func_region_effect func=20 slots=10,2 pre=owned post=owned
-func_region_effect func=21 slot=1 pre=owned post=owned
-func_region_effect func=22 slots=10,2,1 pre=owned post=owned
+func_region_effect func=13 slots=2,0 pre=owned post=owned
+func_region_effect func=14 slots=2,0 pre=owned post=owned
+func_region_effect func=15 slots=2,0 pre=owned post=owned
+func_region_effect func=16 slots=2,0 pre=owned post=owned
+func_region_effect func=17 slots=2,0 pre=owned post=owned
+func_region_effect func=18 slot=2 pre=owned post=owned
+func_region_effect func=19 slots=2,0,1 pre=owned post=owned
+func_region_effect func=20 slots=2,0 pre=owned post=owned
+func_region_effect func=21 slot=0 pre=owned post=owned
+func_region_effect func=22 slots=2,0 pre=owned post=owned
 func_region_effect func=23 slot=none pre=owned post=owned
 data seg 0 hex "001a002c00460064008600ac00c400f20124015a"
 data seg 1 hex "070a0f141a1214181e12"
@@ -82,7 +80,7 @@ data seg 3 hex "007c940085bc009a9900a4d3"
 data seg 4 hex "061200061600061a00061e0006220006162606182a061a2e061c32"
 # __ginit
 Func 0
-RegionNew 10 16
+RegionNew 2 16
 ConstI64 0
 End 0
 # gmul
@@ -93,10 +91,13 @@ $2 = MaskOr $0 $1
 If $2
 Return 0
 End
-$3 = RegionLoad 9 %0
-$4 = RegionLoad 9 %1
+$m1 = Add %0 QR_S64_GLOG
+$3 = RegionLoad 1 $m1
+$m2 = Add %1 QR_S64_GLOG
+$4 = RegionLoad 1 $m2
 $5 = Add $3 $4
-$6 = RegionLoad 8 $5
+$m3 = Add $5 QR_S64_GEXP
+$6 = RegionLoad 1 $m3
 Return $6
 End 0
 # init
@@ -104,25 +105,9 @@ Func 2
 $0 = ConstI64 0
 %0 = $0
 %1 = $0
-RegionNew u8x1 0 512
+RegionNew u8x1 0 QR_S8_TOTAL
 ConstI64 0
-RegionNew u8x1 1 8192
-ConstI64 0
-RegionNew u8x1 2 3249
-ConstI64 0
-RegionNew u8x1 3 3249
-ConstI64 0
-RegionNew u8x1 4 300
-ConstI64 0
-RegionNew u8x1 5 400
-ConstI64 0
-RegionNew u8x1 6 160
-ConstI64 0
-RegionNew 7 32
-ConstI64 0
-RegionNew 8 512
-ConstI64 0
-RegionNew 9 256
+RegionNew 1 QR_S64_TOTAL
 ConstI64 0
 %0 = 1
 %1 = 0
@@ -131,8 +116,10 @@ Loop
 $1 = CmpLt %1 255
 $2 = MaskNot $1
 BrIf $2 1
-RegionStore 8 %1 %0
-RegionStore 9 %0 %1
+$m4 = Add %1 QR_S64_GEXP
+RegionStore 1 $m4 %0
+$m5 = Add %0 QR_S64_GLOG
+RegionStore 1 $m5 %1
 %0 = Shl %0 1
 $3 = CmpLt %0 256
 $4 = MaskNot $3
@@ -150,8 +137,10 @@ $6 = MaskNot $5
 BrIf $6 1
 $7 = LocalGet 1
 $8 = Sub %1 255
-$9 = RegionLoad 8 $8
-RegionStore 8 $7 $9
+$m6 = Add $8 QR_S64_GEXP
+$9 = RegionLoad 1 $m6
+$m7 = Add $7 QR_S64_GEXP
+RegionStore 1 $m7 $9
 %1 = Add %1 1
 Br 0
 End
@@ -201,23 +190,25 @@ $4 = BitAnd $3 1
 $5 = CmpEq $4 0
 $6 = MaskNot $5
 If $6
-$7 = RegionLoad 10 2
+$7 = RegionLoad 2 2
 $8 = ShrU $7 3
-$9 = RegionLoad 10 2
+$9 = RegionLoad 2 2
 $10 = ShrU $9 3
-$11 = RegionLoad u8x1 4 $10
+$m8 = Add $10 QR_S8_DAT
+$11 = RegionLoad u8x1 0 $m8
 $12 = Cast $11
 $13 = ConstI64 128
-$14 = RegionLoad 10 2
+$14 = RegionLoad 2 2
 $15 = BitAnd $14 7
 $16 = ShrU $13 $15
 $17 = BitOr $12 $16
 $18 = Cast u8x1 $17
-RegionStore u8x1 4 $8 $18
+$m9 = Add $8 QR_S8_DAT
+RegionStore u8x1 0 $m9 $18
 End
-$19 = RegionLoad 10 2
+$19 = RegionLoad 2 2
 $20 = Add $19 1
-RegionStore 10 2 $20
+RegionStore 2 2 $20
 %2 = Sub %2 1
 Br 0
 End
@@ -239,13 +230,13 @@ Loop
 $1 = CmpLt %4 %3
 $2 = MaskNot $1
 BrIf $2 1
-RegionStore 7 %4 0
+RegionStore 1 %4 0
 %4 = Add %4 1
 Br 0
 End
 End
 $3 = Sub %3 1
-RegionStore 7 $3 1
+RegionStore 1 $3 1
 %6 = 1
 %4 = 0
 Block
@@ -260,18 +251,18 @@ $6 = CmpLt %5 %3
 $7 = MaskNot $6
 BrIf $7 1
 $8 = LocalGet 5
-$9 = RegionLoad 7 %5
+$9 = RegionLoad 1 %5
 $10 = Call 1($9, %6)
-RegionStore 7 $8 $10
+RegionStore 1 $8 $10
 $11 = Add %5 1
 $12 = CmpLt $11 %3
 If $12
 $13 = LocalGet 5
-$14 = RegionLoad 7 %5
+$14 = RegionLoad 1 %5
 $15 = Add %5 1
-$16 = RegionLoad 7 $15
+$16 = RegionLoad 1 $15
 $17 = BitXor $14 $16
-RegionStore 7 $13 $17
+RegionStore 1 $13 $17
 End
 %5 = Add %5 1
 Br 0
@@ -290,7 +281,8 @@ $19 = MaskNot $18
 BrIf $19 1
 $20 = Add %2 %4
 $21 = Cast u8x1 0
-RegionStore u8x1 6 $20 $21
+$m10 = Add $20 QR_S8_ECB
+RegionStore u8x1 0 $m10 $21
 %4 = Add %4 1
 Br 0
 End
@@ -302,9 +294,11 @@ $22 = CmpLt %4 %1
 $23 = MaskNot $22
 BrIf $23 1
 $24 = Add %0 %4
-$25 = RegionLoad u8x1 4 $24
+$m11 = Add $24 QR_S8_DAT
+$25 = RegionLoad u8x1 0 $m11
 $26 = Cast $25
-$27 = RegionLoad u8x1 6 %2
+$m12 = Add %2 QR_S8_ECB
+$27 = RegionLoad u8x1 0 $m12
 $28 = Cast $27
 %7 = BitXor $26 $28
 %5 = 0
@@ -318,10 +312,12 @@ BrIf $32 1
 $33 = Add %2 %5
 $34 = Add %2 %5
 $35 = Add $34 1
-$36 = RegionLoad u8x1 6 $35
+$m13 = Add $35 QR_S8_ECB
+$36 = RegionLoad u8x1 0 $m13
 $37 = Cast $36
 $38 = Cast u8x1 $37
-RegionStore u8x1 6 $33 $38
+$m14 = Add $33 QR_S8_ECB
+RegionStore u8x1 0 $m14 $38
 %5 = Add %5 1
 Br 0
 End
@@ -329,7 +325,8 @@ End
 $39 = Add %2 %3
 $40 = Sub $39 1
 $41 = Cast u8x1 0
-RegionStore u8x1 6 $40 $41
+$m15 = Add $40 QR_S8_ECB
+RegionStore u8x1 0 $m15 $41
 %5 = 0
 Block
 Loop
@@ -338,13 +335,15 @@ $43 = MaskNot $42
 BrIf $43 1
 $44 = Add %2 %5
 $45 = Add %2 %5
-$46 = RegionLoad u8x1 6 $45
+$m16 = Add $45 QR_S8_ECB
+$46 = RegionLoad u8x1 0 $m16
 $47 = Cast $46
-$48 = RegionLoad 7 %5
+$48 = RegionLoad 1 %5
 $49 = Call 1($48, %7)
 $50 = BitXor $47 $49
 $51 = Cast u8x1 $50
-RegionStore u8x1 6 $44 $51
+$m17 = Add $44 QR_S8_ECB
+RegionStore u8x1 0 $m17 $51
 %5 = Add %5 1
 Br 0
 End
@@ -358,17 +357,19 @@ End 0
 # setf
 Func 7
 $0 = LocalGet 1
-$1 = RegionLoad 10 0
+$1 = RegionLoad 2 0
 $2 = Mul $0 $1
 $3 = Add $2 %0
 $4 = Cast u8x1 %2
-RegionStore u8x1 2 $3 $4
+$m18 = Add $3 QR_S8_MAT
+RegionStore u8x1 0 $m18 $4
 $5 = LocalGet 1
-$6 = RegionLoad 10 0
+$6 = RegionLoad 2 0
 $7 = Mul $5 $6
 $8 = Add $7 %0
 $9 = Cast u8x1 1
-RegionStore u8x1 3 $8 $9
+$m19 = Add $8 QR_S8_FNM
+RegionStore u8x1 0 $m19 $9
 Return 0
 End 0
 # absd
@@ -415,14 +416,14 @@ BrIf $6 1
 $7 = CmpLt %4 0
 $8 = MaskNot $7
 $9 = LocalGet 4
-$10 = RegionLoad 10 0
+$10 = RegionLoad 2 0
 $11 = CmpLt $9 $10
 $12 = MaskAnd $8 $11
 $13 = CmpLt %5 0
 $14 = MaskNot $13
 $15 = MaskAnd $12 $14
 $16 = LocalGet 5
-$17 = RegionLoad 10 0
+$17 = RegionLoad 2 0
 $18 = CmpLt $16 $17
 $19 = MaskAnd $15 $18
 If $19
@@ -573,7 +574,7 @@ Loop
 $26 = CmpLt %2 8
 $27 = MaskNot $26
 BrIf $27 1
-$28 = RegionLoad 10 0
+$28 = RegionLoad 2 0
 $29 = Sub $28 1
 $30 = Sub $29 %2
 $31 = ConstI64 8
@@ -591,7 +592,7 @@ $34 = CmpLt %2 15
 $35 = MaskNot $34
 BrIf $35 1
 $36 = ConstI64 8
-$37 = RegionLoad 10 0
+$37 = RegionLoad 2 0
 $38 = Sub $37 15
 $39 = Add $38 %2
 $40 = ShrU %1 %2
@@ -602,7 +603,7 @@ Br 0
 End
 End
 $42 = ConstI64 8
-$43 = RegionLoad 10 0
+$43 = RegionLoad 2 0
 $44 = Sub $43 8
 Call 7($42, $44, 1)
 Return 0
@@ -615,12 +616,12 @@ $0 = ConstI64 0
 %2 = $0
 %3 = $0
 %4 = $0
-$1 = RegionLoad 10 1
+$1 = RegionLoad 2 1
 $2 = CmpLt $1 7
 If $2
 Return 0
 End
-$3 = RegionLoad 10 1
+$3 = RegionLoad 2 1
 $4 = Sub $3 7
 %0 = Mul $4 3
 $5 = ConstDataLoad u8x1 3 %0
@@ -641,7 +642,7 @@ Loop
 $16 = CmpLt %2 18
 $17 = MaskNot $16
 BrIf $17 1
-$18 = RegionLoad 10 0
+$18 = RegionLoad 2 0
 $19 = Sub $18 11
 $20 = Rem %2 3
 %3 = Add $19 $20
@@ -674,18 +675,20 @@ $0 = ConstI64 0
 Block
 Loop
 $1 = LocalGet 0
-$2 = RegionLoad 10 0
-$3 = RegionLoad 10 0
+$2 = RegionLoad 2 0
+$3 = RegionLoad 2 0
 $4 = Mul $2 $3
 $5 = CmpLt $1 $4
 $6 = MaskNot $5
 BrIf $6 1
 $7 = LocalGet 0
 $8 = Cast u8x1 0
-RegionStore u8x1 2 $7 $8
+$m20 = Add $7 QR_S8_MAT
+RegionStore u8x1 0 $m20 $8
 $9 = LocalGet 0
 $10 = Cast u8x1 0
-RegionStore u8x1 3 $9 $10
+$m21 = Add $9 QR_S8_FNM
+RegionStore u8x1 0 $m21 $10
 %0 = Add %0 1
 Br 0
 End
@@ -694,7 +697,7 @@ End
 Block
 Loop
 $11 = LocalGet 0
-$12 = RegionLoad 10 0
+$12 = RegionLoad 2 0
 $13 = CmpLt $11 $12
 $14 = MaskNot $13
 BrIf $14 1
@@ -715,19 +718,19 @@ Br 0
 End
 End
 Call 10(3, 3)
-$25 = RegionLoad 10 0
+$25 = RegionLoad 2 0
 $26 = Sub $25 4
 Call 10($26, 3)
 $27 = ConstI64 3
-$28 = RegionLoad 10 0
+$28 = RegionLoad 2 0
 $29 = Sub $28 4
 Call 10($27, $29)
-$30 = RegionLoad 10 1
+$30 = RegionLoad 2 1
 $31 = CmpLt $30 2
 $32 = MaskNot $31
 If $32
 %1 = 2
-$33 = RegionLoad 10 1
+$33 = RegionLoad 2 1
 $34 = CmpLt $33 7
 $35 = MaskNot $34
 If $35
@@ -765,13 +768,13 @@ $55 = CmpEq %4 0
 $56 = MaskNot $55
 $57 = MaskNot $56
 If $57
-$58 = RegionLoad 10 1
+$58 = RegionLoad 2 1
 $59 = Sub $58 2
 $60 = Mul $59 3
 $61 = Add $60 %2
 $62 = ConstDataLoad u8x1 4 $61
 $63 = Cast $62
-$64 = RegionLoad 10 1
+$64 = RegionLoad 2 1
 $65 = Sub $64 2
 $66 = Mul $65 3
 $67 = Add $66 %3
@@ -803,7 +806,7 @@ $0 = ConstI64 0
 %6 = $0
 %7 = $0
 %1 = 0
-$1 = RegionLoad 10 0
+$1 = RegionLoad 2 0
 %2 = Sub $1 1
 Block
 Loop
@@ -819,7 +822,7 @@ End
 Block
 Loop
 $6 = LocalGet 3
-$7 = RegionLoad 10 0
+$7 = RegionLoad 2 0
 $8 = CmpLt $6 $7
 $9 = MaskNot $8
 BrIf $9 1
@@ -838,15 +841,16 @@ $14 = CmpEq $13 0
 $15 = CmpEq %6 0
 $16 = MaskNot $15
 If $16
-$17 = RegionLoad 10 0
+$17 = RegionLoad 2 0
 $18 = Sub $17 1
 %7 = Sub $18 %3
 End
 $19 = LocalGet 7
-$20 = RegionLoad 10 0
+$20 = RegionLoad 2 0
 $21 = Mul $19 $20
 $22 = Add $21 %5
-$23 = RegionLoad u8x1 3 $22
+$m22 = Add $22 QR_S8_FNM
+$23 = RegionLoad u8x1 0 $m22
 $24 = Cast $23
 $25 = CmpEq $24 0
 $26 = MaskNot $25
@@ -857,11 +861,12 @@ $30 = CmpLt $28 $29
 $31 = MaskAnd $27 $30
 If $31
 $32 = LocalGet 7
-$33 = RegionLoad 10 0
+$33 = RegionLoad 2 0
 $34 = Mul $32 $33
 $35 = Add $34 %5
 $36 = ShrU %1 3
-$37 = RegionLoad u8x1 5 $36
+$m23 = Add $36 QR_S8_CW
+$37 = RegionLoad u8x1 0 $m23
 $38 = Cast $37
 $39 = ConstI64 7
 $40 = BitAnd %1 7
@@ -869,7 +874,8 @@ $41 = Sub $39 $40
 $42 = ShrU $38 $41
 $43 = BitAnd $42 1
 $44 = Cast u8x1 $43
-RegionStore u8x1 2 $35 $44
+$m24 = Add $35 QR_S8_MAT
+RegionStore u8x1 0 $m24 $44
 %1 = Add %1 1
 End
 %4 = Add %4 1
@@ -895,7 +901,7 @@ $0 = ConstI64 0
 Block
 Loop
 $1 = LocalGet 0
-$2 = RegionLoad 10 0
+$2 = RegionLoad 2 0
 $3 = CmpLt $1 $2
 $4 = MaskNot $3
 BrIf $4 1
@@ -903,15 +909,16 @@ BrIf $4 1
 Block
 Loop
 $5 = LocalGet 1
-$6 = RegionLoad 10 0
+$6 = RegionLoad 2 0
 $7 = CmpLt $5 $6
 $8 = MaskNot $7
 BrIf $8 1
 $9 = LocalGet 0
-$10 = RegionLoad 10 0
+$10 = RegionLoad 2 0
 $11 = Mul $9 $10
 $12 = Add $11 %1
-$13 = RegionLoad u8x1 3 $12
+$m25 = Add $12 QR_S8_FNM
+$13 = RegionLoad u8x1 0 $m25
 $14 = Cast $13
 $15 = CmpEq $14 0
 $16 = MaskNot $15
@@ -922,18 +929,20 @@ $20 = CmpEq $19 0
 $21 = MaskAnd $17 $20
 If $21
 $22 = LocalGet 0
-$23 = RegionLoad 10 0
+$23 = RegionLoad 2 0
 $24 = Mul $22 $23
 $25 = Add $24 %1
 $26 = LocalGet 0
-$27 = RegionLoad 10 0
+$27 = RegionLoad 2 0
 $28 = Mul $26 $27
 $29 = Add $28 %1
-$30 = RegionLoad u8x1 2 $29
+$m26 = Add $29 QR_S8_MAT
+$30 = RegionLoad u8x1 0 $m26
 $31 = Cast $30
 $32 = BitXor $31 1
 $33 = Cast u8x1 $32
-RegionStore u8x1 2 $25 $33
+$m27 = Add $25 QR_S8_MAT
+RegionStore u8x1 0 $m27 $33
 End
 %1 = Add %1 1
 Br 0
@@ -947,7 +956,7 @@ Return 0
 End 0
 # size
 Func 18
-$0 = RegionLoad 10 0
+$0 = RegionLoad 2 0
 Return $0
 End 0
 # encode
@@ -997,11 +1006,11 @@ $10 = Sub 0 1
 Return $10
 End
 $11 = LocalGet 1
-RegionStore 10 1 $11
+RegionStore 2 1 $11
 $12 = ConstI64 17
 $13 = Mul 4 %1
 $14 = Add $12 $13
-RegionStore 10 0 $14
+RegionStore 2 0 $14
 %3 = Call 4(%1)
 %4 = 0
 Block
@@ -1011,13 +1020,14 @@ $16 = MaskNot $15
 BrIf $16 1
 $17 = LocalGet 4
 $18 = Cast u8x1 0
-RegionStore u8x1 4 $17 $18
+$m28 = Add $17 QR_S8_DAT
+RegionStore u8x1 0 $m28 $18
 %4 = Add %4 1
 Br 0
 End
 End
 $19 = ConstI64 0
-RegionStore 10 2 $19
+RegionStore 2 2 $19
 Call 5(4, 4)
 $20 = CmpGt %1 9
 $21 = MaskNot $20
@@ -1040,7 +1050,7 @@ Br 0
 End
 End
 $26 = Mul %3 8
-$27 = RegionLoad 10 2
+$27 = RegionLoad 2 2
 %5 = Sub $26 $27
 %6 = 4
 $28 = CmpLt %5 4
@@ -1050,7 +1060,7 @@ End
 Call 5(0, %6)
 Block
 Loop
-$29 = RegionLoad 10 2
+$29 = RegionLoad 2 2
 $30 = BitAnd $29 7
 $31 = CmpEq $30 0
 $32 = MaskNot $31
@@ -1063,7 +1073,7 @@ End
 %7 = 236
 Block
 Loop
-$34 = RegionLoad 10 2
+$34 = RegionLoad 2 2
 $35 = Mul %3 8
 $36 = CmpLt $34 $35
 $37 = MaskNot $36
@@ -1138,10 +1148,12 @@ $62 = CmpLt %4 %14
 If $62
 $63 = LocalGet 15
 $64 = Add %12 %4
-$65 = RegionLoad u8x1 4 $64
+$m29 = Add $64 QR_S8_DAT
+$65 = RegionLoad u8x1 0 $m29
 $66 = Cast $65
 $67 = Cast u8x1 $66
-RegionStore u8x1 5 $63 $67
+$m30 = Add $63 QR_S8_CW
+RegionStore u8x1 0 $m30 $67
 %15 = Add %15 1
 End
 %12 = Add %12 %14
@@ -1168,10 +1180,12 @@ BrIf $71 1
 $72 = LocalGet 15
 $73 = Mul %13 %9
 $74 = Add $73 %4
-$75 = RegionLoad u8x1 6 $74
+$m31 = Add $74 QR_S8_ECB
+$75 = RegionLoad u8x1 0 $m31
 $76 = Cast $75
 $77 = Cast u8x1 $76
-RegionStore u8x1 5 $72 $77
+$m32 = Add $72 QR_S8_CW
+RegionStore u8x1 0 $m32 $77
 %15 = Add %15 1
 %13 = Add %13 1
 Br 0
@@ -1185,7 +1199,7 @@ Call 15()
 Call 16(%15)
 Call 17()
 Call 13(0)
-$78 = RegionLoad 10 0
+$78 = RegionLoad 2 0
 Return $78
 End 0
 # px
@@ -1194,12 +1208,12 @@ $0 = CmpLt %0 0
 $1 = CmpLt %1 0
 $2 = MaskOr $0 $1
 $3 = LocalGet 0
-$4 = RegionLoad 10 0
+$4 = RegionLoad 2 0
 $5 = CmpLt $3 $4
 $6 = MaskNot $5
 $7 = MaskOr $2 $6
 $8 = LocalGet 1
-$9 = RegionLoad 10 0
+$9 = RegionLoad 2 0
 $10 = CmpLt $8 $9
 $11 = MaskNot $10
 $12 = MaskOr $7 $11
@@ -1207,10 +1221,11 @@ If $12
 Return 0
 End
 $13 = LocalGet 1
-$14 = RegionLoad 10 0
+$14 = RegionLoad 2 0
 $15 = Mul $13 $14
 $16 = Add $15 %0
-$17 = RegionLoad u8x1 2 $16
+$m33 = Add $16 QR_S8_MAT
+$17 = RegionLoad u8x1 0 $m33
 $18 = Cast $17
 Return $18
 End 0
@@ -1218,13 +1233,16 @@ End 0
 Func 21
 $0 = LocalGet 0
 $1 = Cast u8x1 %1
-RegionStore u8x1 1 $0 $1
+$m34 = Add $0 QR_S8_OUT
+RegionStore u8x1 0 $m34 $1
 $2 = Add %0 1
 $3 = Cast u8x1 %2
-RegionStore u8x1 1 $2 $3
+$m35 = Add $2 QR_S8_OUT
+RegionStore u8x1 0 $m35 $3
 $4 = Add %0 2
 $5 = Cast u8x1 %3
-RegionStore u8x1 1 $4 $5
+$m36 = Add $4 QR_S8_OUT
+RegionStore u8x1 0 $m36 $5
 $6 = Add %0 3
 Return $6
 End 0
@@ -1241,7 +1259,7 @@ $0 = ConstI64 0
 Block
 Loop
 $1 = LocalGet 1
-$2 = RegionLoad 10 0
+$2 = RegionLoad 2 0
 $3 = Add $2 4
 $4 = CmpLt $1 $3
 $5 = MaskNot $4
@@ -1250,7 +1268,7 @@ BrIf $5 1
 Block
 Loop
 $6 = LocalGet 2
-$7 = RegionLoad 10 0
+$7 = RegionLoad 2 0
 $8 = Add $7 4
 $9 = CmpLt $6 $8
 $10 = MaskNot $9
@@ -1267,7 +1285,8 @@ $17 = MaskAnd $14 $16
 If $17
 $18 = LocalGet 0
 $19 = Cast u8x1 32
-RegionStore u8x1 1 $18 $19
+$m37 = Add $18 QR_S8_OUT
+RegionStore u8x1 0 $m37 $19
 %0 = Add %0 1
 Else
 $20 = CmpEq %3 0
@@ -1290,7 +1309,8 @@ End
 End
 $24 = LocalGet 0
 $25 = Cast u8x1 10
-RegionStore u8x1 1 $24 $25
+$m38 = Add $24 QR_S8_OUT
+RegionStore u8x1 0 $m38 $25
 %0 = Add %0 1
 %1 = Add %1 2
 Br 0

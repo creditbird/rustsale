@@ -1,14 +1,59 @@
 # Hand-maintained pure Rul source of truth (RS-V4 #347); no generator, edit this file directly.
 # RS-V4 #422: groups 15 `backup` and 16 `restore` dispatch to clibk::run(group) (import slot 10, formerly the unused cli_http::data_dir).
 cap 0x5f8
+# RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S8_KEY = 0
+const HTTP_S8_VAL = 64
+const HTTP_S8_ARGB = 4160
+const HTTP_S8_HDR = 20544
+const HTTP_S8_SA = 22592
+const HTTP_S8_URL = 22608
+const HTTP_S8_TOK = 23120
+const HTTP_S8_DDIR = 23632
+const HTTP_S8_TOTAL = 24656
+# RS #449: mirrors the cli_http.s64 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
+const HTTP_S64_ARGO = 0
+const HTTP_S64_CFG = 136
+const HTTP_S64_TOTAL = 152
+# RS #449: mirrors the qr_ascii.s8 layout owned by rul-core/cli/qr_ascii.rul (offsets must stay identical)
+const QR_S8_IN = 0
+const QR_S8_OUT = 512
+const QR_S8_MAT = 8704
+const QR_S8_FNM = 11953
+const QR_S8_DAT = 15202
+const QR_S8_CW = 15502
+const QR_S8_ECB = 15902
+const QR_S8_TOTAL = 16062
+# RS #449: mirrors the qr_ascii.s64 layout owned by rul-core/cli/qr_ascii.rul (offsets must stay identical)
+const QR_S64_GEN = 0
+const QR_S64_GEXP = 32
+const QR_S64_GLOG = 544
+const QR_S64_TOTAL = 800
+# RS #449: mirrors the sha256_hex.s8 layout owned by rul-core/cli/sha256_hex.rul (offsets must stay identical)
+const SHA_S8_HEX = 0
+const SHA_S8_DIG = 256
+const SHA_S8_TOTAL = 288
+# RS #449: mirrors the sha256_hex.s64 layout owned by rul-core/cli/sha256_hex.rul (offsets must stay identical)
+const SHA_S64_W = 0
+const SHA_S64_HH = 64
+const SHA_S64_TOTAL = 72
+# RS #449: mirrors the cli_token.s8 layout owned by rul-core/cli/cli_token.rul (offsets must stay identical)
+const TOK_S8_NM = 0
+const TOK_S8_SC = 128
+const TOK_S8_TK = 384
+const TOK_S8_TL = 512
+const TOK_S8_TOTAL = 520
+# RS #449: region cli_main.s8 is one u8 region holding 5 sub-buffers at fixed element offsets (no overlap; sizes = former region sizes); importers mirror these consts
+const MAIN_S8_HB = 0
+const MAIN_S8_RAW = 4096
+const MAIN_S8_QP = 8192
+const MAIN_S8_AID = 10240
+const MAIN_S8_NL = 10496
+const MAIN_S8_TOTAL = 10504
 export region cli_main.sx 0
-export region cli_main.hb 1
+export region cli_main.s8 1
 export region cli_main.lk 2
-export region cli_main.raw 3
-export region cli_main.qp 4
-export region cli_main.aid 5
-export region cli_main.nl 6
-export region cli_main.__g 7
+export region cli_main.__g 3
 export func cli_main::__ginit 46
 import func cli_http::__ginit 0
 import func cli_http::argc 1
@@ -56,373 +101,327 @@ import func cli_help::print_top 42
 import func cli_help::print_group 43
 import func cli_help::print_group_name 44
 import func cli_commands::run 45
-import region cli_http.__g 8
-import region cli_http.argb 9
-import region cli_http.argo 10
-import region cli_http.val 11
-import region cli_http.cfg 12
-import region cli_http.ddir 13
-import region cli_http.env 14
-import region cli_http.hdr 15
-import region cli_http.key 16
-import region cli_http.out 17
-import region cli_http.req 18
-import region cli_http.resp 19
-import region cli_http.sa 20
-import region cli_http.tok 21
-import region cli_http.url 22
-import region sha256_hex.dig 23
-import region sha256_hex.hex 24
-import region sha256_hex.hh 25
-import region sha256_hex.msg 26
-import region sha256_hex.w 27
-import region qr_ascii.__g 28
-import region qr_ascii.cw 29
-import region qr_ascii.dat 30
-import region qr_ascii.ecb 31
-import region qr_ascii.fnm 32
-import region qr_ascii.gen 33
-import region qr_ascii.gexp 34
-import region qr_ascii.glog 35
-import region qr_ascii.in 36
-import region qr_ascii.mat 37
-import region qr_ascii.out 38
-import region cli_token.__g 39
-import region cli_token.nf 40
-import region cli_token.nm 41
-import region cli_token.path 42
-import region cli_token.sc 43
-import region cli_token.tk 44
-import region cli_token.tl 45
-import region cli_token.tmp 46
-import region cli.help_buf 47
-import region cli.help_in 48
-import region sqlitx.handles 49
-import region sqlitx.sql 50
-import region sqlitx.buf 51
-import region sqlitx.null 52
-import region bk.io 53
-import region bk.buf 54
-import region bk.out 55
-import region bk.state 56
+import region cli_http.__g 4
+import region cli_http.s8 5
+import region cli_http.s64 6
+import region cli_http.env 7
+import region cli_http.out 8
+import region cli_http.req 9
+import region cli_http.resp 10
+import region sha256_hex.s8 11
+import region sha256_hex.s64 12
+import region sha256_hex.msg 13
+import region qr_ascii.__g 14
+import region qr_ascii.s8 15
+import region qr_ascii.s64 16
+import region cli_token.__g 17
+import region cli_token.nf 18
+import region cli_token.s8 19
+import region cli_token.path 20
+import region cli_token.tmp 21
+import region cli.help_buf 22
+import region cli.help_in 23
+import region sqlitx.handles 24
+import region sqlitx.sql 25
+import region sqlitx.buf 26
+import region sqlitx.null 27
+import region bk.io 28
+import region bk.buf 29
+import region bk.out 30
+import region bk.state 31
 ffi 0 lib="libc.so.6" sym="execl" params=ptr_nul,ptr_nul,ptr_nul,ptr_nul,i64 ret=i64
 ffi 1 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 ffi 2 lib="libc.so.6" sym="usleep" params=i64 ret=i64
 proof 1 rule=region_decl target=0 lo=0 hi=8192 witness=u8:plain
-proof 2 rule=region_decl target=1 lo=0 hi=4096 witness=u8:plain
+proof 2 rule=region_decl target=1 lo=0 hi=MAIN_S8_TOTAL witness=u8:plain
 proof 3 rule=region_decl target=2 lo=0 hi=1600 witness=u8:plain
-proof 4 rule=region_decl target=3 lo=0 hi=4096 witness=u8:plain
-proof 5 rule=region_decl target=4 lo=0 hi=2048 witness=u8:plain
-proof 6 rule=region_decl target=5 lo=0 hi=256 witness=u8:plain
-proof 7 rule=region_decl target=6 lo=0 hi=8 witness=u8:plain
-proof 8 rule=region_decl target=7 lo=0 hi=16 witness=i64:plain
-proof 9 rule=region_decl target=8 lo=0 hi=16 witness=i64:plain
-proof 10 rule=region_decl target=9 lo=0 hi=16384 witness=u8:plain
-proof 11 rule=region_decl target=10 lo=0 hi=136 witness=i64:plain
-proof 12 rule=region_decl target=11 lo=0 hi=4096 witness=u8:plain
-proof 13 rule=region_decl target=12 lo=0 hi=16 witness=i64:plain
-proof 14 rule=region_decl target=13 lo=0 hi=1024 witness=u8:plain
-proof 15 rule=region_decl target=14 lo=0 hi=65536 witness=u8:plain
-proof 16 rule=region_decl target=15 lo=0 hi=2048 witness=u8:plain
-proof 17 rule=region_decl target=16 lo=0 hi=64 witness=u8:plain
-proof 18 rule=region_decl target=17 lo=0 hi=65536 witness=u8:plain
-proof 19 rule=region_decl target=18 lo=0 hi=65536 witness=u8:plain
-proof 20 rule=region_decl target=19 lo=0 hi=1048576 witness=u8:plain
-proof 21 rule=region_decl target=20 lo=0 hi=16 witness=u8:plain
-proof 22 rule=region_decl target=21 lo=0 hi=512 witness=u8:plain
-proof 23 rule=region_decl target=22 lo=0 hi=512 witness=u8:plain
-proof 24 rule=region_decl target=23 lo=0 hi=32 witness=u8:plain
-proof 25 rule=region_decl target=24 lo=0 hi=256 witness=u8:plain
-proof 26 rule=region_decl target=25 lo=0 hi=8 witness=i64:plain
-proof 27 rule=region_decl target=26 lo=0 hi=65536 witness=u8:plain
-proof 28 rule=region_decl target=27 lo=0 hi=64 witness=i64:plain
-proof 29 rule=region_decl target=28 lo=0 hi=16 witness=i64:plain
-proof 30 rule=region_decl target=29 lo=0 hi=400 witness=u8:plain
-proof 31 rule=region_decl target=30 lo=0 hi=300 witness=u8:plain
-proof 32 rule=region_decl target=31 lo=0 hi=160 witness=u8:plain
-proof 33 rule=region_decl target=32 lo=0 hi=3249 witness=u8:plain
-proof 34 rule=region_decl target=33 lo=0 hi=32 witness=i64:plain
-proof 35 rule=region_decl target=34 lo=0 hi=512 witness=i64:plain
-proof 36 rule=region_decl target=35 lo=0 hi=256 witness=i64:plain
-proof 37 rule=region_decl target=36 lo=0 hi=512 witness=u8:plain
-proof 38 rule=region_decl target=37 lo=0 hi=3249 witness=u8:plain
-proof 39 rule=region_decl target=38 lo=0 hi=8192 witness=u8:plain
-proof 40 rule=region_decl target=39 lo=0 hi=16 witness=i64:plain
-proof 41 rule=region_decl target=40 lo=0 hi=262144 witness=u8:plain
-proof 42 rule=region_decl target=41 lo=0 hi=128 witness=u8:plain
-proof 43 rule=region_decl target=42 lo=0 hi=1100 witness=u8:plain
-proof 44 rule=region_decl target=43 lo=0 hi=256 witness=u8:plain
-proof 45 rule=region_decl target=44 lo=0 hi=128 witness=u8:plain
-proof 46 rule=region_decl target=45 lo=0 hi=8 witness=u8:plain
-proof 47 rule=region_decl target=46 lo=0 hi=1120 witness=u8:plain
-proof 48 rule=region_decl target=47 lo=0 hi=4096 witness=u8:plain
-proof 49 rule=region_decl target=48 lo=0 hi=256 witness=u8:plain
-proof 50 rule=func_sig target=0 lo=0 hi=0 witness=i64
-proof 51 rule=func_sig target=1 lo=0 hi=0 witness=i64
-proof 52 rule=func_sig target=2 lo=1 hi=i64 witness=i64
-proof 53 rule=func_sig target=3 lo=0 hi=0 witness=i64
-proof 54 rule=func_sig target=4 lo=0 hi=0 witness=i64
-proof 55 rule=func_sig target=5 lo=1 hi=i64 witness=i64
-proof 56 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
-proof 57 rule=func_sig target=7 lo=1 hi=i64 witness=i64
-proof 58 rule=func_sig target=8 lo=1 hi=i64 witness=i64
-proof 59 rule=func_sig target=9 lo=1 hi=i64 witness=i64
-proof 60 rule=func_sig target=10 lo=1 hi=i64 witness=i64
-proof 61 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
-proof 62 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
-proof 63 rule=func_sig target=13 lo=1 hi=i64 witness=i64
-proof 64 rule=func_sig target=14 lo=1 hi=i64 witness=i64
-proof 65 rule=func_sig target=15 lo=0 hi=0 witness=i64
-proof 66 rule=func_sig target=16 lo=1 hi=i64 witness=i64
-proof 67 rule=func_sig target=17 lo=1 hi=i64 witness=i64
-proof 68 rule=func_sig target=18 lo=1 hi=i64 witness=i64
-proof 69 rule=func_sig target=19 lo=1 hi=i64 witness=i64
-proof 70 rule=func_sig target=20 lo=0 hi=0 witness=i64
-proof 71 rule=func_sig target=21 lo=0 hi=0 witness=i64
-proof 72 rule=func_sig target=22 lo=0 hi=0 witness=i64
-proof 73 rule=func_sig target=23 lo=1 hi=i64 witness=i64
-proof 74 rule=func_sig target=24 lo=1 hi=i64 witness=i64
-proof 75 rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
-proof 76 rule=func_sig target=26 lo=1 hi=i64 witness=i64
-proof 77 rule=func_sig target=27 lo=1 hi=i64 witness=i64
-proof 78 rule=func_sig target=28 lo=0 hi=0 witness=i64
-proof 79 rule=func_sig target=29 lo=1 hi=i64 witness=i64
-proof 80 rule=func_sig target=30 lo=1 hi=i64 witness=i64
-proof 81 rule=func_sig target=31 lo=0 hi=0 witness=i64
-proof 82 rule=func_sig target=32 lo=0 hi=0 witness=i64
-proof 83 rule=func_sig target=33 lo=0 hi=0 witness=i64
-proof 84 rule=func_sig target=34 lo=0 hi=0 witness=i64
-proof 85 rule=func_sig target=35 lo=1 hi=i64 witness=i64
-proof 86 rule=func_sig target=36 lo=0 hi=0 witness=i64
-proof 87 rule=func_sig target=37 lo=0 hi=0 witness=i64
-proof 88 rule=func_sig target=38 lo=0 hi=0 witness=i64
-proof 89 rule=func_sig target=39 lo=0 hi=0 witness=i64
-proof 90 rule=func_sig target=40 lo=1 hi=i64 witness=i64
-proof 91 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
-proof 92 rule=func_sig target=42 lo=1 hi=i64 witness=i64
-proof 93 rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
-proof 94 rule=func_sig target=44 lo=3 hi=i64,i64,i64 witness=i64
-proof 95 rule=func_sig target=45 lo=1 hi=i64 witness=i64
-proof 96 rule=func_sig target=46 lo=0 hi=0 witness=i64
-proof 97 rule=func_sig target=47 lo=1 hi=i64 witness=i64
-proof 98 rule=func_sig target=48 lo=0 hi=0 witness=i64
-proof 99 rule=func_sig target=49 lo=1 hi=i64 witness=i64
-proof 100 rule=func_sig target=50 lo=2 hi=i64,i64 witness=i64
-proof 101 rule=func_sig target=51 lo=1 hi=i64 witness=i64
-proof 102 rule=func_sig target=52 lo=0 hi=0 witness=i64
-proof 103 rule=func_sig target=53 lo=0 hi=0 witness=i64
-proof 104 rule=func_sig target=54 lo=2 hi=i64,i64 witness=i64
-proof 105 rule=func_sig target=55 lo=3 hi=i64,i64,i64 witness=i64
-proof 106 rule=func_sig target=56 lo=0 hi=0 witness=i64
-proof 107 rule=func_sig target=57 lo=1 hi=i64 witness=i64
-proof 108 rule=func_sig target=58 lo=1 hi=i64 witness=i64
-proof 109 rule=func_sig target=59 lo=0 hi=0 witness=i64
-proof 110 rule=func_sig target=60 lo=1 hi=i64 witness=i64
-proof 111 rule=func_sig target=61 lo=1 hi=i64 witness=i64
-proof 112 rule=func_sig target=62 lo=1 hi=i64 witness=i64
-proof 113 rule=func_sig target=63 lo=1 hi=i64 witness=i64
-proof 114 rule=func_sig target=64 lo=1 hi=i64 witness=i64
-proof 115 rule=func_sig target=65 lo=1 hi=i64 witness=i64
-proof 116 rule=func_sig target=66 lo=1 hi=i64 witness=i64
-proof 117 rule=func_sig target=67 lo=1 hi=i64 witness=i64
-proof 118 rule=func_sig target=68 lo=1 hi=i64 witness=i64
-proof 119 rule=func_sig target=69 lo=1 hi=i64 witness=i64
-proof 120 rule=func_sig target=70 lo=2 hi=i64,i64 witness=i64
-proof 121 rule=func_sig target=71 lo=2 hi=i64,i64 witness=i64
-proof 122 rule=func_sig target=72 lo=1 hi=i64 witness=i64
-proof 123 rule=func_sig target=73 lo=1 hi=i64 witness=i64
-proof 124 rule=func_sig target=74 lo=1 hi=i64 witness=i64
-proof 125 rule=func_sig target=75 lo=1 hi=i64 witness=i64
-proof 126 rule=func_sig target=76 lo=1 hi=i64 witness=i64
-proof 127 rule=func_sig target=77 lo=1 hi=i64 witness=i64
-proof 128 rule=func_sig target=78 lo=1 hi=i64 witness=i64
-proof 129 rule=func_sig target=79 lo=1 hi=i64 witness=i64
-proof 130 rule=func_sig target=80 lo=1 hi=i64 witness=i64
-proof 131 rule=func_sig target=81 lo=1 hi=i64 witness=i64
-proof 132 rule=func_sig target=82 lo=1 hi=i64 witness=i64
-proof 133 rule=func_sig target=83 lo=1 hi=i64 witness=i64
-proof 134 rule=func_sig target=84 lo=1 hi=i64 witness=i64
-proof 135 rule=func_sig target=85 lo=1 hi=i64 witness=i64
-proof 136 rule=func_sig target=86 lo=1 hi=i64 witness=i64
-proof 137 rule=func_sig target=87 lo=1 hi=i64 witness=i64
-proof 138 rule=func_sig target=88 lo=1 hi=i64 witness=i64
-proof 139 rule=func_sig target=89 lo=1 hi=i64 witness=i64
-proof 140 rule=func_sig target=90 lo=1 hi=i64 witness=i64
-proof 141 rule=func_sig target=91 lo=1 hi=i64 witness=i64
-proof 142 rule=func_sig target=92 lo=1 hi=i64 witness=i64
-proof 143 rule=func_sig target=93 lo=1 hi=i64 witness=i64
-proof 144 rule=func_sig target=94 lo=1 hi=i64 witness=i64
-proof 145 rule=func_sig target=95 lo=1 hi=i64 witness=i64
-proof 146 rule=func_sig target=96 lo=2 hi=i64,i64 witness=i64
-proof 147 rule=func_sig target=97 lo=2 hi=i64,i64 witness=i64
-proof 148 rule=func_sig target=98 lo=1 hi=i64 witness=i64
-proof 149 rule=func_sig target=99 lo=1 hi=i64 witness=i64
-proof 150 rule=func_sig target=100 lo=1 hi=i64 witness=i64
-proof 151 rule=func_sig target=101 lo=1 hi=i64 witness=i64
-proof 152 rule=func_sig target=102 lo=1 hi=i64 witness=i64
-proof 153 rule=func_sig target=103 lo=1 hi=i64 witness=i64
-proof 154 rule=func_sig target=104 lo=1 hi=i64 witness=i64
-proof 155 rule=func_sig target=105 lo=1 hi=i64 witness=i64
-proof 156 rule=func_sig target=106 lo=1 hi=i64 witness=i64
-proof 157 rule=func_sig target=107 lo=1 hi=i64 witness=i64
-proof 158 rule=func_sig target=108 lo=1 hi=i64 witness=i64
-proof 159 rule=func_sig target=109 lo=1 hi=i64 witness=i64
-proof 160 rule=func_sig target=110 lo=1 hi=i64 witness=i64
-proof 161 rule=func_sig target=111 lo=1 hi=i64 witness=i64
-proof 162 rule=func_sig target=112 lo=3 hi=i64,i64,i64 witness=i64
-proof 163 rule=func_sig target=113 lo=1 hi=i64 witness=i64
-proof 164 rule=func_sig target=114 lo=1 hi=i64 witness=i64
-proof 165 rule=func_sig target=115 lo=3 hi=i64,i64,i64 witness=i64
-proof 166 rule=func_sig target=116 lo=1 hi=i64 witness=i64
-proof 167 rule=func_sig target=117 lo=3 hi=i64,i64,i64 witness=i64
-proof 168 rule=func_sig target=118 lo=1 hi=i64 witness=i64
-proof 169 rule=func_sig target=119 lo=3 hi=i64,i64,i64 witness=i64
-proof 170 rule=func_sig target=120 lo=1 hi=i64 witness=i64
-proof 171 rule=func_sig target=121 lo=3 hi=i64,i64,i64 witness=i64
-proof 172 rule=func_sig target=122 lo=1 hi=i64 witness=i64
-proof 173 rule=func_sig target=123 lo=2 hi=i64,i64 witness=i64
-proof 174 rule=func_sig target=124 lo=2 hi=i64,i64 witness=i64
-proof 175 rule=func_sig target=125 lo=2 hi=i64,i64 witness=i64
-proof 176 rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
-proof 177 rule=func_sig target=127 lo=0 hi=0 witness=i64
-func_region_effect func=0 slot=8 pre=owned post=owned
-func_region_effect func=1 slot=8 pre=owned post=owned
-func_region_effect func=2 slots=8..=11 pre=owned post=owned
-func_region_effect func=3 slots=8..=10,12..=22,11 pre=owned post=owned
-func_region_effect func=4 slot=8 pre=owned post=owned
-func_region_effect func=5 slots=8..=11 pre=owned post=owned
-func_region_effect func=6 slots=8..=10,16,11 pre=owned post=owned
-func_region_effect func=7 slots=8..=10,16,11 pre=owned post=owned
-func_region_effect func=8 slots=8,14,16,11 pre=owned post=owned
-func_region_effect func=9 slots=8..=10,16,11 pre=owned post=owned
-func_region_effect func=10 slots=8..=11,16,49 pre=owned post=owned
-func_region_effect func=11 slot=18 pre=owned post=owned
-func_region_effect func=12 slots=18,11 pre=owned post=owned
-func_region_effect func=13 slot=11 pre=owned post=owned
-func_region_effect func=14 slots=8,19 pre=owned post=owned
-func_region_effect func=15 slot=8 pre=owned post=owned
-func_region_effect func=16 slots=8..=10,12,14..=22,11 pre=owned post=owned
-func_region_effect func=17 slots=8..=10,12,14..=22,11 pre=owned post=owned
+proof 4 rule=region_decl target=3 lo=0 hi=16 witness=i64:plain
+proof 5 rule=region_decl target=4 lo=0 hi=16 witness=i64:plain
+proof 6 rule=region_decl target=5 lo=0 hi=HTTP_S8_TOTAL witness=u8:plain
+proof 7 rule=region_decl target=6 lo=0 hi=HTTP_S64_TOTAL witness=i64:plain
+proof 8 rule=region_decl target=7 lo=0 hi=65536 witness=u8:plain
+proof 9 rule=region_decl target=8 lo=0 hi=65536 witness=u8:plain
+proof 10 rule=region_decl target=9 lo=0 hi=65536 witness=u8:plain
+proof 11 rule=region_decl target=10 lo=0 hi=1048576 witness=u8:plain
+proof 12 rule=region_decl target=11 lo=0 hi=SHA_S8_TOTAL witness=u8:plain
+proof 13 rule=region_decl target=12 lo=0 hi=SHA_S64_TOTAL witness=i64:plain
+proof 14 rule=region_decl target=13 lo=0 hi=65536 witness=u8:plain
+proof 15 rule=region_decl target=14 lo=0 hi=16 witness=i64:plain
+proof 16 rule=region_decl target=15 lo=0 hi=QR_S8_TOTAL witness=u8:plain
+proof 17 rule=region_decl target=16 lo=0 hi=QR_S64_TOTAL witness=i64:plain
+proof 18 rule=region_decl target=17 lo=0 hi=16 witness=i64:plain
+proof 19 rule=region_decl target=18 lo=0 hi=262144 witness=u8:plain
+proof 20 rule=region_decl target=19 lo=0 hi=TOK_S8_TOTAL witness=u8:plain
+proof 21 rule=region_decl target=20 lo=0 hi=1100 witness=u8:plain
+proof 22 rule=region_decl target=21 lo=0 hi=1120 witness=u8:plain
+proof 23 rule=region_decl target=22 lo=0 hi=4096 witness=u8:plain
+proof 24 rule=region_decl target=23 lo=0 hi=256 witness=u8:plain
+proof 25 rule=func_sig target=0 lo=0 hi=0 witness=i64
+proof 26 rule=func_sig target=1 lo=0 hi=0 witness=i64
+proof 27 rule=func_sig target=2 lo=1 hi=i64 witness=i64
+proof 28 rule=func_sig target=3 lo=0 hi=0 witness=i64
+proof 29 rule=func_sig target=4 lo=0 hi=0 witness=i64
+proof 30 rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof 31 rule=func_sig target=6 lo=2 hi=i64,i64 witness=i64
+proof 32 rule=func_sig target=7 lo=1 hi=i64 witness=i64
+proof 33 rule=func_sig target=8 lo=1 hi=i64 witness=i64
+proof 34 rule=func_sig target=9 lo=1 hi=i64 witness=i64
+proof 35 rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof 36 rule=func_sig target=11 lo=2 hi=i64,i64 witness=i64
+proof 37 rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof 38 rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof 39 rule=func_sig target=14 lo=1 hi=i64 witness=i64
+proof 40 rule=func_sig target=15 lo=0 hi=0 witness=i64
+proof 41 rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof 42 rule=func_sig target=17 lo=1 hi=i64 witness=i64
+proof 43 rule=func_sig target=18 lo=1 hi=i64 witness=i64
+proof 44 rule=func_sig target=19 lo=1 hi=i64 witness=i64
+proof 45 rule=func_sig target=20 lo=0 hi=0 witness=i64
+proof 46 rule=func_sig target=21 lo=0 hi=0 witness=i64
+proof 47 rule=func_sig target=22 lo=0 hi=0 witness=i64
+proof 48 rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof 49 rule=func_sig target=24 lo=1 hi=i64 witness=i64
+proof 50 rule=func_sig target=25 lo=2 hi=i64,i64 witness=i64
+proof 51 rule=func_sig target=26 lo=1 hi=i64 witness=i64
+proof 52 rule=func_sig target=27 lo=1 hi=i64 witness=i64
+proof 53 rule=func_sig target=28 lo=0 hi=0 witness=i64
+proof 54 rule=func_sig target=29 lo=1 hi=i64 witness=i64
+proof 55 rule=func_sig target=30 lo=1 hi=i64 witness=i64
+proof 56 rule=func_sig target=31 lo=0 hi=0 witness=i64
+proof 57 rule=func_sig target=32 lo=0 hi=0 witness=i64
+proof 58 rule=func_sig target=33 lo=0 hi=0 witness=i64
+proof 59 rule=func_sig target=34 lo=0 hi=0 witness=i64
+proof 60 rule=func_sig target=35 lo=1 hi=i64 witness=i64
+proof 61 rule=func_sig target=36 lo=0 hi=0 witness=i64
+proof 62 rule=func_sig target=37 lo=0 hi=0 witness=i64
+proof 63 rule=func_sig target=38 lo=0 hi=0 witness=i64
+proof 64 rule=func_sig target=39 lo=0 hi=0 witness=i64
+proof 65 rule=func_sig target=40 lo=1 hi=i64 witness=i64
+proof 66 rule=func_sig target=41 lo=2 hi=i64,i64 witness=i64
+proof 67 rule=func_sig target=42 lo=1 hi=i64 witness=i64
+proof 68 rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
+proof 69 rule=func_sig target=44 lo=3 hi=i64,i64,i64 witness=i64
+proof 70 rule=func_sig target=45 lo=1 hi=i64 witness=i64
+proof 71 rule=func_sig target=46 lo=0 hi=0 witness=i64
+proof 72 rule=func_sig target=47 lo=1 hi=i64 witness=i64
+proof 73 rule=func_sig target=48 lo=0 hi=0 witness=i64
+proof 74 rule=func_sig target=49 lo=1 hi=i64 witness=i64
+proof 75 rule=func_sig target=50 lo=2 hi=i64,i64 witness=i64
+proof 76 rule=func_sig target=51 lo=1 hi=i64 witness=i64
+proof 77 rule=func_sig target=52 lo=0 hi=0 witness=i64
+proof 78 rule=func_sig target=53 lo=0 hi=0 witness=i64
+proof 79 rule=func_sig target=54 lo=2 hi=i64,i64 witness=i64
+proof 80 rule=func_sig target=55 lo=3 hi=i64,i64,i64 witness=i64
+proof 81 rule=func_sig target=56 lo=0 hi=0 witness=i64
+proof 82 rule=func_sig target=57 lo=1 hi=i64 witness=i64
+proof 83 rule=func_sig target=58 lo=1 hi=i64 witness=i64
+proof 84 rule=func_sig target=59 lo=0 hi=0 witness=i64
+proof 85 rule=func_sig target=60 lo=1 hi=i64 witness=i64
+proof 86 rule=func_sig target=61 lo=1 hi=i64 witness=i64
+proof 87 rule=func_sig target=62 lo=1 hi=i64 witness=i64
+proof 88 rule=func_sig target=63 lo=1 hi=i64 witness=i64
+proof 89 rule=func_sig target=64 lo=1 hi=i64 witness=i64
+proof 90 rule=func_sig target=65 lo=1 hi=i64 witness=i64
+proof 91 rule=func_sig target=66 lo=1 hi=i64 witness=i64
+proof 92 rule=func_sig target=67 lo=1 hi=i64 witness=i64
+proof 93 rule=func_sig target=68 lo=1 hi=i64 witness=i64
+proof 94 rule=func_sig target=69 lo=1 hi=i64 witness=i64
+proof 95 rule=func_sig target=70 lo=2 hi=i64,i64 witness=i64
+proof 96 rule=func_sig target=71 lo=2 hi=i64,i64 witness=i64
+proof 97 rule=func_sig target=72 lo=1 hi=i64 witness=i64
+proof 98 rule=func_sig target=73 lo=1 hi=i64 witness=i64
+proof 99 rule=func_sig target=74 lo=1 hi=i64 witness=i64
+proof 100 rule=func_sig target=75 lo=1 hi=i64 witness=i64
+proof 101 rule=func_sig target=76 lo=1 hi=i64 witness=i64
+proof 102 rule=func_sig target=77 lo=1 hi=i64 witness=i64
+proof 103 rule=func_sig target=78 lo=1 hi=i64 witness=i64
+proof 104 rule=func_sig target=79 lo=1 hi=i64 witness=i64
+proof 105 rule=func_sig target=80 lo=1 hi=i64 witness=i64
+proof 106 rule=func_sig target=81 lo=1 hi=i64 witness=i64
+proof 107 rule=func_sig target=82 lo=1 hi=i64 witness=i64
+proof 108 rule=func_sig target=83 lo=1 hi=i64 witness=i64
+proof 109 rule=func_sig target=84 lo=1 hi=i64 witness=i64
+proof 110 rule=func_sig target=85 lo=1 hi=i64 witness=i64
+proof 111 rule=func_sig target=86 lo=1 hi=i64 witness=i64
+proof 112 rule=func_sig target=87 lo=1 hi=i64 witness=i64
+proof 113 rule=func_sig target=88 lo=1 hi=i64 witness=i64
+proof 114 rule=func_sig target=89 lo=1 hi=i64 witness=i64
+proof 115 rule=func_sig target=90 lo=1 hi=i64 witness=i64
+proof 116 rule=func_sig target=91 lo=1 hi=i64 witness=i64
+proof 117 rule=func_sig target=92 lo=1 hi=i64 witness=i64
+proof 118 rule=func_sig target=93 lo=1 hi=i64 witness=i64
+proof 119 rule=func_sig target=94 lo=1 hi=i64 witness=i64
+proof 120 rule=func_sig target=95 lo=1 hi=i64 witness=i64
+proof 121 rule=func_sig target=96 lo=2 hi=i64,i64 witness=i64
+proof 122 rule=func_sig target=97 lo=2 hi=i64,i64 witness=i64
+proof 123 rule=func_sig target=98 lo=1 hi=i64 witness=i64
+proof 124 rule=func_sig target=99 lo=1 hi=i64 witness=i64
+proof 125 rule=func_sig target=100 lo=1 hi=i64 witness=i64
+proof 126 rule=func_sig target=101 lo=1 hi=i64 witness=i64
+proof 127 rule=func_sig target=102 lo=1 hi=i64 witness=i64
+proof 128 rule=func_sig target=103 lo=1 hi=i64 witness=i64
+proof 129 rule=func_sig target=104 lo=1 hi=i64 witness=i64
+proof 130 rule=func_sig target=105 lo=1 hi=i64 witness=i64
+proof 131 rule=func_sig target=106 lo=1 hi=i64 witness=i64
+proof 132 rule=func_sig target=107 lo=1 hi=i64 witness=i64
+proof 133 rule=func_sig target=108 lo=1 hi=i64 witness=i64
+proof 134 rule=func_sig target=109 lo=1 hi=i64 witness=i64
+proof 135 rule=func_sig target=110 lo=1 hi=i64 witness=i64
+proof 136 rule=func_sig target=111 lo=1 hi=i64 witness=i64
+proof 137 rule=func_sig target=112 lo=3 hi=i64,i64,i64 witness=i64
+proof 138 rule=func_sig target=113 lo=1 hi=i64 witness=i64
+proof 139 rule=func_sig target=114 lo=1 hi=i64 witness=i64
+proof 140 rule=func_sig target=115 lo=3 hi=i64,i64,i64 witness=i64
+proof 141 rule=func_sig target=116 lo=1 hi=i64 witness=i64
+proof 142 rule=func_sig target=117 lo=3 hi=i64,i64,i64 witness=i64
+proof 143 rule=func_sig target=118 lo=1 hi=i64 witness=i64
+proof 144 rule=func_sig target=119 lo=3 hi=i64,i64,i64 witness=i64
+proof 145 rule=func_sig target=120 lo=1 hi=i64 witness=i64
+proof 146 rule=func_sig target=121 lo=3 hi=i64,i64,i64 witness=i64
+proof 147 rule=func_sig target=122 lo=1 hi=i64 witness=i64
+proof 148 rule=func_sig target=123 lo=2 hi=i64,i64 witness=i64
+proof 149 rule=func_sig target=124 lo=2 hi=i64,i64 witness=i64
+proof 150 rule=func_sig target=125 lo=2 hi=i64,i64 witness=i64
+proof 151 rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
+proof 152 rule=func_sig target=127 lo=0 hi=0 witness=i64
+func_region_effect func=0 slot=4 pre=owned post=owned
+func_region_effect func=1 slot=4 pre=owned post=owned
+func_region_effect func=2 slots=4..=6 pre=owned post=owned
+func_region_effect func=3 slots=4..=10 pre=owned post=owned
+func_region_effect func=4 slot=4 pre=owned post=owned
+func_region_effect func=5 slots=4..=6 pre=owned post=owned
+func_region_effect func=6 slots=4..=6 pre=owned post=owned
+func_region_effect func=7 slots=4..=6 pre=owned post=owned
+func_region_effect func=8 slots=4,7,5 pre=owned post=owned
+func_region_effect func=9 slots=4..=6 pre=owned post=owned
+func_region_effect func=10 slots=4..=6,24 pre=owned post=owned
+func_region_effect func=11 slot=9 pre=owned post=owned
+func_region_effect func=12 slots=9,5 pre=owned post=owned
+func_region_effect func=13 slot=5 pre=owned post=owned
+func_region_effect func=14 slots=4,10 pre=owned post=owned
+func_region_effect func=15 slot=4 pre=owned post=owned
+func_region_effect func=16 slots=4..=10 pre=owned post=owned
+func_region_effect func=17 slots=4..=10 pre=owned post=owned
 func_region_effect func=18 slot=none pre=owned post=owned
-func_region_effect func=19 slot=8 pre=owned post=owned
-func_region_effect func=20 slots=8..=10,12,14..=16,18..=22,11 pre=owned post=owned
-func_region_effect func=21 slots=8,19 pre=owned post=owned
-func_region_effect func=22 slots=8,17,19 pre=owned post=owned
-func_region_effect func=23 slots=17,11 pre=owned post=owned
-func_region_effect func=24 slots=8,16,19 pre=owned post=owned
-func_region_effect func=25 slots=8,16,19 pre=owned post=owned
-func_region_effect func=26 slots=8,19,11 pre=owned post=owned
-func_region_effect func=27 slots=8,19 pre=owned post=owned
-func_region_effect func=28 slots=23..=27 pre=owned post=owned
-func_region_effect func=29 slots=23..=27 pre=owned post=owned
-func_region_effect func=30 slots=24,26 pre=owned post=owned
-func_region_effect func=31 slot=26 pre=owned post=owned
-func_region_effect func=32 slot=28 pre=owned post=owned
-func_region_effect func=33 slots=29..=38 pre=owned post=owned
-func_region_effect func=34 slot=28 pre=owned post=owned
-func_region_effect func=35 slots=28..=37 pre=owned post=owned
-func_region_effect func=36 slots=28,37,38 pre=owned post=owned
-func_region_effect func=37 slot=39 pre=owned post=owned
-func_region_effect func=38 slots=8..=10,14,16,17,19,11,39..=46,23..=27 pre=owned post=owned
-func_region_effect func=39 slot=47 pre=owned post=owned
-func_region_effect func=40 slot=47 pre=owned post=owned
-func_region_effect func=41 slot=48 pre=owned post=owned
-func_region_effect func=42 slot=47 pre=owned post=owned
-func_region_effect func=43 slot=47 pre=owned post=owned
-func_region_effect func=44 slots=47,48 pre=owned post=owned
-func_region_effect func=45 slots=16,11,18,19,17,9,10,14,15,20,22,21,12,8 pre=owned post=owned
-func_region_effect func=46 slot=7 pre=owned post=owned
-func_region_effect func=47 slot=17 pre=owned post=owned
-func_region_effect func=48 slots=8..=11 pre=owned post=owned
-func_region_effect func=49 slots=48,8..=11 pre=owned post=owned
-func_region_effect func=50 slots=8..=10,16,11,0 pre=owned post=owned
+func_region_effect func=19 slot=4 pre=owned post=owned
+func_region_effect func=20 slots=4..=7,9,10 pre=owned post=owned
+func_region_effect func=21 slots=4,10 pre=owned post=owned
+func_region_effect func=22 slots=4,8,10 pre=owned post=owned
+func_region_effect func=23 slots=8,5 pre=owned post=owned
+func_region_effect func=24 slots=4,5,10 pre=owned post=owned
+func_region_effect func=25 slots=4,5,10 pre=owned post=owned
+func_region_effect func=26 slots=4,10,5 pre=owned post=owned
+func_region_effect func=27 slots=4,10 pre=owned post=owned
+func_region_effect func=28 slots=11..=13 pre=owned post=owned
+func_region_effect func=29 slots=11..=13 pre=owned post=owned
+func_region_effect func=30 slots=11,13 pre=owned post=owned
+func_region_effect func=31 slot=13 pre=owned post=owned
+func_region_effect func=32 slot=14 pre=owned post=owned
+func_region_effect func=33 slots=15,16 pre=owned post=owned
+func_region_effect func=34 slot=14 pre=owned post=owned
+func_region_effect func=35 slots=14..=16 pre=owned post=owned
+func_region_effect func=36 slots=14,15 pre=owned post=owned
+func_region_effect func=37 slot=17 pre=owned post=owned
+func_region_effect func=38 slots=4..=8,10,17..=21,11..=13 pre=owned post=owned
+func_region_effect func=39 slot=22 pre=owned post=owned
+func_region_effect func=40 slot=22 pre=owned post=owned
+func_region_effect func=41 slot=23 pre=owned post=owned
+func_region_effect func=42 slot=22 pre=owned post=owned
+func_region_effect func=43 slot=22 pre=owned post=owned
+func_region_effect func=44 slots=22,23 pre=owned post=owned
+func_region_effect func=45 slots=5,9,10,8,6,7,4 pre=owned post=owned
+func_region_effect func=46 slot=3 pre=owned post=owned
+func_region_effect func=47 slot=8 pre=owned post=owned
+func_region_effect func=48 slots=4..=6 pre=owned post=owned
+func_region_effect func=49 slots=23,4..=6 pre=owned post=owned
+func_region_effect func=50 slots=4..=6,0 pre=owned post=owned
 func_region_effect func=51 slot=0 pre=owned post=owned
-func_region_effect func=52 slots=8..=10,14,16,17,11,2,0 pre=owned post=owned
-func_region_effect func=53 slots=8..=10,12,14..=22,11,1 pre=owned post=owned
-func_region_effect func=54 slot=18 pre=owned post=owned
-func_region_effect func=55 slots=8,16,19,11 pre=owned post=owned
-func_region_effect func=56 slots=8,16,19 pre=owned post=owned
-func_region_effect func=57 slots=8,16,19,11,7,5,4,3 pre=owned post=owned
-func_region_effect func=58 slots=8..=10,12,14..=22,11,7,5,4,3,28..=38,24,26 pre=owned post=owned
-func_region_effect func=59 slots=8..=10,12,14..=22,11,7,5,4,3,28..=38,24,26 pre=owned post=owned
-func_region_effect func=60 slot=17 pre=owned post=owned
-func_region_effect func=61 slot=17 pre=owned post=owned
-func_region_effect func=62 slot=17 pre=owned post=owned
-func_region_effect func=63 slot=17 pre=owned post=owned
-func_region_effect func=64 slot=17 pre=owned post=owned
-func_region_effect func=65 slot=17 pre=owned post=owned
-func_region_effect func=66 slot=17 pre=owned post=owned
-func_region_effect func=67 slot=17 pre=owned post=owned
-func_region_effect func=68 slot=17 pre=owned post=owned
-func_region_effect func=69 slot=17 pre=owned post=owned
-func_region_effect func=70 slot=11 pre=owned post=owned
-func_region_effect func=71 slot=11 pre=owned post=owned
-func_region_effect func=72 slot=16 pre=owned post=owned
+func_region_effect func=52 slots=4..=8,2,0 pre=owned post=owned
+func_region_effect func=53 slots=4..=10,1 pre=owned post=owned
+func_region_effect func=54 slot=9 pre=owned post=owned
+func_region_effect func=55 slots=4,5,10 pre=owned post=owned
+func_region_effect func=56 slots=4,5,10 pre=owned post=owned
+func_region_effect func=57 slots=4,5,10,3,1 pre=owned post=owned
+func_region_effect func=58 slots=4..=10,3,1,14..=16,11,13 pre=owned post=owned
+func_region_effect func=59 slots=4..=10,3,1,14..=16,11,13 pre=owned post=owned
+func_region_effect func=60 slot=8 pre=owned post=owned
+func_region_effect func=61 slot=8 pre=owned post=owned
+func_region_effect func=62 slot=8 pre=owned post=owned
+func_region_effect func=63 slot=8 pre=owned post=owned
+func_region_effect func=64 slot=8 pre=owned post=owned
+func_region_effect func=65 slot=8 pre=owned post=owned
+func_region_effect func=66 slot=8 pre=owned post=owned
+func_region_effect func=67 slot=8 pre=owned post=owned
+func_region_effect func=68 slot=8 pre=owned post=owned
+func_region_effect func=69 slot=8 pre=owned post=owned
+func_region_effect func=70 slot=5 pre=owned post=owned
+func_region_effect func=71 slot=5 pre=owned post=owned
+func_region_effect func=72 slot=5 pre=owned post=owned
 func_region_effect func=73 slot=0 pre=owned post=owned
 func_region_effect func=74 slot=0 pre=owned post=owned
 func_region_effect func=75 slot=0 pre=owned post=owned
 func_region_effect func=76 slot=0 pre=owned post=owned
-func_region_effect func=77 slot=16 pre=owned post=owned
-func_region_effect func=78 slot=16 pre=owned post=owned
-func_region_effect func=79 slot=16 pre=owned post=owned
-func_region_effect func=80 slot=16 pre=owned post=owned
-func_region_effect func=81 slot=16 pre=owned post=owned
-func_region_effect func=82 slot=16 pre=owned post=owned
+func_region_effect func=77 slot=5 pre=owned post=owned
+func_region_effect func=78 slot=5 pre=owned post=owned
+func_region_effect func=79 slot=5 pre=owned post=owned
+func_region_effect func=80 slot=5 pre=owned post=owned
+func_region_effect func=81 slot=5 pre=owned post=owned
+func_region_effect func=82 slot=5 pre=owned post=owned
 func_region_effect func=83 slot=0 pre=owned post=owned
 func_region_effect func=84 slot=0 pre=owned post=owned
 func_region_effect func=85 slot=0 pre=owned post=owned
-func_region_effect func=86 slot=18 pre=owned post=owned
-func_region_effect func=87 slot=17 pre=owned post=owned
-func_region_effect func=88 slot=17 pre=owned post=owned
-func_region_effect func=89 slot=17 pre=owned post=owned
-func_region_effect func=90 slot=17 pre=owned post=owned
-func_region_effect func=91 slot=18 pre=owned post=owned
-func_region_effect func=92 slot=18 pre=owned post=owned
-func_region_effect func=93 slot=18 pre=owned post=owned
-func_region_effect func=94 slot=16 pre=owned post=owned
-func_region_effect func=95 slot=16 pre=owned post=owned
-func_region_effect func=96 slot=11 pre=owned post=owned
-func_region_effect func=97 slot=11 pre=owned post=owned
-func_region_effect func=98 slot=16 pre=owned post=owned
-func_region_effect func=99 slot=16 pre=owned post=owned
-func_region_effect func=100 slot=16 pre=owned post=owned
-func_region_effect func=101 slot=16 pre=owned post=owned
-func_region_effect func=102 slot=16 pre=owned post=owned
-func_region_effect func=103 slot=16 pre=owned post=owned
-func_region_effect func=104 slot=16 pre=owned post=owned
-func_region_effect func=105 slot=16 pre=owned post=owned
-func_region_effect func=106 slot=16 pre=owned post=owned
-func_region_effect func=107 slot=18 pre=owned post=owned
-func_region_effect func=108 slot=18 pre=owned post=owned
-func_region_effect func=109 slot=18 pre=owned post=owned
-func_region_effect func=110 slot=36 pre=owned post=owned
-func_region_effect func=111 slot=19 pre=owned post=owned
-func_region_effect func=112 slots=19,5 pre=owned post=owned
-func_region_effect func=113 slot=19 pre=owned post=owned
-func_region_effect func=114 slot=19 pre=owned post=owned
-func_region_effect func=115 slots=19,3 pre=owned post=owned
-func_region_effect func=116 slot=19 pre=owned post=owned
-func_region_effect func=117 slots=19,36 pre=owned post=owned
-func_region_effect func=118 slot=19 pre=owned post=owned
-func_region_effect func=119 slots=19,4 pre=owned post=owned
-func_region_effect func=120 slot=19 pre=owned post=owned
-func_region_effect func=121 slots=19,38 pre=owned post=owned
-func_region_effect func=122 slot=16 pre=owned post=owned
-func_region_effect func=123 slot=11 pre=owned post=owned
-func_region_effect func=124 slot=11 pre=owned post=owned
-func_region_effect func=125 slot=11 pre=owned post=owned
-func_region_effect func=126 slot=11 pre=owned post=owned
-func_region_effect func=127 slots=47,48,8..=10,12..=22,11,7,5,1,2,6,4,3,0,39..=46,28..=38,23..=27 pre=owned post=owned
-func_region_effect func=10 slots=50..=56 pre=owned post=owned
-proof 626 rule=region_decl target=49 lo=0 hi=64 witness=i64:plain
-proof 627 rule=region_decl target=50 lo=0 hi=1048576 witness=u8:plain
-proof 628 rule=region_decl target=51 lo=0 hi=67108864 witness=u8:plain
-proof 629 rule=region_decl target=52 lo=0 hi=16 witness=u8:plain
-proof 630 rule=region_decl target=53 lo=0 hi=65536 witness=u8:plain
-proof 631 rule=region_decl target=54 lo=0 hi=262144 witness=u8:plain
-proof 632 rule=region_decl target=55 lo=0 hi=1310720 witness=u8:plain
-proof 633 rule=region_decl target=56 lo=0 hi=64 witness=i64:plain
-func_region_effect func=127 slots=49..=56 pre=owned post=owned
+func_region_effect func=86 slot=9 pre=owned post=owned
+func_region_effect func=87 slot=8 pre=owned post=owned
+func_region_effect func=88 slot=8 pre=owned post=owned
+func_region_effect func=89 slot=8 pre=owned post=owned
+func_region_effect func=90 slot=8 pre=owned post=owned
+func_region_effect func=91 slot=9 pre=owned post=owned
+func_region_effect func=92 slot=9 pre=owned post=owned
+func_region_effect func=93 slot=9 pre=owned post=owned
+func_region_effect func=94 slot=5 pre=owned post=owned
+func_region_effect func=95 slot=5 pre=owned post=owned
+func_region_effect func=96 slot=5 pre=owned post=owned
+func_region_effect func=97 slot=5 pre=owned post=owned
+func_region_effect func=98 slot=5 pre=owned post=owned
+func_region_effect func=99 slot=5 pre=owned post=owned
+func_region_effect func=100 slot=5 pre=owned post=owned
+func_region_effect func=101 slot=5 pre=owned post=owned
+func_region_effect func=102 slot=5 pre=owned post=owned
+func_region_effect func=103 slot=5 pre=owned post=owned
+func_region_effect func=104 slot=5 pre=owned post=owned
+func_region_effect func=105 slot=5 pre=owned post=owned
+func_region_effect func=106 slot=5 pre=owned post=owned
+func_region_effect func=107 slot=9 pre=owned post=owned
+func_region_effect func=108 slot=9 pre=owned post=owned
+func_region_effect func=109 slot=9 pre=owned post=owned
+func_region_effect func=110 slot=15 pre=owned post=owned
+func_region_effect func=111 slot=10 pre=owned post=owned
+func_region_effect func=112 slots=10,1 pre=owned post=owned
+func_region_effect func=113 slot=10 pre=owned post=owned
+func_region_effect func=114 slot=10 pre=owned post=owned
+func_region_effect func=115 slots=10,1 pre=owned post=owned
+func_region_effect func=116 slot=10 pre=owned post=owned
+func_region_effect func=117 slots=10,15 pre=owned post=owned
+func_region_effect func=118 slot=10 pre=owned post=owned
+func_region_effect func=119 slots=10,1 pre=owned post=owned
+func_region_effect func=120 slot=10 pre=owned post=owned
+func_region_effect func=121 slots=10,15 pre=owned post=owned
+func_region_effect func=122 slot=5 pre=owned post=owned
+func_region_effect func=123 slot=5 pre=owned post=owned
+func_region_effect func=124 slot=5 pre=owned post=owned
+func_region_effect func=125 slot=5 pre=owned post=owned
+func_region_effect func=126 slot=5 pre=owned post=owned
+func_region_effect func=127 slots=22,23,4..=10,3,1,2,0,17..=21,14..=16,11..=13 pre=owned post=owned
+func_region_effect func=10 slots=25..=31 pre=owned post=owned
+proof 153 rule=region_decl target=24 lo=0 hi=64 witness=i64:plain
+proof 154 rule=region_decl target=25 lo=0 hi=1048576 witness=u8:plain
+proof 155 rule=region_decl target=26 lo=0 hi=67108864 witness=u8:plain
+proof 156 rule=region_decl target=27 lo=0 hi=16 witness=u8:plain
+proof 157 rule=region_decl target=28 lo=0 hi=65536 witness=u8:plain
+proof 158 rule=region_decl target=29 lo=0 hi=262144 witness=u8:plain
+proof 159 rule=region_decl target=30 lo=0 hi=1310720 witness=u8:plain
+proof 160 rule=region_decl target=31 lo=0 hi=64 witness=i64:plain
+func_region_effect func=127 slots=24..=31 pre=owned post=owned
 data seg 0 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group; run `rustsale --help`\"}}\n"
 data seg 1 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"usage: rustsale auth <status|zalo-qr|whatsapp-qr> [--wait-sec N] [--attempt-id ID] [--ascii]\"}}\n"
 data seg 2 "{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid command line\"}}\n"
@@ -487,7 +486,7 @@ data seg 60 "whatsapp-qr"
 data seg 61 "help"
 # __ginit
 Func 46
-RegionNew 7 16
+RegionNew 3 16
 ConstI64 0
 End 0
 # jerr
@@ -534,7 +533,7 @@ $9 = CmpEq %0 10
 If $9
 %1 = Call 69(0)
 End
-SysWrite 1 17 0 %1
+SysWrite 1 8 0 %1
 $10 = CmpEq %0 1
 $11 = CmpEq %0 2
 $12 = MaskOr $10 $11
@@ -606,10 +605,11 @@ $6 = CmpLt %2 %1
 $7 = MaskNot $6
 BrIf $7 1
 $8 = LocalGet 2
-$9 = RegionLoad u8x1 11 %2
+$m1 = Add %2 HTTP_S8_VAL
+$9 = RegionLoad u8x1 5 $m1
 $10 = Cast $9
 $11 = Cast u8x1 $10
-RegionStore u8x1 48 $8 $11
+RegionStore u8x1 23 $8 $11
 %2 = Add %2 1
 Br 0
 End
@@ -637,7 +637,8 @@ Loop
 $3 = CmpLt %3 %2
 $4 = MaskNot $3
 BrIf $4 1
-$5 = RegionLoad u8x1 11 %3
+$m2 = Add %3 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m2
 $6 = Cast $5
 $7 = CmpEq $6 39
 If $7
@@ -663,7 +664,7 @@ $13 = CmpLt %3 %1
 $14 = MaskNot $13
 BrIf $14 1
 $15 = LocalGet 0
-$16 = RegionLoad u8x1 16 %3
+$16 = RegionLoad u8x1 5 %3
 $17 = Cast $16
 $18 = Cast u8x1 $17
 RegionStore u8x1 0 $15 $18
@@ -691,7 +692,8 @@ $25 = CmpLt %3 %2
 $26 = MaskNot $25
 BrIf $26 1
 $27 = LocalGet 0
-$28 = RegionLoad u8x1 11 %3
+$m3 = Add %3 HTTP_S8_VAL
+$28 = RegionLoad u8x1 5 $m3
 $29 = Cast $28
 $30 = Cast u8x1 $29
 RegionStore u8x1 0 $27 $30
@@ -773,7 +775,8 @@ $4 = CmpLt %4 %3
 $5 = MaskNot $4
 BrIf $5 1
 $6 = Add %0 %4
-$7 = RegionLoad u8x1 11 %4
+$m4 = Add %4 HTTP_S8_VAL
+$7 = RegionLoad u8x1 5 $m4
 $8 = Cast $7
 $9 = Cast u8x1 $8
 RegionStore u8x1 0 $6 $9
@@ -1011,7 +1014,7 @@ $2 = CmpLt %2 %1
 $3 = MaskNot $2
 BrIf $3 1
 $4 = LocalGet 2
-$5 = RegionLoad u8x1 19 %2
+$5 = RegionLoad u8x1 10 %2
 $6 = Cast $5
 $7 = Cast u8x1 $6
 RegionStore u8x1 1 $4 $7
@@ -1036,20 +1039,20 @@ $13 = CmpEq %6 0
 $14 = MaskNot $13
 If $14
 %7 = Call 87(0)
-SysWrite 1 17 0 %7
+SysWrite 1 8 0 %7
 Else
 %8 = Call 88(0)
-SysWrite 1 17 0 %8
+SysWrite 1 8 0 %8
 End
 SysWrite 1 1 0 %3
 %9 = Call 89(0)
-SysWrite 1 17 0 %9
+SysWrite 1 8 0 %9
 $15 = ConstI64 1
 $16 = ConstI64 0
 $17 = Call 15()
-SysWrite $15 19 $16 $17
+SysWrite $15 10 $16 $17
 %10 = Call 90(0)
-SysWrite 1 17 0 %10
+SysWrite 1 8 0 %10
 $18 = CmpEq %6 0
 $19 = MaskNot $18
 If $19
@@ -1083,7 +1086,7 @@ If $3
 $4 = Sub 0 1
 Return $4
 End
-$5 = RegionLoad u8x1 19 %3
+$5 = RegionLoad u8x1 10 %3
 $6 = Cast $5
 $7 = CmpEq $6 34
 $8 = MaskNot $7
@@ -1109,11 +1112,11 @@ End
 %2 = 0
 Block
 Loop
-$2 = RegionLoad u8x1 19 %1
+$2 = RegionLoad u8x1 10 %1
 $3 = Cast $2
 $4 = CmpLt $3 48
 $5 = MaskNot $4
-$6 = RegionLoad u8x1 19 %1
+$6 = RegionLoad u8x1 10 %1
 $7 = Cast $6
 $8 = CmpGt $7 57
 $9 = MaskNot $8
@@ -1123,7 +1126,7 @@ $12 = MaskAnd $10 $11
 $13 = MaskNot $12
 BrIf $13 1
 $14 = Mul %2 10
-$15 = RegionLoad u8x1 19 %1
+$15 = RegionLoad u8x1 10 %1
 $16 = Cast $15
 $17 = Sub $16 48
 %2 = Add $14 $17
@@ -1193,31 +1196,37 @@ $19 = CmpLt %7 8
 $20 = MaskNot $19
 If $20
 $21 = Sub %7 1
-$22 = RegionLoad u8x1 11 $21
+$m5 = Add $21 HTTP_S8_VAL
+$22 = RegionLoad u8x1 5 $m5
 $23 = Cast $22
 $24 = CmpEq $23 114
 $25 = Sub %7 2
-$26 = RegionLoad u8x1 11 $25
+$m6 = Add $25 HTTP_S8_VAL
+$26 = RegionLoad u8x1 5 $m6
 $27 = Cast $26
 $28 = CmpEq $27 111
 $29 = MaskAnd $24 $28
 $30 = Sub %7 3
-$31 = RegionLoad u8x1 11 $30
+$m7 = Add $30 HTTP_S8_VAL
+$31 = RegionLoad u8x1 5 $m7
 $32 = Cast $31
 $33 = CmpEq $32 114
 $34 = MaskAnd $29 $33
 $35 = Sub %7 4
-$36 = RegionLoad u8x1 11 $35
+$m8 = Add $35 HTTP_S8_VAL
+$36 = RegionLoad u8x1 5 $m8
 $37 = Cast $36
 $38 = CmpEq $37 114
 $39 = MaskAnd $34 $38
 $40 = Sub %7 5
-$41 = RegionLoad u8x1 11 $40
+$m9 = Add $40 HTTP_S8_VAL
+$41 = RegionLoad u8x1 5 $m9
 $42 = Cast $41
 $43 = CmpEq $42 101
 $44 = MaskAnd $39 $43
 $45 = Sub %7 6
-$46 = RegionLoad u8x1 11 $45
+$m10 = Add $45 HTTP_S8_VAL
+$46 = RegionLoad u8x1 5 $m10
 $47 = Cast $46
 $48 = CmpEq $47 45
 $49 = MaskAnd $44 $48
@@ -1253,11 +1262,11 @@ If $57
 %9 = %10
 End
 $58 = ConstI64 0
-RegionStore 7 0 $58
+RegionStore 3 0 $58
 $59 = ConstI64 0
-RegionStore 7 1 $59
+RegionStore 3 1 $59
 $60 = ConstI64 0
-RegionStore 7 2 $60
+RegionStore 3 2 $60
 %3 = Call 99(0)
 %11 = Call 55(%3, %4, %9)
 $61 = CmpGt %11 0
@@ -1277,16 +1286,18 @@ $66 = CmpLt %12 %11
 $67 = MaskNot $66
 BrIf $67 1
 $68 = LocalGet 12
-$69 = RegionLoad u8x1 11 %12
+$m11 = Add %12 HTTP_S8_VAL
+$69 = RegionLoad u8x1 5 $m11
 $70 = Cast $69
 $71 = Cast u8x1 $70
-RegionStore u8x1 3 $68 $71
+$m12 = Add $68 MAIN_S8_RAW
+RegionStore u8x1 1 $m12 $71
 %12 = Add %12 1
 Br 0
 End
 End
 $72 = LocalGet 11
-RegionStore 7 0 $72
+RegionStore 3 0 $72
 End
 %3 = Call 101(0)
 %11 = Call 55(%3, %4, %9)
@@ -1307,16 +1318,18 @@ $78 = CmpLt %13 %11
 $79 = MaskNot $78
 BrIf $79 1
 $80 = LocalGet 13
-$81 = RegionLoad u8x1 11 %13
+$m13 = Add %13 HTTP_S8_VAL
+$81 = RegionLoad u8x1 5 $m13
 $82 = Cast $81
 $83 = Cast u8x1 $82
-RegionStore u8x1 4 $80 $83
+$m14 = Add $80 MAIN_S8_QP
+RegionStore u8x1 1 $m14 $83
 %13 = Add %13 1
 Br 0
 End
 End
 $84 = LocalGet 11
-RegionStore 7 1 $84
+RegionStore 3 1 $84
 End
 %3 = Call 103(0)
 %11 = Call 55(%3, %4, %9)
@@ -1337,20 +1350,22 @@ $90 = CmpLt %14 %11
 $91 = MaskNot $90
 BrIf $91 1
 $92 = LocalGet 14
-$93 = RegionLoad u8x1 11 %14
+$m15 = Add %14 HTTP_S8_VAL
+$93 = RegionLoad u8x1 5 $m15
 $94 = Cast $93
 $95 = Cast u8x1 $94
-RegionStore u8x1 5 $92 $95
+$m16 = Add $92 MAIN_S8_AID
+RegionStore u8x1 1 $m16 $95
 %14 = Add %14 1
 Br 0
 End
 End
 $96 = LocalGet 11
-RegionStore 7 2 $96
+RegionStore 3 2 $96
 End
-$97 = RegionLoad 7 0
+$97 = RegionLoad 3 0
 $98 = CmpEq $97 0
-$99 = RegionLoad 7 1
+$99 = RegionLoad 3 1
 $100 = CmpEq $99 0
 $101 = MaskAnd $98 $100
 If $101
@@ -1413,31 +1428,37 @@ $11 = CmpLt %4 %3
 $12 = MaskNot $11
 BrIf $12 1
 $13 = LocalGet 4
-$14 = RegionLoad u8x1 11 %4
+$m17 = Add %4 HTTP_S8_VAL
+$14 = RegionLoad u8x1 5 $m17
 $15 = Cast $14
 $16 = Cast u8x1 $15
-RegionStore u8x1 5 $13 $16
+$m18 = Add $13 MAIN_S8_AID
+RegionStore u8x1 1 $m18 $16
 %4 = Add %4 1
 Br 0
 End
 End
 $17 = LocalGet 3
-RegionStore 7 2 $17
+RegionStore 3 2 $17
 Else
 Call 31()
 Call 30(8)
 $18 = ConstI64 0
 $19 = Cast u8x1 99
-RegionStore u8x1 5 $18 $19
+$m19 = Add $18 MAIN_S8_AID
+RegionStore u8x1 1 $m19 $19
 $20 = ConstI64 1
 $21 = Cast u8x1 108
-RegionStore u8x1 5 $20 $21
+$m20 = Add $20 MAIN_S8_AID
+RegionStore u8x1 1 $m20 $21
 $22 = ConstI64 2
 $23 = Cast u8x1 105
-RegionStore u8x1 5 $22 $23
+$m21 = Add $22 MAIN_S8_AID
+RegionStore u8x1 1 $m21 $23
 $24 = ConstI64 3
 $25 = Cast u8x1 45
-RegionStore u8x1 5 $24 $25
+$m22 = Add $24 MAIN_S8_AID
+RegionStore u8x1 1 $m22 $25
 %5 = 0
 Block
 Loop
@@ -1445,16 +1466,17 @@ $26 = CmpLt %5 16
 $27 = MaskNot $26
 BrIf $27 1
 $28 = Add 4 %5
-$29 = RegionLoad u8x1 24 %5
+$29 = RegionLoad u8x1 11 %5
 $30 = Cast $29
 $31 = Cast u8x1 $30
-RegionStore u8x1 5 $28 $31
+$m23 = Add $28 MAIN_S8_AID
+RegionStore u8x1 1 $m23 $31
 %5 = Add %5 1
 Br 0
 End
 End
 $32 = ConstI64 20
-RegionStore 7 2 $32
+RegionStore 3 2 $32
 End
 End
 %6 = Call 54(0, %0)
@@ -1474,21 +1496,23 @@ If $37
 Block
 Loop
 $38 = LocalGet 9
-$39 = RegionLoad 7 2
+$39 = RegionLoad 3 2
 $40 = CmpLt $38 $39
 $41 = MaskNot $40
 BrIf $41 1
 $42 = LocalGet 9
-$43 = RegionLoad u8x1 5 %9
+$m24 = Add %9 MAIN_S8_AID
+$43 = RegionLoad u8x1 1 $m24
 $44 = Cast $43
 $45 = Cast u8x1 $44
-RegionStore u8x1 11 $42 $45
+$m25 = Add $42 HTTP_S8_VAL
+RegionStore u8x1 5 $m25 $45
 %9 = Add %9 1
 Br 0
 End
 End
 $46 = LocalGet 6
-$47 = RegionLoad 7 2
+$47 = RegionLoad 3 2
 %6 = Call 12($46, $47)
 %6 = Call 108(%6)
 Else
@@ -1544,25 +1568,28 @@ Return $61
 End
 %14 = 0
 %15 = 0
-$62 = RegionLoad 7 0
+$62 = RegionLoad 3 0
 $63 = CmpGt $62 0
 If $63
 %16 = 0
-$64 = RegionLoad 7 0
+$64 = RegionLoad 3 0
 $65 = CmpGt $64 7
 If $65
-$66 = RegionLoad u8x1 3 0
+$66 = RegionLoad u8x1 1 MAIN_S8_RAW
 $67 = Cast $66
 $68 = CmpEq $67 104
-$69 = RegionLoad u8x1 3 1
+$m26 = Add MAIN_S8_RAW 1
+$69 = RegionLoad u8x1 1 $m26
 $70 = Cast $69
 $71 = CmpEq $70 116
 $72 = MaskAnd $68 $71
-$73 = RegionLoad u8x1 3 2
+$m27 = Add MAIN_S8_RAW 2
+$73 = RegionLoad u8x1 1 $m27
 $74 = Cast $73
 $75 = CmpEq $74 116
 $76 = MaskAnd $72 $75
-$77 = RegionLoad u8x1 3 3
+$m28 = Add MAIN_S8_RAW 3
+$77 = RegionLoad u8x1 1 $m28
 $78 = Cast $77
 $79 = CmpEq $78 112
 $80 = MaskAnd $76 $79
@@ -1576,7 +1603,7 @@ $83 = MaskAnd $81 $82
 If $83
 %14 = Call 110(0)
 $84 = LocalGet 14
-$85 = RegionLoad 7 0
+$85 = RegionLoad 3 0
 $86 = Add $84 $85
 $87 = CmpGt $86 500
 If $87
@@ -1587,24 +1614,25 @@ End
 Block
 Loop
 $89 = LocalGet 17
-$90 = RegionLoad 7 0
+$90 = RegionLoad 3 0
 $91 = CmpLt $89 $90
 $92 = MaskNot $91
 BrIf $92 1
 $93 = Add %14 %17
-$94 = RegionLoad u8x1 3 %17
+$m29 = Add %17 MAIN_S8_RAW
+$94 = RegionLoad u8x1 1 $m29
 $95 = Cast $94
 $96 = Cast u8x1 $95
-RegionStore u8x1 36 $93 $96
+RegionStore u8x1 15 $93 $96
 %17 = Add %17 1
 Br 0
 End
 End
 $97 = LocalGet 14
-$98 = RegionLoad 7 0
+$98 = RegionLoad 3 0
 %14 = Add $97 $98
 Else
-$99 = RegionLoad 7 0
+$99 = RegionLoad 3 0
 $100 = CmpGt $99 500
 If $100
 $101 = Call 47(7)
@@ -1614,20 +1642,21 @@ End
 Block
 Loop
 $102 = LocalGet 18
-$103 = RegionLoad 7 0
+$103 = RegionLoad 3 0
 $104 = CmpLt $102 $103
 $105 = MaskNot $104
 BrIf $105 1
 $106 = LocalGet 18
-$107 = RegionLoad u8x1 3 %18
+$m30 = Add %18 MAIN_S8_RAW
+$107 = RegionLoad u8x1 1 $m30
 $108 = Cast $107
 $109 = Cast u8x1 $108
-RegionStore u8x1 36 $106 $109
+RegionStore u8x1 15 $106 $109
 %18 = Add %18 1
 Br 0
 End
 End
-%14 = RegionLoad 7 0
+%14 = RegionLoad 3 0
 End
 End
 %19 = 0
@@ -1647,14 +1676,14 @@ $114 = MaskNot $113
 If $114
 %21 = Call 111(0)
 $115 = ConstI64 0
-$116 = RegionLoad 7 2
+$116 = RegionLoad 3 2
 %21 = Call 112($115, $116, %21)
 Else
 %21 = Call 113(0)
 End
 %21 = Call 114(%21)
 $117 = ConstI64 0
-$118 = RegionLoad 7 0
+$118 = RegionLoad 3 0
 %21 = Call 115($117, $118, %21)
 $119 = CmpEq %0 0
 If $119
@@ -1662,14 +1691,14 @@ If $119
 %21 = Call 117(0, %14, %21)
 %21 = Call 118(%21)
 $120 = ConstI64 0
-$121 = RegionLoad 7 1
+$121 = RegionLoad 3 1
 %21 = Call 119($120, $121, %21)
 End
 %21 = Call 120(%21)
 %21 = Call 121(0, %19, %21)
 $122 = LocalGet 21
 $123 = Cast u8x1 125
-RegionStore u8x1 19 $122 $123
+RegionStore u8x1 10 $122 $123
 %21 = Add %21 1
 Call 19(%21)
 %2 = Call 122(0)
@@ -1679,7 +1708,7 @@ $126 = MaskNot $125
 $127 = CmpGt %19 0
 $128 = MaskAnd $126 $127
 If $128
-SysWrite 2 38 0 %19
+SysWrite 2 15 QR_S8_OUT %19
 End
 $129 = Call 22()
 Return $129
@@ -1740,7 +1769,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 0 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1761,7 +1790,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 1 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1782,7 +1811,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 2 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1803,7 +1832,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 3 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1824,7 +1853,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 4 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1845,7 +1874,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 5 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1866,7 +1895,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 6 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1887,7 +1916,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 7 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1908,7 +1937,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 8 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1929,7 +1958,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 9 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -1952,7 +1981,8 @@ $2 = CmpLt %2 6
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m31 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m31
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 10 %2
 $8 = Cast $7
@@ -1982,7 +2012,8 @@ $2 = CmpLt %2 2
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m32 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m32
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 11 %2
 $8 = Cast $7
@@ -2010,7 +2041,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 12 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2115,7 +2146,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 17 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2136,7 +2167,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 18 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2157,7 +2188,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 19 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2178,7 +2209,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 20 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2199,7 +2230,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 21 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2220,7 +2251,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 22 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2304,7 +2335,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 26 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2325,7 +2356,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 27 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2346,7 +2377,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 28 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2367,7 +2398,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 29 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2388,7 +2419,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 30 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 17 $2 $5
+RegionStore u8x1 8 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2409,7 +2440,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 31 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2430,7 +2461,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 32 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2451,7 +2482,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 33 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2472,7 +2503,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 34 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2493,7 +2524,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 35 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2516,7 +2547,8 @@ $2 = CmpLt %2 12
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m33 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m33
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 36 %2
 $8 = Cast $7
@@ -2546,7 +2578,8 @@ $2 = CmpLt %2 16
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m34 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m34
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 37 %2
 $8 = Cast $7
@@ -2574,7 +2607,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 38 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2595,7 +2628,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 39 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2616,7 +2649,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 40 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2637,7 +2670,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 41 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2658,7 +2691,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 42 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2679,7 +2712,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 43 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2700,7 +2733,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 44 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2721,7 +2754,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 45 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2742,7 +2775,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 46 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2763,7 +2796,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 47 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2784,7 +2817,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 48 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2805,7 +2838,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 49 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 18 $2 $5
+RegionStore u8x1 9 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2826,7 +2859,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 50 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 36 $2 $5
+RegionStore u8x1 15 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2847,7 +2880,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 51 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2862,7 +2895,7 @@ $0 = ConstI64 0
 %4 = $0
 $1 = LocalGet 2
 $2 = Cast u8x1 34
-RegionStore u8x1 19 $1 $2
+RegionStore u8x1 10 $1 $2
 %2 = Add %2 1
 %3 = 0
 Block
@@ -2871,7 +2904,8 @@ $3 = CmpLt %3 %1
 $4 = MaskNot $3
 BrIf $4 1
 $5 = Add %0 %3
-$6 = RegionLoad u8x1 5 $5
+$m35 = Add $5 MAIN_S8_AID
+$6 = RegionLoad u8x1 1 $m35
 %4 = Cast $6
 $7 = CmpEq %4 34
 $8 = CmpEq %4 92
@@ -2879,32 +2913,32 @@ $9 = MaskOr $7 $8
 If $9
 $10 = LocalGet 2
 $11 = Cast u8x1 92
-RegionStore u8x1 19 $10 $11
+RegionStore u8x1 10 $10 $11
 $12 = Add %2 1
 $13 = Cast u8x1 %4
-RegionStore u8x1 19 $12 $13
+RegionStore u8x1 10 $12 $13
 %2 = Add %2 2
 Else
 $14 = CmpEq %4 10
 If $14
 $15 = LocalGet 2
 $16 = Cast u8x1 92
-RegionStore u8x1 19 $15 $16
+RegionStore u8x1 10 $15 $16
 $17 = Add %2 1
 $18 = Cast u8x1 110
-RegionStore u8x1 19 $17 $18
+RegionStore u8x1 10 $17 $18
 %2 = Add %2 2
 Else
 $19 = CmpLt %4 32
 If $19
 $20 = LocalGet 2
 $21 = Cast u8x1 32
-RegionStore u8x1 19 $20 $21
+RegionStore u8x1 10 $20 $21
 %2 = Add %2 1
 Else
 $22 = LocalGet 2
 $23 = Cast u8x1 %4
-RegionStore u8x1 19 $22 $23
+RegionStore u8x1 10 $22 $23
 %2 = Add %2 1
 End
 End
@@ -2915,7 +2949,7 @@ End
 End
 $24 = LocalGet 2
 $25 = Cast u8x1 34
-RegionStore u8x1 19 $24 $25
+RegionStore u8x1 10 $24 $25
 $26 = Add %2 1
 Return $26
 End 0
@@ -2932,7 +2966,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 52 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2953,7 +2987,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 53 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -2968,7 +3002,7 @@ $0 = ConstI64 0
 %4 = $0
 $1 = LocalGet 2
 $2 = Cast u8x1 34
-RegionStore u8x1 19 $1 $2
+RegionStore u8x1 10 $1 $2
 %2 = Add %2 1
 %3 = 0
 Block
@@ -2977,7 +3011,8 @@ $3 = CmpLt %3 %1
 $4 = MaskNot $3
 BrIf $4 1
 $5 = Add %0 %3
-$6 = RegionLoad u8x1 3 $5
+$m36 = Add $5 MAIN_S8_RAW
+$6 = RegionLoad u8x1 1 $m36
 %4 = Cast $6
 $7 = CmpEq %4 34
 $8 = CmpEq %4 92
@@ -2985,32 +3020,32 @@ $9 = MaskOr $7 $8
 If $9
 $10 = LocalGet 2
 $11 = Cast u8x1 92
-RegionStore u8x1 19 $10 $11
+RegionStore u8x1 10 $10 $11
 $12 = Add %2 1
 $13 = Cast u8x1 %4
-RegionStore u8x1 19 $12 $13
+RegionStore u8x1 10 $12 $13
 %2 = Add %2 2
 Else
 $14 = CmpEq %4 10
 If $14
 $15 = LocalGet 2
 $16 = Cast u8x1 92
-RegionStore u8x1 19 $15 $16
+RegionStore u8x1 10 $15 $16
 $17 = Add %2 1
 $18 = Cast u8x1 110
-RegionStore u8x1 19 $17 $18
+RegionStore u8x1 10 $17 $18
 %2 = Add %2 2
 Else
 $19 = CmpLt %4 32
 If $19
 $20 = LocalGet 2
 $21 = Cast u8x1 32
-RegionStore u8x1 19 $20 $21
+RegionStore u8x1 10 $20 $21
 %2 = Add %2 1
 Else
 $22 = LocalGet 2
 $23 = Cast u8x1 %4
-RegionStore u8x1 19 $22 $23
+RegionStore u8x1 10 $22 $23
 %2 = Add %2 1
 End
 End
@@ -3021,7 +3056,7 @@ End
 End
 $24 = LocalGet 2
 $25 = Cast u8x1 34
-RegionStore u8x1 19 $24 $25
+RegionStore u8x1 10 $24 $25
 $26 = Add %2 1
 Return $26
 End 0
@@ -3038,7 +3073,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 54 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -3053,7 +3088,7 @@ $0 = ConstI64 0
 %4 = $0
 $1 = LocalGet 2
 $2 = Cast u8x1 34
-RegionStore u8x1 19 $1 $2
+RegionStore u8x1 10 $1 $2
 %2 = Add %2 1
 %3 = 0
 Block
@@ -3062,7 +3097,7 @@ $3 = CmpLt %3 %1
 $4 = MaskNot $3
 BrIf $4 1
 $5 = Add %0 %3
-$6 = RegionLoad u8x1 36 $5
+$6 = RegionLoad u8x1 15 $5
 %4 = Cast $6
 $7 = CmpEq %4 34
 $8 = CmpEq %4 92
@@ -3070,32 +3105,32 @@ $9 = MaskOr $7 $8
 If $9
 $10 = LocalGet 2
 $11 = Cast u8x1 92
-RegionStore u8x1 19 $10 $11
+RegionStore u8x1 10 $10 $11
 $12 = Add %2 1
 $13 = Cast u8x1 %4
-RegionStore u8x1 19 $12 $13
+RegionStore u8x1 10 $12 $13
 %2 = Add %2 2
 Else
 $14 = CmpEq %4 10
 If $14
 $15 = LocalGet 2
 $16 = Cast u8x1 92
-RegionStore u8x1 19 $15 $16
+RegionStore u8x1 10 $15 $16
 $17 = Add %2 1
 $18 = Cast u8x1 110
-RegionStore u8x1 19 $17 $18
+RegionStore u8x1 10 $17 $18
 %2 = Add %2 2
 Else
 $19 = CmpLt %4 32
 If $19
 $20 = LocalGet 2
 $21 = Cast u8x1 32
-RegionStore u8x1 19 $20 $21
+RegionStore u8x1 10 $20 $21
 %2 = Add %2 1
 Else
 $22 = LocalGet 2
 $23 = Cast u8x1 %4
-RegionStore u8x1 19 $22 $23
+RegionStore u8x1 10 $22 $23
 %2 = Add %2 1
 End
 End
@@ -3106,7 +3141,7 @@ End
 End
 $24 = LocalGet 2
 $25 = Cast u8x1 34
-RegionStore u8x1 19 $24 $25
+RegionStore u8x1 10 $24 $25
 $26 = Add %2 1
 Return $26
 End 0
@@ -3123,7 +3158,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 55 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -3138,7 +3173,7 @@ $0 = ConstI64 0
 %4 = $0
 $1 = LocalGet 2
 $2 = Cast u8x1 34
-RegionStore u8x1 19 $1 $2
+RegionStore u8x1 10 $1 $2
 %2 = Add %2 1
 %3 = 0
 Block
@@ -3147,7 +3182,8 @@ $3 = CmpLt %3 %1
 $4 = MaskNot $3
 BrIf $4 1
 $5 = Add %0 %3
-$6 = RegionLoad u8x1 4 $5
+$m37 = Add $5 MAIN_S8_QP
+$6 = RegionLoad u8x1 1 $m37
 %4 = Cast $6
 $7 = CmpEq %4 34
 $8 = CmpEq %4 92
@@ -3155,32 +3191,32 @@ $9 = MaskOr $7 $8
 If $9
 $10 = LocalGet 2
 $11 = Cast u8x1 92
-RegionStore u8x1 19 $10 $11
+RegionStore u8x1 10 $10 $11
 $12 = Add %2 1
 $13 = Cast u8x1 %4
-RegionStore u8x1 19 $12 $13
+RegionStore u8x1 10 $12 $13
 %2 = Add %2 2
 Else
 $14 = CmpEq %4 10
 If $14
 $15 = LocalGet 2
 $16 = Cast u8x1 92
-RegionStore u8x1 19 $15 $16
+RegionStore u8x1 10 $15 $16
 $17 = Add %2 1
 $18 = Cast u8x1 110
-RegionStore u8x1 19 $17 $18
+RegionStore u8x1 10 $17 $18
 %2 = Add %2 2
 Else
 $19 = CmpLt %4 32
 If $19
 $20 = LocalGet 2
 $21 = Cast u8x1 32
-RegionStore u8x1 19 $20 $21
+RegionStore u8x1 10 $20 $21
 %2 = Add %2 1
 Else
 $22 = LocalGet 2
 $23 = Cast u8x1 %4
-RegionStore u8x1 19 $22 $23
+RegionStore u8x1 10 $22 $23
 %2 = Add %2 1
 End
 End
@@ -3191,7 +3227,7 @@ End
 End
 $24 = LocalGet 2
 $25 = Cast u8x1 34
-RegionStore u8x1 19 $24 $25
+RegionStore u8x1 10 $24 $25
 $26 = Add %2 1
 Return $26
 End 0
@@ -3208,7 +3244,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 56 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 19 $2 $5
+RegionStore u8x1 10 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -3223,7 +3259,7 @@ $0 = ConstI64 0
 %4 = $0
 $1 = LocalGet 2
 $2 = Cast u8x1 34
-RegionStore u8x1 19 $1 $2
+RegionStore u8x1 10 $1 $2
 %2 = Add %2 1
 %3 = 0
 Block
@@ -3232,7 +3268,8 @@ $3 = CmpLt %3 %1
 $4 = MaskNot $3
 BrIf $4 1
 $5 = Add %0 %3
-$6 = RegionLoad u8x1 38 $5
+$m38 = Add $5 QR_S8_OUT
+$6 = RegionLoad u8x1 15 $m38
 %4 = Cast $6
 $7 = CmpEq %4 34
 $8 = CmpEq %4 92
@@ -3240,32 +3277,32 @@ $9 = MaskOr $7 $8
 If $9
 $10 = LocalGet 2
 $11 = Cast u8x1 92
-RegionStore u8x1 19 $10 $11
+RegionStore u8x1 10 $10 $11
 $12 = Add %2 1
 $13 = Cast u8x1 %4
-RegionStore u8x1 19 $12 $13
+RegionStore u8x1 10 $12 $13
 %2 = Add %2 2
 Else
 $14 = CmpEq %4 10
 If $14
 $15 = LocalGet 2
 $16 = Cast u8x1 92
-RegionStore u8x1 19 $15 $16
+RegionStore u8x1 10 $15 $16
 $17 = Add %2 1
 $18 = Cast u8x1 110
-RegionStore u8x1 19 $17 $18
+RegionStore u8x1 10 $17 $18
 %2 = Add %2 2
 Else
 $19 = CmpLt %4 32
 If $19
 $20 = LocalGet 2
 $21 = Cast u8x1 32
-RegionStore u8x1 19 $20 $21
+RegionStore u8x1 10 $20 $21
 %2 = Add %2 1
 Else
 $22 = LocalGet 2
 $23 = Cast u8x1 %4
-RegionStore u8x1 19 $22 $23
+RegionStore u8x1 10 $22 $23
 %2 = Add %2 1
 End
 End
@@ -3276,7 +3313,7 @@ End
 End
 $24 = LocalGet 2
 $25 = Cast u8x1 34
-RegionStore u8x1 19 $24 $25
+RegionStore u8x1 10 $24 $25
 $26 = Add %2 1
 Return $26
 End 0
@@ -3293,7 +3330,7 @@ $2 = Add %0 %1
 $3 = ConstDataLoad u8x1 57 %1
 $4 = Cast $3
 $5 = Cast u8x1 $4
-RegionStore u8x1 16 $2 $5
+RegionStore u8x1 5 $2 $5
 %1 = Add %1 1
 Br 0
 End
@@ -3316,7 +3353,8 @@ $2 = CmpLt %2 6
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m39 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m39
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 58 %2
 $8 = Cast $7
@@ -3346,7 +3384,8 @@ $2 = CmpLt %2 7
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m40 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m40
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 59 %2
 $8 = Cast $7
@@ -3376,7 +3415,8 @@ $2 = CmpLt %2 11
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m41 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m41
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 60 %2
 $8 = Cast $7
@@ -3406,7 +3446,8 @@ $2 = CmpLt %2 4
 $3 = MaskNot $2
 BrIf $3 1
 $4 = Add %0 %2
-$5 = RegionLoad u8x1 11 $4
+$m42 = Add $4 HTTP_S8_VAL
+$5 = RegionLoad u8x1 5 $m42
 $6 = Cast $5
 $7 = ConstDataLoad u8x1 61 %2
 $8 = Cast $7
@@ -3437,19 +3478,11 @@ Call 28()
 Call 33()
 RegionNew u8x1 0 8192
 ConstI64 0
-RegionNew u8x1 1 4096
+RegionNew u8x1 1 MAIN_S8_TOTAL
 ConstI64 0
 RegionNew u8x1 2 1600
 ConstI64 0
-RegionNew u8x1 3 4096
-ConstI64 0
-RegionNew u8x1 4 2048
-ConstI64 0
-RegionNew u8x1 5 256
-ConstI64 0
-RegionNew u8x1 6 8
-ConstI64 0
-RegionNew u8x1 48 256
+RegionNew u8x1 23 256
 ConstI64 0
 %0 = Call 4()
 %1 = Call 48()
