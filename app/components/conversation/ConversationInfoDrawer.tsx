@@ -4,13 +4,14 @@ import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
 import { deriveSharedMedia, sharedMedia, type SharedKind, type SharedMediaItem } from "../../stores/convListClient";
 import {
+  mergeGroupMembers,
   safeMediaUrl,
   type GalleryImageItem,
   type GroupMemberDetail,
-  type GroupMemberScanResult,
   type InboxItem,
   type PinnedMessage,
 } from "../../stores/conversationAdv";
+import { scanGroupMembers } from "../../stores/groupMembersScan";
 import { hhmm, type TimelineMessage } from "../../stores/format";
 import { openExternalUrl } from "../../stores/linkParser";
 import { notify, report } from "../../stores/toast";
@@ -62,6 +63,8 @@ export interface ConversationInfoDrawerProps {
   onSaveFile?: (item: SharedMediaItem) => void;
   /** RS #438: "Mở thư mục chứa tệp" for a shared file (saves to exports/ without a duplicate, then opens that folder). */
   onOpenFileFolder?: (item: SharedMediaItem) => void;
+  /** RS #443: the members were scanned, so the screen reads its `@mention` suggestions again. */
+  onMembersChanged?: () => void;
 }
 
 const isVideoItem = (it: SharedMediaItem): boolean => `${it.mimeType ?? ""} ${it.mediaType ?? ""} ${it.kind ?? ""}`.toLowerCase().includes("video");
@@ -116,6 +119,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
   const membersLoading = signal(false);
   const scanning = signal(false);
   const scanSummary = signal<string | null>(null);
+  const scanWarning = signal<string | null>(null);
   const memberQuery = signal("");
   let memberSeq = 0;
 
@@ -125,7 +129,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
     membersLoading.set(true);
     try {
       const rows = (await ConversationNetwork.groupMembers(convId)) as GroupMemberDetail[];
-      if (mine === memberSeq) members.set(Array.isArray(rows) ? rows : []);
+      if (mine === memberSeq) members.set(mergeGroupMembers(members(), Array.isArray(rows) ? rows : []));
     } catch (e) {
       if (mine === memberSeq) report(e, { retry: () => { void loadMembers(convId); } });
     } finally {
@@ -139,6 +143,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
     const group = props.isGroup();
     memberQuery.set("");
     scanSummary.set(null);
+    scanWarning.set(null);
     members.set([]);
     if (group && convId !== null) untracked(() => { void loadMembers(convId); });
     else memberSeq += 1;
@@ -149,15 +154,14 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
     if (convId === null || scanning()) return;
     scanning.set(true);
     try {
-      const res = (await ConversationNetwork.deepScanGroupMembers(convId)) as GroupMemberScanResult | null;
-      if (res && Array.isArray(res.members)) {
-        members.set(res.members);
-        scanSummary.set(`Quét sâu xong: ${res.discovered_count} thành viên (đã đồng bộ ${res.profile_hydrated_count} hồ sơ).`);
-      } else {
-        scanSummary.set("Quét sâu xong, chưa có thành viên mới.");
-      }
+      const out = await scanGroupMembers(convId, props.channel(), members());
+      if (props.conversationId() !== convId) return;
+      members.set(out.members);
+      scanSummary.set(out.summary);
+      scanWarning.set(out.warning);
+      props.onMembersChanged?.();
     } catch (e) {
-      report(e, { retry: () => { void deepScan(); } });
+      if (props.conversationId() === convId) report(e, { retry: () => { void deepScan(); } });
     } finally {
       scanning.set(false);
     }
@@ -338,11 +342,15 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
               <SectionTitle icon="users" title="Thành viên nhóm" count={memberTotal} testID="drawer-members-title" />
               <View class="gap-2 px-3">
                 <Input testID="drawer-member-search" variant="search" value={memberQuery()} onValue={(v) => memberQuery.set(v)} placeholder="Tìm thành viên" />
-                <If when={props.isZaloGroup()}>
-                  <Button testID="drawer-deep-scan-btn" size="sm" variant="secondary" icon="refresh-cw" label={scanning() ? "Đang quét…" : "Quét sâu thành viên"} disabled={scanning()} onPress={() => { void deepScan(); }} />
-                </If>
+                <Button testID="drawer-deep-scan-btn" size="sm" variant="secondary" icon="refresh-cw" label={scanning() ? "Đang quét…" : props.isZaloGroup() ? "Quét sâu thành viên" : "Làm mới thành viên"} disabled={scanning()} onPress={() => { void deepScan(); }} />
                 <If when={scanSummary() !== null}>
                   <Text testID="drawer-scan-summary" class="text-xs text-ink-secondary">{scanSummary() ?? ""}</Text>
+                </If>
+                <If when={scanWarning() !== null}>
+                  <View testID="drawer-scan-warning" class="flex-row items-start gap-2 rounded-[8px] border border-warning/40 bg-warning/10 px-2.5 py-2">
+                    <Icon name="triangle-alert" size={14} class="tint-warning mt-0.5" />
+                    <Text class="min-w-0 flex-1 text-xs text-ink">{scanWarning() ?? ""}</Text>
+                  </View>
                 </If>
                 <If when={membersLoading() && members().length === 0}><LoadingState rows={3} /></If>
                 <If when={!membersLoading() && filteredMembers().length === 0}>
@@ -355,6 +363,9 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                       <Text class="min-w-0 flex-1 truncate text-[13px] text-ink">{m().display_name}</Text>
                       <If when={roleBadge(m()) !== null}>
                         <Badge label={roleBadge(m()) ?? ""} tone="accent" />
+                      </If>
+                      <If when={m().lead_id !== null}>
+                        <Badge label={m().lead_name || "Đã là khách"} tone="success" />
                       </If>
                     </Base>
                   )}

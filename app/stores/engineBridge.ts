@@ -166,6 +166,12 @@ export interface EngineBridgeOptions {
   mediaCall?: RulSidecarCall;
   /** Async fallback lookup for outbox channel resolution on cache miss. */
   resolveOutboxChannel?: OutboxChannelResolver;
+  /**
+   * RS #443: reads the synced members of a conversation from the core SQLite worker (`conversationNetwork.groupMembers`).
+   * The non-Zalo "deep scan" answers from this source of truth and never reaches the Zalo worker; without it the
+   * injected `call` is asked instead.
+   */
+  groupMembersCall?: (conversationId: number) => Promise<unknown>;
 }
 
 /** Generous timeout for slow network/browser/import ops (10 minutes). */
@@ -471,6 +477,34 @@ export function rememberTimelineMessages(page: unknown): void {
     else if (cid !== null) rememberConversationChannel(cid, ch, aid);
     if (aid !== null) rememberAccountChannel(aid, ch);
   }
+}
+
+const SCAN_CHANNEL_NAME: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  messenger: "Messenger",
+  email: "Email",
+};
+
+/**
+ * RS #443: the answer of a "deep scan" on a channel without a live member scan: the members RSale has synced from the
+ * conversation history (a complete `GroupMemberScanResult`, never fewer than what is already known).
+ */
+function syncedMembersScanResult(rows: unknown, channel: string): Record<string, unknown> {
+  const members = Array.isArray(rows) ? rows : [];
+  const name = SCAN_CHANNEL_NAME[channel] ?? "kênh này";
+  const hydrated = members.filter((m) => {
+    const n = (m as { display_name?: unknown } | null)?.display_name;
+    return typeof n === "string" && n.trim() !== "";
+  }).length;
+  return {
+    members,
+    discovered_count: members.length,
+    profile_hydrated_count: hydrated,
+    membership_complete: false,
+    warning:
+      `${name} chưa hỗ trợ quét trực tiếp danh sách thành viên từ máy chủ. ` +
+      `RSale đang hiển thị các thành viên đã đồng bộ từ lịch sử hội thoại nên có thể chưa đủ người trong nhóm.`,
+  };
 }
 
 /** Clears all cached channel routing mappings (tests and `disconnectWorker`). */
@@ -927,8 +961,33 @@ export function engineHandlers(
       if (channel === "whatsapp") return invoke(call, "conversationNetwork.setReaction", payload);
       throw new CoreError("invalid_request", "Kênh này chưa hỗ trợ thả cảm xúc từ RSale.");
     },
-    "ConversationNetwork.deepScanGroupMembers": ([conversationId]) =>
-      invokeZalo("conversationNetwork.deepScanGroupMembers", { conversationId }, long),
+    "ConversationNetwork.deepScanGroupMembers": async ([conversationId, explicitChannel]) => {
+      // RS #443: route by channel (callers with one argument keep working). Only Zalo has a live member scan; every other
+      // channel answers from the members RSale already synced, flagged `membership_complete: false` with a plain warning,
+      // and never reaches `rustsale-zalo-worker`.
+      const lookup: OutboxChannelLookup = {
+        conversationId: positiveInt(conversationId),
+        explicitChannel: typeof explicitChannel === "string" ? explicitChannel : null,
+      };
+      let channel = cachedChannelForOutbox(lookup);
+      if (channel === null && options.resolveOutboxChannel !== undefined) {
+        try {
+          channel = normalizeRouteChannel(await options.resolveOutboxChannel(lookup));
+        } catch {
+          channel = null; // a failed lookup must not block a scan: fall back to the legacy Zalo route
+        }
+      }
+      if (channel === null || channel === "zalo") {
+        return invokeZalo("conversationNetwork.deepScanGroupMembers", { conversationId }, long);
+      }
+      const rows =
+        options.groupMembersCall !== undefined
+          ? await options.groupMembersCall(positiveInt(conversationId) ?? 0).catch((e: unknown) => {
+              throw mapEngineError(e);
+            })
+          : await invoke(call, "conversationNetwork.groupMembers", { conversationId });
+      return syncedMembersScanResult(rows, channel);
+    },
     "ConversationNetwork.syncZaloGroupHistory": ([conversationId]) =>
       invokeZalo("conversationNetwork.syncZaloGroupHistory", { conversationId }, long),
     "ConversationNetwork.sendZaloFriendRequest": ([request]) =>
@@ -1060,8 +1119,11 @@ export const EngineConversationNetwork = {
     dispatch("ConversationNetwork.stickerDetail", [conversationId, stickerId]),
   recallMessage: (request: Record<string, unknown>) => dispatch("ConversationNetwork.recallMessage", [request]),
   setReaction: (request: Record<string, unknown>) => dispatch("ConversationNetwork.setReaction", [request]),
-  deepScanGroupMembers: (conversationId: number) =>
-    dispatch("ConversationNetwork.deepScanGroupMembers", [conversationId]),
+  deepScanGroupMembers: (conversationId: number, channel?: string | null) =>
+    dispatch(
+      "ConversationNetwork.deepScanGroupMembers",
+      channel === undefined || channel === null ? [conversationId] : [conversationId, channel],
+    ),
   syncZaloGroupHistory: (conversationId: number) =>
     dispatch("ConversationNetwork.syncZaloGroupHistory", [conversationId]),
   sendZaloFriendRequest: (request: SendZaloFriendRequest) =>

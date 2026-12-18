@@ -2447,6 +2447,7 @@ export function ConversationScreen() {
               onSearch={() => threadSearchOpen.set(true)}
               onLeadChanged={(change) => { void handleLeadLinkChanged(change); }}
               onOpenMember={openMemberProfile}
+              onMembersChanged={refreshMentionMembers}
               onJumpToMessage={(id) => { void jumpToMessage(id); }}
               onUnpinMessage={(id) => { void unpinById(id); }}
               resolveMedia={(id) => galleryMedia()[id]?.dataUrl ?? null}
@@ -2530,6 +2531,8 @@ export function ConversationScreen() {
         open={groupMembersOpen}
         conversationId={() => activeTarget()?.conversationId ?? current()?.conversationId ?? null}
         groupTitle={() => current()?.title ?? ""}
+        channel={() => activeTarget()?.channel ?? ""}
+        onScanned={refreshMentionMembers}
         onClose={() => { groupMembersOpen.set(false); refreshMentionMembers(); }}
         onImported={() => { void refreshInbox(); refreshMentionMembers(); }}
       />

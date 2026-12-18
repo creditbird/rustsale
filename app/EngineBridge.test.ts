@@ -381,3 +381,83 @@ test("RS #432 R3: setReaction falls back to the async channel resolver when no c
   expect(wa.calls).toHaveLength(1);
   expect(zalo.calls).toHaveLength(1);
 });
+
+test("RS #443: deepScanGroupMembers routes by channel; only Zalo reaches the Zalo worker, the rest answer from the core members", async () => {
+  const members = [
+    { identity_id: 1, external_id: "u1", display_name: "An", avatar_url: null, participant_role: "owner", lead_id: 7, lead_name: "Khách An", categories: [] },
+    { identity_id: 2, external_id: "u2", display_name: "Bình", avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] },
+    { identity_id: 3, external_id: "u3", display_name: "", avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] },
+  ];
+  const zalo = makeRecorder();
+  const core = makeRecorder((op) => (op === "conversationNetwork.groupMembers" ? members : null));
+  const handlers = engineHandlers(core.call, { zaloCall: zalo.call });
+  const scan = handlers["ConversationNetwork.deepScanGroupMembers"]!;
+
+  // Zalo (explicit) and the legacy one-argument caller: the live scan on the Zalo worker, long timeout.
+  await scan([7, "zalo"]);
+  await scan([7]);
+  expect(zalo.calls.map((c) => [c.op, c.args, c.opts?.timeoutMs])).toEqual([
+    ["conversationNetwork.deepScanGroupMembers", { conversationId: 7 }, ENGINE_LONG_OP_TIMEOUT_MS],
+    ["conversationNetwork.deepScanGroupMembers", { conversationId: 7 }, ENGINE_LONG_OP_TIMEOUT_MS],
+  ]);
+  expect(core.calls).toHaveLength(0);
+
+  const wording: Record<string, string> = { WhatsApp: "WhatsApp", messenger: "Messenger", facebook: "Messenger", email: "Email" };
+  let n = 0;
+  for (const [channel, name] of Object.entries(wording)) {
+    n += 1;
+    const res = (await scan([20 + n, channel])) as Record<string, unknown>;
+    expect(res.members).toEqual(members);
+    expect(res.discovered_count).toBe(3);
+    expect(res.profile_hydrated_count).toBe(2);
+    expect(res.membership_complete).toBe(false);
+    expect(String(res.warning)).toContain(`${name} chưa hỗ trợ quét trực tiếp`);
+  }
+  expect(core.calls.every((c) => c.op === "conversationNetwork.groupMembers")).toBe(true);
+  expect(core.calls.map((c) => c.args)).toEqual([{ conversationId: 21 }, { conversationId: 22 }, { conversationId: 23 }, { conversationId: 24 }]);
+  expect(zalo.calls).toHaveLength(2); // 0 further zaloCall for WhatsApp / Messenger / Email
+});
+
+test("RS #443: deepScanGroupMembers uses the injected core reader and the async channel resolver, and never the Zalo worker for other channels", async () => {
+  const zalo = makeRecorder();
+  const core = makeRecorder();
+  const read: number[] = [];
+  const resolved: Record<number, string | null> = { 31: "whatsapp", 32: "zalo", 33: null };
+  const handlers = engineHandlers(core.call, {
+    zaloCall: zalo.call,
+    groupMembersCall: async (id) => {
+      read.push(id);
+      return [];
+    },
+    resolveOutboxChannel: async (l) => resolved[l.conversationId ?? 0] ?? null,
+  });
+  const scan = handlers["ConversationNetwork.deepScanGroupMembers"]!;
+  const wa = (await scan([31])) as Record<string, unknown>;
+  await scan([32]);
+  await scan([33]); // unknown: the legacy Zalo route
+  expect(read).toEqual([31]);
+  expect(wa.membership_complete).toBe(false);
+  expect(wa.members).toEqual([]);
+  expect(zalo.calls.map((c) => c.args)).toEqual([{ conversationId: 32 }, { conversationId: 33 }]);
+  expect(core.calls).toHaveLength(0);
+});
+
+test("RS #443: EngineConversationNetwork.deepScanGroupMembers accepts an optional channel and stays compatible with one argument", async () => {
+  const calls: Array<[string, unknown]> = [];
+  const members = [{ identity_id: 1, external_id: "u1", display_name: "An", avatar_url: null, participant_role: "member", lead_id: null, lead_name: null, categories: [] }];
+  useEngineCaller(async (op, args) => {
+    calls.push([op, args]);
+    return op === "conversationNetwork.groupMembers" ? members : { ok: true };
+  });
+  try {
+    await EngineConversationNetwork.deepScanGroupMembers(7);
+    const wa = (await EngineConversationNetwork.deepScanGroupMembers(8, "whatsapp")) as Record<string, unknown>;
+    expect(wa.membership_complete).toBe(false);
+  } finally {
+    useEngineCaller(null);
+  }
+  expect(calls).toEqual([
+    ["conversationNetwork.deepScanGroupMembers", { conversationId: 7 }],
+    ["conversationNetwork.groupMembers", { conversationId: 8 }],
+  ]);
+});
