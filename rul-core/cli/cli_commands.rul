@@ -3,7 +3,7 @@
 # Linked directly against cli_http.rls + cli_help.rls + cli_main.rls (0 Rust, 0 extra regions).
 #
 # Imports (from cli_http):
-#   regions: cli_http.{key,val,req,resp,out,argb,argo,env,hdr,sa,url,tok,cfg,__g}
+#   regions: cli_http.{s8 (key,val,argb,hdr,sa,url,tok,ddir),s64 (argo,cfg),req,resp,out,env,__g}  (RS #449)
 #   funcs:   cli_http::{sub_arg,flag,flag_nth,req_str,rpc,resp_len,emit}
 #
 # Exports:

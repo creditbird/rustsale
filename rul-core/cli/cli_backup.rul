@@ -7,7 +7,7 @@
 # Errors go to stderr as a fixed message (never message content, phone numbers or secrets).
 # Exit codes: 0 ok, 1 runtime/database error, 2 usage error.
 # Export: func clibk::run(group) -> i64 (group 15 = backup, 16 = restore; 0 own regions;
-#   imports sqlitx.{handles,sql,buf,null}, bk.{io,buf,out,state}, cli_http.{key,val,argb,argo,__g}).
+#   imports sqlitx.{handles,sql,buf,null}, bk.{io,buf,out,state}, cli_http.{s8,s64,__g}).
 
 cap DIVERGE
 # RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)

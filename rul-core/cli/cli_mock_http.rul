@@ -1,7 +1,7 @@
 # RustSale v4 Phase 3 (#347): Self-Contained Mock cli_http Module for Standalone Testing
 #
 # Exports the EXACT same regions, signatures, and func_region_effect contracts as cli_http.rls:
-#   regions: cli_http.{key,val,req,resp,out,argb,argo,env,hdr,sa,url,tok,cfg,__g}
+#   regions: cli_http.{s8 (key,val,argb,hdr,sa,url,tok,ddir),s64 (argo,cfg),req,resp,out,env,__g}  (RS #449)
 #   funcs:   cli_http::{init,group_ix,arg,sub_arg,flag,flag_nth,req_str,rpc,resp_len,emit}
 #
 # Mock cli_http::rpc(req_len) captures cli_http.req[0..req_len) into cli_http.resp as:
