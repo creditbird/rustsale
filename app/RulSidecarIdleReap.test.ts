@@ -12,6 +12,7 @@ import {
 } from "./sidecars/rulSidecar";
 import {
   callRulSidecar,
+  ensureMediaWorkerReady,
   resetAllRulSidecarOverrides,
   rulSidecarClient,
   setRulSidecarDataDir,
@@ -346,6 +347,41 @@ test("idleTimeoutMs 0 disables the idle stop", async () => {
     clock.advance(IDLE * 10);
     await flush();
     expect(rulSidecarClient("util").state).toBe("running");
+  } finally {
+    await done();
+  }
+});
+
+// ---- RS #451: ensureMediaWorkerReady wakes the media worker BEFORE the app writes into attachment-spool/ ----
+
+test("RS #451: ensureMediaWorkerReady is a no-op under a test caller (no worker is spawned)", async () => {
+  try {
+    const r = rig("media");
+    useRulSidecarCaller("media", async () => ({ ok: true }));
+    await ensureMediaWorkerReady();
+    expect(r.children.length).toBe(0);
+  } finally {
+    await done();
+  }
+});
+
+test("RS #451: ensureMediaWorkerReady starts a cold worker, claims it from the idle reaper, and respawns a reaped one", async () => {
+  try {
+    const r = rig("media", (msg) => ({ echo: msg.op }));
+    expect(r.children.length).toBe(0);
+    await ensureMediaWorkerReady(); // cold: spawned and running before any file is written
+    expect(r.children.length).toBe(1);
+    expect(r.client().state).toBe("running");
+    r.clock.advance(IDLE * 3); // claimed: the reaper must not stop it before the staging call arrives
+    await flush();
+    expect(r.client().state).toBe("running");
+    expect(await callRulSidecar("media", "conversationNetwork.stageAttachmentPaths")).toEqual({ echo: "conversationNetwork.stageAttachmentPaths" });
+    r.clock.advance(IDLE); // the call re-arms the idle window as usual
+    await flush();
+    expect(r.client().state).toBe("stopped");
+    await ensureMediaWorkerReady(); // reaped: respawned
+    expect(r.children.length).toBe(2);
+    expect(r.client().state).toBe("running");
   } finally {
     await done();
   }

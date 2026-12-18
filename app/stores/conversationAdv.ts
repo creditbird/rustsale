@@ -669,11 +669,13 @@ export function collectGalleryImages(
     for (const att of messageImageAttachments(m)) {
       const cached = resolvedMedia[att.id];
       const thumbnailSrc = safeMediaUrl(att.thumbnailUrl);
+      const remoteSrc = safeMediaUrl(att.remoteUrl);
       // Sharp copy first: the lightbox must not stay stuck on the small thumbnail (RS #414).
-      const src = cached?.dataUrl ?? safeMediaUrl(att.remoteUrl) ?? thumbnailSrc ?? "";
-      const localPath = cached?.localPath ?? att.localPath ?? null;
+      const src = cached?.dataUrl ?? remoteSrc ?? thumbnailSrc ?? "";
+      // RS #451: a valid sharp `remoteUrl` is already the best copy, even when it equals the thumbnail URL
+      // (`thumbnailUrl === remoteUrl`): nothing is loaded in the background, so `src` never changes under the viewer.
       const needsFullMedia =
-        !cached?.dataUrl && !!att.localPath && (src === "" || (thumbnailSrc !== null && src === thumbnailSrc));
+        !cached?.dataUrl && remoteSrc === null && !!att.localPath && (src === "" || (thumbnailSrc !== null && src === thumbnailSrc));
       items.push({
         key: `${m.id}-${att.id}`,
         attachmentId: att.id,
@@ -682,7 +684,7 @@ export function collectGalleryImages(
         thumbnailSrc,
         needsFullMedia,
         localPath: cached?.localPath ?? att.localPath ?? null,
-        remoteUrl: safeMediaUrl(att.remoteUrl),
+        remoteUrl: remoteSrc,
         fileName: cached?.fileName ?? att.fileName ?? `anh-${att.id}.jpg`,
         caption: m.textContent?.trim() || null,
         timestamp: m.occurredAt,

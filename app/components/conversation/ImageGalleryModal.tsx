@@ -24,6 +24,8 @@ export const BASE_WIDTH = 1280;
 export const BASE_HEIGHT = 800;
 /** Breathing room between the fitted image and the stage edge. */
 export const GALLERY_STAGE_PADDING = 24;
+/** RS #451: the first stage layout of a dialog is committed once it stops changing (GTK4 reports it twice), so one decode. */
+export const GALLERY_STAGE_SETTLE_MS = 80;
 export const GALLERY_DRAG_THRESHOLD_PX = 4;
 export const GALLERY_THUMB_WIDTH = 52;
 export const GALLERY_THUMB_GAP = 8;
@@ -223,7 +225,6 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   const naturalSize = signal<GalleryNaturalSize | null>(null);
   // Headless/first-frame guard: `<Image>` waits for the first `onLayout` (one decode at the final box) but never forever.
   const stageFallback = signal(false);
-  const imageShown = signal(false);
   const isOsFullscreen = signal(false);
   const thumbViewportW = signal(0);
   const thumbScrollX = signal(0);
@@ -236,6 +237,13 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     win = null;
   }
   let savedWindowMode: WindowMode | null = null;
+
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingStage: { width: number; height: number } | null = null;
+  cleanup(() => {
+    if (settleTimer !== null) clearTimeout(settleTimer);
+    settleTimer = null;
+  });
 
   let thumbScrollRef: ScrollRef | null = null;
   let pointerActive = false;
@@ -368,7 +376,6 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       zoom.set(1);
       rotationDeg.set(0);
       naturalSize.set(null);
-      imageShown.set(false);
       leaveOsFullscreen();
       return;
     }
@@ -381,7 +388,6 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       zoom.set(1);
       rotationDeg.set(0);
       naturalSize.set(null);
-      imageShown.set(false);
       suppressNextClick = false;
       resetPan();
       imageError.set(false);
@@ -410,20 +416,14 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
     }
   });
 
-  // The fade-in normally ends on the image's onLoad; this guard shows it anyway if no load event arrives.
-  effect(() => {
-    if (!props.open() || !isLoaded() || imageShown()) return;
-    const timer = setTimeout(() => imageShown.set(true), 350);
-    return () => clearTimeout(timer);
-  });
-
   // If the stage never reports a layout (headless), mount the image on the fallback box after a short grace.
   effect(() => {
     if (!props.open() || stageSize().width > 0) {
       stageFallback.set(false);
       return;
     }
-    const timer = setTimeout(() => stageFallback.set(true), 250);
+    // A real window always reports a layout; give it longer so the 1280x800 fallback box never decodes first.
+    const timer = setTimeout(() => stageFallback.set(true), win === null ? 250 : 1500);
     return () => clearTimeout(timer);
   });
 
@@ -598,7 +598,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
   };
 
   const zoomPercentLabel = () => `${Math.round(zoom() * 100)}%`;
-  const motion = () => (reduceMotion() ? "" : "transition duration-200 ease-out");
+  const motion = () => (reduceMotion() ? "" : "transition duration-150 ease-out");
 
   return (
     <Dialog
@@ -730,6 +730,17 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             const h = bounds.size.height;
             if (!(w > 0 && h > 0)) return;
             const prev = stageSize();
+            if (prev.width <= 0) {
+              // RS #451: the very first layout (and the second one GTK4 sends right after) settles before the image
+              // is boxed, so the first open decodes once. `stageSize` is kept across open/close afterwards.
+              pendingStage = { width: w, height: h };
+              if (settleTimer !== null) clearTimeout(settleTimer);
+              settleTimer = setTimeout(() => {
+                settleTimer = null;
+                if (pendingStage !== null) stageSize.set(pendingStage);
+              }, GALLERY_STAGE_SETTLE_MS);
+              return;
+            }
             // Sub-2pt jitter must not re-box (and so re-decode) the image.
             if (Math.abs(w - prev.width) >= 2 || Math.abs(h - prev.height) >= 2) {
               stageSize.set({ width: w, height: h });
@@ -783,7 +794,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                 >
                   <Each
                     of={current() && current()!.src !== "" && stageReady() ? [current()!] : []}
-                    key={(img) => `${img.key}:${img.src}`}
+                    key={(img) => img.key}
                   >
                     {(img) => (
                       <Image
@@ -795,7 +806,6 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                             naturalSize.set({ width: size.width, height: size.height });
                             applyZoom(zoom());
                           }
-                          imageShown.set(true);
                         }}
                         onPressDown={(e) => beginDrag(e.pagePosition.x, e.pagePosition.y)}
                         onPressUp={endDrag}
@@ -804,10 +814,9 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
                           width: decodeWidth(),
                           height: decodeHeight(),
                           objectFit: "contain",
-                          opacity: imageShown() ? 1 : 0,
-                          scale: imageShown() ? 1 : 0.97,
                         }}
-                        class={`rounded-[6px] ${motion()} ${
+                        fadeDuration={0}
+                        class={`rounded-[6px] ${
                           zoom() > 1 ? (isDragging() ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
                         }`}
                         onError={() => imageError.set(true)}
