@@ -590,17 +590,39 @@ describe("2. Inbox pin/mute/unread, batch ops, sharedMedia & timelines", () => {
     expect(byId(mSys).actions.react).toBe(false);
     expect(byId(mRecalled).actions).toEqual({ copy: true, forward: true, react: false, recall: false, reply: true });
 
-    // Also verify contactTimeline & identityTimeline expose providerMessageId, rawMsgType, actions
+    // Also verify contactTimeline & identityTimeline expose providerMessageId, rawMsgType, actions & channel gating
+    // RS #432: actions.react MUST be true ONLY for zalo & whatsapp, and false for messenger & email!
     const ct = await w.call("conversationActions.contactTimeline", { h, leadId: ids.lead1, channels: ["zalo", "whatsapp"], limit: 20 });
-    expect(ct.items.length).toBeGreaterThan(0);
+    expect(ct.items.length).toBeGreaterThanOrEqual(2);
     expect("providerMessageId" in ct.items[0]).toBe(true);
     expect("rawMsgType" in ct.items[0]).toBe(true);
-    expect(typeof ct.items[0].actions?.react).toBe("boolean");
+    const ctZ = (ct.items as Json[]).find((x) => x.channel === "zalo")!;
+    const ctW = (ct.items as Json[]).find((x) => x.channel === "whatsapp")!;
+    expect(ctZ.actions.react).toBe(true);
+    expect(ctW.actions.react).toBe(true);
+
+    const ctEmail = await w.call("conversationActions.contactTimeline", { h, leadId: ids.lead2, channels: ["email"], limit: 20 });
+    expect(ctEmail.items.length).toBeGreaterThan(0);
+    expect(ctEmail.items[0].actions.react).toBe(false);
+
+    const tlZ = await w.call("conversations.timeline", { h, conversationId: ids.convL1Z, limit: 20 });
+    expect(tlZ.items[0].actions.react).toBe(true);
+    const tlW = await w.call("conversations.timeline", { h, conversationId: ids.convL1W, limit: 20 });
+    expect(tlW.items[0].actions.react).toBe(true);
+    const tlM = await w.call("conversations.timeline", { h, conversationId: ids.convUnkM, limit: 20 });
+    expect(tlM.items[0].actions.react).toBe(false);
+    const tlE = await w.call("conversations.timeline", { h, conversationId: ids.convL2E, limit: 20 });
+    expect(tlE.items[0].actions.react).toBe(false);
 
     const it = await w.call("conversationActions.identityTimeline", { h, identityId: ids.idUnkM, limit: 20 });
     expect(it.items.length).toBeGreaterThan(0);
     expect(it.items[0].providerMessageId).toBe("pm-unk-1");
-    expect(it.items[0].actions).toEqual({ copy: true, forward: true, react: true, recall: false, reply: true });
+    expect(it.items[0].actions).toEqual({ copy: true, forward: true, react: false, recall: false, reply: true });
+
+    const itW = await w.call("conversationActions.identityTimeline", { h, identityId: ids.idL1W, limit: 20 });
+    expect(itW.items[0].actions.react).toBe(true);
+    const itE = await w.call("conversationActions.identityTimeline", { h, identityId: ids.idL2E, limit: 20 });
+    expect(itE.items[0].actions.react).toBe(false);
   });
 
   test("batchDeleteConversations deletes Direct/Unknown/Group/Multi-channel Lead in 1 tx, collects paths, and rolls back on bad target", async () => {
@@ -846,6 +868,112 @@ describe("3. RS #426 Rework Regressions (Toro T1, T2, T3, T4)", () => {
       expect(r13.provider_timestamp).toMatch(/^2026-12-17T\d{2}:\d{2}:\d{2}\.823Z$/);
       await w.call("db.close", { h });
     } finally {
+      w.close();
+    }
+  });
+
+  test("RS #432: actions.react channel gating (true ONLY for zalo/whatsapp, false for messenger/email/telegram across all 3 timeline ops)", async () => {
+    const dir = mkdtempSync(join(tmpRoot, "rs432-gate-"));
+    const w = new Worker(exe, dir);
+    let db: Database | undefined;
+    try {
+      const h = (await w.call("db.open", { path: "gate.db", mode: "rw" })).h;
+      db = new Database(join(dir, "gate.db"));
+      db.run("PRAGMA busy_timeout = 5000");
+      db.run("PRAGMA ignore_check_constraints = ON"); // allow 'telegram' channel row for gating check
+      const NOW = "2026-12-18T01:00:00.000Z";
+      const ins = (sql: string, ...p: unknown[]) => Number(db!.run(sql, p as never[]).lastInsertRowid);
+
+      const lead = ins(
+        "INSERT INTO leads (name, company, status, last_activity, owner, email, phone) VALUES ('Gate Lead', '', 'New', ?, '', '', '')",
+        NOW,
+      );
+
+      const channels: Array<{ ch: string; kind: string; expectReact: boolean }> = [
+        { ch: "zalo", kind: "direct", expectReact: true },
+        { ch: "whatsapp", kind: "direct", expectReact: true },
+        { ch: "messenger", kind: "direct", expectReact: false },
+        { ch: "email", kind: "email_thread", expectReact: false },
+        { ch: "telegram", kind: "direct", expectReact: false },
+      ];
+
+      const seeded: Array<{ ch: string; convId: number; identId: number; expectReact: boolean }> = [];
+      let sec = 1;
+      for (const spec of channels) {
+        const ts = `2026-12-18T01:00:0${sec++}.000Z`;
+        const accId = ins(
+          "INSERT INTO channel_accounts (channel, provider_account_key, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+          spec.ch,
+          `acc-${spec.ch}`,
+          `Shop ${spec.ch}`,
+          NOW,
+          NOW,
+        );
+        const identId = ins(
+          "INSERT INTO channel_identities (lead_id, channel, channel_account_id, identity_namespace, external_id, display_name, created_at, updated_at) VALUES (?, ?, ?, 'ext', ?, ?, ?, ?)",
+          lead,
+          spec.ch,
+          accId,
+          `ext-${spec.ch}`,
+          `User ${spec.ch}`,
+          NOW,
+          NOW,
+        );
+        const convId = ins(
+          "INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, title, last_message_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          accId,
+          `thr-${spec.ch}`,
+          spec.kind,
+          `Conv ${spec.ch}`,
+          ts,
+          NOW,
+          NOW,
+        );
+        db.run(
+          "INSERT INTO conversation_participants (conversation_id, identity_id, participant_role, joined_at) VALUES (?, ?, 'member', ?)",
+          [convId, identId, NOW],
+        );
+        ins(
+          "INSERT INTO messages (conversation_id, sender_identity_id, direction, provider_message_id, content_type, text_content, provider_timestamp, ingested_at, status) VALUES (?, ?, 'inbound', ?, 'text', ?, ?, ?, 'received')",
+          convId,
+          identId,
+          `pm-${spec.ch}-1`,
+          `Hello from ${spec.ch}`,
+          ts,
+          ts,
+        );
+        seeded.push({ ch: spec.ch, convId, identId, expectReact: spec.expectReact });
+      }
+
+      // 1. conversations.timeline & conversationActions.identityTimeline for EVERY channel
+      for (const row of seeded) {
+        const tl = await w.call("conversations.timeline", { h, conversationId: row.convId, limit: 20 });
+        expect(tl.items).toHaveLength(1);
+        expect(tl.items[0].channel).toBe(row.ch);
+        expect(tl.items[0].actions.react).toBe(row.expectReact);
+
+        const it = await w.call("conversationActions.identityTimeline", { h, identityId: row.identId, limit: 20 });
+        expect(it.items).toHaveLength(1);
+        expect(it.items[0].channel).toBe(row.ch);
+        expect(it.items[0].actions.react).toBe(row.expectReact);
+      }
+
+      // 2. conversationActions.contactTimeline (all 4 standard channels)
+      const ctAll = await w.call("conversationActions.contactTimeline", {
+        h,
+        leadId: lead,
+        channels: ["zalo", "whatsapp", "messenger", "email"],
+        limit: 20,
+      });
+      expect(ctAll.items).toHaveLength(4);
+      for (const item of ctAll.items as Json[]) {
+        const expected = item.channel === "zalo" || item.channel === "whatsapp";
+        expect(item.actions.react).toBe(expected);
+      }
+
+      await w.call("db.close", { h });
+    } finally {
+      try { db?.close(); } catch { /* ignore */ }
       w.close();
     }
   });
