@@ -21,6 +21,8 @@ export const zaloWorkerProblem = signal<string | null>(null);
 /** `true` while `dead` is final (fatal exit code, missing binary, explicit stop): no automatic recovery is coming. */
 export const zaloWorkerPermanent = signal(false);
 export const zaloWorkerDiagnostic = signal<string | null>(null);
+/** RS #432: ring of the last 20 safe diagnostics (incl. `zw diag <code> <value>`), oldest first. Same safety rules as above. */
+export const zaloWorkerDiagnostics = signal<string[]>([]);
 
 let client: ZaloWorkerClient | null = null;
 let customFactory: ((opts: ZaloWorkerClientOptions) => ZaloWorkerClient) | null = null;
@@ -33,6 +35,7 @@ export function useZaloWorkerFactory(f: ((opts: ZaloWorkerClientOptions) => Zalo
   zaloWorkerRestarts.set(0);
   zaloWorkerProblem.set(null);
   zaloWorkerDiagnostic.set(null);
+  zaloWorkerDiagnostics.set([]);
   zaloWorkerPermanent.set(false);
 }
 
@@ -47,7 +50,10 @@ function sync(c: ZaloWorkerClient, e: ZaloWorkerEvent | null): void {
   zaloWorkerPermanent.set(c.deadIsPermanent);
   if (e?.type === "dead") zaloWorkerProblem.set(e.reason);
   else if (e?.type === "ready") zaloWorkerProblem.set(null);
-  else if (e?.type === "diag") zaloWorkerDiagnostic.set(`${e.source}: ${e.detail}`);
+  else if (e?.type === "diag") {
+    zaloWorkerDiagnostic.set(`${e.source}: ${e.detail}`);
+    zaloWorkerDiagnostics.set(c.diagnostics);
+  }
 }
 
 /** Returns (or lazily builds) the app's single `ZaloWorkerClient`. */

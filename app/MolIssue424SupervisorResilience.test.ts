@@ -297,6 +297,60 @@ test("diagnostics from stderr, exit and stall reach events and the getter withou
   for (const bad of ["COOKIESECRET", "IMEISECRET", "hunter2", "Mật khẩu", "zpw_sek", "wpa.chat"]) expect(all).not.toContain(bad);
 });
 
+// ---- RS #432: `zw diag <code> <value>` counters from the worker are kept; everything else stays out ----
+
+test("RS #432 sanitizeWorkerDiagnostic keeps numeric `zw diag` lines and nothing else on them", () => {
+  expect(sanitizeWorkerDiagnostic("zw diag 6 521")).toBe("zw diag 6 521");
+  expect(sanitizeWorkerDiagnostic("zw diag 2 5")).toBe("zw diag 2 5");
+  expect(sanitizeWorkerDiagnostic("zw diag 4 0")).toBe("zw diag 4 0");
+  expect(sanitizeWorkerDiagnostic("zw diag 7 0")).toBe("zw diag 7 0");
+  expect(sanitizeWorkerDiagnostic("  zw diag 6 -69  ")).toBe("zw diag 6 -69");
+  expect(sanitizeWorkerDiagnostic("zw diag 1234 123456 7 -8")).toBe("zw diag 1234 123456 7 -8");
+  // Anything that is not purely numeric, too long, or has extra words is not a `zw diag` line.
+  for (const bad of [
+    "zw diag 6 521 cookie=abc",
+    "zw diag 6 hunter2",
+    "zw diag abc 5",
+    "zw diag 12345 1",
+    "zw diag 1 1234567",
+    "zw diag 1 2 3 4 5",
+    "zw diag 6 521\nzpw_sek=SECRET",
+    "prefix zw diag 6 521",
+    "zw diag",
+    "zw diag 6",
+  ]) {
+    const out = sanitizeWorkerDiagnostic(bad);
+    expect((out ?? "").startsWith("zw diag 6 521 ")).toBe(false);
+    for (const leak of ["cookie", "hunter2", "SECRET", "zpw_sek", "abc"]) expect(out ?? "").not.toContain(leak);
+  }
+  expect(sanitizeWorkerDiagnostic("zw diag 6 521 cookie=abc")).toBe(null);
+  expect(sanitizeWorkerDiagnostic("zw diag 6 hunter2")).toBe(null);
+  expect(sanitizeWorkerDiagnostic("zw diag 12345 1")).toBe(null);
+});
+
+test("RS #432 ZaloWorkerSupervisor records `zw diag` lines in `diagnostic` and a ring of the last 20, secrets stay out", () => {
+  const r = zaloRig("first");
+  r.sup.start();
+  const c = r.children[0]!;
+  c.err("zw diag 4 0");
+  c.err("zw diag 2 5");
+  c.err("zw diag 6 521");
+  c.err("zw diag 7 0");
+  c.err("zw diag 9 9 zpw_sek=COOKIESECRET");
+  c.err("message body: Mật khẩu của tôi là hunter2");
+  expect(r.sup.diagnostic).toBe("stderr: zw diag 7 0");
+  expect(r.sup.diagnostics).toEqual(["stderr: zw diag 4 0", "stderr: zw diag 2 5", "stderr: zw diag 6 521", "stderr: zw diag 7 0"]);
+  const diags = r.events.filter((e) => e.type === "diag").map((e) => (e.type === "diag" ? e.detail : ""));
+  expect(diags).toEqual(["zw diag 4 0", "zw diag 2 5", "zw diag 6 521", "zw diag 7 0"]);
+  expect(r.sup.diagnostics.join("\n")).not.toMatch(/COOKIESECRET|hunter2|zpw_sek|Mật khẩu/u);
+  // Bounded: flooding one process never grows memory past the ring (20) and a copy is returned.
+  for (let i = 0; i < 100; i++) c.err(`zw diag 1 ${i}`);
+  const ring = r.sup.diagnostics;
+  expect(ring.length).toBeLessThanOrEqual(20);
+  ring.push("tamper");
+  expect(r.sup.diagnostics).not.toContain("tamper");
+});
+
 // ---- screen notice (Vietnamese, only when something is wrong => no flicker while healthy) ----
 
 import { zaloWorkerNotice } from "./stores/zaloWorker";

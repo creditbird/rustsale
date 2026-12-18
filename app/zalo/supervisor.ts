@@ -82,6 +82,11 @@ const DEFAULTS = {
 export const ZALO_WORKER_NUDGE_MIN_GAP_MS = 5_000;
 const MAX_DIAG_PER_PROCESS = 8;
 const MAX_DIAG_LEN = 160;
+/** RS #432: how many `zw diag` lines one worker process may add, and how many diagnostics the ring keeps overall. */
+const MAX_ZW_DIAG_PER_PROCESS = 20;
+export const ZALO_WORKER_DIAG_RING = 20;
+/** RS #432: `zw diag <1..4 digits> <-?1..6 digits>` plus up to two more numeric params; nothing else on the line. */
+const ZW_DIAG_RE = /^\s*zw diag (\d{1,4}) (-?\d{1,6})(?: (-?\d{1,6}))?(?: (-?\d{1,6}))?\s*$/;
 
 /**
  * RS #424: turns one stderr line into a diagnostic that is safe to log. Nothing but allow-listed *shapes* survives:
@@ -90,6 +95,10 @@ const MAX_DIAG_LEN = 160;
  */
 export function sanitizeWorkerDiagnostic(line: string): string | null {
   if (typeof line !== "string" || line === "") return null;
+  // RS #432: the worker's own `zw diag <code> <value>` counters are purely numeric. The whole line must match, so a stray
+  // word, cookie or message text after the numbers makes it fall through to the generic allow-list (which drops it).
+  const zw = ZW_DIAG_RE.exec(line);
+  if (zw !== null) return `zw diag ${zw.slice(1).filter((x) => x !== undefined).join(" ")}`;
   const parts: string[] = [];
   const re = /\b(ERR_[A-Z0-9_]{2,40}|ENOENT|EACCES|EPERM|EPIPE|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENOMEM|EMFILE|ENOSPC|EADDRINUSE|EHOSTUNREACH|ENETUNREACH)\b|(?:^|[\s(\[,;:])(-\d{2,4})(?=$|[\s)\],;:.])|\bcode[=: ]+(-?\d{1,5})\b|\bphase[=: ]+([a-z][a-z0-9_]{1,24})\b/g;
   let m: RegExpExecArray | null;
@@ -152,6 +161,8 @@ export class ZaloWorkerSupervisor {
   private recoverAttempt = 0;
   private lastLaunchAt = Number.NEGATIVE_INFINITY;
   private diagCount = 0;
+  private zwDiagCount = 0;
+  private diagRing: string[] = [];
   private lastDiag: string | null = null;
 
   constructor(opts: ZaloWorkerSupervisorOptions) {
@@ -197,6 +208,10 @@ export class ZaloWorkerSupervisor {
   /** Last non-sensitive diagnostic (error codes / phase only), or `null`. */
   get diagnostic(): string | null {
     return this.lastDiag;
+  }
+  /** RS #432: the last {@link ZALO_WORKER_DIAG_RING} safe diagnostics, oldest first (a copy). */
+  get diagnostics(): string[] {
+    return this.diagRing.slice();
   }
   /** `true` when `dead` is permanent (fatal exit code, missing binary, explicit `stop()`), i.e. nothing will revive it. */
   get deadIsPermanent(): boolean {
@@ -320,6 +335,7 @@ export class ZaloWorkerSupervisor {
     this.st = "starting";
     this.lastLaunchAt = this.timers.now();
     this.diagCount = 0;
+    this.zwDiagCount = 0;
     this.firstPongSeen = false;
     this.pendingPing = null;
     this.outstandingPings.clear();
@@ -505,15 +521,23 @@ export class ZaloWorkerSupervisor {
   }
 
   private onStderr(child: ChildLike, line: string): void {
-    if (child !== this.child || this.diagCount >= MAX_DIAG_PER_PROCESS) return;
+    if (child !== this.child) return;
     const safe = sanitizeWorkerDiagnostic(line);
     if (safe === null) return;
-    this.diagCount++;
+    if (safe.startsWith("zw diag ")) {
+      if (this.zwDiagCount >= MAX_ZW_DIAG_PER_PROCESS) return;
+      this.zwDiagCount++;
+    } else {
+      if (this.diagCount >= MAX_DIAG_PER_PROCESS) return;
+      this.diagCount++;
+    }
     this.diag(child.pid, "stderr", safe);
   }
 
   private diag(pid: number | null, source: "stderr" | "exit" | "stall" | "dead" | "recover", detail: string): void {
     this.lastDiag = `${source}: ${detail}`.slice(0, MAX_DIAG_LEN + 24);
+    this.diagRing.push(this.lastDiag);
+    if (this.diagRing.length > ZALO_WORKER_DIAG_RING) this.diagRing.splice(0, this.diagRing.length - ZALO_WORKER_DIAG_RING);
     this.emit({ type: "diag", pid, source, detail });
   }
 

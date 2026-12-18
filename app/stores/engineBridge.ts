@@ -52,6 +52,8 @@ export interface ZaloGroupHistorySyncResult {
   ingested?: number;
   nextCursor: string | null;
   hasMore: boolean;
+  /** RS #432: `true` when the next page must be asked with `isOld: true` (server `getoldv2` paging); absent/false otherwise. */
+  isOld?: boolean;
 }
 
 /** Per-channel conversation/message counts of a backup (RS #422). */
@@ -884,13 +886,15 @@ export function engineHandlers(
     "Zalo.verifySession": ([imei]) => invokeZalo("zalo.verifySession", { imei }),
     "Zalo.reconnect": ([accountKey]) => invokeZalo("zalo.reconnect", { accountKey }),
     // RS #422: cursor-paged Zalo group history (server side); `cursor`/`count` omitted when undefined.
-    "Zalo.syncGroupHistory": ([conversationId, cursor, count]) =>
+    "Zalo.syncGroupHistory": ([conversationId, cursor, count, isOld]) =>
       invokeZalo(
         "zalo.sync_group_history",
         compact({
           conversationId,
           cursor: cursor == null ? undefined : cursor,
           count: count == null ? undefined : count,
+          // RS #432: only ever sent as `true`; `false`/`undefined` stay off the wire (older workers, older tests).
+          isOld: isOld === true ? true : undefined,
         }),
         long,
       ),
@@ -1044,8 +1048,8 @@ export const EngineZalo = {
   deleteSession: (imei: string) => dispatch("Zalo.deleteSession", [imei]),
   verifySession: (imei: string) => dispatch("Zalo.verifySession", [imei]),
   reconnect: (accountKey: string) => dispatch("Zalo.reconnect", [accountKey]),
-  syncGroupHistory: (conversationId: number, cursor?: string | null, count?: number | null) =>
-    dispatch("Zalo.syncGroupHistory", [conversationId, cursor, count]) as Promise<ZaloGroupHistorySyncResult>,
+  syncGroupHistory: (conversationId: number, cursor?: string | null, count?: number | null, isOld?: boolean) =>
+    dispatch("Zalo.syncGroupHistory", isOld === true ? [conversationId, cursor, count, true] : [conversationId, cursor, count]) as Promise<ZaloGroupHistorySyncResult>,
 };
 
 export const EngineGoogleMaps = {
