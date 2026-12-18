@@ -736,7 +736,7 @@ export function GroupMemberProfileModal(props: GroupMemberProfileModalProps): JS
                 testID="member-profile-avatar"
                 src={cleanText(profile()?.avatarUrl)}
                 accessibilityLabel={profile()?.displayName || "Ảnh đại diện thành viên"}
-                style={{ width: 56, height: 56, objectFit: "cover" }}
+                style={{ width: 64, height: 64, objectFit: "cover" }}
                 class="rounded-full border border-edge"
                 onError={() => avatarFailed.set(true)}
               />

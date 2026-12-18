@@ -69,7 +69,7 @@ describe("a widened grant is refused (#238 N1)", () => {
 
   test("the unchanged manifest is green, so each red below comes from its own edit", () => {
     expect(problemsOf(real())).toEqual([]);
-    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool"]);
+    expect(ALLOWED_FS_READ).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache", "${dataDir}/attachments-spool", "${dataDir}/qr-spool", "${dataDir}/thumbs"]);
     expect(ALLOWED_FS_WRITE).toEqual(["${dataDir}/attachment-spool", "${dataDir}/exports", "${dataDir}/import-spool", "${dataDir}/open-cache"]);
   });
 
@@ -149,6 +149,21 @@ describe("a widened grant is refused (#238 N1)", () => {
     const m = real();
     m.capabilities.fs.write.push("${dataDir}/attachments-spool");
     expect(problemsOf(m).some((x) => x.includes("`fs.write` grants ${dataDir}/attachments-spool"))).toBe(true);
+  });
+
+  test("(c3t) RS #454: thumbs is read-only; a write grant on it, a sub folder or a sibling name is a widening", () => {
+    const ok = real();
+    expect(ok.capabilities.fs.read).toContain("${dataDir}/thumbs");
+    expect(ok.capabilities.fs.write).not.toContain("${dataDir}/thumbs");
+    const w = real();
+    w.capabilities.fs.write.push("${dataDir}/thumbs");
+    expect(problemsOf(w).some((x) => x.includes("`fs.write` grants ${dataDir}/thumbs"))).toBe(true);
+    const sub = real();
+    sub.capabilities.fs.read.push("${dataDir}/thumbs/x");
+    expect(problemsOf(sub).some((x) => x.includes("`fs.read` grants ${dataDir}/thumbs/x"))).toBe(true);
+    const sibling = real();
+    sibling.capabilities.fs.read.push("${dataDir}/thumbs-2");
+    expect(problemsOf(sibling).some((x) => x.includes("`fs.read` grants ${dataDir}/thumbs-2"))).toBe(true);
   });
 
   test("(c3a) attachment-spool is read+write, attachments-spool and qr-spool are read-only, all exactly (#184)", () => {

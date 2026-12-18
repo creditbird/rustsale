@@ -190,6 +190,11 @@ export interface GalleryImageItem {
   src: string;
   /** Small preview for the 48x48 filmstrip (RS #414); the lightbox stage keeps using `src`. */
   thumbnailSrc?: string | null;
+  /**
+   * RS #454: the thumbnail of this image is a `needsLocalThumbnail` one and the <=320px file is not there yet: the
+   * filmstrip shows its placeholder instead of falling back to the full-size `src`.
+   */
+  thumbPending?: boolean;
   /** `src` is still empty or only the thumbnail while a local file can be loaded: the lightbox asks for it (RS #414). */
   needsFullMedia?: boolean;
   localPath?: string | null;
@@ -574,6 +579,30 @@ export function safeMediaUrl(url: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * RS #454: true when the attachment's own `thumbnailUrl` is NOT a small preview, so a bubble/collage/drawer/filmstrip
+ * cell must not decode it: the URL is empty or equal to `remoteUrl` (99.7% of Zalo images, large WhatsApp/Facebook/
+ * Email ones), or only a (large) original `localPath` exists. Such a cell asks the worker for a <=320px thumbnail
+ * (`ConversationNetwork.attachmentThumbnail`) and shows a placeholder meanwhile. A distinct small `thumbnailUrl` stays as is.
+ * Needs a saved attachment (`id > 0`): the worker finds the original by id.
+ */
+export function needsLocalThumbnail(
+  att: Pick<ConversationAttachment, "id" | "thumbnailUrl" | "remoteUrl" | "localPath">,
+): boolean {
+  if (typeof att.id !== "number" || !Number.isSafeInteger(att.id) || att.id <= 0) return false;
+  const thumb = safeMediaUrl(att.thumbnailUrl);
+  const remote = safeMediaUrl(att.remoteUrl);
+  const local = typeof att.localPath === "string" && att.localPath.trim() !== "";
+  if (thumb === null) return remote !== null || local;
+  return thumb === remote;
+}
+
+/** RS #454: the thumbnail state a gallery/drawer collector reads (`file://` URLs by attachment id + the ids that failed). */
+export interface ThumbnailState {
+  resolved: Record<number, { dataUrl: string }>;
+  failed: ReadonlySet<number>;
+}
+
 export function isImageAttachment(att: Pick<ConversationAttachment, "mediaType" | "mimeType">): boolean {
   const mt = (att.mediaType ?? "").trim().toLowerCase();
   const mime = (att.mimeType ?? "").trim().toLowerCase();
@@ -662,26 +691,39 @@ export function extractStickerInfo(m: TimelineMessage): { url: string | null; st
 export function collectGalleryImages(
   messages: TimelineMessage[],
   resolvedMedia: Record<number, AttachmentMediaPayload>,
+  thumbs?: ThumbnailState,
 ): GalleryImageItem[] {
   const items: GalleryImageItem[] = [];
   for (const m of messages) {
     if (isRecalledMessage(m) || isStickerMessage(m)) continue;
     for (const att of messageImageAttachments(m)) {
       const cached = resolvedMedia[att.id];
-      const thumbnailSrc = safeMediaUrl(att.thumbnailUrl);
+      const legacyThumbnailSrc = safeMediaUrl(att.thumbnailUrl);
       const remoteSrc = safeMediaUrl(att.remoteUrl);
+      // RS #454: a thumbnail that is really the original is replaced by the <=320px file (or `""` + pending until it is there).
+      let thumbnailSrc = legacyThumbnailSrc;
+      let thumbPending = false;
+      if (thumbs !== undefined && needsLocalThumbnail(att)) {
+        const t = thumbs.resolved[att.id]?.dataUrl;
+        if (typeof t === "string" && t !== "") thumbnailSrc = t;
+        else if (!thumbs.failed.has(att.id)) {
+          thumbnailSrc = null;
+          thumbPending = true;
+        }
+      }
       // Sharp copy first: the lightbox must not stay stuck on the small thumbnail (RS #414).
-      const src = cached?.dataUrl ?? remoteSrc ?? thumbnailSrc ?? "";
+      const src = cached?.dataUrl ?? remoteSrc ?? legacyThumbnailSrc ?? "";
       // RS #451: a valid sharp `remoteUrl` is already the best copy, even when it equals the thumbnail URL
       // (`thumbnailUrl === remoteUrl`): nothing is loaded in the background, so `src` never changes under the viewer.
       const needsFullMedia =
-        !cached?.dataUrl && remoteSrc === null && !!att.localPath && (src === "" || (thumbnailSrc !== null && src === thumbnailSrc));
+        !cached?.dataUrl && remoteSrc === null && !!att.localPath && (src === "" || (legacyThumbnailSrc !== null && src === legacyThumbnailSrc));
       items.push({
         key: `${m.id}-${att.id}`,
         attachmentId: att.id,
         messageId: m.id,
         src,
         thumbnailSrc,
+        ...(thumbPending ? { thumbPending: true } : {}),
         needsFullMedia,
         localPath: cached?.localPath ?? att.localPath ?? null,
         remoteUrl: remoteSrc,

@@ -263,6 +263,9 @@ test("Facebook: the add dialog refuses an empty form and a page is removed throu
   await app.waitFor("id:settings-fb-error");
   expect(removed.length).toBe(0);
 
+  // The add dialog (its backdrop covers the page) is still open on its error: close it as a user does, then delete the page.
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:settings-fb-discover-token"));
   await app.press("id:settings-fb-del-p1");
   await app.waitFor("id:settings-fb-confirm-del");
   await app.press("id:settings-fb-confirm-del");

@@ -5,6 +5,7 @@
 import { expect, test } from "nsh/test";
 import { eventually } from "./testing";
 import { openTestApp, startTestCore } from "./test/testCore";
+import { emitEvent } from "./harness/emitEvent";
 import type { CampaignAnalytics, UnifiedCampaign } from "./stores/campaigns";
 import {
   classifyDispatchFailure,
@@ -299,7 +300,7 @@ test("CampaignCenterScreen triggers immediate scheduler tick on Start and refres
   // Background `unified-campaign-updated` event refreshes both list and open analytics modal live
   sentCount = 1;
   const beforeLoads = analyticsLoads;
-  await app.press("id:emit-campaign-updated");
+  await emitEvent(app, "emit-campaign-updated");
   await app.waitUntil(() => analyticsLoads > beforeLoads && has(app, "gửi 1"), { timeout: 8000 });
   expect(has(app, "gửi 1")).toBe(true);
 });

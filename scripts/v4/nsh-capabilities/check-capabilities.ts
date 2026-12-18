@@ -6,7 +6,7 @@
 //   - a network grant is wider than needed (a `hosts` entry allows any scheme, `*` allows any host, a rule
 //     without `schemes: ["https"]`, a wildcard that is not one of the known image-CDN patterns, a rule
 //     without `methods: ["GET"]`, or a host only the engine sidecar reaches now), or names a host nothing in the app uses;
-//   - an `fs` grant names a folder outside the fixed list (read: the write folders plus the stored-media spool and the QR spool; write: the picked-file spool `attachment-spool`, exports, import spool and `open-cache` (staged copies opened by name, #438) only; `attachments-spool` (stored media) and `qr-spool` are read-only);
+//   - an `fs` grant names a folder outside the fixed list (read: the write folders plus the stored-media spool, the QR spool and the thumbnail cache `thumbs`; write: the picked-file spool `attachment-spool`, exports, import spool and `open-cache` (staged copies opened by name, #438) only; `attachments-spool` (stored media), `qr-spool` and `thumbs` (RS #454, the media worker's <=320px thumbnail cache) are read-only);
 //   - a grant is not used by any code (a narrow grant is the point of the block).
 // It prints file:line and the rule, never the matching text.
 //
@@ -46,6 +46,8 @@ export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.fac
  *     (`conversationNetwork.stageAttachmentPaths`) copies it and unlinks it at once, and sweeps orphans at start;
  *   - `exports`, `import-spool`: read + write;
  *   - `open-cache` (#438): read + write. An opened attachment is staged here as `<bucket>/<name>.<ext>` so the viewer gets its real extension;
+ *   - `thumbs` (RS #454): read only. The media worker (`conversationNetwork.attachmentThumbnail`) writes <=320px
+ *     `<sha256>_<edge>.jpg|png` files there; the shell only hands their `file://` URL to `<Image>` (0 bytes in QuickJS);
  *   - `attachments-spool` (plural, the stager's own folder) and `qr-spool`: read only. The engine writes them, the
  *     shell only shows what is there.
  * A grant of `${homeDir}`, of `${dataDir}` itself (the database lives there), a fixed per-OS path, a write into
@@ -53,7 +55,7 @@ export const ENGINE_ONLY_HOSTS: readonly string[] = ["*.supabase.co", "graph.fac
  */
 export const DATA_ROOT = "${dataDir}";
 export const ALLOWED_FS_WRITE: readonly string[] = [`${DATA_ROOT}/attachment-spool`, `${DATA_ROOT}/exports`, `${DATA_ROOT}/import-spool`, `${DATA_ROOT}/open-cache`];
-export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/qr-spool`];
+export const ALLOWED_FS_READ: readonly string[] = [...ALLOWED_FS_WRITE, `${DATA_ROOT}/attachments-spool`, `${DATA_ROOT}/qr-spool`, `${DATA_ROOT}/thumbs`];
 
 /**
  * The only variable names `capabilities.process.env` may list (NSH 0.8 `modules/standard-modules#processes`: a child
@@ -348,7 +350,7 @@ export function check(
         }
         for (const folder of strings(granted)) {
           if (!allowedFs[mode].includes(folder)) {
-            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the picked-file spool, exports and import spool under \${dataDir}${mode === "write" ? "; the stored-media spool and the QR spool are read-only" : ", plus the stored-media spool and the QR spool"})` });
+            problems.push({ where: "nsh.json", rule: `\`fs.${mode}\` grants ${folder}, which is outside the folders the app may ${mode} (the picked-file spool, exports and import spool under \${dataDir}${mode === "write" ? "; the stored-media spool, the QR spool and the thumbnail cache are read-only" : ", plus the stored-media spool, the QR spool and the thumbnail cache"})` });
           }
         }
       }

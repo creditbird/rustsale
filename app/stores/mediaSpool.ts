@@ -37,6 +37,8 @@ import { DATA_FOLDER_DENIED, GapError, isFsDenied, resolveContainedFile, spoolDi
 export const INCOMING_DIRNAME = "attachment-spool";
 /** The folder the engine writes QR PNGs into. The shell only reads it. */
 export const QR_SPOOL_DIRNAME = "qr-spool";
+/** RS #454: the media worker's thumbnail cache, `<dataDir>/thumbs` (read only for the shell, `app/nsh.json` `fs.read`). */
+export const THUMBS_DIRNAME = "thumbs";
 
 /** `fs/promises.writeFile` takes up to 8 MiB in NSH 0.8 and cannot append. */
 export const MAX_STAGE_BYTES = 8 * 1024 * 1024;
@@ -53,10 +55,19 @@ export const MAX_RESOLVED_MEDIA = 8;
  * the chat bubbles that are still on screen. Cleared when the lightbox closes and on thread switch.
  */
 export const MAX_GALLERY_RESOLVED_MEDIA = 2;
+/**
+ * RS #454: LRU cap for the <=320px thumbnail `file://` URLs of one open conversation (bubbles, collage, drawer grid,
+ * lightbox filmstrip). A URL is ~100 B and the decoded bitmap is bounded by NSH's own ImageCache, so 48 is generous.
+ */
+export const MAX_RESOLVED_THUMBS = 48;
+/** The edge the worker is asked for when the caller names none (the wire contract's default). */
+export const THUMB_MAX_EDGE = 320;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const INCOMING_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,8}$/u;
 const QR_NAME = /^[A-Za-z0-9._-]{1,128}\.png$/u;
+/** RS #454 wire contract: `<sha256 hex>_<edge>.jpg|png`. Anything else the worker names is refused. */
+export const THUMB_NAME = /^[0-9a-f]{64}_[0-9]{2,3}\.(jpg|png)$/u;
 
 const TOO_BIG = "Tệp lớn hơn 8 MiB. Hãy chọn tệp nhỏ hơn.";
 
@@ -191,6 +202,11 @@ export function incomingDir(dataDir: string): string {
 /** `<dataDir>/qr-spool`. */
 export function qrSpoolDir(dataDir: string): string {
   return join(dataDir, QR_SPOOL_DIRNAME);
+}
+
+/** `<dataDir>/thumbs` (RS #454). */
+export function thumbsDir(dataDir: string): string {
+  return join(dataDir, THUMBS_DIRNAME);
 }
 
 /** Whether `path` is exactly one incoming copy: absolute, directly in `incoming`, named `<uuid>.<ext>`. */
@@ -934,6 +950,109 @@ export async function attachmentMediaDataUrl(
       ? record.mimeType
       : knownMimeType;
   return readImageUnder(localPath, root, MAX_DATA_URL_BYTES, deps, true, effectiveMime);
+}
+
+/** RS #454: what `attachmentThumbnail` answers: the validated `file://` URL of a <=320px thumbnail and its size. */
+export interface ThumbnailImage {
+  /** `file://<dataDir>/thumbs/<sha256>_<edge>.jpg|png`. Named `dataUrl` so the LRU controller can hold it. */
+  dataUrl: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  bytes: number;
+  cached: boolean;
+}
+
+export interface ThumbnailOptions {
+  /** A `file://`/path the worker can read when the attachment row has no spool copy yet. */
+  localPath?: string | null;
+  /** The remote original, when the worker has to download it first. */
+  url?: string | null;
+  /** Longest edge, 16..320 (default 320). */
+  maxEdge?: number;
+}
+
+/**
+ * RS #454: asks the media worker (`conversationNetwork.attachmentThumbnail`) for a <=320px thumbnail of attachment
+ * `attachmentId` and returns it as a validated `file://` URL. The worker writes the file; the shell only checks that it
+ * is a regular file named `<sha256>_<edge>.jpg|png` directly inside `<dataDir>/thumbs` (no symlink, no traversal) and
+ * hands the URL to `<Image>`: 0 image bytes are read into QuickJS. Any worker, stub or contract failure answers `null`,
+ * so the screens fall back to the old path (the headless fake engine and an old worker keep working).
+ */
+export async function attachmentThumbnail(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+  opts: ThumbnailOptions = {},
+): Promise<ThumbnailImage | null> {
+  if (typeof attachmentId !== "number" || !Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
+    throw new GapError("invalid_request", "attachment id must be a positive integer");
+  }
+  const edge =
+    typeof opts.maxEdge === "number" && Number.isFinite(opts.maxEdge)
+      ? Math.min(THUMB_MAX_EDGE, Math.max(16, Math.floor(opts.maxEdge)))
+      : THUMB_MAX_EDGE;
+  const args: Record<string, unknown> = { attachmentId, maxEdge: edge };
+  if (typeof opts.localPath === "string" && opts.localPath.trim() !== "") args.localPath = opts.localPath.trim();
+  if (typeof opts.url === "string" && opts.url.trim() !== "") args.url = opts.url.trim();
+  let raw: unknown;
+  try {
+    raw = await deps.engine.call("conversationNetwork.attachmentThumbnail", args);
+  } catch {
+    return null;
+  }
+  if (raw === null || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const thumbPath = r.thumbPath;
+  if (typeof thumbPath !== "string" || thumbPath === "" || thumbPath.includes("\0") || !isAbsolute(thumbPath)) return null;
+  const norm = normalize(thumbPath);
+  const root = thumbsDir(dataDir);
+  const slash = norm.lastIndexOf("/");
+  if (slash <= 0 || norm.slice(0, slash) !== normalize(root) || !THUMB_NAME.test(norm.slice(slash + 1))) return null;
+  let safe: string;
+  try {
+    safe = await resolveContainedFile(norm, root, deps.fs);
+  } catch {
+    return null;
+  }
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  return {
+    dataUrl: pathToFileURL(safe).href,
+    mimeType: typeof r.mimeType === "string" && r.mimeType !== "" ? r.mimeType : safe.endsWith(".png") ? "image/png" : "image/jpeg",
+    width: num(r.width),
+    height: num(r.height),
+    bytes: num(r.bytes),
+    cached: r.cached === true,
+  };
+}
+
+/** RS #454: `attachmentThumbnail` reduced to the `file://` URL (or `null`). */
+export async function attachmentThumbnailUrl(
+  attachmentId: number,
+  dataDir: string,
+  deps: MediaDeps = realMediaDeps(),
+  opts: ThumbnailOptions = {},
+): Promise<string | null> {
+  return (await attachmentThumbnail(attachmentId, dataDir, deps, opts))?.dataUrl ?? null;
+}
+
+/**
+ * RS #454: the thumbnail LRU of one screen: `MAX_RESOLVED_THUMBS` entries, epoch-fenced (a conversation switch calls
+ * `clear()` and a late answer from the old conversation is dropped), a `null`/failed answer is reported through
+ * `onFailedChange` so the bubble falls back to the old path instead of waiting forever.
+ */
+export function createThumbnailController(opts: {
+  fetchThumb: (attachmentId: number, localPath?: string | null) => Promise<ThumbnailImage | null>;
+  onResolvedChange: (entries: Record<number, ThumbnailImage>) => void;
+  onFailedChange: (failedIds: Set<number>) => void;
+  maxEntries?: number;
+}): MediaLoadController<ThumbnailImage> {
+  return createMediaLoadController<ThumbnailImage>({
+    fetchMedia: (id, localPath) => opts.fetchThumb(id, localPath),
+    onResolvedChange: opts.onResolvedChange,
+    onFailedChange: opts.onFailedChange,
+    maxEntries: opts.maxEntries ?? MAX_RESOLVED_THUMBS,
+  });
 }
 
 /**
