@@ -757,7 +757,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           testID={`msg-sender-${r().id}`}
           accessibilityLabel={`Xem thông tin ${r().senderDisplayName ?? ""}`}
           onPress={openSenderProfile}
-          class={`select-none mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer hover:bg-ink/6 ${FOCUS}`}
+          class={`select-none mb-0.5 self-start rounded-[4px] px-1 py-0.5 cursor-pointer transition duration-150 ease-out hover:bg-ink/6 active:scale-[0.98] motion-reduce:active:scale-100 ${FOCUS}`}
         >
           <Text class="select-none text-[11px] font-medium text-ink-secondary">
             {r().senderDisplayName ?? ""}
@@ -782,7 +782,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                 testID={`msg-reply-sender-${r().id}`}
                 accessibilityLabel={`Xem thông tin ${quotedSenderName()}`}
                 onPress={openQuotedSenderProfile}
-                class={`select-none ml-1 mt-0.5 self-start rounded-[4px] px-1.5 py-0.5 cursor-pointer transition-colors duration-150 ease-out active:scale-[0.98] ${out() ? "hover:bg-bubble-user-ink/15" : "hover:bg-ink/8"} ${FOCUS}`}
+                class={`select-none ml-1 mt-0.5 self-start rounded-[4px] px-1.5 py-0.5 cursor-pointer transition duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${out() ? "hover:bg-bubble-user-ink/15" : "hover:bg-ink/8"} ${FOCUS}`}
               >
                 <Text class={`select-none truncate text-[11px] font-semibold ${out() ? "text-bubble-user-ink" : "text-ink"}`}>
                   {quotedSenderName()}
@@ -938,7 +938,7 @@ export function MessageBubble(props: MessageBubbleProps) {
                             testID={mentionTestID()}
                             accessibilityLabel={`Xem thông tin ${p().displayName || p().text.replace(/^@/, "")}`}
                             onPress={() => openMentionProfile(p())}
-                            class={`select-none rounded-[5px] px-1 cursor-pointer font-semibold transition-colors duration-150 ease-out active:scale-[0.98] ${
+                            class={`select-none rounded-[5px] px-1 cursor-pointer font-semibold transition duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${
                               out()
                                 ? "bg-bubble-user-ink/15 hover:bg-bubble-user-ink/25 text-bubble-user-ink"
                                 : "bg-accent/12 hover:bg-accent/20 text-accent-text"

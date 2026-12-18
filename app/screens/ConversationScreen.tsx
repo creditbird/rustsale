@@ -1869,7 +1869,7 @@ export function ConversationScreen() {
           </View>
         </Base>
         <If when={!selectMode()}>
-          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+          <View class="absolute right-2 top-1.5 flex-row gap-0.5 rounded-full bg-panel/95 opacity-0 transition-opacity duration-150 ease-out group-hover/row:opacity-100 group-focus-within/row:opacity-100">
             {rowAction(`inbox-pin-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().isPinned === true ? "pin-off" : "pin"), () => (c().isPinned === true ? "Bỏ ghim" : "Ghim hội thoại"), () => { void togglePinConversation(c()); })}
             {rowAction(`inbox-mute-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (muted() ? "bell" : "bell-off"), () => (muted() ? "Bật lại thông báo" : "Tắt thông báo"), () => { void toggleMuteConversation(c()); })}
             {rowAction(`inbox-unread-${zone === "pinned" ? "pinned-" : ""}${c().key}`, () => (c().unreadCount > 0 ? "check-check" : "mail-open"), () => (c().unreadCount > 0 ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"), () => toggleUnreadConversation(c()))}
@@ -1879,7 +1879,7 @@ export function ConversationScreen() {
     );
   };
   const rowAction = (testID: string, icon: () => IconName, label: () => string, onPress: () => void) => (
-    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS}`}>
+    <Base testID={testID} accessibilityLabel={label()} onPress={onPress} class={`h-6 w-6 items-center justify-center rounded-full cursor-pointer ${PRESS} transition duration-150 ease-out active:scale-[0.96] motion-reduce:active:scale-100`}>
       <Icon name={icon()} size={13} class="tint-ink-secondary" />
     </Base>
   );

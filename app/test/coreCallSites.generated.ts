@@ -65,6 +65,7 @@ export const CORE_CALL_SITES: readonly string[] = [
   "ConversationNetwork.discardStagedAttachment",
   "ConversationNetwork.disconnectWhatsappAccount",
   "ConversationNetwork.downloadAttachment",
+  "ConversationNetwork.enrichZaloMember",
   "ConversationNetwork.forwardMessage",
   "ConversationNetwork.groupMembers",
   "ConversationNetwork.importGroupMembers",

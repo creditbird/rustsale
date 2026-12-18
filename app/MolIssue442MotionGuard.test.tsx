@@ -120,6 +120,7 @@ import srcHarnessToast from "./harness/ToastHarness.tsx?url";
 import srcShotsApp from "./shots/ShotsApp.tsx?url";
 import srcStoreToast from "./stores/toast.ts?url";
 import srcStoreConversationAdv from "./stores/conversationAdv.ts?url";
+import srcStoreInboxRealtime from "./stores/inboxRealtime.ts?url";
 
 const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["App.tsx", srcApp],
@@ -198,6 +199,7 @@ const SCANNED_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["shots/ShotsApp.tsx", srcShotsApp],
   ["stores/toast.ts", srcStoreToast],
   ["stores/conversationAdv.ts", srcStoreConversationAdv],
+  ["stores/inboxRealtime.ts", srcStoreInboxRealtime],
 ];
 
 const MAX_DURATION_MS = 200;
@@ -552,8 +554,8 @@ test("#442 guard self-test: catches duration>200ms, transitionDuration, createMo
   expect(badListSignal.map((v) => v.rule)).toEqual(["per-row-signal"]);
 });
 
-test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 76 app/ UI/screen/component sources", async () => {
-  expect(SCANNED_SOURCES.length).toBe(76);
+test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal across all 77 app/ UI/screen/component sources", async () => {
+  expect(SCANNED_SOURCES.length).toBe(77);
 
   const violations: MotionViolation[] = [];
   let scannedBytes = 0;
