@@ -76,6 +76,8 @@ export const CORE_CALL_SITES: readonly string[] = [
   "ConversationNetwork.sendZaloFriendRequest",
   "ConversationNetwork.setReaction",
   "ConversationNetwork.stageClipboardImageFromSystem",
+  "ConversationNetwork.stageDroppedFiles",
+  "ConversationNetwork.stagePastedFiles",
   "ConversationNetwork.startDirect",
   "ConversationNetwork.startWhatsappQr",
   "ConversationNetwork.stickerDetail",
