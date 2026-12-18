@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, Image, List, Scroll, signal, Text, untracked, View } from "nsh";
+import { Clipboard, computed, effect, Image, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
@@ -274,8 +274,27 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
 
   const unread = () => props.item().unreadCount > 0;
 
+  // RS #442: Esc closes the drawer (like a production chat app) unless the image lightbox on top of it is open
+  // (the lightbox's own Escape closes that first). The close button stays the pointer path.
+  effect(() => {
+    const unbind = keymap.bind(
+      {
+        escape: () => {
+          if (galleryOpen()) return;
+          props.onClose();
+        },
+      },
+      { scope: "app", when: "notEditing" },
+    );
+    return () => {
+      unbind();
+    };
+  });
+
+  const motion = () => (reduceMotion() ? "" : "transition-opacity duration-200 ease-out");
+
   return (
-    <View testID="conv-info-drawer" class="min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel" style={{ width: INFO_DRAWER_WIDTH }}>
+    <View testID="conv-info-drawer" class={`min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel ${motion()}`} style={{ width: INFO_DRAWER_WIDTH }}>
       <View class="flex-row items-center justify-between gap-2 border-b-[0.5px] border-edge px-4 py-3">
         <Text class="text-[15px] font-semibold text-ink">Thông tin hội thoại</Text>
         <IconButton testID="conv-info-drawer-close" icon="x" label="Đóng thông tin hội thoại" onPress={() => props.onClose()} />

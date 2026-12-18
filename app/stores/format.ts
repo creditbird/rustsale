@@ -17,6 +17,10 @@ export interface ConversationAttachment {
 export interface ConversationReplyTarget {
   messageId?: number | null;
   senderDisplayName?: string | null;
+  /** RS #442: who wrote the quoted message, when the core knows (opens the same member profile card as the group sender). */
+  senderIdentityId?: number | null;
+  senderExternalId?: string | null;
+  senderAvatarUrl?: string | null;
   contentType: string;
   textContent?: string | null;
   mediaType?: string | null;
@@ -210,4 +214,69 @@ function statusRegresses(prev: TimelineMessage, next: TimelineMessage): boolean 
   const a = deliveryRank(prev);
   const b = deliveryRank(next);
   return a > 0 && b > 0 && b < a;
+}
+
+/**
+ * Inbox row clock (RS #442): "HH:MM" for today, "Hôm qua" for yesterday and "dd/MM" for anything older, in the
+ * machine's time zone, relative to `nowMs`. An unparseable or empty time gives "".
+ */
+export function inboxTimeLabel(iso: string | number | null | undefined, nowMs: number): string {
+  const ms = parseTimestampMs(iso);
+  const key = localDateKey(ms);
+  if (key === "") return "";
+  if (key === localDateKey(nowMs)) return hhmm(ms);
+  const yesterday = new Date(nowMs);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (key === localDateKey(yesterday.getTime())) return "Hôm qua";
+  const d = new Date(ms);
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+}
+
+const INBOX_KIND: [string, string][] = [
+  ["sticker", "[Sticker]"],
+  ["image", "[Hình ảnh]"],
+  ["photo", "[Hình ảnh]"],
+  ["gif", "[Hình ảnh]"],
+  ["video", "[Video]"],
+  ["voice", "[Âm thanh]"],
+  ["audio", "[Âm thanh]"],
+  ["call", "[Cuộc gọi]"],
+  ["file", "[Tệp tin]"],
+  ["document", "[Tệp tin]"],
+  ["link", "[Liên kết]"],
+];
+
+/** Shape the inbox preview is built from: a timeline message, or the pieces a delta event carries. */
+export interface InboxPreviewSource {
+  textContent?: string | null;
+  contentType?: string | null;
+  attachments?: Pick<ConversationAttachment, "mediaType" | "mimeType">[] | null;
+  status?: string | null;
+  removedAt?: string | null;
+  isRecalled?: boolean;
+  recalled?: boolean;
+}
+
+/**
+ * One-line preview for an inbox row, never empty: the text, or "[Hình ảnh]" / "[Tệp tin]" / "[Sticker]" / "[Video]" /
+ * "[Âm thanh]" / "[Cuộc gọi]" for a message without text, or "Tin nhắn đã được thu hồi" for a recalled one.
+ */
+export function formatInboxPreview(m: InboxPreviewSource | null | undefined): string {
+  if (!m) return "";
+  if (isRecalledMessage({ status: m.status ?? "", removedAt: m.removedAt, isRecalled: m.isRecalled, recalled: m.recalled })) {
+    return "Tin nhắn đã được thu hồi";
+  }
+  const text = (m.textContent ?? "").replace(/\s+/g, " ").trim();
+  if (text !== "") return text;
+  const kinds = [m.contentType ?? "", ...(m.attachments ?? []).flatMap((a) => [a.mediaType ?? "", a.mimeType ?? ""])].map((k) => k.toLowerCase());
+  for (const kind of kinds) for (const [needle, label] of INBOX_KIND) if (kind.includes(needle)) return label;
+  if ((m.attachments?.length ?? 0) > 0) return "[Tệp tin]";
+  return "[Tin nhắn]";
+}
+
+/** What an inbox row shows under the title: the stored preview, or a label so the line is never blank. */
+export function inboxPreviewText(preview: string | null | undefined, lastMessageAt: string | null | undefined): string {
+  const text = (preview ?? "").replace(/\s+/g, " ").trim();
+  if (text !== "") return text;
+  return lastMessageAt ? "[Tin nhắn]" : "Chưa có tin nhắn";
 }

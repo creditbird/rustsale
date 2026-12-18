@@ -1,5 +1,5 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
-import { Button as Base } from "nsh/base";
+import { Button as Base, Popover } from "nsh/base";
 import { Badge, Chip, FOCUS, Icon, IconButton, Input, PRESS } from "../../ui";
 import { bodyOf, hhmm, type TimelineMessage } from "../../stores/format";
 import {
@@ -39,32 +39,118 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
     <If when={activePin() !== null}>
       <View testID="pinned-message-banner" class="border-b-[0.5px] border-edge">
         <View class="flex-row items-center justify-between gap-2 bg-inset px-4 py-2">
-          <Base
-            testID="pinned-message-toggle"
-            accessibilityLabel={
-              expanded() ? "Thu gọn danh sách tin đã ghim" : "Mở danh sách tin đã ghim"
+          <Popover
+            open={expanded()}
+            placement="bottom"
+            align="start"
+            offset={6}
+            margin={8}
+            closeOnEscape
+            closeOnPressOutside
+            popupClass="transition-opacity duration-150 ease-out"
+            popupStartingClass="opacity-0"
+            popupEndingClass="opacity-0"
+            onOpenChange={(e) => {
+              // Bấm nút toggle đã được `onPress` của chính nó xử lý; popover chỉ lo Esc/bấm ra ngoài.
+              if (!e.open && e.reason !== "triggerPress") expanded.set(false);
+            }}
+            trigger={
+            <Base
+              testID="pinned-message-toggle"
+              accessibilityLabel={
+                expanded() ? "Thu gọn danh sách tin đã ghim" : "Mở danh sách tin đã ghim"
+              }
+              onPress={() => expanded.set(!expanded())}
+              class={`min-w-0 flex-1 flex-row items-center gap-2.5 rounded-[6px] px-1.5 py-0.5 cursor-pointer transition-colors duration-150 ${PRESS} ${FOCUS}`}
+            >
+              <Icon name="pin" size={14} class="shrink-0 tint-accent-text" />
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="select-none text-xs font-medium text-ink tabular-nums">
+                  {props.pins().length > 1
+                    ? `Tin đã ghim (${(props.activeIndex() % props.pins().length) + 1}/${props.pins().length})`
+                    : "Tin đã ghim"}
+                </Text>
+                <Text testID="pinned-message-text" class="truncate text-xs text-ink-secondary">
+                  {`${activePin()?.senderName ? `${activePin()?.senderName}: ` : ""}${activePin()?.messageText ? formatEmoticons(activePin()!.messageText) : "[Tệp đính kèm]"}`}
+                </Text>
+              </View>
+              <Icon
+                testID="pinned-message-chevron"
+                name="chevron-down"
+                size={14}
+                class={`shrink-0 tint-ink-secondary transition-transform duration-150 ${expanded() ? "rotate-180" : ""}`}
+              />
+            </Base>
             }
-            onPress={() => expanded.set(!expanded())}
-            class={`min-w-0 flex-1 flex-row items-center gap-2.5 rounded-[6px] px-1.5 py-0.5 cursor-pointer transition-colors duration-150 ${PRESS} ${FOCUS}`}
           >
-            <Icon name="pin" size={14} class="shrink-0 tint-accent-text" />
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="select-none text-xs font-medium text-ink tabular-nums">
-                {props.pins().length > 1
-                  ? `Tin đã ghim (${(props.activeIndex() % props.pins().length) + 1}/${props.pins().length})`
-                  : "Tin đã ghim"}
-              </Text>
-              <Text testID="pinned-message-text" class="truncate text-xs text-ink-secondary">
-                {`${activePin()?.senderName ? `${activePin()?.senderName}: ` : ""}${activePin()?.messageText ? formatEmoticons(activePin()!.messageText) : "[Tệp đính kèm]"}`}
-              </Text>
-            </View>
-            <Icon
-              testID="pinned-message-chevron"
-              name="chevron-down"
-              size={14}
-              class={`shrink-0 tint-ink-secondary transition-transform duration-150 ${expanded() ? "rotate-180" : ""}`}
-            />
-          </Base>
+              <View testID="pinned-message-list" class="w-[440px] max-w-full rounded-[10px] border-[0.5px] border-edge bg-panel px-3 py-2 shadow-lg">
+                <Scroll class="max-h-[220px]">
+                  <View class="gap-1">
+                    <Each of={props.pins()} key={(p) => String(p.messageId)}>
+                      {(pin, idx) => (
+                        <View class="flex-row items-center gap-1.5 rounded-[8px] px-1 py-0.5 transition-colors duration-150 hover:bg-ink/6">
+                          <Base
+                            testID={`pinned-item-${pin().messageId}`}
+                            accessibilityLabel={`Đi tới tin đã ghim ${idx() + 1}`}
+                            onPress={() => {
+                              expanded.set(false);
+                              props.onJump(pin().messageId);
+                            }}
+                            class={`min-w-0 flex-1 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 cursor-pointer transition-colors duration-150 ${PRESS} ${FOCUS}`}
+                          >
+                            <View class="mt-0.5 h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 px-1">
+                              <Text class="select-none text-[10px] font-semibold text-accent-text tabular-nums">
+                                {String(idx() + 1)}
+                              </Text>
+                            </View>
+                            <View class="min-w-0 flex-1 gap-0.5">
+                              <View class="flex-row items-center gap-2">
+                                <If when={(pin().senderName ?? "").trim() !== ""}>
+                                  <Text class="truncate text-xs font-medium text-ink">
+                                    {pin().senderName ?? ""}
+                                  </Text>
+                                </If>
+                                <If when={hhmm(pin().pinnedAt) !== ""}>
+                                  <Text class="select-none shrink-0 text-[11px] text-ink-tertiary tabular-nums">
+                                    {hhmm(pin().pinnedAt)}
+                                  </Text>
+                                </If>
+                              </View>
+                              <Text class="truncate text-xs text-ink-secondary">
+                                {pin().messageText ? formatEmoticons(pin().messageText!) : "[Tệp đính kèm]"}
+                              </Text>
+                            </View>
+                          </Base>
+                          <View class="shrink-0 flex-row items-center gap-0.5">
+                            <IconButton
+                              testID={`pinned-item-jump-${pin().messageId}`}
+                              icon="eye"
+                              label="Xem tin đã ghim"
+                              tooltip="Xem tin đã ghim"
+                              iconSize={13}
+                              class="h-6 w-6 rounded-[6px]"
+                              onPress={() => {
+                                expanded.set(false);
+                                props.onJump(pin().messageId);
+                              }}
+                            />
+                            <IconButton
+                              testID={`pinned-item-unpin-${pin().messageId}`}
+                              icon="x"
+                              label="Bỏ ghim tin nhắn"
+                              tooltip="Bỏ ghim tin nhắn"
+                              iconSize={13}
+                              class="h-6 w-6 rounded-[6px]"
+                              onPress={() => props.onUnpin(pin().messageId)}
+                            />
+                          </View>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </Scroll>
+              </View>
+          </Popover>
           <View class="shrink-0 flex-row items-center gap-0.5">
             <If when={props.pins().length > 1}>
               <IconButton
@@ -101,75 +187,6 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
           </View>
         </View>
 
-        <If when={expanded()}>
-          <View testID="pinned-message-list" class="border-t-[0.5px] border-edge bg-panel px-4 py-2">
-            <Scroll class="max-h-[220px]">
-              <View class="gap-1">
-                <Each of={props.pins()} key={(p) => String(p.messageId)}>
-                  {(pin, idx) => (
-                    <View class="flex-row items-center gap-1.5 rounded-[8px] px-1 py-0.5 transition-colors duration-150 hover:bg-ink/6">
-                      <Base
-                        testID={`pinned-item-${pin().messageId}`}
-                        accessibilityLabel={`Đi tới tin đã ghim ${idx() + 1}`}
-                        onPress={() => {
-                          expanded.set(false);
-                          props.onJump(pin().messageId);
-                        }}
-                        class={`min-w-0 flex-1 flex-row items-start gap-2 rounded-[6px] px-1.5 py-1 cursor-pointer transition-colors duration-150 ${PRESS} ${FOCUS}`}
-                      >
-                        <View class="mt-0.5 h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 px-1">
-                          <Text class="select-none text-[10px] font-semibold text-accent-text tabular-nums">
-                            {String(idx() + 1)}
-                          </Text>
-                        </View>
-                        <View class="min-w-0 flex-1 gap-0.5">
-                          <View class="flex-row items-center gap-2">
-                            <If when={(pin().senderName ?? "").trim() !== ""}>
-                              <Text class="truncate text-xs font-medium text-ink">
-                                {pin().senderName ?? ""}
-                              </Text>
-                            </If>
-                            <If when={hhmm(pin().pinnedAt) !== ""}>
-                              <Text class="select-none shrink-0 text-[11px] text-ink-tertiary tabular-nums">
-                                {hhmm(pin().pinnedAt)}
-                              </Text>
-                            </If>
-                          </View>
-                          <Text class="truncate text-xs text-ink-secondary">
-                            {pin().messageText ? formatEmoticons(pin().messageText!) : "[Tệp đính kèm]"}
-                          </Text>
-                        </View>
-                      </Base>
-                      <View class="shrink-0 flex-row items-center gap-0.5">
-                        <IconButton
-                          testID={`pinned-item-jump-${pin().messageId}`}
-                          icon="eye"
-                          label="Xem tin đã ghim"
-                          tooltip="Xem tin đã ghim"
-                          iconSize={13}
-                          class="h-6 w-6 rounded-[6px]"
-                          onPress={() => {
-                            expanded.set(false);
-                            props.onJump(pin().messageId);
-                          }}
-                        />
-                        <IconButton
-                          testID={`pinned-item-unpin-${pin().messageId}`}
-                          icon="x"
-                          label="Bỏ ghim tin nhắn"
-                          tooltip="Bỏ ghim tin nhắn"
-                          iconSize={13}
-                          class="h-6 w-6 rounded-[6px]"
-                          onPress={() => props.onUnpin(pin().messageId)}
-                        />
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </Scroll>
-          </View>
-        </If>
       </View>
     </If>
   );
