@@ -1260,6 +1260,7 @@ class TestCoreState {
         return [];
       case "ConversationNetwork.stickerDetail":
       case "ConversationNetwork.attachmentMediaDataUrl":
+      case "ConversationNetwork.attachmentThumbnail": // RS #454: no worker in a headless test -> bubbles fall back to the old path
       case "ConversationNetwork.downloadAttachment":
       case "ConversationNetwork.readStagedImageDataUrl":
       case "ConversationNetwork.stageClipboardImageFromSystem":

@@ -1,16 +1,18 @@
-import { Clipboard, computed, effect, Image, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
 import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
 import { deriveSharedMedia, sharedMedia, type SharedKind, type SharedMediaItem } from "../../stores/convListClient";
 import {
   mergeGroupMembers,
+  needsLocalThumbnail,
   safeMediaUrl,
   type GalleryImageItem,
   type GroupMemberDetail,
   type InboxItem,
   type PinnedMessage,
 } from "../../stores/conversationAdv";
+import { createThumbnailController, type ThumbnailImage } from "../../stores/mediaSpool";
 import { scanGroupMembers } from "../../stores/groupMembersScan";
 import { hhmm, type TimelineMessage } from "../../stores/format";
 import { openExternalUrl } from "../../stores/linkParser";
@@ -24,6 +26,11 @@ import { memberRoleLabel, type GroupMemberProfileTarget } from "./GroupMemberPro
 /** RS #426: the width of the right drawer (the brief asks for ~300-320). */
 export const INFO_DRAWER_WIDTH = 316;
 const SHARED_PAGE = 30;
+/**
+ * RS #454: the drawer's own <=320px thumbnail LRU (4 pages of the shared grid). Its entries are ~100 B `file://` URLs;
+ * the decoded bitmaps live in NSH's ImageCache. Separate from the screen's 48 so a long grid never evicts the bubbles'.
+ */
+export const MAX_DRAWER_THUMBS = SHARED_PAGE * 4;
 
 export type SharedTab = "media" | "file" | "link";
 export const SHARED_TABS: { id: SharedTab; label: string }[] = [
@@ -69,17 +76,50 @@ export interface ConversationInfoDrawerProps {
 
 const isVideoItem = (it: SharedMediaItem): boolean => `${it.mimeType ?? ""} ${it.mediaType ?? ""} ${it.kind ?? ""}`.toLowerCase().includes("video");
 
+/** The attachment id behind a shared item (`0` when it has none). */
+export function sharedAttachmentId(it: SharedMediaItem): number {
+  const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
+  return typeof attId === "number" && Number.isSafeInteger(attId) && attId > 0 ? attId : 0;
+}
+
+/** RS #454: a shared IMAGE whose own `thumbnailUrl` is empty or the original: the grid and the filmstrip use a <=320px file instead. */
+export function sharedWantsThumb(it: SharedMediaItem): boolean {
+  if (isVideoItem(it)) return false;
+  return needsLocalThumbnail({
+    id: sharedAttachmentId(it),
+    thumbnailUrl: it.thumbnailUrl,
+    remoteUrl: it.remoteUrl ?? it.url,
+    localPath: it.localPath,
+  });
+}
+
 /** A shared item as a lightbox slide (the lightbox shows images; a video opens as a file instead). */
-export function toGalleryItem(it: SharedMediaItem, resolved: string | null): GalleryImageItem {
+export function toGalleryItem(
+  it: SharedMediaItem,
+  resolved: string | null,
+  thumbs?: { resolved: Record<number, { dataUrl: string }>; failed: ReadonlySet<number> },
+): GalleryImageItem {
   const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
   const thumb = safeMediaUrl(it.thumbnailUrl);
   const remote = safeMediaUrl(it.remoteUrl ?? it.url);
+  // RS #454: the filmstrip cell of an "original used as thumbnail" image shows the <=320px file (or its placeholder); `src` is unchanged.
+  let thumbnailSrc = thumb;
+  let thumbPending = false;
+  if (thumbs !== undefined && sharedWantsThumb(it)) {
+    const t = thumbs.resolved[sharedAttachmentId(it)]?.dataUrl;
+    if (typeof t === "string" && t !== "") thumbnailSrc = t;
+    else if (!thumbs.failed.has(sharedAttachmentId(it))) {
+      thumbnailSrc = null;
+      thumbPending = true;
+    }
+  }
   return {
     key: `shared-${it.id}`,
     attachmentId: attId > 0 ? attId : null,
     messageId: it.messageId ?? 0,
     src: resolved ?? remote ?? thumb ?? "",
-    thumbnailSrc: thumb,
+    thumbnailSrc,
+    ...(thumbPending ? { thumbPending: true } : {}),
     needsFullMedia: resolved === null && remote === null && !!it.localPath,
     localPath: it.localPath ?? null,
     remoteUrl: remote,
@@ -257,12 +297,54 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
     untracked(() => { void loadShared(true); });
   });
 
+  // RS #454: the grid cells and the lightbox filmstrip show <=320px thumbnail files, never the full-size original.
+  const drawerThumbs = signal<Record<number, ThumbnailImage>>({});
+  const drawerThumbFailed = signal<Set<number>>(new Set());
+  const thumbCache = createThumbnailController({
+    fetchThumb: (attId, localPath) =>
+      ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, { maxEdge: 320 }) as Promise<ThumbnailImage | null>,
+    onResolvedChange: (entries) => drawerThumbs.set(entries),
+    onFailedChange: (failedIds) => drawerThumbFailed.set(failedIds),
+    maxEntries: MAX_DRAWER_THUMBS,
+  });
+  cleanup(() => thumbCache.clear());
+  // Another conversation: drop the old conversation's thumbnails (and ignore its late answers) before the new grid loads.
+  effect(() => {
+    props.item().key;
+    untracked(() => thumbCache.clear());
+  });
+  // One request per image of the loaded grid, in list order (the worker answers from its cache after the first run).
+  // Reads `shared()` only: an eviction never re-requests in a loop.
+  effect(() => {
+    if (sharedTab() !== "media") return;
+    const rows = shared();
+    untracked(() => {
+      let n = 0;
+      for (const it of rows) {
+        if (n >= MAX_DRAWER_THUMBS) break;
+        if (!sharedWantsThumb(it)) continue;
+        n += 1;
+        thumbCache.ensure(sharedAttachmentId(it), it.localPath ?? null);
+      }
+    });
+  });
+  /** The grid cell's source: the thumbnail file; `null` (placeholder) while it is pending; the old `thumbnailUrl ?? remoteUrl` only when the worker cannot make one. */
+  const tileSrc = (it: SharedMediaItem): string | null => {
+    if (sharedWantsThumb(it)) {
+      const attId = sharedAttachmentId(it);
+      const t = drawerThumbs()[attId]?.dataUrl;
+      if (typeof t === "string" && t !== "") return t;
+      if (!drawerThumbFailed().has(attId)) return null;
+    }
+    return safeMediaUrl(it.thumbnailUrl ?? it.remoteUrl ?? it.url);
+  };
+
   const galleryItems = computed<GalleryImageItem[]>(() =>
     shared()
       .filter((it) => !isVideoItem(it))
       .map((it) => {
         const attId = it.attachmentId ?? (typeof it.id === "number" ? it.id : 0);
-        return toGalleryItem(it, attId > 0 ? props.resolveMedia(attId) : null);
+        return toGalleryItem(it, attId > 0 ? props.resolveMedia(attId) : null, { resolved: drawerThumbs(), failed: drawerThumbFailed() });
       }),
   );
 
@@ -404,10 +486,10 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
                 <Each of={shared()} key={(it) => String(it.id)}>
                   {(it) => (
                     <Base testID={`drawer-shared-media-${it().id}`} accessibilityLabel={it().fileName ?? "Ảnh"} onPress={() => openShared(it())} class="h-[92px] w-[92px] cursor-pointer overflow-hidden rounded-[8px] bg-inset transition-opacity duration-150 ease-out hover:opacity-90">
-                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) !== null}>
-                        <Image src={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) ?? ""} style={{ width: 92, height: 92, objectFit: "cover" }} />
+                      <If when={tileSrc(it()) !== null}>
+                        <Image src={tileSrc(it()) ?? ""} style={{ width: 92, height: 92, objectFit: "cover" }} />
                       </If>
-                      <If when={safeMediaUrl(it().thumbnailUrl ?? it().remoteUrl ?? it().url) === null}>
+                      <If when={tileSrc(it()) === null}>
                         <View class="h-full w-full items-center justify-center"><Icon name={isVideoItem(it()) ? "video" : "image"} size={22} class="tint-ink-secondary" /></View>
                       </If>
                       <If when={isVideoItem(it())}>
@@ -532,6 +614,7 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
         onSaveImage={(img) => props.onSaveImage(img)}
         onOpenImageFile={(img) => { const it = shared().find((x) => `shared-${x.id}` === img.key); if (it) props.onOpenFile(it); }}
         onEnsureMedia={(id) => props.onEnsureMedia(id)}
+        onEnsureThumb={(id, localPath) => thumbCache.ensure(id, localPath ?? null)}
       />
     </View>
   );

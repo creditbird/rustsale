@@ -13,6 +13,8 @@ import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, z
 import { openAttachmentFile, openAttachmentFolder, realDeps, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import {
   createMediaLoadController,
+  createThumbnailController,
+  type ThumbnailImage,
   dataUrlToBlobUrl,
   MAX_GALLERY_RESOLVED_MEDIA,
   MAX_RESOLVED_MEDIA,
@@ -214,6 +216,21 @@ export function ConversationScreen() {
     maxEntries: MAX_GALLERY_RESOLVED_MEDIA,
   });
   const galleryMedia = () => ({ ...resolvedMedia(), ...galleryResolvedMedia() });
+  // RS #454: <=320px thumbnail `file://` URLs (worker `attachmentThumbnail`) for the bubbles, the collage and the lightbox
+  // filmstrip. LRU 48, epoch-fenced, cleared on thread switch and unmount. A bubble never decodes a full-size
+  // `remoteUrl` as its preview: it waits for the thumbnail (placeholder of the standard box) and falls back to the old
+  // path only when the worker cannot make one (`thumbFailedIds`).
+  const resolvedThumbs = signal<Record<number, ThumbnailImage>>({});
+  const thumbFailedIds = signal<Set<number>>(new Set());
+  const thumbCache = createThumbnailController({
+    fetchThumb: (attId, localPath) =>
+      ConversationNetwork.attachmentThumbnail(attId, localPath ?? null, { maxEdge: 320 }) as Promise<ThumbnailImage | null>,
+    onResolvedChange: (entries) => resolvedThumbs.set(entries),
+    onFailedChange: (failedIds) => thumbFailedIds.set(failedIds),
+  });
+  const ensureAttachmentThumb = (attId: number, localPath?: string | null) => {
+    thumbCache.ensure(attId, localPath ?? null);
+  };
   const galleryOpen = signal(false);
   const galleryFallback = signal<GalleryImageItem | null>(null);
   const galleryIndex = signal(0);
@@ -310,6 +327,7 @@ export function ConversationScreen() {
   const clearMediaCache = () => {
     mediaCache.clear();
     galleryMediaCache.clear();
+    thumbCache.clear();
   };
 
   const resolveActiveTarget = (c: InboxItem | null): InboxReplyTarget | null => {
@@ -488,7 +506,7 @@ export function ConversationScreen() {
   };
 
   const reactiveGalleryImages = computed<GalleryImageItem[]>(() => {
-    const list = collectGalleryImages(messages(), galleryMedia());
+    const list = collectGalleryImages(messages(), galleryMedia(), { resolved: resolvedThumbs(), failed: thumbFailedIds() });
     const fb = galleryFallback();
     if (fb && !list.some((item) => item.key === fb.key)) {
       return [...list, fb];
@@ -2043,7 +2061,7 @@ export function ConversationScreen() {
             <View class="min-h-0 flex-1">
               {/* Header: title, ChannelViewFilter (multi-channel) / ChannelBadgeRow (single/group), caption, Lucide IconButton toolbar */}
               <View class="flex-row items-center justify-between gap-3 border-b-[0.5px] border-edge px-5 py-3">
-                <ConversationAvatar item={c} size={36} testID="chat-header-avatar" />
+                <ConversationAvatar item={c} size={40} testID="chat-header-avatar" />
                 <View class="min-w-0 flex-1 gap-1">
                   <View class="flex-row flex-wrap items-center gap-2">
                     <Text testID="chat-title" class="truncate text-[15px] font-semibold text-ink">{c().title}</Text>
@@ -2281,6 +2299,9 @@ export function ConversationScreen() {
                           resolvedMedia={resolvedMedia}
                           mediaFailedIds={mediaFailedIds}
                           ensureAttachmentMedia={ensureAttachmentMedia}
+                          resolvedThumbs={resolvedThumbs}
+                          thumbFailedIds={thumbFailedIds}
+                          ensureAttachmentThumb={ensureAttachmentThumb}
                           onRetryAttachmentMedia={retryAttachmentMedia}
                           onOpenGallery={openGallery}
                           onOpenAttachmentFile={(att) => {
@@ -2527,6 +2548,7 @@ export function ConversationScreen() {
         onSaveImage={(img) => { void saveAttachmentById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
         onOpenImageFile={(img) => { void openAttachmentFileById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
         onEnsureMedia={ensureGalleryMediaById}
+        onEnsureThumb={ensureAttachmentThumb}
       />
       <GroupMemberProfileModal
         open={() => memberProfile() !== null}

@@ -5,7 +5,7 @@ import type { ImageDataUrl, MediaDeps } from "./stores/mediaSpool";
 test("the media bridge answers exactly the attachment and QR keys, each as a ConversationNetwork command", () => {
   const handlers = mediaHandlers(async () => "/tmp/rs-media-bridge");
   expect(Object.keys(handlers).sort()).toEqual([...MEDIA_BRIDGE_KEYS].sort());
-  expect(MEDIA_BRIDGE_KEYS).toHaveLength(9);
+  expect(MEDIA_BRIDGE_KEYS).toHaveLength(10);
   for (const key of MEDIA_BRIDGE_KEYS) expect(key.startsWith("ConversationNetwork.")).toBe(true);
 });
 

@@ -20,6 +20,7 @@ import {
   isStickerMessage,
   isTextOrLinkAttachment,
   messageImageAttachments,
+  needsLocalThumbnail,
   normalizeReactionEmoji,
   outboundStatusKind,
   QUICK_REACTIONS,
@@ -56,6 +57,13 @@ export interface MessageBubbleProps {
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   mediaFailedIds: () => Set<number>;
   ensureAttachmentMedia: (att: ConversationAttachment) => void;
+  /**
+   * RS #454: the <=320px thumbnail `file://` of an image whose own `thumbnailUrl` is the original (or empty). All three
+   * are optional: a caller without them keeps the old path (`thumbnailUrl`, else `remoteUrl`).
+   */
+  resolvedThumbs?: () => Record<number, { dataUrl: string }>;
+  thumbFailedIds?: () => Set<number>;
+  ensureAttachmentThumb?: (attachmentId: number, localPath?: string | null) => void;
   onRetryAttachmentMedia: (att: ConversationAttachment) => void;
   onOpenGallery: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
   onOpenAttachmentFile: (att: ConversationAttachment) => void;
@@ -99,6 +107,9 @@ function InlineImageAttachment(props: {
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   mediaFailedIds: () => Set<number>;
   ensureAttachmentMedia: (att: ConversationAttachment) => void;
+  resolvedThumbs?: () => Record<number, { dataUrl: string }>;
+  thumbFailedIds?: () => Set<number>;
+  ensureAttachmentThumb?: (attachmentId: number, localPath?: string | null) => void;
   onRetry: (att: ConversationAttachment) => void;
   onOpen: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
   width?: number;
@@ -117,6 +128,15 @@ function InlineImageAttachment(props: {
   const thumbUrl = () => safeMediaUrl(props.att().thumbnailUrl);
   const useThumb = () => thumbUrl() !== null && !thumbDecodeError();
 
+  // RS #454: when the attachment's `thumbnailUrl` is empty or IS the original (`remoteUrl`), the bubble never decodes
+  // that full-size image as a preview: it asks the worker for a <=320px `file://` thumbnail, shows the standard-size
+  // placeholder meanwhile, and only falls back to the old path when the worker cannot make one (or the file fails to decode).
+  const thumbFileError = signal(false);
+  const thumbFile = () => props.resolvedThumbs?.()[props.att().id]?.dataUrl ?? null;
+  const thumbFailed = () => props.thumbFailedIds?.().has(props.att().id) ?? false;
+  const thumbMode = () =>
+    props.ensureAttachmentThumb !== undefined && needsLocalThumbnail(props.att()) && !thumbFailed() && !thumbFileError();
+
   effect(() => {
     const a = props.att();
     if (a.id !== lastAttId) {
@@ -124,6 +144,12 @@ function InlineImageAttachment(props: {
       requestedAttId = null;
       imgDecodeError.set(false);
       thumbDecodeError.set(false);
+      thumbFileError.set(false);
+    }
+    if (thumbMode()) {
+      // Reads `thumbFile()`: a thumbnail evicted from the LRU is asked for again (cheap: the worker cache answers).
+      if (thumbFile() === null) props.ensureAttachmentThumb?.(a.id, a.localPath ?? null);
+      return;
     }
     if (a.id > 0 && !useThumb() && requestedAttId !== a.id) {
       requestedAttId = a.id;
@@ -135,14 +161,15 @@ function InlineImageAttachment(props: {
   const height = props.height ?? 165;
   const radius = props.roundedClass ?? "rounded-[12px]";
   const cached = () => props.resolvedMedia()[props.att().id] ?? null;
-  const src = () =>
-    useThumb() ? thumbUrl() : (cached()?.dataUrl ?? safeMediaUrl(props.att().remoteUrl));
+  const fullSrc = () => cached()?.dataUrl ?? safeMediaUrl(props.att().remoteUrl);
+  const src = () => (thumbMode() ? thumbFile() : useThumb() ? thumbUrl() : fullSrc());
   const failed = () => imgDecodeError() || (!src() && props.mediaFailedIds().has(props.att().id));
   const loading = () => !src() && !failed();
   const extraCount = () => props.moreCount?.() ?? 0;
 
   const openTile = () => {
-    const url = src() ?? "";
+    // RS #454: the lightbox never gets the small thumbnail as its main slide: it takes the full copy (or `""` + `localPath`).
+    const url = (thumbMode() ? fullSrc() : src()) ?? "";
     props.onOpen(props.messageId(), props.att(), url, cached()?.localPath ?? props.att().localPath ?? null);
   };
 
@@ -160,7 +187,8 @@ function InlineImageAttachment(props: {
             style={{ width, height, objectFit: "cover" }}
             class={`${radius} cursor-pointer`}
             onError={() => {
-              if (useThumb()) thumbDecodeError.set(true);
+              if (thumbMode()) thumbFileError.set(true);
+              else if (useThumb()) thumbDecodeError.set(true);
               else imgDecodeError.set(true);
             }}
           />
@@ -231,6 +259,9 @@ function ImageCollageGrid(props: {
   resolvedMedia: () => Record<number, AttachmentMediaPayload>;
   mediaFailedIds: () => Set<number>;
   ensureAttachmentMedia: (att: ConversationAttachment) => void;
+  resolvedThumbs?: () => Record<number, { dataUrl: string }>;
+  thumbFailedIds?: () => Set<number>;
+  ensureAttachmentThumb?: (attachmentId: number, localPath?: string | null) => void;
   onRetry: (att: ConversationAttachment) => void;
   onOpen: (messageId: number, att: ConversationAttachment, src: string, localPath?: string | null) => void;
 }) {
@@ -245,6 +276,9 @@ function ImageCollageGrid(props: {
       resolvedMedia={props.resolvedMedia}
       mediaFailedIds={props.mediaFailedIds}
       ensureAttachmentMedia={props.ensureAttachmentMedia}
+      resolvedThumbs={props.resolvedThumbs}
+      thumbFailedIds={props.thumbFailedIds}
+      ensureAttachmentThumb={props.ensureAttachmentThumb}
       onRetry={props.onRetry}
       onOpen={props.onOpen}
       width={width}
@@ -266,6 +300,9 @@ function ImageCollageGrid(props: {
           resolvedMedia={props.resolvedMedia}
           mediaFailedIds={props.mediaFailedIds}
           ensureAttachmentMedia={props.ensureAttachmentMedia}
+          resolvedThumbs={props.resolvedThumbs}
+          thumbFailedIds={props.thumbFailedIds}
+          ensureAttachmentThumb={props.ensureAttachmentThumb}
           onRetry={props.onRetry}
           onOpen={props.onOpen}
         />
@@ -282,8 +319,8 @@ function ImageCollageGrid(props: {
         <View testID={`msg-collage-${props.bubbleId()}`} class="mt-1 gap-1">
           {renderTile(0, 268, 140)}
           <View class="flex-row gap-1">
-            {renderTile(1, 132, 116)}
-            {renderTile(2, 132, 116)}
+            {renderTile(1, 132, 132)}
+            {renderTile(2, 132, 132)}
           </View>
         </View>
       </If>
@@ -291,12 +328,12 @@ function ImageCollageGrid(props: {
       <If when={layout() === "grid_2x2" || layout() === "grid_2x2_more"}>
         <View testID={`msg-collage-${props.bubbleId()}`} class="mt-1 gap-1">
           <View class="flex-row gap-1">
-            {renderTile(0, 132, 116)}
-            {renderTile(1, 132, 116)}
+            {renderTile(0, 132, 132)}
+            {renderTile(1, 132, 132)}
           </View>
           <View class="flex-row gap-1">
-            {renderTile(2, 132, 116)}
-            {renderTile(3, 132, 116, true)}
+            {renderTile(2, 132, 132)}
+            {renderTile(3, 132, 132, true)}
           </View>
         </View>
       </If>
@@ -844,6 +881,9 @@ export function MessageBubble(props: MessageBubbleProps) {
             resolvedMedia={props.resolvedMedia}
             mediaFailedIds={props.mediaFailedIds}
             ensureAttachmentMedia={props.ensureAttachmentMedia}
+            resolvedThumbs={props.resolvedThumbs}
+            thumbFailedIds={props.thumbFailedIds}
+            ensureAttachmentThumb={props.ensureAttachmentThumb}
             onRetry={props.onRetryAttachmentMedia}
             onOpen={props.onOpenGallery}
           />

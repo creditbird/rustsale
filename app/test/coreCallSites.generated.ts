@@ -60,6 +60,7 @@ export const CORE_CALL_SITES: readonly string[] = [
   "ConversationActions.unpinMessage",
   "ConversationActions.updateQuickTemplate",
   "ConversationNetwork.attachmentMediaDataUrl",
+  "ConversationNetwork.attachmentThumbnail",
   "ConversationNetwork.cancelWhatsappQr",
   "ConversationNetwork.deepScanGroupMembers",
   "ConversationNetwork.discardStagedAttachment",
