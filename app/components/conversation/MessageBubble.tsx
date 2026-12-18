@@ -1115,7 +1115,11 @@ export function MessageBubble(props: MessageBubbleProps) {
               <Base
                 testID={`msg-reaction-${r().id}-${idx()}`}
                 accessibilityLabel={`Cảm xúc ${normalizeReactionEmoji(g().reactionIcon)} (${g().count})`}
-                onPress={() => props.onToggleReaction(r(), reactionIconToCode(g().reactionIcon), !g().includesMe)}
+                onPress={() => {
+                  // RS #432 R3: pills of a channel that cannot react (Messenger, Email...) stay read-only.
+                  if (canReact()) props.onToggleReaction(r(), reactionIconToCode(g().reactionIcon), !g().includesMe);
+                  else props.onReactionActorsKeyChange?.(actorsOpen() ? null : actorsKey());
+                }}
                 class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 cursor-pointer disabled:cursor-default ${FOCUS} ${g().includesMe ? "border-accent bg-accent/15" : "border-edge bg-card hover:bg-ink/6"}`}
               >
                 <Text class="select-none text-xs">{normalizeReactionEmoji(g().reactionIcon)}</Text>

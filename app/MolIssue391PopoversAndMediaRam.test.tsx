@@ -348,9 +348,18 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
   for (let i = 0; i < channels.length; i += 1) {
     const c = channels[i];
     await app.press(`id:inbox-${c.key}`);
-    await app.waitFor(`id:msg-react-${c.m1}`, { timeout: 6000 });
-    await app.waitFor(`id:msg-react-${c.m2}`, { timeout: 6000 });
+    // RS #432 R3: only Zalo and WhatsApp can send a reaction; Messenger / Email rows have no react button at all.
+    const canReact = c.ch === "zalo" || c.ch === "whatsapp";
+    await app.waitFor(`id:msg-reply-${c.m1}`, { timeout: 6000 });
+    if (canReact) {
+      await app.waitFor(`id:msg-react-${c.m1}`, { timeout: 6000 });
+      await app.waitFor(`id:msg-react-${c.m2}`, { timeout: 6000 });
+    } else {
+      expect(app.shows(`id:msg-react-${c.m1}`)).toBe(false);
+      expect(app.shows(`id:msg-react-${c.m2}`)).toBe(false);
+    }
 
+    if (canReact) {
     // A) Reaction picker: only 1 open at a time (m1 -> m2 mutual exclusion)
     await app.press(`id:msg-react-${c.m1}`);
     await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { timeout: 4000 });
@@ -378,9 +387,10 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     // B) Emoji/Sticker popover: mutual exclusion with reaction picker + click-outside + Escape
     await app.press(`id:msg-react-${c.m1}`);
     await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { timeout: 4000 });
+    }
     await app.press("id:composer-emoji-btn");
     await app.waitFor("id:emoji-sticker-popover", { timeout: 4000 });
-    expect(app.shows(`id:msg-reaction-picker-${c.m1}`)).toBe(false);
+    if (canReact) expect(app.shows(`id:msg-reaction-picker-${c.m1}`)).toBe(false);
 
     // Click outside (sidebar tab) closes emoji popover
     await app.press("id:inbox-tab-all");
@@ -420,9 +430,11 @@ test("RS-V4 #391 (Mũi 2): click-outside, Escape, mutual exclusion & thread swit
     // Mutual exclusion: Quick Templates -> Reaction picker
     await app.press("id:composer-templates-btn");
     await app.waitFor("id:quick-template-popover", { timeout: 4000 });
-    await app.press(`id:msg-react-${c.m1}`);
-    await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { timeout: 4000 });
-    expect(app.shows("id:quick-template-popover")).toBe(false);
+    if (canReact) {
+      await app.press(`id:msg-react-${c.m1}`);
+      await app.waitFor(`id:msg-reaction-picker-${c.m1}`, { timeout: 4000 });
+      expect(app.shows("id:quick-template-popover")).toBe(false);
+    }
 
     // Leave a distinct popover open before switching to the next channel to verify thread-switch auto-close
     if (i === 0) {
