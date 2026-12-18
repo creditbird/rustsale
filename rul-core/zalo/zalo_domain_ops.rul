@@ -124,6 +124,8 @@ export func zdom::sync_group_history_info 115
 export func zdom::count_group_conversations 124
 export func zdom::count_group_messages 127
 export func zdom::reset_empty_group_sync 128
+# RS #454 T3: returns payload-grown scratch regions to their initial size once a dispatch has finished
+export func zdom::trim_scratch 149
 
 ffi 0 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
@@ -276,6 +278,7 @@ proof 121 rule=func_sig target=102 lo=0 hi=0 witness=i64
 proof 122 rule=func_sig target=103 lo=0 hi=0 witness=i64
 proof 123 rule=func_sig target=104 lo=0 hi=0 witness=i64
 proof 124 rule=func_sig target=zdom::init lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=zdom::trim_scratch lo=0 hi=0 witness=i64
 proof 125 rule=func_sig target=zdom::dispatch_op lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=107 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=108 lo=0 hi=0 witness=i64
@@ -425,6 +428,7 @@ func_region_effect func=102 slots=0..=32 pre=owned post=owned
 func_region_effect func=103 slots=0..=32 pre=owned post=owned
 func_region_effect func=104 slots=0..=32 pre=owned post=owned
 func_region_effect func=zdom::init slots=0,1 pre=owned post=owned
+func_region_effect func=zdom::trim_scratch slots=2,3,5,6,7,12,13,16,22,23,24 pre=owned post=owned
 func_region_effect func=zdom::dispatch_op slots=0..=32 pre=owned post=owned
 func_region_effect func=107 slot=0 pre=owned post=owned
 func_region_effect func=108 slots=0..=32 pre=owned post=owned
@@ -8816,5 +8820,77 @@ _ = Call 36(S_244.off, S_244.len)
 _ = Call 38(%updated)
 $f148_ol = Call 43()
 End $f148_ol
+
+# func 149: zdom::trim_scratch
+# RS #454 T3: after a dispatch finished, every scratch region that a large payload grew past 512 KiB is reset (zeroed, unmapped) to the size its init gave it.
+# Persistent state (zcac.key, zcactx.*, tls.*, ws.*, zdb.*, zdom.*) is never touched; json/zcac/zcah/httpc are re-initialised at the start of each dispatch.
+$fn_149 = Func zdom::trim_scratch
+$f149_l2 = RegionLen 2
+$f149_g2 = CmpGt $f149_l2 524288
+If $f149_g2
+  _ = RegionFree u8x1 2
+  _ = RegionNew u8x1 2 4096
+End
+$f149_l3 = RegionLen 3
+$f149_g3 = CmpGt $f149_l3 524288
+If $f149_g3
+  _ = RegionFree i64x1 3
+  _ = RegionNew i64x1 3 1024
+End
+$f149_l5 = RegionLen 5
+$f149_g5 = CmpGt $f149_l5 524288
+If $f149_g5
+  _ = RegionFree u8x1 5
+  _ = RegionNew u8x1 5 4096
+End
+$f149_l6 = RegionLen 6
+$f149_g6 = CmpGt $f149_l6 524288
+If $f149_g6
+  _ = RegionFree u8x1 6
+  _ = RegionNew u8x1 6 65536
+End
+$f149_l7 = RegionLen 7
+$f149_g7 = CmpGt $f149_l7 524288
+If $f149_g7
+  _ = RegionFree u8x1 7
+  _ = RegionNew u8x1 7 65536
+End
+$f149_l12 = RegionLen 12
+$f149_g12 = CmpGt $f149_l12 524288
+If $f149_g12
+  _ = RegionFree u8x1 12
+  _ = RegionNew u8x1 12 65536
+End
+$f149_l13 = RegionLen 13
+$f149_g13 = CmpGt $f149_l13 524288
+If $f149_g13
+  _ = RegionFree u8x1 13
+  _ = RegionNew u8x1 13 65536
+End
+$f149_l16 = RegionLen 16
+$f149_g16 = CmpGt $f149_l16 524288
+If $f149_g16
+  _ = RegionFree u8x1 16
+  _ = RegionNew u8x1 16 65536
+End
+$f149_l22 = RegionLen 22
+$f149_g22 = CmpGt $f149_l22 524288
+If $f149_g22
+  _ = RegionFree u8x1 22
+  _ = RegionNew u8x1 22 4096
+End
+$f149_l23 = RegionLen 23
+$f149_g23 = CmpGt $f149_l23 524288
+If $f149_g23
+  _ = RegionFree u8x1 23
+  _ = RegionNew u8x1 23 4096
+End
+$f149_l24 = RegionLen 24
+$f149_g24 = CmpGt $f149_l24 524288
+If $f149_g24
+  _ = RegionFree u8x1 24
+  _ = RegionNew u8x1 24 4096
+End
+End 0
 
 output $fn_106
