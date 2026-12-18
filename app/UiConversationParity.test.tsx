@@ -532,6 +532,8 @@ test("RS #124: reply, reaction, copy, forward, recall, clipboard paste, emoji/st
   await app.press("id:msg-react-2001");
   await app.waitFor("id:msg-reaction-picker-2001", { timeout: 4000 });
   await app.press("id:msg-react-opt-2001-like");
+  // RS #456: the picker leaves with a 150ms fade; wait for it before touching the row beneath.
+  await app.waitFor("id:msg-reaction-picker-2001", { state: "gone", timeout: 4000 });
   await app.waitFor("id:msg-reaction-2001-0", { timeout: 4000 });
   expect(reactionsSent.length).toBe(1);
   expect(reactionsSent[0].reaction).toBe("like");

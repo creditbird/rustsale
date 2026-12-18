@@ -1,7 +1,7 @@
-import { cleanup, Clipboard, computed, effect, Image, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, Clipboard, computed, createMotion, effect, Image, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { Badge, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
+import { Badge, BLUR_BAR, Button, Icon, IconButton, Input, LoadingState, ROW, type IconName } from "../../ui";
 import { deriveSharedMedia, sharedMedia, type SharedKind, type SharedMediaItem } from "../../stores/convListClient";
 import {
   mergeGroupMembers,
@@ -25,6 +25,9 @@ import { memberRoleLabel, type GroupMemberProfileTarget } from "./GroupMemberPro
 
 /** RS #426: the width of the right drawer (the brief asks for ~300-320). */
 export const INFO_DRAWER_WIDTH = 316;
+/** Drawer entrance / exit: 150ms fade + 12px slide from the right edge (<=200ms ceiling). */
+const DRAWER_ENTER = { duration: 150, easing: "easeOut" as const, keyframes: { opacity: [0, 1], translateX: [12, 0] } };
+const DRAWER_EXIT = { duration: 150, easing: "easeOut" as const, keyframes: { opacity: [1, 0], translateX: [0, 12] } };
 const SHARED_PAGE = 30;
 /**
  * RS #454: the drawer's own <=320px thumbnail LRU (4 pages of the shared grid). Its entries are ~100 B `file://` URLs;
@@ -42,6 +45,8 @@ export const SHARED_TABS: { id: SharedTab; label: string }[] = [
 export interface ConversationInfoDrawerProps {
   /** The open conversation. */
   item: () => InboxItem;
+  /** True during the 150ms exit: the drawer fades and slides out before it unmounts (RS #456). */
+  closing?: () => boolean;
   /** The loaded timeline: the fallback source of the shared media while the core has no `sharedMedia` op. */
   messages: () => TimelineMessage[];
   pins: () => PinnedMessage[];
@@ -377,11 +382,15 @@ export function ConversationInfoDrawer(props: ConversationInfoDrawerProps) {
     };
   });
 
-  const motion = () => (reduceMotion() ? "" : "transition-opacity duration-200 ease-out");
+  // 150ms entrance + exit on the UI thread (`Dialog`/`View` have no `startingClass`); settles at once under reduceMotion().
+  const slide = createMotion({ enter: DRAWER_ENTER });
+  effect(() => {
+    if (props.closing?.() && !reduceMotion()) void slide.play(DRAWER_EXIT);
+  });
 
   return (
-    <View testID="conv-info-drawer" class={`min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel ${motion()}`} style={{ width: INFO_DRAWER_WIDTH }}>
-      <View class="flex-row items-center justify-between gap-2 border-b-[0.5px] border-edge px-4 py-3">
+    <View testID="conv-info-drawer" class="min-h-0 shrink-0 border-l-[0.5px] border-edge bg-panel" style={{ ...slide.style, width: INFO_DRAWER_WIDTH }}>
+      <View testID="conv-info-drawer-header" class="flex-row items-center justify-between gap-2 border-b-[0.5px] border-edge bg-panel/88 px-4 py-3" style={{ backdropFilter: BLUR_BAR }}>
         <Text class="text-[15px] font-semibold text-ink">Thông tin hội thoại</Text>
         <IconButton testID="conv-info-drawer-close" icon="x" label="Đóng thông tin hội thoại" onPress={() => props.onClose()} />
       </View>

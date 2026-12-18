@@ -1,7 +1,7 @@
 import { reduceMotion, Text, View } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 import { Icon } from "./Icon";
-import { FIELD, MOTION_FAST, POPUP, POPUP_ITEM } from "./recipes";
+import { BLUR_FLOAT, FIELD, MOTION_FAST, POPUP, POPUP_FROM, POPUP_ITEM } from "./recipes";
 
 export interface SelectItem {
   value: string;
@@ -38,8 +38,9 @@ export function Select(props: SelectProps) {
       onChange={({ value }) => props.onValue(value ?? null)}
       offset={4}
       popupClass={reduceMotion() ? POPUP : `${POPUP} transition ${MOTION_FAST}`}
-      popupStartingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
-      popupEndingClass={reduceMotion() ? undefined : "opacity-0 scale-95"}
+      popupStyle={{ backdropFilter: BLUR_FLOAT }}
+      popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+      popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
       backdropClass="bg-ink/40"
       searchClass={`mx-1 mb-1 h-8 px-2.5 ${FIELD}`}
       listClass="max-h-[280px]"

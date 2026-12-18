@@ -1,7 +1,7 @@
-import { cleanup, effect, Image, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, effect, Image, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { Chip, FOCUS, IconButton, Input, PRESS } from "../../ui";
+import { BLUR_FLOAT, Chip, FOCUS, GLASS_SURFACE, IconButton, Input, POPUP_FROM, POPUP_MOTION, PRESS } from "../../ui";
 import { normalizeChannelKey, safeMediaUrl, type ZaloStickerRef } from "../../stores/conversationAdv";
 
 interface EmojiGroup {
@@ -114,7 +114,7 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
   const renderPanel = (anchored: boolean) => (
     <View
       testID="emoji-sticker-popover"
-      class={`${anchored ? "w-[360px] max-w-[420px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg`}
+      class={`${anchored ? "w-[360px] max-w-[420px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge ${anchored ? GLASS_SURFACE : "bg-menu"} p-3 shadow-lg`}
     >
       {/* Header tabs + close */}
       <View class="flex-row items-center justify-between gap-2">
@@ -250,6 +250,10 @@ export function EmojiStickerPopover(props: EmojiStickerPopoverProps) {
         margin={12}
         closeOnEscape
         closeOnPressOutside
+        popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+        popupStyle={{ backdropFilter: BLUR_FLOAT }}
+        popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+        popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
         onOpenChange={(e) => {
           if (props.onOpenChange) props.onOpenChange(e.open);
           else if (!e.open) props.onClose();

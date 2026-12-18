@@ -1,7 +1,7 @@
 import { cleanup, effect, Image, keymap, reduceMotion, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { Button as Base, Dialog } from "nsh/base";
 import { currentWindow, isAvailable, type WindowMode, type WindowRef } from "nsh/desktop";
-import { FOCUS, Icon, Tooltip, type IconName } from "../../ui";
+import { FOCUS, GLASS_HUD_STYLE, Icon, Tooltip, type IconName } from "../../ui";
 import { hhmm } from "../../stores/format";
 import { stepMatchIndex, type GalleryImageItem } from "../../stores/conversationAdv";
 
@@ -207,10 +207,10 @@ function GlassButton(props: GlassButtonProps) {
     <Base
       testID={props.testID}
       accessibilityLabel={props.label}
-      tooltip={<Tooltip text={props.tooltip} placement="bottom" delay={250} />}
+      tooltip={<Tooltip text={props.tooltip} placement="bottom" delay={180} />}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`h-9 w-9 shrink-0 items-center justify-center rounded-full cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] disabled:active:scale-100 disabled:opacity-40 ${FOCUS} ${props.class ?? ""}`}
+      class={`h-9 w-9 shrink-0 items-center justify-center rounded-full cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] motion-reduce:active:scale-100 disabled:active:scale-100 disabled:opacity-40 ${FOCUS} ${props.class ?? ""}`}
     >
       <Icon name={props.icon} size={18} class="tint-lightbox-ink" />
     </Base>
@@ -642,7 +642,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
       testID="image-gallery-modal"
       open={props.open()}
       presentation="fullScreen"
-      animation="fade"
+      animation={reduceMotion() ? "none" : "fade"}
       accessibilityLabel={current()?.fileName || "Xem ảnh"}
       closeOnEscape
       closeOnBackdropPress
@@ -657,7 +657,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
         {/* Floating glass top bar: counter + name on the left, zoom / rotate / fullscreen / actions on the right. */}
         <View class="shrink-0 flex-row items-center justify-between gap-3 px-4 pt-3 pb-1">
           <View class="min-w-0 flex-1 flex-row items-center gap-3">
-            <View class="shrink-0 rounded-full border border-lightbox-edge bg-lightbox-glass px-3 py-1.5">
+            <View class="shrink-0 rounded-full border border-lightbox-edge bg-lightbox-glass px-3 py-1.5" style={GLASS_HUD_STYLE}>
               <Text testID="gallery-counter" class="select-none text-xs font-semibold text-lightbox-ink tabular-nums">
                 {total() > 0 ? `${safeIndex() + 1} / ${total()}` : "0 / 0"}
               </Text>
@@ -682,6 +682,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
           <View
             testID="gallery-toolbar"
             class="shrink-0 flex-row items-center gap-0.5 rounded-full border border-lightbox-edge bg-lightbox-glass p-1"
+            style={GLASS_HUD_STYLE}
           >
             <GlassButton
               testID="gallery-zoom-out"
@@ -694,7 +695,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             <Base
               testID="gallery-zoom-reset"
               accessibilityLabel="Đặt lại thu phóng vừa khung"
-              tooltip={<Tooltip text="Vừa khung (0)" placement="bottom" delay={250} />}
+              tooltip={<Tooltip text="Vừa khung (0)" placement="bottom" delay={180} />}
               disabled={!isLoaded()}
               onPress={zoomReset}
               class={`h-9 min-w-[112px] flex-row items-center justify-center gap-1.5 rounded-full px-2.5 cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover disabled:opacity-40 ${FOCUS}`}
@@ -877,10 +878,10 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             <Base
               testID="gallery-prev-btn"
               accessibilityLabel="Ảnh trước"
-              tooltip={<Tooltip text="Ảnh trước (←)" placement="right" delay={250} />}
+              tooltip={<Tooltip text="Ảnh trước (←)" placement="right" delay={180} />}
               disabled={total() <= 1}
               onPress={goPrev}
-              class={`h-11 w-11 items-center justify-center rounded-full border border-lightbox-edge bg-lightbox-glass cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] disabled:active:scale-100 disabled:opacity-30 ${FOCUS}`}
+              class={`h-11 w-11 items-center justify-center rounded-full border border-lightbox-edge bg-lightbox-glass cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] motion-reduce:active:scale-100 disabled:active:scale-100 disabled:opacity-30 ${FOCUS}`}
             >
               <Icon name="chevron-left" size={22} class="tint-lightbox-ink" />
             </Base>
@@ -889,10 +890,10 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             <Base
               testID="gallery-next-btn"
               accessibilityLabel="Ảnh tiếp"
-              tooltip={<Tooltip text="Ảnh tiếp (→)" placement="left" delay={250} />}
+              tooltip={<Tooltip text="Ảnh tiếp (→)" placement="left" delay={180} />}
               disabled={total() <= 1}
               onPress={goNext}
-              class={`h-11 w-11 items-center justify-center rounded-full border border-lightbox-edge bg-lightbox-glass cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] disabled:active:scale-100 disabled:opacity-30 ${FOCUS}`}
+              class={`h-11 w-11 items-center justify-center rounded-full border border-lightbox-edge bg-lightbox-glass cursor-pointer disabled:cursor-default transition duration-150 ease-out hover:bg-lightbox-glass-hover active:scale-[0.94] motion-reduce:active:scale-100 disabled:active:scale-100 disabled:opacity-30 ${FOCUS}`}
             >
               <Icon name="chevron-right" size={22} class="tint-lightbox-ink" />
             </Base>
@@ -902,7 +903,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
         {/* Floating glass filmstrip: centered pill, 52px thumbs, the active one outlined, auto-centered. */}
         <If when={total() > 1}>
           <View class="shrink-0 items-center px-4 pt-1 pb-4">
-            <View class="max-w-full rounded-2xl border border-lightbox-edge bg-lightbox-glass p-1.5">
+            <View testID="gallery-filmstrip" class="max-w-full rounded-2xl border border-lightbox-edge bg-lightbox-glass p-1.5" style={GLASS_HUD_STYLE}>
               <Scroll
                 ref={(r) => {
                   thumbScrollRef = r;
