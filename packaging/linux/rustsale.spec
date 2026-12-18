@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:22}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:23}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-23
+- RS-V4 #437/#438: live-refresh 1:1 conversation name & avatar across all 4 channels (Zalo outbound dName fix + S_240/S_241 profile refresh, WA db_av_store/QI_PN/QI_A self-chat & real title preservation, FB AV_PICK_V2 + title sync, UI inboxProfileChanged/inboxChannelsChanged split) and detached pure-Rul system.openDetached launcher in rustsale-util-worker (pipe2 O_CLOEXEC + double-fork + setsid + close_range + execlp xdg-open, open-cache staging replacing .dat + exports/ dedup, 4-channel FileAttachmentCard click-to-open & external-link/folder-open/download actions) (0 Rust)
+
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-22
 - RS-V4 #432: fix P0 Zalo group messages & multi-platform reactions (ingest_ws_event walks msgs+groupMsgs & reacts+reactGroups with cmd-pinned catch-up streams, migrate group history to get_cloud_message svc 19 /api/cm/getrecentv2 + getoldv2 + clean -69 + 0.1.0-21 empty-group upgrade heal + permanent-error-only 114 stamp, preserve group title from dName, RFC 6455 WS fragment reassembly + mixed undo + 2-layer data unwrap + numeric zw diag; Zalo real cmd 612/610/611 JSON-string content reaction parse + uidFrom 0 self mapping + rIcon/rType normalize; WhatsApp HistorySync kind 2/field 32 reactions + outbound setReaction protobuf field 46; FB Messenger Graph API reactions sync + facebookPoller reaction-only invalidation; core worker actions.react channel gate & UI setReaction channel routing + read-only pills) (0 Rust)
 
