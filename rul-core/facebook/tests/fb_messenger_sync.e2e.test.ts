@@ -1302,4 +1302,568 @@ describe("rustsale-fb-poller Messenger Graph API sync E2E (#390)", () => {
       db.close();
     }
   });
+
+  test("RS #435: reaction removal lifecycle (upsert -> partial remove -> swap -> remove all -> re-react -> strict idempotency & cross-message isolation)", async () => {
+    const masterKey = randomBytes(32);
+    const pageToken = "EAA_SECRET_RX_REMOVAL_435_TOKEN_1";
+    const pageId = "4351001001";
+    const dataDir = join(tmpRoot, "rs435_rx_removal");
+    mkdirSync(dataDir, { recursive: true });
+    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const now = "2026-12-18T01:00:00Z";
+
+    db.query(
+      `INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, self_external_id, enabled, connection_status, created_at, updated_at)
+       VALUES (4351, 'messenger', ?, 'Shop RX 435', ?, 1, 'connected', ?, ?)`,
+    ).run(pageId, pageId, now, now);
+    db.query(
+      `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
+       VALUES (4351, ?, ?, 'valid', ?, ?)`,
+    ).run(pageId, sealPageToken(masterKey, 4351, pageId, pageToken), now, now);
+
+    const parseLines = (stdout: string) => {
+      const rawLines = stdout.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+      const events: any[] = [];
+      let ok: any = null;
+      for (const line of rawLines) {
+        const obj = JSON.parse(line);
+        if (obj.event !== undefined) events.push(obj);
+        if (obj.ok !== undefined) ok = obj.ok;
+      }
+      return { rawLines, events, ok };
+    };
+
+    let phase: "upsert" | "remove_one" | "swap" | "remove_all" | "re_react" = "upsert";
+    let threadUpdatedTime = "2026-12-18T02:00:00+0000";
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === `/v26.0/${pageId}/conversations`) {
+          const baseParticipants = {
+            data: [
+              { id: pageId, name: "Shop RX 435" },
+              { id: "psid_u1", name: "Minh Anh" },
+            ],
+          };
+          let msgs: any[] = [];
+          if (phase === "upsert") {
+            msgs = [
+              {
+                id: "m_435_a",
+                message: "Chao shop!",
+                created_time: "2026-12-18T01:50:00+0000",
+                from: { id: "psid_u1", name: "Minh Anh" },
+                // Includes real Graph paging.cursors WITHOUT paging.next -> still complete snapshot
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", emoji: "❤️", user: { id: "psid_u1", name: "Minh Anh" } },
+                    { reaction: "HAHA", user: { id: "psid_u1", name: "Minh Anh" } },
+                    { reaction: "LIKE", emoji: "👍", user: { id: "psid_u2", name: "Khach 2" } },
+                  ],
+                  paging: { cursors: { before: "cur_b", after: "cur_a" } },
+                },
+              },
+              {
+                id: "m_435_b",
+                message: "Tin khac trong cung thread",
+                created_time: "2026-12-18T01:55:00+0000",
+                from: { id: pageId, name: "Shop RX 435" },
+                reactions: [
+                  { reaction: "WOW", user: { id: "psid_u1" } },
+                  { reaction: "ANGRY", user: { id: "psid_u2" } },
+                ],
+              },
+            ];
+          } else if (phase === "remove_one") {
+            // Only m_435_a appears in this delta; psid_u1 removed HAHA. m_435_b omitted -> untouched!
+            msgs = [
+              {
+                id: "m_435_a",
+                message: "Chao shop!",
+                created_time: "2026-12-18T01:50:00+0000",
+                from: { id: "psid_u1", name: "Minh Anh" },
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", emoji: "❤️", user: { id: "psid_u1", name: "Minh Anh" } },
+                    { reaction: "LIKE", emoji: "👍", user: { id: "psid_u2", name: "Khach 2" } },
+                  ],
+                  paging: { cursors: { before: "cur_b2", after: "cur_a2" } },
+                },
+              },
+            ];
+          } else if (phase === "swap") {
+            // psid_u2 swaps 👍 -> SAD (cry)
+            msgs = [
+              {
+                id: "m_435_a",
+                message: "Chao shop!",
+                created_time: "2026-12-18T01:50:00+0000",
+                from: { id: "psid_u1", name: "Minh Anh" },
+                reactions: {
+                  data: [
+                    { reaction: "LOVE", emoji: "❤️", user: { id: "psid_u1", name: "Minh Anh" } },
+                    { reaction: "SAD", user: { id: "psid_u2", name: "Khach 2" } },
+                  ],
+                },
+              },
+            ];
+          } else if (phase === "remove_all") {
+            // m_435_a uses { data: [] }, m_435_b uses direct []
+            msgs = [
+              {
+                id: "m_435_a",
+                message: "Chao shop!",
+                created_time: "2026-12-18T01:50:00+0000",
+                from: { id: "psid_u1", name: "Minh Anh" },
+                reactions: { data: [] },
+              },
+              {
+                id: "m_435_b",
+                message: "Tin khac trong cung thread",
+                created_time: "2026-12-18T01:55:00+0000",
+                from: { id: pageId, name: "Shop RX 435" },
+                reactions: [],
+              },
+            ];
+          } else if (phase === "re_react") {
+            // Re-react previously soft-removed reactions on m_435_a (psid_u1:haha + psid_u2:👍)
+            msgs = [
+              {
+                id: "m_435_a",
+                message: "Chao shop!",
+                created_time: "2026-12-18T01:50:00+0000",
+                from: { id: "psid_u1", name: "Minh Anh" },
+                reactions: {
+                  data: [
+                    { reaction: "HAHA", user: { id: "psid_u1", name: "Minh Anh" } },
+                    { reaction: "LIKE", emoji: "👍", user: { id: "psid_u2", name: "Khach 2" } },
+                  ],
+                },
+              },
+            ];
+          }
+          return Response.json({
+            data: [{ id: "t_435_1", updated_time: threadUpdatedTime, participants: baseParticipants, messages: { data: msgs } }],
+          });
+        }
+        return Response.json({ data: [] });
+      },
+    });
+
+    const args = [
+      "--data-dir",
+      dataDir,
+      "--secret-store",
+      "env",
+      "--once",
+      "--graph-base-url",
+      `http://127.0.0.1:${server.port}/v26.0`,
+    ];
+    const env = cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") });
+    const activeOf = (mid: number) =>
+      (
+        db
+          .query(
+            "SELECT actor_external_id, reaction FROM message_reactions WHERE message_id = ? AND removed_at IS NULL ORDER BY actor_external_id, reaction",
+          )
+          .all(mid) as Array<{ actor_external_id: string; reaction: string }>
+      ).map((r) => `${r.actor_external_id}:${r.reaction}`);
+    const removedOf = (mid: number) =>
+      (
+        db
+          .query(
+            "SELECT actor_external_id, reaction, removed_at FROM message_reactions WHERE message_id = ? AND removed_at IS NOT NULL ORDER BY actor_external_id, reaction",
+          )
+          .all(mid) as Array<{ actor_external_id: string; reaction: string; removed_at: string }>
+      );
+
+    try {
+      // 1) Initial upsert
+      const r1 = await runPoller(args, env);
+      expect(r1.exitCode).toBe(0);
+      expect(r1.stdout).not.toContain(pageToken);
+      const p1 = parseLines(r1.stdout);
+      expect(p1.ok.messenger_messages_ingested).toBe(2);
+
+      const convId = (db.query("SELECT id FROM channel_conversations WHERE external_thread_id = 't_435_1'").get() as any).id as number;
+      const idA = (db.query("SELECT id FROM messages WHERE provider_message_id = 'm_435_a'").get() as any).id as number;
+      const idB = (db.query("SELECT id FROM messages WHERE provider_message_id = 'm_435_b'").get() as any).id as number;
+
+      expect(activeOf(idA)).toEqual(["psid_u1:haha", "psid_u1:❤️", "psid_u2:👍"]);
+      expect(activeOf(idB)).toEqual(["psid_u1:wow", "psid_u2:angry"]);
+      expect(p1.events.filter((e) => e.data?.reason === "reaction").map((e) => e.data.messageId)).toEqual([idA, idB]);
+
+      // 2) Partial remove: remove 1 reaction (psid_u1:haha) on m_435_a; m_435_b untouched
+      phase = "remove_one";
+      threadUpdatedTime = "2026-12-18T02:05:00+0000";
+      const r2 = await runPoller(args, env);
+      expect(r2.exitCode).toBe(0);
+      const p2 = parseLines(r2.stdout);
+      expect(p2.ok.messenger_messages_ingested).toBe(0);
+      expect(p2.ok.messenger_updated_conversation_ids).toEqual([convId]);
+      expect(p2.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idA },
+        },
+      ]);
+      expect(activeOf(idA)).toEqual(["psid_u1:❤️", "psid_u2:👍"]);
+      const rem2 = removedOf(idA);
+      expect(rem2).toHaveLength(1);
+      expect(rem2[0]!.actor_external_id).toBe("psid_u1");
+      expect(rem2[0]!.reaction).toBe("haha");
+      expect(rem2[0]!.removed_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(activeOf(idB)).toEqual(["psid_u1:wow", "psid_u2:angry"]);
+      expect(removedOf(idB)).toHaveLength(0);
+
+      // 3) Strict idempotency after partial removal (force re-scan via last_synced_at = NULL)
+      db.exec("UPDATE channel_conversations SET last_synced_at = NULL");
+      const r3 = await runPoller(args, env);
+      expect(r3.exitCode).toBe(0);
+      const p3 = parseLines(r3.stdout);
+      expect(p3.events).toHaveLength(0);
+      expect(p3.rawLines).toHaveLength(1);
+      expect(p3.ok.messenger_updated_conversation_ids).toEqual([]);
+      expect(removedOf(idA)[0]!.removed_at).toBe(rem2[0]!.removed_at);
+
+      // 4) Emoji swap by same actor: psid_u2 swaps 👍 -> cry (single invalidation event for idA)
+      phase = "swap";
+      threadUpdatedTime = "2026-12-18T02:10:00+0000";
+      const r4 = await runPoller(args, env);
+      expect(r4.exitCode).toBe(0);
+      const p4 = parseLines(r4.stdout);
+      expect(p4.ok.messenger_updated_conversation_ids).toEqual([convId]);
+      expect(p4.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idA },
+        },
+      ]);
+      expect(activeOf(idA)).toEqual(["psid_u1:❤️", "psid_u2:cry"]);
+      expect(removedOf(idA).map((r) => `${r.actor_external_id}:${r.reaction}`)).toEqual(["psid_u1:haha", "psid_u2:👍"]);
+
+      // 5) Remove ALL reactions ({ data: [] } on m_435_a, direct [] on m_435_b)
+      phase = "remove_all";
+      threadUpdatedTime = "2026-12-18T02:15:00+0000";
+      const r5 = await runPoller(args, env);
+      expect(r5.exitCode).toBe(0);
+      const p5 = parseLines(r5.stdout);
+      expect(p5.ok.messenger_updated_conversation_ids).toEqual([convId]);
+      expect(p5.events.map((e) => e.data)).toEqual([
+        { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idA },
+        { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idB },
+      ]);
+      expect(activeOf(idA)).toEqual([]);
+      expect(activeOf(idB)).toEqual([]);
+      expect(removedOf(idA)).toHaveLength(4);
+      expect(removedOf(idB)).toHaveLength(2);
+
+      // 6) Idempotent re-sync when 0 active reactions remain
+      db.exec("UPDATE channel_conversations SET last_synced_at = NULL");
+      const r6 = await runPoller(args, env);
+      expect(r6.exitCode).toBe(0);
+      const p6 = parseLines(r6.stdout);
+      expect(p6.events).toHaveLength(0);
+      expect(p6.rawLines).toHaveLength(1);
+      expect(p6.ok.messenger_updated_conversation_ids).toEqual([]);
+
+      // 7) Re-react (thả lại reaction đã gỡ: psid_u1:haha & psid_u2:👍)
+      phase = "re_react";
+      threadUpdatedTime = "2026-12-18T02:20:00+0000";
+      const r7 = await runPoller(args, env);
+      expect(r7.exitCode).toBe(0);
+      const p7 = parseLines(r7.stdout);
+      expect(p7.ok.messenger_updated_conversation_ids).toEqual([convId]);
+      expect(p7.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: idA },
+        },
+      ]);
+      expect(activeOf(idA)).toEqual(["psid_u1:haha", "psid_u2:👍"]);
+      expect(removedOf(idA).map((r) => `${r.actor_external_id}:${r.reaction}`)).toEqual(["psid_u1:❤️", "psid_u2:cry"]);
+      expect(activeOf(idB)).toEqual([]);
+      // Zero duplicate rows created on re-react (still 4 total rows for idA, 2 for idB)
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE message_id = ?").get(idA) as any).c).toBe(4);
+
+      // 8) Idempotent re-sync after re-react
+      db.exec("UPDATE channel_conversations SET last_synced_at = NULL");
+      const r8 = await runPoller(args, env);
+      expect(r8.exitCode).toBe(0);
+      const p8 = parseLines(r8.stdout);
+      expect(p8.events).toHaveLength(0);
+      expect(p8.rawLines).toHaveLength(1);
+      expect(p8.ok.messenger_updated_conversation_ids).toEqual([]);
+    } finally {
+      server.stop(true);
+      db.close();
+    }
+  });
+
+  test("RS #435: safety guards preserve active reactions on missing field, null/{}, inline error, paging.next, unknown schema, HTTP 400 fallback & HTTP 500", async () => {
+    const masterKey = randomBytes(32);
+    const pageToken = "EAA_SECRET_RX_GUARD_435_TOKEN_2";
+    const pageId = "4352002002";
+    const dataDir = join(tmpRoot, "rs435_rx_guards");
+    mkdirSync(dataDir, { recursive: true });
+    const db = initFullMessengerDb(join(dataDir, "rustsale.db"));
+    const now = "2026-12-18T01:00:00Z";
+
+    db.query(
+      `INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, self_external_id, enabled, connection_status, created_at, updated_at)
+       VALUES (4352, 'messenger', ?, 'Shop RX Guard', ?, 1, 'connected', ?, ?)`,
+    ).run(pageId, pageId, now, now);
+    db.query(
+      `INSERT INTO facebook_page_tokens (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
+       VALUES (4352, ?, ?, 'valid', ?, ?)`,
+    ).run(pageId, sealPageToken(masterKey, 4352, pageId, pageToken), now, now);
+
+    const parseLines = (stdout: string) => {
+      const rawLines = stdout.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+      const events: any[] = [];
+      let ok: any = null;
+      for (const line of rawLines) {
+        const obj = JSON.parse(line);
+        if (obj.event !== undefined) events.push(obj);
+        if (obj.ok !== undefined) ok = obj.ok;
+      }
+      return { rawLines, events, ok };
+    };
+
+    let guardMode: "seed" | "missing_null_emptyobj" | "error_paging_unknown" | "http400_fallback" | "http500" = "seed";
+    let updatedTime = "2026-12-18T03:00:00+0000";
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === `/v26.0/${pageId}/conversations`) {
+          if (guardMode === "http500") {
+            return Response.json({ error: { message: "Internal error", code: 2 } }, { status: 500 });
+          }
+          if (guardMode === "http400_fallback") {
+            if (url.search.includes("reactions")) {
+              return Response.json(
+                { error: { message: "(#100) Tried accessing nonexisting field (reactions)", code: 100 } },
+                { status: 400 },
+              );
+            }
+            // Even if a degraded legacy endpoint somehow returns reactions: [], fallback flag must block removal!
+            return Response.json({
+              data: [
+                {
+                  id: "t_guard_1",
+                  updated_time: updatedTime,
+                  participants: { data: [{ id: pageId, name: "Shop RX Guard" }, { id: "psid_g1", name: "Guard User" }] },
+                  messages: {
+                    data: [
+                      {
+                        id: "m_g_1",
+                        message: "Tin 1",
+                        created_time: "2026-12-18T02:50:00+0000",
+                        from: { id: "psid_g1", name: "Guard User" },
+                        reactions: { data: [] },
+                      },
+                      {
+                        id: "m_g_2",
+                        message: "Tin 2",
+                        created_time: "2026-12-18T02:51:00+0000",
+                        from: { id: "psid_g1", name: "Guard User" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            });
+          }
+
+          let msgs: any[] = [];
+          if (guardMode === "seed") {
+            msgs = [
+              {
+                id: "m_g_1",
+                message: "Tin 1",
+                created_time: "2026-12-18T02:50:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                reactions: { data: [{ reaction: "LOVE", user: { id: "psid_g1" } }] },
+              },
+              {
+                id: "m_g_2",
+                message: "Tin 2",
+                created_time: "2026-12-18T02:51:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                reactions: { data: [{ reaction: "LIKE", emoji: "👍", user: { id: "psid_g2" } }] },
+              },
+              {
+                id: "m_g_3",
+                message: "Tin 3",
+                created_time: "2026-12-18T02:52:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                reactions: { data: [{ reaction: "WOW", user: { id: "psid_g3" } }] },
+              },
+            ];
+          } else if (guardMode === "missing_null_emptyobj") {
+            msgs = [
+              {
+                id: "m_g_1",
+                message: "Tin 1",
+                created_time: "2026-12-18T02:50:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                // reactions key omitted completely
+              },
+              {
+                id: "m_g_2",
+                message: "Tin 2",
+                created_time: "2026-12-18T02:51:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                reactions: null,
+              },
+              {
+                id: "m_g_3",
+                message: "Tin 3",
+                created_time: "2026-12-18T02:52:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                reactions: {},
+              },
+            ];
+          } else if (guardMode === "error_paging_unknown") {
+            msgs = [
+              {
+                id: "m_g_1",
+                message: "Tin 1",
+                created_time: "2026-12-18T02:50:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                // Inline error object inside reactions
+                reactions: { error: { message: "permission missing", code: 200 }, data: [] },
+              },
+              {
+                id: "m_g_2",
+                message: "Tin 2",
+                created_time: "2026-12-18T02:51:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                // Paginated reactions (paging.next present) -> upsert new item, NEVER delete un-fetched psid_g2:👍
+                reactions: {
+                  data: [{ reaction: "HAHA", user: { id: "psid_g_page1" } }],
+                  paging: { next: "https://graph.facebook.com/v26.0/m_g_2/reactions?after=page2" },
+                },
+              },
+              {
+                id: "m_g_3",
+                message: "Tin 3",
+                created_time: "2026-12-18T02:52:00+0000",
+                from: { id: "psid_g1", name: "Guard User" },
+                // Non-empty array with unknown/unparseable schema -> must NOT wipe existing reaction
+                reactions: { data: [{ unknown_future_field: "xyz" }] },
+              },
+            ];
+          }
+          return Response.json({
+            data: [
+              {
+                id: "t_guard_1",
+                updated_time: updatedTime,
+                participants: { data: [{ id: pageId, name: "Shop RX Guard" }, { id: "psid_g1", name: "Guard User" }] },
+                messages: { data: msgs },
+              },
+            ],
+          });
+        }
+        return Response.json({ data: [] });
+      },
+    });
+
+    const args = [
+      "--data-dir",
+      dataDir,
+      "--secret-store",
+      "env",
+      "--once",
+      "--graph-base-url",
+      `http://127.0.0.1:${server.port}/v26.0`,
+    ];
+    const env = cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") });
+    const allActive = () =>
+      (
+        db
+          .query(
+            `SELECT m.provider_message_id pmid, mr.actor_external_id actor, mr.reaction
+             FROM message_reactions mr
+             JOIN messages m ON m.id = mr.message_id
+             WHERE mr.removed_at IS NULL
+             ORDER BY m.provider_message_id, mr.actor_external_id, mr.reaction`,
+          )
+          .all() as Array<{ pmid: string; actor: string; reaction: string }>
+      ).map((r) => `${r.pmid}|${r.actor}:${r.reaction}`);
+
+    try {
+      // Seed 3 active reactions across 3 messages
+      const rSeed = await runPoller(args, env);
+      expect(rSeed.exitCode).toBe(0);
+      expect(allActive()).toEqual(["m_g_1|psid_g1:heart", "m_g_2|psid_g2:👍", "m_g_3|psid_g3:wow"]);
+      const idG2 = (db.query("SELECT id FROM messages WHERE provider_message_id = 'm_g_2'").get() as any).id as number;
+
+      // Guard A: missing key, null, {} -> 0 removals, 0 events
+      guardMode = "missing_null_emptyobj";
+      updatedTime = "2026-12-18T03:05:00+0000";
+      const rA = await runPoller(args, env);
+      expect(rA.exitCode).toBe(0);
+      const pA = parseLines(rA.stdout);
+      expect(pA.events).toHaveLength(0);
+      expect(pA.ok.messenger_updated_conversation_ids).toEqual([]);
+      expect(allActive()).toEqual(["m_g_1|psid_g1:heart", "m_g_2|psid_g2:👍", "m_g_3|psid_g3:wow"]);
+
+      // Guard B: inline error, paging.next (partial), unknown schema -> 0 removals; paging page-1 item still upserted
+      guardMode = "error_paging_unknown";
+      updatedTime = "2026-12-18T03:10:00+0000";
+      const rB = await runPoller(args, env);
+      expect(rB.exitCode).toBe(0);
+      const pB = parseLines(rB.stdout);
+      expect(pB.events.map((e) => e.data.messageId)).toEqual([idG2]);
+      expect(allActive()).toEqual([
+        "m_g_1|psid_g1:heart",
+        "m_g_2|psid_g2:👍",
+        "m_g_2|psid_g_page1:haha",
+        "m_g_3|psid_g3:wow",
+      ]);
+
+      // Guard C: HTTP 400 fallback without `,reactions` -> 0 removals, 0 events, token stays valid
+      guardMode = "http400_fallback";
+      updatedTime = "2026-12-18T03:15:00+0000";
+      const rC = await runPoller(args, env);
+      expect(rC.exitCode).toBe(0);
+      const pC = parseLines(rC.stdout);
+      expect(pC.events).toHaveLength(0);
+      expect(pC.ok.messenger_updated_conversation_ids).toEqual([]);
+      expect(allActive()).toEqual([
+        "m_g_1|psid_g1:heart",
+        "m_g_2|psid_g2:👍",
+        "m_g_2|psid_g_page1:haha",
+        "m_g_3|psid_g3:wow",
+      ]);
+      const tok = db.query("SELECT token_status FROM facebook_page_tokens WHERE page_id = ?").get(pageId) as any;
+      expect(tok.token_status).toBe("valid");
+
+      // Guard D: HTTP 500 Graph error -> 0 removals, 0 events
+      guardMode = "http500";
+      updatedTime = "2026-12-18T03:20:00+0000";
+      const rD = await runPoller(args, env);
+      expect(rD.exitCode).toBe(0);
+      const pD = parseLines(rD.stdout);
+      expect(pD.events).toHaveLength(0);
+      expect(allActive()).toEqual([
+        "m_g_1|psid_g1:heart",
+        "m_g_2|psid_g2:👍",
+        "m_g_2|psid_g_page1:haha",
+        "m_g_3|psid_g3:wow",
+      ]);
+      expect((db.query("SELECT COUNT(*) c FROM message_reactions WHERE removed_at IS NOT NULL").get() as any).c).toBe(0);
+    } finally {
+      server.stop(true);
+      db.close();
+    }
+  });
 });

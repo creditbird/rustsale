@@ -615,4 +615,190 @@ describe("RS #432: FB Messenger Reactions 2-End E2E (rustsale-fb-poller -> rusts
       db.close();
     }
   });
+
+  test("RS #435 2-End: reaction removal, remove-all, re-react, and users.paging.next guard reflect live in rustsale-rul-worker conversations.timeline", async () => {
+    const masterKey = randomBytes(32);
+    const pageToken = "EAA_SECRET_REACTIONS_435_2END_TOKEN";
+    const pageId = "page_rx_435";
+    const dataDir = join(tmpRoot, "run-rx-435-2end");
+    mkdirSync(dataDir, { recursive: true });
+    const dbPath = join(dataDir, "rustsale.db");
+
+    const worker = new RulWorkerClient(workerBin, dataDir);
+    const dbHandle: number = (await worker.call("db.open", { path: "rustsale.db", mode: "rw" })).h;
+    const db = new Database(dbPath);
+    db.exec("PRAGMA busy_timeout = 5000;");
+    const now = "2026-12-18T01:00:00Z";
+
+    db.query(
+      `INSERT INTO channel_accounts
+         (id, channel, provider_account_key, display_name, self_external_id, enabled, connection_status, created_at, updated_at)
+       VALUES (435, 'messenger', ?, 'Shop React 435', ?, 1, 'connected', ?, ?)`,
+    ).run(pageId, pageId, now, now);
+    db.query(
+      `INSERT INTO facebook_page_tokens
+         (channel_account_id, page_id, access_token_encrypted, token_status, created_at, updated_at)
+       VALUES (435, ?, ?, 'valid', ?, ?)`,
+    ).run(pageId, sealPageToken(masterKey, 435, pageId, pageToken), now, now);
+
+    let step: "seed" | "partial_remove" | "users_paginated" | "remove_all" | "re_react" = "seed";
+    let updatedTime = "2026-12-18T04:00:00+0000";
+
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === `/v26.0/${pageId}/conversations`) {
+          let rxPayload: any;
+          if (step === "seed") {
+            rxPayload = [
+              { reaction: "ANGRY", users: [{ id: "psid_c1" }, { name: "Carol Name" }] },
+              { reaction: "LOVE", emoji: "❤️", user: { id: "psid_anna", name: "Anna Tran" } },
+            ];
+          } else if (step === "partial_remove") {
+            // psid_c1 unreacts ANGRY; Carol Name:angry + psid_anna:❤️ stay
+            rxPayload = [
+              { reaction: "ANGRY", users: [{ name: "Carol Name" }] },
+              { reaction: "LOVE", emoji: "❤️", user: { id: "psid_anna", name: "Anna Tran" } },
+            ];
+          } else if (step === "users_paginated") {
+            // users object has paging.next -> partial snapshot! Upsert psid_new:angry, MUST NOT delete Carol Name:angry or psid_anna:❤️
+            rxPayload = [
+              {
+                reaction: "ANGRY",
+                users: {
+                  data: [{ id: "psid_new" }],
+                  paging: { next: "https://graph.facebook.com/v26.0/m_435_2e/reactions/users?after=p2" },
+                },
+              },
+            ];
+          } else if (step === "remove_all") {
+            rxPayload = { data: [] };
+          } else {
+            rxPayload = { data: [{ reaction: "ANGRY", user: { id: "psid_c1" } }] };
+          }
+          return Response.json({
+            data: [
+              {
+                id: "t_435_2e",
+                updated_time: updatedTime,
+                participants: {
+                  data: [
+                    { id: pageId, name: "Shop React 435" },
+                    { id: "psid_anna", name: "Anna Tran" },
+                  ],
+                },
+                messages: {
+                  data: [
+                    {
+                      id: "m_435_2e",
+                      message: "Kiem tra go reaction 2-end",
+                      created_time: "2026-12-18T03:55:00+0000",
+                      from: { id: "psid_anna", name: "Anna Tran" },
+                      reactions: rxPayload,
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        }
+        return Response.json({ data: [] });
+      },
+    });
+
+    const pollerArgs = [
+      "--data-dir",
+      dataDir,
+      "--secret-store",
+      "env",
+      "--once",
+      "--graph-base-url",
+      `http://127.0.0.1:${server.port}/v26.0`,
+    ];
+    const pollerEnv = cleanEnv({ RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64") });
+
+    try {
+      // 1) Seed: angry(2) + ❤️(1)
+      const r1 = await runPoller(pollerArgs, pollerEnv);
+      expect(r1.exitCode).toBe(0);
+      const convId = (db.query("SELECT id FROM channel_conversations WHERE external_thread_id = 't_435_2e'").get() as any).id as number;
+      const msgId = (db.query("SELECT id FROM messages WHERE provider_message_id = 'm_435_2e'").get() as any).id as number;
+
+      const tl1 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
+      expect(tl1.items[0].reactions.map((g: Json) => ({ icon: g.reactionIcon, count: g.count }))).toEqual([
+        { icon: "angry", count: 2 },
+        { icon: "❤️", count: 1 },
+      ]);
+
+      // 2) Partial remove (1 of 2 actors removes angry) -> timeline drops angry count 2 -> 1
+      step = "partial_remove";
+      updatedTime = "2026-12-18T04:05:00+0000";
+      const r2 = await runPoller(pollerArgs, pollerEnv);
+      expect(r2.exitCode).toBe(0);
+      const p2 = parsePollerLines(r2.stdout);
+      expect(p2.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: msgId },
+        },
+      ]);
+      const tl2 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
+      expect(tl2.items[0].reactions.map((g: Json) => ({ icon: g.reactionIcon, count: g.count }))).toEqual([
+        { icon: "angry", count: 1 },
+        { icon: "❤️", count: 1 },
+      ]);
+      expect(tl2.items[0].reactions[0].actors.map((a: Json) => a.externalId)).toEqual(["Carol Name"]);
+
+      // 3) users.paging.next guard -> adds psid_new:angry without removing Carol Name or psid_anna
+      step = "users_paginated";
+      updatedTime = "2026-12-18T04:10:00+0000";
+      const r3 = await runPoller(pollerArgs, pollerEnv);
+      expect(r3.exitCode).toBe(0);
+      const tl3 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
+      expect(tl3.items[0].reactions.map((g: Json) => ({ icon: g.reactionIcon, count: g.count }))).toEqual([
+        { icon: "angry", count: 2 },
+        { icon: "❤️", count: 1 },
+      ]);
+
+      // 4) Remove all ({ data: [] }) -> timeline reactions becomes []
+      step = "remove_all";
+      updatedTime = "2026-12-18T04:15:00+0000";
+      const r4 = await runPoller(pollerArgs, pollerEnv);
+      expect(r4.exitCode).toBe(0);
+      const p4 = parsePollerLines(r4.stdout);
+      expect(p4.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: msgId },
+        },
+      ]);
+      const tl4 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
+      expect(tl4.items[0].reactions).toEqual([]);
+
+      // 5) Re-react psid_c1:angry -> timeline restores angry(1)
+      step = "re_react";
+      updatedTime = "2026-12-18T04:20:00+0000";
+      const r5 = await runPoller(pollerArgs, pollerEnv);
+      expect(r5.exitCode).toBe(0);
+      const p5 = parsePollerLines(r5.stdout);
+      expect(p5.events).toEqual([
+        {
+          event: "conversation-invalidated",
+          data: { conversationId: convId, leadId: null, channel: "messenger", reason: "reaction", messageId: msgId },
+        },
+      ]);
+      const tl5 = await worker.call("conversations.timeline", { h: dbHandle, conversationId: convId, limit: 50 });
+      expect(tl5.items[0].reactions.map((g: Json) => ({ icon: g.reactionIcon, count: g.count }))).toEqual([
+        { icon: "angry", count: 1 },
+      ]);
+      expect(tl5.items[0].reactions[0].actors.map((a: Json) => a.externalId)).toEqual(["psid_c1"]);
+    } finally {
+      server.stop(true);
+      db.close();
+      await worker.call("db.close", { h: dbHandle }).catch(() => {});
+      await worker.close();
+    }
+  });
 });
