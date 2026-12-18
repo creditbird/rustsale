@@ -734,16 +734,18 @@ data seg 0 {
   S_305 = "null"
   S_307 = "SELECT COUNT(*) + COALESCE(SUM(CASE WHEN display_name IS NOT NULL AND TRIM(display_name) != '' THEN 1 ELSE 0 END), 0) + COALESCE(SUM(CASE WHEN avatar_url IS NOT NULL AND TRIM(avatar_url) != '' THEN 1 ELSE 0 END), 0) FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid'"
   S_306 = "SELECT CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN 1 ELSE 0 END, CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN 1 ELSE 0 END, COALESCE((SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = channel_identities.channel_account_id AND c.kind = 'direct' AND c.external_thread_id = channel_identities.external_id LIMIT 1), 0) FROM channel_identities WHERE id = ?1 AND channel = 'zalo' AND channel_account_id = ?2"
-  S_308 = "conversationNetwork.enrichZaloMember"
-  S_309 = "identityId"
-  S_310 = "avatarUrl"
-  S_311 = "phoneNumber"
-  S_312 = "SELECT id, CASE WHEN (NULLIF(?3,'') IS NOT NULL AND COALESCE(display_name,'') != ?3) OR (NULLIF(?4,'') IS NOT NULL AND COALESCE(avatar_url,'') != ?4) THEN 1 ELSE 0 END FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
-  S_313 = "SELECT cc.channel_account_id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 AND ca.channel = 'zalo'"
-  S_314 = "SELECT id FROM channel_accounts WHERE channel = 'zalo' AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' ORDER BY id LIMIT 1"
-  S_315 = "SELECT id, COALESCE(display_name,''), COALESCE(avatar_url,'') FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
-  S_316 = "SELECT COALESCE((SELECT id FROM channel_conversations WHERE id = ?1 AND channel_account_id = ?2), (SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = ?2 AND c.kind = 'direct' AND c.external_thread_id = ?3 LIMIT 1), 0)"
-  S_317 = "INSERT INTO message_mentions (message_id, identity_id, external_id, display_text, start_utf16, length_utf16, created_at) SELECT f.id, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE (SELECT ci.id FROM channel_identities ci WHERE ci.channel = 'zalo' AND ci.channel_account_id = ?2 AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = f.u LIMIT 1) END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE f.u END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN '@All' ELSE COALESCE(NULLIF(TRIM(substr(f.body, f.p + 1, f.l)), ''), CASE WHEN f.u IS NULL THEN '@' ELSE '@' || f.u END) END, f.p, f.l, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (SELECT m.id AS id, m.text_content AS body, CAST(COALESCE(json_extract(je.value,'$.pos'),json_extract(je.value,'$.start'),json_extract(je.value,'$.offset')) AS INTEGER) AS p, CAST(COALESCE(json_extract(je.value,'$.len'),json_extract(je.value,'$.length')) AS INTEGER) AS l, CAST(COALESCE(json_extract(je.value,'$.uid'),json_extract(je.value,'$.externalId'),json_extract(je.value,'$.external_id'),json_extract(je.value,'$.id')) AS TEXT) AS u, CAST(json_extract(je.value,'$.type') AS TEXT) AS t FROM messages m, json_each(CASE WHEN json_valid(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END) THEN (CASE json_type(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'text' THEN (CASE WHEN json_valid(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions')) AND json_type(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions'))='array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') ELSE '[]' END) ELSE '[]' END) ELSE '[]' END) je WHERE m.conversation_id = ?1 AND m.provider_message_id = ?3 AND je.type = 'object') f WHERE f.p >= 0 AND f.l > 0 ORDER BY f.p, f.l LIMIT 50 ON CONFLICT(message_id, start_utf16, length_utf16) DO UPDATE SET identity_id = COALESCE(excluded.identity_id, message_mentions.identity_id), display_text = excluded.display_text"
+  S_308 = "INSERT OR IGNORE INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) SELECT m.id, p.actor_external_id, p.reaction, 1, p.occurred_at, NULL FROM pending_message_reactions p JOIN channel_conversations c ON c.id = ?1 JOIN messages m ON m.conversation_id = c.id AND ((?2 <> '' AND m.provider_message_id = ?2) OR (?3 <> '' AND m.provider_client_message_id = ?3)) WHERE p.removed = 0 AND p.channel_account_id = c.channel_account_id AND ((?2 <> '' AND p.provider_message_id = ?2) OR (?3 <> '' AND p.provider_client_message_id = ?3 AND p.external_thread_id = c.external_thread_id)) AND NOT EXISTS (SELECT 1 FROM pending_message_reactions q WHERE q.channel_account_id = p.channel_account_id AND q.actor_external_id = p.actor_external_id AND q.id > p.id AND ((?2 <> '' AND q.provider_message_id = ?2) OR (?3 <> '' AND q.provider_client_message_id = ?3 AND q.external_thread_id = c.external_thread_id)))"
+  S_309 = "DELETE FROM pending_message_reactions WHERE id IN (SELECT p.id FROM pending_message_reactions p JOIN channel_conversations c ON c.id = ?1 WHERE p.channel_account_id = c.channel_account_id AND ((?2 <> '' AND p.provider_message_id = ?2) OR (?3 <> '' AND p.provider_client_message_id = ?3 AND p.external_thread_id = c.external_thread_id)))"
+  S_310 = "conversationNetwork.enrichZaloMember"
+  S_311 = "identityId"
+  S_312 = "avatarUrl"
+  S_313 = "phoneNumber"
+  S_314 = "SELECT id, CASE WHEN (NULLIF(?3,'') IS NOT NULL AND COALESCE(display_name,'') != ?3) OR (NULLIF(?4,'') IS NOT NULL AND COALESCE(avatar_url,'') != ?4) THEN 1 ELSE 0 END FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
+  S_315 = "SELECT cc.channel_account_id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 AND ca.channel = 'zalo'"
+  S_316 = "SELECT id FROM channel_accounts WHERE channel = 'zalo' AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' ORDER BY id LIMIT 1"
+  S_317 = "SELECT id, COALESCE(display_name,''), COALESCE(avatar_url,'') FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
+  S_318 = "SELECT COALESCE((SELECT id FROM channel_conversations WHERE id = ?1 AND channel_account_id = ?2), (SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = ?2 AND c.kind = 'direct' AND c.external_thread_id = ?3 LIMIT 1), 0)"
+  S_319 = "INSERT INTO message_mentions (message_id, identity_id, external_id, display_text, start_utf16, length_utf16, created_at) SELECT f.id, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE (SELECT ci.id FROM channel_identities ci WHERE ci.channel = 'zalo' AND ci.channel_account_id = ?2 AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = f.u LIMIT 1) END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE f.u END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN '@All' ELSE COALESCE(NULLIF(TRIM(substr(f.body, f.p + 1, f.l)), ''), CASE WHEN f.u IS NULL THEN '@' ELSE '@' || f.u END) END, f.p, f.l, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (SELECT m.id AS id, m.text_content AS body, CAST(COALESCE(json_extract(je.value,'$.pos'),json_extract(je.value,'$.start'),json_extract(je.value,'$.offset')) AS INTEGER) AS p, CAST(COALESCE(json_extract(je.value,'$.len'),json_extract(je.value,'$.length')) AS INTEGER) AS l, CAST(COALESCE(json_extract(je.value,'$.uid'),json_extract(je.value,'$.externalId'),json_extract(je.value,'$.external_id'),json_extract(je.value,'$.id')) AS TEXT) AS u, CAST(json_extract(je.value,'$.type') AS TEXT) AS t FROM messages m, json_each(CASE WHEN json_valid(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END) THEN (CASE json_type(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'text' THEN (CASE WHEN json_valid(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions')) AND json_type(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions'))='array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') ELSE '[]' END) ELSE '[]' END) ELSE '[]' END) je WHERE m.conversation_id = ?1 AND m.provider_message_id = ?3 AND je.type = 'object') f WHERE f.p >= 0 AND f.l > 0 ORDER BY f.p, f.l LIMIT 50 ON CONFLICT(message_id, start_utf16, length_utf16) DO UPDATE SET identity_id = COALESCE(excluded.identity_id, message_mentions.identity_id), display_text = excluded.display_text"
 }
 
 # func 15: pack_span
@@ -4955,7 +4957,7 @@ If $f106_m_14
   $f106_r_14 = Call 123()
   Return $f106_r_14
 End
-$f106_eq_15 = Call 29(%op_off, %op_len, S_308.off, S_308.len)
+$f106_eq_15 = Call 29(%op_off, %op_len, S_310.off, S_310.len)
 $f106_m_15 = CmpEq $f106_eq_15 1
 If $f106_m_15
   $f106_r_15 = Call 131()
@@ -5870,12 +5872,31 @@ If $f110_nok
                     $f110_idone = CmpEq $f110_ist SQLITE_DONE
                     If $f110_idone
                       %added = Add %added 1
+                      # RS #435 (R8): reactions staged before this history message arrived are applied now and dropped from pending_message_reactions
+                      %stmt = Call 78(S_308.off, S_308.len)
+                      $f110_dr1 = CmpGt %stmt 0
+                      If $f110_dr1
+                        _ = Call 79(%stmt, 1, %conv_id)
+                        _ = Call 80(%stmt, 2, COL_B, %pm_l)
+                        _ = Call 80(%stmt, 3, COL_C, %cm_l)
+                        _ = Call 81(%stmt)
+                        _ = Call 82(%stmt)
+                      End
+                      %stmt = Call 78(S_309.off, S_309.len)
+                      $f110_dr2 = CmpGt %stmt 0
+                      If $f110_dr2
+                        _ = Call 79(%stmt, 1, %conv_id)
+                        _ = Call 80(%stmt, 2, COL_B, %pm_l)
+                        _ = Call 80(%stmt, 3, COL_C, %cm_l)
+                        _ = Call 81(%stmt)
+                        _ = Call 82(%stmt)
+                      End
                     End
                   End
                 End
                 $f110_hmn = CmpGt %mn_len 0
                 If $f110_hmn
-                  %stmt = Call 78(S_317.off, S_317.len)
+                  %stmt = Call 78(S_319.off, S_319.len)
                   $f110_mok2 = CmpGt %stmt 0
                   If $f110_mok2
                     _ = Call 79(%stmt, 1, %conv_id)
@@ -6500,10 +6521,19 @@ $f119_rawe = CmpEq $f119_raw -9
 $f119_neg = CmpLt %rc 0
 $f119_api = MaskAnd $f119_rawe $f119_neg
 If $f119_api
-  # RS #432: only a PERMANENT group error (error_code 114: not a member / group left) is stamped so the backfill moves on to the next group. Session/transient errors (102, rate limit, anything else) are NOT stamped: the phase ends for this run and the group is retried on the next backfill; transport errors (rc<0 other than -9) are likewise not stamped
+  # RS #435 (C4): a per-group APPLICATION error (any positive Zalo error_code that is not a session/rate-limit one: 114 not a member, 118, 153, ...) is permanent for THAT group: stamp it so the backfill moves on to the next group. Retryable errors are NOT stamped (the phase ends for this run and the group is retried on the next backfill): ec<=0 (no/unknown code), 102 (session), 112/221/429 (rate limit) and >=500 (server); transport errors (raw rc != -9) never reach this branch
   $f119_ec = RegionLoad i64x1 15 1
-  $f119_perm = CmpEq $f119_ec 114
-  $f119_tmp = MaskNot $f119_perm
+  $f119_r0 = CmpLt $f119_ec 1
+  $f119_r1 = CmpEq $f119_ec 102
+  $f119_r2 = CmpEq $f119_ec 112
+  $f119_r3 = CmpEq $f119_ec 221
+  $f119_r4 = CmpEq $f119_ec 429
+  $f119_r5 = CmpGt $f119_ec 499
+  $f119_ra = MaskOr $f119_r0 $f119_r1
+  $f119_rb = MaskOr $f119_r2 $f119_r3
+  $f119_rc = MaskOr $f119_r4 $f119_r5
+  $f119_rab = MaskOr $f119_ra $f119_rb
+  $f119_tmp = MaskOr $f119_rab $f119_rc
   If $f119_tmp
     RegionStore i64x1 2 51 1
     RegionStore i64x1 2 46 4
@@ -7039,7 +7069,7 @@ $f131_n1 = CmpLt %acc_id 1
 $f131_c1 = CmpGt %conv_id 0
 $f131_try1 = MaskAnd $f131_n1 $f131_c1
 If $f131_try1
-  %stmt = Call 78(S_313.off, S_313.len)
+  %stmt = Call 78(S_315.off, S_315.len)
   $f131_s1ok = CmpGt %stmt 0
   If $f131_s1ok
     _ = Call 79(%stmt, 1, %conv_id)
@@ -7053,7 +7083,7 @@ If $f131_try1
 End
 $f131_n2 = CmpLt %acc_id 1
 If $f131_n2
-  %stmt = Call 78(S_314.off, S_314.len)
+  %stmt = Call 78(S_316.off, S_316.len)
   $f131_s2ok = CmpGt %stmt 0
   If $f131_s2ok
     $f131_r2 = Call 81(%stmt)
@@ -7198,7 +7228,7 @@ If $f131_has_po
       If $f131_dn_bad
         %dn_len = 0
       End
-      $f131_phn = Call 72(%pentry, S_311.off, S_311.len)
+      $f131_phn = Call 72(%pentry, S_313.off, S_313.len)
       %ph_len = Call 75($f131_phn, COL_D)
       $f131_noph = CmpLt %ph_len 1
       If $f131_noph
@@ -7239,7 +7269,7 @@ End
 %ident_id = 0
 %changed = 0
 %pre_found = 0
-%stmt = Call 78(S_312.off, S_312.len)
+%stmt = Call 78(S_314.off, S_314.len)
 $f131_pok2 = CmpGt %stmt 0
 If $f131_pok2
   _ = Call 79(%stmt, 1, %acc_id)
@@ -7283,7 +7313,7 @@ End
 %ident_id = 0
 %dn_len = 0
 %av_len = 0
-%stmt = Call 78(S_315.off, S_315.len)
+%stmt = Call 78(S_317.off, S_317.len)
 $f131_qok = CmpGt %stmt 0
 If $f131_qok
   _ = Call 79(%stmt, 1, %acc_id)
@@ -7308,7 +7338,7 @@ End
 $f131_updm = CmpEq %updated 1
 If $f131_updm
   %cid_v = 0
-  %stmt = Call 78(S_316.off, S_316.len)
+  %stmt = Call 78(S_318.off, S_318.len)
   $f131_eok = CmpGt %stmt 0
   If $f131_eok
     _ = Call 79(%stmt, 1, %conv_id)
@@ -7324,7 +7354,7 @@ If $f131_updm
   _ = Call 129(%cid_v)
 End
 _ = Call 31()
-_ = Call 36(S_309.off, S_309.len)
+_ = Call 36(S_311.off, S_311.len)
 $f131_hid = CmpGt %ident_id 0
 If $f131_hid
   _ = Call 37(%ident_id)
@@ -7340,7 +7370,7 @@ If $f131_odn
 Else
   _ = Call 35(S_305.off, S_305.len)
 End
-_ = Call 36(S_310.off, S_310.len)
+_ = Call 36(S_312.off, S_312.len)
 $f131_oav = CmpGt %av_len 0
 If $f131_oav
   _ = Call 39(COL_C, %av_len)

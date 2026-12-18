@@ -64,6 +64,7 @@ import {
   type TimelineDisplayRow,
   type ZaloStickerRef,
 } from "../stores/conversationAdv";
+import { createRefreshCoalescer } from "../stores/refreshCoalescer";
 import { formatEmoticons } from "../stores/emoticons";
 import { applyInboxDelta, findInboxRow } from "../stores/inboxRealtime";
 import { extractMessageLinkCard } from "../stores/linkParser";
@@ -628,9 +629,14 @@ export function ConversationScreen() {
     }
   };
 
+  /** RS #435: bursts of `conversation-invalidated` (reconnect, backfill, pending reactions) collapse into leading + trailing reloads. */
+  const timelineRefresh = createRefreshCoalescer();
+
   const loadTimeline = async (c: InboxItem, channelsOverride?: readonly string[]) => {
     opened += 1;
     const mine = opened;
+    // RS #435: a coalesced reload queued for the conversation we just left must never write into this one.
+    timelineRefresh.cancel();
     loadingOlder = false;
     isAtBottom.set(true);
     unreadBelowCount.set(0);
@@ -1802,7 +1808,14 @@ export function ConversationScreen() {
       if (follow && fresh > 0) followNewInbound();
       else if (follow && !known) scrollToBottom(true);
     } else {
-      void refreshTimeline(c);
+      // Pin the epoch and the conversation: a reload that fires after the user moved on is dropped, never written.
+      const epoch = opened;
+      const key = c.key;
+      timelineRefresh.request(() => {
+        const now = current();
+        if (epoch !== opened || !now || now.key !== key) return;
+        void refreshTimeline(now);
+      });
     }
   };
   const stopCoreEvents = subscribeCoreEvents(onCoreEvent);
@@ -1810,6 +1823,7 @@ export function ConversationScreen() {
   cleanup(() => {
     zaloEpoch += 1;
     stopCoreEvents();
+    timelineRefresh.cancel();
     clearInterval(fbClock);
     if (inboxTimer !== null) clearTimeout(inboxTimer);
     if (searchTimer !== null) clearTimeout(searchTimer);
