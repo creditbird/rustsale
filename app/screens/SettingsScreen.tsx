@@ -1778,7 +1778,7 @@ function WhatsAppAccounts() {
       const p = payload as { attemptId?: string; attempt_id?: string; error?: string };
       const incoming = p.attemptId ?? p.attempt_id;
       if (incoming && incoming !== attempt) return;
-      const detail = (localizeChannelError(typeof p.error === "string" ? p.error : null) ?? "").slice(0, 120);
+      const detail = (localizeChannelError(typeof p.error === "string" ? p.error : null) ?? "").slice(0, 240);
       qrError.set(detail ? `Kết nối WhatsApp thất bại. Thử lại. (${detail})` : "Kết nối WhatsApp thất bại. Thử lại.");
       qrStatus.set("");
     }

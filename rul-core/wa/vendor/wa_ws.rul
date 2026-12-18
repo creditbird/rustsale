@@ -5138,14 +5138,14 @@ $f109_63 = CmpEq %gai_12_8 0
 $f109_62 = MaskNot $f109_63
 If $f109_62
 $f109_64 = Call 58(0, 16)
-Return -60
+Return -62
 End
 $f109_65 = Call 66(0)
 %ai_ptr_13_9 = $f109_65
 $f109_66 = CmpEq %ai_ptr_13_9 0
 If $f109_66
 $f109_67 = Call 58(0, 16)
-Return -60
+Return -62
 End
 $f109_68 = ConstI64 i64x1 const_i64=0
 $f109_69 = ConstI64 i64x1 const_i64=48
@@ -5173,7 +5173,7 @@ If $f109_84
 $f109_85 = Add %ai_ptr_13_9 0
 $f109_86 = FfiCall i64x1 a=1 b=$f109_85 c=none d=none
 $f109_87 = Call 58(0, 64)
-Return -60
+Return -62
 End
 $f109_88 = ConstI64 i64x1 const_i64=0
 $f109_89 = Add %ai_alen_17_13 0

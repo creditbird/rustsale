@@ -56,6 +56,7 @@ import tls::session_free(1) @tls_slots;
 import wa_pair::pair_init(2) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_set_keys(4) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_set_ttls(2) @mem,io,aux,b64_in,b64_out;
+import wa_pair::pair_set_app_version(3) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_build_reg_payload(4) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_build_login_payload(4) @mem,io,aux,b64_in,b64_out;
 import wa_pair::pair_handle_pair_device(4) @mem,io,aux,b64_in,b64_out;
@@ -247,12 +248,21 @@ data T_CONNECT str "connection to WhatsApp failed";
 data T_PAIR str "pairing was rejected";
 data T_QR_EXH str "all QR codes expired";
 data T_CLOSED str "connection closed during pairing";
-data T_STREAM str "WhatsApp closed the stream";
+data T_STREAM str "WhatsApp từ chối kết nối (mã lỗi từ máy chủ). Nếu mã là 405 hoặc 501, hãy cập nhật RSale.";
 data T_RELOGIN str "login after pairing failed";
 data T_FINAL str "could not save the linked account";
 data T_ENV str "WSS endpoint override is only allowed for a loopback host";
 data T_KEYS str "could not generate device keys";
 data T_WSERR str "WhatsApp connection error";
+// RS #462: the person-facing reasons of a failed connect, one per stage (Vietnamese; the UI shows them as they are).
+data T_DNS str "Không tìm thấy máy chủ WhatsApp (lỗi DNS). Kiểm tra mạng, DNS hoặc VPN rồi thử lại.";
+data T_TCP str "Không kết nối được tới máy chủ WhatsApp. Kiểm tra mạng, VPN hoặc tường lửa rồi thử lại.";
+data T_TLS str "Kết nối bảo mật (TLS) tới WhatsApp thất bại. Kiểm tra giờ hệ thống, chứng chỉ CA hoặc proxy/VPN.";
+data T_HSK str "Bắt tay với máy chủ WhatsApp thất bại. Thử lại sau ít phút.";
+data T_REJECT str "Máy chủ WhatsApp đóng kết nối ngay sau bắt tay, thường do phiên bản WhatsApp của RSale đã cũ. Hãy cập nhật RSale.";
+data T_LOST str "Mất kết nối tới WhatsApp giữa chừng. Thử lại.";
+data T_BADENV str "Cấu hình kết nối WhatsApp không hợp lệ.";
+data ENV_REV str "RUSTSALE_WA_CLIENT_REV";
 data T_NOJID str "pairing result has no phone number";
 
 data S_TEMP str "temp_";
@@ -288,6 +298,9 @@ include "wa_hist.wl";
 include "wa_avatar.wl";
 
 // ---- login state (L_LG) ----
+// WhatsApp Web client revision announced to the server (tertiary of 2.3000.x). WhatsApp retires old revisions, so keep it close to
+// the live web.whatsapp.com one (RS #462); RUSTSALE_WA_CLIENT_REV overrides it without a rebuild.
+const WA_REV = 1059899371;
 const LG_PHASE = 0x00431000;     // 0 idle, 1 connect pending, 2 await pair-device, 3 QR active, 4 await 515
 const LG_ATTLEN = 0x00431008;
 const LG_ATT = 0x00431010;       // attempt id (<= 128 B)
@@ -507,6 +520,20 @@ func lg_fail(d, dn, code, withcode) {
   return 0;
 }
 
+// RS #462: a failed connect/poll -> one distinct Vietnamese reason + the raw code. stage 0 = ws_connect, 1 = before the first
+// pair-device push (the server closing here means it refused this client), 2 = later.
+// Codes: -62 DNS, -60 TCP, -61 TLS, -70/-1000 bad local config, -64 peer closed, other = handshake step failure.
+func lg_net_fail(code, stage) {
+  if (code == -62) { return lg_fail(T_DNS.off, T_DNS.len, code, 1); }
+  if (code == -60) { return lg_fail(T_TCP.off, T_TCP.len, code, 1); }
+  if (code == -61) { return lg_fail(T_TLS.off, T_TLS.len, code, 1); }
+  if (code == -70 || code == -1000) { return lg_fail(T_BADENV.off, T_BADENV.len, code, 1); }
+  if (code == -64 && stage < 2) { return lg_fail(T_REJECT.off, T_REJECT.len, code, 1); }
+  if (code == -64) { return lg_fail(T_LOST.off, T_LOST.len, code, 1); }
+  if (stage == 0) { return lg_fail(T_HSK.off, T_HSK.len, code, 1); }
+  return lg_fail(T_LOST.off, T_LOST.len, code, 1);
+}
+
 func emit_qr(qlen, expires) {
   let p = ev_head(E_QR_HEAD.off, E_QR_HEAD.len);
   p = ap_cd(p, E_QR_RAW.off, E_QR_RAW.len);
@@ -551,6 +578,13 @@ func lg_keys() {
 func ep_setup() {
   wa_ws::ws_init(0, 0);
   wa_pair::pair_init(0, 0);
+  let rv = WA_REV;
+  let erv = env_get(ENV_REV.off, ENV_REV.len, L_WC + 1100, 12);
+  if (erv > 0) {
+    let t = js_int(L_WC + 1100, erv);
+    if (t >= 1000000000) { rv = t; }
+  }
+  wa_pair::pair_set_app_version(2, 3000, rv);
   let host = L_WC; let port = L_WC + 256; let ca = L_WC + 512; let root = L_WC + 800;
   let hl = ap_cd(host, S_HOST.off, S_HOST.len) - host;
   let pl = ap_cd(port, S_443.off, S_443.len) - port;
@@ -603,7 +637,7 @@ func ep_setup() {
 func lg_connect() {
   let e = ep_setup();
   if (e == -1000) { return lg_fail(T_ENV.off, T_ENV.len, 0, 0); }
-  if (e < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, e, 1); }
+  if (e < 0) { return lg_net_fail(e, 0); }
   let r = 0;
   if (lg_keys() < 0) { return lg_fail(T_KEYS.off, T_KEYS.len, 0, 0); }
   r = wa_pair::pair_set_keys(K_NOISE, K_ID_PRIV, K_ADV, 0);
@@ -617,7 +651,7 @@ func lg_connect() {
   if (n < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, n, 1); }
   r = wa_ws::ws_connect(0, K_NOISE, sp_mk(L_WE, n), 10000);
   zero(L_WE, n);
-  if (r < 0) { return lg_fail(T_CONNECT.off, T_CONNECT.len, r, 1); }
+  if (r < 0) { return lg_net_fail(r, 0); }
   st64le(LG_PHASE, PH_PAIRDEV);
   return 0;
 }
@@ -753,7 +787,7 @@ func lg_tick(now) {
   if (now > ld64le(LG_DEADLINE)) { lg_fail(T_EXPIRED.off, T_EXPIRED.len, 0, 0); return 0; }
   if (ph == PH_CONNECT) { lg_connect(); return ld64le(LG_PHASE) != PH_IDLE; }
   let n = wa_ws::ws_poll_step(5, L_WA, 32768);   // timeout must be >0: ws_poll_step only reads the socket when time remains
-  if (n < 0) { lg_fail(T_WSERR.off, T_WSERR.len, n, 1); return 0; }
+  if (n < 0) { lg_net_fail(n, ph == PH_PAIRDEV ? 1 : 2); return 0; }
   if (ph == PH_QR) {
     let ql = wa_pair::pair_poll_qr(0, L_WC, 1024, 0);
     if (ql > 0) { st64le(LG_SEQ, ld64le(LG_SEQ) + 1); emit_qr(ql, 20); }
@@ -762,6 +796,7 @@ func lg_tick(now) {
   }
   let ev = wa_ws::ws_last_event();
   if (n == 0) {
+    if (ev == 6 && ph == PH_PAIRDEV) { lg_fail(T_REJECT.off, T_REJECT.len, 0, 0); return 0; }
     if (ev == 6) { lg_fail(T_CLOSED.off, T_CLOSED.len, 0, 0); return 0; }
     return 1;
   }
