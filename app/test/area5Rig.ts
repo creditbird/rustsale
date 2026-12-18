@@ -81,6 +81,8 @@ export interface Area5Rig {
   copiedTexts: string[];
   pickResult: Array<{ name: string; size: number; status: string; file: null }>;
   clipboardImageUrl: string | null;
+  /** RS #446: what `conversationNetwork.stageClipboardImage` (the media worker reading the clipboard itself) answers: a file name to stage, or `null` for an empty clipboard. */
+  engineClipboardImageName: string | null;
   queuedEvents: Array<{ name: string; payload: unknown }>;
   directAccounts: Array<{
     id: number;
@@ -148,6 +150,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
     copiedTexts: [],
     pickResult: [],
     clipboardImageUrl: TINY_PNG,
+    engineClipboardImageName: null,
     queuedEvents: [],
     directAccounts: [
       {
@@ -734,6 +737,26 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
       }
       return staged;
     }
+    case "conversationNetwork.stageClipboardImage": {
+      if (rig.engineClipboardImageName === null) throw new RpcThrow(-312, "clipboard holds no image");
+      const hex = String(stageCounter++).padStart(32, "0");
+      const stageId = `stage-${hex}`;
+      const destPath = `${spoolDir(rig.sys.dataDir)}/${stageId}-${rig.engineClipboardImageName}`;
+      await rig.sys.fs.mkdir(spoolDir(rig.sys.dataDir), { recursive: true });
+      await rig.sys.fs.writeFile(destPath, TINY_PNG_BYTES);
+      rig.stagedPathsById[stageId] = destPath;
+      return [
+        {
+          stagedAttachmentId: stageId,
+          conversationId: Number(args.conversationId),
+          fileName: rig.engineClipboardImageName,
+          mediaType: "image",
+          mimeType: "image/png",
+          fileSizeBytes: TINY_PNG_BYTES.length,
+          expiresAt: "2026-12-14T00:00:00Z",
+        },
+      ];
+    }
     case "conversationNetwork.stagedAttachmentInfo": {
       const id = String(args.stagedAttachmentId ?? "");
       const localPath = rig.stagedPathsById[id];
@@ -815,7 +838,7 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
   }
 }
 
-export async function openMolArea5(rig: Area5Rig): Promise<App> {
+export async function openMolArea5(rig: Area5Rig, opts: { platform?: "linux" | "macos" | "windows" | "web" } = {}): Promise<App> {
   const gap = gapModules(rig.sys) as Record<string, Record<string, unknown>>;
   const prevProcess = gap.process ?? {};
   const prevNsh = gap.nsh ?? {};
@@ -883,9 +906,10 @@ export async function openMolArea5(rig: Area5Rig): Promise<App> {
 
   const app = await open("./harness/MolArea5App.tsx", {
     modules: modules as OpenOptions["modules"],
+    ...(opts.platform ? { platform: opts.platform } : {}),
   });
   await app.setViewport(1360, 860);
-  await app.waitUntil(() => has(app, "wired:184:notes:0"), { timeout: 8000 });
+  await app.waitUntil(() => has(app, "wired:186:notes:0"), { timeout: 8000 });
   return app;
 }
 

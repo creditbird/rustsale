@@ -12,6 +12,9 @@ export interface ConversationAttachment {
   width?: number | null;
   height?: number | null;
   durationSeconds?: number | null;
+  /** #446: the attachment row's own kind (`attachment_type`), when the core sends it besides `mediaType`: `text` / `link` rows are never files. */
+  attachmentType?: string | null;
+  attachment_type?: string | null;
 }
 
 export interface ConversationReplyTarget {

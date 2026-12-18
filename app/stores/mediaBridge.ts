@@ -13,7 +13,11 @@ import {
   pickAndStageAttachments,
   readStagedImageDataUrl,
   stageClipboardImageFromSystem,
+  stageDroppedFiles,
+  stagePastedFiles,
   whatsappQrImage,
+  type DropEventLike,
+  type PasteEventLike,
   type MediaDeps,
 } from "./mediaSpool";
 
@@ -24,6 +28,8 @@ export type MediaHandler = (args: unknown[]) => Promise<unknown>;
 export const MEDIA_BRIDGE_KEYS: readonly string[] = [
   "ConversationNetwork.pickAndStageAttachments",
   "ConversationNetwork.stageClipboardImageFromSystem",
+  "ConversationNetwork.stagePastedFiles",
+  "ConversationNetwork.stageDroppedFiles",
   "ConversationNetwork.discardStagedAttachment",
   "ConversationNetwork.readStagedImageDataUrl",
   "ConversationNetwork.attachmentMediaDataUrl",
@@ -41,6 +47,10 @@ export function mediaHandlers(
       pickAndStageAttachments(conversationId as number, await dataDir(), deps),
     "ConversationNetwork.stageClipboardImageFromSystem": async ([conversationId]) =>
       stageClipboardImageFromSystem(conversationId as number, await dataDir(), deps),
+    "ConversationNetwork.stagePastedFiles": async ([conversationId, event]) =>
+      stagePastedFiles(conversationId as number, event as PasteEventLike, await dataDir(), deps),
+    "ConversationNetwork.stageDroppedFiles": async ([conversationId, event]) =>
+      stageDroppedFiles(conversationId as number, event as DropEventLike, await dataDir(), deps),
     "ConversationNetwork.discardStagedAttachment": async ([stagedAttachmentId]) =>
       discardStagedAttachment(stagedAttachmentId as string, deps),
     "ConversationNetwork.readStagedImageDataUrl": async ([idOrPath]) =>

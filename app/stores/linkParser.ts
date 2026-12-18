@@ -312,6 +312,16 @@ const NON_LINK_ZALO_ACTIONS = new Set([
   "share.file",
 ]);
 
+/** `contentType`s that are media bubbles, never a link preview (#446). */
+const NON_LINK_CONTENT_TYPES = new Set(["image", "video", "audio", "file", "sticker"]);
+
+/** Provider raw types of media (`chat.photo`, `chat.video.msg`, `chat.voice`, `share.file`, `chat.sticker`...). */
+function isMediaRawType(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const t = raw.trim().toLowerCase();
+  return t !== "" && NON_LINK_ZALO_ACTIONS.has(t) && !t.includes("calltime") && !t.includes("misscall");
+}
+
 function dedupeDescription(
   rawDesc: string | null,
   title: string,
@@ -332,7 +342,7 @@ function dedupeDescription(
  * - WhatsApp (`extendedTextMessage` or top-level `canonicalUrl`/`matchedText`/`title`/`description`/`jpegThumbnail`)
  * - Email & generic `contentType === "link"` / `unsupported` payloads with a valid HTTP(S) URL.
  */
-export function extractMessageLinkCard(msg: TimelineMessage): ExtractedLinkCard | null {
+function extractMessageLinkCardUnguarded(msg: TimelineMessage): ExtractedLinkCard | null {
   if (isRecalledMessage(msg)) return null;
   if (extractZaloCallInfo(msg) !== null) return null;
   const content = parseRecord(msg.content);
@@ -341,6 +351,11 @@ export function extractMessageLinkCard(msg: TimelineMessage): ExtractedLinkCard 
   const channel = (msg.channel ?? "").trim().toLowerCase();
   const contentType = (msg.contentType ?? "").trim().toLowerCase();
   const action = (nonEmptyString(content.action) ?? "").toLowerCase();
+  // #446: a media message is never a link preview, on any channel. A photo / video / voice / file / sticker carries
+  // its own CDN `href` / `thumb`, which the link branches below would turn into a bare "link card" instead of the
+  // picture (the image must reach `ImageCollageGrid`, the file `FileAttachmentCard`).
+  if (NON_LINK_CONTENT_TYPES.has(contentType)) return null;
+  if (isMediaRawType(msg.rawMsgType) || isMediaRawType(content.msgType) || NON_LINK_ZALO_ACTIONS.has(action)) return null;
   const params = parseRecord(content.params);
 
   // 1. Zalo link share (`recommened.link` / `recommend.link` or `href` on link/unsupported payload)
@@ -644,4 +659,25 @@ export function tokenizeTextWithLinksAndMentions(
   }
 
   return { tokens, hasMention, hasLink };
+}
+
+
+/** Zalo's photo CDN (`photo-*.zdn.vn`, `f*.photo.talk.zdn.vn`, `photo-*.zadn.vn`...): a picture, never a web page (#446). */
+export function isZaloPhotoCdnUrl(url: string | null | undefined): boolean {
+  if (typeof url !== "string") return false;
+  const m = /^https?:\/\/([^/:?#]+)/i.exec(url.trim());
+  if (!m) return false;
+  const host = m[1].toLowerCase();
+  if (!/(^|\.)(zdn|zadn)\.vn$/.test(host)) return false;
+  return host.split(".").some((label) => label === "photo" || label.startsWith("photo-"));
+}
+
+/**
+ * The link-preview card of a message, or `null`. Media messages (photo, video, voice, file, sticker) and pictures on
+ * Zalo's photo CDN never become a link card (#446), on any of the four channels.
+ */
+export function extractMessageLinkCard(msg: TimelineMessage): ExtractedLinkCard | null {
+  const card = extractMessageLinkCardUnguarded(msg);
+  if (card !== null && isZaloPhotoCdnUrl(card.url)) return null;
+  return card;
 }
