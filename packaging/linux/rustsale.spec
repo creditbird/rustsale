@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:24}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:25}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-25
+- RS-V4 #448/#451: standardise 38 non-vendor .rul files on Compact .rul + compact_rul_format CI gate; fix first-open ImageGalleryModal jitter/double-load across all 4 channels (stable <Each key={img.key}>, remove stacked double-fade + fadeDuration=0 + 150ms motion + 80ms initial stage settle keeping #414 RAM budget, skip redundant galleryMediaCache.ensure when crisp remoteUrl/cached copy is ready); fix Ctrl+V image paste & attach/drop race with lazy rustsale-media-worker startup sweep (msp::sweep_spools only sweeps attachment-spool entries with lstat mtime > 300s, ensureMediaWorkerReady pre-warm before writeIncoming, and empty-PasteEvent X11/Wayland screenshot fallback to pure-Rul stageClipboardImage) (0 Rust)
+
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-24
 - RS-V4 #434/#435/#442/#443/#446: pure-Rul zca-js v2.4.0 parity (dynamic apiVersion + SSRF guards, pre/post getServerInfo, 2-layer loginQR status=4, lastMsgId, 11 qmsgType); Zalo pending_message_reactions drain (R8/R6/R5) + C4 backfill skip + FB Messenger reaction removal sync + 46 UI reaction tokens & 200ms coalescer; clickable @mentions + Member Profile Card (4 channels) + live non-jumping inbox reorder + <=200ms UI motion guard; uncapped 4-tier pure-Rul Zalo deep member scan (get_group_link_info + board/poll + local evidence, batch 50 up to 2000) + multi-channel UI/bridge parity; Zalo media/link card ingest + open_db self-heal, pure-Rul Linux clipboard paste/drop (wl-paste/xclip, 0600, 8 MiB cap, magic sniff), and 4-channel real file sending (Zalo/WA/Messenger/Email) (0 Rust)
 
