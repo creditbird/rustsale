@@ -157,7 +157,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
   let server: ReturnType<typeof Bun.serve>;
   let worker: Worker;
   const histCalls: any[] = [];
-  /** Each test installs the page it wants the mock to serve for /api/group/history. */
+  /** Each test installs the page it wants the mock to serve for /api/cm/getrecentv2|getoldv2. */
   let pageFor: (p: any) => unknown = () => ({ groupMsgs: [] });
 
   const T0 = 1734220800000; // 2024-12-15T00:00:00.000Z
@@ -178,7 +178,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
           const inner = {
             uid: SELF_UID,
             zpw_enk: SECRET_KEY_B64,
-            zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base] },
+            zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base], group_cloud_message: [base] },
             zpw_ws: [],
           };
           return Response.json({ error_code: 0, data: aesCbcEncrypt(key, JSON.stringify({ error_code: 0, data: inner })) });
@@ -189,7 +189,8 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
         let enc = q["params"] ?? "";
         if (!enc && req.method === "POST") enc = new URLSearchParams(await req.text()).get("params") ?? "";
         const params = enc ? JSON.parse(aesCbcDecrypt(SECRET_KEY_RAW, enc)) : {};
-        if (url.pathname === "/api/group/history") {
+        if (url.pathname === "/api/cm/getrecentv2" || url.pathname === "/api/cm/getoldv2") {
+          params.__path = url.pathname;
           histCalls.push(params);
           return encodeZaloResp(pageFor(params));
         }
@@ -263,15 +264,16 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
         { msgId: "p1_c", cliMsgId: "c_c", uidFrom: SELF_UID, dName: "Sales 1", content: { title: "Anh san pham" }, ts: T0 + 2000, msgType: "chat.photo" },
         { msgId: "p1_d", uidFrom: "uid_m2", dName: "Lan", content: "Co quote", ts: T0 + 3000, quote: { globalMsgId: "p1_a" } },
       ],
-      more: 1,
-      lastActionId: "cur_2",
+      hasMore: 1,
+      lastMsgId: "cur_2",
     });
     histCalls.length = 0;
     const { reply, events } = await worker.rpc("zalo.sync_group_history", { conversationId: 21, count: 500 });
-    expect(reply.ok).toEqual({ added: 4, ingested: 4, nextCursor: "cur_2", hasMore: true });
-    expect((histCalls[0].grid ?? histCalls[0].groupId)).toBe("grp_pg");
+    expect(reply.ok).toEqual({ added: 4, ingested: 4, nextCursor: "cur_2", hasMore: true, isOld: false });
+    expect(histCalls[0].groupId).toBe("rp_pg"); // leading 'g' of the thread id is stripped (zca-js getCloudMessage)
     expect(histCalls[0].count).toBe(50);
-    expect(histCalls[0].lastActionId ?? "").toBe("");
+    expect(String(histCalls[0].globalMsgId ?? "")).toMatch(/^(0|)$/);
+    expect(histCalls[0].__path).toBe("/api/cm/getrecentv2");
 
     const rows = msgs(21);
     expect(rows.map((r) => [r.id, r.direction, r.sender])).toEqual([
@@ -299,20 +301,21 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
 
   test("2. page 2 via cursor: dup skipped (idempotent), terminal page => nextCursor null, hasMore false", async () => {
     pageFor = (p) =>
-      p.lastActionId === "cur_2"
+      p.globalMsgId === "cur_2"
         ? {
             groupMsgs: [
               { msgId: "p1_d", uidFrom: "uid_m2", content: "Co quote", ts: T0 + 3000 }, // dup of page 1
               { msgId: "p2_a", cliMsgId: "c_p2a", uidFrom: "uid_m3", dName: "Nam", content: "Tin cu hon", ts: T0 - 5000 },
             ],
-            more: 0,
-            lastActionId: "",
+            hasMore: 0,
+            lastMsgId: "",
           }
         : { groupMsgs: [] };
     histCalls.length = 0;
     const r = await worker.rpc("zalo.sync_group_history", { conversationId: 21, cursor: "cur_2" });
-    expect(r.reply.ok).toEqual({ added: 1, ingested: 2, nextCursor: null, hasMore: false });
-    expect(histCalls[0].lastActionId).toBe("cur_2");
+    expect(r.reply.ok).toEqual({ added: 1, ingested: 2, nextCursor: null, hasMore: false, isOld: false });
+    expect(histCalls[0].globalMsgId).toBe("cur_2");
+    expect(histCalls[0].__path).toBe("/api/cm/getrecentv2");
     expect(histCalls[0].count).toBe(50);
     // monotonic: an older message must not pull last_message_at backwards
     expect((db.query("SELECT last_message_at FROM channel_conversations WHERE id=21").get() as any).last_message_at).toBe(iso(T0 + 3000));
@@ -320,7 +323,7 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
 
     // rerun everything => 0 added, no invalidation event
     const again = await worker.rpc("zalo.sync_group_history", { conversationId: 21, cursor: "cur_2" });
-    expect(again.reply.ok).toEqual({ added: 0, ingested: 2, nextCursor: null, hasMore: false });
+    expect(again.reply.ok).toEqual({ added: 0, ingested: 2, nextCursor: null, hasMore: false, isOld: false });
     expect(again.events.filter((e) => e.event === "conversation-invalidated").length).toBe(0);
     expect(msgs(21).length).toBe(5);
   });
@@ -352,15 +355,15 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
   });
 
   test("4. hasMore is false when the provider repeats the input cursor (loop guard) or lastActionId is empty", async () => {
-    pageFor = () => ({ groupMsgs: [{ msgId: "l_1", uidFrom: "uid_m1", content: "x", ts: T0 }], more: 1, lastActionId: "same_cur" });
+    pageFor = () => ({ groupMsgs: [{ msgId: "l_1", uidFrom: "uid_m1", content: "x", ts: T0 }], hasMore: 1, lastMsgId: "same_cur" });
     const a = await worker.rpc("zalo.sync_group_history", { conversationId: 23, cursor: "same_cur" });
-    expect(a.reply.ok).toEqual({ added: 1, ingested: 1, nextCursor: "same_cur", hasMore: false });
-    pageFor = () => ({ groupMsgs: [], more: 1, lastActionId: "" });
+    expect(a.reply.ok).toEqual({ added: 1, ingested: 1, nextCursor: "same_cur", hasMore: false, isOld: false });
+    pageFor = () => ({ groupMsgs: [], hasMore: 1, lastMsgId: "" });
     const b = await worker.rpc("zalo.sync_group_history", { conversationId: 23 });
-    expect(b.reply.ok).toEqual({ added: 0, ingested: 0, nextCursor: null, hasMore: false });
-    pageFor = () => ({ groupMsgs: [{ msgId: "l_2", uidFrom: "uid_m1", content: "y", ts: T0 }], more: 1, lastActionId: "next_cur" });
+    expect(b.reply.ok).toEqual({ added: 0, ingested: 0, nextCursor: null, hasMore: false, isOld: false });
+    pageFor = () => ({ groupMsgs: [{ msgId: "l_2", uidFrom: "uid_m1", content: "y", ts: T0 }], hasMore: 1, lastMsgId: "next_cur" });
     const c = await worker.rpc("zalo.sync_group_history", { conversationId: 23 });
-    expect(c.reply.ok).toEqual({ added: 1, ingested: 1, nextCursor: "next_cur", hasMore: true });
+    expect(c.reply.ok).toEqual({ added: 1, ingested: 1, nextCursor: "next_cur", hasMore: true, isOld: false });
   });
 
   test("5. count clamp 1..50 (default 50) and snake_case aliases conversation_id / last_action_id", async () => {
@@ -375,8 +378,8 @@ describe("zalo.sync_group_history (shared group-history ingester)", () => {
     pageFor = () => ({ groupMsgs: [{ msgId: "s_1", uidFrom: "u", content: "z", ts: T0 }] });
     const r = await worker.rpc("zalo.sync_group_history", { conversation_id: 25, last_action_id: "snake_cur" });
     expect(r.reply.ok.added).toBe(1);
-    expect(histCalls[0].lastActionId).toBe("snake_cur");
-    expect((histCalls[0].grid ?? histCalls[0].groupId)).toBe("grp_snake");
+    expect(histCalls[0].globalMsgId).toBe("snake_cur");
+    expect(histCalls[0].groupId).toBe("rp_snake"); // leading 'g' stripped
   });
 
   test("6. invalid input: missing/zero/unknown conversation, direct conversation, oversized cursor => error, nothing written", async () => {

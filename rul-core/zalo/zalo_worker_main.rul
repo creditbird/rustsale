@@ -98,6 +98,8 @@ import func zcaws::request_old_reactions_since 40
 import func zdb::get_sync_checkpoint 41
 import func zdb::update_session_cookies 76
 import func zdom::count_group_conversations 91
+import func zdom::count_group_messages 92
+import func zdom::reset_empty_group_sync 93
 
 export func zalo_worker::main 74
 
@@ -211,6 +213,8 @@ proof auto rule=func_sig target=zcaws::request_old_reactions_since lo=3 hi=i64,i
 proof auto rule=func_sig target=zdb::get_sync_checkpoint lo=3 hi=i64,i64,i64 witness=i64
 proof auto rule=func_sig target=zdb::update_session_cookies lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=zdom::count_group_conversations lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=zdom::count_group_messages lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=zdom::reset_empty_group_sync lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=42 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=43 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=44 lo=0 hi=0 witness=i64
@@ -304,6 +308,8 @@ func_region_effect func=zcaws::request_old_reactions_since slots=6..=8,16..=18,3
 func_region_effect func=zdb::get_sync_checkpoint slots=19..=22,39,41,42 pre=owned post=owned
 func_region_effect func=zdb::update_session_cookies slots=19..=22,27,28,39,40,42 pre=owned post=owned
 func_region_effect func=zdom::count_group_conversations slots=19,22,43,45 pre=owned post=owned
+func_region_effect func=zdom::count_group_messages slots=19,22,43,45 pre=owned post=owned
+func_region_effect func=zdom::reset_empty_group_sync slots=19,22,43,45 pre=owned post=owned
 func_region_effect func=42 slots=none pre=owned post=owned
 func_region_effect func=43 slots=none pre=owned post=owned
 func_region_effect func=44 slots=48 pre=owned post=owned
@@ -2196,6 +2202,10 @@ If $w64_live
       If $w64_ngd
         $w64_ngc = Sub 0 $w64_evl
         _ = Call 90(2, $w64_ngc)
+        $w64_dcmd = RegionLoad i64x1 35 6
+        $w64_dsub = RegionLoad i64x1 35 7
+        _ = Call 90(6, $w64_dcmd)
+        _ = Call 90(7, $w64_dsub)
       End
       If $w64_isc
         RegionStore i64x1 48 32 0
@@ -3775,6 +3785,9 @@ local %pend = 12
 local %prev_ph = 13
 local %gcnt = 14
 local %do_arm = 15
+local %heal = 16
+local %gmsg = 17
+%heal = 0
 %pend = RegionLoad i64x1 48 60
 $f89_hp = CmpGt %pend 0
 If $f89_hp
@@ -3802,6 +3815,15 @@ If $f89_hp
       If $f89_gz0
         %do_arm = 1
       End
+      $f89_gp0 = CmpGt %gcnt 0
+      If $f89_gp0
+        %gmsg = Call zdom::count_group_messages(%aid)
+        $f89_gm0 = CmpEq %gmsg 0
+        If $f89_gm0
+          %do_arm = 1
+          %heal = 1
+        End
+      End
     End
   End
   $f89_arm = CmpEq %do_arm 1
@@ -3817,6 +3839,12 @@ If $f89_hp
     RegionStore i64x1 48 56 1
     RegionStore i64x1 48 57 0
     RegionStore i64x1 48 59 %pend
+    $f89_hl0 = CmpEq %heal 1
+    If $f89_hl0
+      RegionStore i64x1 45 46 3
+      %aid = RegionLoad i64x1 48 8
+      _ = Call zdom::reset_empty_group_sync(%aid)
+    End
   End
 End
 $f89_act = RegionLoad i64x1 48 56
@@ -3862,7 +3890,32 @@ If $f89_nact
         RegionStore i64x1 48 57 0
         RegionStore i64x1 48 59 %now
       Else
-        Return 0
+        $f89_gp1 = CmpGt %gcnt 0
+        If $f89_gp1
+          %gmsg = Call zdom::count_group_messages(%aid)
+          $f89_gm1 = CmpEq %gmsg 0
+          If $f89_gm1
+            %heal = 1
+          End
+        End
+        $f89_hl1 = CmpEq %heal 1
+        If $f89_hl1
+          _ = Call zdom::reset_empty_group_sync(%aid)
+          %now = Call 44()
+          $f89_sec2 = Div %now 1000
+          RegionStore i64x1 45 46 3
+          RegionStore i64x1 45 47 $f89_sec2
+          RegionStore i64x1 45 48 0
+          RegionStore i64x1 45 49 0
+          RegionStore i64x1 45 50 0
+          RegionStore i64x1 45 51 1
+          RegionStore i64x1 48 55 0
+          RegionStore i64x1 48 56 1
+          RegionStore i64x1 48 57 0
+          RegionStore i64x1 48 59 %now
+        Else
+          Return 0
+        End
       End
     Else
       Return 0

@@ -7,7 +7,7 @@
  */
 import { expect, test } from "nsh/test";
 import { canReactMessage } from "./stores/linkParser";
-import { QUICK_REACTIONS } from "./stores/conversationAdv";
+import { QUICK_REACTIONS, normalizeReactionEmoji, reactionIconToCode } from "./stores/conversationAdv";
 import { TABS, visibleChannels } from "./stores/inboxFilter";
 import { isConversationMuted, rememberConversationMute, resetShellSettings } from "./stores/shellSettings";
 import { has, createArea5Rig, openMolArea5, type App, type Area5Rig } from "./test/area5Rig";
@@ -358,4 +358,58 @@ test("RS #426 (Alice N1): resetShellSettings also forgets muted conversations", 
   expect(isConversationMuted(8800, Date.now())).toBe(true);
   resetShellSettings();
   expect(isConversationMuted(8800, Date.now())).toBe(false);
+});
+
+test("RS #432 R3: canReactMessage allows only Zalo and WhatsApp rows; an empty channel keeps the old behaviour", () => {
+  const react = (m: Record<string, unknown>) => canReactMessage({ textContent: "x", status: "received", contentType: "text", providerMessageId: "p1", ...m } as Parameters<typeof canReactMessage>[0]);
+  expect(react({ channel: "zalo" })).toBe(true);
+  expect(react({ channel: "whatsapp" })).toBe(true);
+  expect(react({ channel: "WhatsApp" })).toBe(true);
+  expect(react({})).toBe(true);
+  expect(react({ channel: "" })).toBe(true);
+  for (const channel of ["messenger", "facebook", "email", "telegram"]) expect(react({ channel })).toBe(false);
+});
+
+test("RS #432 R3: reaction tokens of Zalo, WhatsApp and Facebook Messenger map to one emoji and one code", () => {
+  const cases: Array<[string, string, string]> = [
+    ["/-heart", "❤️", "heart"], ["/-strong", "👍", "like"], ["/:strong", "👍", "like"], [":>", "😂", "haha"], [":o", "😮", "wow"],
+    [":-(", "😢", "cry"], [":-((", "😢", "cry"], [":-(()", "😢", "cry"], [":-h", "😡", "angry"], ["/-thanks", "🙏", "thanks"],
+    ["👍", "👍", "like"], ["❤️", "❤️", "heart"], ["😂", "😂", "haha"], ["😮", "😮", "wow"], ["😢", "😢", "cry"], ["😡", "😡", "angry"], ["🙏", "🙏", "thanks"],
+    ["love", "❤️", "heart"], ["care", "❤️", "heart"], ["heart", "❤️", "heart"], ["like", "👍", "like"], ["haha", "😂", "haha"],
+    ["wow", "😮", "wow"], ["sad", "😢", "cry"], ["cry", "😢", "cry"], ["angry", "😡", "angry"],
+  ];
+  for (const [token, emoji, code] of cases) {
+    expect(normalizeReactionEmoji(token)).toBe(emoji);
+    expect(reactionIconToCode(token)).toBe(code);
+  }
+});
+
+test("RS #432 R3: a Messenger reaction pill stays visible but read-only; a WhatsApp pill still toggles via setReaction", async () => {
+  const rig = createArea5Rig(`/tmp/rs-432-react-pill-${Date.now()}`);
+  seedFour(rig);
+  const withReaction = (idx: number) => {
+    const row = rig.timelinesByLead[500 + idx]?.[0] as Record<string, unknown>;
+    row.providerMessageId = `pm-${idx}`;
+    row.reactions = [{ reactionIcon: "love", count: 1, includesMe: false, actors: [{ externalId: "u1", displayName: "Khách" }] }];
+  };
+  withReaction(1); // whatsapp
+  withReaction(2); // messenger
+  const app = await openInbox(rig);
+
+  await app.press("id:inbox-lead:502"); // messenger
+  await app.waitFor("id:msg-reaction-7002-0", { timeout: 6000 });
+  await app.press("id:msg-reaction-7002-0");
+  await app.press("id:msg-reaction-7002-0");
+  const engineReact = () => rig.engineCalls.filter((c) => c.op === "conversationNetwork.setReaction");
+  expect(call(rig, "conversationNetwork.setReaction")).toHaveLength(0);
+  expect(engineReact()).toHaveLength(0);
+
+  await app.press("id:inbox-lead:501"); // whatsapp
+  await app.waitFor("id:msg-reaction-7001-0", { timeout: 6000 });
+  await app.press("id:msg-reaction-7001-0");
+  // WhatsApp goes to the engine bus (rustsale-wa-worker), never to the Zalo worker bus.
+  await app.waitUntil(() => engineReact().length === 1, { timeout: 4000 });
+  expect(engineReact()[0]?.args.reaction).toBe("heart");
+  expect(engineReact()[0]?.args.conversationId).toBe(8501);
+  expect(call(rig, "conversationNetwork.setReaction")).toHaveLength(0);
 });

@@ -231,7 +231,7 @@ async function makeEnv(failGroupList = false): Promise<Env> {
           uid: SELF,
           zpw_enk: secretKeyB64,
           zpw_ws: [`ws://127.0.0.1:${ws.port}/ws1`],
-          zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base] },
+          zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base], group_cloud_message: [base] },
         };
         return Response.json({ error_code: 0, data: aesCbcEncrypt(key, JSON.stringify(inner)) });
       }
@@ -255,8 +255,8 @@ async function makeEnv(failGroupList = false): Promise<Env> {
         for (const id of ids) gridInfoMap[id] = { groupId: id, name: `Nhom ${id}`, fullAvt: `https://cdn.test/g/${id}.jpg`, avt: "x", type: 2 };
         return encodeZaloResp({ gridInfoMap });
       }
-      if (url.pathname === "/api/group/history") {
-        const gid = String(params.grid ?? params.groupId ?? "");
+      if (url.pathname === "/api/cm/getrecentv2" || url.pathname === "/api/cm/getoldv2") {
+        const gid = String(params.groupId ?? params.grid ?? "");
         if (gid === FAIL_GROUP) return Response.json({ error_code: 114, error_message: "boom" });
         const n = Number(gid.slice(-2));
         return encodeZaloResp({
@@ -264,8 +264,8 @@ async function makeEnv(failGroupList = false): Promise<Env> {
             { msgId: `h${gid}_1`, cliMsgId: `c${gid}_1`, uidFrom: "f_new", dName: "Moi", content: `tin ${n} a`, ts: String(T0 + n * 1000), msgType: "webchat", idTo: gid },
             { msgId: `h${gid}_2`, cliMsgId: `c${gid}_2`, uidFrom: "0", content: `tin ${n} b`, ts: String(T0 + n * 1000 + 500), msgType: "webchat", idTo: gid },
           ],
-          more: 0,
-          lastActionId: "",
+          hasMore: false,
+          lastMsgId: "",
         });
       }
       if (url.pathname === "/api/social/friend/getfriends") {
@@ -364,13 +364,13 @@ describe("Zalo post-connect backfill (groups -> group history -> friends)", () =
 
   test("1. endpoints audit: method/path/params of the 5 backfill calls", () => {
     const first = (p: string) => env.calls.find((c) => c.path === p);
-    for (const p of ["/api/group/getlg/v4", "/api/group/getmg-v2", "/api/group/history", "/api/social/friend/getfriends", "/api/social/friend/getprofiles/v2"]) {
+    for (const p of ["/api/group/getlg/v4", "/api/group/getmg-v2", "/api/cm/getrecentv2", "/api/social/friend/getfriends", "/api/social/friend/getprofiles/v2"]) {
       expect(first(p)).toBeDefined();
     }
     const seen = [...new Set(env.calls.map((c) => `${c.method} ${c.path}`))];
     console.log("[audit] endpoints:", seen.join(" | "));
     console.log("[audit] getmg params keys:", Object.keys(first("/api/group/getmg-v2")!.params).join(","));
-    console.log("[audit] history params keys:", Object.keys(first("/api/group/history")!.params).join(","));
+    console.log("[audit] history params keys:", Object.keys(first("/api/cm/getrecentv2")!.params).join(","));
     console.log("[audit] getfriends params:", JSON.stringify(first("/api/social/friend/getfriends")!.params));
   });
 
@@ -390,10 +390,10 @@ describe("Zalo post-connect backfill (groups -> group history -> friends)", () =
   });
 
   test("3. history for exactly 20 groups x <=50 msgs; failing group does not break the loop and is marked synced", () => {
-    const hist = env.calls.filter((c) => c.path === "/api/group/history");
-    const gids = hist.map((c) => String(c.params.grid ?? c.params.groupId));
+    const hist = env.calls.filter((c) => c.path === "/api/cm/getrecentv2");
+    const gids = hist.map((c) => String(c.params.groupId ?? c.params.grid));
     expect(new Set(gids).size).toBe(20);
-    expect(gids.length).toBe(20); // one call per group (no page 2: more=0)
+    expect(gids.length).toBe(20); // one call per group (no page 2: hasMore=false)
     for (const c of hist) expect(Number(c.params.count)).toBe(50);
     expect(gids).toContain(FAIL_GROUP);
     const db = ro();
@@ -446,12 +446,12 @@ describe("Zalo post-connect backfill (groups -> group history -> friends)", () =
     db0.close();
     await w.close();
     await sleep(1100); // start_s of run 2 must be > last_synced_at of run 1
-    const histBefore = count(env.calls, "/api/group/history");
+    const histBefore = count(env.calls, "/api/cm/getrecentv2");
     const friendsBefore = count(env.calls, "/api/social/friend/getfriends");
     w = env.start();
     await waitUntil(() => count(env.calls, "/api/social/friend/getfriends") > friendsBefore, 25000);
     await sleep(500);
-    expect(count(env.calls, "/api/group/history") - histBefore).toBe(20);
+    expect(count(env.calls, "/api/cm/getrecentv2") - histBefore).toBe(20);
     const db = ro();
     // run 2 reaches the 5 groups skipped by the 20-group cap in run 1 (+2 msgs each); re-fetched groups add nothing
     expect((db.query("SELECT COUNT(*) c FROM messages").get() as any).c).toBe(before.msgs + 5 * 2);
@@ -478,12 +478,14 @@ describe("Zalo post-connect backfill: provider failure", () => {
       await waitUntil(() => count(env.calls, "/api/group/getlg/v4") >= 5, 20000);
       await sleep(1500);
       expect(count(env.calls, "/api/group/getlg/v4")).toBeLessThanOrEqual(6); // aborted after 5 consecutive errors
-      expect(count(env.calls, "/api/group/history")).toBe(0);
+      // RS #432: the seed (2 group conversations, 0 group messages) is exactly the 0.1.0-21 upgrade state, so the
+      // self-heal arms phase 3 even though the group list keeps failing -> history is fetched for the seeded groups only
+      // (never for a group the list did not return) and the failing list is not hammered beyond the bounded retries.
+      await sleep(1500);
+      expect(count(env.calls, "/api/cm/getrecentv2")).toBeLessThanOrEqual(2);
+      expect(count(env.calls, "/api/group/getlg/v4")).toBeLessThanOrEqual(6);
       const { reply } = await w.rpc("ping");
       expect(reply.ok).toBe("pong");
-      const db = new Database(env.dbPath, { readonly: true });
-      expect((db.query("SELECT COUNT(*) c FROM messages").get() as any).c).toBe(0);
-      db.close();
     } finally {
       await env.stop();
     }

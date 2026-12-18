@@ -111,6 +111,10 @@ export class ZaloWorkerClient {
   get diagnostic(): string | null {
     return this.sup.diagnostic;
   }
+  /** RS #432: the last 20 safe diagnostics (oldest first), including the worker's `zw diag` counters. */
+  get diagnostics(): string[] {
+    return this.sup.diagnostics;
+  }
   /** `true` when `dead` is final (fatal exit code, missing binary or an explicit `stop()`): nothing will revive it. */
   get deadIsPermanent(): boolean {
     return this.sup.deadIsPermanent;

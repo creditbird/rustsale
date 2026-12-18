@@ -322,3 +322,95 @@ export func db_ob_recover() {
 
 // attempt_count of the claimed job (re-read; 0 if unavailable)
 export func db_ob_attempts() { return ld64le(OB_ATTEMPT); }
+
+// ======================= RS #432: outbound reaction (conversationNetwork.setReaction) =======================
+// Target message lookup, scoped to the account (?2): thread jid, provider id, fromMe, group flag, system/call/removed flag, conversation id.
+data QR_SEL str "SELECT cc.external_thread_id, COALESCE(m.provider_message_id, ''), CASE WHEN m.direction = 'outbound' THEN 1 ELSE 0 END, CASE WHEN cc.kind = 'group' THEN 1 ELSE 0 END, CASE WHEN m.direction = 'system' OR m.content_type IN ('system', 'call', 'recalled') OR m.removed_at IS NOT NULL OR m.status = 'removed' THEN 1 ELSE 0 END, m.conversation_id FROM messages m JOIN channel_conversations cc ON cc.id = m.conversation_id WHERE m.id = ?1 AND cc.channel_account_id = ?2;";
+data QR_DEL str "DELETE FROM message_reactions WHERE message_id = ?1 AND actor_external_id = COALESCE((SELECT NULLIF(self_external_id, '') FROM channel_accounts WHERE id = ?2), 'self');";
+data QR_INS str "INSERT INTO message_reactions (message_id, actor_external_id, reaction, count, reacted_at, removed_at) VALUES (?1, COALESCE((SELECT NULLIF(self_external_id, '') FROM channel_accounts WHERE id = ?2), 'self'), ?3, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL) ON CONFLICT(message_id, actor_external_id, reaction) DO UPDATE SET count = 1, reacted_at = excluded.reacted_at, removed_at = NULL;";
+data QR_REM str "UPDATE message_reactions SET removed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE message_id = ?1 AND actor_external_id = COALESCE((SELECT NULLIF(self_external_id, '') FROM channel_accounts WHERE id = ?2), 'self') AND removed_at IS NULL;";
+data QR_JSON str "SELECT COALESCE((SELECT json_group_array(json_object('reactionIcon', g.reaction, 'count', g.cnt, 'includesMe', json(CASE WHEN g.me = 1 THEN 'true' ELSE 'false' END), 'actors', json(g.actors))) FROM (SELECT r.reaction AS reaction, COUNT(*) AS cnt, MAX(r.actor_external_id = COALESCE((SELECT NULLIF(self_external_id, '') FROM channel_accounts WHERE id = ?2), 'self')) AS me, (SELECT json_group_array(json_object('externalId', r2.actor_external_id)) FROM message_reactions r2 WHERE r2.message_id = r.message_id AND r2.reaction = r.reaction AND r2.removed_at IS NULL) AS actors FROM message_reactions r WHERE r.message_id = ?1 AND r.removed_at IS NULL GROUP BY r.reaction ORDER BY MIN(r.reacted_at), r.reaction LIMIT 24) g), '[]');";
+
+// prepared static SQL with ?1 message id, ?2 account id (+ ?3 text span `em` when np >= 3); runs to completion. 0 / WADB_ERR_SQL
+func rx_run(q, np, mid, em) {
+  if (prep_cd(sp_off(q), sp_len(q), 2) < 0) { return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(2, 1, mid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) { r = sqlitx::bind_int64(2, 2, ld64le(RX_ACC)) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0 && np >= 3) { r = bind_span(2, 3, sp_off(em), sp_len(em)); }
+  if (r >= 0) { r = sqlitx::step(2) == SQLITE_DONE ? 0 : WADB_ERR_SQL; }
+  sqlitx::finalize(2);
+  return r;
+}
+
+// aggregated reactions of message `mid` (JSON array) -> RX_OUT / RX_OUTL (0 when it does not fit)
+func rx_json(mid) {
+  st64le(RX_OUTL, 0);
+  if (prep_cd(QR_JSON.off, QR_JSON.len, 1) < 0) { return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(1, 1, mid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) { r = sqlitx::bind_int64(1, 2, ld64le(RX_ACC)) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  if (r >= 0) {
+    if (sqlitx::step(1) == SQLITE_ROW) {
+      let n = sqlitx::column_text(1, 0);
+      if (n > 0 && n <= RX_OUT_CAP) { cpy_sqlb(RX_OUT, n); st64le(RX_OUTL, n); }
+      else if (n > 0) { sqlb_wipe(n); }
+    }
+  }
+  sqlitx::finalize(1);
+  return r;
+}
+
+// Looks the target message up (account SUP_ACC), records the reaction of our own actor in message_reactions (active: replaces our previous
+// reaction, inactive: removed_at) in one transaction, copies the send target into the reserved ring slot `sl` (thread, provider id,
+// fromMe, emoji `em` = span in mem, empty on removal) and marks it pending. Emits conversation-invalidated(reaction).
+// 1 ok / 0 message not found / -2 not reactable (system, call, removed, bad thread) / -3 no provider message id / -4 group chat / -82 SQL
+export func db_rx_set(mid, active, sl, em) {
+  if (db_open() < 0) { return WADB_ERR_SQL; }
+  let acc = ld64le(RX_ACC);
+  if (acc <= 0) { return WADB_ERR_SQL; }
+  ing_settle();
+  if (exec_cd(Q_BEGIN.off, Q_BEGIN.len) < 0) { return WADB_ERR_SQL; }
+  if (prep_cd(QR_SEL.off, QR_SEL.len, 1) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  let r = sqlitx::bind_int64(1, 1, mid) == SQLITE_OK ? 0 : WADB_ERR_SQL;
+  if (r >= 0) { r = sqlitx::bind_int64(1, 2, acc) == SQLITE_OK ? 0 : WADB_ERR_SQL; }
+  let found = 0; let bad = 0; let grp = 0; let cid = 0; let tl = 0; let pl = 0;
+  if (r >= 0) {
+    let s = sqlitx::step(1);
+    if (s == SQLITE_ROW) {
+      found = 1;
+      tl = sqlitx::column_text(1, 0);
+      if (tl > 0 && tl <= 127) { cpy_sqlb(sl + 128, tl); }
+      else { if (tl > 0) { sqlb_wipe(tl); } tl = 0; }
+      pl = sqlitx::column_text(1, 1);
+      if (pl > 0 && pl <= 127) { cpy_sqlb(sl + 256, pl); }
+      else { if (pl > 0) { sqlb_wipe(pl); } pl = 0; }
+      st64le(sl + 16, sqlitx::column_int64(1, 2));
+      grp = sqlitx::column_int64(1, 3);
+      bad = sqlitx::column_int64(1, 4);
+      cid = sqlitx::column_int64(1, 5);
+    } else if (s != SQLITE_DONE) { r = WADB_ERR_SQL; }
+  }
+  sqlitx::finalize(1);
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (found == 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return 0; }
+  if (bad != 0 || tl == 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return 0 - 2; }
+  if (pl == 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return 0 - 3; }
+  if (grp != 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return 0 - 4; }
+  if (active != 0) {
+    r = rx_run(sp_mk(QR_DEL.off, QR_DEL.len), 2, mid, 0);
+    if (r >= 0) { r = rx_run(sp_mk(QR_INS.off, QR_INS.len), 3, mid, em); }
+  } else {
+    r = rx_run(sp_mk(QR_REM.off, QR_REM.len), 2, mid, 0);
+  }
+  if (r < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return r; }
+  if (exec_cd(Q_COMMIT.off, Q_COMMIT.len) < 0) { exec_cd(Q_ROLLBACK.off, Q_ROLLBACK.len); return WADB_ERR_SQL; }
+  rx_json(mid);
+  ing_emit_inv(cid, XI_R_REACT.off, XI_R_REACT.len);
+  st64le(sl + 32, tl);
+  st64le(sl + 40, pl);
+  st64le(sl + 48, sp_len(em));
+  if (sp_len(em) > 0) { cpy(sl + 384, sp_off(em), sp_len(em)); }
+  st64le(sl + 8, 0);
+  st64le(sl + 56, 0);
+  st64le(sl, 1);
+  return 1;
+}

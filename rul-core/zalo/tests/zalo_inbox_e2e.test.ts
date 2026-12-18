@@ -345,7 +345,7 @@ async function makeEnv(over: Partial<Opts> = {}, seedExtra?: (db: Database) => v
               uid: SELF,
               zpw_enk: SECRET_KEY_B64,
               zpw_ws: [`ws://127.0.0.1:${ws!.port}/ws1`],
-              zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base] },
+              zpw_service_map_v3: { chat: [base], group: [base], friend: [base], file: [base], profile: [base], group_cloud_message: [base] },
             };
             return Response.json({ error_code: 0, data: aesCbcEncrypt(key, JSON.stringify(inner)) });
           }
@@ -370,17 +370,17 @@ async function makeEnv(over: Partial<Opts> = {}, seedExtra?: (db: Database) => v
               gridInfoMap[id] = { groupId: id, name: `Nhom ${id}`, fullAvt: `https://cdn.test/g/${id}.jpg`, avt: "x", type: 2, desc: PAD(o.groupInfoPad), memVerList: [] };
             return encodeZaloResp({ gridInfoMap });
           }
-          if (url.pathname === "/api/group/history") {
+          if (url.pathname === "/api/cm/getrecentv2" || url.pathname === "/api/cm/getoldv2") {
             if (o.historyDelayMs > 0) await sleep(o.historyDelayMs);
-            const gid = String(params.grid ?? params.groupId ?? "");
+            const gid = String(params.groupId ?? params.grid ?? "");
             const n = Number(gid.slice(-3));
             return encodeZaloResp({
               groupMsgs: [
                 { msgId: `h${gid}_1`, cliMsgId: `c${gid}_1`, uidFrom: "f_new", dName: "Moi", content: `tin ${n} a`, ts: String(T0 + n * 1000), msgType: "webchat", idTo: gid },
                 { msgId: `h${gid}_2`, cliMsgId: `c${gid}_2`, uidFrom: "0", content: `tin ${n} b`, ts: String(T0 + n * 1000 + 500), msgType: "webchat", idTo: gid },
               ],
-              more: 0,
-              lastActionId: "",
+              hasMore: false,
+              lastMsgId: "",
             });
           }
           if (url.pathname === "/api/social/friend/getfriends") {

@@ -485,7 +485,7 @@ func hs_msg(wm, chat, isg, title) {
   msg_unwrap(msg);
   rec_content();
   let kind = ld64le(RC_KIND);
-  if (kind != 0 && kind != 1) { st64le(G_HIST, 0); st64le(HS_NSKIP, ld64le(HS_NSKIP) + 1); return 0; }
+  if (kind != 0 && kind != 1 && kind != 2) { st64le(G_HIST, 0); st64le(HS_NSKIP, ld64le(HS_NSKIP) + 1); return 0; }
 
   st64le(RC_ACC, ld64le(SUP_ACC));
   st64le(RC_GRP, isg);
@@ -514,5 +514,68 @@ func hs_msg(wm, chat, isg, title) {
   let rc = wa_db_bridge::db_ingest_msg();
   st64le(G_HIST, 0);
   if (rc < 0) { return 0 - 1; }
+  if (kind == 0 || kind == 1) {
+    // WebMessageInfo.reactions (field 32): reactions already attached to this (target) message
+    if (hs_react32(wm, chat, isg, pid) < 0) { return 0 - 1; }
+  }
   return 1;
+}
+
+// One WebMessageInfo.Reaction {1 key{1 remoteJid, 2 fromMe, 3 id, 4 participant} of the reaction, 2 text, 4 senderTimestampMs} of the target pid.
+// 1 ingested, 0 skipped, -1 database error
+func hs_react_one(rs, chat, isg, pid) {
+  let key = pb_find(rs, 1, HS_C4);
+  let em = pb_find(rs, 2, HS_C4);
+  let tsm = pb_getv(rs, 4, HS_C4);
+  if (key == 0) { return 0; }
+  let fme = pb_getv(key, 2, HS_C4);
+  let kpart = pb_find(key, 4, HS_C4);
+  rec_reset();
+  st64le(G_HIST, 1);
+  st64le(G_GRP, 0); st64le(G_SND, 0); st64le(G_ADDR, 0);
+  st64le(RC_KIND, 2);
+  st64le(RC_ACC, ld64le(SUP_ACC));
+  st64le(RC_GRP, isg);
+  let cj = jid_norm(sp_off(chat), sp_len(chat));
+  st64le(RC_CHAT, cj);
+  let snd = 0;
+  if (fme != 1) {
+    if (isg != 0) {
+      if (kpart == 0 || sp_len(kpart) == 0 || sp_len(kpart) > 200) { st64le(G_HIST, 0); return 0; }
+      snd = jid_norm(sp_off(kpart), sp_len(kpart));
+    } else {
+      snd = cj;
+    }
+    if (snd == 0) { st64le(G_HIST, 0); return 0; }
+  }
+  st64le(RC_SENDER, snd);
+  if (snd != 0) { st64le(RC_PHONE, jid_phone(snd)); }
+  let ts = tsm / 1000;
+  if (ts <= 0) { ts = now_s(); }
+  st64le(RC_TS, ts);
+  st64le(RC_TGT, str_keep(sp_off(pid), sp_len(pid)));
+  if (em != 0 && sp_len(em) > 0 && sp_len(em) <= 64) { st64le(RC_EMOJI, str_keep(sp_off(em), sp_len(em))); }
+  let mine = 0;
+  if (fme == 1) { mine = 1; }
+  st64le(RC_FME, mine | 2);
+  if (ld64le(G_ERR) != 0) { st64le(G_HIST, 0); return 0; }
+  let rc = wa_db_bridge::db_ingest_msg();
+  st64le(G_HIST, 0);
+  if (rc < 0) { return 0 - 1; }
+  return 1;
+}
+
+// every field-32 Reaction of the WebMessageInfo wm. 0 / -1 database error
+func hs_react32(wm, chat, isg, pid) {
+  let c = HS_C3;
+  pb_init(c, sp_off(wm), sp_len(wm), 0);
+  while (1) {
+    let r = pb_next(c, 0, 0, 0);
+    if (r <= 0) { break; }
+    if (ld64le(c + 24) == 32 && ld64le(c + 32) == 2) {
+      let rs = sp_mk(ld64le(c + 40), ld64le(c + 48));
+      if (hs_react_one(rs, chat, isg, pid) < 0) { return 0 - 1; }
+    }
+  }
+  return 0;
 }

@@ -242,9 +242,14 @@ export function ConversationScreen() {
   let zaloEpoch = 0;
   const ZALO_SCROLL_PULL_MIN_MESSAGES = 20;
   let zaloServerCursor: string | null = null;
+  /** RS #432: the server said the next page is a `getoldv2` page; sent back as `isOld: true` (never `false`). */
+  let zaloServerIsOld = false;
   let zaloServerBusy = false;
   /** Zalo groups already auto-synced in this session (one `zalo.sync_group_history` per group, no API spam). */
   const zaloAutoSynced = new Set<number>();
+  /** RS #432: auto-sync attempts per group that found nothing yet; an empty group may retry on reopen, capped so it never spams. */
+  const zaloAutoSyncTries = new Map<number, number>();
+  const ZALO_AUTO_SYNC_MAX_TRIES = 3;
   let pinEpoch = 0;
   let jumpEpoch = 0;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
@@ -703,6 +708,7 @@ export function ConversationScreen() {
   const applyZaloSync = (res: ZaloGroupHistorySyncResult | null | undefined) => {
     zaloServerCursor = typeof res?.nextCursor === "string" && res.nextCursor !== "" ? res.nextCursor : null;
     zaloHasMore.set(res?.hasMore === true && zaloServerCursor !== null);
+    zaloServerIsOld = res?.isOld === true && zaloServerCursor !== null;
   };
 
   /** Pulls the next older page of a Zalo group from the server by cursor (scroll to top or the explicit button). */
@@ -714,7 +720,9 @@ export function ConversationScreen() {
     zaloLoadingMore.set(true);
     const epoch = zaloEpoch;
     try {
-      const res = await Zalo.syncGroupHistory(convId, zaloServerCursor ?? undefined, 50);
+      const res = zaloServerIsOld
+        ? await Zalo.syncGroupHistory(convId, zaloServerCursor ?? undefined, 50, true)
+        : await Zalo.syncGroupHistory(convId, zaloServerCursor ?? undefined, 50);
       if (epoch !== zaloEpoch) return;
       applyZaloSync(res);
       const added = typeof res?.added === "number" ? res.added : 0;
@@ -738,18 +746,26 @@ export function ConversationScreen() {
     const t = resolveActiveTarget(c);
     if (!t || normalizeChannelKey(t.channel) !== "zalo" || zaloAutoSynced.has(t.conversationId)) return;
     zaloAutoSynced.add(t.conversationId);
+    const tries = (zaloAutoSyncTries.get(t.conversationId) ?? 0) + 1;
+    zaloAutoSyncTries.set(t.conversationId, tries);
     const epoch = zaloEpoch;
     try {
       const res = await Zalo.syncGroupHistory(t.conversationId);
       if (epoch !== zaloEpoch) return;
       applyZaloSync(res);
       if (typeof res?.added === "number" && res.added > 0) {
+        zaloAutoSyncTries.delete(t.conversationId);
         refreshMentionMembers();
         await refreshTimeline(c);
+        // The group got its first rows (e.g. a 0.1.0-21 group with 0 messages): refresh the list preview/order too.
+        if (epoch === zaloEpoch) void inbox.reload();
+      } else if (!(timelineReady() && messages().length > 0) && tries < ZALO_AUTO_SYNC_MAX_TRIES) {
+        // Nothing arrived and the group is still empty (worker may be reconnecting): do not lock it for the whole session.
+        zaloAutoSynced.delete(t.conversationId);
       }
     } catch {
       // Background sync is best-effort: the header button still reports errors.
-      zaloAutoSynced.delete(t.conversationId);
+      if (tries < ZALO_AUTO_SYNC_MAX_TRIES) zaloAutoSynced.delete(t.conversationId);
     }
   };
 
@@ -850,6 +866,7 @@ export function ConversationScreen() {
       // The server paging state belongs to the group that was open, never to this one.
       zaloEpoch += 1;
       zaloServerCursor = null;
+      zaloServerIsOld = false;
       zaloServerBusy = false;
       zaloHasMore.set(false);
       zaloLoadingMore.set(false);
@@ -1240,6 +1257,8 @@ export function ConversationScreen() {
       const mutId = `react-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const res = (await ConversationNetwork.setReaction({
         messageId: m.id,
+        conversationId: m.conversationId ?? activeTarget()?.conversationId,
+        channel: m.channel ?? activeTarget()?.channel,
         reaction: reactionCode,
         active,
         clientMutationId: mutId,

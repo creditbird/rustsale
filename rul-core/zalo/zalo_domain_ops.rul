@@ -109,6 +109,8 @@ export func zdom::dispatch_op 106
 export func zdom::sync_group_history_conv 109
 export func zdom::sync_group_history_info 115
 export func zdom::count_group_conversations 124
+export func zdom::count_group_messages 127
+export func zdom::reset_empty_group_sync 128
 
 ffi 0 lib="libsqlite3.so.0" sym="sqlite3_prepare_v2" params=i64,ptr_ro,i64,ptr_mut,ptr_mut ret=i64 worker_safe=true
 ffi 1 lib="libsqlite3.so.0" sym="sqlite3_bind_text" params=i64,i64,ptr_ro,i64,i64 ret=i64 worker_safe=true
@@ -282,6 +284,8 @@ proof auto rule=func_sig target=121 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=122 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=123 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=zdom::count_group_conversations lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=zdom::count_group_messages lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=zdom::reset_empty_group_sync lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=125 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
 proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
@@ -409,6 +413,8 @@ func_region_effect func=121 slots=0..=35 pre=owned post=owned
 func_region_effect func=122 slots=0..=35 pre=owned post=owned
 func_region_effect func=123 slots=0..=35 pre=owned post=owned
 func_region_effect func=zdom::count_group_conversations slots=0,2,28,31 pre=owned post=owned
+func_region_effect func=zdom::count_group_messages slots=0,2,28,31 pre=owned post=owned
+func_region_effect func=zdom::reset_empty_group_sync slots=0,2,28,31 pre=owned post=owned
 func_region_effect func=125 slots=2 pre=owned post=owned
 func_region_effect func=126 slots=0 pre=owned post=owned
 
@@ -711,6 +717,13 @@ data seg 0 {
   S_294 = "clientId"
   S_295 = "SELECT COUNT(*) FROM channel_conversations WHERE channel_account_id = ?1 AND kind = 'group'"
   S_296 = "reaction_not_supported: cannot react to system or call message"
+  S_297 = "SELECT COUNT(*) FROM (SELECT 1 FROM messages m JOIN channel_conversations c ON c.id = m.conversation_id WHERE c.channel_account_id = ?1 AND c.kind = 'group' LIMIT 1)"
+  S_298 = "UPDATE channel_conversations SET last_synced_at = NULL WHERE channel_account_id = ?1 AND kind = 'group' AND last_synced_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = channel_conversations.id)"
+  S_299 = "get_cloud_message"
+  S_300 = "lastMsgId"
+  S_301 = "isOld"
+  S_302 = "is_old"
+  S_303 = "isFiltered"
 }
 
 # func 15: pack_span
@@ -2343,6 +2356,7 @@ _ = Call 24(ZCA_ARGS, 256, %args_len)
 $f86_osp = Call 15(0, %op_sl)
 $f86_asp = Call 15(256, %args_len)
 $f86_rc = Call zcaapi::dispatch($f86_osp, $f86_asp, 0)
+RegionStore i64x1 2 52 $f86_rc
 $f86_ok = CmpGt $f86_rc -1
 If $f86_ok
   Return $f86_rc
@@ -5510,6 +5524,10 @@ local %skip_id = 24
 local %has_more = 25
 local %nxi = 26
 local %cj_l = 27
+local %old_in = 28
+local %old_out = 29
+local %filt = 30
+local %mi = 31
 RegionStore i64x1 2 40 0
 RegionStore i64x1 2 41 0
 RegionStore i64x1 2 44 0
@@ -5559,11 +5577,14 @@ _ = Call 49(S_181.off, S_181.len)
 _ = Call 50(%count)
 $f110_hc = CmpGt %cur_len 0
 If $f110_hc
-  _ = Call 49(S_247.off, S_247.len)
+  _ = Call 49(S_300.off, S_300.len)
   _ = Call 52(CUR_SCR, %cur_len)
 End
+_ = Call 49(S_301.off, S_301.len)
+%old_in = RegionLoad i64x1 2 45
+_ = Call 51(%old_in)
 $f110_zl = Call 56()
-%rc = Call 86(S_184.off, S_184.len, $f110_zl)
+%rc = Call 86(S_299.off, S_299.len, $f110_zl)
 $f110_rb = CmpLt %rc 0
 If $f110_rb
   Return %rc
@@ -5572,12 +5593,26 @@ End
 %ingested = 0
 %more = 0
 %nx_l = 0
+%old_out = %old_in
+%filt = 0
 $f110_nc = Call 71(%rc)
 $f110_nok = CmpGt $f110_nc 0
 If $f110_nok
-  $f110_mi = Call 72(0, S_249.off, S_249.len)
-  %more = Call 76($f110_mi, 0)
-  %nxi = Call 72(0, S_247.off, S_247.len)
+  %mi = Call 72(0, S_251.off, S_251.len)
+  $f110_mi_neg = CmpLt %mi 0
+  If $f110_mi_neg
+    %mi = Call 72(0, S_249.off, S_249.len)
+  End
+  %more = Call 77(%mi, 0)
+  $f110_oi = Call 72(0, S_301.off, S_301.len)
+  %old_out = Call 77($f110_oi, %old_in)
+  $f110_fi = Call 72(0, S_303.off, S_303.len)
+  %filt = Call 77($f110_fi, 0)
+  %nxi = Call 72(0, S_300.off, S_300.len)
+  $f110_ni_neg0 = CmpLt %nxi 0
+  If $f110_ni_neg0
+    %nxi = Call 72(0, S_247.off, S_247.len)
+  End
   $f110_ni_neg = CmpLt %nxi 0
   If $f110_ni_neg
     %nxi = Call 72(0, S_248.off, S_248.len)
@@ -5809,7 +5844,14 @@ If $f110_m12
       %has_more = 0
     End
   End
+  $f110_nof = CmpEq %ingested 0
+  $f110_isf = CmpEq %filt 1
+  $f110_fstop = MaskAnd $f110_nof $f110_isf
+  If $f110_fstop
+    %has_more = 0
+  End
 End
+RegionStore i64x1 2 45 %old_out
 RegionStore i64x1 2 40 %ingested
 RegionStore i64x1 2 41 %has_more
 RegionStore i64x1 2 44 %nx_l
@@ -5863,6 +5905,9 @@ End
 _ = Call 36(S_251.off, S_251.len)
 $f111_hm = RegionLoad i64x1 2 41
 _ = Call 38($f111_hm)
+_ = Call 36(S_301.off, S_301.len)
+$f111_io = RegionLoad i64x1 2 45
+_ = Call 38($f111_io)
 $f111_ol = Call 43()
 End $f111_ol
 
@@ -5924,6 +5969,13 @@ local %conv_id = 0
 local %cu = 1
 local %cl = 2
 local %cn = 3
+local %oi = 4
+local %ob = 5
+local %j = 6
+local %b0 = 7
+local %b1 = 8
+local %b2 = 9
+local %b3 = 10
 $f114_ci = Call 74(S_11.off, S_11.len, S_35.off, S_35.len)
 %conv_id = Call 76($f114_ci, 0)
 $f114_cb = CmpLt %conv_id 1
@@ -5935,10 +5987,14 @@ $f114_cni = Call 73(S_181.off, S_181.len)
 %cn = Call 76($f114_cni, 50)
 RegionStore i64x1 2 42 %cn
 RegionStore i64x1 2 43 0
-%cu = Call 74(S_246.off, S_246.len, S_247.off, S_247.len)
-$f114_cu2 = CmpLt %cu 0
-If $f114_cu2
-  %cu = Call 73(S_248.off, S_248.len)
+RegionStore i64x1 2 45 0
+%oi = Call 74(S_301.off, S_301.len, S_302.off, S_302.len)
+%ob = Call 77(%oi, 0)
+RegionStore i64x1 2 45 %ob
+%cu = Call 74(S_246.off, S_246.len, S_300.off, S_300.len)
+$f114_cu1 = CmpLt %cu 0
+If $f114_cu1
+  %cu = Call 74(S_247.off, S_247.len, S_248.off, S_248.len)
 End
 $f114_has = CmpGt %cu -1
 If $f114_has
@@ -5954,6 +6010,47 @@ If $f114_has
     %cl = 0
   End
   RegionStore i64x1 2 43 %cl
+  $f114_ol4 = CmpGt %cl 3
+  If $f114_ol4
+    $f114_r0 = RegionLoad u8x1 0 CUR_SCR
+    %b0 = Cast $f114_r0
+    $f114_p1 = Add CUR_SCR 1
+    $f114_r1 = RegionLoad u8x1 0 $f114_p1
+    %b1 = Cast $f114_r1
+    $f114_p2 = Add CUR_SCR 2
+    $f114_r2 = RegionLoad u8x1 0 $f114_p2
+    %b2 = Cast $f114_r2
+    $f114_p3 = Add CUR_SCR 3
+    $f114_r3 = RegionLoad u8x1 0 $f114_p3
+    %b3 = Cast $f114_r3
+    $f114_oe0 = CmpEq %b0 111
+    $f114_oe1 = CmpEq %b1 108
+    $f114_oe2 = CmpEq %b2 100
+    $f114_oe3 = CmpEq %b3 58
+    $f114_a01 = MaskAnd $f114_oe0 $f114_oe1
+    $f114_a23 = MaskAnd $f114_oe2 $f114_oe3
+    $f114_pre = MaskAnd $f114_a01 $f114_a23
+    If $f114_pre
+      %cl = Sub %cl 4
+      %j = 0
+      Block
+        Loop
+          $f114_jlt = CmpLt %j %cl
+          $f114_jdn = MaskNot $f114_jlt
+          BrIf $f114_jdn 1
+          $f114_js = Add CUR_SCR 4
+          $f114_js2 = Add $f114_js %j
+          $f114_jb = RegionLoad u8x1 0 $f114_js2
+          $f114_jd = Add CUR_SCR %j
+          RegionStore u8x1 0 $f114_jd $f114_jb
+          %j = Add %j 1
+          Br 0
+        End
+      End
+      RegionStore i64x1 2 43 %cl
+      RegionStore i64x1 2 45 1
+    End
+  End
 End
 End %conv_id
 
@@ -6306,18 +6403,35 @@ If $f119_none
   RegionStore i64x1 2 46 4
   Return 0
 End
+RegionStore i64x1 2 45 0
 %rc = Call 110(%conv, 50, 0)
 $f119_hn = Add %hc 1
 RegionStore i64x1 2 50 $f119_hn
-$f119_bad = CmpLt %rc 0
-If $f119_bad
+$f119_raw = RegionLoad i64x1 2 52
+$f119_rawe = CmpEq $f119_raw -9
+$f119_neg = CmpLt %rc 0
+$f119_api = MaskAnd $f119_rawe $f119_neg
+If $f119_api
+  # RS #432: only a PERMANENT group error (error_code 114: not a member / group left) is stamped so the backfill moves on to the next group. Session/transient errors (102, rate limit, anything else) are NOT stamped: the phase ends for this run and the group is retried on the next backfill; transport errors (rc<0 other than -9) are likewise not stamped
+  $f119_ec = RegionLoad i64x1 15 1
+  $f119_perm = CmpEq $f119_ec 114
+  $f119_tmp = MaskNot $f119_perm
+  If $f119_tmp
+    RegionStore i64x1 2 51 1
+    RegionStore i64x1 2 46 4
+    Return 0
+  End
   %stmt = Call 78(S_187.off, S_187.len)
-  $f119_s2 = CmpGt %stmt 0
-  If $f119_s2
+  $f119_oks = CmpGt %stmt 0
+  If $f119_oks
     _ = Call 79(%stmt, 1, %conv)
     _ = Call 81(%stmt)
     _ = Call 82(%stmt)
   End
+  Return 0
+End
+$f119_bad = CmpLt %rc 0
+If $f119_bad
   Return %rc
 End
 End 0
@@ -6659,5 +6773,47 @@ Block
   End
 End
 End %len
+
+# func 127: zdom::count_group_messages(acc_id) -> 0 | 1 (any stored group message for the account, capped by LIMIT 1) | -1
+$fn_127 = Func zdom::count_group_messages
+local %acc_id = 0
+local %stmt = 1
+local %cnt = 2
+%cnt = -1
+$f127_bad = CmpLt %acc_id 1
+If $f127_bad
+  Return -1
+End
+%stmt = Call 78(S_297.off, S_297.len)
+$f127_ok = CmpGt %stmt 0
+If $f127_ok
+  _ = Call 79(%stmt, 1, %acc_id)
+  $f127_sr = Call 81(%stmt)
+  $f127_row = CmpEq $f127_sr SQLITE_ROW
+  If $f127_row
+    %cnt = Call 83(%stmt, 0)
+  Else
+    %cnt = 0
+  End
+  _ = Call 82(%stmt)
+End
+End %cnt
+
+# func 128: zdom::reset_empty_group_sync(acc_id) -> 0 | -1  (RS #432: clears last_synced_at of group conversations that hold 0 messages so the history backfill re-fetches them)
+$fn_128 = Func zdom::reset_empty_group_sync
+local %acc_id = 0
+local %stmt = 1
+$f128_bad = CmpLt %acc_id 1
+If $f128_bad
+  Return -1
+End
+%stmt = Call 78(S_298.off, S_298.len)
+$f128_ok = CmpGt %stmt 0
+If $f128_ok
+  _ = Call 79(%stmt, 1, %acc_id)
+  _ = Call 81(%stmt)
+  _ = Call 82(%stmt)
+End
+End 0
 
 output $fn_106

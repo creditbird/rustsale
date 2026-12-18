@@ -328,3 +328,56 @@ test("engine numeric conversation codes, protocol codes and transport failures m
     useEngineCaller(null);
   }
 });
+
+test("RS #432 R3: setReaction routes by channel (Zalo -> zaloCall, WhatsApp -> call) and rejects the rest without any worker call", async () => {
+  const zalo = makeRecorder();
+  const wa = makeRecorder();
+  const handlers = engineHandlers(wa.call, { zaloCall: zalo.call });
+  const setReaction = handlers["ConversationNetwork.setReaction"]!;
+  const base = { messageId: 5, reaction: "like", active: true, clientMutationId: "m1" };
+
+  await setReaction([{ ...base, conversationId: 7, channel: "zalo" }]);
+  await setReaction([base]); // no channel info at all: legacy Zalo route
+  await setReaction([{ ...base, conversationId: 8, channel: "WhatsApp" }]);
+  expect(zalo.calls.map((c) => [c.op, c.args])).toEqual([
+    ["conversationNetwork.setReaction", { ...base, conversationId: 7 }],
+    ["conversationNetwork.setReaction", base],
+  ]);
+  expect(wa.calls.map((c) => [c.op, c.args])).toEqual([["conversationNetwork.setReaction", { ...base, conversationId: 8 }]]);
+
+  for (const channel of ["messenger", "facebook", "email", "telegram"]) {
+    let caught: unknown = null;
+    try {
+      await setReaction([{ ...base, conversationId: 9, channel }]);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught instanceof CoreError).toBe(true);
+    expect((caught as CoreError).code).toBe("invalid_request");
+    expect((caught as CoreError).message).toBe("Kênh này chưa hỗ trợ thả cảm xúc từ RSale.");
+  }
+  expect(zalo.calls).toHaveLength(2);
+  expect(wa.calls).toHaveLength(1);
+});
+
+test("RS #432 R3: setReaction falls back to the async channel resolver when no channel is given", async () => {
+  const zalo = makeRecorder();
+  const wa = makeRecorder();
+  const resolved: Record<number, string | null> = { 31: "whatsapp", 32: "messenger", 33: null };
+  const handlers = engineHandlers(wa.call, {
+    zaloCall: zalo.call,
+    resolveOutboxChannel: async (l) => resolved[l.sourceMessageId ?? 0] ?? null,
+  });
+  const setReaction = handlers["ConversationNetwork.setReaction"]!;
+  await setReaction([{ messageId: 31, reaction: "heart", active: true }]);
+  await setReaction([{ messageId: 33, reaction: "heart", active: true }]);
+  let code = "";
+  try {
+    await setReaction([{ messageId: 32, reaction: "heart", active: true }]);
+  } catch (e) {
+    code = (e as CoreError).code;
+  }
+  expect(code).toBe("invalid_request");
+  expect(wa.calls).toHaveLength(1);
+  expect(zalo.calls).toHaveLength(1);
+});

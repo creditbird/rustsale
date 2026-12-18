@@ -52,6 +52,8 @@ export interface ZaloGroupHistorySyncResult {
   ingested?: number;
   nextCursor: string | null;
   hasMore: boolean;
+  /** RS #432: `true` when the next page must be asked with `isOld: true` (server `getoldv2` paging); absent/false otherwise. */
+  isOld?: boolean;
 }
 
 /** Per-channel conversation/message counts of a backup (RS #422). */
@@ -871,8 +873,27 @@ export function engineHandlers(
       invokeZalo("conversationNetwork.stickerDetail", { conversationId, stickerId }),
     "ConversationNetwork.recallMessage": ([request]) =>
       invokeZalo("conversationNetwork.recallMessage", asRecord(request)),
-    "ConversationNetwork.setReaction": ([request]) =>
-      invokeZalo("conversationNetwork.setReaction", asRecord(request)),
+    "ConversationNetwork.setReaction": async ([request]) => {
+      // RS #432 R3: route by channel. A merged timeline mixes Zalo + WhatsApp + Messenger rows, so the message's own
+      // channel wins; an unknown channel (older callers/tests) keeps the legacy Zalo path.
+      const { channel: rawChannel, ...payload } = asRecord(request);
+      const lookup: OutboxChannelLookup = {
+        conversationId: positiveInt(payload.conversationId) ?? positiveInt(payload.conversation_id),
+        sourceMessageId: positiveInt(payload.messageId) ?? positiveInt(payload.message_id),
+        explicitChannel: typeof rawChannel === "string" ? rawChannel : null,
+      };
+      let channel = cachedChannelForOutbox(lookup);
+      if (channel === null && options.resolveOutboxChannel !== undefined) {
+        try {
+          channel = normalizeRouteChannel(await options.resolveOutboxChannel(lookup));
+        } catch {
+          channel = null; // a failed lookup must not block a reaction: fall back to the legacy Zalo route
+        }
+      }
+      if (channel === null || channel === "zalo") return invokeZalo("conversationNetwork.setReaction", payload);
+      if (channel === "whatsapp") return invoke(call, "conversationNetwork.setReaction", payload);
+      throw new CoreError("invalid_request", "Kênh này chưa hỗ trợ thả cảm xúc từ RSale.");
+    },
     "ConversationNetwork.deepScanGroupMembers": ([conversationId]) =>
       invokeZalo("conversationNetwork.deepScanGroupMembers", { conversationId }, long),
     "ConversationNetwork.syncZaloGroupHistory": ([conversationId]) =>
@@ -884,13 +905,15 @@ export function engineHandlers(
     "Zalo.verifySession": ([imei]) => invokeZalo("zalo.verifySession", { imei }),
     "Zalo.reconnect": ([accountKey]) => invokeZalo("zalo.reconnect", { accountKey }),
     // RS #422: cursor-paged Zalo group history (server side); `cursor`/`count` omitted when undefined.
-    "Zalo.syncGroupHistory": ([conversationId, cursor, count]) =>
+    "Zalo.syncGroupHistory": ([conversationId, cursor, count, isOld]) =>
       invokeZalo(
         "zalo.sync_group_history",
         compact({
           conversationId,
           cursor: cursor == null ? undefined : cursor,
           count: count == null ? undefined : count,
+          // RS #432: only ever sent as `true`; `false`/`undefined` stay off the wire (older workers, older tests).
+          isOld: isOld === true ? true : undefined,
         }),
         long,
       ),
@@ -1044,8 +1067,8 @@ export const EngineZalo = {
   deleteSession: (imei: string) => dispatch("Zalo.deleteSession", [imei]),
   verifySession: (imei: string) => dispatch("Zalo.verifySession", [imei]),
   reconnect: (accountKey: string) => dispatch("Zalo.reconnect", [accountKey]),
-  syncGroupHistory: (conversationId: number, cursor?: string | null, count?: number | null) =>
-    dispatch("Zalo.syncGroupHistory", [conversationId, cursor, count]) as Promise<ZaloGroupHistorySyncResult>,
+  syncGroupHistory: (conversationId: number, cursor?: string | null, count?: number | null, isOld?: boolean) =>
+    dispatch("Zalo.syncGroupHistory", isOld === true ? [conversationId, cursor, count, true] : [conversationId, cursor, count]) as Promise<ZaloGroupHistorySyncResult>,
 };
 
 export const EngineGoogleMaps = {

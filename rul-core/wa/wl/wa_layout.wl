@@ -254,3 +254,18 @@ const HS_RAW_CAP = 0x01000000;
 const HS_DEC     = 0x03A00000;   // decrypted (compressed) HistorySync (<= 6 MiB)
 const HS_DEC_CAP = 0x00600000;
 const HS_END_MEM = 0x04000000;
+
+// ---- RS #432: queued outbound reactions (conversationNetwork.setReaction), 1:1 chats only ----
+// Ring of 8 slots x 512 B in the free window 0x7E1000..0x7E1FFF.
+//   +0 state (0 free, 1 pending, 2 in flight, 3 reserved by the RPC handler)  +8 attempt  +16 fromMe (target sent by us)
+//   +24 senderTimestampMs  +32 thread len  +40 provider message id len  +48 emoji len (0 = remove)  +56 not-before (monotonic ms)
+//   +128 thread jid[127]  +256 provider message id[127]  +384 emoji[64]
+const RX_RING    = 0x007E1000;
+const RX_SLOT_SZ = 512;
+const RX_SLOTS   = 8;
+const RX_CUR     = 0x007E2000;   // address of the slot in flight (0 = none)
+const RX_OUTL    = 0x007E2008;   // length of the reactions JSON in RX_OUT (0 = none)
+const RX_ACC     = 0x007E2010;   // account id of the setReaction in progress (set by the RPC handler)
+const RX_OUT     = 0x007E2100;   // reactions JSON of the last setReaction reply
+const RX_OUT_CAP = 3328;
+const RX_PW3     = 0x007E2F00;   // 16 B protobuf writer ctx (reactionMessage body)
