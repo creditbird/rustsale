@@ -337,7 +337,7 @@ describe("rustsale-zalo-worker (0-stub real ELF64: all 12 domain ops + GA-B4/B5/
           path.includes("/photo_original/upload")
         ) {
           // GA-B6 requires zpw_ver and zpw_type on multipart upload URL
-          expect(query["zpw_ver"]).toBe("645");
+          expect(query["zpw_ver"]).toBe("695");
           expect(query["zpw_type"]).toBe("30");
           const encParams = query["params"] ?? "";
           const decParams = JSON.parse(aesCbcDecrypt(SECRET_KEY_RAW, encParams, "base64"));
