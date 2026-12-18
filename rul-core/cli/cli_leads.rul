@@ -1,11 +1,12 @@
 # RS #457 (Wave 2): `rsale-cli leads import --file <f.csv|f.xlsx>` (module `clli`).
-# Pure Rul. Stages the file into <data dir>/import-spool/cli-import.<ext> (dir 0700 created if missing, file 0600, O_NOFOLLOW,
-# <= 32 MiB, removed afterwards) because the util worker only reads spooled files, then calls engine op importLeads.execute with
+# Pure Rul. Stages the file into <data dir>/import-spool/cli-import-<pid hex>-<monotonic ns hex>.<ext> (unique per invocation so parallel
+# imports never overwrite each other; dir 0700 created if missing, file 0600 O_EXCL, a symlink --file is refused, <= 32 MiB, only that
+# exact file is removed afterwards) because the util worker only reads spooled files, then calls engine op importLeads.execute with
 #   {"file_path":..,"has_header":..,"conflict_strategy":..,"default_status":..,"mapping":{"name_col":N,...}}.
 # Data dir: --data-dir, RSALE_DATA_DIR, RUSTSALE_DATA_DIR, $XDG_DATA_HOME/rustsale-v4, $HOME/.local/share/rustsale-v4.
 # Export: func clli::try_run(gid) -> -1 (not `leads import`) | 0 ok | 1 api error | 2 usage/stage error.
 
-cap FS_READ|FS_WRITE|FFI|DIVERGE
+cap FS_READ|FS_WRITE|FFI|DIVERGE|CLOCK
 const CLLI_BUF_MAX = 98304
 const HTTP_S8_TOTAL = 24656
 const HTTP_REQ_MAX = 65536
@@ -27,6 +28,8 @@ import region cli_http.__g 7
 
 ffi 0 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 1 lib="libc.so.6" sym="unlink" params=ptr_nul ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="getpid" params=none ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="readlink" params=ptr_nul,ptr_mut,i64 ret=i64
 
 import func cli_http::sub_arg 16
 import func cli_http::flag 17
@@ -67,8 +70,10 @@ data seg 0 {
   K_S_XDG = "/rustsale-v4"
   K_S_HOME = "/.local/share/rustsale-v4"
   K_ISP = "/import-spool"
-  K_DCSV = "/cli-import.csv"
-  K_DXLSX = "/cli-import.xlsx"
+  K_DPFX = "/cli-import-"
+  K_DASH = "-"
+  K_DCSV = ".csv"
+  K_DXLSX = ".xlsx"
   K_B1 = "{\"target\":\"engine\",\"op\":\"importLeads.execute\",\"args\":{\"file_path\":\""
   K_B2 = "\",\"has_header\":"
   K_B3 = ",\"conflict_strategy\":\""
@@ -81,6 +86,7 @@ data seg 0 {
   K_Q = "\""
   M_USAGE = "usage: rsale-cli leads import --file <f.csv|f.xlsx> [--no-header] [--conflict skip|overwrite|allow] [--status S] [--name-col N] [--company-col N] [--phone-col N] [--email-col N] [--value-col N] [--address-col N] [--about-col N]"
   M_BAD = "error: unsafe or invalid characters in a --file/--conflict/--status/--*-col value"
+  M_LINK = "error: --file must not be a symbolic link"
   M_EXT = "error: --file must be a .csv or .xlsx file"
   M_DIR = "error: cannot resolve the data dir (set RSALE_DATA_DIR)"
   M_COPY = "error: cannot stage the file (missing, unreadable, over 32 MiB, or import-spool not writable)"
@@ -119,6 +125,8 @@ proof auto rule=func_sig target=20 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=21 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=23 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=24 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=25 lo=1 hi=i64 witness=i64
 
 func_region_effect func=0 slot=0 pre=owned post=owned
 func_region_effect func=1 slot=1 pre=owned post=owned
@@ -144,6 +152,8 @@ func_region_effect func=20 slots=1,2,3,4,5,6,7 pre=owned post=owned
 func_region_effect func=21 slots=7,4,3 pre=owned post=owned
 func_region_effect func=22 slots=4,1 pre=owned post=owned
 func_region_effect func=23 slots=7,3 pre=owned post=owned
+func_region_effect func=24 slot=0 pre=owned post=owned
+func_region_effect func=25 slots=0,3 pre=owned post=owned
 
 # func 0: init own region (idempotent)
 $fn_0 = Func clli::init
@@ -787,6 +797,12 @@ If $f15_t103
 End
 $f15_t105 = Call 3(0, %n)
 %sn = $f15_t105
+$f15_L1 = Call 25(%sn)
+$f15_L2 = CmpEq $f15_L1 1
+If $f15_L2
+  $f15_L3 = Call 14(M_LINK.off, M_LINK.len)
+  Return $f15_L3
+End
 $f15_t106 = Call 10()
 %dd = $f15_t106
 $f15_t107 = CmpLt %dd 0
@@ -800,6 +816,16 @@ $f15_t111 = Call 2($f15_t110, K_ISP.off, K_ISP.len)
 %p = $f15_t111
 $f15_t112 = Sub %p 4096
 $f15_t113 = Call 11($f15_t112)
+$f15_u1 = Call 2(%p, K_DPFX.off, K_DPFX.len)
+%p = $f15_u1
+$f15_u2 = FfiCall 2 none none none
+$f15_u3 = Call 24(%p, $f15_u2, 8)
+%p = $f15_u3
+$f15_u4 = Call 2(%p, K_DASH.off, K_DASH.len)
+%p = $f15_u4
+$f15_u5 = SysClockGettime 1
+$f15_u6 = Call 24(%p, $f15_u5, 16)
+%p = $f15_u6
 $f15_t114 = CmpEq %ek 1
 If $f15_t114
   $f15_t115 = Call 2(%p, K_DCSV.off, K_DCSV.len)
@@ -1017,4 +1043,64 @@ End
 $f15_t216 = Call 12(%dn)
 $f15_t217 = Call cli_http::emit()
 Return $f15_t217
+End 0
+
+# func 24: hexw(p, v, n): n lowercase hex digits of v (most significant first) at buf[p..p+n); returns p+n
+$fn_24 = Func 24
+local %p = 0
+local %v = 1
+local %n = 2
+local %i = 3
+local %c = 4
+%i = 0
+%c = 0
+Block
+  Loop proof=0
+    $f24_1 = CmpLt %i %n
+    $f24_2 = MaskNot $f24_1
+    BrIf $f24_2 1
+    $f24_3 = Sub %n 1
+    $f24_4 = Sub $f24_3 %i
+    $f24_5 = Shl $f24_4 2
+    $f24_6 = ShrU %v $f24_5
+    $f24_7 = BitAnd $f24_6 15
+    $f24_8 = CmpLt $f24_7 10
+    If $f24_8
+      $f24_9 = Add $f24_7 48
+      %c = $f24_9
+    Else
+      $f24_10 = Add $f24_7 87
+      %c = $f24_10
+    End
+    $f24_11 = Add %p %i
+    $f24_12 = Cast u8x1 %c
+    _ = RegionStore u8x1 0 $f24_11 $f24_12
+    $f24_13 = Add %i 1
+    %i = $f24_13
+    Br 0
+  End
+End
+$f24_14 = Add %p %n
+Return $f24_14
+End 0
+
+# func 25: islink(sn): 1 when the staged source path buf[0..sn) is a symbolic link (readlink succeeds), else 0
+$fn_25 = Func 25
+local %sn = 0
+local %r = 1
+%r = 0
+$f25_1 = Cast u8x1 0
+_ = RegionStore u8x1 0 %sn $f25_1
+RegionLease u8x1 0
+$f25_2 = Add %sn 1
+$f25_3 = FfiBuf 0 ptr_nul 0 $f25_2
+$f25_4 = FfiBuf 3 ptr_mut 0 64
+$f25_5 = FfiCall 3 $f25_3 $f25_4 64
+%r = $f25_5
+RegionEndLease u8x1 0
+$f25_6 = CmpLt %r 0
+If $f25_6
+  Return 0
+End
+Return 1
 End 0

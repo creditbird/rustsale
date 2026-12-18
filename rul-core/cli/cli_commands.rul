@@ -15,7 +15,7 @@
 #     10=campaigns 11=templates 12=outreach 13=maps 14=ai; also 1=status).
 #     Returns 0 ok, 1 API/runtime error (via cli_http::emit), 2 usage error (stderr JSON).
 
-cap STDIO
+cap DIVERGE|STDIO
 # RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
 const HTTP_S8_KEY = 0
 const HTTP_S8_VAL = 64
@@ -49,6 +49,7 @@ import func cli_http::req_str 3
 import func cli_http::rpc 4
 import func cli_http::resp_len 5
 import func cli_http::emit 6
+import func cli_http::env_get 23
 import func clf::apply 21
 import func clli::try_run 22
 
@@ -182,9 +183,15 @@ proof 88 rule=func_region_effect func=19 slot=7 pre=owned post=owned
 proof 89 rule=func_region_effect func=19 slot=8 pre=owned post=owned
 proof 93 rule=func_region_effect func=19 slot=9 pre=owned post=owned
 proof 94 rule=func_region_effect func=22 slots=0,1,2,3,4,5,6,9 pre=owned post=owned
+# N2 (RS #457): env fallbacks RSALE_SMTP_PASSWORD / RSALE_FB_TOKEN via flag_env (func 24)
+proof 95 rule=func_sig target=23 lo=1 hi=i64 witness=i64
+proof 96 rule=func_sig target=24 lo=2 hi=i64,i64 witness=i64
+proof 97 rule=func_region_effect func=23 slots=0,5,6 pre=owned post=owned
+proof 98 rule=func_region_effect func=24 slots=0,4,5,6 pre=owned post=owned
+proof 99 rule=func_region_effect func=17 slot=5 pre=owned post=owned
 
 # seg 0: interned string pool (targets, JSON frames, subcmds, ops, flags, keys, usage errors)
-data seg 0 "workerenginedaemon{\"target\":\"\",\"op\":\"\",\"args\":{}}\"query\":{truefalse{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown or missing subcommand\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"missing required flag\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid flag value\"}}\nlistconversations.inboxTopunreaddaemon.inboxUnreadtimelinedaemon.readTimelinereaddaemon.markReadsenddaemon.sendMessagesend-imagedaemon.sendImageleads.pagegetleads.getcreatedaemon.leadUpsertupdatedeleteleadsMore.deletecategories.listleadscategories.leadscategories.createcategories.deleteassigncategories.addLeadsunassigncategories.removeLeadsconversationActions.contactTimelinelinkconversationActions.linkIdentityunlinkconversationActions.unlinkIdentitydeals.listdaemon.dealUpsertupdate-stagedeals.updateStagedeals.deletecampaigns.unifiedCampaignswhatsapp-listcampaigns.whatsappCampaignscampaigns.unifiedCampaignStepsanalyticscampaigns.unifiedCampaignAnalyticsstartcampaigns.startUnifiedCampaignpausecampaigns.pauseUnifiedCampaigncampaigns.deleteUnifiedCampaigntemplates.listtemplates.createTemplatetemplates.updateTemplatetemplates.deleteTemplatequick-listconversationActions.quickTemplatesquick-createconversationActions.createQuickTemplateleadsMore.outreachPagetemplatescampaigns.outreachTemplateszalo-startcampaigns.startZaloOutreachwhatsapp-startcampaigns.startWhatsappCampaignemail-sendcampaigns.sendEmailOutreachjobsgoogleMaps.listJobsjobgoogleMaps.getJobresultsgoogleMaps.resultsPagegoogleMaps.createJobgoogleMaps.pauseJobresumegoogleMaps.resumeJobcancelgoogleMaps.cancelJobgoogleMaps.deleteJobprovincesgoogleMapsMore.presetProvincescountriesgoogleMapsMore.countriesproposalsai.proposalsapproveai.reviewProposalrejecteditai.editProposalevidenceai.leadEvidenceContextdaemon.status--limitlimit--idid--beforebefore--texttext--reply-toreplyTo--channel-account-idchannelAccountId--pathpaths--captioncaption--searchsearch--statusstatus--ownerowner--cursorcursor--namename--phonephone--emailemail--companycompany--addressaddress--valuevalue--currencycurrency--aboutabout--category-idcategory_id--after-idafterIdcategoryId--colorcolor--lead-idleadIdsleadId--identity-ididentityIdlead_id--titletitle--stagestage--notesnotes--offsetoffsetcampaign_id--channelchannelsearch_query--folder-idfolder_id--contentcontent--subjectsubject--shortcutshortcutbodyText--categorycategory--imeiimeis--template-idtemplateId--lead-ids--delayinterMessageDelaySeconds--campaign-id--smtp-idsmtp_idtemplate_idlead_idsjob_id--job-id--modemodekeyword--keyword--locationlocation--headlessheadlessproposal_idAPPROVEDdecisionapproved--reviewerreviewercliREJECTEDrejected--reasonreason20send-fileattachmentIddownload-attachmentconversationNetwork.downloadAttachment--message-idmessageId--conversation-idconversationIdheart--reaction--active--mutation-idclientMutationIdconversationNetwork.setReaction--bypinnedByconversationActions.pinMessageunpinconversationActions.unpinMessagerecallconversationNetwork.recallMessageconversationActions.deleteConversation--op-idclientOperationIdsourceMessageId--totargetConversationIdsforwardconversationNetwork.forwardMessage--qdisplayNamephoneOrExternalIdinitialMessageconversationNetwork.startDirectgroup-membersconversationNetwork.groupMembersgroup-scanconversationNetwork.deepScanGroupMembers--uidtargetUidzalo-add-friendconversationNetwork.sendZaloFriendRequest--muted--untilmutedUntilconversationActions.setConversationMutedconversations.markUnreaddisconnect-zalozalo.deleteSession--account-idchannel_account_iddisconnect-whatsappconversationNetwork.disconnectWhatsappAccountfolderstemplates.foldersquick-updateconversationActions.updateQuickTemplatequick-deleteconversationActions.deleteQuickTemplate--before-idbeforeIdhistoryleadsMore.recentActivitiesaccountsfacebook.accounts--tokenpagesfacebook.discoverPages--page-idpage_idpostsfacebook.scheduledPostscommentsfacebook.commentLogshealthfacebook.pageHealthtemplates.smtpAccounts--host--port--from-emailfrom_email--username--password--from-namefrom_name--securitytemplates.saveSmtpServertesttemplates.testSmtpConnectiontemplates.deleteSmtpServer--sincesummarydashboard.summaryget-languagesettings.languageget-currencysettings.currencyget-notificationssettings.notificationsget-traysettings.tray--languageset-languagesettings.setLanguagebase_currency--rateexchange_rateset-currencysettings.updateCurrency--enabled--soundsound_enabled--privacyprivacy_mode--mute-groupsmute_groupsset-notificationssettings.updateNotificationsset-traysettings.setCloseToTrayset-dndsettings.setDoNotDisturblicense.status200export--filefile_pathimportimportLeads.execute"
+data seg 0 "workerenginedaemon{\"target\":\"\",\"op\":\"\",\"args\":{}}\"query\":{truefalse{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown command group\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"unknown or missing subcommand\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"missing required flag\"}}\n{\"ok\":false,\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"invalid flag value\"}}\nlistconversations.inboxTopunreaddaemon.inboxUnreadtimelinedaemon.readTimelinereaddaemon.markReadsenddaemon.sendMessagesend-imagedaemon.sendImageleads.pagegetleads.getcreatedaemon.leadUpsertupdatedeleteleadsMore.deletecategories.listleadscategories.leadscategories.createcategories.deleteassigncategories.addLeadsunassigncategories.removeLeadsconversationActions.contactTimelinelinkconversationActions.linkIdentityunlinkconversationActions.unlinkIdentitydeals.listdaemon.dealUpsertupdate-stagedeals.updateStagedeals.deletecampaigns.unifiedCampaignswhatsapp-listcampaigns.whatsappCampaignscampaigns.unifiedCampaignStepsanalyticscampaigns.unifiedCampaignAnalyticsstartcampaigns.startUnifiedCampaignpausecampaigns.pauseUnifiedCampaigncampaigns.deleteUnifiedCampaigntemplates.listtemplates.createTemplatetemplates.updateTemplatetemplates.deleteTemplatequick-listconversationActions.quickTemplatesquick-createconversationActions.createQuickTemplateleadsMore.outreachPagetemplatescampaigns.outreachTemplateszalo-startcampaigns.startZaloOutreachwhatsapp-startcampaigns.startWhatsappCampaignemail-sendcampaigns.sendEmailOutreachjobsgoogleMaps.listJobsjobgoogleMaps.getJobresultsgoogleMaps.resultsPagegoogleMaps.createJobgoogleMaps.pauseJobresumegoogleMaps.resumeJobcancelgoogleMaps.cancelJobgoogleMaps.deleteJobprovincesgoogleMapsMore.presetProvincescountriesgoogleMapsMore.countriesproposalsai.proposalsapproveai.reviewProposalrejecteditai.editProposalevidenceai.leadEvidenceContextdaemon.status--limitlimit--idid--beforebefore--texttext--reply-toreplyTo--channel-account-idchannelAccountId--pathpaths--captioncaption--searchsearch--statusstatus--ownerowner--cursorcursor--namename--phonephone--emailemail--companycompany--addressaddress--valuevalue--currencycurrency--aboutabout--category-idcategory_id--after-idafterIdcategoryId--colorcolor--lead-idleadIdsleadId--identity-ididentityIdlead_id--titletitle--stagestage--notesnotes--offsetoffsetcampaign_id--channelchannelsearch_query--folder-idfolder_id--contentcontent--subjectsubject--shortcutshortcutbodyText--categorycategory--imeiimeis--template-idtemplateId--lead-ids--delayinterMessageDelaySeconds--campaign-id--smtp-idsmtp_idtemplate_idlead_idsjob_id--job-id--modemodekeyword--keyword--locationlocation--headlessheadlessproposal_idAPPROVEDdecisionapproved--reviewerreviewercliREJECTEDrejected--reasonreason20send-fileattachmentIddownload-attachmentconversationNetwork.downloadAttachment--message-idmessageId--conversation-idconversationIdheart--reaction--active--mutation-idclientMutationIdconversationNetwork.setReaction--bypinnedByconversationActions.pinMessageunpinconversationActions.unpinMessagerecallconversationNetwork.recallMessageconversationActions.deleteConversation--op-idclientOperationIdsourceMessageId--totargetConversationIdsforwardconversationNetwork.forwardMessage--qdisplayNamephoneOrExternalIdinitialMessageconversationNetwork.startDirectgroup-membersconversationNetwork.groupMembersgroup-scanconversationNetwork.deepScanGroupMembers--uidtargetUidzalo-add-friendconversationNetwork.sendZaloFriendRequest--muted--untilmutedUntilconversationActions.setConversationMutedconversations.markUnreaddisconnect-zalozalo.deleteSession--account-idchannel_account_iddisconnect-whatsappconversationNetwork.disconnectWhatsappAccountfolderstemplates.foldersquick-updateconversationActions.updateQuickTemplatequick-deleteconversationActions.deleteQuickTemplate--before-idbeforeIdhistoryleadsMore.recentActivitiesaccountsfacebook.accounts--tokenpagesfacebook.discoverPages--page-idpage_idpostsfacebook.scheduledPostscommentsfacebook.commentLogshealthfacebook.pageHealthtemplates.smtpAccounts--host--port--from-emailfrom_email--username--password--from-namefrom_name--securitytemplates.saveSmtpServertesttemplates.testSmtpConnectiontemplates.deleteSmtpServer--sincesummarydashboard.summaryget-languagesettings.languageget-currencysettings.currencyget-notificationssettings.notificationsget-traysettings.tray--languageset-languagesettings.setLanguagebase_currency--rateexchange_rateset-currencysettings.updateCurrency--enabled--soundsound_enabled--privacyprivacy_mode--mute-groupsmute_groupsset-notificationssettings.updateNotificationsset-traysettings.setCloseToTrayset-dndsettings.setDoNotDisturblicense.status200export--filefile_pathimportimportLeads.executeRSALE_FB_TOKENRSALE_SMTP_PASSWORD"
 # seg 1: 102 command descriptors (32 bytes each: gid, subcmd_span, op_span, meta)
 data seg 1 hex "040000000000000080010000040000008401000016000000000200000100000004000000000000009a01000006000000a00100001200000002000100010000000500000000000000b201000008000000ba0100001300000002000200030000000500000000000000cd01000004000000d10100000f00000002000500010000000500000000000000e001000004000000e40100001200000002000600040000000500000000000000f60100000a000000000200001000000002000a000300000006000000000000008001000004000000100200000a00000000040d000500000006000000000000001a020000030000001d020000090000000000120001000000060000000000000026020000060000002c02000011000000020013000a00000006000000000000003d020000060000002c0200001100000002001d000b000000060000000000000043020000060000004902000010000000000028000100000007000000000000008001000004000000590200000f0000000000290002000000070000000000000068020000050000006d0200001000000000002b0003000000070000000000000026020000060000007d0200001100000000002e0002000000070000000000000043020000060000008e02000011000000000030000100000007000000000000009f02000006000000a50200001300000000003100020000000700000000000000b802000008000000c002000016000000000033000200000008000000000000008001000004000000100200000a00000000043500040000000800000000000000b201000008000000d60200002300000000003900030000000800000000000000f902000004000000fd0200002000000000003c000200000008000000000000001d03000006000000230300002200000000003e000100000009000000000000008001000004000000450300000a00000000003f0002000000090000000000000026020000060000004f0300001100000002004100060000000900000000000000600300000c0000006c030000110000000000470002000000090000000000000043020000060000007d0300000c00000000004900010000000a000000000000008001000004000000890300001a00000000004a00020000000a00000000000000a30300000d000000b00300001b00000000004c00020000000a000000000000001a02000003000000cb0300001e00000000004e00010000000a00000000000000e903000009000000f20300002200000000004f00010000000a000000000000001404000005000000190400001e00000000005000010000000a0000000000000037040000050000003c0400001e00000000005100010000000a0000000000000043020000060000005a0400001f00000000005200010000000b000000000000008001000004000000790400000e00000000005300040000000b000000000000002602000006000000870400001800000000005700060000000b000000000000003d020000060000009f0400001800000000005d00060000000b000000000000004302000006000000b70400001800000000006300010000000b00000000000000cf0400000a000000d90400002200000000006400020000000b00000000000000fb0400000c000000070500002700000000006600040000000c0000000000000068020000050000002e0500001600000000006a00040000000c0000000000000044050000090000004d0500001b00000000006e00020000000c00000000000000680500000a000000720500001b00000001007000040000000c000000000000008d0500000e0000009b0500001f00000001007400010000000c00000000000000ba0500000a000000c40500001b00000001007500030000000d00000000000000df05000004000000e30500001300000000007800020000000d00000000000000f605000003000000f90500001100000000007a00010000000d000000000000000a06000007000000110600001600000001087b00040000000d000000000000002602000006000000270600001400000001007f00040000000d0000000000000037040000050000003b0600001300000001008300010000000d000000000000004e06000006000000540600001400000001008400010000000d0000000000000068060000060000006e0600001400000001008500010000000d000000000000004302000006000000820600001400000000008600010000000d0000000000000096060000090000009f0600001e00000000008700000000000d00000000000000bd06000009000000c60600001800000000008700000000000e00000000000000de06000009000000e70600000c00000000008700030000000e00000000000000f306000007000000fa0600001100000000008a00040000000e000000000000000b07000006000000fa0600001100000000008e00050000000e000000000000001107000004000000150700000f00000000009300020000000e0000000000000024070000080000002c07000016000000000095000100000001000000000000000000000000000000420700000d00000002019600000000000500000000000000b60a000009000000000200001000000002009600030000000500000000000000cb0a000013000000de0a000026000000010099000100000005000000000000003f0b0000050000006c0b00001f00000001009a000600000005000000000000008f0b000003000000970b00001e0000000000a000030000000500000000000000b50b000005000000ba0b0000200000000000a300020000000500000000000000da0b000006000000e00b0000210000000100a5000100000005000000000000004302000006000000010c0000260000000000a600010000000500000000000000670c0000070000006e0c0000220000000100a700030000000500000000000000cb07000006000000100200000a0000000004aa000300000005000000000000001404000005000000bd0c00001f0000000100ad00050000000500000000000000dc0c00000d000000e90c0000200000000000b200010000000500000000000000090d00000a000000130d0000280000000100b300020000000500000000000000490d00000f000000580d0000290000000100b500040000000500000000000000830d000004000000990d0000280000000000b9000300000005000000000000009a01000006000000c10d0000180000000000bc00010000000300000000000000d90d00000f000000e80d0000120000000100bd00010000000300000000000000180e0000130000002b0e00002d0000000100be00010000000b00000000000000580e0000070000005f0e0000110000000000bf00020000000b00000000000000700e00000c0000007c0e0000270000000000c100050000000b00000000000000a30e00000c000000af0e0000270000000000c600010000000c00000000000000e90e000007000000f00e00001a0000000000c7000200000011000000000000000a0f000008000000120f0000110000000000c9000200000011000000000000002a0f0000050000002f0f0000160000000100cb00010000001100000000000000550f0000050000005a0f0000170000000000cc00030000001100000000000000710f000008000000790f0000140000000000cf000300000011000000000000008d0f000006000000930f0000130000000000d2000100000012000000000000008001000004000000a60f0000160000000000d300020000001200000000000000260200000600000010100000180000000000d50009000000120000000000000028100000040000002c1000001c0000000100de000200000012000000000000004302000006000000481000001a0000000000e000010000001300000000000000691000000700000070100000110000000000e100010000001400000000000000811000000c0000008d100000110000000000e2000000000014000000000000009e1000000c000000aa100000110000000000e200000000001400000000000000bb10000011000000cc100000160000000000e200000000001400000000000000e210000008000000ea1000000d0000000000e200000000001400000000000000011100000c0000000d110000140000000000e200010000001400000000000000411100000c0000004d110000170000000000e300020000001400000000000000ae11000011000000bf1100001c0000000000e500040000001400000000000000db11000008000000e3110000170000000000e900010000001400000000000000fa1100000700000001120000180000000000ea000100000015000000000000004907000006000000191200000e0000000100eb000000000006000000000000002a12000006000000100200000a0000000004eb000300000006000000000000003f1200000600000045120000130000000100ee0001000000"
 # seg 2: 239 flag descriptors (32 bytes each: flag_span, key_span, aux_span, flag_meta)
@@ -747,6 +754,28 @@ $f17_ifcn = If i64x1 a=$f17_cneg b=0
 $f17_rcn = Return i64x1 a=$f17_ci b=0
 $f17_ecn = End i64x1 a=0 b=0
 
+# N3 (RS #457): --limit must be >= 1; reject 0 and negatives (-4 usage error) before building anything
+# flag span '--limit' @ seg0 1871 len 7 (shared by all 25 limit descriptors)
+$f17_n3a_k = ConstI64 i64x1 const_i64=30064772943
+$f17_n3a_c45 = ConstI64 i64x1 const_i64=45
+$f17_n3a_c48 = ConstI64 i64x1 const_i64=48
+$f17_n3a_kl = Call i64x1 a=10 b=$f17_n3a_k c=none
+$f17_n3a_vl = Call i64x1 a=1 b=$f17_n3a_kl c=none
+$f17_n3a_has = CmpGt maskx1 a=$f17_n3a_vl b=$f17_z
+$f17_n3a_if = If i64x1 a=$f17_n3a_has b=0
+$f17_n3a_va = Add i64x1 a=$f17_z b=HTTP_S8_VAL
+$f17_n3a_bu = RegionLoad u8x1 a=0 b=$f17_n3a_va
+$f17_n3a_b = Cast i64x1 a=$f17_n3a_bu b=0
+$f17_n3a_neg = CmpEq maskx1 a=$f17_n3a_b b=$f17_n3a_c45
+$f17_n3a_l1 = CmpEq maskx1 a=$f17_n3a_vl b=$f17_one
+$f17_n3a_z0 = CmpEq maskx1 a=$f17_n3a_b b=$f17_n3a_c48
+$f17_n3a_zero = MaskAnd maskx1 a=$f17_n3a_l1 b=$f17_n3a_z0
+$f17_n3a_bad = MaskOr maskx1 a=$f17_n3a_neg b=$f17_n3a_zero
+$f17_n3a_ifb = If i64x1 a=$f17_n3a_bad b=0
+$f17_n3a_ret = Return i64x1 a=$f17_neg4 b=0
+$f17_n3a_eb = End i64x1 a=0 b=0
+$f17_n3a_ei = End i64x1 a=0 b=0
+
 # 2. load command metadata
 $f17_cbase = Shl i64x1 a=$f17_ci b=$f17_c5
 $f17_op_p = Add i64x1 a=$f17_cbase b=$f17_c16
@@ -904,7 +933,7 @@ $f17_isreq = CmpGt maskx1 a=$f17_reqb b=$f17_z
 $f17_is0 = CmpEq maskx1 a=$f17_fk b=$f17_z
 $f17_if0 = If i64x1 a=$f17_is0 b=0
 $f17_kl0 = Call i64x1 a=10 b=$f17_fpack c=none
-$f17_vl0 = Call i64x1 a=1 b=$f17_kl0 c=none
+$f17_vl0 = Call i64x1 a=24 b=$f17_fabs c=$f17_kl0
 $f17_miss0 = CmpLt maskx1 a=$f17_vl0 b=$f17_z
 $f17_emp0 = CmpEq maskx1 a=$f17_vl0 b=$f17_z
 $f17_bad0 = MaskOr maskx1 a=$f17_miss0 b=$f17_emp0
@@ -1351,5 +1380,37 @@ $f19_end = End i64x1 a=$f19_em b=1
 $f20 = Func i64x1 a=20 b=0
 $f20_z = ConstI64 i64x1 const_i64=0
 $f20_end = End i64x1 a=$f20_z b=1
+
+$f24 = Func i64x1 a=24 b=0
+$f24_fa = LocalGet i64x1 a=0 b=0
+$f24_kl = LocalGet i64x1 a=1 b=0
+$f24_z = ConstI64 i64x1 const_i64=0
+$f24_ct = ConstI64 i64x1 const_i64=203
+$f24_cp = ConstI64 i64x1 const_i64=218
+$f24_kt = ConstI64 i64x1 const_i64=60129546840
+$f24_kp = ConstI64 i64x1 const_i64=81604383334
+$f24_vl = Call i64x1 a=1 b=$f24_kl c=none
+$f24_miss = CmpLt maskx1 a=$f24_vl b=$f24_z
+$f24_ist = CmpEq maskx1 a=$f24_fa b=$f24_ct
+$f24_isp = CmpEq maskx1 a=$f24_fa b=$f24_cp
+$f24_mt = MaskAnd maskx1 a=$f24_miss b=$f24_ist
+$f24_mp = MaskAnd maskx1 a=$f24_miss b=$f24_isp
+$f24_ift = If i64x1 a=$f24_mt b=0
+$f24_k1 = Call i64x1 a=10 b=$f24_kt c=none
+$f24_r1 = Call i64x1 a=23 b=$f24_k1 c=none
+$f24_h1 = CmpGt maskx1 a=$f24_r1 b=$f24_z
+$f24_ifh1 = If i64x1 a=$f24_h1 b=0
+$f24_ret1 = Return i64x1 a=$f24_r1 b=0
+$f24_eh1 = End i64x1 a=0 b=0
+$f24_et = End i64x1 a=0 b=0
+$f24_ifp = If i64x1 a=$f24_mp b=0
+$f24_k2 = Call i64x1 a=10 b=$f24_kp c=none
+$f24_r2 = Call i64x1 a=23 b=$f24_k2 c=none
+$f24_h2 = CmpGt maskx1 a=$f24_r2 b=$f24_z
+$f24_ifh2 = If i64x1 a=$f24_h2 b=0
+$f24_ret2 = Return i64x1 a=$f24_r2 b=0
+$f24_eh2 = End i64x1 a=0 b=0
+$f24_ep = End i64x1 a=0 b=0
+$f24_end = End i64x1 a=$f24_vl b=1
 
 output $f20

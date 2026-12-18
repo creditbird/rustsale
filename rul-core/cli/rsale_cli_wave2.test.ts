@@ -3,7 +3,7 @@
 // and talks to an in-process echo daemon on an ephemeral loopback port; data dirs are mktemp dirs, never the live DB.
 //   Run: bun test rul-core/cli/rsale_cli_wave2.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -18,6 +18,8 @@ let canned: unknown = null; // when set, the daemon answers with it instead of e
 let last: any = null;
 let failNext = 0; // answer the next N requests with an error envelope
 let hits = 0;
+let spy: ((body: any) => void) | null = null; // sees every request body while the staged file still exists
+let hold = 0; // ms to keep each request open (forces parallel imports to overlap)
 
 async function sh(cmd: string[], env: Record<string, string> = {}) {
   const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { PATH: process.env.PATH ?? "", HOME: TMP, ...env } });
@@ -26,6 +28,8 @@ async function sh(cmd: string[], env: Record<string, string> = {}) {
 }
 const cli = (args: string[], env: Record<string, string> = {}) =>
   sh([join(OUT, "rsale-cli"), ...args], { RSALE_API_URL: `http://127.0.0.1:${srv.port}`, RSALE_LOCAL_API_TOKEN: "tok", ...env });
+// RS #457 B1: every import stages under a unique name <pid hex>-<monotonic ns hex>
+const spoolRe = (data: string, ext: string) => new RegExp(`^${data.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/import-spool/cli-import-[0-9a-f]{8}-[0-9a-f]{16}\\.${ext}$`);
 const sent = async (args: string[]) => {
   canned = null;
   const r = await cli(args);
@@ -41,6 +45,8 @@ beforeAll(async () => {
       if (r.headers.get("authorization") !== "Bearer tok") return Response.json({ ok: false, error: { code: "UNAUTHORIZED" } }, { status: 401 });
       last = JSON.parse(await r.text());
       hits++;
+      if (spy) spy(last);
+      if (hold > 0) await Bun.sleep(hold);
       if (failNext > 0) { failNext--; return Response.json({ ok: false, error: { code: "RPC_ERROR", message: "boom" } }); }
       return canned !== null ? Response.json(canned) : Response.json({ ok: true, result: { echo: last } });
     },
@@ -166,7 +172,7 @@ describe("rsale-cli: leads export (CSV) and leads import", () => {
     expect(r.code).toBe(0);
     expect(last.target).toBe("engine");
     expect(last.op).toBe("importLeads.execute");
-    expect(last.args.file_path).toBe(join(data, "import-spool", "cli-import.csv"));
+    expect(last.args.file_path).toMatch(spoolRe(data, "csv"));
     expect(last.args.has_header).toBe(true);
     expect(last.args.default_status).toBe("new");
     expect(last.args.mapping).toEqual({ name_col: 0, phone_col: 1 });
@@ -181,7 +187,7 @@ describe("rsale-cli: leads export (CSV) and leads import", () => {
     canned = null;
     const r = await cli(["--data-dir", data, "leads", "import", "--file", f], { RSALE_DATA_DIR: other });
     expect(r.code).toBe(0);
-    expect(last.args.file_path).toBe(join(data, "import-spool", "cli-import.csv"));
+    expect(last.args.file_path).toMatch(spoolRe(data, "csv"));
     expect(existsSync(join(other, "import-spool"))).toBe(false);
   });
   test("import restages and retries once when the first call fails (util worker boot sweep), exit 1 if it fails twice", async () => {
@@ -209,6 +215,87 @@ describe("rsale-cli: leads export (CSV) and leads import", () => {
       expect(r.code).toBe(2);
     }
     expect(last).toBeNull();
+  });
+});
+
+describe("rsale-cli: RS #457 QA fixes (B1 parallel imports, N1 symlink, N2 env secrets, N3 --limit)", () => {
+  test("B1: 4 parallel leads imports stage 4 distinct files and each request reads its own content (4/4 exit 0, 0 cross-talk, 0 stray files)", async () => {
+    const data = mkdtempSync(join(TMP, "data-"));
+    const seen: { path: string; content: string }[] = [];
+    spy = (b) => { if (b.op === "importLeads.execute") seen.push({ path: b.args.file_path, content: readFileSync(b.args.file_path, "utf8") }); };
+    hold = 400; canned = null;
+    try {
+      const files = [1, 2, 3, 4].map((n) => {
+        const f = join(TMP, `par-${n}.csv`);
+        writeFileSync(f, `name,phone\nPar${n}A,09000${n}1\nPar${n}B,09000${n}2\nPar${n}C,09000${n}3\n`);
+        return f;
+      });
+      const rs = await Promise.all(files.map((f) => cli(["leads", "import", "--file", f], { RSALE_DATA_DIR: data })));
+      expect(rs.map((r) => r.code)).toEqual([0, 0, 0, 0]);
+      expect(seen.length).toBe(4);
+      expect(new Set(seen.map((x) => x.path)).size).toBe(4);
+      for (const x of seen) expect(x.path).toMatch(spoolRe(data, "csv"));
+      const got = seen.map((x) => x.content).sort();
+      expect(got).toEqual(files.map((f) => readFileSync(f, "utf8")).sort());
+      expect(readdirSync(join(data, "import-spool"))).toEqual([]);
+    } finally { spy = null; hold = 0; }
+  });
+  test("B1: sequential imports never reuse a spool name", async () => {
+    const data = mkdtempSync(join(TMP, "data-"));
+    const f = join(TMP, "in.csv");
+    writeFileSync(f, "name\nAnn\n");
+    const names = new Set<string>();
+    for (let i = 0; i < 5; i++) {
+      canned = null;
+      expect((await cli(["leads", "import", "--file", f], { RSALE_DATA_DIR: data })).code).toBe(0);
+      names.add(last.args.file_path);
+    }
+    expect(names.size).toBe(5);
+  });
+  test("N1: import refuses a symlinked --file (exit 2, clear error, nothing sent, nothing staged)", async () => {
+    const data = mkdtempSync(join(TMP, "data-"));
+    const real = join(TMP, "real.csv");
+    writeFileSync(real, "name\nAnn\n");
+    const link = join(TMP, "link.csv");
+    symlinkSync(real, link);
+    last = null;
+    const r = await cli(["leads", "import", "--file", link], { RSALE_DATA_DIR: data });
+    expect(r.code).toBe(2);
+    expect(r.err + r.out).toContain("symbolic link");
+    expect(last).toBeNull();
+    expect(existsSync(join(data, "import-spool")) ? readdirSync(join(data, "import-spool")) : []).toEqual([]);
+    // a regular file with the same content still imports
+    canned = null;
+    expect((await cli(["leads", "import", "--file", real], { RSALE_DATA_DIR: data })).code).toBe(0);
+  });
+  test("N3: --limit 0 / negative is a usage error (exit 2, nothing sent) for every command; --limit 1 still works", async () => {
+    last = null;
+    for (const a of [["inbox", "--limit", "0"], ["inbox", "unread", "--limit=0"], ["leads", "list", "--limit", "-5"], ["chat", "timeline", "--id", "1", "--limit", "0"], ["leads", "export", "--limit", "0"]]) {
+      const r = await cli(a);
+      expect(r.code).toBe(2);
+      expect(JSON.parse(r.err || r.out).error.code).toBe("USAGE_ERROR");
+    }
+    expect(last).toBeNull();
+    expect((await sent(["inbox", "--limit", "1"])).args.limit).toBe(1);
+  });
+  test("N2: RSALE_FB_TOKEN / RSALE_SMTP_PASSWORD fill in a missing --token / --password; the flag still wins; secrets are never echoed to the terminal", async () => {
+    let r = await cli(["facebook", "pages"]);
+    expect(r.code).toBe(2); // --token required, no env
+    r = await cli(["facebook", "pages"], { RSALE_FB_TOKEN: "env-fb-token" });
+    expect(r.code).toBe(0);
+    expect(last.args.token).toBe("env-fb-token");
+    expect(r.err).not.toContain("env-fb-token");
+    r = await cli(["facebook", "pages", "--token", "flag-fb-token"], { RSALE_FB_TOKEN: "env-fb-token" });
+    expect(r.code).toBe(0);
+    expect(last.args.token).toBe("flag-fb-token");
+    const smtp = ["smtp", "create", "--name", "n", "--host", "h", "--port", "25", "--from-email", "a@b.c"];
+    r = await cli(smtp);
+    expect(r.code).toBe(0);
+    expect(last.args.password).toBeUndefined();
+    r = await cli(smtp, { RSALE_SMTP_PASSWORD: "env-pw" });
+    expect(last.args.password).toBe("env-pw");
+    r = await cli([...smtp, "--password", "flag-pw"], { RSALE_SMTP_PASSWORD: "env-pw" });
+    expect(last.args.password).toBe("flag-pw");
   });
 });
 

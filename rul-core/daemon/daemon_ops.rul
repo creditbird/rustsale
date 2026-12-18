@@ -1732,7 +1732,7 @@ End
 $380 = Call 22($0, 11762, 24)
 $381 = CmpEq $380 1
 If $381
-Return 4
+Return 8
 End
 $382 = Call 22($0, 11786, 26)
 $383 = CmpEq $382 1

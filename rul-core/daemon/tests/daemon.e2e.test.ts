@@ -488,9 +488,9 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       expect(r.json.error.code).toBe("UNSUPPORTED_OP");
     }
 
-    // RS #457: the 13 ops added for rsale-cli (mute/unread, SMTP delete, dashboard, settings) are classified, not UNSUPPORTED_OP
-    const newReadOps = ["conversations.markUnread", "dashboard.summary", "settings.language", "settings.currency", "settings.notifications", "settings.tray"];
-    const newWriteOps = ["conversationActions.setConversationMuted", "templates.deleteSmtpServer", "settings.setLanguage", "settings.updateCurrency", "settings.updateNotifications", "settings.setCloseToTray", "settings.setDoNotDisturb"];
+    // RS #457: the 13 ops added (markUnread mutates state -> crm_write; read-only token gets 403) for rsale-cli (mute/unread, SMTP delete, dashboard, settings) are classified, not UNSUPPORTED_OP
+    const newReadOps = ["dashboard.summary", "settings.language", "settings.currency", "settings.notifications", "settings.tray"];
+    const newWriteOps = ["conversations.markUnread", "conversationActions.setConversationMuted", "templates.deleteSmtpServer", "settings.setLanguage", "settings.updateCurrency", "settings.updateNotifications", "settings.setCloseToTray", "settings.setDoNotDisturb"];
     for (const op of [...newReadOps, ...newWriteOps]) {
       const r = await postRpc(daemon!.baseUrl, TOK_FULL, { target: "worker", op, args: {} });
       expect(r.json?.error?.code).not.toBe("UNSUPPORTED_OP");

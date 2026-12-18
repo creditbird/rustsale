@@ -6,7 +6,7 @@
 #       -o /tmp/cli_harness.rl --entry harness::main
 #   rul build /tmp/cli_harness.rl -o /tmp/cli_harness
 
-cap STDIO|DIVERGE|FS_READ|FS_WRITE|FFI
+cap STDIO|DIVERGE|FS_READ|FS_WRITE|FFI|CLOCK
 # RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
 const HTTP_S8_KEY = 0
 const HTTP_S8_VAL = 64
