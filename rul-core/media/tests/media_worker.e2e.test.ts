@@ -10,9 +10,11 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import * as net from "node:net";
+import * as tlsmod from "node:tls";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -163,7 +165,8 @@ function initTestDb(dbPath: string): Database {
       size_bytes INTEGER,
       local_path TEXT,
       remote_url TEXT,
-      thumbnail_url TEXT
+      thumbnail_url TEXT,
+      created_at TEXT
     );
     CREATE TABLE message_reactions (
       message_id INTEGER NOT NULL,
@@ -252,6 +255,47 @@ function encryptFbToken(masterKey: Buffer, accountId: number, pageId: string, to
   return Buffer.concat([nonce, ct, tag]).toString("base64");
 }
 
+interface MpPart {
+  headers: string;
+  name: string;
+  filename: string | null;
+  contentType: string | null;
+  data: Buffer;
+}
+
+/** Minimal strict multipart/form-data parser over raw bytes (binary safe). */
+function parseMultipart(body: Buffer, boundary: string): MpPart[] | null {
+  const delim = Buffer.from(`--${boundary}`);
+  const parts: MpPart[] = [];
+  let pos = body.indexOf(delim);
+  if (pos !== 0) return null;
+  while (true) {
+    pos += delim.length;
+    if (body.subarray(pos, pos + 2).toString("latin1") === "--") {
+      return body.subarray(pos + 2).toString("latin1") === "\r\n" ? parts : null;
+    }
+    if (body.subarray(pos, pos + 2).toString("latin1") !== "\r\n") return null;
+    pos += 2;
+    const hdrEnd = body.indexOf(Buffer.from("\r\n\r\n"), pos);
+    if (hdrEnd < 0) return null;
+    const headers = body.subarray(pos, hdrEnd).toString("latin1");
+    const dataStart = hdrEnd + 4;
+    const next = body.indexOf(Buffer.from(`\r\n--${boundary}`), dataStart);
+    if (next < 0) return null;
+    const nameM = /name="([^"]*)"/.exec(headers);
+    const fnM = /filename="([^"]*)"/.exec(headers);
+    const ctM = /\r\nContent-Type: ([^\r\n]*)/i.exec(headers);
+    parts.push({
+      headers,
+      name: nameM ? nameM[1] : "",
+      filename: fnM ? fnM[1] : null,
+      contentType: ctM ? ctM[1] : null,
+      data: Buffer.from(body.subarray(dataStart, next)),
+    });
+    pos = next + 2;
+  }
+}
+
 function startMockSmtpServer(): Promise<{
   port: number;
   received: { mailFrom: string; rcptTo: string; data: string }[];
@@ -322,7 +366,14 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
   let dataDir = "";
   let db!: Database;
   let worker!: MediaWorkerHarness;
-  let fbRequests: { path: string; auth: string | null; body: unknown }[] = [];
+  let fbRequests: {
+    path: string;
+    auth: string | null;
+    body: unknown;
+    contentType: string;
+    raw: Buffer;
+    parts: MpPart[] | null;
+  }[] = [];
   let fbServer!: ReturnType<typeof Bun.serve>;
   let mediaServer!: ReturnType<typeof Bun.serve>;
   let smtpServer!: { port: number; received: { mailFrom: string; rcptTo: string; data: string }[]; close: () => void };
@@ -359,11 +410,23 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
       port: 0,
       async fetch(req) {
         const url = new URL(req.url);
-        const body = await req.json();
+        const contentType = req.headers.get("content-type") ?? "";
+        const raw = Buffer.from(await req.arrayBuffer());
+        let body: unknown = null;
+        let parts: MpPart[] | null = null;
+        const bm = /^multipart\/form-data; boundary=(\S+)$/.exec(contentType);
+        if (bm) {
+          parts = parseMultipart(raw, bm[1]);
+        } else {
+          body = JSON.parse(raw.toString("utf8"));
+        }
         fbRequests.push({
           path: url.pathname,
           auth: req.headers.get("authorization"),
           body,
+          contentType,
+          raw,
+          parts,
         });
         return Response.json({ message_id: "m_mock_fb_12345" });
       },
@@ -719,6 +782,422 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     expect(mail.data).toContain("Email body from pure Rul media worker");
   });
 
+  // ---- #446 Track 1B: real multipart/form-data (Messenger) & multipart/mixed (Email) ----
+  function stageRow(
+    conversationId: number,
+    o: { fileName: string; mime: string; mediaType: string; bytes: Buffer | null; sparse?: number; asSymlinkTo?: string },
+  ): { id: string; path: string } {
+    const dir = join(dataDir, "attachments-spool");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const id = `stg-${randomBytes(6).toString("hex")}`;
+    const path = join(dir, `${id}.bin`);
+    if (o.asSymlinkTo) {
+      symlinkSync(o.asSymlinkTo, path);
+    } else if (o.sparse) {
+      writeFileSync(path, Buffer.alloc(0), { mode: 0o600 });
+      truncateSync(path, o.sparse);
+    } else if (o.bytes) {
+      writeFileSync(path, o.bytes, { mode: 0o600 });
+    }
+    db.run(
+      "INSERT INTO conversation_staged_attachments (id, conversation_id, staged_attachment_id, media_type, mime_type, file_name, file_size_bytes, local_path, status, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'staged', '2099-01-01T00:00:00Z', '2026-12-18T00:00:00Z')",
+      [id, conversationId, id, o.mediaType, o.mime, o.fileName, o.bytes ? o.bytes.length : (o.sparse ?? 0), path],
+    );
+    return { id, path };
+  }
+
+  const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1"), randomBytes(5000), Buffer.from("\r\n--RSaleBoundary\r\n%%EOF\n")]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(3000)]);
+  const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(300, 0), randomBytes(70000)]);
+  const DOCX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]), randomBytes(40000), Buffer.from("word/document.xml")]);
+
+  async function sendAtt(conv: number, parts: unknown[], extra: Record<string, unknown> = {}) {
+    return await worker.call("conversationActions.sendBatch", { conversationId: conv, parts, ...extra });
+  }
+
+  test("Messenger multipart: PDF + caption -> text message then real multipart/form-data with byte-exact filedata, row persisted", async () => {
+    const st = stageRow(20, { fileName: "bao-gia.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    const before = fbRequests.length;
+    const r = await sendAtt(
+      20,
+      [
+        { type: "text", text: "Báo giá đính kèm" },
+        { type: "attachment", stagedAttachmentId: st.id },
+      ],
+      { messageTag: "HUMAN_AGENT" },
+    );
+    expect(r.err).toBeUndefined();
+    const msgs = (r.ok as { messages: Array<{ status: string }> }).messages;
+    expect(msgs.length).toBe(2);
+    expect(msgs.every((m) => m.status === "sent")).toBe(true);
+    const reqs = fbRequests.slice(before);
+    expect(reqs.length).toBe(2);
+    expect(reqs[0].contentType).toBe("application/json");
+    expect((reqs[0].body as { message: { text: string } }).message.text).toBe("Báo giá đính kèm");
+    const mp = reqs[1];
+    expect(mp.path).toBe("/v26.0/me/messages");
+    expect(mp.auth).toBe("Bearer EAAB_MOCK_PAGE_TOKEN_XYZ");
+    expect(mp.contentType).toMatch(/^multipart\/form-data; boundary=----RSaleBoundary[0-9a-f]{16}$/);
+    expect(mp.parts).not.toBeNull();
+    const byName = new Map(mp.parts!.map((x) => [x.name, x]));
+    expect(mp.parts!.map((x) => x.name)).toEqual(["recipient", "messaging_type", "tag", "message", "filedata"]);
+    expect(JSON.parse(byName.get("recipient")!.data.toString())).toEqual({ id: "psid-customer-777" });
+    expect(byName.get("messaging_type")!.data.toString()).toBe("MESSAGE_TAG");
+    expect(byName.get("tag")!.data.toString()).toBe("HUMAN_AGENT");
+    expect(JSON.parse(byName.get("message")!.data.toString())).toEqual({
+      attachment: { type: "file", payload: { is_reusable: false } },
+    });
+    const fd = byName.get("filedata")!;
+    expect(fd.filename).toBe("bao-gia.pdf");
+    expect(fd.contentType).toBe("application/pdf");
+    expect(Buffer.compare(fd.data, PDF)).toBe(0);
+    // persisted attachment row + message content_type
+    const row = db.query("SELECT a.attachment_type AS t, a.file_name AS f, a.mime_type AS m, a.size_bytes AS s, a.local_path AS p, a.created_at AS c, m.content_type AS ct FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.local_path = ?").get(st.path) as
+      | { t: string; f: string; m: string; s: number; p: string; c: string; ct: string }
+      | null;
+    expect(row).not.toBeNull();
+    expect(row!.f).toBe("bao-gia.pdf");
+    expect(row!.m).toBe("application/pdf");
+    expect(row!.s).toBe(PDF.length);
+    expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(row!.ct).toBe(row!.t);
+    // the staged row was claimed
+    const stRow = db.query("SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(st.id) as { status: string };
+    expect(stRow.status).not.toBe("staged");
+  });
+
+  test("Messenger multipart: attachment-only PNG/ZIP/DOCX/mp4/ogg -> correct type, RESPONSE, no tag, exact bytes", async () => {
+    const cases: Array<[string, string, string, Buffer, string]> = [
+      ["anh.png", "image/png", "image", PNG, "image"],
+      ["goi.zip", "application/zip", "file", ZIP, "file"],
+      ["hop-dong.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "file", DOCX, "file"],
+      ["clip.mp4", "video/mp4", "video", randomBytes(2048), "video"],
+      ["voice.ogg", "audio/ogg", "audio", randomBytes(2048), "audio"],
+    ];
+    for (const [fileName, mime, mediaType, bytes, gtype] of cases) {
+      const st = stageRow(20, { fileName, mime, mediaType, bytes });
+      const before = fbRequests.length;
+      const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id }]);
+      expect(r.err).toBeUndefined();
+      const reqs = fbRequests.slice(before);
+      expect(reqs.length).toBe(1);
+      const names = reqs[0].parts!.map((x) => x.name);
+      expect(names).toEqual(["recipient", "messaging_type", "message", "filedata"]);
+      const byName = new Map(reqs[0].parts!.map((x) => [x.name, x]));
+      expect(byName.get("messaging_type")!.data.toString()).toBe("RESPONSE");
+      expect(JSON.parse(byName.get("message")!.data.toString()).attachment.type).toBe(gtype);
+      expect(byName.get("filedata")!.filename).toBe(fileName);
+      expect(byName.get("filedata")!.contentType).toBe(mime);
+      expect(Buffer.compare(byName.get("filedata")!.data, bytes)).toBe(0);
+      const n = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE local_path = ?").get(st.path) as { n: number };
+      expect(n.n).toBe(1);
+    }
+  });
+
+  test("Messenger multipart: CRLF / quote / path-traversal in file name and mime cannot inject headers or parts", async () => {
+    const evilName = 'a\r\nX-Evil: 1\r\n"b/../..\\c\0.pdf';
+    const st = stageRow(20, { fileName: evilName, mime: "application/pdf\r\nX-Evil: 2", mediaType: "file", bytes: PDF });
+    const before = fbRequests.length;
+    const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id }]);
+    expect(r.err).toBeUndefined();
+    const mp = fbRequests.slice(before)[0];
+    expect(mp.parts).not.toBeNull();
+    expect(mp.parts!.length).toBe(4); // no injected extra part
+    const fd = mp.parts!.find((x) => x.name === "filedata")!;
+    expect(fd.headers.split("\r\n").length).toBe(2); // Content-Disposition + Content-Type only
+    expect(fd.headers).not.toMatch(/\r\nX-Evil/i);
+    expect(fd.filename).not.toBeNull();
+    expect(fd.filename!).not.toMatch(/[\r\n"\\/\0]/);
+    expect(fd.filename!.endsWith(".pdf")).toBe(true);
+    expect(fd.contentType).toBe("application/octet-stream");
+    expect(Buffer.compare(fd.data, PDF)).toBe(0);
+    const raw = mp.raw.toString("latin1");
+    expect(raw.split("\r\n").filter((l) => l.startsWith("X-Evil")).length).toBe(0);
+  });
+
+  test("Messenger multipart: caption carried on the attachment part is sent as its own text message first", async () => {
+    const st = stageRow(20, { fileName: "anh.png", mime: "image/png", mediaType: "image", bytes: PNG });
+    const before = fbRequests.length;
+    const r = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: st.id, text: "Chú thích ảnh" }]);
+    expect(r.err).toBeUndefined();
+    const reqs = fbRequests.slice(before);
+    expect(reqs.length).toBe(2);
+    expect((reqs[0].body as { message: { text: string } }).message.text).toBe("Chú thích ảnh");
+    const fd = reqs[1].parts!.find((x) => x.name === "filedata")!;
+    expect(Buffer.compare(fd.data, PNG)).toBe(0);
+    const n = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE local_path = ?").get(st.path) as { n: number };
+    expect(n.n).toBe(1);
+  });
+
+  test("WhatsApp sendBatch: PDF + PNG queued with message_attachments + content_type + job; staged rows claimed (wa-worker contract)", async () => {
+    const cases: Array<[string, string, string, Buffer, string]> = [
+      ["bao-gia.pdf", "application/pdf", "file", PDF, "file"],
+      ["anh.png", "image/png", "image", PNG, "image"],
+    ];
+    for (const withText of [false, true]) {
+      const staged = cases.map(([fileName, mime, mediaType, bytes]) => stageRow(10, { fileName, mime, mediaType, bytes }));
+      const parts: unknown[] = staged.map((st) => ({ type: "attachment", stagedAttachmentId: st.id }));
+      if (withText) (parts[0] as Record<string, unknown>).text = "Báo giá WhatsApp";
+      const r = await sendAtt(10, parts);
+      expect(r.err).toBeUndefined();
+      const msgs = (r.ok as { messages: Array<{ id: number; status: string; channel: string }> }).messages;
+      expect(msgs.length).toBe(2); // caption rides on the attachment message (WhatsApp)
+      expect(msgs.every((m) => m.status === "queued" && m.channel === "whatsapp")).toBe(true);
+      for (let i = 0; i < cases.length; i++) {
+        const [fileName, mime, mediaType, bytes] = cases[i];
+        const row = db
+          .query(
+            "SELECT a.message_id AS mid, a.attachment_type AS t, a.file_name AS f, a.mime_type AS m, a.size_bytes AS s, a.created_at AS c, m.content_type AS ct, m.status AS st FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.local_path = ?",
+          )
+          .get(staged[i].path) as
+          | { mid: number; t: string; f: string; m: string; s: number; c: string; ct: string; st: string }
+          | null;
+        expect(row).not.toBeNull();
+        expect(row!.t).toBe(mediaType);
+        expect(row!.ct).toBe(mediaType);
+        expect(row!.f).toBe(fileName);
+        expect(row!.m).toBe(mime);
+        expect(row!.s).toBe(bytes.length);
+        expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+        expect(row!.st).toBe("queued");
+        if (withText && i === 0) {
+          const tx = db.query("SELECT text_content AS t FROM messages WHERE id = ?").get(row!.mid) as { t: string | null };
+          expect(tx.t).toBe("Báo giá WhatsApp");
+        }
+        expect(staged[i].path.startsWith(join(dataDir, "attachments-spool") + "/")).toBe(true);
+        const job = db.query("SELECT status, channel_account_id FROM message_outbox_jobs WHERE message_id = ?").get(row!.mid) as
+          | { status: string; channel_account_id: number }
+          | null;
+        expect(job).toEqual({ status: "pending", channel_account_id: 1 });
+        const stRow = db.query("SELECT status, claimed_at FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(staged[i].id) as {
+          status: string;
+          claimed_at: string | null;
+        };
+        expect(stRow.status).toBe("claimed");
+        expect(stRow.claimed_at).not.toBeNull();
+      }
+    }
+  });
+
+  describe("Messenger multipart over real TLS (16 KiB chunked write path)", () => {
+    let tlsDir = "";
+    let tlsServer: ReturnType<typeof Bun.serve> | null = null;
+    let tlsWorker: MediaWorkerHarness | null = null;
+    let dropServer: tlsmod.Server | null = null;
+    let dropWorker: MediaWorkerHarness | null = null;
+    const tlsReqs: { contentType: string; raw: Buffer; parts: MpPart[] | null }[] = [];
+
+    beforeAll(async () => {
+      tlsDir = mkdtempSync(join(tmpdir(), "rsv4-media-tls-"));
+      const key = join(tlsDir, "key.pem");
+      const crt = join(tlsDir, "cert.pem");
+      const gen = Bun.spawnSync([
+        "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+        "-keyout", key, "-out", crt, "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+      ]);
+      if (gen.exitCode !== 0) throw new Error(`openssl failed: ${gen.stderr.toString()}`);
+      tlsServer = Bun.serve({
+        hostname: "::",
+        port: 0,
+        tls: { cert: Bun.file(crt), key: Bun.file(key) },
+        async fetch(req) {
+          const contentType = req.headers.get("content-type") ?? "";
+          const raw = Buffer.from(await req.arrayBuffer());
+          const bm = /^multipart\/form-data; boundary=(\S+)$/.exec(contentType);
+          tlsReqs.push({ contentType, raw, parts: bm ? parseMultipart(raw, bm[1]) : null });
+          return Response.json({ message_id: "m_tls_1" });
+        },
+      });
+      tlsWorker = new MediaWorkerHarness(
+        binPath,
+        ["--stdio", "--data-dir", dataDir, "--secret-store", "env", "--graph-base-url", `https://localhost:${tlsServer.port}/v26.0`],
+        { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64"), SSL_CERT_FILE: crt },
+      );
+      dropServer = tlsmod.createServer({ key: readFileSync(key), cert: readFileSync(crt) }, (sock) => {
+        let seen = 0;
+        sock.on("error", () => {});
+        sock.on("data", (d) => {
+          seen += d.length;
+          if (seen > 40000) sock.destroy(); // hard drop in the middle of the upload
+        });
+      });
+      await new Promise<void>((res) => dropServer!.listen(0, "::", res));
+      const dport = (dropServer.address() as net.AddressInfo).port;
+      dropWorker = new MediaWorkerHarness(
+        binPath,
+        ["--stdio", "--data-dir", dataDir, "--secret-store", "env", "--graph-base-url", `https://localhost:${dport}/v26.0`],
+        { RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: masterKey.toString("base64"), SSL_CERT_FILE: crt },
+      );
+    });
+
+    afterAll(async () => {
+      if (tlsWorker) await tlsWorker.close();
+      if (dropWorker) await dropWorker.close();
+      if (dropServer) dropServer.close();
+      if (tlsServer) tlsServer.stop(true);
+      if (tlsDir) rmSync(tlsDir, { recursive: true, force: true });
+    });
+
+    test("1 B, 16 KiB -/+1, 100 KiB and 3 MiB bodies arrive byte-exact through TLS", async () => {
+      const sizes = [1, 16383, 16384, 16385, 100_000, 3 * 1024 * 1024];
+      for (const n of sizes) {
+        const bytes = randomBytes(n);
+        const st = stageRow(20, { fileName: `tls-${n}.bin`, mime: "application/octet-stream", mediaType: "file", bytes });
+        const before = tlsReqs.length;
+        const r = await tlsWorker!.call("conversationActions.sendBatch", {
+          conversationId: 20,
+          parts: [{ type: "attachment", stagedAttachmentId: st.id }],
+        });
+        expect(r.err).toBeUndefined();
+        expect(tlsReqs.length).toBe(before + 1);
+        const got = tlsReqs[tlsReqs.length - 1];
+        expect(got.contentType).toMatch(/^multipart\/form-data; boundary=----RSaleBoundary[0-9a-f]{16}$/);
+        expect(got.parts).not.toBeNull();
+        const fd = got.parts!.find((x) => x.name === "filedata")!;
+        expect(fd.filename).toBe(`tls-${n}.bin`);
+        expect(fd.data.length).toBe(n);
+        expect(Buffer.compare(fd.data, bytes)).toBe(0);
+      }
+    });
+
+    test("server hard-drops the connection mid-upload: worker survives (no SIGPIPE), reports failed, no hang, no message_attachments row", async () => {
+      const bytes = randomBytes(2 * 1024 * 1024);
+      const st = stageRow(20, { fileName: "drop.bin", mime: "application/octet-stream", mediaType: "file", bytes });
+      const t0 = Date.now();
+      const r = await dropWorker!.call("conversationActions.sendBatch", {
+        conversationId: 20,
+        parts: [{ type: "attachment", stagedAttachmentId: st.id }],
+      });
+      expect(Date.now() - t0).toBeLessThan(30000);
+      const first = (r.ok as { messages?: Array<{ status: string }> } | undefined)?.messages?.[0]?.status;
+      expect(r.err !== undefined || first === "failed").toBe(true);
+      // worker is still alive and answers
+      expect(dropWorker!.proc.exitCode).toBeNull();
+      expect(dropWorker!.proc.signalCode).toBeNull();
+      const ping = await dropWorker!.call("ping", {});
+      expect(ping.err).toBeUndefined();
+      // failed upload persists no message_attachments row for this file (oatt::finish skipped);
+      // the staged row stays 'claimed' (claim happens before the send, same as master behaviour)
+      const att = db.query("SELECT COUNT(*) AS n FROM message_attachments WHERE file_name = 'drop.bin'").get() as { n: number };
+      expect(att.n).toBe(0);
+    });
+  });
+
+  test("Messenger multipart: invalid path / missing file / over 25 MiB -> -321 / -322 / -323 and staged row not consumed", async () => {
+    // path outside attachments-spool
+    const outside = join(workDir, "outside.pdf");
+    writeFileSync(outside, PDF, { mode: 0o600 });
+    const a = stageRow(20, { fileName: "x.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    db.run("UPDATE conversation_staged_attachments SET local_path = ? WHERE staged_attachment_id = ?", [outside, a.id]);
+    const before = fbRequests.length;
+    const ra = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: a.id }]);
+    expect(ra.err?.code).toBe(-321);
+    // missing file
+    const b = stageRow(20, { fileName: "y.pdf", mime: "application/pdf", mediaType: "file", bytes: PDF });
+    rmSync(b.path);
+    const rb = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: b.id }]);
+    expect(rb.err?.code).toBe(-322);
+    // symlink inside the spool (O_NOFOLLOW)
+    const c = stageRow(20, { fileName: "z.pdf", mime: "application/pdf", mediaType: "file", bytes: null, asSymlinkTo: outside });
+    const rc = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: c.id }]);
+    expect([-321, -322]).toContain(rc.err?.code as number);
+    // 25 MiB + 1
+    const d = stageRow(20, { fileName: "big.bin", mime: "application/octet-stream", mediaType: "file", bytes: null, sparse: 25 * 1024 * 1024 + 1 });
+    const rd = await sendAtt(20, [{ type: "attachment", stagedAttachmentId: d.id }]);
+    expect(rd.err?.code).toBe(-323);
+    expect(fbRequests.length).toBe(before); // nothing was sent
+    for (const x of [a, b, c, d]) {
+      const row = db.query("SELECT status FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(x.id) as { status: string };
+      expect(row.status).toBe("staged");
+    }
+  });
+
+  function decodeMail(data: string): { head: string; boundary: string; parts: { headers: string; body: string }[] } {
+    const sep = data.indexOf("\r\n\r\n");
+    const head = data.slice(0, sep);
+    const m = /Content-Type: multipart\/mixed; boundary="([^"]+)"/i.exec(head);
+    expect(m).not.toBeNull();
+    const boundary = m![1];
+    const bodyAll = data.slice(sep + 4);
+    const segs = bodyAll.split(`--${boundary}`);
+    expect(segs[0].trim()).toBe(""); // no preamble content
+    expect(segs[segs.length - 1].trim()).toBe("--"); // closing delimiter
+    const parts = segs.slice(1, -1).map((seg) => {
+      const body = seg.replace(/^\r\n/, "").replace(/\r\n$/, "");
+      const i = body.indexOf("\r\n\r\n");
+      return { headers: body.slice(0, i), body: body.slice(i + 4) };
+    });
+    return { head, boundary, parts };
+  }
+
+  test("Email multipart/mixed: UTF-8 text part + base64 PDF/PNG/ZIP decode byte-for-byte, rows persisted", async () => {
+    const cases: Array<[string, string, string, Buffer]> = [
+      ["bao-gia.pdf", "application/pdf", "file", PDF],
+      ["anh.png", "image/png", "image", PNG],
+      ["goi.zip", "application/zip", "file", ZIP],
+    ];
+    for (const [fileName, mime, mediaType, bytes] of cases) {
+      const st = stageRow(30, { fileName, mime, mediaType, bytes });
+      const before = smtpServer.received.length;
+      const r = await sendAtt(30, [
+        { type: "attachment", stagedAttachmentId: st.id, text: "Kính gửi anh/chị — báo giá đính kèm ✔" },
+      ]);
+      expect(r.err).toBeUndefined();
+      expect(smtpServer.received.length).toBe(before + 1);
+      const mail = smtpServer.received[smtpServer.received.length - 1];
+      expect(mail.rcptTo).toContain("buyer@customer.test");
+      const mime1 = decodeMail(mail.data);
+      expect(mime1.parts.length).toBe(2);
+      expect(mime1.parts[0].headers).toContain("Content-Type: text/plain; charset=UTF-8");
+      expect(mime1.parts[0].headers).toContain("Content-Transfer-Encoding: 8bit");
+      expect(mime1.parts[0].body).toContain("Kính gửi anh/chị — báo giá đính kèm ✔");
+      const ph = mime1.parts[1].headers;
+      expect(ph).toContain(`Content-Type: ${mime}; name="${fileName}"`);
+      expect(ph).toContain(`Content-Disposition: attachment; filename="${fileName}"`);
+      expect(ph).toContain("Content-Transfer-Encoding: base64");
+      const lines = mime1.parts[1].body.split("\r\n").filter((l) => l.length > 0);
+      expect(lines.every((l) => l.length <= 76)).toBe(true);
+      expect(lines.slice(0, -1).every((l) => l.length === 76)).toBe(true);
+      expect(Buffer.compare(Buffer.from(lines.join(""), "base64"), bytes)).toBe(0);
+      const row = db.query("SELECT file_name AS f, mime_type AS m, size_bytes AS s, attachment_type AS t, created_at AS c FROM message_attachments WHERE local_path = ?").get(st.path) as
+        | { f: string; m: string; s: number; t: string; c: string }
+        | null;
+      expect(row).not.toBeNull();
+      expect(row!.f).toBe(fileName);
+      expect(row!.m).toBe(mime);
+      expect(row!.s).toBe(bytes.length);
+      expect(row!.c).toMatch(/^\d{4}-\d\d-\d\dT/);
+    }
+  });
+
+  test("Email multipart/mixed: CRLF injection in file name / mime cannot add headers or parts; > 16 MiB -> -323", async () => {
+    const st = stageRow(30, {
+      fileName: 'x\r\nBcc: evil@attacker.test\r\n"y/../z.pdf',
+      mime: "application/pdf\r\nBcc: evil@attacker.test",
+      mediaType: "file",
+      bytes: PDF,
+    });
+    const before = smtpServer.received.length;
+    const r = await sendAtt(30, [{ type: "attachment", stagedAttachmentId: st.id, text: "inj\r\nBcc: evil@attacker.test" }]);
+    expect(r.err).toBeUndefined();
+    const mail = smtpServer.received[smtpServer.received.length - 1];
+    expect(smtpServer.received.length).toBe(before + 1);
+    const hdrBlock = mail.data.slice(0, mail.data.indexOf("\r\n\r\n"));
+    expect(hdrBlock).not.toMatch(/^Bcc:/im);
+    const d = decodeMail(mail.data);
+    expect(d.parts.length).toBe(2);
+    expect(d.parts[1].headers.split("\r\n").length).toBe(3);
+    expect(d.parts[1].headers).not.toMatch(/\r\nBcc:/i);
+    const fnm = /filename="([^"]*)"/.exec(d.parts[1].headers)!;
+    expect(fnm[1]).not.toMatch(/[\r\n"\\/]/);
+    expect(fnm[1].endsWith(".pdf")).toBe(true);
+    // over 16 MiB raw for email
+    const big = stageRow(30, { fileName: "big.bin", mime: "application/octet-stream", mediaType: "file", bytes: null, sparse: 16 * 1024 * 1024 + 1 });
+    const rb = await sendAtt(30, [{ type: "attachment", stagedAttachmentId: big.id }]);
+    expect(rb.err?.code).toBe(-323);
+    expect(smtpServer.received.length).toBe(before + 1);
+  });
+
   test("outbox_ops: startDirect, forwardMessage, messageReactions, importGroupMembers", async () => {
     // startDirect creates new WhatsApp conversation + queues initial message
     const sd = await worker.call("conversationNetwork.startDirect", {
@@ -911,5 +1390,222 @@ describe("rustsale-media-worker pure-Rul E2E", () => {
     } finally {
       await eqWorker.close();
     }
+  });
+});
+
+// RS #446 Track 1B: conversationNetwork.stageClipboardImage (pure Rul: fork+execvp, 0 shell).
+describe("rustsale-media-worker stageClipboardImage (#446)", () => {
+  let workDir = "";
+  let dataDir = "";
+  let mockDir = "";
+  let db!: Database;
+  let worker!: MediaWorkerHarness;
+
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(64)]);
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(64)]);
+  const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x40, 0, 0, 0]), Buffer.from("WEBP"), randomBytes(64)]);
+  const GIF = Buffer.concat([Buffer.from("GIF89a"), randomBytes(64)]);
+  const MiB = 1024 * 1024;
+
+  function setClip(tool: "wl-paste" | "xclip", mime: string | null, payload: Buffer | null, mode = "normal"): void {
+    for (const f of ["mime", "payload", "mode"]) rmSync(join(mockDir, `${tool}.${f}`), { force: true });
+    if (mime !== null) writeFileSync(join(mockDir, `${tool}.mime`), mime);
+    if (payload !== null) writeFileSync(join(mockDir, `${tool}.payload`), payload);
+    writeFileSync(join(mockDir, `${tool}.mode`), mode);
+  }
+  function resetClip(): void {
+    setClip("wl-paste", null, null);
+    setClip("xclip", null, null);
+    rmSync(join(mockDir, "calls.log"), { force: true });
+  }
+  function mockScript(tool: string): string {
+    return `#!/bin/sh
+D="${mockDir}"
+echo "${tool} $*" >> "$D/calls.log"
+mode=$(cat "$D/${tool}.mode" 2>/dev/null || echo normal)
+[ "$mode" = hang ] && exec sleep 30
+want=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-t" ] || [ "$1" = "--type" ]; then want="$2"; shift; fi
+  shift
+done
+[ -f "$D/${tool}.payload" ] || exit 1
+[ "$(cat "$D/${tool}.mime" 2>/dev/null)" = "$want" ] || exit 1
+exec cat "$D/${tool}.payload"
+`;
+  }
+  const pids = () => (worker.proc as { pid: number }).pid;
+  const fdCount = () => Bun.spawnSync(["ls", `/proc/${pids()}/fd`]).stdout.toString().trim().split("\n").length;
+  const children = () =>
+    Bun.spawnSync(["ps", "-o", "pid=,stat=", "--ppid", String(pids())]).stdout.toString().trim();
+
+  beforeAll(async () => {
+    workDir = mkdtempSync(join(tmpdir(), "rsv4-clip-e2e-"));
+    const buildOut = join(workDir, "bin");
+    const proc = Bun.spawnSync(["bash", BUILD_SCRIPT, buildOut], {
+      env: {
+        ...process.env,
+        RUL_BIN: process.env.RUL_BIN || "/home/arch/.cargo/bin/rul",
+        RUL_STDLIB_DIR: process.env.RUL_STDLIB_DIR || "/home/arch/Project/rul/stdlib",
+      },
+    });
+    if (proc.exitCode !== 0) throw new Error(`build failed:\n${proc.stderr.toString()}`);
+    dataDir = join(workDir, "data");
+    mockDir = join(workDir, "mockbin");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    mkdirSync(mockDir, { recursive: true });
+    for (const t of ["wl-paste", "xclip"]) {
+      writeFileSync(join(mockDir, t), mockScript(t));
+      chmodSync(join(mockDir, t), 0o755);
+    }
+    resetClip();
+    db = initTestDb(join(dataDir, "rustsale.db"));
+    db.run("INSERT INTO channel_accounts (id, channel, provider_account_key, display_name, enabled, connection_status) VALUES (1, 'whatsapp', 'wa-1', 'WA', 1, 'connected')");
+    db.run("INSERT INTO channel_conversations (id, channel_account_id, external_thread_id, kind, title) VALUES (10, 1, '84901234567@s.whatsapp.net', 'direct', 'WA Lead')");
+    worker = new MediaWorkerHarness(
+      join(buildOut, "rustsale-media-worker"),
+      ["--stdio", "--data-dir", dataDir, "--secret-store", "env"],
+      {
+        PATH: `${mockDir}:${process.env.PATH ?? ""}`,
+        WAYLAND_DISPLAY: "wayland-test",
+        DISPLAY: ":99",
+        RUSTSALE_SECRET_FACEBOOK_VAULT_KEY: randomBytes(32).toString("base64"),
+      },
+    );
+    // warm-up: the first DB-touching op opens the SQLite handles (db/wal/shm); FD baselines are taken after it.
+    const warm = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(warm.ok).toBeNull();
+  });
+
+  afterAll(async () => {
+    if (worker) await worker.close();
+    if (db) db.close();
+    if (workDir) rmSync(workDir, { recursive: true, force: true });
+  });
+
+  type Staged = { stagedAttachmentId: string; mediaType: string; mimeType: string; fileName: string; fileSizeBytes: number; expiresAt: string };
+
+  for (const [label, buf, mime, ext] of [
+    ["PNG", PNG, "image/png", "png"],
+    ["JPEG", JPEG, "image/jpeg", "jpg"],
+    ["WebP", WEBP, "image/webp", "webp"],
+    ["GIF", GIF, "image/gif", "gif"],
+  ] as const) {
+    test(`wl-paste ${label}: staged row, 0600, magic ok`, async () => {
+      resetClip();
+      setClip("wl-paste", mime, buf);
+      const fds = fdCount();
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+      expect(r.err).toBeUndefined();
+      const s = r.ok as Staged;
+      expect(s.mediaType).toBe("image");
+      expect(s.mimeType).toBe(mime);
+      expect(s.fileSizeBytes).toBe(buf.length);
+      expect(s.fileName).toMatch(new RegExp(`^clipboard-[0-9a-f]{8}\\.${ext}$`));
+      expect(s.expiresAt.length).toBeGreaterThan(10);
+      const row = db.query("SELECT * FROM conversation_staged_attachments WHERE staged_attachment_id = ?").get(s.stagedAttachmentId) as Record<string, unknown>;
+      expect(row.status).toBe("staged");
+      expect(row.media_type).toBe("image");
+      expect(row.conversation_id).toBe(10);
+      expect(row.file_size_bytes).toBe(buf.length);
+      const lp = row.local_path as string;
+      expect(lp.startsWith(join(dataDir, "attachments-spool") + "/")).toBe(true);
+      expect(statSync(lp).mode & 0o777).toBe(0o600);
+      expect(readFileSync(lp).equals(buf)).toBe(true);
+      expect(fdCount()).toBe(fds);
+      expect(children()).toBe("");
+      // wl-paste used, xclip never reached
+      const calls = readFileSync(join(mockDir, "calls.log"), "utf8");
+      expect(calls).toContain("wl-paste");
+      expect(calls).not.toContain("xclip");
+    });
+  }
+
+  test("falls back to xclip when wl-paste has no image", async () => {
+    resetClip();
+    setClip("xclip", "image/png", PNG);
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversation_id: 10 });
+    expect(r.err).toBeUndefined();
+    expect((r.ok as Staged).mimeType).toBe("image/png");
+    const calls = readFileSync(join(mockDir, "calls.log"), "utf8");
+    expect(calls).toContain("wl-paste");
+    expect(calls).toContain("xclip -selection clipboard");
+  });
+
+  test("empty clipboard / text only -> ok:null, no staged row, no tmp left", async () => {
+    resetClip();
+    const before = (db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n;
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err).toBeUndefined();
+    expect(r.ok).toBeNull();
+    expect((db.query("SELECT COUNT(*) AS n FROM conversation_staged_attachments").get() as { n: number }).n).toBe(before);
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+  });
+
+  test("invalid / unknown conversation -> -311 / -312", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", PNG);
+    for (const bad of [0, -5, "x", 1.5, null]) {
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: bad as number });
+      expect(r.err?.code).toBe(-311);
+    }
+    const none = await worker.call("conversationNetwork.stageClipboardImage", {});
+    expect(none.err?.code).toBe(-311);
+    const nf = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 99999 });
+    expect(nf.err?.code).toBe(-312);
+  });
+
+  test("> 8 MiB -> -304 and tmp removed", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", Buffer.concat([PNG, Buffer.alloc(8 * MiB + 16, 7)]));
+    const fds = fdCount();
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err?.code).toBe(-304);
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+    expect(fdCount()).toBe(fds);
+    expect(children()).toBe("");
+  });
+
+  test("exactly 8 MiB image is accepted", async () => {
+    resetClip();
+    const big = Buffer.concat([PNG, Buffer.alloc(8 * MiB - PNG.length, 1)]);
+    setClip("wl-paste", "image/png", big);
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    expect(r.err).toBeUndefined();
+    expect((r.ok as Staged).fileSizeBytes).toBe(8 * MiB);
+  });
+
+  test("SVG / HTML / text / binary garbage -> -305", async () => {
+    for (const bad of [
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+      Buffer.from("<html><body>hi</body></html>"),
+      Buffer.from("just text"),
+      randomBytes(200).map((b, i) => (i < 4 ? 0 : b)),
+      Buffer.from("RIFF\0\0\0\0WAVE"),
+    ]) {
+      resetClip();
+      setClip("wl-paste", "image/png", Buffer.from(bad));
+      const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+      expect(r.err?.code).toBe(-305);
+    }
+    expect(Bun.spawnSync(["ls", join(dataDir, "attachment-spool")]).stdout.toString().trim()).toBe("");
+  });
+
+  test("hung helper: worker answers within the budget, helper killed, 0 zombies, 0 FD leaks", async () => {
+    resetClip();
+    setClip("wl-paste", "image/png", PNG, "hang");
+    setClip("xclip", "image/png", PNG, "hang");
+    const fds = fdCount();
+    const t0 = Date.now();
+    const r = await worker.call("conversationNetwork.stageClipboardImage", { conversationId: 10 });
+    const dt = Date.now() - t0;
+    expect(r.err).toBeUndefined();
+    expect(r.ok).toBeNull();
+    expect(dt).toBeLessThan(6000);
+    expect(children()).toBe("");
+    expect(fdCount()).toBe(fds);
+    const ping = await worker.call("ping");
+    expect(ping.ok).toBe("pong");
+    expect(Bun.spawnSync(["pgrep", "-f", `sleep 30`]).stdout.toString().trim()).toBe("");
   });
 });

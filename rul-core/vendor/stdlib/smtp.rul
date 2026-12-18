@@ -16,8 +16,8 @@
 #     5: base64.out  (u8:plain,  0..67108864)
 #   Exported:
 #     6: smtp.cfg    (u8:plain,  0..65536)    [0..49152) caller strings, [49152..65536) internal scratch
-#     7: smtp.body   (u8:plain,  0..4194304)  UTF-8 email body buffer
-#     8: smtp.tx     (u8:plain,  0..8388608)  outgoing wire buffer (auto-grown on demand)
+#     7: smtp.body   (u8:plain,  0..25165824)  UTF-8 email body buffer
+#     8: smtp.tx     (u8:plain,  0..52428800)  outgoing wire buffer (auto-grown on demand)
 #     9: smtp.rx     (u8:plain,  0..65536)    [0..32768) last reply text, [32768..65536) raw rx window
 #    10: smtp.meta   (i64:plain, 0..128)      protocol state, offsets/lens, modes, reply code, error
 #
@@ -83,8 +83,8 @@ const B64_MAX_BYTES = 67108864
 
 const SMTP_CFG_MAX = 65536
 const SMTP_CFG_CALLER_MAX = 49152
-const SMTP_BODY_MAX = 4194304
-const SMTP_TX_MAX = 8388608
+const SMTP_BODY_MAX = 25165824
+const SMTP_TX_MAX = 52428800
 const SMTP_RX_MAX = 65536
 const SMTP_RX_WIN_BASE = 32768
 const SMTP_RX_WIN_CAP = 32768
