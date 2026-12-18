@@ -256,6 +256,40 @@ test("#446 Ctrl+V of an image file stages it as a composer attachment, on every 
   app.dispose();
 });
 
+test("#446 a caption + file leaves as ONE attachment part carrying the text on Email, and as text part + attachment part on Zalo, WhatsApp and Messenger", async () => {
+  const rig = createArea5Rig(`/tmp/rs-mol-446-caption-${Date.now()}`);
+  seedRig(rig);
+  const app = await openMolArea5(rig, { platform: "linux" });
+  await app.waitFor("id:inbox-lead:10", { timeout: 8000 });
+  await app.press("id:inbox-lead:10");
+  for (const channel of CHANNELS) {
+    await app.waitFor(`id:composer-target-${CONV[channel]}`, { timeout: 8000 });
+    await app.press(`id:composer-target-${CONV[channel]}`);
+    await app.paste("id:composer", { files: ["assets/tray-icon.png"] });
+    await app.waitFor("id:attachment-preview-queue", { timeout: 8000 });
+    await setText(app, "id:composer", `Chú thích ${channel}`);
+    const before = rig.engineCalls.filter((c) => c.op === "conversationActions.sendBatch").length;
+    await app.press("id:send");
+    await app.waitUntil(() => rig.engineCalls.filter((c) => c.op === "conversationActions.sendBatch").length > before, { timeout: 8000 });
+    const sent = rig.engineCalls.filter((c) => c.op === "conversationActions.sendBatch").at(-1);
+    expect(Number(sent?.args.conversationId)).toBe(CONV[channel]);
+    const parts = (sent?.args.parts ?? []) as Array<Record<string, unknown>>;
+    if (channel === "email") {
+      // One multipart/mixed mail: a single attachment part that already holds the caption.
+      expect(parts).toHaveLength(1);
+      expect(parts[0]?.type).toBe("attachment");
+      expect(parts[0]?.text).toBe(`Chú thích ${channel}`);
+      expect(typeof parts[0]?.stagedAttachmentId).toBe("string");
+    } else {
+      expect(parts.map((p) => p.type)).toEqual(["text", "attachment"]);
+      expect(parts[0]?.text).toBe(`Chú thích ${channel}`);
+      expect(parts[1]?.text).toBeUndefined();
+    }
+    await app.waitFor("id:attachment-preview-queue", { state: "gone", timeout: 8000 });
+  }
+  app.dispose();
+});
+
 test("#446 Ctrl+V and drop of local files (file:// URIs) stage ordinary files; a link, an empty file or a path with .. are refused with a sentence", async () => {
   const rig = createArea5Rig(`/tmp/rs-mol-446-uris-${Date.now()}`);
   seedRig(rig);

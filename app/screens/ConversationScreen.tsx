@@ -1730,7 +1730,11 @@ export function ConversationScreen() {
         const batchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const parts: Record<string, unknown>[] = [];
         let partIndex = 0;
-        if (text !== "") {
+        // Email: the backend sends one mail per part, so the caption rides on the first attachment part and the
+        // text + files leave as ONE multipart/mixed mail. Zalo, WhatsApp and Messenger keep the text part apart
+        // (the Messenger Graph API needs text and attachment as separate sends).
+        const captionOnFirstAttachment = t.channel === "email" && text !== "" && readyAttachments.length > 0;
+        if (text !== "" && !captionOnFirstAttachment) {
           partIndex += 1;
           parts.push({
             clientPartId: `${batchId}-p${partIndex}`,
@@ -1745,6 +1749,7 @@ export function ConversationScreen() {
             clientPartId: `${batchId}-p${partIndex}`,
             type: "attachment",
             stagedAttachmentId: att.stagedAttachmentId,
+            ...(captionOnFirstAttachment && partIndex === 1 ? { text } : {}),
           });
         }
         await ConversationActions.sendBatch({
