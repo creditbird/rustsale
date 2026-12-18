@@ -24,6 +24,8 @@ import {
   MockSignalSession,
   MockWaEdgeServer,
   pbBool,
+  pbMap,
+  waUnpad,
   pbBytes,
   pbU,
   resolveWaWorkerBin,
@@ -313,10 +315,10 @@ interface Rig {
   stop: () => Promise<void>;
 }
 
-async function makeRig(name: string): Promise<Rig> {
+async function makeRig(name: string, autoAckOutbound = false): Promise<Rig> {
   const dataDir = path.join(suiteTmpDir, name);
   const dbPath = initLegacyDb(dataDir);
-  const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondMediaConn: true, autoRespondPreKey: true });
+  const edge = await MockWaEdgeServer.start({ autoRespondPing: true, autoRespondMediaConn: true, autoRespondPreKey: true, autoAckOutbound });
   const cdn = startHistoryCdn(edge.certPath, edge.keyPath);
   const env = edge.workerEnv({
     RUSTSALE_WA_WS_INSECURE_LOOPBACK: "0",
@@ -543,6 +545,136 @@ describe("RS #432 WhatsApp reactions E2E: wa-worker thật (live + HistorySync) 
       react("LV-R-3", ""); // gỡ
       await pollUntil(() => nInv() >= 3, 10000, 50, "invalidated#3");
       expect(activeReactions(rig.db, "LV-MSG-1")).toEqual([]);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("Gửi đi: conversationNetwork.setReaction (thả/đổi/gỡ) -> Message.reactionMessage field 46 qua Signal thật, message_reactions, {reactions}, invalidated", async () => {
+    if (skip()) return;
+    const rig = await makeRig("outbound", true);
+    try {
+      const keys = rig.edge.getOrCreatePeerKeys(PEER_LIVE);
+      const sess = MockSignalSession.initAlice(keys, noOpkBundle(rig.edge));
+      rig.conn.sendInboundSignal1to1({ id: "OR-MSG-1", from: PEER_LIVE, notify: "Khach Out", session: sess, protoBytes: encodeWaTextMessage("khach nhan tin") });
+      await pollUntil(() => scalar(rig.db, "SELECT COUNT(*) c FROM messages WHERE provider_message_id = 'OR-MSG-1'") === 1, 10000, 50, "msg ingested");
+      const row = rig.db.query("SELECT id, conversation_id FROM messages WHERE provider_message_id = 'OR-MSG-1'").get() as { id: number; conversation_id: number };
+      const ins = (dir: string, ct: string, pmid: string | null, convId = row.conversation_id) =>
+        Number(rig.db.query(
+          `INSERT INTO messages (conversation_id, direction, content_type, text_content, content_json, provider_message_id, ingested_at, status)
+           VALUES (?, ?, ?, 'x', '{}', ?, ?, 'sent')`,
+        ).run(convId, dir, ct, pmid, new Date().toISOString()).lastInsertRowid);
+      const ownId = ins("outbound", "text", "OR-OWN-1");
+      const noPm = ins("outbound", "text", null);
+      const sysId = ins("system", "system", "OR-SYS-1");
+      const callId = ins("inbound", "call", "OR-CALL-1");
+      const grp = Number(rig.db.query(
+        `INSERT INTO channel_conversations (channel_account_id, external_thread_id, kind, created_at, updated_at)
+         VALUES (?, ?, 'group', ?, ?)`,
+      ).run(rig.accountId, GROUP, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+      const grpMsg = ins("inbound", "text", "OR-GRP-1", grp);
+
+      let rid = 0;
+      const call = async (args: Record<string, any>) => {
+        const id = `rx-${++rid}`;
+        rig.worker.send({ id, op: "conversationNetwork.setReaction", args });
+        return rig.worker.waitFor((m) => m.id === id, 10000);
+      };
+      const nInv = () => rig.worker.eventsByName("conversation-invalidated").filter((m) => m.data?.reason === "reaction").length;
+      const decode = async (n: number) => {
+        const rec = await rig.edge.waitForOutboundMessage(n, 15000);
+        const node = rec.node;
+        const enc = (node.content as any[]).find((c) => c.tag === "enc");
+        expect(enc).toBeTruthy();
+        expect(node.attrs.to).toBe(PEER_LIVE);
+        expect(node.attrs.type).toBe("reaction");
+        const msg = pbMap(waUnpad(sess.decryptSignalMessage(enc.content as Buffer)));
+        expect(msg.has(46)).toBe(true);
+        const rm = pbMap(msg.get(46)!.bytes!);
+        const key = pbMap(rm.get(1)!.bytes!);
+        return {
+          remote: key.get(1)!.bytes!.toString("utf8"),
+          fromMe: Number(key.get(2)?.val ?? 0n),
+          id: key.get(3)!.bytes!.toString("utf8"),
+          hasParticipant: key.has(4),
+          text: rm.get(2)?.bytes?.toString("utf8") ?? "",
+          tsMs: Number(rm.get(4)?.val ?? 0n),
+        };
+      };
+      const selfExt = (rig.db.query("SELECT self_external_id s FROM channel_accounts WHERE id = ?").get(rig.accountId) as { s: string | null }).s;
+      const selfActor = selfExt && selfExt !== "" ? selfExt : "self";
+
+      // 1. thả tim vào tin khách (inbound => fromMe=false)
+      const r1 = await call({ messageId: row.id, reaction: "heart", clientMutationId: "cm-1" });
+      expect(r1.err).toBeUndefined();
+      expect(r1.ok.status).toBe("succeeded");
+      expect(r1.ok.clientMutationId).toBe("cm-1");
+      expect(r1.ok.messageId).toBe(row.id);
+      expect(r1.ok.reaction).toBe("heart");
+      expect(r1.ok.requestedActive).toBe(true);
+      expect(r1.ok.reactions).toEqual([{ reactionIcon: "❤️", count: 1, includesMe: true, actors: [{ externalId: selfActor }] }]);
+      await pollUntil(() => nInv() >= 1, 10000, 50, "invalidated#1");
+      expect(activeReactions(rig.db, "OR-MSG-1")).toEqual([{ actor: selfActor, reaction: "❤️" }]);
+      const p1 = await decode(1);
+      expect(p1).toMatchObject({ remote: PEER_LIVE, fromMe: 0, id: "OR-MSG-1", text: "❤️", hasParticipant: false });
+      expect(Math.abs(p1.tsMs - Date.now())).toBeLessThan(60_000);
+
+      // 2. đổi sang 👍 (snake_case + emoji thô) — ack của lần 1 đã giải phóng slot
+      const r2 = await call({ message_id: row.id, reaction_icon: "👍", client_mutation_id: "cm-2" });
+      expect(r2.err).toBeUndefined();
+      expect(r2.ok.reactions).toEqual([{ reactionIcon: "👍", count: 1, includesMe: true, actors: [{ externalId: selfActor }] }]);
+      const p2 = await decode(2);
+      expect(p2).toMatchObject({ id: "OR-MSG-1", text: "👍", fromMe: 0 });
+      expect(activeReactions(rig.db, "OR-MSG-1")).toEqual([{ actor: selfActor, reaction: "👍" }]);
+
+      // 3. gỡ (active:false) => text rỗng, removed_at, reactions rỗng
+      const r3 = await call({ messageId: row.id, reaction: "like", active: false });
+      expect(r3.err).toBeUndefined();
+      expect(r3.ok.requestedActive).toBe(false);
+      expect(r3.ok.reactions).toEqual([]);
+      const p3 = await decode(3);
+      expect(p3).toMatchObject({ id: "OR-MSG-1", text: "" });
+      expect(activeReactions(rig.db, "OR-MSG-1")).toEqual([]);
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM message_reactions r JOIN messages m ON m.id = r.message_id WHERE m.provider_message_id = 'OR-MSG-1' AND r.removed_at IS NOT NULL")).toBe(1);
+      expect(nInv()).toBeGreaterThanOrEqual(3);
+
+      // 4. tin của chính shop (outbound) => key.fromMe=true; mã khác: haha/wow/cry/angry/thanks
+      const codes: Array<[string, string]> = [["haha", "😂"], ["wow", "😮"], ["cry", "😢"], ["angry", "😡"], ["thanks", "🙏"]];
+      let n = 3;
+      for (const [code, emoji] of codes) {
+        const r = await call({ messageId: ownId, reaction: code });
+        expect(r.err).toBeUndefined();
+        expect(r.ok.reactions[0].reactionIcon).toBe(emoji);
+        const p = await decode(++n);
+        expect(p).toMatchObject({ id: "OR-OWN-1", fromMe: 1, text: emoji });
+      }
+
+      // 5. từ chối
+      const bad = async (args: Record<string, any>) => {
+        const r = await call(args);
+        expect(r.ok == null).toBe(true);
+        expect(r.err).toBeTruthy();
+        return r.err;
+      };
+      await bad({ messageId: 99999999, reaction: "heart" });
+      await bad({ messageId: noPm, reaction: "heart" });
+      await bad({ messageId: sysId, reaction: "heart" });
+      await bad({ messageId: callId, reaction: "heart" });
+      await bad({ messageId: grpMsg, reaction: "heart" });
+      await bad({ reaction: "heart" });
+      await bad({ messageId: row.id });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(rig.edge.outboundMessages.length).toBe(n); // không có gói thừa
+      expect(scalar(rig.db, "SELECT COUNT(*) c FROM message_reactions r JOIN messages m ON m.id = r.message_id WHERE m.id IN (?, ?, ?, ?)", noPm, sysId, callId, grpMsg)).toBe(0);
+
+      // 6. hai đầu: rul-worker timeline thấy reaction của shop
+      const rr = await readerFor(rig.dbPath);
+      try {
+        const js = JSON.stringify(await rr.timeline(row.conversation_id));
+        expect(js).toContain("🙏");
+      } finally {
+        rr.rw.close();
+      }
     } finally {
       await rig.stop();
     }
