@@ -1813,8 +1813,14 @@ test("Area 5 · B2b mention state never leaks to another group and members are r
   await app.waitFor("id:composer-mention-501", { timeout: 4000 });
   const readsBeforeSync = reads(801);
   rig.groupMembersByConv[801] = [member(501, "Lê Thành Viên Mới"), member(503, "Lê Mới Vào")];
+  // The mention list is a popover that closes on a press outside: a user dismisses it (Escape) before pressing the sync button.
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:composer-mention-501"), { timeout: 4000 });
   await app.press("id:conv-sync-group-btn");
   await app.waitUntil(() => rig.engineCalls.some((c) => c.op === "conversationNetwork.syncZaloGroupHistory"), { timeout: 4000 });
+  // The list was dismissed: typing the mention again opens it on the members read after the sync.
+  await setText(app, "id:composer", "@L");
+  await setText(app, "id:composer", "@Lê");
   await app.waitFor("id:composer-mention-503", { timeout: 4000 });
   expect(reads(801)).toBeGreaterThan(readsBeforeSync);
 });

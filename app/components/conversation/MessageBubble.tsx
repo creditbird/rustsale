@@ -31,6 +31,7 @@ import {
   type TimelineMessageWithSender,
   type ZaloStickerRef,
 } from "../../stores/conversationAdv";
+import { MAX_RESOLVED_MEDIA } from "../../stores/mediaSpool";
 import { formatEmoticons } from "../../stores/emoticons";
 import { extractMessageMentions } from "../../stores/mentions";
 import {
@@ -125,6 +126,12 @@ function InlineImageAttachment(props: {
   const thumbDecodeError = signal(false);
   let lastAttId = props.att().id;
   let requestedAttId: number | null = null;
+  // RS #454: the bubble cache is an LRU (`MAX_RESOLVED_MEDIA`). Late answers of rows that were bound and scrolled away can
+  // evict a visible row's photo (or its in-flight answer), and `requestedAttId` alone would leave it on `Đang tải ảnh…`
+  // forever. When the cache is FULL and this still-bound row is missing from it, it asks again; `ensure` dedupes in-flight
+  // work, and the bound keeps a window of >8 visible photos from ping-ponging.
+  const MAX_MEDIA_REREQUESTS = 6;
+  let rerequests = 0;
   const thumbUrl = () => safeMediaUrl(props.att().thumbnailUrl);
   const useThumb = () => thumbUrl() !== null && !thumbDecodeError();
 
@@ -142,6 +149,7 @@ function InlineImageAttachment(props: {
     if (a.id !== lastAttId) {
       lastAttId = a.id;
       requestedAttId = null;
+      rerequests = 0;
       imgDecodeError.set(false);
       thumbDecodeError.set(false);
       thumbFileError.set(false);
@@ -151,9 +159,22 @@ function InlineImageAttachment(props: {
       if (thumbFile() === null) props.ensureAttachmentThumb?.(a.id, a.localPath ?? null);
       return;
     }
-    if (a.id > 0 && !useThumb() && requestedAttId !== a.id) {
-      requestedAttId = a.id;
-      props.ensureAttachmentMedia(a);
+    if (a.id > 0 && !useThumb()) {
+      if (requestedAttId !== a.id) {
+        requestedAttId = a.id;
+        props.ensureAttachmentMedia(a);
+      } else {
+        const cache = props.resolvedMedia();
+        if (
+          cache[a.id] === undefined &&
+          Object.keys(cache).length >= MAX_RESOLVED_MEDIA &&
+          !props.mediaFailedIds().has(a.id) &&
+          rerequests < MAX_MEDIA_REREQUESTS
+        ) {
+          rerequests += 1;
+          props.ensureAttachmentMedia(a);
+        }
+      }
     }
   });
 

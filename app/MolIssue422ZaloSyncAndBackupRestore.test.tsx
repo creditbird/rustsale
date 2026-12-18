@@ -3,6 +3,7 @@
 // (one `.rsbak` file): create, then restore in two steps through a chunked stage. Headless, against the test core with overrides.
 import { expect, test } from "nsh/test";
 import { Demo } from "./test/demoHarness";
+import { emitEvent } from "./harness/emitEvent";
 import { openTestApp, startTestCore, type OpenTestAppOptions } from "./test/testCore";
 import { fakeSystem } from "./gapFakes";
 import { BACKUP_CHUNK_BYTES, BACKUP_SAY, formatBytes, hasBackupExtension, pickAndStageBackup, type BackupStageDeps } from "./stores/backupRestore";
@@ -434,13 +435,14 @@ test("RS #422 Settings: leaving the screen with a staged file discards it (no le
     "Settings.stageBackupFinish": () => ({ stagePath: "/data/stage/leak.rsbak", sizeBytes: 3 }),
     "Settings.stageBackupDiscard": (o: unknown) => { discards.push(o); return { discarded: true }; },
     "Settings.inspectBackup": (p: unknown) => ({ inputPath: String(p), format: "rsbak", valid: true, createdAt: null, sha256: "s", sizeBytes: 3, summary }),
-  });
+  }, fakeSystem(), "./harness/EventApp.tsx");
   app.onPick(() => [{ name: "leak.rsbak", data: new Uint8Array([1, 2, 3]) }]);
   await app.press("id:settings-backup-restore-open");
   await app.waitFor("id:settings-backup-pick");
   await app.press("id:settings-backup-pick");
   await app.waitFor("id:settings-backup-confirm", { timeout: 8000 });
-  await app.press("id:nav-leads");
+  // A route change from outside (a notification click) with the restore modal open: the sidebar is under its backdrop.
+  await emitEvent(app, "route-leads");
   await app.waitUntil(() => discards.some((d) => (d as { stageId?: string }).stageId === "stg-leak"), { timeout: 4000 });
 });
 

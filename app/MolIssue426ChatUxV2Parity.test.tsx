@@ -398,8 +398,13 @@ test("RS #432 R3: a Messenger reaction pill stays visible but read-only; a Whats
 
   await app.press("id:inbox-lead:502"); // messenger
   await app.waitFor("id:msg-reaction-7002-0", { timeout: 6000 });
-  await app.press("id:msg-reaction-7002-0");
-  await app.press("id:msg-reaction-7002-0");
+  // A read-only pill opens the "who reacted" popover (its backdrop covers the page); Escape closes it, as a user dismisses it.
+  for (let tap = 0; tap < 2; tap += 1) {
+    await app.press("id:msg-reaction-7002-0");
+    await app.waitFor("id:msg-reaction-actors-7002", { timeout: 4000 });
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:msg-reaction-actors-7002"), { timeout: 4000 });
+  }
   const engineReact = () => rig.engineCalls.filter((c) => c.op === "conversationNetwork.setReaction");
   expect(call(rig, "conversationNetwork.setReaction")).toHaveLength(0);
   expect(engineReact()).toHaveLength(0);
