@@ -1,7 +1,7 @@
-import { effect, Image, signal, Text, View } from "nsh";
+import { effect, Image, reduceMotion, signal, Text, View } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
 import { ConversationNetwork } from "../../stores/coreBridge";
-import { FOCUS, Icon, IconButton, PRESS, Tooltip } from "../../ui";
+import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, PRESS, Tooltip } from "../../ui";
 import {
   bodyOf,
   hhmm,
@@ -1136,7 +1136,8 @@ export function MessageBubble(props: MessageBubbleProps) {
       <If when={!recalled()}>
         <View
           testID={`msg-actions-${r().id}`}
-          class={`select-none shrink-0 flex-row items-center gap-0.5 rounded-[8px] border border-edge bg-menu px-0.5 py-0.5 shadow-sm transition-opacity duration-150 ease-out absolute top-0.5 xl:static ${out() ? "left-0" : "right-0"} ${
+          style={reactOpen() ? { backdropFilter: BLUR_BAR } : undefined}
+          class={`select-none shrink-0 flex-row items-center gap-0.5 rounded-[8px] border border-edge ${reactOpen() ? GLASS_SURFACE : "bg-menu"} px-0.5 py-0.5 shadow-sm transition-opacity duration-150 ease-out absolute top-0.5 xl:static ${out() ? "left-0" : "right-0"} ${
             reactOpen()
               ? "opacity-100 pointer-events-auto"
               : "opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-focus-within/msg:pointer-events-auto"
@@ -1160,6 +1161,10 @@ export function MessageBubble(props: MessageBubbleProps) {
             margin={8}
             closeOnEscape
             closeOnPressOutside
+            popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+            popupStyle={{ backdropFilter: BLUR_FLOAT }}
+            popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+            popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
             onOpenChange={(e) => setReactOpen(e.open)}
             trigger={
               <IconButton
@@ -1176,7 +1181,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           >
             <View
               testID={`msg-reaction-picker-${r().id}`}
-              class="select-none flex-row items-center gap-0.5 rounded-full border border-edge bg-menu px-1.5 py-0.5 shadow-md"
+              class={`select-none flex-row items-center gap-0.5 rounded-full border border-edge ${GLASS_SURFACE} px-1.5 py-0.5 shadow-md`}
             >
               <Each of={QUICK_REACTIONS} key={(opt) => opt.code}>
                 {(opt) => (
@@ -1275,6 +1280,10 @@ export function MessageBubble(props: MessageBubbleProps) {
             margin={8}
             closeOnEscape
             closeOnPressOutside
+            popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+            popupStyle={{ backdropFilter: BLUR_FLOAT }}
+            popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+            popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
             onOpenChange={(e) => props.onReactionActorsKeyChange?.(e.open ? actorsKey() : null)}
             trigger={
               <IconButton
@@ -1291,7 +1300,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           >
             <View
               testID={`msg-reaction-actors-${r().id}`}
-              class="select-none max-h-[260px] min-w-[200px] gap-2 rounded-[10px] border border-edge bg-menu p-2 shadow-md"
+              class={`select-none max-h-[260px] min-w-[200px] gap-2 rounded-[10px] border border-edge ${GLASS_SURFACE} p-2 shadow-md`}
             >
               <Each of={reactions()} key={(g, idx) => `actors-${g.reactionIcon}-${idx}`}>
                 {(g) => (

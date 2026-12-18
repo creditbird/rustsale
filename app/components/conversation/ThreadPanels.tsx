@@ -1,6 +1,6 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Button as Base, Popover } from "nsh/base";
-import { Badge, Chip, FOCUS, Icon, IconButton, Input, PRESS } from "../../ui";
+import { Badge, BLUR_BAR, BLUR_FLOAT, Chip, FOCUS, Icon, IconButton, Input, POPUP_FROM, POPUP_MOTION, PRESS } from "../../ui";
 import { bodyOf, hhmm, type TimelineMessage } from "../../stores/format";
 import {
   evaluateFacebookWindow,
@@ -37,8 +37,8 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
 
   return (
     <If when={activePin() !== null}>
-      <View testID="pinned-message-banner" class="border-b-[0.5px] border-edge">
-        <View class="flex-row items-center justify-between gap-2 bg-inset px-4 py-2">
+      <View testID="pinned-message-banner" class="border-b-[0.5px] border-edge" style={{ backdropFilter: BLUR_BAR }}>
+        <View class="flex-row items-center justify-between gap-2 bg-inset/94 px-4 py-2">
           <Popover
             open={expanded()}
             placement="bottom"
@@ -47,9 +47,10 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
             margin={8}
             closeOnEscape
             closeOnPressOutside
-            popupClass="transition-opacity duration-150 ease-out"
-            popupStartingClass="opacity-0"
-            popupEndingClass="opacity-0"
+            popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+            popupStyle={{ backdropFilter: BLUR_FLOAT }}
+            popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+            popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
             onOpenChange={(e) => {
               // Bấm nút toggle đã được `onPress` của chính nó xử lý; popover chỉ lo Esc/bấm ra ngoài.
               if (!e.open && e.reason !== "triggerPress") expanded.set(false);
@@ -83,7 +84,7 @@ export function PinnedMessageBanner(props: PinnedMessageBannerProps) {
             </Base>
             }
           >
-              <View testID="pinned-message-list" class="w-[440px] max-w-full rounded-[10px] border-[0.5px] border-edge bg-panel px-3 py-2 shadow-lg">
+              <View testID="pinned-message-list" class="w-[440px] max-w-full rounded-[10px] border-[0.5px] border-edge bg-panel/94 px-3 py-2 shadow-lg">
                 <Scroll class="max-h-[220px]">
                   <View class="gap-1">
                     <Each of={props.pins()} key={(p) => String(p.messageId)}>

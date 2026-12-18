@@ -1,6 +1,6 @@
-import { effect, Image, signal, Text, View, type JSX, type PasteEvent } from "nsh";
+import { effect, Image, reduceMotion, signal, Text, View, type JSX, type PasteEvent } from "nsh";
 import { Button as Base, Input as BaseInput, Popover } from "nsh/base";
-import { FOCUS, Icon, IconButton, Tooltip } from "../../ui";
+import { BLUR_BAR, BLUR_FLOAT, FOCUS, GLASS_SURFACE, Icon, IconButton, POPUP_FROM, POPUP_MOTION, Tooltip } from "../../ui";
 import { bodyOf, type TimelineMessage } from "../../stores/format";
 import { activeMentionQuery, suggestMembers } from "../../stores/mentions";
 import {
@@ -107,7 +107,8 @@ export function ComposerBox(props: ComposerBoxProps) {
     <View class="px-4 pb-3 pt-1.5">
       <View
         testID="composer-shell"
-        class={`rounded-[22px] border px-3.5 pt-2.5 pb-2 transition-colors duration-150 ease-out ${dragOver() ? "border-accent bg-inset" : "border-edge bg-composer hover:border-hairline focus-within:border-hairline"}`}
+        style={{ backdropFilter: BLUR_BAR }}
+        class={`rounded-[22px] border px-3.5 pt-2.5 pb-2 transition-colors duration-150 ease-out ${dragOver() ? "border-accent bg-inset" : "border-edge bg-composer/94 hover:border-hairline focus-within:border-hairline"}`}
         onFileDragEnter={() => dragOver.set(true)}
         onFileDragLeave={() => dragOver.set(false)}
         onFileDrop={(e) => {
@@ -202,9 +203,10 @@ export function ComposerBox(props: ComposerBoxProps) {
           margin={8}
           closeOnEscape
           closeOnPressOutside
-          popupClass="w-[280px] max-w-full gap-0.5 rounded-[10px] border border-edge bg-menu p-1 shadow-lg transition-opacity duration-150 ease-out"
-          popupStartingClass="opacity-0"
-          popupEndingClass="opacity-0"
+          popupClass={`w-[280px] max-w-full gap-0.5 rounded-[10px] border border-edge ${GLASS_SURFACE} p-1 shadow-lg${reduceMotion() ? "" : ` ${POPUP_MOTION}`}`}
+          popupStyle={{ backdropFilter: BLUR_FLOAT }}
+          popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+          popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
           onOpenChange={(e) => {
             // The input is the trigger: pressing it must not toggle the list, only Esc / outside presses dismiss it.
             if (e.open) return;

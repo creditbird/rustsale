@@ -575,7 +575,7 @@ test("#442 static guard: 0 duration>200ms, 0 transition-all, 0 per-row signal ac
 
 test("#442 recipes & UI-kit contract: motion tokens, #372 parity, no input focus rings, cursor-pointer", () => {
   expect(MOTION_FAST).toBe("duration-150 ease-out");
-  expect(MOTION_OVERLAY).toBe("duration-200 ease-out");
+  expect(MOTION_OVERLAY).toBe("duration-150 ease-out");
   expect(PRESS_SCALE).toContain("transition duration-150 ease-out");
   expect(PRESS_SCALE).toContain("active:scale-[0.97]");
   expect(PRESS_SCALE).toContain("disabled:active:scale-100");

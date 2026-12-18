@@ -8,7 +8,7 @@ export interface TooltipProps {
   /** Text rendered inside the tooltip bubble. */
   text: string;
   placement?: Placement;
-  /** Hover delay in milliseconds (default 250). */
+  /** Hover delay in milliseconds (default 180). */
   delay?: number;
   disabled?: boolean;
   testID?: string;
@@ -23,7 +23,7 @@ export function Tooltip(props: TooltipProps) {
     <BaseTooltip
       testID={props.testID}
       placement={props.placement ?? "top"}
-      delay={props.delay ?? 250}
+      delay={props.delay ?? 180}
       disabled={props.disabled}
       class={
         reduceMotion()

@@ -1,7 +1,7 @@
-import { Scroll, signal, Text, View, type JSX } from "nsh";
+import { reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as Base, Popover, TextView } from "nsh/base";
 import { ConversationActions } from "../../stores/coreBridge";
-import { Badge, Button, Chip, IconButton, Input, Modal, ROW, Textarea } from "../../ui";
+import { Badge, BLUR_FLOAT, Button, Chip, GLASS_SURFACE, IconButton, Input, Modal, POPUP_FROM, POPUP_MOTION, ROW, Textarea } from "../../ui";
 import {
   MAX_QUICK_TEMPLATES,
   rankQuickTemplates,
@@ -66,7 +66,7 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
   const renderPanel = (anchored: boolean) => (
     <View
       testID="quick-template-popover"
-      class={`${anchored ? "w-[380px] max-w-[460px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge bg-menu p-3 shadow-lg`}
+      class={`${anchored ? "w-[380px] max-w-[460px]" : "mx-4 mb-1"} gap-2 rounded-[14px] border border-edge ${anchored ? GLASS_SURFACE : "bg-menu"} p-3 shadow-lg`}
     >
       <View class="flex-row items-center justify-between gap-2">
         <Text class="text-xs font-semibold text-ink">Mẫu trả lời nhanh</Text>
@@ -141,6 +141,10 @@ export function QuickTemplatesPicker(props: QuickTemplatesPickerProps) {
         margin={12}
         closeOnEscape
         closeOnPressOutside
+        popupClass={reduceMotion() ? undefined : POPUP_MOTION}
+        popupStyle={{ backdropFilter: BLUR_FLOAT }}
+        popupStartingClass={reduceMotion() ? undefined : POPUP_FROM}
+        popupEndingClass={reduceMotion() ? undefined : POPUP_FROM}
         onOpenChange={(e) => {
           if (props.onOpenChange) props.onOpenChange(e.open);
           else if (!e.open) props.onClose();

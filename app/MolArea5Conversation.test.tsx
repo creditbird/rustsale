@@ -601,6 +601,8 @@ test("Area 5 · MessageBubble, Reactions, Pin/Unpin Banner, RecallModal, Copy, I
   await app.press("id:msg-react-3001");
   await app.waitFor("id:msg-reaction-picker-3001", { timeout: 4000 });
   await app.press("id:msg-react-opt-3001-heart");
+  // RS #456: the picker leaves with a 150ms fade, so wait for it before pressing the pill beneath it.
+  await app.waitFor("id:msg-reaction-picker-3001", { state: "gone", timeout: 400 });
   await app.waitFor("id:msg-reaction-3001-0", { timeout: 4000 });
   await app.press("id:msg-reaction-3001-0");
   await app.waitFor("id:msg-reaction-3001-0", { state: "gone", timeout: 4000 });

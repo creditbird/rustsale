@@ -1,11 +1,17 @@
-import { reduceMotion, Text, View } from "nsh";
+import { createMotion, effect, reduceMotion, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { JSX } from "nsh";
 import { IconButton } from "./Button";
-import { MOTION_OVERLAY } from "./recipes";
+import { BLUR_SCRIM, MOTION_OVERLAY } from "./recipes";
 
 const DEFAULT_MODAL_CLASS =
   "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg";
+/** 150ms entrance: fade + scale from 97%. `createMotion` settles at once under reduceMotion(). (`Dialog` has no `startingClass`.) */
+const MODAL_ENTER = {
+  duration: 150,
+  easing: "easeOut" as const,
+  keyframes: { opacity: [0, 1], scale: [0.97, 1] },
+};
 
 export interface ModalProps {
   open: boolean;
@@ -20,8 +26,18 @@ export interface ModalProps {
   testID?: string;
 }
 
-/** A centered dialog on the menu surface: 16px radius, hairline edge, smooth <=200ms overlay motion. */
+/** A centered dialog on the menu surface: 16px radius, hairline edge, 150ms overlay motion (<=200ms ceiling) over a 6px frosted scrim. */
 export function Modal(props: ModalProps) {
+  const enter = createMotion();
+  let wasOpen = false;
+  effect(() => {
+    const open = props.open;
+    if (open && !wasOpen) {
+      if (reduceMotion()) enter.reset();
+      else void enter.play(MODAL_ENTER);
+    }
+    wasOpen = open;
+  });
   return (
     <Dialog
       testID={props.testID}
@@ -35,6 +51,8 @@ export function Modal(props: ModalProps) {
       closeOnSwipe={!props.preventClose}
       onOpenChange={(e) => { if (!e.open && !props.preventClose) props.onClose(); }}
       backdropClass={reduceMotion() ? "bg-ink/40" : `bg-ink/40 transition-opacity ${MOTION_OVERLAY}`}
+      backdropStyle={{ backdropFilter: BLUR_SCRIM }}
+      style={enter.style}
       class={`${props.class ?? DEFAULT_MODAL_CLASS}${reduceMotion() ? "" : ` transition ${MOTION_OVERLAY}`}`}
     >
       <View class="min-h-0 flex-1 gap-4">

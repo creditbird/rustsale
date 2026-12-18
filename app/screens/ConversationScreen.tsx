@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, List, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
+import { cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
@@ -249,6 +249,32 @@ export function ConversationScreen() {
   // RS #426: "who reacted" popover (one for the whole timeline), right info drawer, multi-select and the "Đã ghim" strip.
   const activeReactionActorsKey = signal<string | null>(null);
   const infoDrawerOpen = signal(false);
+  // The drawer stays mounted for its 150ms exit (RS #456), then unmounts; 0ms under reduceMotion().
+  const drawerMounted = signal(false);
+  const drawerClosing = signal(false);
+  let drawerExitTimer: ReturnType<typeof setTimeout> | null = null;
+  effect(() => {
+    const open = infoDrawerOpen();
+    if (drawerExitTimer !== null) {
+      clearTimeout(drawerExitTimer);
+      drawerExitTimer = null;
+    }
+    if (open) {
+      drawerClosing.set(false);
+      drawerMounted.set(true);
+    } else if (drawerMounted()) {
+      if (reduceMotion()) {
+        drawerMounted.set(false);
+        return;
+      }
+      drawerClosing.set(true);
+      drawerExitTimer = setTimeout(() => {
+        drawerExitTimer = null;
+        drawerMounted.set(false);
+        drawerClosing.set(false);
+      }, 150);
+    }
+  });
   const selectMode = signal(false);
   const selectedKeys = signal<Set<string>>(new Set());
   const batchDeleteItems = signal<InboxItem[]>([]);
@@ -2492,11 +2518,12 @@ export function ConversationScreen() {
       </View>
 
       {/* Right drawer: profile, members, shared media, pinned messages (closed by default) */}
-      <If when={infoDrawerOpen()}>
+      <If when={drawerMounted()}>
         <If when={current()}>
           {(c) => (
             <ConversationInfoDrawer
               item={c}
+              closing={drawerClosing}
               messages={messages}
               pins={pins}
               isGroup={isActiveGroup}
