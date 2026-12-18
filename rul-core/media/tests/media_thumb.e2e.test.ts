@@ -288,10 +288,18 @@ print(json.dumps({
   return JSON.parse(r.stdout.toString().trim());
 }
 
-function rssKb(pid: number): number {
-  const status = readFileSync(`/proc/${pid}/status`, "utf8");
-  const m = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
-  return m ? Number(m[1]) : 0;
+function smapsKb(pid: number): { rss: number; pss: number; dirty: number; thp: number } {
+  const txt = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+  const pick = (k: string): number => {
+    const m = new RegExp(`^${k}:\\s+(\\d+)\\s+kB`, "m").exec(txt);
+    return m ? Number(m[1]) : 0;
+  };
+  return {
+    rss: pick("Rss"),
+    pss: pick("Pss"),
+    dirty: pick("Private_Dirty"),
+    thp: pick("AnonHugePages"),
+  };
 }
 
 function fdCount(pid: number): number {
@@ -976,7 +984,7 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
     }
   });
 
-  test("Memory & FD leak stability: 100 consecutive 2048x2048 thumbnails keep RSS & FDs flat", async () => {
+  test("Memory & FD leak stability + THP/scratch trim (#454): 100 consecutive 2048x2048 thumbnails stay lean with 0 THP", async () => {
     const base = `http://127.0.0.1:${mediaServer.port}`;
     // Warm up 5 thumbnails so one-time loader/allocator pages settle
     for (let i = 0; i < 5; i++) {
@@ -984,7 +992,7 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
       expect(r.err).toBeUndefined();
     }
     const pid = worker.pid();
-    const rssBefore = rssKb(pid);
+    const mBefore = smapsKb(pid);
     const fdsBefore = fdCount(pid);
 
     for (let i = 0; i < 100; i++) {
@@ -996,14 +1004,19 @@ describe("rustsale-media-worker attachmentThumbnail (#454 Track 2)", () => {
       expect(ok.height).toBe(320);
     }
 
-    const rssAfter = rssKb(pid);
+    const mAfter = smapsKb(pid);
     const fdsAfter = fdCount(pid);
-    const deltaKb = rssAfter - rssBefore;
+    const deltaKb = mAfter.rss - mBefore.rss;
     console.log(
-      `[media_thumb RSS 100x2048px] before=${rssBefore}KB after=${rssAfter}KB delta=${deltaKb}KB fds=${fdsBefore}->${fdsAfter}`,
+      `[media_thumb RAM 100x2048px] before(rss=${mBefore.rss} pss=${mBefore.pss} dirty=${mBefore.dirty} thp=${mBefore.thp}KB) after(rss=${mAfter.rss} pss=${mAfter.pss} dirty=${mAfter.dirty} thp=${mAfter.thp}KB) deltaRss=${deltaKb}KB fds=${fdsBefore}->${fdsAfter}`,
     );
-    // 100 x 2048x2048 RGBA would leak >1,600,000 KB if unref/free leaked; steady-state delta must stay tiny (<20 MiB)
-    expect(deltaKb).toBeLessThan(20 * 1024);
+    // THP disabled -> 0 KiB AnonHugePages; trim_scratch released the prior 20 MiB download buffers
+    expect(mAfter.thp).toBe(0);
+    expect(mAfter.rss).toBeLessThan(28 * 1024);
+    expect(mAfter.pss).toBeLessThan(12 * 1024);
+    expect(mAfter.dirty).toBeLessThan(8 * 1024);
+    // 100 x 2048x2048 RGBA would leak >1,600,000 KB if unref/free leaked; steady-state delta must stay flat
+    expect(deltaKb).toBeLessThan(2 * 1024);
     expect(Math.abs(fdsAfter - fdsBefore)).toBeLessThanOrEqual(2);
     const tmps = readdirSync(join(dataDir, "thumbs")).filter((n) => n.startsWith("."));
     expect(tmps).toEqual([]);

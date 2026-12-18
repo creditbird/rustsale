@@ -96,6 +96,8 @@ ffi 3 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
 ffi 4 lib="libc.so.6" sym="memcpy" params=ptr_mut,i64,i64 ret=i64 worker_safe=true
 ffi 5 lib="libc.so.6" sym="mkdir" params=ptr_nul,i64 ret=i64 worker_safe=true
 ffi 6 lib="libc.so.6" sym="signal" params=i64,i64 ret=i64 worker_safe=true
+# RS #454 T2: prctl(PR_SET_THP_DISABLE=41, 1, 0, 0, 0) prevents THP=always from backing sparse Rul regions with 2 MiB huge pages
+ffi 7 lib="libc.so.6" sym="prctl" params=i64,i64,i64,i64,i64 ret=i64 worker_safe=true
 data seg 0 "rustsale-media-worker 0.1.0\nrustsale-media-worker 0.1.0 (pure Rul media & outbox worker)\nUsage:\n  rustsale-media-worker [--stdio] [--data-dir <abs_path>] [--secret-store env|file|keyring]\n                        [--secrets-dir <path>] [--graph-base-url <url>] [--media-http-base-url <url>]\n  rustsale-media-worker --version\n--version-V--help-h--data-dir--data-dir=--secret-store--secret-store=--secrets-dir--secrets-dir=--graph-base-url--graph-base-url=--media-http-base-url--media-http-base-url=RUSTSALE_DATA_DIR\0RUSTSALE_SECRET_STORE\0RUSTSALE_SECRETS_DIR\0RUSTSALE_FB_GRAPH_BASE_URL\0RUSTSALE_MEDIA_HTTP_BASE_URL\0envfilekeyring/rustsale.dbhttp://127.0.0.1:http://localhost:https://127.0.0.1:https://localhost:https://idopargspingmedia.infoengine.infoconversationNetwork.stageAttachmentPathsconversationNetwork.discardStagedAttachmentconversationNetwork.downloadAttachmentconversationNetwork.stagedAttachmentInfoconversationNetwork.whatsappQrPngPathconversationActions.sendMessageconversationActions.sendBatchconversationNetwork.startDirectconversationNetwork.forwardMessageconversationActions.messageReactionsconversationNetwork.importGroupMembers{\"id\":null,\"ok\":\"pong\"}\n{\"name\":\"rustsale-media-worker\",\"version\":\"0.1.0\",\"pureRul\":true}}\n}\n,\"err\":{\"code\":,\"message\":\"\"}}\ninvalid NDJSON requestmissing or invalid request idunsupported opdatabase not initializedrequest line exceeds 524288 byte limitworker.infoconversationNetwork.stageClipboardImageconversationNetwork.attachmentThumbnail"
 proof 2 rule=region_decl target=0 lo=0 hi=67108864 witness=u8:plain
 proof 3 rule=region_decl target=1 lo=0 hi=67108864 witness=u8:plain
@@ -197,6 +199,7 @@ proof 98 rule=region_decl target=47 lo=0 hi=131072 witness=u8:plain
 proof 99 rule=region_decl target=48 lo=0 hi=4096 witness=i64:plain
 proof 100 rule=func_sig target=49 lo=0 hi=0 witness=i64
 proof 101 rule=func_sig target=50 lo=1 hi=i64 witness=i64
+proof 102 rule=func_sig target=51 lo=0 hi=0 witness=i64
 func_region_effect func=0 slots=0,1 pre=owned post=owned
 func_region_effect func=1 slots=2..=5 pre=owned post=owned
 func_region_effect func=2 slots=2..=4 pre=owned post=owned
@@ -240,7 +243,7 @@ func_region_effect func=39 slots=39,40 pre=owned post=owned
 func_region_effect func=40 slots=33,37,40 pre=owned post=owned
 func_region_effect func=41 slots=39..=41 pre=owned post=owned
 func_region_effect func=42 slots=39..=41 pre=owned post=owned
-func_region_effect func=43 slots=33,35,37..=41 pre=owned post=owned
+func_region_effect func=43 slots=0,1,10..=12,17,19,24,25,33..=35,37..=41,44 pre=owned post=owned
 func_region_effect func=44 slots=2,3,5 pre=owned post=owned
 func_region_effect func=45 slots=0..=19,21..=48 pre=owned post=owned
 func_region_effect func=46 slots=0..=48 pre=owned post=owned
@@ -248,6 +251,7 @@ func_region_effect func=47 slots=2..=5,15..=19,21,22,32..=35,42,43 pre=owned pos
 func_region_effect func=48 slot=46 pre=owned post=owned
 func_region_effect func=49 slots=47,48 pre=owned post=owned
 func_region_effect func=50 slots=2,3,5..=19,21,22,32..=35,47,48 pre=owned post=owned
+func_region_effect func=51 slots=0,1,10..=12,17,19,24,25,34,44 pre=owned post=owned
 # func 33: write_all(i64, i64, i64) -> i64
 Func 33
 %3 = 0
@@ -678,6 +682,7 @@ Else
 %2 = Call 40(%2, $1, %3)
 %2 = Call 38(%2, 1267, 4)
 End
+Call 51()
 Call 33(1, 0, %2)
 End 0
 # func 44: jfind_c(i64, i64, i64) -> i64
@@ -1037,6 +1042,12 @@ $0 = ConstI64 0
 %14 = $0
 %15 = $0
 %16 = $0
+# RS #454 T2: disable THP for this process before any region is allocated/faulted
+$thp_op = ConstI64 41
+$thp_on = ConstI64 1
+$thp_z = ConstI64 0
+CallArg proof=1 a=$thp_z b=$thp_z c=none
+FfiCall 7 $thp_op $thp_on $thp_z
 RegionNew u8x1 39 1048576
 RegionNew u8x1 40 2097152
 RegionNew 41 64
@@ -1619,3 +1630,73 @@ Call 13()
 End
 SysExit 0
 $259 = End 0
+# func 51: trim_scratch() -> i64
+# RS #454 T2: release payload-grown pure-scratch regions back to OS after each dispatched request (persistent state regions untouched)
+Func 51
+$t0 = RegionLen 0
+$g0 = CmpGt $t0 524288
+If $g0
+RegionFree u8x1 0
+RegionNew u8x1 0 4096
+End
+$t1 = RegionLen 1
+$g1 = CmpGt $t1 524288
+If $g1
+RegionFree u8x1 1
+RegionNew u8x1 1 4096
+End
+$t10 = RegionLen 10
+$g10 = CmpGt $t10 1048576
+If $g10
+RegionFree u8x1 10
+RegionNew u8x1 10 1048576
+End
+$t11 = RegionLen 11
+$g11 = CmpGt $t11 1048576
+If $g11
+RegionFree u8x1 11
+RegionNew u8x1 11 1048576
+End
+$t12 = RegionLen 12
+$g12 = CmpGt $t12 1048576
+If $g12
+RegionFree u8x1 12
+RegionNew u8x1 12 1048576
+End
+$t17 = RegionLen 17
+$g17 = CmpGt $t17 1048576
+If $g17
+RegionFree u8x1 17
+RegionNew u8x1 17 1048576
+End
+$t19 = RegionLen 19
+$g19 = CmpGt $t19 524288
+If $g19
+RegionFree u8x1 19
+RegionNew u8x1 19 4096
+End
+$t24 = RegionLen 24
+$g24 = CmpGt $t24 524288
+If $g24
+RegionFree u8x1 24
+RegionNew u8x1 24 65536
+End
+$t25 = RegionLen 25
+$g25 = CmpGt $t25 524288
+If $g25
+RegionFree u8x1 25
+RegionNew u8x1 25 65536
+End
+$t34 = RegionLen 34
+$g34 = CmpGt $t34 2097152
+If $g34
+RegionFree u8x1 34
+RegionNew u8x1 34 2097152
+End
+$t44 = RegionLen 44
+$g44 = CmpGt $t44 524288
+If $g44
+RegionFree u8x1 44
+RegionNew u8x1 44 4096
+End
+End 0
