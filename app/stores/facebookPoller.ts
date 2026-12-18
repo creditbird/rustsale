@@ -181,6 +181,53 @@ function positiveIntIds(v: unknown, limit = MAX_MESSENGER_UPDATED_IDS): number[]
   return out;
 }
 
+/** Payload of a `conversation-invalidated` event as `ConversationScreen` consumes it. */
+export interface ConversationInvalidatedData {
+  conversationId: number;
+  leadId: number | null;
+  channel: string;
+  reason: string;
+  messageId: number | null;
+}
+
+function posIntOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+}
+
+/**
+ * RS #432 R3: parses the `{"event":"conversation-invalidated","data":{...}}` NDJSON lines `rustsale-fb-poller --once`
+ * prints before its `{"ok":...}` summary (a reaction on an OLD Messenger message ingests nothing, so only these lines
+ * tell the UI to refresh). Only that one event name is allowed; `data` must be an object with a positive
+ * `conversationId`; at most `MAX_MESSENGER_UPDATED_IDS` events are kept.
+ */
+export function parseInvalidationEvents(stdout: string): ConversationInvalidatedData[] {
+  const out: ConversationInvalidatedData[] = [];
+  for (const raw of stdout.split("\n")) {
+    if (out.length >= MAX_MESSENGER_UPDATED_IDS) break;
+    const line = raw.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(line) as { event?: unknown; data?: unknown };
+      if (parsed === null || typeof parsed !== "object" || parsed.event !== "conversation-invalidated") continue;
+      const d = parsed.data;
+      if (d === null || typeof d !== "object" || Array.isArray(d)) continue;
+      const r = d as Record<string, unknown>;
+      const conversationId = posIntOrNull(r.conversationId);
+      if (conversationId === null) continue;
+      out.push({
+        conversationId,
+        leadId: posIntOrNull(r.leadId),
+        channel: typeof r.channel === "string" && r.channel.trim() !== "" ? r.channel : "messenger",
+        reason: typeof r.reason === "string" && r.reason.trim() !== "" ? r.reason : "messenger_sync",
+        messageId: posIntOrNull(r.messageId),
+      });
+    } catch {
+      /* ignore non-JSON line */
+    }
+  }
+  return out;
+}
+
 /** Parses the single-line `{"ok": {...}}` JSON summary printed by `rustsale-fb-poller --once`. */
 export function parsePollerOutput(stdout: string): FacebookPollStats | null {
   const lines = stdout.trim().split("\n");
@@ -300,6 +347,8 @@ export async function pollFacebookCommentsOnce(
         deps.emit(FB_POLLER_EVENT, { ok: false, error: msg, source });
         return { ok: false, error: msg };
       }
+      let invalidated = 0;
+      const coveredConversations = new Set<number>();
       if (stats.messenger_messages_ingested > 0) {
         const convIds =
           stats.messenger_updated_conversation_ids.length > 0
@@ -313,9 +362,31 @@ export async function pollFacebookCommentsOnce(
             reason: "messenger_sync",
             messageId: null,
           });
+          coveredConversations.add(conversationId);
+          invalidated += 1;
         }
       }
-      if (!opts.silent || stats.matched > 0 || stats.failed > 0 || stats.messenger_messages_ingested > 0) {
+      // RS #432 R3: reaction-only ticks (nothing ingested) are announced by the poller's own event lines.
+      for (const ev of parseInvalidationEvents(out.stdout)) {
+        deps.emit("conversation-invalidated", ev);
+        coveredConversations.add(ev.conversationId);
+        invalidated += 1;
+      }
+      // An older poller that reports updated conversations but prints no event line still refreshes them.
+      if (stats.messenger_messages_ingested === 0) {
+        for (const conversationId of stats.messenger_updated_conversation_ids) {
+          if (coveredConversations.has(conversationId)) continue;
+          deps.emit("conversation-invalidated", {
+            conversationId,
+            leadId: null,
+            channel: "messenger",
+            reason: "messenger_sync",
+            messageId: null,
+          });
+          invalidated += 1;
+        }
+      }
+      if (!opts.silent || stats.matched > 0 || stats.failed > 0 || stats.messenger_messages_ingested > 0 || invalidated > 0) {
         deps.emit(FB_POLLER_EVENT, { ok: true, stats, source });
       }
       return { ok: true, stats };

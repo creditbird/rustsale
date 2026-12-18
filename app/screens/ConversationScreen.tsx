@@ -1257,6 +1257,8 @@ export function ConversationScreen() {
       const mutId = `react-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const res = (await ConversationNetwork.setReaction({
         messageId: m.id,
+        conversationId: m.conversationId ?? activeTarget()?.conversationId,
+        channel: m.channel ?? activeTarget()?.channel,
         reaction: reactionCode,
         active,
         clientMutationId: mutId,

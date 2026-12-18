@@ -873,8 +873,27 @@ export function engineHandlers(
       invokeZalo("conversationNetwork.stickerDetail", { conversationId, stickerId }),
     "ConversationNetwork.recallMessage": ([request]) =>
       invokeZalo("conversationNetwork.recallMessage", asRecord(request)),
-    "ConversationNetwork.setReaction": ([request]) =>
-      invokeZalo("conversationNetwork.setReaction", asRecord(request)),
+    "ConversationNetwork.setReaction": async ([request]) => {
+      // RS #432 R3: route by channel. A merged timeline mixes Zalo + WhatsApp + Messenger rows, so the message's own
+      // channel wins; an unknown channel (older callers/tests) keeps the legacy Zalo path.
+      const { channel: rawChannel, ...payload } = asRecord(request);
+      const lookup: OutboxChannelLookup = {
+        conversationId: positiveInt(payload.conversationId) ?? positiveInt(payload.conversation_id),
+        sourceMessageId: positiveInt(payload.messageId) ?? positiveInt(payload.message_id),
+        explicitChannel: typeof rawChannel === "string" ? rawChannel : null,
+      };
+      let channel = cachedChannelForOutbox(lookup);
+      if (channel === null && options.resolveOutboxChannel !== undefined) {
+        try {
+          channel = normalizeRouteChannel(await options.resolveOutboxChannel(lookup));
+        } catch {
+          channel = null; // a failed lookup must not block a reaction: fall back to the legacy Zalo route
+        }
+      }
+      if (channel === null || channel === "zalo") return invokeZalo("conversationNetwork.setReaction", payload);
+      if (channel === "whatsapp") return invoke(call, "conversationNetwork.setReaction", payload);
+      throw new CoreError("invalid_request", "Kênh này chưa hỗ trợ thả cảm xúc từ RSale.");
+    },
     "ConversationNetwork.deepScanGroupMembers": ([conversationId]) =>
       invokeZalo("conversationNetwork.deepScanGroupMembers", { conversationId }, long),
     "ConversationNetwork.syncZaloGroupHistory": ([conversationId]) =>

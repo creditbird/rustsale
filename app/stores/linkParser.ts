@@ -284,11 +284,15 @@ export function extractZaloCallInfo(msg: TimelineMessage): ExtractedCallInfo | n
  * Whether the react button shows on a bubble. Hidden on a recalled message, when the core says `actions.react` is
  * false, on a call card or system line, and on a message with no `providerMessageId` when the core sends that field
  * at all (a reaction is addressed to the channel's own message id; an older core that omits the field keeps it).
+ * RS #432 R3: only Zalo and WhatsApp can send a reaction; Messenger/Facebook/Email/Telegram rows hide it (an empty
+ * `channel`, as in older cores and tests, keeps the old behaviour).
  */
 export function canReactMessage(
-  m: Pick<TimelineMessage, "contentType" | "status" | "removedAt" | "isRecalled" | "recalled" | "actions" | "textContent" | "rawMsgType" | "content" | "providerMessageId">,
+  m: Pick<TimelineMessage, "contentType" | "status" | "removedAt" | "isRecalled" | "recalled" | "actions" | "textContent" | "rawMsgType" | "content" | "providerMessageId"> & { channel?: string | null },
 ): boolean {
   if (isRecalledMessage(m)) return false;
+  const channel = (m.channel ?? "").trim().toLowerCase();
+  if (channel !== "" && channel !== "zalo" && channel !== "whatsapp" && channel !== "wa") return false;
   if (m.actions?.react === false) return false;
   const kind = (m.contentType ?? "").toLowerCase();
   if (kind === "system" || kind === "call") return false;
