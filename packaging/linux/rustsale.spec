@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:23}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:24}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -43,6 +43,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-24
+- RS-V4 #434/#435/#442/#443/#446: pure-Rul zca-js v2.4.0 parity (dynamic apiVersion + SSRF guards, pre/post getServerInfo, 2-layer loginQR status=4, lastMsgId, 11 qmsgType); Zalo pending_message_reactions drain (R8/R6/R5) + C4 backfill skip + FB Messenger reaction removal sync + 46 UI reaction tokens & 200ms coalescer; clickable @mentions + Member Profile Card (4 channels) + live non-jumping inbox reorder + <=200ms UI motion guard; uncapped 4-tier pure-Rul Zalo deep member scan (get_group_link_info + board/poll + local evidence, batch 50 up to 2000) + multi-channel UI/bridge parity; Zalo media/link card ingest + open_db self-heal, pure-Rul Linux clipboard paste/drop (wl-paste/xclip, 0600, 8 MiB cap, magic sniff), and 4-channel real file sending (Zalo/WA/Messenger/Email) (0 Rust)
+
 * Fri Dec 18 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-23
 - RS-V4 #437/#438: live-refresh 1:1 conversation name & avatar across all 4 channels (Zalo outbound dName fix + S_240/S_241 profile refresh, WA db_av_store/QI_PN/QI_A self-chat & real title preservation, FB AV_PICK_V2 + title sync, UI inboxProfileChanged/inboxChannelsChanged split) and detached pure-Rul system.openDetached launcher in rustsale-util-worker (pipe2 O_CLOEXEC + double-fork + setsid + close_range + execlp xdg-open, open-cache staging replacing .dat + exports/ dedup, 4-channel FileAttachmentCard click-to-open & external-link/folder-open/download actions) (0 Rust)
 
