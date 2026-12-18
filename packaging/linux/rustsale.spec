@@ -22,6 +22,7 @@ Requires:       libssl.so.4()(64bit)
 Requires:       libcrypto.so.4()(64bit)
 Requires:       sqlite-libs
 Requires:       zlib
+Requires:       gdk-pixbuf2
 Source0:        rustsale-v4-root.tar.gz
 
 %description

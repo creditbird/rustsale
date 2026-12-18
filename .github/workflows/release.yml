@@ -45,6 +45,13 @@ jobs:
       - name: Rul (install pinned release, fetch stdlib)
         uses: ./.github/actions/rul-core
 
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
+
       - name: Build & verify rustsale-wa-worker (0 GUI libs, engine.info)
         run: |
           set -euo pipefail

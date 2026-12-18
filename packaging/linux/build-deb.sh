@@ -40,15 +40,16 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-util-worker" \
     "$SRC/rustsale-scraper-worker" \
     "$SRC/rustsale-media-worker")"
-  # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0 and zlib1g by hand.
+  # The Rul AOT binaries have no section headers, so dpkg-shlibdeps skips them silently: declare libsqlite3-0, zlib1g and libgdk-pixbuf-2.0-0 by hand.
   case "$DEPENDS" in *libsqlite3-0*) ;; *) DEPENDS="$DEPENDS, libsqlite3-0" ;; esac
   case "$DEPENDS" in *zlib1g*) ;; *) DEPENDS="$DEPENDS, zlib1g" ;; esac
+  case "$DEPENDS" in *libgdk-pixbuf-2.0-0*) ;; *) DEPENDS="$DEPENDS, libgdk-pixbuf-2.0-0" ;; esac
 else
   # No dpkg tooling (Arch, for example): name the libraries by hand, with the glibc floor read from the runner.
   # Since NSH v0.10.1 (PR #5650), WebKitGTK 6.0 is lazily dlopen'd on demand and is no longer DT_NEEDED.
   warn_needed "$RUNNER"
   GLIBC="$(min_glibc "$RUNNER")"
-  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g"
+  DEPENDS="libgtk-4-1 (>= $GTK_MIN), libsqlite3-0, zlib1g, libgdk-pixbuf-2.0-0"
   [[ -n "$GLIBC" ]] && DEPENDS="libc6 (>= $GLIBC), $DEPENDS"
 fi
 
@@ -61,7 +62,7 @@ Section: web
 Priority: optional
 Architecture: $ARCH
 Depends: $DEPENDS
-Recommends: libsecret-tools
+Recommends: libsecret-tools, webp-pixbuf-loader
 Suggests: libwebkitgtk-6.0-4
 Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER

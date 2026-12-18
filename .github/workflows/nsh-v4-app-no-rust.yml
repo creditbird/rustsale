@@ -88,6 +88,13 @@ jobs:
           grep -E '^(linux|macos|windows)-' "$RUNNER_TEMP/worker-build.log" | tee -a "$GITHUB_STEP_SUMMARY"
           scripts/v4/verify-rul-worker.sh "$dir" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo "WORKER_PKG=$dir" >> "$GITHUB_ENV"
+      - name: Install media-worker runtime libs (libgdk-pixbuf-2.0-0 + webp-pixbuf-loader)
+        if: steps.has.outputs.worker == 'true'
+        run: |
+          set -euo pipefail
+          sudo grep -rlisF packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdk-pixbuf-2.0-0 webp-pixbuf-loader
       - name: Build and verify pure-Rul workers (zalo, license, util, scraper, media, wa; linux x86_64, 0 GUI libs)
         if: steps.has.outputs.worker == 'true'
         run: |

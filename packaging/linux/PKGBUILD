@@ -10,9 +10,9 @@ url='https://github.com/creditbird/rustsale'
 license=('custom:proprietary')
 # The prebuilt nsh >= v0.10.1 runner (0 Rust) links gtk4 and glibc at load time (WebKitGTK 6.0 is
 # lazy-loaded via dlopen on first WebView use since NSH PR #5650, so it is no longer DT_NEEDED).
-# openssl/sqlite/zlib: the pure-Rul workers and Phase 3/4 Rul binaries link libssl/libcrypto,
-# libsqlite3 and libz dynamically.
-depends=('gtk4' 'openssl' 'glibc' 'sqlite' 'zlib')
+# openssl/sqlite/zlib/gdk-pixbuf2: the pure-Rul workers and Phase 3/4 Rul binaries link
+# libssl/libcrypto, libsqlite3, libz, and libgdk_pixbuf-2.0 (thumbnails; pulls glycin for WebP on Arch).
+depends=('gtk4' 'gdk-pixbuf2' 'openssl' 'glibc' 'sqlite' 'zlib')
 optdepends=('webkitgtk-6.0: optional lazy-loaded WebView support (dlopen on demand)')
 options=('!strip' '!debug')
 source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
