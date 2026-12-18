@@ -3,7 +3,7 @@ import { isRecalledMessage, type TimelineMessage } from "./format";
 import { safeMediaUrl } from "./conversationAdv";
 import { formatEmoticons } from "./emoticons";
 import { mentionSegments, type MentionSegment, type MessageMention } from "./mentions";
-import { openCommand, type RunResult } from "./gapShims";
+import { openWith, utilOpenDetached, type OpenDetached, type RunResult } from "./gapShims";
 
 const MAX_EXTERNAL_URL_LENGTH = 4096;
 const CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s<>'"`\\]/;
@@ -14,6 +14,8 @@ const IPV6_HOST_RE = /^\[[0-9a-f:]+\]$/i;
 export interface ExternalUrlDeps {
   run(program: string, args: string[], options: { timeoutMs: number }): Promise<RunResult>;
   platform: string;
+  /** Linux: `system.openDetached` of the util worker. `undefined` elsewhere (and in an older stand-in): `run` opens it. */
+  openDetached?: OpenDetached;
 }
 
 export interface OpenExternalUrlResult {
@@ -67,6 +69,7 @@ function defaultExternalUrlDeps(): ExternalUrlDeps {
   return {
     run: (program, args, options) => process.run(program, args, options) as Promise<RunResult>,
     platform: process.platform,
+    openDetached: process.platform === "linux" ? utilOpenDetached() : undefined,
   };
 }
 
@@ -147,12 +150,8 @@ export async function openExternalUrl(
   if (!safeUrl) {
     return { opened: false, url: null, reason: "invalid_url" };
   }
-  const { program, args } = openCommand(deps.platform, safeUrl);
   try {
-    const res = await deps.run(program, args, { timeoutMs: 15_000 });
-    if (res.code !== 0 && deps.platform !== "windows") {
-      return { opened: false, url: safeUrl, reason: "exec_failed" };
-    }
+    await openWith(deps, "url", safeUrl, undefined, "cannot open the link");
     return { opened: true, url: safeUrl };
   } catch {
     return { opened: false, url: safeUrl, reason: "exec_failed" };

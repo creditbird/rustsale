@@ -1,0 +1,1334 @@
+# RS #438 (Track 1): Pure-Rul `system.openDetached` for `rustsale-util-worker`.
+#
+# Opens a file / folder / http(s) URL with the desktop default handler (`xdg-open`) WITHOUT letting the
+# launched app inherit the worker's pipes or process group (root cause: NSH `process.run("xdg-open")` waited for
+# stdout/stderr EOF held by the launched app and, after 15 s, `killpg` killed the app that had just opened).
+#
+# RPC (`args`):   { "kind": "file"|"folder"|"url", "target": "<string>", "dataDir"?: "<string>" }
+# Success:        ok = { "opened": true }
+# Errors (code):  -120 bad params / dataDir override mismatch
+#                 -121 containment / symlink escape / missing / wrong file type
+#                 -122 executable extension blocked
+#                 -123 invalid URL
+#                 -124 pipe2 / fork / waitpid failure
+#                 -125 exec of `xdg-open` failed (reported by the grandchild over an O_CLOEXEC pipe)
+#
+# Fail-closed policy
+#   file   : absolute, no NUL / control / `..` segment; leaf not a symlink; realpath(target) must be strictly inside
+#            <realpath(workerDataDir)>/{open-cache,exports,attachments-spool}/ ; regular file; extension not in the
+#            executable denylist (checked on the original basename AND on the canonical path).
+#   folder : absolute, same char rules; leaf not a symlink; realpath(target) == or inside realpath(workerDataDir); S_ISDIR.
+#   url    : http:// or https:// (case-insensitive), no whitespace / control / < > ' " ` \, no `@` in the authority.
+#   args.dataDir is NEVER used to widen the policy: when present, realpath(args.dataDir) must equal
+#   realpath(workerDataDir), otherwise -120.
+#
+# Detach (POSIX, no /bin/sh): pipe2(O_CLOEXEC); fork -> setsid -> fork (middle child exits at once, reaped by the
+# parent) -> grandchild: stdio -> /dev/null, close_range(3..) except the pipe write end, execlp("xdg-open", target).
+# The pipe write end closes by itself at execve (O_CLOEXEC), so the parent reads EOF = exec OK, or a byte = exec failed.
+#
+# Regions exported: 2 (`sysopen.in`, `sysopen.out`); json.* regions are shared with the worker's JSON parser.
+# Stat layout: st_mode offset is probed once at init (x86_64 = 24, aarch64 = 16) with lstat("/").
+
+cap FFI|DIVERGE
+default fg=1 pol=simd
+
+const SO_IN_MAX = 32768
+const SO_OUT_MAX = 16384
+const JSON_SRC_MAX = 4194304
+const JSON_TAPE_MAX = 4194304
+const JSON_OUT_MAX = 4194304
+
+const J_NULL = 1
+const J_STRING = 5
+
+# sysopen.in (slot 3) layout
+const A_TGT = 0
+const A_DIRARG = 8192
+const A_WDD = 16384
+const A_XDG = 24576
+const A_DEVNULL = 24592
+const A_ROOT = 24608
+const A_KIND = 24640
+
+# sysopen.out (slot 4) layout
+const B_CT = 0
+const B_CD = 4096
+const B_ST = 8192
+const B_PIPE = 8448
+const B_STATUS = 8456
+const B_RDERR = 8464
+const B_RDBUF = 8472
+const B_MODEOFF = 8480
+const B_TMP = 8512
+
+const MAXP = 4096
+const O_CLOEXEC = 524288
+const S_IFMT = 61440
+const S_IFREG = 32768
+const S_IFDIR = 16384
+const S_IFLNK = 40960
+const SYS_CLOSE_RANGE = 436
+const CLOSE_RANGE_MAX = 4294967295
+
+import region json.src 0
+import region json.tape 1
+import region json.out 2
+export region sysopen.in 3
+export region sysopen.out 4
+
+import func json::node_kind 0
+import func json::obj_find_key 1
+import func json::unescape_str 2
+
+export func sysopen::init 19
+export func sysopen::set_data_dir 20
+export func sysopen::op_open 21
+
+ffi 0 lib="libc.so.6" sym="realpath" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 1 lib="libc.so.6" sym="lstat" params=ptr_nul,ptr_mut ret=i64 worker_safe=true
+ffi 2 lib="libc.so.6" sym="strlen" params=i64 ret=i64 worker_safe=true
+ffi 3 lib="libc.so.6" sym="pipe2" params=ptr_mut,i64 ret=i64 worker_safe=true
+ffi 4 lib="libc.so.6" sym="fork" params=none ret=i64 worker_safe=true
+ffi 5 lib="libc.so.6" sym="setsid" params=none ret=i64 worker_safe=true
+ffi 6 lib="libc.so.6" sym="open" params=ptr_nul,i64,i64 ret=i64 worker_safe=true
+ffi 7 lib="libc.so.6" sym="dup2" params=i64,i64 ret=i64 worker_safe=true
+ffi 8 lib="libc.so.6" sym="close" params=i64 ret=i64 worker_safe=true
+ffi 9 lib="libc.so.6" sym="syscall" params=i64,i64,i64,i64 ret=i64 worker_safe=true
+ffi 10 lib="libc.so.6" sym="execlp" params=ptr_nul,ptr_nul,ptr_nul,i64 ret=i64 worker_safe=true
+ffi 11 lib="libc.so.6" sym="write" params=i64,ptr_ro,i64 ret=i64 worker_safe=true
+ffi 12 lib="libc.so.6" sym="_exit" params=i64 ret=void worker_safe=true
+ffi 13 lib="libc.so.6" sym="waitpid" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+ffi 14 lib="libc.so.6" sym="read" params=i64,ptr_mut,i64 ret=i64 worker_safe=true
+
+data seg 0 {
+  K_XDG = "xdg-open"
+  K_DEVNULL = "/dev/null"
+  K_SUB_OC = "open-cache/"
+  K_SUB_EX = "exports/"
+  K_SUB_AS = "attachments-spool/"
+  K_HTTP = "http://"
+  K_HTTPS = "https://"
+  K_KEY_KIND = "kind"
+  K_KEY_TARGET = "target"
+  K_KEY_DIR = "dataDir"
+  K_KIND_FILE = "file"
+  K_KIND_FOLDER = "folder"
+  K_KIND_URL = "url"
+  K_DENY = "exe,com,scr,pif,msi,msp,bat,cmd,lnk,url,ps1,psm1,vbs,vbe,js,jse,wsf,wsh,hta,jar,cpl,reg,sh,bash,zsh,ksh,csh,fish,command,app,scpt,desktop,appimage,py,pl,rb,run,"
+}
+
+proof auto rule=region_decl target=0 lo=0 hi=JSON_SRC_MAX witness=u8:plain
+proof auto rule=region_decl target=1 lo=0 hi=JSON_TAPE_MAX witness=i64:plain
+proof auto rule=region_decl target=2 lo=0 hi=JSON_OUT_MAX witness=u8:plain
+proof auto rule=region_decl target=3 lo=0 hi=SO_IN_MAX witness=u8:plain
+proof auto rule=region_decl target=4 lo=0 hi=SO_OUT_MAX witness=u8:plain
+
+proof auto rule=func_sig target=0 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=1 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=2 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=3 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=4 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=5 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=6 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=7 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=8 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=9 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=10 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=12 lo=2 hi=i64,i64 witness=i64
+proof auto rule=func_sig target=13 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=14 lo=3 hi=i64,i64,i64 witness=i64
+proof auto rule=func_sig target=15 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=16 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=17 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=18 lo=4 hi=i64,i64,i64,i64 witness=i64
+proof auto rule=func_sig target=19 lo=0 hi=0 witness=i64
+proof auto rule=func_sig target=20 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=21 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=22 lo=1 hi=i64 witness=i64
+
+func_region_effect func=0 slots=1 pre=owned post=owned
+func_region_effect func=1 slots=0,1,2 pre=owned post=owned
+func_region_effect func=2 slots=0,1,2 pre=owned post=owned
+func_region_effect func=3 slots=none pre=owned post=owned
+func_region_effect func=4 slots=none pre=owned post=owned
+func_region_effect func=5 slots=4 pre=owned post=owned
+func_region_effect func=6 slots=0,1,2 pre=owned post=owned
+func_region_effect func=7 slots=0,1,2,3 pre=owned post=owned
+func_region_effect func=8 slots=3,4 pre=owned post=owned
+func_region_effect func=9 slots=3,4 pre=owned post=owned
+func_region_effect func=10 slots=3 pre=owned post=owned
+func_region_effect func=11 slots=3 pre=owned post=owned
+func_region_effect func=12 slots=3,4 pre=owned post=owned
+func_region_effect func=13 slots=4 pre=owned post=owned
+func_region_effect func=14 slots=4 pre=owned post=owned
+func_region_effect func=15 slots=3,4 pre=owned post=owned
+func_region_effect func=16 slots=3,4 pre=owned post=owned
+func_region_effect func=17 slots=3,4 pre=owned post=owned
+func_region_effect func=18 slots=3 pre=owned post=owned
+func_region_effect func=19 slots=3,4 pre=owned post=owned
+func_region_effect func=20 slots=3 pre=owned post=owned
+func_region_effect func=21 slots=0,1,2,3,4 pre=owned post=owned
+func_region_effect func=22 slots=3 pre=owned post=owned
+
+# func 3: sx32(v) -> sign-extended 32-bit C int
+$fn_3 = Func 3
+local %v = 0
+$f3_a = Shl %v 32
+$f3_b = ShrS $f3_a 32
+End $f3_b
+
+# func 4: lower(b) -> ASCII lowercase
+$fn_4 = Func 4
+local %b = 0
+$f4_g = CmpGt %b 64
+$f4_l = CmpLt %b 91
+$f4_m = MaskAnd $f4_g $f4_l
+If $f4_m
+  %b = Add %b 32
+End
+End %b
+
+# func 5: rd32(off) -> u32 LE from sysopen.out[off..off+4)
+$fn_5 = Func 5
+local %off = 0
+$f5_b0 = RegionLoad u8x1 4 %off
+$f5_i0 = Cast i64x1 $f5_b0
+$f5_o1 = Add %off 1
+$f5_b1 = RegionLoad u8x1 4 $f5_o1
+$f5_i1 = Cast i64x1 $f5_b1
+$f5_o2 = Add %off 2
+$f5_b2 = RegionLoad u8x1 4 $f5_o2
+$f5_i2 = Cast i64x1 $f5_b2
+$f5_o3 = Add %off 3
+$f5_b3 = RegionLoad u8x1 4 $f5_o3
+$f5_i3 = Cast i64x1 $f5_b3
+$f5_s1 = Shl $f5_i1 8
+$f5_s2 = Shl $f5_i2 16
+$f5_s3 = Shl $f5_i3 24
+$f5_x0 = BitOr $f5_i0 $f5_s1
+$f5_x1 = BitOr $f5_s2 $f5_s3
+$f5_x2 = BitOr $f5_x0 $f5_x1
+End $f5_x2
+
+# func 6: find_key(aidx, koff, klen) -> node index or <0 (key copied from data seg 0 into json.out[0..])
+$fn_6 = Func 6
+local %aidx = 0
+local %koff = 1
+local %klen = 2
+local %i = 3
+%i = 0
+Block
+Loop proof=0
+  $f6_c = CmpLt %i %klen
+  $f6_d = MaskNot $f6_c
+  BrIf $f6_d 1
+  $f6_s = Add %koff %i
+  $f6_b = ConstDataLoad u8x1 0 $f6_s
+  _ = RegionStore u8x1 2 %i $f6_b
+  %i = Add %i 1
+  Br 0
+End
+End
+$f6_r = Call json::obj_find_key(%aidx, 0, %klen)
+End $f6_r
+
+# func 7: arg_str(aidx, koff, klen, dst) -> len (>=0) copied NUL-terminated to sysopen.in[dst..]; -1 absent/null; -2 bad type/too long
+$fn_7 = Func 7
+local %aidx = 0
+local %koff = 1
+local %klen = 2
+local %dst = 3
+local %idx = 4
+local %k = 5
+local %n = 6
+local %i = 7
+%n = 0
+%i = 0
+%idx = Call 6(%aidx, %koff, %klen)
+$f7_a = CmpLt %idx 0
+If $f7_a
+  Return -1
+End
+%k = Call json::node_kind(%idx)
+$f7_b = CmpEq %k J_NULL
+If $f7_b
+  Return -1
+End
+$f7_c = CmpEq %k J_STRING
+$f7_d = MaskNot $f7_c
+If $f7_d
+  Return -2
+End
+%n = Call json::unescape_str(%idx, 0)
+$f7_e = CmpLt %n 0
+$f7_f = CmpGt %n MAXP
+$f7_g = MaskOr $f7_e $f7_f
+If $f7_g
+  Return -2
+End
+Block
+Loop proof=0
+  $f7_h = CmpLt %i %n
+  $f7_j = MaskNot $f7_h
+  BrIf $f7_j 1
+  $f7_ld = RegionLoad u8x1 2 %i
+  $f7_o = Add %dst %i
+  _ = RegionStore u8x1 3 $f7_o $f7_ld
+  %i = Add %i 1
+  Br 0
+End
+End
+$f7_z = Cast u8x1 0
+$f7_p = Add %dst %n
+_ = RegionStore u8x1 3 $f7_p $f7_z
+End %n
+
+# func 8: rp_a(aoff, alen, bdst) -> strlen of realpath(sysopen.in[aoff..]) written to sysopen.out[bdst..], or -1
+$fn_8 = Func 8
+local %aoff = 0
+local %alen = 1
+local %bdst = 2
+local %n = 3
+$f8_p = Add %aoff %alen
+$f8_z = Cast u8x1 0
+_ = RegionStore u8x1 3 $f8_p $f8_z
+RegionLease u8x1 3
+$f8_ao = Add %aoff 0
+$f8_al = Add %alen 1
+$f8_fb1 = FfiBuf i64x1 a=3 b=ptr_nul c=$f8_ao d=$f8_al
+$f8_bo = Add %bdst 0
+$f8_bl = ConstI64 i64x1 const_i64=MAXP
+$f8_fb2 = FfiBuf i64x1 a=4 b=ptr_mut c=$f8_bo d=$f8_bl
+$f8_rp = FfiCall i64x1 a=0 b=$f8_fb1 c=$f8_fb2 d=none
+RegionEndLease u8x1 3
+$f8_nul = CmpEq $f8_rp 0
+If $f8_nul
+  Return -1
+End
+%n = FfiCall i64x1 a=2 b=$f8_rp c=none d=none
+$f8_lo = CmpLt %n 1
+$f8_hi = CmpGt %n 4095
+$f8_bad = MaskOr $f8_lo $f8_hi
+If $f8_bad
+  Return -1
+End
+End %n
+
+# func 9: mode_a(aoff, alen) -> st_mode & 0xFFFF of lstat(sysopen.in[aoff..]) or -1
+$fn_9 = Func 9
+local %aoff = 0
+local %alen = 1
+local %rc = 2
+local %mo = 3
+local %m = 4
+$f9_p = Add %aoff %alen
+$f9_z = Cast u8x1 0
+_ = RegionStore u8x1 3 $f9_p $f9_z
+RegionLease u8x1 3
+$f9_ao = Add %aoff 0
+$f9_al = Add %alen 1
+$f9_fb1 = FfiBuf i64x1 a=3 b=ptr_nul c=$f9_ao d=$f9_al
+$f9_so = ConstI64 i64x1 const_i64=B_ST
+$f9_sl = ConstI64 i64x1 const_i64=256
+$f9_fb2 = FfiBuf i64x1 a=4 b=ptr_mut c=$f9_so d=$f9_sl
+$f9_rc = FfiCall i64x1 a=1 b=$f9_fb1 c=$f9_fb2 d=none
+RegionEndLease u8x1 3
+%rc = Call 3($f9_rc)
+$f9_bad = CmpEq %rc 0
+$f9_nb = MaskNot $f9_bad
+If $f9_nb
+  Return -1
+End
+$f9_mb = RegionLoad u8x1 4 B_MODEOFF
+%mo = Cast i64x1 $f9_mb
+$f9_o0 = Add B_ST %mo
+%m = Call 5($f9_o0)
+$f9_r = BitAnd %m 65535
+End $f9_r
+
+# func 10: scan_range(aoff, len) -> flags over sysopen.in[aoff..aoff+len):
+#   1 = NUL, 2 = control (<0x20 or 0x7f), 4 = URL-unsafe (space < > ' " ` \), 8 = ".." path segment
+$fn_10 = Func 10
+local %aoff = 0
+local %len = 1
+local %i = 2
+local %f = 3
+local %b = 4
+local %ss = 5
+local %sl = 6
+%i = 0
+%f = 0
+%b = 0
+%ss = 0
+%sl = 0
+Block
+Loop proof=0
+  $f10_end = CmpGt %i %len
+  BrIf $f10_end 1
+  %b = 47
+  $f10_in = CmpLt %i %len
+  If $f10_in
+    $f10_o = Add %aoff %i
+    $f10_ld = RegionLoad u8x1 3 $f10_o
+    %b = Cast i64x1 $f10_ld
+  End
+  $f10_nul = CmpEq %b 0
+  If $f10_nul
+    %f = BitOr %f 1
+  End
+  $f10_c1 = CmpLt %b 32
+  $f10_c2 = CmpGt %b 0
+  $f10_ctl = MaskAnd $f10_c1 $f10_c2
+  $f10_del = CmpEq %b 127
+  $f10_cc = MaskOr $f10_ctl $f10_del
+  If $f10_cc
+    %f = BitOr %f 2
+  End
+  $f10_u1 = CmpEq %b 32
+  $f10_u2 = CmpEq %b 60
+  $f10_u3 = CmpEq %b 62
+  $f10_u4 = CmpEq %b 39
+  $f10_u5 = CmpEq %b 34
+  $f10_u6 = CmpEq %b 96
+  $f10_u7 = CmpEq %b 92
+  $f10_m1 = MaskOr $f10_u1 $f10_u2
+  $f10_m2 = MaskOr $f10_u3 $f10_u4
+  $f10_m3 = MaskOr $f10_u5 $f10_u6
+  $f10_m4 = MaskOr $f10_m1 $f10_m2
+  $f10_m5 = MaskOr $f10_m3 $f10_u7
+  $f10_unsafe = MaskOr $f10_m4 $f10_m5
+  If $f10_unsafe
+    %f = BitOr %f 4
+  End
+  $f10_sep = CmpEq %b 47
+  If $f10_sep
+    %sl = Sub %i %ss
+    $f10_two = CmpEq %sl 2
+    If $f10_two
+      $f10_p0 = Add %aoff %ss
+      $f10_d0 = RegionLoad u8x1 3 $f10_p0
+      $f10_p1 = Add $f10_p0 1
+      $f10_d1 = RegionLoad u8x1 3 $f10_p1
+      $f10_i0 = Cast i64x1 $f10_d0
+      $f10_i1 = Cast i64x1 $f10_d1
+      $f10_e0 = CmpEq $f10_i0 46
+      $f10_e1 = CmpEq $f10_i1 46
+      $f10_dd = MaskAnd $f10_e0 $f10_e1
+      If $f10_dd
+        %f = BitOr %f 8
+      End
+    End
+    %ss = Add %i 1
+  End
+  %i = Add %i 1
+  Br 0
+End
+End
+End %f
+
+# func 11: is_alnum(b) -> 1/0
+$fn_11 = Func 11
+local %b = 0
+$f11_a = CmpGt %b 47
+$f11_b = CmpLt %b 58
+$f11_n = MaskAnd $f11_a $f11_b
+$f11_c = CmpGt %b 64
+$f11_d = CmpLt %b 91
+$f11_u = MaskAnd $f11_c $f11_d
+$f11_e = CmpGt %b 96
+$f11_f = CmpLt %b 123
+$f11_l = MaskAnd $f11_e $f11_f
+$f11_x = MaskOr $f11_n $f11_u
+$f11_y = MaskOr $f11_x $f11_l
+If $f11_y
+  Return 1
+End
+End 0
+
+# func 12: ext_blocked(off, len) -> 1 when the final extension of sysopen.in[off..off+len) is in the denylist
+$fn_12 = Func 12
+local %off = 0
+local %len = 1
+local %end = 2
+local %i = 3
+local %dot = 4
+local %b = 5
+local %el = 6
+local %es = 7
+local %j = 8
+local %ks = 9
+local %k = 10
+local %same = 11
+local %kl = 12
+%end = %len
+%i = 0
+%dot = -1
+%b = 0
+%ks = 0
+%same = 1
+Block
+Loop proof=0
+  $f12_le = CmpLt %end 1
+  BrIf $f12_le 1
+  $f12_p = Add %off %end
+  $f12_p1 = Sub $f12_p 1
+  $f12_ld = RegionLoad u8x1 3 $f12_p1
+  %b = Cast i64x1 $f12_ld
+  $f12_isd = CmpEq %b 46
+  $f12_iss = CmpEq %b 32
+  $f12_trim = MaskOr $f12_isd $f12_iss
+  $f12_keep = MaskNot $f12_trim
+  BrIf $f12_keep 1
+  %end = Sub %end 1
+  Br 0
+End
+End
+%i = Sub %end 1
+Block
+Loop proof=0
+  $f12_lt0 = CmpLt %i 0
+  BrIf $f12_lt0 1
+  $f12_q = Add %off %i
+  $f12_ld2 = RegionLoad u8x1 3 $f12_q
+  %b = Cast i64x1 $f12_ld2
+  $f12_sl = CmpEq %b 47
+  BrIf $f12_sl 1
+  $f12_dt = CmpEq %b 46
+  If $f12_dt
+    %dot = %i
+    $f12_one = CmpEq 1 1
+    BrIf $f12_one 2
+  End
+  %i = Sub %i 1
+  Br 0
+End
+End
+$f12_nodot = CmpLt %dot 0
+If $f12_nodot
+  Return 0
+End
+%es = Add %dot 1
+%el = Sub %end %es
+$f12_z = CmpLt %el 1
+$f12_big = CmpGt %el 16
+$f12_bad = MaskOr $f12_z $f12_big
+If $f12_bad
+  Return 0
+End
+%i = 0
+Block
+Loop proof=0
+  $f12_c = CmpLt %i %el
+  $f12_d = MaskNot $f12_c
+  BrIf $f12_d 1
+  $f12_r = Add %off %es
+  $f12_r2 = Add $f12_r %i
+  $f12_rb = RegionLoad u8x1 3 $f12_r2
+  $f12_ri = Cast i64x1 $f12_rb
+  $f12_lw = Call 4($f12_ri)
+  $f12_lb = Cast u8x1 $f12_lw
+  $f12_t = Add B_TMP %i
+  _ = RegionStore u8x1 4 $f12_t $f12_lb
+  %i = Add %i 1
+  Br 0
+End
+End
+%j = 0
+%ks = 0
+Block
+Loop proof=0
+  $f12_jend = CmpLt %j K_DENY.len
+  $f12_jd = MaskNot $f12_jend
+  BrIf $f12_jd 1
+  $f12_dp = Add K_DENY.off %j
+  $f12_db = ConstDataLoad u8x1 0 $f12_dp
+  $f12_di = Cast i64x1 $f12_db
+  $f12_comma = CmpEq $f12_di 44
+  If $f12_comma
+    %kl = Sub %j %ks
+    $f12_sameLen = CmpEq %kl %el
+    If $f12_sameLen
+      %same = 1
+      %k = 0
+      Block
+      Loop proof=0
+        $f12_kc = CmpLt %k %el
+        $f12_kd = MaskNot $f12_kc
+        BrIf $f12_kd 1
+        $f12_a1 = Add K_DENY.off %ks
+        $f12_a2 = Add $f12_a1 %k
+        $f12_a3 = ConstDataLoad u8x1 0 $f12_a2
+        $f12_a4 = Cast i64x1 $f12_a3
+        $f12_b1 = Add B_TMP %k
+        $f12_b2 = RegionLoad u8x1 4 $f12_b1
+        $f12_b3 = Cast i64x1 $f12_b2
+        $f12_ne = CmpEq $f12_a4 $f12_b3
+        $f12_nne = MaskNot $f12_ne
+        If $f12_nne
+          %same = 0
+        End
+        %k = Add %k 1
+        Br 0
+      End
+      End
+      $f12_hit = CmpEq %same 1
+      If $f12_hit
+        Return 1
+      End
+    End
+    %ks = Add %j 1
+  End
+  %j = Add %j 1
+  Br 0
+End
+End
+End 0
+
+# func 13: b_eq(aoff, boff, n) -> 1 when sysopen.out[aoff..aoff+n) == sysopen.out[boff..boff+n)
+$fn_13 = Func 13
+local %aoff = 0
+local %boff = 1
+local %n = 2
+local %i = 3
+%i = 0
+Block
+Loop proof=0
+  $f13_c = CmpLt %i %n
+  $f13_d = MaskNot $f13_c
+  BrIf $f13_d 1
+  $f13_x = Add %aoff %i
+  $f13_y = Add %boff %i
+  $f13_lx = RegionLoad u8x1 4 $f13_x
+  $f13_ly = RegionLoad u8x1 4 $f13_y
+  $f13_ix = Cast i64x1 $f13_lx
+  $f13_iy = Cast i64x1 $f13_ly
+  $f13_e = CmpEq $f13_ix $f13_iy
+  $f13_ne = MaskNot $f13_e
+  If $f13_ne
+    Return 0
+  End
+  %i = Add %i 1
+  Br 0
+End
+End
+End 1
+
+# func 14: b_eq_const(boff, koff, klen) -> 1 when sysopen.out[boff..boff+klen) == data seg 0 [koff..koff+klen)
+$fn_14 = Func 14
+local %boff = 0
+local %koff = 1
+local %klen = 2
+local %i = 3
+%i = 0
+Block
+Loop proof=0
+  $f14_c = CmpLt %i %klen
+  $f14_d = MaskNot $f14_c
+  BrIf $f14_d 1
+  $f14_x = Add %boff %i
+  $f14_lx = RegionLoad u8x1 4 $f14_x
+  $f14_ix = Cast i64x1 $f14_lx
+  $f14_y = Add %koff %i
+  $f14_ky = ConstDataLoad u8x1 0 $f14_y
+  $f14_iy = Cast i64x1 $f14_ky
+  $f14_e = CmpEq $f14_ix $f14_iy
+  $f14_ne = MaskNot $f14_e
+  If $f14_ne
+    Return 0
+  End
+  %i = Add %i 1
+  Br 0
+End
+End
+End 1
+
+# func 15: closeall_except(keep) -> 0 ; close_range(3..keep-1) + close_range(keep+1..max); bounded 3..1023 fallback
+$fn_15 = Func 15
+local %keep = 0
+local %ok = 1
+local %i = 2
+local %rc = 3
+%ok = 1
+%i = 3
+$f15_hi = CmpGt %keep 3
+If $f15_hi
+  $f15_c0 = ConstI64 i64x1 const_i64=SYS_CLOSE_RANGE
+  $f15_c1 = ConstI64 i64x1 const_i64=3
+  $f15_c2 = Sub %keep 1
+  $f15_c3 = ConstI64 i64x1 const_i64=0
+  node $f15_ca = CallArg i64x1 proof=1 a=$f15_c3 b=none c=none
+  %rc = FfiCall i64x1 a=9 b=$f15_c0 c=$f15_c1 d=$f15_c2
+  $f15_f1 = CmpLt %rc 0
+  If $f15_f1
+    %ok = 0
+  End
+End
+$f15_d0 = ConstI64 i64x1 const_i64=SYS_CLOSE_RANGE
+$f15_d1 = Add %keep 1
+$f15_d2 = ConstI64 i64x1 const_i64=CLOSE_RANGE_MAX
+$f15_d3 = ConstI64 i64x1 const_i64=0
+node $f15_cb = CallArg i64x1 proof=1 a=$f15_d3 b=none c=none
+%rc = FfiCall i64x1 a=9 b=$f15_d0 c=$f15_d1 d=$f15_d2
+$f15_f2 = CmpLt %rc 0
+If $f15_f2
+  %ok = 0
+End
+$f15_bad = CmpEq %ok 0
+If $f15_bad
+  Block
+  Loop proof=0
+    $f15_e = CmpGt %i 1023
+    BrIf $f15_e 1
+    $f15_ne = CmpEq %i %keep
+    $f15_do = MaskNot $f15_ne
+    If $f15_do
+      _ = FfiCall i64x1 a=8 b=%i c=none d=none
+    End
+    %i = Add %i 1
+    Br 0
+  End
+  End
+End
+End 0
+
+# func 16: detach(tl) -> 0 ok | -124 pipe/fork/wait failure | -125 exec failure; launch path = sysopen.in[A_TGT..] (NUL at tl)
+$fn_16 = Func 16
+local %tl = 0
+local %pid = 1
+local %rc = 2
+local %pfd0 = 3
+local %pfd1 = 4
+local %pid2 = 5
+local %dn = 6
+local %n = 7
+local %t = 8
+local %st = 9
+%pid = 0
+%pid2 = 0
+%dn = 0
+%n = -1
+%t = 0
+$f16_pb = ConstI64 i64x1 const_i64=B_PIPE
+$f16_pl = ConstI64 i64x1 const_i64=8
+$f16_pfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_pb d=$f16_pl
+$f16_pf = ConstI64 i64x1 const_i64=O_CLOEXEC
+$f16_prc = FfiCall i64x1 a=3 b=$f16_pfb c=$f16_pf d=none
+%rc = Call 3($f16_prc)
+$f16_pbad = CmpLt %rc 0
+If $f16_pbad
+  Return -124
+End
+%pfd0 = Call 5(B_PIPE)
+$f16_pp4 = ConstI64 i64x1 const_i64=B_PIPE
+$f16_pp5 = Add $f16_pp4 4
+%pfd1 = Call 5($f16_pp5)
+$f16_frk = FfiCall i64x1 a=4 b=none c=none d=none
+%pid = Call 3($f16_frk)
+$f16_fbad = CmpLt %pid 0
+If $f16_fbad
+  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+  _ = FfiCall i64x1 a=8 b=%pfd1 c=none d=none
+  Return -124
+End
+$f16_ischild = CmpEq %pid 0
+If $f16_ischild
+  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+  _ = FfiCall i64x1 a=5 b=none c=none d=none
+  $f16_frk2 = FfiCall i64x1 a=4 b=none c=none d=none
+  %pid2 = Call 3($f16_frk2)
+  $f16_mid = CmpEq %pid2 0
+  $f16_notgc = MaskNot $f16_mid
+  If $f16_notgc
+    $f16_mf = CmpLt %pid2 0
+    If $f16_mf
+      $f16_one = Cast u8x1 1
+      _ = RegionStore u8x1 4 B_RDERR $f16_one
+      RegionLease u8x1 4
+      $f16_wo = ConstI64 i64x1 const_i64=B_RDERR
+      $f16_wl = ConstI64 i64x1 const_i64=1
+      $f16_wfb = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo d=$f16_wl
+      _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb d=$f16_wl
+      RegionEndLease u8x1 4
+      $f16_x127 = ConstI64 i64x1 const_i64=127
+      _ = FfiCall i64x1 a=12 b=$f16_x127 c=none d=none
+    End
+    $f16_x0 = ConstI64 i64x1 const_i64=0
+    _ = FfiCall i64x1 a=12 b=$f16_x0 c=none d=none
+  End
+  RegionLease u8x1 3
+  $f16_no = ConstI64 i64x1 const_i64=A_DEVNULL
+  $f16_nl = ConstI64 i64x1 const_i64=10
+  $f16_nfb = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_no d=$f16_nl
+  $f16_fl = ConstI64 i64x1 const_i64=2
+  $f16_md = ConstI64 i64x1 const_i64=0
+  $f16_opn = FfiCall i64x1 a=6 b=$f16_nfb c=$f16_fl d=$f16_md
+  RegionEndLease u8x1 3
+  %dn = Call 3($f16_opn)
+  $f16_dok = CmpLt %dn 0
+  If $f16_dok
+    $f16_one2 = Cast u8x1 1
+    _ = RegionStore u8x1 4 B_RDERR $f16_one2
+    RegionLease u8x1 4
+    $f16_wo2 = ConstI64 i64x1 const_i64=B_RDERR
+    $f16_wl2 = ConstI64 i64x1 const_i64=1
+    $f16_wfb2 = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo2 d=$f16_wl2
+    _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb2 d=$f16_wl2
+    RegionEndLease u8x1 4
+    $f16_y127 = ConstI64 i64x1 const_i64=127
+    _ = FfiCall i64x1 a=12 b=$f16_y127 c=none d=none
+  End
+  $f16_z0 = ConstI64 i64x1 const_i64=0
+  $f16_z1 = ConstI64 i64x1 const_i64=1
+  $f16_z2 = ConstI64 i64x1 const_i64=2
+  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z0 d=none
+  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z1 d=none
+  _ = FfiCall i64x1 a=7 b=%dn c=$f16_z2 d=none
+  $f16_gt2 = CmpGt %dn 2
+  If $f16_gt2
+    _ = FfiCall i64x1 a=8 b=%dn c=none d=none
+  End
+  _ = Call 15(%pfd1)
+  RegionLease u8x1 3
+  $f16_xo = ConstI64 i64x1 const_i64=A_XDG
+  $f16_xl = ConstI64 i64x1 const_i64=9
+  $f16_xfb0 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_xo d=$f16_xl
+  $f16_xfb1 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_xo d=$f16_xl
+  $f16_to = ConstI64 i64x1 const_i64=A_TGT
+  $f16_tl1 = Add %tl 1
+  $f16_xfb2 = FfiBuf i64x1 a=3 b=ptr_nul c=$f16_to d=$f16_tl1
+  $f16_nullp = ConstI64 i64x1 const_i64=0
+  node $f16_ca = CallArg i64x1 proof=1 a=$f16_nullp b=none c=none
+  _ = FfiCall i64x1 a=10 b=$f16_xfb0 c=$f16_xfb1 d=$f16_xfb2
+  RegionEndLease u8x1 3
+  $f16_one3 = Cast u8x1 1
+  _ = RegionStore u8x1 4 B_RDERR $f16_one3
+  RegionLease u8x1 4
+  $f16_wo3 = ConstI64 i64x1 const_i64=B_RDERR
+  $f16_wl3 = ConstI64 i64x1 const_i64=1
+  $f16_wfb3 = FfiBuf i64x1 a=4 b=ptr_ro c=$f16_wo3 d=$f16_wl3
+  _ = FfiCall i64x1 a=11 b=%pfd1 c=$f16_wfb3 d=$f16_wl3
+  RegionEndLease u8x1 4
+  $f16_w127 = ConstI64 i64x1 const_i64=127
+  _ = FfiCall i64x1 a=12 b=$f16_w127 c=none d=none
+End
+_ = FfiCall i64x1 a=8 b=%pfd1 c=none d=none
+%rc = -1
+%t = 0
+Block
+Loop proof=0
+  $f16_tmax = CmpGt %t 7
+  BrIf $f16_tmax 1
+  $f16_so = ConstI64 i64x1 const_i64=B_STATUS
+  $f16_sl = ConstI64 i64x1 const_i64=8
+  $f16_sfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_so d=$f16_sl
+  $f16_zero = ConstI64 i64x1 const_i64=0
+  $f16_wp = FfiCall i64x1 a=13 b=%pid c=$f16_sfb d=$f16_zero
+  %rc = Call 3($f16_wp)
+  $f16_got = CmpEq %rc %pid
+  BrIf $f16_got 1
+  %t = Add %t 1
+  Br 0
+End
+End
+$f16_wbad = CmpEq %rc %pid
+$f16_nwb = MaskNot $f16_wbad
+If $f16_nwb
+  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+  Return -124
+End
+%st = Call 5(B_STATUS)
+$f16_stbad = CmpEq %st 0
+$f16_nstb = MaskNot $f16_stbad
+If $f16_nstb
+  _ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+  Return -124
+End
+%t = 0
+%n = -1
+Block
+Loop proof=0
+  $f16_rmax = CmpGt %t 7
+  BrIf $f16_rmax 1
+  $f16_ro = ConstI64 i64x1 const_i64=B_RDBUF
+  $f16_rl = ConstI64 i64x1 const_i64=4
+  $f16_rfb = FfiBuf i64x1 a=4 b=ptr_mut c=$f16_ro d=$f16_rl
+  $f16_rd = FfiCall i64x1 a=14 b=%pfd0 c=$f16_rfb d=$f16_rl
+  %n = Call 3($f16_rd)
+  $f16_rok = CmpLt %n 0
+  $f16_rdone = MaskNot $f16_rok
+  BrIf $f16_rdone 1
+  %t = Add %t 1
+  Br 0
+End
+End
+_ = FfiCall i64x1 a=8 b=%pfd0 c=none d=none
+$f16_rneg = CmpLt %n 0
+If $f16_rneg
+  Return -124
+End
+$f16_rpos = CmpGt %n 0
+If $f16_rpos
+  Return -125
+End
+End 0
+
+# func 17: canon_dd() -> strlen of realpath(workerDataDir) in sysopen.out[B_CD..] or -1
+$fn_17 = Func 17
+local %n = 0
+local %i = 1
+%n = 0
+%i = 0
+Block
+Loop proof=0
+  $f17_m = CmpGt %i 4095
+  BrIf $f17_m 1
+  $f17_p = Add A_WDD %i
+  $f17_ld = RegionLoad u8x1 3 $f17_p
+  $f17_li = Cast i64x1 $f17_ld
+  $f17_z = CmpEq $f17_li 0
+  BrIf $f17_z 1
+  %i = Add %i 1
+  Br 0
+End
+End
+%n = %i
+$f17_bad = CmpLt %n 1
+$f17_big = CmpGt %n 4095
+$f17_b = MaskOr $f17_bad $f17_big
+If $f17_b
+  Return -1
+End
+$f17_r = Call 8(A_WDD, %n, B_CD)
+End $f17_r
+
+# func 18: a_eq_const(aoff, koff, klen, ci) -> 1 when sysopen.in[aoff..aoff+klen) == data seg 0 [koff..] (ci!=0 -> ASCII case-insensitive)
+$fn_18 = Func 18
+local %aoff = 0
+local %koff = 1
+local %klen = 2
+local %ci = 3
+local %i = 4
+local %x = 5
+%i = 0
+%x = 0
+Block
+Loop proof=0
+  $f18_c = CmpLt %i %klen
+  $f18_d = MaskNot $f18_c
+  BrIf $f18_d 1
+  $f18_p = Add %aoff %i
+  $f18_ld = RegionLoad u8x1 3 $f18_p
+  %x = Cast i64x1 $f18_ld
+  $f18_isci = CmpEq %ci 0
+  $f18_nci = MaskNot $f18_isci
+  If $f18_nci
+    %x = Call 4(%x)
+  End
+  $f18_q = Add %koff %i
+  $f18_kb = ConstDataLoad u8x1 0 $f18_q
+  $f18_ki = Cast i64x1 $f18_kb
+  $f18_e = CmpEq %x $f18_ki
+  $f18_ne = MaskNot $f18_e
+  If $f18_ne
+    Return 0
+  End
+  %i = Add %i 1
+  Br 0
+End
+End
+End 1
+
+# func 19: sysopen::init() -> 0
+$fn_19 = Func sysopen::init
+local %i = 0
+$f19_al = RegionLen 3
+$f19_as = CmpLt $f19_al SO_IN_MAX
+If $f19_as
+  _ = RegionNew u8x1 3 SO_IN_MAX
+End
+$f19_bl = RegionLen 4
+$f19_bs = CmpLt $f19_bl SO_OUT_MAX
+If $f19_bs
+  _ = RegionNew u8x1 4 SO_OUT_MAX
+End
+%i = 0
+Block
+Loop proof=0
+  $f19_c = CmpLt %i K_XDG.len
+  $f19_d = MaskNot $f19_c
+  BrIf $f19_d 1
+  $f19_s = Add K_XDG.off %i
+  $f19_b = ConstDataLoad u8x1 0 $f19_s
+  $f19_t = Add A_XDG %i
+  _ = RegionStore u8x1 3 $f19_t $f19_b
+  %i = Add %i 1
+  Br 0
+End
+End
+$f19_z = Cast u8x1 0
+$f19_zp = Add A_XDG K_XDG.len
+_ = RegionStore u8x1 3 $f19_zp $f19_z
+%i = 0
+Block
+Loop proof=0
+  $f19_c2 = CmpLt %i K_DEVNULL.len
+  $f19_d2 = MaskNot $f19_c2
+  BrIf $f19_d2 1
+  $f19_s2 = Add K_DEVNULL.off %i
+  $f19_b2 = ConstDataLoad u8x1 0 $f19_s2
+  $f19_t2 = Add A_DEVNULL %i
+  _ = RegionStore u8x1 3 $f19_t2 $f19_b2
+  %i = Add %i 1
+  Br 0
+End
+End
+$f19_zp2 = Add A_DEVNULL K_DEVNULL.len
+_ = RegionStore u8x1 3 $f19_zp2 $f19_z
+$f19_slash = Cast u8x1 47
+_ = RegionStore u8x1 3 A_ROOT $f19_slash
+$f19_zp3 = Add A_ROOT 1
+_ = RegionStore u8x1 3 $f19_zp3 $f19_z
+$f19_m24 = Cast u8x1 24
+_ = RegionStore u8x1 4 B_MODEOFF $f19_m24
+$f19_pm = Call 9(A_ROOT, 1)
+$f19_pt = BitAnd $f19_pm S_IFMT
+$f19_isd = CmpEq $f19_pt S_IFDIR
+$f19_nd = MaskNot $f19_isd
+If $f19_nd
+  $f19_m16 = Cast u8x1 16
+  _ = RegionStore u8x1 4 B_MODEOFF $f19_m16
+End
+End 0
+
+# func 20: set_data_dir(dlen) -> 0 ; the worker already copied the data dir bytes to sysopen.in[A_WDD..]
+$fn_20 = Func sysopen::set_data_dir
+local %dlen = 0
+$f20_big = CmpGt %dlen 4095
+If $f20_big
+  %dlen = 0
+End
+$f20_z = Cast u8x1 0
+$f20_p = Add A_WDD %dlen
+_ = RegionStore u8x1 3 $f20_p $f20_z
+End 0
+
+# func 21: sysopen::op_open(aidx) -> 0 opened | -120..-125 (see header)
+$fn_21 = Func sysopen::op_open
+local %aidx = 0
+local %kn = 1
+local %kind = 2
+local %tl = 3
+local %dl = 4
+local %fl = 5
+local %cdl = 6
+local %m = 7
+local %ctl = 8
+local %ok = 9
+local %i = 10
+local %rl = 11
+local %b = 12
+%kind = 0
+%ok = 0
+%i = 0
+%kn = Call 7(%aidx, K_KEY_KIND.off, K_KEY_KIND.len, A_KIND)
+$f21_k0 = CmpLt %kn 0
+If $f21_k0
+  Return -120
+End
+$f21_kf = CmpEq %kn K_KIND_FILE.len
+If $f21_kf
+  $f21_kfe = Call 18(A_KIND, K_KIND_FILE.off, K_KIND_FILE.len, 0)
+  $f21_kfm = CmpEq $f21_kfe 1
+  If $f21_kfm
+    %kind = 1
+  End
+End
+$f21_ko = CmpEq %kn K_KIND_FOLDER.len
+If $f21_ko
+  $f21_koe = Call 18(A_KIND, K_KIND_FOLDER.off, K_KIND_FOLDER.len, 0)
+  $f21_kom = CmpEq $f21_koe 1
+  If $f21_kom
+    %kind = 2
+  End
+End
+$f21_ku = CmpEq %kn K_KIND_URL.len
+If $f21_ku
+  $f21_kue = Call 18(A_KIND, K_KIND_URL.off, K_KIND_URL.len, 0)
+  $f21_kum = CmpEq $f21_kue 1
+  If $f21_kum
+    %kind = 3
+  End
+End
+$f21_kz = CmpEq %kind 0
+If $f21_kz
+  Return -120
+End
+%tl = Call 7(%aidx, K_KEY_TARGET.off, K_KEY_TARGET.len, A_TGT)
+$f21_t0 = CmpLt %tl 1
+If $f21_t0
+  Return -120
+End
+%dl = Call 7(%aidx, K_KEY_DIR.off, K_KEY_DIR.len, A_DIRARG)
+$f21_d2 = CmpEq %dl -2
+If $f21_d2
+  Return -120
+End
+%fl = Call 10(A_TGT, %tl)
+$f21_nul = BitAnd %fl 1
+$f21_hasnul = CmpGt $f21_nul 0
+If $f21_hasnul
+  Return -120
+End
+$f21_isurl = CmpEq %kind 3
+If $f21_isurl
+  $f21_uf = BitAnd %fl 6
+  $f21_ufb = CmpGt $f21_uf 0
+  If $f21_ufb
+    Return -123
+  End
+  $f21_uv = Call 22(%tl)
+  $f21_uvb = CmpEq $f21_uv 0
+  If $f21_uvb
+    Return -123
+  End
+Else
+  $f21_ff = BitAnd %fl 10
+  $f21_ffb = CmpGt $f21_ff 0
+  If $f21_ffb
+    Return -120
+  End
+  $f21_c0 = RegionLoad u8x1 3 A_TGT
+  %b = Cast i64x1 $f21_c0
+  $f21_abs = CmpEq %b 47
+  $f21_nabs = MaskNot $f21_abs
+  If $f21_nabs
+    Return -120
+  End
+End
+$f21_hasdir = CmpGt %dl -1
+If $f21_hasdir
+  $f21_dz = CmpLt %dl 1
+  If $f21_dz
+    Return -120
+  End
+  $f21_df = Call 10(A_DIRARG, %dl)
+  $f21_dfb = BitAnd $f21_df 3
+  $f21_dfc = CmpGt $f21_dfb 0
+  If $f21_dfc
+    Return -120
+  End
+  %cdl = Call 17()
+  $f21_cdb = CmpLt %cdl 1
+  If $f21_cdb
+    Return -120
+  End
+  %rl = Call 8(A_DIRARG, %dl, B_CT)
+  $f21_rlb = CmpEq %rl %cdl
+  $f21_rlc = MaskNot $f21_rlb
+  If $f21_rlc
+    Return -120
+  End
+  $f21_eqd = Call 13(B_CT, B_CD, %cdl)
+  $f21_eqe = CmpEq $f21_eqd 1
+  $f21_eqf = MaskNot $f21_eqe
+  If $f21_eqf
+    Return -120
+  End
+End
+If $f21_isurl
+  $f21_ur = Call 16(%tl)
+  Return $f21_ur
+End
+%cdl = Call 17()
+$f21_cd1 = CmpLt %cdl 1
+If $f21_cd1
+  Return -121
+End
+%m = Call 9(A_TGT, %tl)
+$f21_m0 = CmpLt %m 0
+If $f21_m0
+  Return -121
+End
+$f21_mt = BitAnd %m S_IFMT
+$f21_lnk = CmpEq $f21_mt S_IFLNK
+If $f21_lnk
+  Return -121
+End
+%ctl = Call 8(A_TGT, %tl, B_CT)
+$f21_c1 = CmpLt %ctl 1
+If $f21_c1
+  Return -121
+End
+%ok = 0
+$f21_eqlen = CmpEq %ctl %cdl
+If $f21_eqlen
+  $f21_same = Call 13(B_CT, B_CD, %cdl)
+  $f21_sameb = CmpEq $f21_same 1
+  $f21_isfolder = CmpEq %kind 2
+  $f21_fok = MaskAnd $f21_sameb $f21_isfolder
+  If $f21_fok
+    %ok = 1
+  End
+End
+$f21_gt = CmpGt %ctl %cdl
+If $f21_gt
+  $f21_pre = Call 13(B_CT, B_CD, %cdl)
+  $f21_preb = CmpEq $f21_pre 1
+  $f21_sp = RegionLoad u8x1 4 %cdl
+  $f21_spi = Cast i64x1 $f21_sp
+  $f21_sps = CmpEq $f21_spi 47
+  $f21_inside = MaskAnd $f21_preb $f21_sps
+  If $f21_inside
+    $f21_isf = CmpEq %kind 2
+    If $f21_isf
+      %ok = 1
+    Else
+      $f21_o1 = Add %cdl 1
+      $f21_n1 = Add $f21_o1 K_SUB_OC.len
+      $f21_g1 = CmpGt %ctl $f21_n1
+      If $f21_g1
+        $f21_e1 = Call 14($f21_o1, K_SUB_OC.off, K_SUB_OC.len)
+        $f21_e1b = CmpEq $f21_e1 1
+        If $f21_e1b
+          %ok = 1
+        End
+      End
+      $f21_n2 = Add $f21_o1 K_SUB_EX.len
+      $f21_g2 = CmpGt %ctl $f21_n2
+      If $f21_g2
+        $f21_e2 = Call 14($f21_o1, K_SUB_EX.off, K_SUB_EX.len)
+        $f21_e2b = CmpEq $f21_e2 1
+        If $f21_e2b
+          %ok = 1
+        End
+      End
+      $f21_n3 = Add $f21_o1 K_SUB_AS.len
+      $f21_g3 = CmpGt %ctl $f21_n3
+      If $f21_g3
+        $f21_e3 = Call 14($f21_o1, K_SUB_AS.off, K_SUB_AS.len)
+        $f21_e3b = CmpEq $f21_e3 1
+        If $f21_e3b
+          %ok = 1
+        End
+      End
+    End
+  End
+End
+$f21_nok = CmpEq %ok 0
+If $f21_nok
+  Return -121
+End
+$f21_isfile = CmpEq %kind 1
+If $f21_isfile
+  $f21_eb = Call 12(A_TGT, %tl)
+  $f21_ebb = CmpEq $f21_eb 1
+  If $f21_ebb
+    Return -122
+  End
+End
+%i = 0
+Block
+Loop proof=0
+  $f21_cc = CmpLt %i %ctl
+  $f21_cd = MaskNot $f21_cc
+  BrIf $f21_cd 1
+  $f21_bl = RegionLoad u8x1 4 %i
+  $f21_bp = Add A_TGT %i
+  _ = RegionStore u8x1 3 $f21_bp $f21_bl
+  %i = Add %i 1
+  Br 0
+End
+End
+$f21_z = Cast u8x1 0
+$f21_zp = Add A_TGT %ctl
+_ = RegionStore u8x1 3 $f21_zp $f21_z
+%m = Call 9(A_TGT, %ctl)
+$f21_m1 = CmpLt %m 0
+If $f21_m1
+  Return -121
+End
+$f21_mt2 = BitAnd %m S_IFMT
+If $f21_isfile
+  $f21_isreg = CmpEq $f21_mt2 S_IFREG
+  $f21_nreg = MaskNot $f21_isreg
+  If $f21_nreg
+    Return -121
+  End
+  $f21_eb2 = Call 12(A_TGT, %ctl)
+  $f21_eb2b = CmpEq $f21_eb2 1
+  If $f21_eb2b
+    Return -122
+  End
+Else
+  $f21_isdir = CmpEq $f21_mt2 S_IFDIR
+  $f21_ndir = MaskNot $f21_isdir
+  If $f21_ndir
+    Return -121
+  End
+End
+$f21_r = Call 16(%ctl)
+End $f21_r
+
+# func 22: url_ok(tl) -> 1 when sysopen.in[A_TGT..tl) is http(s)://<authority>... with a non-empty authority that has no `@`
+$fn_22 = Func 22
+local %tl = 0
+local %hs = 1
+local %i = 2
+local %b = 3
+local %al = 4
+%hs = 0
+$f22_h1 = CmpGt %tl 7
+If $f22_h1
+  $f22_e1 = Call 18(A_TGT, K_HTTP.off, K_HTTP.len, 1)
+  $f22_e1b = CmpEq $f22_e1 1
+  If $f22_e1b
+    %hs = 7
+  End
+End
+$f22_h2 = CmpGt %tl 8
+If $f22_h2
+  $f22_e2 = Call 18(A_TGT, K_HTTPS.off, K_HTTPS.len, 1)
+  $f22_e2b = CmpEq $f22_e2 1
+  If $f22_e2b
+    %hs = 8
+  End
+End
+$f22_no = CmpEq %hs 0
+If $f22_no
+  Return 0
+End
+%i = %hs
+%al = 0
+Block
+Loop proof=0
+  $f22_end = CmpLt %i %tl
+  $f22_nend = MaskNot $f22_end
+  BrIf $f22_nend 1
+  $f22_p = Add A_TGT %i
+  $f22_ld = RegionLoad u8x1 3 $f22_p
+  %b = Cast i64x1 $f22_ld
+  $f22_sl = CmpEq %b 47
+  $f22_qu = CmpEq %b 63
+  $f22_ha = CmpEq %b 35
+  $f22_t1 = MaskOr $f22_sl $f22_qu
+  $f22_t2 = MaskOr $f22_t1 $f22_ha
+  BrIf $f22_t2 1
+  $f22_at = CmpEq %b 64
+  If $f22_at
+    Return 0
+  End
+  %al = Add %al 1
+  %i = Add %i 1
+  Br 0
+End
+End
+$f22_zero = CmpLt %al 1
+If $f22_zero
+  Return 0
+End
+$f22_f = Add A_TGT %hs
+$f22_fl = RegionLoad u8x1 3 $f22_f
+%b = Cast i64x1 $f22_fl
+$f22_ok = Call 11(%b)
+End $f22_ok

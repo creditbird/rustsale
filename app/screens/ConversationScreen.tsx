@@ -10,7 +10,7 @@ import { batchPin, batchRead, setMuted, setPinned } from "../stores/convListClie
 import { coreDataDir, startCore, type Page } from "../stores/core";
 import { subscribeCoreEvents } from "../stores/coreEventSource";
 import { recoverZaloWorkerOnScreenOpen, zaloWorkerNotice, zaloWorkerPermanent, zaloWorkerState } from "../stores/zaloWorker";
-import { openAttachmentFile, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
+import { openAttachmentFile, openAttachmentFolder, realDeps, saveAttachmentAs, type DownloadedAttachment } from "../stores/gapShims";
 import {
   createMediaLoadController,
   dataUrlToBlobUrl,
@@ -1181,28 +1181,56 @@ export function ConversationScreen() {
     memberProfile.set(enrichMemberTarget(base, cachedRows));
   };
 
-  const openAttachmentFileById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
-    let localPath = knownLocalPath ?? (attachmentId ? resolvedMedia()[attachmentId]?.localPath ?? null : null);
-    if (!localPath && attachmentId && attachmentId > 0) {
+  /** What the screen already knows about an attachment (a bubble, the info drawer, the lightbox): the rest comes from the core. */
+  interface KnownAttachment {
+    attachmentId: number | null;
+    localPath?: string | null;
+    fileName?: string | null;
+    mimeType?: string | null;
+  }
+
+  /** Fills `localPath`, `fileName` and `mimeType` from the resolved media, the loaded timeline and, last, `downloadAttachment`. */
+  const completeAttachment = async (known: KnownAttachment): Promise<DownloadedAttachment & { downloaded: boolean }> => {
+    const id = known.attachmentId;
+    const loaded = id && id > 0 ? findAttachmentById(id) : null;
+    const resolvedPath = id ? (resolvedMedia()[id]?.localPath ?? null) : null;
+    let localPath = known.localPath ?? resolvedPath ?? loaded?.localPath ?? null;
+    let fileName = known.fileName ?? loaded?.fileName ?? null;
+    let mimeType = known.mimeType ?? loaded?.mimeType ?? null;
+    let downloaded = false;
+    if ((!localPath || !fileName || !mimeType) && id && id > 0) {
       try {
-        const dl = (await ConversationNetwork.downloadAttachment(attachmentId)) as { localPath?: string | null } | null;
-        if (dl?.localPath) localPath = dl.localPath;
+        const dl = (await ConversationNetwork.downloadAttachment(id)) as DownloadedAttachment | null;
+        downloaded = true;
+        localPath = localPath ?? dl?.localPath ?? null;
+        fileName = fileName ?? dl?.fileName ?? null;
+        mimeType = mimeType ?? dl?.mimeType ?? null;
       } catch {
-        // Fall through to clear user message below.
+        // Fall through: the caller says what is missing.
       }
     }
-    if (!localPath) {
+    return { localPath: localPath ?? undefined, fileName, mimeType, downloaded };
+  };
+
+  const openAttachmentFileById = async (known: KnownAttachment) => {
+    const info = await completeAttachment(known);
+    if (!info.localPath) {
       notify("Tệp này chưa có bản cục bộ trên máy để mở trực tiếp.", "warning");
       return;
     }
     try {
-      await openAttachmentFile(localPath, await coreDataDir());
+      await openAttachmentFile(info.localPath, await coreDataDir(), realDeps(), {
+        attachmentId: known.attachmentId,
+        fileName: info.fileName,
+        mimeType: info.mimeType,
+      });
     } catch (e) {
       report(e);
     }
   };
 
-  const saveAttachmentById = async (attachmentId: number | null, knownLocalPath?: string | null) => {
+  const saveAttachmentById = async (known: KnownAttachment) => {
+    const attachmentId = known.attachmentId;
     if (!attachmentId || attachmentId <= 0) {
       notify("Tệp này chưa có mã đính kèm để lưu về máy.", "warning");
       return;
@@ -1210,8 +1238,14 @@ export function ConversationScreen() {
     try {
       const downloaded = (await ConversationNetwork.downloadAttachment(attachmentId)) as DownloadedAttachment | null;
       // `downloadAttachment` không trả `localPath` (native giấu đi); lấy từ tệp đang hiển thị hoặc ảnh đã resolve.
-      const knownPath = knownLocalPath ?? resolvedMedia()[attachmentId]?.localPath ?? null;
-      const source: DownloadedAttachment = { ...(downloaded ?? {}), localPath: downloaded?.localPath ?? knownPath ?? undefined };
+      const loaded = findAttachmentById(attachmentId);
+      const knownPath = known.localPath ?? resolvedMedia()[attachmentId]?.localPath ?? loaded?.localPath ?? null;
+      const source: DownloadedAttachment = {
+        ...(downloaded ?? {}),
+        localPath: downloaded?.localPath ?? knownPath ?? undefined,
+        fileName: downloaded?.fileName ?? known.fileName ?? loaded?.fileName ?? null,
+        mimeType: downloaded?.mimeType ?? known.mimeType ?? loaded?.mimeType ?? null,
+      };
       const res = await saveAttachmentAs(attachmentId, source, await coreDataDir());
       notify(`Đã lưu tệp tại ${res.savedPath}`, "success");
     } catch (e) {
@@ -1219,6 +1253,31 @@ export function ConversationScreen() {
         say: { not_found: "Tệp này chưa có bản cục bộ để lưu về máy (chỉ có đường dẫn từ xa)." },
       });
       if (f.code === "not_found") return;
+    }
+  };
+
+  /** "Mở thư mục chứa tệp" (same for Zalo, WhatsApp, Messenger and Email): save to exports/ once, then show that folder. */
+  const openAttachmentFolderById = async (known: KnownAttachment) => {
+    const attachmentId = known.attachmentId;
+    if (!attachmentId || attachmentId <= 0) {
+      notify("Tệp này chưa có mã đính kèm để mở thư mục.", "warning");
+      return;
+    }
+    const info = await completeAttachment(known);
+    if (!info.localPath) {
+      notify("Tệp này chưa có bản cục bộ trên máy để mở thư mục.", "warning");
+      return;
+    }
+    try {
+      const res = await openAttachmentFolder(
+        attachmentId,
+        { localPath: info.localPath, fileName: info.fileName, mimeType: info.mimeType },
+        await coreDataDir(),
+        realDeps(),
+      );
+      notify(`Đã mở thư mục chứa tệp: ${res.folderPath}`, "success");
+    } catch (e) {
+      report(e, { say: { not_found: "Tệp này chưa có bản cục bộ để mở thư mục." } });
     }
   };
 
@@ -2120,11 +2179,15 @@ export function ConversationScreen() {
                           onOpenGallery={openGallery}
                           onOpenAttachmentFile={(att) => {
                             closeAllPopovers();
-                            void openAttachmentFileById(att.id, att.localPath);
+                            void openAttachmentFileById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
                           }}
                           onSaveAttachment={(att) => {
                             closeAllPopovers();
-                            void saveAttachmentById(att.id, att.localPath);
+                            void saveAttachmentById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
+                          }}
+                          onOpenAttachmentFolder={(att) => {
+                            closeAllPopovers();
+                            void openAttachmentFolderById({ attachmentId: att.id, localPath: att.localPath, fileName: att.fileName, mimeType: att.mimeType });
                           }}
                           onReply={(m) => {
                             closeAllPopovers();
@@ -2323,12 +2386,15 @@ export function ConversationScreen() {
               onUnpinMessage={(id) => { void unpinById(id); }}
               resolveMedia={(id) => galleryMedia()[id]?.dataUrl ?? null}
               onEnsureMedia={ensureGalleryMediaById}
-              onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
+              onSaveImage={(img) => { void saveAttachmentById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
               onOpenFile={(it) => {
-                void openAttachmentFileById(it.attachmentId ?? (typeof it.id === "number" ? it.id : null), it.localPath);
+                void openAttachmentFileById({ attachmentId: it.attachmentId ?? (typeof it.id === "number" ? it.id : null), localPath: it.localPath, fileName: it.fileName, mimeType: it.mimeType });
               }}
               onSaveFile={(it) => {
-                void saveAttachmentById(it.attachmentId ?? (typeof it.id === "number" ? it.id : null), it.localPath);
+                void saveAttachmentById({ attachmentId: it.attachmentId ?? (typeof it.id === "number" ? it.id : null), localPath: it.localPath, fileName: it.fileName, mimeType: it.mimeType });
+              }}
+              onOpenFileFolder={(it) => {
+                void openAttachmentFolderById({ attachmentId: it.attachmentId ?? (typeof it.id === "number" ? it.id : null), localPath: it.localPath, fileName: it.fileName, mimeType: it.mimeType });
               }}
             />
           )}
@@ -2349,8 +2415,8 @@ export function ConversationScreen() {
         activeIndex={galleryIndex}
         onChangeIndex={(idx) => galleryIndex.set(idx)}
         onClose={() => { galleryOpen.set(false); galleryFallback.set(null); galleryMediaCache.clear(); }}
-        onSaveImage={(img) => { void saveAttachmentById(img.attachmentId, img.localPath); }}
-        onOpenImageFile={(img) => { void openAttachmentFileById(img.attachmentId, img.localPath); }}
+        onSaveImage={(img) => { void saveAttachmentById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
+        onOpenImageFile={(img) => { void openAttachmentFileById({ attachmentId: img.attachmentId, localPath: img.localPath, fileName: img.fileName }); }}
         onEnsureMedia={ensureGalleryMediaById}
       />
       <GroupMemberProfileModal

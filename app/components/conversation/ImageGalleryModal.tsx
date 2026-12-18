@@ -696,7 +696,7 @@ export function ImageGalleryModal(props: ImageGalleryModalProps) {
             <View class="mx-1 h-5 w-px bg-lightbox-edge" />
             <GlassButton
               testID="gallery-open-btn"
-              icon="folder-open"
+              icon="external-link"
               label="Mở tệp"
               tooltip="Mở tệp"
               disabled={!current() || busyAction() !== null}

@@ -76,6 +76,8 @@ export interface Area5Rig {
   sys: FakeSystem;
   workerCalls: RecordedCall[];
   engineCalls: RecordedCall[];
+  /** `system.openDetached` of the util worker (#438): what the app asked the detached launcher to open. */
+  openDetached: Array<{ kind: string; target: string; dataDir?: string }>;
   copiedTexts: string[];
   pickResult: Array<{ name: string; size: number; status: string; file: null }>;
   clipboardImageUrl: string | null;
@@ -140,6 +142,7 @@ export function createArea5Rig(seedDir = `/tmp/rs-mol-alice-ui-${Date.now()}`): 
     sys,
     workerCalls: [],
     engineCalls: [],
+    openDetached: [],
     copiedTexts: [],
     pickResult: [],
     clipboardImageUrl: TINY_PNG,
@@ -607,6 +610,11 @@ export async function handleEngineOp(rig: Area5Rig, op: string, args: Record<str
         active_payment: null,
         polling: false,
       };
+    case "system.openDetached": {
+      const dataDir = typeof args.dataDir === "string" ? args.dataDir : undefined;
+      rig.openDetached.push({ kind: String(args.kind), target: String(args.target), ...(dataDir === undefined ? {} : { dataDir }) });
+      return { opened: true };
+    }
     case "conversationNetwork.startDirect": {
       const convId = 950;
       rig.inboxRows = [

@@ -939,10 +939,12 @@ test("Area 5 · Attachments, mediaSpool/mediaBridge, File Save/Open & ImageGalle
   expect(savedPdf && textOf(savedPdf.data)).toBe("%PDF-1.7-contract");
 
   await app.press("id:msg-file-open-603");
+  // #438: the file is staged as open-cache/<id>/<name> and opened by the detached launcher, not `xdg-open` on `stage-<hex>.dat`.
   await app.waitUntil(
-    () => rig.sys.runs.some((r) => r.program === "xdg-open" && r.args[0] === pdfPath),
+    () => rig.openDetached.some((r) => r.kind === "file" && r.target.endsWith("/open-cache/603/bao-gia.pdf")),
     { timeout: 4000 },
   );
+  expect(rig.sys.runs.some((r) => r.program === "xdg-open")).toBe(false);
 
   // ImageGalleryModal (`msg-img-601` -> `image-gallery-modal`, counter, next, prev, thumb, save, open, close)
   await app.press("id:msg-img-601");
@@ -961,7 +963,7 @@ test("Area 5 · Attachments, mediaSpool/mediaBridge, File Save/Open & ImageGalle
   await app.waitUntil(() => rig.sys.writes.some((w) => w.path.endsWith("/exports/anh-2.png")), { timeout: 4000 });
   await app.press("id:gallery-open-btn");
   await app.waitUntil(
-    () => rig.sys.runs.some((r) => r.program === "xdg-open" && r.args[0] === img2Path),
+    () => rig.openDetached.some((r) => r.kind === "file" && r.target.endsWith("/open-cache/602/anh-2.png")),
     { timeout: 4000 },
   );
   await app.press("id:gallery-close-btn");

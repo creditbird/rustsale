@@ -161,6 +161,11 @@ async function openIssue371App(rig: Issue371Rig, colorScheme: "light" | "dark" =
           active_payment: null,
           polling: false,
         };
+      case "system.openDetached": {
+        // #438: on Linux a link is opened by the util worker's detached launcher, not by `process.run("xdg-open")`.
+        rig.openedUrls.push({ program: `system.openDetached:${String(args.kind)}`, args: [String(args.target)] });
+        return { opened: true };
+      }
       case "conversationNetwork.downloadAttachment": {
         const id = Number(args.attachmentId);
         const rec = rig.attachmentDownloads[id];
@@ -327,6 +332,39 @@ test("RS-V4 #371 (Item 3 security): sanitizeExternalUrl & openExternalUrl block 
     { program: "open", args: ["https://creditbird.vn/docs"], timeoutMs: 15_000 },
     { program: "explorer.exe", args: ["http://localhost:8080/health"], timeoutMs: 15_000 },
   ]);
+});
+
+test("RS #438: on Linux openExternalUrl goes through the detached launcher (kind url), a bad URL never reaches it, a failure is exec_failed", async () => {
+  const detached: Array<{ kind: string; target: string; dataDir?: string }> = [];
+  const runs: string[] = [];
+  const deps = (platform: string, fail = false): ExternalUrlDeps => ({
+    platform,
+    run: async (program) => {
+      runs.push(program);
+      return { code: 0, signal: null, stdout: "", stderr: "" };
+    },
+    openDetached: async (req) => {
+      detached.push(req);
+      if (fail) throw Object.assign(new Error("worker"), { code: -124 });
+      return { opened: true };
+    },
+  });
+  const ok = await openExternalUrl("https://creditbird.vn/pricing?plan=pro", deps("linux"));
+  expect(ok).toEqual({ opened: true, url: "https://creditbird.vn/pricing?plan=pro" });
+  expect(detached).toEqual([{ kind: "url", target: "https://creditbird.vn/pricing?plan=pro" }]);
+  expect(runs.length).toBe(0);
+
+  for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "-flag", "https://a.vn/x\ny"]) {
+    expect((await openExternalUrl(bad, deps("linux"))).reason).toBe("invalid_url");
+  }
+  expect(detached.length).toBe(1);
+
+  expect((await openExternalUrl("https://creditbird.vn/", deps("linux", true))).reason).toBe("exec_failed");
+
+  // macOS keeps process.run: the detached launcher is Linux only.
+  expect((await openExternalUrl("https://creditbird.vn/docs", deps("macos"))).opened).toBe(true);
+  expect(runs).toEqual(["open"]);
+  expect(detached.length).toBe(2);
 });
 
 test("RS-V4 #371 (Item 3 unit): extractMessageLinkCard, extractZaloCallInfo & tokenizeTextWithLinksAndMentions across 4 channels", () => {
@@ -779,8 +817,8 @@ test("RS-V4 #371 (Items 2 & 3 E2E): selectable text, link cards, Zalo call cards
   await app.press("id:msg-link-card-72011");
   await app.press("id:msg-link-72013-0");
   await app.waitUntil(() => rig.openedUrls.length >= 2, { timeout: 4000 });
-  expect(rig.openedUrls[0]).toEqual({ program: "xdg-open", args: ["https://creditbird.vn/zalo-offer"] });
-  expect(rig.openedUrls[1]).toEqual({ program: "xdg-open", args: ["https://creditbird.vn/track/99123"] });
+  expect(rig.openedUrls[0]).toEqual({ program: "system.openDetached:url", args: ["https://creditbird.vn/zalo-offer"] });
+  expect(rig.openedUrls[1]).toEqual({ program: "system.openDetached:url", args: ["https://creditbird.vn/track/99123"] });
 
   // 2. Messenger channel
   await app.press("id:inbox-conversation:7202");
