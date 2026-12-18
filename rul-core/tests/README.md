@@ -1,6 +1,9 @@
-# RustSale v4 Golden Parity Fixtures (Refs #133)
+# [Archived — Historical] RSale v4 Golden Parity Fixtures (Refs #133)
 
-This directory contains the golden reference fixtures generated directly from `crates/rustsale-core` so the Rul v1.2 core (`rul-core/src/db.rls` and `rul-core/src/conversations.rls`) can be verified 1:1 against the legacy Rust implementation.
+> [!NOTE]
+> **Historical Reference:** The 74 JSON fixtures in `rul-core/tests/fixtures/` are preserved as historical golden reference data from the Phase 1 Rust-to-Rul parity verification. The Rust generator crate (`parity/` / `crates/rustsale-core`) and legacy `.rls` files were retired in `#385` when RSale reached `0` Rust repo-wide. Active tests live under `rul-core/{cli,daemon,mcp,media,wa,zalo,worker}/`.
+
+This directory contains the golden reference fixtures originally captured so the Rul core could be verified 1:1 against the retired v3 implementation.
 
 ## Layout
 

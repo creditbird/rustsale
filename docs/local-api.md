@@ -1,96 +1,123 @@
-# RustSale local API
+# RSale Local API (`rustsale-daemon`)
 
-Bound to `127.0.0.1:8787` only (`RUSTSALE_LOCAL_API_PORT`). Every request needs `Authorization: Bearer <token>`.
-Body limit 64 KB. Errors are always JSON `{"code","message"}`.
+Loopback-only HTTP control plane exposed by the pure-Rul **`rustsale-daemon`** on `127.0.0.1:8787` (`--port` / `RSALE_LOCAL_API_PORT` / `RSALE_PORT`, fallback `RUSTSALE_*`). All authenticated routes require `Authorization: Bearer <token>`.
 
-## Clients and tokens
-- Clients file: `~/.local/share/com.rustsale.crm/local-api-clients.json` (override `RUSTSALE_LOCAL_API_CLIENTS_FILE`), mode 600,
-  entries `{name, sha256, scopes, disabled?}`. Only SHA-256 hashes are stored; reloaded automatically when the file changes.
-- Scopes: `inbox`, `timeline`, `read`, `send`.
-- `RUSTSALE_LOCAL_API_TOKEN` (env, legacy) still works as client `legacy-env` with all scopes; a warning is logged at startup.
-- Create / rotate: `scripts/local-api-token.sh create <name> [scopes]` (requires `RUSTSALE_DATA_DIR`, no default; v3 never falls back to the production dir) → token in `$RUSTSALE_DATA_DIR/<name>.token` (600). Re-running `create` rotates.
-- Revoke: `scripts/local-api-token.sh revoke <name>` (or set `"disabled": true`). Takes effect on the next request, no restart.
-- List: `scripts/local-api-token.sh list` (never shows tokens).
+For full daemon architecture and supervisor flags, see [`docs/v4/rul-daemon.md`](v4/rul-daemon.md). For CLI and MCP clients, see [`docs/v4/rul-cli.md`](v4/rul-cli.md) and [`docs/v4/rul-mcp.md`](v4/rul-mcp.md).
 
-## Limits
-Per client, fixed 1-minute window: 60 requests, 10 sends, and 60 images across `send_image` calls. Over budget → `429` + `Retry-After`. Counted before the handler, including failed requests.
+---
 
-## REST
-| Method | Path | Scope | Notes |
+## Endpoints
+
+| Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/api/inbox[?view=compact&limit=20]` | inbox | compact: unread private chats `{id,name,unread,preview,channelAccountId,at}`; limit ≤ 50 |
-| GET | `/api/conversations/{id}/timeline[?view=compact&limit=10&before=]` | timeline | compact: `{items:[{id,dir,text,at,att?,atts?,st?}],next}`, oldest first, limit ≤ 50, `before` = `next`. Full view: limit ≤ 100, `before` = JSON cursor |
-| GET | `/api/attachments/{id}` | timeline | raw bytes of one **image** attachment, `Content-Type` = detected image MIME; limit 8 MiB. Errors: see below |
-| POST | `/api/conversations/{id}/read` | read | `{rowsMarked}` |
-| POST | `/api/conversations/{id}/images` | send | body `{paths:[…1..20], caption?}`; see "Sending images". `201` + `{ok, ids, status:"queued"}` |
-| POST | `/api/conversations/{id}/messages` | send | body `{text, channelAccountId?, replyToMessageId?}`; text 1..2000 chars; account inferred if omitted, mismatch → 400. `201` + message |
+| `GET` | `/healthz` | None | Liveness probe (`200 OK` healthy, `503 Service Unavailable` if supervised worker/engine unhealthy) |
+| `POST` | `/v1/rpc` | Bearer + scope | Composite `daemon.*` ops and allowlisted forwarding to pure-Rul workers (`worker`, `engine`, `zalo`, `wa`, `license`, `util`, `scraper`, `media`) |
+| `POST` | `/mcp` | Bearer + local `Origin` | In-process Streamable HTTP MCP server (`2025-06-18` / `2025-03-26` / `2024-11-05`, 10 front-line tools) |
 
-`att` (legacy) lists attachment kinds, e.g. `["image"]`. `atts` lists the same attachments as `[{id,kind,mime?}]`; `id` is the `attachment_id` for `read_attachment`. Neither exposes provider URLs.
+## Clients, Tokens & Scopes
 
-Without `view=compact` the responses keep the original full shape.
+- **Clients registry:** `<data-dir>/local-api-clients.json` (override `RSALE_LOCAL_API_CLIENTS_FILE` / `RUSTSALE_LOCAL_API_CLIENTS_FILE`), mode `0600`, entries `[{"name","sha256","scopes":[...],"disabled":false}]`. Only SHA-256 digests are stored; verified in constant time; hot-reloaded on file `mtime`/`size` change with no restart.
+- **Data dir safety:** Must be absolute, contain no `..`, and never target legacy `com.rustsale.crm` (desktop default: `~/.local/share/rustsale-v4`; container default: `/data`, mode `0700`).
+- **Legacy env token:** `RSALE_LOCAL_API_TOKEN` / `RUSTSALE_LOCAL_API_TOKEN` acts as client `legacy-env` with all 5 scopes (prefer per-client tokens in `local-api-clients.json`).
+- **Manage tokens with `rsale-cli`** (alias `rsale` in headless containers):
+  ```bash
+  rsale-cli token create --data-dir /data --name agent --scopes inbox,timeline,read,crm_write,send
+  rsale-cli token list   --data-dir /data
+  rsale-cli token revoke --data-dir /data --name agent [--purge]
+  ```
 
-## MCP (`POST /mcp`, Streamable HTTP, JSON only)
-Methods: `initialize` (2025-06-18 / 2025-03-26 / 2024-11-05), `ping`, `tools/list`, `tools/call`. Notifications → `202`. GET/DELETE → `405`.
-Non-local `Origin` → `403`. JSON-RPC errors: `-32700` parse, `-32600` invalid, `-32601` method, `-32602` unknown tool.
-Tool failures come back as `result.isError: true` with text `{"code","message"}`.
+### Scopes (5)
 
-| Tool | Args | Scope | Result |
-|---|---|---|---|
-| `inbox_unread` | `limit?` | inbox | same as compact inbox |
-| `read_timeline` | `id, limit?, before?` | timeline | same as compact timeline |
-| `mark_read` | `id` | read | `{ok, marked}` |
-| `send_message` | `id, text, replyTo?` | send | `{ok, id, status:"queued"}` |
-| `send_image` | `id, paths (1..20), caption?` | send | `{ok, ids, status:"queued"}`; counts against send (10/min) and image (60/min) budgets |
-| `read_attachment` | `attachment_id` | timeline | MCP image block `{"type":"image","data":<base64>,"mimeType":"image/jpeg"}`; same limits as REST. Counts against the timeline budget |
-
-### `read_attachment` / `GET /api/attachments/{id}` errors
-Bytes come from the stored local file, else the provider URL (http/https, public hosts only, no redirects, 15 s), else an inline thumbnail. URLs and paths are never returned.
-
-| `code` | HTTP | When |
-|---|---|---|
-| `ATTACHMENT_NOT_FOUND` | 404 | unknown attachment id |
-| `UNSUPPORTED_KIND` | 415 | not an image (file, video, voice, sticker…) |
-| `LINK_EXPIRED` | 410 | provider answered 401/403/404/410 — ask the customer to resend |
-| `DOWNLOAD_FAILED` | 502 | network error, provider 5xx, no usable source, not an image, private host |
-| `TOO_LARGE` | 413 | declared or actual size > 8 MiB |
-
-## Sending images (`send_image` / `POST /api/conversations/{id}/images`)
-Queues local image files exactly like the app: each file is copied into the staging spool, then queued in the same outbox on the conversation's own channel (Zalo, …). The optional `caption` (≤ 2000 chars) is queued first as its own text message; each image is one message. `ids` lists the queued messages in order. Nothing is queued if any file is rejected. Needs the `send` scope.
-
-Rules, checked before anything is queued:
-- `paths`: 1–20 absolute paths. No `..`, no symlink (file or any directory below the allowed root). On Linux, files are opened atomically relative to the allowed root via `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`, `O_NONBLOCK`), with component-wise `openat` (`O_NOFOLLOW | O_NONBLOCK`) fallback on `ENOSYS`/other Unix, then verified as regular files on the open descriptor (preventing symlink TOCTOU races and FIFO hangs).
-- Only files inside the allowed directories. Default: `/home/arch/creditbird/Agency/kh`, `/home/arch/.openmausbot/outbound-images` (`task-workspaces` is excluded by default so bots cannot read other bots' workspaces). Override with `RUSTSALE_LOCAL_API_IMAGE_DIRS` (path-separated list, `:` on Linux/macOS, absolute, no `..`). A set-but-empty value rejects every path.
-- Only jpg, png, webp, decided by file content (not the extension) and a bounded full decode (plus JPEG EOI verification to reject truncated JPEGs); max 10 MiB, max 50 megapixels, and max 16,384×16,384 px per image. At most 2 images are decoded at a time across all requests (process-wide), so parallel calls queue instead of stacking decode memory.
-- Outbound filenames are sanitized (`image-1.<ext>`, …) so local host filenames are never exposed to customers.
-- Errors name the index (`paths[2]`), never the path. Multi-batch enqueue is atomic (all or none); mid-flight staging or enqueue errors include a structured `details` object (`stage`, `failedPathIndex`/`failedBatchIndex`, `totalImages`, `totalBatches`, `queuedBatches`, `queuedIds`, `discardedStaged`).
-
-| `code` | HTTP | When |
-|---|---|---|
-| `bad_request` | 400 | no/too many paths, relative path, `..`, not a regular file, bad caption |
-| `PATH_NOT_ALLOWED` | 403 | outside the allowed directories, or a symlink |
-| `FILE_NOT_FOUND` | 404 | no such file (inside an allowed directory) |
-| `not_found` | 404 | unknown conversation |
-| `TOO_LARGE` | 413 | image > 10 MiB |
-| `IMAGE_TOO_LARGE` | 413 | image dimensions (> 16,384 px) or resolution (> 50 megapixels) exceed the supported limit |
-| `UNSUPPORTED_IMAGE` | 415 | content is not a jpg, png or webp image |
-
-## Zalo webhook payload
-Besides the text fields, each POST carries `attachments: [{messageId, attachmentId, kind}]` for every message of the batch (empty when none). Pass `attachmentId` to `read_attachment`. No provider URL is ever included.
-
-## Status codes
-| Code | When |
+| Scope | Grants |
 |---|---|
-| 400 | bad id, JSON, limit, cursor, text, channelAccountId |
-| 401 | missing/invalid token |
-| 403 | missing scope, foreign Origin |
-| 404 | unknown conversation or route |
-| 405 | wrong method |
-| 409 | account disconnected / conflicting state |
-| 413 | body > 64 KB |
-| 415 | wrong content-type |
-| 429 | rate limited (`Retry-After`) |
-| 500 | internal (details only in the log) |
-| 502 / 503 | messaging provider error / provider rate limit |
+| `inbox` | Unread/top inbox reads (`daemon.inboxUnread`, `conversations.inboxTop`, `conversations.inboxPage`), `daemon.status`, `daemon.events` |
+| `timeline` | Message timelines (`daemon.readTimeline`, `conversations.timeline`, `conversationActions.*Timeline`) and image attachments (`daemon.readAttachment`, `conversationNetwork.downloadAttachment`) |
+| `read` | General CRM/template/campaign/dashboard/settings/Facebook/scraper/license reads, `daemon.markRead`, `conversations.markRead`, `ai.proposals`, `daemon.status`, `daemon.events` |
+| `crm_write` | Lead/category/contact/deal/template/SMTP/settings/campaign mutations, `ai.editProposal`, `ai.reviewProposal` (reject), `conversationActions.setConversationMuted`, and **`conversations.markUnread`** (read-only tokens receive `403`) |
+| `send` | Outbound messaging (`daemon.sendMessage`, `daemon.sendImage`, `conversationActions.sendMessage`, `conversationNetwork.forwardMessage`, `conversationNetwork.startDirect`), outreach/campaign execution, `ai.reviewProposal` (approve), and channel account/auth mutations |
 
-## Logging
-One line per request: client, method, route template, MCP tool, status, ms. Never headers, tokens, query strings or message text.
+## `POST /v1/rpc`
+
+Request envelope:
+
+```json
+{"target": "daemon | worker | engine | zalo | wa | license | util | scraper | media", "op": "<op-name>", "args": {}}
+```
+
+### Composite `daemon.*` Ops
+
+| Op | Scope | Summary |
+|---|---|---|
+| `daemon.status` | `inbox` or `read` | Worker/sidecar health, `data_dir`, `uptime_sec`, connected Zalo/WhatsApp/Facebook counts |
+| `daemon.events` | `inbox` or `read` | Drain async sidecar events from 256-slot ring buffer (`since_seq`, `prefix?`, `limit?`) |
+| `daemon.inboxUnread` | `inbox` | Unread conversations sorted newest first (`limit?` 1..200) |
+| `daemon.readTimeline` | `timeline` | Conversation messages oldest first (`id`, `limit?`, `before?`) |
+| `daemon.markRead` | `read` | Mark conversation read (`id`, audited) |
+| `daemon.sendMessage` | `send` | Send text reply (`id`, `text` 1..4000, `replyTo?`, `channelAccountId?`, rate-limited, audited) |
+| `daemon.sendImage` | `send` | Validate & send `1..=20` local images (`id`, `paths`, `caption?`, per-image rate-limited, audited) |
+| `daemon.readAttachment` | `timeline` | Read one image attachment (`attachment_id`, `<= 8 MiB`, returns `data_base64` + `mime_type`) |
+| `daemon.leadUpsert` | `crm_write` | Create or update lead (`id?`, `name`, `phone?`, `email?`, `company?`, `status?`, `category_id?`, audited) |
+| `daemon.dealUpsert` | `crm_write` | Create or update deal (`id?`, `lead_id`, `title`, `value?`, `stage?`, `currency?`, `notes?`, audited) |
+| `daemon.runCampaignTick` | `send` | Trigger an immediate unified multi-step campaign scheduler tick |
+
+### Allowlisted Direct Ops
+
+Direct ops outside the allowlist — including raw `db.open` / `db.close` — are denied with `403 UNSUPPORTED_OP`. Wave 2 (`RS #457`) added 13 direct ops for full CLI coverage:
+
+- `conversationActions.setConversationMuted` (`crm_write`)
+- `conversations.markUnread` (`crm_write`)
+- `templates.deleteSmtpServer` (`crm_write`)
+- `dashboard.summary` (`read`)
+- `settings.language`, `settings.currency`, `settings.notifications`, `settings.tray` (`read`)
+- `settings.setLanguage`, `settings.updateCurrency`, `settings.updateNotifications`, `settings.setCloseToTray`, `settings.setDoNotDisturb` (`crm_write`)
+
+## `POST /mcp` (Streamable HTTP, 10 Tools)
+
+Implements MCP `2025-06-18` (`initialize`, `ping`, `tools/list`, `tools/call`; notifications return `202`; non-POST returns `405`). Any request with a non-local `Origin` (host not strictly `localhost`, `127.0.0.1`, or `[::1]`) is rejected with `403 Forbidden`. Server identity: `{"name":"rsale-mcp","version":"0.1.0"}`.
+
+| Tool | Scope | Backing RPC |
+|---|---|---|
+| `inbox_unread` | `inbox` | `daemon.inboxUnread` |
+| `read_timeline` | `timeline` | `daemon.readTimeline` |
+| `read_attachment` | `timeline` | `daemon.readAttachment` (returns standard MCP image block, up to 16 MiB base64) |
+| `mark_read` | `read` | `daemon.markRead` |
+| `send_message` | `send` | `daemon.sendMessage` |
+| `send_image` | `send` | `daemon.sendImage` |
+| `leads_search` | `read` | `worker` / `leads.page` |
+| `lead_upsert` | `crm_write` | `daemon.leadUpsert` |
+| `deal_upsert` | `crm_write` | `daemon.dealUpsert` |
+| `ai_proposals` | `read` / `crm_write` / `send` | `worker` / `ai.proposals`, `ai.editProposal`, `ai.reviewProposal` |
+
+For standalone stdio or dedicated HTTP MCP transport, run [`rsale-mcp`](v4/rul-mcp.md).
+
+## Image & Attachment Safety
+
+- **`daemon.sendImage` / `send_image`:**
+  - `paths`: `1..=20` absolute paths, no `..`, no NUL (`\0`), no symlinks (`realpath` + `O_NOFOLLOW` + regular-file check).
+  - Containment: paths must stay inside `RSALE_ALLOWED_IMAGE_DIRS` / `RUSTSALE_ALLOWED_IMAGE_DIRS` (default `<data-dir>/allowed-images:/tmp/rustsale-allowed-images`).
+  - Content verification: JPG, PNG, or WebP magic bytes + header dimension check; max **`10 MiB`** and max **`24 MP`** (`413 IMAGE_TOO_LARGE` when exceeded).
+  - Spooling: copied `0600` into `<data-dir>/attachment-spool/`, staged via `rustsale-media-worker`, and rolled back via `discardStagedAttachment` if enqueue fails.
+- **`daemon.readAttachment` / `read_attachment`:**
+  - Downloads/reads image bytes via `O_RDONLY | O_NOFOLLOW`, capped at **`8 MiB`**. Never exposes raw local paths or provider URLs.
+
+## Rate Limits & Audit Log
+
+- **Rate limits (sliding 60-second window per client):**
+  - Text sends: `RSALE_RATE_LIMIT_SEND_PER_MIN` / `RUSTSALE_RATE_LIMIT_SEND_PER_MIN` (default `20/min`)
+  - Image sends: `RSALE_RATE_LIMIT_IMAGE_PER_MIN` / `RUSTSALE_RATE_LIMIT_IMAGE_PER_MIN` (default `30/min`)
+  - Over budget returns `429 Too Many Requests` with `Retry-After` header and `retry_after_sec`.
+- **Audit log:** `<data-dir>/audit.jsonl` (`O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW`, mode `0600`) records every `mark_read`, `crm_write`, `send`, and denied/rate-limited (`401`/`403`/`429`) request as single-line JSON (`ts_ms`, `client`, `scope`, `op`, `status`, `target`). Raw tokens, passwords, and message bodies are never logged.
+
+## HTTP Status Codes
+
+| Code | Meaning |
+|---|---|
+| `200` / `202` | OK / MCP notification accepted |
+| `400` | Malformed JSON, missing/invalid arguments, or bad request |
+| `401` | Missing or invalid Bearer token |
+| `403` | Insufficient scope, disallowed op (`UNSUPPORTED_OP`), disallowed image path, or non-local `Origin` |
+| `404` | Unknown route or resource |
+| `405` | Unsupported HTTP method |
+| `413` | Request body too large or image exceeds size / 24 MP limit |
+| `429` | Rate limit exceeded (`Retry-After`) |
+| `502` / `503` | Supervised worker/provider failure or unhealthy daemon |

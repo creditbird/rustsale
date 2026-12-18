@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Quét Dữ Liệu Google Maps
 
-![Quét Google Maps Tự Động RustSale](./images/02_quet_google_maps.png)
+![Quét Google Maps Tự Động RSale](./images/02_quet_google_maps.png)
 
 ---
 

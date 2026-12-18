@@ -1,12 +1,12 @@
 # 💬 Hướng Dẫn Sử Dụng: Hội Thoại Đa Kênh (Omnichannel Inbox)
 
-> 💡 **Tổng quan:** Tính năng **Hội Thoại Đa Kênh** trên **RustSale CRM & Outreach Pro** giúp bạn hợp nhất toàn bộ tin nhắn từ nhiều tài khoản và nền tảng (Zalo cá nhân, Zalo OA, WhatsApp, Facebook Messenger, Email) về một giao diện duy nhất để chăm sóc khách hàng tập trung, phản hồi tức thì và không bỏ sót khách hàng tiềm năng.
+> 💡 **Tổng quan:** Tính năng **Hội Thoại Đa Kênh** trên **RSale** hợp nhất toàn bộ tin nhắn từ 4 nền tảng (**Zalo** qua `zca-rl` thuần Rul, **WhatsApp** qua `wa-rl` thuần Rul, **Facebook Messenger** và **Email**) về một giao diện native mượt mà (NSH `0.10.1`, chuyển động `150ms`, kính mờ iOS có hỗ trợ `reduceMotion`, ảnh thu nhỏ `<= 320px` nhẹ RAM).
 
 ---
 
 ## 📸 Giao Diện Hội Thoại Đa Kênh
 
-![Hội Thoại Đa Kênh RustSale](./images/05_hoi_thoai_da_kenh.png)
+![Hội Thoại Đa Kênh RSale](./images/05_hoi_thoai_da_kenh.png)
 
 ---
 
@@ -39,7 +39,8 @@
 
 ### ❹ Cửa Sổ Nội Dung Chat & Lịch Sử Trao Đổi
 * **Header:** Hiển thị tên khách hàng/nhóm, số thành viên, nút tìm kiếm tin nhắn và nút lưu trữ/xóa.
-* **Luồng tin nhắn:** Hiển thị bong bóng chat sinh động, hỗ trợ hình ảnh, liên kết, tin nhắn thoại, tin nhắn trích dẫn (quote reply).
+* **Luồng tin nhắn:** Hỗ trợ hình ảnh (thumbnail cục bộ `<= 320px`, mở Lightbox xem nét tức thì), thẻ liên kết (link card), thả cảm xúc, ghim, thu hồi, chuyển tiếp, nhắc tên `@mention` kèm thẻ thông tin thành viên, và tin nhắn trích dẫn (quote reply).
+* **Âm báo tin nhắn:** Tích hợp sẵn âm chuông thông báo cho cả 4 kênh (có thể bật/tắt tiếng hoặc chế độ Không làm phiền trong Cài đặt).
 
 ---
 
@@ -48,7 +49,7 @@
 * **Ô soạn thảo tin nhắn:** Gõ văn bản tự do, hỗ trợ Emoji sinh động.
 * **Công cụ bổ trợ:**
   * 🏷️ **Gắn thẻ khách:** Phân loại khách ngay trong lúc tư vấn.
-  * 📎 **Đính kèm tài liệu:** Gửi file báo giá PDF, ảnh sản phẩm.
+  * 📎 **Đính kèm & dán ảnh:** Gửi tệp/ảnh đa định dạng trên cả 4 kênh, hoặc dán ảnh trực tiếp từ clipboard bằng `Ctrl + V` / kéo-thả vào khung chat.
   * 🎙️ **Voice message:** Ghi âm trực tiếp.
   * ⚡ **Tin nhắn mẫu (Quick Reply):** Bấm phím tắt để chèn nhanh câu trả lời mẫu.
   * ➤ **Nút Gửi:** Chuyển tin nhắn đến khách ngay lập tức.

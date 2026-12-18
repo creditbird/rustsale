@@ -1,37 +1,37 @@
-# Build-time Supabase config and key guard (RS-V4 W0-cfg, issue #169)
+# Build-Time Supabase Config & Secret Guard
 
-Replaces `Util.supabaseConfig` and the three guards of `native/build.rs` / `native/build_env.rs` (#88, #103, #116), so they survive when
-`native/` is deleted (plan `phase2-tsx-migration-plan.md` section 3.1, condition 9). `native/build.rs` is **unchanged** and stays until the FINAL issue (#190).
+RSale validates and bakes public Supabase release settings at build time via [`scripts/v4/build-config/build-config.ts`](../../scripts/v4/build-config/build-config.ts) (TypeScript/Bun) and [`scripts/v4/build-rul-license-worker.sh`](../../scripts/v4/build-rul-license-worker.sh) (pure Rul), ensuring no secret keys can leak into client bundles and no release ships without login settings.
 
-## How it works
+## How It Works
 
-`bun scripts/v4/build-config/build-config.ts [--release] [--out <file>] [--root <repo>]`
+```bash
+bun scripts/v4/build-config/build-config.ts [--release] [--out <file>] [--root <repo>]
+```
 
-1. Reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the environment, then `app/.env`, `native/.env`, repo-root `.env` (same precedence and the same `.env` syntax as `build_env.rs`: `export`, quotes, `#` comments; `.env.example` placeholders do not count).
-2. Rules (messages are the Rust ones; they name the variable only, never a value):
-   - a key that is not public (`sb_secret_`, or a JWT whose `role` is not `anon`) stops **every** build, dev and release, also with `RUSTSALE_DEV_BUILD=1`;
-   - a **release** build (`--release` or `RUSTSALE_BUILD_PROFILE=release`; `packaging/linux/build.sh` always passes it) without a usable `https://` URL and a valid key stops, unless `RUSTSALE_DEV_BUILD=1`;
-   - only a validated key, together with an `https://` URL, is written. Anything else writes `buildConfig = null` (dev builds: license sync off).
-3. Writes `app/stores/buildConfig.generated.ts` (git-ignored). `app/stores/license.ts` imports it **statically**.
+1. **Resolution order:** Environment (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) -> `app/.env` -> repo-root `.env` (`export`, quotes, `#` comments supported; `.env.example` placeholders are ignored).
+2. **Fail-closed rules** (errors print only variable names, never values):
+   - Any non-public key (`sb_secret_*` or a JWT whose `role` is not `anon`) **stops every build** (dev and release, even with `RUSTSALE_DEV_BUILD=1`).
+   - A **release** build (`--release` or `RUSTSALE_BUILD_PROFILE=release`) without a valid `https://` URL and valid anon key **stops** unless `RUSTSALE_DEV_BUILD=1` is set for a deliberate demo artifact.
+   - Only validated values are written; dev builds without settings emit `buildConfig = null`.
+3. **Generated outputs:**
+   - Writes `app/stores/buildConfig.generated.ts` (git-ignored) atomically via temp file + `rename` (deleted on failure so skipped guards fail compilation).
+   - Packaging scripts (`packaging/linux/common.sh`) export validated `RUSTSALE_SUPABASE_URL` / `RUSTSALE_SUPABASE_ANON_KEY` to `scripts/v4/build-rul-license-worker.sh`, which bakes them into `rustsale-license-worker` at compile time and verifies presence via `assert_supabase_baked`.
 
-Fail closed (Alice R1): the module is written to a temp file and renamed on success; on any failure the previous module is deleted. A build that skipped the guard has no module and does not compile.
+## Where It Runs
 
-## Where it runs
-
-| Path | When |
+| Path | Mode |
 |---|---|
-| `packaging/linux/build.sh` | after `assert_supabase_settings`, before `nsh package` (`generate_build_config` in `common.sh`) |
-| `packaging/linux/build-deb-container.sh` | on the host, output copied into the container's source tree (`git archive` does not carry git-ignored files) |
-| CI job `nsh` | dev profile, before `nsh test` / `nsh check` |
-| `app/shots/run.sh` | dev profile, before the screenshot run |
-| Developers | run `bun scripts/v4/build-config/build-config.ts` once (and after changing `.env`) before `nsh check` / `nsh test` / `nsh dev` |
+| `packaging/linux/build.sh`, `build-deb-container.sh`, `build-arch-container.sh` | `--release` (plus `assert_supabase_settings` & `assert_supabase_baked`) |
+| CI (`nsh-v4-app-no-rust.yml`, `build-deb.yml`) | Dev profile for `nsh check`/`nsh test`; release or `RUSTSALE_DEV_BUILD=1` for packaging |
+| Local dev | Run `bun scripts/v4/build-config/build-config.ts` once (and after changing `.env`) before `nsh check` / `nsh test` |
 
-Not verified: whether NSH offers a pre-build hook. Until it does, `nsh package` must be called through `packaging/linux/build*.sh` (or after the generator) so the guard has run.
+## Tests & Static Guards
 
-## Tests and gates
+```bash
+bun test scripts/v4/build-config
+scripts/v4/build-config/ci-fail-on-secret.sh
+```
 
-- `bun test scripts/v4/build-config`: `validate.test.ts` is a 1:1 port of every test in `native/build_env.rs` (R3: quoted value with inline comment, `export` prefix, an env var holding two tokens, #112 N1, #119 N1-N2), `build-config.test.ts` runs the four fixtures (secret key, `service_role` JWT, valid anon/publishable key, missing in release) through `plan()` and the real CLI, `check-env-reads.test.ts` covers R2. Fixtures are made up and built at run time; assertions report a label, never a key.
-- `check-env-reads.ts` (R2): app TS/TSX (tests and the generated module excluded) must not mention `VITE_SUPABASE_*` or read `import.meta.env` / `process.env` / `Bun.env`.
-- `ci-fail-on-secret.sh`: runs the real packaging entry with secret fixtures and asserts non-zero exit, no module (a stale one is deleted), `nsh package` never reached, no key in the output; a valid anon key is the positive control.
-
-The scripts live in `scripts/v4/build-config/`, not `app/scripts/`: `nsh test` runs every `*.test.ts` under `app/`, which would pick up the bun tests, and `app/tsconfig.json` type-checks every `.ts` there.
+- `validate.test.ts` & `build-config.test.ts`: validate `.env` parsing, secret key rejection, `service_role` JWT rejection, and missing release config failure.
+- `check-env-reads.ts`: enforces that `app/` TSX (outside tests and `buildConfig.generated.ts`) never reads `VITE_SUPABASE_*`, `import.meta.env`, `process.env`, or `Bun.env`.
+- `ci-fail-on-secret.sh`: exercises real packaging entrypoints with synthetic secret fixtures and asserts non-zero exit with zero echoed key values.

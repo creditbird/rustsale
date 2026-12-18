@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Tiếp Cận WhatsApp
 
-![Tiếp Cận WhatsApp RustSale](./images/08_tiep_can_whatsapp.png)
+![Tiếp Cận WhatsApp RSale](./images/08_tiep_can_whatsapp.png)
 
 ---
 

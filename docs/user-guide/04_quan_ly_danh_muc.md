@@ -6,7 +6,7 @@
 
 ## 📸 Giao Diện Quản Lý Danh Mục
 
-![Quản Lý Danh Mục RustSale](./images/04_quan_ly_danh_muc.png)
+![Quản Lý Danh Mục RSale](./images/04_quan_ly_danh_muc.png)
 
 ---
 

@@ -264,10 +264,10 @@ Add at least one **superficial-patch killer**: a test or runtime check that woul
 After the final relevant edit, run fresh gates appropriate to the risk tier. Discover available scripts instead of inventing commands. Typical repository gates include:
 
 ```bash
-bun test
-bun run check
-cargo test
-cargo fmt --check
+(cd app && nsh check && nsh build && nsh test -j 2)
+scripts/v4/check-compact-rul.sh
+scripts/v4/check-zero-new-rust.sh origin/master
+bun test scripts/v4/build-config scripts/v4/nsh-capabilities
 git diff --check
 ```
 
@@ -283,7 +283,7 @@ Before final reporting, review the change from a hostile perspective:
 2. Attempt to violate each invariant using the shortest bypass path.
 3. Confirm tests fail if the core enforcement is removed or weakened.
 4. Check for untested alternate entry points, stale mocks, permissive fallbacks, and misleading success messages.
-5. Compare actual changed files and GitNexus processes with the declared scope.
+5. Compare actual changed files and affected call graphs with the declared scope.
 6. Reopen any ledger row whose proof depends on assumption rather than evidence.
 
 The implementer may perform this pass, but it must be logically independent from the original patch reasoning. For Tier 3, prefer a separate reviewer when active instructions permit delegation; otherwise perform and document the hostile review locally.
@@ -354,7 +354,7 @@ Valid enforcement designs include:
 
 - The native backend owns both the trusted save dialog and the write in one narrow export command.
 - A trusted native layer issues a short-lived, single-use authorization tied to the selected path and export operation, then consumes it during the write.
-- A Tauri capability/plugin scope enforces an equivalently narrow destination policy and the design is proven with direct IPC tests.
+- An NSH capability allowlist (`app/nsh.json`) or pure-Rul worker boundary enforces an equivalently narrow destination policy and the design is proven with direct protocol/E2E tests.
 
 ### Required counterexamples
 

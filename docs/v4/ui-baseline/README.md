@@ -1,7 +1,6 @@
-# UI baseline (RS-V4 #135)
+# UI Baseline (RS-V4 #135)
 
-Reference screenshots of the three screens that move to the Rul core, taken from the v3 UI code
-(`v4/main` = v3 @105aa7a + the #138 core bridge, which changes no pixels).
+Reference screenshots of three core screens captured for pixel-diff regression checks during the Rul core migration (`RUSTSALE_DEMO=1`, demo data only, `1280x800`). Active desktop UI runs on **NSH `v0.10.1` GTK 4** (Wave 1 Motion `150ms` + iOS Frosted Glass).
 
 | Screen | Daylight | Midnight |
 |---|---|---|

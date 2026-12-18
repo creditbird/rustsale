@@ -1,12 +1,12 @@
 # 📱 Hướng Dẫn Sử Dụng: Tiếp Cận Khách Hàng Zalo (Zalo Outreach Manager)
 
-> 💡 **Tổng quan:** **Zalo Outreach Manager** là vũ khí bán hàng mạnh mẽ nhất của **RustSale Pro**, cho phép bạn gửi tin nhắn tiếp cận hàng loạt tới danh sách số điện thoại khách hàng tiềm năng với công nghệ **Burst Limit chống khóa tài khoản** và kịch bản biến thể động **Spintax**.
+> 💡 **Tổng quan:** **Zalo Outreach Manager** trong **RSale** (vận hành trên worker thuần Rul `zca-rl`) cho phép bạn gửi tin nhắn tiếp cận hàng loạt tới danh sách số điện thoại khách hàng tiềm năng với công nghệ **Burst Limit chống khóa tài khoản** và kịch bản biến thể động **Spintax**.
 
 ---
 
 ## 📸 Giao Diện Quản Lý Tiếp Cận Zalo
 
-![Tiếp Cận Zalo RustSale](./images/07_tiep_can_zalo.png)
+![Tiếp Cận Zalo RSale](./images/07_tiep_can_zalo.png)
 
 ---
 

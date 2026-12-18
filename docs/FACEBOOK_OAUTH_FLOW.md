@@ -1,7 +1,7 @@
 # Facebook Page Connection & Token Vault Architecture
 
 ## Overview
-RustSale Desktop provides secure Facebook Page & Messenger connectivity without relying on external intermediate servers. This architecture document defines the security boundaries, authentication flow, and token vault implementation.
+RSale Desktop provides secure Facebook Page & Messenger connectivity without relying on external intermediate servers. This architecture document defines the security boundaries, authentication flow, and token vault implementation.
 
 ---
 

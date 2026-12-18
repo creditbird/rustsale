@@ -1,85 +1,110 @@
-# rustsale-cli (pure Rul) — RS-V4 #347 / Epic #343 Phase 3
+# `rsale-cli` — CLI-First Pure-Rul Tool (`RS #457` Wave 2)
 
-`rustsale-cli` là một binary Rul duy nhất (**0 dòng Rust mới, 0 thư viện ngoài**). Nó nói chuyện với `rustsale-daemon` qua
-Local API (`GET /healthz`, `POST /v1/rpc` + Bearer) theo hợp đồng Phase 3.
+`rsale-cli` is RSale's standalone **100% pure-Rul `v1.3.1` Compact `.rul`** CLI (`0` Rust, `0` GUI libraries, `35/64` regions). It covers all **22 command groups** over `rustsale-daemon`'s Local API (`GET /healthz`, `POST /v1/rpc` + Bearer auth) plus local token management and `.rsbak` backup/restore.
 
-## Build
+- **Binary & aliases:**
+  - Canonical binary: `/opt/rustsale-v4/rsale-cli` -> `/usr/bin/rsale-cli`
+  - **Headless container & build dir:** `/usr/bin/rsale` links directly to `rsale-cli`
+  - **Desktop Linux packages:** `/usr/bin/rsale` launches the **GUI** (`/usr/bin/rustsale-v4`), so desktop users invoke `rsale-cli` for the CLI
+  - **Legacy compat symlinks:** `/usr/bin/rustsale`, `/usr/bin/rustsale-cli`, `/opt/rustsale-v4/rustsale-cli` all resolve to `rsale-cli`
+- **AI Agent Skill:** [`skills/rsale-cli/SKILL.md`](../../skills/rsale-cli/SKILL.md) (`1,055 B`, ~290 tokens). Top-level `rsale-cli --help` is `1,185 B` (~330 tokens).
 
-```sh
-scripts/v4/build-rul-cli.sh [OUT_DIR]     # mặc định ~/.cache/rustsale-v4/cli -> in ra đường dẫn rustsale-cli
-bun test rul-core/cli/rustsale_cli.test.ts
+---
+
+## 1. Build & Tests
+
+```bash
+# Build outside the repo (default output: ~/.cache/rustsale-v4/cli/rsale-cli)
+scripts/v4/build-rul-cli.sh [OUT_DIR]
+
+# Cross-compile example
+RUL_TARGET=aarch64-macos scripts/v4/build-rul-cli.sh /tmp/rsale-cli-mac
+
+# Run full CLI unit & real-daemon E2E suites
+bun test rul-core/cli
 ```
 
-Cần `rul` (`RUL_BIN`, mặc định `~/.cargo/bin/rul`). `RUL_TARGET=aarch64-macos|x86_64-windows|…` để build chéo.
-Cấm OUT_DIR nằm trong repo. Thứ tự link: `cli_http, sha256_hex, qr_ascii, cli_token, cli_commands, cli_help, cli_main`.
+- Output inside the repository is refused (exit 2).
+- Every module in `rul-core/cli/*.rul` is hand-maintained **Compact `.rul`** (`0` `.rls`, `0` codegen) checked with `rul check --module` before linking.
+- **Link order (`scripts/v4/build-rul-cli.sh`):** `stdlib/sqlite_stmt.rul`, `rul-core/util/backup_restore.rul`, `cli_http.rul`, `sha256_hex.rul`, `qr_ascii.rul`, `cli_token.rul`, `cli_backup.rul`, `cli_filter.rul`, `cli_leads.rul`, `cli_commands.rul`, `cli_help.rul`, `cli_main.rul`.
 
-Toàn bộ nguồn là `.rls` thuần, viết/sửa tay, biên dịch thẳng bằng `rul` (không có bộ sinh mã nào trong repo). Script build chạy
-`rul check --module` cho từng `.rls` trước khi `rul link`.
+---
 
-## Giao diện
+## 2. Global Flags, Output Filters & Environment Precedence
 
-Mặc định xuất JSON một dòng. Exit: `0` ok, `1` lỗi runtime/API, `2` sai cách dùng. `--help` cấp đỉnh ≤20 dòng, từng nhóm ≤15 dòng.
-Nhóm: `serve status token auth inbox chat leads categories contacts deals campaigns templates outreach maps ai`.
+Default output is single-line JSON. Exit codes: `0` success, `1` API/runtime error, `2` usage/validation error.
 
-Cờ/biến môi trường chung:
+### Global Flags
 
-| Cờ | Biến môi trường | Mặc định |
+| Flag | Environment (preferred -> legacy fallback) | Default / Behavior |
 |---|---|---|
-| `--api-url` | `RUSTSALE_API_URL` | `http://127.0.0.1:8787` |
-| `--data-dir` | `RUSTSALE_DATA_DIR` | (bắt buộc cho `token`/token mặc định) |
-| `--token-file` | `RUSTSALE_TOKEN_FILE`, rồi `RUSTSALE_LOCAL_API_TOKEN`, rồi `<data-dir>/cli.token` | — |
+| `--api-url <url>` | `RSALE_URL` -> `RSALE_API_URL` -> `RUSTSALE_API_URL` | `http://127.0.0.1:8787` (`http://` IPv4 literal or `localhost` only; `https://` rejected) |
+| `--token-file <path>` | `RSALE_TOKEN_FILE` -> `RUSTSALE_TOKEN_FILE` | Falls back to `RSALE_TOKEN` -> `RSALE_LOCAL_API_TOKEN` -> `RUSTSALE_LOCAL_API_TOKEN`, then `<data-dir>/cli.token` |
+| `--data-dir <dir>` | `RSALE_DATA_DIR` -> `RUSTSALE_DATA_DIR` | Required for `token` ops; `leads import` / `backup` / `restore` also fall back to `$XDG_DATA_HOME/rustsale-v4` then `$HOME/.local/share/rustsale-v4` |
+| `--json` | — | Accepted (single-line JSON is always the default) |
+| `--compact` | — | Minifies output and strips `null`, `""`, `[]`, and `{}` object members (`ok`/`result` keys are preserved) |
+| `--fields f1,f2,...` | — | Keeps only listed top-level keys on record objects (array elements or root `ok`/`result` object) |
+| `--limit <N>` | — | List page limit (default **`20`**). Must be `>= 1`; `--limit 0` or negative values fail with usage error (**exit 2**) |
 
-`--json` chấp nhận (mặc định đã là JSON). Không có `--pretty`/`--raw`.
-Giới hạn: chỉ `http://`, host là IPv4 literal hoặc `localhost` (daemon bind loopback); `https://` trả lỗi.
+### Command-Specific Secret Env Fallbacks
 
-### serve
-`rustsale serve [--data-dir … --secret-store … --secrets-dir … --port … --worker-bin … --engine-bin …]` `exec` sang
-`rustsale-daemon` (thứ tự tìm: `$RUSTSALE_DAEMON_BIN` → cùng thư mục với `/proc/self/exe` → `/opt/rustsale-v4/rustsale-daemon`).
-Giá trị chứa dấu `'` bị từ chối (exit 2) vì lệnh dựng qua `/bin/sh -c exec`.
+Explicit CLI flags always override environment variables:
 
-### status
-`{"ok":…,"health":<GET /healthz>,"daemon":<daemon.status>}`. Exit 1 nếu một trong hai lỗi.
+| Env Var | Used By | Fallback Flag |
+|---|---|---|
+| `RSALE_SMTP_PASSWORD` | `rsale-cli smtp create` | `--password <p>` |
+| `RSALE_FB_TOKEN` | `rsale-cli facebook pages` | `--token <fb-token>` |
 
-### token create|list|revoke
-Quản lý file client của Local API: `$RUSTSALE_LOCAL_API_CLIENTS_FILE`, nếu không có thì `<data-dir>/local-api-clients.json`
-(`[{"name","sha256","scopes":[…],"disabled":false}]`, sha256 của token thô `rs_<64 hex>`).
+---
 
-- `token create --name N --scopes a,b` (scope hợp lệ: `inbox,timeline,read,crm_write,send`; tên `[A-Za-z0-9_.@-]{1,64}`) —
-  in token **một lần duy nhất**. Token = 32 byte `/dev/urandom`. Ghi nguyên tử (`<file>.tmp` rồi `rename`), file `0600`, thư mục `0700`.
-- `token list` — không bao giờ in token hay sha256.
-- `token revoke --name N [--purge]` — mặc định đặt `disabled:true`, `--purge` xoá hẳn.
-- Lỗi: `EXISTS`, `NOT_FOUND`, `BAD_REGISTRY`, `IO_ERROR`, `TOO_LARGE`, `RNG_FAILED` (exit 1); sai tên/scope (exit 2).
+## 3. Command Groups (22 Groups)
 
-### auth status | zalo-qr | whatsapp-qr
-`auth status` = `daemon.status`. Hai lệnh QR chạy engine op dài (`zalo.startQrLogin`, `conversationNetwork.startWhatsappQr`, `target:"engine"`)
-vốn chặn đến khi đăng nhập xong, nên CLI: lấy `latest_seq` làm mốc → bắn op bằng `rpc_fire` (giữ socket mở) → poll
-`daemon.events` mỗi 500 ms (`--wait-sec`, mặc định 60, 1–600) → khi có sự kiện `zalo-qr-code`/`whatsapp-qr-code` thì tự vẽ QR.
-Kết quả: `{"ok":true,"channel","qr_raw","qr_url","qr_path","ascii_qr"}`; `--ascii` in thêm QR ra stderr. Sự kiện `*-error` → `QR_FAILED`,
-quá hạn → `QR_TIMEOUT`. WhatsApp nhận `--attempt-id` (mặc định `cli-<16 hex>`).
+Run `rsale-cli <group> --help` for concise per-group flags.
 
-### inbox … ai
-Do `cli_commands::run(gid)` (gid 4..14) xử lý, dựng payload `POST /v1/rpc` rồi gọi `cli_http`.
-
-## Mô-đun
-
-| Module | Vai trò |
+| Group | Subcommands & Key Flags |
 |---|---|
-| `cli_http` | argv/env, cấu hình, HTTP/1.1 client tối giản, trợ giúp JSON. Export: `argc arg init group_ix sub_arg flag flag_nth has_flag env_get data_dir req_int req_str val_int error_json rpc rpc_fire close_fd set_resp_len healthz resp_is_ok resp_len emit usage jfind jfind_from jstr jskip` |
-| `sha256_hex` | SHA-256 (+ 32 byte urandom, hex) |
-| `qr_ascii` | bộ mã hoá QR (byte mode, mức L, version 1–10, ≤271 byte) + vẽ nửa-ô |
-| `cli_token` | `token` |
-| `cli_help`, `cli_commands` | help phân tầng + 11 nhóm nghiệp vụ (Lữ Bố) |
-| `cli_main` | điểm vào: phân nhóm, `serve`, `status`, `auth` |
+| `serve` | `exec`s `rustsale-daemon` (`$RUSTSALE_DAEMON_BIN` -> sibling `/proc/self/exe` -> `/opt/rustsale-v4/rustsale-daemon`). Forwards `--data-dir`, `--secret-store file\|env`, `--secrets-dir`, `--port` (default `8787`). Rejects `'` in values (exit 2). |
+| `status` | Checks `GET /healthz` and `daemon.status`. Exits `1` if either fails. |
+| `token` | `create --name <client> --scopes <csv> [--data-dir <dir>]` (scopes: `inbox,timeline,read,crm_write,send`; prints `rs_<64 hex>` once, writes SHA-256 atomically `0600` to `local-api-clients.json`), `list [--data-dir <dir>]` (never prints token/hash), `revoke --name <client> [--purge] [--data-dir <dir>]`. |
+| `auth` | `status`, `zalo-qr [--wait-sec <N>] [--ascii]`, `whatsapp-qr [--attempt-id <id>] [--wait-sec <N>] [--ascii]`, `disconnect-zalo --imei <i>`, `disconnect-whatsapp --account-id <A>`. |
+| `inbox` | `list [--limit <N>]`, `unread [--limit <N>]` (1..200). |
+| `chat` | `timeline --id N [--limit N] [--before c]`, `read --id N`, `unread --id N` (`conversations.markUnread`, requires `crm_write`), `send --id N --text s [--reply-to M] [--channel-account-id A]`, `send-image\|send-file --id N --path p [--path p2] [--caption s]` (images via `daemon.sendImage`), `download-attachment --id <attachment-id>`, `react --message-id M --conversation-id C [--reaction heart] [--active true\|false] [--channel c]`, `pin\|unpin --conversation-id C --message-id M`, `recall --message-id M`, `forward --op-id K --message-id M --to C[,C2]`, `delete --id N`, `mute --id N [--muted true\|false] [--until t]`, `search [--search q] [--limit N] [--cursor c]` (contact search via `leads.page`), `start --name n --phone P [--text s] [--channel-account-id A] [--channel c]`, `group-members --id N`, `group-scan --id N [--channel c]`, `zalo-add-friend --uid U [--message s] [--conversation-id C]`. |
+| `leads` | `list [--search q] [--status s] [--owner o] [--limit N] [--cursor c]`, `get --id N`, `create --name str [...]`, `update --id N [...]`, `delete --id N`, `import --file <f.csv\|f.xlsx> [--no-header] [--conflict skip\|overwrite] [--status s] [--name-col N] [--company-col N] [--phone-col N] [--email-col N] [--value-col N] [--address-col N] [--about-col N]`, `export [--search q] [--limit N (200)] [--cursor c] [--fields f1,f2]` (writes CSV to stdout). |
+| `categories` | `list`, `leads --id N`, `create --name str [--color c]`, `delete --id N`, `assign --category-id C --lead-id L`, `unassign --category-id C --lead-id L`. |
+| `contacts` | `list`, `timeline --lead-id N [--limit N] [--before cur]`, `link --identity-id I --lead-id L`, `unlink --identity-id I`. |
+| `deals` | `list`, `create --lead-id L --title t [--value v] [--stage s] [--currency c] [--notes n]`, `update-stage --id N --stage s`, `delete --id N`. |
+| `campaigns` | `list`, `whatsapp-list`, `get --id N`, `analytics --id N`, `start --id N`, `pause --id N`, `delete --id N`. |
+| `templates` | `list [--channel ch] [--stage s] [--search q] [--folder-id F]`, `create`, `update`, `delete --id N`, `folders [--limit N]`, `quick-list`, `quick-create --shortcut s --content c [--title t] [--category cat]`, `quick-update --shortcut s --id N --content c [...]`, `quick-delete --id N`. |
+| `outreach` | `leads`, `templates`, `history [--limit N] [--before-id N]`, `zalo-start --imei i --template-id T --lead-ids csv [--delay sec]`, `whatsapp-start --campaign-id N`, `email-send --smtp-id S --template-id T --lead-ids csv`. |
+| `maps` | `jobs`, `job --id <job_id>`, `results --job-id <job_id>`, `create --keyword k --location loc [--mode keyword\|grid] [--headless true\|false]`, `pause\|resume\|cancel\|delete --id <job_id>`, `provinces`, `countries`. |
+| `ai` | `proposals [--status s] [--limit N] [--offset O]`, `approve --id N [--reviewer r]`, `reject --id N [--reason r] [--reviewer r]`, `edit --id N --text t`, `evidence --lead-id N`. |
+| `facebook` | `accounts [--limit N] [--offset O]`, `pages [--token <fb-token>]` (fallback `RSALE_FB_TOKEN`), `posts [--page-id P] [--limit N]`, `comments [--page-id P] [--limit N]`, `health --page-id P`. |
+| `smtp` | `list [--limit N]`, `create --name n --host h --port P --username u [--password p] --from-email e [--from-name n] [--security tls\|starttls\|none]` (fallback `RSALE_SMTP_PASSWORD`), `test --host h --port P`, `delete --id N`. |
+| `dashboard` | `summary [--since <iso\|30\|90\|year>]` — revenue, won deals, open leads, pipeline, stage distribution. |
+| `settings` | `get-language`, `get-currency`, `get-notifications`, `get-tray`, `set-language --language <vi\|en>`, `set-currency --currency <c> --rate <r>`, `set-notifications [--enabled b] [--sound b] [--privacy b] [--mute-groups b]`, `set-tray\|set-dnd --enabled <true\|false>`. |
+| `license` | `status` — cached license status and hardware id. |
+| `backup` | `[--output <file>] [--db <path>] [--json]` — creates a single `.rsbak` ZIP (`manifest.json` + `database.sqlite`, mode `0600`); strips live sessions, cookies, tokens, and passwords; read-only against the live DB. |
+| `restore` | `--input <file> [--db <path>] [--dry-run] [--json]` — idempotent merge from `.rsbak` or `.db`; writes `<db>.pre-restore-<ts>.bak` (`0600`) first and preserves live sessions. |
 
-Vùng nhớ chia sẻ của `cli_http`: `key val req resp out argb argo env hdr sa url tok cfg __g` (+ `ddir` nếu gọi `data_dir`).
-Nơi nhập `cli_http::{rpc,flag,req_str,emit,resp_len}` phải khai đúng bộ 14 vùng trên (`RUL-E046`: footprint khớp tuyệt đối),
-**không** kèm `ddir`.
+### `leads import` Safety Notes
 
-## Gotcha khi viết Rul (đã gặp khi làm #347)
+- Rejects `--file` if it is a symlink (exit 2) or larger than `32 MiB`.
+- Stages each run into a unique file `<data-dir>/import-spool/cli-import-<pid-hex>-<monotonic-ns-hex>.<ext>` (`0700` dir, `0600` `O_EXCL` file), so parallel `leads import` invocations never collide and each run cleans up only its own staged file.
+- If the daemon runs with a non-default data directory, pass matching `--data-dir` (or `RSALE_DATA_DIR`).
 
-- Mã thoát tiến trình chỉ do `sys_exit(code)`; giá trị `main` trả về bị ghi ra 8 byte lạ.
-- Mỗi module có biến `global` dùng `__ginit` riêng; `main` của module điểm vào phải gọi `__ginit` **của chính nó** (đúng func id), không
-  phải `__ginit` của module import — nếu không `__g` của `cli_main` không được cấp phát và ghi global gây `BOUNDS_OOB` (71).
-- Một FFI call chỉ được lease mỗi vùng một lần: `nul`/`ro` và `mut` phải ở hai vùng khác nhau; độ dài `nul` gồm cả NUL cuối.
-- `rul check` thư viện cần `--module`. `extern func m::f(n) uses r : u8 : size` — phải có dấu cách quanh `:`.
-- Hàm tối đa 4 tham số.
+---
+
+## 4. Pure-Rul Module Map (`rul-core/cli/*.rul`)
+
+| Module | Role |
+|---|---|
+| `cli_http.rul` | Argv/env parsing (`RSALE_*` -> `RUSTSALE_*`), HTTP/1.1 loopback client, JSON helpers, consolidated `cli_http.s8`/`s64` regions (`RS #449`) |
+| `cli_filter.rul` | Single-pass JSON walker (`clf::apply`) implementing `--fields` and `--compact` (fail-safe restore on malformed/oversized payloads) |
+| `cli_leads.rul` | `leads import` unique spool staging, symlink rejection, and `importLeads.execute` call (`clli::try_run`) |
+| `cli_backup.rul` | `backup` and `restore` `.rsbak` CLI commands (linked with `rul-core/util/backup_restore.rul` and `sqlite_stmt.rul`) |
+| `sha256_hex.rul` | Pure-Rul SHA-256 + 32-byte `/dev/urandom` token generator |
+| `qr_ascii.rul` | Pure-Rul ISO-18004 QR encoder (byte mode, level L, v1–v10, `<= 271 B`) + UTF-8 half-block ASCII renderer |
+| `cli_token.rul` | Atomic `local-api-clients.json` (`0600`) create/list/revoke |
+| `cli_commands.rul` | Table-driven RPC dispatcher across business groups + `RSALE_SMTP_PASSWORD`/`RSALE_FB_TOKEN` fallback |
+| `cli_help.rul` | Tiered zero-token-bloat help (`0..21`, top-level `1,185 B`) |
+| `cli_main.rul` | Entry point: group routing, `serve`, `status`, `auth` QR event polling |

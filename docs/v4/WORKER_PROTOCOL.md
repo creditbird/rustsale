@@ -1,14 +1,13 @@
-# RustSale v4 — `rustsale-rul-worker` stdio protocol (v1, #157)
+# RSale v4 — `rustsale-rul-worker` stdio protocol (v1, #157)
 
-Status: **v1** from the #157 spike (PR #161), the Phase 2 boundary between the pure-TSX NSH app and the
-Rul core. Source: `rul-core/src/rustsale_worker.rls` → `scripts/v4/build-rul-worker.sh`. The module began as
-output of the Rust generator `rul-core/conversations/src/worker.rs`; since RS-V4 #354 the generator is retired and
-the `.rls` is **hand-maintained pure Rul** (no `gen-worker` sync check; CI builds and verifies it for all four
-targets with `package-rul-worker.sh` + `verify-rul-worker.sh`). New ops are added to the `.rls` directly (a new
+Status: **v1** — the active boundary between the pure-TSX NSH `v0.10.1` app (`app/`, 0 Rust) and the
+pure-Rul `v1.3.1` core. Source: `rul-core/src/rustsale_worker.rul` → `scripts/v4/build-rul-worker.sh`.
+The module is **hand-maintained Compact `.rul`** (0 Rust, 0 `.rls`; CI builds and verifies it for all four
+targets with `package-rul-worker.sh` + `verify-rul-worker.sh`). New ops are added to the `.rul` directly (a new
 function must be inserted *before* `w_main`, which stays the last function, i.e. the entry point). Reference client:
 [`rul-core/worker/conformance/worker.ts`](../../rul-core/worker/conformance/worker.ts) (conformance tests in the same
-folder; the app's pooled client is P2-1, #166). Measurements:
-[`spike-157-results.md`](spike-157-results.md).
+folder; the app's pooled client lives in `app/worker/`). Historical spike measurements:
+[`docs/archive/v4-migration/spike-157-results.md`](../archive/v4-migration/spike-157-results.md).
 
 ## 1. Process and transport
 
@@ -138,10 +137,9 @@ Notes on the table:
 - Message sending, posting, campaigns, payments and channel-side deletes are not in this table yet. Each is an `effect`
   op by definition and is added with its row here before its code lands (#170 adds none).
 
-For `db.*` and crm ops the worker builds `{"op":"<op>", …args members}` and hands it to the same
-generated entry code as the C-ABI export, so results are byte-identical to the RLFX path. The C
-exports themselves are not built into the worker. Phase 2 adds ops by adding entries in
-`worker.rs`, not by changing the framing.
+For `db.*` and crm ops the worker builds `{"op":"<op>", …args members}` and hands it directly to the
+in-worker Compact `.rul` handlers. New ops are added directly in `rul-core/src/rustsale_worker.rul`,
+not by changing the framing.
 
 Database handles (`h`) are **opaque tokens** that belong to one worker process, not pointers. Treat
 them as integers to pass back, nothing more (53-bit positive integers, ≤ 2^53 − 1 = `Number.MAX_SAFE_INTEGER`,
@@ -150,7 +148,7 @@ not issue, already closed, or issued before a restart gets an app error and the 
 twice is the same error, not a crash. Handles are lost when the worker restarts, so a client must reopen
 after a restart (§5).
 
-**Handle table (RS #215, #228).** `h = salt << 33 | generation << 4 | slot` (4-bit slot `0..15`, 29-bit generation `1..=0x1fff_ffff` bumping on every open of the slot, 20-bit per-process random non-zero salt `1..=0xf_ffff`; 53 bits total, ≤ `Number.MAX_SAFE_INTEGER`). Once a slot's generation reaches `0x1fff_ffff` (536,870,911 opens) that slot retires for the life of the worker process rather than wrapping, so a stale `h` can never alias a later open (ABA is impossible); restarting the worker allocates a fresh salt and clears retired slots. What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` and `rul-core/conversations/tests/worker_handles.rs` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
+**Handle table (RS #215, #228).** `h = salt << 33 | generation << 4 | slot` (4-bit slot `0..15`, 29-bit generation `1..=0x1fff_ffff` bumping on every open of the slot, 20-bit per-process random non-zero salt `1..=0xf_ffff`; 53 bits total, ≤ `Number.MAX_SAFE_INTEGER`). Once a slot's generation reaches `0x1fff_ffff` (536,870,911 opens) that slot retires for the life of the worker process rather than wrapping, so a stale `h` can never alias a later open (ABA is impossible); restarting the worker allocates a fresh salt and clears retired slots. What the worker does with an `h`, as pinned by `rul-core/worker/conformance/handles.ts` + `Handles.test.ts` (every op that takes an `h`: `leads.*`, `db.info`, `db.close`):
 
 | `h` sent | Reply |
 |---|---|
@@ -161,7 +159,7 @@ after a restart (§5).
 | `h` of another worker process (either direction, also `db.close`) | same app error; nothing is closed or read |
 | 17th `db.open` with 16 open | app error "Too many open databases …"; a close frees one; 40 open/close cycles leak nothing |
 
-In every row the worker keeps its pid and answers the next line. The C-ABI library (`db.rls` as `librustsale_core.so`, used by `DbPool` in `native/`) still hands out the raw `sqlite3*`: its caller is trusted Rust code and goes away with `native/` in #190, so no handle table is added there.
+In every row the worker keeps its pid and answers the next line.
 
 | App error (`err` string) | When |
 |---|---|
@@ -240,42 +238,20 @@ One worker serialises its requests, so concurrent callers queue behind each othe
 scales by running **N worker processes** (a pool of separate processes, each with its own SQLite
 connection; WAL allows concurrent readers and one writer). The spike measured roughly a 3×
 throughput gain at 4–16 in flight with a pool, against a single worker
-([results](spike-157-results.md)). The app's pool (`app/worker/`, #166) runs one writer that
+([historical results](../archive/v4-migration/spike-157-results.md)). The app's pool (`app/worker/`, #166) runs one writer that
 opens the database `rw` and takes every write, plus N readers that open it `ro` and take reads
 (least busy first). Database handles are per process, so the pool maps a logical handle to each
 worker's own and reopens it after a restart. Tests: `rul-core/worker/client-tests/`.
 
 ### One SQLite library per process (#258)
 
-A process must never open the same database file through two SQLite copies, for example the
-bundled `rusqlite` of `rustsale-core` and the system `libsqlite3` that the Rul `db` module loads.
-POSIX advisory locks belong to the process, and each copy keeps its own lock and inode tables. When one
-copy closes its connection, it drops locks the other copy still relies on. It can then checkpoint
-and delete the `-wal` / `-shm` files the other copy still has open, so writes are lost or show up
-stale (sqlite.org/howtocorrupt.html §2.2.1). Across processes this does not happen: the pool's
-workers and the app process use ordinary WAL locking.
-
-Where each SQLite copy runs (audit of `v4/main` 366a522, 12/12/2026):
-
-- **Worker processes** (`rustsale-rul-worker`) load the Rul `db` module, which uses the system
-  `libsqlite3`. They do not link `rusqlite`.
-- **The app process** (`native/`) uses `rustsale-core` (bundled `rusqlite`). It loads
-  `librustsale_core` through `abi_bridge::CoreLib` only for the stateless exports (`rustsale_conv_*`,
-  `rustsale_core_abi_version`, probes). `abi_bridge::db` (`DbLib`, `DbPool`, `rustsale_db_exec` /
-  `rustsale_crm_exec`) is not referenced from `native/src`.
-- **Tests and the parity harness** do mix both copies in one process. They close the Rul handle
-  before they touch the file with `rusqlite` and open it again afterwards (`outside()` in
-  `rul-core/conversations/tests/db_*.rs`, `exec_batch` in `rul-core/tests/parity/src/rul_backend.rs`).
-  New tests must do the same, or do the `rusqlite` side in a child process
-  (`tests/db_commit_visibility.rs`, `tests/db_links.rs`).
-
-Calling `DbLib` / `DbPool` from the app process would break this rule. That needs this section
-to be revised first, and the app's own `rusqlite` connections would have to move to the worker.
-
-`tests/db_commit_visibility.rs` checks that every write op has committed when it returns. It
-runs the module with its connection open, then after each write a separate process reads the
-rows and takes `BEGIN IMMEDIATE` with a zero busy timeout (this fails if a transaction is
-still open). After the handle closes, a fresh connection is checked again.
+A process must never open the same database file through two separate SQLite library copies.
+POSIX advisory locks belong to the process, and each copy keeps its own lock and inode tables; closing
+one copy can drop locks the other copy still relies on and corrupt WAL/SHM state
+(sqlite.org/howtocorrupt.html §2.2.1). Across separate OS processes this does not happen: every
+pure-Rul worker (`rustsale-rul-worker`, `rustsale-zalo-worker`, `rustsale-wa-worker`, etc.) links the
+system `libsqlite3` and uses ordinary SQLite WAL locking with `busy_timeout`. The NSH TSX UI process
+(`app/`) never opens SQLite directly — all database reads and writes go over stdio NDJSON.
 
 ## 7. Large payloads: cursors and file paths (#167, P2-3)
 
@@ -314,35 +290,26 @@ op reads a spool file yet; the first is the CSV import (D4, `ENG-IMPORT`).
 Tests: `rul-core/worker/client-tests/Large.test.ts` (fake worker, headless) and the `Large`
 scenario of `Real.test.ts` (real worker, `--target tui`).
 
-## 8. Engine transport (`rustsale-engine`, #182)
+## 8. Async sidecar transport (`rustsale-wa-worker`, `rustsale-zalo-worker`, domain workers)
 
-The Rust sidecar `crates/rustsale-engine` speaks the same NDJSON framing as the worker (sections 1, 2 and 4),
-with these differences. The app side is `app/engine/supervisor.ts`.
+The pure-Rul async sidecars (`rustsale-wa-worker` replacing the retired Rust `rustsale-engine` in `#385`,
+`rustsale-zalo-worker`, `rustsale-license-worker`, `rustsale-util-worker`, `rustsale-scraper-worker`, and
+`rustsale-media-worker`) speak the same NDJSON framing as `rustsale-rul-worker` (sections 1, 2 and 4),
+with unsolicited async event lines. The app side lives in `app/engine/supervisor.ts` and `app/sidecars/rulSidecar.ts`.
 
-- **Replies are out of order.** The reader thread never runs an op: it parses the line, answers `ping` and
-  every protocol error itself, and hands the op to a lane. Match replies by `id`, never by position.
-- **Two lanes.** A `Fast` lane (4 threads, queue 64) for short ops (answer in well under 50 ms) and a `Slow`
-  lane (4 threads, queue 16) for downloads, scraping and imports (`catalog.loadCountry`, ...). A slow op cannot
-  delay `ping` or a fast op. A lane with no free slot answers `-108` at once; nothing queues without bound.
-- **`ping`** is answered by the reader, `{"id":<id>,"ok":"pong"}`, in under 50 ms whatever the ops are doing.
-  It is a reserved name; ops cannot register it.
+- **Replies are matched by `id`.** Clients must always correlate replies by `id`, never by arrival order.
+- **`ping`** is answered with `{"id":<id>,"ok":"pong"}` for readiness and liveness probes.
 - **Events** are unsolicited lines `{"event":"<kebab-name>","data":{...}}` (`a-z`, digits, single dashes, 64
-  bytes at most), sent by ops through the event sink. They never block an op. At most 1024 events wait for the
-  writer; when more arrive the oldest is dropped and the engine sends `{"event":"engine-lag","data":{"dropped":N}}`
-  so the UI re-reads SQLite. Replies are never dropped and go out before queued events. A reply or event
-  line is at most 1,000,000 bytes (large data goes through files).
+  bytes at most) for QR login, campaign/import/scraper progress, and channel status. A reply or event
+  line is at most 1,000,000 bytes (large data goes through spool files).
 - **Op output must be one single-line JSON value.** A result that is not valid JSON or contains a line break
-  would corrupt the stream, so the engine replaces it with `-109`. A result over 1,000,000 bytes becomes `-102`.
-- **Error shapes:** protocol and engine errors are `"err":{"code":N,"message":"..."}`; an application error is
-  `"err":"text"` (legacy) or, for a stable app code, `"err":{"code":N,"message":"..."}`. New codes: `-108`
-  engine busy, `-109` internal engine error.
-- **Shutdown:** stdin EOF ends the engine at once with exit 0, even while a slow op runs; lines already
-  queued are flushed first (200 ms at most). Release builds use `panic = "abort"`, so a bug in an op kills the
-  process and the supervisor restarts it; `ping` timeouts catch a wedged process.
-- **Exit codes:** 0 stdin closed, 64 bad arguments, 74 I/O failure, 75 `engine.lock` is held by another engine
-  (the supervisor does not restart on 75), 78 the data dir is not a directory. `--data-dir` (or
-  `RUSTSALE_DATA_DIR`) must be absolute.
-- **Built-in op:** `engine.info` returns `{"name":"rustsale-engine","version":"...","protocol":1}`.
+  is replaced with `-109`. A result over 1,000,000 bytes becomes `-102`.
+- **Error shapes:** protocol and sidecar errors are `"err":{"code":N,"message":"..."}`; an application error is
+  `"err":"text"` or `"err":{"code":N,"message":"..."}`. Additional codes: `-108` busy, `-109` internal error.
+- **Shutdown:** stdin EOF terminates cleanly with exit `0`; supervisors respawn on unexpected exit with bounded budgets.
+- **Exit codes:** `0` stdin closed, `64` bad arguments, `74` I/O failure, `75` lock held by another instance
+  (supervisor does not restart on `75`), `78` invalid data dir. `--data-dir` (or `RSALE_DATA_DIR` / `RUSTSALE_DATA_DIR`) must be absolute.
+- **Built-in info ops:** `engine.info` / `worker.info` / `zalo.info` / `media.info` return `{"name":"...","version":"...","protocol":1}`.
 
 ## 9. Idempotency keys (#168, P2-6)
 
@@ -351,9 +318,8 @@ may not have committed. Sending it again blindly could create a second lead. Ide
 make that retry safe: a keyed write runs at most once, and a repeat of the same key gets the
 first reply back.
 
-**Which ops.** The writes in `KEYED_OPS`: `rul-core/conversations/src/db/idem.rs`, mirrored in
-`app/worker/pool.ts` (the Rust test `db_idem.rs` checks that both lists are equal and that no
-keyed op is a client read). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
+**Which ops.** The writes in `KEYED_OPS` (`app/worker/pool.ts`, backed by `rs_idempotency` in
+`rul-core/src/rustsale_worker.rul`). Today these are the W1 CRM writes (`leads.*`, `leadsMore.*`,
 `deals.*`, `categories.*`), the W2 `conversationActions.*` writes, `conversations.markRead` and
 `conv.apply`, the quick-template writes (`conversationActions.createQuickTemplate`,
 `updateQuickTemplate`, `deleteQuickTemplate`, `markQuickTemplateUsed`), the W4 `templates.*`
@@ -369,8 +335,7 @@ writes (`createTemplate`, `updateTemplate`, `deleteTemplate`, `incrementUsage`, 
 `schedulePost`, `publishPostNow`, `cancelScheduledPost`, `createCommentAutomation`,
 `updateCommentAutomation`, `deleteCommentAutomation`), and the W7 `googleMaps.deleteJob` write.
 Other ops ignore the
-member. Every `effect` op of the §3 table must be in `KEYED_OPS` or in the test's `NOT_KEYED`
-list with a reason (`db_idem.rs`); a new write op fails that test until it is placed.
+member. Every `effect` op in `KEYED_OPS` carries an idempotency key; unkeyed ops are never retried after `maybeRan: true`.
 
 **Request.** The key is an args member:
 
@@ -415,12 +380,9 @@ list with a reason (`db_idem.rs`); a new write op fails that test until it is pl
   `CANCELLED` (`maybeRan: true`), call again with `{ idempotencyKey: err.idempotencyKey }`.
 - Unkeyed writes keep the old rule: never sent again once they may have run.
 
-## 10. Ops added after the generator was retired (#354)
+## 10. Ops added directly in hand-maintained Compact `.rul` (#354+)
 
-Not in the §3 table on purpose: `tests/db_idem.rs` requires every `effect` row of §3 to be in `KEYED_OPS`
-or `NOT_KEYED`, and the Rust lists cannot be edited under the zero-new-Rust rule. They are write ops (the pool
-sends them to the writer: `laneOf` defaults unknown ops to the write lane) and, like every op outside `KEYED_OPS`,
-they ignore an `idempotencyKey` member.
+Write ops added directly to `rul-core/src/rustsale_worker.rul` route to the writer lane (`laneOf` defaults unknown ops to the write lane) and, unless explicitly added to `KEYED_OPS`, ignore an `idempotencyKey` member.
 
 | Op | Group | Entry | Request | Reply |
 |---|---|---|---|---|
