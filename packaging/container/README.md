@@ -5,8 +5,8 @@ Image container gọn nhẹ cho máy chủ VPS headless (chạy **Podman rootles
 | Đường dẫn trong container | Vai trò | Symlink `/usr/bin` |
 |---|---|---|
 | `/opt/rustsale-v4/rustsale-daemon` | HTTP control plane (`127.0.0.1:8787`, `/healthz`, `/v1/rpc`, `/mcp`, rate limit, `audit.jsonl`, lịch chiến dịch nền 5s + `daemon.runCampaignTick`) | `/usr/bin/rustsale-daemon` |
-| `/opt/rustsale-v4/rustsale-mcp` | MCP server 10 công cụ thuần Rul (stdio + Streamable HTTP) | `/usr/bin/rustsale-mcp` |
-| `/opt/rustsale-v4/rustsale-cli` | CLI JSON-first 15 nhóm lệnh + QR ASCII thuần Rul | `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
+| `/opt/rustsale-v4/rsale-mcp` | MCP mỏng 10 công cụ thuần Rul (stdio + Streamable HTTP; env `RSALE_*`, fallback `RUSTSALE_*`) | `/usr/bin/rsale-mcp`, compat `/usr/bin/rustsale-mcp` |
+| `/opt/rustsale-v4/rsale-cli` | CLI JSON-first (`--fields/--compact/--limit`) + QR ASCII thuần Rul | `/usr/bin/rsale-cli`, `/usr/bin/rsale`, compat `/usr/bin/rustsale`, `/usr/bin/rustsale-cli` |
 | `/opt/rustsale-v4/rustsale-fb-poller` | Facebook Comment Automation poller thuần Rul (`--once` / `--loop`, AES-256-GCM + TLS) | `/usr/bin/rustsale-fb-poller` |
 | `/opt/rustsale-v4/rustsale-campaign-scheduler` | Unified Multi-Step Campaign Scheduler thuần Rul (`--claim` / `--complete`, SQLite WAL) | `/usr/bin/rustsale-campaign-scheduler` |
 | `/opt/rustsale-v4/rustsale-zalo-worker` | Zalo worker thuần Rul (`zca-rl` + SQLite + OpenSSL 3 + zlib, NDJSON `--stdio`) | `/usr/bin/rustsale-zalo-worker` |
@@ -26,7 +26,7 @@ Base image mặc định là `debian:13-slim` (GLIBC 2.41, OpenSSL 3 `libssl3`, 
 # Ví dụ gom 13 binary vào một thư mục tạm ngoài repo:
 STAGE="$(mktemp -d /tmp/rsv4-headless-stage.XXXXXX)"
 # Copy hoặc giải nén từ gói debian-13 .deb (/opt/rustsale-v4/*) vào $STAGE:
-#   rustsale-daemon, rustsale-mcp, rustsale-cli, rustsale-fb-poller,
+#   rustsale-daemon, rsale-mcp, rsale-cli, rustsale-fb-poller,
 #   rustsale-campaign-scheduler, rustsale-zalo-worker, rustsale-license-worker,
 #   rustsale-util-worker, rustsale-scraper-worker, rustsale-media-worker,
 #   rustsale-rul-worker, rustsale-wa-worker, cloak-runtime
@@ -109,9 +109,9 @@ podman exec rustsale-headless rustsale status
 
 # Chạy MCP 10 công cụ qua stdio (không cần bunx mcp-remote)
 podman exec -i \
-  -e RUSTSALE_API_URL=http://127.0.0.1:8787 \
-  -e RUSTSALE_LOCAL_API_TOKEN="$TOKEN" \
-  rustsale-headless rustsale-mcp --stdio
+  -e RSALE_URL=http://127.0.0.1:8787 \
+  -e RSALE_TOKEN="$TOKEN" \
+  rustsale-headless rsale-mcp --stdio
 ```
 
 ## 5. Sao lưu & vệ sinh dung lượng

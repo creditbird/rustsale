@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared by the package scripts: finds the runner in an `nsh package --target linux` output directory and
-# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, /usr/bin/rsale, .desktop, icon).
+# stages the install tree (/opt/rustsale-v4, /usr/bin/rustsale-v4, /usr/bin/rsale (GUI), /usr/bin/rsale-cli, /usr/bin/rsale-mcp, .desktop, icon).
 # shellcheck shell=bash
 set -euo pipefail
 
@@ -100,20 +100,29 @@ EOF
     chmod 0755 "$root$INSTALL_DIR/rustsale-wa-worker"
     ln -s "$INSTALL_DIR/rustsale-wa-worker" "$root/usr/bin/rustsale-wa-worker"
   fi
-  # RS-V4 #348 (Phase 3): pure-Rul CLI, daemon, and MCP binaries sit next to the GUI runner in /opt/rustsale-v4/
-  # without colliding with /opt/rustsale-v4/RSale, /usr/bin/rustsale-v4, or /usr/bin/rsale (find_runner()).
-  if [[ -f "$src/rustsale-cli" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-cli"
-    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale"
-    ln -s "$INSTALL_DIR/rustsale-cli" "$root/usr/bin/rustsale-cli"
+  # RS-V4 #348 / RS #457: the pure-Rul CLI (`rsale-cli`), daemon and MCP (`rsale-mcp`) binaries sit next to the GUI runner
+  # in /opt/rustsale-v4/ and never collide with /opt/rustsale-v4/RSale, /usr/bin/rustsale-v4 or /usr/bin/rsale (find_runner()).
+  # Desktop packages: /usr/bin/rsale is the GUI symlink created above (RS-V4 #406, checked by verify-os-shell-e2e.sh) and is
+  # NOT touched here; the CLI is reached as `rsale-cli`.
+  # Headless container (Containerfile.headless, no GUI): it links /usr/bin/rsale to rsale-cli itself, not this function.
+  # Compat aliases (all resolve to rsale-cli / rsale-mcp): /usr/bin/rustsale, /usr/bin/rustsale-cli, /usr/bin/rustsale-mcp,
+  # /opt/rustsale-v4/rustsale-cli, /opt/rustsale-v4/rustsale-mcp.
+  if [[ -f "$src/rsale-cli" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-cli"
+    ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rsale-cli"
+    ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rustsale"
+    ln -s "$INSTALL_DIR/rsale-cli" "$root/usr/bin/rustsale-cli"
+    ln -sfn rsale-cli "$root$INSTALL_DIR/rustsale-cli"
   fi
   if [[ -f "$src/rustsale-daemon" ]]; then
     chmod 0755 "$root$INSTALL_DIR/rustsale-daemon"
     ln -s "$INSTALL_DIR/rustsale-daemon" "$root/usr/bin/rustsale-daemon"
   fi
-  if [[ -f "$src/rustsale-mcp" ]]; then
-    chmod 0755 "$root$INSTALL_DIR/rustsale-mcp"
-    ln -s "$INSTALL_DIR/rustsale-mcp" "$root/usr/bin/rustsale-mcp"
+  if [[ -f "$src/rsale-mcp" ]]; then
+    chmod 0755 "$root$INSTALL_DIR/rsale-mcp"
+    ln -s "$INSTALL_DIR/rsale-mcp" "$root/usr/bin/rsale-mcp"
+    ln -s "$INSTALL_DIR/rsale-mcp" "$root/usr/bin/rustsale-mcp"
+    ln -sfn rsale-mcp "$root$INSTALL_DIR/rustsale-mcp"
   fi
   # RS-V4 #356: pure-Rul Facebook Comment Automation poller (0 GTK4/X11, invoked by desktop Shell and headless container).
   if [[ -f "$src/rustsale-fb-poller" ]]; then
@@ -289,19 +298,19 @@ generate_build_config() {
   bun "$REPO/scripts/v4/build-config/build-config.ts" --release --root "$REPO" "$@"
 }
 
-# RS-V4 #348 (Phase 3): stages rustsale-daemon, rustsale-mcp, and rustsale-cli into $1.
+# RS-V4 #348 (Phase 3): stages rustsale-daemon, rsale-mcp, and rsale-cli into $1.
 # For each binary:
 #   1. If RUSTSALE_{DAEMON,MCP,CLI} env var is set, validates it is executable and installs it.
 #   2. Otherwise, if scripts/v4/build-rul-{daemon,mcp,cli}.sh exists and `rul` is available, compiles it
 #      outside the repo with RUL_TARGET=${RUL_TARGET:-x86_64} and installs it.
-#   3. Otherwise skips cleanly (keeps packaging green before all Phase 3 scripts land on v4/main).
+#   3. Otherwise the binary is skipped (a package without it still builds; the install block above only links what exists).
 stage_p3_rul_binaries() {
   local dest="$1" rul_bin="${RUL_BIN:-rul}" spec env_var script_rel bin_name prebuilt script tmp_out built src_bin
   mkdir -p "$dest"
   for spec in \
     "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
-    "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+    "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rsale-mcp" \
+    "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rsale-cli" \
     "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
     "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
     "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \

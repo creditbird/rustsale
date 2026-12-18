@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# RS-V4 #347: builds `rustsale-cli` (pure Rul, 0 Rust). Needs only the `rul` CLI: every module is a committed `.rul`
+# RS-V4 #347 / RS #457: builds `rsale-cli` (alias `rsale`; compat symlink `rustsale-cli`) (pure Rul, 0 Rust). Needs only the `rul` CLI: every module is a committed `.rul`
 # under rul-core/cli/ (hand-maintained, no generator). Each module is verified with `rul check --module` before linking.
 # `backup`/`restore` (RS-V4 #422) additionally link the stdlib `sqlite_stmt` and the shared rul-core/util/backup_restore.rul.
 # Output stays outside the repository.
 #
-#   scripts/v4/build-rul-cli.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/cli)  ->  prints $OUT_DIR/rustsale-cli
+#   scripts/v4/build-rul-cli.sh [OUT_DIR]   (default: ~/.cache/rustsale-v4/cli)  ->  prints $OUT_DIR/rsale-cli
 #   RUL_TARGET=aarch64-macos|x86_64-windows|...  cross-builds; RUL_BIN / RUL_STDLIB_DIR override.
 set -euo pipefail
 
@@ -30,8 +30,8 @@ esac
 command -v "$rul_bin" >/dev/null || { echo "rul not found (set RUL_BIN)" >&2; exit 2; }
 [ -n "$stdlib" ] && [ -f "$stdlib/sqlite_stmt.rul" ] || { echo "Rul stdlib dir not found (set RUL_STDLIB_DIR)" >&2; exit 2; }
 
-exe=rustsale-cli
-case "$target" in x86_64-windows) exe=rustsale-cli.exe ;; esac
+exe=rsale-cli
+case "$target" in x86_64-windows) exe=rsale-cli.exe ;; esac
 target_args=()
 [ -n "$target" ] && target_args=(--target "$target")
 
@@ -40,7 +40,7 @@ stdlib_mods=("$stdlib/sqlite_stmt.rul")
 mods=(
   "$util/backup_restore.rul"
   "$cli/cli_http.rul" "$cli/sha256_hex.rul" "$cli/qr_ascii.rul" "$cli/cli_token.rul"
-  "$cli/cli_backup.rul" "$cli/cli_commands.rul" "$cli/cli_help.rul" "$cli/cli_main.rul"
+  "$cli/cli_backup.rul" "$cli/cli_filter.rul" "$cli/cli_leads.rul" "$cli/cli_commands.rul" "$cli/cli_help.rul" "$cli/cli_main.rul"
 )
 for m in "${mods[@]}"; do
   "$rul_bin" check --module "$m" >&2 || { echo "rul check failed: $m" >&2; exit 1; }
@@ -48,4 +48,9 @@ done
 "$rul_bin" link -O "${stdlib_mods[@]}" "${mods[@]}" -o "$out/cli.rl" >&2
 "$rul_bin" build -O "$out/cli.rl" "${target_args[@]+"${target_args[@]}"}" -o "$out/$exe" >&2
 rm -f "$out/cli.rl"
+# RS #457: `rsale` short alias + `rustsale-cli` compat name (relative symlinks; no copies on Windows)
+case "$exe" in
+  *.exe) cp -f "$out/$exe" "$out/rsale.exe"; cp -f "$out/$exe" "$out/rustsale-cli.exe" ;;
+  *) ln -sf "$exe" "$out/rsale"; ln -sf "$exe" "$out/rustsale-cli" ;;
+esac
 echo "$out/$exe"

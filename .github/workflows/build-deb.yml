@@ -114,8 +114,8 @@ jobs:
           mkdir -p "$p3_out"
           for spec in \
             "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
-            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rsale-cli" \
             "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
             "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
             "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
@@ -230,13 +230,15 @@ jobs:
               test "$(readlink /usr/bin/rustsale-daemon)" = /opt/rustsale-v4/rustsale-daemon
             fi
             if [ "${HAS_P3_MCP:-0}" = "1" ]; then
-              test -x /opt/rustsale-v4/rustsale-mcp
-              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
+              test -x /opt/rustsale-v4/rsale-mcp
+              test "$(readlink /usr/bin/rsale-mcp)" = /opt/rustsale-v4/rsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rsale-mcp
             fi
             if [ "${HAS_P3_CLI:-0}" = "1" ]; then
-              test -x /opt/rustsale-v4/rustsale-cli
-              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
-              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
+              test -x /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rsale-cli)" = /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rsale-cli
             fi
             if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-fb-poller
@@ -315,7 +317,7 @@ jobs:
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             apt-get purge -y rustsale-v4
             test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 && test ! -e /usr/bin/rsale \
-              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli && test ! -e /usr/bin/rsale-cli && test ! -e /usr/bin/rsale-mcp \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
               && test ! -e /usr/bin/rustsale-zalo-worker && test ! -e /usr/bin/rustsale-wa-worker \
@@ -370,8 +372,8 @@ jobs:
           mkdir -p "$p3_out"
           for spec in \
             "RUSTSALE_DAEMON:scripts/v4/build-rul-daemon.sh:rustsale-daemon" \
-            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rustsale-mcp" \
-            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rustsale-cli" \
+            "RUSTSALE_MCP:scripts/v4/build-rul-mcp.sh:rsale-mcp" \
+            "RUSTSALE_CLI:scripts/v4/build-rul-cli.sh:rsale-cli" \
             "RUSTSALE_FB_POLLER:scripts/v4/build-rul-fb-poller.sh:rustsale-fb-poller" \
             "RUSTSALE_CAMPAIGN_SCHEDULER:scripts/v4/build-rul-campaign-scheduler.sh:rustsale-campaign-scheduler" \
             "RUSTSALE_ZALO_WORKER:scripts/v4/build-rul-zalo-worker.sh:rustsale-zalo-worker" \
@@ -461,15 +463,17 @@ jobs:
               if ldd /opt/rustsale-v4/rustsale-daemon | grep "not found"; then echo "daemon has missing libs"; exit 1; fi
             fi
             if [ "${HAS_P3_MCP:-0}" = "1" ]; then
-              test -x /opt/rustsale-v4/rustsale-mcp
-              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rustsale-mcp
-              if ldd /opt/rustsale-v4/rustsale-mcp | grep "not found"; then echo "mcp has missing libs"; exit 1; fi
+              test -x /opt/rustsale-v4/rsale-mcp
+              test "$(readlink /usr/bin/rsale-mcp)" = /opt/rustsale-v4/rsale-mcp
+              test "$(readlink /usr/bin/rustsale-mcp)" = /opt/rustsale-v4/rsale-mcp
+              if ldd /opt/rustsale-v4/rsale-mcp | grep "not found"; then echo "mcp has missing libs"; exit 1; fi
             fi
             if [ "${HAS_P3_CLI:-0}" = "1" ]; then
-              test -x /opt/rustsale-v4/rustsale-cli
-              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rustsale-cli
-              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rustsale-cli
-              if ldd /opt/rustsale-v4/rustsale-cli | grep "not found"; then echo "cli has missing libs"; exit 1; fi
+              test -x /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rsale-cli)" = /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rustsale)" = /opt/rustsale-v4/rsale-cli
+              test "$(readlink /usr/bin/rustsale-cli)" = /opt/rustsale-v4/rsale-cli
+              if ldd /opt/rustsale-v4/rsale-cli | grep "not found"; then echo "cli has missing libs"; exit 1; fi
             fi
             if [ "${HAS_P3_FB_POLLER:-0}" = "1" ]; then
               test -x /opt/rustsale-v4/rustsale-fb-poller
@@ -552,7 +556,7 @@ jobs:
             /verify-os-shell-e2e.sh --require-xvfb --strict-0-1-0-3
             pacman -R --noconfirm rustsale-v4
             test ! -e /opt/rustsale-v4 && test ! -e /usr/bin/rustsale-v4 && test ! -e /usr/bin/rsale \
-              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli \
+              && test ! -e /usr/bin/rustsale && test ! -e /usr/bin/rustsale-cli && test ! -e /usr/bin/rsale-cli && test ! -e /usr/bin/rsale-mcp \
               && test ! -e /usr/bin/rustsale-daemon && test ! -e /usr/bin/rustsale-mcp \
               && test ! -e /usr/bin/rustsale-fb-poller && test ! -e /usr/bin/rustsale-campaign-scheduler \
               && test ! -e /usr/bin/rustsale-zalo-worker && test ! -e /usr/bin/rustsale-wa-worker \

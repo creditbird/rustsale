@@ -7,6 +7,8 @@ const CLI_DIR = resolve(import.meta.dir);
 const RUL_BIN = process.env.RUL_BIN ?? join(process.env.HOME ?? "/home/arch", ".cargo/bin/rul");
 const MOCK_HTTP_RLS = join(CLI_DIR, "cli_mock_http.rul");
 const HELP_RLS = join(CLI_DIR, "cli_help.rul");
+const FILTER_RLS = join(CLI_DIR, "cli_filter.rul");
+const LEADS_RLS = join(CLI_DIR, "cli_leads.rul");
 const CMDS_RLS = join(CLI_DIR, "cli_commands.rul");
 const HARNESS_RLS = join(CLI_DIR, "cli_test_harness.rul");
 
@@ -43,6 +45,8 @@ beforeAll(() => {
 
   execSyncChecked([RUL_BIN, "check", "--module", MOCK_HTTP_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", HELP_RLS]);
+  execSyncChecked([RUL_BIN, "check", "--module", FILTER_RLS]);
+  execSyncChecked([RUL_BIN, "check", "--module", LEADS_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", CMDS_RLS]);
   execSyncChecked([RUL_BIN, "check", "--module", HARNESS_RLS]);
   execSyncChecked([
@@ -50,6 +54,8 @@ beforeAll(() => {
     "link",
     MOCK_HTTP_RLS,
     HELP_RLS,
+    FILTER_RLS,
+    LEADS_RLS,
     CMDS_RLS,
     HARNESS_RLS,
     "-o",
@@ -81,18 +87,24 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
     "outreach",
     "maps",
     "ai",
+    "facebook",
+    "smtp",
+    "dashboard",
+    "settings",
+    "license",
   ] as const;
 
-  test("top-level --help and -h are <= 20 lines and list all 15 groups + global flags", () => {
+  test("top-level --help and -h are <= 26 lines / 2200 bytes and list all 20 groups + global flags", () => {
     for (const flag of ["--help", "-h"]) {
       const res = runCli(flag);
       expect(res.exitCode).toBe(0);
       const lines = res.stdout.trimEnd().split("\n");
-      expect(lines.length).toBeLessThanOrEqual(20);
+      expect(lines.length).toBeLessThanOrEqual(26);
+      expect(Buffer.byteLength(res.stdout)).toBeLessThanOrEqual(2200);
       for (const g of ALL_15_GROUPS) {
         expect(res.stdout).toContain(g);
       }
-      for (const gf of ["--data-dir", "--api-url", "--token-file", "--json"]) {
+      for (const gf of ["--data-dir", "--api-url", "--token-file", "--json", "--compact", "--fields", "--limit"]) {
         expect(res.stdout).toContain(gf);
       }
     }
@@ -101,17 +113,17 @@ describe("cli_help.rul: tiered zero-token-bloat --help", () => {
   test("no-args defaults to top-level help", () => {
     const res = runCli();
     expect(res.exitCode).toBe(0);
-    expect(res.stdout).toContain("Usage: rustsale");
+    expect(res.stdout).toContain("Usage: rsale-cli");
   });
 
   for (const group of ALL_15_GROUPS) {
-    test(`<${group}> --help is <= 15 lines and shows usage`, () => {
+    test(`<${group}> --help is <= 20 lines and shows usage`, () => {
       const res = runCli(group, "--help");
       expect(res.exitCode).toBe(0);
       const lines = res.stdout.trimEnd().split("\n");
-      expect(lines.length).toBeGreaterThanOrEqual(3);
-      expect(lines.length).toBeLessThanOrEqual(15);
-      expect(lines[0]).toContain(`Usage: rustsale ${group}`);
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+      expect(lines.length).toBeLessThanOrEqual(20);
+      expect(lines[0]).toContain(`Usage: rsale-cli ${group}`);
     });
   }
 
@@ -126,7 +138,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("inbox")).toEqual({
       target: "worker",
       op: "conversations.inboxTop",
-      args: {},
+      args: { limit: 20 },
     });
     expect(runRpc("inbox", "--limit", "15")).toEqual({
       target: "worker",
@@ -188,7 +200,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("leads", "list")).toEqual({
       target: "worker",
       op: "leads.page",
-      args: { query: {} },
+      args: { limit: 20, query: {} },
     });
     expect(runRpc("leads", "list", "--search", "an", "--status", "New", "--owner", "bob", "--limit", "25", "--cursor", "c9")).toEqual({
       target: "worker",
@@ -341,7 +353,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("campaigns", "whatsapp-list")).toEqual({
       target: "worker",
       op: "campaigns.whatsappCampaigns",
-      args: {},
+      args: { limit: 20 },
     });
     expect(runRpc("campaigns", "get", "--id", "11")).toEqual({
       target: "worker",
@@ -417,7 +429,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("outreach", "templates")).toEqual({
       target: "worker",
       op: "campaigns.outreachTemplates",
-      args: {},
+      args: { limit: 20 },
     });
     expect(runRpc("outreach", "zalo-start", "--imei", "imei-1", "--template-id", "4", "--lead-ids", "1,2,3", "--delay", "5")).toEqual({
       target: "engine",
@@ -440,7 +452,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("maps", "jobs")).toEqual({
       target: "worker",
       op: "googleMaps.listJobs",
-      args: {},
+      args: { limit: 20 },
     });
     expect(runRpc("maps", "job", "--id", "job-1")).toEqual({
       target: "worker",
@@ -450,7 +462,7 @@ describe("cli_commands.rul: cli_commands::run(gid) end-to-end POST /v1/rpc paylo
     expect(runRpc("maps", "results", "--job-id", "job-2")).toEqual({
       target: "engine",
       op: "googleMaps.resultsPage",
-      args: { job_id: "job-2" },
+      args: { job_id: "job-2", limit: 20 },
     });
     expect(runRpc("maps", "results", "--job-id", "job-1", "--search", "coffee", "--limit", "20", "--cursor", "cur-1")).toEqual({
       target: "engine",

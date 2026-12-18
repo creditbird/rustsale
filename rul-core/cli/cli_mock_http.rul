@@ -43,6 +43,11 @@ export func cli_http::req_str 6
 export func cli_http::rpc 7
 export func cli_http::resp_len 8
 export func cli_http::emit 9
+export func cli_http::env_get 10
+export func cli_http::has_flag 11
+export func cli_http::set_resp_len 12
+export func cli_http::usage 13
+export func cli_http::resp_is_ok 14
 
 proof 1 rule=loop_bound target=0 lo=0 hi=65536 witness=0
 proof 2 rule=loop_bound target=0 lo=0 hi=512 witness=0
@@ -99,6 +104,17 @@ proof 49 rule=func_region_effect func=8 slot=6 pre=owned post=owned
 proof 50 rule=func_region_effect func=9 slot=6 pre=owned post=owned
 proof 51 rule=func_region_effect func=9 slot=3 pre=owned post=owned
 proof 52 rule=func_region_effect func=9 slot=2 pre=owned post=owned
+
+proof 70 rule=func_sig target=10 lo=1 hi=i64 witness=i64
+proof 71 rule=func_sig target=11 lo=1 hi=i64 witness=i64
+proof 72 rule=func_sig target=12 lo=1 hi=i64 witness=i64
+proof 73 rule=func_sig target=13 lo=1 hi=i64 witness=i64
+proof 74 rule=func_region_effect func=10 slots=6,5,0 pre=owned post=owned
+proof 75 rule=func_region_effect func=11 slots=6,0,4 pre=owned post=owned
+proof 76 rule=func_region_effect func=12 slot=6 pre=owned post=owned
+proof 77 rule=func_region_effect func=13 slots=3,0 pre=owned post=owned
+proof 78 rule=func_sig target=14 lo=0 hi=0 witness=i64
+proof 79 rule=func_region_effect func=14 slots=6,2 pre=owned post=owned
 
 # seg 0: "0123456789abcdef" (0..16), "\\u00" (16..20), "{\"ok\":true,\"sent\":" (20..38), "}" (38..39), "--api-url--token-file--data-dir" (39..70)
 data seg 0 "0123456789abcdef\\u00{\"ok\":true,\"sent\":}--api-url--token-file--data-dir"
@@ -739,3 +755,29 @@ $f9_w2 = SysWrite i64x1 a=$f9_one b=3 c=$f9_z d=$f9_one
 $f9_end = End i64x1 a=$f9_z b=1
 
 output $f0
+
+# ---------------------------------------------------------------------------
+# RS #457: stubs so the real cli_filter / cli_leads modules link against the mock.
+# env_get -> -1 (unset), has_flag -> 0 (flag absent), set_resp_len(n) -> __g[1]=n, usage(n) -> 2.
+# ---------------------------------------------------------------------------
+$f10 = Func i64x1 a=10 b=0
+$f10_neg = ConstI64 i64x1 const_i64=-1
+$f10_end = End i64x1 a=$f10_neg b=1
+
+$f11 = Func i64x1 a=11 b=0
+$f11_z = ConstI64 i64x1 const_i64=0
+$f11_end = End i64x1 a=$f11_z b=1
+
+$f12 = Func i64x1 a=12 b=0
+$f12_n = LocalGet i64x1 a=0 b=0
+$f12_one = ConstI64 i64x1 const_i64=1
+$f12_st = RegionStore i64x1 a=6 b=$f12_one c=$f12_n
+$f12_end = End i64x1 a=$f12_n b=1
+
+$f13 = Func i64x1 a=13 b=0
+$f13_two = ConstI64 i64x1 const_i64=2
+$f13_end = End i64x1 a=$f13_two b=1
+
+$f14 = Func i64x1 a=14 b=0
+$f14_one = ConstI64 i64x1 const_i64=1
+$f14_end = End i64x1 a=$f14_one b=1

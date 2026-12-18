@@ -11,7 +11,7 @@ packages here declare those dependencies, which the plain nsh `.tar.gz` does not
 | Arch `PKGBUILD` | `PKGBUILD` + `build-tarball.sh` | `depends=(gtk4 gdk-pixbuf2 openssl glibc sqlite zlib)`, `optdepends=(webkitgtk-6.0)` |
 | `.rpm` (Fedora) | `rustsale.spec`, `build-rpm.sh` | `Requires: gtk4 >= 4.14, gdk-pixbuf2, glibc >= 2.44, libssl.so.4, libcrypto.so.4, sqlite-libs, zlib`; `Suggests: webkitgtk6.0` |
 
-Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`; `/usr/bin/rustsale` stays symlinked to `rustsale-cli`),
+Install tree (the same in all three): `/opt/rustsale-v4/` (runner `RSale`, bundle and the `cloak-runtime` sidecar), `/usr/bin/rustsale-v4` (POSIX `#!/bin/sh` wrapper setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` before `exec /opt/rustsale-v4/RSale`), `/usr/bin/rsale` (GUI convenience symlink to `/usr/bin/rustsale-v4`; the CLI is `/opt/rustsale-v4/rsale-cli` with `/usr/bin/rsale-cli`; compat `/usr/bin/rustsale` and `/usr/bin/rustsale-cli` still point to it, RS #457; MCP is `rsale-mcp` + compat `rustsale-mcp`),
 `/usr/share/applications/com.rustsale.crm.v4.desktop`, `/usr/share/icons/hicolor/512x512/apps/rustsale-v4.png`.
 These names differ from the v3 package (`rustsale`, `/opt/rustsale`, `rustsale`, `com.rustsale.crm.v3.desktop`), so v3 and v4 install side by side (issue #248).
 

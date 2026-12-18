@@ -40,6 +40,8 @@ cp -a . %{buildroot}/
 %files
 /opt/rustsale-v4
 /usr/bin/rsale
+/usr/bin/rsale-cli
+/usr/bin/rsale-mcp
 /usr/bin/rustsale*
 /usr/share/applications/com.rustsale.crm.v4.desktop
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png

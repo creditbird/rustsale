@@ -61,7 +61,7 @@ function mockDaemon(token: string, qrAfterStartMs = 600): Mock {
 
 beforeAll(() => {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
-  build(BIN, [join(STDLIB, "sqlite_stmt.rul"), "../util/backup_restore.rul", "cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_backup.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"], true);
+  build(BIN, [join(STDLIB, "sqlite_stmt.rul"), "../util/backup_restore.rul", "cli_http.rul", "sha256_hex.rul", "qr_ascii.rul", "cli_token.rul", "cli_backup.rul", "cli_filter.rul", "cli_leads.rul", "cli_commands.rul", "cli_help.rul", "cli_main.rul"], true);
   build(join(TMP, "sha_main"), ["sha256_hex.rul", "test/sha_main.rul"]);
   build(join(TMP, "qr_main"), ["qr_ascii.rul", "test/qr_main.rul"]);
 });
@@ -114,10 +114,11 @@ describe("qr_ascii", () => {
 describe("rustsale-cli: help / usage", () => {
   test("tiered help sizes and exit codes", () => {
     const top = run(["--help"]); expect(top.code).toBe(0);
-    expect(top.out.trimEnd().split("\n").length).toBeLessThanOrEqual(20);
-    for (const g of ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore"]) {
+    expect(top.out.trimEnd().split("\n").length).toBeLessThanOrEqual(26);
+    expect(Buffer.byteLength(top.out)).toBeLessThanOrEqual(2200);
+    for (const g of ["serve", "status", "token", "auth", "inbox", "chat", "leads", "categories", "contacts", "deals", "campaigns", "templates", "outreach", "maps", "ai", "backup", "restore", "facebook", "smtp", "dashboard", "settings", "license"]) {
       const h = run([g, "--help"]); expect(h.code).toBe(0);
-      expect(h.out.trimEnd().split("\n").length).toBeLessThanOrEqual(15);
+      expect(h.out.trimEnd().split("\n").length).toBeLessThanOrEqual(20);
     }
     expect(run([]).code).toBe(0);
     const bad = run(["nope"]); expect(bad.code).toBe(2); expect(j(bad.out).error.code).toBe("USAGE_ERROR");

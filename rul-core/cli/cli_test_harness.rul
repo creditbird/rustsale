@@ -6,7 +6,7 @@
 #       -o /tmp/cli_harness.rl --entry harness::main
 #   rul build /tmp/cli_harness.rl -o /tmp/cli_harness
 
-cap STDIO
+cap STDIO|DIVERGE|FS_READ|FS_WRITE|FFI|CLOCK
 # RS #449: mirrors the cli_http.s8 layout owned by rul-core/cli/cli_http.rul (offsets must stay identical)
 const HTTP_S8_KEY = 0
 const HTTP_S8_VAL = 64
@@ -31,6 +31,9 @@ import region cli_http.out 5
 import region cli_http.s64 6
 import region cli_http.env 7
 import region cli_http.__g 8
+import region clf.src 9
+import region clf.stk 10
+import region clli.buf 11
 
 import func cli_help::resolve_group 0
 import func cli_help::print_top 1
@@ -40,6 +43,8 @@ import func cli_http::group_ix 4
 import func cli_http::arg 5
 import func cli_http::flag 6
 import func cli_commands::run 7
+import func clf::init 9
+import func clli::init 10
 
 export func harness::main 8
 
@@ -63,6 +68,20 @@ proof 16 rule=func_sig target=5 lo=1 hi=i64 witness=i64
 proof 17 rule=func_sig target=6 lo=1 hi=i64 witness=i64
 proof 18 rule=func_sig target=7 lo=1 hi=i64 witness=i64
 proof 19 rule=func_sig target=8 lo=0 hi=0 witness=i64
+proof 100 rule=region_decl target=9 lo=0 hi=1048576 witness=u8:plain
+proof 101 rule=region_decl target=10 lo=0 hi=1024 witness=i64:plain
+proof 102 rule=region_decl target=11 lo=0 hi=98304 witness=u8:plain
+proof 103 rule=func_sig target=9 lo=0 hi=0 witness=i64
+proof 104 rule=func_sig target=10 lo=0 hi=0 witness=i64
+proof 105 rule=func_region_effect func=9 slot=9 pre=owned post=owned
+proof 106 rule=func_region_effect func=9 slot=10 pre=owned post=owned
+proof 107 rule=func_region_effect func=10 slot=11 pre=owned post=owned
+proof 108 rule=func_region_effect func=8 slot=9 pre=owned post=owned
+proof 109 rule=func_region_effect func=8 slot=10 pre=owned post=owned
+proof 110 rule=func_region_effect func=8 slot=11 pre=owned post=owned
+proof 111 rule=func_region_effect func=7 slot=9 pre=owned post=owned
+proof 112 rule=func_region_effect func=7 slot=10 pre=owned post=owned
+proof 113 rule=func_region_effect func=7 slot=11 pre=owned post=owned
 
 proof 20 rule=func_region_effect func=0 slot=1 pre=owned post=owned
 proof 21 rule=func_region_effect func=1 slot=0 pre=owned post=owned
@@ -111,6 +130,8 @@ $f8_c6 = ConstI64 i64x1 const_i64=6
 $f8_c8 = ConstI64 i64x1 const_i64=8
 $f8_c78 = ConstI64 i64x1 const_i64=78
 $f8_c256 = ConstI64 i64x1 const_i64=256
+$f8_in1 = Call i64x1 a=9 b=none c=none
+$f8_in2 = Call i64x1 a=10 b=none c=none
 $f8_n = Call i64x1 a=3 b=none c=none
 $f8_gix = Call i64x1 a=4 b=none c=none
 # check if --help or -h flag is present anywhere

@@ -31,8 +31,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     "$SRC/rustsale-rul-worker" \
     "$SRC/rustsale-wa-worker" \
     "$SRC/rustsale-daemon" \
-    "$SRC/rustsale-mcp" \
-    "$SRC/rustsale-cli" \
+    "$SRC/rsale-mcp" \
+    "$SRC/rsale-cli" \
     "$SRC/rustsale-fb-poller" \
     "$SRC/rustsale-campaign-scheduler" \
     "$SRC/rustsale-zalo-worker" \

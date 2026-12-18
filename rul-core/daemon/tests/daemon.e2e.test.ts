@@ -61,17 +61,17 @@ async function startDaemon(opts: {
   env?: Record<string, string>;
   extraArgs?: string[];
   omitEngineBin?: boolean;
+  omitPort?: boolean;
+  omitDataDir?: boolean;
 }): Promise<DaemonHandle> {
   const stderrPath = join(opts.dataDir + ".stderr.log");
   const proc = Bun.spawn(
     [
       opts.daemonBin,
-      "--data-dir",
-      opts.dataDir,
+      ...(opts.omitDataDir ? [] : ["--data-dir", opts.dataDir]),
       "--secret-store",
       "env",
-      "--port",
-      "0",
+      ...(opts.omitPort ? [] : ["--port", "0"]),
       "--worker-bin",
       WORKER_BIN,
       ...(opts.omitEngineBin ? [] : ["--engine-bin", ENGINE_BIN]),
@@ -486,6 +486,23 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       });
       expect(r.status).toBe(403);
       expect(r.json.error.code).toBe("UNSUPPORTED_OP");
+    }
+
+    // RS #457: the 13 ops added (markUnread mutates state -> crm_write; read-only token gets 403) for rsale-cli (mute/unread, SMTP delete, dashboard, settings) are classified, not UNSUPPORTED_OP
+    const newReadOps = ["dashboard.summary", "settings.language", "settings.currency", "settings.notifications", "settings.tray"];
+    const newWriteOps = ["conversations.markUnread", "conversationActions.setConversationMuted", "templates.deleteSmtpServer", "settings.setLanguage", "settings.updateCurrency", "settings.updateNotifications", "settings.setCloseToTray", "settings.setDoNotDisturb"];
+    for (const op of [...newReadOps, ...newWriteOps]) {
+      const r = await postRpc(daemon!.baseUrl, TOK_FULL, { target: "worker", op, args: {} });
+      expect(r.json?.error?.code).not.toBe("UNSUPPORTED_OP");
+    }
+    for (const op of newWriteOps) {
+      const r = await postRpc(daemon!.baseUrl, TOK_READ, { target: "worker", op, args: {} });
+      expect(r.status).toBe(403);
+      expect(r.json.error.code).toBe("FORBIDDEN");
+    }
+    for (const op of ["dashboard.summary", "settings.language"]) {
+      const r = await postRpc(daemon!.baseUrl, TOK_READ, { target: "worker", op, args: {} });
+      expect(r.status).not.toBe(403);
     }
 
     // Hot-reload local-api-clients.json without restarting daemon
@@ -1461,6 +1478,120 @@ describe("RS-V4 #345 rustsale-daemon (100% pure Rul) E2E", () => {
       });
     } finally {
       await waEnvDaemon.stop();
+    }
+  });
+
+  test("RS #457 env: RSALE_* is read first, RUSTSALE_* stays a backward-compatible fallback (token, clients file, data dir, port)", async () => {
+    const blank = {
+      RSALE_LOCAL_API_TOKEN: "",
+      RUSTSALE_LOCAL_API_TOKEN: "",
+      RSALE_LOCAL_API_CLIENTS_FILE: "",
+      RUSTSALE_LOCAL_API_CLIENTS_FILE: "",
+      RSALE_DATA_DIR: "",
+      RUSTSALE_DATA_DIR: "",
+      RSALE_PORT: "",
+      RUSTSALE_PORT: "",
+      RSALE_LOCAL_API_PORT: "",
+      RUSTSALE_LOCAL_API_PORT: "",
+    };
+    const st = (base: string, tok: string) =>
+      postRpc(base, tok, { target: "daemon", op: "daemon.status", args: {} });
+    const mk = (name: string) => {
+      const d = join(tmpRoot, name);
+      mkdirSync(d, { recursive: true, mode: 0o700 });
+      return d;
+    };
+
+    // 1. RSALE_LOCAL_API_TOKEN alone authenticates; a different token is rejected.
+    const dNew = mk("env-rsale");
+    const a = await startDaemon({ daemonBin, dataDir: dNew, env: { ...blank, RSALE_LOCAL_API_TOKEN: "tok-rsale-new-1111" } });
+    try {
+      expect((await st(a.baseUrl, "tok-rsale-new-1111")).status).toBe(200);
+      expect((await st(a.baseUrl, "tok-other")).status).toBe(401);
+    } finally {
+      await a.stop();
+    }
+
+    // 2. Legacy RUSTSALE_LOCAL_API_TOKEN alone still authenticates (backward compat).
+    const dOld = mk("env-rustsale");
+    const b = await startDaemon({ daemonBin, dataDir: dOld, env: { ...blank, RUSTSALE_LOCAL_API_TOKEN: "tok-rustsale-old-2222" } });
+    try {
+      expect((await st(b.baseUrl, "tok-rustsale-old-2222")).status).toBe(200);
+      expect((await st(b.baseUrl, "tok-rsale-new-1111")).status).toBe(401);
+    } finally {
+      await b.stop();
+    }
+
+    // 3. Both set: RSALE_* wins, the RUSTSALE_* value is ignored.
+    const dBoth = mk("env-both");
+    const c = await startDaemon({
+      daemonBin,
+      dataDir: dBoth,
+      env: { ...blank, RSALE_LOCAL_API_TOKEN: "tok-winner-3333", RUSTSALE_LOCAL_API_TOKEN: "tok-loser-4444" },
+    });
+    try {
+      expect((await st(c.baseUrl, "tok-winner-3333")).status).toBe(200);
+      expect((await st(c.baseUrl, "tok-loser-4444")).status).toBe(401);
+    } finally {
+      await c.stop();
+    }
+
+    // 4. RSALE_LOCAL_API_CLIENTS_FILE (scoped client) and RUSTSALE_ fallback, plus empty RSALE_ value falls back.
+    const mkClients = (dir: string, tok: string) => {
+      const f = join(dir, "clients-rsale.json");
+      writeFileSync(
+        f,
+        JSON.stringify([{ name: "env-bot", sha256: sha256Hex(tok), scopes: ["read"], disabled: false }]),
+        { mode: 0o600 },
+      );
+      return f;
+    };
+    const dCl = mk("env-clients");
+    const f1 = mkClients(dCl, "tok-client-rsale-5555");
+    const d1 = await startDaemon({ daemonBin, dataDir: dCl, env: { ...blank, RSALE_LOCAL_API_CLIENTS_FILE: f1 } });
+    try {
+      expect((await st(d1.baseUrl, "tok-client-rsale-5555")).status).toBe(200);
+      expect((await st(d1.baseUrl, "tok-nope")).status).toBe(401);
+    } finally {
+      await d1.stop();
+    }
+    const dCl2 = mk("env-clients-legacy");
+    const f2 = mkClients(dCl2, "tok-client-legacy-6666");
+    const d2 = await startDaemon({
+      daemonBin,
+      dataDir: dCl2,
+      env: { ...blank, RSALE_LOCAL_API_CLIENTS_FILE: "", RUSTSALE_LOCAL_API_CLIENTS_FILE: f2 },
+    });
+    try {
+      expect((await st(d2.baseUrl, "tok-client-legacy-6666")).status).toBe(200);
+    } finally {
+      await d2.stop();
+    }
+
+    // 5. RSALE_DATA_DIR replaces --data-dir; RSALE_PORT replaces --port.
+    const dEnv = mk("env-datadir");
+    const probe = Bun.serve({ port: 0, fetch: () => new Response("x") });
+    const freePort = probe.port;
+    probe.stop(true);
+    const e = await startDaemon({
+      daemonBin,
+      dataDir: dEnv,
+      omitDataDir: true,
+      omitPort: true,
+      env: {
+        ...blank,
+        RSALE_DATA_DIR: dEnv,
+        RSALE_PORT: String(freePort),
+        RSALE_LOCAL_API_TOKEN: "tok-datadir-7777",
+      },
+    });
+    try {
+      expect(e.port).toBe(freePort);
+      const r = await st(e.baseUrl, "tok-datadir-7777");
+      expect(r.status).toBe(200);
+      expect(r.json.result.data_dir).toBe(dEnv);
+    } finally {
+      await e.stop();
     }
   });
 });
