@@ -261,7 +261,11 @@ const REFRESH_CODES: ReadonlySet<string> = new Set(["not_found", "conflict", "st
  */
 export function failure(e: unknown, say: Partial<Record<string, string>> = {}): Failure {
   const code = codeOf(e);
-  const message = say[code] ?? MESSAGE_FOR_CODE[code] ?? MESSAGE_FOR_CODE.internal;
+  // A refusal written for the person (a `GapError` flagged `userMessage`, e.g. "Tệp \"a.zip\" lớn hơn 8 MiB") keeps its own
+  // Vietnamese sentence instead of collapsing into the generic one of its code.
+  const own = (e as { userMessage?: unknown; message?: unknown } | null);
+  const sentence = own?.userMessage === true && typeof own.message === "string" && own.message.trim() !== "" ? own.message : undefined;
+  const message = sentence ?? say[code] ?? MESSAGE_FOR_CODE[code] ?? MESSAGE_FOR_CODE.internal;
   if (FIX_CODES.has(code)) return { code, action: "fix", message };
   if (REFRESH_CODES.has(code)) return { code, action: "refresh", message };
   return { code, action: "retry", message };

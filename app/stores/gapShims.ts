@@ -24,10 +24,13 @@ import { callUtilWorker } from "./rulSidecars";
 /** A failure with the native code the screens already know (`invalid_request`, `not_found`, `unavailable`, `internal`). */
 export class GapError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  /** True when `message` is a Vietnamese sentence meant for the person: `failure()` shows it as is. */
+  readonly userMessage: boolean;
+  constructor(code: string, message: string, userMessage = false) {
     super(message);
     this.name = "GapError";
     this.code = code;
+    this.userMessage = userMessage;
   }
 }
 

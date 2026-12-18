@@ -580,6 +580,32 @@ export function isImageAttachment(att: Pick<ConversationAttachment, "mediaType" 
   return mt === "image" || mt === "photo" || mime.startsWith("image/");
 }
 
+/** #446: the core stores a pasted/shared link as a `text` or `link` attachment row; it is never a file card. */
+export function isTextOrLinkAttachment(
+  att: Pick<ConversationAttachment, "mediaType"> & { attachmentType?: string | null; attachment_type?: string | null },
+): boolean {
+  // The core names the kind `mediaType` (camelCase answer) or `attachment_type` (the column); any of them saying text/link counts.
+  return [att.attachmentType, att.attachment_type, att.mediaType].some((v) => {
+    const t = (v ?? "").trim().toLowerCase();
+    return t === "text" || t === "link";
+  });
+}
+
+/**
+ * #446: a "ghost" file attachment that only echoes the link card of the same message (no local copy, no size, and its
+ * remote URL is the card's URL).
+ */
+export function isLinkShadowAttachment(
+  att: Pick<ConversationAttachment, "localPath" | "sizeBytes" | "remoteUrl">,
+  card: { url: string } | null,
+): boolean {
+  if (card === null) return false;
+  if (att.localPath) return false;
+  if (typeof att.sizeBytes === "number" && att.sizeBytes > 0) return false;
+  const remote = (att.remoteUrl ?? "").trim();
+  return remote !== "" && remote === card.url;
+}
+
 export function isStickerAttachment(att: Pick<ConversationAttachment, "mediaType">): boolean {
   return (att.mediaType ?? "").trim().toLowerCase() === "sticker";
 }
@@ -640,8 +666,7 @@ export function collectGalleryImages(
   const items: GalleryImageItem[] = [];
   for (const m of messages) {
     if (isRecalledMessage(m) || isStickerMessage(m)) continue;
-    for (const att of m.attachments ?? []) {
-      if (!isImageAttachment(att)) continue;
+    for (const att of messageImageAttachments(m)) {
       const cached = resolvedMedia[att.id];
       const thumbnailSrc = safeMediaUrl(att.thumbnailUrl);
       // Sharp copy first: the lightbox must not stay stuck on the small thumbnail (RS #414).
@@ -721,9 +746,67 @@ export function collageLayoutKind(count: number): CollageLayoutKind {
   return "grid_2x2_more";
 }
 
-function messageImageAttachments(m: TimelineMessage): ConversationAttachment[] {
+const IMAGE_RAW_TYPES = new Set(["chat.photo", "photo", "image", "imagemessage"]);
+
+function contentRecord(raw: unknown): Record<string, unknown> | null {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    const t = raw.trim();
+    if (t.startsWith("{") && t.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(t);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function httpUrlOf(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const t = raw.trim();
+  return /^https?:\/\//i.test(t) && !/[\u0000-\u001f\u007f\s<>'"`\\]/.test(t) ? t : null;
+}
+
+/**
+ * #446: a photo bubble whose row has no image attachment (older data, a failed download) but whose parsed `content`
+ * carries a usable `href` / `url` / `thumb`. Returns one synthetic attachment (`id <= 0`, so nothing calls
+ * `downloadAttachment` with a made-up id) that the bubble shows straight from the remote URL and the lightbox opens, or `null`.
+ */
+export function fallbackImageAttachment(m: TimelineMessage): ConversationAttachment | null {
+  if (isRecalledMessage(m) || isStickerMessage(m)) return null;
+  if ((m.attachments ?? []).some((a) => isImageAttachment(a))) return null;
+  const contentType = (m.contentType ?? "").trim().toLowerCase();
+  const rawType = (m.rawMsgType ?? "").trim().toLowerCase();
+  if (contentType !== "image" && !IMAGE_RAW_TYPES.has(rawType)) return null;
+  const content = contentRecord(m.content);
+  if (!content) return null;
+  const params = contentRecord(content.params);
+  const href = httpUrlOf(content.href) ?? httpUrlOf(content.url) ?? httpUrlOf(params?.href) ?? httpUrlOf(params?.url);
+  const thumb = httpUrlOf(content.thumb) ?? httpUrlOf(content.thumbnail) ?? httpUrlOf(params?.thumb);
+  const remote = href ?? thumb;
+  if (remote === null) return null;
+  return {
+    id: -Math.abs(m.id || 1),
+    mediaType: "image",
+    mimeType: "image/*",
+    fileName: null,
+    sizeBytes: null,
+    localPath: null,
+    remoteUrl: remote,
+    thumbnailUrl: thumb ?? remote,
+  };
+}
+
+/** The image attachments of a bubble: the real ones, else the #446 `content.href/thumb` fallback. */
+export function messageImageAttachments(m: TimelineMessage): ConversationAttachment[] {
   if (isRecalledMessage(m) || isStickerMessage(m)) return [];
-  return (m.attachments ?? []).filter((a) => isImageAttachment(a));
+  const real = (m.attachments ?? []).filter((a) => isImageAttachment(a));
+  if (real.length > 0) return real;
+  const fb = fallbackImageAttachment(m);
+  return fb ? [fb] : [];
 }
 
 function isCoalesceableImageOnlyMessage(m: TimelineMessage): boolean {

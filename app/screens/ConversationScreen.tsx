@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, computed, List, Scroll, signal, Text, View, type ListRef } from "nsh";
+import { cleanup, Clipboard, computed, List, Scroll, signal, Text, View, type ListRef, type PasteEvent } from "nsh";
 import { Button as Base } from "nsh/base";
 import { ConversationActions, ConversationNetwork, Conversations, Zalo, type ZaloGroupHistorySyncResult } from "../stores/coreBridge";
 import { route } from "../stores/nav";
@@ -17,6 +17,7 @@ import {
   MAX_GALLERY_RESOLVED_MEDIA,
   MAX_RESOLVED_MEDIA,
   revokeMediaUrl,
+  type DropEventLike,
 } from "../stores/mediaSpool";
 import { pager } from "../stores/paged";
 import {
@@ -1613,6 +1614,35 @@ export function ConversationScreen() {
     }
   };
 
+  /** Ctrl+V / drop: stages the files the shell handed over (or says why not) and queues them like a picked file. */
+  const stageFromEvent = async (
+    event: unknown,
+    stage: (conversationId: number, event: unknown) => Promise<unknown>,
+    noTarget: string,
+  ) => {
+    const t = activeTarget();
+    if (!t) {
+      notify(noTarget, "warning");
+      return;
+    }
+    if (pickingFiles()) return;
+    pickingFiles.set(true);
+    try {
+      const staged = await stage(t.conversationId, event);
+      if (Array.isArray(staged) && staged.length > 0) appendStagedAttachments(staged as StagedAttachment[]);
+    } catch (e) {
+      report(e);
+    } finally {
+      pickingFiles.set(false);
+    }
+  };
+
+  const pasteFiles = (event: PasteEvent) =>
+    stageFromEvent(event, (id, e) => ConversationNetwork.stagePastedFiles(id, e), "Hội thoại này chưa có kênh để dán tệp.");
+
+  const dropFiles = (event: DropEventLike) =>
+    stageFromEvent(event, (id, e) => ConversationNetwork.stageDroppedFiles(id, e), "Hội thoại này chưa có kênh để thả tệp.");
+
   const removeAttachment = async (item: ComposerAttachmentItem) => {
     if (item.stagedAttachmentId === null) {
       revokeMediaUrl(item.thumbnailDataUrl);
@@ -2362,6 +2392,8 @@ export function ConversationScreen() {
                     closeAllPopovers();
                     void pasteClipboardImage();
                   }}
+                  onPasteFiles={(e) => { void pasteFiles(e); }}
+                  onDropFiles={(e) => { void dropFiles(e); }}
                   onRemoveAttachment={(item) => { void removeAttachment(item); }}
                   onToggleEmoji={() => setEmojiPickerOpen(!emojiPickerOpen())}
                   onToggleTemplates={() => setQuickPickerOpen(!quickPickerOpen(), { resetQuery: !quickPickerOpen() })}
