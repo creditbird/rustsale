@@ -1,6 +1,6 @@
 import { Text } from "nsh";
 import { Button as BaseButton, type Placement } from "nsh/base";
-import { FOCUS, PRESS } from "./recipes";
+import { FOCUS, PRESS_SCALE } from "./recipes";
 import { Icon, type IconName } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
@@ -12,7 +12,7 @@ export type IconButtonSize = "sm" | "md";
 const VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-ink hover:bg-ink/90 active:bg-ink/80",
   secondary: "border border-hairline bg-transparent hover:bg-ink/6 active:bg-ink/8",
-  ghost: PRESS,
+  ghost: "hover:bg-ink/6 active:bg-ink/8",
   destructive: "bg-danger hover:bg-danger/90 active:bg-danger/80",
 };
 const LABEL: Record<ButtonVariant, string> = {
@@ -65,7 +65,7 @@ export function Button(props: ButtonProps) {
           : undefined
       }
       onPress={() => props.onPress()}
-      class={`flex-row items-center justify-center rounded-full cursor-pointer disabled:cursor-default transition duration-150 ease-out active:scale-[0.98] disabled:active:scale-100 ${FOCUS} disabled:opacity-40 ${SIZE[props.size ?? "md"]} ${VARIANT[props.variant ?? "secondary"]}`}
+      class={`flex-row items-center justify-center rounded-full cursor-pointer disabled:cursor-default ${SIZE[props.size ?? "md"]} ${VARIANT[props.variant ?? "secondary"]} ${PRESS_SCALE} ${FOCUS} disabled:opacity-40`}
     >
       <If when={props.icon}>
         {(name) => <Icon name={name()} class={ICON_TINT[props.variant ?? "secondary"]} />}
@@ -112,7 +112,7 @@ export function IconButton(props: IconButtonProps) {
         />
       }
       onPress={() => props.onPress()}
-      class={`${ICON_BTN_SIZE[props.size ?? "sm"]} items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default transition duration-150 ease-out active:scale-[0.96] disabled:active:scale-100 ${PRESS} ${FOCUS} disabled:opacity-40 ${props.class ?? ""}`}
+      class={`${ICON_BTN_SIZE[props.size ?? "sm"]} items-center justify-center rounded-[8px] cursor-pointer disabled:cursor-default hover:bg-ink/6 active:bg-ink/8 ${PRESS_SCALE} ${FOCUS} disabled:opacity-40 ${props.class ?? ""}`}
     >
       <Icon name={props.icon} size={props.iconSize} class={props.iconClass ?? "tint-ink-secondary"} />
     </BaseButton>

@@ -1,7 +1,11 @@
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import type { JSX } from "nsh";
 import { IconButton } from "./Button";
+import { MOTION_OVERLAY } from "./recipes";
+
+const DEFAULT_MODAL_CLASS =
+  "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg";
 
 export interface ModalProps {
   open: boolean;
@@ -16,21 +20,22 @@ export interface ModalProps {
   testID?: string;
 }
 
-/** A centered dialog on the menu surface: 16px radius, hairline edge, floating so it may cast a shadow. */
+/** A centered dialog on the menu surface: 16px radius, hairline edge, smooth <=200ms overlay motion. */
 export function Modal(props: ModalProps) {
   return (
     <Dialog
       testID={props.testID}
+      backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
       open={props.open}
-      animation="fade"
+      animation={reduceMotion() ? "none" : "fade"}
       presentation="formSheet"
       accessibilityLabel={props.title}
       closeOnEscape={!props.preventClose}
       closeOnBackdropPress={!props.preventClose}
       closeOnSwipe={!props.preventClose}
       onOpenChange={(e) => { if (!e.open && !props.preventClose) props.onClose(); }}
-      backdropClass="bg-ink/40"
-      class={props.class ?? "m-auto w-[420px] max-w-full rounded-(--radius-dialog) border border-edge bg-menu p-5 shadow-lg"}
+      backdropClass={reduceMotion() ? "bg-ink/40" : `bg-ink/40 transition-opacity ${MOTION_OVERLAY}`}
+      class={`${props.class ?? DEFAULT_MODAL_CLASS}${reduceMotion() ? "" : ` transition ${MOTION_OVERLAY}`}`}
     >
       <View class="min-h-0 flex-1 gap-4">
         <View class="flex-row items-center justify-between gap-2">
