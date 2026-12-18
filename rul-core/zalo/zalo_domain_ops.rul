@@ -290,6 +290,7 @@ proof auto rule=func_sig target=125 lo=0 hi=0 witness=i64
 proof auto rule=func_sig target=126 lo=2 hi=i64,i64 witness=i64
 proof auto rule=func_sig target=129 lo=1 hi=i64 witness=i64
 proof auto rule=func_sig target=130 lo=1 hi=i64 witness=i64
+proof auto rule=func_sig target=131 lo=0 hi=0 witness=i64
 proof 127 rule=func_region_effect func=15 slot=none pre=owned post=owned
 proof 128 rule=func_region_effect func=79 slot=none pre=owned post=owned
 proof 129 rule=func_region_effect func=81 slot=none pre=owned post=owned
@@ -421,6 +422,7 @@ func_region_effect func=125 slots=2 pre=owned post=owned
 func_region_effect func=126 slots=0 pre=owned post=owned
 func_region_effect func=129 slots=0..=35 pre=owned post=owned
 func_region_effect func=130 slots=0..=35 pre=owned post=owned
+func_region_effect func=131 slots=0..=35 pre=owned post=owned
 
 data seg 0 {
   K_TRUE = "true"
@@ -732,6 +734,16 @@ data seg 0 {
   S_305 = "null"
   S_307 = "SELECT COUNT(*) + COALESCE(SUM(CASE WHEN display_name IS NOT NULL AND TRIM(display_name) != '' THEN 1 ELSE 0 END), 0) + COALESCE(SUM(CASE WHEN avatar_url IS NOT NULL AND TRIM(avatar_url) != '' THEN 1 ELSE 0 END), 0) FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid'"
   S_306 = "SELECT CASE WHEN avatar_url IS NULL OR TRIM(avatar_url) = '' THEN 1 ELSE 0 END, CASE WHEN display_name IS NULL OR TRIM(display_name) = '' THEN 1 ELSE 0 END, COALESCE((SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = channel_identities.channel_account_id AND c.kind = 'direct' AND c.external_thread_id = channel_identities.external_id LIMIT 1), 0) FROM channel_identities WHERE id = ?1 AND channel = 'zalo' AND channel_account_id = ?2"
+  S_308 = "conversationNetwork.enrichZaloMember"
+  S_309 = "identityId"
+  S_310 = "avatarUrl"
+  S_311 = "phoneNumber"
+  S_312 = "SELECT id, CASE WHEN (NULLIF(?3,'') IS NOT NULL AND COALESCE(display_name,'') != ?3) OR (NULLIF(?4,'') IS NOT NULL AND COALESCE(avatar_url,'') != ?4) THEN 1 ELSE 0 END FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
+  S_313 = "SELECT cc.channel_account_id FROM channel_conversations cc JOIN channel_accounts ca ON ca.id = cc.channel_account_id WHERE cc.id = ?1 AND ca.channel = 'zalo'"
+  S_314 = "SELECT id FROM channel_accounts WHERE channel = 'zalo' AND COALESCE(enabled, 1) = 1 AND connection_status = 'connected' ORDER BY id LIMIT 1"
+  S_315 = "SELECT id, COALESCE(display_name,''), COALESCE(avatar_url,'') FROM channel_identities WHERE channel = 'zalo' AND channel_account_id = ?1 AND identity_namespace = 'zalo_uid' AND external_id = ?2"
+  S_316 = "SELECT COALESCE((SELECT id FROM channel_conversations WHERE id = ?1 AND channel_account_id = ?2), (SELECT c.id FROM channel_conversations c WHERE c.channel_account_id = ?2 AND c.kind = 'direct' AND c.external_thread_id = ?3 LIMIT 1), 0)"
+  S_317 = "INSERT INTO message_mentions (message_id, identity_id, external_id, display_text, start_utf16, length_utf16, created_at) SELECT f.id, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE (SELECT ci.id FROM channel_identities ci WHERE ci.channel = 'zalo' AND ci.channel_account_id = ?2 AND ci.identity_namespace = 'zalo_uid' AND ci.external_id = f.u LIMIT 1) END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN NULL ELSE f.u END, CASE WHEN (f.t = '1' OR f.u IN ('-1','all')) THEN '@All' ELSE COALESCE(NULLIF(TRIM(substr(f.body, f.p + 1, f.l)), ''), CASE WHEN f.u IS NULL THEN '@' ELSE '@' || f.u END) END, f.p, f.l, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (SELECT m.id AS id, m.text_content AS body, CAST(COALESCE(json_extract(je.value,'$.pos'),json_extract(je.value,'$.start'),json_extract(je.value,'$.offset')) AS INTEGER) AS p, CAST(COALESCE(json_extract(je.value,'$.len'),json_extract(je.value,'$.length')) AS INTEGER) AS l, CAST(COALESCE(json_extract(je.value,'$.uid'),json_extract(je.value,'$.externalId'),json_extract(je.value,'$.external_id'),json_extract(je.value,'$.id')) AS TEXT) AS u, CAST(json_extract(je.value,'$.type') AS TEXT) AS t FROM messages m, json_each(CASE WHEN json_valid(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END) THEN (CASE json_type(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') WHEN 'text' THEN (CASE WHEN json_valid(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions')) AND json_type(json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions'))='array' THEN json_extract(CASE WHEN json_valid(?4) THEN json_object('mentions', json(?4)) ELSE '{}' END,'$.mentions') ELSE '[]' END) ELSE '[]' END) ELSE '[]' END) je WHERE m.conversation_id = ?1 AND m.provider_message_id = ?3 AND je.type = 'object') f WHERE f.p >= 0 AND f.l > 0 ORDER BY f.p, f.l LIMIT 50 ON CONFLICT(message_id, start_utf16, length_utf16) DO UPDATE SET identity_id = COALESCE(excluded.identity_id, message_mentions.identity_id), display_text = excluded.display_text"
 }
 
 # func 15: pack_span
@@ -4943,6 +4955,12 @@ If $f106_m_14
   $f106_r_14 = Call 123()
   Return $f106_r_14
 End
+$f106_eq_15 = Call 29(%op_off, %op_len, S_308.off, S_308.len)
+$f106_m_15 = CmpEq $f106_eq_15 1
+If $f106_m_15
+  $f106_r_15 = Call 131()
+  Return $f106_r_15
+End
 $f106_eu = Call 16(ERR_INVALID_REQUEST, S_207.off, S_207.len)
 End $f106_eu
 
@@ -5566,6 +5584,7 @@ local %old_in = 28
 local %old_out = 29
 local %filt = 30
 local %mi = 31
+local %mn_len = 32
 RegionStore i64x1 2 40 0
 RegionStore i64x1 2 41 0
 RegionStore i64x1 2 44 0
@@ -5783,6 +5802,24 @@ If $f110_nok
                   End
                 End
               End
+              %mn_len = 0
+              $f110_mnn = Call 72(%item, S_46.off, S_46.len)
+              $f110_mnh = CmpGt $f110_mnn -1
+              If $f110_mnh
+                $f110_mnk = Call json::node_kind($f110_mnn)
+                $f110_mnka = CmpEq $f110_mnk KIND_ARRAY
+                If $f110_mnka
+                  $f110_mno = Call json::node_off($f110_mnn)
+                  $f110_mnl = Call json::node_len($f110_mnn)
+                  $f110_mnl1 = CmpGt $f110_mnl 2
+                  $f110_mnl2 = CmpLt $f110_mnl 16001
+                  $f110_mnlok = MaskAnd $f110_mnl1 $f110_mnl2
+                  If $f110_mnlok
+                    _ = Call 19($f110_mno, LIST_SCR, $f110_mnl)
+                    %mn_len = $f110_mnl
+                  End
+                End
+              End
               %stmt = Call 78(S_265.off, S_265.len)
               $f110_sok = CmpGt %stmt 0
               If $f110_sok
@@ -5834,6 +5871,19 @@ If $f110_nok
                     If $f110_idone
                       %added = Add %added 1
                     End
+                  End
+                End
+                $f110_hmn = CmpGt %mn_len 0
+                If $f110_hmn
+                  %stmt = Call 78(S_317.off, S_317.len)
+                  $f110_mok2 = CmpGt %stmt 0
+                  If $f110_mok2
+                    _ = Call 79(%stmt, 1, %conv_id)
+                    _ = Call 79(%stmt, 2, %acc_id)
+                    _ = Call 80(%stmt, 3, COL_B, %pm_l)
+                    _ = Call 80(%stmt, 4, LIST_SCR, %mn_len)
+                    _ = Call 81(%stmt)
+                    _ = Call 82(%stmt)
                   End
                 End
                 %stmt = Call 78(S_267.off, S_267.len)
@@ -6903,5 +6953,410 @@ If $f130_ok
   _ = Call 82(%stmt)
 End
 End %v
+
+# func 131: op_enrich_member -> conversationNetwork.enrichZaloMember (RS #442)
+# args {conversationId?, channelAccountId?, externalId}; fetches the profile via get_user_info, upserts channel_identities, emits conversation-invalidated(reason=profile) when changed
+$fn_131 = Func 131
+local %acc_id = 0
+local %conv_id = 1
+local %uid_len = 2
+local %stmt = 3
+local %rc = 4
+local %prof_obj = 5
+local %pentry = 6
+local %av_len = 7
+local %dn_len = 8
+local %ph_len = 9
+local %ident_id = 10
+local %changed = 11
+local %updated = 12
+local %j = 13
+local %cid_v = 14
+local %t = 15
+local %bad = 16
+local %pre_found = 17
+local %ai = 18
+%ai = Call 74(S_224.off, S_224.len, S_225.off, S_225.len)
+$f131_am = CmpLt %ai 0
+If $f131_am
+  %ai = Call 74(S_12.off, S_12.len, S_34.off, S_34.len)
+End
+%acc_id = Call 76(%ai, 0)
+$f131_ci = Call 74(S_11.off, S_11.len, S_35.off, S_35.len)
+%conv_id = Call 76($f131_ci, 0)
+$f131_ei = Call 74(S_52.off, S_52.len, S_168.off, S_168.len)
+%uid_len = Call 75($f131_ei, COL_A)
+$f131_ul0 = CmpLt %uid_len 1
+$f131_ul1 = CmpGt %uid_len 64
+$f131_ulb = MaskOr $f131_ul0 $f131_ul1
+If $f131_ulb
+  $f131_e0 = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
+  Return $f131_e0
+End
+%bad = 0
+%j = 0
+Block
+  Loop
+    $f131_lt = CmpLt %j %uid_len
+    $f131_dn = MaskNot $f131_lt
+    BrIf $f131_dn 1
+    $f131_p = Add COL_A %j
+    $f131_tb = RegionLoad u8x1 0 $f131_p
+    %t = Cast $f131_tb
+    $f131_d1 = CmpGt %t 47
+    $f131_d2 = CmpLt %t 58
+    $f131_dg = MaskAnd $f131_d1 $f131_d2
+    $f131_u1 = CmpGt %t 64
+    $f131_u2 = CmpLt %t 91
+    $f131_up = MaskAnd $f131_u1 $f131_u2
+    $f131_l1 = CmpGt %t 96
+    $f131_l2 = CmpLt %t 123
+    $f131_lo = MaskAnd $f131_l1 $f131_l2
+    $f131_s1 = CmpEq %t 95
+    $f131_s2 = CmpEq %t 45
+    $f131_s3 = CmpEq %t 46
+    $f131_s4 = CmpEq %t 58
+    $f131_a = MaskOr $f131_dg $f131_up
+    $f131_b = MaskOr $f131_lo $f131_s1
+    $f131_c = MaskOr $f131_s2 $f131_s3
+    $f131_e = MaskOr $f131_a $f131_b
+    $f131_f = MaskOr $f131_c $f131_s4
+    $f131_ok = MaskOr $f131_e $f131_f
+    $f131_nok = MaskNot $f131_ok
+    If $f131_nok
+      %bad = 1
+    End
+    %j = Add %j 1
+    Br 0
+  End
+End
+$f131_badm = CmpEq %bad 1
+If $f131_badm
+  $f131_e1 = Call 16(ERR_INVALID_REQUEST, S_5.off, S_5.len)
+  Return $f131_e1
+End
+$f131_n1 = CmpLt %acc_id 1
+$f131_c1 = CmpGt %conv_id 0
+$f131_try1 = MaskAnd $f131_n1 $f131_c1
+If $f131_try1
+  %stmt = Call 78(S_313.off, S_313.len)
+  $f131_s1ok = CmpGt %stmt 0
+  If $f131_s1ok
+    _ = Call 79(%stmt, 1, %conv_id)
+    $f131_r1 = Call 81(%stmt)
+    $f131_r1r = CmpEq $f131_r1 SQLITE_ROW
+    If $f131_r1r
+      %acc_id = Call 83(%stmt, 0)
+    End
+    _ = Call 82(%stmt)
+  End
+End
+$f131_n2 = CmpLt %acc_id 1
+If $f131_n2
+  %stmt = Call 78(S_314.off, S_314.len)
+  $f131_s2ok = CmpGt %stmt 0
+  If $f131_s2ok
+    $f131_r2 = Call 81(%stmt)
+    $f131_r2r = CmpEq $f131_r2 SQLITE_ROW
+    If $f131_r2r
+      %acc_id = Call 83(%stmt, 0)
+    End
+    _ = Call 82(%stmt)
+  End
+End
+$f131_n3 = CmpLt %acc_id 1
+If $f131_n3
+  $f131_e3 = Call 16(ERR_ACCOUNT_DISCONNECTED, S_3.off, S_3.len)
+  Return $f131_e3
+End
+$f131_cli = RegionLoad i64x1 12 2
+$f131_ncli = CmpEq $f131_cli 0
+If $f131_ncli
+  $f131_ea = Call 16(ERR_PROVIDER_AUTH, S_1.off, S_1.len)
+  Return $f131_ea
+End
+$f131_la = Call 87(%acc_id)
+$f131_lab = CmpLt $f131_la 0
+If $f131_lab
+  Return $f131_la
+End
+_ = Call 44()
+_ = Call 49(S_237.off, S_237.len)
+_ = Call 46(91)
+_ = Call 52(COL_A, %uid_len)
+_ = Call 46(93)
+$f131_zl = Call 56()
+%rc = Call 86(S_236.off, S_236.len, $f131_zl)
+$f131_rneg = CmpLt %rc 0
+If $f131_rneg
+  $f131_eq = CmpEq %rc ERR_PROVIDER_AUTH
+  If $f131_eq
+    Return %rc
+  End
+  $f131_ef = Call 16(ERR_PROVIDER_FAILURE, S_2.off, S_2.len)
+  Return $f131_ef
+End
+%av_len = 0
+%dn_len = 0
+%ph_len = 0
+%prof_obj = -1
+$f131_nc = Call 71(%rc)
+$f131_nok2 = CmpGt $f131_nc 0
+If $f131_nok2
+  $f131_cp = Call 72(0, S_238.off, S_238.len)
+  $f131_hcp = CmpGt $f131_cp -1
+  If $f131_hcp
+    $f131_cpk = Call json::node_kind($f131_cp)
+    $f131_cpo = CmpEq $f131_cpk KIND_OBJECT
+    If $f131_cpo
+      %prof_obj = $f131_cp
+    End
+  End
+  $f131_nop = CmpLt %prof_obj 0
+  If $f131_nop
+    $f131_pr = Call 72(0, S_159.off, S_159.len)
+    $f131_hpr = CmpGt $f131_pr -1
+    If $f131_hpr
+      $f131_prk = Call json::node_kind($f131_pr)
+      $f131_pro = CmpEq $f131_prk KIND_OBJECT
+      If $f131_pro
+        %prof_obj = $f131_pr
+      End
+    End
+  End
+End
+$f131_has_po = CmpGt %prof_obj -1
+If $f131_has_po
+  %j = 0
+  Block
+    Loop
+      $f131_jlt = CmpLt %j %uid_len
+      $f131_jdn = MaskNot $f131_jlt
+      BrIf $f131_jdn 1
+      $f131_js = Add COL_A %j
+      $f131_jb = RegionLoad u8x1 0 $f131_js
+      RegionStore u8x1 6 %j $f131_jb
+      %j = Add %j 1
+      Br 0
+    End
+  End
+  $f131_u95 = Cast u8x1 95
+  $f131_u48 = Cast u8x1 48
+  RegionStore u8x1 6 %uid_len $f131_u95
+  $f131_ul1b = Add %uid_len 1
+  RegionStore u8x1 6 $f131_ul1b $f131_u48
+  $f131_ul2b = Add %uid_len 2
+  %pentry = Call json::obj_find_key(%prof_obj, 0, $f131_ul2b)
+  $f131_miss = CmpLt %pentry 0
+  If $f131_miss
+    %pentry = Call json::obj_find_key(%prof_obj, 0, %uid_len)
+  End
+  $f131_hpe = CmpGt %pentry -1
+  If $f131_hpe
+    $f131_pek = Call json::node_kind(%pentry)
+    $f131_peo = CmpEq $f131_pek KIND_OBJECT
+    If $f131_peo
+      $f131_fa = Call 72(%pentry, S_232.off, S_232.len)
+      $f131_fal = Call 75($f131_fa, COL_C)
+      %av_len = Call 107(COL_C, $f131_fal)
+      $f131_noav1 = CmpEq %av_len 0
+      If $f131_noav1
+        $f131_av = Call 72(%pentry, S_160.off, S_160.len)
+        $f131_avl = Call 75($f131_av, COL_C)
+        %av_len = Call 107(COL_C, $f131_avl)
+      End
+      $f131_noav2 = CmpEq %av_len 0
+      If $f131_noav2
+        $f131_avt = Call 72(%pentry, S_233.off, S_233.len)
+        $f131_avtl = Call 75($f131_avt, COL_C)
+        %av_len = Call 107(COL_C, $f131_avtl)
+      End
+      $f131_av_neg = CmpLt %av_len 0
+      If $f131_av_neg
+        %av_len = 0
+      End
+      $f131_dn1n = Call 72(%pentry, S_103.off, S_103.len)
+      %dn_len = Call 75($f131_dn1n, COL_B)
+      $f131_nodn1 = CmpLt %dn_len 1
+      If $f131_nodn1
+        $f131_dn2n = Call 72(%pentry, S_161.off, S_161.len)
+        %dn_len = Call 75($f131_dn2n, COL_B)
+      End
+      $f131_nodn2 = CmpLt %dn_len 1
+      If $f131_nodn2
+        $f131_dn3n = Call 72(%pentry, S_239.off, S_239.len)
+        %dn_len = Call 75($f131_dn3n, COL_B)
+      End
+      $f131_nodn3 = CmpLt %dn_len 1
+      If $f131_nodn3
+        $f131_dn4n = Call 72(%pentry, S_104.off, S_104.len)
+        %dn_len = Call 75($f131_dn4n, COL_B)
+      End
+      $f131_dn_neg = CmpLt %dn_len 0
+      $f131_dn_big = CmpGt %dn_len 512
+      $f131_dn_bad = MaskOr $f131_dn_neg $f131_dn_big
+      If $f131_dn_bad
+        %dn_len = 0
+      End
+      $f131_phn = Call 72(%pentry, S_311.off, S_311.len)
+      %ph_len = Call 75($f131_phn, COL_D)
+      $f131_noph = CmpLt %ph_len 1
+      If $f131_noph
+        $f131_phn2 = Call 72(%pentry, S_107.off, S_107.len)
+        %ph_len = Call 75($f131_phn2, COL_D)
+      End
+      $f131_ph_neg = CmpLt %ph_len 0
+      $f131_ph_big = CmpGt %ph_len 32
+      $f131_ph_bad = MaskOr $f131_ph_neg $f131_ph_big
+      If $f131_ph_bad
+        %ph_len = 0
+      End
+      %j = 0
+      Block
+        Loop
+          $f131_plt = CmpLt %j %ph_len
+          $f131_pdn = MaskNot $f131_plt
+          BrIf $f131_pdn 1
+          $f131_pp = Add COL_D %j
+          $f131_pb = RegionLoad u8x1 0 $f131_pp
+          %t = Cast $f131_pb
+          $f131_pd1 = CmpGt %t 47
+          $f131_pd2 = CmpLt %t 58
+          $f131_pdg = MaskAnd $f131_pd1 $f131_pd2
+          $f131_pplus = CmpEq %t 43
+          $f131_pok = MaskOr $f131_pdg $f131_pplus
+          $f131_pnok = MaskNot $f131_pok
+          If $f131_pnok
+            %ph_len = 0
+          End
+          %j = Add %j 1
+          Br 0
+        End
+      End
+    End
+  End
+End
+%ident_id = 0
+%changed = 0
+%pre_found = 0
+%stmt = Call 78(S_312.off, S_312.len)
+$f131_pok2 = CmpGt %stmt 0
+If $f131_pok2
+  _ = Call 79(%stmt, 1, %acc_id)
+  _ = Call 80(%stmt, 2, COL_A, %uid_len)
+  _ = Call 80(%stmt, 3, COL_B, %dn_len)
+  _ = Call 80(%stmt, 4, COL_C, %av_len)
+  $f131_psr = Call 81(%stmt)
+  $f131_pis = CmpEq $f131_psr SQLITE_ROW
+  If $f131_pis
+    %pre_found = 1
+    %ident_id = Call 83(%stmt, 0)
+    %changed = Call 83(%stmt, 1)
+  End
+  _ = Call 82(%stmt)
+End
+%updated = 0
+$f131_hd = CmpGt %dn_len 0
+$f131_ha = CmpGt %av_len 0
+$f131_hany = MaskOr $f131_hd $f131_ha
+If $f131_hany
+  %stmt = Call 78(S_177.off, S_177.len)
+  $f131_uok = CmpGt %stmt 0
+  If $f131_uok
+    _ = Call 79(%stmt, 1, %acc_id)
+    _ = Call 80(%stmt, 2, COL_A, %uid_len)
+    _ = Call 80(%stmt, 3, COL_B, %dn_len)
+    _ = Call 80(%stmt, 4, COL_C, %av_len)
+    $f131_usr = Call 81(%stmt)
+    $f131_udone = CmpGt $f131_usr -1
+    _ = Call 82(%stmt)
+    If $f131_udone
+      $f131_np = CmpEq %pre_found 0
+      $f131_ch = CmpEq %changed 1
+      $f131_upd = MaskOr $f131_np $f131_ch
+      If $f131_upd
+        %updated = 1
+      End
+    End
+  End
+End
+%ident_id = 0
+%dn_len = 0
+%av_len = 0
+%stmt = Call 78(S_315.off, S_315.len)
+$f131_qok = CmpGt %stmt 0
+If $f131_qok
+  _ = Call 79(%stmt, 1, %acc_id)
+  _ = Call 80(%stmt, 2, COL_A, %uid_len)
+  $f131_qsr = Call 81(%stmt)
+  $f131_qis = CmpEq $f131_qsr SQLITE_ROW
+  If $f131_qis
+    %ident_id = Call 83(%stmt, 0)
+    %dn_len = Call 84(%stmt, 1, COL_B, 512)
+    %av_len = Call 84(%stmt, 2, COL_C, 2048)
+    $f131_dnn = CmpLt %dn_len 0
+    If $f131_dnn
+      %dn_len = 0
+    End
+    $f131_avn = CmpLt %av_len 0
+    If $f131_avn
+      %av_len = 0
+    End
+  End
+  _ = Call 82(%stmt)
+End
+$f131_updm = CmpEq %updated 1
+If $f131_updm
+  %cid_v = 0
+  %stmt = Call 78(S_316.off, S_316.len)
+  $f131_eok = CmpGt %stmt 0
+  If $f131_eok
+    _ = Call 79(%stmt, 1, %conv_id)
+    _ = Call 79(%stmt, 2, %acc_id)
+    _ = Call 80(%stmt, 3, COL_A, %uid_len)
+    $f131_esr = Call 81(%stmt)
+    $f131_eis = CmpEq $f131_esr SQLITE_ROW
+    If $f131_eis
+      %cid_v = Call 83(%stmt, 0)
+    End
+    _ = Call 82(%stmt)
+  End
+  _ = Call 129(%cid_v)
+End
+_ = Call 31()
+_ = Call 36(S_309.off, S_309.len)
+$f131_hid = CmpGt %ident_id 0
+If $f131_hid
+  _ = Call 37(%ident_id)
+Else
+  _ = Call 35(S_305.off, S_305.len)
+End
+_ = Call 36(S_52.off, S_52.len)
+_ = Call 39(COL_A, %uid_len)
+_ = Call 36(S_103.off, S_103.len)
+$f131_odn = CmpGt %dn_len 0
+If $f131_odn
+  _ = Call 39(COL_B, %dn_len)
+Else
+  _ = Call 35(S_305.off, S_305.len)
+End
+_ = Call 36(S_310.off, S_310.len)
+$f131_oav = CmpGt %av_len 0
+If $f131_oav
+  _ = Call 39(COL_C, %av_len)
+Else
+  _ = Call 35(S_305.off, S_305.len)
+End
+_ = Call 36(S_107.off, S_107.len)
+$f131_oph = CmpGt %ph_len 0
+If $f131_oph
+  _ = Call 39(COL_D, %ph_len)
+Else
+  _ = Call 35(S_305.off, S_305.len)
+End
+_ = Call 36(S_244.off, S_244.len)
+_ = Call 38(%updated)
+$f131_ol = Call 43()
+End $f131_ol
 
 output $fn_106

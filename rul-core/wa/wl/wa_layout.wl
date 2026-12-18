@@ -84,6 +84,7 @@ const RC_TGT = 0x006B10A8;
 const RC_RCPT = 0x006B10B0;
 const RC_FME = 0x006B10B8;    // int flags: bit0 fromMe (outbound), bit1 history sync (read, no live delta)
 const RC_GNAME = 0x006B10C0;  // span group subject (history sync conversation name) or 0
+const RC_MJ = 0x006B10C8;     // span: RS #442 JSON array [{"j":jid,"u":digits,"p":utf16 pos,"l":utf16 len}] of the mentioned jids found in the text, or 0
 const RC_END = 0x006B10D0;
 
 // ---- M4a step 5: outbox / media layer (0x00700000..WB_END is eager; MB_* is grown on demand with wa_crypto::ensure) ----
