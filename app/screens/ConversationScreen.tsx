@@ -790,11 +790,16 @@ export function ConversationScreen() {
       if (typeof res?.added === "number" && res.added > 0) {
         zaloAutoSyncTries.delete(t.conversationId);
         refreshMentionMembers();
+        // Captured BEFORE the timeline reload: a 0-message (0.1.0-21 style) group may already carry a lastMessageAt
+        // while its timeline/preview is empty, so the "newer than the row" check alone would skip refreshInbox().
+        const hadNothing =
+          messages().length === 0 ||
+          (inbox.items().find((r) => r.key === c.key)?.lastMessagePreview ?? c.lastMessagePreview ?? "").trim() === "";
         await refreshTimeline(c);
         // Refresh the list preview/order only when the sync brought something newer than the row shows (or the group had nothing):
         // an older history page must not reshuffle the inbox under the user's cursor (RS #442).
         const newestMs = messages().reduce((acc, m) => Math.max(acc, parseTimestampMs(m.occurredAt) || 0), 0);
-        if (epoch === zaloEpoch && (Number.isNaN(prevLastMs) || newestMs > prevLastMs)) void refreshInbox();
+        if (epoch === zaloEpoch && (hadNothing || Number.isNaN(prevLastMs) || newestMs > prevLastMs)) void refreshInbox();
       } else if (!(timelineReady() && messages().length > 0) && tries < ZALO_AUTO_SYNC_MAX_TRIES) {
         // Nothing arrived and the group is still empty (worker may be reconnecting): do not lock it for the whole session.
         zaloAutoSynced.delete(t.conversationId);
