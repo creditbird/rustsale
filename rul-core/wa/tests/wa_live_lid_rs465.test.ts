@@ -297,3 +297,112 @@ describe("RS #465 live LID-addressed WhatsApp stanzas (wa-worker real binary, te
     }
   }, T);
 });
+
+describe("RS #467 notification ack, retry receipt, hosted own device", () => {
+  async function nodeWhere(rig: Rig, pred: (n: any) => boolean, ms = 10000): Promise<any> {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const n = await rig.conn.nextNode(Math.max(200, deadline - Date.now()));
+      if (pred(n)) return n;
+    }
+    throw new Error("node not seen");
+  }
+
+  test("<notification> is acked with class=notification and the same type", async () => {
+    if (skip()) return;
+    const rig = await makeRig("notif-ack");
+    try {
+      rig.conn.sendNode({ tag: "notification", attrs: { id: "N467-1", from: "s.whatsapp.net", type: "server_sync", t: "1700000000" } });
+      const a = await nodeWhere(rig, (n) => n.tag === "ack" && n.attrs.id === "N467-1");
+      expect(a.attrs.class).toBe("notification");
+      expect(a.attrs.type).toBe("server_sync");
+      expect(a.attrs.to).toBe("s.whatsapp.net");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("an undecryptable message gets a retry receipt (count, id, registration) and is not receipted as delivered", async () => {
+    if (skip()) return;
+    const rig = await makeRig("retry");
+    try {
+      rig.conn.sendInboundMessage({
+        id: "R467-1",
+        from: CONTACT_PN_JID,
+        protoBytes: encodeWaTextMessage("khong giai ma duoc"),
+        encType: "msg",
+        encryptFn: () => crypto.randomBytes(80),
+      });
+      const r = await nodeWhere(rig, (n) => n.tag === "receipt" && n.attrs.id === "R467-1");
+      expect(r.attrs.type).toBe("retry");
+      expect(r.attrs.to).toBe(CONTACT_PN_JID);
+      const kids = Array.isArray(r.content) ? r.content : [];
+      const retry = kids.find((c: any) => c.tag === "retry");
+      expect(retry?.attrs.count).toBe("1");
+      expect(retry?.attrs.id).toBe("R467-1");
+      expect(retry?.attrs.v).toBe("1");
+      const reg = kids.find((c: any) => c.tag === "registration");
+      expect(Buffer.from(reg?.content as Uint8Array).length).toBe(4);
+      expect(msgRow(rig.db, "R467-1")).toBeNull();
+      // a decryptable message afterwards still works and is receipted normally (no type)
+      rig.conn.sendInboundSignal1to1({
+        id: "R467-2",
+        from: CONTACT_PN_JID,
+        session: rig.sess(CONTACT_PN_JID),
+        protoBytes: encodeWaTextMessage("tin sau"),
+      });
+      await waitMsg(rig, "R467-2");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("N3: a hosted device of the own account (<pn>:99@hosted) is the user's own message", async () => {
+    if (skip()) return;
+    const rig = await makeRig("hosted");
+    try {
+      rig.conn.sendInboundSignal1to1({
+        id: "H467-1",
+        from: `${SELF_PN}:99@hosted`,
+        session: rig.sess(`${SELF_PN}:99@hosted`),
+        protoBytes: encodeWaTextMessage("gui tu thiet bi hosted"),
+        extraAttrs: { recipient: CONTACT_PN_JID },
+      });
+      await waitMsg(rig, "H467-1");
+      const r = msgRow(rig.db, "H467-1")!;
+      expect(r.d).toBe("outbound");
+      expect(r.thread).toBe(CONTACT_PN_JID);
+      expect((rig.db.query("SELECT COUNT(*) c FROM channel_conversations WHERE external_thread_id LIKE '%@hosted'").get() as { c: number }).c).toBe(0);
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+
+  test("N1: a hosted.lid device carrying the own LID is outbound; a hosted.lid contact whose digits equal the own phone is not", async () => {
+    if (skip()) return;
+    const rig = await makeRig("hosted-lid");
+    try {
+      rig.conn.sendInboundSignal1to1({
+        id: "H467-2",
+        from: `${OWN_LID}:99@hosted.lid`,
+        session: rig.sess(`${OWN_LID}:99@hosted.lid`),
+        protoBytes: encodeWaTextMessage("tu thiet bi hosted.lid cua minh"),
+        extraAttrs: { recipient: CONTACT_PN_JID },
+      });
+      await waitMsg(rig, "H467-2");
+      const mine = msgRow(rig.db, "H467-2")!;
+      expect(mine.d).toBe("outbound");
+      expect(mine.thread).toBe(CONTACT_PN_JID);
+      rig.conn.sendInboundSignal1to1({
+        id: "H467-3",
+        from: `${SELF_PN}@hosted.lid`,
+        session: rig.sess(`${SELF_PN}@hosted.lid`),
+        protoBytes: encodeWaTextMessage("nguoi la trung so"),
+      });
+      await waitMsg(rig, "H467-3");
+      expect(msgRow(rig.db, "H467-3")!.d).toBe("inbound");
+    } finally {
+      await rig.stop();
+    }
+  }, T);
+});

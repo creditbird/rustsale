@@ -29,3 +29,13 @@ Regenerate generated modules with `./regen.sh` (needs `bun`); `vendor/` is never
 - A non-peer stanza sent by an own device (phone replying) is stored as an outbound message of the conversation named by `recipient`
   (`recipient_pn` when the recipient is a LID); self-chat/broadcast/newsletter recipients are skipped; our own push name never renames a contact.
 - Tests: `tests/wa_history_sync_e2e.test.ts` (peer LID, restart) and `tests/wa_live_lid_rs465.test.ts`.
+
+## RS #467 — second WhatsApp audit
+
+- `<notification>` stanzas are acked (`class="notification"`, same `type`/`participant`); before, the server kept resending them.
+- A message whose `<enc>` cannot be decrypted gets a retry receipt (`<receipt type="retry"><retry count="1" id t v="1" error="0"/><registration>…</registration></receipt>`) instead of a normal receipt, so the sender re-encrypts it. Nothing is stored for it.
+- N3: a message from the account's own `<pn>:<device>@hosted` (or `@c.us` / `@s.whatsapp.net`) device is the user's own outbound message (compared with the phone number); `@lid` is compared with the account's LID. No `@hosted` conversation is created.
+- `RUSTSALE_WA_CLIENT_REV` is honoured only in `1000000000..4294967295`; anything else (`999`, `99999999999`, `12ab`) falls back to the built-in revision. Test: `tests/wa_client_rev_rs467.test.ts`.
+- The connect error `-62` (DNS) is only produced by a real DNS failure (the test env host must be loopback), so it has no deterministic test.
+- App: the worker's English login/send errors (`pairing was rejected`, `message rejected by server`, `logged_out`, …) are shown in Vietnamese (`app/stores/channelAccountStatus.ts`, `localizeSendError` in the failed-message tooltip). Test: `app/MolIssue467WhatsAppErrors.test.ts`.
+- Known limits (unchanged, documented in `wl/wa_outbox.wl`): sending is 1:1 to a single device (no usync / multi-device fan-out, no own-phone copy, no group/SenderKey send).

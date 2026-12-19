@@ -582,7 +582,7 @@ func ep_setup() {
   let erv = env_get(ENV_REV.off, ENV_REV.len, L_WC + 1100, 12);
   if (erv > 0) {
     let t = js_int(L_WC + 1100, erv);
-    if (t >= 1000000000) { rv = t; }
+    if (t >= 1000000000 && t <= 4294967295) { rv = t; }   // RS #467: a uint32 tertiary; out of range -> keep the built-in revision
   }
   wa_pair::pair_set_app_version(2, 3000, rv);
   let host = L_WC; let port = L_WC + 256; let ca = L_WC + 512; let root = L_WC + 800;

@@ -21,10 +21,18 @@ data X_CLASS str "class";
 data X_CATEGORY str "category";
 data X_PEER str "peer";
 data X_LIDS str "@lid";
+data X_DOTLID str ".lid";
 data X_SPN str "sender_pn";
 data X_PPN str "participant_pn";
 data X_RECIP str "recipient";
 data X_RPN str "recipient_pn";
+data X_NOTIF str "notification";
+data X_RETRY str "retry";
+data X_RCOUNT str "count";
+data X_RV str "v";
+data X_RERR str "error";
+data X_ONE str "1";
+data X_ZERO str "0";
 data X_TEXTT str "text";
 data X_B64T str "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 // top-level Message field numbers of the scan slots 0..19 (conv, skdm, ext, image, video, audio, doc, sticker, reaction, protocol, 10 wrappers)
@@ -168,8 +176,10 @@ func jid_user_num(o, n) {
 func is_own_jid(o, n) {
   let u = jid_user_num(o, n);
   if (u <= 0) { return 0; }
-  if (jid_is(o, n, X_LIDS.off, X_LIDS.len)) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
-  if (jid_is(o, n, X_SWAJ.off, X_SWAJ.len) || jid_is(o, n, X_CUS.off, X_CUS.len)) { if (ld64le(SUP_USER) > 0 && u == ld64le(SUP_USER)) { return 1; } return 0; }
+  // @lid and @hosted.lid carry a LID user; @s.whatsapp.net, @c.us and @hosted carry the phone number
+  if (jid_is(o, n, X_LIDS.off, X_LIDS.len) || (n > 4 && eq_mem_cd(o + n - 4, 4, X_DOTLID.off, X_DOTLID.len))) { if (ld64le(SUP_LID) > 0 && u == ld64le(SUP_LID)) { return 1; } return 0; }
+  // any other domain (@s.whatsapp.net, @c.us, @hosted for Business Cloud-API devices): the user part is the phone number
+  if (ld64le(SUP_USER) > 0 && u == ld64le(SUP_USER)) { return 1; }
   return 0;
 }
 // RS #465: a usable phone-number JID attribute span (numeric user on @s.whatsapp.net, <= 200 B)
@@ -672,6 +682,56 @@ func send_ack(idv, to, ty, part) {
   if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
   return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
 }
+// <ack id to class="notification" [type] [participant]/>
+func send_ack_notif(idv, to, ty, part) {
+  let na = 3;
+  if (ty >= 0) { na += 1; }
+  if (part >= 0) { na += 1; }
+  let p = tp_node(L_WB, T_ACK.off, T_ACK.len, na << 8);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), to);
+  p = tp_a_cc(p, sp_mk(X_CLASS.off, X_CLASS.len), sp_mk(X_NOTIF.off, X_NOTIF.len));
+  if (ty >= 0) { p = tp_a_cm(p, sp_mk(T_TYPE.off, T_TYPE.len), ty); }
+  if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
+  return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+}
+
+// RS #467: the server redelivers every un-acked <notification> on each reconnect; ack it (class="notification", same type)
+func node_notification(n) {
+  let idv = tp_attr(n, T_ID.off, T_ID.len);
+  let fr = tp_attr(n, X_FROM.off, X_FROM.len);
+  if (idv < 0 || fr < 0 || sp_len(idv) == 0 || sp_len(idv) > 128 || sp_len(fr) == 0 || sp_len(fr) > 200) { return 0; }
+  let part = tp_attr(n, X_PART.off, X_PART.len);
+  let ty = tp_attr(n, T_TYPE.off, T_TYPE.len);
+  send_ack_notif(idv, fr, ty, part);
+  return 0;
+}
+
+// RS #467: a message that could not be decrypted -> <receipt id to [participant] type="retry"><retry count="1" id t v="1" error="0"/>
+// <registration>4 B BE</registration></receipt>, so the phone re-encrypts and resends it instead of the message vanishing.
+func send_retry(n, idv, to, part) {
+  let na = 3;
+  if (part >= 0) { na = 4; }
+  let p = tp_node(L_WB, T_RECEIPT.off, T_RECEIPT.len, (na << 8) | 3);
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
+  p = tp_a_cm(p, sp_mk(T_TO.off, T_TO.len), to);
+  p = tp_a_cc(p, sp_mk(T_TYPE.off, T_TYPE.len), sp_mk(X_RETRY.off, X_RETRY.len));
+  if (part >= 0) { p = tp_a_cm(p, sp_mk(X_PART.off, X_PART.len), part); }
+  p = tp_body_cnt(p, 2);
+  let tv = tp_attr(n, X_TT.off, X_TT.len);
+  let ta = 4;
+  if (tv >= 0 && sp_len(tv) > 0 && sp_len(tv) <= 20) { ta = 5; }
+  p = tp_node(p, X_RETRY.off, X_RETRY.len, ta << 8);
+  p = tp_a_cc(p, sp_mk(X_RCOUNT.off, X_RCOUNT.len), sp_mk(X_ONE.off, X_ONE.len));
+  p = tp_a_cm(p, sp_mk(T_ID.off, T_ID.len), idv);
+  if (ta == 5) { p = tp_a_cm(p, sp_mk(X_TT.off, X_TT.len), tv); }
+  p = tp_a_cc(p, sp_mk(X_RV.off, X_RV.len), sp_mk(X_ONE.off, X_ONE.len));
+  p = tp_a_cc(p, sp_mk(X_RERR.off, X_RERR.len), sp_mk(X_ZERO.off, X_ZERO.len));
+  let rb = L_WB + 0x4000;
+  st32be(rb, ld32le(K_CFG));
+  p = tp_leaf_b(p, T_REGISTRATION.off, T_REGISTRATION.len, sp_mk(rb, 4));
+  return wa_ws::ws_send_node(sp_mk(L_WB, p - L_WB));
+}
 
 // ---------- header fields shared by message and receipt records ----------
 func rec_reset() {
@@ -751,12 +811,13 @@ func node_message(n) {
   if (part >= 0) { st64le(G_GRP, fr); st64le(G_SND, part); st64le(G_ADDR, part); }
   else { st64le(G_GRP, 0); st64le(G_SND, fr); st64le(G_ADDR, fr); }
   if (sess_open() < 0) { return 0; }
-  let oks = 0;
+  let oks = 0; let encs = 0;
   let cnt = tp_nchild(n);
   let q = tp_child0(n);
   let i = 0;
   while (i < cnt) {
     if (tp_is_tag(q, X_ENC.off, X_ENC.len)) {
+      encs += 1;
       let r = dec_enc(q);
       if (r >= 0) {
         oks += 1;
@@ -785,6 +846,7 @@ func node_message(n) {
     wa_db_bridge::db_close();
   }
   if (oks > 0) { send_receipt(idv, fr, part); }
+  else if (encs > 0) { send_retry(n, idv, fr, part); }   // RS #467: undecryptable -> ask the phone to resend
   if (peer != 0) { hs_accept(); }
   return 0;
 }
@@ -838,5 +900,6 @@ func sup_node(n) {
   if (eq_mem_cd(sp_off(t), sp_len(t), T_RECEIPT.off, T_RECEIPT.len)) { return node_receipt(L_WA); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_IQ.off, T_IQ.len)) { return ob_on_iq(L_WA); }
   if (eq_mem_cd(sp_off(t), sp_len(t), T_ACK.off, T_ACK.len)) { return ob_on_ack(L_WA); }
+  if (eq_mem_cd(sp_off(t), sp_len(t), X_NOTIF.off, X_NOTIF.len)) { return node_notification(L_WA); }
   return 0;
 }
