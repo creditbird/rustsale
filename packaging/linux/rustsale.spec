@@ -2,7 +2,7 @@
 # Build: packaging/linux/build-rpm.sh <nsh-output-dir> <out-dir>
 Name:           rustsale-v4
 Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
-Release:        %{?pkg_release}%{!?pkg_release:30}%{?dist}
+Release:        %{?pkg_release}%{!?pkg_release:31}%{?dist}
 Summary:        Sales CRM for customer conversations and outreach
 License:        Proprietary
 BuildArch:      x86_64
@@ -47,6 +47,9 @@ cp -a . %{buildroot}/
 /usr/share/icons/hicolor/512x512/apps/rustsale-v4.png
 
 %changelog
+* Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-31
+- RS-V4 #465/#471: wa-worker diagnostic log (logs/wa-worker.log 0600, no message content, masked ids, rotating) (0 Rust)
+
 * Sat Dec 19 2026 RustSale Packagers <packaging@rustsale.invalid> - 0.1.0-30
 - RS-V4 #469/#470: WhatsApp multi-device send (own devices via usync, DSM), group send with sender-key distribution, retry receipt with count + keys, prekey top-up on low stock (0 Rust)
 
